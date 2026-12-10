@@ -46,7 +46,7 @@ global.alert = () => {};
 const response = (data, status = 200) => ({ok: status >= 200 && status < 300, status, json: async () => data, text: async () => typeof data === 'string' ? data : JSON.stringify(data)});
 const status = {state:'active',sync_running:false,stream_entity_count:4,catalog_count:5,suggested_count:1,last_sync_at:1,db_bytes:0,auto_static:true,auto_runtime:true,apply_required:false,activation_required:false,stream_change_required:false,desired_count:4,pending_additions:0,pending_removals:0,blocking_issue_count:0,ignored_issue_count:0};
 const posts = [];
-let listDelay = 0, listLoads = 0, listFails = false, learnerFails = false, networkDown = false, statusFails = false, pagedFails = false, rowsMoving = 0;
+let listDelay = 0, listLoads = 0, listFails = false, learnerFails = false, networkDown = false, statusFails = false, pagedFails = false, rowsMoving = 0, searchReads = 0;
 global.fetch = async (url, options = {}) => {
   const method = options.method || 'GET';
   // A request that never reaches the panel rejects, as fetch does when the network is down.
@@ -60,6 +60,8 @@ global.fetch = async (url, options = {}) => {
   if (statusFails && (url.endsWith('/entities/sync') || url.endsWith('/entities/issues'))) return response(failureBody, 500);
   if (url.endsWith('/entities/sync')) return response(status);
   if (url.endsWith('/entities/issues')) return response({items:[]});
+  // The owner's search: its first read answers the learner failure slowly; any read after it hangs past the case.
+  if (url.includes('limit=') && url.includes('q=lamp')) { await new Promise(resolve => realTimeout(resolve, searchReads++ ? POLL_MS * 100 : POLL_MS * 3)); return response(failureBody, 500); }
   if (pagedFails && url.includes('limit=')) return response(failureBody, 500);
   if (rowsMoving && url.includes('/dashboard/entities') && !url.includes('limit=')) return response({items:[{entity_id:'light.x',rate:rowsMoving++}],total:1});
   if (url.includes('/dashboard/entities')) return listFails ? response(failureBody, 500) : response({items:[],total:0});
@@ -118,6 +120,19 @@ listDelay = 0;
 pagedFails = false;
 rowsMoving = 0;
 await polls(4);
+// The owner searches while healthy polls keep asking for the lists: the search's answer is shown, not replaced
+// by an automatic read started while it was pending.
+ids['entity-search'].value = 'lamp';
+await ids['entity-search'].fire('input');
+// Rows start moving once the search's read is under way (after the 250 ms typing pause).
+await new Promise(resolve => realTimeout(resolve, 300));
+rowsMoving = 1;
+await polls(10);
+assert.ok(message.textContent.includes(failureMessage), 'the search\'s failure was dropped: ' + message.textContent);
+rowsMoving = 0;
+ids['entity-search'].value = '';
+await ids['entity-search'].fire('input');
+await polls(20);
 // A hidden page stops reading, as its subscriptions do.
 document.hidden = true;
 await polls(2);

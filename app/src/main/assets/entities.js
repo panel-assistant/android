@@ -165,7 +165,7 @@
   var tables=Array.prototype.map.call(document.querySelectorAll('.entity-list'),controller);
   function loadAll(){return beginQuery({})}
   function resetAll(){return beginQuery({reset:true})}
-  function searchAll(){return beginQuery({reset:true,reveal:true})}
+  function searchAll(){return trackLists(beginQuery({reset:true,reveal:true}))}
   function issueSources(issue){var sources=Array.isArray(issue.source_locations)?issue.source_locations:(Array.isArray(issue.sources)?issue.sources:[]);if(!sources.length&&issue.source_location)sources=[issue.source_location];return sources}
   var mixedRuleCodes={"selector-broad":true,"area-broad":true,"map-dynamic-enumeration":true,"button-card-dynamic-features":true,"selector-total-budget":true};
   var unbounded={reason:'entities.issue.default-unbounded.reason',recommendation:'entities.issue.default-unbounded.recommendation'},broad={reason:'entities.issue.default-broad.reason',recommendation:'entities.issue.default-broad.recommendation'};
@@ -235,10 +235,11 @@
   // since a returning value may equal the one before the failure; while a row's menu has focus that waits
   // until focus leaves, so a choice being made is not redrawn under the pointer.
   var probing=false,probeBusy=false,probeTimer=null,unavailableSeen=false,listsStale=false,lastSync=null,lastRows=null;
-  /* Automatic refreshes share one read at a time, so a list slower than the poll answers before it is read
-     again; a change seen meanwhile reads once more when it settles. A user's search or page still supersedes. */
+  /* An automatic refresh never replaces a pending list read, its own or the owner's search, so a list slower
+     than the poll answers before it is read again; a change seen meanwhile reads once more when it settles. */
   var listsRead=null;
-  function refreshLists(){if(document.querySelector('.entity-list select:focus'))return;if(listsRead){listsStale=true;return listsRead}listsStale=false;listsRead=Promise.resolve(loadAll()).catch(function(){}).then(function(){listsRead=null;if(listsStale)refreshLists()});return listsRead}
+  function trackLists(p){var q=Promise.resolve(p).catch(function(){}).then(function(){if(listsRead!==q)return;listsRead=null;if(listsStale)refreshLists()});listsRead=q;return p}
+  function refreshLists(){if(document.querySelector('.entity-list select:focus'))return;if(listsRead){listsStale=true;return listsRead}listsStale=false;return trackLists(loadAll())}
   /* One round reads each member once. A round still waiting is not joined by another, so a list slower than the
      interval answers before it is read again; a hidden page reads nothing, as its subscriptions stop. */
   function probeAnswered(){if(!probing||probeBusy||document.hidden)return;probeBusy=true;listsStale=true;var lists=refreshLists();Promise.all([transport.request('dashboard.entities.sync'),transport.request('dashboard.entities.issues')]).then(function(rs){if(!probing)return;if(rs[0].outcome==='applied')applyStatus(rs[0].result);else statusUnavailable(rs[0]);if(rs[1].outcome==='applied')applyIssues(rs[1].result);else issuesUnavailable(rs[1])}).catch(function(){}).then(function(){return lists}).catch(function(){}).then(function(){probeBusy=false})}
