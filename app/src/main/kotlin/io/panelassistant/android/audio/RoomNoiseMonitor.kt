@@ -135,7 +135,15 @@ class RoomNoiseMonitor(
         foreground(false)
     }
 
-    private fun endGeneration() = synchronized(publishLock) {
+    private fun endGeneration() {
+        // The retired meter stops writing the baseline first, so a window it is still closing cannot move
+        // the floor the next meter carries on from. Never nested in [publishLock]: the meter holds the
+        // baseline lock only while it computes, and publishes after letting it go.
+        synchronized(publishLock) { current }?.let(baseline::release)
+        retire()
+    }
+
+    private fun retire() = synchronized(publishLock) {
         current = null
         if (published != null) published = null
         publish(null)

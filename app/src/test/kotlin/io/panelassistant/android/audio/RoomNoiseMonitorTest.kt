@@ -247,4 +247,17 @@ class RoomNoiseMonitorTest {
         assertTrue(monitor.level!! < 6)
         assertEquals(0.4f + 0.6f * monitor.level!! / 40f, monitor.speechGain(), 1e-4f)
     }
+
+    @Test fun aWindowFromTheRetiredLeaseNeverMovesTheFloorOrEndsTheHold() {
+        val loud = loudRoomWithAHold()
+        val retired = mic.leases.last().consumer
+        monitor.yieldToPage()
+        // The old capture callback was still closing a window when the page took the microphone.
+        repeat(100) { retired.onFrame(PcmFrame(ShortArray(MicrophoneSource.SAMPLES_PER_FRAME), MicrophoneSource.SAMPLE_RATE_HZ, clock)) }
+        assertNull(monitor.level)
+        monitor.resumeAfterPage()
+        second(2_000)
+        assertEquals(loud.toDouble(), monitor.level!!.toDouble(), 3.0)
+        assertEquals(1f, monitor.speechGain(), 0f)
+    }
 }

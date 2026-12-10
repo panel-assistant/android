@@ -21,8 +21,12 @@ import kotlin.math.roundToInt
  * first window as the floor, which would read a loud room as quiet (maintainer, 2026-12-09: "Yes, keep the
  * hold and the baseline").
  *
- * Not thread-safe: call from one thread (the microphone delivery thread). The baseline is updated under
- * its own lock, so a retired meter's last window and its successor's first never interleave.
+ * Only the meter that owns the baseline writes it. A meter claims the baseline when it is built, and its
+ * owner can [NoiseBaseline.release] it; the ownership check and the write happen under the baseline's lock,
+ * so once a meter is released, a window it was still closing (a retired capture callback in flight) never
+ * moves the floor or the smoothed level.
+ *
+ * Not thread-safe: call from one thread (the microphone delivery thread).
  */
 class NoiseMeter(
     private val windowMs: Int = 1_000,
@@ -34,6 +38,10 @@ class NoiseMeter(
     private val onLevel: (Int) -> Unit,
 ) {
     private val windowSamples = MicrophoneSource.SAMPLE_RATE_HZ * windowMs / 1000
+
+    init {
+        synchronized(baseline) { baseline.owner = this }
+    }
     private var sumSquares = 0.0
     private var samples = 0
     private var reported: Int? = null
@@ -68,6 +76,7 @@ class NoiseMeter(
         // dBFS of the window; 1e-10 keeps digital silence finite (-100 dBFS).
         val db = 10 * log10(max(meanSquare / (32768.0 * 32768.0), 1e-10))
         val rel = synchronized(baseline) {
+            if (baseline.owner !== this) return
             val s = baseline.smoothed?.let { it + smoothing * (db - it) } ?: db
             baseline.smoothed = s
             val f = baseline.floor?.let { if (s < it) s else it + floorRiseDbPerWindow } ?: s
@@ -86,4 +95,10 @@ class NoiseMeter(
 class NoiseBaseline {
     internal var smoothed: Double? = null
     internal var floor: Double? = null
+    internal var owner: NoiseMeter? = null
+
+    /** [meter] may no longer write this baseline; a later meter claims it when built. */
+    fun release(meter: NoiseMeter) = synchronized(this) {
+        if (owner === meter) owner = null
+    }
 }

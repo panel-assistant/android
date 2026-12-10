@@ -39,6 +39,17 @@ class NoiseMeterTest {
         assertEquals(0, fresh.level)
     }
 
+    @Test fun aReleasedMetersLastWindowLeavesTheBaselineAlone() {
+        val baseline = NoiseBaseline()
+        val retired = NoiseMeter(smoothing = 1.0, baseline = baseline, onLevel = {})
+        feed(retired, 100.0, 3)
+        baseline.release(retired)
+        feed(retired, 1.0, 2) // a capture callback still in flight after its lease was retired
+        val next = NoiseMeter(smoothing = 1.0, baseline = baseline, onLevel = {})
+        feed(next, 1000.0, 1)
+        assertEquals(20, next.level)
+    }
+
     // The panel's players on the frames' own clock, with the default 500 ms echo tail.
     private val players = PlaybackActivity(now = { t })
 
