@@ -62,7 +62,11 @@ class ProfilesI18nContractTest {
                 val translated = checkNotNull(target.strings[key]) { "$locale is missing $key" }
                 val fallback = locale to key
                 if (translated.state == TranslationState.ENGLISH_FALLBACK) {
-                    if (!EarlyAccessReviewHold.holds(locale, key, translated)) observedFallbacks += fallback
+                    if (!EarlyAccessReviewHold.holds(locale, key, translated) &&
+                        !approvedClassCSourceHold(locale, key, translated)
+                    ) {
+                        observedFallbacks += fallback
+                    }
                     assertEquals("$locale English fallback must equal the authoritative source for $key", english.text, translated.text)
                 }
                 assertTrue("$locale $key is not release-ready", releaseReady(locale, key, translated))

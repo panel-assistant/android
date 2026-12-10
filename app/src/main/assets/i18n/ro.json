@@ -4409,7 +4409,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.controls.no_separate_launcher": {
-      "text": "Panoul nu are un lansator separat. Se folosește lansatorul de administrare.",
+      "text": "Panoul nu are un lansator separat. Se folosește „Lansator de administrare”.",
       "sourceHash": "a0116188ce3a91b305615048528239170e2e9c75bac41e89dc3d0da3b369403c",
       "state": "machine-cross-checked"
     },

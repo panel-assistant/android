@@ -18,10 +18,11 @@ class UnfinishedSetupLocationTest {
         assertEquals("/setup?ha_lang=uk", location(haLang = "uk"))
         assertEquals("/setup?ha_lang=uk", location(haLang = "uk-UA"))
         assertEquals("/setup?ha_lang=zh-Hans", location(haLang = "zh-CN"))
+        assertEquals("/setup?ha_lang=sv", location(haLang = "sv-SE"))
     }
 
     @Test fun `unsupported and malformed tags are never reflected`() {
-        assertEquals("/setup", location(haLang = "sv-SE"))
+        assertEquals("/setup", location(haLang = "tr-TR"))
         assertEquals("/setup", location(haLang = "be-RU"))
         assertEquals("/setup", location(haLang = "ru\r\nSet-Cookie: x=1"))
         assertEquals("/setup", location(haLang = "ru&lang=de"))

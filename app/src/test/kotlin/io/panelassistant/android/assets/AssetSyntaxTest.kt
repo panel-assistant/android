@@ -54,13 +54,15 @@ class AssetSyntaxTest {
               cfg.reloadSchemaForHaLanguage();return requests>before;
             }
             data.selectedLanguage='"sv-SE"';
-            if(schemaUrl('de')!=='api/v1/config/schema?lang=sv-SE&ha_lang=de'||!usesHaLanguage('sv-SE'))process.exit(8);
+            if(schemaUrl('de')!=='api/v1/config/schema?lang=sv-SE&ha_lang=de'||usesHaLanguage('sv-SE'))process.exit(8);
             if(usesHaLanguage('de-DE'))process.exit(9);
-            for(const locale of ['en','de','fr','it','es','zh-Hans','nl','pl','uk','cs','pt-BR']){
+            for(const locale of ['en','de','fr','it','es','zh-Hans','nl','pl','uk','cs','pt-BR','sv','da','pt-PT','nb','ro','hu','zh-Hant','fi']){
               if(usesHaLanguage(locale)||usesHaLanguage(locale+'-Test'))process.exit(10);
             }
-            if(!usesHaLanguage('zh-Hant')||!usesHaLanguage('zz-ZZ'))process.exit(11);
-            if(!usesHaLanguage('pt')||!usesHaLanguage('pt-PT'))process.exit(12);
+            if(!usesHaLanguage('zz-ZZ'))process.exit(11);
+            for(const alias of ['pt','no','no-NO','zh-TW','zh-HK','zh-MO']){
+              if(usesHaLanguage(alias))process.exit(12);
+            }
         """.trimIndent()
         val (code, out) = Node.run("-e", script, File(dir, "configure-state.js").absolutePath)
         assertEquals("Configure language signal contract failed:\n$out", 0, code)

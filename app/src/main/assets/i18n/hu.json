@@ -4409,7 +4409,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.controls.no_separate_launcher": {
-      "text": "Ezen a panelen nincs külön kezdőképernyő. A rendszergazdai kezdőképernyő nyílik meg.",
+      "text": "Ezen a panelen nincs külön indító. Az „Adminindító” tölti be a szerepét.",
       "sourceHash": "a0116188ce3a91b305615048528239170e2e9c75bac41e89dc3d0da3b369403c",
       "state": "machine-cross-checked"
     },

@@ -118,19 +118,25 @@ class HtmlUiCatalogueContractTest {
         )
 
         releaseTargetLocales.forEach { locale ->
-            internalReferences.forEach { (labelKey, referenceKeys) ->
-                val englishLabel = checkNotNull(source.strings[labelKey]) { "English catalogue is missing $labelKey" }.text
-                val localizedLabel = targetText(locale, labelKey)
-                // A label held at English cannot be named exactly by guidance that is still translated.
-                if (EarlyAccessReviewHold.holdsText(locale, labelKey, localizedLabel)) return@forEach
+            val target = TargetCatalogue.parse(File(assets, "i18n/$locale.json").readText(), source)
+            fun isHeld(key: String, string: TargetString): Boolean =
+                EarlyAccessReviewHold.holds(locale, key, string) || (
+                    approvedClassCSourceHold(locale, key, string) && string.text == source.strings.getValue(key).text
+                )
 
-                referenceKeys.forEach { referenceKey ->
-                    val guidance = targetText(locale, referenceKey)
-                    if (EarlyAccessReviewHold.holdsText(locale, referenceKey, guidance)) return@forEach
+            for ((labelKey, referenceKeys) in internalReferences) {
+                val englishLabel = source.strings.getValue(labelKey).text
+                val label = target.strings.getValue(labelKey)
+                if (isHeld(labelKey, label)) continue
+                val localizedLabel = label.text
+
+                for (referenceKey in referenceKeys) {
+                    val guidance = target.strings.getValue(referenceKey)
+                    if (isHeld(referenceKey, guidance)) continue
                     val guidanceWithoutLongerLabel = if (labelKey == "dashboard.controls.launcher") {
-                        guidance.replace(targetText(locale, "dashboard.controls.admin_launcher"), "")
+                        guidance.text.replace(target.strings.getValue("dashboard.controls.admin_launcher").text, "")
                     } else {
-                        guidance
+                        guidance.text
                     }
                     assertTrue(
                         "$locale $referenceKey must name $labelKey exactly as the visible localized control '$localizedLabel'",

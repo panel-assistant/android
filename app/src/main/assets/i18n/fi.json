@@ -3324,7 +3324,7 @@
       "state": "english-fallback"
     },
     "dashboard.banner.auth_rejected.action": {
-      "text": "Asetukset → Home Assistant -yhteys",
+      "text": "Määritä → Home Assistant -yhteys",
       "sourceHash": "521df20fbc23f0d26403dd8d82708d66019af14cc2081330ea88e5f3854d719a",
       "state": "machine-cross-checked"
     },
@@ -3359,7 +3359,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.banner.companion_url.install_action": {
-      "text": "Korjaa Asennus-välilehdellä →",
+      "text": "Korjaa Asenna-välilehdellä →",
       "sourceHash": "d36d81e74fe3a959a745f091134741be7a6fdf8eaaa9a09835c19cd8c219b6d3",
       "state": "machine-cross-checked"
     },
@@ -3399,7 +3399,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.banner.manage_install": {
-      "text": "Hallitse Asennus-välilehdellä →",
+      "text": "Hallitse Asenna-välilehdellä →",
       "sourceHash": "3a44b8764e7cc637360c1249abf2574724b61a152b99714fd55f09cdccd6999a",
       "state": "machine-cross-checked"
     },
@@ -3444,7 +3444,7 @@
       "state": "english-fallback"
     },
     "dashboard.banner.schema_rollback.configure_action": {
-      "text": "Tarkista Asetukset-välilehdeltä →",
+      "text": "Tarkista Määritä-sivulta →",
       "sourceHash": "d8ec542d4afb557de9d173fa65c10ad47c3b9357a741084ceb548c815c8df1af",
       "state": "machine-cross-checked"
     },
@@ -4409,7 +4409,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.controls.no_separate_launcher": {
-      "text": "Paneelissa ei ole erillistä käynnistintä. Toiminto avaa ylläpitäjän käynnistimen.",
+      "text": "Paneelissa ei ole erillistä käynnistintä. Valitse ”Ylläpitäjän käynnistin”.",
       "sourceHash": "a0116188ce3a91b305615048528239170e2e9c75bac41e89dc3d0da3b369403c",
       "state": "machine-cross-checked"
     },
@@ -4724,7 +4724,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.link.edit_configure": {
-      "text": "Muokkaa Asetukset-välilehdellä",
+      "text": "Muokkaa Määritä-välilehdellä",
       "sourceHash": "d75a23f2180bbf4b16cdb8deab9099a4a9aec9709e122e21c211e080d535ca91",
       "state": "machine-cross-checked"
     },
@@ -4734,7 +4734,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.link.open_install": {
-      "text": "Avaa Asennus-välilehdellä",
+      "text": "Avaa Asenna-välilehdellä",
       "sourceHash": "f5ed36e35c39c2b351302d18126528be7471de98ed623c0018f0881a2b9426a5",
       "state": "machine-cross-checked"
     },
