@@ -261,6 +261,73 @@ class MicrophoneFanOutTest {
         lease.close()
     }
 
+    /**
+     * A converting device can hold samples from a recorder read made before the resume, and hand them over as
+     * the start of the next frame. That frame began before the resume, however late its first read call.
+     */
+    @Test
+    fun aFrameStartingWithSamplesAConvertingDeviceHeldFromBeforeTheResumeIsRefused() {
+        val chunks = LinkedBlockingQueue<ShortArray>()
+        val recorder = object : FormattedCaptureDevice {
+            override val format = RecorderFormat(source = 0, sampleRateHz = MicrophoneSource.SAMPLE_RATE_HZ, channels = 1)
+            override fun open() = true
+            override fun read(into: ShortArray, offsetSamples: Int, maxSamples: Int): Int {
+                val chunk = chunks.take()
+                if (chunk.isEmpty()) return 0
+                chunk.copyInto(into, offsetSamples)
+                return chunk.size
+            }
+            override fun stop() { chunks.offer(ShortArray(0)) }
+            override fun close() = Unit
+        }
+        val device = ConvertingCaptureDevice(recorder, CaptureDownmix.AVERAGE, warmupReads = 0)
+        // Each frame starts by taking a stamp, so the test decides when the capture thread begins the next one.
+        val stamps = LinkedBlockingQueue<Long>()
+        val waitingForStamp = java.util.concurrent.atomic.AtomicBoolean(false)
+        val fan = MicrophoneFanOut(
+            deviceFactory = { device },
+            nanoTime = {
+                waitingForStamp.set(true)
+                try { stamps.take() } finally { waitingForStamp.set(false) }
+            },
+            threadNamePrefix = "test-mic",
+            rebuildScheduler = { _, _ -> AutoCloseable {} },
+        )
+        sources.add(fan)
+        val events = CopyOnWriteArrayList<String>()
+        val consumer = object : PcmConsumer {
+            override fun onFrame(frame: PcmFrame) { events += "frame ${frame.samples.first()}..${frame.samples.last()}" }
+            override fun onDropped(count: Int) { events += "dropped $count" }
+            override fun onReset() { events += "reset" }
+            override fun onResumed() { events += "resumed" }
+        }
+        val half = MicrophoneSource.SAMPLES_PER_FRAME / 2
+        fun chunk(size: Int, value: Int) = ShortArray(size) { value.toShort() }
+        val lease = fan.lease(MicPurpose.WAKE_WORD, consumer = consumer, queueFrames = 64)
+        stamps.put(0L)
+        chunks.put(chunk(MicrophoneSource.SAMPLES_PER_FRAME, 1))
+        awaitTrue("the first frame arrives") { events.toList() == listOf("frame 1..1") }
+
+        lease.pause()
+        // Half a frame, then a whole one: the frame completes and half of the second read stays in the device.
+        stamps.put(0L)
+        chunks.put(chunk(half, 2))
+        chunks.put(chunk(MicrophoneSource.SAMPLES_PER_FRAME, 3))
+        awaitTrue("the capture thread waits to begin the next frame") { chunks.isEmpty() && waitingForStamp.get() }
+        assertEquals(half, device.heldSamples)
+        lease.resume()
+        // The next frame opens with the held half, heard before the resume, and ends with new audio.
+        stamps.put(0L)
+        chunks.put(chunk(half, 4))
+        stamps.put(0L)
+        chunks.put(chunk(MicrophoneSource.SAMPLES_PER_FRAME, 5))
+        awaitTrue("delivery restarts after the resume") { events.lastOrNull() == "frame 5..5" }
+
+        assertEquals(listOf("frame 1..1", "resumed", "frame 5..5"), events.toList())
+        stamps.put(0L)
+        lease.close()
+    }
+
     // ---- (e) holder ordering ---------------------------------------------------------------------
 
     @Test

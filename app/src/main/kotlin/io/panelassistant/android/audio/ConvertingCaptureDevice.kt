@@ -104,6 +104,8 @@ internal class ConvertingCaptureDevice(
         }
     }
 
+    override val heldSamples: Int get() = outEnd - outStart
+
     override fun stop() = inner.stop()
 
     override fun close() = inner.close()
