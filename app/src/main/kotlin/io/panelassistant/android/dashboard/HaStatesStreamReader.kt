@@ -59,31 +59,102 @@ internal fun readHaStates(
 ): List<EntityCatalogStore.StateRow> {
     val bounded = DeadlineBoundedInputStream(input, limits.maxBytes, limits.deadlineMs, nanoTime)
     return StreamingJsonReader(InputStreamReader(bounded, Charsets.UTF_8)).use { reader ->
-        buildList {
-            var rows = 0
-            reader.beginArray()
-            while (reader.hasNext()) {
-                check(rows < limits.maxRows) { "states response exceeds ${limits.maxRows} rows" }
-                rows++
-                var entityId = ""
-                var state = ""
-                var friendlyName = ""
-                reader.beginObject()
-                while (reader.hasNext()) when (reader.nextName()) {
-                    "entity_id" -> entityId = reader.readBoundedScalar(limits.maxEntityIdChars, "entity_id")
-                    "state" -> state = reader.readBoundedScalar(limits.maxStateChars, "state")
-                    "attributes" -> friendlyName = reader.readFriendlyName(limits.maxFriendlyNameChars)
-                    else -> reader.skipValue()
-                }
-                reader.endObject()
-                validateHaStateRow(entityId, state, rows, limits, friendlyName)?.let(::add)
-                if (rows % HA_STATES_PROGRESS_STRIDE == 0) onProgress(rows)
-            }
-            reader.endArray()
-            onProgress(rows)
-            reader.requireEndDocument()
-        }
+        reader.readStateRows(limits, onProgress).also { reader.requireEndDocument() }
     }
+}
+
+/** Home Assistant answered a `get_states` command with `success: false`. */
+internal class HaStatesCommandFailed(val code: String, message: String) : IllegalStateException(message)
+
+/**
+ * The WebSocket `get_states` reply, `{"id":…,"type":"result","success":…,"result":[…]}`, read with the same
+ * streaming projection and bounds as `/api/states`: the reply's attribute payloads are skipped, never
+ * hydrated. Returns null for a frame that is not the reply to [expectedId], so the caller can wait for the
+ * next one.
+ */
+internal fun readHaStatesReply(
+    input: InputStream,
+    expectedId: Int,
+    limits: HaStatesReadLimits = HaStatesReadLimits(),
+    nanoTime: () -> Long = System::nanoTime,
+    onProgress: (Int) -> Unit = {},
+): List<EntityCatalogStore.StateRow>? {
+    val bounded = DeadlineBoundedInputStream(input, limits.maxBytes, limits.deadlineMs, nanoTime)
+    return StreamingJsonReader(InputStreamReader(bounded, Charsets.UTF_8)).use { reader ->
+        var id: String? = null
+        var type = ""
+        var success: Boolean? = null
+        var rows: List<EntityCatalogStore.StateRow>? = null
+        var errorCode = ""
+        var errorMessage = ""
+        reader.beginObject()
+        while (reader.hasNext()) {
+            val name = reader.nextName()
+            // A frame for another command can be any size; stop reading it as soon as it is known not to be ours.
+            if (name == "id") {
+                id = reader.readBoundedScalar(MAX_REPLY_SCALAR_CHARS, "id")
+                if (id != expectedId.toString()) return@use null
+                continue
+            }
+            when (name) {
+                "type" -> {
+                    type = reader.readBoundedScalar(MAX_REPLY_SCALAR_CHARS, "type")
+                    if (type != "result") return@use null
+                }
+                "success" -> success = reader.peek() == StreamJsonToken.BOOLEAN && reader.nextBoolean()
+                "result" -> if (reader.peek() == StreamJsonToken.BEGIN_ARRAY) {
+                    rows = reader.readStateRows(limits, onProgress)
+                } else reader.skipValue()
+                "error" -> if (reader.peek() == StreamJsonToken.BEGIN_OBJECT) {
+                    reader.beginObject()
+                    while (reader.hasNext()) when (reader.nextName()) {
+                        "code" -> errorCode = reader.readBoundedScalar(MAX_REPLY_SCALAR_CHARS, "error code")
+                        "message" -> errorMessage = reader.readBoundedScalar(MAX_REPLY_ERROR_CHARS, "error message")
+                        else -> reader.skipValue()
+                    }
+                    reader.endObject()
+                } else reader.skipValue()
+                else -> reader.skipValue()
+            }
+        }
+        reader.endObject()
+        reader.requireEndDocument()
+        if (id != expectedId.toString() || type != "result") return@use null
+        if (success != true) {
+            throw HaStatesCommandFailed(errorCode, errorMessage.ifBlank { errorCode.ifBlank { "no error message" } })
+        }
+        rows ?: error("get_states reply carried no result list")
+    }
+}
+
+private const val MAX_REPLY_SCALAR_CHARS = 64
+private const val MAX_REPLY_ERROR_CHARS = 300
+
+private fun StreamingJsonReader.readStateRows(
+    limits: HaStatesReadLimits,
+    onProgress: (Int) -> Unit,
+): List<EntityCatalogStore.StateRow> = buildList {
+    var rows = 0
+    beginArray()
+    while (hasNext()) {
+        check(rows < limits.maxRows) { "states response exceeds ${limits.maxRows} rows" }
+        rows++
+        var entityId = ""
+        var state = ""
+        var friendlyName = ""
+        beginObject()
+        while (hasNext()) when (nextName()) {
+            "entity_id" -> entityId = readBoundedScalar(limits.maxEntityIdChars, "entity_id")
+            "state" -> state = readBoundedScalar(limits.maxStateChars, "state")
+            "attributes" -> friendlyName = readFriendlyName(limits.maxFriendlyNameChars)
+            else -> skipValue()
+        }
+        endObject()
+        validateHaStateRow(entityId, state, rows, limits, friendlyName)?.let(::add)
+        if (rows % HA_STATES_PROGRESS_STRIDE == 0) onProgress(rows)
+    }
+    endArray()
+    onProgress(rows)
 }
 
 internal fun validateHaStateRow(
