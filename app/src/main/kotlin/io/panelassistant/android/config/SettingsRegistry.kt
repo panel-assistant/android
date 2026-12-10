@@ -991,7 +991,7 @@ object SettingsRegistry {
             tier = Tier.BASIC, summary = "Stop all listening: the voice assistant, the camera's room audio and dashboard pages.",
             label = "Microphone mute", default = "false", scope = Scope.DEVICE,
             liveApply = true,
-            help = "While on, the panel's microphone is closed: the wake word and Assist stop listening, camera streams carry no sound and dashboard pages, such as an intercom card, hear silence. A call on a dashboard stays connected and you can unmute at any time. Android's own microphone mute, where a panel has one, is separate.",
+            help = "While on, the wake word and Assist stop listening and camera streams carry no sound. A call on a dashboard, such as an intercom card, stays connected but sends only silence, so Android may still show the microphone in use; you can unmute at any time. Android's own microphone mute, where a panel has one, is separate.",
             availableWhen = { it.microphone.offered },
             haExposedByDefault = true,
             ha = haEntity("switch", "microphone_mute") {

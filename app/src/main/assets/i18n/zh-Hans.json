@@ -10734,8 +10734,8 @@
       "state": "machine-cross-checked"
     },
     "settings.microphone_mute.help": {
-      "text": "While on, the panel's microphone is closed: the wake word and Assist stop listening, camera streams carry no sound and dashboard pages, such as an intercom card, hear silence. A call on a dashboard stays connected and you can unmute at any time. Android's own microphone mute, where a panel has one, is separate.",
-      "sourceHash": "e24e07d744afb1eab07c40a0883f71f252c08e9cdf0e2471a425ae46fb75bc2c",
+      "text": "While on, the wake word and Assist stop listening and camera streams carry no sound. A call on a dashboard, such as an intercom card, stays connected but sends only silence, so Android may still show the microphone in use; you can unmute at any time. Android's own microphone mute, where a panel has one, is separate.",
+      "sourceHash": "8b1783c70dfe61fa13cbf6c3760df062cecd2e5ec913e97aa98a1c8cfdb296b7",
       "state": "english-fallback"
     },
     "settings.microphone_mute.label": {
