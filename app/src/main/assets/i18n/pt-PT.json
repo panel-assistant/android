@@ -10808,6 +10808,36 @@
       "sourceHash": "0853c48982725c3ca3cd938cf0d637ddcde721f725b0d344a6d601989e00e89f",
       "state": "machine-cross-checked"
     },
+    "settings.adaptive_volume.help": {
+      "text": "Uses the room noise sensor to set the volume of the assistant's replies and announcements: softer in a quiet room, up to the panel volume in a noisy one. Music and other media stay at the panel volume.\n\nChanging the panel volume by hand holds it until the room gets noticeably louder or quieter. Needs the room noise sensor on.",
+      "sourceHash": "ffb6e8c980c8cb053b49e473bbc8c6bc26c6ce7d8346558d627ee4391c664a7b",
+      "state": "english-fallback"
+    },
+    "settings.adaptive_volume.label": {
+      "text": "Adaptive voice volume",
+      "sourceHash": "9c1ddaa306738cfde61a3d40e9b132effbae6070dd8b00bd5adf724344960beb",
+      "state": "english-fallback"
+    },
+    "settings.adaptive_volume.summary": {
+      "text": "Speak replies and announcements more softly in a quiet room.",
+      "sourceHash": "16651b9610663fde38ff317f33229dd197272227407a8cef38503353da4f1d30",
+      "state": "english-fallback"
+    },
+    "settings.adaptive_volume_quiet_percent.help": {
+      "text": "How loud replies and announcements are in a quiet room, as a percentage of the panel volume. They rise to the full panel volume as the room gets louder.",
+      "sourceHash": "91b2ffaf1ba14ff597c81b439032a7fa68ef75b2c1ce84e51fa8e04bad7db648",
+      "state": "english-fallback"
+    },
+    "settings.adaptive_volume_quiet_percent.label": {
+      "text": "Adaptive volume in a quiet room (%)",
+      "sourceHash": "5b8f89d5b8f90e9de59dcdbac8ef9a786a549f138c028bd9559275be775df9ee",
+      "state": "english-fallback"
+    },
+    "settings.adaptive_volume_quiet_percent.summary": {
+      "text": "Reply volume in a quiet room, as a share of the panel volume.",
+      "sourceHash": "1717234bce801923ed5a2436fec7f47c832394e10bc6b831e3bf61655e1ecb7d",
+      "state": "english-fallback"
+    },
     "settings.adb_keep_off.help": {
       "text": "**Opcional:** o Panel Assistant usa a sua própria ligação ao Home Assistant e não precisa de ADB neste painel. Deixe esta opção desativada se usar ADB, por exemplo através de ADB pela rede.\n\n**O que faz:** o Panel Assistant fecha o ADB, pela rede e por USB, independentemente do que o abriu, e mantém-no fechado. Só o pode fazer enquanto o painel estiver ligado ao Home Assistant. Por isso, o ADB pode ficar aberto durante algum tempo, por exemplo após um reinício. A opção ADB pela rede indica quando o ADB está aberto.\n\n**Porquê ativar:** o ADB pode permitir a qualquer pessoa na sua rede controlar totalmente o painel, muitas vezes sem palavra-passe.\n\n**Com ADB pela rede:** ativar o ADB pela rede desativa esta opção. Ativar esta opção desativa o ADB pela rede.\n\n**Ao desativar:** se a opção Manter o ADB desligado o mantinha fechado, o ADB volta a abrir e aparece como ativo em ADB pela rede. Desative o ADB pela rede para o fechar.",
       "sourceHash": "a165d2093ed6b1be22ce4968031d6b5212568b31df25eb73f8193160e3214040",
@@ -11717,6 +11747,36 @@
       "text": "Mantém o ecrã ligado enquanto uma luz da divisão estiver ligada.",
       "sourceHash": "57cae22f285702e68ee655da4fc8c6d9ae56ae706ccc1204d72c63eff3957b3a",
       "state": "machine-cross-checked"
+    },
+    "settings.room_noise_level.help": {
+      "text": "Decibels above this panel's own quiet level. Reported only while the Room noise sensor setting is on.",
+      "sourceHash": "fd9a08a5b7633b7ff658b1fdb36031147cda1d44f9efe336774c79cce0db4666",
+      "state": "english-fallback"
+    },
+    "settings.room_noise_level.label": {
+      "text": "Room noise level",
+      "sourceHash": "f75786f7484899b2c7168d496cf9de951d5a95a187374b3b5f6785483d2873aa",
+      "state": "english-fallback"
+    },
+    "settings.room_noise_level.summary": {
+      "text": "How loud the room is, above this panel's quiet level.",
+      "sourceHash": "a4a64caf719e33b02a107c2712619de86c440021dc70f5ac84e2a80e6584422e",
+      "state": "english-fallback"
+    },
+    "settings.room_noise_sensor.help": {
+      "text": "Measures how loud the room is, in decibels above this panel's own quiet level, and reports the number to Home Assistant.\n\nOnly the number leaves the panel: no sound is recorded or sent. When voice is off, turning this on opens the microphone for the measurement alone. The panel's own replies and announcements are left out of the reading.",
+      "sourceHash": "9b0a0430525d3b7ae5e3c222d2eb5b3485f41b0b51e61e78f26c152502067524",
+      "state": "english-fallback"
+    },
+    "settings.room_noise_sensor.label": {
+      "text": "Room noise sensor",
+      "sourceHash": "4e741024c9b091f60c1358ab12a04bfe36aa2089978cf4ee13badab064eb6a68",
+      "state": "english-fallback"
+    },
+    "settings.room_noise_sensor.summary": {
+      "text": "Report how loud the room is to Home Assistant.",
+      "sourceHash": "9e5c6111ac0af70e23e83f34e8f907a8a138207b67fb3432ee4d6cb878b67cc5",
+      "state": "english-fallback"
     },
     "settings.room_temp.help": {
       "text": "Temperatura do ar na divisão, medida por um sensor de clima compatível do painel, com a correção de calibração aplicada.",
