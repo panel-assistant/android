@@ -162,13 +162,18 @@ class WakeWordDetector(
      * the first frame after the turn: the loop owners saw after a reply or a "could not be understood".
      * Reset each scorer and clear its window. No warm-up follows: measured on all four bundled models, a
      * reset scorer's window mean stays below 0.03 on silence and noise, while a warm-up would miss a phrase
-     * said as the reply ends. The cooldown keeps running in capture time from the hit.
+     * said as the reply ends. The cooldown keeps running in capture time from the hit. The speech check
+     * restarts too, so speech heard before the turn cannot let noise after it through, and an approach held
+     * before the turn is forgotten rather than logged.
      */
     override fun onResumed() {
+        speech?.reset()
         for (slot in slots) {
             slot.model.scorer.reset()
             slot.clearWindow()
             slot.approachPeak = 0f
+            slot.heldPeak = 0f
+            slot.heldSpeech = 0f
         }
     }
 
