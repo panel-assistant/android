@@ -40,6 +40,13 @@ interface PcmCaptureDevice {
      * platform on every call. Null when the device cannot say, or is not open.
      */
     fun describe(): ActiveCapture? = null
+
+    /**
+     * Samples an earlier [read] produced and this device still holds for the next one, as a device that converts
+     * whole recorder reads may; the next [read] returns them before reading anything new. Read only by the
+     * capture thread, between reads.
+     */
+    val heldSamples: Int get() = 0
 }
 
 /**
@@ -201,7 +208,8 @@ class MicrophoneFanOut(
      * Numbers each frame as its capture starts, across generations. A lease resumed while a frame was being
      * read refuses that frame: part of it was heard before the resume.
      */
-    private val framesStarted = java.util.concurrent.atomic.AtomicLong()
+    /** Counts the capture thread's calls to [PcmCaptureDevice.read], each counted as it starts. */
+    private val readsStarted = java.util.concurrent.atomic.AtomicLong()
 
     /** Threads started by the default [scheduler]; each removes itself as it exits. */
     private val timerThreads = CopyOnWriteArrayList<Thread>()
@@ -361,10 +369,12 @@ class MicrophoneFanOut(
                 // threads copy it for their own consumer, so nothing else is allocated here.
                 val samples = ShortArray(MicrophoneSource.SAMPLES_PER_FRAME)
                 val timestampNs = nanoTime()
-                val number = framesStarted.incrementAndGet()
+                // The read this frame's first sample comes from: one still held by the device, or the next.
+                val number = if (device.heldSamples > 0) readsStarted.get() else readsStarted.get() + 1
                 var filled = 0
                 var ended = false
                 while (filled < MicrophoneSource.SAMPLES_PER_FRAME) {
+                    readsStarted.incrementAndGet()
                     val read = device.read(samples, filled, MicrophoneSource.SAMPLES_PER_FRAME - filled)
                     if (read < 0) {
                         failedReads += 1
@@ -542,7 +552,7 @@ class MicrophoneFanOut(
         private var pendingReset = false
         private var pendingResume = false
 
-        /** Frames numbered up to this one began before the last resume, so they are refused. */
+        /** Frames whose first sample comes from a read numbered up to this one began before the last resume. */
         private var startedBeforeResume = 0L
 
         /** Counts pauses; a frame taken for delivery before a pause is not delivered after it. */
@@ -656,7 +666,7 @@ class MicrophoneFanOut(
                 // Before the lease takes frames again, so its first frame after the pause brings onResumed.
                 synchronized(queueLock) {
                     pendingResume = true
-                    startedBeforeResume = framesStarted.get()
+                    startedBeforeResume = readsStarted.get()
                 }
                 paused = false
                 ensureCaptureStartedLocked()
