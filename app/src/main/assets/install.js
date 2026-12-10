@@ -821,7 +821,7 @@
     var input = document.getElementById('rs-file');
     var pw = (document.getElementById('rs-pw') || {}).value || '';
     if (!input || input.files[0] !== selection.file || pw !== selection.passphrase) { invalidateRestorePreview(); return; }
-    if (!confirm(t('install.backup.dynamic.restore_confirm', 'Restore overwrites this panel\'s config and Home Assistant Companion login. Continue?'))) return;
+    if (!confirm(t('install.backup.dynamic.restore_confirm', 'Restore overwrites this panel\'s config and, if included in the backup, Home Assistant Companion data. Continue?'))) return;
     btn.disabled = true; bkMsg(t('install.backup.dynamic.restoring', 'Restoring…'));
     approved('restore', { passphrase: selection.passphrase, blob: selection.file }, bkMsg).then(function (d) {
         if (d.status === 'busy') { bkMsg(t('install.progress.operation_busy', 'Another operation is running — try again shortly.')); btn.disabled = false; return; }

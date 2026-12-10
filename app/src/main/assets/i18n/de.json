@@ -6589,8 +6589,8 @@
       "state": "machine-cross-checked"
     },
     "install.backup.dynamic.restore_confirm": {
-      "text": "Die Wiederherstellung überschreibt die Konfiguration und Home Assistant Companion-Anmeldung dieses Panels. Fortfahren?",
-      "sourceHash": "32087960356ef1d2c9018eaa9b545af85eeb57391006937a001b622259587b55",
+      "text": "Die Wiederherstellung ersetzt die Panelkonfiguration und mitgesicherte Daten von Home Assistant Companion. Fortfahren?",
+      "sourceHash": "51cd669f148629092c1e2367d78edf576e4abda076e1b45d0b55375df02fc838",
       "state": "machine-cross-checked"
     },
     "install.backup.dynamic.restore_now": {
@@ -6654,8 +6654,8 @@
       "text": "überschreibt die Konfiguration dieses Panels. Vor der Anwendung wird eine Vorschau des Paketinhalts angezeigt."
     },
     "install.backup.restore.description.with_companion": {
-      "text": "überschreibt die Konfiguration dieses Panels und ersetzt die Home Assistant Companion-Anmeldung (die App wird zwangsweise beendet). Vor der Anwendung wird eine Vorschau des Paketinhalts angezeigt.",
-      "sourceHash": "d57478b5b49f20ad34c70ad93e5db324a46c1ac558299ea2762ab4b7d9b74975",
+      "text": "überschreibt die Konfiguration dieses Panels. Enthält die Sicherung Daten von Home Assistant Companion, wird die App bei der Wiederherstellung zwangsweise beendet und diese Daten werden ersetzt. Vor dem Anwenden wird eine Vorschau der Sicherung angezeigt.",
+      "sourceHash": "1e51fb7d56b2869ce56735c77212548484c9d0dc5793e0c22b6fc10ca77e8f16",
       "state": "machine-cross-checked"
     },
     "install.backup.restore.passphrase_placeholder": {

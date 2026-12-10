@@ -6039,8 +6039,8 @@
    "state": "machine-cross-checked"
   },
   "install.backup.dynamic.restore_confirm": {
-   "text": "Przywrócenie nadpisze konfigurację tego panelu i dane logowania do aplikacji Home Assistant Companion. Kontynuować?",
-   "sourceHash": "32087960356ef1d2c9018eaa9b545af85eeb57391006937a001b622259587b55",
+   "text": "Przywracanie nadpisze konfigurację panelu i dane z Home Assistant Companion, jeśli są w kopii zapasowej. Kontynuować?",
+   "sourceHash": "51cd669f148629092c1e2367d78edf576e4abda076e1b45d0b55375df02fc838",
    "state": "machine-cross-checked"
   },
   "install.backup.dynamic.restore_now": {
@@ -11614,8 +11614,8 @@
    "state": "machine-cross-checked"
   },
   "install.backup.restore.description.with_companion": {
-   "text": "nadpisuje konfigurację tego panelu i przepisuje dane logowania Home Assistant Companion (wymusza jego zatrzymanie) — przed zastosowaniem zobaczysz podgląd zawartości pakietu.",
-   "sourceHash": "d57478b5b49f20ad34c70ad93e5db324a46c1ac558299ea2762ab4b7d9b74975",
+   "text": "nadpisuje konfigurację tego panelu. Jeśli kopia zapasowa zawiera dane aplikacji Home Assistant Companion, przywracanie wymusi zatrzymanie aplikacji i zastąpi te dane. Przed przywróceniem zobaczysz podgląd zawartości kopii.",
+   "sourceHash": "1e51fb7d56b2869ce56735c77212548484c9d0dc5793e0c22b6fc10ca77e8f16",
    "state": "machine-cross-checked"
   },
   "install.backup.restore.passphrase_placeholder": {

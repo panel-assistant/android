@@ -6579,8 +6579,8 @@
       "state": "machine-cross-checked"
     },
     "install.backup.dynamic.restore_confirm": {
-      "text": "A restauração sobrescreve as configurações deste painel e o login do Home Assistant Companion. Continuar?",
-      "sourceHash": "32087960356ef1d2c9018eaa9b545af85eeb57391006937a001b622259587b55",
+      "text": "A restauração sobrescreve a configuração do painel e os dados do Home Assistant Companion se estiverem no backup. Continuar?",
+      "sourceHash": "51cd669f148629092c1e2367d78edf576e4abda076e1b45d0b55375df02fc838",
       "state": "machine-cross-checked"
     },
     "install.backup.dynamic.restore_now": {
@@ -6644,8 +6644,8 @@
       "state": "machine-cross-checked"
     },
     "install.backup.restore.description.with_companion": {
-      "text": "sobrescreve as configurações deste painel e regrava o login do Home Assistant Companion (força sua parada) — você verá uma prévia do conteúdo do pacote antes de aplicá-lo.",
-      "sourceHash": "d57478b5b49f20ad34c70ad93e5db324a46c1ac558299ea2762ab4b7d9b74975",
+      "text": "sobrescreve as configurações deste painel. Se o backup contiver dados do Home Assistant Companion, a restauração força a parada do aplicativo e substitui esses dados. Você verá uma prévia antes de aplicar o backup.",
+      "sourceHash": "1e51fb7d56b2869ce56735c77212548484c9d0dc5793e0c22b6fc10ca77e8f16",
       "state": "machine-cross-checked"
     },
     "install.backup.restore.passphrase_placeholder": {

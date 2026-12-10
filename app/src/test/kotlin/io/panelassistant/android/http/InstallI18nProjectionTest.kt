@@ -55,6 +55,18 @@ class InstallI18nProjectionTest {
         assertEquals("rollback_failed", closedWireToken(payload, fallbackKey, "rollback_failed"))
     }
 
+    @Test fun `Companion-capable backup card explains when app data is replaced`() {
+        val strings = loader.strings("en")
+        val withCompanion = backupCardHtml(companionHelper = true, companionInstalled = true, strings = strings)
+        assertTrue(withCompanion.contains("If the backup includes Home Assistant Companion data"))
+        assertTrue(withCompanion.contains("force-stops the app and replaces that data"))
+        assertTrue(withCompanion.contains("a preview before applying the backup"))
+
+        val configOnly = backupCardHtml(companionHelper = false, companionInstalled = true, strings = strings)
+        assertTrue(configOnly.contains("overwrites this panel's config"))
+        assertFalse(configOnly.contains("force-stops the app"))
+    }
+
     @Test fun `unrelated browser projections retain their compact payload`() {
         val payload = JSONObject(browserI18nPayload(loader.strings("de"), setOf("shell.")))
 

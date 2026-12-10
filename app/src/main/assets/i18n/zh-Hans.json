@@ -6564,8 +6564,8 @@
       "text": "请求失败"
     },
     "install.backup.dynamic.restore_confirm": {
-      "text": "恢复操作将覆盖此面板的配置和 Home Assistant 配套应用登录。是否继续？",
-      "sourceHash": "32087960356ef1d2c9018eaa9b545af85eeb57391006937a001b622259587b55",
+      "text": "恢复将覆盖此面板的配置。如果备份中含有 Home Assistant 配套应用的数据，也会覆盖该应用的数据。是否继续？",
+      "sourceHash": "51cd669f148629092c1e2367d78edf576e4abda076e1b45d0b55375df02fc838",
       "state": "machine-cross-checked"
     },
     "install.backup.dynamic.restore_now": {
@@ -6629,8 +6629,8 @@
       "text": "将覆盖此面板的配置——应用前会先显示包内容的预览。"
     },
     "install.backup.restore.description.with_companion": {
-      "text": "将覆盖此面板的配置并重写 Home Assistant 配套应用登录信息（会强制停止该应用）——应用前会先显示包内容的预览。",
-      "sourceHash": "d57478b5b49f20ad34c70ad93e5db324a46c1ac558299ea2762ab4b7d9b74975",
+      "text": "会覆盖此面板的配置。如果备份中包含 Home Assistant 配套应用的数据，恢复时会强制停止该应用并替换这些数据。应用备份前会显示内容预览。",
+      "sourceHash": "1e51fb7d56b2869ce56735c77212548484c9d0dc5793e0c22b6fc10ca77e8f16",
       "state": "machine-cross-checked"
     },
     "install.backup.restore.passphrase_placeholder": {

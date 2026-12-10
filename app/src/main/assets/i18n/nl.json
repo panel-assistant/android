@@ -6039,8 +6039,8 @@
    "state": "machine-cross-checked"
   },
   "install.backup.dynamic.restore_confirm": {
-   "text": "Herstellen overschrijft de configuratie van dit paneel en de Home Assistant Companion-inloggegevens. Doorgaan?",
-   "sourceHash": "32087960356ef1d2c9018eaa9b545af85eeb57391006937a001b622259587b55",
+   "text": "Herstel overschrijft de paneelconfiguratie en de gegevens van Home Assistant Companion als die in de back-up staan. Doorgaan?",
+   "sourceHash": "51cd669f148629092c1e2367d78edf576e4abda076e1b45d0b55375df02fc838",
    "state": "machine-cross-checked"
   },
   "install.backup.dynamic.restore_now": {
@@ -11614,8 +11614,8 @@
    "state": "machine-cross-checked"
   },
   "install.backup.restore.description.with_companion": {
-   "text": "overschrijft de configuratie van dit paneel en herschrijft de inloggegevens van Home Assistant Companion (stopt de app geforceerd) — je ziet een voorbeeld van de inhoud van de bundel voordat deze wordt toegepast.",
-   "sourceHash": "d57478b5b49f20ad34c70ad93e5db324a46c1ac558299ea2762ab4b7d9b74975",
+   "text": "overschrijft de configuratie van dit paneel. Als de back-up gegevens van Home Assistant Companion bevat, wordt de app bij het herstellen geforceerd gestopt en worden die gegevens vervangen. Je ziet een voorbeeld voordat je de back-up terugzet.",
+   "sourceHash": "1e51fb7d56b2869ce56735c77212548484c9d0dc5793e0c22b6fc10ca77e8f16",
    "state": "machine-cross-checked"
   },
   "install.backup.restore.passphrase_placeholder": {

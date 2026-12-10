@@ -6589,8 +6589,8 @@
       "text": "richiesta non riuscita"
     },
     "install.backup.dynamic.restore_confirm": {
-      "text": "Il ripristino sovrascrive la configurazione e l’accesso a Home Assistant Companion di questo pannello. Continuare?",
-      "sourceHash": "32087960356ef1d2c9018eaa9b545af85eeb57391006937a001b622259587b55",
+      "text": "Il ripristino sovrascrive le impostazioni del pannello e i dati di Home Assistant Companion inclusi nel backup. Continuare?",
+      "sourceHash": "51cd669f148629092c1e2367d78edf576e4abda076e1b45d0b55375df02fc838",
       "state": "machine-cross-checked"
     },
     "install.backup.dynamic.restore_now": {
@@ -6654,8 +6654,8 @@
       "text": "sovrascrive la configurazione di questo pannello; prima dell’applicazione vedrai un’anteprima del contenuto del pacchetto."
     },
     "install.backup.restore.description.with_companion": {
-      "text": "sovrascrive la configurazione del pannello e riscrive l’accesso di Home Assistant Companion (arrestandola forzatamente); prima dell’applicazione vedrai un’anteprima del contenuto del pacchetto.",
-      "sourceHash": "d57478b5b49f20ad34c70ad93e5db324a46c1ac558299ea2762ab4b7d9b74975",
+      "text": "sovrascrive la configurazione del pannello. Se il backup include dati di Home Assistant Companion, il ripristino arresta forzatamente l’app e sostituisce quei dati. Vedrai un’anteprima prima di applicare il backup.",
+      "sourceHash": "1e51fb7d56b2869ce56735c77212548484c9d0dc5793e0c22b6fc10ca77e8f16",
       "state": "machine-cross-checked"
     },
     "install.backup.restore.passphrase_placeholder": {

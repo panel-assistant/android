@@ -19604,8 +19604,8 @@
       "hardMaxChars": 40
     },
     "install.backup.dynamic.restore_confirm": {
-      "text": "Restore overwrites this panel's config and Home Assistant Companion login. Continue?",
-      "sourceHash": "32087960356ef1d2c9018eaa9b545af85eeb57391006937a001b622259587b55",
+      "text": "Restore overwrites this panel's config and, if included in the backup, Home Assistant Companion data. Continue?",
+      "sourceHash": "51cd669f148629092c1e2367d78edf576e4abda076e1b45d0b55375df02fc838",
       "surface": "install",
       "context": "Install operation result shown to the panel administrator.",
       "risk": "consequential",
@@ -19779,8 +19779,8 @@
       "hardMaxChars": 388
     },
     "install.backup.restore.description.with_companion": {
-      "text": "overwrites this panel's config and rewrites the Home Assistant Companion login (force-stops it) — you'll see a preview of the bundle's contents before it applies.",
-      "sourceHash": "d57478b5b49f20ad34c70ad93e5db324a46c1ac558299ea2762ab4b7d9b74975",
+      "text": "overwrites this panel's config. If the backup includes Home Assistant Companion data, restore force-stops the app and replaces that data. You'll see a preview before applying the backup.",
+      "sourceHash": "1e51fb7d56b2869ce56735c77212548484c9d0dc5793e0c22b6fc10ca77e8f16",
       "surface": "install",
       "context": "Static panel administration interface copy.",
       "risk": "consequential",

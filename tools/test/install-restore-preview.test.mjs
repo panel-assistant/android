@@ -6,11 +6,11 @@ import { i18nBridge } from './fixtures/i18n-bridge.mjs';
 
 // An optional asset path lets the maintained asset mutation driver exercise this same UI contract.
 const asset = process.argv[2] || fileURLToPath(new URL('../../app/src/main/assets/install.js', import.meta.url));
-async function rig(t, engine) {
+async function rig(t, engine, onDialog = dialog => dialog.accept()) {
   const browser = await (engine === 'WebKit' ? webkit.launch({ headless: true }) : chromium.launch({ executablePath: process.env.CHROME || '/usr/bin/chromium', headless: true }));
   t.after(() => browser.close());
   const page = await browser.newPage();
-  page.on('dialog', dialog => dialog.accept());
+  page.on('dialog', onDialog);
   await page.setContent('<html lang="en"><head>' + i18nBridge({}) + '</head><body><input type="file" id="rs-file" onchange="restorePick(this)"><input id="rs-pw" value="first secret"><div id="rs-preview"></div><p id="bk-msg"></p></body></html>');
   await page.evaluate(() => {
     window.CardColumnAlignment = { attach: () => () => {} };
@@ -45,6 +45,33 @@ async function rig(t, engine) {
 }
 const preview = name => ({ ok: true, panel_id: 'Preview ' + name, config_keys: 10, companion_files: 0 });
 for (const engine of ['Chromium', 'WebKit']) {
+  test(`restore explains the optional Companion replacement and respects cancellation in ${engine}`, async t => {
+    const warnings = [];
+    let accept = false;
+    const ui = await rig(t, engine, dialog => {
+      warnings.push(dialog.message());
+      return accept ? dialog.accept() : dialog.dismiss();
+    });
+    const withoutCompanion = preview('config');
+    const withCompanion = { ...preview('login'), companion_files: 2, companion_pkg: 'io.homeassistant.companion.android' };
+    const applied = [];
+    for (const [index, result] of [withoutCompanion, withCompanion].entries()) {
+      const name = index === 0 ? 'config' : 'login';
+      const companion = ui.page.locator('#rs-preview tr').filter({ hasText: 'Home Assistant Companion login' });
+      await ui.pick(name);
+      await ui.settle(index, result);
+      assert.equal(await companion.locator('td').textContent(), index === 0 ? 'none' : result.companion_pkg + ' (2 files)');
+      accept = false;
+      await ui.confirm();
+      assert.equal(warnings.length, 2 * index + 1, 'the restore button must open the confirmation');
+      assert.match(warnings.at(-1), /overwrites this panel's config and, if included in the backup, Home Assistant Companion data/);
+      assert.deepEqual(await ui.submitted(), applied, 'dismissing the confirmation must not apply the backup');
+      accept = true;
+      await ui.confirm();
+      applied.push({ file: name + '.hpb', bytes: 'backup ' + name, passphrase: 'first secret' });
+      assert.deepEqual(await ui.submitted(), applied);
+    }
+  });
   test(`restore reverse completion binds the displayed backup and password in ${engine}`, async t => {
     const ui = await rig(t, engine);
     await ui.pick('A');

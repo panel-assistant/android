@@ -6589,8 +6589,8 @@
       "state": "machine-cross-checked"
     },
     "install.backup.dynamic.restore_confirm": {
-      "text": "La restauration écrase la configuration et la connexion Home Assistant Companion de ce panneau. Continuer ?",
-      "sourceHash": "32087960356ef1d2c9018eaa9b545af85eeb57391006937a001b622259587b55",
+      "text": "Les réglages du panneau et, si la sauvegarde en contient, les données de Home Assistant Companion seront écrasés. Continuer ?",
+      "sourceHash": "51cd669f148629092c1e2367d78edf576e4abda076e1b45d0b55375df02fc838",
       "state": "machine-cross-checked"
     },
     "install.backup.dynamic.restore_now": {
@@ -6654,8 +6654,8 @@
       "text": "remplace la configuration de ce panneau ; vous verrez un aperçu du contenu du paquet avant son application."
     },
     "install.backup.restore.description.with_companion": {
-      "text": "remplace la configuration de ce panneau et réécrit la connexion à Home Assistant Companion (dont l’arrêt est forcé) ; vous verrez un aperçu du contenu du paquet avant son application.",
-      "sourceHash": "d57478b5b49f20ad34c70ad93e5db324a46c1ac558299ea2762ab4b7d9b74975",
+      "text": "écrase la configuration de ce panneau. Si la sauvegarde contient des données de Home Assistant Companion, la restauration force l’arrêt de l’application et remplace ces données. Vous verrez un aperçu avant d’appliquer la sauvegarde.",
+      "sourceHash": "1e51fb7d56b2869ce56735c77212548484c9d0dc5793e0c22b6fc10ca77e8f16",
       "state": "machine-cross-checked"
     },
     "install.backup.restore.passphrase_placeholder": {

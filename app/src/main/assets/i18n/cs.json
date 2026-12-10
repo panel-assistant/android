@@ -6569,8 +6569,8 @@
       "state": "machine-cross-checked"
     },
     "install.backup.dynamic.restore_confirm": {
-      "text": "Obnovení přepíše konfiguraci tohoto panelu a přihlášení aplikace Home Assistant Companion. Pokračovat?",
-      "sourceHash": "32087960356ef1d2c9018eaa9b545af85eeb57391006937a001b622259587b55",
+      "text": "Obnovení přepíše konfiguraci panelu a také data aplikace Home Assistant Companion, jsou-li v záloze. Pokračovat?",
+      "sourceHash": "51cd669f148629092c1e2367d78edf576e4abda076e1b45d0b55375df02fc838",
       "state": "machine-cross-checked"
     },
     "install.backup.dynamic.restore_now": {
@@ -6634,8 +6634,8 @@
       "state": "machine-cross-checked"
     },
     "install.backup.restore.description.with_companion": {
-      "text": "přepíše konfiguraci tohoto panelu a přihlášení do aplikace Home Assistant Companion (vynuceně ji zastaví) — před použitím se zobrazí náhled obsahu balíčku.",
-      "sourceHash": "d57478b5b49f20ad34c70ad93e5db324a46c1ac558299ea2762ab4b7d9b74975",
+      "text": "přepíše konfiguraci tohoto panelu. Pokud záloha obsahuje data aplikace Home Assistant Companion, obnovení aplikaci vynuceně zastaví a tato data nahradí. Před obnovením se zobrazí náhled obsahu zálohy.",
+      "sourceHash": "1e51fb7d56b2869ce56735c77212548484c9d0dc5793e0c22b6fc10ca77e8f16",
       "state": "machine-cross-checked"
     },
     "install.backup.restore.passphrase_placeholder": {
