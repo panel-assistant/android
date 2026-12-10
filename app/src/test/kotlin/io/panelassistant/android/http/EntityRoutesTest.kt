@@ -155,6 +155,31 @@ class EntityRoutesTest {
         }
     }
 
+    @Test fun `a relayed export whose store fails part-way names the failure`() {
+        PaneldServerHttpFixture().use { fixture ->
+            val learner = fixture.server.javaClass.getDeclaredField("entityLearning").apply { isAccessible = true }.get(fixture.server)
+            fun field(name: String) = EntityLearningManager::class.java.getDeclaredField(name).apply { isAccessible = true }
+            // A learner whose setup has run and whose catalogue store then fails as the export is written.
+            field("config").set(learner, fixture.config)
+            field("initialized").setBoolean(learner, true)
+            field("store").set(learner, null)
+            // Mounting registers the routes as the relay's operations.
+            testApplication { application { fixture.mount(this) }; client.get("/api/v1/dashboard/entities/sync") }
+            val answer = LinkedBlockingQueue<ManageReply>()
+            fixture.door.manage(
+                UUID.randomUUID().toString(), "dashboard.entities.export", JSONObject(),
+                CommandOrigin.user("0123456789abcdef0123456789abcdef").withConnection("relay-1"),
+            ) { answer.put(it) }
+            val reply = requireNotNull(answer.poll(20, TimeUnit.SECONDS))
+            assertEquals("${reply.outcome} ${reply.code} ${reply.result}", 500, reply.status)
+            val body = reply.result as? JSONObject
+            assertTrue("the relay answered the failure without its diagnostic", body != null)
+            body!!
+            assertEquals("entity_learning_failed", body.optString("error"))
+            assertTrue(body.optString("message"), body.optString("message").startsWith("Entity learning failed: NullPointerException"))
+        }
+    }
+
     private fun failLearner(fixture: PaneldServerHttpFixture) {
         val server = fixture.server
         val learner = server.javaClass.getDeclaredField("entityLearning").apply { isAccessible = true }.get(server)

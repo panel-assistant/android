@@ -145,11 +145,15 @@ internal class EntityRoutes(
             }
             get("/dashboard/entities/export") {
                 // Setup failures are answered before the response starts, and before the attachment name, so a
-                // plain link never saves the error under the export's file name. A store failure after the first
-                // byte cannot change the status any more: the stream ends short, as any streamed download would.
+                // plain link never saves the error under the export's file name. Another door (the sidebar relay,
+                // the stub socket) sends its answer whole, so there the export is written first and a store
+                // failure part-way is answered too. Over HTTP the export streams; a store failure after the first
+                // byte cannot change the status any more, and the stream ends short.
                 val write = call.learner { entityLearning.prepareExport() } ?: return@get
+                val buffered = if (call.http == null) call.learner { java.io.StringWriter().also(write).toString() } ?: return@get else null
                 call.response.headers.append("Content-Disposition", "attachment; filename=ha-paneld-entities.json")
-                call.respondTextWriter(ContentType.Application.Json) { write(this) }
+                if (buffered != null) call.respondText(buffered, ContentType.Application.Json)
+                else call.respondTextWriter(ContentType.Application.Json) { write(this) }
             }
         }
     }

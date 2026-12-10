@@ -21,6 +21,7 @@ function element() {
   return value;
 }
 
+let menuFocused = false;
 const ids = {};
 ['entity-status','entity-search','entity-search-status','entity-sync','entity-activate','entity-reset','entity-action-result','entity-auto-static','entity-auto-runtime','entity-issues','entity-issues-summary','entity-issues-list','entity-issues-rescan','entity-dynamic','entity-dynamic-list'].forEach(id => { ids[id] = element(); });
 const body = element(), message = element(), previous = element(), next = element(), selectPage = element(), selected = element(), thead = element();
@@ -32,7 +33,8 @@ card.querySelectorAll = () => [];
 global.document = {
   hidden: false,
   getElementById: id => ids[id],
-  querySelector: () => null,
+  // A row's override menu holds focus while the owner is choosing.
+  querySelector: selector => selector === '.entity-list select:focus' && menuFocused ? {} : null,
   querySelectorAll: selector => selector === '.entity-list' ? [card] : [],
   createElement: () => element(),
   createTextNode: text => { const node = element(); node.textContent = text; return node; },
@@ -79,6 +81,19 @@ assert.ok(ids['entity-status'].textContent.startsWith('active'), 'status should 
 listFails = false;
 await polls(4);
 assert.match(message.textContent, /^Showing /, 'list stayed unavailable after the family recovered: ' + message.textContent);
+// The same while the owner holds a row's menu open: the list is not redrawn under the pointer, and is read
+// again once focus leaves the table, though the family's value no longer changes.
+listFails = true;
+await polls(4);
+assert.ok(message.textContent.includes(failureMessage), 'second failure not shown: ' + message.textContent);
+menuFocused = true;
+listFails = false;
+await polls(4);
+assert.ok(message.textContent.includes(failureMessage), 'list redrawn while a menu had focus: ' + message.textContent);
+menuFocused = false;
+await body.fire('focusout');
+await polls(2);
+assert.match(message.textContent, /^Showing /, 'list stayed unavailable after focus left: ' + message.textContent);
 window.PaneldTransport.close();
 console.log('entity list refresh failure cases passed');
 process.exit(0);
