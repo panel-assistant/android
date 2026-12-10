@@ -15,6 +15,7 @@ import java.util.concurrent.atomic.AtomicInteger
 internal class FakeRecorder(
     override val format: RecorderFormat = RecorderFormat(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16_000, 1),
     private val blockWhenIdle: Boolean = false,
+    override val ringFrames: Int = 0,
 ) : PcmRecorder {
     val started = AtomicInteger()
     val stopped = AtomicInteger()
