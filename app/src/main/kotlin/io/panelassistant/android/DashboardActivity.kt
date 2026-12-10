@@ -193,15 +193,21 @@ class DashboardActivity private constructor(
     /** The owner's microphone mute changed: hold the page's tracks silent, or end a call the mute cannot reach. */
     private fun applyMicrophoneMuteToPage() {
         val muted = activityConfig.microphoneMute
-        if (muted && !pageMediaInstalled && pageMicrophoneOwner?.granted == true) {
+        val owner = pageMicrophoneOwner
+        when {
+            pageMicrophoneAdmitted() -> web?.evaluateJavascript(pageMicrophoneMuteJs(muted), null)
             // A grant cannot be withdrawn and nothing on this page can silence it: the reload ends the call.
-            pacer.reload("microphone muted on a page the mute cannot reach")
-        } else {
-            web?.evaluateJavascript(pageMicrophoneMuteJs(muted), null)
+            owner?.granted == true -> pacer.reload("microphone muted on a page the mute cannot reach")
+            // A request still waiting for the wake word to let go is refused now, not granted when it does.
+            else -> owner?.end()
         }
     }
     private fun pageMicrophone(): DashboardPageMicrophone = pageMicrophoneOwner
-        ?: DashboardPageMicrophone(main, getSystemService(android.media.AudioManager::class.java)).also { pageMicrophoneOwner = it }
+        ?: DashboardPageMicrophone(main, getSystemService(android.media.AudioManager::class.java), ::pageMicrophoneAdmitted)
+            .also { pageMicrophoneOwner = it }
+
+    /** A page may have the microphone unless the owner mutes and nothing on this WebView can hold the page silent. */
+    private fun pageMicrophoneAdmitted(): Boolean = !(activityConfig.microphoneMute && !pageMediaInstalled)
     // Camera trial: the permission dialog may only be raised from an observably resumed activity, and
     // AndroidX reports RESUMED only after onResume returns; this gate holds a signal that lands too
     // early or while paused and delivers it at the lifecycle's own ON_RESUME.
@@ -2665,7 +2671,7 @@ class DashboardActivity private constructor(
                     allowHttpsUpgrade = !HaConnectionRoutes.hasLearned(config),
                 ),
                 webViewCaptureAllowed = MicrophoneAdmission.webViewCaptureAllowed,
-                muteUnenforceable = { config.microphoneMute && !pageMediaInstalled },
+                muteUnenforceable = { !pageMicrophoneAdmitted() },
             )
             if (admitted.isEmpty()) request.deny() else pageMicrophone().request(request, admitted)
         }

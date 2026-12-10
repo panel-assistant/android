@@ -18,6 +18,8 @@ import io.panelassistant.android.audio.PageMicrophoneSession.Decision
 internal class DashboardPageMicrophone(
     private val main: Handler,
     audio: AudioManager,
+    /** Asked again as a waiting request is granted: the owner may have muted a page the mute cannot reach since. */
+    private val admitted: () -> Boolean = { true },
 ) {
     // Before Android 10 this lists every recording on the device, afterwards this app's own and
     // anonymised others'. Either way, while the wake word is paused, a non-empty list is the page.
@@ -71,6 +73,11 @@ internal class DashboardPageMicrophone(
     private fun tick() {
         when (session.tick()) {
             Decision.GRANT -> {
+                if (!admitted()) {
+                    Log.i(TAG, "dashboard page refused the microphone: muted while it waited")
+                    end()
+                    return
+                }
                 Log.i(TAG, "dashboard page granted the microphone")
                 pending.forEach { runCatching { it.first.grant(it.second) } }
                 pending.clear()
