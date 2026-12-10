@@ -76,6 +76,9 @@
   // A keystroke supersedes whatever is in flight on the spot, not 250ms later when the debounce
   // fires: otherwise the old query's answers can land inside that window and replace the
   // acknowledgement with stale counts, render stale rows and scroll while the user is still typing.
+  /* A read replaced by a newer one is no longer pending; only the newest read of each list counts. */
+  function listsBusy(){return tables.some(function(t){return t.busy()})}
+  function listReadDone(){if(listsStale&&!listsBusy())setTimeout(refreshLists,0)}
   function invalidateAll(){tables.forEach(function(t){t.invalidate()});generationResults=null;revealGeneration=0}
   function beginQuery(options){
     var generation=++queryGeneration;
@@ -152,7 +155,7 @@
       selectPage.checked=state.items.length>0&&state.items.every(function(e){return state.selected.has(e.entity_id)});selectPage.indeterminate=!selectPage.checked&&state.items.some(function(e){return state.selected.has(e.entity_id)});selectedMsg.textContent=state.selected.size?t('entities.selection.count','{count} selected',{count:n(state.selected.size)}):t('entities.selection.none','0 selected');refreshMutationControls();
     }
     function report(generation,ok){settleSection(generation,index,{ok:ok,total:ok?state.total:0,label:sectionLabel,table:sectionTable,card:card})}
-    async function load(generation){var request=++state.request;try{var query={limit:pageSize,offset:state.offset,filter:card.dataset.filter,q:search.value.trim(),sort:state.sortKey,dir:state.sortDir>0?'asc':'desc'};var r=await transport.request('dashboard.entities',query);if(request!==state.request)return;if(r.outcome!=='applied'){msg.textContent=unavailable('entities.row.list_unavailable','Entity list unavailable',r);report(generation,false);return}var d=r.result;state.items=d.items||[];state.total=Number(d.total)||0;render();report(generation,true)}catch(e){if(request!==state.request)return;msg.textContent=t('entities.row.list_unavailable','Entity list unavailable');report(generation,false)}}
+    async function load(generation){var request=++state.request;state.pending=request;try{var query={limit:pageSize,offset:state.offset,filter:card.dataset.filter,q:search.value.trim(),sort:state.sortKey,dir:state.sortDir>0?'asc':'desc'};var r=await transport.request('dashboard.entities',query);if(request!==state.request)return;if(r.outcome!=='applied'){msg.textContent=unavailable('entities.row.list_unavailable','Entity list unavailable',r);report(generation,false);return}var d=r.result;state.items=d.items||[];state.total=Number(d.total)||0;render();report(generation,true)}catch(e){if(request!==state.request)return;msg.textContent=t('entities.row.list_unavailable','Entity list unavailable');report(generation,false)}finally{if(state.pending===request){state.pending=0;listReadDone()}}}
     body.addEventListener('focusout',function(){if(listsStale)setTimeout(refreshLists,0)});
     body.addEventListener('change',async function(ev){var sel=ev.target;if(sel.matches('.entity-select')){if(sel.checked)state.selected.add(sel.dataset.id);else state.selected.delete(sel.dataset.id);render();return}if(!sel.matches('select[data-id]'))return;var claim=claimMutation('override');if(!claim){loadAll();return}try{var id=sel.getAttribute('data-id'),choice=sel.value,force=choice==='forced_exclude'&&confirm(t('entities.override.exclude_confirm','Exclude {entity_id} even if the dashboard depends on it?',{entity_id:id}));if(choice==='forced_exclude'&&!force){await loadAll();return}var r=await mutationRequest(claim,'dashboard.entities.override',{entity_id:id,override:choice,force:force});if(r.outcome!=='applied')alert(replyText(r));await Promise.all([loadStatus(),loadAll()])}catch(e){alert(e&&e.message?e.message:t('entities.override.failed','Entity override failed'))}finally{releaseMutation(claim)}});
     selectPage.addEventListener('change',function(){state.items.forEach(function(e){if(selectPage.checked)state.selected.add(e.entity_id);else state.selected.delete(e.entity_id)});render()});
@@ -160,12 +163,12 @@
     card.querySelectorAll('button[data-bulk]').forEach(function(b){b.addEventListener('click',function(){bulk(b.dataset.bulk,false)})});var all=card.querySelector('button[data-all-candidates]');if(all)all.addEventListener('click',function(){bulk('pinned',true)});
     card.querySelector('thead').addEventListener('click',function(ev){var b=ev.target.closest('button[data-sort]');if(!b)return;var key=b.dataset.sort;if(state.sortKey===key)state.sortDir=-state.sortDir;else{state.sortKey=key;state.sortDir=(key==='entity_id'||key==='reasons'||key==='override')?1:-1}state.offset=0;load(activeGeneration)});
     prev.addEventListener('click',function(){state.offset=Math.max(0,state.offset-pageSize);load(activeGeneration)});next.addEventListener('click',function(){state.offset+=pageSize;load(activeGeneration)});
-    return {load:load,reset:function(generation){state.offset=0;return load(generation)},invalidate:function(){state.request++}};
+    return {load:load,reset:function(generation){state.offset=0;return load(generation)},invalidate:function(){state.request++},busy:function(){return !!state.pending}};
   }
   var tables=Array.prototype.map.call(document.querySelectorAll('.entity-list'),controller);
   function loadAll(){return beginQuery({})}
   function resetAll(){return beginQuery({reset:true})}
-  function searchAll(){return trackLists(beginQuery({reset:true,reveal:true}))}
+  function searchAll(){return beginQuery({reset:true,reveal:true})}
   function issueSources(issue){var sources=Array.isArray(issue.source_locations)?issue.source_locations:(Array.isArray(issue.sources)?issue.sources:[]);if(!sources.length&&issue.source_location)sources=[issue.source_location];return sources}
   var mixedRuleCodes={"selector-broad":true,"area-broad":true,"map-dynamic-enumeration":true,"button-card-dynamic-features":true,"selector-total-budget":true};
   var unbounded={reason:'entities.issue.default-unbounded.reason',recommendation:'entities.issue.default-unbounded.recommendation'},broad={reason:'entities.issue.default-broad.reason',recommendation:'entities.issue.default-broad.recommendation'};
@@ -235,11 +238,10 @@
   // since a returning value may equal the one before the failure; while a row's menu has focus that waits
   // until focus leaves, so a choice being made is not redrawn under the pointer.
   var probing=false,probeBusy=false,probeTimer=null,unavailableSeen=false,listsStale=false,lastSync=null,lastRows=null;
-  /* An automatic refresh never replaces a pending list read, its own or the owner's search, so a list slower
-     than the poll answers before it is read again; a change seen meanwhile reads once more when it settles. */
-  var listsRead=null;
-  function trackLists(p){var q=Promise.resolve(p).catch(function(){}).then(function(){if(listsRead!==q)return;listsRead=null;if(listsStale)refreshLists()});listsRead=q;return p}
-  function refreshLists(){if(document.querySelector('.entity-list select:focus'))return;if(listsRead){listsStale=true;return listsRead}listsStale=false;return trackLists(loadAll())}
+  /* An automatic refresh never replaces a pending list read, whatever started it (a poll, a search, a page or a
+     sort), so a list slower than the poll answers before it is read again; a change seen meanwhile reads once
+     more when the last pending read settles. */
+  function refreshLists(){if(document.querySelector('.entity-list select:focus'))return;if(listsBusy()){listsStale=true;return}listsStale=false;return loadAll()}
   /* One round reads each member once. A round still waiting is not joined by another, so a list slower than the
      interval answers before it is read again; a hidden page reads nothing, as its subscriptions stop. */
   function probeAnswered(){if(!probing||probeBusy||document.hidden)return;probeBusy=true;listsStale=true;var lists=refreshLists();Promise.all([transport.request('dashboard.entities.sync'),transport.request('dashboard.entities.issues')]).then(function(rs){if(!probing)return;if(rs[0].outcome==='applied')applyStatus(rs[0].result);else statusUnavailable(rs[0]);if(rs[1].outcome==='applied')applyIssues(rs[1].result);else issuesUnavailable(rs[1])}).catch(function(){}).then(function(){return lists}).catch(function(){}).then(function(){probeBusy=false})}
