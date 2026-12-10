@@ -46,9 +46,12 @@ global.alert = () => {};
 const response = (data, status = 200) => ({ok: status >= 200 && status < 300, status, json: async () => data, text: async () => typeof data === 'string' ? data : JSON.stringify(data)});
 const status = {state:'active',sync_running:false,stream_entity_count:4,catalog_count:5,suggested_count:1,last_sync_at:1,db_bytes:0,auto_static:true,auto_runtime:true,apply_required:false,activation_required:false,stream_change_required:false,desired_count:4,pending_additions:0,pending_removals:0,blocking_issue_count:0,ignored_issue_count:0};
 const posts = [];
-let listFails = false;
+let listFails = false, learnerFails = false, networkDown = false;
 global.fetch = async (url, options = {}) => {
   const method = options.method || 'GET';
+  // A request that never reaches the panel rejects, as fetch does when the network is down.
+  if (networkDown) throw new TypeError('Failed to fetch');
+  if (learnerFails && method === 'GET') return response(failureBody, 500);
   if (method === 'POST') {
     posts.push(url);
     return response(failureBody, 500);
@@ -94,6 +97,17 @@ menuFocused = false;
 await body.fire('focusout');
 await polls(2);
 assert.match(message.textContent, /^Showing /, 'list stayed unavailable after focus left: ' + message.textContent);
+// The panel cannot be reached for a while, then answers again with its learner failing on every read. The
+// answer after the outage is a different failure and must be read, not taken for more of the outage.
+networkDown = true;
+await polls(4);
+assert.match(ids['entity-status'].textContent, /^Status unavailable$/, 'an outage was read as a panel answer: ' + ids['entity-status'].textContent);
+networkDown = false;
+learnerFails = true;
+await polls(4);
+assert.ok(ids['entity-status'].textContent.includes(failureMessage), 'status after the outage lacks the learner failure: ' + ids['entity-status'].textContent);
+assert.ok(ids['entity-issues-summary'].textContent.includes(failureMessage), 'issues after the outage lack the learner failure: ' + ids['entity-issues-summary'].textContent);
+assert.ok(message.textContent.includes(failureMessage), 'list after the outage lacks the learner failure: ' + message.textContent);
 window.PaneldTransport.close();
 console.log('entity list refresh failure cases passed');
 process.exit(0);
