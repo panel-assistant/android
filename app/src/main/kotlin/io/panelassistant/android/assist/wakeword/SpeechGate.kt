@@ -6,8 +6,8 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /**
- * Whether someone is speaking, judged by the bundled microWakeWord voice-activity model, so a wake word that
- * room noise sets off can be held rather than fired.
+ * Whether someone is speaking, judged by the bundled microWakeWord voice-activity model, so each wake can say
+ * whether anyone was heard saying it, and a wake word that room noise sets off could be held rather than fired.
  *
  * It follows the ESPHome `micro_wake_word` component's VAD check: the model scores the same microphone stream
  * as the wake words, every inference enters a ring of [MicroWakeWordModelConfig.slidingWindowSize], and speech

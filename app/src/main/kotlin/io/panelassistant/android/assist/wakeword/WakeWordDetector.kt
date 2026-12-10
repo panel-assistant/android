@@ -42,8 +42,9 @@ class LoadedWakeWordModel(val config: MicroWakeWordModelConfig, val scorer: Wake
  *   noise and gain estimates are still settling
  * - after a hit the ring is cleared and the model stays silent for [cooldownChunks] frames of capture
  *   time, so a lease paused for a turn comes back with the cooldown already spent
- * - with a [speech] check, a mean at the cutoff while nobody is speaking is held, not fired: the ring is kept
- *   and no cooldown starts, so speech heard while the match lasts still fires it
+ * - with a [speech] check, each hit reports what it heard; only with [holdWithoutSpeech] is a mean at the
+ *   cutoff nobody was heard saying held, not fired: the ring is kept and no cooldown starts, so speech heard
+ *   while the match lasts still fires it
  *
  * Frames are scored on the delivering thread; [onFrame] does the inference inline and returns.
  * Nothing here touches the main looper.
