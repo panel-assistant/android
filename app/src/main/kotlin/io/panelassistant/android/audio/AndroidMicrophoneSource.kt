@@ -507,13 +507,18 @@ private object AndroidEchoCanceller : EchoCancellerPlatform {
 }
 
 /** The thin binding from [PcmRecorder] onto `AudioRecord`. Holds no lifecycle state of its own. */
-private class AudioRecordRecorder(
+internal class AudioRecordRecorder(
     private val record: AudioRecord,
     override val format: RecorderFormat,
     private val aec: ArmedEchoCanceller,
 ) : PcmRecorder {
 
-    override val ringFrames: Int = record.bufferSizeInFrames
+    private val builtRingFrames = record.bufferSizeInFrames
+
+    // Read now, not once: the platform may give the ring more room as recording starts. A released recorder
+    // can no longer be asked, so the size it was built with stands in.
+    override val ringFrames: Int
+        get() = runCatching { record.bufferSizeInFrames }.getOrDefault(builtRingFrames)
 
     override fun startRecording(): Boolean {
         try {
