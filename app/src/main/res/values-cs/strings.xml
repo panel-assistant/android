@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="a11y_description">Hlásí stisknutí hardwarových tlačítek panelu systému Home Assistant a umožňuje ovládacímu rozhraní panelu vkládat klepnutí a pořizovat snímky obrazovky. Čte obsah oken jiných aplikací jen proto, aby zvolil Panel Assistant, když se Android ptá, kterou aplikaci použít jako domovskou obrazovku, a aby klepl na Instalovat, když Android žádá o potvrzení aktualizace této aplikace.</string>
+    <string name="a11y_description">Hlásí stisknutí hardwarových tlačítek panelu systému Home Assistant a umožňuje ovládacímu rozhraní panelu simulovat klepnutí a pořizovat snímky obrazovky. Čte obsah oken jiných aplikací, aby na dotaz systému Android zvolil Panel Assistant jako domovskou aplikaci a aby při aktualizaci této aplikace klepl na Instalovat. Na podporovaných zařízeních Meta Portal čte obsah oken, aby zavřel úvodní obrazovku, na které Meta žádá o povolení zobrazení přes jiné aplikace, a aby v nastavení zařízení Portal nastavil vámi vybraný název zařízení. Kontroluje, která aplikace je na obrazovce, aby rozpoznal a zavřel spořič obrazovky před zobrazením ovládacího panelu.</string>
     <string name="config_service_starting">Spouštění konfigurační služby…</string>
     <string name="config_service_not_ready">Konfigurační služba ještě není připravena.</string>
     <string name="retry">Zkusit znovu</string>

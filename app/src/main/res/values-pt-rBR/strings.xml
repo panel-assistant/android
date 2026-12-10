@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="a11y_description">Informa ao Home Assistant os acionamentos dos botões físicos do painel e permite que a interface de controle do painel simule toques e faça capturas de tela. Lê o conteúdo das janelas de outros apps apenas para escolher o Panel Assistant quando o Android pergunta qual app usar como tela inicial e para tocar em Instalar quando o Android pede para confirmar uma atualização deste app.</string>
+    <string name="a11y_description">Informa ao Home Assistant quando os botões físicos do painel são pressionados e permite que a interface de controle do painel simule toques e faça capturas de tela. Lê o conteúdo das janelas de outros apps para selecionar o Panel Assistant como app da tela de início quando o Android perguntar e para tocar em Instalar nas atualizações deste app. Em dispositivos Meta Portal compatíveis, lê o conteúdo das janelas para fechar a tela exibida na inicialização que pede permissão para a Meta exibir conteúdo sobre outros apps e para definir o nome do dispositivo que você escolheu nas Configurações do Portal. Verifica qual app está na tela para identificar e dispensar o protetor de tela antes de mostrar o painel.</string>
     <string name="config_service_starting">Iniciando o serviço de configuração…</string>
     <string name="config_service_not_ready">O serviço de configuração ainda não está pronto.</string>
     <string name="retry">Tentar novamente</string>

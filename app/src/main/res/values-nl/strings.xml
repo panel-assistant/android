@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="a11y_description">Meldt het indrukken van de hardwareknoppen van het paneel aan Home Assistant en laat de bedieningsinterface van het paneel tikken invoeren en schermafbeeldingen maken. Leest de inhoud van vensters van andere apps alleen om Panel Assistant te kiezen wanneer Android vraagt welke app als startscherm moet dienen, en om op Installeren te drukken wanneer Android vraagt een update van deze app te bevestigen.</string>
+    <string name="a11y_description">Meldt het indrukken van de hardwareknoppen van het paneel aan Home Assistant en laat de bedieningsinterface van het paneel tikken invoeren en schermafbeeldingen maken. Leest de inhoud van vensters van andere apps om Panel Assistant als startschermapp te kiezen wanneer Android daarom vraagt en bij updates van deze app op Installeren te drukken. Op ondersteunde Meta Portal-apparaten leest de service vensterinhoud om het opstartscherm met Meta’s verzoek om inhoud boven andere apps weer te geven te sluiten en de door jou gekozen apparaatnaam in Portal Settings in te stellen. De service controleert welke app op het scherm staat om de schermbeveiliging te herkennen en te sluiten voordat het dashboard wordt weergegeven.</string>
     <string name="config_service_starting">De configuratieservice wordt gestart…</string>
     <string name="config_service_not_ready">De configuratieservice is nog niet klaar.</string>
     <string name="retry">Opnieuw proberen</string>

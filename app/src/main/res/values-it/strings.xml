@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="a11y_description">Segnala a Home Assistant le pressioni dei pulsanti hardware del pannello e consente all’interfaccia di controllo del pannello di simulare tocchi e acquisire schermate. Legge il contenuto delle finestre di altre app solo per scegliere Panel Assistant quando Android chiede quale app usare come schermata Home e per toccare Installa quando Android chiede di confermare un aggiornamento di questa app.</string>
+    <string name="a11y_description">Segnala a Home Assistant le pressioni dei pulsanti hardware del pannello e consente all’interfaccia di controllo del pannello di simulare tocchi e acquisire schermate. Legge il contenuto delle finestre di altre app per scegliere Panel Assistant come app della schermata Home quando Android lo chiede e per toccare Installa durante gli aggiornamenti di questa app. Sui dispositivi Meta Portal compatibili, legge il contenuto delle finestre per chiudere la schermata che appare all’avvio quando Meta chiede l’autorizzazione a mostrare contenuti sopra le altre app e per impostare il nome che hai scelto per il dispositivo nelle impostazioni di Portal. Controlla quale app è visibile sullo schermo per rilevare e chiudere il salvaschermo prima di mostrare la dashboard.</string>
     <string name="config_service_starting">Avvio del servizio di configurazione…</string>
     <string name="config_service_not_ready">Il servizio di configurazione non è ancora pronto.</string>
     <string name="retry">Riprova</string>

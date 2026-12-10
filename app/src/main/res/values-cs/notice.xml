@@ -37,7 +37,7 @@
     <string name="entity_step_open">Otevření</string>
     <string name="reload_title">Opětovné načítání</string>
     <string name="reload_applying_changes">Použití vašich změn</string>
-    <string name="reload_optimising_entities">Optimalizace použitých entit; při učení panelu se může načíst znovu</string>
+    <string name="reload_optimising_entities">Optimalizace používaných entit. Ovládací panel se může znovu načíst, zatímco se panel učí.</string>
     <string name="network_chip_dropping">Síť ztrácí pakety</string>
     <string name="network_chip_failing">Vážné problémy se sítí</string>
     <string name="network_chip_high_latency">Vysoká latence</string>

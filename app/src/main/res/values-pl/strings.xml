@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="a11y_description">Zgłasza naciśnięcia przycisków sprzętowych panelu do Home Assistant i pozwala interfejsowi sterowania panelu wprowadzać dotknięcia oraz robić zrzuty ekranu. Odczytuje zawartość okien innych aplikacji tylko po to, by wybrać Panel Assistant, gdy Android pyta, której aplikacji użyć jako ekranu głównego, i by nacisnąć Zainstaluj, gdy Android prosi o potwierdzenie aktualizacji tej aplikacji.</string>
+    <string name="a11y_description">Zgłasza naciśnięcia fizycznych przycisków panelu do Home Assistant i umożliwia interfejsowi sterowania panelem symulowanie dotknięć oraz robienie zrzutów ekranu. Odczytuje zawartość okien innych aplikacji, aby wybrać Panel Assistant jako aplikację ekranu głównego, gdy Android o to pyta, i nacisnąć Zainstaluj podczas aktualizacji tej aplikacji. Na obsługiwanych urządzeniach Meta Portal odczytuje zawartość okien, aby zamknąć ekran startowy z prośbą Meta o zgodę na wyświetlanie nad innymi aplikacjami i ustawić wybraną przez Ciebie nazwę urządzenia w ustawieniach urządzenia Portal. Sprawdza, która aplikacja jest na ekranie, aby wykryć i zamknąć wygaszacz ekranu przed wyświetleniem pulpitu.</string>
     <string name="config_service_starting">Uruchamianie usługi konfiguracyjnej…</string>
     <string name="config_service_not_ready">Usługa konfiguracyjna nie jest jeszcze gotowa.</string>
     <string name="retry">Spróbuj ponownie</string>

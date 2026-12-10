@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name" translatable="false">Panel Assistant</string>
     <string name="wordmark_description" translatable="false">Panel Assistant</string>
-    <string name="a11y_description">Reports panel hardware-button presses to Home Assistant and lets the panel control UI inject taps and take screenshots. Reads other apps\' window content only to choose Panel Assistant when Android asks which app to use as Home, and to press Install when Android asks to confirm an update of this app.</string>
+    <string name="a11y_description">Reports panel hardware-button presses to Home Assistant and lets the panel control UI inject taps and take screenshots. Reads other apps\' window content to choose Panel Assistant as the Home app when Android asks and to press Install for updates to this app. On supported Meta Portal devices, it reads window content to close the startup screen for Meta\'s request to display over other apps and to set your chosen device name in Portal Settings. It checks which app is on screen to detect and dismiss the screensaver before showing the dashboard.</string>
     <string name="config_service_starting">Starting the configuration service…</string>
     <string name="config_service_not_ready">The configuration service is not ready yet.</string>
     <string name="retry">Retry</string>

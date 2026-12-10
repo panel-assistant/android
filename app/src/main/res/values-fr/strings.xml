@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="a11y_description">Signale à Home Assistant les appuis sur les boutons matériels du panneau et permet à l’interface de contrôle du panneau d’injecter des appuis et de faire des captures d’écran. Lit le contenu des fenêtres des autres applications uniquement pour choisir Panel Assistant quand Android demande quelle application utiliser comme écran d’accueil, et pour appuyer sur Installer quand Android demande de confirmer une mise à jour de cette application.</string>
+    <string name="a11y_description">Signale à Home Assistant les appuis sur les boutons matériels du panneau et permet à l’interface de contrôle du panneau de simuler des appuis et de faire des captures d’écran. Lit le contenu des fenêtres des autres applications pour choisir Panel Assistant comme application d’accueil quand Android le demande et pour appuyer sur Installer lors des mises à jour de cette application. Sur les appareils Meta Portal compatibles, lit le contenu des fenêtres pour fermer l’écran qui s’affiche au démarrage lorsque Meta demande l’autorisation de s’afficher par-dessus d’autres applications, et pour saisir le nom que vous avez choisi pour l’appareil dans les paramètres de Portal. Vérifie quelle application est affichée pour détecter et fermer l’écran de veille avant d’afficher le tableau de bord.</string>
     <string name="config_service_starting">Démarrage du service de configuration…</string>
     <string name="config_service_not_ready">Le service de configuration n’est pas encore prêt.</string>
     <string name="retry">Réessayer</string>
@@ -93,7 +93,7 @@
     <string name="optimizing_entities_restart">optimisation des entités utilisées (le tableau de bord peut se recharger pendant que le panneau apprend)</string>
     <string name="service_running_caption">actif</string>
     <string name="elapsed_usually">%1$d s depuis le début · habituellement %2$d s</string>
-    <string name="elapsed_learning">%1$d s écoulées · apprentissage de la durée sur ce panneau</string>
+    <string name="elapsed_learning">Temps écoulé : %1$d s · apprentissage du temps d’attente habituel de ce panneau</string>
     <string name="network_starting_android">Démarrage des services réseau Android</string>
     <string name="network_waiting_link">En attente d’une liaison réseau</string>
     <string name="network_waiting_address">Liaison réseau établie\nEn attente d’une adresse réseau</string>

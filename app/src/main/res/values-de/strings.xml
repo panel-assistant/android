@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="a11y_description">Meldet Drücke auf die Hardwaretasten des Panels an Home Assistant und ermöglicht der Panel-Steuerungsoberfläche, Tippeingaben auszulösen und Screenshots aufzunehmen. Liest Fensterinhalte anderer Apps nur, um Panel Assistant auszuwählen, wenn Android fragt, welche App als Startbildschirm-App verwendet werden soll, und um auf „Installieren“ zu tippen, wenn Android um Bestätigung eines Updates dieser App bittet.</string>
+    <string name="a11y_description">Meldet Betätigungen der Hardwaretasten des Panels an Home Assistant und ermöglicht der Panel-Steuerungsoberfläche, Tippeingaben auszulösen und Screenshots aufzunehmen. Liest Fensterinhalte anderer Apps, um Panel Assistant als Startbildschirm-App auszuwählen, wenn Android danach fragt, und bei Aktualisierungen dieser App auf „Installieren“ zu tippen. Auf unterstützten Meta-Portal-Geräten liest der Dienst Fensterinhalte, um den beim Start angezeigten Bildschirm zu schließen, auf dem Meta um die Anzeige über anderen Apps bittet, und um den von dir gewählten Gerätenamen in den Portal-Einstellungen festzulegen. Der Dienst prüft, welche App gerade angezeigt wird, um den Bildschirmschoner zu erkennen und zu schließen, bevor das Dashboard angezeigt wird.</string>
     <string name="config_service_starting">Der Konfigurationsdienst wird gestartet…</string>
     <string name="config_service_not_ready">Der Konfigurationsdienst ist noch nicht bereit.</string>
     <string name="retry">Erneut versuchen</string>

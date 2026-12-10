@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="a11y_description">向 Home Assistant 报告面板硬件按键的按下操作，并允许面板控制界面注入点按操作和截取屏幕截图。仅在以下两种情况下读取其他应用的窗口内容：当 Android 询问使用哪个应用作为主屏幕应用时，选择 Panel Assistant；以及当 Android 要求确认更新此应用时，点按“安装”。</string>
+    <string name="a11y_description">向 Home Assistant 报告面板硬件按键的按下操作，并允许面板控制界面模拟点按和截屏。此服务会读取其他应用的窗口内容，在 Android 询问时选择 Panel Assistant 作为主屏幕应用，并在更新此应用时点按“安装”。在受支持的 Meta Portal 设备上，此服务也会读取窗口内容，以关闭 Meta 启动时出现的“显示在其他应用上层”请求界面，并在 Portal 的“设置”中设置你选定的设备名称。显示仪表板前，此服务会检查当前显示的是哪个应用，以检测并关闭屏幕保护程序。</string>
     <string name="config_service_starting">正在启动配置服务…</string>
     <string name="config_service_not_ready">配置服务尚未就绪。</string>
     <string name="retry">重试</string>
