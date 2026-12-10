@@ -124,8 +124,8 @@ class EntityLearningManager(
         scope = scope,
         lock = this,
         clock = SystemClock::elapsedRealtime,
-        current = { generation ->
-            !closed && generation == effectGeneration.get() &&
+        current = { target ->
+            !closed && target == currentTelemetryTarget() &&
                 !config.legacyAutoSelectionHeld && !config.dashboardEntityServerManaged
         },
         launches = { syncLaunches },
@@ -547,6 +547,7 @@ class EntityLearningManager(
         }
         val requestGeneration = effectGeneration.get()
         val launch = ++syncLaunches
+        val requestTarget = EntityTelemetryTarget(requestGeneration, instance(), dashboardPath())
         // Lifecycle forensics: this sync has died silently twice on hardware (no scan, no commit, no
         // log). Every launch and outcome names itself, at INFO, so the next death is attributable.
         Log.i(TAG, "entity catalog sync launched ($reason)")
@@ -556,7 +557,7 @@ class EntityLearningManager(
                 runCatching { withEntityLearningDeadline(SYNC_TIMEOUT_MS) { synchronize() } }
                     .onSuccess {
                         Log.i(TAG, "entity catalog sync completed ($reason)")
-                        replayUnknownReads(launch, requestGeneration)
+                        unknownReads.replayAfter(launch, requestTarget) { target, ids -> admitTelemetry(missing = ids, target = target) }
                     }
                     .onFailure {
                         if (it is CancellationException && it !is TimeoutCancellationException) return@onFailure
@@ -952,8 +953,8 @@ class EntityLearningManager(
         accessed: Map<String, Long> = emptyMap(),
         missing: Set<String> = emptySet(),
         metrics: Map<String, Pair<Long, Long>> = emptyMap(),
+        target: EntityTelemetryTarget = currentTelemetryTarget(),
     ) {
-        val target = EntityTelemetryTarget(effectGeneration.get(), instance(), dashboardPath())
         telemetryPipeline.admit(
             onOpen = { pending ->
                 val admission = pending.admit(target, accessed, missing, metrics)
@@ -1066,7 +1067,7 @@ class EntityLearningManager(
                 if (unknownMissing.isNotEmpty() && config.dashboardEntityLearningApplied &&
                     (config.dashboardEntityAutoRuntime || config.dashboardEntityAutoStatic)
                 ) {
-                    unknownReads.onUnknownReads(unknownMissing, batch.target.generation)
+                    unknownReads.onUnknownReads(unknownMissing, batch.target)
                 }
             },
         )
@@ -1075,11 +1076,7 @@ class EntityLearningManager(
         }
     }
 
-    /** Replay the reads a successful sync was started for, so an id it found gets its access evidence. */
-    private fun replayUnknownReads(launch: Long, generation: Long) {
-        val ids = unknownReads.replayAfter(launch, generation)
-        if (ids.isNotEmpty()) admitTelemetry(missing = ids)
-    }
+    private fun currentTelemetryTarget() = EntityTelemetryTarget(effectGeneration.get(), instance(), dashboardPath())
 
     private fun queuePromotion(snapshot: EntityLearningPromotionSnapshot) {
         synchronized(this) {

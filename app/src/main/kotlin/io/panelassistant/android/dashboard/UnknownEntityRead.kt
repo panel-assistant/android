@@ -21,7 +21,9 @@ import kotlinx.coroutines.launch
  *
  * A card may read an id only once (a computed id on a quiet dashboard), so the ids a sync was started
  * for are kept until a sync launched after them succeeds, then replayed as reads: the ones it found get
- * the access evidence runtime promotion needs without waiting for the card to read them again.
+ * the access evidence runtime promotion needs without waiting for the card to read them again. Each read
+ * belongs to the telemetry target (generation, instance and dashboard scope) it was observed under, and
+ * is replayed only after a sync of that same target, while it is still the panel's target.
  */
 internal class UnknownEntityReadRefresh(
     private val recheckMs: Long,
@@ -29,7 +31,7 @@ internal class UnknownEntityReadRefresh(
     private val debounceMs: Long,
     private val capacity: Int,
 ) {
-    private class Replay(val generation: Long, val afterLaunch: Long, val ids: Set<String>)
+    private class Replay(val target: EntityTelemetryTarget, val afterLaunch: Long, val ids: Set<String>)
 
     private val lookedFor = LinkedHashMap<String, Long>()
     private val waiting = LinkedHashSet<String>()
@@ -46,21 +48,29 @@ internal class UnknownEntityReadRefresh(
         return maxOf(debounceMs, (lastSyncAt ?: Long.MIN_VALUE / 2) + spacingMs - now)
     }
 
-    /** A sync for the waiting ids is being requested; [launchesBefore] is the sync count before it. */
-    @Synchronized fun started(now: Long, generation: Long, launchesBefore: Long) {
+    /** A sync of [target] for the waiting ids is being requested; [launchesBefore] is the sync count before it. */
+    @Synchronized fun started(now: Long, target: EntityTelemetryTarget, launchesBefore: Long) {
         lastSyncAt = now
-        if (waiting.isNotEmpty()) replays.addLast(Replay(generation, launchesBefore, waiting.toSet()))
+        if (waiting.isNotEmpty()) replays.addLast(Replay(target, launchesBefore, waiting.toSet()))
         waiting.clear()
         while (replays.sumOf { it.ids.size } > capacity) replays.removeFirst()
     }
 
-    /** Ids to replay now that sync number [launch] succeeded for [generation]; each is returned once. */
-    @Synchronized fun replayAfter(launch: Long, generation: Long): Set<String> {
+    /**
+     * Ids to replay now that sync number [launch] of [synced] succeeded; each is returned once. Reads whose
+     * target is no longer [current] are dropped, and only reads of the synced target are due, so a sync of
+     * one dashboard never replays another's reads, whichever order their syncs finish in.
+     */
+    @Synchronized fun replayAfter(
+        launch: Long,
+        synced: EntityTelemetryTarget,
+        current: (EntityTelemetryTarget) -> Boolean,
+    ): Set<String> {
         val due = LinkedHashSet<String>()
         replays.removeAll { replay ->
             when {
-                replay.generation != generation -> true
-                replay.afterLaunch < launch -> { due += replay.ids; true }
+                !current(replay.target) -> true
+                replay.target == synced && replay.afterLaunch < launch -> { due += replay.ids; true }
                 else -> false
             }
         }
@@ -74,10 +84,11 @@ internal class UnknownEntityReadRefresh(
 /**
  * The lookup's timing and checks, apart from the manager so they run under a test clock and dispatcher.
  *
- * [current] answers whether a lookup armed for a generation may still run: the manager is open, the
- * generation is the live one and the panel filters locally. Every decision is taken under [lock] (the
- * manager's monitor): arming, and at the deadline the check together with [startSync], so a close or
- * target change cannot land between them. A pending wait keeps its deadline; reports that arrive during
+ * [current] answers whether a lookup armed for a telemetry target may still run: the manager is open, the
+ * target (generation, instance and dashboard scope) is the live one and the panel filters locally. Every
+ * decision is taken under [lock] (the manager's monitor): arming, at the deadline the check together with
+ * [startSync], and after a sync the check together with re-admitting its reads to that same target, so a
+ * close or target change cannot land between a check and what it guards. A pending wait keeps its deadline; reports that arrive during
  * it join the sync it starts. A lookup armed for a target that has since changed starts no sync, and the
  * ids it held may be looked for again.
  */
@@ -86,21 +97,21 @@ internal class UnknownEntityReadLookup(
     private val scope: CoroutineScope,
     private val lock: Any,
     private val clock: () -> Long,
-    private val current: (generation: Long) -> Boolean,
+    private val current: (EntityTelemetryTarget) -> Boolean,
     private val launches: () -> Long,
     private val startSync: () -> Unit,
 ) {
     private var pending: Job? = null
-    private var pendingGeneration: Long? = null
+    private var pendingTarget: EntityTelemetryTarget? = null
 
-    /** A card read [ids] the catalogue lacks, in a batch admitted for [generation]. */
-    fun onUnknownReads(ids: Set<String>, generation: Long) = synchronized(lock) {
-        if (!current(generation)) return@synchronized
-        if (pendingGeneration != generation) {
+    /** A card read [ids] the catalogue lacks, in a batch admitted for [target]. */
+    fun onUnknownReads(ids: Set<String>, target: EntityTelemetryTarget) = synchronized(lock) {
+        if (!current(target)) return@synchronized
+        if (pendingTarget != target) {
             pending?.cancel()
             pending = null
             policy.forget()
-            pendingGeneration = generation
+            pendingTarget = target
         }
         val wait = policy.admit(ids, clock()) ?: return@synchronized
         if (pending?.isActive == true) return@synchronized
@@ -109,18 +120,24 @@ internal class UnknownEntityReadLookup(
             synchronized(lock) {
                 if (!isActive) return@launch
                 pending = null
-                if (!current(generation)) {
+                if (!current(target)) {
                     policy.forget()
                     return@launch
                 }
-                policy.started(clock(), generation, launches())
+                policy.started(clock(), target, launches())
                 startSync()
             }
         }
     }
 
-    /** The ids to replay now that sync number [launch], admitted for [generation], succeeded. */
-    fun replayAfter(launch: Long, generation: Long): Set<String> = synchronized(lock) {
-        if (!current(generation)) emptySet() else policy.replayAfter(launch, generation)
-    }
+    /**
+     * Sync number [launch], launched for [synced], succeeded: hand the reads it was started for back to
+     * [admit] bound to that target, under the lock that checked it is still current. A latched rerun
+     * that launched after a scope switch carries the new target, so it replays nothing of the old one.
+     */
+    fun replayAfter(launch: Long, synced: EntityTelemetryTarget, admit: (EntityTelemetryTarget, Set<String>) -> Unit) =
+        synchronized(lock) {
+            val ids = policy.replayAfter(launch, synced, current)
+            if (ids.isNotEmpty()) admit(synced, ids)
+        }
 }

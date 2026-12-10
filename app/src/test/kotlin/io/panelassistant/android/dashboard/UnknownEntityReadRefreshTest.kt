@@ -17,7 +17,7 @@ class UnknownEntityReadRefreshTest {
     @Test fun anIdStillMissingAfterItsSyncIsLookedForAgainOnlyAfterTheRecheckInterval() {
         val policy = refresh()
         policy.admit(setOf("calendar.gone"), 0)
-        policy.started(DEBOUNCE, GENERATION, launchesBefore = 0)
+        policy.started(DEBOUNCE, TARGET, launchesBefore = 0)
         assertNull(policy.admit(setOf("calendar.gone"), HOUR - 1))
         assertEquals(DEBOUNCE, policy.admit(setOf("calendar.gone"), HOUR))
     }
@@ -25,7 +25,7 @@ class UnknownEntityReadRefreshTest {
     @Test fun syncsStartedByUnknownReadsStayTheSpacingApart() {
         val policy = refresh()
         policy.admit(setOf("calendar.one"), 0)
-        policy.started(DEBOUNCE, GENERATION, launchesBefore = 0)
+        policy.started(DEBOUNCE, TARGET, launchesBefore = 0)
         assertEquals(SPACING - 1_000, policy.admit(setOf("calendar.two"), DEBOUNCE + 1_000))
         assertEquals(DEBOUNCE, policy.admit(setOf("calendar.three"), DEBOUNCE + SPACING))
     }
@@ -48,32 +48,52 @@ class UnknownEntityReadRefreshTest {
     @Test fun theIdsASyncWasStartedForAreReplayedOnceWhenASyncLaunchedAfterThemSucceeds() {
         val policy = refresh()
         policy.admit(setOf("calendar.computed"), 0)
-        policy.started(DEBOUNCE, GENERATION, launchesBefore = 4)
-        assertEquals("a sync already running when the reads arrived is not theirs", emptySet<String>(), policy.replayAfter(4, GENERATION))
-        assertEquals(setOf("calendar.computed"), policy.replayAfter(5, GENERATION))
-        assertEquals("each id is replayed once", emptySet<String>(), policy.replayAfter(6, GENERATION))
+        policy.started(DEBOUNCE, TARGET, launchesBefore = 4)
+        assertEquals("a sync already running when the reads arrived is not theirs", emptySet<String>(), policy.replayAfter(4, TARGET) { it == TARGET })
+        assertEquals(setOf("calendar.computed"), policy.replayAfter(5, TARGET) { it == TARGET })
+        assertEquals("each id is replayed once", emptySet<String>(), policy.replayAfter(6, TARGET) { it == TARGET })
     }
 
     @Test fun readsArmedForAnEarlierTargetAreNeverReplayed() {
         val policy = refresh()
         policy.admit(setOf("calendar.old_target"), 0)
-        policy.started(DEBOUNCE, GENERATION, launchesBefore = 0)
-        assertEquals(emptySet<String>(), policy.replayAfter(1, GENERATION + 1))
-        assertEquals(emptySet<String>(), policy.replayAfter(2, GENERATION))
+        policy.started(DEBOUNCE, TARGET, launchesBefore = 0)
+        val next = TARGET.copy(generation = TARGET.generation + 1)
+        assertEquals(emptySet<String>(), policy.replayAfter(1, next) { it == next })
+        assertEquals(emptySet<String>(), policy.replayAfter(2, TARGET) { it == TARGET })
+    }
+
+    @Test fun aScopeSwitchWithinOneGenerationDropsTheOldDashboardsReads() {
+        val policy = refresh()
+        val switched = TARGET.copy(path = "/other-dashboard")
+        policy.admit(setOf("calendar.old_scope"), 0)
+        policy.started(DEBOUNCE, TARGET, launchesBefore = 0)
+        assertEquals("the old scope's own sync finishing after the switch replays nothing",
+            emptySet<String>(), policy.replayAfter(1, TARGET) { it == switched })
+        assertEquals(emptySet<String>(), policy.replayAfter(2, TARGET) { it == TARGET })
+    }
+
+    @Test fun aSyncOfAnotherTargetNeitherReplaysNorDropsTheCurrentTargetsReads() {
+        val policy = refresh()
+        val stale = TARGET.copy(generation = TARGET.generation - 1)
+        policy.admit(setOf("calendar.current"), 0)
+        policy.started(DEBOUNCE, TARGET, launchesBefore = 0)
+        assertEquals(emptySet<String>(), policy.replayAfter(1, stale) { it == TARGET })
+        assertEquals(setOf("calendar.current"), policy.replayAfter(2, TARGET) { it == TARGET })
     }
 
     @Test fun forgettingDropsWaitingAndArmedReads() {
         val policy = refresh()
         policy.admit(setOf("calendar.armed"), 0)
-        policy.started(DEBOUNCE, GENERATION, launchesBefore = 0)
+        policy.started(DEBOUNCE, TARGET, launchesBefore = 0)
         policy.admit(setOf("calendar.waiting"), DEBOUNCE + 1)
         policy.forget()
-        policy.started(DEBOUNCE + SPACING, GENERATION, launchesBefore = 1)
-        assertEquals(emptySet<String>(), policy.replayAfter(2, GENERATION))
+        policy.started(DEBOUNCE + SPACING, TARGET, launchesBefore = 1)
+        assertEquals(emptySet<String>(), policy.replayAfter(2, TARGET) { it == TARGET })
     }
 
     private companion object {
-        const val GENERATION = 7L
+        val TARGET = EntityTelemetryTarget(generation = 7L, instance = "instance-a", path = "/dashboard-a")
         const val HOUR = 3_600_000L
         const val SPACING = 300_000L
         const val DEBOUNCE = 20_000L
