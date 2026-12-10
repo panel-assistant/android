@@ -542,7 +542,7 @@ class EntityLearningManager(
         if (config.legacyAutoSelectionHeld) return@synchronized false
         // A lookup's request, and its latched rerun, re-check the policy: the owner may have turned the
         // filter off while it waited, and a scan then could switch it back on.
-        if (reason == UNKNOWN_READ_SYNC && !unknownEntityReadLookupAllowed(config)) return@synchronized false
+        if (isUnknownReadSync(reason) && !unknownEntityReadLookupAllowed(config)) return@synchronized false
         if (syncJob?.isActive == true) {
             // A rerun latch, never a silent drop. The enable-time bootstrap once no-opped here against a
             // still-running count scan — which, having started with learning OFF, commits no applied

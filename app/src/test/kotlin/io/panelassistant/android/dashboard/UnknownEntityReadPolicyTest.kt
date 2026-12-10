@@ -32,4 +32,11 @@ class UnknownEntityReadPolicyTest {
         assertFalse(unknownEntityReadLookupAllowed(config(applied + mapOf(
             "dashboard_entity_auto_runtime" to false, "dashboard_entity_auto_static" to false))))
     }
+
+    @Test fun aLookupScanThatLosesItsRouteRetriesOnceAsALookup() {
+        val retry = entityLearningRerunAfterFailure(EntityLearningRouteChanged(), UNKNOWN_READ_SYNC)
+        assertTrue("the retry keeps lookup authority", retry != null && isUnknownReadSync(retry))
+        assertTrue(entityLearningRerunAfterFailure(EntityLearningRouteChanged(), retry!!) == null)
+        assertFalse(isUnknownReadSync(entityLearningRerunAfterFailure(EntityLearningRouteChanged(), "manual")!!))
+    }
 }
