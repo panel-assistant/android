@@ -542,7 +542,7 @@ class EntityLearningManager(
         if (config.legacyAutoSelectionHeld) return@synchronized false
         // A lookup's request, and its latched rerun, re-check the policy: the owner may have turned the
         // filter off while it waited, and a scan then could switch it back on.
-        if (isUnknownReadSync(reason) && !unknownEntityReadLookupAllowed(config)) return@synchronized false
+        if (!lookupScanMayRun(reason, config)) return@synchronized false
         if (syncJob?.isActive == true) {
             // A rerun latch, never a silent drop. The enable-time bootstrap once no-opped here against a
             // still-running count scan — which, having started with learning OFF, commits no applied
@@ -560,6 +560,9 @@ class EntityLearningManager(
         Log.i(TAG, "entity catalog sync launched ($reason)")
         syncJob = scope.launch {
             syncMutex.withLock {
+                // Checked again where the scan starts work: the owner may turn the filter off while this
+                // job waits for dispatch or for the scan ahead of it.
+                if (!synchronized(this@EntityLearningManager) { lookupScanMayRun(reason, config) }) return@withLock
                 val fallbackInstance = instance(); val fallbackPath = dashboardPath()
                 syncAdoptedInstance = null
                 runCatching { withEntityLearningDeadline(SYNC_TIMEOUT_MS) { synchronize() } }
@@ -2264,6 +2267,10 @@ internal fun recordBrowserObserverCosts(
 }
 
 internal const val UNKNOWN_READ_SYNC = "unknown-entity-read"
+
+/** Any scan may run except a card-read lookup (or its route retry) once the lookup policy refuses it. */
+internal fun lookupScanMayRun(reason: String, config: io.panelassistant.android.Config): Boolean =
+    !isUnknownReadSync(reason) || unknownEntityReadLookupAllowed(config)
 
 /**
  * Whether a card's read of an unknown entity may start, or still run, a catalogue lookup: the owner's

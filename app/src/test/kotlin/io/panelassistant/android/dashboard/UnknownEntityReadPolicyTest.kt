@@ -39,4 +39,12 @@ class UnknownEntityReadPolicyTest {
         assertTrue(entityLearningRerunAfterFailure(EntityLearningRouteChanged(), retry!!) == null)
         assertFalse(isUnknownReadSync(entityLearningRerunAfterFailure(EntityLearningRouteChanged(), "manual")!!))
     }
+
+    @Test fun aLookupScanOrItsRetryMayNotRunOnceTheFilterIsOffButOtherScansMay() {
+        val off = config(applied + ("dashboard_entity_filter_enabled" to false))
+        assertFalse(lookupScanMayRun(UNKNOWN_READ_SYNC, off))
+        assertFalse(lookupScanMayRun(UNKNOWN_READ_ROUTE_RETRY, off))
+        assertTrue(lookupScanMayRun("manual", off))
+        assertTrue(lookupScanMayRun(UNKNOWN_READ_SYNC, config(applied)))
+    }
 }
