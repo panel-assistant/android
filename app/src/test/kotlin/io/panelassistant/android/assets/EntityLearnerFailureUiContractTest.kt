@@ -46,4 +46,14 @@ class EntityLearnerFailureUiContractTest {
         assertEquals(output, 0, code)
         assertTrue(output, output.contains("entity accepted scan failure cases passed"))
     }
+
+    @Test fun `a panel that answers a failed family after a refused reconnect is read without forcing reconnects`() {
+        val fixture = TestSources.appFile("src/test/js/entity-socket-reconnect-failure-test.mjs")
+        // Source-text reason: executes the shipped entities.js in a node behaviour fixture.
+        val asset = TestSources.appFile("src/main/assets/entities.js")
+        val (code, output) = Node.run(fixture.absolutePath, asset.absolutePath)
+
+        assertEquals(output, 0, code)
+        assertTrue(output, output.contains("entity socket reconnect failure cases passed"))
+    }
 }

@@ -12,11 +12,10 @@ import { loadTransport, textElement } from './page-transport.mjs';
 const FAIL_AFTER_MS = 2;
 const WINDOW_MS = 3000;
 // With jitter pinned at the midpoint, the transport's own backoff (1 s ceiling, doubling) waits 0.5, 1, 2 s, so
-// a page that adds no reconnects of its own opens 3 sockets in the 3 s window (the build before the regression
-// measured 3). The page may add one direct read when the family first turns unavailable, and the reconnect that
-// read makes stacks one more backoff timer, so 3 + 2 = 5, with one connect of headroom for timer slop. The
-// regression measured over a thousand in the same window.
-const MAX_CONNECTS = 6;
+// a page that adds no reconnects of its own opens 3 sockets in the 3 s window. The page reads nothing while the
+// panel cannot be reached (it reads a failure only once the panel answers one), so 3, with one connect of
+// headroom for timer slop. The regression measured over a thousand in the same window.
+const MAX_CONNECTS = 4;
 
 const source = fs.readFileSync(process.argv[2], 'utf8');
 function element() {
