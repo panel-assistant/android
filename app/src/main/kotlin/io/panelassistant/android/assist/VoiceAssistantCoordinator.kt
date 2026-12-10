@@ -526,7 +526,10 @@ class VoiceAssistantCoordinator internal constructor(
             if (generation != null && (generation != engineGeneration || !armed)) return RunAdmission.NOT_ELIGIBLE
             // A hit scored from audio heard before the last turn, which the listener has not yet been told
             // ended, is a leftover of that turn rather than a new wake.
-            if (generation != null && resumeWatch?.behind == true) return RunAdmission.NOT_ELIGIBLE
+            if (generation != null && resumeWatch?.behind == true) {
+                log("wake word hit from audio heard before the last turn ended; ignored")
+                return RunAdmission.NOT_ELIGIBLE
+            }
             if (listens && !current.enabled) return RunAdmission.NOT_ELIGIBLE
             if (listens && !claimForegroundLocked()) {
                 state.set(VoiceState.ERROR)
@@ -535,8 +538,9 @@ class VoiceAssistantCoordinator internal constructor(
             // The stop word needs the microphone while nothing else hears it; the wake word's lease is what
             // holds the panel's claim to it, so a panel not listening for its wake word has no stop word.
             val hearsStop = current.stopWord && wakeLease != null && mic != null
-            if (wakeLease != null) resumeWatch?.behind = true
             wakeLease?.pause()
+            // After the pause: a resume the listener hears late, from before this turn, cannot clear it.
+            if (wakeLease != null) resumeWatch?.behind = true
             runJob = scope.launch {
                 var failed = false
                 var stop: StopWord? = null
@@ -598,7 +602,7 @@ class VoiceAssistantCoordinator internal constructor(
     }
 
     /**
-     * The wake listener as its lease delivers to it. [behind] is set as a turn pauses the lease and cleared once
+     * The wake listener as its lease delivers to it. [behind] is set once a turn has paused the lease and cleared once
      * the listener has heard the resume, so a frame the delivery thread took before the pause, and scores after
      * the turn has already ended, cannot start a run of its own.
      */

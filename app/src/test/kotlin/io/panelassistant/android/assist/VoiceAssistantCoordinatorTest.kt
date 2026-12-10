@@ -951,7 +951,7 @@ class VoiceAssistantCoordinatorTest {
         assertNull(c.diagnosticsAction("level", "tab-1"))
         assertNull(c.diagnosticsAction("stop", "tab-1"))
         assertNull(c.diagnosticsAction("wake_test", "tab-1"))
-        engine.onActivation(WakeWordActivation("okay_nabu", "okay nabu"))
+        engine.fireAfterTurn(WakeWordActivation("okay_nabu", "okay nabu"))
         assertEquals(1, c.diagnostics().wakeTest.fired)
         assertEquals("no second run", 1, runners.size)
         assertNull(c.diagnosticsAction("stop", "tab-1"))
@@ -1579,6 +1579,7 @@ class VoiceAssistantCoordinatorTest {
             foregroundMicrophone = { true },
             state = state,
             stopWordModel = { LoadedWakeWordModel(model("stop", "Stop", window = 1), WordScorer(stopWord)) },
+            log = { logs += it },
         )
 
         fun say(samples: ShortArray, frames: Int = 1) = repeat(frames) {
@@ -1734,6 +1735,7 @@ class VoiceAssistantCoordinatorTest {
             settleUntil { rig.scorer.scored.get() > scoredBefore || rig.c.running }
             assertFalse("a hit from before the turn starts no turn of its own", rig.c.running)
             assertEquals(1, runners.size)
+            assertTrue("the ignored hit says why: ${rig.logs}", rig.logs.any { it.contains("before the last turn ended; ignored") })
 
             // The listener is not deaf: once its cooldown has passed, the phrase said again starts a turn.
             rig.elapse(3_000_000_000L)
