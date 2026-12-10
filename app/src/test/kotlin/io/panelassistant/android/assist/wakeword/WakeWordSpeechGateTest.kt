@@ -77,6 +77,13 @@ class WakeWordSpeechGateTest {
 
     private fun events() = logs.filter { it.contains(" fired at ") || it.contains(" held at ") }
 
+    /** Exactly one fired or held line was logged, and it starts with [prefix]. */
+    private fun assertOneEvent(prefix: String) {
+        val lines = events()
+        assertEquals(lines.toString(), 1, lines.size)
+        assertTrue(lines[0], lines[0].startsWith(prefix))
+    }
+
     @Test
     fun `a match while nobody speaks is held, not fired, and logged once when it is over`() {
         val engine = engine()
@@ -121,8 +128,7 @@ class WakeWordSpeechGateTest {
         engine.hear(frames = 10, wakeScore = 0, speechScore = 0)
 
         assertEquals(1, activations.size)
-        assertEquals(1, events().size)
-        assertTrue(events().single(), events().single().startsWith("wake word okay_nabu fired at 1.00"))
+        assertOneEvent("wake word okay_nabu fired at 1.00")
     }
 
     @Test
@@ -136,7 +142,7 @@ class WakeWordSpeechGateTest {
         engine.hear(frames = 5, wakeScore = 0, speechScore = 0)
 
         assertEquals(emptyList<WakeWordActivation>(), activations)
-        assertTrue(events().single(), events().single().startsWith("wake word okay_nabu held at 1.00"))
+        assertOneEvent("wake word okay_nabu held at 1.00")
     }
 
     @Test
@@ -147,7 +153,7 @@ class WakeWordSpeechGateTest {
         engine.hear(frames = 20, wakeScore = 255, speechScore = 127)
         engine.hear(frames = 5, wakeScore = 0, speechScore = 0)
         assertEquals(emptyList<WakeWordActivation>(), activations)
-        assertTrue(events().single(), events().single().startsWith("wake word okay_nabu held at 1.00"))
+        assertOneEvent("wake word okay_nabu held at 1.00")
 
         // At 128 they sum to 640, over it.
         engine.hear(frames = 5, wakeScore = 0, speechScore = 128)
@@ -194,7 +200,7 @@ class WakeWordSpeechGateTest {
         engine.hear(frames = 1, wakeScore = 255, speechScore = 0)
         engine.hear(frames = 5, wakeScore = 0, speechScore = 0)
         assertEquals(emptyList<WakeWordActivation>(), activations)
-        assertTrue(events().single(), events().single().startsWith("wake word okay_nabu held at 1.00"))
+        assertOneEvent("wake word okay_nabu held at 1.00")
     }
 
     @Test
