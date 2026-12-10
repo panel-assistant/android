@@ -565,7 +565,7 @@ class EntityLearningManager(
                 if (!synchronized(this@EntityLearningManager) { lookupScanMayRun(reason, config) }) return@withLock
                 val fallbackInstance = instance(); val fallbackPath = dashboardPath()
                 syncAdoptedInstance = null
-                runCatching { withEntityLearningDeadline(SYNC_TIMEOUT_MS) { synchronize() } }
+                runCatching { withEntityLearningDeadline(SYNC_TIMEOUT_MS) { synchronize(lookup = isUnknownReadSync(reason)) } }
                     .onSuccess {
                         Log.i(TAG, "entity catalog sync completed ($reason)")
                         // A first UUID adoption re-keyed the same HA mid-scan (and moved the reads): match the new key.
@@ -751,12 +751,14 @@ class EntityLearningManager(
         return true
     }
 
-    private suspend fun synchronize() = withContext(Dispatchers.IO) {
+    private suspend fun synchronize(lookup: Boolean = false) = withContext(Dispatchers.IO) {
         requireLocalFilterAuthority()
         val syncCost = FeatureCosts.registry.span(FeatureCostOperation.ENTITY_SYNC)
         var syncWork = 0L
         try {
         val target = captureAuthenticatedTarget()
+        // Authentication can suspend for a token refresh; the owner may turn the filter off meanwhile.
+        requireLookupAuthority(lookup)
         val states = fetchStates(target.baseUrl, target.authToken, target.route)
         syncWork += states.size
         require(states.isNotEmpty()) { "Home Assistant returned no visible states" }
@@ -768,6 +770,7 @@ class EntityLearningManager(
         val resolvedUuid = resolveInstanceUuid(identityCandidates)
         val adoptedTarget = if (resolvedUuid.isNullOrBlank()) target else adoptStableTarget(target, resolvedUuid)
         val snapshot = captureSyncSnapshot(adoptedTarget)
+        requireLookupAuthority(lookup)
         require(snapshot.matchesCurrent(effectGeneration.get(), currentEffectState())) { "entity-learning target or policy changed" }
 
         val dashboardCost = FeatureCosts.registry.span(FeatureCostOperation.ENTITY_DASHBOARD_FETCH_PARSE)
@@ -869,6 +872,7 @@ class EntityLearningManager(
                 check(snapshot.matchesCurrent(effectGeneration.get(), currentEffectState())) {
                     "entity-learning target or policy changed before commit"
                 }
+                requireLookupAuthority(lookup)
             },
             commitSync = {
                 store.commitSync(
@@ -919,6 +923,8 @@ class EntityLearningManager(
             check(snapshot.matchesCurrent(effectGeneration.get(), currentEffectState())) {
                 "entity-learning target or policy changed before apply"
             }
+            // Under the lock that commits: a lookup scan never turns a filter the owner switched off back on.
+            requireLookupAuthority(lookup)
             if (snapshot.applied || bootstrap) {
                 val changed = active != snapshot.filterIds || !snapshot.filterEnabled
                 check(config.commitDashboardEntitySubscription(true, active, applied = true)) {
@@ -1885,6 +1891,10 @@ class EntityLearningManager(
         )
     }
 
+    private fun requireLookupAuthority(lookup: Boolean) {
+        if (lookup && !synchronized(this) { unknownEntityReadLookupAllowed(config) }) throw UnknownReadLookupWithdrawn()
+    }
+
     private fun captureSyncSnapshot(target: AuthenticatedTarget): EntityLearningSyncSnapshot {
         if (!HaConnectionRoutes.isCurrent(config, target.route)) throw EntityLearningRouteChanged()
         check(target.generation == effectGeneration.get()) { "entity-learning target changed before scan" }
@@ -2267,6 +2277,9 @@ internal fun recordBrowserObserverCosts(
 }
 
 internal const val UNKNOWN_READ_SYNC = "unknown-entity-read"
+
+/** A card-read lookup scan stops cleanly (no degraded status, no rerun) once its policy refuses it. */
+internal class UnknownReadLookupWithdrawn : CancellationException("card-read lookup no longer allowed")
 
 /** Any scan may run except a card-read lookup (or its route retry) once the lookup policy refuses it. */
 internal fun lookupScanMayRun(reason: String, config: io.panelassistant.android.Config): Boolean =
