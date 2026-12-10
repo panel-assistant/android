@@ -118,10 +118,7 @@
           "version_code": 801,
           "version": "0.9.8-rc2"
         },
-        "protocol": {
-          "min": 5,
-          "max": 5
-        },
+        "renderer_central": 1,
         "capabilities": [
           "state",
           "commands",
@@ -140,6 +137,18 @@
           "notifications_v2",
           "notification_rich_v1"
         ],
+        "support_report": {"version": 1},
+        "type": "panel_assistant/hello",
+        "http_port": 8888,
+        "features": [
+          "ha_facts_panels_v1",
+          "ha_trusted_certificates_v1"
+        ],
+        "rest_api_fallback": 1,
+        "protocol": {
+          "min": 5,
+          "max": 5
+        },
         "unsupported": [
           "camera_snapshot",
           "companion_auto_update",
@@ -168,18 +177,12 @@
           "family": "relay",
           "force_update": false
         }],
-        "contract_digest": "792876d3e8b6d20d57ec5e50a19a0c344e4407fb5134699c444cb6577dbc29bb",
-        "support_report": {"version": 1},
-        "features": ["ha_facts_panels_v1", "ha_trusted_certificates_v1"],
-        "managed_profiles": {"version": 1},
-        "renderer_central": 1,
         "system_central": 1,
-        "rest_api_fallback": 1,
+        "contract_digest": "792876d3e8b6d20d57ec5e50a19a0c344e4407fb5134699c444cb6577dbc29bb",
+        "managed_profiles": {"version": 1},
         "id": 1,
-        "type": "panel_assistant/hello",
         "did": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
-        "voice_central": 1,
-        "http_port": 8888
+        "voice_central": 1
       }
     },
     {
@@ -239,15 +242,51 @@
     {
       "name": "send_support_report",
       "message": {
-        "report": "# Panel Assistant support report\n\n```text\nreport.kind: panel_app\npanel_app.version: 0.9.8-rc2\n```",
         "session": "fixture-session",
+        "report": "# Panel Assistant support report\n\n```text\nreport.kind: panel_app\npanel_app.version: 0.9.8-rc2\n```",
         "id": 6,
         "type": "panel_assistant/send_support_report"
       }
     }
   ],
-  "sourceRevision": "f867dbb4b99ea9b195251851fa5eb3dd79ed0398",
+  "sourceRevision": "c7ecc70a9b65df934133edbab3d3055b44a924da",
   "channelDescriptors": [
+    {
+      "entity_category": "config",
+      "unique_suffix": "adaptive_volume",
+      "max": null,
+      "channel": "adaptive_volume",
+      "index": null,
+      "platform": "switch",
+      "unit": null,
+      "min": null,
+      "options": null,
+      "device_class": null,
+      "translation_key": "adaptive_volume",
+      "step": null,
+      "enabled_default": false,
+      "state_class": null,
+      "family": null,
+      "force_update": false
+    },
+    {
+      "entity_category": "config",
+      "unique_suffix": "adaptive_volume_quiet",
+      "max": 100,
+      "channel": "adaptive_volume_quiet",
+      "index": null,
+      "platform": "number",
+      "unit": "%",
+      "min": 0,
+      "options": null,
+      "device_class": null,
+      "translation_key": "adaptive_volume_quiet",
+      "step": 5,
+      "enabled_default": false,
+      "state_class": null,
+      "family": null,
+      "force_update": false
+    },
     {
       "entity_category": null,
       "unique_suffix": "android_settings",
@@ -1145,6 +1184,42 @@
       "state_class": "measurement",
       "family": null,
       "force_update": true
+    },
+    {
+      "entity_category": null,
+      "unique_suffix": "room_noise_level",
+      "max": null,
+      "channel": "room_noise_level",
+      "index": null,
+      "platform": "sensor",
+      "unit": "dB",
+      "min": null,
+      "options": null,
+      "device_class": null,
+      "translation_key": "room_noise_level",
+      "step": null,
+      "enabled_default": true,
+      "state_class": "measurement",
+      "family": null,
+      "force_update": false
+    },
+    {
+      "entity_category": "config",
+      "unique_suffix": "room_noise_sensor",
+      "max": null,
+      "channel": "room_noise_sensor",
+      "index": null,
+      "platform": "switch",
+      "unit": null,
+      "min": null,
+      "options": null,
+      "device_class": null,
+      "translation_key": "room_noise_sensor",
+      "step": null,
+      "enabled_default": false,
+      "state_class": null,
+      "family": null,
+      "force_update": false
     },
     {
       "entity_category": null,
