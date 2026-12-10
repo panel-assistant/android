@@ -333,6 +333,50 @@ class MicrophoneFanOutTest {
         }
 
     /**
+     * The recorder starts recording as it opens, so a lease resumed while it opens finds audio in the ring from
+     * before the resume: the first frame must not hand it over.
+     */
+    @Test
+    fun aResumeWhileTheRecorderOpensKeepsWhatItRecordedFromBeforeOutOfAdmittedFrames() {
+        val ring = java.util.concurrent.LinkedBlockingDeque<ShortArray>()
+        val starting = CountDownLatch(1)
+        val started = CountDownLatch(1).also { gates.add(it) }
+        val recorder = object : PcmRecorder {
+            override val format = RecorderFormat(source = 0, sampleRateHz = MicrophoneSource.SAMPLE_RATE_HZ, channels = 1)
+            override val ringFrames = 1_280
+            override fun startRecording(): Boolean {
+                starting.countDown()
+                return started.await(5, TimeUnit.SECONDS)
+            }
+            override fun read(into: ShortArray, offsetSamples: Int, maxSamples: Int): Int {
+                val chunk = ring.take()
+                if (chunk.isEmpty()) return 0
+                chunk.copyInto(into, offsetSamples, 0, chunk.size)
+                return chunk.size
+            }
+            override fun stop() { ring.offer(ShortArray(0)) }
+            override fun release() = Unit
+        }
+        val fan = fanOutOf({ AudioRecordCaptureDevice({ recorder }) })
+        val peaks = LinkedBlockingQueue<Any>()
+        val lease = fan.lease(MicPurpose.WAKE_WORD, consumer = object : PcmConsumer {
+            override fun onFrame(frame: PcmFrame) { peaks.put(frame.samples.maxOf { kotlin.math.abs(it.toInt()) }) }
+            override fun onResumed() { peaks.put("resumed") }
+        }, queueFrames = 64)
+        lease.pause()
+        assertTrue("the recorder is opening", starting.await(5, TimeUnit.SECONDS))
+        // Recording has begun: the turn's audio reaches the ring before the lease resumes.
+        repeat(2) { ring.put(ShortArray(MicrophoneSource.SAMPLES_PER_FRAME) { 16_000 }) }
+        lease.resume()
+        started.countDown()
+        repeat(12) { ring.put(ShortArray(MicrophoneSource.SAMPLES_PER_FRAME)) }
+
+        assertEquals("resumed", peaks.poll(5, TimeUnit.SECONDS))
+        assertEquals("the first frame after the resume holds nothing recorded before it", 0, peaks.poll(5, TimeUnit.SECONDS))
+        lease.close()
+    }
+
+    /**
      * Drives the real recorder device ([AudioRecordCaptureDevice]) over a scripted recorder whose queue is its ring.
      * [devices] composes the fan-out's devices from that recorder device; by default it converts what it reads.
      */

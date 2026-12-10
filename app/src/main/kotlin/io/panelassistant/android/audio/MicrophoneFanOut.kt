@@ -342,6 +342,9 @@ class MicrophoneFanOut(
     }
 
     private fun captureLoop(device: PcmCaptureDevice) {
+        // Taken before the recorder opens: a resume while it opens finds audio it has recorded already, so it
+        // must be seen at the first frame, with what the device carries, rather than counted as before it all.
+        var resumeSeen = resumes.get()
         if (!admitCaptureStart()) {
             device.close()
             finishCapture()
@@ -362,8 +365,6 @@ class MicrophoneFanOut(
         var readAudio = false
         var framesRead = 0
         var failedReads = 0
-        // This device has read nothing yet, so every resume so far came before all of its audio.
-        var resumeSeen = resumes.get()
         var settledResume = resumeSeen
         var carried = 0
         try {
