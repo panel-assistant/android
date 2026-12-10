@@ -66,7 +66,7 @@
     <string name="proximity_wizard_done">Fertig</string>
     <string name="proximity_wizard_action_failed">Dieser Schritt konnte nicht abgeschlossen werden. Deine bisherigen Einstellungen sind sicher.</string>
     <string name="proximity_wizard_speech_waiting">Bewege eine Hand zum Panel und wieder zurück. Ich prüfe, ob der Sensor reagiert.</string>
-    <string name="proximity_wizard_speech_intro">Ich lerne zuerst, wo du normalerweise stehst, und prüfe dann eine schnelle Handbewegung zum Aufwecken. Am großen Rohwert erkennst du den nutzbaren Bereich des Sensors. Tippe auf Starten, wenn du bereit bist.</string>
+    <string name="proximity_wizard_speech_intro">Ich lerne zuerst, wo du normalerweise stehst, und teste dann, wie du die Hand zum späteren Aufwecken schnell an den Sensor heranführst. Am groß angezeigten Rohwert erkennst du den nutzbaren Bereich des Sensors. Tippe auf Starten, wenn du bereit bist.</string>
     <string name="proximity_wizard_speech_intro_binary">Dieser Sensor meldet nur nah oder frei. Sein Erkennungsabstand lässt sich daher nicht einstellen. Ich prüfe die Richtung und Zuverlässigkeit für Anwesenheit und Aufweckgesten. Tippe auf Starten, wenn du bereit bist.</string>
     <string name="proximity_wizard_speech_clear">Tritt zuerst zurück und lass den Bereich vor dem Panel frei. Bleib still stehen, während ich den Messwert für den freien Bereich erfasse.</string>
     <string name="proximity_wizard_speech_near">Der freie Messwert ist erfasst. Geh jetzt zum Panel und bleib dort stehen, wo du es normalerweise bedienst. Halte dann still.</string>

@@ -8,12 +8,14 @@ object AppLocale {
     const val PSEUDO = "en-XA"
     internal const val UKRAINIAN = "uk"
 
-    /** Release locales admitted for the Tier-A bootstrap. English is always the final fallback. */
-    val RELEASE_LOCALES: List<String> = listOf(ENGLISH, "de", "fr", "it", "es", "zh-Hans", "nl", "pl", "uk", "cs", "pt-BR")
+    internal val REVIEWED_EARLY_ACCESS_LOCALES = setOf("sv", "da", "pt-PT", "nb", "ro", "hu", "zh-Hant", "fi")
 
-    /** Early-access machine previews keep their disclosure for every admitted locale signal.
-     * Ordinary drafts may render; consequential text still requires independent review.
-     */
+    /** English is always the final fallback. */
+    val RELEASE_LOCALES: List<String> =
+        listOf(ENGLISH, "de", "fr", "it", "es", "zh-Hans", "nl", "pl", "uk", "cs", "pt-BR") +
+            REVIEWED_EARLY_ACCESS_LOCALES
+
+    /** The original machine-preview locales can still show ordinary drafts. */
     val EARLY_ACCESS_LOCALES: Set<String> = setOf("nl", "pl", "uk", "cs", "pt-BR")
 
     /**
@@ -85,12 +87,18 @@ object AppLocale {
             // variants of that script, but do not consume a different script with the same root.
             if (lower == candidate || lower.startsWith("$candidate-")) return releaseLocale
         }
-        return when {
-            lower == "zh" || lower == "zh-cn" || lower.startsWith("zh-cn-") ||
-                lower == "zh-sg" || lower.startsWith("zh-sg-") ->
-                "zh-Hans".takeIf { it in supportedLocales }
+        val alias = when {
+            lower == "pt" -> "pt-PT"
+            lower == "no" || lower == "no-no" -> "nb"
+            lower == "zh" -> "zh-Hans"
+            lower.startsWith("zh-") -> when (lower.substringAfter('-').substringBefore('-')) {
+                "cn", "sg" -> "zh-Hans"
+                "tw", "hk", "mo" -> "zh-Hant"
+                else -> null
+            }
             else -> null
         }
+        return alias?.takeIf { it in supportedLocales }
     }
 
     /**

@@ -58,6 +58,21 @@ class StringsTest {
         }
     }
 
+    @Test fun `reviewed early access displays English until the target is cross checked`() {
+        val source = SourceCatalogue.parse(english)
+        val key = "settings.example.help"
+        val translated = "Behåll {name} på HTTP."
+        fun strings(state: String) = Strings(source, TargetCatalogue.parse(
+            target(translated, state).replace("\"locale\":\"de\"", "\"locale\":\"sv\""),
+            source,
+        ))
+
+        assertEquals("en", strings("machine-draft").locale)
+        assertEquals(LocalizedText("Keep {name} on HTTP.", "en"), strings("machine-draft").resolve(key))
+        assertEquals("sv", strings("machine-cross-checked").locale)
+        assertEquals(LocalizedText(translated, "sv"), strings("machine-cross-checked").resolve(key))
+    }
+
     @Test fun `missing target key falls back per key`() {
         val source = SourceCatalogue.parse(english)
         val emptyTarget = target("{name} auf HTTP behalten.", "machine-draft")

@@ -123,19 +123,19 @@ class NativeLocalizationContractTest {
         )
     }
 
-    @Test fun proximityWizardAndNoticeResourcesAreCompleteInEveryReleaseLocale() {
-        for (file in listOf("proximity_wizard.xml", "notice.xml")) {
+    @Test fun nativeResourcesAreCompleteInEveryReleaseLocale() {
+        for (file in listOf("strings.xml", "proximity_wizard.xml", "notice.xml", "ha_lifecycle.xml")) {
             val base = stringsIn(File("src/main/res/values/$file"))
             for (locale in AppLocale.RELEASE_LOCALES.filterNot { it == AppLocale.ENGLISH }) {
                 val directory = when (locale) {
                     "zh-Hans" -> "values-zh-rCN"
                     "pt-BR" -> "values-pt-rBR"
+                    "pt-PT" -> "values-pt-rPT"
+                    "zh-Hant" -> "values-b+zh+Hant"
                     else -> "values-$locale"
                 }
                 val translated = stringsIn(File("src/main/res/$directory/$file"))
-                // These two echo lines deliberately use Android's English resource fallback until translated.
-                val deferred = if (file == "notice.xml") setOf("network_chip_echoes_lost", "network_chip_echo_time") else emptySet()
-                assertEquals("$directory $file", base.keys - deferred, translated.keys - deferred)
+                assertEquals("$directory $file", base.filterValues { it }.keys, translated.keys)
                 assertTrue("$directory $file must contain only translated strings", translated.values.all { it })
             }
         }

@@ -6,25 +6,31 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AppLocaleTest {
-    @Test fun `Czech and Brazilian Portuguese retain canonical tags through every production signal`() {
-        for ((signal, expected) in listOf("cs-CZ" to "cs", "PT_br" to "pt-BR")) {
-            assertEquals(expected, AppLocale.canonical(signal))
-            assertEquals(expected, AppLocale.resolve(signal, "de", "fr", "it", "es", false))
-            assertEquals(expected, AppLocale.resolve(null, signal, "fr", "it", "es", false))
-            assertEquals(expected, AppLocale.resolve(null, "auto", signal, "it", "es", false))
-            assertEquals(expected, AppLocale.resolve(null, "auto", null, "$signal;q=.9, de;q=.8", "es", false))
-            assertEquals(expected, AppLocale.resolve(null, "auto", null, null, signal, false))
-            assertEquals("en", AppLocale.resolve("en", signal, signal, signal, signal, false))
+    @Test fun `regional and legacy signals select the intended release locale`() {
+        for ((signal, expected) in listOf(
+            "cs-CZ" to "cs", "PT_br" to "pt-BR", "pt-BR-x-test" to "pt-BR",
+            "sv-FI" to "sv", "da-DK" to "da", "pt" to "pt-PT", "pt_PT" to "pt-PT",
+            "pt-BR" to "pt-BR", "pt-PT-x-test" to "pt-PT", "nb-NO" to "nb", "no" to "nb",
+            "no-NO" to "nb", "ro-MD" to "ro", "hu-HU" to "hu", "fi-FI" to "fi",
+            "zh" to "zh-Hans", "zh-SG" to "zh-Hans", "zh-Hans-TW" to "zh-Hans",
+            "zh-Hant-CN" to "zh-Hant", "zh-TW" to "zh-Hant", "zh-HK" to "zh-Hant", "zh-MO" to "zh-Hant",
+        )) {
+            assertEquals(signal, expected, AppLocale.resolve(signal, "de", "fr", "it", "es", false))
+            assertEquals(signal, expected, AppLocale.resolve(null, signal, "fr", "it", "es", false))
+            assertEquals(signal, expected, AppLocale.resolve(null, "auto", signal, "it", "es", false))
+            assertEquals(signal, expected, AppLocale.resolve(null, "auto", null, "de;q=.8, $signal;q=.9", "es", false))
+            assertEquals(signal, expected, AppLocale.resolve(null, "auto", null, null, signal, false))
+            assertEquals(signal, "en", AppLocale.resolve("en", signal, signal, signal, signal, false))
         }
     }
 
-    @Test fun `Brazilian Portuguese never consumes generic or European Portuguese signals`() {
-        for (unsupported in listOf("pt", "pt-PT", "pt_PT", "pt-AO")) {
-            assertNull(AppLocale.canonical(unsupported))
-            assertEquals("de", AppLocale.resolve(unsupported, null, unsupported, "$unsupported, de;q=.8", "pt-BR", false))
-            assertEquals("en", AppLocale.resolve(null, "auto", null, null, unsupported, false))
+    @Test fun `unsupported region or script lets the following signal select a locale`() {
+        for (signal in listOf("pt-AO", "pt-MZ", "nn-NO", "no-NO-NY", "zh-Latn-CN", "zh-Latn-TW")) {
+            assertEquals(signal, "de", AppLocale.resolve(signal, null, signal, "$signal, de;q=.8", "it", false))
+            assertEquals(signal, "en", AppLocale.resolve(null, "auto", null, null, signal, false))
         }
-        assertEquals("pt-BR", AppLocale.canonical("pt-BR-x-test"))
+        assertEquals("uk", AppLocale.automatic("ru-RU"))
+        assertEquals("de", AppLocale.resolve("de", "auto", "ru", null, null, false))
     }
 
     @Test fun `every release locale is uniquely canonical and accepts a more specific tag`() {
@@ -38,7 +44,7 @@ class AppLocaleTest {
                 it.matches(Regex("[a-z]{2,3}(?:-(?:[A-Z][a-z]{3}|[A-Z]{2}|[0-9]{3}))*"))
             },
         )
-        assertNull("a different Chinese script must fail closed", AppLocale.canonical("zh-Hant"))
+        assertNull("a different Chinese script must fail closed", AppLocale.canonical("zh-Latn"))
     }
 
     @Test fun `explicit locale wins and regional tags use RFC lookup`() {
@@ -80,7 +86,7 @@ class AppLocaleTest {
     @Test fun `accept language honors quality and falls through unsupported languages`() {
         assertEquals(
             "de",
-            AppLocale.resolve(null, acceptLanguage = "sv-SE, de-DE;q=0.8, fr;q=0.7", deviceLanguageTag = "it-IT", allowPseudo = false),
+            AppLocale.resolve(null, acceptLanguage = "el-GR, de-DE;q=0.8, fr;q=0.7", deviceLanguageTag = "it-IT", allowPseudo = false),
         )
         assertEquals("es", AppLocale.resolve(null, acceptLanguage = "ar;q=1, es-MX;q=.9", deviceLanguageTag = "de", allowPseudo = false))
     }

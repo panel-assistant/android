@@ -1,0 +1,22 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="ha_reason_restart">Repornire Home Assistant</string>
+    <string name="ha_reason_host_reboot">Repornire gazdă</string>
+    <string name="ha_reason_core_update">Actualizare Home Assistant Core</string>
+    <string name="ha_reason_unknown">Motiv necunoscut</string>
+    <string name="ha_not_measured">Timpul de revenire nu a fost încă măsurat</string>
+    <string name="ha_taking_longer">Durează mai mult decât de obicei</string>
+    <string name="ha_step_stopping">Se oprește</string>
+    <string name="ha_step_starting">Se pornește</string>
+    <string name="ha_step_reloading">Se reîncarcă</string>
+    <string name="ha_step_offline">Offline</string>
+    <string name="ha_step_retrying">Se reîncearcă</string>
+    <string name="ha_unreachable_retrying">Home Assistant nu poate fi contactat</string>
+    <string name="ha_until_back">până când Home Assistant revine</string>
+    <string name="ha_past_usual">Timpul obișnuit a fost depășit</string>
+    <string name="ha_reloading_detail">Se reîncarcă tabloul de bord</string>
+    <string name="ha_usually">%1$s · de obicei %2$s</string>
+    <string name="ha_restarted_in">A repornit în %1$s</string>
+    <string name="ha_exact_seconds">%1$d s</string>
+    <string name="ha_exact_minutes_seconds">%1$d min %2$d s</string>
+</resources>

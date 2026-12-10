@@ -1,0 +1,22 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="ha_reason_restart">Reinício do Home Assistant</string>
+    <string name="ha_reason_host_reboot">Reinício do sistema anfitrião</string>
+    <string name="ha_reason_core_update">Atualização do Home Assistant Core</string>
+    <string name="ha_reason_unknown">Motivo desconhecido</string>
+    <string name="ha_not_measured">O tempo até voltar a ficar disponível ainda não foi medido</string>
+    <string name="ha_taking_longer">A demorar mais do que o habitual</string>
+    <string name="ha_step_stopping">A parar</string>
+    <string name="ha_step_starting">A iniciar</string>
+    <string name="ha_step_reloading">A recarregar</string>
+    <string name="ha_step_offline">Sem ligação</string>
+    <string name="ha_step_retrying">A tentar novamente</string>
+    <string name="ha_unreachable_retrying">Não é possível contactar o Home Assistant</string>
+    <string name="ha_until_back">até o Home Assistant voltar a estar disponível</string>
+    <string name="ha_past_usual">Mais do que o tempo habitual</string>
+    <string name="ha_reloading_detail">O painel de controlo está a recarregar</string>
+    <string name="ha_usually">%1$s · habitualmente %2$s</string>
+    <string name="ha_restarted_in">Reiniciou em %1$s</string>
+    <string name="ha_exact_seconds">%1$d s</string>
+    <string name="ha_exact_minutes_seconds">%1$d min %2$d s</string>
+</resources>

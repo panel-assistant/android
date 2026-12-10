@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="a11y_description">向 Home Assistant 报告面板硬件按键的按下操作，并允许面板控制界面注入点按操作和截取屏幕截图。仅在以下两种情况下读取其他应用的窗口内容：当 Android 询问使用哪个应用作为主屏幕应用时，选择 Panel Assistant；以及当 Android 要求确认更新此应用时，点按“安装”。</string>
+    <string name="a11y_description">向 Home Assistant 报告面板硬件按键的按下操作，并允许面板控制界面模拟点按和截屏。此服务会读取其他应用的窗口内容，在 Android 询问时选择 Panel Assistant 作为主屏幕应用，并在更新此应用时点按“安装”。在受支持的 Meta Portal 设备上，此服务也会读取窗口内容，以关闭 Meta 启动时出现的“显示在其他应用上层”请求界面，并在 Portal 的“设置”中设置你选定的设备名称。显示仪表板前，此服务会检查当前显示的是哪个应用，以检测并关闭屏幕保护程序。</string>
     <string name="config_service_starting">正在启动配置服务…</string>
     <string name="config_service_not_ready">配置服务尚未就绪。</string>
     <string name="retry">重试</string>
@@ -61,9 +61,9 @@
     <string name="elapsed_usually">已用时 %1$d 秒 · 通常需 %2$d 秒</string>
     <string name="elapsed_learning">已用时 %1$d 秒 · 正在学习此面板的耗时</string>
     <string name="network_starting_android">正在启动 Android 网络服务</string>
-    <string name="network_wifi_off">Wi-Fi is turned off</string>
-    <string name="network_waiting_known_wifi">Waiting for a known Wi-Fi network</string>
-    <string name="network_settings">Network settings</string>
+    <string name="network_wifi_off">Wi-Fi 已关闭</string>
+    <string name="network_waiting_known_wifi">正在等待已知的 Wi-Fi 网络</string>
+    <string name="network_settings">网络设置</string>
     <string name="network_waiting_link">正在等待网络连接</string>
     <string name="network_waiting_address">网络链路已接通\n正在等待网络地址</string>
     <string name="network_preparing_connection">已获取网络地址\n正在准备连接</string>
@@ -101,7 +101,7 @@
     <string name="ha_transport_http_status">Home Assistant 或代理返回了 HTTP 错误，而不是配置信息。</string>
     <string name="ha_transport_protocol">响应不是有效的 Home Assistant 配置数据。请检查代理或强制门户。</string>
     <string name="ha_transport_unknown">连接因面板无法分类的原因而失败。</string>
-    <string name="ha_sign_in_page_failed">Home Assistant 登录页面无法加载</string>
+    <string name="ha_sign_in_page_failed">无法完成 Home Assistant 登录</string>
     <string name="ha_sign_in_page_failed_detail">“设置”会打开此面板的设置。请在其中检查 Home Assistant 地址，或在同一页面上使用“浏览器登录”。</string>
     <string name="no_dashboard_title">此账户没有可打开的仪表盘</string>
     <string name="no_dashboard_detail">Home Assistant 未列出面板账户有权打开的任何仪表盘。请在 Home Assistant 中创建一个，或授予该账户访问现有仪表盘的权限。面板会继续检查。</string>

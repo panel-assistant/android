@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="a11y_description">Informa ao Home Assistant os acionamentos dos botões físicos do painel e permite que a interface de controle do painel simule toques e faça capturas de tela. Lê o conteúdo das janelas de outros apps apenas para escolher o Panel Assistant quando o Android pergunta qual app usar como tela inicial e para tocar em Instalar quando o Android pede para confirmar uma atualização deste app.</string>
+    <string name="a11y_description">Informa ao Home Assistant quando os botões físicos do painel são pressionados e permite que a interface de controle do painel simule toques e faça capturas de tela. Lê o conteúdo das janelas de outros apps para selecionar o Panel Assistant como app da tela de início quando o Android perguntar e para tocar em Instalar nas atualizações deste app. Em dispositivos Meta Portal compatíveis, lê o conteúdo das janelas para fechar a tela exibida na inicialização que pede permissão para a Meta exibir conteúdo sobre outros apps e para definir o nome do dispositivo que você escolheu nas Configurações do Portal. Verifica qual app está na tela para identificar e dispensar o protetor de tela antes de mostrar o painel.</string>
     <string name="config_service_starting">Iniciando o serviço de configuração…</string>
     <string name="config_service_not_ready">O serviço de configuração ainda não está pronto.</string>
     <string name="retry">Tentar novamente</string>
@@ -56,9 +56,9 @@
     <string name="elapsed_usually">%1$d s decorridos · normalmente %2$d s</string>
     <string name="elapsed_learning">%1$d s decorridos · aprendendo os tempos deste painel</string>
     <string name="network_starting_android">Iniciando os serviços de rede do Android</string>
-    <string name="network_wifi_off">Wi-Fi is turned off</string>
-    <string name="network_waiting_known_wifi">Waiting for a known Wi-Fi network</string>
-    <string name="network_settings">Network settings</string>
+    <string name="network_wifi_off">O Wi-Fi está desativado</string>
+    <string name="network_waiting_known_wifi">Aguardando uma rede Wi-Fi conhecida</string>
+    <string name="network_settings">Configurações de rede</string>
     <string name="network_waiting_link">Aguardando uma conexão de rede</string>
     <string name="network_waiting_address">Conexão de rede estabelecida\nAguardando um endereço de rede</string>
     <string name="network_preparing_connection">Endereço de rede recebido\nPreparando a conexão</string>
@@ -96,7 +96,7 @@
     <string name="ha_transport_http_status">O Home Assistant ou um proxy retornou um erro HTTP em vez de sua configuração.</string>
     <string name="ha_transport_protocol">A resposta não continha dados válidos de configuração do Home Assistant. Verifique se há um proxy ou portal cativo.</string>
     <string name="ha_transport_unknown">A conexão falhou por um motivo que o painel não conseguiu classificar.</string>
-    <string name="ha_sign_in_page_failed">A página de entrada do Home Assistant não carregou</string>
+    <string name="ha_sign_in_page_failed">Não foi possível concluir o login no Home Assistant</string>
     <string name="ha_sign_in_page_failed_detail">Configurar abre as configurações deste painel. Verifique ali o endereço do Home Assistant ou use Entrar pelo navegador na mesma página.</string>
     <string name="no_dashboard_title">Esta conta não tem um dashboard para abrir</string>
     <string name="no_dashboard_detail">O Home Assistant não lista nenhum dashboard que a conta do painel possa abrir. Crie um no Home Assistant ou dê à conta acesso a um existente. O painel continua verificando.</string>

@@ -19,13 +19,17 @@ SPEC.loader.exec_module(i18n)
 
 
 class CatalogueTest(unittest.TestCase):
-    def test_czech_and_brazilian_portuguese_validate_without_admitting_other_portuguese(self):
+    def test_czech_and_both_portuguese_catalogue_tags_validate(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             source_path = root / "en.json"
             self.write(source_path, self.source())
             source = i18n.validate_source(source_path)
-            for locale, text in (("cs", "Ponechat {name} v HTTP."), ("pt-BR", "Manter {name} no HTTP.")):
+            for locale, text in (
+                ("cs", "Ponechat {name} v HTTP."),
+                ("pt-BR", "Manter {name} no HTTP."),
+                ("pt-PT", "Manter {name} no HTTP."),
+            ):
                 path = root / f"{locale}.json"
                 self.write(path, {
                     "schema": 1, "locale": locale, "sourceRevision": source["sourceRevision"],
@@ -36,7 +40,7 @@ class CatalogueTest(unittest.TestCase):
                 })
                 with self.subTest(locale=locale):
                     self.assertEqual(i18n.validate_target(path, source)["locale"], locale)
-            for locale in ("pt", "pt-PT"):
+            for locale in ("pt", "pt-AO"):
                 with self.subTest(locale=locale), self.assertRaises(i18n.CatalogueError):
                     i18n.validate_target_language("settings.example.help", "Manter {name} no HTTP.", locale, source["strings"]["settings.example.help"])
 
@@ -123,15 +127,23 @@ class CatalogueTest(unittest.TestCase):
                 "sourceKey": "panel.config",
                 "translations": {
                     "cs": "Nastavení",
+                    "da": "Indstillinger",
                     "de": "Einstellungen",
                     "es": "Configuración",
+                    "fi": "Asetukset",
                     "fr": "Paramètres",
+                    "hu": "Beállítások",
                     "it": "Impostazioni",
+                    "nb": "Innstillinger",
                     "nl": "Instellingen",
                     "pl": "Ustawienia",
                     "pt-BR": "Configurações",
+                    "pt-PT": "Definições",
+                    "ro": "Setări",
+                    "sv": "Inställningar",
                     "uk": "Налаштування",
                     "zh-Hans": "设置",
+                    "zh-Hant": "設定",
                 },
             }],
         }

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ha_reason_restart">Omstart av Home Assistant</string>
+    <string name="ha_reason_host_reboot">Omstart av värdsystemet</string>
+    <string name="ha_reason_core_update">Uppdatering av Home Assistant Core</string>
+    <string name="ha_reason_unknown">Okänd orsak</string>
+    <string name="ha_not_measured">Tiden tills tjänsten är tillbaka har ännu inte mätts</string>
+    <string name="ha_taking_longer">Tar längre tid än vanligt</string>
+    <string name="ha_step_stopping">Stannar</string>
+    <string name="ha_step_starting">Startar</string>
+    <string name="ha_step_reloading">Laddar om</string>
+    <string name="ha_step_offline">Offline</string>
+    <string name="ha_step_retrying">Försöker igen</string>
+    <string name="ha_unreachable_retrying">Kan inte nå Home Assistant</string>
+    <string name="ha_until_back">tills Home Assistant är tillbaka</string>
+    <string name="ha_past_usual">Längre än vanligt</string>
+    <string name="ha_reloading_detail">Din kontrollpanel laddas om</string>
+    <string name="ha_usually">%1$s · vanligtvis %2$s</string>
+    <string name="ha_restarted_in">Startade om på %1$s</string>
+    <string name="ha_exact_seconds">%1$d s</string>
+    <string name="ha_exact_minutes_seconds">%1$d min %2$d s</string>
+</resources>

@@ -30,7 +30,8 @@ class SettingsRegistryPresentationTest {
         assertTrue("cs" in spec.options)
         assertTrue("pt-BR" in spec.options)
         assertTrue(SettingValue.validate(spec, "pt") is Validation.Bad)
-        assertTrue(SettingValue.validate(spec, "pt-PT") is Validation.Bad)
+        assertEquals("pt-PT", (SettingValue.validate(spec, "pt-PT") as Validation.Ok).normalized)
+        assertTrue(SettingValue.validate(spec, "pt-AO") is Validation.Bad)
     }
 
     @Test fun keepPanelResponsiveDefaultsOn() {

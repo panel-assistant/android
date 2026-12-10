@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="a11y_description">Hlásí stisknutí hardwarových tlačítek panelu systému Home Assistant a umožňuje ovládacímu rozhraní panelu vkládat klepnutí a pořizovat snímky obrazovky. Čte obsah oken jiných aplikací jen proto, aby zvolil Panel Assistant, když se Android ptá, kterou aplikaci použít jako domovskou obrazovku, a aby klepl na Instalovat, když Android žádá o potvrzení aktualizace této aplikace.</string>
+    <string name="a11y_description">Hlásí stisknutí hardwarových tlačítek panelu systému Home Assistant a umožňuje ovládacímu rozhraní panelu simulovat klepnutí a pořizovat snímky obrazovky. Čte obsah oken jiných aplikací, aby na dotaz systému Android zvolil Panel Assistant jako domovskou aplikaci a aby při aktualizaci této aplikace klepl na Instalovat. Na podporovaných zařízeních Meta Portal čte obsah oken, aby zavřel úvodní obrazovku, na které Meta žádá o povolení zobrazení přes jiné aplikace, a aby v nastavení zařízení Portal nastavil vámi vybraný název zařízení. Kontroluje, která aplikace je na obrazovce, aby rozpoznal a zavřel spořič obrazovky před zobrazením ovládacího panelu.</string>
     <string name="config_service_starting">Spouštění konfigurační služby…</string>
     <string name="config_service_not_ready">Konfigurační služba ještě není připravena.</string>
     <string name="retry">Zkusit znovu</string>
@@ -56,9 +56,9 @@
     <string name="elapsed_usually">Uplynulo %1$d s · obvykle %2$d s</string>
     <string name="elapsed_learning">Uplynulo %1$d s · učení časování tohoto panelu</string>
     <string name="network_starting_android">Spouštění síťových služeb Android</string>
-    <string name="network_wifi_off">Wi-Fi is turned off</string>
-    <string name="network_waiting_known_wifi">Waiting for a known Wi-Fi network</string>
-    <string name="network_settings">Network settings</string>
+    <string name="network_wifi_off">Wi-Fi je vypnutá</string>
+    <string name="network_waiting_known_wifi">Čeká se na známou síť Wi-Fi</string>
+    <string name="network_settings">Nastavení sítě</string>
     <string name="network_waiting_link">Čeká se na připojení k síti</string>
     <string name="network_waiting_address">Síťová linka je aktivní\nČekání na síťovou adresu</string>
     <string name="network_preparing_connection">Přijatá síťová adresa\nPříprava připojení</string>
@@ -96,7 +96,7 @@
     <string name="ha_transport_http_status">Home Assistant nebo proxy server vrátil chybu „HTTP“ namísto své konfigurace.</string>
     <string name="ha_transport_protocol">Odpověď nebyla platnými konfiguračními daty Home Assistant. Zkontrolujte, zda nejde o proxy nebo přihlašovací portál.</string>
     <string name="ha_transport_unknown">Připojení selhalo z důvodu, který panel nedokázal zařadit.</string>
-    <string name="ha_sign_in_page_failed">Stránku pro přihlášení do služby Home Assistant se nepodařilo načíst</string>
+    <string name="ha_sign_in_page_failed">Přihlášení do systému Home Assistant se nepodařilo dokončit</string>
     <string name="ha_sign_in_page_failed_detail">Tlačítko „Konfigurovat“ otevře nastavení tohoto panelu. Zkontrolujte zde adresu Home Assistant nebo použijte Přihlášení v prohlížeči na stejné stránce.</string>
     <string name="no_dashboard_title">Tento účet nemá žádný ovládací panel, který by bylo možné otevřít</string>
     <string name="no_dashboard_detail">Home Assistant neuvádí žádný ovládací panel, který smí účet tohoto panelu otevřít. Vytvořte ovládací panel v Home Assistant nebo dejte účtu přístup k již existujícímu. Panel pokračuje v kontrole.</string>

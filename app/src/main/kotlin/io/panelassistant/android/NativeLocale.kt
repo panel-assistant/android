@@ -40,12 +40,11 @@ internal object NativeLocale {
         val automatic = raw.equals(AUTO_LANGUAGE, ignoreCase = true)
         val locale = if (automatic) {
             val systemTag = systemLanguageTag()
-            // Android can otherwise match Brazilian resources for another Portuguese region.
-            AppLocale.automaticLocaleOverride(systemTag, AppLocale.RELEASE_LOCALES)
-                ?: AppLocale.ENGLISH.takeIf {
-                    Locale.forLanguageTag(systemTag.orEmpty()).language == "pt" &&
-                        AppLocale.automatic(systemTag) == null
-                }
+            // Keep regional and script choices aligned with the panel's HTML language.
+            when (Locale.forLanguageTag(systemTag.orEmpty()).language) {
+                "pt", "zh", "no", "nb", "nn" -> AppLocale.automatic(systemTag) ?: AppLocale.ENGLISH
+                else -> AppLocale.automaticLocaleOverride(systemTag, AppLocale.RELEASE_LOCALES)
+            }
         } else {
             AppLocale.canonical(raw, allowPseudo = BuildConfig.DEBUG)
         }

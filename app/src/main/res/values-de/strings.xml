@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="a11y_description">Meldet Drücke auf die Hardwaretasten des Panels an Home Assistant und ermöglicht der Panel-Steuerungsoberfläche, Tippeingaben auszulösen und Screenshots aufzunehmen. Liest Fensterinhalte anderer Apps nur, um Panel Assistant auszuwählen, wenn Android fragt, welche App als Startbildschirm-App verwendet werden soll, und um auf „Installieren“ zu tippen, wenn Android um Bestätigung eines Updates dieser App bittet.</string>
+    <string name="a11y_description">Meldet Betätigungen der Hardwaretasten des Panels an Home Assistant und ermöglicht der Panel-Steuerungsoberfläche, Tippeingaben auszulösen und Screenshots aufzunehmen. Liest Fensterinhalte anderer Apps, um Panel Assistant als Startbildschirm-App auszuwählen, wenn Android danach fragt, und bei Aktualisierungen dieser App auf „Installieren“ zu tippen. Auf unterstützten Meta-Portal-Geräten liest der Dienst Fensterinhalte, um den beim Start angezeigten Bildschirm zu schließen, auf dem Meta um die Anzeige über anderen Apps bittet, und um den von dir gewählten Gerätenamen in den Portal-Einstellungen festzulegen. Der Dienst prüft, welche App gerade angezeigt wird, um den Bildschirmschoner zu erkennen und zu schließen, bevor das Dashboard angezeigt wird.</string>
     <string name="config_service_starting">Der Konfigurationsdienst wird gestartet…</string>
     <string name="config_service_not_ready">Der Konfigurationsdienst ist noch nicht bereit.</string>
     <string name="retry">Erneut versuchen</string>
@@ -61,9 +61,9 @@
     <string name="elapsed_usually">%1$d s vergangen · normalerweise %2$d s</string>
     <string name="elapsed_learning">%1$d s vergangen · Zeitverhalten dieses Panels wird ermittelt</string>
     <string name="network_starting_android">Android-Netzwerkdienste werden gestartet</string>
-    <string name="network_wifi_off">Wi-Fi is turned off</string>
-    <string name="network_waiting_known_wifi">Waiting for a known Wi-Fi network</string>
-    <string name="network_settings">Network settings</string>
+    <string name="network_wifi_off">Wi-Fi ist ausgeschaltet</string>
+    <string name="network_waiting_known_wifi">Warten auf ein bekanntes Wi-Fi-Netzwerk</string>
+    <string name="network_settings">Netzwerkeinstellungen</string>
     <string name="network_waiting_link">Warten auf eine Netzwerkverbindung</string>
     <string name="network_waiting_address">Netzwerkverbindung hergestellt\nWarten auf eine Netzwerkadresse</string>
     <string name="network_preparing_connection">Netzwerkadresse erhalten\nVerbindung wird vorbereitet</string>
@@ -101,7 +101,7 @@
     <string name="ha_transport_http_status">Home Assistant oder ein Proxy hat statt seiner Konfiguration einen HTTP-Fehler zurückgegeben.</string>
     <string name="ha_transport_protocol">Die Antwort enthielt keine gültigen Home Assistant-Konfigurationsdaten. Prüfe, ob ein Proxy oder Captive Portal vorgeschaltet ist.</string>
     <string name="ha_transport_unknown">Die Verbindung ist aus einem Grund fehlgeschlagen, den das Panel nicht klassifizieren konnte.</string>
-    <string name="ha_sign_in_page_failed">Die Home Assistant-Anmeldeseite konnte nicht geladen werden</string>
+    <string name="ha_sign_in_page_failed">Die Anmeldung bei Home Assistant konnte nicht abgeschlossen werden</string>
     <string name="ha_sign_in_page_failed_detail">„Konfigurieren“ öffnet die Einstellungen dieses Panels. Prüfe dort die Home Assistant-Adresse oder verwende auf derselben Seite „Browser-Anmeldung“.</string>
     <string name="no_dashboard_title">Dieses Konto hat kein Dashboard, das geöffnet werden kann</string>
     <string name="no_dashboard_detail">Home Assistant führt kein Dashboard auf, das das Konto des Panels öffnen darf. Erstelle eines in Home Assistant oder gewähre dem Konto Zugriff auf ein vorhandenes Dashboard. Das Panel prüft weiter.</string>

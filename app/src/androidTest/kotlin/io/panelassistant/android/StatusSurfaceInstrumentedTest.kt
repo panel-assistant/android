@@ -1,6 +1,7 @@
 package io.panelassistant.android
 
 import io.panelassistant.android.config.SettingsRegistry
+import io.panelassistant.android.i18n.AppLocale
 import android.app.Activity
 import android.content.res.Configuration
 import android.content.res.Resources
@@ -88,7 +89,7 @@ class StatusSurfaceInstrumentedTest {
     private fun requestedExpansionLocales(): List<String> {
         val supported = listOf("cs", "pt-BR")
         val requested = InstrumentationRegistry.getArguments().getString("locale") ?: return supported
-        require(requested in supported || requested == "en") { "unsupported locale test selection: $requested" }
+        require(requested in AppLocale.RELEASE_LOCALES) { "unsupported locale test selection: $requested" }
         return listOf(requested)
     }
 
@@ -99,11 +100,17 @@ class StatusSurfaceInstrumentedTest {
         val original = Config(context).uiLanguage
         try {
             val expectedRetry = mapOf("cs" to "Zkusit znovu", "pt-BR" to "Tentar novamente", "en" to "Retry")
-            for (locale in requestedExpansionLocales() + "en") {
+            for (locale in (requestedExpansionLocales() + "en").distinct()) {
+                val expected = expectedRetry[locale] ?: context.createConfigurationContext(
+                    Configuration(context.resources.configuration).apply { setLocale(Locale.forLanguageTag(locale)) },
+                ).getString(R.string.retry)
+                if (locale != "en") {
+                    assertNotEquals("$locale must package its Retry label", expectedRetry.getValue("en"), expected)
+                }
                 Config(context).setRaw(requireNotNull(SettingsRegistry.spec("ui_language")), locale)
                 assertEquals("the persisted selection survives a new Config reader", locale, Config(context).uiLanguage)
                 instrumentation.runOnMainSync { NativeLocale.apply(Config(context).uiLanguage) }
-                assertEquals("native resource selection follows the persisted selection", expectedRetry.getValue(locale), context.nativeString(R.string.retry))
+                assertEquals("native resource selection follows the persisted selection", expected, context.nativeString(R.string.retry))
             }
         } finally {
             Config(context).setRaw(requireNotNull(SettingsRegistry.spec("ui_language")), original)
@@ -374,7 +381,7 @@ class StatusSurfaceInstrumentedTest {
     }
 
     @Test
-    fun automaticNativePortugueseKeepsTheBrazilianRegionBoundary() {
+    fun automaticNativeLanguageKeepsRegionalAndScriptBoundaries() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val systemResources = Resources.getSystem()
@@ -384,10 +391,17 @@ class StatusSurfaceInstrumentedTest {
             Configuration(context.resources.configuration).apply { setLocale(Locale.forLanguageTag(language)) },
         ).getString(R.string.retry)
         val english = localizedRetry("en")
-        val brazilian = localizedRetry("pt-BR")
-        assertNotEquals("this boundary must be measured against the packaged Portuguese translation", english, brazilian)
+        val regional = mapOf(
+            "pt" to "pt-PT", "pt-PT" to "pt-PT", "pt-BR" to "pt-BR", "pt-AO" to "en",
+            "zh" to "zh-Hans", "zh-Hans-TW" to "zh-Hans", "zh-Hant-CN" to "zh-Hant",
+            "zh-TW" to "zh-Hant", "zh-HK" to "zh-Hant", "zh-MO" to "zh-Hant",
+            "no" to "nb", "no-NO" to "nb", "nn-NO" to "en",
+        )
+        for (locale in (regional.values + "de" + "uk").toSet() - "en") {
+            assertNotEquals("$locale must package its Retry label", english, localizedRetry(locale))
+        }
         try {
-            for ((signal, expected) in listOf("pt" to "en", "pt-PT" to "en", "pt-BR" to "pt-BR", "de-DE" to "de", "ru-RU" to "uk")) {
+            for ((signal, expected) in regional + mapOf("de-DE" to "de", "ru-RU" to "uk")) {
                 instrumentation.runOnMainSync {
                     @Suppress("DEPRECATION")
                     systemResources.updateConfiguration(
@@ -401,6 +415,10 @@ class StatusSurfaceInstrumentedTest {
                 )
                 assertEquals("automatic $signal resolves the correct native resource",
                     localizedRetry(expected), processContext.nativeString(R.string.retry))
+                if (signal in regional) {
+                    assertEquals("automatic $signal keeps the expected region or script",
+                        expected, NativeLocale.localized(processContext).resources.configuration.locales[0].toLanguageTag())
+                }
             }
         } finally {
             instrumentation.runOnMainSync {

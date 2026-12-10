@@ -146,7 +146,9 @@ window.ConfigurePage = {};
   var UI_LANGUAGE_LABELS = {
     "auto": "Automatic", "en": "English", "de": "Deutsch", "fr": "Français",
     "it": "Italiano", "es": "Español", "zh-Hans": "简体中文",
-    "nl": "Nederlands", "pl": "Polski", "uk": "Українська", "cs": "Čeština", "pt-BR": "Português (Brasil)"
+    "nl": "Nederlands", "pl": "Polski", "uk": "Українська", "cs": "Čeština", "pt-BR": "Português (Brasil)",
+    "sv": "Svenska", "da": "Dansk", "pt-PT": "Português (Portugal)", "nb": "Norsk bokmål",
+    "ro": "Română", "hu": "Magyar", "zh-Hant": "繁體中文", "fi": "Suomi"
   };
   var i18nText = window.HaI18n.t;
 
@@ -184,8 +186,8 @@ window.ConfigurePage = {};
       var candidate = locale.toLowerCase();
       return lower === candidate || lower.indexOf(candidate + "-") === 0;
     })) return true;
-    return lower === "zh" || lower === "zh-cn" || lower.indexOf("zh-cn-") === 0 ||
-      lower === "zh-sg" || lower.indexOf("zh-sg-") === 0;
+    return lower === "pt" || lower === "no" || lower === "no-no" || lower === "zh" ||
+      /^zh-(cn|sg|tw|hk|mo)(-|$)/.test(lower);
   }
 
   // Embedded in Panel Assistant's sidebar the page shares Home Assistant's origin, where selectedLanguage

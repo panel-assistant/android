@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="a11y_description">Передає в Home Assistant натискання апаратних кнопок панелі та дає змогу інтерфейсу керування панелі імітувати дотики й робити знімки екрана. Зчитує вміст вікон інших застосунків лише для того, щоб вибрати Panel Assistant, коли Android запитує, який застосунок використовувати як головний екран, і щоб натиснути «Установити», коли Android просить підтвердити оновлення цього застосунку.</string>
+    <string name="a11y_description">Передає в Home Assistant натискання апаратних кнопок панелі та дає змогу інтерфейсу керування панелі імітувати дотики й робити знімки екрана. Зчитує вміст вікон інших застосунків, щоб вибрати Panel Assistant як застосунок головного екрана на запит Android і натиснути «Установити» під час оновлення цього застосунку. На підтримуваних пристроях Meta Portal зчитує вміст вікон, щоб під час запуску закрити екран із запитом Meta на показ поверх інших застосунків і задати в налаштуваннях Portal назву, яку ви вибрали для пристрою. Перевіряє, який застосунок зараз на екрані, щоб виявити й закрити заставку перед показом панелі керування.</string>
     <string name="config_service_starting">Запуск служби конфігурації…</string>
     <string name="config_service_not_ready">Служба конфігурації ще не готова.</string>
     <string name="retry">Повторити спробу</string>
@@ -56,9 +56,9 @@
     <string name="elapsed_usually">Минуло %1$d с · зазвичай %2$d с</string>
     <string name="elapsed_learning">Минуло %1$d с · визначення часових параметрів цієї панелі</string>
     <string name="network_starting_android">Запуск мережевих служб Android</string>
-    <string name="network_wifi_off">Wi-Fi is turned off</string>
-    <string name="network_waiting_known_wifi">Waiting for a known Wi-Fi network</string>
-    <string name="network_settings">Network settings</string>
+    <string name="network_wifi_off">Wi-Fi вимкнено</string>
+    <string name="network_waiting_known_wifi">Очікування відомої мережі Wi-Fi</string>
+    <string name="network_settings">Налаштування мережі</string>
     <string name="network_waiting_link">Очікування підключення до мережі</string>
     <string name="network_waiting_address">Мережевий канал активний\nОчікування мережевої адреси</string>
     <string name="network_preparing_connection">Отримано мережеву адресу\nПідготовка до підключення</string>
@@ -96,7 +96,7 @@
     <string name="ha_transport_http_status">Home Assistant або проксі повернув помилку HTTP замість своєї конфігурації.</string>
     <string name="ha_transport_protocol">Відповідь не є дійсними даними конфігурації Home Assistant. Перевірте, чи немає проксі-сервера або порталу авторизації.</string>
     <string name="ha_transport_unknown">З’єднання не вдалося встановити з причини, яку панель не змогла класифікувати.</string>
-    <string name="ha_sign_in_page_failed">Сторінка входу Home Assistant не завантажується</string>
+    <string name="ha_sign_in_page_failed">Не вдалося завершити вхід у Home Assistant</string>
     <string name="ha_sign_in_page_failed_detail">«Налаштувати» відкриває налаштування цієї панелі. Перевірте там адресу Home Assistant або натисніть «Вхід через браузер» на тій самій сторінці.</string>
     <string name="no_dashboard_title">Цей обліковий запис не має інформаційної панелі, яку можна відкрити</string>
     <string name="no_dashboard_detail">Home Assistant не має жодної інформаційної панелі, яку дозволено відкривати обліковому запису панелі. Створіть її в Home Assistant або надайте обліковому запису доступ до наявної. Панель продовжує перевірку.</string>

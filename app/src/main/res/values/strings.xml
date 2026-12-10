@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name" translatable="false">Panel Assistant</string>
     <string name="wordmark_description" translatable="false">Panel Assistant</string>
-    <string name="a11y_description">Reports panel hardware-button presses to Home Assistant and lets the panel control UI inject taps and take screenshots. Reads other apps\' window content only to choose Panel Assistant when Android asks which app to use as Home, and to press Install when Android asks to confirm an update of this app.</string>
+    <string name="a11y_description">Reports panel hardware-button presses to Home Assistant and lets the panel control UI inject taps and take screenshots. Reads other apps\' window content to choose Panel Assistant as the Home app when Android asks and to press Install for updates to this app. On supported Meta Portal devices, it reads window content to close the startup screen for Meta\'s request to display over other apps and to set your chosen device name in Portal Settings. It checks which app is on screen to detect and dismiss the screensaver before showing the dashboard.</string>
     <string name="config_service_starting">Starting the configuration service…</string>
     <string name="config_service_not_ready">The configuration service is not ready yet.</string>
     <string name="retry">Retry</string>
@@ -103,7 +103,7 @@
     <string name="ha_transport_http_status">Home Assistant or a proxy returned an HTTP error instead of its configuration.</string>
     <string name="ha_transport_protocol">The response was not valid Home Assistant configuration data. Check for a proxy or captive portal.</string>
     <string name="ha_transport_unknown">The connection failed for a reason the panel could not classify.</string>
-    <string name="ha_sign_in_page_failed">The Home Assistant sign-in page would not load</string>
+    <string name="ha_sign_in_page_failed">Home Assistant sign-in could not be completed</string>
     <string name="ha_sign_in_page_failed_detail">Configure opens this panel’s settings. Check the Home Assistant address there, or use Browser sign-in on the same page.</string>
     <string name="no_dashboard_title">This account has no dashboard to open</string>
     <string name="no_dashboard_detail">Home Assistant lists no dashboard that the panel’s account is allowed to open. Create one in Home Assistant, or give the account access to an existing one. The panel keeps checking.</string>

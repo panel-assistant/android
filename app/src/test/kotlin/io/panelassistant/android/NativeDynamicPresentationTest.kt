@@ -21,6 +21,8 @@ class NativeDynamicPresentationTest {
                 "en" -> "values"
                 "zh-Hans" -> "values-zh-rCN"
                 "pt-BR" -> "values-pt-rBR"
+                "pt-PT" -> "values-pt-rPT"
+                "zh-Hant" -> "values-b+zh+Hant"
                 else -> "values-$locale"
             }
         }
