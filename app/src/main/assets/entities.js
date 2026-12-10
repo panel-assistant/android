@@ -228,13 +228,16 @@
   issuesRescan.addEventListener('click',function(){syncButton.click()});
   search.addEventListener('input',function(){clearTimeout(timer);invalidateAll();announce(search.value.trim()?t('entities.search.searching','Searching\u2026'):'');timer=setTimeout(searchAll,250)});
   // Status, issues and the lists ride the `entities` family, which fails whole when any member fails. When the
-  // panel answers that it failed, one direct read of each member names the failure beside its label. A panel
-  // that cannot be reached is not read: a request reopens a closed socket at once, so reading then would
-  // reconnect as fast as the panel refuses. The lists are read again whenever the family changes or returns,
+  // panel answers that it failed, direct reads of each member name the failure beside its label, repeated at
+  // the family's own interval while the panel keeps answering so: which members fail can change, and the family
+  // reports only that it is still unavailable. A panel that cannot be reached is not read: a request reopens a
+  // closed socket at once, so reading then would reconnect as fast as the panel refuses. The lists are read again whenever the family changes or returns,
   // since a returning value may equal the one before the failure; while a row's menu has focus that waits
   // until focus leaves, so a choice being made is not redrawn under the pointer.
-  var probed=false,unavailableSeen=false,listsStale=false,lastSync=null,lastRows=null;
+  var probing=false,probeTimer=null,unavailableSeen=false,listsStale=false,lastSync=null,lastRows=null;
   function refreshLists(){if(document.querySelector('.entity-list select:focus'))return;listsStale=false;loadAll()}
-  function probeAnswered(){listsStale=true;refreshLists();Promise.all([transport.request('dashboard.entities.sync'),transport.request('dashboard.entities.issues')]).then(function(rs){if(!probed)return;if(rs[0].outcome==='applied')applyStatus(rs[0].result);else statusUnavailable(rs[0]);if(rs[1].outcome==='applied')applyIssues(rs[1].result);else issuesUnavailable(rs[1])}).catch(function(){})}
-  loadAll();transport.subscribe('entities',function(v,known,first,answered){if(known!=='known'||!v){statusUnavailable();issuesUnavailable();unavailableSeen=true;if(!answered)probed=false;else if(!probed){probed=true;probeAnswered()}return}probed=false;if(unavailableSeen){unavailableSeen=false;listsStale=true}applyStatus(v['dashboard.entities.sync']);try{applyIssues(v['dashboard.entities.issues'])}catch(e){issuesUnavailable()}var sync=JSON.stringify(v['dashboard.entities.sync']),rows=JSON.stringify(v['dashboard.entities']);/* A scan, or row rates moving between scans, re-reads the lists, as the old 10 s poll did. */if(lastSync!==null&&(sync!==lastSync||rows!==lastRows))listsStale=true;lastSync=sync;lastRows=rows;if(listsStale)refreshLists()});
+  function stopProbing(){probing=false;clearTimeout(probeTimer)}
+  /* A hidden page reads nothing, as its subscriptions stop; showing it again redelivers the family's state. */
+  function probeAnswered(){if(document.hidden){stopProbing();return}listsStale=true;refreshLists();Promise.all([transport.request('dashboard.entities.sync'),transport.request('dashboard.entities.issues')]).then(function(rs){if(!probing)return;if(rs[0].outcome==='applied')applyStatus(rs[0].result);else statusUnavailable(rs[0]);if(rs[1].outcome==='applied')applyIssues(rs[1].result);else issuesUnavailable(rs[1])}).catch(function(){}).then(function(){if(probing)probeTimer=setTimeout(probeAnswered,transport.families.entities.floor)})}
+  loadAll();transport.subscribe('entities',function(v,known,first,answered){if(known!=='known'||!v){statusUnavailable();issuesUnavailable();unavailableSeen=true;if(!answered)stopProbing();else if(!probing){probing=true;probeAnswered()}return}stopProbing();if(unavailableSeen){unavailableSeen=false;listsStale=true}applyStatus(v['dashboard.entities.sync']);try{applyIssues(v['dashboard.entities.issues'])}catch(e){issuesUnavailable()}var sync=JSON.stringify(v['dashboard.entities.sync']),rows=JSON.stringify(v['dashboard.entities']);/* A scan, or row rates moving between scans, re-reads the lists, as the old 10 s poll did. */if(lastSync!==null&&(sync!==lastSync||rows!==lastRows))listsStale=true;lastSync=sync;lastRows=rows;if(listsStale)refreshLists()});
 })();

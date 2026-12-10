@@ -90,3 +90,4 @@ assert.ok(!scanText.includes('{"error"'), 'failed scan showed the raw JSON body:
 
 window.PaneldTransport.close();
 console.log('entity learner failure cases passed');
+process.exit(0);
