@@ -140,24 +140,28 @@ internal class UnknownEntityReadLookup(
     }
 
     /**
-     * Sync number [launch], launched for [synced], succeeded and committed under [committed]: hand the
-     * reads it was started for back to [admit] bound to that target, under the lock that checked it is
-     * still current. [committed] differs from [synced] only when the sync adopted the same Home
-     * Assistant's UUID in place; any other change (a new generation, a rebound dashboard scope) leaves
-     * the reads behind. A latched rerun that launched after a scope switch carries the new target, so it
-     * replays nothing of the old one.
+     * Sync number [launch] succeeded, committing under [committed]: the target it launched for, or the same
+     * Home Assistant's UUID key when it adopted one (its reads moved there through [rekey]). Hand the reads
+     * it was started for back to [admit] bound to that target, under the lock that checked it is still
+     * current. A latched rerun that launched after a scope switch carries the new target, so it replays
+     * nothing of the old one.
      */
-    fun replayAfter(
-        launch: Long,
-        synced: EntityTelemetryTarget,
-        committed: EntityTelemetryTarget = synced,
-        admit: (EntityTelemetryTarget, Set<String>) -> Unit,
-    ) = synchronized(lock) {
-        if (committed != synced) {
-            policy.rekey(synced, committed)
-            if (pendingTarget == synced) pendingTarget = committed
+    fun replayAfter(launch: Long, committed: EntityTelemetryTarget, admit: (EntityTelemetryTarget, Set<String>) -> Unit) =
+        synchronized(lock) {
+            val ids = policy.replayAfter(launch, committed, current)
+            if (ids.isNotEmpty()) admit(committed, ids)
         }
-        val ids = policy.replayAfter(launch, committed, current)
-        if (ids.isNotEmpty()) admit(committed, ids)
+
+    /**
+     * The same Home Assistant was re-keyed in place, [from] its origin key [to] its UUID key: move the
+     * armed reads and a pending wait with it. The manager calls this under [lock] in the same block that
+     * publishes the new key, so no report or timer can see the new key with the lookup still on the old
+     * one. Anything other than an instance change within one generation and dashboard scope is refused,
+     * so a real target change keeps its fence.
+     */
+    fun rekey(from: EntityTelemetryTarget, to: EntityTelemetryTarget) = synchronized(lock) {
+        if (from == to || from.generation != to.generation || from.path != to.path) return@synchronized
+        policy.rekey(from, to)
+        if (pendingTarget == from) pendingTarget = to
     }
 }

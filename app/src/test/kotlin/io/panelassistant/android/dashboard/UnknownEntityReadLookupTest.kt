@@ -49,13 +49,9 @@ class UnknownEntityReadLookupTest {
         )
 
         /** Sync number [launch] of [synced] succeeded; returns the ids it handed back. */
-        fun syncSucceeded(
-            launch: Long,
-            synced: EntityTelemetryTarget = target,
-            committed: EntityTelemetryTarget = synced,
-        ): Set<String> {
+        fun syncSucceeded(launch: Long, committed: EntityTelemetryTarget = target): Set<String> {
             val before = replayed.size
-            lookup.replayAfter(launch, synced, committed) { bound, ids ->
+            lookup.replayAfter(launch, committed) { bound, ids ->
                 replayHeldTheLock = replayHeldTheLock && Thread.holdsLock(lock)
                 replayed += bound to ids
             }
@@ -202,9 +198,11 @@ class UnknownEntityReadLookupTest {
         val atLaunch = panel.target
         panel.lookup.onUnknownReads(setOf("calendar.computed"), panel.target)
         advanceTimeBy(DEBOUNCE); runCurrent()
-        // The lookup's sync authenticates, adopts the same HA's UUID and commits under the stable key.
+        // The lookup's sync authenticates, adopts the same HA's UUID (re-keying the lookup in the same
+        // step, as the manager does) and commits under the stable key.
         panel.instance = "stable-key"
-        assertEquals(setOf("calendar.computed"), panel.syncSucceeded(1, atLaunch, committed = panel.target))
+        panel.lookup.rekey(atLaunch, panel.target)
+        assertEquals(setOf("calendar.computed"), panel.syncSucceeded(1, panel.target))
         assertEquals(listOf(panel.target to setOf("calendar.computed")), panel.replayed)
     }
 
@@ -215,8 +213,9 @@ class UnknownEntityReadLookupTest {
         advanceTimeBy(DEBOUNCE); runCurrent()
         panel.instance = "stable-key"
         val adopted = panel.target
+        panel.lookup.rekey(atLaunch, adopted)
         panel.generation++
-        assertEquals(emptySet<String>(), panel.syncSucceeded(1, atLaunch, committed = adopted))
+        assertEquals(emptySet<String>(), panel.syncSucceeded(1, adopted))
         assertEquals(emptyList<Pair<EntityTelemetryTarget, Set<String>>>(), panel.replayed)
     }
 
@@ -226,10 +225,60 @@ class UnknownEntityReadLookupTest {
         panel.lookup.onUnknownReads(setOf("calendar.computed"), panel.target)
         advanceTimeBy(DEBOUNCE / 2); runCurrent()
         panel.instance = "stable-key"
-        panel.syncSucceeded(0, legacy, committed = panel.target)
+        panel.lookup.rekey(legacy, panel.target)
+        panel.syncSucceeded(0, panel.target)
         advanceTimeBy(DEBOUNCE); runCurrent()
         assertEquals(listOf(DEBOUNCE), panel.syncsAt)
         assertEquals(setOf("calendar.computed"), panel.syncSucceeded(1))
+    }
+
+    @Test fun aReportUnderTheNewKeyDuringTheAdoptingSyncKeepsTheOnceRead() = runTest {
+        val panel = Panel(this)
+        val legacy = panel.target
+        panel.lookup.onUnknownReads(setOf("calendar.computed"), panel.target)
+        advanceTimeBy(DEBOUNCE); runCurrent()
+        // Mid-scan the sync adopts the UUID: the key is published and the lookup re-keyed in one step.
+        panel.instance = "stable-key"
+        panel.lookup.rekey(legacy, panel.target)
+        panel.lookup.onUnknownReads(setOf("sensor.other_card"), panel.target)
+        assertEquals(setOf("calendar.computed"), panel.syncSucceeded(1, panel.target))
+    }
+
+    @Test fun aWaitThatEndsAfterAnAdoptionAndBeforeTheSyncFinishesKeepsTheOnceRead() = runTest {
+        val panel = Panel(this)
+        val legacy = panel.target
+        panel.launches = 1 // a scan is already running; it will adopt the UUID
+        panel.lookup.onUnknownReads(setOf("calendar.computed"), panel.target)
+        advanceTimeBy(DEBOUNCE / 2); runCurrent()
+        panel.instance = "stable-key"
+        panel.lookup.rekey(legacy, panel.target)
+        advanceTimeBy(DEBOUNCE / 2); runCurrent()
+        assertEquals("the re-keyed wait still requests its sync", listOf(DEBOUNCE), panel.syncsAt)
+        assertEquals("the running scan began before these reads", emptySet<String>(), panel.syncSucceeded(1, panel.target))
+        assertEquals(setOf("calendar.computed"), panel.syncSucceeded(2))
+    }
+
+    @Test fun aRekeyThatIsNotAnInPlaceAdoptionIsRefused() = runTest {
+        val panel = Panel(this)
+        val legacy = panel.target
+        panel.lookup.onUnknownReads(setOf("calendar.computed"), panel.target)
+        advanceTimeBy(DEBOUNCE); runCurrent()
+        panel.path = "/dashboard-b"
+        panel.instance = "stable-key"
+        panel.lookup.rekey(legacy, panel.target)
+        assertEquals(emptySet<String>(), panel.syncSucceeded(1, panel.target))
+        assertEquals(emptyList<Pair<EntityTelemetryTarget, Set<String>>>(), panel.replayed)
+    }
+
+    @Test fun aRekeyAcrossANewGenerationIsRefused() = runTest {
+        val panel = Panel(this)
+        val legacy = panel.target
+        panel.lookup.onUnknownReads(setOf("calendar.computed"), panel.target)
+        advanceTimeBy(DEBOUNCE); runCurrent()
+        panel.generation++
+        panel.instance = "stable-key"
+        panel.lookup.rekey(legacy, panel.target)
+        assertEquals(emptySet<String>(), panel.syncSucceeded(1, panel.target))
     }
 
     private companion object {

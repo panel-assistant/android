@@ -563,12 +563,12 @@ class EntityLearningManager(
                 runCatching { withEntityLearningDeadline(SYNC_TIMEOUT_MS) { synchronize() } }
                     .onSuccess {
                         Log.i(TAG, "entity catalog sync completed ($reason)")
-                        // A first UUID adoption re-keys the same HA: the reads stay this sync's, under the new key.
+                        // A first UUID adoption re-keyed the same HA mid-scan (and moved the reads): match the new key.
                         val committedTarget = syncAdoptedInstance
                             ?.takeIf { (from, _) -> from == requestTarget.instance }
                             ?.let { (_, to) -> requestTarget.copy(instance = to) }
                             ?: requestTarget
-                        unknownReads.replayAfter(launch, requestTarget, committedTarget) { target, ids ->
+                        unknownReads.replayAfter(launch, committedTarget) { target, ids ->
                             admitTelemetry(missing = ids, target = target)
                         }
                     }
@@ -1857,11 +1857,17 @@ class EntityLearningManager(
         }
         check(credentialFingerprint(config) == target.credentialFingerprint) { "Home Assistant credential changed during discovery" }
         val stableKey = EntityLearningProtocol.hash("ha-instance:${uuid.lowercase()}")
-        check(config.adoptDashboardEntityInstance(
-            target.origin, target.dashboardPath, uuid, target.legacyKey, stableKey,
-        )) { "Home Assistant identity changed during discovery" }
-        if (config.dashboardEntityInstanceKey != target.instanceKey) {
-            syncAdoptedInstance = target.instanceKey to config.dashboardEntityInstanceKey
+        // Publishing the new key and moving the lookup's reads to it are one step under the manager lock:
+        // a timer or report taking that lock sees either the old key on both sides or the new key on both.
+        synchronized(this) {
+            val before = currentTelemetryTarget()
+            check(config.adoptDashboardEntityInstance(
+                target.origin, target.dashboardPath, uuid, target.legacyKey, stableKey,
+            )) { "Home Assistant identity changed during discovery" }
+            if (config.dashboardEntityInstanceKey != target.instanceKey) {
+                syncAdoptedInstance = target.instanceKey to config.dashboardEntityInstanceKey
+            }
+            unknownReads.rekey(before, currentTelemetryTarget())
         }
         return target.copy(
             instanceKey = config.dashboardEntityInstanceKey,
