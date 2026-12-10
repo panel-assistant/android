@@ -20,7 +20,9 @@ internal fun releaseReady(locale: String, key: String, translated: TargetString)
     TranslationState.MACHINE_CROSS_CHECKED, TranslationState.COMMUNITY_CORRECTED -> true
     TranslationState.MACHINE_DRAFT -> locale in AppLocale.EARLY_ACCESS_LOCALES
     TranslationState.ENGLISH_FALLBACK -> if (locale in AppLocale.REVIEWED_EARLY_ACCESS_LOCALES) {
-        approvedClassCSourceHold(locale, key, translated)
+        approvedClassCSourceHold(locale, key, translated) ||
+            // The Voice card's Microphone mute setting, added after these locales; its translation pass removes this.
+            key.startsWith(MICROPHONE_MUTE_PENDING_TRANSLATION)
     } else {
         (locale to key) in APPROVED_PROFILES_ENGLISH_FALLBACKS ||
             // The REST API setting has explicit English fallback records pending its translation pass.
