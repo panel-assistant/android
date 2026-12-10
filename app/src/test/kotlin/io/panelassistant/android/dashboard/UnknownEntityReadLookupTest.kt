@@ -22,7 +22,9 @@ class UnknownEntityReadLookupTest {
         var generation = 1L
         /** The dashboard scope; Home Dashboard Auto can rebind it without a new generation. */
         var path = "/dashboard-a"
-        val target get() = EntityTelemetryTarget(generation, "instance-a", path)
+        /** The instance key: the origin's hash until a sync adopts Home Assistant's UUID. */
+        var instance = "origin-key"
+        val target get() = EntityTelemetryTarget(generation, instance, path)
         /** Reads handed back after a sync: the target they were bound to, and whether the check was held. */
         val replayed = mutableListOf<Pair<EntityTelemetryTarget, Set<String>>>()
         var replayHeldTheLock = true
@@ -47,9 +49,13 @@ class UnknownEntityReadLookupTest {
         )
 
         /** Sync number [launch] of [synced] succeeded; returns the ids it handed back. */
-        fun syncSucceeded(launch: Long, synced: EntityTelemetryTarget = target): Set<String> {
+        fun syncSucceeded(
+            launch: Long,
+            synced: EntityTelemetryTarget = target,
+            committed: EntityTelemetryTarget = synced,
+        ): Set<String> {
             val before = replayed.size
-            lookup.replayAfter(launch, synced) { bound, ids ->
+            lookup.replayAfter(launch, synced, committed) { bound, ids ->
                 replayHeldTheLock = replayHeldTheLock && Thread.holdsLock(lock)
                 replayed += bound to ids
             }
@@ -189,6 +195,41 @@ class UnknownEntityReadLookupTest {
         panel.lookup.onUnknownReads(setOf("calendar.old_scope"), oldScope)
         advanceTimeBy(HOUR); runCurrent()
         assertEquals(emptyList<Long>(), panel.syncsAt)
+    }
+
+    @Test fun aOnceReadSurvivesTheFirstUuidAdoptionOfTheSameHomeAssistant() = runTest {
+        val panel = Panel(this)
+        val atLaunch = panel.target
+        panel.lookup.onUnknownReads(setOf("calendar.computed"), panel.target)
+        advanceTimeBy(DEBOUNCE); runCurrent()
+        // The lookup's sync authenticates, adopts the same HA's UUID and commits under the stable key.
+        panel.instance = "stable-key"
+        assertEquals(setOf("calendar.computed"), panel.syncSucceeded(1, atLaunch, committed = panel.target))
+        assertEquals(listOf(panel.target to setOf("calendar.computed")), panel.replayed)
+    }
+
+    @Test fun anAdoptionDoesNotCarryReadsAcrossATargetThatChangedAfterIt() = runTest {
+        val panel = Panel(this)
+        val atLaunch = panel.target
+        panel.lookup.onUnknownReads(setOf("calendar.computed"), panel.target)
+        advanceTimeBy(DEBOUNCE); runCurrent()
+        panel.instance = "stable-key"
+        val adopted = panel.target
+        panel.generation++
+        assertEquals(emptySet<String>(), panel.syncSucceeded(1, atLaunch, committed = adopted))
+        assertEquals(emptyList<Pair<EntityTelemetryTarget, Set<String>>>(), panel.replayed)
+    }
+
+    @Test fun aWaitArmedBeforeAnotherSyncAdoptsTheUuidStillStartsItsSync() = runTest {
+        val panel = Panel(this)
+        val legacy = panel.target
+        panel.lookup.onUnknownReads(setOf("calendar.computed"), panel.target)
+        advanceTimeBy(DEBOUNCE / 2); runCurrent()
+        panel.instance = "stable-key"
+        panel.syncSucceeded(0, legacy, committed = panel.target)
+        advanceTimeBy(DEBOUNCE); runCurrent()
+        assertEquals(listOf(DEBOUNCE), panel.syncsAt)
+        assertEquals(setOf("calendar.computed"), panel.syncSucceeded(1))
     }
 
     private companion object {

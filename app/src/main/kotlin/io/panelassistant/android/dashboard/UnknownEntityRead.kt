@@ -77,6 +77,13 @@ internal class UnknownEntityReadRefresh(
         return due
     }
 
+    /** A sync re-keyed [from] in place (the same HA adopting its UUID): its reads now belong to [to]. */
+    @Synchronized fun rekey(from: EntityTelemetryTarget, to: EntityTelemetryTarget) {
+        val moved = replays.map { if (it.target == from) Replay(to, it.afterLaunch, it.ids) else it }
+        replays.clear()
+        replays.addAll(moved)
+    }
+
     /** The target or policy changed before a pending sync ran: nothing was looked for. */
     @Synchronized fun forget() { lookedFor.clear(); waiting.clear(); replays.clear() }
 }
@@ -120,24 +127,37 @@ internal class UnknownEntityReadLookup(
             synchronized(lock) {
                 if (!isActive) return@launch
                 pending = null
-                if (!current(target)) {
+                // The armed target, re-keyed if a sync adopted the same HA's UUID during the wait.
+                val armed = pendingTarget ?: target
+                if (!current(armed)) {
                     policy.forget()
                     return@launch
                 }
-                policy.started(clock(), target, launches())
+                policy.started(clock(), armed, launches())
                 startSync()
             }
         }
     }
 
     /**
-     * Sync number [launch], launched for [synced], succeeded: hand the reads it was started for back to
-     * [admit] bound to that target, under the lock that checked it is still current. A latched rerun
-     * that launched after a scope switch carries the new target, so it replays nothing of the old one.
+     * Sync number [launch], launched for [synced], succeeded and committed under [committed]: hand the
+     * reads it was started for back to [admit] bound to that target, under the lock that checked it is
+     * still current. [committed] differs from [synced] only when the sync adopted the same Home
+     * Assistant's UUID in place; any other change (a new generation, a rebound dashboard scope) leaves
+     * the reads behind. A latched rerun that launched after a scope switch carries the new target, so it
+     * replays nothing of the old one.
      */
-    fun replayAfter(launch: Long, synced: EntityTelemetryTarget, admit: (EntityTelemetryTarget, Set<String>) -> Unit) =
-        synchronized(lock) {
-            val ids = policy.replayAfter(launch, synced, current)
-            if (ids.isNotEmpty()) admit(synced, ids)
+    fun replayAfter(
+        launch: Long,
+        synced: EntityTelemetryTarget,
+        committed: EntityTelemetryTarget = synced,
+        admit: (EntityTelemetryTarget, Set<String>) -> Unit,
+    ) = synchronized(lock) {
+        if (committed != synced) {
+            policy.rekey(synced, committed)
+            if (pendingTarget == synced) pendingTarget = committed
         }
+        val ids = policy.replayAfter(launch, committed, current)
+        if (ids.isNotEmpty()) admit(committed, ids)
+    }
 }

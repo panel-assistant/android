@@ -92,6 +92,20 @@ class UnknownEntityReadRefreshTest {
         assertEquals(emptySet<String>(), policy.replayAfter(2, TARGET) { it == TARGET })
     }
 
+    @Test fun aSyncThatAdoptedTheSameHomeAssistantsUuidKeepsItsReadsUnderTheNewKey() {
+        val policy = refresh()
+        val adopted = TARGET.copy(instance = "stable-key")
+        val other = TARGET.copy(path = "/other-dashboard")
+        policy.admit(setOf("calendar.computed"), 0)
+        policy.started(DEBOUNCE, TARGET, launchesBefore = 0)
+        policy.admit(setOf("calendar.elsewhere"), DEBOUNCE + SPACING)
+        policy.started(DEBOUNCE + SPACING, other, launchesBefore = 0)
+        policy.rekey(TARGET, adopted)
+        assertEquals(setOf("calendar.computed"), policy.replayAfter(1, adopted) { it == adopted || it == other })
+        assertEquals("another target's reads were not re-keyed", setOf("calendar.elsewhere"),
+            policy.replayAfter(1, other) { it == other })
+    }
+
     private companion object {
         val TARGET = EntityTelemetryTarget(generation = 7L, instance = "instance-a", path = "/dashboard-a")
         const val HOUR = 3_600_000L

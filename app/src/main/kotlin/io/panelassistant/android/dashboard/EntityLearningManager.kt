@@ -114,6 +114,11 @@ class EntityLearningManager(
     private var promotionsInWindow = 0
     /** Catalogue syncs launched so far; the unknown-read replay waits for one launched after its reads. */
     private var syncLaunches = 0L
+    /**
+     * The instance key the running sync moved from and to when it adopted Home Assistant's UUID (the same
+     * HA, origin, dashboard and credential, re-keyed in place). Set and read only under [syncMutex].
+     */
+    private var syncAdoptedInstance: Pair<String, String>? = null
     private val unknownReads = UnknownEntityReadLookup(
         UnknownEntityReadRefresh(
             recheckMs = HOURLY_CHECK_MS,
@@ -554,10 +559,18 @@ class EntityLearningManager(
         syncJob = scope.launch {
             syncMutex.withLock {
                 val fallbackInstance = instance(); val fallbackPath = dashboardPath()
+                syncAdoptedInstance = null
                 runCatching { withEntityLearningDeadline(SYNC_TIMEOUT_MS) { synchronize() } }
                     .onSuccess {
                         Log.i(TAG, "entity catalog sync completed ($reason)")
-                        unknownReads.replayAfter(launch, requestTarget) { target, ids -> admitTelemetry(missing = ids, target = target) }
+                        // A first UUID adoption re-keys the same HA: the reads stay this sync's, under the new key.
+                        val committedTarget = syncAdoptedInstance
+                            ?.takeIf { (from, _) -> from == requestTarget.instance }
+                            ?.let { (_, to) -> requestTarget.copy(instance = to) }
+                            ?: requestTarget
+                        unknownReads.replayAfter(launch, requestTarget, committedTarget) { target, ids ->
+                            admitTelemetry(missing = ids, target = target)
+                        }
                     }
                     .onFailure {
                         if (it is CancellationException && it !is TimeoutCancellationException) return@onFailure
@@ -1847,6 +1860,9 @@ class EntityLearningManager(
         check(config.adoptDashboardEntityInstance(
             target.origin, target.dashboardPath, uuid, target.legacyKey, stableKey,
         )) { "Home Assistant identity changed during discovery" }
+        if (config.dashboardEntityInstanceKey != target.instanceKey) {
+            syncAdoptedInstance = target.instanceKey to config.dashboardEntityInstanceKey
+        }
         return target.copy(
             instanceKey = config.dashboardEntityInstanceKey,
             targetKey = config.dashboardEntityTargetKey,
