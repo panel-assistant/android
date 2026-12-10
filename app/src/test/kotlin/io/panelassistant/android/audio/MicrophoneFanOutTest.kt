@@ -266,7 +266,30 @@ class MicrophoneFanOutTest {
      * the start of the next frame. That frame began before the resume, however late its first read call.
      */
     @Test
-    fun aFrameStartingWithSamplesAConvertingDeviceHeldFromBeforeTheResumeIsRefused() {
+    fun aFrameStartingWithSamplesAConvertingDeviceHeldFromBeforeTheResumeIsRefused() =
+        heldSamplesAcrossAResume { converting -> { converting } }
+
+    /** The same through a requested capture route, which wraps the converting device the panel opens. */
+    @Test
+    fun aRequestedRouteRefusesAFrameStartingWithSamplesHeldFromBeforeTheResume() =
+        heldSamplesAcrossAResume { converting ->
+            FallbackCaptureDevices(CaptureRoute(sampleRateHz = 48_000), build = { converting })
+        }
+
+    /** The same once a requested route that would not start has fallen back to the canonical one. */
+    @Test
+    fun aFallenBackRouteRefusesAFrameStartingWithSamplesHeldFromBeforeTheResume() =
+        heldSamplesAcrossAResume { converting ->
+            val refusing = object : PcmCaptureDevice {
+                override fun open() = false
+                override fun read(into: ShortArray, offsetSamples: Int, maxSamples: Int) = 0
+                override fun stop() = Unit
+                override fun close() = Unit
+            }
+            FallbackCaptureDevices(CaptureRoute(sampleRateHz = 48_000), build = { route -> if (route == CaptureRoute()) converting else refusing })
+        }
+
+    private fun heldSamplesAcrossAResume(devices: (PcmCaptureDevice) -> () -> PcmCaptureDevice) {
         val chunks = LinkedBlockingQueue<ShortArray>()
         val recorder = object : FormattedCaptureDevice {
             override val format = RecorderFormat(source = 0, sampleRateHz = MicrophoneSource.SAMPLE_RATE_HZ, channels = 1)
@@ -285,7 +308,7 @@ class MicrophoneFanOutTest {
         val stamps = LinkedBlockingQueue<Long>()
         val waitingForStamp = java.util.concurrent.atomic.AtomicBoolean(false)
         val fan = MicrophoneFanOut(
-            deviceFactory = { device },
+            deviceFactory = devices(device),
             nanoTime = {
                 waitingForStamp.set(true)
                 try { stamps.take() } finally { waitingForStamp.set(false) }
