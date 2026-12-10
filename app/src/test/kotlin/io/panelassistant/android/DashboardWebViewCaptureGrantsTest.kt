@@ -35,7 +35,7 @@ class DashboardWebViewCaptureGrantsTest {
         permissionHeld: (String) -> Boolean = allPermissionsHeld,
         fromHomeAssistant: Boolean = true,
         allowed: Boolean = true,
-    ) = webViewCaptureGrants(requested, permissionHeld, fromHomeAssistant, { allowed })
+    ) = webViewCaptureGrants(requested, permissionHeld, fromHomeAssistant, { allowed }, { false })
 
     // ---- the microphone ----------------------------------------------------------------------------
 
@@ -77,7 +77,7 @@ class DashboardWebViewCaptureGrantsTest {
         assertFalse(MicrophoneAdmission.webViewCaptureAllowed())
         assertArrayEquals(
             emptyArray<String>(),
-            webViewCaptureGrants(audio, allPermissionsHeld, true, MicrophoneAdmission.webViewCaptureAllowed),
+            webViewCaptureGrants(audio, allPermissionsHeld, true, MicrophoneAdmission.webViewCaptureAllowed, { false }),
         )
     }
 

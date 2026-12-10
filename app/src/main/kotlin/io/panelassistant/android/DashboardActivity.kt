@@ -187,6 +187,19 @@ class DashboardActivity private constructor(
     private val main = Handler(Looper.getMainLooper())
     // Created at the first page request, never to end one: a dashboard that never asked holds nothing.
     private var pageMicrophoneOwner: DashboardPageMicrophone? = null
+    /** The current WebView's pages run the page media script, so the owner's microphone mute reaches them. */
+    private var pageMediaInstalled = false
+
+    /** The owner's microphone mute changed: hold the page's tracks silent, or end a call the mute cannot reach. */
+    private fun applyMicrophoneMuteToPage() {
+        val muted = activityConfig.microphoneMute
+        if (muted && !pageMediaInstalled && pageMicrophoneOwner?.granted == true) {
+            // A grant cannot be withdrawn and nothing on this page can silence it: the reload ends the call.
+            pacer.reload("microphone muted on a page the mute cannot reach")
+        } else {
+            web?.evaluateJavascript(pageMicrophoneMuteJs(muted), null)
+        }
+    }
     private fun pageMicrophone(): DashboardPageMicrophone = pageMicrophoneOwner
         ?: DashboardPageMicrophone(main, getSystemService(android.media.AudioManager::class.java)).also { pageMicrophoneOwner = it }
     // Camera trial: the permission dialog may only be raised from an observably resumed activity, and
@@ -273,7 +286,7 @@ class DashboardActivity private constructor(
         if (key == "dashboard_network_warning") runOnUiThread { if (!destroyed) redrawLifecycleBar() }
         // The owner's microphone mute reaches a call already on the page at once, not at its next load.
         if (key == "microphone_mute") runOnUiThread {
-            if (!destroyed && ::activityConfig.isInitialized) web?.evaluateJavascript(pageMicrophoneMuteJs(activityConfig.microphoneMute), null)
+            if (!destroyed && ::activityConfig.isInitialized) applyMicrophoneMuteToPage()
         }
         if (key == "prevent_idle_dim") {
             runOnUiThread {
@@ -2429,7 +2442,7 @@ class DashboardActivity private constructor(
         dashboardThemePolicy = config.dashboardTheme
         dashboardNotificationsEnabled = config.notificationsEnabled
         dashboardNativeAssist = io.panelassistant.android.assist.DashboardAssist.offered()
-    }, entityGate, bridge).apply {
+    }, entityGate, bridge, onPageMedia = { pageMediaInstalled = it }).apply {
         webChromeClient = dashboardChromeClient(generation)
         webViewClient = object : WebViewClient() {
             // A dead renderer process must not take the app down with it: rebuild the WebView in place
@@ -2652,6 +2665,7 @@ class DashboardActivity private constructor(
                     allowHttpsUpgrade = !HaConnectionRoutes.hasLearned(config),
                 ),
                 webViewCaptureAllowed = MicrophoneAdmission.webViewCaptureAllowed,
+                muteUnenforceable = { config.microphoneMute && !pageMediaInstalled },
             )
             if (admitted.isEmpty()) request.deny() else pageMicrophone().request(request, admitted)
         }

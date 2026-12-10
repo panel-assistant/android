@@ -39,6 +39,8 @@ internal fun createDashboardWebView(
     onThemeSignature: (String) -> Unit,
     entityGate: DashboardEntityGate,
     bridge: DashboardFrontendBridge,
+    /** Whether this WebView's pages run the page media script, so the owner's microphone mute reaches them. */
+    onPageMedia: (Boolean) -> Unit,
 ): WebView = WebView(
     // CSS media queries (including HA's loading screen) do not use the JavaScript matchMedia shim.
     // AppCompat themes set both its own isLightTheme (read by WebView before Android 10) and the
@@ -98,6 +100,8 @@ internal fun createDashboardWebView(
     }.onFailure { Log.w(TAG, "dashboard rejection logging unavailable", it) }
     // Every frame of Home Assistant's origins, before any card script: a call that asks for the camera
     // too still gets the microphone, and the panel's microphone mute reaches the page's tracks.
+    // Without the script the mute cannot reach a page, so the activity refuses pages the microphone while muted.
+    onPageMedia(false)
     runCatching {
         if (webViewFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
             // Each document reads the owner's microphone mute as it starts; a later change is pushed to it.
@@ -107,6 +111,7 @@ internal fun createDashboardWebView(
                 resources.assets.open(PAGE_MEDIA_ASSET).bufferedReader().use { it.readText() },
                 documentStartOrigins,
             )
+            onPageMedia(true)
         } else {
             Log.w(TAG, "no document-start support — dashboard calls that ask for the camera get no audio")
         }
@@ -292,11 +297,14 @@ internal fun webViewCaptureGrants(
     permissionHeld: (String) -> Boolean,
     fromHomeAssistant: Boolean,
     webViewCaptureAllowed: () -> Boolean,
+    /** The owner's microphone mute is on and this page does not run the script that holds it silent. */
+    muteUnenforceable: () -> Boolean,
 ): Array<String> {
     val grantable = requested.isNotEmpty() && requested.all { resource ->
         when (resource) {
             PermissionRequest.RESOURCE_AUDIO_CAPTURE ->
-                fromHomeAssistant && webViewCaptureAllowed() && permissionHeld(Manifest.permission.RECORD_AUDIO)
+                fromHomeAssistant && webViewCaptureAllowed() && permissionHeld(Manifest.permission.RECORD_AUDIO) &&
+                    !muteUnenforceable()
             else -> false
         }
     }

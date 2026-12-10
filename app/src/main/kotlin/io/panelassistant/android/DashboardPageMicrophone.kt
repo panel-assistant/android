@@ -35,6 +35,9 @@ internal class DashboardPageMicrophone(
     private val pending = mutableListOf<Pair<PermissionRequest, Array<String>>>()
     private val poll = Runnable { tick() }
 
+    /** A page holds the microphone it was granted. */
+    val granted: Boolean get() = session.granted
+
     /** A page of Home Assistant's, admitted by the owner's setting, asks for [resources]. */
     fun request(request: PermissionRequest, resources: Array<String>) {
         when (session.request()) {

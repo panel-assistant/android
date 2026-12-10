@@ -11,6 +11,8 @@ import io.panelassistant.android.audio.MicrophoneAdmission
 import io.panelassistant.android.audio.PageMicrophoneYield
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
@@ -105,6 +107,55 @@ class DashboardPagePermissionCallerTest {
         client.onPermissionRequest(again)
         assertEquals(listOf("grant [$AUDIO]"), again.answers)
         assertEquals(1, listening.yields)
+    }
+
+    @Test fun whileMutedAPageTheMuteCannotReachIsRefusedTheMicrophone() {
+        rig.store.values["microphone_mute"] = true
+        rig.set("pageMediaInstalled", false)
+        val page = RecordingRequest(HOME_ASSISTANT_PAGE, AUDIO)
+
+        client.onPermissionRequest(page)
+
+        assertEquals("nothing on this page could hold it silent", listOf("deny"), page.answers)
+        assertEquals(0, listening.yields)
+
+        // The same muted panel whose pages run the page media script grants it: the script holds the call silent.
+        rig.set("pageMediaInstalled", true)
+        val held = RecordingRequest(HOME_ASSISTANT_PAGE, AUDIO)
+        client.onPermissionRequest(held)
+        assertEquals(listOf("grant [$AUDIO]"), held.answers)
+        assertEquals(1, listening.yields)
+    }
+
+    @Test fun mutingDuringACallTheMuteCannotReachEndsTheCallWithAReload() {
+        val page = RecordingWebView("$HOME_ASSISTANT/lovelace/0")
+        rig.show(page)
+        rig.phase = RendererPhase.CONNECTED
+        rig.set("pageMediaInstalled", false)
+        val call = RecordingRequest(HOME_ASSISTANT_PAGE, AUDIO)
+        client.onPermissionRequest(call)
+        assertEquals("fixture: the call holds the microphone", listOf("grant [$AUDIO]"), call.answers)
+        page.calls.clear()
+
+        rig.store.values["microphone_mute"] = true
+        rig.call("applyMicrophoneMuteToPage")
+
+        assertTrue("the page is reloaded, ending the call: ${page.calls}", page.calls.any { it == "reload" || it.startsWith("loadUrl ") })
+        assertFalse("no in-page push the page cannot hear", "evaluateJavascript" in page.calls)
+    }
+
+    @Test fun mutingDuringACallOnAPageWithTheScriptHoldsItSilentInPlace() {
+        val page = RecordingWebView("$HOME_ASSISTANT/lovelace/0")
+        rig.show(page)
+        rig.phase = RendererPhase.CONNECTED
+        rig.set("pageMediaInstalled", true)
+        client.onPermissionRequest(RecordingRequest(HOME_ASSISTANT_PAGE, AUDIO))
+        page.calls.clear()
+
+        rig.store.values["microphone_mute"] = true
+        rig.call("applyMicrophoneMuteToPage")
+
+        assertEquals("the mute is pushed into the page; the call stays", listOf("evaluateJavascript"), page.calls)
     }
 
     /** The panel's wake word, which always agrees to step aside and counts how often it was asked. */
