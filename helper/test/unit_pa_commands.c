@@ -84,6 +84,9 @@ static int pa_file_is(const char *path, const char *expected) {
     return strcmp(buffer, expected) == 0;
 }
 
+extern unsigned pa_test_stage_delay_ms;
+extern unsigned pa_test_forget_delay_ms;
+
 static void pa_reset_records(void) {
     mkdir(PA_TEST_DIR, 0755);
     unlink(PA_META_RECORD); unlink(PA_META_RECORD ".part");
@@ -760,7 +763,7 @@ static void test_pa_records(void) {
           pa_field_is(out, "record.screensaver_components", "com.meta/.Dream"),
           "Meta setup reports convergence and the record (got '%s')\n", out);
 
-    // A stale .part from an interrupted setup is replaced, and the record is published.
+    // A pre-existing fixed .part from another writer is left untouched while the fresh record publishes.
     pa_reset_records();
     pa_write_fixture(PA_SHELLY_RECORD ".part", "stargate_overlay=deny\n", 0644);
     sysexec_stub_reset();
@@ -770,8 +773,8 @@ static void test_pa_records(void) {
     sysexec_stub_add_popen_times("appops get cloud.shelly.stargate SYSTEM_ALERT_WINDOW", "SYSTEM_ALERT_WINDOW: allow\n", 0, 2);
     sysexec_stub_add_popen("appops get cloud.shelly.stargate SYSTEM_ALERT_WINDOW", "SYSTEM_ALERT_WINDOW: deny\n", 0);
     dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_VENDOR setup", out, sizeof out);
-    CHECK(pa_file_is(PA_SHELLY_RECORD, "stargate_overlay=allow\n"), "a stale .part is replaced by a fresh record\n");
-    CHECK(access(PA_SHELLY_RECORD ".part", F_OK) != 0, "the .part is gone after publishing\n");
+    CHECK(pa_file_is(PA_SHELLY_RECORD, "stargate_overlay=allow\n"), "a fresh record publishes beside an external .part\n");
+    CHECK(pa_file_is(PA_SHELLY_RECORD ".part", "stargate_overlay=deny\n"), "an external .part is left untouched\n");
     const char *const shelly_deny[] = { "appops", "set", "cloud.shelly.stargate", "SYSTEM_ALERT_WINDOW", "deny", NULL };
     CHECK(ran_argv("/system/bin/appops", shelly_deny) == 1, "Shelly setup denies the launcher overlay\n");
     CHECK(pa_field_is(out, "device", "shelly") && pa_field_is(out, "converged", "1"),
@@ -1101,6 +1104,7 @@ static void test_pa_review_gaps(void) {
     sysexec_stub_reset();
     pa_stub_identity("29\n");
     sysexec_stub_add_popen("getprop ro.product.device", "nspanel\n", 0);
+    sysexec_stub_add_popen("pm path cloud.shelly.stargate", "", 1 << 8);
     dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_VENDOR setup", out, sizeof out);
     CHECK(pa_field_is(out, "device", "other") && pa_field_is(out, "converged", "1"),
           "PA_VENDOR setup on another device reports device=other (got '%s')\n", out);
@@ -1166,12 +1170,219 @@ static void test_pa_review_gaps(void) {
     pa_write_fixture(PA_META_RECORD,
         "screensaver_components=com.meta/.Dream,com.meta.b/.Frame\nscreensaver_default_component=null\ncontrolcenter_overlay=absent\n", 0644);
     sysexec_stub_reset();
+    sysexec_stub_add_popen("pm path com.facebook.alohaapps.controlcenter", "", 1 << 8);
     sysexec_stub_add_popen("settings get secure screensaver_components", "com.meta/.Dream,com.meta.b/.Frame\n", 0);
     sysexec_stub_add_popen("settings get secure screensaver_default_component", "null\n", 0);
     dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_RESTORE vendor", out, sizeof out);
     const char *const put_list[] = { "settings", "put", "secure", "screensaver_components", "com.meta/.Dream,com.meta.b/.Frame", NULL };
     CHECK(ran_argv("/system/bin/settings", put_list) == 1,
           "PA_RESTORE writes back a well-formed component list (got '%s')\n", out);
+    pa_reset_records();
+}
+
+static void test_pa_record_and_setup_bounds(void) {
+    char out[8192];
+
+    // pm path timeout on Meta setup must not poison PA_META_RECORD with controlcenter_overlay=absent.
+    pa_reset_records();
+    sysexec_stub_reset();
+    pa_stub_identity("29\n");
+    sysexec_stub_add_popen("getprop ro.product.device", "omni\n", 0);
+    sysexec_stub_add_popen("settings get secure screensaver_components", "com.meta/.Dream\n", 0);
+    sysexec_stub_add_popen("settings get secure screensaver_default_component", "com.meta/.Dream\n", 0);
+    sysexec_stub_timeout_run("pm path com.facebook.alohaapps.controlcenter");
+    dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_VENDOR setup", out, sizeof out);
+    CHECK(strcmp(out, "ERR deadline\n") == 0,
+          "Meta PA_VENDOR setup answers ERR deadline when pm path times out (got '%s')\n", out);
+    CHECK(access(PA_META_RECORD, F_OK) != 0,
+          "Meta PA_VENDOR setup does not write PA_META_RECORD on pm path timeout\n");
+
+    // transient pm path error (including newline-only stderr/stdout) on Meta setup must not
+    // record controlcenter_overlay=absent, and pm path must actually request stderr merging.
+    const char *const meta_err_outputs[] = { "Error: service\n", "\n" };
+    for (size_t i = 0; i < 2; i++) {
+        pa_reset_records();
+        sysexec_stub_reset();
+        pa_stub_identity("29\n");
+        sysexec_stub_add_popen("getprop ro.product.device", "omni\n", 0);
+        sysexec_stub_add_popen("settings get secure screensaver_components", "com.meta/.Dream\n", 0);
+        sysexec_stub_add_popen("settings get secure screensaver_default_component", "com.meta/.Dream\n", 0);
+        sysexec_stub_add_popen("pm path com.facebook.alohaapps.controlcenter", meta_err_outputs[i], 1 << 8);
+        sysexec_stub_add_popen("settings get global package_verifier_enable", "1\n", 0);
+        dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_VENDOR setup", out, sizeof out);
+        CHECK(sysexec_stub_count_merge_stderr_calls() >= 1,
+              "Meta PA_VENDOR setup merges stderr when running pm path (case %zu)\n", i);
+        CHECK(access(PA_META_RECORD, F_OK) != 0,
+              "Meta PA_VENDOR setup does not write PA_META_RECORD on pm path error %zu\n", i);
+        CHECK(pa_field_is(out, "controlcenter_overlay", "unknown") && pa_field_is(out, "converged", "0"),
+              "Meta PA_VENDOR setup reports unknown overlay and converged=0 on pm path error %zu (got '%s')\n", i, out);
+    }
+
+    // indeterminate pm path when a record already exists must not actuate appops set deny.
+    pa_reset_records();
+    pa_write_fixture(PA_META_RECORD,
+        "screensaver_components=com.meta/.Dream\nscreensaver_default_component=com.meta/.Dream\ncontrolcenter_overlay=allow\n",
+        0644);
+    pa_write_fixture(PA_VERIFIER_RECORD, "package_verifier_enable=1\n", 0644);
+    sysexec_stub_reset();
+    pa_stub_identity("29\n");
+    sysexec_stub_add_popen("getprop ro.product.device", "omni\n", 0);
+    sysexec_stub_add_popen("settings get secure screensaver_components", "\n", 0);
+    sysexec_stub_add_popen("settings get secure screensaver_default_component", "\n", 0);
+    sysexec_stub_add_popen("settings get global package_verifier_enable", "0\n", 0);
+    sysexec_stub_add_popen("pm path com.facebook.alohaapps.controlcenter", "Error: service\n", 1 << 8);
+    dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_VENDOR setup", out, sizeof out);
+    CHECK(pa_ran("appops", "set") == 0 && pa_field_is(out, "controlcenter_overlay", "unknown"),
+          "Meta PA_VENDOR setup does not deny overlay when pm path is indeterminate (got '%s')\n", out);
+
+    // pm path timeout on Shelly PA_RESTORE must not delete PA_SHELLY_RECORD.
+    pa_reset_records();
+    pa_write_fixture(PA_SHELLY_RECORD, "stargate_overlay=allow\n", 0644);
+    sysexec_stub_reset();
+    pa_stub_identity("30\n");
+    sysexec_stub_timeout_run("pm path cloud.shelly.stargate");
+    dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_RESTORE vendor", out, sizeof out);
+    CHECK(strcmp(out, "ERR deadline\n") == 0,
+          "Shelly PA_RESTORE answers ERR deadline when pm path times out (got '%s')\n", out);
+    CHECK(pa_file_is(PA_SHELLY_RECORD, "stargate_overlay=allow\n"),
+          "Shelly PA_RESTORE preserves PA_SHELLY_RECORD on pm path timeout\n");
+
+    // transient pm path error (service error, newline-only output, or signal) keeps PA_SHELLY_RECORD.
+    const int err_statuses[] = { 1 << 8, 1 << 8, SIGKILL };
+    const char *const err_outputs[] = { "Error: service\n", "\n", "" };
+    for (size_t i = 0; i < 3; i++) {
+        pa_reset_records();
+        pa_write_fixture(PA_SHELLY_RECORD, "stargate_overlay=allow\n", 0644);
+        sysexec_stub_reset();
+        pa_stub_identity("30\n");
+        sysexec_stub_add_popen("pm path cloud.shelly.stargate", err_outputs[i], err_statuses[i]);
+        dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_RESTORE vendor", out, sizeof out);
+        CHECK(sysexec_stub_count_merge_stderr_calls() >= 1,
+              "Shelly PA_RESTORE merges stderr on pm path probe %zu\n", i);
+        CHECK(pa_field_is(out, "result", "unrestored") && pa_file_is(PA_SHELLY_RECORD, "stargate_overlay=allow\n"),
+              "Shelly PA_RESTORE keeps record on transient pm path error %zu (got '%s')\n", i, out);
+    }
+
+    // exit 1 with leading NUL byte (captured length 1) is non-empty and must stay indeterminate.
+    pa_reset_records();
+    pa_write_fixture(PA_SHELLY_RECORD, "stargate_overlay=allow\n", 0644);
+    sysexec_stub_reset();
+    pa_stub_identity("30\n");
+    static const char nul_byte[1] = { '\0' };
+    sysexec_stub_add_popen_bytes("pm path cloud.shelly.stargate", nul_byte, 1, 1 << 8);
+    dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_RESTORE vendor", out, sizeof out);
+    CHECK(pa_field_is(out, "result", "unrestored") && pa_file_is(PA_SHELLY_RECORD, "stargate_overlay=allow\n"),
+          "Shelly PA_RESTORE treats NUL-byte pm path exit 1 as non-empty indeterminate (got '%s')\n", out);
+
+    // Meta setup must not deny Control Center when the baseline recorded controlcenter_overlay=absent.
+    pa_reset_records();
+    pa_write_fixture(PA_META_RECORD,
+        "screensaver_components=com.meta/.Dream\nscreensaver_default_component=com.meta/.Dream\ncontrolcenter_overlay=absent\n",
+        0644);
+    pa_write_fixture(PA_VERIFIER_RECORD, "package_verifier_enable=1\n", 0644);
+    sysexec_stub_reset();
+    pa_stub_identity("29\n");
+    sysexec_stub_add_popen("getprop ro.product.device", "omni\n", 0);
+    sysexec_stub_add_popen("settings get secure screensaver_components", "\n", 0);
+    sysexec_stub_add_popen("settings get secure screensaver_default_component", "\n", 0);
+    sysexec_stub_add_popen("settings get global package_verifier_enable", "0\n", 0);
+    sysexec_stub_add_popen("pm path com.facebook.alohaapps.controlcenter", "package:/system/app/cc.apk\n", 0);
+    sysexec_stub_add_popen("appops get com.facebook.alohaapps.controlcenter SYSTEM_ALERT_WINDOW", "SYSTEM_ALERT_WINDOW: allow\n", 0);
+    dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_VENDOR setup", out, sizeof out);
+    CHECK(pa_ran("appops", "set") == 0 && pa_field_is(out, "converged", "0"),
+          "Meta PA_VENDOR setup does not deny Control Center when recorded baseline is absent (got '%s')\n", out);
+
+    // live deadline expiry DURING staging (entry guard passed, clock expires before linkat)
+    // blocks publication and removes the temporary staging file.
+    pa_reset_records();
+    sysexec_stub_reset();
+    pa_stub_identity("29\n");
+    sysexec_stub_add_popen("getprop ro.product.device", "wall_display\n", 0);
+    sysexec_stub_add_popen("pm path cloud.shelly.stargate", "package:/system/app/stargate.apk\n", 0);
+    sysexec_stub_add_popen("appops get cloud.shelly.stargate SYSTEM_ALERT_WINDOW", "SYSTEM_ALERT_WINDOW: allow\n", 0);
+    pa_test_stage_delay_ms = 550;
+    dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_VENDOR setup", out, sizeof out);
+    pa_test_stage_delay_ms = 0;
+    CHECK(strcmp(out, "ERR deadline\n") == 0 && access(PA_SHELLY_RECORD, F_OK) != 0,
+          "live deadline expiry during staging blocks pa_record_write_once linkat publication (got '%s')\n", out);
+
+    // live deadline expiry AFTER path formatting (entry guard passed, clock expires right before unlink)
+    // blocks pa_record_forget deletion and preserves the restore record.
+    pa_reset_records();
+    pa_write_fixture(PA_SHELLY_RECORD, "stargate_overlay=allow\n", 0644);
+    sysexec_stub_reset();
+    pa_stub_identity("30\n");
+    sysexec_stub_add_popen("pm path cloud.shelly.stargate", "package:/system/app/stargate.apk\n", 0);
+    sysexec_stub_add_popen("appops get cloud.shelly.stargate SYSTEM_ALERT_WINDOW", "SYSTEM_ALERT_WINDOW: allow\n", 0);
+    pa_test_forget_delay_ms = 550;
+    dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_RESTORE vendor", out, sizeof out);
+    pa_test_forget_delay_ms = 0;
+    CHECK(strcmp(out, "ERR deadline\n") == 0 && pa_file_is(PA_SHELLY_RECORD, "stargate_overlay=allow\n"),
+          "live deadline expiry before unlink blocks pa_record_forget deletion (got '%s')\n", out);
+
+    // slow pm path completing after PA deadline without child timed_out is still indeterminate
+    // and never classified as absent (device=other converged=1).
+    pa_reset_records();
+    sysexec_stub_reset();
+    pa_stub_identity("29\n");
+    sysexec_stub_add_popen("getprop ro.product.device", "wall_display\n", 0);
+    sysexec_stub_add_popen("pm path cloud.shelly.stargate", "", 1 << 8);
+    sysexec_stub_delay_run("pm path cloud.shelly.stargate", 550);
+    dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_VENDOR setup", out, sizeof out);
+    CHECK(strcmp(out, "ERR deadline\n") == 0,
+          "live deadline expiry after pm path capture does not classify package absent (got '%s')\n", out);
+
+    // clean exit 1 with empty output proves Shelly absent and allows PA_RESTORE to forget the record.
+    pa_reset_records();
+    pa_write_fixture(PA_SHELLY_RECORD, "stargate_overlay=allow\n", 0644);
+    sysexec_stub_reset();
+    pa_stub_identity("30\n");
+    sysexec_stub_add_popen("pm path cloud.shelly.stargate", "", 1 << 8);
+    dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_RESTORE vendor", out, sizeof out);
+    CHECK(pa_field_is(out, "result", "restored") && access(PA_SHELLY_RECORD, F_OK) != 0,
+          "Shelly PA_RESTORE forgets record when pm path proves package absent (got '%s')\n", out);
+
+    // transient pm path error in PA_VENDOR setup must not falsely report device=other converged=1.
+    pa_reset_records();
+    sysexec_stub_reset();
+    pa_stub_identity("29\n");
+    sysexec_stub_add_popen("getprop ro.product.device", "wall_display\n", 0);
+    sysexec_stub_add_popen("pm path cloud.shelly.stargate", "Error: service\n", 1 << 8);
+    dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_VENDOR setup", out, sizeof out);
+    CHECK(pa_field_is(out, "device", "unknown") && pa_field_is(out, "converged", "0"),
+          "PA_VENDOR setup reports device=unknown converged=0 on pm path error (got '%s')\n", out);
+
+    // pa_record_write_once uses a unique per-attempt temp name and leaves an external .part untouched.
+    pa_reset_records();
+    pa_write_fixture(PA_SHELLY_RECORD ".part", "stargate_overlay=deny\n", 0644);
+    sysexec_stub_reset();
+    pa_stub_identity("29\n");
+    sysexec_stub_add_popen("getprop ro.product.device", "wall_display\n", 0);
+    sysexec_stub_add_popen("pm path cloud.shelly.stargate", "package:/system/app/stargate.apk\n", 0);
+    sysexec_stub_add_popen_times("appops get cloud.shelly.stargate SYSTEM_ALERT_WINDOW", "SYSTEM_ALERT_WINDOW: allow\n", 0, 2);
+    sysexec_stub_add_popen("appops get cloud.shelly.stargate SYSTEM_ALERT_WINDOW", "SYSTEM_ALERT_WINDOW: deny\n", 0);
+    dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_VENDOR setup", out, sizeof out);
+    CHECK(pa_file_is(PA_SHELLY_RECORD, "stargate_overlay=allow\n"),
+          "Shelly setup publishes fresh record through a unique temp file\n");
+    CHECK(pa_file_is(PA_SHELLY_RECORD ".part", "stargate_overlay=deny\n"),
+          "Shelly setup leaves another writer's fixed .part file untouched\n");
+
+    // Meta setup validates candidate settings before writing permanent records.
+    pa_reset_records();
+    sysexec_stub_reset();
+    pa_stub_identity("29\n");
+    sysexec_stub_add_popen("getprop ro.product.device", "omni\n", 0);
+    sysexec_stub_add_popen("settings get secure screensaver_components", "not a valid component\n", 0);
+    sysexec_stub_add_popen("settings get secure screensaver_default_component", "com.meta/.Dream\n", 0);
+    sysexec_stub_add_popen("pm path com.facebook.alohaapps.controlcenter", "package:/system/app/cc.apk\n", 0);
+    sysexec_stub_add_popen("appops get com.facebook.alohaapps.controlcenter SYSTEM_ALERT_WINDOW", "SYSTEM_ALERT_WINDOW: allow\n", 0);
+    sysexec_stub_add_popen("settings get global package_verifier_enable", "7\n", 0);
+    dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_VENDOR setup", out, sizeof out);
+    CHECK(access(PA_META_RECORD, F_OK) != 0 && access(PA_VERIFIER_RECORD, F_OK) != 0,
+          "Meta PA_VENDOR setup refuses to write unrestorable candidate records\n");
+    CHECK(pa_ran("settings", "put") == 0 && pa_ran("appops", "set") == 0 && pa_field_is(out, "converged", "0"),
+          "Meta PA_VENDOR setup writes no setting or op when candidate values are invalid (got '%s')\n", out);
+
     pa_reset_records();
 }
 
@@ -1186,4 +1397,5 @@ static void test_pa_commands(void) {
     test_pa_records();
     test_pa_handback_admin_observe();
     test_pa_review_gaps();
+    test_pa_record_and_setup_bounds();
 }

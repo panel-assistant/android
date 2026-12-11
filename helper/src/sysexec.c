@@ -538,6 +538,13 @@ int sysexec_capture_argv_io(const char *path, const char *const argv[], char *ou
                            stdin_fd, merge_stderr, 0);
 }
 
+int sysexec_capture_argv_io_len(const char *path, const char *const argv[], char *output,
+                                size_t capacity, unsigned timeout_ms, int *timed_out,
+                                int stdin_fd, int merge_stderr, size_t *used) {
+    return capture_argv_io(path, argv, output, capacity, timeout_ms, timed_out, clean_env, used,
+                           stdin_fd, merge_stderr, 0);
+}
+
 int sysexec_capture_argv_result(const char *path, const char *const argv[], char *output,
                                size_t capacity, size_t *used, unsigned timeout_ms) {
     return capture_argv_io(path, argv, output, capacity, timeout_ms, NULL, clean_env, used, -1, 1, 1);
