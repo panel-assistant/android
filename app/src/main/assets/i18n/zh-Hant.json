@@ -11579,19 +11579,19 @@
       "state": "machine-cross-checked"
     },
     "settings.microphone_mute.help": {
-      "text": "While on, the wake word and Assist stop listening and camera streams carry no sound. A call on a dashboard, such as an intercom card, stays connected but sends only silence, so Android may still show the microphone in use; you can unmute at any time. Android's own microphone mute, where a panel has one, is separate.",
+      "text": "開啟後，面板不再聆聽喚醒詞，Assist 停止聆聽，攝影機串流不含聲音。儀表板上的通話（例如透過對講機卡片發起的通話）會保持連線，但只會傳送無聲音訊，因此 Android 可能仍會顯示麥克風正在使用。您可以隨時解除靜音。若面板提供 Android 內建的麥克風靜音功能，該功能與此設定各自獨立。",
       "sourceHash": "8b1783c70dfe61fa13cbf6c3760df062cecd2e5ec913e97aa98a1c8cfdb296b7",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.microphone_mute.label": {
-      "text": "Microphone mute",
+      "text": "麥克風靜音",
       "sourceHash": "ed1bbea85b5d1138bd297620f5b7e563fe5136ca983a424877f687688e8fa83a",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.microphone_mute.summary": {
-      "text": "Stop all listening: the voice assistant, the camera's room audio and dashboard pages.",
+      "text": "停止所有收音：語音助理、攝影機收錄的環境音訊和儀表板頁面。",
       "sourceHash": "f96d733625e77cfdad538cf79e8a079a9d8d66cb520937d336139243e0c78220",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.model.help": {
       "text": "覆寫 HA 裝置卡上的型號。留空會使用設定檔或自動偵測。",

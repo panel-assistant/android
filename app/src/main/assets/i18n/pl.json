@@ -9589,19 +9589,19 @@
    "state": "machine-cross-checked"
   },
   "settings.microphone_mute.help": {
-    "text": "While on, the wake word and Assist stop listening and camera streams carry no sound. A call on a dashboard, such as an intercom card, stays connected but sends only silence, so Android may still show the microphone in use; you can unmute at any time. Android's own microphone mute, where a panel has one, is separate.",
+    "text": "Po włączeniu wyciszenia panel nie nasłuchuje słowa budzącego, Assist przestaje słuchać, a strumienie z kamery są bez dźwięku. Połączenie na pulpicie, np. przez kartę domofonu, pozostaje aktywne, ale przesyła tylko ciszę. Android może więc nadal wskazywać użycie mikrofonu. Wyciszenie można w każdej chwili wyłączyć. Systemowe wyciszenie mikrofonu w systemie Android działa osobno, jeśli panel je obsługuje.",
     "sourceHash": "8b1783c70dfe61fa13cbf6c3760df062cecd2e5ec913e97aa98a1c8cfdb296b7",
-    "state": "english-fallback"
+    "state": "machine-cross-checked"
   },
   "settings.microphone_mute.label": {
-    "text": "Microphone mute",
+    "text": "Wyciszenie mikrofonu",
     "sourceHash": "ed1bbea85b5d1138bd297620f5b7e563fe5136ca983a424877f687688e8fa83a",
-    "state": "english-fallback"
+    "state": "machine-cross-checked"
   },
   "settings.microphone_mute.summary": {
-    "text": "Stop all listening: the voice assistant, the camera's room audio and dashboard pages.",
+    "text": "Wyłącza nasłuch: asystent głosowy, dźwięk z kamery i strony pulpitu.",
     "sourceHash": "f96d733625e77cfdad538cf79e8a079a9d8d66cb520937d336139243e0c78220",
-    "state": "english-fallback"
+    "state": "machine-cross-checked"
   },
   "settings.model.help": {
    "text": "Nadpisanie modelu na karcie urządzenia w HA (puste = profil/auto).",
