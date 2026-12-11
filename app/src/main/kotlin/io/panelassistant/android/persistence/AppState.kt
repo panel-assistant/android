@@ -107,6 +107,17 @@ object AppState {
     internal fun existingFirstSetEvidence(context: Context?, target: EntityCatalogEvidence.FirstSetTarget): String? =
         context?.packageName?.let { processes[it] }?.helper?.firstSetEvidenceJson(target)
 
+    /** Verify historical filter custody through the open Config database, without starting the learner. */
+    internal fun existingLegacyAutoIdentity(
+        context: Context,
+        legacy: String,
+        stable: String,
+        path: String,
+        record: String,
+        ids: String,
+    ): Boolean = processes[context.applicationContext.packageName]?.helper
+        ?.provesLegacyAutoIdentity(legacy, stable, path, record, ids) == true
+
     fun quiesceForSelfReplace(context: Context, timeoutMs: Long): StateQuiescence? =
         process(context.applicationContext).quiesce(timeoutMs)
 

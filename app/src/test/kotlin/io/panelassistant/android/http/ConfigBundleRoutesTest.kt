@@ -21,11 +21,13 @@ import io.ktor.server.routing.routing
 import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
 import io.ktor.websocket.send
+import io.panelassistant.android.BuildConfig
 import io.panelassistant.android.HaAuthSnapshot
 import io.panelassistant.android.HaCredentialManager
 import io.panelassistant.android.LoopbackHa
 import io.panelassistant.android.haRouteEpoch
 import io.panelassistant.android.LiveSettingRequestOutcome
+import io.panelassistant.android.dashboardEntityLearningEnabled
 import io.panelassistant.android.haAuthSnapshot
 import io.panelassistant.android.setHaClientId
 import io.panelassistant.android.setHaConnection
@@ -58,11 +60,46 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.security.KeyPairGenerator
 import java.security.spec.ECGenParameterSpec
 
 class ConfigBundleRoutesTest {
+    @Test fun `central only refuses conflicting legacy imports and revisions before writing other settings`() {
+        assumeTrue(BuildConfig.ENTITY_FILTER_CENTRAL_ONLY)
+        PaneldServerHttpFixture().use { fixture ->
+            val config = fixture.config
+            val legacy = ConfigBundle.fromValues(mapOf(
+                "dashboard_entity_learning" to "false", "friendly_name" to "Legacy panel",
+            ))
+            val revision = RevisionStore(fixture.directory).snapshot(legacy)
+            assertTrue(config.dashboardEntityLearningEnabled)
+            testApplication {
+                application { mountConfigBundleRoutes(fixture) }
+                val before = client.get("/api/v1/config/revisions").bodyAsText()
+                val imported = client.post("/api/v1/config/import") { setBody(legacy.serialize()) }
+                val restored = client.post("/api/v1/config/revisions/$revision/restore")
+                for (refused in listOf(imported, restored)) {
+                    val body = JSONObject(refused.bodyAsText())
+                    assertEquals(body.toString(), HttpStatusCode.Conflict, refused.status)
+                    assertEquals(0, body.getJSONArray("applied").length())
+                    assertTrue(body.getJSONArray("errors").getString(0).contains("dashboard_entity_learning"))
+                }
+                assertEquals("Contract panel", config.friendlyName)
+                assertTrue(config.dashboardEntityLearningEnabled)
+                assertEquals(before, client.get("/api/v1/config/revisions").bodyAsText())
+
+                val compatible = client.post("/api/v1/config/import") {
+                    setBody(ConfigBundle.fromValues(legacy.values + ("dashboard_entity_learning" to "true")).serialize())
+                }
+                assertEquals(compatible.bodyAsText(), HttpStatusCode.OK, compatible.status)
+                assertEquals("Legacy panel", config.friendlyName)
+                assertTrue(config.dashboardEntityLearningEnabled)
+            }
+        }
+    }
+
     @Test fun `an opt-out refuses a Visit import still waiting for the configuration lane`() {
         withFullReadServer { config, fixture ->
             activateManagedRestPolicy(config)

@@ -1,6 +1,7 @@
 package io.panelassistant.android
 
 import android.content.Context
+import android.database.SQLException
 import android.net.ConnectivityManager
 import android.util.Log
 import io.panelassistant.android.control.BuiltinDashboard
@@ -26,6 +27,7 @@ import io.panelassistant.android.panelassistant.PanelAssistantVoiceStream
 import io.panelassistant.android.panelassistant.PanelLocalAccountCutover
 import io.panelassistant.android.panelassistant.PanelLocalAccountManagement
 import io.panelassistant.android.panelassistant.panelAssistantTransportDemand
+import io.panelassistant.android.persistence.AppState
 import io.panelassistant.android.sensors.DashboardHaApiSessionProvider
 import io.panelassistant.android.sensors.HaExactEntityStreamOwner
 import io.panelassistant.android.sensors.HaLifecycleCoordinator
@@ -55,6 +57,7 @@ internal suspend fun resolveAcceptedFilterHome(
     route: HaConnectionRoute?,
     accepted: io.panelassistant.android.panelassistant.PanelAssistantSession,
     whileCurrent: (() -> Unit) -> Unit,
+    verifyLegacyRows: ((String, String, String, String, String) -> Boolean)? = null,
     resolve: suspend (String, () -> Boolean) -> EntityLearningProtocol.HomeDashboardResolution?,
 ): ResolvedFilterHome? {
     val home = config.homeDashboard
@@ -73,11 +76,27 @@ internal suspend fun resolveAcceptedFilterHome(
         return owned
     }
     if (!current()) return null
+    val legacy = verifyLegacyRows?.let { config.synchronizedTransaction { captureLegacyAutoIdentity(config, route) } }
     val result = resolve(home, ::current) ?: return null
     if (result.source !in setOf(EntityLearningProtocol.HomeDashboardSource.USER_DEFAULT,
             EntityLearningProtocol.HomeDashboardSource.SYSTEM_DEFAULT, EntityLearningProtocol.HomeDashboardSource.FIRST_LEGAL) ||
         !current()) return null
-    return result.path?.let(DashboardPath::root)?.let { ResolvedFilterHome(home, it, rendererFence) }
+    val path = result.path?.let(DashboardPath::root) ?: return null
+    if (legacy != null && verifyLegacyRows != null && legacy.saved.dashboardPath == path) {
+        // Keep the earlier independent account record and the live default as the proof for the
+        // URL-owned selection. The legacy binder only adopts a UUID here; it cannot arm a local hold.
+        bindLegacyAutoIdentity(config, route, accepted, { write ->
+            whileCurrent {
+                config.synchronizedTransaction {
+                    if (AutoScopeVerification.rendererFence() === rendererFence &&
+                        config.dashboardEntityInstanceKey == legacy.legacy && config.dashboardEntityDashboardPath == path) write()
+                }
+            }
+        }, { _, _ -> result }, { old, stable, dashboard, record, ids ->
+            captureLegacyAutoIdentity(config, route) == legacy && verifyLegacyRows(old, stable, dashboard, record, ids)
+        })
+    }
+    return ResolvedFilterHome(home, path, rendererFence).takeIf { current() }
 }
 
 /**
@@ -423,7 +442,16 @@ internal class ServiceHaLinks(
             onConnection = { session, accepted, whileCurrent ->
                 val resolved = if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) {
                     kotlinx.coroutines.withTimeoutOrNull(10_000L) {
-                        resolveAcceptedFilterHome(config, session.route, accepted, whileCurrent) { home, current ->
+                        resolveAcceptedFilterHome(
+                            config, session.route, accepted, whileCurrent,
+                            verifyLegacyRows = { legacy, stable, path, record, ids ->
+                                try {
+                                    AppState.existingLegacyAutoIdentity(context, legacy, stable, path, record, ids)
+                                } catch (_: SQLException) {
+                                    false
+                                }
+                            },
+                        ) { home, current ->
                             val route = session.route ?: return@resolveAcceptedFilterHome null
                             val token = session.accessToken ?: return@resolveAcceptedFilterHome null
                             try {

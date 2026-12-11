@@ -44,6 +44,52 @@ class CentralOnlyLegacyHandoverTest {
     private fun hello(config: Config, accepted: PanelAssistantSession = session()) = bindAcceptedHello(
         config, HaConnectionRoutes.current(config), accepted, whileFilterSessionCurrent = { it() }) { emptyList() }
 
+    @Test fun liveAutoHelloAdoptsAUrlOwnedSelectionOnlyWhenHistoricalCustodyMatches() = runTest {
+        val legacy = EntityLearningProtocol.hash(origin)
+        val legacyTarget = dashboardEntityTargetKey(legacy, path)
+        for (verifiedRows in listOf(false, true)) {
+            val prefs = saved(mapOf(
+                "home_dashboard" to "", "dashboard_entity_instance" to legacy, "dashboard_entity_instance_uuid" to "",
+                "dashboard_entity_filter_instance" to legacyTarget, "dashboard_entity_applied_instance" to legacyTarget,
+            ))
+            val config = Config(prefs.instance)
+            val accepted = session()
+            assertTrue(HaConnectionRoutes.learn(
+                config, HaConnectionRoutes.current(config), requireNotNull(accepted.connection), accepted.entryId,
+            ))
+            val record = config.haConnectionRecord()
+            val before = config.dashboardEntityBackupState()
+            var checked = false
+            val route = HaConnectionRoutes.current(config)
+            val resolved = resolveAcceptedFilterHome(
+                config, route, accepted, { it() },
+                verifyLegacyRows = { old, stable, dashboard, owner, ids ->
+                    assertEquals(listOf(legacy, instance, path, record, before.filterIds),
+                        listOf(old, stable, dashboard, owner, ids))
+                    checked = true
+                    verifiedRows
+                },
+            ) { home, current ->
+                assertEquals("", home)
+                assertTrue(current())
+                EntityLearningProtocol.HomeDashboardResolution(path, EntityLearningProtocol.HomeDashboardSource.USER_DEFAULT)
+            }
+            assertTrue(checked)
+            assertTrue(bindAcceptedHello(
+                config, route, accepted, whileFilterSessionCurrent = { it() }, resolvedFilterHome = resolved,
+            ) { emptyList() })
+            val reloaded = Config(prefs.instance)
+            val expected = if (verifiedRows) before.copy(
+                instanceKey = instance, instanceUuid = uuid, filterOwner = target, appliedOwner = target,
+            ) else before
+            assertEquals(expected, reloaded.dashboardEntityBackupState())
+            assertEquals(if (strict && !verifiedRows) emptyList() else local, reloaded.dashboardEntityFilterIds)
+            if (strict) assertEquals(verifiedRows, reloaded.dashboardEntityFilterEnabled)
+            assertNull(reloaded.activeLegacyAutoHoldToken())
+            assertFalse(reloaded.dashboardEntityServerManaged)
+        }
+    }
+
     @Test fun verifiedAutomaticSelectionIsReadOnlyUntilTheGrantedServerReplacesIt() = checkHandover(true, true)
     @Test fun runtimeOnlyAdditionsSurviveHandover() = checkHandover(false, true)
     @Test fun staticOnlyAdditionsSurviveHandover() = checkHandover(true, false)
