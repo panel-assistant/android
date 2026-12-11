@@ -100,7 +100,13 @@ internal class SatelliteTurnRunner(
                             var stopped = false
                             try {
                                 val stream = event.stream
-                                if (stream != null) playback.playStream(stream) else playback.play(event.url)
+                                // A streamed reply can start before Home Assistant knows whether it asks a
+                                // question; its end says, and earlier releases send the same on both.
+                                if (stream != null) {
+                                    continueConversation = playback.playStream(stream)
+                                } else {
+                                    playback.play(event.url)
+                                }
                             } catch (failed: AssistPlaybackException) {
                                 stopped = failed.stopped
                                 error = AssistError(failed.code, failed.message.orEmpty())
@@ -121,6 +127,7 @@ internal class SatelliteTurnRunner(
                         is VoiceTurnEvent.Transcript -> heard = event.text
                         is VoiceTurnEvent.End -> {
                             ended = event
+                            event.continueConversation?.let { continueConversation = it }
                             break
                         }
                     }
