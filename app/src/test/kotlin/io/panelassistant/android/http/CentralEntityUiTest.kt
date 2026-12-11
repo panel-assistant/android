@@ -34,9 +34,13 @@ class CentralEntityUiTest {
                 assertEquals(if (localEditor) HttpStatusCode.OK else HttpStatusCode.Gone, entities.status)
                 assertEquals(localEditor, entities.bodyAsText().contains("assets/entities.js"))
                 if (!localEditor) {
-                    for (path in listOf("/setup/entity-filter", "/dashboard/entities/sync", "/dashboard/entities/activate")) {
-                        val response = client.post("/api/v1" + path)
-                        assertEquals(path, HttpStatusCode.NotFound, response.status)
+                    val retiredWrites = mapOf(
+                        "/setup/entity-filter" to HttpStatusCode.NotFound,
+                        "/dashboard/entities/sync" to HttpStatusCode.MethodNotAllowed,
+                        "/dashboard/entities/activate" to HttpStatusCode.NotFound,
+                    )
+                    for ((path, status) in retiredWrites) {
+                        assertEquals(path, status, client.post("/api/v1" + path).status)
                     }
                 }
                 val ops = fixture.manageTable.names()
