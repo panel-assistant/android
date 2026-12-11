@@ -49,16 +49,30 @@ class EntityCatalogStatesFallbackTest {
         val restStatus: HttpStatusCode,
         case: String = "catalogue",
         val template: Template = Template.PAGES,
+        account: String = "admin",
     ) {
         val commands = ConcurrentLinkedQueue<JSONObject>()
         val restCalls = ConcurrentLinkedQueue<String>()
         val restBody: String = fixture.getJSONObject("cases").getJSONObject(case).optString("rest")
         val pages: JSONObject = fixture.getJSONObject("cases").getJSONObject(case).getJSONObject("pages")
+        val account: JSONObject = fixture.getJSONObject("cases").getJSONObject(case).getJSONObject("accounts").getJSONObject(account)
 
         fun replies(command: JSONObject): List<String> {
             val id = command.getInt("id")
             val accepted = """{"id":$id,"type":"result","success":true,"result":null}"""
-            if (command.getString("type") != "render_template") return listOf(accepted)
+            fun result(value: Any) = JSONObject().put("id", id).put("type", "result").put("success", true).put("result", value).toString()
+            when (command.getString("type")) {
+                "render_template" -> Unit
+                "auth/current_user" -> return listOf(result(account.getJSONObject("current_user")))
+                "entity/source" -> return listOf(result(account.getJSONObject("entity_source")))
+                "subscribe_entities" -> {
+                    val asked = (0 until command.getJSONArray("entity_ids").length()).joinToString(",") { command.getJSONArray("entity_ids").getString(it) }
+                    val event = account.getJSONObject("subscribe").optJSONObject(asked)
+                        ?: return listOf("""{"id":$id,"type":"result","success":false,"error":{"code":"not_captured","message":"the fixture holds no answer for these ids"}}""")
+                    return listOf(accepted, JSONObject().put("id", id).put("type", "event").put("event", event).toString())
+                }
+                else -> return listOf(accepted)
+            }
             val variables = command.getJSONObject("variables")
             val listeners = JSONObject("""{"all":true,"entities":[],"domains":[],"time":false}""")
             return when {
@@ -90,7 +104,10 @@ class EntityCatalogStatesFallbackTest {
         const val OUTPUT_LIMIT = 262_144
 
         /** The entities whose own name is what `/api/states` cannot serialise, beside the boiler's extra attribute. */
-        val UNLISTABLE = setOf("sensor.b_dec", "sensor.b_i70", "sensor.b_obj", "sensor.b_surrogate")
+        val UNLISTABLE = setOf(
+            "sensor.b_dec", "sensor.b_i1024", "sensor.b_i5000", "sensor.b_i64", "sensor.b_i70", "sensor.b_n5000", "sensor.b_n63m",
+            "sensor.b_obj", "sensor.b_surrogate",
+        )
 
         fun templateError(id: Int, error: String) =
             JSONObject().put("id", id).put("type", "event").put("event", JSONObject().put("error", error).put("level", "ERROR")).toString()
@@ -173,7 +190,7 @@ class EntityCatalogStatesFallbackTest {
         val healthy = rowsOf(StandIn(HttpStatusCode.OK)).associateBy { it.entityId }
         val fallback = rowsOf(StandIn(HttpStatusCode.InternalServerError)).associateBy { it.entityId }
         // Zero, floats, booleans, null, lists, escapes and the longest emoji state and name: row for row the same.
-        assertEquals(76, healthy.size)
+        assertEquals(78, healthy.size)
         assertEquals(healthy, fallback.filterKeys { it in healthy })
         assertEquals("0", healthy.getValue("sensor.v_int0").friendlyName)
         assertEquals("1e-7", healthy.getValue("sensor.v_em7").friendlyName)
@@ -183,6 +200,44 @@ class EntityCatalogStatesFallbackTest {
         // The entities api states could not serialise are listed too.
         assertEquals(UNLISTABLE, fallback.keys - healthy.keys)
         assertEquals("Boiler return", fallback.getValue("sensor.boiler_unserialisable").friendlyName)
+        // A whole number past Home Assistant's own range, even one too long to write, costs no other row.
+        assertEquals("-9223372036854775808", healthy.getValue("sensor.v_n63").friendlyName)
+        assertEquals("", fallback.getValue("sensor.b_i5000").friendlyName)
+    }
+
+    private fun commandTypes(standIn: StandIn) = standIn.commands.map { it.getString("type") }
+
+    @Test fun `an administrator is listed every state as api states lists it`() {
+        val standIn = StandIn(HttpStatusCode.InternalServerError)
+        assertEquals(87, rowsOf(standIn).size)
+        // Home Assistant does not filter /api/states for an administrator, so nothing more is asked.
+        assertEquals("auth/current_user", commandTypes(standIn).first())
+        assertTrue(commandTypes(standIn).none { it == "entity/source" || it == "subscribe_entities" })
+    }
+
+    @Test fun `a panel account reads the list once Home Assistant shows it every entity`() {
+        val admin = rowsOf(StandIn(HttpStatusCode.InternalServerError))
+        val standIn = StandIn(HttpStatusCode.InternalServerError, account = "user")
+        assertEquals(admin, rowsOf(standIn))
+        assertEquals(listOf("auth/current_user", "entity/source"), commandTypes(standIn).take(2))
+        // The one state no integration provides is checked through the command that applies the read policy.
+        val checks = standIn.commands.filter { it.getString("type") == "subscribe_entities" }
+        assertEquals(listOf("[\"sensor.script_power\"]"), checks.map { it.getJSONArray("entity_ids").toString() })
+        assertTrue(standIn.commands.any { it.getString("type") == "unsubscribe_events" && it.getInt("subscription") == checks.single().getInt("id") })
+    }
+
+    @Test fun `an account whose read policy hides entities is given no list`() {
+        val message = failureOf(StandIn(HttpStatusCode.InternalServerError, account = "restricted"))
+        assertTrue(message, message.contains("states request failed: HTTP 500"))
+        assertTrue(message, message.contains("did not confirm that this account may read"))
+    }
+
+    @Test fun `a state only an administrator can be shown fails the read for a panel account`() {
+        // No integration provides it and it cannot be serialised, so no command shows it to a non-administrator.
+        val admin = rowsOf(StandIn(HttpStatusCode.InternalServerError, "unconfirmable"))
+        assertEquals(listOf("sensor.boiler_flow", "sensor.script_unserialisable"), admin.map { it.entityId })
+        val message = failureOf(StandIn(HttpStatusCode.InternalServerError, "unconfirmable", account = "user"))
+        assertTrue(message, message.contains("may read 1 of the entities, the first sensor.script_unserialisable"))
     }
 
     @Test fun `a name rule selects the same entities after a failed api states`() {
@@ -209,7 +264,7 @@ class EntityCatalogStatesFallbackTest {
             assertTrue(served[0].length > OUTPUT_LIMIT - 16_000)
             assertEquals("rows:[]", served[2])
             val firstPageRows = JSONArray(served[0].removePrefix("rows:")).length()
-            assertEquals(80, states.rows.size)
+            assertEquals(87, states.rows.size)
             assertTrue(firstPageRows < states.rows.size)
             // The cursor travels as a variable, the last entity id of the page before; the template is one text.
             assertEquals(
@@ -238,11 +293,10 @@ class EntityCatalogStatesFallbackTest {
     }
 
     @Test fun `the row limit holds across pages as it does for api states`() {
-        // 76 rows from api states and 80 over the WebSocket, whose first page alone is under the limit.
-        val limits = HaStatesReadLimits(maxRows = 75)
-        assertEquals("states response exceeds 75 rows", failureOf(StandIn(HttpStatusCode.OK), limits))
-        val fallback = failureOf(StandIn(HttpStatusCode.InternalServerError), limits)
-        assertTrue(fallback, fallback.contains("states response exceeds 75 rows"))
+        assertEquals("states response exceeds 77 rows", failureOf(StandIn(HttpStatusCode.OK), HaStatesReadLimits(maxRows = 77)))
+        // 87 rows over the WebSocket: the first page's 80 are under this limit, the second page passes it.
+        val fallback = failureOf(StandIn(HttpStatusCode.InternalServerError), HaStatesReadLimits(maxRows = 85))
+        assertTrue(fallback, fallback.contains("states response exceeds 85 rows"))
     }
 
     @Test fun `a refused credential is not retried over the WebSocket`() {

@@ -1993,6 +1993,11 @@ private suspend fun fetchHaStatesOverRest(
  *
  * Home Assistant refuses a template output over 256 KiB, which bounds every message. Pages follow the entity id,
  * not an offset, so an entity added or removed between pages neither repeats nor hides another.
+ *
+ * `/api/states` lists a non-administrator only the entities the account's read policy allows; a template lists
+ * every state. So for a non-administrator every listed entity must also be one Home Assistant shows this account
+ * through a command that applies the policy: `entity/source` (every entity an integration provides) and, for an
+ * id it lacks, `subscribe_entities`. If any is not confirmed the read fails; it never returns part of a list.
  */
 private suspend fun fetchHaStatesOverTemplate(
     config: Config,
@@ -2006,6 +2011,10 @@ private suspend fun fetchHaStatesOverTemplate(
     val rows = ArrayList<EntityCatalogStore.StateRow>()
     var chars = 0L
     withHaSocketExchange(config, base, token, route) { exchange ->
+        // Null for an administrator, who /api/states does not filter either.
+        val listedForAccount = if (
+            exchange(JSONObject().put("type", "auth/current_user"), ::haCommandResult).getJSONObject("result").optBoolean("is_admin")
+        ) null else exchange(JSONObject().put("type", "entity/source"), ::haCommandResult).getJSONObject("result").keys().asSequence().toHashSet()
         onReadStart()
         var after = ""
         while (true) {
@@ -2028,6 +2037,18 @@ private suspend fun fetchHaStatesOverTemplate(
             // A page ends where the output limit does, so only an empty page means the list is finished.
             if (page.isEmpty()) break
             check(listed + page.size <= limits.maxRows) { "states response exceeds ${limits.maxRows} rows" }
+            if (listedForAccount != null) {
+                val unconfirmed = page.mapNotNullTo(LinkedHashSet()) { it.entityId.takeUnless(listedForAccount::contains) }
+                for (ids in unconfirmed.toList().chunked(READ_CHECK_IDS)) {
+                    val shown = exchange(JSONObject().put("type", "subscribe_entities").put("entity_ids", JSONArray(ids)), ::commandEvent)
+                    exchange(JSONObject().put("type", "unsubscribe_events").put("subscription", shown.getInt("id")), ::haCommandResult)
+                    shown.getJSONObject("event").optJSONObject("a")?.keys()?.forEach(unconfirmed::remove)
+                }
+                check(unconfirmed.isEmpty()) {
+                    "Home Assistant did not confirm that this account may read ${unconfirmed.size} of the entities, " +
+                        "the first ${unconfirmed.first().take(MAX_ENTITY_ID_IN_ERROR)}"
+                }
+            }
             rows += page
             val last = page.last().entityId
             check(last > after) { "Home Assistant's states pages did not advance" }
@@ -2036,6 +2057,10 @@ private suspend fun fetchHaStatesOverTemplate(
     }
     return HaCatalogStates(rows, chars)
 }
+
+/** The first event of a subscription command: null until it arrives; a refused command throws. */
+private fun commandEvent(reply: JSONObject): JSONObject? =
+    if (haCommandResult(reply) != null) null else reply.takeIf { it.has("event") }
 
 /** The rendered page of a `render_template` command: null until it arrives; a refused command or a template
  *  error (which Home Assistant reports as an event because the command asks for it) throws. */
@@ -2077,7 +2102,9 @@ internal fun statesFallbackNotice(failure: HaStatesHttpFailure): String =
  * One page of states after entity id `after`, in entity id order, written in the shape of `/api/states` so that
  * [readHaStates] reads both answers and the two cannot project a row differently. The template only decides what
  * is safe to write: text (cut one past the reader's name limit, so an over-long name fails as it does there),
- * whole numbers and booleans as they are, a float as the text Home Assistant's own encoder gives it (`to_json`;
+ * booleans and whole numbers in the range Home Assistant's encoder takes (signed and unsigned 64-bit; a larger one
+ * is what breaks `/api/states`, and Jinja cannot write one of thousands of digits at all) as they are, a float as
+ * the text Home Assistant's own encoder gives it (`to_json`;
  * Jinja's `tojson` would write `1e-07` where `/api/states` writes `1e-7`, and the reader takes a number's text
  * either way), and anything else as null, which the reader also turns a list or an object into.
  *
@@ -2092,7 +2119,7 @@ private const val STATES_PAGE_TEMPLATE =
         "{%- if not ns.full -%}" +
         "{%- set n = s.attributes.get('friendly_name') -%}" +
         "{%- if n is string -%}{%- set v = n[:1025] -%}" +
-        "{%- elif n is boolean or n is integer -%}{%- set v = n -%}" +
+        "{%- elif n is boolean or (n is integer and -9223372036854775808 <= n <= 18446744073709551615) -%}{%- set v = n -%}" +
         "{%- elif n | typeof == 'float' -%}{%- set t = n | to_json -%}{%- set v = none if t == 'null' else t -%}" +
         "{%- else -%}{%- set v = none -%}{%- endif -%}" +
         "{%- set row = {'entity_id': s.entity_id, 'state': s.state, 'attributes': {'friendly_name': v}} -%}" +
@@ -2109,6 +2136,10 @@ private const val STATES_PAGE_TEMPLATE =
  * + 12 * 1,025 (name) characters and its keys, under 16,000, so the first row always fits.
  */
 private const val HA_TEMPLATE_OUTPUT_CHARS = 256 * 1024
+
+/** Entity ids in one `subscribe_entities` read check; an id is at most 255 characters, so the request stays under 64 KiB. */
+private const val READ_CHECK_IDS = 256
+private const val MAX_ENTITY_ID_IN_ERROR = 80
 private const val MAX_TEMPLATE_ERROR_CHARS = 300
 private const val STATES_HTTP_TIMEOUT_MS = 30_000
 
