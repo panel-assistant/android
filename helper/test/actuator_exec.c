@@ -33,7 +33,8 @@ enum fixture { FAST, WEDGE_FIRST, WEDGE_SECOND, SHARED_RELOAD,
     SHARED_BOOTCHIME, SHARED_ACCESSIBILITY, BATTERY_FALLBACK, BATTERY_TIMEOUT,
     SLOW_INSTALL, FAILED_INSTALL, SCRIPTED_INSTALL, INSTALL_NO_SPACE, INSTALL_SYNC_NO_SPACE,
     INSTALL_EARLY_EOF, INSTALL_INTERRUPTED, INSTALL_WRITE_NO_SPACE, INSTALL_WRITE_IO_ERROR,
-    VERIFY_REJECTED, VERIFY_UNAVAILABLE, VERIFY_STAGE_SLOW };
+    VERIFY_REJECTED, VERIFY_UNAVAILABLE, VERIFY_MISSING_VERDICT, VERIFY_WRONG_VERDICT,
+    VERIFY_COMPANION_MISSING_VERDICT, VERIFY_STAGE_SLOW };
 static enum fixture mode;
 static const char *pm_program;
 static char *verifier_java, *verifier_classpath;
@@ -101,7 +102,8 @@ int __wrap_poll(struct pollfd *fds, nfds_t count, int timeout) {
         return -1;
     }
     int rc = __real_poll(fds, count, timeout);
-    if (timeout <= 20 && mode == INSTALL_EARLY_EOF && rc > 0 && count == 1 && (fds[0].revents & POLLHUP))
+    if (timeout <= 20 && mode == INSTALL_EARLY_EOF && observed && observed->calls > 0 &&
+        rc > 0 && count == 1 && (fds[0].revents & POLLHUP))
         eof_polls++;
     return rc;
 }
@@ -114,7 +116,18 @@ int __wrap_execve(const char *path, char *const argv[], char *const envp[]) {
         // cases run the real verifier with the SDK and staged file passed by the dispatcher.
         if (mode == VERIFY_REJECTED) _exit(10);
         if (mode == VERIFY_UNAVAILABLE) _exit(20);
-        if (!verifier_java) _exit(0);
+        if (mode == VERIFY_MISSING_VERDICT) _exit(0);
+        if (mode == VERIFY_WRONG_VERDICT) {
+            static const char bogus[] = "OK\n";
+            if (write(STDOUT_FILENO, bogus, sizeof bogus - 1) != (ssize_t)(sizeof bogus - 1)) _exit(20);
+            _exit(0);
+        }
+        if (mode == VERIFY_COMPANION_MISSING_VERDICT) _exit(11);
+        if (!verifier_java) {
+            static const char allow[] = "HAPANELD_APK_VERIFIED ALLOW\n";
+            if (write(STDOUT_FILENO, allow, sizeof allow - 1) != (ssize_t)(sizeof allow - 1)) _exit(20);
+            _exit(0);
+        }
         char *mapped[] = { "java", "-cp", verifier_classpath, "io.panelassistant.android.helper.VerifyApk",
                            argv[4], argv[5], NULL };
         return __real_execve(verifier_java, mapped, envp);
@@ -382,6 +395,8 @@ static unsigned long install_payload(enum fixture next, const char *command, con
     CHECK(conn_active() == MAX_CONN - 1, "stream install returns its reserved connection slot");
     CHECK(access(HAPANELD_TEST_TMP "/.hapaneld-helper-test/hapaneld-install.apk", F_OK) != 0 && errno == ENOENT,
         "stream install removes its staged APK after success or timeout");
+    CHECK(access(HAPANELD_TEST_TMP "/.hapaneld-helper-test/apk-verifier.jar", F_OK) != 0 && errno == ENOENT,
+        "stream install removes its staged verifier after completion");
     check_cleanup();
     return now_ms() - began;
 }
@@ -612,6 +627,12 @@ static void ordinary_actuators(void) {
         "helper refuses the staged upload without invoking PackageManager on verifier rejection");
     install_request(VERIFY_UNAVAILABLE, "INSTALLSTREAM 4\n", "APK!", "FAIL VERIFY_UNAVAILABLE\n", 0,
         "legacy stream refuses the staged upload without invoking PackageManager on verifier failure");
+    install_request(VERIFY_MISSING_VERDICT, "INSTALLSTREAM2 4\n", "APK!", "FAIL VERIFY_UNAVAILABLE\n", 0,
+        "helper refuses silent launcher exit without an explicit verifier verdict");
+    install_request(VERIFY_WRONG_VERDICT, "INSTALLSTREAM2 4\n", "APK!", "FAIL VERIFY_UNAVAILABLE\n", 0,
+        "helper refuses launcher exit with unexpected stdout instead of an explicit verifier verdict");
+    install_request(VERIFY_COMPANION_MISSING_VERDICT, "INSTALLSTREAM2 4\n", "APK!", "FAIL VERIFY_UNAVAILABLE\n", 0,
+        "helper refuses Companion exit status without an explicit Companion verifier verdict");
     install_request(VERIFY_STAGE_SLOW, "INSTALLSTREAM2 4\n", "APK!", "FAIL VERIFY_UNAVAILABLE\n", 0,
         "verifier staging that consumes install budget never invokes PackageManager");
     reasoned_install_replies();

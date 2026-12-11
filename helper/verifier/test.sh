@@ -69,11 +69,13 @@ assert original.count(marker) == 1
 Path("modified.apk").write_bytes(original.replace(marker, marker.upper()))
 PY
 expect() {
-    local expected=$1 actual=0
-    shift
-    java -cp "classes:$apksig" io.panelassistant.android.helper.VerifyApk "$@" || actual=$?
-    if [[ $actual != "$expected" ]]; then
-        echo "expected $expected, got $actual for $*" >&2
+    local expected=$1 expected_out=$2 actual=0 out=
+    shift 2
+    java -cp "classes:$apksig" io.panelassistant.android.helper.VerifyApk "$@" > "$dir/out.txt" || actual=$?
+    out=$(cat "$dir/out.txt"; printf x)
+    out=${out%x}
+    if [[ $actual != "$expected" || $out != "$expected_out" ]]; then
+        echo "expected status=$expected out='$expected_out', got status=$actual out='$out' for $*" >&2
         exit 1
     fi
     echo "PASS $* -> $actual"
@@ -96,15 +98,15 @@ if [[ -n $dispatcher ]]; then
     "$dispatcher" "$dir/unavailable-java" "$cp" INSTALLSTREAM2 $'FAIL VERIFY_UNAVAILABLE\n' < v2.apk
 fi
 
-expect 0 26 "$dir/v2.apk"
-expect 11 26 "$dir/companion.apk"
-expect 0 28 "$dir/v3.apk"
-expect 10 28 "$dir/rotation-28.apk"
-expect 10 33 "$dir/rotation-33.apk"
-expect 10 26 "$dir/v3.apk"
+expect 0 $'HAPANELD_APK_VERIFIED ALLOW\n' 26 "$dir/v2.apk"
+expect 11 $'HAPANELD_APK_VERIFIED COMPANION\n' 26 "$dir/companion.apk"
+expect 0 $'HAPANELD_APK_VERIFIED ALLOW\n' 28 "$dir/v3.apk"
+expect 10 '' 28 "$dir/rotation-28.apk"
+expect 10 '' 33 "$dir/rotation-33.apk"
+expect 10 '' 26 "$dir/v3.apk"
 for file in v1 wrong-package wrong-signer modified multiple companion-wrong-signer "$app"; do
-    expect 10 26 "$dir/$file.apk"
+    expect 10 '' 26 "$dir/$file.apk"
 done
-expect 20 26 "$dir/missing.apk"
-expect 20 26 v2.apk
-expect 20 invalid "$dir/v2.apk"
+expect 20 '' 26 "$dir/missing.apk"
+expect 20 '' 26 v2.apk
+expect 20 '' invalid "$dir/v2.apk"

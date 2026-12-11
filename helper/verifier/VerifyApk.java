@@ -18,14 +18,21 @@ import java.util.List;
 public final class VerifyApk {
     public static void main(String[] args) {
         int status = 20;
+        String verdict = null;
         try {
             if (args.length == 2 && new File(args[1]).isAbsolute()) {
                 int sdk = Integer.parseInt(args[0]);
                 if (sdk >= 26) {
                     try (RandomAccessFile input = new RandomAccessFile(args[1], "r")) {
                         String acceptedPackage = acceptedPackage(DataSources.asDataSource(input), sdk);
-                        status = acceptedPackage == null ? 10 :
-                                InstallPins.COMPANION_PACKAGE.equals(acceptedPackage) ? 11 : 0;
+                        if (acceptedPackage == null) {
+                            status = 10;
+                        } else {
+                            status = InstallPins.COMPANION_PACKAGE.equals(acceptedPackage) ? 11 : 0;
+                            verdict = status == 11
+                                    ? "HAPANELD_APK_VERIFIED COMPANION\n"
+                                    : "HAPANELD_APK_VERIFIED ALLOW\n";
+                        }
                     }
                 }
             }
@@ -33,6 +40,11 @@ public final class VerifyApk {
             status = 10;
         } catch (Exception | LinkageError unavailable) {
             status = 20;
+        }
+        if (verdict != null) {
+            System.out.print(verdict);
+            System.out.flush();
+            if (System.out.checkError()) status = 20;
         }
         System.exit(status);
     }

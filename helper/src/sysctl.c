@@ -923,6 +923,14 @@ static int stage_install_verifier(void) {
     return ok ? 0 : -1;
 }
 
+static const char VERIFY_ALLOW_VERDICT[] = "HAPANELD_APK_VERIFIED ALLOW\n";
+static const char VERIFY_COMPANION_VERDICT[] = "HAPANELD_APK_VERIFIED COMPANION\n";
+
+static int verifier_verdict_matches(const char *output, size_t used, const char *expected) {
+    size_t expected_len = strlen(expected);
+    return used == expected_len && memcmp(output, expected, expected_len) == 0;
+}
+
 static const char *verify_install_stage(uint64_t install_deadline, int *companion_downgrade) {
     char sdk[8] = "";
 #ifdef HAPANELD_TEST
@@ -941,12 +949,22 @@ static const char *verify_install_stage(uint64_t install_deadline, int *companio
         " exec /system/bin/app_process /system/bin io.panelassistant.android.helper.VerifyApk \"$1\" \"$2\"",
         "verify-apk", sdk, INSTALL_STREAM_STAGE, NULL,
     };
+    char verdict[64];
+    size_t verdict_len = 0;
     unsigned remaining = framework_remaining(install_deadline);
-    int status = remaining ? sysexec_run_argv_timeout("/system/bin/sh", argv, 1, remaining, NULL) : -2;
+    int status = remaining ? sysexec_capture_argv_io_len("/system/bin/sh", argv, verdict, sizeof verdict,
+                                                         remaining, NULL, -1, 0, &verdict_len) : -2;
     unlink(INSTALL_VERIFIER_PATH);
-    if ((status == 0 || command_exited_with(status, 11)) && framework_remaining(install_deadline)) {
-        *companion_downgrade = command_exited_with(status, 11);
-        return NULL;
+    if (framework_remaining(install_deadline)) {
+        if (status == 0 && verifier_verdict_matches(verdict, verdict_len, VERIFY_ALLOW_VERDICT)) {
+            *companion_downgrade = 0;
+            return NULL;
+        }
+        if (command_exited_with(status, 11) &&
+            verifier_verdict_matches(verdict, verdict_len, VERIFY_COMPANION_VERDICT)) {
+            *companion_downgrade = 1;
+            return NULL;
+        }
     }
     return command_exited_with(status, 10) ? "FAIL APK_REJECTED\n" : "FAIL VERIFY_UNAVAILABLE\n";
 }
