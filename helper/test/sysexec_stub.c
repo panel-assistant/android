@@ -26,6 +26,7 @@ int sysexec_stub_count_ensure(void) { return ensure_calls; }
 typedef struct {
     char needle[128];
     char output[16384];
+    size_t output_len;
     int close_status;
     int remaining; // 0 = unlimited; otherwise the rule stops matching after this many uses
 } popen_rule;
@@ -223,12 +224,28 @@ void sysexec_stub_add_popen_times(const char *needle, const char *output, int cl
     popen_rule *rule = &popen_rules[popen_rule_count++];
     snprintf(rule->needle, sizeof rule->needle, "%s", needle);
     snprintf(rule->output, sizeof rule->output, "%s", output);
+    rule->output_len = strlen(rule->output);
     rule->close_status = close_status;
     rule->remaining = times;
 }
 
 void sysexec_stub_add_popen(const char *needle, const char *output, int close_status) {
     sysexec_stub_add_popen_times(needle, output, close_status, 0);
+}
+
+void sysexec_stub_add_popen_bytes(const char *needle, const void *output, size_t len, int close_status) {
+    if (popen_rule_count >= MAX_POPEN_RULES) {
+        fprintf(stderr, "sysexec stub: popen rule table full\n");
+        abort();
+    }
+    popen_rule *rule = &popen_rules[popen_rule_count++];
+    snprintf(rule->needle, sizeof rule->needle, "%s", needle);
+    size_t copy = len < sizeof rule->output - 1 ? len : sizeof rule->output - 1;
+    if (copy > 0) memcpy(rule->output, output, copy);
+    rule->output[copy] = '\0';
+    rule->output_len = copy;
+    rule->close_status = close_status;
+    rule->remaining = 0;
 }
 
 void sysexec_stub_write_file_on_run(const char *needle, const char *path, const char *content) {
@@ -383,12 +400,52 @@ int sysexec_capture_argv_timeout(const char *path, const char *const argv[], cha
     return sysexec_capture_argv(path, argv, output, capacity);
 }
 
+int sysexec_capture_argv_io_len(const char *path, const char *const argv[], char *output,
+                                size_t capacity, unsigned timeout_ms, int *timed_out,
+                                int stdin_fd, int merge_stderr, size_t *used) {
+    if (used) *used = 0;
+    if (merge_stderr) merge_stderr_calls++;
+    if (stdin_fd >= 0) stdin_fd_calls++;
+    (void)timeout_ms;
+    if (timed_out) *timed_out = 0;
+    char display[600] = {0};
+    for (int i = 0; argv[i]; i++) {
+        size_t pos = strlen(display);
+        if (pos + 1 >= sizeof display) break;
+        snprintf(display + pos, sizeof display - pos, "%s%s", i ? " " : "", argv[i]);
+    }
+    if (run_delay_needle[0] && strstr(display, run_delay_needle)) usleep(run_delay_ms * 1000U);
+    if (run_timeout_needle[0] && strstr(display, run_timeout_needle) && run_timeout_skip-- <= 0) {
+        (void)sysexec_run_argv(path, argv, 0);
+        if (output && capacity) output[0] = '\0';
+        const popen_rule *rule = run_timeout_partial ? find_argv_rule(argv) : NULL;
+        if (rule && output && capacity) {
+            size_t half = rule->output_len / 2;
+            if (half >= capacity) half = capacity - 1;
+            memcpy(output, rule->output, half);
+            output[half] = '\0';
+            if (used) *used = half;
+        }
+        if (timed_out) *timed_out = 1;
+        return -2;
+    }
+    if (!output || capacity == 0) return -1;
+    int run_status = sysexec_run_argv(path, argv, 0);
+    const popen_rule *rule = find_argv_rule(argv);
+    if (!rule) { output[0] = '\0'; return run_status == 0 ? -1 : run_status; }
+    size_t copy = rule->output_len < capacity - 1 ? rule->output_len : capacity - 1;
+    if (copy > 0) memcpy(output, rule->output, copy);
+    output[copy] = '\0';
+    if (used) *used = copy;
+    last_pclose_offset = (long)copy;
+    return rule->close_status;
+}
+
 int sysexec_capture_argv_io(const char *path, const char *const argv[], char *output,
                             size_t capacity, unsigned timeout_ms, int *timed_out,
                             int stdin_fd, int merge_stderr) {
-    if (merge_stderr) merge_stderr_calls++;
-    if (stdin_fd >= 0) stdin_fd_calls++;
-    return sysexec_capture_argv_timeout(path, argv, output, capacity, timeout_ms, timed_out);
+    return sysexec_capture_argv_io_len(path, argv, output, capacity, timeout_ms, timed_out,
+                                       stdin_fd, merge_stderr, NULL);
 }
 
 int sysexec_capture_argv_result(const char *path, const char *const argv[], char *output,

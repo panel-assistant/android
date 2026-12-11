@@ -15,6 +15,8 @@
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -49,10 +51,19 @@ const char *pa_test_boot_id_path = "/proc/sys/kernel/random/boot_id";
 #ifndef PA_FRAMEWORK_TIMEOUT_MS
 #define PA_FRAMEWORK_TIMEOUT_MS 25000U
 #endif
-// The app's budget for PA_ADMIN (LocalAdbRuntime.TYPED_COMMAND_TIMEOUT_MS), which waits 5 s more for
-// the reply: a run that took the 25 s framework budget could answer after the app stopped reading.
+// Per-verb budgets aligned with LocalAdbRuntime.TYPED_COMMAND_TIMEOUT_MS, which adds 5 s of socket
+// read slack: every helper budget stays at or below the app's budget so ERR deadline arrives in time.
+#ifndef PA_IDENTITY_TIMEOUT_MS
+#define PA_IDENTITY_TIMEOUT_MS 15000U
+#endif
 #ifndef PA_ADMIN_TIMEOUT_MS
 #define PA_ADMIN_TIMEOUT_MS 20000U
+#endif
+#ifndef PA_OBSERVE_TIMEOUT_MS
+#define PA_OBSERVE_TIMEOUT_MS 20000U
+#endif
+#ifndef PA_HANDBACK_TIMEOUT_MS
+#define PA_HANDBACK_TIMEOUT_MS 20000U
 #endif
 #ifndef PA_HOME_TIMEOUT_MS
 #define PA_HOME_TIMEOUT_MS 60000U
@@ -177,17 +188,26 @@ static void pa_trim(char *s) {
     while (n > 0 && (s[n - 1] == '\n' || s[n - 1] == '\r')) s[--n] = '\0';
 }
 
-static int pa_exec_capture(pa_run *r, const char *const argv[], char *out, size_t cap, int merge) {
+static int pa_exec_capture_raw(pa_run *r, const char *const argv[], char *out, size_t cap,
+                               int merge, int *raw_nonempty) {
     char path[64];
     snprintf(path, sizeof path, "/system/bin/%s", argv[0]);
     out[0] = '\0';
+    if (raw_nonempty) *raw_nonempty = 0;
     unsigned left = pa_left(r);
     if (!left) return -1;
     int timed_out = 0;
-    int status = sysexec_capture_argv_io(path, argv, out, cap, left, &timed_out, r->lock_fd, merge);
-    if (timed_out) r->expired = 1;
+    size_t used = 0;
+    int status = sysexec_capture_argv_io_len(path, argv, out, cap, left, &timed_out,
+                                             r->lock_fd, merge, &used);
+    if (timed_out || !pa_left(r)) r->expired = 1;
+    if (raw_nonempty) *raw_nonempty = used > 0;
     pa_trim(out);
     return status;
+}
+
+static int pa_exec_capture(pa_run *r, const char *const argv[], char *out, size_t cap, int merge) {
+    return pa_exec_capture_raw(r, argv, out, cap, merge, NULL);
 }
 
 static int pa_capture(pa_run *r, const char *const argv[], char *out, size_t cap) {
@@ -206,7 +226,7 @@ static int pa_exec(pa_run *r, const char *const argv[]) {
     if (!left) return -1;
     int timed_out = 0;
     int status = sysexec_run_argv_timeout(path, argv, 1, left, &timed_out);
-    if (timed_out) r->expired = 1;
+    if (timed_out || !pa_left(r)) r->expired = 1;
     return status;
 }
 
@@ -232,17 +252,23 @@ static int pa_in_list(const char *value, const char *const *list) {
     return 0;
 }
 
-// `pm path` printing anything is the shell programs' test for an installed package.
+// Tri-state package probe: 1 proven installed, 0 proven absent (clean exit 1 with empty raw
+// merged output), -1 indeterminate (deadline expired, signal, or pm error). Merging stderr
+// catches service errors, and checking raw bytes before pa_trim rejects newline-only output.
 static int pa_package_present(pa_run *r, const char *package) {
     if (!valid_pkg(package)) return 0;
     char out[PA_LINE];
     const char *const argv[] = { "pm", "path", package, NULL };
-    (void)pa_capture(r, argv, out, sizeof out);
-    return out[0] != '\0';
+    int raw_nonempty = 0;
+    int status = pa_exec_capture_raw(r, argv, out, sizeof out, 1, &raw_nonempty);
+    if (!pa_left(r)) return -1;
+    if (status == 0 && strncmp(out, "package:", 8) == 0) return 1;
+    if (status > 0 && WIFEXITED(status) && WEXITSTATUS(status) == 1 && !raw_nonempty) return 0;
+    return -1;
 }
 
 static int pa_package_present_current(const char *package) {
-    return pa_current && pa_package_present(pa_current, package);
+    return pa_current && pa_package_present(pa_current, package) == 1;
 }
 
 // --- identity --------------------------------------------------------------------------------------
@@ -582,7 +608,7 @@ void cmd_pa_identity(conn_ctx *ctx, const char *args) {
     if (!pa_admit(ctx)) return;
     char a[160], b[160];
     if (pa_parse(args, a, b) != 0) { reply(ctx->fd, "ERR args\n"); return; }
-    pa_run *r = pa_begin(ctx, PA_FRAMEWORK_TIMEOUT_MS);
+    pa_run *r = pa_begin(ctx, PA_IDENTITY_TIMEOUT_MS);
     if (!r) return;
     pa_identity(r);
     pa_finish(r);
@@ -734,7 +760,7 @@ void cmd_pa_repair(conn_ctx *ctx, const char *args) {
     pa_getprop(r, "ro.product.device", device, sizeof device);
     pa_kv(r, "device", device);
     pa_kv(r, "vendor", pa_meta_device(device) ? "meta" :
-                       pa_package_present(r, PA_SHELLY_PACKAGE) ? "shelly" : "other");
+                       pa_package_present(r, PA_SHELLY_PACKAGE) == 1 ? "shelly" : "other");
     pa_finish(r);
 }
 
@@ -1316,24 +1342,43 @@ static int pa_record_load(const char *name, const char *const keys[], pa_record 
     return 1;
 }
 
+static _Atomic unsigned long pa_record_seq = 0;
+#ifdef HAPANELD_TEST
+unsigned pa_test_stage_delay_ms = 0;
+unsigned pa_test_forget_delay_ms = 0;
+#endif
+
+static int pa_record_text_valid(const char *value) {
+    if (!value || strlen(value) > PA_RECORD_MAX) return 0;
+    for (const char *p = value; *p; p++)
+        if (*p < 0x20 || *p > 0x7e) return 0;
+    return 1;
+}
+
 // Write a record once. 1 written, 0 a record already exists, -1 failure. The final name is never
-// replaced: a retry must not record already-blanked values as the vendor's.
-static int pa_record_write_once(const char *name, const char *content) {
-    char path[256], part[264];
-    snprintf(path, sizeof path, "%s/%s", PA_RECORD_DIR, name);
-    snprintf(part, sizeof part, "%s.part", path);
+// replaced: a retry must not record already-blanked values as the vendor's. A unique per-attempt
+// temp name avoids colliding with external shell/USB installers that use `<path>.part`.
+static int pa_record_write_once(pa_run *r, const char *name, const char *content) {
+    if (!r || !pa_left(r)) return -1;
+    char path[256], part[320];
+    unsigned long seq = atomic_fetch_add(&pa_record_seq, 1) + 1;
+    if (snprintf(path, sizeof path, "%s/%s", PA_RECORD_DIR, name) >= (int)sizeof path) return -1;
+    if (snprintf(part, sizeof part, "%s.part.%ld.%lu.%lu", path,
+                 (long)getpid(), (unsigned long)pthread_self(), seq) >= (int)sizeof part) return -1;
     if (strlen(content) > PA_RECORD_MAX) return -1;
     struct stat st;
     if (lstat(path, &st) == 0) return 0;
     if (errno != ENOENT) return -1;
-    if (unlink(part) != 0 && errno != ENOENT) return -1;
     // 0644 like the shell installers' records: removal over network ADB reads it as shell.
     int fd = open(part, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
     if (fd < 0) return -1;
     int ok = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_nlink == 1 && fchmod(fd, 0644) == 0 &&
              write_complete(fd, content, strlen(content)) == 0 && fsync(fd) == 0;
     if (close(fd) != 0) ok = 0;
-    if (!ok) { (void)unlink(part); return -1; }
+#ifdef HAPANELD_TEST
+    if (pa_test_stage_delay_ms) usleep(pa_test_stage_delay_ms * 1000U);
+#endif
+    if (!ok || !pa_left(r)) { (void)unlink(part); return -1; }
     if (linkat(AT_FDCWD, part, AT_FDCWD, path, 0) != 0) {
         int exists = errno == EEXIST;
         (void)unlink(part);
@@ -1343,18 +1388,21 @@ static int pa_record_write_once(const char *name, const char *content) {
     return 1;
 }
 
-static int pa_record_forget(const char *name) {
+static int pa_record_forget(pa_run *r, const char *name) {
+    if (!r || !pa_left(r)) return -1;
     char path[256];
-    snprintf(path, sizeof path, "%s/%s", PA_RECORD_DIR, name);
+    if (snprintf(path, sizeof path, "%s/%s", PA_RECORD_DIR, name) >= (int)sizeof path) return -1;
+#ifdef HAPANELD_TEST
+    if (pa_test_forget_delay_ms) usleep(pa_test_forget_delay_ms * 1000U);
+#endif
+    if (!pa_left(r)) return -1;
     return unlink(path) == 0 || errno == ENOENT ? 0 : -1;
 }
 
-// vendor_provisioning._OVERLAY_FUNCTION: the package's overlay mode as one word.
-static const char *pa_overlay(pa_run *r, const char *package) {
-    if (!pa_package_present(r, package)) return "absent";
+static const char *pa_overlay_installed(pa_run *r, const char *package) {
     char mode[PA_LINE];
     const char *const argv[] = { "appops", "get", package, "SYSTEM_ALERT_WINDOW", NULL };
-    if (pa_capture(r, argv, mode, sizeof mode) != 0) return "unknown";
+    if (pa_capture(r, argv, mode, sizeof mode) != 0 || !pa_left(r)) return "unknown";
     char word[PA_LINE];
     const char *prefix = "SYSTEM_ALERT_WINDOW: ";
     const char *dflt = NULL;
@@ -1370,6 +1418,14 @@ static const char *pa_overlay(pa_run *r, const char *package) {
     }
     for (const char *const *m = PA_OVERLAY_MODES; *m; m++) if (strcmp(word, *m) == 0) return *m;
     return "unknown";
+}
+
+// vendor_provisioning._OVERLAY_FUNCTION: the package's overlay mode as one word.
+static const char *pa_overlay(pa_run *r, const char *package) {
+    int present = pa_package_present(r, package);
+    if (present < 0 || !pa_left(r)) return "unknown";
+    if (present == 0) return "absent";
+    return pa_overlay_installed(r, package);
 }
 
 static void pa_settings_put(pa_run *r, const char *ns, const char *key, const char *value) {
@@ -1436,14 +1492,24 @@ static void pa_vendor_meta(pa_run *r) {
     if (lstat(meta_path, &st) != 0 && errno == ENOENT &&
         pa_settings_get(r, "secure", PA_SETTING_SCREENSAVER_COMPONENTS, c, sizeof c) == 0 &&
         pa_settings_get(r, "secure", PA_SETTING_SCREENSAVER_DEFAULT, d, sizeof d) == 0 &&
-        !strchr(c, '\n') && !strchr(d, '\n')) {
+        pa_record_text_valid(c) && pa_record_text_valid(d)) {
         if (!c[0]) snprintf(c, sizeof c, "%s", PA_META_SCREENSAVER_COMPONENTS);
         if (!d[0]) snprintf(d, sizeof d, "%s", PA_META_SCREENSAVER_DEFAULT_COMPONENT);
-        const char *o = pa_overlay(r, PA_META_CONTROL_CENTER);
-        if (!strcmp(o, "deny") || !strcmp(o, "unknown")) o = "allow";
-        int n = snprintf(content, sizeof content, "screensaver_components=%s\nscreensaver_default_component=%s\n"
-                         "controlcenter_overlay=%s\n", c, d, o);
-        if (n > 0 && (size_t)n < sizeof content) (void)pa_record_write_once(PA_RECORD_META, content);
+        int cc = pa_package_present(r, PA_META_CONTROL_CENTER);
+        const char *o = cc == 0 ? "absent" : cc == 1 ? pa_overlay_installed(r, PA_META_CONTROL_CENTER) : NULL;
+        if (o && !r->expired) {
+            if (!strcmp(o, "deny") || !strcmp(o, "unknown")) o = "allow";
+            pa_record cand;
+            memset(&cand, 0, sizeof cand);
+            snprintf(cand.value[0], sizeof cand.value[0], "%s", c);
+            snprintf(cand.value[1], sizeof cand.value[1], "%s", d);
+            snprintf(cand.value[2], sizeof cand.value[2], "%s", o);
+            if (pa_meta_record_valid(&cand)) {
+                int n = snprintf(content, sizeof content, "screensaver_components=%s\nscreensaver_default_component=%s\n"
+                                 "controlcenter_overlay=%s\n", c, d, o);
+                if (n > 0 && (size_t)n < sizeof content) (void)pa_record_write_once(r, PA_RECORD_META, content);
+            }
+        }
     }
     pa_record rec;
     int loaded = pa_record_load(PA_RECORD_META, PA_RECORD_META_KEYS, &rec);
@@ -1462,17 +1528,26 @@ static void pa_vendor_meta(pa_run *r) {
         const char *const keys[] = { PA_SETTING_SCREENSAVER_COMPONENTS, PA_SETTING_SCREENSAVER_DEFAULT };
         for (int i = 0; i < 2; i++)
             if (!pa_setting_is(r, "secure", keys[i], "")) pa_settings_put(r, "secure", keys[i], "");
-        const char *o = pa_overlay(r, PA_META_CONTROL_CENTER);
-        if (strcmp(o, "absent") && strcmp(o, "deny")) pa_overlay_set(r, PA_META_CONTROL_CENTER, "deny");
+        // Require a restorable recorded overlay mode (not "absent") before denying Control Center.
+        if (strcmp(rec.value[2], "absent") != 0 &&
+            pa_package_present(r, PA_META_CONTROL_CENTER) == 1) {
+            const char *o = pa_overlay_installed(r, PA_META_CONTROL_CENTER);
+            if (pa_left(r) && strcmp(o, "deny") != 0) pa_overlay_set(r, PA_META_CONTROL_CENTER, "deny");
+        }
     }
     // Meta's package verifier: its own record, written once; a value already off is recorded as on.
     char v_path[256], v[PA_LINE];
     snprintf(v_path, sizeof v_path, "%s/%s", PA_RECORD_DIR, PA_RECORD_META_VERIFIER);
     if (lstat(v_path, &st) != 0 && errno == ENOENT &&
-        pa_settings_get(r, "global", PA_SETTING_VERIFIER, v, sizeof v) == 0 && !strchr(v, '\n')) {
+        pa_settings_get(r, "global", PA_SETTING_VERIFIER, v, sizeof v) == 0 && pa_record_text_valid(v)) {
         if (strcmp(v, "0") == 0) snprintf(v, sizeof v, "1");
-        int n = snprintf(content, sizeof content, "package_verifier_enable=%s\n", v);
-        if (n > 0 && (size_t)n < sizeof content) (void)pa_record_write_once(PA_RECORD_META_VERIFIER, content);
+        pa_record vcand;
+        memset(&vcand, 0, sizeof vcand);
+        snprintf(vcand.value[0], sizeof vcand.value[0], "%s", v);
+        if (pa_verifier_record_valid(&vcand)) {
+            int n = snprintf(content, sizeof content, "package_verifier_enable=%s\n", v);
+            if (n > 0 && (size_t)n < sizeof content) (void)pa_record_write_once(r, PA_RECORD_META_VERIFIER, content);
+        }
     }
     pa_record vrec;
     int have_verifier = pa_record_load(PA_RECORD_META_VERIFIER, PA_RECORD_VERIFIER_KEYS, &vrec) == 1 &&
@@ -1506,7 +1581,7 @@ static void pa_vendor_shelly(pa_run *r) {
         const char *o = pa_overlay(r, PA_SHELLY_PACKAGE);
         if (strcmp(o, "absent") && strcmp(o, "unknown")) {
             snprintf(content, sizeof content, "stargate_overlay=%s\n", o);
-            (void)pa_record_write_once(PA_RECORD_SHELLY, content);
+            (void)pa_record_write_once(r, PA_RECORD_SHELLY, content);
         }
     }
     pa_record rec;
@@ -1519,8 +1594,10 @@ static void pa_vendor_shelly(pa_run *r) {
     }
     if (have) {
         pa_kv(r, "record.stargate_overlay", rec.value[0]);
-        const char *o = pa_overlay(r, PA_SHELLY_PACKAGE);
-        if (strcmp(o, "absent") && strcmp(o, "deny")) pa_overlay_set(r, PA_SHELLY_PACKAGE, "deny");
+        if (pa_package_present(r, PA_SHELLY_PACKAGE) == 1) {
+            const char *o = pa_overlay_installed(r, PA_SHELLY_PACKAGE);
+            if (!r->expired && strcmp(o, "deny") != 0) pa_overlay_set(r, PA_SHELLY_PACKAGE, "deny");
+        }
     }
     const char *overlay = pa_overlay(r, PA_SHELLY_PACKAGE);
     pa_kv(r, "stargate_overlay", overlay);
@@ -1537,8 +1614,12 @@ void cmd_pa_vendor(conn_ctx *ctx, const char *args) {
     char device[PA_LINE];
     pa_getprop(r, "ro.product.device", device, sizeof device);
     if (pa_meta_device(device)) pa_vendor_meta(r);
-    else if (pa_package_present(r, PA_SHELLY_PACKAGE)) pa_vendor_shelly(r);
-    else { pa_kv(r, "device", "other"); pa_kv(r, "converged", "1"); }
+    else {
+        int shelly = pa_package_present(r, PA_SHELLY_PACKAGE);
+        if (shelly == 1) pa_vendor_shelly(r);
+        else if (shelly == 0) { pa_kv(r, "device", "other"); pa_kv(r, "converged", "1"); }
+        else { pa_kv(r, "device", "unknown"); pa_kv(r, "converged", "0"); }
+    }
     pa_finish(r);
 }
 
@@ -1561,14 +1642,14 @@ static const char *pa_restore_vendor(pa_run *r) {
         } else if (have_meta) {
             pa_settings_restore(r, "secure", PA_SETTING_SCREENSAVER_COMPONENTS, c);
             pa_settings_restore(r, "secure", PA_SETTING_SCREENSAVER_DEFAULT, d);
-            if (pa_mode_in(o, META_ALLOW) && pa_package_present(r, PA_META_CONTROL_CENTER))
+            if (pa_mode_in(o, META_ALLOW) && pa_package_present(r, PA_META_CONTROL_CENTER) == 1)
                 pa_overlay_set(r, PA_META_CONTROL_CENTER, o);
             // The overlay must read back as the mode recorded, not merely as something other than deny.
             const char *now = pa_overlay(r, PA_META_CONTROL_CENTER);
             if (pa_setting_is(r, "secure", PA_SETTING_SCREENSAVER_COMPONENTS, c) &&
                 pa_setting_is(r, "secure", PA_SETTING_SCREENSAVER_DEFAULT, d) &&
                 strcmp(now, o) == 0) {
-                if (pa_record_forget(PA_RECORD_META) != 0) result = "unrestored";
+                if (pa_record_forget(r, PA_RECORD_META) != 0) result = "unrestored";
             } else {
                 result = "unrestored";
             }
@@ -1579,7 +1660,7 @@ static const char *pa_restore_vendor(pa_run *r) {
                 result = "unrestored";
             } else {
                 pa_settings_restore(r, "global", PA_SETTING_VERIFIER, v);
-                if (!pa_setting_is(r, "global", PA_SETTING_VERIFIER, v) || pa_record_forget(PA_RECORD_META_VERIFIER) != 0)
+                if (!pa_setting_is(r, "global", PA_SETTING_VERIFIER, v) || pa_record_forget(r, PA_RECORD_META_VERIFIER) != 0)
                     result = "unrestored";
             }
         }
@@ -1591,9 +1672,9 @@ static const char *pa_restore_vendor(pa_run *r) {
     if (have_shelly == 2) return "unrestored";
     if (!pa_shelly_record_valid(&shelly)) return "unrestored";
     const char *o = shelly.value[0];
-    if (pa_package_present(r, PA_SHELLY_PACKAGE)) pa_overlay_set(r, PA_SHELLY_PACKAGE, o);
+    if (pa_package_present(r, PA_SHELLY_PACKAGE) == 1) pa_overlay_set(r, PA_SHELLY_PACKAGE, o);
     const char *now = pa_overlay(r, PA_SHELLY_PACKAGE);
-    if ((strcmp(now, "absent") == 0 || strcmp(now, o) == 0) && pa_record_forget(PA_RECORD_SHELLY) == 0) return "restored";
+    if ((strcmp(now, "absent") == 0 || strcmp(now, o) == 0) && pa_record_forget(r, PA_RECORD_SHELLY) == 0) return "restored";
     return "unrestored";
 }
 
@@ -1638,7 +1719,7 @@ static const char *pa_restore_display(pa_run *r) {
     char density[32];
     pa_density(r, density, sizeof density);
     if (strcmp(density, d) == 0 && pa_setting_is(r, "system", PA_SETTING_FONT_SCALE, f) &&
-        pa_record_forget(PA_RECORD_DISPLAY) == 0) return "restored";
+        pa_record_forget(r, PA_RECORD_DISPLAY) == 0) return "restored";
     return "unrestored";
 }
 
@@ -1741,7 +1822,7 @@ void cmd_pa_observe(conn_ctx *ctx, const char *args) {
         reply(ctx->fd, "ERR args\n");
         return;
     }
-    pa_run *r = pa_begin(ctx, PA_FRAMEWORK_TIMEOUT_MS);
+    pa_run *r = pa_begin(ctx, PA_OBSERVE_TIMEOUT_MS);
     if (!r) return;
     pa_identity(r);
     if (strcmp(a, "move") == 0) pa_observe_move(r);
@@ -1758,10 +1839,10 @@ void cmd_pa_handback(conn_ctx *ctx, const char *args) {
     int vendor = n == 1 && strcmp(a, "vendor") == 0;
     int component = n == 2 && strcmp(a, "component") == 0 && valid_component_strict(b);
     if (!vendor && !component) { reply(ctx->fd, "ERR args\n"); return; }
-    pa_run *r = pa_begin(ctx, PA_FRAMEWORK_TIMEOUT_MS);
+    pa_run *r = pa_begin(ctx, PA_HANDBACK_TIMEOUT_MS);
     if (!r) return;
     const char *target = vendor ? PA_SHELLY_SPLASH : b;
-    if (vendor ? !pa_package_present(r, PA_SHELLY_PACKAGE) : !valid_home_target(b, pa_package_present_current)) {
+    if (vendor ? pa_package_present(r, PA_SHELLY_PACKAGE) != 1 : !valid_home_target(b, pa_package_present_current)) {
         pa_refuse(r, r->expired ? "deadline" : "home-unsafe");
         return;
     }

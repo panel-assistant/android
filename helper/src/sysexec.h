@@ -78,6 +78,9 @@ int   sysexec_capture_argv_timeout(const char *path, const char *const argv[], c
 int   sysexec_capture_argv_io(const char *path, const char *const argv[], char *output,
                               size_t capacity, unsigned timeout_ms, int *timed_out,
                               int stdin_fd, int merge_stderr);
+int   sysexec_capture_argv_io_len(const char *path, const char *const argv[], char *output,
+                                  size_t capacity, unsigned timeout_ms, int *timed_out,
+                                  int stdin_fd, int merge_stderr, size_t *used);
 
 /* Capture merged stdout/stderr under the same deadline. Reports the exact byte count, or zero
  * if output exceeds the buffer. Excess output is drained without aborting the command. */
