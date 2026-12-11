@@ -95,9 +95,9 @@
     <string name="elapsed_usually">%1$d s transcurridos · suele tardar %2$d s</string>
     <string name="elapsed_learning">%1$d s transcurridos · aprendiendo los tiempos de este panel</string>
     <string name="network_starting_android">Iniciando los servicios de red de Android</string>
-    <string name="network_wifi_off">Wi-Fi is turned off</string>
-    <string name="network_waiting_known_wifi">Waiting for a known Wi-Fi network</string>
-    <string name="network_settings">Network settings</string>
+    <string name="network_wifi_off">El Wi-Fi está desactivado</string>
+    <string name="network_waiting_known_wifi">Esperando una red Wi-Fi conocida</string>
+    <string name="network_settings">Ajustes de red</string>
     <string name="network_waiting_link">Esperando un enlace de red</string>
     <string name="network_waiting_address">Enlace de red conectado\nEsperando una dirección de red</string>
     <string name="network_preparing_connection">Dirección de red recibida\nPreparando la conexión</string>

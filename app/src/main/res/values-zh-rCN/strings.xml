@@ -95,9 +95,9 @@
     <string name="elapsed_usually">已用时 %1$d 秒 · 通常需 %2$d 秒</string>
     <string name="elapsed_learning">已用时 %1$d 秒 · 正在学习此面板的耗时</string>
     <string name="network_starting_android">正在启动 Android 网络服务</string>
-    <string name="network_wifi_off">Wi-Fi is turned off</string>
-    <string name="network_waiting_known_wifi">Waiting for a known Wi-Fi network</string>
-    <string name="network_settings">Network settings</string>
+    <string name="network_wifi_off">Wi-Fi 已关闭</string>
+    <string name="network_waiting_known_wifi">正在等待已知的 Wi-Fi 网络</string>
+    <string name="network_settings">网络设置</string>
     <string name="network_waiting_link">正在等待网络连接</string>
     <string name="network_waiting_address">网络链路已接通\n正在等待网络地址</string>
     <string name="network_preparing_connection">已获取网络地址\n正在准备连接</string>

@@ -95,9 +95,9 @@
     <string name="elapsed_usually">%1$d s depuis le début · habituellement %2$d s</string>
     <string name="elapsed_learning">Temps écoulé : %1$d s · apprentissage du temps d’attente habituel de ce panneau</string>
     <string name="network_starting_android">Démarrage des services réseau Android</string>
-    <string name="network_wifi_off">Wi-Fi is turned off</string>
-    <string name="network_waiting_known_wifi">Waiting for a known Wi-Fi network</string>
-    <string name="network_settings">Network settings</string>
+    <string name="network_wifi_off">Le Wi-Fi est désactivé</string>
+    <string name="network_waiting_known_wifi">En attente d’un réseau Wi-Fi connu</string>
+    <string name="network_settings">Paramètres réseau</string>
     <string name="network_waiting_link">En attente d’une liaison réseau</string>
     <string name="network_waiting_address">Liaison réseau établie\nEn attente d’une adresse réseau</string>
     <string name="network_preparing_connection">Adresse réseau reçue\nPréparation de la connexion</string>

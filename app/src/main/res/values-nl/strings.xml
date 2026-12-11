@@ -90,9 +90,9 @@
     <string name="elapsed_usually">%1$d s verstreken · meestal %2$d s</string>
     <string name="elapsed_learning">%1$d s verstreken · de timing van dit paneel leren kennen</string>
     <string name="network_starting_android">Android-netwerkdiensten starten</string>
-    <string name="network_wifi_off">Wi-Fi is turned off</string>
-    <string name="network_waiting_known_wifi">Waiting for a known Wi-Fi network</string>
-    <string name="network_settings">Network settings</string>
+    <string name="network_wifi_off">Wi-Fi staat uit</string>
+    <string name="network_waiting_known_wifi">Wachten op een bekend Wi-Fi-netwerk</string>
+    <string name="network_settings">Netwerkinstellingen</string>
     <string name="network_waiting_link">Wachten op een netwerkverbinding</string>
     <string name="network_waiting_address">Netwerkverbinding actief\nWachten op een netwerkadres</string>
     <string name="network_preparing_connection">Netwerkadres ontvangen\nDe verbinding voorbereiden</string>

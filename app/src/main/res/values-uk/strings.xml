@@ -90,9 +90,9 @@
     <string name="elapsed_usually">Минуло %1$d с · зазвичай %2$d с</string>
     <string name="elapsed_learning">Минуло %1$d с · визначення часових параметрів цієї панелі</string>
     <string name="network_starting_android">Запуск мережевих служб Android</string>
-    <string name="network_wifi_off">Wi-Fi is turned off</string>
-    <string name="network_waiting_known_wifi">Waiting for a known Wi-Fi network</string>
-    <string name="network_settings">Network settings</string>
+    <string name="network_wifi_off">Wi-Fi вимкнено</string>
+    <string name="network_waiting_known_wifi">Очікування відомої мережі Wi-Fi</string>
+    <string name="network_settings">Налаштування мережі</string>
     <string name="network_waiting_link">Очікування підключення до мережі</string>
     <string name="network_waiting_address">Мережевий канал активний\nОчікування мережевої адреси</string>
     <string name="network_preparing_connection">Отримано мережеву адресу\nПідготовка до підключення</string>
