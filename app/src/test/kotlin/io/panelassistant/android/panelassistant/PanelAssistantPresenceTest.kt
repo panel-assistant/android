@@ -511,7 +511,7 @@ class PanelAssistantPresenceTest {
         monotonicMillis = { testScheduler.currentTime },
         jitter = { it },
         observeForHello = { true },
-        onConnection = onConnection,
+        onConnection = { source, accepted, _ -> onConnection(source, accepted) },
         requests = requests,
         screenAccess = screenAccess,
     )

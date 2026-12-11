@@ -332,6 +332,11 @@ class Config private constructor(
             (old.accessToken.isNotEmpty() || old.refreshToken.isNotEmpty() || old.clientId.isNotEmpty())) ||
             (!accepted["ha_token"].isNullOrEmpty() && "ha_refresh_token" !in accepted && old.refreshToken.isNotEmpty())
 
+    private fun stageHaBindingRevocation(editor: SharedPreferences.Editor) {
+        if (editor is DurableStagingEditor) editor.stageHaBindingRevocation()
+        else forgetHaRoutes(editor)
+    }
+
     /** Apply secondary-key semantics for a validated bundle import using the SAME transaction as its
      *  primary values. These mirror the config form: clearing an identity also clears its credential,
      *  and a replacement HA access token supersedes an old refresh session unless a new refresh token
@@ -348,7 +353,7 @@ class Config private constructor(
         }
 
         val oldAuth = haAuthSnapshot()
-        if (importChangesHaBinding(oldAuth, accepted)) forgetHaRoutes(editor)
+        if (importChangesHaBinding(oldAuth, accepted)) stageHaBindingRevocation(editor)
         val haUrl = accepted["ha_url"]
         if (haUrl != null) {
             val normalized = haUrl.trimEnd('/')
@@ -1173,7 +1178,7 @@ class Config private constructor(
     /** Restore the exact owner-scoped preference state if the transactional SQLite evidence reset
      * fails. Identity fields are intentionally excluded: reset never owns or mutates the target. */
     internal fun restoreDashboardEntityEvidencePreferences(state: DashboardEntityBackupState): Boolean = synchronized(CONFIG_LOCK) {
-        if (dashboardEntityServerManaged) return false
+        if (localEntityFilterWritesBlocked) return false
         applyBatch { edit {
             putString("dashboard_entity_filter_ids", state.filterIds)
             putBoolean("dashboard_entity_filter_enabled", state.filterEnabled)
@@ -1659,7 +1664,7 @@ class Config private constructor(
     /** Stage a typed write into [editor] (no commit) — used by the transactional bundle import. */
     fun stage(editor: SharedPreferences.Editor, spec: SettingSpec, normalized: String) {
         if (spec.key in setOf("ha_url", "ha_token", "ha_refresh_token", "ha_client_id") && normalized != getRaw(spec)) {
-            forgetHaRoutes(editor)
+            stageHaBindingRevocation(editor)
         }
         if (spec.key == PresenceMode.KEY && normalized != presenceMode.wire)
             editor.putLong(AUTO_SLEEP_GENERATION_PREF, nextAutoSleepGenerationLocked())
@@ -1698,7 +1703,7 @@ class Config private constructor(
      * Config setters. Direct HTTP uses this as its catalogue-wide persistence floor; specialized
      * setters still add their secondary-key and post-commit semantics in the same transaction. */
     internal fun setRaw(spec: SettingSpec, normalized: String) = synchronized(CONFIG_LOCK) {
-        check(!dashboardEntityServerManaged || spec.key !in LOCAL_ENTITY_FILTER_WRITE_KEYS) {
+        check(!localEntityFilterWritesBlocked || spec.key !in LOCAL_ENTITY_FILTER_WRITE_KEYS) {
             "entity filtering is managed in Panel Assistant"
         }
         val value = (SettingValue.validate(spec, normalized) as? Validation.Ok)?.normalized
@@ -1709,7 +1714,7 @@ class Config private constructor(
     /** Synchronously persist one validated registry value before a low-frequency live actuator is
      * acknowledged. Transient inputs and publish-only sensors have no durable configuration value. */
     internal fun commitRaw(spec: SettingSpec, normalized: String): Boolean = synchronized(CONFIG_LOCK) {
-        if (dashboardEntityServerManaged && spec.key in LOCAL_ENTITY_FILTER_WRITE_KEYS) return false
+        if (localEntityFilterWritesBlocked && spec.key in LOCAL_ENTITY_FILTER_WRITE_KEYS) return false
         if (spec.transient || spec.readOnly) return false
         val value = (SettingValue.validate(spec, normalized) as? Validation.Ok)?.normalized ?: return false
         val autoSleepChanged = spec.key == "auto_sleep" && boolPref("auto_sleep") != value.toBoolean()
@@ -1755,6 +1760,13 @@ class Config private constructor(
         private var stagedHandoverUrl: String? = null
         var completeEntityRestore = false
 
+        fun stageHaBindingRevocation() {
+            // Apply only the internal revocation beside the credential write. Raw setting edits
+            // made by the caller still pass the normal entity-write fence in commit().
+            val revocation = DurableStagingEditor().apply { forgetHaRoutes(this) }
+            operations.addAll(revocation.operations)
+        }
+
         override fun putString(key: String, value: String?): SharedPreferences.Editor {
             trackAddress(key, value)
             return add(key) { it.putString(key, value) }
@@ -1779,7 +1791,7 @@ class Config private constructor(
             val nextOrigin = nextUrl?.let(::canonicalHaOrigin)
             val releasesInstance = !clearsAll && nextUrl != null &&
                 (nextUrl.isBlank() || nextOrigin != null && nextOrigin != canonicalHaOrigin(haUrl))
-            if (!completeEntityRestore && !releasesInstance && dashboardEntityServerManaged &&
+            if (!completeEntityRestore && !releasesInstance && localEntityFilterWritesBlocked &&
                 (clearsAll || keys.any { it in LOCAL_ENTITY_FILTER_WRITE_KEYS })) return false
             publishDurably { writeTo(this) }
         }

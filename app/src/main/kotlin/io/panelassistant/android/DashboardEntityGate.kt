@@ -15,6 +15,8 @@ import io.panelassistant.android.dashboard.EntityFilterAppliedAuthority
 import io.panelassistant.android.dashboard.EntityFilterAppliedEvidence
 import io.panelassistant.android.dashboard.EntityLearningRuntime
 import io.panelassistant.android.dashboard.RendererEntityHold
+import io.panelassistant.android.dashboard.firstSetTarget
+import io.panelassistant.android.dashboard.waitingForFirstServerSet
 import io.panelassistant.android.dashboard.entityLearningHold
 import io.panelassistant.android.dashboard.shouldHoldRendererForEntityBootstrap
 import io.panelassistant.android.dashboard.shouldInstallDashboardTrafficObserver
@@ -274,6 +276,11 @@ internal class DashboardEntityGate(
             // somebody to walk up to it. There the watchdog asks Home Assistant, on a much wider
             // cadence, whether the dashboard itself changed, and otherwise stays quiet. The state
             // machine owns every clock; see EntityBootstrapWatchdog.
+            if (waitingForFirstServerSet(config)) {
+                armEntityHoldDeadline(EntityHoldKind.SERVER_SET, firstSetTarget(config))
+                timers.post(entityBootstrapCheck, ENTITY_BOOTSTRAP_CHECK_MS)
+                return
+            }
             val now = timers.now()
             val blocking = learner.blockingIssueCount()
             val problem = readActivityStateOffMain { learner.bootstrapProblem() }
@@ -359,16 +366,7 @@ internal class DashboardEntityGate(
         override fun run() {
             if (host.destroyed || !BuiltinDashboard.ownsActivity(host.activityOwner)) return
             val config = readConfig()
-            if (entityFilterQuestionPending(
-                    builtinRenderer = true,
-                    haUrl = config.haUrl,
-                    haToken = config.haToken,
-                    haRefreshToken = config.haRefreshToken,
-                    entityFilterAnswered = config.setupEntityFilterAnswered,
-                    setupEverCompleted = config.setupEverCompleted,
-                    entityFilterEnabled = config.dashboardEntityLearningEnabled,
-                )
-            ) {
+            if (setupQuestionHoldsRenderer(config, config.haEffectiveUrl)) {
                 main.postDelayed(this, ENTITY_FILTER_ANSWER_CHECK_MS)
                 return
             }
@@ -388,6 +386,9 @@ internal class DashboardEntityGate(
         prepareEntityFilterOffMain(read = { entityFilterPreparationInput(config) })
 
     private fun entityFilterPreparationInput(config: Config): EntityFilterPreparationInput {
+        if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) {
+            RendererEntityHold.reconcileServerWait(firstSetTarget(config), waitingForFirstServerSet(config))
+        }
         // A released hold opens the dashboard unfiltered; its own clearing rebuilds it filtered.
         val enabled = config.dashboardEntityFilterEnabled && RendererEntityHold.released == null
         val haUrl = config.haEffectiveUrl
@@ -573,19 +574,12 @@ internal class DashboardEntityGate(
         main.removeCallbacks(entityFilterAnswerCheck)
         appliedEvidence.clear()
         host.teardownWeb()
-        paintQuestion(
-            listOf(
-                // The way back to the questions. Signing in on the panel brings this screen over the panel's
-                // own setup wizard, and with only Skip on it the wizard was unreachable from the panel: the
-                // questions went unanswered, setup never finished, and Home Assistant would not add the
-                // panel. Only shown before setup first completes, so the wizard is the right destination.
-                R.string.set_up to { openSettings(SETUP_WIZARD_PATH) },
-                // Escape hatch. The hold exists to protect the first impression, not to trap anyone: someone
-                // at the panel who does not want to answer must be able to get a dashboard. Says what it
-                // costs, because skipping is the unfiltered load this screen exists to avoid.
-                R.string.skip_load_dashboard to { skipEntityFilterQuestion() },
-            ),
-        )
+        paintQuestion(buildList {
+            add(R.string.set_up to { openSettings(SETUP_WIZARD_PATH) })
+            if (!BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) {
+                add(R.string.skip_load_dashboard to { skipEntityFilterQuestion() })
+            }
+        })
         // Straight back to the wizard when this screen only came up because something covered it: the on-panel
         // sign-in, or a relaunch from one of the wizard's own answers. The screen stays painted underneath, so
         // leaving the wizard with Back lands here, on Set up and Skip.
@@ -602,7 +596,9 @@ internal class DashboardEntityGate(
             notice.hero(activity.getString(R.string.notice_hero_almost_there), word = true),
             notice.line(activity.getString(R.string.notice_line_setup_question)),
             notice.actions(*actions.map { (label, run) -> notice.action(activity.getString(label)) { run() } }.toTypedArray()),
-            notice.footer(activity.getString(R.string.skip_entity_filter_detail)),
+            notice.footer(activity.getString(
+                if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) R.string.choose_home_dashboard else R.string.skip_entity_filter_detail,
+            )),
         )
         statusScreens.showStatusSurface(surface) { showWaitingForEntityFilterAnswer() }
     }
@@ -644,6 +640,13 @@ internal class DashboardEntityGate(
 
     fun showWaitingForEntityBootstrap() {
         val readEpoch = ++entityBootstrapReadEpoch
+        if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) {
+            val config = readConfig()
+            if (waitingForFirstServerSet(config)) {
+                renderWaitingForEntityBootstrap(0, null, false, null, firstSetTarget(config))
+                return
+            }
+        }
         scope.launch {
             val blockingIssues = learner.blockingIssueCount()
             val read = readActivityStateOffMain {
@@ -663,15 +666,17 @@ internal class DashboardEntityGate(
         problem: EntityBootstrapProblem?,
         canIgnoreBlockingIssues: Boolean,
         milestone: EntityLearningRuntime.BootstrapMilestone?,
+        serverTarget: RendererEntityHold.ServerTarget? = null,
     ) {
         timers.cancel(entityBootstrapCheck)
         appliedEvidence.clear()
         host.teardownWeb()
         rendererAdmitted = false
+        if (serverTarget != null) entityFilterNativeHold = null
         val filterHold = entityFilterNativeHold
         entityBootstrapBlockedCount = blockingIssues
         entityBootstrapProblem = problem
-        val kind = entityHoldKind(blockingIssues, filterHold != null, problem, canIgnoreBlockingIssues)
+        val kind = if (serverTarget != null) EntityHoldKind.SERVER_SET else entityHoldKind(blockingIssues, filterHold != null, problem, canIgnoreBlockingIssues)
         holdShown = kind
         entityBootstrapMilestoneView = null
         entityLearningLine = null
@@ -691,7 +696,7 @@ internal class DashboardEntityGate(
                 if (!host.destroyed && learning.hint.isAttachedToWindow) learning.hint.text = activity.getString(R.string.entity_scan_taking_longer, BOOTSTRAP_HOLD_HONESTY_MS / 1_000L)
             }, BOOTSTRAP_HOLD_HONESTY_MS)
         }
-        armEntityHoldDeadline(kind)
+        armEntityHoldDeadline(kind, serverTarget)
         if (filterHold != null) scheduleEntityFilterRetry()
         else timers.post(entityBootstrapCheck, ENTITY_BOOTSTRAP_CHECK_MS)
         Log.i(TAG, if (filterHold != null) {
@@ -724,9 +729,9 @@ internal class DashboardEntityGate(
      * suspended while dark. It carries its due time, so a redraw or a recreated activity never restarts it,
      * and it runs while the panel is dark, as the release build does.
      */
-    private fun armEntityHoldDeadline(kind: EntityHoldKind) {
+    private fun armEntityHoldDeadline(kind: EntityHoldKind, serverTarget: RendererEntityHold.ServerTarget? = null) {
         val now = timers.now()
-        val dueAt = RendererEntityHold.holding(kind.wire, now) + RendererEntityHold.BOUND_MS
+        val dueAt = RendererEntityHold.holding(kind.wire, now, serverTarget) + RendererEntityHold.BOUND_MS
         timers.cancel(entityHoldDeadline)
         timers.post(entityHoldDeadline, (dueAt - now).coerceAtLeast(0L))
     }
@@ -743,8 +748,18 @@ internal class DashboardEntityGate(
      */
     internal suspend fun releaseEntityHold() {
         val kind = holdShown ?: return
+        val armed = RendererEntityHold.snapshot()
         val config = readActivityStateOffMain { readConfig() }
-        if (host.destroyed || !BuiltinDashboard.ownsActivity(host.activityOwner) || holdShown == null) return
+        if (host.destroyed || !BuiltinDashboard.ownsActivity(host.activityOwner) || holdShown != kind) return
+        if (kind == EntityHoldKind.SERVER_SET && waitingForFirstServerSet(config)) {
+            val target = firstSetTarget(config)
+            val hold = RendererEntityHold.snapshot()
+            if (hold == null || armed?.serverTarget?.covers(target) != true || armed.sinceMs != hold.sinceMs ||
+                hold.serverTarget?.covers(target) != true || timers.now() - hold.sinceMs < RendererEntityHold.BOUND_MS) {
+                armEntityHoldDeadline(kind, target)
+                return
+            }
+        }
         timers.cancel(entityBootstrapCheck)
         timers.cancel(entityFilterRetry)
         ++entityBootstrapReadEpoch // a poll still in flight belongs to the hold being ended
@@ -783,7 +798,12 @@ internal class DashboardEntityGate(
         if (host.destroyed || !BuiltinDashboard.ownsActivity(host.activityOwner)) return
         // A filter hold failed on one allow-list, so only another list, or none, can clear it; a learning hold
         // clears when learning has a list it can vouch for.
-        val cleared = if (released.kind == EntityHoldKind.FILTER_HOLD.wire) {
+        val cleared = if (released.serverTarget != null) {
+            val target = firstSetTarget(config)
+            val waiting = waitingForFirstServerSet(config)
+            RendererEntityHold.reconcileServerWait(target, waiting)
+            !waiting || !released.serverTarget.covers(target)
+        } else if (released.kind == EntityHoldKind.FILTER_HOLD.wire) {
             entityFilterKey(config) != released.key
         } else {
             !entityLearningHold(config)
@@ -820,6 +840,8 @@ internal class DashboardEntityGate(
     }
 
     /** The renderer must stay behind a native hold screen rather than open Home Assistant. */
+    val awaitingServerSelection get() = holdShown == EntityHoldKind.SERVER_SET && !rendererAdmitted
+
     fun holdsRenderer(config: Config): Boolean = shouldHoldRendererForEntityBootstrap(config) || entityFilterNativeHold != null
 
     /**

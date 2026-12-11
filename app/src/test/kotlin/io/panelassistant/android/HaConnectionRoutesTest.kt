@@ -775,7 +775,7 @@ class HaConnectionRoutesTest {
             jitter = { bound -> bound },
             log = {},
             observeForHello = { true },
-            onConnection = { session, accepted -> bindAcceptedHello(config, session.route, accepted, onBound = onBound) },
+            onConnection = { session, accepted, _ -> bindAcceptedHello(config, session.route, accepted, onBound = onBound) },
             onEntryRemoved = { session, proof -> releaseRemovedEntry(config, session.route, proof) },
             onTransportFailure = { route -> HaConnectionRoutes.failed(config, route) },
         )

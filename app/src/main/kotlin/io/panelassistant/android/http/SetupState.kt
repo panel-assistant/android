@@ -1,6 +1,8 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.localEntityFilterWritesBlocked
 import io.panelassistant.android.dashboardEntityServerManaged
+import io.panelassistant.android.BuildConfig
 import io.panelassistant.android.dashboardEntityLearningApplied
 import io.panelassistant.android.dashboardEntityLearningEnabled
 import io.panelassistant.android.haClientId
@@ -28,6 +30,7 @@ import io.panelassistant.android.setupEntityFilterAnswered
 import io.panelassistant.android.setupEverCompleted
 import io.panelassistant.android.setupHomeDashboardChosen
 import io.panelassistant.android.setupIdentityConfirmed
+import io.panelassistant.android.setupQuestionHoldsRenderer
 import io.panelassistant.android.setupRenderAttestation
 import io.panelassistant.android.util.Json
 import io.panelassistant.android.util.RendererPreparationCoordinator
@@ -76,6 +79,17 @@ internal class SetupState(
         // never having been asked. The value itself is an ordinary setting and has already
         // arrived via POST /config; no renderer side-effect here, because the first load stays
         // held until the entity-filter answer that necessarily follows this step.
+        if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) {
+            // This is the final wizard answer in this build. Do not bring the dashboard
+            // over the wizard between its configuration save and this confirmation.
+            val (saved, firstChoice) = config.synchronizedTransaction {
+                val pending = setupQuestionHoldsRenderer(config)
+                config.commitSetupHomeDashboardChoice() to pending
+            }
+            if (!saved) return false
+            if (firstChoice && effectiveDashboardIsBuiltin()) openChosenDashboard()
+            return true
+        }
         if (!config.commitSetupHomeDashboardChoice()) return false
         // The entity-filter question is next, and it needs a COUNT — but on a fresh panel
         // every scan trigger is gated on dashboard_entity_learning, the very setting that
@@ -110,14 +124,18 @@ internal class SetupState(
         if (effectiveDashboardIsBuiltin()) {
             // The renderer has been sitting on the pre-render surface waiting for exactly
             // this. Nothing watches an internal pref, so release it explicitly.
-            scope.launch {
-                runCatching {
-                    rendererPreparation.prepareIfNeeded()
-                    system.launchHome(SystemController.BUILTIN_DASHBOARD)
-                }.onFailure { Log.w(TAG, "entity-filter answer: renderer release failed", it) }
-            }
+            openChosenDashboard()
         }
         return true
+    }
+
+    private fun openChosenDashboard() {
+        scope.launch {
+            runCatching {
+                rendererPreparation.prepareIfNeeded()
+                system.launchHome(SystemController.BUILTIN_DASHBOARD)
+            }.onFailure { Log.w(TAG, "setup: renderer release failed", it) }
+        }
     }
 
     /** Whether setup is waiting on a person — the one gate every first-run affordance shares. */
@@ -185,7 +203,7 @@ internal class SetupState(
             // provider still reports the OEM version.
             webViewTooOld = builtin && webViewOnce().tooOld,
             entityFilterAnswered = config.setupEntityFilterAnswered || preTracking,
-            serverOwnsFilterControls = config.dashboardEntityServerManaged,
+            serverOwnsFilterControls = config.localEntityFilterWritesBlocked,
             homeDashboardChosen = config.setupHomeDashboardChosen || preTracking,
             proof = proof,
             currentFingerprint = fingerprint,
@@ -341,7 +359,7 @@ internal class SetupState(
         // recommendation — so the page can render the whole question without ever reading GET /api/v1/config.
         val resolvedRenderer = system.resolveDashboard(config.dashboardPackage)
         val builtinRenderer = resolvedRenderer == SystemController.BUILTIN_DASHBOARD
-        val entityFilter = if (config.dashboardEntityServerManaged) {
+        val entityFilter = if (config.localEntityFilterWritesBlocked) {
             """{"relevant":false,"enabled":false}"""
         } else localEntityFilterAdviceJson(builtinRenderer)
         // `home_dashboard` carries only the current value and the answered bit — the dashboard LIST and the

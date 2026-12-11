@@ -11,13 +11,21 @@ import io.panelassistant.android.device.profile.ProfileRef
 import io.panelassistant.android.device.profile.ProfileSelection
 import io.panelassistant.android.device.profile.ProfileStatus
 
+import io.panelassistant.android.BuildConfig
 import io.panelassistant.android.CommandOrigin
 import io.panelassistant.android.Config
 import io.panelassistant.android.HaConnectionAdvertisement
 import io.panelassistant.android.HaConnectionRoutes
 import io.panelassistant.android.ManageReply
 import io.panelassistant.android.commitPanelLocalAccount
+import io.panelassistant.android.commitServedEntityFilter
+import io.panelassistant.android.dashboard.EntityFilterProtocol
+import io.panelassistant.android.dashboardEntityFilterIds
+import io.panelassistant.android.dashboardEntityServerManaged
+import io.panelassistant.android.dashboardEntityTargetKey
 import io.panelassistant.android.haAuthSnapshot
+import io.panelassistant.android.prepareDashboardEntityInstance
+import io.panelassistant.android.setDashboardEntityLearningEnabled
 import io.panelassistant.android.setHaConnection
 import io.panelassistant.android.backup.PanelBackup
 import io.panelassistant.android.config.SettingsRegistry
@@ -99,6 +107,71 @@ class PaneldServerBackupRestoreRoutesTest {
                     assertEquals(archivedCertificate != null, preview.getJSONArray("config_skipped").toString().contains(key))
                     assertEquals(currentSignIn, config.haAuthSnapshot())
                     assertTrue(config.stringPref(key) == currentCertificate)
+                }
+            }
+        }
+    }
+
+    @Test fun `a full archive cannot select entities for the retained live account in central-only mode`() {
+        withFullReadServer { config, fixture ->
+            val url = "http://ha.example:8123"
+            assertTrue(config.setHaConnection(url, "archive-account"))
+            config.setHomeDashboard("/lovelace")
+            config.setDashboardEntityLearningEnabled(true)
+            val instance = requireNotNull(config.prepareDashboardEntityInstance(url, "/lovelace", "test-ha"))
+            fun serve(ids: List<String>) {
+                val publication = config.commitServedEntityFilter(
+                    instance, ids, EntityFilterProtocol.hash(ids), expectedFirstTarget = config.dashboardEntityTargetKey,
+                )
+                assertTrue(publication.toString(), publication.changed)
+                assertEquals(ids, config.dashboardEntityFilterIds)
+            }
+            val archivedIds = listOf("sensor.archive_account")
+            serve(archivedIds)
+            val name = requireNotNull(SettingsRegistry.spec("friendly_name"))
+            config.setRaw(name, "Archived name")
+            val builder = fixture.backupBuilder(null, config = config, exportState = { emptyList() }) { spec, live ->
+                effectiveSettingValue(config, spec, live)
+            }
+            fun archive() = builder.build(CompanionBackupRequest.EXCLUDED, "").use { it.file.readBytes() }
+            val validBackup = archive()
+            config.setRaw(requireNotNull(SettingsRegistry.spec("ha_token_expiry")), "1")
+            val expiredBackup = archive()
+
+            assertTrue(config.setHaConnection(url, "live-account"))
+            config.setRaw(name, "Changed name")
+            fixture.enableRestoreCapabilityRefresh()
+            testApplication {
+                application { fixture.mount(this) }
+                suspend fun restore(backup: ByteArray, expectedToken: String) {
+                    val response = client.post("/api/v1/restore") { setBody(backup) }
+                    val body = response.bodyAsText()
+                    assertEquals(body, HttpStatusCode.OK, response.status)
+                    assertEquals("started", JSONObject(body).getString("status"))
+                    withTimeout(5_000) { while (InstallProgress.running) delay(10) }
+                    val progress = InstallProgress.json()
+                    assertTrue(progress, JSONObject(progress).optJSONObject("result")?.optString("status")
+                        in setOf("succeeded", "partial"))
+                    assertEquals("Archived name", config.friendlyName)
+                    assertEquals(progress, expectedToken, config.haAuthSnapshot().accessToken)
+                }
+
+                restore(expiredBackup, "live-account")
+                if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) {
+                    assertFalse(config.dashboardEntityServerManaged)
+                    assertTrue(config.dashboardEntityFilterIds.isEmpty())
+                    val liveIds = listOf("sensor.live_account")
+                    serve(liveIds)
+                    restore(expiredBackup, "live-account")
+                    assertTrue(config.dashboardEntityServerManaged)
+                    assertEquals(liveIds, config.dashboardEntityFilterIds)
+
+                    restore(validBackup, "archive-account")
+                    assertFalse(config.dashboardEntityServerManaged)
+                    assertTrue(config.dashboardEntityFilterIds.isEmpty())
+                } else {
+                    assertTrue(config.dashboardEntityServerManaged)
+                    assertEquals(archivedIds, config.dashboardEntityFilterIds)
                 }
             }
         }

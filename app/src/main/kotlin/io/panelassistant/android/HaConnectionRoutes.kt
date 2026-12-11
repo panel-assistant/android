@@ -142,6 +142,9 @@ internal object HaConnectionRoutes {
 
     fun hasLearned(config: Config): Boolean = record(config, config.haAuthSnapshot().stableOwner()) != null
 
+    fun matchesLearnedInstance(config: Config, uuid: String): Boolean =
+        record(config, config.haAuthSnapshot().stableOwner())?.optJSONObject("connection")?.optString("instance_id") == uuid
+
     fun managedAccountConnection(config: Config, owner: HaAuthOwner): HaConnectionAdvertisement? =
         if (isManaged(config, owner)) {
             HaConnectionAdvertisement.parse(record(config, owner)?.optJSONObject("connection"))

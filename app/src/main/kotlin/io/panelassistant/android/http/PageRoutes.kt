@@ -222,6 +222,7 @@ internal fun Route.entitiesPageRoute(
     localEditsBlocked: () -> Boolean = { false },
     enabled: () -> Boolean,
 ) = ops {
+    if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) return@ops
     served("/entities", name = "page.entities") {
         if (localEditsBlocked()) return@served call.respondText(StubEndpoints.GONE_BODY, ContentType.Application.Json, HttpStatusCode.Gone)
         val strings = requestStrings(call)

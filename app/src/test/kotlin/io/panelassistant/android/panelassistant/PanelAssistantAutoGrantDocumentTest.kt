@@ -69,7 +69,7 @@ class PanelAssistantAutoGrantDocumentTest {
             HaApiSessionProvider { HaApiSession(account.url, "access", owner = account) },
             PanelAssistantTransportConnector { _, _ -> if (remaining.hasNext()) remaining.next() else throw IOException("offline") },
             workerDispatcher = StandardTestDispatcher(testScheduler), monotonicMillis = { testScheduler.currentTime },
-            log = {}, observeForHello = { true }, onConnection = { _, _ -> accept() },
+            log = {}, observeForHello = { true }, onConnection = { _, _, _ -> accept() },
             filterReporter = loads.reporter, filterLoads = loads,
             prepareFilterDocument = { _, session, _ -> prepare(session) },
         )

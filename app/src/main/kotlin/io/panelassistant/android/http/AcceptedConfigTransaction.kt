@@ -2,9 +2,11 @@ package io.panelassistant.android.http
 
 import android.util.Log
 import android.content.Context
+import io.panelassistant.android.BuildConfig
 import io.panelassistant.android.CommandOrigin
 import io.panelassistant.android.Config
 import io.panelassistant.android.DashboardEntityBackupState
+import io.panelassistant.android.LOCAL_ENTITY_FILTER_WRITE_KEYS
 import io.panelassistant.android.HaAuthOwner
 import io.panelassistant.android.LiveSettingRequestOutcome
 import io.panelassistant.android.NativeLocale
@@ -174,6 +176,28 @@ internal class AcceptedConfigTransaction(
                     }
                     HaTrustedCertificatesAdmission.withOriginChange(requested, current)
                 } else requested
+                val centralEntityLearning = if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) {
+                    accepted["dashboard_entity_learning"]?.let { raw ->
+                        SettingValue.parseBool(raw) ?: error("validated automatic entity-filter value became invalid")
+                    }
+                } else null
+                val localKeysWithoutCustody = if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY && entityState == null) {
+                    accepted.keys.intersect(LOCAL_ENTITY_FILTER_WRITE_KEYS)
+                } else emptySet()
+                val conflictingLocalKey = localKeysWithoutCustody.firstOrNull { key ->
+                    if (key == "dashboard_entity_learning") {
+                        centralEntityLearning != config.dashboardEntityLearningEnabled
+                    } else {
+                        val spec = SettingsRegistry.spec(key)
+                        spec == null || config.getRaw(spec) != accepted[key]
+                    }
+                }
+                if (conflictingLocalKey != null) {
+                    earlyResult = ApplyAcceptedResult.CompatibilityRefused(
+                        "$conflictingLocalKey: entity filtering is managed by Panel Assistant",
+                    )
+                    return@synchronizedTransaction
+                }
                 SettingsRegistry.automaticBrightnessBoundsError(
                     accepted, config.autoBrightnessMinimumPercent, config.autoBrightnessMaximumPercent,
                 )?.let { reason ->
@@ -190,9 +214,15 @@ internal class AcceptedConfigTransaction(
                     when {
                         key == "panel_id" -> config.stagePanelId(editor, value)
                         SettingsRegistry.isPersistedExposure(key) -> editor.putBoolean(key, SettingValue.parseBool(value) == true)
-                        // EntityLearningManager owns enable/disable transition semantics and commits this
-                        // preference after the ordinary bundle transaction succeeds.
-                        key == "dashboard_entity_learning" -> Unit
+                        // A legacy snapshot may repeat retired settings alongside ordinary settings.
+                        key in localKeysWithoutCustody -> Unit
+                        // A full central-only restore carries the preference with its owner-scoped state.
+                        // Ordinary builds still delegate live enable/disable to the learner after commit.
+                        key == "dashboard_entity_learning" -> {
+                            if (entityState != null && centralEntityLearning != null) {
+                                editor.putBoolean(key, centralEntityLearning)
+                            }
+                        }
                         key in liveKeys -> {
                             if (key == "auto_brightness_minimum_percent" || key == "auto_brightness_maximum_percent") {
                                 config.stage(editor, requireNotNull(SettingsRegistry.spec(key)), value)
@@ -233,7 +263,7 @@ internal class AcceptedConfigTransaction(
             revisions.snapshot(phase.previous)
             var rendererFailure: Throwable? = null
             val appliedKeys = accepted.keys.filterTo(ArrayList()) {
-                it !in liveKeys && it != "dashboard_entity_learning"
+                it !in liveKeys && (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY || it != "dashboard_entity_learning")
             }
             val pendingKeys = ArrayList<String>()
             fun receipt() = ApplyAcceptedResult.Applied(appliedKeys.toList(), pendingKeys.toList())
@@ -264,7 +294,7 @@ internal class AcceptedConfigTransaction(
                     normalizeDashboardEntityPath(previousHome)
                 val credentialsChanged = RendererConfigEffects.credentialsChanged(phase.previous.values, accepted)
                 if (homeChanged || credentialsChanged) onEntityTargetChanged()
-                accepted["dashboard_entity_learning"]?.let { raw ->
+                accepted["dashboard_entity_learning"]?.takeUnless { BuildConfig.ENTITY_FILTER_CENTRAL_ONLY }?.let { raw ->
                     val enabled = SettingValue.parseBool(raw)
                         ?: error("validated automatic entity-filter value became invalid")
                     if (enabled != config.dashboardEntityLearningEnabled && !setEntityLearningEnabled(enabled)) {

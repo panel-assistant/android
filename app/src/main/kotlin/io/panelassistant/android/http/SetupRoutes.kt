@@ -1,5 +1,6 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.BuildConfig
 import io.panelassistant.android.GuidedSetupPresence
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
@@ -25,7 +26,7 @@ internal fun Route.setupRoutes(state: () -> SetupState) = ops {
         }
         call.respondText("{\"ok\":true}", ContentType.Application.Json)
     }
-    post("/setup/entity-filter") {
+    if (!BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) post("/setup/entity-filter") {
         if (!state().answerEntityFilter()) {
             return@post call.respondText("entity filter is managed by Panel Assistant\n", status = HttpStatusCode.Conflict)
         }

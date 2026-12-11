@@ -185,7 +185,7 @@ abstract class PanelAssistantTransportOwnerFixtures {
             voiceStream = voiceStream,
             addresses = addresses,
             screenAccess = screenAccess,
-            onConnection = onConnection,
+            onConnection = { source, accepted, _ -> onConnection(source, accepted) },
             checkPreferred = checkPreferred,
             onTransportFailure = onTransportFailure,
             isManagedRoute = isManagedRoute,

@@ -1,6 +1,6 @@
 package io.panelassistant.android.http
 
-import io.panelassistant.android.dashboardEntityServerManaged
+import io.panelassistant.android.localEntityFilterWritesBlocked
 import io.panelassistant.android.panelassistant.PanelAssistantBlobs
 import io.panelassistant.android.panelassistant.PanelAssistantManageReply
 import io.panelassistant.android.sensors.HaApiSession
@@ -434,7 +434,7 @@ class PaneldServer internal constructor(
                 allowedHosts = { config.httpAllowedHosts + ownHostNames() },
                 setupNeedsUser = { setupState.setupNeedsUser() },
                 setupRedirectLocation = ::setupRedirectLocation,
-                localEntityEditsBlocked = { config.dashboardEntityServerManaged },
+                localEntityEditsBlocked = { config.localEntityFilterWritesBlocked },
                 restApiAuthorization = config::restApiAuthorization,
                 restApiProof = restApiProof,
                 directPeer = directPeer,
@@ -480,7 +480,7 @@ class PaneldServer internal constructor(
                 }
                 installPageRoute(::requestStrings, { pages }) { strings -> installPageHandler().body(strings) }
                 logsPageRoute(::requestStrings, { pages }, ::buildToken)
-                entitiesPageRoute(::requestStrings, { pages }, { config.dashboardEntityServerManaged }) { config.dashboardEntityLearningEnabled && effectiveDashboardIsBuiltin() }
+                entitiesPageRoute(::requestStrings, { pages }, { config.localEntityFilterWritesBlocked }) { config.dashboardEntityLearningEnabled && effectiveDashboardIsBuiltin() }
                 // Self-contained REST API explorer (no Swagger-UI CDN bundle) + the OpenAPI spec it
                 // renders — the spec also imports into Swagger/Postman for fleet tooling.
                 apiPageRoute(::requestStrings, asset) { config.friendlyName }
@@ -1020,7 +1020,7 @@ class PaneldServer internal constructor(
     /** The Configure page's own admission for values Panel Assistant writes; null when it refuses them. */
     private fun validateManagedSettings(values: Map<String, String>): Map<String, String>? {
         val raw = io.ktor.http.Parameters.build { values.forEach { (key, value) -> append(key, value) } }
-        return when (val result = normalizeConfigPostParameters(raw, liveCapabilities(managementObservations.snapStaleOk().caps), config.dashboardEntityServerManaged)) {
+        return when (val result = normalizeConfigPostParameters(raw, liveCapabilities(managementObservations.snapStaleOk().caps), config.localEntityFilterWritesBlocked)) {
             is ConfigPostParameters.Ok -> result.values.names().associateWith { result.values[it].orEmpty() }
             is ConfigPostParameters.Bad -> null
         }
@@ -1353,8 +1353,8 @@ class PaneldServer internal constructor(
         /** HTML pages that follow the panel into guided setup while it is waiting on a person. `/setup`
          *  itself, the API, assets and the OAuth callback are deliberately absent. */
         internal val WIZARD_REDIRECT_PAGES = setOf(
-            "/", "/configure", "/install", "/entities", "/api",
-        )
+            "/", "/configure", "/install", "/api",
+        ) + if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) emptySet() else setOf("/entities")
 
 
 

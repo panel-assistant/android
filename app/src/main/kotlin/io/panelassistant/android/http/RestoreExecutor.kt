@@ -2,11 +2,13 @@ package io.panelassistant.android.http
 
 import android.content.Context
 import android.util.Log
+import io.panelassistant.android.BuildConfig
 import io.panelassistant.android.Config
 import io.panelassistant.android.DashboardEntityBackupState
 import io.panelassistant.android.HA_SIGN_IN_KEYS
 import io.panelassistant.android.HaAuthOwner
 import io.panelassistant.android.HaConnectionRoutes
+import io.panelassistant.android.LOCAL_ENTITY_FILTER_WRITE_KEYS
 import io.panelassistant.android.OwnerChoicesPlan
 import io.panelassistant.android.applyOwnerChoices
 import io.panelassistant.android.backup.CompanionRestore
@@ -91,7 +93,11 @@ internal class RestoreExecutor(
                 .admitSignIn(config, nowEpochSec())
                 .let(finalizeConfig)
         }
-        val acceptedValues = admittedPlan.values
+        // The archive records a server and dashboard, but cannot bind its entity selection
+        // to the sign-in retained or restored here. Keep the live selection under live custody.
+        val keepLiveEntityState = BuildConfig.ENTITY_FILTER_CENTRAL_ONLY && entityState != null
+        val acceptedValues = if (keepLiveEntityState) admittedPlan.values - LOCAL_ENTITY_FILTER_WRITE_KEYS
+            else admittedPlan.values
         // Roll back sign-in only if this restore wrote it. In particular, a settings-only
         // restore must leave a managed sign-in and its live token cache alone.
         val authKeys = HA_SIGN_IN_KEYS + "ha_url"
@@ -161,7 +167,7 @@ internal class RestoreExecutor(
         val execution = runCatching {
             configReceipt = commitConfig.apply(
                 acceptedValues,
-                entityState,
+                entityState.takeUnless { keepLiveEntityState },
                 beforeRevisionHash,
                 existingOperationTicket = progress,
                 onDurableRevision = { appliedHash, receipt, authOwner ->
