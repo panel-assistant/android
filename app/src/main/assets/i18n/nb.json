@@ -11569,19 +11569,19 @@
       "state": "machine-cross-checked"
     },
     "settings.microphone_mute.help": {
-      "text": "While on, the wake word and Assist stop listening and camera streams carry no sound. A call on a dashboard, such as an intercom card, stays connected but sends only silence, so Android may still show the microphone in use; you can unmute at any time. Android's own microphone mute, where a panel has one, is separate.",
+      "text": "Når dempingen er på, lytter ikke panelet etter aktiveringsordet, Assist slutter å lytte, og kamerastrømmene er uten lyd. Et anrop på dashbordet, for eksempel via et interkomkort, forblir tilkoblet, men sender bare stillhet. Android kan derfor fortsatt vise at mikrofonen er i bruk. Du kan oppheve dempingen når som helst. Androids egen mikrofondemping virker uavhengig på paneler som har den.",
       "sourceHash": "8b1783c70dfe61fa13cbf6c3760df062cecd2e5ec913e97aa98a1c8cfdb296b7",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.microphone_mute.label": {
-      "text": "Microphone mute",
+      "text": "Demp mikrofonen",
       "sourceHash": "ed1bbea85b5d1138bd297620f5b7e563fe5136ca983a424877f687688e8fa83a",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.microphone_mute.summary": {
-      "text": "Stop all listening: the voice assistant, the camera's room audio and dashboard pages.",
+      "text": "Stopper all lytting: taleassistenten, kameraets romlyd og sidene på dashbordet.",
       "sourceHash": "f96d733625e77cfdad538cf79e8a079a9d8d66cb520937d336139243e0c78220",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.model.help": {
       "text": "Overstyrer modellen på enhetskortet i HA. Tomt felt bruker profilen eller automatisk verdi.",

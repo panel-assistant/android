@@ -11569,19 +11569,19 @@
       "state": "machine-cross-checked"
     },
     "settings.microphone_mute.help": {
-      "text": "While on, the wake word and Assist stop listening and camera streams carry no sound. A call on a dashboard, such as an intercom card, stays connected but sends only silence, so Android may still show the microphone in use; you can unmute at any time. Android's own microphone mute, where a panel has one, is separate.",
+      "text": "När mikrofonen är tystad lyssnar panelen inte efter väckningsordet, Assist slutar lyssna och kamerans strömmar saknar ljud. Ett samtal på instrumentpanelen, till exempel via ett porttelefonkort, förblir anslutet men skickar bara tystnad. Android kan därför fortfarande visa att mikrofonen används. Du kan slå på den igen när som helst. Androids egen mikrofonavstängning fungerar separat, om panelen har den.",
       "sourceHash": "8b1783c70dfe61fa13cbf6c3760df062cecd2e5ec913e97aa98a1c8cfdb296b7",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.microphone_mute.label": {
-      "text": "Microphone mute",
+      "text": "Tysta mikrofonen",
       "sourceHash": "ed1bbea85b5d1138bd297620f5b7e563fe5136ca983a424877f687688e8fa83a",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.microphone_mute.summary": {
-      "text": "Stop all listening: the voice assistant, the camera's room audio and dashboard pages.",
+      "text": "Stoppar all ljudupptagning: röstassistent, kamerans rumsljud och instrumentpanelens sidor.",
       "sourceHash": "f96d733625e77cfdad538cf79e8a079a9d8d66cb520937d336139243e0c78220",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.model.help": {
       "text": "Åsidosätter modellen på enhetskortet i HA. Tomt använder profilens eller det automatiska värdet.",

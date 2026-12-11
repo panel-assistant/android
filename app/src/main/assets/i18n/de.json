@@ -10734,19 +10734,19 @@
       "state": "machine-cross-checked"
     },
     "settings.microphone_mute.help": {
-      "text": "While on, the wake word and Assist stop listening and camera streams carry no sound. A call on a dashboard, such as an intercom card, stays connected but sends only silence, so Android may still show the microphone in use; you can unmute at any time. Android's own microphone mute, where a panel has one, is separate.",
+      "text": "Bei aktiver Stummschaltung hört das Panel nicht auf das Aktivierungswort, Assist hört nicht mehr zu und Kamerastreams sind tonlos. Ein Anruf auf dem Dashboard, etwa per Gegensprechkarte, bleibt verbunden, sendet aber nur Stille. Android kann daher weiter Mikrofonzugriff anzeigen. Du kannst die Stummschaltung jederzeit aufheben. Die eigene Mikrofon-Stummschaltung von Android ist, falls vorhanden, unabhängig.",
       "sourceHash": "8b1783c70dfe61fa13cbf6c3760df062cecd2e5ec913e97aa98a1c8cfdb296b7",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.microphone_mute.label": {
-      "text": "Microphone mute",
+      "text": "Mikrofon stummschalten",
       "sourceHash": "ed1bbea85b5d1138bd297620f5b7e563fe5136ca983a424877f687688e8fa83a",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.microphone_mute.summary": {
-      "text": "Stop all listening: the voice assistant, the camera's room audio and dashboard pages.",
+      "text": "Stoppt jedes Mithören: Sprachassistent, Raumton der Kamera und Dashboard-Seiten.",
       "sourceHash": "f96d733625e77cfdad538cf79e8a079a9d8d66cb520937d336139243e0c78220",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.model.help": {
       "sourceHash": "50dab8203d43b63ace9d3f98dc51ab87d675f41a61746e4b00fadf216b5d56ec",

@@ -20,9 +20,7 @@ internal fun releaseReady(locale: String, key: String, translated: TargetString)
     TranslationState.MACHINE_CROSS_CHECKED, TranslationState.COMMUNITY_CORRECTED -> true
     TranslationState.MACHINE_DRAFT -> locale in AppLocale.EARLY_ACCESS_LOCALES
     TranslationState.ENGLISH_FALLBACK -> if (locale in AppLocale.REVIEWED_EARLY_ACCESS_LOCALES) {
-        approvedClassCSourceHold(locale, key, translated) ||
-            // The Voice card's Microphone mute setting, added after these locales; its translation pass removes this.
-            key.startsWith(MICROPHONE_MUTE_PENDING_TRANSLATION)
+        approvedClassCSourceHold(locale, key, translated)
     } else {
         (locale to key) in APPROVED_PROFILES_ENGLISH_FALLBACKS ||
             // The REST API setting has explicit English fallback records pending its translation pass.
@@ -36,8 +34,6 @@ internal fun releaseReady(locale: String, key: String, translated: TargetString)
             key.startsWith(RENDERER_CENTRAL_PENDING_TRANSLATION) ||
             // The System card's Keep ADB off note; the translation pass that reviews it removes this.
             key.startsWith(SYSTEM_CENTRAL_PENDING_TRANSLATION) ||
-            // The Voice card's Microphone mute setting; the translation pass that reviews it removes this.
-            key.startsWith(MICROPHONE_MUTE_PENDING_TRANSLATION) ||
             EarlyAccessReviewHold.holds(locale, key, translated)
     }
 }
@@ -170,8 +166,6 @@ private val WAKE_CLIPS_PENDING_TRANSLATION = listOf("configure.voice.wake_clips.
 private const val RENDERER_CENTRAL_PENDING_TRANSLATION = "configure.renderer.central."
 /** English records the System card's All panels lines added; the translation pass removes this. */
 private const val SYSTEM_CENTRAL_PENDING_TRANSLATION = "configure.system.central."
-/** English records the Microphone mute setting added; the translation pass removes this. */
-private const val MICROPHONE_MUTE_PENDING_TRANSLATION = "settings.microphone_mute."
 
 class ReleaseReadinessContractTest {
     // Source-text reason: loads the shipped i18n catalogues as input data.

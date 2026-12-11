@@ -11569,19 +11569,19 @@
       "state": "machine-cross-checked"
     },
     "settings.microphone_mute.help": {
-      "text": "While on, the wake word and Assist stop listening and camera streams carry no sound. A call on a dashboard, such as an intercom card, stays connected but sends only silence, so Android may still show the microphone in use; you can unmute at any time. Android's own microphone mute, where a panel has one, is separate.",
+      "text": "Când funcția este activă, panoul nu mai detectează cuvântul de activare, Assist nu mai ascultă și fluxurile camerei sunt fără sunet. Un apel pe tabloul de bord, de exemplu printr-un card de interfon, rămâne conectat, dar transmite doar tăcere. Android poate indica deci că microfonul este încă în uz. Îl puteți reactiva oricând. Dezactivarea microfonului din Android este independentă, dacă panoul o oferă.",
       "sourceHash": "8b1783c70dfe61fa13cbf6c3760df062cecd2e5ec913e97aa98a1c8cfdb296b7",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.microphone_mute.label": {
-      "text": "Microphone mute",
+      "text": "Dezactivarea microfonului",
       "sourceHash": "ed1bbea85b5d1138bd297620f5b7e563fe5136ca983a424877f687688e8fa83a",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.microphone_mute.summary": {
-      "text": "Stop all listening: the voice assistant, the camera's room audio and dashboard pages.",
+      "text": "Oprește ascultarea: asistentul vocal, sunetul de la cameră și paginile tabloului de bord.",
       "sourceHash": "f96d733625e77cfdad538cf79e8a079a9d8d66cb520937d336139243e0c78220",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.model.help": {
       "text": "Modelul afișat în cardul dispozitivului din HA. Gol folosește profilul sau alegerea automată.",
