@@ -95,6 +95,7 @@ static int gpio_reopen_hook_in_reset;
 static int gpio_reopen_hook_reset_done;
 static int gpio_reopen_hook_overlap_observed;
 static long gpio_reopen_hook_reset_tid;
+static long gpio_reopen_hook_reader_tid;
 static char gpio_value_fixture[128];
 static char gpio_edge_fixture[128];
 static char evdev_fixture[128];
@@ -143,6 +144,27 @@ static int thread_blocked_in_futex(long tid) {
     if (n <= 0) return 0;
     buf[n] = '\0';
     return strstr(buf, "futex") != NULL;
+}
+
+static int thread_exited(long tid) {
+    if (tid <= 0) return 0;
+    if (syscall(SYS_tgkill, getpid(), (pid_t)tid, 0) == 0 || errno != ESRCH) return 0;
+    char path[64];
+    snprintf(path, sizeof path, "/proc/self/task/%ld/status", tid);
+    int fd = __real_open(path, O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) {
+        close(fd);
+        return 0;
+    }
+    return errno == ENOENT;
+}
+
+static int wait_thread_exited(long tid, int timeout_ms) {
+    for (int waited = 0; waited < timeout_ms; waited += 10) {
+        if (thread_exited(tid)) return 1;
+        usleep(10000);
+    }
+    return thread_exited(tid);
 }
 
 enum write_step {
@@ -249,6 +271,7 @@ int __wrap_open(const char *path, int flags, ...) {
                 (flags & O_ACCMODE) != O_RDONLY && gpio_reopen_hook_armed;
             if (wait_overlap) {
                 gpio_reopen_hook_armed = 0;
+                gpio_reopen_hook_reader_tid = (long)syscall(SYS_gettid);
                 gpio_reopen_hook_entered = 1;
                 pthread_cond_broadcast(&gpio_hook_cv);
                 struct timespec deadline;
@@ -2341,6 +2364,7 @@ static void test_gpio_reset_wakes_reader_without_reused_fd_seek(void) {
     gpio_reopen_hook_reset_done = 0;
     gpio_reopen_hook_overlap_observed = 0;
     gpio_reopen_hook_reset_tid = (long)syscall(SYS_gettid);
+    gpio_reopen_hook_reader_tid = 0;
     gpio_reopen_hook_armed = 1;
     gpio_edge_open_ok = 1;
     struct timespec wait_ts;
@@ -2351,6 +2375,7 @@ static void test_gpio_reset_wakes_reader_without_reused_fd_seek(void) {
             break;
     }
     int hit_reopen = gpio_reopen_hook_entered;
+    long retiring_tid = gpio_reopen_hook_reader_tid;
     gpio_reopen_hook_armed = 0;
     gpio_reopen_hook_in_reset = 1;
     gpio_reopen_hook_reset_started = 1;
@@ -2372,7 +2397,12 @@ static void test_gpio_reset_wakes_reader_without_reused_fd_seek(void) {
     gpio_reopen_hook_reset_done = 1;
     pthread_cond_broadcast(&gpio_hook_cv);
     pthread_mutex_unlock(&gpio_hook_lock);
-    usleep(120000); // give any unserialized retiring reader time to finish and clobber edge
+    CHECK(retiring_tid > 0 && wait_thread_exited(retiring_tid, 4000),
+          "retiring GPIO reader completed reopen/rollback and exited before scoring edge (tid=%ld)\n",
+          retiring_tid);
+    CHECK(count_self_threads() == base_threads + 1,
+          "replacement GPIO reader remained active after retiring reader exited (threads=%d base=%d)\n",
+          count_self_threads(), base_threads);
     pthread_mutex_lock(&gpio_hook_lock);
     int overlap_observed = gpio_reopen_hook_overlap_observed;
     pthread_mutex_unlock(&gpio_hook_lock);
