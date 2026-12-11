@@ -2,6 +2,12 @@
 
 The full notes for every release and pre-release, from 1.0.0 on, are on [panel-assistant.io](https://panel-assistant.io/go/release-notes). Each section here is a short summary with a link to them; earlier sections are the full notes as they were released.
 
+## v1.0.8 - 2026-12-11
+
+This update gives the network wait screen a way to Android's network settings, cuts false wake words after an Assist turn, fixes Zigbee joins on stock 4.x Sonoff firmware, stops brightness changes flickering, and makes Auto sleep ask Home Assistant less often. Pairs with Panel Assistant 1.0.8, which offers each panel the update.
+
+[Full release notes](https://panel-assistant.io/go/release-notes?v=1.0.8&component=panel-app)
+
 ## v1.0.7 - 2026-12-03
 
 This update lets the panel send its own report to the developer, switches the Shelly Wall Display X2 relay, brings the Zigbee card back on Sonoff panels, keeps the accessibility service on when something else turns it off, keeps an NSPanel Pro Gen2's proximity setup through a profile change, and opens the dashboard on beta and release-candidate Home Assistant. Pairs with Panel Assistant 1.0.7, which offers each panel the update.
