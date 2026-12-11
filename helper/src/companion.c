@@ -239,16 +239,27 @@ static int send_line(int fd, const char *line) {
     return write_all(fd, line, strlen(line));
 }
 
-static int copy_n(int input, int output, uint64_t remaining) {
+static int copy_n_tracked(int input, int output, uint64_t remaining, uint64_t *left_out, int *write_failed) {
     char buf[65536];
+    if (write_failed) *write_failed = 0;
     while (remaining > 0) {
         size_t wanted = remaining < sizeof buf ? (size_t)remaining : sizeof buf;
         ssize_t n = read(input, buf, wanted);
         if (n < 0 && errno == EINTR) continue;
-        if (n <= 0 || write_all(output, buf, (size_t)n) != 0) return -1;
+        if (n <= 0) { if (left_out) *left_out = remaining; return -1; }
         remaining -= (uint64_t)n;
+        if (write_all(output, buf, (size_t)n) != 0) {
+            if (left_out) *left_out = remaining;
+            if (write_failed) *write_failed = 1;
+            return -1;
+        }
     }
+    if (left_out) *left_out = 0;
     return 0;
+}
+
+static int copy_n(int input, int output, uint64_t remaining) {
+    return copy_n_tracked(input, output, remaining, NULL, NULL);
 }
 
 static int require_eof(int fd) {
@@ -1049,6 +1060,13 @@ static int live_matches_capture(const target_dirs *target, const char *db_sha, c
 }
 
 void cmd_companionrestore(conn_ctx *ctx, const char *args) {
+    ctx->terminal = 1;
+    size_t delimiter_tail = ctx->request_terminator == '\r' && ctx->body_prefix_len &&
+        ctx->body_prefix[0] == '\n' ? 1 : 0;
+    if (ctx->body_prefix_len > delimiter_tail) {
+        reply(ctx->fd, "STREAMERR\n");
+        return;
+    }
     char pkg[128] = "", db_text[32] = "", session_text[32] = "", integration_text[32] = "";
     char option[8] = "", db_sha[66] = "", wal_sha[66] = "", extra[2] = "";
     int fields = sscanf(args, "%127s %31s %31s %31s %7s %65s %65s %1s",
@@ -1085,11 +1103,26 @@ void cmd_companionrestore(conn_ctx *ctx, const char *args) {
     }
 
     reply(ctx->fd, "READY\n");
-    int copied = 1;
+    int copied = 1, should_drain = 0;
+    uint64_t drain_remaining = 0;
     for (int i = 0; copied && i < 3; i++) {
         if (sources[i] < 0) continue;
-        copied = copy_n(ctx->fd, sources[i], sizes[i]) == 0 && fsync(sources[i]) == 0;
+        uint64_t left = 0;
+        int write_failed = 0;
+        if (copy_n_tracked(ctx->fd, sources[i], sizes[i], &left, &write_failed) != 0) {
+            copied = 0;
+            if (write_failed) {
+                should_drain = 1;
+                drain_remaining = left;
+                for (int j = i + 1; j < 3; j++) drain_remaining += sizes[j];
+            }
+        } else if (fsync(sources[i]) != 0) {
+            copied = 0;
+            should_drain = 1;
+            for (int j = i + 1; j < 3; j++) drain_remaining += sizes[j];
+        }
     }
+    if (should_drain) drain_stream_bounded(ctx->fd, drain_remaining, HAPANELD_STREAM_DRAIN_TIMEOUT_MS);
     if (!copied || require_eof(ctx->fd) != 0) {
         reply(ctx->fd, "ERR\n");
         goto cleanup;

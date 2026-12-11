@@ -1236,9 +1236,9 @@ static int stream_into_artifact(
         ssize_t count = read(ctx->fd, buffer, wanted);
         if (count < 0 && errno == EINTR) continue;
         if (count <= 0) { copied = 0; break; }
-        if (write_complete(output, buffer, (size_t)count) != 0) { copied = 0; break; }
-        hapaneld_sha256_update(&hash, buffer, (size_t)count);
         remaining -= (uint64_t)count;
+        if (write_complete(output, buffer, (size_t)count) != 0) { drain_stream_bounded(ctx->fd, remaining, HAPANELD_STREAM_DRAIN_TIMEOUT_MS); copied = 0; break; }
+        hapaneld_sha256_update(&hash, buffer, (size_t)count);
     }
     unsigned char extra;
     if (copied) {
@@ -3296,19 +3296,17 @@ void cmd_guarddefine(conn_ctx *ctx, const char *args) {
 }
 
 void cmd_guardstream(conn_ctx *ctx, const char *args) {
+    ctx->terminal = 1;
     if (!guard_admission_ready(ctx)) return;
     char storage[513], *tokens[6];
     int count = split_tokens(args, storage, tokens, 6);
     uint64_t generation, bytes;
-    if (count != 5 || !lower_hex_64(tokens[0]) ||
+    size_t tail = ctx->request_terminator == '\r' && ctx->body_prefix_len && ctx->body_prefix[0] == '\n' ? 1 : 0;
+    if (ctx->body_prefix_len > tail || count != 5 || !lower_hex_64(tokens[0]) ||
         parse_u64(tokens[1], 1, UINT64_MAX, &generation) != 0 ||
-        (strcmp(tokens[2], "A") != 0 && strcmp(tokens[2], "B") != 0 &&
-         strcmp(tokens[2], "SETTINGS") != 0) ||
-        parse_u64(tokens[3], 1, strcmp(tokens[2], "SETTINGS") == 0
-            ? GUARD_MAX_SETTINGS_BYTES : GUARD_MAX_APK_BYTES, &bytes) != 0 ||
-        !lower_hex_64(tokens[4])) {
-        error_reply(ctx, "ARGS", "stream"); return;
-    }
+        (strcmp(tokens[2], "A") != 0 && strcmp(tokens[2], "B") != 0 && strcmp(tokens[2], "SETTINGS") != 0) ||
+        parse_u64(tokens[3], 1, strcmp(tokens[2], "SETTINGS") == 0 ? GUARD_MAX_SETTINGS_BYTES : GUARD_MAX_APK_BYTES, &bytes) != 0 ||
+        !lower_hex_64(tokens[4])) { error_reply(ctx, "ARGS", "stream"); return; }
     if (pthread_mutex_trylock(&guard_lock) != 0) { error_reply(ctx, "BUSY", "owner"); return; }
     int dir = open_guard_dir();
     guard_plan plan;

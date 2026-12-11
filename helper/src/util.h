@@ -6,6 +6,15 @@
 #define HAPANELD_UTIL_H
 
 #include <stddef.h>
+#include <stdint.h>
+
+#ifndef HAPANELD_STREAM_DRAIN_TIMEOUT_MS
+#define HAPANELD_STREAM_DRAIN_TIMEOUT_MS 10000U
+#endif
+
+// Discard up to [remaining] declared body bytes (plus EOF when remaining == 0) from socket [fd]
+// within [timeout_ms] ms so a sender blocked writing its upload cleanly receives the error reply.
+void drain_stream_bounded(int fd, uint64_t remaining, unsigned timeout_ms);
 
 int  clamp(int v);                                  // clamp to 0..255
 

@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -46,6 +47,25 @@ static int relaunch_count(void) {
 static int rename_calls;
 static int fail_rename_call;
 static int fail_rollback_call;
+static int fail_stage_write_active;
+static size_t fail_stage_write_remaining;
+ssize_t __real_write(int fd, const void *buf, size_t count);
+ssize_t __wrap_write(int fd, const void *buf, size_t count) {
+    if (!fail_stage_write_active) return __real_write(fd, buf, count);
+    struct stat out_st, stage_st;
+    if (fstat(fd, &out_st) != 0 || !S_ISREG(out_st.st_mode) ||
+        stat(ROOT_STAGE "/companion-db.payload", &stage_st) != 0 ||
+        out_st.st_dev != stage_st.st_dev || out_st.st_ino != stage_st.st_ino)
+        return __real_write(fd, buf, count);
+    if (fail_stage_write_remaining == 0) {
+        errno = ENOSPC;
+        return -1;
+    }
+    if (count > fail_stage_write_remaining) count = fail_stage_write_remaining;
+    ssize_t written = __real_write(fd, buf, count);
+    if (written > 0) fail_stage_write_remaining -= (size_t)written;
+    return written;
+}
 int __real_renameat(int olddirfd, const char *oldpath, int newdirfd, const char *newpath);
 int __wrap_renameat(int olddirfd, const char *oldpath, int newdirfd, const char *newpath) {
     if (strcmp(oldpath, ".companion-restore.marker.tmp") == 0 ||
@@ -128,6 +148,8 @@ static void setup_fixture(void) {
     sysexec_stub_reset();
     companion_test_set_fault(COMPANION_TEST_FAULT_NONE);
     rename_calls = fail_rename_call = fail_rollback_call = 0;
+    fail_stage_write_active = 0;
+    fail_stage_write_remaining = 0;
 }
 
 typedef struct {
@@ -702,7 +724,96 @@ static void test_restore_rejects_nonallowlisted_packages_and_sizes(void) {
     finish(thread, peer[1]);
 }
 
+static void *serve_worker(void *arg) {
+    int fd = *(int *)arg;
+    server_serve(fd, HELPER_CALLER_SUCCESSOR);
+    close(fd);
+    return NULL;
+}
+
+static size_t read_all_to_eof(int fd, char *out, size_t capacity) {
+    size_t used = 0;
+    while (used + 1 < capacity) {
+        ssize_t n = read(fd, out + used, capacity - 1 - used);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        used += (size_t)n;
+    }
+    out[used] = '\0';
+    return used;
+}
+
+static void test_restore_terminal_and_drains_on_mid_upload_failure(void) {
+    // mid-upload ENOSPC on >64 KiB upload must drain remaining body bytes and never dispatch them as verbs.
+    setup_fixture();
+    int peer[2];
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, peer) == 0, "create server_serve socket\n");
+    pthread_t thread;
+    fail_stage_write_active = 1;
+    fail_stage_write_remaining = 4;
+    CHECK(pthread_create(&thread, NULL, serve_worker, &peer[0]) == 0, "start server_serve worker\n");
+    const size_t body_len = 70000;
+    char *payload = malloc(body_len);
+    CHECK(payload != NULL, "allocate restore payload\n");
+    memset(payload, 'X', body_len);
+    memcpy(payload + 65536, "\nPING\nPING\nPING\n", 16);
+    char header[160];
+    snprintf(header, sizeof header, "COMPANIONRESTORE " PKG " %zu - -\n", body_len);
+    CHECK(write_all(peer[1], header, strlen(header)) == 0, "send COMPANIONRESTORE header\n");
+    char line[256];
+    read_line(peer[1], line, sizeof line);
+    CHECK(strcmp(line, "READY\n") == 0, "COMPANIONRESTORE replies READY before body (got %s)\n", line);
+    CHECK(write_all(peer[1], payload, body_len) == 0, "send >64 KiB verb-like payload\n");
+    free(payload);
+    shutdown(peer[1], SHUT_WR);
+    read_all_to_eof(peer[1], line, sizeof line);
+    finish(thread, peer[1]);
+    fail_stage_write_active = 0;
+    CHECK(strcmp(line, "ERR\n") == 0,
+          "mid-upload COMPANIONRESTORE failure replies only ERR and never dispatches payload verbs (got '%s')\n",
+          line);
+
+    // unexpected prefetched bytes before READY are refused and close the connection.
+    setup_fixture();
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, peer) == 0, "create prefix socket\n");
+    CHECK(pthread_create(&thread, NULL, serve_worker, &peer[0]) == 0, "start prefix worker\n");
+    const char *coalesced = "COMPANIONRESTORE " PKG " 5 - -\nPING\n";
+    CHECK(write_all(peer[1], coalesced, strlen(coalesced)) == 0, "send coalesced header+PING\n");
+    shutdown(peer[1], SHUT_WR);
+    read_all_to_eof(peer[1], line, sizeof line);
+    finish(thread, peer[1]);
+    CHECK(strcmp(line, "STREAMERR\n") == 0,
+          "COMPANIONRESTORE rejects unexpected prefetched bytes before READY and stays terminal (got '%s')\n",
+          line);
+
+    // mid-upload ENOSPC on a >socket-buffer (512 KiB) upload drains so the client finishes
+    // writing without EPIPE and cleanly reads ERR.
+    setup_fixture();
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, peer) == 0, "create large drain socket\n");
+    fail_stage_write_active = 1;
+    fail_stage_write_remaining = 4;
+    CHECK(pthread_create(&thread, NULL, serve_worker, &peer[0]) == 0, "start large drain worker\n");
+    const size_t large_len = 524288;
+    char *large = malloc(large_len);
+    CHECK(large != NULL, "allocate 512 KiB payload\n");
+    memset(large, 'Y', large_len);
+    snprintf(header, sizeof header, "COMPANIONRESTORE " PKG " %zu - -\n", large_len);
+    CHECK(write_all(peer[1], header, strlen(header)) == 0, "send large COMPANIONRESTORE header\n");
+    read_line(peer[1], line, sizeof line);
+    CHECK(strcmp(line, "READY\n") == 0, "large COMPANIONRESTORE replies READY (got %s)\n", line);
+    int wrote_all = write_all(peer[1], large, large_len) == 0;
+    free(large);
+    shutdown(peer[1], SHUT_WR);
+    read_all_to_eof(peer[1], line, sizeof line);
+    finish(thread, peer[1]);
+    fail_stage_write_active = 0;
+    CHECK(wrote_all && strcmp(line, "ERR\n") == 0,
+          "mid-upload COMPANIONRESTORE drains 512 KiB payload so client finishes writing and reads ERR (wrote=%d got='%s')\n",
+          wrote_all, line);
+}
+
 int main(void) {
+    signal(SIGPIPE, SIG_IGN);
     test_capability_status_and_launch_guards();
     test_backup_frames_raw_fixed_files();
     test_backup_rejects_links_and_reports_relaunch_failure();
@@ -723,6 +834,7 @@ int main(void) {
     test_failed_live_to_rollback_move_rolls_back();
     test_unexplained_rollback_fails_closed();
     test_restore_rejects_nonallowlisted_packages_and_sizes();
+    test_restore_terminal_and_drains_on_mid_upload_failure();
     unlink_fixture_names();
     if (failures) {
         printf("COMPANION BOUNDARY FAILED: %d assertion(s)\n", failures);
