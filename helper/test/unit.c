@@ -7,6 +7,7 @@
 // A clean run prints "UNIT OK" and exits 0; any failed assertion prints the case and exits 1.
 #define _GNU_SOURCE
 #include "test_tmp.h"
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/input.h>
@@ -21,6 +22,7 @@
 #include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/time.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -76,12 +78,24 @@ static int cap_val[8], cap_n;
 static int evdev_open_ok = 1;
 static int evdev_grab_ok = 1;
 static int evdev_open_count;
+static int evdev_last_fd = -1;
+static int evdev_flood_fd = -1;
 static int evdev_grab_acquire_count;
 static int evdev_grab_release_count;
 static int gpio_value_open_ok = 1;
 static int gpio_edge_open_ok = 1;
 static int gpio_value_open_count;
 static int gpio_edge_open_count;
+static pthread_mutex_t gpio_hook_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t gpio_hook_cv = PTHREAD_COND_INITIALIZER;
+static int gpio_reopen_hook_armed;
+static int gpio_reopen_hook_entered;
+static int gpio_reopen_hook_reset_started;
+static int gpio_reopen_hook_in_reset;
+static int gpio_reopen_hook_reset_done;
+static int gpio_reopen_hook_overlap_observed;
+static long gpio_reopen_hook_reset_tid;
+static long gpio_reopen_hook_reader_tid;
 static char gpio_value_fixture[128];
 static char gpio_edge_fixture[128];
 static char evdev_fixture[128];
@@ -93,6 +107,10 @@ ssize_t __real_read(int fd, void *buf, size_t count);
 
 // Script only the fd returned for a fixed governor node; transport and other readers stay real.
 ssize_t __wrap_read(int fd, void *buf, size_t count) {
+    if (__atomic_load_n(&evdev_flood_fd, __ATOMIC_ACQUIRE) == fd && count >= sizeof(struct input_event)) {
+        memset(buf, 0, sizeof(struct input_event));
+        return (ssize_t)sizeof(struct input_event);
+    }
     if (govread_enabled && fd == govread_fd && govread_step_index < govread_step_count) {
         int step = govread_steps[govread_step_index++];
         if (step < 0) { errno = step == -1 ? EINTR : EIO; return -1; }
@@ -105,13 +123,49 @@ ssize_t __wrap_read(int fd, void *buf, size_t count) {
 // Fortified glibc routes a bounded stack-buffer read through this symbol instead of read().
 ssize_t __real___read_chk(int fd, void *buf, size_t count, size_t capacity);
 ssize_t __wrap___read_chk(int fd, void *buf, size_t count, size_t capacity) {
-    if (govread_enabled && fd == govread_fd && count <= capacity) return __wrap_read(fd, buf, count);
+    if (count <= capacity &&
+        (__atomic_load_n(&evdev_flood_fd, __ATOMIC_ACQUIRE) == fd ||
+         (govread_enabled && fd == govread_fd)))
+        return __wrap_read(fd, buf, count);
     return __real___read_chk(fd, buf, count, capacity);
 }
 #endif
 
 int __real_open(const char *path, int flags, ...);
 ssize_t __real_write(int fd, const void *buf, size_t count);
+
+static int thread_blocked_in_futex(long tid) {
+    char path[64], buf[64];
+    snprintf(path, sizeof path, "/proc/self/task/%ld/wchan", tid);
+    int fd = __real_open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return 0;
+    ssize_t n = __real_read(fd, buf, sizeof buf - 1);
+    close(fd);
+    if (n <= 0) return 0;
+    buf[n] = '\0';
+    return strstr(buf, "futex") != NULL;
+}
+
+static int thread_exited(long tid) {
+    if (tid <= 0) return 0;
+    if (syscall(SYS_tgkill, getpid(), (pid_t)tid, 0) == 0 || errno != ESRCH) return 0;
+    char path[64];
+    snprintf(path, sizeof path, "/proc/self/task/%ld/status", tid);
+    int fd = __real_open(path, O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) {
+        close(fd);
+        return 0;
+    }
+    return errno == ENOENT;
+}
+
+static int wait_thread_exited(long tid, int timeout_ms) {
+    for (int waited = 0; waited < timeout_ms; waited += 10) {
+        if (thread_exited(tid)) return 1;
+        usleep(10000);
+    }
+    return thread_exited(tid);
+}
 
 enum write_step {
     WRITE_STEP_ALL = -1,
@@ -193,21 +247,74 @@ int __wrap_open(const char *path, int flags, ...) {
         return govread_fd;
     }
     if (strncmp(path, "/dev/input/event", 16) == 0) {
-        evdev_open_count++;
-        if (!evdev_open_ok) { errno = ENOENT; return -1; }
+        __atomic_add_fetch(&evdev_open_count, 1, __ATOMIC_SEQ_CST);
+        if (!__atomic_load_n(&evdev_open_ok, __ATOMIC_SEQ_CST)) { errno = ENOENT; return -1; }
         selected = evdev_fixture[0] ? evdev_fixture : "/dev/null";
+        int fd = __real_open(selected, flags);
+        __atomic_store_n(&evdev_last_fd, fd, __ATOMIC_SEQ_CST);
+        return fd;
     } else if (strncmp(path, "/sys/class/gpio/gpio", 20) == 0) {
         size_t path_len = strlen(path);
         if (path_len >= 6 && strcmp(path + path_len - 6, "/value") == 0) {
-            gpio_value_open_count++;
-            if (!gpio_value_open_ok || gpio_value_fixture[0] == '\0') {
+            __atomic_add_fetch(&gpio_value_open_count, 1, __ATOMIC_SEQ_CST);
+            if (!__atomic_load_n(&gpio_value_open_ok, __ATOMIC_SEQ_CST) ||
+                gpio_value_fixture[0] == '\0') {
                 errno = ENOENT;
                 return -1;
             }
             selected = gpio_value_fixture;
         } else if (path_len >= 5 && strcmp(path + path_len - 5, "/edge") == 0) {
-            gpio_edge_open_count++;
-            if (!gpio_edge_open_ok || gpio_edge_fixture[0] == '\0') {
+            __atomic_add_fetch(&gpio_edge_open_count, 1, __ATOMIC_SEQ_CST);
+            pthread_mutex_lock(&gpio_hook_lock);
+            int edge_ok = gpio_edge_open_ok;
+            int wait_overlap = edge_ok && gpio_edge_fixture[0] != '\0' &&
+                (flags & O_ACCMODE) != O_RDONLY && gpio_reopen_hook_armed;
+            if (wait_overlap) {
+                gpio_reopen_hook_armed = 0;
+                gpio_reopen_hook_reader_tid = (long)syscall(SYS_gettid);
+                gpio_reopen_hook_entered = 1;
+                pthread_cond_broadcast(&gpio_hook_cv);
+                struct timespec deadline;
+                clock_gettime(CLOCK_REALTIME, &deadline);
+                deadline.tv_sec += 4;
+                while (!gpio_reopen_hook_reset_started) {
+                    if (pthread_cond_timedwait(&gpio_hook_cv, &gpio_hook_lock, &deadline) == ETIMEDOUT)
+                        break;
+                }
+                long reset_tid = gpio_reopen_hook_reset_tid;
+                for (;;) {
+                    if (gpio_reopen_hook_reset_done) {
+                        gpio_reopen_hook_overlap_observed = 1;
+                        break;
+                    }
+                    int checking_reset = gpio_reopen_hook_in_reset;
+                    pthread_mutex_unlock(&gpio_hook_lock);
+                    int blocked = checking_reset && reset_tid > 0 && thread_blocked_in_futex(reset_tid);
+                    pthread_mutex_lock(&gpio_hook_lock);
+                    if (blocked && gpio_reopen_hook_in_reset) {
+                        gpio_reopen_hook_overlap_observed = 1;
+                        break;
+                    }
+                    if (gpio_reopen_hook_reset_done) {
+                        gpio_reopen_hook_overlap_observed = 1;
+                        break;
+                    }
+                    struct timespec now, step;
+                    clock_gettime(CLOCK_REALTIME, &now);
+                    if (now.tv_sec > deadline.tv_sec ||
+                        (now.tv_sec == deadline.tv_sec && now.tv_nsec >= deadline.tv_nsec))
+                        break;
+                    step = now;
+                    step.tv_nsec += 10000000L;
+                    if (step.tv_nsec >= 1000000000L) {
+                        step.tv_sec += 1;
+                        step.tv_nsec -= 1000000000L;
+                    }
+                    (void)pthread_cond_timedwait(&gpio_hook_cv, &gpio_hook_lock, &step);
+                }
+            }
+            pthread_mutex_unlock(&gpio_hook_lock);
+            if (!edge_ok || gpio_edge_fixture[0] == '\0') {
                 errno = ENOENT;
                 return -1;
             }
@@ -229,8 +336,9 @@ int __wrap_ioctl(int fd, unsigned long req, ...) {
     va_list ap; va_start(ap, req);
     if (req == EVIOCGRAB) {
         (void)fd; long active = (long)va_arg(ap, void *); va_end(ap);
-        if (!evdev_grab_ok) { errno = EBUSY; return -1; }
-        if (active) evdev_grab_acquire_count++; else evdev_grab_release_count++;
+        if (!__atomic_load_n(&evdev_grab_ok, __ATOMIC_SEQ_CST)) { errno = EBUSY; return -1; }
+        if (active) __atomic_add_fetch(&evdev_grab_acquire_count, 1, __ATOMIC_SEQ_CST);
+        else __atomic_add_fetch(&evdev_grab_release_count, 1, __ATOMIC_SEQ_CST);
         return 0;
     }
     int arg = va_arg(ap, int); va_end(ap);
@@ -1603,7 +1711,20 @@ static void test_server_send_deadline(void) {
     close(sv[1]);
 }
 
+static int count_self_fds(void) {
+    DIR *dir = opendir("/proc/self/fd");
+    if (!dir) return -1;
+    int count = 0;
+    struct dirent *ent;
+    while ((ent = readdir(dir)) != NULL) {
+        if (ent->d_name[0] >= '0' && ent->d_name[0] <= '9') count++;
+    }
+    closedir(dir);
+    return count;
+}
+
 static void test_input_watch_contract(void) {
+    int base_fds = count_self_fds();
     char reply[16];
     dispatch_reply("INPUTV2", reply, sizeof reply);
     CHECK(strcmp(reply, "OK\n") == 0, "INPUTV2 identifies truthful WATCH semantics (got '%s')\n", reply);
@@ -1657,6 +1778,10 @@ static void test_input_watch_contract(void) {
     CHECK(input_watch("/dev/input/event4/extra", 0) != 0, "WATCH rejects path traversal below an event node\n");
     CHECK(input_watch("/dev/input/event5", 2) != 0, "WATCH rejects a grab value other than 0 or 1\n");
     input_init();
+    sysexec_stub_drain_spawns();
+    CHECK(count_self_fds() == base_fds,
+          "non-spawning input watch contract drains deferred owners with zero leaked fds (got %d base %d)\n",
+          count_self_fds(), base_fds);
     sysexec_stub_reset();
 }
 
@@ -1680,6 +1805,7 @@ static int replace_gpio_fixture(const char *path, const char *contents) {
 }
 
 static void test_gpio_watch_contract(void) {
+    int base_fds = count_self_fds();
     CHECK(create_gpio_fixture(gpio_value_fixture, sizeof gpio_value_fixture, "0\n") == 0,
           "GPIO value fixture created\n");
     CHECK(create_gpio_fixture(gpio_edge_fixture, sizeof gpio_edge_fixture, "none\n") == 0,
@@ -1914,6 +2040,10 @@ static void test_gpio_watch_contract(void) {
         close(sockets[i][1]);
     }
     gpio_init();
+    sysexec_stub_drain_spawns();
+    CHECK(count_self_fds() == base_fds,
+          "non-spawning GPIO watch contract drains deferred owners with zero leaked fds (got %d base %d)\n",
+          count_self_fds(), base_fds);
     sysexec_stub_reset();
     unlink(gpio_value_fixture);
     unlink(gpio_edge_fixture);
@@ -2003,6 +2133,7 @@ static void test_grab_subscription_ownership(void) {
 
     for (int i = 0; i < 2; i++) { close(sockets[i][0]); close(sockets[i][1]); }
     input_init();
+    sysexec_stub_drain_spawns();
     sysexec_stub_reset();
 }
 
@@ -2057,6 +2188,239 @@ static void test_dead_subscriber_on_broadcast_releases_grab(void) {
     sysexec_stub_set_spawn_real(0);
     (void)unlink(evdev_fixture);
     evdev_fixture[0] = '\0';
+}
+
+static int count_self_threads(void) {
+    DIR *dir = opendir("/proc/self/task");
+    if (!dir) return -1;
+    int count = 0;
+    struct dirent *ent;
+    while ((ent = readdir(dir)) != NULL) {
+        if (ent->d_name[0] >= '1' && ent->d_name[0] <= '9') count++;
+    }
+    closedir(dir);
+    return count;
+}
+
+static int wait_threads_at_most(int target, int timeout_ms) {
+    for (int waited = 0; waited < timeout_ms; waited += 10) {
+        if (count_self_threads() <= target) return 1;
+        usleep(10000);
+    }
+    return count_self_threads() <= target;
+}
+
+static void test_evdev_reset_wakes_and_closes_without_events(void) {
+    input_init();
+    sysexec_stub_reset();
+    evdev_open_ok = 1;
+    evdev_grab_ok = 1;
+    snprintf(evdev_fixture, sizeof evdev_fixture,
+             HAPANELD_TEST_TMP "/.hapaneld-evdev-wake-fixture-%ld", (long)getpid());
+    (void)unlink(evdev_fixture);
+    CHECK(mkfifo(evdev_fixture, 0600) == 0, "create evdev wake FIFO fixture\n");
+    int feed = __real_open(evdev_fixture, O_RDWR | O_CLOEXEC);
+    int base_threads = count_self_threads();
+    sysexec_stub_set_spawn_real(1);
+
+    for (int round = 0; round < 2; round++) {
+        evdev_last_fd = -1;
+        CHECK(input_watch("/dev/input/event6", 1) == 0,
+              "evdev wake test round %d establishes watch\n", round + 1);
+        int opened_fd = evdev_last_fd;
+        int flags = opened_fd >= 0 ? fcntl(opened_fd, F_GETFL) : -1;
+        CHECK(flags >= 0 && (flags & O_NONBLOCK) != 0,
+              "evdev descriptor is opened O_NONBLOCK (round %d, flags=%d)\n", round + 1, flags);
+        usleep(50000); // let evdev_thread enter its blocking wait on the FIFO
+        CHECK(input_reset_watches() == 0,
+              "WATCHRESET succeeds with no active subscriber (round %d)\n", round + 1);
+        CHECK(wait_threads_at_most(base_threads, 400),
+              "evdev reader exits promptly on WATCHRESET without new events (round %d, threads=%d base=%d)\n",
+              round + 1, count_self_threads(), base_threads);
+        errno = 0;
+        CHECK(opened_fd >= 0 && fcntl(opened_fd, F_GETFD) < 0 && errno == EBADF,
+              "retired evdev reader closes its own descriptor before exit (round %d)\n", round + 1);
+    }
+
+    // Stale generation from a retiring evdev reader must not deliver to a replacement subscriber.
+    CHECK(input_watch("/dev/input/event6", 1) == 0, "establish replacement evdev watch for generation gate\n");
+    int sub_sv[2];
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sub_sv) == 0, "evdev generation gate socketpair opens\n");
+    conn_ctx sub_ctx = { .fd = sub_sv[0], .subscribed = 0 };
+    char sub_cmd[] = "SUBSCRIBE";
+    dispatch(&sub_ctx, sub_cmd);
+    char sub_reply[16] = "";
+    read_reply_line(sub_sv[1], sub_reply, sizeof sub_reply);
+    CHECK(strcmp(sub_reply, "OK\n") == 0, "evdev generation gate subscriber admitted\n");
+    input_test_broadcast_invalid_generation("/dev/input/event6");
+    struct pollfd stale_pfd = { .fd = sub_sv[1], .events = POLLIN };
+    CHECK(poll(&stale_pfd, 1, 50) == 0,
+          "retiring evdev reader generation cannot deliver an event to a replacement subscriber\n");
+    input_unsubscribe(sub_sv[0]);
+    close(sub_sv[0]);
+    close(sub_sv[1]);
+    input_init();
+    CHECK(wait_threads_at_most(base_threads, 400),
+          "generation-gate evdev reader exits promptly before sustained-backlog test\n");
+
+    // Same-generation detach (release_grab) under a sustained input backlog (where read() never
+    // returns EAGAIN) must still wake, release/close the old fd, and reopen promptly.
+    __atomic_store_n(&evdev_last_fd, -1, __ATOMIC_SEQ_CST);
+    CHECK(input_watch("/dev/input/event6", 1) == 0, "establish evdev watch for sustained-backlog detach\n");
+    int flood_target = __atomic_load_n(&evdev_last_fd, __ATOMIC_SEQ_CST);
+    CHECK(flood_target >= 0, "sustained-backlog detach captured real evdev fd\n");
+    int det_sv[2];
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, det_sv) == 0, "evdev detach socketpair opens\n");
+    conn_ctx det_ctx = { .fd = det_sv[0], .subscribed = 0 };
+    char det_cmd[] = "SUBSCRIBE";
+    dispatch(&det_ctx, det_cmd);
+    char det_reply[16] = "";
+    read_reply_line(det_sv[1], det_reply, sizeof det_reply);
+    CHECK(strcmp(det_reply, "OK\n") == 0, "evdev detach subscriber admitted\n");
+    __atomic_store_n(&evdev_flood_fd, flood_target, __ATOMIC_RELEASE);
+    struct input_event kick;
+    memset(&kick, 0, sizeof kick);
+    CHECK(feed >= 0 && write(feed, &kick, sizeof kick) == (ssize_t)sizeof kick,
+          "kick evdev reader into sustained read drain\n");
+    usleep(20000); // reader is now continuously draining without hitting EAGAIN
+    int opens_before = __atomic_load_n(&evdev_open_count, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&evdev_grab_ok, 0, __ATOMIC_SEQ_CST); // force release_grab() detach on unsubscribe
+    input_unsubscribe(det_sv[0]);
+    int reopened = 0;
+    for (int waited = 0; waited < 600; waited += 10) {
+        if (__atomic_load_n(&evdev_open_count, __ATOMIC_SEQ_CST) > opens_before) {
+            reopened = 1;
+            break;
+        }
+        usleep(10000);
+    }
+    __atomic_store_n(&evdev_flood_fd, -1, __ATOMIC_RELEASE);
+    __atomic_store_n(&evdev_grab_ok, 1, __ATOMIC_SEQ_CST);
+    CHECK(reopened == 1,
+          "same-generation release_grab detach wakes and reopens promptly under sustained backlog (opens %d -> %d)\n",
+          opens_before, __atomic_load_n(&evdev_open_count, __ATOMIC_SEQ_CST));
+    close(det_sv[0]);
+    close(det_sv[1]);
+
+    input_init();
+    CHECK(wait_threads_at_most(base_threads, 400),
+          "replacement evdev reader exits promptly after input_init\n");
+    sysexec_stub_set_spawn_real(0);
+    if (feed >= 0) close(feed);
+    (void)unlink(evdev_fixture);
+    evdev_fixture[0] = '\0';
+}
+
+static void test_gpio_reset_wakes_reader_without_reused_fd_seek(void) {
+    gpio_init();
+    sysexec_stub_reset();
+    snprintf(gpio_value_fixture, sizeof gpio_value_fixture,
+             HAPANELD_TEST_TMP "/.hapaneld-gpio-wake-value-%ld", (long)getpid());
+    snprintf(gpio_edge_fixture, sizeof gpio_edge_fixture,
+             HAPANELD_TEST_TMP "/.hapaneld-gpio-wake-edge-%ld", (long)getpid());
+    int vfd = __real_open(gpio_value_fixture, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    int efd = __real_open(gpio_edge_fixture, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (vfd >= 0) close(vfd);
+    if (efd >= 0) close(efd);
+    CHECK(replace_gpio_fixture(gpio_value_fixture, "0\n") == 0, "create GPIO wake value fixture\n");
+    CHECK(replace_gpio_fixture(gpio_edge_fixture, "none\n") == 0, "create GPIO wake edge fixture\n");
+    gpio_value_open_ok = 1;
+    gpio_edge_open_ok = 1;
+
+    int base_threads = count_self_threads();
+    sysexec_stub_set_spawn_real(1);
+    CHECK(gpio_watch(26) == 0, "GPIO edge watch starts reader for wake test\n");
+    usleep(50000); // let gpio_reader_thread enter the 5 s edge poll()
+    CHECK(gpio_reset_watches() == 0, "GPIORESET clears edge watch\n");
+    CHECK(wait_threads_at_most(base_threads, 300),
+          "GPIO edge reader exits promptly on GPIORESET instead of sleeping 5 s (threads=%d base=%d)\n",
+          count_self_threads(), base_threads);
+
+    // Open a seekable file after reset and confirm no zombie reader rewinds its offset.
+    char probe_path[256];
+    snprintf(probe_path, sizeof probe_path,
+             HAPANELD_TEST_TMP "/.hapaneld-gpio-reuse-probe-%ld", (long)getpid());
+    int probe = __real_open(probe_path, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    CHECK(probe >= 0 && write(probe, "abcdef", 6) == 6, "write seekable probe file\n");
+    usleep(120000);
+    CHECK(probe >= 0 && lseek(probe, 0, SEEK_CUR) == 6,
+          "reused seekable descriptor offset is never rewound by a retired GPIO reader\n");
+    if (probe >= 0) close(probe);
+    (void)unlink(probe_path);
+
+    // force a real GPIO reader reopen overlapping GPIORESET + replacement GPIOWATCH.
+    // Start in fallback mode (500 ms cadence), drop value to force reopen, and synchronize reopen
+    // entry against GPIORESET + replacement GPIOWATCH via gpio_hook_lock/gpio_hook_cv.
+    CHECK(replace_gpio_fixture(gpio_edge_fixture, "none\n") == 0, "reset edge fixture to none\n");
+    CHECK(replace_gpio_fixture(gpio_value_fixture, "0\n") == 0, "reset value fixture to 0\n");
+    pthread_mutex_lock(&gpio_hook_lock);
+    gpio_edge_open_ok = 0;
+    pthread_mutex_unlock(&gpio_hook_lock);
+    CHECK(gpio_watch(26) == 0, "first GPIO watch starts in fallback mode to reach reopen quickly\n");
+    CHECK(replace_gpio_fixture(gpio_value_fixture, "") == 0, "drop value fixture to trigger reopen\n");
+    pthread_mutex_lock(&gpio_hook_lock);
+    gpio_reopen_hook_entered = 0;
+    gpio_reopen_hook_reset_started = 0;
+    gpio_reopen_hook_in_reset = 0;
+    gpio_reopen_hook_reset_done = 0;
+    gpio_reopen_hook_overlap_observed = 0;
+    gpio_reopen_hook_reset_tid = (long)syscall(SYS_gettid);
+    gpio_reopen_hook_reader_tid = 0;
+    gpio_reopen_hook_armed = 1;
+    gpio_edge_open_ok = 1;
+    struct timespec wait_ts;
+    clock_gettime(CLOCK_REALTIME, &wait_ts);
+    wait_ts.tv_sec += 4;
+    while (!gpio_reopen_hook_entered) {
+        if (pthread_cond_timedwait(&gpio_hook_cv, &gpio_hook_lock, &wait_ts) == ETIMEDOUT)
+            break;
+    }
+    int hit_reopen = gpio_reopen_hook_entered;
+    long retiring_tid = gpio_reopen_hook_reader_tid;
+    gpio_reopen_hook_armed = 0;
+    gpio_reopen_hook_in_reset = 1;
+    gpio_reopen_hook_reset_started = 1;
+    pthread_cond_broadcast(&gpio_hook_cv);
+    pthread_mutex_unlock(&gpio_hook_lock);
+    CHECK(hit_reopen == 1, "GPIO reader genuinely entered reopen path before GPIORESET\n");
+    CHECK(gpio_reset_watches() == 0, "reset retiring GPIO watch overlapping reopen\n");
+    pthread_mutex_lock(&gpio_hook_lock);
+    gpio_reopen_hook_in_reset = 0;
+    pthread_mutex_unlock(&gpio_hook_lock);
+    // Unlink and recreate value fixture on a new inode so any unserialized retiring reader still
+    // holding the old empty inode fails read_gpio_value and rolls edge back to "none" after us.
+    (void)unlink(gpio_value_fixture);
+    int vfd2 = __real_open(gpio_value_fixture, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    CHECK(vfd2 >= 0 && write(vfd2, "0\n", 2) == 2 && close(vfd2) == 0,
+          "recreate value fixture on fresh inode for replacement\n");
+    CHECK(gpio_watch(26) == 0, "replacement GPIO watch re-arms edge=both\n");
+    pthread_mutex_lock(&gpio_hook_lock);
+    gpio_reopen_hook_reset_done = 1;
+    pthread_cond_broadcast(&gpio_hook_cv);
+    pthread_mutex_unlock(&gpio_hook_lock);
+    CHECK(retiring_tid > 0 && wait_thread_exited(retiring_tid, 4000),
+          "retiring GPIO reader completed reopen/rollback and exited before scoring edge (tid=%ld)\n",
+          retiring_tid);
+    CHECK(count_self_threads() == base_threads + 1,
+          "replacement GPIO reader remained active after retiring reader exited (threads=%d base=%d)\n",
+          count_self_threads(), base_threads);
+    pthread_mutex_lock(&gpio_hook_lock);
+    int overlap_observed = gpio_reopen_hook_overlap_observed;
+    pthread_mutex_unlock(&gpio_hook_lock);
+    CHECK(overlap_observed == 1, "GPIORESET genuinely overlapped active GPIO reopen\n");
+    char edge_now[16] = "";
+    first_line(gpio_edge_fixture, edge_now, sizeof edge_now);
+    CHECK(strcmp(edge_now, "both") == 0,
+          "retiring GPIO reader never resets replacement watch's edge to none (got '%s')\n", edge_now);
+
+    CHECK(gpio_reset_watches() == 0, "final GPIORESET clears replacement watch\n");
+    CHECK(wait_threads_at_most(base_threads, 300),
+          "replacement GPIO reader exits promptly on final reset\n");
+    sysexec_stub_set_spawn_real(0);
+    (void)unlink(gpio_value_fixture);
+    (void)unlink(gpio_edge_fixture);
+    gpio_value_fixture[0] = '\0';
+    gpio_edge_fixture[0] = '\0';
 }
 
 // The SMT1019 LED path: per-channel ioctl on /dev/ledjni. Untestable on owned hardware, so pin the
@@ -2652,6 +3016,8 @@ int main(int argc, char **argv) {
     test_subscriber_admission();
     test_grab_subscription_ownership();
     test_dead_subscriber_on_broadcast_releases_grab();
+    test_evdev_reset_wakes_and_closes_without_events();
+    test_gpio_reset_wakes_reader_without_reused_fd_seek();
     test_ledjni_ioctl();
     test_conn_cap();
     test_room_climate_input_allowlist();

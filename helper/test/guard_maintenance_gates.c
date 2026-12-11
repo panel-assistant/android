@@ -2,6 +2,47 @@
  * guard_maintenance_boundary.c, which keeps the full capture-to-retirement flows). */
 #include "guard_boundary_harness.h"
 
+static int fail_guard_upload_write_active;
+static size_t fail_guard_upload_write_remaining;
+ssize_t __real_write(int fd, const void *buf, size_t count);
+ssize_t __wrap_write(int fd, const void *buf, size_t count) {
+    if (!fail_guard_upload_write_active) return __real_write(fd, buf, count);
+    struct stat out_st, up_st;
+    char upload_path[320];
+    snprintf(upload_path, sizeof upload_path, "%s/.a.apk.upload", CUSTODY);
+    if (fstat(fd, &out_st) != 0 || !S_ISREG(out_st.st_mode) ||
+        stat(upload_path, &up_st) != 0 ||
+        out_st.st_dev != up_st.st_dev || out_st.st_ino != up_st.st_ino)
+        return __real_write(fd, buf, count);
+    if (fail_guard_upload_write_remaining == 0) {
+        errno = ENOSPC;
+        return -1;
+    }
+    if (count > fail_guard_upload_write_remaining) count = fail_guard_upload_write_remaining;
+    ssize_t written = __real_write(fd, buf, count);
+    if (written > 0) fail_guard_upload_write_remaining -= (size_t)written;
+    return written;
+}
+
+static void *guard_serve_worker(void *arg) {
+    int fd = *(int *)arg;
+    server_serve(fd, HELPER_CALLER_SUCCESSOR);
+    close(fd);
+    return NULL;
+}
+
+static size_t guard_read_all_to_eof(int fd, char *out, size_t capacity) {
+    size_t used = 0;
+    while (used + 1 < capacity) {
+        ssize_t n = read(fd, out + used, capacity - 1 - used);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        used += (size_t)n;
+    }
+    out[used] = '\0';
+    return used;
+}
+
 /* ---------------------------------------------------------------------------------------------
  * Phase, identity and custody gates.  Each arrangement below makes every other independent check
  * pass, so the reply and the durable status can only come from the gate under test.
@@ -466,6 +507,140 @@ static void test_package_mutation_refused_while_guard_draft_exists(void) {
         "package mutation is admitted once Guard is empty again (got %s)\n", reply);
 }
 
+static void test_health_rejects_extra_config_rows_past_declared_count(void) {
+    char a_sha[65], b_sha[65], command[1024], reply[256], status[1024];
+    reach_wait_b_health(a_sha, b_sha);
+    sysexec_stub_clear_popen_rules();
+    sysexec_stub_add_popen(
+        "PRAGMA query_only=ON",
+        "15\nok\n1\n2\n"
+        "636F6E666967|616C706861|74657874|V6F6E65|1\n"
+        "636F6E666967|62657461|74657874|V74776F|2\n"
+        "636F6E666967|67616D6D61|74657874|V7468726565|3\n"
+        "636F6E666967|64656C7461|74657874|V666F7572|4\n",
+        0);
+    snprintf(command, sizeof command,
+        "GUARDHEALTH %s 9 %s B %s 569 15 OK 2 %s %s PRESENT NA",
+        SESSION, boot_nonce, b_sha, STATE_SHA, SETTINGS_SHA);
+    dispatch_once(command, reply, sizeof reply);
+    dispatch_once("GUARDSTATUS", status, sizeof status);
+    CHECK(strcmp(reply, "OK GUARDHEALTH 10 ROLLBACK_REQUIRED\n") == 0 &&
+          strstr(status, " HEALTH_UNVERIFIED ") != NULL,
+        "extra semantic proof rows past declared_count are rejected without overflow (got %s / %s)\n",
+        reply, status);
+}
+
+static void test_health_sqlite_query_gates_non_integer_updated_at(void) {
+    char a_sha[65], b_sha[65], command[1024], reply[256], status[1024];
+    reach_wait_b_health(a_sha, b_sha);
+    sysexec_stub_clear_popen_rules();
+    sysexec_stub_add_popen(
+        "CASE WHEN typeof(updated_at)='integer' THEN CAST(updated_at AS TEXT) ELSE 'X' END",
+        "15\nok\n1\n2\n"
+        "636F6E666967|616C706861|74657874|V6F6E65|X\n"
+        "6F74686572|62657461|74657874|N|2\n",
+        0);
+    snprintf(command, sizeof command,
+        "GUARDHEALTH %s 9 %s B %s 569 15 OK 2 %s %s PRESENT NA",
+        SESSION, boot_nonce, b_sha, STATE_SHA, SETTINGS_SHA);
+    dispatch_once(command, reply, sizeof reply);
+    dispatch_once("GUARDSTATUS", status, sizeof status);
+    CHECK(strcmp(reply, "OK GUARDHEALTH 10 ROLLBACK_REQUIRED\n") == 0 &&
+          strstr(status, " HEALTH_UNVERIFIED ") != NULL,
+        "non-integer updated_at sentinel is rejected by semantic proof (got %s / %s)\n",
+        reply, status);
+
+    reach_wait_b_health(a_sha, b_sha);
+    sysexec_stub_clear_popen_rules();
+    sysexec_stub_add_popen(
+        "CASE WHEN typeof(updated_at)='integer' THEN CAST(updated_at AS TEXT) ELSE 'X' END",
+        "15\nok\n1\n2\n" FLOW_ROWS,
+        0);
+    snprintf(command, sizeof command,
+        "GUARDHEALTH %s 9 %s B %s 569 15 OK 2 %s %s PRESENT NA",
+        SESSION, boot_nonce, b_sha, STATE_SHA, SETTINGS_SHA);
+    dispatch_once(command, reply, sizeof reply);
+    CHECK(strcmp(reply, "OK GUARDHEALTH 10 B_HEALTHY\n") == 0,
+        "live_db_semantic_exact gates updated_at with typeof='integer' (got %s)\n", reply);
+}
+
+static void test_guardstream_terminal_and_drains_on_mid_upload_failure(void) {
+    setup();
+    prepare();
+    const size_t body_len = 70000;
+    char *payload = malloc(body_len);
+    CHECK(payload != NULL, "allocate guardstream payload\n");
+    memset(payload, 'X', body_len);
+    memcpy(payload + 65536, "\nPING\nPING\nPING\n", 16);
+    char a_sha[65];
+    hash_bytes(payload, body_len, a_sha);
+    define_role("A", 1, a_sha, 100, 14, 14, 14, body_len, 2);
+
+    // 1. Unexpected prefetched bytes before READY are refused and close the connection.
+    int peer[2];
+    pthread_t thread;
+    char cmd[512], reply[512];
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, peer) == 0, "create guardstream prefix socket\n");
+    CHECK(pthread_create(&thread, NULL, guard_serve_worker, &peer[0]) == 0, "start guardstream prefix worker\n");
+    snprintf(cmd, sizeof cmd, "GUARDSTREAM %s 2 A %zu %s\nPING\n", SESSION, body_len, a_sha);
+    CHECK(write_all(peer[1], cmd, strlen(cmd)) == 0, "send coalesced GUARDSTREAM+PING\n");
+    shutdown(peer[1], SHUT_WR);
+    guard_read_all_to_eof(peer[1], reply, sizeof reply);
+    pthread_join(thread, NULL);
+    close(peer[1]);
+    CHECK(strcmp(reply, "ERR ARGS stream\n") == 0,
+          "GUARDSTREAM rejects unexpected prefetched bytes before READY and stays terminal (got '%s')\n",
+          reply);
+
+    // 2. Mid-upload ENOSPC drains remaining payload bytes and never dispatches payload verbs.
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, peer) == 0, "create guardstream fault socket\n");
+    fail_guard_upload_write_active = 1;
+    fail_guard_upload_write_remaining = 4;
+    CHECK(pthread_create(&thread, NULL, guard_serve_worker, &peer[0]) == 0, "start guardstream fault worker\n");
+    snprintf(cmd, sizeof cmd, "GUARDSTREAM %s 2 A %zu %s\n", SESSION, body_len, a_sha);
+    CHECK(write_all(peer[1], cmd, strlen(cmd)) == 0, "send GUARDSTREAM header\n");
+    read_line(peer[1], reply, sizeof reply);
+    CHECK(strcmp(reply, "READY\n") == 0, "GUARDSTREAM replies READY before body (got '%s')\n", reply);
+    CHECK(write_all(peer[1], payload, body_len) == 0, "send >64 KiB verb-like GUARDSTREAM payload\n");
+    free(payload);
+    shutdown(peer[1], SHUT_WR);
+    guard_read_all_to_eof(peer[1], reply, sizeof reply);
+    pthread_join(thread, NULL);
+    close(peer[1]);
+    fail_guard_upload_write_active = 0;
+    CHECK(strcmp(reply, "ERR STREAM custody\n") == 0,
+          "mid-upload GUARDSTREAM failure replies only ERR STREAM custody and never dispatches payload verbs (got '%s')\n",
+          reply);
+
+    // 3. Mid-upload ENOSPC on a 512 KiB upload drains so the client finishes writing without EPIPE.
+    setup();
+    prepare();
+    const size_t large_len = 524288;
+    char *large = malloc(large_len);
+    CHECK(large != NULL, "allocate 512 KiB guardstream payload\n");
+    memset(large, 'Y', large_len);
+    hash_bytes(large, large_len, a_sha);
+    define_role("A", 1, a_sha, 100, 14, 14, 14, large_len, 2);
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, peer) == 0, "create large guardstream socket\n");
+    fail_guard_upload_write_active = 1;
+    fail_guard_upload_write_remaining = 4;
+    CHECK(pthread_create(&thread, NULL, guard_serve_worker, &peer[0]) == 0, "start large guardstream worker\n");
+    snprintf(cmd, sizeof cmd, "GUARDSTREAM %s 2 A %zu %s\n", SESSION, large_len, a_sha);
+    CHECK(write_all(peer[1], cmd, strlen(cmd)) == 0, "send large GUARDSTREAM header\n");
+    read_line(peer[1], reply, sizeof reply);
+    CHECK(strcmp(reply, "READY\n") == 0, "large GUARDSTREAM replies READY (got '%s')\n", reply);
+    int wrote_all = write_all(peer[1], large, large_len) == 0;
+    free(large);
+    shutdown(peer[1], SHUT_WR);
+    guard_read_all_to_eof(peer[1], reply, sizeof reply);
+    pthread_join(thread, NULL);
+    close(peer[1]);
+    fail_guard_upload_write_active = 0;
+    CHECK(wrote_all && strcmp(reply, "ERR STREAM custody\n") == 0,
+          "mid-upload GUARDSTREAM drains 512 KiB payload so client finishes writing and reads ERR STREAM custody (wrote=%d got='%s')\n",
+          wrote_all, reply);
+}
+
 int main(void) {
     exec_from_canonical_helper();
     signal(SIGPIPE, SIG_IGN);
@@ -484,6 +659,9 @@ int main(void) {
     test_cancel_refuses_inflight_capture();
     test_forward_deadline_tick_enters_rollback();
     test_package_mutation_refused_while_guard_draft_exists();
+    test_health_rejects_extra_config_rows_past_declared_count();
+    test_health_sqlite_query_gates_non_integer_updated_at();
+    test_guardstream_terminal_and_drains_on_mid_upload_failure();
     guard_test_reset();
     (void)unlink(BOOT_FILE);
     if (failures) {

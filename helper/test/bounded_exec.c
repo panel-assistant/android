@@ -6,6 +6,7 @@
 #include "sysexec.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <poll.h>
 #include <signal.h>
@@ -13,6 +14,8 @@
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -185,8 +188,268 @@ static void test_stream_writes(void) {
     }
 }
 
+static void *close_fd_after_delay(void *arg) {
+    int fd = *(int *)arg;
+    sysexec_sleep_ms(80);
+    close(fd);
+    return NULL;
+}
+
+static int proc_is_our_zombie(pid_t pid) {
+    char path[64], buf[512];
+    snprintf(path, sizeof path, "/proc/%ld/stat", (long)pid);
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return 0;
+    ssize_t n = read(fd, buf, sizeof buf - 1);
+    close(fd);
+    if (n <= 0) return 0;
+    buf[n] = '\0';
+    char *rparen = strrchr(buf, ')');
+    if (!rparen) return 0;
+    char state = 0;
+    long ppid = 0;
+    if (sscanf(rparen + 1, " %c %ld", &state, &ppid) != 2) return 0;
+    return state == 'Z' && ppid == (long)getpid();
+}
+
+struct zombie_probe_args {
+    int read_fd;
+    pid_t leader;
+    pid_t descendant;
+    int saw_unreaped_zombie;
+};
+
+static void *probe_stream_leader_custody(void *arg) {
+    struct zombie_probe_args *p = arg;
+    char buf[128] = { 0 };
+    size_t used = 0;
+    while (used < sizeof buf - 1) {
+        struct pollfd pfd = { .fd = p->read_fd, .events = POLLIN };
+        int rc = poll(&pfd, 1, 250);
+        if (rc <= 0) break;
+        ssize_t n = read(p->read_fd, buf + used, sizeof buf - 1 - used);
+        if (n <= 0) break;
+        used += (size_t)n;
+        buf[used] = '\0';
+        long lp = 0, dp = 0;
+        if (sscanf(buf, "%ld %ld", &lp, &dp) == 2) {
+            p->leader = (pid_t)lp;
+            p->descendant = (pid_t)dp;
+            break;
+        }
+    }
+    if (p->leader > 1) {
+        /* Wait across several 20 ms poll ticks before checking so an early-reaping loop has
+         * already reaped the leader, whereas a custody-preserving loop still holds it as Z. */
+        sysexec_sleep_ms(140);
+        p->saw_unreaped_zombie = proc_is_our_zombie(p->leader);
+    }
+    return NULL;
+}
+
+struct capture_custody_args {
+    const char *sh_path;
+    const char *script;
+    int status;
+    int timed_out;
+    unsigned long took;
+};
+
+static void *run_capture_custody_call(void *arg) {
+    struct capture_custody_args *a = arg;
+    const char *const argv[] = { "sh", "-c", a->script, NULL };
+    char out[128] = { 0 };
+    unsigned long began = now_ms();
+    a->status = sysexec_capture_argv_timeout(a->sh_path, argv, out, sizeof out, 450u, &a->timed_out);
+    a->took = now_ms() - began;
+    return NULL;
+}
+
+static void test_stream_bounds_and_disconnect(const char *sleep_path) {
+    static const char *const sh_candidates[] = { "/bin/sh", "/usr/bin/sh", NULL };
+    const char *sh_path = resolve(sh_candidates);
+    if (!sh_path) { printf("FAIL: stream bounds test needs sh\n"); failures++; return; }
+
+    // 1. Half-closed client write end (normal SCREENCAP protocol) still receives the full stream.
+    {
+        int pair[2];
+        CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0, "stream half-close socketpair opens");
+        shutdown(pair[1], SHUT_WR);
+        const char *const argv[] = { "bounded-exec", "--stream-fixture", "fast", NULL };
+        int status = sysexec_stream_argv_timeout("/proc/self/exe", argv, pair[0], 2000u);
+        close(pair[0]);
+        char got[64] = { 0 };
+        ssize_t n = read(pair[1], got, sizeof got - 1);
+        close(pair[1]);
+        CHECK(status == 0 && n == (ssize_t)(sizeof stream_payload - 1) &&
+              memcmp(got, stream_payload, sizeof stream_payload - 1) == 0,
+              "stream succeeds over a client-half-closed AF_UNIX socket");
+        CHECK(!child_pending(), "half-closed stream reaps its child");
+    }
+
+    // 2. Stalled streaming child hits deadline, kills its process group, and reaps the leader.
+    {
+        int pair[2];
+        CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0, "stream deadline socketpair opens");
+        shutdown(pair[1], SHUT_WR);
+        char script[256];
+        snprintf(script, sizeof script, "%s 30 & printf '%%d\\n' $!; wait", sleep_path);
+        const char *const argv[] = { "sh", "-c", script, NULL };
+        unsigned long began = now_ms();
+        int status = sysexec_stream_argv_timeout(sh_path, argv, pair[0], 300u);
+        unsigned long took = now_ms() - began;
+        close(pair[0]);
+        char pid_buf[64] = { 0 };
+        ssize_t got = read(pair[1], pid_buf, sizeof pid_buf - 1);
+        close(pair[1]);
+        long descendant = got > 0 ? strtol(pid_buf, NULL, 10) : 0;
+        CHECK(status == -2, "stalled stream reports -2 on deadline expiry");
+        CHECK(took >= 280UL && took < 2000UL, "stalled stream returns near its deadline");
+        CHECK(descendant > 1 && eventually_not_acting((pid_t)descendant),
+              "stalled stream kills forked descendants on deadline expiry");
+        CHECK(eventually_reaped(), "stalled stream reaps its group leader");
+    }
+
+    // 3. Peer disconnect (full close) aborts a stalled stream promptly, well before deadline.
+    {
+        int pair[2];
+        CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0, "stream disconnect socketpair opens");
+        pthread_t closer;
+        CHECK(pthread_create(&closer, NULL, close_fd_after_delay, &pair[1]) == 0,
+              "disconnect helper thread starts");
+        const char *const argv[] = { "sleep", "30", NULL };
+        unsigned long began = now_ms();
+        int status = sysexec_stream_argv_timeout(sleep_path, argv, pair[0], 5000u);
+        unsigned long took = now_ms() - began;
+        pthread_join(closer, NULL);
+        close(pair[0]);
+        CHECK(status == -1, "peer disconnect returns -1 before stream deadline");
+        CHECK(took < 1200UL, "peer disconnect wakes stalled stream promptly instead of waiting 5 s");
+        CHECK(eventually_reaped(), "peer disconnect reaps its stalled stream child");
+    }
+
+    // 4. Backpressured reader (socket send buffer filled, SO_SNDTIMEO >> deadline): relay writes
+    //    must still honor the shared monotonic stream deadline rather than blocking per-write.
+    {
+        int pair[2];
+        CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0, "stream backpressure socketpair opens");
+        int small_buf = 4096;
+        (void)setsockopt(pair[0], SOL_SOCKET, SO_SNDBUF, &small_buf, sizeof small_buf);
+        (void)setsockopt(pair[1], SOL_SOCKET, SO_RCVBUF, &small_buf, sizeof small_buf);
+        struct timeval long_snd = { .tv_sec = 5, .tv_usec = 0 };
+        (void)setsockopt(pair[0], SOL_SOCKET, SO_SNDTIMEO, &long_snd, sizeof long_snd);
+        shutdown(pair[1], SHUT_WR);
+        const char *const argv[] = { "bounded-exec", "--stream-fixture", "flood", NULL };
+        unsigned long began = now_ms();
+        int status = sysexec_stream_argv_timeout("/proc/self/exe", argv, pair[0], 300u);
+        unsigned long took = now_ms() - began;
+        close(pair[0]);
+        close(pair[1]);
+        CHECK(status == -2, "backpressured stream reports -2 at shared deadline");
+        CHECK(took >= 280UL && took < 1500UL,
+              "backpressured stream honors 300 ms deadline instead of 5 s SO_SNDTIMEO");
+        CHECK(eventually_reaped(), "backpressured stream kills and reaps its flooding child");
+    }
+
+    // 5. Leader exits immediately while descendant keeps stdout open: leader must stay unreaped
+    //    (visible as our zombie child in /proc/<leader>/stat) until EOF/cancellation so -pid
+    //    cannot be reused before group termination.
+    {
+        int pair[2];
+        CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0, "stream early-exit socketpair opens");
+        shutdown(pair[1], SHUT_WR);
+        char script[256];
+        snprintf(script, sizeof script, "%s 30 & printf '%%d %%d\\n' $$ $!; exit 0", sleep_path);
+        const char *const argv[] = { "sh", "-c", script, NULL };
+        struct zombie_probe_args probe = { .read_fd = pair[1], .leader = 0, .descendant = 0,
+                                           .saw_unreaped_zombie = 0 };
+        pthread_t prober;
+        CHECK(pthread_create(&prober, NULL, probe_stream_leader_custody, &probe) == 0,
+              "stream custody probe thread starts");
+        unsigned long began = now_ms();
+        int status = sysexec_stream_argv_timeout(sh_path, argv, pair[0], 450u);
+        unsigned long took = now_ms() - began;
+        close(pair[0]);
+        pthread_join(prober, NULL);
+        close(pair[1]);
+        CHECK(status == -2, "early-exit leader with open descendant reports -2 on deadline");
+        CHECK(took >= 400UL && took < 2000UL,
+              "early-exit leader with open descendant expires near deadline");
+        CHECK(probe.leader > 1 && probe.saw_unreaped_zombie == 1,
+              "early-exit stream leader stays unreaped zombie while descendant holds stdout open");
+        CHECK(probe.descendant > 1 && eventually_not_acting(probe.descendant),
+              "early-exit leader retains group custody and kills descendant on deadline");
+        CHECK(eventually_reaped(), "early-exit leader is reaped after group termination");
+    }
+
+    // 6. capture_argv_io (used by sysexec_capture_argv_timeout / Guard pm path) also keeps an
+    //    early-exiting leader unreaped until pipe EOF or cancellation so PID reuse cannot occur.
+    {
+        char fifo_path[128];
+        snprintf(fifo_path, sizeof fifo_path, "/tmp/hapaneld-capture-custody-%ld", (long)getpid());
+        (void)unlink(fifo_path);
+        CHECK(mkfifo(fifo_path, 0600) == 0, "capture custody FIFO created");
+        int info_fd = open(fifo_path, O_RDWR | O_CLOEXEC);
+        CHECK(info_fd >= 0, "capture custody FIFO opens");
+        char script[384];
+        snprintf(script, sizeof script,
+                 "%s 30 & printf '%%d %%d\\n' $$ $! >'%s'; exit 0", sleep_path, fifo_path);
+        struct capture_custody_args cargs = { .sh_path = sh_path, .script = script,
+                                              .status = 0, .timed_out = 0, .took = 0 };
+        pthread_t runner;
+        CHECK(pthread_create(&runner, NULL, run_capture_custody_call, &cargs) == 0,
+              "capture custody worker thread starts");
+        struct zombie_probe_args probe = { .read_fd = info_fd, .leader = 0, .descendant = 0,
+                                           .saw_unreaped_zombie = 0 };
+        probe_stream_leader_custody(&probe);
+        pthread_join(runner, NULL);
+        if (info_fd >= 0) close(info_fd);
+        (void)unlink(fifo_path);
+        CHECK(cargs.status == -2 && cargs.timed_out == 1,
+              "capture early-exit leader with open descendant reports timeout");
+        CHECK(cargs.took >= 400UL && cargs.took < 2000UL,
+              "capture early-exit leader expires near deadline");
+        CHECK(probe.leader > 1 && probe.saw_unreaped_zombie == 1,
+              "capture_argv_io keeps early-exit leader unreaped zombie until EOF or cancellation");
+        CHECK(probe.descendant > 1 && eventually_not_acting(probe.descendant),
+              "capture_argv_io kills descendant group on deadline while owning leader PID");
+        CHECK(eventually_reaped(), "capture_argv_io reaps early-exit leader on cancellation");
+    }
+
+    // 7. FIFO backpressure: a blocking pipe/FIFO with an unread consumer still honors the shared
+    //    monotonic deadline via nonblocking writes and restores original descriptor flags on exit.
+    {
+        int out_pipe[2];
+        CHECK(pipe(out_pipe) == 0, "FIFO backpressure pipe opens");
+        int before_flags = fcntl(out_pipe[1], F_GETFL, 0);
+        CHECK(before_flags >= 0 && (before_flags & O_NONBLOCK) == 0,
+              "FIFO backpressure test starts with blocking output fd");
+        const char *const argv[] = { "bounded-exec", "--stream-fixture", "flood", NULL };
+        unsigned long began = now_ms();
+        int status = sysexec_stream_argv_timeout("/proc/self/exe", argv, out_pipe[1], 300u);
+        unsigned long took = now_ms() - began;
+        int after_flags = fcntl(out_pipe[1], F_GETFL, 0);
+        close(out_pipe[0]);
+        close(out_pipe[1]);
+        CHECK(status == -2, "backpressured FIFO stream reports -2 at shared deadline");
+        CHECK(took >= 280UL && took < 1500UL,
+              "backpressured FIFO stream honors 300 ms deadline without blocking");
+        CHECK(after_flags >= 0 && (after_flags & O_NONBLOCK) == 0,
+              "FIFO stream restores original blocking flag on exit");
+        CHECK(eventually_reaped(), "backpressured FIFO stream kills and reaps flooding child");
+    }
+}
+
 int main(int argc, char **argv) {
     if (argc == 3 && strcmp(argv[1], "--stream-fixture") == 0) {
+        if (strcmp(argv[2], "flood") == 0) {
+            char block[8192];
+            memset(block, 'Z', sizeof block);
+            for (;;) {
+                ssize_t w = syscall(SYS_write, STDOUT_FILENO, block, sizeof block);
+                if (w <= 0) return 0;
+            }
+        }
         if (syscall(SYS_write, STDOUT_FILENO, stream_payload, sizeof stream_payload - 1) !=
             (ssize_t)(sizeof stream_payload - 1)) return 2;
         if (strcmp(argv[2], "wait") == 0) sysexec_sleep_ms(1200);
@@ -201,6 +464,7 @@ int main(int argc, char **argv) {
         printf("FAIL: bounded-exec test needs sleep and true on the build host\n");
         return 1;
     }
+    test_stream_bounds_and_disconnect(sleep_path);
 
     // A child that outlives its deadline: the call must return on the deadline, not on the child.
     {

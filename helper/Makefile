@@ -22,9 +22,6 @@ BUILD   := build
 VERIFIER_JAR := $(BUILD)/apk-verifier.jar
 CFLAGS += -DHAPANELD_VERIFIER_BLOB='"$(abspath $(VERIFIER_JAR))"'
 
-$(VERIFIER_JAR): verifier/build.py verifier/VerifyApk.java ../app/src/main/java/io/panelassistant/android/util/InstallPins.java | $(BUILD)
-	python3 verifier/build.py $@
-
 # Capability + transport modules — the SINGLE source list shared by the daemon, the fuzz harness, and
 # the unit tests, so coverage can never silently drop a module. main.c (accept loop) and sysexec.c
 # (real exec/pipe/thread/reboot) are deliberately NOT here: the fuzz and test builds swap in a stub
@@ -40,6 +37,9 @@ REPLACEMENT_NEW_BUILD_ID := dddddddddddddddddddddddddddddddddddddddddddddddddddd
 
 .PHONY: pa-allowlist-test actuator-exec-test adb-recovery-test all daemon test test-units peer-auth-test request-timeout-test replacement-identity-test cdprelay-resource-test socket-test-server fuzz contract clean print-core
 all: daemon
+
+$(VERIFIER_JAR): verifier/build.py verifier/VerifyApk.java ../app/src/main/java/io/panelassistant/android/util/InstallPins.java | $(BUILD)
+	python3 verifier/build.py $@
 
 # Host build of the real daemon — a compile sanity check (-Werror); the shipped binary is build.sh.
 daemon: $(BUILD)/hapaneld-helper
@@ -102,7 +102,7 @@ UNIT_RUNS := $(foreach s,$(REPLACEMENT_LONG_SHARDS),run-$(call shard_name,$(s)))
 	run-logcat-boundary run-bounded-exec run-gfxinfo-exec run-socket-framing run-guard-maintenance-boundary \
 	run-zigbee-boundary run-sysexec-platform-wrapper run-cdprelay-resource-test run-guard-maintenance-gates \
 	run-replacement-lease run-replacement-adb-choice run-request-timeout run-replacement-identity run-companion-boundary run-version \
-	run-sysfs-read-boundary run-stale-replacement-cli run-cdp-state-boundary run-peer-auth \
+	run-sysfs-read-boundary run-stale-replacement-cli run-post-replacement-supervisor run-cdp-state-boundary run-peer-auth \
 	run-sysexec-fd-boundary run-wifi-boundary run-gfxinfo-boundary run-adb-ensure-boundary run-adb-state-boundary \
 	run-pa-allowlist run-shared-cc
 
@@ -184,7 +184,7 @@ replacement-shard-check:
 # --wrap=open/ioctl lets tests provide a fake evdev node and capture requested exclusive grabs while
 # preserving the existing ledjni ioctl assertions; --wrap=write forces deterministic stream edge cases.
 $(BUILD)/unit: $(CORE_SRCS) $(STUB) test/unit.c test/unit_pa_commands.c test/unit_grant.c | $(BUILD)
-	$(SHARED_CC) $(TEST_CFLAGS) -DHAPANELD_TEST $(UNIT_TMP) -DPA_ADMIN_TIMEOUT_MS=1000U -I$(SRC_DIR) $(CORE_SRCS) $(STUB) test/unit.c $(LDLIBS) -Wl,--wrap=open -Wl,--wrap=ioctl -Wl,--wrap=write -Wl,--wrap=read -Wl,--wrap=__read_chk -o $@
+	$(SHARED_CC) $(TEST_CFLAGS) -DHAPANELD_TEST $(UNIT_TMP) -DPA_ADMIN_TIMEOUT_MS=1000U -DPA_FRAMEWORK_TIMEOUT_MS=500U -I$(SRC_DIR) $(CORE_SRCS) $(STUB) test/unit.c $(LDLIBS) -Wl,--wrap=open -Wl,--wrap=ioctl -Wl,--wrap=write -Wl,--wrap=read -Wl,--wrap=__read_chk -o $@
 
 # The typed-command allowlist as JSON, compared with test/pa-typed-allowlist.json by value.
 pa-allowlist-test: $(BUILD)/pa-allowlist-json
@@ -194,23 +194,27 @@ $(BUILD)/pa-allowlist-json: $(SRC_DIR)/pa_allowlist.h test/pa_allowlist_json.c |
 
 $(BUILD)/companion-boundary: $(CORE_SRCS) $(STUB) test/companion_boundary.c | $(BUILD)
 	$(SHARED_CC) $(TEST_CFLAGS) -DHAPANELD_TEST $(UNIT_TMP) -I$(SRC_DIR) -Itest $(CORE_SRCS) $(STUB) \
-		test/companion_boundary.c $(LDLIBS) -Wl,--wrap=renameat -o $@
+		test/companion_boundary.c $(LDLIBS) -Wl,--wrap=renameat -Wl,--wrap=write -o $@
 
 $(BUILD)/guard-maintenance-boundary: $(CORE_SRCS) $(STUB) test/guard_boundary_harness.h test/guard_maintenance_boundary.c | $(BUILD)
-	$(SHARED_CC) $(TEST_CFLAGS) -DHAPANELD_TEST $(UNIT_TMP) -DHAPANELD_TEST_SKIP_SELF_BINDING -DHAPANELD_BUILD_ID='"$(TEST_BUILD_ID)"' -I$(SRC_DIR) -Itest $(CORE_SRCS) $(STUB) \
+	$(SHARED_CC) $(TEST_CFLAGS) -DHAPANELD_TEST $(UNIT_TMP) -DHAPANELD_TEST_SKIP_SELF_BINDING -DSOCK_NAME='"hapaneld-guard-boundary-test"' -DGUARD_STALE_CONNECT_TIMEOUT_MS=250U -DHAPANELD_BUILD_ID='"$(TEST_BUILD_ID)"' -I$(SRC_DIR) -Itest $(CORE_SRCS) $(STUB) \
 		test/guard_maintenance_boundary.c $(LDLIBS) -o $@
 
 $(BUILD)/stale-replacement-boundary: $(CORE_SRCS) $(STUB) test/guard_boundary_harness.h test/guard_maintenance_boundary.c $(VERIFIER_JAR) | $(BUILD)
-	$(SHARED_CC) $(TEST_CFLAGS) -DHAPANELD_TEST $(UNIT_TMP) -DHAPANELD_TEST_SKIP_SELF_BINDING -DHAPANELD_TEST_STALE_ONLY -DHAPANELD_BUILD_ID='"$(TEST_BUILD_ID)"' -I$(SRC_DIR) -Itest $(CORE_SRCS) $(STUB) \
+	$(SHARED_CC) $(TEST_CFLAGS) -DHAPANELD_TEST $(UNIT_TMP) -DHAPANELD_TEST_SKIP_SELF_BINDING -DHAPANELD_TEST_STALE_ONLY -DSOCK_NAME='"hapaneld-stale-boundary-test"' -DGUARD_STALE_CONNECT_TIMEOUT_MS=250U -DHAPANELD_BUILD_ID='"$(TEST_BUILD_ID)"' -I$(SRC_DIR) -Itest $(CORE_SRCS) $(STUB) \
 		test/guard_maintenance_boundary.c $(LDLIBS) -o $@
 
 $(BUILD)/stale-replacement-cli: $(CORE_SRCS) $(STUB) $(SRC_DIR)/main.c test/guard_boundary_harness.h test/stale_replacement_cli.c | $(BUILD)
 	$(SHARED_CC) $(TEST_CFLAGS) -DHAPANELD_TEST $(UNIT_TMP) -DHAPANELD_BUILD_ID='"$(TEST_BUILD_ID)"' -I$(SRC_DIR) -Itest $(CORE_SRCS) $(STUB) \
 		test/stale_replacement_cli.c $(LDLIBS) -o $@
 
+$(BUILD)/post-replacement-supervisor: $(CORE_SRCS) $(STUB) $(SRC_DIR)/main.c test/guard_boundary_harness.h test/post_replacement_supervisor.c | $(BUILD)
+	$(SHARED_CC) $(TEST_CFLAGS) -DHAPANELD_TEST $(UNIT_TMP) -DHAPANELD_TEST_SKIP_SELF_BINDING -DAPP_DATA='"/proc/self"' -DAPP_USER_DATA='"/proc/self"' -DADB_RECOVERY_SOCKET='"hapaneld-post-replacement-adb-recovery-test"' -DADB_RECOVERY_DIRECTORY='"$(UNITS_TMP)/$(UNIT_NAME)/.hapaneld-post-replacement-adb-recovery"' -DHAPANELD_BUILD_ID='"$(TEST_BUILD_ID)"' -I$(SRC_DIR) -Itest $(CORE_SRCS) $(STUB) \
+		test/post_replacement_supervisor.c $(LDLIBS) -o $@
+
 $(BUILD)/guard-maintenance-gates: $(CORE_SRCS) $(STUB) test/guard_boundary_harness.h test/guard_maintenance_gates.c | $(BUILD)
 	$(SHARED_CC) $(TEST_CFLAGS) -DHAPANELD_TEST $(UNIT_TMP) -DHAPANELD_TEST_SKIP_SELF_BINDING -DHAPANELD_BUILD_ID='"$(TEST_BUILD_ID)"' -I$(SRC_DIR) -Itest $(CORE_SRCS) $(STUB) \
-		test/guard_maintenance_gates.c $(LDLIBS) -o $@
+		test/guard_maintenance_gates.c $(LDLIBS) -Wl,--wrap=write -o $@
 
 $(BUILD)/replacement-lease-old $(BUILD)/replacement-lease-new: UNIT_NAME = replacement-lease
 $(BUILD)/replacement-lease-old: $(BUILD)/replacement-lease-new $(CORE_SRCS) $(STUB) test/replacement_lease_process.c | $(BUILD)
@@ -243,7 +247,7 @@ $(BUILD)/bounded-exec: test/bounded_exec.c $(SRC_DIR)/sysexec.c | $(BUILD)
 # Real dispatcher and bounded exec with host Android command and syscall fixtures.
 actuator-exec-test: run-actuator-exec
 $(BUILD)/actuator-exec: $(CORE_SRCS) $(SRC_DIR)/sysexec.c test/actuator_exec.c | $(BUILD)
-	$(SHARED_CC) $(TEST_CFLAGS) -DHAPANELD_TEST $(UNIT_TMP) -DHAPANELD_FRAMEWORK_TIMEOUT_MS=200U -DHAPANELD_INSTALL_TIMEOUT_MS=900U -DHAPANELD_INSTALL_DRAIN_TIMEOUT_MS=1000U -I$(SRC_DIR) -Itest $(CORE_SRCS) $(SRC_DIR)/sysexec.c test/actuator_exec.c $(LDLIBS) -Wl,--wrap=execve -Wl,--wrap=statvfs -Wl,--wrap=fsync -Wl,--wrap=write -Wl,--wrap=poll -o $@
+	$(SHARED_CC) $(TEST_CFLAGS) -DHAPANELD_TEST $(UNIT_TMP) -DHAPANELD_FRAMEWORK_TIMEOUT_MS=200U -DHAPANELD_INSTALL_TIMEOUT_MS=900U -DHAPANELD_INSTALL_DRAIN_TIMEOUT_MS=1000U -DHAPANELD_STREAM_TIMEOUT_MS=250U -DGUARD_PM_PATH_TIMEOUT_MS=200U -I$(SRC_DIR) -Itest $(CORE_SRCS) $(SRC_DIR)/sysexec.c test/actuator_exec.c $(LDLIBS) -Wl,--wrap=execve -Wl,--wrap=statvfs -Wl,--wrap=fsync -Wl,--wrap=write -Wl,--wrap=poll -o $@
 
 $(BUILD)/logcat-fixture: test/logcat_fixture.c | $(BUILD)
 	$(CC) $(CFLAGS) test/logcat_fixture.c -o $@

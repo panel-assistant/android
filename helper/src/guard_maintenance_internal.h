@@ -20,9 +20,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/types.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <sys/file.h>
 #include <sys/xattr.h>
@@ -117,6 +119,12 @@
 #define GUARD_FORWARD_MIN_MS (2ULL * 60ULL * 1000ULL)
 #define GUARD_SQLITE_PROOF_MAX_BYTES (8ULL * 1024ULL * 1024ULL)
 #define GUARD_SQLITE_PROOF_TIMEOUT_MS 5000U
+#ifndef GUARD_PM_PATH_TIMEOUT_MS
+#define GUARD_PM_PATH_TIMEOUT_MS 5000U
+#endif
+#ifndef GUARD_STALE_CONNECT_TIMEOUT_MS
+#define GUARD_STALE_CONNECT_TIMEOUT_MS 2000U
+#endif
 #define GUARD_AM_TIMEOUT_MS 10000U
 #define GUARD_SQLITE_PATH "/system/bin/sqlite3"
 #define GUARD_PROBE_TABLE "db_compatibility_canary_v15"
@@ -265,15 +273,43 @@ int app_helper_identity_at(int dir, const char *name, uint64_t *bytes,
                                   char sha[65], uint64_t *dev, uint64_t *ino);
 int app_helper_identity_matches(int dir, const char *name, uint64_t bytes,
                                        const char *sha, uint64_t dev, uint64_t ino);
+int current_boot_nonce(char output[65]);
+int deserialize_replacement(char *record, size_t length, guard_replacement *replacement);
 int empty_inventory_safe(int dir);
 int known_file_present(int dir, const char *name);
 int load_replacement_reconciled(int dir, guard_replacement *replacement);
 int open_app_helper_parent(void);
 int open_guard_dir(void);
+int previous_helper_bytes_exact(int parent, const guard_replacement *replacement);
 int remove_fixed_nondir(int dir, const char *name);
 int replacement_boot_current(const guard_replacement *replacement);
 int replacement_old_caller_exact(const guard_replacement *replacement);
 int replacement_request_topology_exact(const guard_replacement *replacement);
+int acquire_owner_lock(int dir);
+int retirement_owner_lock_exact(int dir);
+int stale_helper_identity_exact(int parent, const char *name, uint64_t bytes,
+    const char *sha, uint64_t dev, uint64_t ino);
+int stale_owner_metadata_safe(int dir);
+int stale_replacement_custody_exact(int parent, int dir, const guard_replacement *replacement,
+    const struct stat *journal, const char *boot);
+int stale_replacement_namespace_exact(int dir);
+int stat_identity_unchanged_strict(const struct stat *before, const struct stat *after);
 int store_replacement_at(int dir, const guard_replacement *replacement);
+#ifdef HAPANELD_TEST
+extern int guard_test_use_real_pm_path;
+int guard_test_installed_apk_exact(const char *package, uint64_t bytes, const char *sha);
+#endif
+int guard_connect_socket_bounded(const struct sockaddr_un *address, socklen_t len, unsigned timeout_ms);
+int guard_flock_dir_briefly(int dir);
+int guard_previous_tmp_safe(int parent, uint64_t max_bytes);
+int guard_prior_boot_topology_exact(int parent, const guard_replacement *replacement,
+    int *old_live_out, int *new_live_out, int *exact_stage_out, int *stage_out,
+    int *previous_out, int *exact_previous_out, int *previous_tmp_out);
+int guard_reconcile_prior_boot_replacement_at(int parent, int dir, guard_replacement *replacement,
+    int old_live, int new_live, int exact_stage, int stage, int previous, int exact_previous,
+    int previous_tmp, int respect_stale_faults);
+int guard_reconcile_prior_boot_stale_at(int parent, int dir, guard_replacement *replacement,
+    const struct stat *journal, const char *boot);
+int guard_reconcile_prior_boot_stale_tmp_at(int parent, int dir);
 
 #endif

@@ -24,7 +24,6 @@ int guard_owner_fd = -1;
 
 int known_file_present(int dir, const char *name);
 int empty_inventory_safe(int dir);
-static int retirement_owner_lock_exact(int dir);
 static int plans_compatible(const guard_plan *plan);
 int open_guard_dir(void);
 static int load_replacement_at(int dir, guard_replacement *replacement);
@@ -47,8 +46,8 @@ static int reconcile_terminal_retirement_at(int dir);
 #ifdef HAPANELD_TEST
 enum guard_test_fault test_fault;
 static uint64_t test_now_ms;
-static int test_pm_process_state;
-static int test_app_autonomous_profile;
+static int test_pm_process_state, test_app_autonomous_profile;
+int guard_test_use_real_pm_path;
 #endif
 
 static int parse_u64(const char *text, uint64_t minimum, uint64_t maximum, uint64_t *value) {
@@ -201,7 +200,7 @@ static int hash_regular_at(int dir, const char *name, uint64_t bytes, const char
     return ok ? 0 : -1;
 }
 
-static int current_boot_nonce(char out[65]) {
+int current_boot_nonce(char out[65]) {
     int fd = open(GUARD_BOOT_ID, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0) return -1;
     unsigned char raw[128];
@@ -575,7 +574,7 @@ static int serialize_replacement(const guard_replacement *replacement,
     return body_with_checksum(body, output, GUARD_MAX_RECORD_BYTES);
 }
 
-static int deserialize_replacement(char *record, size_t length,
+int deserialize_replacement(char *record, size_t length,
                                    guard_replacement *replacement) {
     if (verify_checksum(record, length) != 0) return -1;
     char *tokens[16];
@@ -1236,9 +1235,9 @@ static int stream_into_artifact(
         ssize_t count = read(ctx->fd, buffer, wanted);
         if (count < 0 && errno == EINTR) continue;
         if (count <= 0) { copied = 0; break; }
-        if (write_complete(output, buffer, (size_t)count) != 0) { copied = 0; break; }
-        hapaneld_sha256_update(&hash, buffer, (size_t)count);
         remaining -= (uint64_t)count;
+        if (write_complete(output, buffer, (size_t)count) != 0) { drain_stream_bounded(ctx->fd, remaining, HAPANELD_STREAM_DRAIN_TIMEOUT_MS); copied = 0; break; }
+        hapaneld_sha256_update(&hash, buffer, (size_t)count);
     }
     unsigned char extra;
     if (copied) {
@@ -1398,32 +1397,30 @@ static int canonicalize_capture_sidecars(int db_dir, uid_t uid, gid_t gid) {
 }
 
 static int installed_apk_exact(const char *package, const guard_artifact *artifact) {
+    int fd = -1;
 #ifdef HAPANELD_TEST
-    (void)package;
-    int fd = open(GUARD_INSTALLED_APK, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-#else
-    char output[512];
-    if (!helper_known_package(package)) return -1;
-    const char *const argv[] = { "pm", "path", package, NULL };
-    if (sysexec_capture_argv("/system/bin/pm", argv, output, sizeof output) != 0) return -1;
-    size_t length = strlen(output);
-    while (length > 0 && (output[length - 1] == '\n' || output[length - 1] == '\r')) output[--length] = 0;
-    static const char prefix[] = "package:";
-    const char *path = output + sizeof prefix - 1;
-    size_t path_length = strlen(path);
-    if (strncmp(output, prefix, sizeof prefix - 1) != 0 || strncmp(path, "/data/app/", 10) != 0 ||
-        strstr(path, "..") || path_length < 9 || strcmp(path + path_length - 9, "/base.apk") != 0) return -1;
-    int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (!guard_test_use_real_pm_path) { (void)package; fd = open(GUARD_INSTALLED_APK, O_RDONLY | O_NOFOLLOW | O_CLOEXEC); } else
 #endif
+    {   char output[512]; int timed_out = 0;
+        const char *const argv[] = { "pm", "path", package, NULL };
+        if (!helper_known_package(package) || sysexec_capture_argv_timeout("/system/bin/pm", argv, output, sizeof output, GUARD_PM_PATH_TIMEOUT_MS, &timed_out) != 0 || timed_out) return -1;
+        size_t length = strlen(output);
+        while (length > 0 && (output[length - 1] == '\n' || output[length - 1] == '\r')) output[--length] = 0;
+        static const char prefix[] = "package:";
+        if (length < sizeof prefix - 1 || strncmp(output, prefix, sizeof prefix - 1) != 0) return -1;
+        const char *path = output + sizeof prefix - 1; size_t path_length = length - (sizeof prefix - 1);
+        if (strncmp(path, "/data/app/", 10) != 0 || strstr(path, "..") || path_length < 9 || strcmp(path + path_length - 9, "/base.apk") != 0) return -1;
+        fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    }
     if (fd < 0) return -1;
-    struct stat st;
-    char hash[65];
-    int exact = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_nlink == 1 &&
-        (uint64_t)st.st_size == artifact->bytes &&
+    struct stat st; char hash[65];
+    int exact = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_nlink == 1 && (uint64_t)st.st_size == artifact->bytes &&
         hapaneld_sha256_fd(fd, artifact->bytes, hash) == 0 && strcmp(hash, artifact->sha) == 0;
-    close(fd);
-    return exact ? 0 : -1;
+    close(fd); return exact ? 0 : -1;
 }
+#ifdef HAPANELD_TEST
+int guard_test_installed_apk_exact(const char *pkg, uint64_t bytes, const char *sha) { guard_artifact a = { .bytes = bytes }; snprintf(a.sha, sizeof a.sha, "%s", sha); return installed_apk_exact(pkg, &a); }
+#endif
 
 static int copy_baseline(int custody, int source, const guard_plan *plan) {
     int existing = known_file_present(custody, GUARD_BASELINE);
@@ -1952,6 +1949,7 @@ static int parse_sqlite_semantic_output(int dir, char *output, uint32_t expected
     uint64_t rows = 0;
     size_t config_count = 0;
     for (char *line = strtok_r(NULL, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+        if (rows >= declared_count) { free(config); return -1; }
         char *fields[5];
         if (split_row_fields(line, fields) != 0 || !canonical_signed_decimal(fields[4]) ||
             sha_frame_hex(&ordered, fields[0], 0) != 0 ||
@@ -1968,7 +1966,6 @@ static int parse_sqlite_semantic_output(int dir, char *output, uint32_t expected
             config[config_count].value = fields[3];
             config_count++;
         }
-        if (rows == UINT64_MAX) { free(config); return -1; }
         rows++;
     }
     unsigned char digest[32];
@@ -2039,7 +2036,7 @@ static int live_db_semantic_exact(int custody, const guard_plan *plan,
         "SELECT count(*) FROM app_state;"
         "SELECT hex(CAST(namespace AS BLOB)),hex(CAST(state_key AS BLOB)),"
         "hex(CAST(value_type AS BLOB)),CASE WHEN value_text IS NULL THEN 'N' "
-        "ELSE 'V'||hex(CAST(value_text AS BLOB)) END,CAST(updated_at AS TEXT) "
+        "ELSE 'V'||hex(CAST(value_text AS BLOB)) END,CASE WHEN typeof(updated_at)='integer' THEN CAST(updated_at AS TEXT) ELSE 'X' END "
         "FROM app_state ORDER BY namespace COLLATE BINARY,state_key COLLATE BINARY;COMMIT;";
     const char *const argv[] = {
         "sqlite3", "-batch", "-noheader", "-separator", "|", "-uri",
@@ -2703,7 +2700,7 @@ static int split_exact_record_line(char *line, const char *name,
     return 0;
 }
 
-static int stat_identity_unchanged_strict(const struct stat *before,
+int stat_identity_unchanged_strict(const struct stat *before,
                                           const struct stat *after) {
     return before->st_dev == after->st_dev && before->st_ino == after->st_ino &&
         before->st_uid == after->st_uid && before->st_gid == after->st_gid &&
@@ -3296,19 +3293,17 @@ void cmd_guarddefine(conn_ctx *ctx, const char *args) {
 }
 
 void cmd_guardstream(conn_ctx *ctx, const char *args) {
+    ctx->terminal = 1;
     if (!guard_admission_ready(ctx)) return;
     char storage[513], *tokens[6];
     int count = split_tokens(args, storage, tokens, 6);
     uint64_t generation, bytes;
-    if (count != 5 || !lower_hex_64(tokens[0]) ||
+    size_t tail = ctx->request_terminator == '\r' && ctx->body_prefix_len && ctx->body_prefix[0] == '\n' ? 1 : 0;
+    if (ctx->body_prefix_len > tail || count != 5 || !lower_hex_64(tokens[0]) ||
         parse_u64(tokens[1], 1, UINT64_MAX, &generation) != 0 ||
-        (strcmp(tokens[2], "A") != 0 && strcmp(tokens[2], "B") != 0 &&
-         strcmp(tokens[2], "SETTINGS") != 0) ||
-        parse_u64(tokens[3], 1, strcmp(tokens[2], "SETTINGS") == 0
-            ? GUARD_MAX_SETTINGS_BYTES : GUARD_MAX_APK_BYTES, &bytes) != 0 ||
-        !lower_hex_64(tokens[4])) {
-        error_reply(ctx, "ARGS", "stream"); return;
-    }
+        (strcmp(tokens[2], "A") != 0 && strcmp(tokens[2], "B") != 0 && strcmp(tokens[2], "SETTINGS") != 0) ||
+        parse_u64(tokens[3], 1, strcmp(tokens[2], "SETTINGS") == 0 ? GUARD_MAX_SETTINGS_BYTES : GUARD_MAX_APK_BYTES, &bytes) != 0 ||
+        !lower_hex_64(tokens[4])) { error_reply(ctx, "ARGS", "stream"); return; }
     if (pthread_mutex_trylock(&guard_lock) != 0) { error_reply(ctx, "BUSY", "owner"); return; }
     int dir = open_guard_dir();
     guard_plan plan;
@@ -4771,7 +4766,7 @@ static int retirement_namespace_exact(int dir, int manifest_present) {
     return exact;
 }
 
-static int retirement_owner_lock_exact(int dir) {
+int retirement_owner_lock_exact(int dir) {
     int named = openat(dir, GUARD_OWNER_LOCK, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     struct stat held_st, named_st;
     int exact = guard_owner_fd >= 0 && named >= 0 &&
@@ -5162,7 +5157,7 @@ static int acquire_helper_transaction_lock(helper_transaction_lock *lock) {
 
 int app_helper_identity_at(int dir, const char *name, uint64_t *bytes,
                                   char sha[65], uint64_t *dev, uint64_t *ino) {
-    int fd = openat(dir, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    int fd = openat(dir, name, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
     struct stat st;
     int exact = fd >= 0 && fstat(fd, &st) == 0 && S_ISREG(st.st_mode) &&
         st.st_uid == geteuid() && st.st_nlink == 1 && (st.st_mode & 0777) == 0700 &&
@@ -5295,7 +5290,7 @@ int replacement_old_caller_exact(const guard_replacement *replacement) {
 #endif
 }
 
-static int acquire_owner_lock(int dir) {
+int acquire_owner_lock(int dir) {
     if (guard_owner_fd >= 0) return 0;
     int fd = openat(dir, GUARD_OWNER_LOCK,
         O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
@@ -5310,7 +5305,7 @@ static int acquire_owner_lock(int dir) {
     return 0;
 }
 
-static int previous_helper_bytes_exact(int parent, const guard_replacement *replacement) {
+int previous_helper_bytes_exact(int parent, const guard_replacement *replacement) {
     uint64_t bytes = 0, dev = 0, ino = 0;
     char sha[65];
     return app_helper_identity_at(parent, GUARD_APP_HELPER_PREVIOUS,
@@ -5321,7 +5316,7 @@ static int previous_helper_bytes_exact(int parent, const guard_replacement *repl
 /* This separate bootstrap never adopts a lease. The exclusive owner lock proves that the old
  * supervisor is gone, including on this boot. Only the untouched pre-swap pair
  * can be aborted; every other Guard artifact or topology remains owned recovery state. */
-static int stale_replacement_namespace_exact(int dir) {
+int stale_replacement_namespace_exact(int dir) {
     int fd = openat(dir, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     DIR *stream = fd >= 0 ? fdopendir(fd) : NULL;
     if (!stream) { if (fd >= 0) close(fd); return 0; }
@@ -5340,7 +5335,7 @@ static int stale_replacement_namespace_exact(int dir) {
     return exact;
 }
 
-static int stale_helper_identity_exact(int parent, const char *name,
+int stale_helper_identity_exact(int parent, const char *name,
                                        uint64_t bytes, const char *sha,
                                        uint64_t dev, uint64_t ino) {
     int fd = openat(parent, name, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
@@ -5384,7 +5379,7 @@ static int stale_replacement_read(int dir, guard_replacement *replacement) {
     return exact;
 }
 
-static int stale_owner_metadata_safe(int dir) {
+int stale_owner_metadata_safe(int dir) {
     struct stat st;
     if (fstatat(dir, GUARD_OWNER_LOCK, &st, AT_SYMLINK_NOFOLLOW) != 0)
         return errno == ENOENT;
@@ -5394,7 +5389,7 @@ static int stale_owner_metadata_safe(int dir) {
 
 /* Compatibility for supervisors predating occupied-FD3 export. Only their exact, already
  * granted pre-swap transaction may be restarted; no ordinary live owner is displaced. */
-static int stale_replacement_custody_exact(int parent, int dir,
+int stale_replacement_custody_exact(int parent, int dir,
         const guard_replacement *replacement, const struct stat *journal, const char *boot) {
     struct stat current;
     char current_boot[65];
@@ -5414,15 +5409,14 @@ static int retire_stalled_replacement_owner(int parent, int dir,
         const guard_replacement *replacement, const struct stat *journal, const char *boot) {
     if (replacement->phase != GUARD_REPLACEMENT_GRANTED || replacement->generation != 2 ||
         !replacement_boot_current(replacement)) return -1;
-    int socket_fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     struct sockaddr_un address = { .sun_family = AF_UNIX };
     memcpy(address.sun_path + 1, SOCK_NAME, sizeof SOCK_NAME - 1);
     struct ucred peer;
     socklen_t peer_size = sizeof peer;
     int worker = -1, supervisor = -1, result = -1;
-    if (socket_fd < 0 || connect(socket_fd, (struct sockaddr *)&address,
-            offsetof(struct sockaddr_un, sun_path) + sizeof SOCK_NAME) != 0 ||
-        getsockopt(socket_fd, SOL_SOCKET, SO_PEERCRED, &peer, &peer_size) != 0 ||
+    int socket_fd = guard_connect_socket_bounded(&address,
+        (socklen_t)(offsetof(struct sockaddr_un, sun_path) + sizeof SOCK_NAME), GUARD_STALE_CONNECT_TIMEOUT_MS);
+    if (socket_fd < 0 || getsockopt(socket_fd, SOL_SOCKET, SO_PEERCRED, &peer, &peer_size) != 0 ||
         peer.uid != 0 || peer.pid <= 1 || peer.pid == getpid()) goto done;
     char path[64], record[1024], state;
     snprintf(path, sizeof path, "/proc/%ld", (long)peer.pid);
@@ -5511,8 +5505,9 @@ int guard_maintenance_reconcile_stale_replacement(void) {
     dir = openat(parent, GUARD_DIR_NAME, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (dir < 0 || fstat(dir, &directory) != 0 || !S_ISDIR(directory.st_mode) ||
         directory.st_uid != 0 || directory.st_gid != 0 ||
-        (directory.st_mode & 07777) != 0700 || flock(dir, LOCK_EX | LOCK_NB) != 0 ||
+        (directory.st_mode & 07777) != 0700 || guard_flock_dir_briefly(dir) != 0 ||
         !stale_owner_metadata_safe(dir)) goto done;
+    if (known_file_present(dir, GUARD_REPLACEMENT_TMP) == 1) { result = guard_reconcile_prior_boot_stale_tmp_at(parent, dir) == 0 ? 1 : -1; goto done; }
     int present = known_file_present(dir, GUARD_REPLACEMENT);
     if (present == 0) {
         if (acquire_owner_lock(dir) == 0 && retirement_owner_lock_exact(dir) &&
@@ -5526,24 +5521,31 @@ int guard_maintenance_reconcile_stale_replacement(void) {
         fstatat(dir, GUARD_REPLACEMENT, &journal, AT_SYMLINK_NOFOLLOW) != 0 ||
         !S_ISREG(journal.st_mode) || journal.st_uid != 0 || journal.st_gid != 0 ||
         (journal.st_mode & 07777) != 0600 || journal.st_nlink != 1 ||
-        !stale_replacement_read(dir, &replacement) ||
-        current_boot_nonce(boot) != 0 ||
-        !((replacement.phase == GUARD_REPLACEMENT_REQUESTED && replacement.generation == 1) ||
-          (replacement.phase == GUARD_REPLACEMENT_GRANTED && replacement.generation == 2)) ||
-        known_file_present(parent, GUARD_APP_HELPER_PREVIOUS) != 0 ||
-        known_file_present(parent, GUARD_APP_HELPER_PREVIOUS_TMP) != 0 ||
-        !stale_helper_identity_exact(parent, GUARD_APP_HELPER_LIVE, replacement.old_bytes,
-            replacement.old_sha, replacement.old_dev, replacement.old_ino) ||
-        !stale_helper_identity_exact(parent, GUARD_APP_HELPER_STAGE, replacement.new_bytes,
-            replacement.new_sha, replacement.new_dev, replacement.new_ino) ||
+        !stale_replacement_read(dir, &replacement) || current_boot_nonce(boot) != 0) goto done;
+    int prior_boot = strcmp(boot, replacement.boot) != 0;
+    int clean_pre = ((replacement.phase == GUARD_REPLACEMENT_REQUESTED && replacement.generation == 1) ||
+        (replacement.phase == GUARD_REPLACEMENT_GRANTED && replacement.generation == 2)) &&
+        known_file_present(parent, GUARD_APP_HELPER_PREVIOUS) == 0 &&
+        known_file_present(parent, GUARD_APP_HELPER_PREVIOUS_TMP) == 0 &&
+        stale_helper_identity_exact(parent, GUARD_APP_HELPER_LIVE, replacement.old_bytes,
+            replacement.old_sha, replacement.old_dev, replacement.old_ino) &&
+        stale_helper_identity_exact(parent, GUARD_APP_HELPER_STAGE, replacement.new_bytes,
+            replacement.new_sha, replacement.new_dev, replacement.new_ino);
+    int prior_backup = prior_boot && !clean_pre &&
+        guard_prior_boot_topology_exact(parent, &replacement, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+    if ((!clean_pre && !prior_backup) ||
         fstatat(dir, GUARD_REPLACEMENT, &journal_after, AT_SYMLINK_NOFOLLOW) != 0 ||
         !stat_identity_unchanged_strict(&journal, &journal_after) ||
         !stale_replacement_namespace_exact(dir)) goto done;
     if (acquire_owner_lock(dir) != 0 &&
         retire_stalled_replacement_owner(parent, dir, &replacement, &journal, boot) != 0) goto done;
     /* The incumbent is now gone. Recheck every recorded byte and inode under its actual lease. */
-    if (!retirement_owner_lock_exact(dir) ||
-        !stale_replacement_custody_exact(parent, dir, &replacement, &journal, boot)) goto done;
+    if (!retirement_owner_lock_exact(dir)) goto done;
+    if (prior_backup) {
+        if (guard_reconcile_prior_boot_stale_at(parent, dir, &replacement, &journal, boot) == 0) result = 1;
+        goto done;
+    }
+    if (!stale_replacement_custody_exact(parent, dir, &replacement, &journal, boot)) goto done;
     if (!TEST_FAULT(GUARD_TEST_FAULT_STALE_REPLACEMENT_UNLINK) &&
         unlinkat(dir, GUARD_REPLACEMENT, 0) == 0 &&
         !TEST_FAULT(GUARD_TEST_FAULT_STALE_REPLACEMENT_DIR_SYNC) && fsync(dir) == 0)
@@ -5575,40 +5577,32 @@ int guard_maintenance_replacement_startup_reconcile_app(char nonce[65]) {
     }
     int parent = open_app_helper_parent();
     int previous = parent >= 0 ? known_file_present(parent, GUARD_APP_HELPER_PREVIOUS) : -1;
+    int previous_tmp = parent >= 0 ? known_file_present(parent, GUARD_APP_HELPER_PREVIOUS_TMP) : -1;
     int stage = parent >= 0 ? known_file_present(parent, GUARD_APP_HELPER_STAGE) : -1;
-    int old_live = loaded == 1 && parent >= 0 && replacement_boot_current(&replacement) &&
-        app_helper_identity_matches(parent, GUARD_APP_HELPER_LIVE,
-            replacement.old_bytes, replacement.old_sha,
-            replacement.old_dev, replacement.old_ino) == 0;
-    int new_live = loaded == 1 && parent >= 0 && replacement_boot_current(&replacement) &&
-        app_helper_identity_matches(parent, GUARD_APP_HELPER_LIVE,
-            replacement.new_bytes, replacement.new_sha,
-            replacement.new_dev, replacement.new_ino) == 0;
-    int exact_stage = loaded == 1 && stage == 1 &&
-        app_helper_identity_matches(parent, GUARD_APP_HELPER_STAGE,
-            replacement.new_bytes, replacement.new_sha,
-            replacement.new_dev, replacement.new_ino) == 0;
-    int exact_previous = loaded == 1 && previous == 1 &&
-        previous_helper_bytes_exact(parent, &replacement) == 0;
+    char boot[65];
+    int have_boot = loaded == 1 && current_boot_nonce(boot) == 0;
+    int same_boot = have_boot && strcmp(boot, replacement.boot) == 0;
+    int prior_boot = have_boot && strcmp(boot, replacement.boot) != 0;
     int result = -1;
-    if (loaded == 1 && replacement_boot_current(&replacement) &&
-        (replacement.phase == GUARD_REPLACEMENT_REQUESTED ||
-         replacement.phase == GUARD_REPLACEMENT_GRANTED) && old_live && exact_stage &&
-        (previous == 0 || exact_previous)) {
-        int cleaned = previous == 0 ||
-            (unlinkat(parent, GUARD_APP_HELPER_PREVIOUS, 0) == 0 && fsync(parent) == 0);
-        if (cleaned && unlinkat(dir, GUARD_REPLACEMENT, 0) == 0 && fsync(dir) == 0) result = 0;
-    } else if (loaded == 1 && replacement_boot_current(&replacement) &&
-        replacement.phase == GUARD_REPLACEMENT_BACKUP_DURABLE && old_live &&
-        exact_stage && (previous == 0 || exact_previous)) {
-        int cleaned = previous == 0 ||
-            (unlinkat(parent, GUARD_APP_HELPER_PREVIOUS, 0) == 0 && fsync(parent) == 0);
-        if (cleaned && !TEST_FAULT(GUARD_TEST_FAULT_REPLACEMENT_ABORT_AFTER_PREVIOUS) &&
+    if (loaded != 1 || !have_boot || (prior_boot && (replacement.phase == GUARD_REPLACEMENT_REQUESTED ||
+        (replacement.phase == GUARD_REPLACEMENT_GRANTED && previous == 0 && previous_tmp == 0)))) goto reconcile_done;
+    int old_live = 0, new_live = 0, exact_stage = 0, exact_previous = 0;
+    int prior_exact = guard_prior_boot_topology_exact(parent, &replacement, &old_live, &new_live,
+        &exact_stage, &stage, &previous, &exact_previous, &previous_tmp);
+    if (prior_boot) {
+        result = prior_exact ? guard_reconcile_prior_boot_replacement_at(parent, dir, &replacement,
+            old_live, new_live, exact_stage, stage, previous, exact_previous, previous_tmp, 0) : -1;
+    } else if (same_boot && (replacement.phase == GUARD_REPLACEMENT_REQUESTED ||
+        replacement.phase == GUARD_REPLACEMENT_GRANTED || replacement.phase == GUARD_REPLACEMENT_BACKUP_DURABLE) &&
+        old_live && exact_stage && (previous == 0 || exact_previous) &&
+        (previous_tmp == 0 || guard_previous_tmp_safe(parent, replacement.old_bytes))) {
+        int cleaned = (previous_tmp == 0 || unlinkat(parent, GUARD_APP_HELPER_PREVIOUS_TMP, 0) == 0) &&
+            (previous == 0 || unlinkat(parent, GUARD_APP_HELPER_PREVIOUS, 0) == 0) &&
+            ((previous == 0 && previous_tmp == 0) || fsync(parent) == 0);
+        if (cleaned && (replacement.phase != GUARD_REPLACEMENT_BACKUP_DURABLE || !TEST_FAULT(GUARD_TEST_FAULT_REPLACEMENT_ABORT_AFTER_PREVIOUS)) &&
             unlinkat(dir, GUARD_REPLACEMENT, 0) == 0 && fsync(dir) == 0) result = 0;
-    } else if (loaded == 1 && replacement_boot_current(&replacement) &&
-        (replacement.phase == GUARD_REPLACEMENT_BACKUP_DURABLE ||
-         replacement.phase == GUARD_REPLACEMENT_SWAPPED) && new_live && stage == 0 &&
-        exact_previous) {
+    } else if (same_boot && (replacement.phase == GUARD_REPLACEMENT_BACKUP_DURABLE ||
+        replacement.phase == GUARD_REPLACEMENT_SWAPPED) && new_live && stage == 0 && exact_previous) {
         int durable = 1;
         if (replacement.phase == GUARD_REPLACEMENT_BACKUP_DURABLE) {
             replacement.phase = GUARD_REPLACEMENT_SWAPPED;
@@ -5619,11 +5613,11 @@ int guard_maintenance_replacement_startup_reconcile_app(char nonce[65]) {
             snprintf(nonce, 65, "%s", replacement.nonce);
             result = 1;
         }
-    } else if (loaded == 1 && replacement_boot_current(&replacement) &&
-        replacement.phase == GUARD_REPLACEMENT_SWAPPED && new_live && stage == 0 && previous == 0 &&
-        unlinkat(dir, GUARD_REPLACEMENT, 0) == 0 && fsync(dir) == 0) {
+    } else if (same_boot && replacement.phase == GUARD_REPLACEMENT_SWAPPED && new_live && stage == 0 &&
+        previous == 0 && unlinkat(dir, GUARD_REPLACEMENT, 0) == 0 && fsync(dir) == 0) {
         result = 0;
     }
+reconcile_done:
     if (parent >= 0) close(parent);
     close(dir);
     pthread_mutex_unlock(&guard_lock);

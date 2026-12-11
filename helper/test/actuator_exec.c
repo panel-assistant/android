@@ -4,6 +4,7 @@
 #define _GNU_SOURCE
 #include "test_tmp.h"
 #include "guard_maintenance.h"
+#include "guard_maintenance_internal.h"
 #include "server.h"
 
 #include <errno.h>
@@ -120,7 +121,7 @@ int __wrap_execve(const char *path, char *const argv[], char *const envp[]) {
     }
     static const char *const permitted[] = { "/system/bin/am", "/system/bin/monkey",
         "/system/bin/wm", "/system/bin/settings", "/system/bin/pm", "/system/bin/appops",
-        "/system/bin/cmd", "/system/bin/dumpsys", "/system/bin/pidof" };
+        "/system/bin/cmd", "/system/bin/dumpsys", "/system/bin/pidof", "/system/bin/screencap" };
     int allowed = 0;
     for (unsigned i = 0; i < sizeof permitted / sizeof permitted[0]; i++)
         allowed |= strcmp(path, permitted[i]) == 0;
@@ -151,6 +152,10 @@ int __wrap_execve(const char *path, char *const argv[], char *const envp[]) {
     if (!strcmp(path, "/system/bin/pidof")) output = "123\\n";
     if (!strcmp(path, "/system/bin/dumpsys") && argv[1] && !strcmp(argv[1], "window"))
         output = "mCurrentFocus=Window{ com.example.app/.Main }\\n";
+    if (!strcmp(path, "/system/bin/screencap"))
+        output = "PNG-DATA";
+    if (!strcmp(path, "/system/bin/pm") && argv[1] && !strcmp(argv[1], "path"))
+        output = "pkg\\n";
     char script[1024];
     if (wedge) {
         snprintf(script, sizeof script,
@@ -610,6 +615,105 @@ static void ordinary_actuators(void) {
     install_request(VERIFY_STAGE_SLOW, "INSTALLSTREAM2 4\n", "APK!", "FAIL VERIFY_UNAVAILABLE\n", 0,
         "verifier staging that consumes install budget never invokes PackageManager");
     reasoned_install_replies();
+
+    // Companion force_stop (am) and relaunch (monkey) must respect framework timeout.
+    {
+        char cdir[384];
+        snprintf(cdir, sizeof cdir, "%s/.hapaneld-companion-test", HAPANELD_TEST_TMP);
+        mkdir(cdir, 0700);
+        snprintf(cdir, sizeof cdir, "%s/.hapaneld-companion-test/data", HAPANELD_TEST_TMP);
+        mkdir(cdir, 0700);
+        snprintf(cdir, sizeof cdir, "%s/.hapaneld-companion-test/data/user", HAPANELD_TEST_TMP);
+        mkdir(cdir, 0700);
+        snprintf(cdir, sizeof cdir, "%s/.hapaneld-companion-test/data/user/0", HAPANELD_TEST_TMP);
+        mkdir(cdir, 0700);
+        snprintf(cdir, sizeof cdir, "%s/.hapaneld-companion-test/data/user/0/io.homeassistant.companion.android.minimal", HAPANELD_TEST_TMP);
+        mkdir(cdir, 0700);
+        snprintf(cdir, sizeof cdir, "%s/.hapaneld-companion-test/data/user/0/io.homeassistant.companion.android.minimal/databases", HAPANELD_TEST_TMP);
+        mkdir(cdir, 0700);
+        snprintf(cdir, sizeof cdir, "%s/.hapaneld-companion-test/data/user/0/io.homeassistant.companion.android.minimal/shared_prefs", HAPANELD_TEST_TMP);
+        mkdir(cdir, 0700);
+        snprintf(cdir, sizeof cdir, "%s/.hapaneld-companion-test/data/user/0/io.homeassistant.companion.android.minimal/databases/HomeAssistantDB", HAPANELD_TEST_TMP);
+        int db = open(cdir, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        if (db < 0 || write(db, "db", 2) != 2 || close(db) != 0) return 2;
+
+        timed_case(WEDGE_FIRST, "COMPANIONBACKUP io.homeassistant.companion.android.minimal\nPING\n",
+            "ERR RELAUNCH_ERR\nOK\n", 1,
+            "COMPANIONBACKUP expires a wedged am force-stop and releases companion_lock");
+        reset(FAST);
+        char second_out[256];
+        request("COMPANIONBACKUP io.homeassistant.companion.android.minimal\nPING\n",
+            second_out, sizeof second_out);
+        CHECK(strstr(second_out, "DONE\nOK\n") != NULL && observed->calls == 2,
+            "a follow-up COMPANIONBACKUP succeeds after force-stop timeout, proving companion_lock was released");
+        check_cleanup();
+
+        reset(WEDGE_SECOND);
+        char cout[256];
+        unsigned long celapsed = request("COMPANIONBACKUP io.homeassistant.companion.android.minimal\nPING\n",
+            cout, sizeof cout);
+        CHECK(strstr(cout, "DONE RELAUNCH_ERR\nOK\n") != NULL && observed->calls == 2,
+            "COMPANIONBACKUP expires a wedged monkey relaunch and reports DONE RELAUNCH_ERR");
+        CHECK(celapsed >= 150 && celapsed < 1200,
+            "COMPANIONBACKUP wedged relaunch finishes inside one bounded framework window");
+        check_cleanup();
+    }
+
+    // SCREENCAP bounds a stalled child by deadline and aborts promptly on client disconnect.
+    {
+        char sout[128];
+        reset(WEDGE_FIRST);
+        unsigned long selapsed = request("SCREENCAP\n", sout, sizeof sout);
+        CHECK(observed->calls == 1, "SCREENCAP executes /system/bin/screencap");
+        CHECK(selapsed >= 180 && selapsed < 1200,
+            "SCREENCAP expires a wedged child at its stream deadline and releases MAX_CONN");
+        check_cleanup();
+
+        reset(FAST);
+        request("SCREENCAP\n", sout, sizeof sout);
+        CHECK(!strcmp(sout, "PNG-DATA") && observed->calls == 1,
+            "SCREENCAP streams complete bytes when the client half-closes write");
+        check_cleanup();
+
+        reset(WEDGE_FIRST);
+        int sfd;
+        pthread_t sworker;
+        int sclient = start_request(&sfd, &sworker);
+        unsigned long dbegan = now_ms();
+        send_all(sclient, "SCREENCAP\n");
+        usleep(60000);
+        close(sclient);
+        pthread_join(sworker, NULL);
+        unsigned long delapsed = now_ms() - dbegan;
+        CHECK(conn_active() == MAX_CONN - 1,
+            "SCREENCAP peer disconnect returns its reserved connection slot");
+        CHECK(delapsed < 1200,
+            "SCREENCAP aborts a wedged child promptly when the client disconnects");
+        check_cleanup();
+    }
+
+    // installed_apk_exact bounds pm path waits and validates the package: prefix before output + 8.
+    {
+        static const char zero_sha[65] = "0000000000000000000000000000000000000000000000000000000000000000";
+        guard_test_use_real_pm_path = 1;
+        reset(WEDGE_FIRST);
+        unsigned long pm_began = now_ms();
+        int pm_rc = guard_test_installed_apk_exact("io.panelassistant.android", 16, zero_sha);
+        unsigned long pm_elapsed = now_ms() - pm_began;
+        CHECK(pm_rc != 0 && observed->calls == 1,
+            "installed_apk_exact fails closed when pm path times out");
+        CHECK(pm_elapsed >= 150 && pm_elapsed < 1200,
+            "installed_apk_exact expires a wedged pm path inside GUARD_PM_PATH_TIMEOUT_MS");
+        check_cleanup();
+
+        reset(FAST);
+        pm_rc = guard_test_installed_apk_exact("io.panelassistant.android", 16, zero_sha);
+        CHECK(pm_rc != 0 && observed->calls == 1,
+            "installed_apk_exact rejects short pm path output without reading past prefix");
+        check_cleanup();
+        guard_test_use_real_pm_path = 0;
+    }
+
     control("PING\n", "OK\n", 0);
 
 }

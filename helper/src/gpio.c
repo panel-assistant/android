@@ -6,9 +6,11 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/eventfd.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -24,6 +26,7 @@
 struct gpio_watch_state {
     unsigned gpio;
     int fd;
+    int wake_fd;
     int ready;
     int edge;
     int value;
@@ -35,6 +38,8 @@ struct gpio_watch_state {
 struct gpio_thread {
     struct gpio_watch_state *state;
     unsigned gpio;
+    int fd;
+    int wake_fd;
     unsigned generation;
 };
 
@@ -254,9 +259,21 @@ static int open_gpio(unsigned gpio, int *edge, int *value, char prior_edge[8]) {
     return fd;
 }
 
-static int wait_millis(int millis) {
+static void gpio_signal_wake(int wake_fd) {
+    if (wake_fd < 0) return;
+    uint64_t one = 1;
+    ssize_t n;
+    do n = write(wake_fd, &one, sizeof one); while (n < 0 && errno == EINTR);
+}
+
+static int wait_wake(int wake_fd, int millis) {
+    struct pollfd pfd = { .fd = wake_fd, .events = POLLIN };
     int result;
-    do result = poll(NULL, 0, millis); while (result < 0 && errno == EINTR);
+    do result = poll(&pfd, 1, millis); while (result < 0 && errno == EINTR);
+    if (result > 0 && (pfd.revents & POLLIN)) {
+        uint64_t val;
+        while (read(wake_fd, &val, sizeof val) > 0) { }
+    }
     return result;
 }
 
@@ -276,35 +293,31 @@ static void record_value(struct gpio_watch_state *watch, unsigned generation, in
 
 // One allocation-free read per edge (or fallback interval), always through the held value descriptor.
 // A disappearing/unexported GPIO is retried at a fixed slow cadence and resumes without app action.
+// This thread is the sole closer of its value fd and wake_fd; both stay live until this thread
+// observes its generation change under gpio_watch_lock after any signal_wake has finished.
 static void *gpio_reader_thread(void *arg) {
     struct gpio_thread *thread = arg;
     struct gpio_watch_state *watch = thread->state;
+    int fd = thread->fd;
+    int wake_fd = thread->wake_fd;
     for (;;) {
         pthread_mutex_lock(&gpio_watch_lock);
         if (watch->generation != thread->generation) {
             pthread_mutex_unlock(&gpio_watch_lock);
             break;
         }
-        int fd = watch->fd;
         int edge = watch->edge;
-        pthread_mutex_unlock(&gpio_watch_lock);
-
         if (fd < 0) {
             int value = 0;
             char prior_edge[8];
             int reopened_edge = 0;
+            /* Open and edge-configure under gpio_watch_lock so a retiring reader cannot interleave
+             * sysfs edge mutations with a replacement watch on the same pin. */
             int reopened = open_gpio(thread->gpio, &reopened_edge, &value, prior_edge);
             if (reopened < 0) {
-                (void)wait_millis(GPIO_REOPEN_MS);
-                continue;
-            }
-            pthread_mutex_lock(&gpio_watch_lock);
-            if (watch->generation != thread->generation) {
                 pthread_mutex_unlock(&gpio_watch_lock);
-                if (reopened_edge && prior_edge[0] && strcmp(prior_edge, "both") != 0)
-                    (void)write_edge(thread->gpio, prior_edge);
-                close(reopened);
-                break;
+                (void)wait_wake(wake_fd, GPIO_REOPEN_MS);
+                continue;
             }
             watch->fd = reopened;
             watch->ready = 1;
@@ -314,16 +327,27 @@ static void *gpio_reader_thread(void *arg) {
             edge = reopened_edge;
             pthread_mutex_unlock(&gpio_watch_lock);
             record_value(watch, thread->generation, fd, value);
+        } else {
+            pthread_mutex_unlock(&gpio_watch_lock);
         }
 
         int ready;
         if (edge) {
-            struct pollfd descriptor = { .fd = fd, .events = POLLPRI | POLLERR };
-            do ready = poll(&descriptor, 1, GPIO_EDGE_RECHECK_MS);
+            struct pollfd pfds[2] = {
+                { .fd = fd, .events = POLLPRI | POLLERR },
+                { .fd = wake_fd, .events = POLLIN },
+            };
+            do ready = poll(pfds, 2, GPIO_EDGE_RECHECK_MS);
             while (ready < 0 && errno == EINTR);
-            if (ready > 0 && (descriptor.revents & POLLNVAL)) ready = -1;
+            if (ready > 0 && (pfds[1].revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL))) {
+                uint64_t val;
+                while (read(wake_fd, &val, sizeof val) > 0) { }
+                continue;
+            }
+            if (ready > 0 && (pfds[0].revents & POLLNVAL)) ready = -1;
         } else {
-            ready = wait_millis(GPIO_FALLBACK_MS);
+            ready = wait_wake(wake_fd, GPIO_FALLBACK_MS);
+            if (ready > 0) continue;
         }
 
         int value = 0;
@@ -346,10 +370,25 @@ static void *gpio_reader_thread(void *arg) {
         if (owned) {
             gpio_broadcast_unavailable(watch, thread->generation, thread->gpio);
             close(fd);
+            fd = -1;
+        } else {
+            break;
         }
-        else break;
-        (void)wait_millis(GPIO_REOPEN_MS);
+        (void)wait_wake(wake_fd, GPIO_REOPEN_MS);
     }
+    pthread_mutex_lock(&gpio_watch_lock);
+    if (watch->generation == thread->generation) {
+        if (watch->fd == fd) watch->fd = -1;
+        if (watch->wake_fd == wake_fd) watch->wake_fd = -1;
+        watch->ready = 0;
+        watch->edge = 0;
+        watch->value_valid = 0;
+        watch->prior_edge[0] = '\0';
+        watch->generation++;
+    }
+    pthread_mutex_unlock(&gpio_watch_lock);
+    if (fd >= 0) close(fd);
+    if (wake_fd >= 0) close(wake_fd);
     free(thread);
     return NULL;
 }
@@ -403,16 +442,19 @@ int gpio_watch(unsigned gpio) {
         return -1;
     }
 
-    struct gpio_thread *thread = calloc(1, sizeof *thread);
+    int wake_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    struct gpio_thread *thread = wake_fd >= 0 ? calloc(1, sizeof *thread) : NULL;
     if (thread == NULL) {
         if (edge && prior_edge[0] && strcmp(prior_edge, "both") != 0)
             (void)write_edge(gpio, prior_edge);
         close(fd);
+        if (wake_fd >= 0) close(wake_fd);
         pthread_mutex_unlock(&gpio_watch_lock);
         return -1;
     }
     watch->gpio = gpio;
     watch->fd = fd;
+    watch->wake_fd = wake_fd;
     watch->ready = 1;
     watch->edge = edge;
     watch->value = value;
@@ -421,11 +463,15 @@ int gpio_watch(unsigned gpio) {
     watch->generation = generation;
     thread->state = watch;
     thread->gpio = gpio;
+    thread->fd = fd;
+    thread->wake_fd = wake_fd;
     thread->generation = generation;
     if (sysexec_spawn(gpio_reader_thread, thread) != 0) {
         restore_edges(watch);
         close(fd);
+        close(wake_fd);
         watch->fd = -1;
+        watch->wake_fd = -1;
         watch->ready = 0;
         watch->edge = 0;
         watch->value_valid = 0;
@@ -446,14 +492,19 @@ static void clear_gpio_watches(void) {
         struct gpio_watch_state *watch = &gpio_watches[i];
         watch->generation++;
         restore_edges(watch);
-        if (watch->fd >= 0) close(watch->fd);
+        gpio_signal_wake(watch->wake_fd);
         watch->gpio = 0;
         watch->fd = -1;
+        watch->wake_fd = -1;
         watch->ready = 0;
         watch->edge = 0;
         watch->value = 0;
         watch->value_valid = 0;
         watch->prior_edge[0] = '\0';
+    }
+    for (int i = gpio_watch_count; i < GPIO_MAX_WATCHES; i++) {
+        gpio_watches[i].fd = -1;
+        gpio_watches[i].wake_fd = -1;
     }
     gpio_watch_count = 0;
     pthread_mutex_unlock(&gpio_watch_lock);

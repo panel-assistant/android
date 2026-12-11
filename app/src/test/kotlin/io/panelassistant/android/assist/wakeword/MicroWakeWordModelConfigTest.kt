@@ -54,12 +54,29 @@ class MicroWakeWordModelConfigTest {
             ok.replace("\"probability_cutoff\":0.5", "\"probability_cutoff\":1.5"),
             ok.replace("\"probability_cutoff\":0.5,", ""),
             ok.replace("\"feature_step_size\":10", "\"feature_step_size\":0"),
+            ok.replace("\"feature_step_size\":10", "\"feature_step_size\":-1"),
+            ok.replace("\"feature_step_size\":10", "\"feature_step_size\":31"),
+            ok.replace("\"feature_step_size\":10", "\"feature_step_size\":30.5"),
+            ok.replace("\"feature_step_size\":10", "\"feature_step_size\":\"10\""),
+            ok.replace("\"feature_step_size\":10", "\"feature_step_size\":4294967306"),
             ok.replace("\"sliding_window_size\":1", "\"sliding_window_size\":0"),
+            ok.replace("\"sliding_window_size\":1", "\"sliding_window_size\":-1"),
+            ok.replace("\"sliding_window_size\":1", "\"sliding_window_size\":1001"),
+            ok.replace("\"sliding_window_size\":1", "\"sliding_window_size\":1000.5"),
+            ok.replace("\"sliding_window_size\":1", "\"sliding_window_size\":4294967301"),
+            ok.replace("\"sliding_window_size\":1", "\"sliding_window_size\":1,\"tensor_arena_size\":4294971392"),
+            ok.replace("\"sliding_window_size\":1", "\"sliding_window_size\":1,\"tensor_arena_size\":1048576.5"),
             ok.replace("\"model\":\"x.tflite\"", "\"model\":\"../x.tflite\""),
             ok.replace("\"model\":\"x.tflite\",", ""),
             """{"type":"micro","model":"x.tflite"}""",
         )
         MicroWakeWordModelConfig.parse("x", ok)
+        val atMax = MicroWakeWordModelConfig.parse(
+            "x",
+            """{"type":"micro","model":"x.tflite","micro":{"probability_cutoff":0.5,"feature_step_size":30,"sliding_window_size":1000}}""",
+        )
+        assertEquals(30, atMax.featureStepSizeMs)
+        assertEquals(1000, atMax.slidingWindowSize)
         for (json in bad) {
             val thrown = runCatching { MicroWakeWordModelConfig.parse("x", json) }.exceptionOrNull()
             assertTrue("expected rejection for $json", thrown is IllegalArgumentException)

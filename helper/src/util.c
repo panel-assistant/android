@@ -4,8 +4,10 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <time.h>
 #include <unistd.h>
 
 int clamp(int v) { return v < 0 ? 0 : (v > 255 ? 255 : v); }
@@ -39,6 +41,27 @@ static int abort_failed_socket(int fd) {
 
 int reply(int fd, const char *s) {
     return write_complete(fd, s, strlen(s)) == 0 ? 0 : abort_failed_socket(fd);
+}
+
+void drain_stream_bounded(int fd, uint64_t remaining, unsigned timeout_ms) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return;
+    uint64_t deadline = (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL + timeout_ms;
+    char buf[65536];
+    for (;;) {
+        if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return;
+        uint64_t now = (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL;
+        if (now >= deadline) return;
+        struct pollfd event = { .fd = fd, .events = POLLIN };
+        int ready = poll(&event, 1, (int)(deadline - now));
+        if (ready < 0 && errno == EINTR) continue;
+        if (ready <= 0) return;
+        size_t wanted = remaining == 0 ? 1 : remaining < sizeof buf ? (size_t)remaining : sizeof buf;
+        ssize_t n = recv(fd, buf, wanted, MSG_DONTWAIT);
+        if (n < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) continue;
+        if (n <= 0 || remaining == 0) return;
+        remaining -= (uint64_t)n;
+    }
 }
 
 void first_line(const char *path, char *dst, size_t dstsz) {

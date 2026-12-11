@@ -10819,34 +10819,34 @@
       "state": "machine-cross-checked"
     },
     "settings.adaptive_volume.help": {
-      "text": "Uses the room noise sensor to set the volume of the assistant's replies and announcements: softer in a quiet room, up to the panel volume in a noisy one. Music and other media stay at the panel volume.\n\nChanging the panel volume by hand holds it until the room gets noticeably louder or quieter. Needs the room noise sensor on.",
+      "text": "使用室內噪音感測器調整助理回覆與播報的音量。房間安靜時會小聲播放，吵雜時最高可調至面板音量。音樂和其他媒體仍以面板音量播放。\n\n手動調整面板音量後，音量會維持不變，直到室內噪音明顯變大或變小。須開啟室內噪音感測器。",
       "sourceHash": "ffb6e8c980c8cb053b49e473bbc8c6bc26c6ce7d8346558d627ee4391c664a7b",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.adaptive_volume.label": {
-      "text": "Adaptive voice volume",
+      "text": "自適應語音音量",
       "sourceHash": "9c1ddaa306738cfde61a3d40e9b132effbae6070dd8b00bd5adf724344960beb",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.adaptive_volume.summary": {
-      "text": "Speak replies and announcements more softly in a quiet room.",
+      "text": "房間安靜時，以較低音量播放回覆和播報。",
       "sourceHash": "16651b9610663fde38ff317f33229dd197272227407a8cef38503353da4f1d30",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.adaptive_volume_quiet_percent.help": {
-      "text": "How loud replies and announcements are in a quiet room, as a percentage of the panel volume. They rise to the full panel volume as the room gets louder.",
+      "text": "房間安靜時，回覆與播報的音量占面板音量的百分比。室內噪音越大，播放音量越高，最高可達面板音量。",
       "sourceHash": "91b2ffaf1ba14ff597c81b439032a7fa68ef75b2c1ce84e51fa8e04bad7db648",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.adaptive_volume_quiet_percent.label": {
-      "text": "Adaptive volume in a quiet room (%)",
+      "text": "安靜時的自適應音量 (%)",
       "sourceHash": "5b8f89d5b8f90e9de59dcdbac8ef9a786a549f138c028bd9559275be775df9ee",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.adaptive_volume_quiet_percent.summary": {
-      "text": "Reply volume in a quiet room, as a share of the panel volume.",
+      "text": "房間安靜時，回覆音量占面板音量的比例。",
       "sourceHash": "1717234bce801923ed5a2436fec7f47c832394e10bc6b831e3bf61655e1ecb7d",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.adb_keep_off.help": {
       "text": "**選用：** Panel Assistant 透過本身與 Home Assistant 的連線運作，不需要這台面板的 ADB。如果你會自行使用 ADB，例如網路 ADB，請保持關閉此選項。\n\n**作用：** 無論是誰開啟，Panel Assistant 都會關閉ADB 的網路和 USB 連線，並讓它們保持關閉。只有面板連上 Home Assistant 才能做到，因此 ADB 可能暫時保持開啟，例如重新啟動後。可查看「網路 ADB」是否開啟。\n\n**為何啟用：** ADB 可能讓同一網路上的任何人完全控制面板，而且往往不需要密碼。\n\n**與網路 ADB 的關係：** 開啟網路 ADB 會關閉此選項；開啟此選項會關閉網路 ADB。\n\n**關閉此選項：** 如果原先是「保持 ADB 關閉」讓 ADB 保持關閉，ADB 會再次開啟，而網路 ADB 會顯示為開啟。請關閉網路 ADB，讓它停止監聽。",
@@ -11774,34 +11774,34 @@
       "state": "machine-cross-checked"
     },
     "settings.room_noise_level.help": {
-      "text": "Decibels above this panel's own quiet level. Reported only while the Room noise sensor setting is on.",
+      "text": "高於此面板安靜基準的分貝數。僅在室內噪音感測器開啟時回報。",
       "sourceHash": "fd9a08a5b7633b7ff658b1fdb36031147cda1d44f9efe336774c79cce0db4666",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.room_noise_level.label": {
-      "text": "Room noise level",
+      "text": "室內噪音程度",
       "sourceHash": "f75786f7484899b2c7168d496cf9de951d5a95a187374b3b5f6785483d2873aa",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.room_noise_level.summary": {
-      "text": "How loud the room is, above this panel's quiet level.",
+      "text": "室內噪音程度相對於此面板安靜基準的增量。",
       "sourceHash": "a4a64caf719e33b02a107c2712619de86c440021dc70f5ac84e2a80e6584422e",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.room_noise_sensor.help": {
-      "text": "Measures how loud the room is, in decibels above this panel's own quiet level, and reports the number to Home Assistant.\n\nOnly the number leaves the panel: no sound is recorded or sent. When voice is off, turning this on opens the microphone for the measurement alone. The panel's own replies and announcements are left out of the reading.",
+      "text": "測量室內噪音比此面板自身的安靜基準高出多少分貝，並將數值回報給 Home Assistant。\n\n只有測量數值會傳出面板，不會錄製或傳送任何聲音。語音功能關閉時，開啟此感測器只會為了測量而啟用麥克風。測量時會排除面板本身的回覆與播報。",
       "sourceHash": "9b0a0430525d3b7ae5e3c222d2eb5b3485f41b0b51e61e78f26c152502067524",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.room_noise_sensor.label": {
-      "text": "Room noise sensor",
+      "text": "室內噪音感測器",
       "sourceHash": "4e741024c9b091f60c1358ab12a04bfe36aa2089978cf4ee13badab064eb6a68",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.room_noise_sensor.summary": {
-      "text": "Report how loud the room is to Home Assistant.",
+      "text": "將室內噪音程度回報給 Home Assistant。",
       "sourceHash": "9e5c6111ac0af70e23e83f34e8f907a8a138207b67fb3432ee4d6cb878b67cc5",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.room_temp.help": {
       "text": "由面板支援的環境感測器測得室內氣溫，已套用校正偏移。",
