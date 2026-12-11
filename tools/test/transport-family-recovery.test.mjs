@@ -1,6 +1,7 @@
-// Over HTTP the page transport marks a family unavailable when a read fails and sends a fresh known value when it
-// recovers, even one equal to the value before the failure, as the socket door does; and the logs family follows
-// the selected source.
+// Over HTTP the page transport marks a family unavailable when a read fails, once for a failure the panel answered
+// and once more when that turns into a panel it cannot reach, and sends a fresh known value when it recovers, even
+// one equal to the value before the failure, as the socket door does; and the logs family follows the selected
+// source.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -29,7 +30,7 @@ function reply(status, body) {
 
 const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
 
-test('a failing family read is unavailable and an identical recovery is known again', async () => {
+test('a failing family read is unavailable for each kind of failure and an identical recovery is known again', async () => {
   const script = [
     () => reply(200, '{"v":1}'),
     () => reply(200, '{"v":1}'),
@@ -41,14 +42,15 @@ test('a failing family read is unavailable and an identical recovery is known ag
   let reads = 0;
   const { transport, timers } = load(() => script[Math.min(reads++, script.length - 1)]());
   const seen = [];
-  const handle = transport.subscribe('perf', (value, state) => seen.push(state + ' ' + JSON.stringify(value)));
+  const handle = transport.subscribe('perf', (value, state, first, answered) =>
+    seen.push(state + ' ' + JSON.stringify(value) + (state === 'unavailable' ? (answered ? ' answered' : ' unreached') : '')));
   await settle();
   for (let poll = 1; poll < script.length; poll++) {
     timers.filter((timer) => timer.ms === 2000).at(-1).fn();
     await settle();
   }
   assert.equal(reads, script.length);
-  assert.deepEqual(seen, ['known {"v":1}', 'unavailable null', 'known {"v":1}']);
+  assert.deepEqual(seen, ['known {"v":1}', 'unavailable null answered', 'unavailable null unreached', 'known {"v":1}']);
   handle.close();
 });
 
