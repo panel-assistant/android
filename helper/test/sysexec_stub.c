@@ -306,7 +306,7 @@ int sysexec_run_argv_timeout(const char *path, const char *const argv[], int qui
                              unsigned timeout_ms, int *timed_out) {
     (void)timeout_ms;
     if (timed_out) *timed_out = 0;
-    char display[600] = {0};
+    char display[2048] = {0};
     for (int i = 0; argv[i]; i++) {
         size_t used = strlen(display);
         if (used + 1 >= sizeof display) break;
@@ -336,7 +336,7 @@ int sysexec_poll_argv(pid_t pid, int *status) { (void)pid; (void)status; return 
 int sysexec_terminate_argv(pid_t pid, int *status) { (void)pid; (void)status; return -1; }
 
 static popen_rule *find_argv_rule(const char *const argv[]) {
-    char display[600] = {0};
+    char display[2048] = {0};
     for (int i = 0; argv[i]; i++) {
         size_t used = strlen(display);
         if (used + 1 >= sizeof display) break;
@@ -365,7 +365,7 @@ int sysexec_capture_argv_timeout(const char *path, const char *const argv[], cha
                                  size_t capacity, unsigned timeout_ms, int *timed_out) {
     (void)timeout_ms;
     if (timed_out) *timed_out = 0;
-    char display[600] = {0};
+    char display[2048] = {0};
     for (int i = 0; argv[i]; i++) {
         size_t used = strlen(display);
         if (used + 1 >= sizeof display) break;

@@ -1952,6 +1952,7 @@ static int parse_sqlite_semantic_output(int dir, char *output, uint32_t expected
     uint64_t rows = 0;
     size_t config_count = 0;
     for (char *line = strtok_r(NULL, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+        if (rows >= declared_count) { free(config); return -1; }
         char *fields[5];
         if (split_row_fields(line, fields) != 0 || !canonical_signed_decimal(fields[4]) ||
             sha_frame_hex(&ordered, fields[0], 0) != 0 ||
@@ -1968,7 +1969,6 @@ static int parse_sqlite_semantic_output(int dir, char *output, uint32_t expected
             config[config_count].value = fields[3];
             config_count++;
         }
-        if (rows == UINT64_MAX) { free(config); return -1; }
         rows++;
     }
     unsigned char digest[32];
@@ -2039,7 +2039,7 @@ static int live_db_semantic_exact(int custody, const guard_plan *plan,
         "SELECT count(*) FROM app_state;"
         "SELECT hex(CAST(namespace AS BLOB)),hex(CAST(state_key AS BLOB)),"
         "hex(CAST(value_type AS BLOB)),CASE WHEN value_text IS NULL THEN 'N' "
-        "ELSE 'V'||hex(CAST(value_text AS BLOB)) END,CAST(updated_at AS TEXT) "
+        "ELSE 'V'||hex(CAST(value_text AS BLOB)) END,CASE WHEN typeof(updated_at)='integer' THEN CAST(updated_at AS TEXT) ELSE 'X' END "
         "FROM app_state ORDER BY namespace COLLATE BINARY,state_key COLLATE BINARY;COMMIT;";
     const char *const argv[] = {
         "sqlite3", "-batch", "-noheader", "-separator", "|", "-uri",

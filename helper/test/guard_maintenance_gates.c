@@ -466,6 +466,63 @@ static void test_package_mutation_refused_while_guard_draft_exists(void) {
         "package mutation is admitted once Guard is empty again (got %s)\n", reply);
 }
 
+static void test_health_rejects_extra_config_rows_past_declared_count(void) {
+    char a_sha[65], b_sha[65], command[1024], reply[256], status[1024];
+    reach_wait_b_health(a_sha, b_sha);
+    sysexec_stub_clear_popen_rules();
+    sysexec_stub_add_popen(
+        "PRAGMA query_only=ON",
+        "15\nok\n1\n2\n"
+        "636F6E666967|616C706861|74657874|V6F6E65|1\n"
+        "636F6E666967|62657461|74657874|V74776F|2\n"
+        "636F6E666967|67616D6D61|74657874|V7468726565|3\n"
+        "636F6E666967|64656C7461|74657874|V666F7572|4\n",
+        0);
+    snprintf(command, sizeof command,
+        "GUARDHEALTH %s 9 %s B %s 569 15 OK 2 %s %s PRESENT NA",
+        SESSION, boot_nonce, b_sha, STATE_SHA, SETTINGS_SHA);
+    dispatch_once(command, reply, sizeof reply);
+    dispatch_once("GUARDSTATUS", status, sizeof status);
+    CHECK(strcmp(reply, "OK GUARDHEALTH 10 ROLLBACK_REQUIRED\n") == 0 &&
+          strstr(status, " HEALTH_UNVERIFIED ") != NULL,
+        "extra semantic proof rows past declared_count are rejected without overflow (got %s / %s)\n",
+        reply, status);
+}
+
+static void test_health_sqlite_query_gates_non_integer_updated_at(void) {
+    char a_sha[65], b_sha[65], command[1024], reply[256], status[1024];
+    reach_wait_b_health(a_sha, b_sha);
+    sysexec_stub_clear_popen_rules();
+    sysexec_stub_add_popen(
+        "CASE WHEN typeof(updated_at)='integer' THEN CAST(updated_at AS TEXT) ELSE 'X' END",
+        "15\nok\n1\n2\n"
+        "636F6E666967|616C706861|74657874|V6F6E65|X\n"
+        "6F74686572|62657461|74657874|N|2\n",
+        0);
+    snprintf(command, sizeof command,
+        "GUARDHEALTH %s 9 %s B %s 569 15 OK 2 %s %s PRESENT NA",
+        SESSION, boot_nonce, b_sha, STATE_SHA, SETTINGS_SHA);
+    dispatch_once(command, reply, sizeof reply);
+    dispatch_once("GUARDSTATUS", status, sizeof status);
+    CHECK(strcmp(reply, "OK GUARDHEALTH 10 ROLLBACK_REQUIRED\n") == 0 &&
+          strstr(status, " HEALTH_UNVERIFIED ") != NULL,
+        "non-integer updated_at sentinel is rejected by semantic proof (got %s / %s)\n",
+        reply, status);
+
+    reach_wait_b_health(a_sha, b_sha);
+    sysexec_stub_clear_popen_rules();
+    sysexec_stub_add_popen(
+        "CASE WHEN typeof(updated_at)='integer' THEN CAST(updated_at AS TEXT) ELSE 'X' END",
+        "15\nok\n1\n2\n" FLOW_ROWS,
+        0);
+    snprintf(command, sizeof command,
+        "GUARDHEALTH %s 9 %s B %s 569 15 OK 2 %s %s PRESENT NA",
+        SESSION, boot_nonce, b_sha, STATE_SHA, SETTINGS_SHA);
+    dispatch_once(command, reply, sizeof reply);
+    CHECK(strcmp(reply, "OK GUARDHEALTH 10 B_HEALTHY\n") == 0,
+        "live_db_semantic_exact gates updated_at with typeof='integer' (got %s)\n", reply);
+}
+
 int main(void) {
     exec_from_canonical_helper();
     signal(SIGPIPE, SIG_IGN);
@@ -484,6 +541,8 @@ int main(void) {
     test_cancel_refuses_inflight_capture();
     test_forward_deadline_tick_enters_rollback();
     test_package_mutation_refused_while_guard_draft_exists();
+    test_health_rejects_extra_config_rows_past_declared_count();
+    test_health_sqlite_query_gates_non_integer_updated_at();
     guard_test_reset();
     (void)unlink(BOOT_FILE);
     if (failures) {
