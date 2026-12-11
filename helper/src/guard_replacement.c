@@ -2,6 +2,7 @@
 // and commit the replacement app helper. Split out of guard_maintenance.c.
 #define _GNU_SOURCE
 #include "guard_maintenance_internal.h"
+#include <poll.h>
 
 static int revoke_replacement_lease(void) {
     /* FD3 may itself be the authoritative owner, including after adoption. */
@@ -14,8 +15,26 @@ static int revoke_replacement_lease(void) {
 }
 
 int guard_maintenance_replacement_parent_grant(char nonce[65]) {
-    if (!guard_maintenance_supervisor_authoritative() || !nonce ||
-        guard_maintenance_replacement_export_lease() != 0) return GUARD_REPLACEMENT_HOLD;
+    if (!guard_maintenance_supervisor_authoritative() || !nonce) return GUARD_REPLACEMENT_HOLD;
+    if (guard_maintenance_replacement_export_lease() != 0) {
+        char abort_nonce[65] = "";
+        int loaded = -1;
+        pthread_mutex_lock(&guard_lock);
+        int dir = open_guard_dir();
+        guard_replacement replacement;
+        loaded = dir >= 0 ? load_replacement_reconciled(dir, &replacement) : -1;
+        if (loaded == 1 && replacement.phase == GUARD_REPLACEMENT_REQUESTED &&
+            replacement_boot_current(&replacement) &&
+            replacement_old_caller_exact(&replacement) == 0)
+            snprintf(abort_nonce, sizeof abort_nonce, "%s", replacement.nonce);
+        if (dir >= 0) close(dir);
+        pthread_mutex_unlock(&guard_lock);
+        if (abort_nonce[0])
+            return guard_maintenance_replacement_parent_abort(abort_nonce) == 0
+                ? GUARD_REPLACEMENT_NONE : GUARD_REPLACEMENT_HOLD;
+        (void)revoke_replacement_lease();
+        return loaded == 0 ? GUARD_REPLACEMENT_NONE : GUARD_REPLACEMENT_HOLD;
+    }
     pthread_mutex_lock(&guard_lock);
     int dir = open_guard_dir();
     guard_replacement replacement;
@@ -29,21 +48,27 @@ int guard_maintenance_replacement_parent_grant(char nonce[65]) {
         replacement.generation++;
         stored = store_replacement_at(dir, &replacement);
     }
+    int tmp_present = stored == GUARD_PUBLISH_INDETERMINATE && dir >= 0 &&
+        known_file_present(dir, GUARD_REPLACEMENT_TMP) != 0;
     if (stored == GUARD_PUBLISH_COMMITTED) snprintf(nonce, 65, "%s", replacement.nonce);
     if (dir >= 0) close(dir);
     pthread_mutex_unlock(&guard_lock);
     if (stored == GUARD_PUBLISH_COMMITTED) return GUARD_REPLACEMENT_READY;
-    /* A failed publication can roll back the exact request. Leave an uncertain
-     * publication fenced for the existing startup reconciliation. */
-    if (valid && stored == GUARD_PUBLISH_FAILED)
-        (void)guard_maintenance_replacement_parent_abort(replacement.nonce);
-    else
-        (void)revoke_replacement_lease();
-    return GUARD_REPLACEMENT_HOLD;
+    /* A failed publication or a post-rename dir-sync failure (where .replacement.v1.tmp is
+     * already gone and GRANTED sits on disk) aborts REQUESTED/GRANTED and returns NONE only when
+     * the fence is durably removed; a failed abort or pre-rename synced temp returns HOLD so the
+     * supervisor never respawns a worker over an abandoned fence. */
+    if (valid && (stored == GUARD_PUBLISH_FAILED ||
+                  (stored == GUARD_PUBLISH_INDETERMINATE && !tmp_present)))
+        return guard_maintenance_replacement_parent_abort(replacement.nonce) == 0
+            ? GUARD_REPLACEMENT_NONE : GUARD_REPLACEMENT_HOLD;
+    (void)revoke_replacement_lease();
+    return loaded == 0 ? GUARD_REPLACEMENT_NONE : GUARD_REPLACEMENT_HOLD;
 }
 
 int guard_maintenance_replacement_export_lease(void) {
-    if (!guard_maintenance_supervisor_authoritative() || guard_owner_fd < 0) return -1;
+    if (!guard_maintenance_supervisor_authoritative() || guard_owner_fd < 0 ||
+        TEST_FAULT(GUARD_TEST_FAULT_REPLACEMENT_EXPORT_LEASE)) return -1;
     struct stat owner, exported;
     if (fstat(guard_owner_fd, &owner) != 0 || !S_ISREG(owner.st_mode) ||
         owner.st_uid != geteuid() || owner.st_nlink != 1) return -1;
@@ -291,4 +316,254 @@ int guard_maintenance_replacement_worker_commit_app(const char nonce[65]) {
     guard_initialized = committed;
     pthread_mutex_unlock(&guard_lock);
     return committed ? 0 : -1;
+}
+
+int guard_connect_socket_bounded(const struct sockaddr_un *address, socklen_t len, unsigned timeout_ms) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return -1;
+    uint64_t deadline = (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL + timeout_ms;
+    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if (fd < 0) return -1;
+    for (;;) {
+        if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) { close(fd); return -1; }
+        uint64_t now = (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL;
+        if (now >= deadline) { close(fd); errno = ETIMEDOUT; return -1; }
+        if (connect(fd, (const struct sockaddr *)address, len) == 0) return fd;
+        int err = errno;
+        if (err == EINTR) continue;
+        if (err == EAGAIN) {
+            /* On Linux, AF_UNIX SOCK_NONBLOCK connect() returns EAGAIN without initiating an
+             * async handshake when the listen backlog is full. Retry connect() under the shared
+             * monotonic deadline so a transiently full backlog succeeds once accepted. */
+            if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) { close(fd); return -1; }
+            now = (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL;
+            if (now >= deadline) { close(fd); errno = ETIMEDOUT; return -1; }
+            uint64_t rem = deadline - now;
+            usleep((useconds_t)((rem < 10ULL ? rem : 10ULL) * 1000ULL));
+            continue;
+        }
+        if (err != EINPROGRESS) { close(fd); errno = err; return -1; }
+        for (;;) {
+            if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) { close(fd); return -1; }
+            now = (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL;
+            if (now >= deadline) { close(fd); errno = ETIMEDOUT; return -1; }
+            struct pollfd event = { .fd = fd, .events = POLLOUT };
+            int ready = poll(&event, 1, (int)(deadline - now));
+            if (ready < 0 && errno == EINTR) continue;
+            if (ready <= 0) { close(fd); errno = ETIMEDOUT; return -1; }
+            int sock_err = 0;
+            socklen_t err_len = sizeof sock_err;
+            if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &sock_err, &err_len) != 0 || sock_err != 0) {
+                close(fd);
+                errno = sock_err ? sock_err : EIO;
+                return -1;
+            }
+            return fd;
+        }
+    }
+}
+
+int guard_flock_dir_briefly(int dir) {
+    for (unsigned attempt = 0; attempt < 20; attempt++) {
+        if (flock(dir, LOCK_EX | LOCK_NB) == 0) return 0;
+        if (errno != EWOULDBLOCK && errno != EAGAIN) return -1;
+        usleep(10000);
+    }
+    return -1;
+}
+
+int guard_previous_tmp_safe(int parent, uint64_t max_bytes) {
+    struct stat st;
+    return fstatat(parent, GUARD_APP_HELPER_PREVIOUS_TMP, &st, AT_SYMLINK_NOFOLLOW) == 0 &&
+        S_ISREG(st.st_mode) && st.st_uid == 0 && st.st_gid == 0 && st.st_nlink == 1 &&
+        (st.st_mode & 07777) == 0700 && (uint64_t)st.st_size <= max_bytes;
+}
+
+static int guard_previous_helper_exact_strict(int parent, const guard_replacement *replacement) {
+    int fd = openat(parent, GUARD_APP_HELPER_PREVIOUS, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+    struct stat before, after, named;
+    char actual[65];
+    int exact = fd >= 0 && fstat(fd, &before) == 0 && S_ISREG(before.st_mode) &&
+        before.st_uid == 0 && before.st_gid == 0 && before.st_nlink == 1 &&
+        (before.st_mode & 07777) == 0700 && replacement->old_bytes > 0 &&
+        replacement->old_bytes <= GUARD_REPLACEMENT_MAX_BINARY_BYTES &&
+        (uint64_t)before.st_size == replacement->old_bytes &&
+        hapaneld_sha256_fd(fd, replacement->old_bytes, actual) == 0 &&
+        strcmp(actual, replacement->old_sha) == 0 &&
+        fstat(fd, &after) == 0 &&
+        fstatat(parent, GUARD_APP_HELPER_PREVIOUS, &named, AT_SYMLINK_NOFOLLOW) == 0 &&
+        stat_identity_unchanged_strict(&before, &after) &&
+        stat_identity_unchanged_strict(&before, &named);
+    if (fd >= 0) close(fd);
+    return exact;
+}
+
+int guard_prior_boot_topology_exact(int parent, const guard_replacement *replacement,
+        int *old_live_out, int *new_live_out, int *exact_stage_out, int *stage_out,
+        int *previous_out, int *exact_previous_out, int *previous_tmp_out) {
+    if (parent < 0 || !replacement) return 0;
+    int previous = known_file_present(parent, GUARD_APP_HELPER_PREVIOUS);
+    int previous_tmp = known_file_present(parent, GUARD_APP_HELPER_PREVIOUS_TMP);
+    int stage = known_file_present(parent, GUARD_APP_HELPER_STAGE);
+    int old_live = stale_helper_identity_exact(parent, GUARD_APP_HELPER_LIVE,
+        replacement->old_bytes, replacement->old_sha,
+        replacement->old_dev, replacement->old_ino);
+    int new_live = stale_helper_identity_exact(parent, GUARD_APP_HELPER_LIVE,
+        replacement->new_bytes, replacement->new_sha,
+        replacement->new_dev, replacement->new_ino);
+    int exact_stage = stage == 1 && stale_helper_identity_exact(parent, GUARD_APP_HELPER_STAGE,
+        replacement->new_bytes, replacement->new_sha,
+        replacement->new_dev, replacement->new_ino);
+    int exact_previous = previous == 1 && guard_previous_helper_exact_strict(parent, replacement);
+    int safe_previous_tmp = previous_tmp == 0 ||
+        (previous_tmp == 1 && guard_previous_tmp_safe(parent, replacement->old_bytes));
+    if (old_live_out) *old_live_out = old_live;
+    if (new_live_out) *new_live_out = new_live;
+    if (exact_stage_out) *exact_stage_out = exact_stage;
+    if (stage_out) *stage_out = stage;
+    if (previous_out) *previous_out = previous;
+    if (exact_previous_out) *exact_previous_out = exact_previous;
+    if (previous_tmp_out) *previous_tmp_out = previous_tmp;
+    int pre_swap = ((replacement->phase == GUARD_REPLACEMENT_GRANTED &&
+                     (previous == 1 || previous_tmp == 1)) ||
+                    replacement->phase == GUARD_REPLACEMENT_BACKUP_DURABLE) &&
+        old_live && exact_stage && (previous == 0 || exact_previous) && safe_previous_tmp;
+    int post_swap = (replacement->phase == GUARD_REPLACEMENT_BACKUP_DURABLE ||
+                     replacement->phase == GUARD_REPLACEMENT_SWAPPED) &&
+        new_live && stage == 0 && (previous == 0 || exact_previous) && safe_previous_tmp;
+    return pre_swap || post_swap;
+}
+
+int guard_reconcile_prior_boot_replacement_at(int parent, int dir, guard_replacement *replacement,
+        int old_live, int new_live, int exact_stage, int stage, int previous, int exact_previous,
+        int previous_tmp, int respect_stale_faults) {
+    int safe_previous_tmp = previous_tmp == 0 ||
+        (previous_tmp == 1 && guard_previous_tmp_safe(parent, replacement->old_bytes));
+    int pre_swap = ((replacement->phase == GUARD_REPLACEMENT_GRANTED &&
+                     (previous == 1 || previous_tmp == 1)) ||
+                    replacement->phase == GUARD_REPLACEMENT_BACKUP_DURABLE) &&
+        old_live && exact_stage && (previous == 0 || exact_previous) && safe_previous_tmp;
+    int post_swap = (replacement->phase == GUARD_REPLACEMENT_BACKUP_DURABLE ||
+                     replacement->phase == GUARD_REPLACEMENT_SWAPPED) &&
+        new_live && stage == 0 && (previous == 0 || exact_previous) && safe_previous_tmp;
+    if (!pre_swap && !post_swap) return -1;
+    /* Promote prior-boot GRANTED with backup artifacts to BACKUP_DURABLE before unlinking them so
+     * a crash after backup removal remains restartable through normal supervisor startup. */
+    if (replacement->phase == GUARD_REPLACEMENT_GRANTED) {
+        replacement->phase = GUARD_REPLACEMENT_BACKUP_DURABLE;
+        replacement->generation++;
+        if (store_replacement_at(dir, replacement) != GUARD_PUBLISH_COMMITTED) return -1;
+    }
+    /* Always fsync(dir) before unlinking backups so retries after a post-rename dir-sync failure
+     * still commit BACKUP_DURABLE/SWAPPED durably ahead of backup deletion. */
+    if (fsync(dir) != 0) return -1;
+    if (previous_tmp == 1 && unlinkat(parent, GUARD_APP_HELPER_PREVIOUS_TMP, 0) != 0) return -1;
+    if (previous == 1 && unlinkat(parent, GUARD_APP_HELPER_PREVIOUS, 0) != 0) return -1;
+    /* Always fsync(parent) before removing the journal so retries after a failed parent sync
+     * still preserve backup-unlink durability ahead of journal deletion. */
+    if (fsync(parent) != 0) return -1;
+    if (!respect_stale_faults && TEST_FAULT(GUARD_TEST_FAULT_REPLACEMENT_ABORT_AFTER_PREVIOUS))
+        return -1;
+    if (respect_stale_faults && TEST_FAULT(GUARD_TEST_FAULT_STALE_REPLACEMENT_UNLINK)) return -1;
+    if (unlinkat(dir, GUARD_REPLACEMENT, 0) != 0) return -1;
+    if (respect_stale_faults && TEST_FAULT(GUARD_TEST_FAULT_STALE_REPLACEMENT_DIR_SYNC)) return -1;
+    return fsync(dir) == 0 ? 0 : -1;
+}
+
+int guard_reconcile_prior_boot_stale_at(int parent, int dir, guard_replacement *replacement,
+        const struct stat *journal, const char *boot) {
+    char current_boot[65];
+    struct stat journal_after;
+    int old_live = 0, new_live = 0, exact_stage = 0, stage = -1, previous = -1, exact_prev = 0, prev_tmp = -1;
+    if (current_boot_nonce(current_boot) != 0 || strcmp(boot, current_boot) != 0 ||
+        strcmp(current_boot, replacement->boot) == 0 ||
+        !stale_owner_metadata_safe(dir) || !stale_replacement_namespace_exact(dir) ||
+        fstatat(dir, GUARD_REPLACEMENT, &journal_after, AT_SYMLINK_NOFOLLOW) != 0 ||
+        !stat_identity_unchanged_strict(journal, &journal_after) ||
+        !guard_prior_boot_topology_exact(parent, replacement, &old_live, &new_live,
+            &exact_stage, &stage, &previous, &exact_prev, &prev_tmp)) return -1;
+    return guard_reconcile_prior_boot_replacement_at(parent, dir, replacement, old_live,
+        new_live, exact_stage, stage, previous, exact_prev, prev_tmp, 1);
+}
+
+static int stale_replacement_namespace_with_tmp(int dir) {
+    int fd = openat(dir, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    DIR *stream = fd >= 0 ? fdopendir(fd) : NULL;
+    if (!stream) { if (fd >= 0) close(fd); return 0; }
+    int exact = 1;
+    unsigned entries = 0;
+    errno = 0;
+    for (struct dirent *entry = readdir(stream); entry; entry = readdir(stream)) {
+        if (++entries > 16 || (strcmp(entry->d_name, ".") != 0 &&
+            strcmp(entry->d_name, "..") != 0 &&
+            strcmp(entry->d_name, GUARD_OWNER_LOCK) != 0 &&
+            strcmp(entry->d_name, GUARD_REPLACEMENT) != 0 &&
+            strcmp(entry->d_name, GUARD_REPLACEMENT_TMP) != 0)) { exact = 0; break; }
+        errno = 0;
+    }
+    if (errno != 0) exact = 0;
+    closedir(stream);
+    return exact;
+}
+
+static int stale_replacement_read_name(int dir, const char *name, guard_replacement *replacement) {
+    int fd = openat(dir, name, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+    struct stat before, after, named;
+    char bytes[GUARD_MAX_RECORD_BYTES];
+    int exact = fd >= 0 && fstat(fd, &before) == 0 && S_ISREG(before.st_mode) &&
+        before.st_uid == 0 && before.st_gid == 0 && before.st_nlink == 1 &&
+        (before.st_mode & 07777) == 0600 && before.st_size > 0 &&
+        before.st_size < (off_t)sizeof bytes;
+    size_t used = 0;
+    while (exact && used < (size_t)before.st_size) {
+        ssize_t count = read(fd, bytes + used, (size_t)before.st_size - used);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) { exact = 0; break; }
+        used += (size_t)count;
+    }
+    bytes[used] = '\0';
+    exact = exact && fstat(fd, &after) == 0 &&
+        fstatat(dir, name, &named, AT_SYMLINK_NOFOLLOW) == 0 &&
+        stat_identity_unchanged_strict(&before, &after) &&
+        stat_identity_unchanged_strict(&before, &named) &&
+        deserialize_replacement(bytes, used, replacement) == 0;
+    if (fd >= 0) close(fd);
+    return exact;
+}
+
+/* Reconcile a valid synced .replacement.v1.tmp left across a reboot before retiring the promoted
+ * journal. Same-boot temps and corrupt/foreign temps stay in HOLD. */
+int guard_reconcile_prior_boot_stale_tmp_at(int parent, int dir) {
+    char boot[65];
+    guard_replacement tmp_rec, cur_rec, replacement;
+    if (current_boot_nonce(boot) != 0 || known_file_present(dir, GUARD_OWNER_LOCK) != 1 ||
+        !stale_owner_metadata_safe(dir) || !stale_replacement_namespace_with_tmp(dir) ||
+        !stale_replacement_read_name(dir, GUARD_REPLACEMENT_TMP, &tmp_rec) ||
+        strcmp(boot, tmp_rec.boot) == 0) return -1;
+    int final_present = known_file_present(dir, GUARD_REPLACEMENT);
+    if (final_present < 0 || (final_present == 1 &&
+        (!stale_replacement_read_name(dir, GUARD_REPLACEMENT, &cur_rec) ||
+         strcmp(boot, cur_rec.boot) == 0))) return -1;
+    if (acquire_owner_lock(dir) != 0 || !retirement_owner_lock_exact(dir)) return -1;
+    if (load_replacement_reconciled(dir, &replacement) != 1 ||
+        strcmp(boot, replacement.boot) == 0 || !stale_replacement_namespace_exact(dir)) return -1;
+    struct stat journal;
+    if (fstatat(dir, GUARD_REPLACEMENT, &journal, AT_SYMLINK_NOFOLLOW) != 0 ||
+        !S_ISREG(journal.st_mode) || journal.st_uid != 0 || journal.st_gid != 0 ||
+        (journal.st_mode & 07777) != 0600 || journal.st_nlink != 1) return -1;
+    int clean_pre = ((replacement.phase == GUARD_REPLACEMENT_REQUESTED && replacement.generation == 1) ||
+        (replacement.phase == GUARD_REPLACEMENT_GRANTED && replacement.generation == 2)) &&
+        known_file_present(parent, GUARD_APP_HELPER_PREVIOUS) == 0 &&
+        known_file_present(parent, GUARD_APP_HELPER_PREVIOUS_TMP) == 0 &&
+        stale_helper_identity_exact(parent, GUARD_APP_HELPER_LIVE, replacement.old_bytes,
+            replacement.old_sha, replacement.old_dev, replacement.old_ino) &&
+        stale_helper_identity_exact(parent, GUARD_APP_HELPER_STAGE, replacement.new_bytes,
+            replacement.new_sha, replacement.new_dev, replacement.new_ino);
+    if (clean_pre) {
+        if (!stale_replacement_custody_exact(parent, dir, &replacement, &journal, boot)) return -1;
+        return !TEST_FAULT(GUARD_TEST_FAULT_STALE_REPLACEMENT_UNLINK) &&
+            unlinkat(dir, GUARD_REPLACEMENT, 0) == 0 &&
+            !TEST_FAULT(GUARD_TEST_FAULT_STALE_REPLACEMENT_DIR_SYNC) && fsync(dir) == 0 ? 0 : -1;
+    }
+    return guard_reconcile_prior_boot_stale_at(parent, dir, &replacement, &journal, boot);
 }
