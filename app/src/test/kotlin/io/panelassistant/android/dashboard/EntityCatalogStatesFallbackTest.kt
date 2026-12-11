@@ -16,6 +16,7 @@ import io.panelassistant.android.Config
 import io.panelassistant.android.HaConnectionAdvertisement
 import io.panelassistant.android.HaConnectionRoutes
 import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -28,16 +29,61 @@ import java.util.concurrent.ConcurrentLinkedQueue
 
 /**
  * The entity catalogue read the scan makes, against a stand-in Home Assistant. Home Assistant answers
- * `GET /api/states` with HTTP 500 when one entity's attributes cannot be serialised, while its WebSocket
- * `get_states` leaves that entity out and answers; the scan must then still have a catalogue.
+ * `GET /api/states` with HTTP 500 when one entity's attributes cannot be serialised; the scan then reads the same
+ * three fields as pages of a rendered template, which lists that entity too.
+ *
+ * The stand-in's messages are the ones a real Home Assistant 2026.8 sent for these commands: `result` with a null
+ * result, then an `event` whose `result` is the rendered string; for a template error, the `event` with `error`
+ * arrives before the `result`.
  */
 class EntityCatalogStatesFallbackTest {
     private val statesJson = """[{"entity_id":"light.kitchen","state":"on","attributes":{"friendly_name":"Kitchen","big":[1,2,3]}},""" +
         """{"entity_id":"sensor.power","state":"412","attributes":{}}]"""
 
-    private class StandIn(val restStatus: HttpStatusCode, val socketReply: (Int) -> String) {
-        val commands = ConcurrentLinkedQueue<String>()
+    /** 150 states, so three pages: among them the entity that breaks `/api/states`, and a name JSON must escape. */
+    private val machine: List<Triple<String, String, String>> = (
+        (0 until 147).map { Triple("sensor.sample_%03d".format(it), "$it", "Sample $it") } + listOf(
+            Triple("light.kitchen", "on", "Kitchen \"main\" \u00e9"),
+            Triple("sensor.boiler_flow", "61.5", "Boiler flow"),
+            Triple("sensor.boiler_unserialisable", "on", "Boiler return"),
+        )
+    ).sortedBy { it.first }
+
+    private enum class Template { PAGES, ERROR, REFUSED, STUCK }
+
+    private class StandIn(
+        val restStatus: HttpStatusCode,
+        val states: List<Triple<String, String, String>> = emptyList(),
+        val template: Template = Template.PAGES,
+    ) {
+        val commands = ConcurrentLinkedQueue<JSONObject>()
         val restCalls = ConcurrentLinkedQueue<String>()
+
+        fun replies(command: JSONObject): List<String> {
+            val id = command.getInt("id")
+            val accepted = """{"id":$id,"type":"result","success":true,"result":null}"""
+            if (command.getString("type") != "render_template") return listOf(accepted)
+            val variables = command.getJSONObject("variables")
+            val after = if (template == Template.STUCK) "" else variables.getString("after")
+            val page = states.filter { it.first > after }.take(variables.getInt("limit"))
+            val rendered = "rows:" + JSONArray(page.map { JSONArray(listOf(it.first, it.second, it.third)) })
+            val listeners = JSONObject("""{"all":true,"entities":[],"domains":[],"time":false}""")
+            return when (template) {
+                Template.REFUSED -> listOf("""{"id":$id,"type":"result","success":false,"error":{"code":"unknown_error","message":"Unknown error"}}""")
+                Template.ERROR -> listOf(
+                    """{"id":$id,"type":"event","event":{"error":"Template output exceeded maximum size of 262144 characters","level":"ERROR"}}""",
+                    accepted,
+                )
+                else -> listOf(
+                    accepted,
+                    // An earlier page's subscription firing again: found by id, so it must be passed over.
+                    JSONObject().put("id", id - 2).put("type", "event")
+                        .put("event", JSONObject().put("result", "rows:[]").put("listeners", listeners)).toString(),
+                    JSONObject().put("id", id).put("type", "event")
+                        .put("event", JSONObject().put("result", rendered).put("listeners", listeners)).toString(),
+                )
+            }
+        }
     }
 
     private fun withStandIn(standIn: StandIn, restBody: String, block: suspend (Config) -> Unit) = runBlocking {
@@ -56,10 +102,8 @@ class EntityCatalogStatesFallbackTest {
                     send(Frame.Text("""{"type":"auth_ok"}"""))
                     for (frame in incoming) {
                         val command = JSONObject((frame as Frame.Text).readText())
-                        standIn.commands.add(command.getString("type"))
-                        // An unrelated message first: the reply is found by its id, not by arriving next.
-                        send(Frame.Text("""{"id":999,"type":"event","event":{"a":{"x.y":{"s":"on"}}}}"""))
-                        send(Frame.Text(standIn.socketReply(command.getInt("id"))))
+                        standIn.commands.add(command)
+                        standIn.replies(command).forEach { send(Frame.Text(it)) }
                     }
                 }
             }
@@ -82,24 +126,59 @@ class EntityCatalogStatesFallbackTest {
         return fetchHaCatalogStates(config, route.url, "test-token", route)
     }
 
-    @Test fun `a server error on api states reads the catalogue over the WebSocket`() {
-        val standIn = StandIn(HttpStatusCode.InternalServerError) { id ->
-            """{"id":$id,"type":"result","success":true,"result":$statesJson}"""
+    private fun failureOf(standIn: StandIn): String {
+        var message = ""
+        withStandIn(standIn, restBody = "") { config ->
+            try {
+                fetch(config)
+                fail("the read must fail")
+            } catch (failure: IllegalStateException) {
+                message = failure.message.orEmpty()
+            }
         }
+        return message
+    }
+
+    @Test fun `a server error on api states reads every state in pages over the WebSocket`() {
+        val standIn = StandIn(HttpStatusCode.InternalServerError, machine)
         withStandIn(standIn, restBody = "") { config ->
             val states = fetch(config)
-            assertEquals(listOf("light.kitchen", "sensor.power"), states.rows.map { it.entityId })
-            assertEquals("Kitchen", states.rows.first().friendlyName)
+            assertEquals(machine, states.rows.map { Triple(it.entityId, it.state, it.friendlyName) })
             assertEquals(500, states.restFailure?.status)
-            assertEquals(listOf("get_states"), standIn.commands.toList())
+            val pages = standIn.commands.filter { it.getString("type") == "render_template" }
+            // The cursor travels as a variable; the template is the same text for every page.
+            assertEquals(listOf("", machine[63].first, machine[127].first), pages.map { it.getJSONObject("variables").getString("after") })
+            assertEquals(1, pages.map { it.getString("template") }.distinct().size)
+            assertTrue(pages.all { it.getBoolean("report_errors") })
+            // Each page's subscription is ended before the next page is asked for.
+            assertEquals(
+                pages.map { it.getInt("id") },
+                standIn.commands.filter { it.getString("type") == "unsubscribe_events" }.map { it.getInt("subscription") },
+            )
             val notice = statesFallbackNotice(checkNotNull(states.restFailure))
             assertTrue(notice, notice.contains("HTTP 500 Internal Server Error"))
             assertTrue(notice, notice.contains("Unable to serialize to JSON"))
         }
     }
 
+    @Test fun `a name rule still selects the entity that breaks api states`() {
+        val standIn = StandIn(HttpStatusCode.InternalServerError, machine)
+        withStandIn(standIn, restBody = "") { config ->
+            val states = fetch(config).rows
+            // The scan's own two projections of the read, then its analysis of an auto-entities name rule.
+            val catalogIds = states.asSequence().map { it.entityId.lowercase() }.toHashSet()
+            val friendlyNames = states.asSequence().filter { it.friendlyName.isNotBlank() }
+                .associate { it.entityId.lowercase() to it.friendlyName }
+            val dashboard = """{"views":[{"cards":[{"type":"custom:auto-entities","filter":{"include":[
+              {"domain":"sensor","name":"/^Boiler /"}
+            ]}}]}]}"""
+            val result = DashboardConfigurationLint.analyze(dashboard, catalogIds, emptyMap(), friendlyNames)
+            assertEquals(setOf("sensor.boiler_flow", "sensor.boiler_unserialisable"), result.safeEntityIds)
+        }
+    }
+
     @Test fun `a refused credential is not retried over the WebSocket`() {
-        val standIn = StandIn(HttpStatusCode.Unauthorized) { error("no WebSocket command expected") }
+        val standIn = StandIn(HttpStatusCode.Unauthorized)
         withStandIn(standIn, restBody = "") { config ->
             try {
                 fetch(config)
@@ -114,24 +193,30 @@ class EntityCatalogStatesFallbackTest {
     }
 
     @Test fun `when both reads fail the error names both of Home Assistant's answers`() {
-        val standIn = StandIn(HttpStatusCode.InternalServerError) { id ->
-            """{"id":$id,"type":"result","success":false,"error":{"code":"unknown_error","message":"Unknown error"}}"""
-        }
-        withStandIn(standIn, restBody = "") { config ->
-            try {
-                fetch(config)
-                fail("both reads failed")
-            } catch (failure: IllegalStateException) {
-                val message = failure.message.orEmpty()
-                assertTrue(message, message.contains("states request failed: HTTP 500"))
-                assertTrue(message, message.contains("WebSocket get_states"))
-                assertTrue(message, message.contains("Unknown error"))
-            }
-        }
+        val refused = failureOf(StandIn(HttpStatusCode.InternalServerError, machine, Template.REFUSED))
+        assertTrue(refused, refused.contains("states request failed: HTTP 500"))
+        assertTrue(refused, refused.contains("over the WebSocket failed too: Unknown error"))
+    }
+
+    @Test fun `a template error is named at once instead of waiting out the deadline`() {
+        val message = failureOf(StandIn(HttpStatusCode.InternalServerError, machine, Template.ERROR))
+        assertTrue(message, message.contains("states request failed: HTTP 500"))
+        assertTrue(message, message.contains("Template output exceeded maximum size of 262144 characters"))
+    }
+
+    @Test fun `an empty list keeps Home Assistant's own error`() {
+        val message = failureOf(StandIn(HttpStatusCode.InternalServerError, emptyList()))
+        assertTrue(message, message.contains("states request failed: HTTP 500"))
+        assertTrue(message, message.contains("listed no states"))
+    }
+
+    @Test fun `pages that do not advance end the read`() {
+        val message = failureOf(StandIn(HttpStatusCode.InternalServerError, machine, Template.STUCK))
+        assertTrue(message, message.contains("states pages did not advance"))
     }
 
     @Test fun `a healthy api states never opens the WebSocket`() {
-        val standIn = StandIn(HttpStatusCode.OK) { error("no WebSocket command expected") }
+        val standIn = StandIn(HttpStatusCode.OK)
         withStandIn(standIn, restBody = statesJson) { config ->
             val states = fetch(config)
             assertEquals(2, states.rows.size)
