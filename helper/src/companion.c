@@ -463,11 +463,17 @@ static int remove_nondir_at(int parent, const char *name) {
     return unlinkat(parent, name, 0);
 }
 
+#ifndef HAPANELD_FRAMEWORK_TIMEOUT_MS
+#define HAPANELD_FRAMEWORK_TIMEOUT_MS 25000U
+#endif
+
 static int force_stop(const char *pkg) {
     const char *allowed_pkg = canonical_pkg(pkg);
     if (!allowed_pkg) return -1;
     const char *const argv[] = { "am", "force-stop", allowed_pkg, NULL };
-    return sysexec_run_argv("/system/bin/am", argv, 0) == 0 ? 0 : -1;
+    int timed_out = 0;
+    return sysexec_run_argv_timeout("/system/bin/am", argv, 1,
+        HAPANELD_FRAMEWORK_TIMEOUT_MS, &timed_out) == 0 && !timed_out ? 0 : -1;
 }
 
 static int relaunch(const char *pkg) {
@@ -477,7 +483,9 @@ static int relaunch(const char *pkg) {
         "monkey", "-p", allowed_pkg,
         "-c", "android.intent.category.LAUNCHER", "1", NULL,
     };
-    return sysexec_run_argv("/system/bin/monkey", argv, 1) == 0 ? 0 : -1;
+    int timed_out = 0;
+    return sysexec_run_argv_timeout("/system/bin/monkey", argv, 1,
+        HAPANELD_FRAMEWORK_TIMEOUT_MS, &timed_out) == 0 && !timed_out ? 0 : -1;
 }
 
 static int marker_present(int stage_dir, const char *name) {

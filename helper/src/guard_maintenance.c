@@ -47,8 +47,8 @@ static int reconcile_terminal_retirement_at(int dir);
 #ifdef HAPANELD_TEST
 enum guard_test_fault test_fault;
 static uint64_t test_now_ms;
-static int test_pm_process_state;
-static int test_app_autonomous_profile;
+static int test_pm_process_state, test_app_autonomous_profile;
+int guard_test_use_real_pm_path;
 #endif
 
 static int parse_u64(const char *text, uint64_t minimum, uint64_t maximum, uint64_t *value) {
@@ -1398,32 +1398,30 @@ static int canonicalize_capture_sidecars(int db_dir, uid_t uid, gid_t gid) {
 }
 
 static int installed_apk_exact(const char *package, const guard_artifact *artifact) {
+    int fd = -1;
 #ifdef HAPANELD_TEST
-    (void)package;
-    int fd = open(GUARD_INSTALLED_APK, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-#else
-    char output[512];
-    if (!helper_known_package(package)) return -1;
-    const char *const argv[] = { "pm", "path", package, NULL };
-    if (sysexec_capture_argv("/system/bin/pm", argv, output, sizeof output) != 0) return -1;
-    size_t length = strlen(output);
-    while (length > 0 && (output[length - 1] == '\n' || output[length - 1] == '\r')) output[--length] = 0;
-    static const char prefix[] = "package:";
-    const char *path = output + sizeof prefix - 1;
-    size_t path_length = strlen(path);
-    if (strncmp(output, prefix, sizeof prefix - 1) != 0 || strncmp(path, "/data/app/", 10) != 0 ||
-        strstr(path, "..") || path_length < 9 || strcmp(path + path_length - 9, "/base.apk") != 0) return -1;
-    int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (!guard_test_use_real_pm_path) { (void)package; fd = open(GUARD_INSTALLED_APK, O_RDONLY | O_NOFOLLOW | O_CLOEXEC); } else
 #endif
+    {   char output[512]; int timed_out = 0;
+        const char *const argv[] = { "pm", "path", package, NULL };
+        if (!helper_known_package(package) || sysexec_capture_argv_timeout("/system/bin/pm", argv, output, sizeof output, GUARD_PM_PATH_TIMEOUT_MS, &timed_out) != 0 || timed_out) return -1;
+        size_t length = strlen(output);
+        while (length > 0 && (output[length - 1] == '\n' || output[length - 1] == '\r')) output[--length] = 0;
+        static const char prefix[] = "package:";
+        if (length < sizeof prefix - 1 || strncmp(output, prefix, sizeof prefix - 1) != 0) return -1;
+        const char *path = output + sizeof prefix - 1; size_t path_length = length - (sizeof prefix - 1);
+        if (strncmp(path, "/data/app/", 10) != 0 || strstr(path, "..") || path_length < 9 || strcmp(path + path_length - 9, "/base.apk") != 0) return -1;
+        fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    }
     if (fd < 0) return -1;
-    struct stat st;
-    char hash[65];
-    int exact = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_nlink == 1 &&
-        (uint64_t)st.st_size == artifact->bytes &&
+    struct stat st; char hash[65];
+    int exact = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_nlink == 1 && (uint64_t)st.st_size == artifact->bytes &&
         hapaneld_sha256_fd(fd, artifact->bytes, hash) == 0 && strcmp(hash, artifact->sha) == 0;
-    close(fd);
-    return exact ? 0 : -1;
+    close(fd); return exact ? 0 : -1;
 }
+#ifdef HAPANELD_TEST
+int guard_test_installed_apk_exact(const char *pkg, uint64_t bytes, const char *sha) { guard_artifact a = { .bytes = bytes }; snprintf(a.sha, sizeof a.sha, "%s", sha); return installed_apk_exact(pkg, &a); }
+#endif
 
 static int copy_baseline(int custody, int source, const guard_plan *plan) {
     int existing = known_file_present(custody, GUARD_BASELINE);
