@@ -128,7 +128,10 @@ class WakeWordCatalog(
         if (config.modelFile == "$id$JSON" || config.modelFile == SENT_MARKER) {
             return ImportResult.Refused("the model file cannot share the manifest's name")
         }
-        if (!File(importDir, id).isDirectory && available().size >= MAX_WAKE_WORDS) {
+        recover()
+        val bundledIds = bundled.ids().toSet()
+        val storedIds = storedImportedIds(bundledIds)
+        if (id !in storedIds && bundledIds.size + storedIds.size >= MAX_WAKE_WORDS) {
             return ImportResult.Refused("a panel holds at most $MAX_WAKE_WORDS wake words")
         }
         if (!accepts(direct(model), config)) {
@@ -167,8 +170,8 @@ class WakeWordCatalog(
     /** The SHA-256 of the model held under the imported id [id], or null when none is held under it. */
     fun importedSha256(id: String): String? = runCatching {
         if (!ID.matches(id) || id in bundled.ids()) return null
-        val config = synchronized(this) { recover(); importedConfig(id) }
-        sha256(File(File(importDir, id), config.modelFile).readBytes())
+        val metadata = synchronized(this) { recover(); importedMetadata(id) }
+        sha256(File(File(importDir, id), metadata.modelFile).readBytes())
     }.getOrNull()
 
     /**
@@ -235,13 +238,13 @@ class WakeWordCatalog(
 
     /** Whether the model downloaded as [entry] is the one this panel holds under its id now. */
     fun holds(entry: DownloadableWakeWord): Boolean = runCatching {
-        val config = synchronized(this) { recover(); importedConfig(entry.id) }
-        sha256(File(File(importDir, entry.id), config.modelFile).readBytes()) == entry.modelSha256
+        val metadata = synchronized(this) { recover(); importedMetadata(entry.id) }
+        sha256(File(File(importDir, entry.id), metadata.modelFile).readBytes()) == entry.modelSha256
     }.getOrDefault(false)
 
     /** Whether the owner imported a model of their own under [entry]'s id, not an earlier copy of it. */
     private fun ownImport(entry: DownloadableWakeWord): Boolean = runCatching {
-        val held = synchronized(this) { recover(); importedConfig(entry.id) }
+        val held = synchronized(this) { recover(); importedMetadata(entry.id) }
         held.wakeWord != entry.wakeWord || held.author != entry.author
     }.getOrDefault(false)
 
@@ -317,6 +320,10 @@ class WakeWordCatalog(
     /** One imported wake word's files, as a backup carries them and [import] takes them back. */
     class ImportedFiles(val id: String, val manifest: ByteArray, val model: ByteArray)
 
+    private fun storedImportedIds(bundledIds: Set<String>): Set<String> =
+        importDir.listFiles { file -> file.isDirectory && ID.matches(file.name) }.orEmpty()
+            .map { it.name }.filter { it !in bundledIds }.toSet()
+
     /**
      * The files of every imported wake word [available] lists, for a backup. Throws [IOException] when one
      * cannot be read: a backup that silently left it out could never restore it.
@@ -325,17 +332,16 @@ class WakeWordCatalog(
     @Throws(IOException::class)
     fun exportImported(): List<ImportedFiles> {
         recover()
-        val bundledIds = bundled.ids()
+        val bundledIds = bundled.ids().toSet()
         // Every imported directory, not only the ones [available] can list: a word whose manifest no longer
         // reads must refuse the backup, never drop out of it while the settings still select it.
-        return importDir.listFiles { file -> file.isDirectory && ID.matches(file.name) }.orEmpty()
-            .map { it.name }.filter { it !in bundledIds }.sorted()
+        return storedImportedIds(bundledIds).sorted()
             .map { id ->
                 val dir = File(importDir, id)
                 try {
                     val manifest = File(dir, "$id$JSON").readBytes()
-                    val config = MicroWakeWordModelConfig.parse(id, manifest.toString(Charsets.UTF_8))
-                    ImportedFiles(id, manifest, File(dir, config.modelFile).readBytes())
+                    val metadata = MicroWakeWordModelConfig.parseStoredMetadata(id, manifest.toString(Charsets.UTF_8))
+                    ImportedFiles(id, manifest, File(dir, metadata.modelFile).readBytes())
                 } catch (unreadable: Exception) {
                     throw IOException("imported wake word $id could not be read", unreadable)
                 }
@@ -373,6 +379,9 @@ class WakeWordCatalog(
 
     private fun importedConfig(id: String): MicroWakeWordModelConfig =
         MicroWakeWordModelConfig.parse(id, File(File(importDir, id), "$id$JSON").readText())
+
+    private fun importedMetadata(id: String): MicroWakeWordModelConfig.StoredManifestMetadata =
+        MicroWakeWordModelConfig.parseStoredMetadata(id, File(File(importDir, id), "$id$JSON").readText())
 
     companion object {
         private val importGeneration = java.util.concurrent.atomic.AtomicLong()
