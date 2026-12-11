@@ -20,5 +20,8 @@ void cmd_inputv2(conn_ctx *ctx, const char *args);    // INPUTV2 capability ackn
 void cmd_inputv3(conn_ctx *ctx, const char *args);    // INPUTV3 supports restart-safe watch reset
 void cmd_watchreset(conn_ctx *ctx, const char *args); // WATCHRESET
 void cmd_subscribe(conn_ctx *ctx, const char *args);  // SUBSCRIBE
+#ifdef HAPANELD_TEST
+void input_test_broadcast_invalid_generation(const char *path);
+#endif
 
 #endif
