@@ -484,6 +484,14 @@ static int run_lifecycle(int argc, char **argv, const char *replacement_nonce, i
      * incompatible main must not cause a recovery takeover or a restart loop. */
     int listener = open_main_listener(may_retire_replaced);
     if (listener < 0) return 1;
+    if (supervised && replacement_nonce) {
+        if (guard_maintenance_replacement_worker_commit_app(replacement_nonce) != 0) {
+            fprintf(stderr, "hapaneld-helper replacement commit is in fail-closed hold\n");
+            close(listener);
+            return 1;
+        }
+        replacement_nonce = NULL;
+    }
     _Atomic int *retirement = NULL;
     if (supervised) {
         retirement = mmap(NULL, sizeof *retirement, PROT_READ | PROT_WRITE,
