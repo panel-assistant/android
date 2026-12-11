@@ -382,4 +382,94 @@ class DashboardRegistryTrimTest {
         )
         assertEquals("""[[],1]""", out)
     }
+
+    /** The `entity_ids` the entity registry request went out with, per Home Assistant version in `auth_ok`. */
+    private fun sentEntityIds(authOk: String?, scripts: List<String> = installed()): String = page(
+        """
+        ${if (authOk == null) "" else "serve('$authOk');"}
+        const e=entityRequest();
+        const sent=socket.wire.map(w=>JSON.parse(w)).find(m=>m.id===e);
+        console.log(JSON.stringify(sent.entity_ids===undefined?null:sent.entity_ids));
+        """.trimIndent(),
+        scripts,
+    )
+
+    @Test fun homeAssistant2026_12IsAskedForOnlyTheAllowedEntities() {
+        val ids = """["light.kitchen","sensor.hall_temperature"]"""
+        assertEquals(ids, sentEntityIds("""{"type":"auth_ok","ha_version":"2026.12.2"}"""))
+        assertEquals(ids, sentEntityIds("""{"type":"auth_ok","ha_version":"2027.1.0.dev202612100230"}"""))
+    }
+
+    @Test fun earlierHomeAssistantIsAskedForTheWholeRegistry() {
+        // Before 2026.12 the command refuses an unknown key, so the trim alone keeps the rows out.
+        assertEquals("null", sentEntityIds("""{"type":"auth_ok","ha_version":"2026.11.4"}"""))
+        assertEquals("null", sentEntityIds(null))
+        assertEquals("null", sentEntityIds("""{"type":"auth_ok","ha_version":"2026.12.2"}""", installed(filter = false)))
+    }
+
+    @Test fun aDevelopmentBuildOf2026_12IsAskedForTheWholeRegistry() {
+        // Development snapshots of 2026.12 predate the key and refuse the request with it.
+        assertEquals("null", sentEntityIds("""{"type":"auth_ok","ha_version":"2026.12.0.dev0"}"""))
+        assertEquals("""["light.kitchen","sensor.hall_temperature"]""", sentEntityIds("""{"type":"auth_ok","ha_version":"2026.12.0b1"}"""))
+    }
+
+    @Test fun anAllowListWithAnIdOutsideCoresFormatIsAskedUnfiltered() {
+        // Core refuses the whole request for one such id, yet registers some (light.kitchen__2 after a
+        // collision): dropping it would hide an allowed entity, so the trim alone filters.
+        val script = EntityFilterProtocol.documentStartScript(haUrl, listOf("light.kitchen", "light.kitchen__2"))
+        val out = sentEntityIds("""{"type":"auth_ok","ha_version":"2026.12.2"}""", listOf(script))
+        assertEquals("null", out)
+    }
+
+    @Test fun onlyTheHandshakesAuthOkSetsTheVersion() {
+        // A state event whose text mentions auth_ok changes nothing about what the server takes.
+        val event = """{"id":1,"type":"event","event":{"a":{"sensor.x":{"s":"on","a":{"friendly_name":"auth_ok"}}}}}"""
+        assertEquals(
+            """["light.kitchen","sensor.hall_temperature"]""",
+            page(
+                """
+                serve('{"type":"auth_ok","ha_version":"2026.12.2"}');
+                serve(${'$'}{JSON.stringify(event)});
+                const e=entityRequest();
+                console.log(JSON.stringify(socket.wire.map(w=>JSON.parse(w)).find(m=>m.id===e).entity_ids));
+                """.trimIndent().replace("${'$'}{JSON.stringify(event)}", org.json.JSONObject.quote(event)),
+            ),
+        )
+    }
+
+    @Test fun aServerThatRefusesTheFilterIsAskedWholeOnTheNextConnection() {
+        val out = page(
+            """
+            serve('{"type":"auth_ok","ha_version":"2026.12.2"}');
+            const first=entityRequest();
+            serve({id:first,type:'result',success:false,error:{code:'invalid_format',message:'extra keys not allowed'}});
+            const again=new WebSocket('wss://ha.example/api/websocket');
+            again.serve('{"type":"auth_ok","ha_version":"2026.12.2"}');
+            again.send(JSON.stringify({type:'config/entity_registry/list_for_display',id:1}));
+            console.log(JSON.stringify([socket.wire.map(w=>JSON.parse(w)).find(m=>m.id===first).entity_ids.length,JSON.parse(again.wire[0]).entity_ids===undefined]));
+            """.trimIndent(),
+        )
+        assertEquals("[2,true]", out)
+    }
+
+    @Test fun anEmptyAllowListAsksForNoRealEntity() {
+        val script = EntityFilterProtocol.documentStartScript(haUrl, emptyList())
+        val out = sentEntityIds("""{"type":"auth_ok","ha_version":"2026.12.2"}""", listOf(script))
+        assertEquals("""["${EntityFilterProtocol.EMPTY_SUBSCRIPTION_ENTITY_ID}"]""", out)
+    }
+
+    @Test fun aServerFilteredResultShowsTheSameAsATrimmedOne() {
+        val show = """
+            serve('{"type":"auth_ok","ha_version":"2026.12.2"}');
+            subscribeDeviceEvents();const e=entityRequest(),d=deviceRequest(),a=areaRequest();
+            const sent=socket.wire.map(w=>JSON.parse(w)).find(m=>m.id===e);
+            const filtered={...ENTITIES,entities:ENTITIES.entities.filter(r=>sent.entity_ids.includes(r.ei))};
+            serve('['+[result(e,filtered),result(d,DEVICES),result(a,AREAS)].map(m=>JSON.stringify(m)).join(',')+']');
+            console.log(JSON.stringify(['light.kitchen','sensor.hall_temperature'].map(shown).concat(Object.keys(hass.entities))));
+        """.trimIndent()
+        assertEquals(
+            """["Kitchen light/Hue/Kitchen","Hall temperature/Aqara/Hall","light.kitchen","sensor.hall_temperature"]""",
+            page(show),
+        )
+    }
 }
