@@ -407,6 +407,50 @@ class DashboardRegistryTrimTest {
         assertEquals("null", sentEntityIds("""{"type":"auth_ok","ha_version":"2026.12.2"}""", installed(filter = false)))
     }
 
+    @Test fun aDevelopmentBuildOf2026_12IsAskedForTheWholeRegistry() {
+        // Development snapshots of 2026.12 predate the key and refuse the request with it.
+        assertEquals("null", sentEntityIds("""{"type":"auth_ok","ha_version":"2026.12.0.dev0"}"""))
+        assertEquals("""["light.kitchen","sensor.hall_temperature"]""", sentEntityIds("""{"type":"auth_ok","ha_version":"2026.12.0b1"}"""))
+    }
+
+    @Test fun anIdOutsideCoresFormatIsLeftOutOfTheRequest() {
+        // Core refuses the whole request for one malformed id, so only well-formed ids go.
+        val script = EntityFilterProtocol.documentStartScript(haUrl, listOf("light._bad", "light.kitchen", "sensor.a__b", "switch.end_"))
+        val out = sentEntityIds("""{"type":"auth_ok","ha_version":"2026.12.2"}""", listOf(script))
+        assertEquals("""["light.kitchen"]""", out)
+    }
+
+    @Test fun onlyTheHandshakesAuthOkSetsTheVersion() {
+        // A state event whose text mentions auth_ok changes nothing about what the server takes.
+        val event = """{"id":1,"type":"event","event":{"a":{"sensor.x":{"s":"on","a":{"friendly_name":"auth_ok"}}}}}"""
+        assertEquals(
+            """["light.kitchen","sensor.hall_temperature"]""",
+            page(
+                """
+                serve('{"type":"auth_ok","ha_version":"2026.12.2"}');
+                serve(${'$'}{JSON.stringify(event)});
+                const e=entityRequest();
+                console.log(JSON.stringify(socket.wire.map(w=>JSON.parse(w)).find(m=>m.id===e).entity_ids));
+                """.trimIndent().replace("${'$'}{JSON.stringify(event)}", org.json.JSONObject.quote(event)),
+            ),
+        )
+    }
+
+    @Test fun aServerThatRefusesTheFilterIsAskedWholeOnTheNextConnection() {
+        val out = page(
+            """
+            serve('{"type":"auth_ok","ha_version":"2026.12.2"}');
+            const first=entityRequest();
+            serve({id:first,type:'result',success:false,error:{code:'invalid_format',message:'extra keys not allowed'}});
+            const again=new WebSocket('wss://ha.example/api/websocket');
+            again.serve('{"type":"auth_ok","ha_version":"2026.12.2"}');
+            again.send(JSON.stringify({type:'config/entity_registry/list_for_display',id:1}));
+            console.log(JSON.stringify([socket.wire.map(w=>JSON.parse(w)).find(m=>m.id===first).entity_ids.length,JSON.parse(again.wire[0]).entity_ids===undefined]));
+            """.trimIndent(),
+        )
+        assertEquals("[2,true]", out)
+    }
+
     @Test fun anEmptyAllowListAsksForNoRealEntity() {
         val script = EntityFilterProtocol.documentStartScript(haUrl, emptyList())
         val out = sentEntityIds("""{"type":"auth_ok","ha_version":"2026.12.2"}""", listOf(script))
