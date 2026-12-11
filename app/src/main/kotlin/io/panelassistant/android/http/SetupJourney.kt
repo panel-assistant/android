@@ -1,5 +1,6 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.BuildConfig
 import io.panelassistant.android.DiscoveryResult
 
 /**
@@ -157,7 +158,7 @@ object SetupJourney {
         val proof: RenderProof = RenderProof(),
         /** Fingerprint of the CURRENT configuration, compared against [RenderProof.fingerprint]. */
         val currentFingerprint: String = "",
-        val serverOwnsFilterControls: Boolean = false,
+        val serverOwnsFilterControls: Boolean = BuildConfig.ENTITY_FILTER_CENTRAL_ONLY,
     )
 
     private val BLOCKING = setOf(

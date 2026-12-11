@@ -28,7 +28,16 @@ internal object RendererEntityHold {
     const val BOUND_MS = 90_000L
 
     /** One hold: its kind's wire name, whether it has been released, since when, and what it failed on. */
-    data class Snapshot(val kind: String, val released: Boolean, val sinceMs: Long, val key: String = "")
+    data class ServerTarget(val origin: String, val instance: String, val auto: Boolean, val root: String) {
+        fun covers(target: ServerTarget): Boolean =
+            origin == target.origin && auto == target.auto && (root.isEmpty() || root == target.root) &&
+                (instance.isEmpty() || instance == target.instance)
+    }
+
+    data class Snapshot(
+        val kind: String, val released: Boolean, val sinceMs: Long, val key: String = "",
+        val serverTarget: ServerTarget? = null,
+    )
 
     @Volatile
     private var current: Snapshot? = null
@@ -44,18 +53,30 @@ internal object RendererEntityHold {
      * a change of kind or a recreated activity never moves.
      */
     @Synchronized
-    fun holding(kind: String, nowMs: Long): Long {
+    fun holding(kind: String, nowMs: Long, serverTarget: ServerTarget? = null): Long {
         // A hold still unreleased long past its limit was left by an activity that went away while holding
         // (the renderer switched, the task killed); no timer was running for it, so this is a new hold.
-        val since = current?.takeIf { it.released || nowMs - it.sinceMs < 2 * BOUND_MS }?.sinceMs ?: nowMs
-        current = Snapshot(kind, released = false, sinceMs = since)
+        val since = current?.takeIf {
+            if (serverTarget != null) it.serverTarget?.covers(serverTarget) == true
+            else it.serverTarget == null && (it.released || nowMs - it.sinceMs < 2 * BOUND_MS)
+        }?.sinceMs ?: nowMs
+        current = Snapshot(kind, released = false, sinceMs = since, serverTarget = serverTarget)
         return since
     }
 
     /** The bound passed: show the dashboard unfiltered. [key] names what a filter hold failed on. */
     @Synchronized
     fun release(kind: String, nowMs: Long, key: String) {
-        current = Snapshot(kind, released = true, sinceMs = current?.sinceMs ?: nowMs, key = key)
+        current = Snapshot(kind, released = true, sinceMs = current?.sinceMs ?: nowMs, key = key, serverTarget = current?.serverTarget)
+    }
+
+    /** A first-set timeout belongs to the HA that timed out. An initially unknown UUID may become known. */
+    @Synchronized
+    fun reconcileServerWait(target: ServerTarget, waiting: Boolean) {
+        val hold = current ?: return
+        val owner = hold.serverTarget ?: return
+        if (!waiting || !owner.covers(target)) current = null
+        else if (owner != target) current = hold.copy(serverTarget = target)
     }
 
     /** The renderer was admitted without a release, or the released cause cleared. */

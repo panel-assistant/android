@@ -4,6 +4,10 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.util.Log
 import io.panelassistant.android.control.BuiltinDashboard
+import io.panelassistant.android.dashboard.AutoScopeVerification
+import io.panelassistant.android.dashboard.EntityLearningProtocol
+import io.panelassistant.android.dashboard.readHomeDashboardResolution
+import io.panelassistant.android.dashboard.withHaSocket
 import io.panelassistant.android.http.PaneldServer
 import io.panelassistant.android.panelassistant.KtorPanelAssistantTransportConnector
 import io.panelassistant.android.panelassistant.PanelAssistantCommandSink
@@ -37,18 +41,45 @@ import io.panelassistant.android.sensors.PathProbeMonitor
 import io.panelassistant.android.sensors.PathProbeRuntime
 import io.panelassistant.android.util.AddressFamilyPolicy
 import io.panelassistant.android.util.AppInstaller
+import io.panelassistant.android.util.DashboardPath
 import io.panelassistant.android.util.ServiceRuntimeOwner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
-/**
- * The service's long-lived links to Home Assistant and their health: the exact-entity stream, the
- * native Panel Assistant transport and its demand, the layer-3 path probe, the network-path monitor
- * and the Home Assistant lifecycle coordinator. Built once, after configuration and before the HTTP
- * server; [installRuntimeHolders] publishes them when the runtime starts and [close] retires them.
- *
- * [runtime] and [server] are read when used, never captured: both are built after this owner.
- */
+internal data class ResolvedFilterHome(val configured: String, val path: String, val rendererFence: Any?)
+
+/** The transport has a granted hello but has not installed its management binding yet.
+ * A live read here can resolve Auto even when the Activity is still behind the first-set hold. */
+internal suspend fun resolveAcceptedFilterHome(
+    config: Config,
+    route: HaConnectionRoute?,
+    accepted: io.panelassistant.android.panelassistant.PanelAssistantSession,
+    whileCurrent: (() -> Unit) -> Unit,
+    resolve: suspend (String, () -> Boolean) -> EntityLearningProtocol.HomeDashboardResolution?,
+): ResolvedFilterHome? {
+    val home = config.homeDashboard
+    val rendererFence = AutoScopeVerification.rendererFence()
+    if (!DashboardPath.followsAccountDefault(home) || route == null || accepted.connection == null ||
+        accepted.entryId == null || "entity_filter" !in accepted.capabilities) return null
+    fun current(): Boolean {
+        var owned = false
+        whileCurrent {
+            owned = config.synchronizedTransaction {
+                config.homeDashboard == home && AutoScopeVerification.rendererFence() === rendererFence &&
+                    HaConnectionRoutes.isCurrent(config, route) &&
+                    HaConnectionRoutes.panelAssistantEntryId(config).let { it == null || it == accepted.entryId }
+            }
+        }
+        return owned
+    }
+    if (!current()) return null
+    val result = resolve(home, ::current) ?: return null
+    if (result.source !in setOf(EntityLearningProtocol.HomeDashboardSource.USER_DEFAULT,
+            EntityLearningProtocol.HomeDashboardSource.SYSTEM_DEFAULT, EntityLearningProtocol.HomeDashboardSource.FIRST_LEGAL) ||
+        !current()) return null
+    return result.path?.let(DashboardPath::root)?.let { ResolvedFilterHome(home, it, rendererFence) }
+}
+
 /**
  * An accepted hello binds this panel only while its route is still the current account's: it teaches the routes and
  * the entry, and its capabilities update the optional REST access grant and fallback key. Its Home Assistant facts replace
@@ -59,6 +90,8 @@ internal fun bindAcceptedHello(
     route: HaConnectionRoute?,
     accepted: io.panelassistant.android.panelassistant.PanelAssistantSession,
     onBound: () -> Unit = {},
+    whileFilterSessionCurrent: ((() -> Unit) -> Unit)? = null,
+    resolvedFilterHome: ResolvedFilterHome? = null,
     /** Runs here, on the owner's IO worker, never in the HTTP request path. */
     resolve: (String) -> List<java.net.InetAddress> = { host -> java.net.InetAddress.getAllByName(host).toList() },
 ): Boolean {
@@ -66,18 +99,43 @@ internal fun bindAcceptedHello(
     // The route carries the epoch from before this lookup. Learning the first binding can advance it,
     // so validate that original route and hold the configuration lock through learning and the grants.
     val peers = sessionPeers(accepted.connectedPeer, route.url, resolve)
+    var filterRoute: HaConnectionRoute? = null
+    val home = config.homeDashboard
     val bound = config.synchronizedTransaction {
         if (!HaConnectionRoutes.isCurrent(config, route)) return@synchronizedTransaction false
         val connection = accepted.connection
         val updateRest = config.restApiSessionUpdate(accepted.capabilities, peers, accepted.restApiFallbackKey)
+        val previousEntry = if (whileFilterSessionCurrent != null) HaConnectionRoutes.panelAssistantEntryId(config) else null
         val recorded = if (connection != null) {
             HaConnectionRoutes.learn(config, route, connection, accepted.entryId, update = updateRest)
         } else {
             updateRest == null || config.durableCommit(updateRest)
         }
+        if (recorded && whileFilterSessionCurrent != null && connection != null && accepted.entryId != null &&
+            (previousEntry == null || previousEntry == accepted.entryId) && "entity_filter" in accepted.capabilities) {
+            filterRoute = HaConnectionRoutes.current(config)
+        }
         recorded
     }
     if (!bound) return false
+    filterRoute?.let { learned ->
+        whileFilterSessionCurrent?.invoke {
+            config.synchronizedTransaction {
+                if (HaConnectionRoutes.isCurrent(config, learned) && config.homeDashboard == home &&
+                    HaConnectionRoutes.panelAssistantEntryId(config) == accepted.entryId) {
+                    val automatic = DashboardPath.followsAccountDefault(home)
+                    val path = if (automatic) resolvedFilterHome?.takeIf {
+                        it.configured == home && it.rendererFence === AutoScopeVerification.rendererFence()
+                    }?.path else DashboardPath.root(home)
+                    val uuid = checkNotNull(accepted.connection).instanceId
+                    if (automatic) AutoScopeVerification.forgetCentral()
+                    if (path != null && bindFreshFilterIdentity(config, path, uuid) && automatic) {
+                        AutoScopeVerification.confirmCentral(learned, checkNotNull(accepted.entryId), uuid, home, path)
+                    }
+                }
+            }
+        }
+    }
     io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.replace(config, route, accepted.haFacts, accepted.token)
     io.panelassistant.android.panelassistant.PanelAssistantPresenceStore.hello(
         config, accepted.token, accepted.presenceOffer, accepted.presence, accepted.presenceReplied,
@@ -87,6 +145,18 @@ internal fun bindAcceptedHello(
     )
     onBound()
     return true
+}
+
+/** Called under the current accepted session and config locks, after Core proved its own UUID. */
+private fun bindFreshFilterIdentity(config: Config, path: String, uuid: String): Boolean {
+    val origin = canonicalHaOrigin(config.haUrl) ?: return false
+    val stableKey = EntityLearningProtocol.hash("ha-instance:$uuid")
+    val alreadyVerified = config.dashboardEntityInstanceUuid == uuid && config.dashboardEntityInstanceKey == stableKey &&
+        config.dashboardEntityInstanceOrigin == origin
+    if (!alreadyVerified && !config.canBindFreshCentralFilterTarget(stableKey, origin, path)) return false
+    if (alreadyVerified && config.dashboardEntityDashboardPath == path) return true
+    if (config.prepareDashboardEntityInstance(origin, path, stableKey) != stableKey) return false
+    return alreadyVerified || config.adoptDashboardEntityInstance(origin, path, uuid, stableKey, stableKey)
 }
 
 /**
@@ -108,6 +178,10 @@ internal fun Config.panelAssistantTransportDemand(identity: PanelAssistantHelloI
     return panelAssistantTransportDemand(auth.stableOwner(), auth.accessToken.isNotBlank(), identity)?.copy(
         routeEpoch = haRouteEpoch(),
         notificationAudioEnabled = notificationsEnabled,
+        filterDashboard = if (!BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) null else if (DashboardPath.followsAccountDefault(homeDashboard)) {
+            // A changed launch hint requests a new hello. Admission always repeats the authenticated read.
+            "auto:" + cachedHomeDashboardLaunchPath()?.let(DashboardPath::root).orEmpty()
+        } else dashboardEntityScopePath(homeDashboard),
     )
 }
 
@@ -168,6 +242,14 @@ internal fun sessionPeers(
     return (listOf(connected) + resolved).distinct()
 }
 
+/**
+ * The service's long-lived links to Home Assistant and their health: the exact-entity stream, the
+ * native Panel Assistant transport and its demand, the layer-3 path probe, the network-path monitor
+ * and the Home Assistant lifecycle coordinator. Built once, after configuration and before the HTTP
+ * server; [installRuntimeHolders] publishes them when the runtime starts and [close] retires them.
+ *
+ * [runtime] and [server] are read when used, never captured: both are built after this owner.
+ */
 internal class ServiceHaLinks(
     private val context: Context,
     private val scope: CoroutineScope,
@@ -326,27 +408,54 @@ internal class ServiceHaLinks(
             isManagedRoute = { route -> HaConnectionRoutes.isManaged(config, route.owner) },
             prepareFilterDocument = { session, accepted, whileCurrent ->
                 session.route?.takeIf { route ->
-                    config.synchronizedTransaction { captureLegacyAutoIdentity(config, route, allowAdopted = true) != null }
+                    !BuildConfig.ENTITY_FILTER_CENTRAL_ONLY && config.synchronizedTransaction { captureLegacyAutoIdentity(config, route, allowAdopted = true) != null }
                 }?.let { route ->
                     io.panelassistant.android.dashboard.EntityLearningRuntime.bindLegacyAutoIdentity(route, accepted, whileCurrent)
                 }
             },
             onFilterUnsupported = { session, accepted, whileCurrent ->
-                session.route?.let { route ->
+                if (!BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) session.route?.let { route ->
                     var resumeLocal = false
                     whileCurrent { resumeLocal = config.releaseUnsupportedLegacyAutoHold(route, accepted) }
                     if (resumeLocal) io.panelassistant.android.dashboard.EntityLearningRuntime.retryBootstrap()
                 }
             },
-            onConnection = { session, accepted ->
-                bindAcceptedHello(config, session.route, accepted, onBound = {
-                    scope.launch {
-                        if (teardownBoundary.isStopping) return@launch
-                        runCatching(retryPendingAdbReplacement).onFailure { error ->
-                            Log.w(TAG, "ADB replacement settlement retry failed", error)
+            onConnection = { session, accepted, whileCurrent ->
+                val resolved = if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) {
+                    kotlinx.coroutines.withTimeoutOrNull(10_000L) {
+                        resolveAcceptedFilterHome(config, session.route, accepted, whileCurrent) { home, current ->
+                            val route = session.route ?: return@resolveAcceptedFilterHome null
+                            val token = session.accessToken ?: return@resolveAcceptedFilterHome null
+                            try {
+                                var answer: EntityLearningProtocol.HomeDashboardResolution? = null
+                                withHaSocket(config, route.url, token, route) { request ->
+                                    answer = readHomeDashboardResolution({ command ->
+                                        check(current())
+                                        request(command)
+                                    }, home, checkNotNull(accepted.connection).userId)
+                                }
+                                answer
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                null
+                            }
                         }
                     }
-                })
+                } else null
+                bindAcceptedHello(
+                    config, session.route, accepted,
+                    resolvedFilterHome = resolved,
+                    whileFilterSessionCurrent = whileCurrent.takeIf { BuildConfig.ENTITY_FILTER_CENTRAL_ONLY },
+                    onBound = {
+                        scope.launch {
+                            if (teardownBoundary.isStopping) return@launch
+                            runCatching(retryPendingAdbReplacement).onFailure { error ->
+                                Log.w(TAG, "ADB replacement settlement retry failed", error)
+                            }
+                        }
+                    },
+                )
             },
             readdSetupProof = { route ->
                 config.synchronizedTransaction { config.managedReaddSetupProof().takeIf { sameBinding(config, route) } }

@@ -1,6 +1,7 @@
 package io.panelassistant.android.panelassistant
 
 import android.util.Log
+import io.panelassistant.android.BuildConfig
 import io.panelassistant.android.HaAuthOwner
 import io.panelassistant.android.HaConnectionRoute
 import io.panelassistant.android.HaConnectionRoutes
@@ -112,6 +113,8 @@ internal data class PanelAssistantTransportDemand(
     val identity: PanelAssistantHelloIdentity,
     val routeEpoch: Long = 0L,
     val notificationAudioEnabled: Boolean = false,
+    /** A newly selected dashboard needs an authenticated filter session scoped to it. */
+    val filterDashboard: String? = null,
 )
 
 /**
@@ -232,7 +235,8 @@ internal class PanelAssistantTransportOwner(
     private val addresses: () -> List<String> = { emptyList() },
     /** Fresh screen view and control readiness for each hello; null states nothing. */
     private val screenAccess: () -> JSONObject? = { null },
-    private val onConnection: (io.panelassistant.android.sensors.HaApiSession, PanelAssistantSession) -> Boolean = { _, _ -> true },
+    private val onConnection: suspend (HaApiSession, PanelAssistantSession, (() -> Unit) -> Unit) -> Boolean =
+        { _, _, _ -> true },
     private val checkPreferred: suspend () -> Boolean = { false },
     private val onTransportFailure: (HaConnectionRoute) -> Unit = {},
     private val isManagedRoute: (HaConnectionRoute) -> Boolean = { false },
@@ -258,8 +262,7 @@ internal class PanelAssistantTransportOwner(
     private val filterReporter: PanelAssistantFilterReporter? = null,
     /** Optional source-context binding for the same dormant evidence reporter. */
     private val filterLoads: PanelAssistantFilterLoadOwner? = null,
-    /** Dormant authority recovery; no production factory installs it by default. */
-    private val filterRecovery: PanelAssistantEntityFilterRecovery? = null,
+    filterRecovery: PanelAssistantEntityFilterRecovery? = null,
     /** Resamples captured renderer status after a successful entity-filter management reply send. */
     private val onFilterApplied: () -> Unit = {},
     /** Capture identity before learning a hello; release its document only after that grant opens. */
@@ -269,6 +272,9 @@ internal class PanelAssistantTransportOwner(
     /** Posts a renderer wake. The renderer re-reads the admitted grant when it handles the wake. */
     private val onFilterGrantChanged: () -> Unit = {},
 ) : AutoCloseable {
+    // Capability loss can return selection to the local analyzer only in builds that still have one.
+    private val filterRecovery = if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) null else filterRecovery
+
     init {
         require(filterLoads == null || filterLoads.reporter === filterReporter)
     }
@@ -543,7 +549,9 @@ internal class PanelAssistantTransportOwner(
                                         null
                                     }
                                 } else null
-                                if (generation.get() != run || !onConnection(session, accepted)) {
+                                val bound = generation.get() == run &&
+                                    onConnection(session, accepted) { write -> lifecycleCurrent(run, write) }
+                                if (!bound || generation.get() != run) {
                                     throw PanelAssistantProtocolException("Home Assistant connection owner changed")
                                 }
                                 // Release is outside this owner's lock, with the captured attempt checked at Config's write.

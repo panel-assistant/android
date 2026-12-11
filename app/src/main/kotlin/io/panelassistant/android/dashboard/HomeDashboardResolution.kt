@@ -116,9 +116,11 @@ private data class AuthenticatedHomeDashboardChoices(
 /** Read only the authenticated legal set shared by catalog display and renderer resolution. */
 private suspend fun readAuthenticatedHomeDashboardChoices(
     request: suspend (JSONObject) -> JSONObject,
+    expectedUserId: String? = null,
 ): AuthenticatedHomeDashboardChoices {
     val user = request(JSONObject().put("type", "auth/current_user")).optJSONObject("result")
         ?: error("Home Assistant current-user response missing result")
+    check(expectedUserId == null || user.optString("id") == expectedUserId) { "Home Assistant user changed" }
     val isAdmin = user.optBoolean("is_admin") || user.optBoolean("is_owner")
     // Render admission needs the complete authenticated set. Treat a rejected/failed panel list as an
     // unavailable catalog rather than misclassifying built-in defaults as out-of-list or reporting a
@@ -162,8 +164,9 @@ internal suspend fun readHomeDashboardCatalog(
 internal suspend fun readHomeDashboardResolution(
     request: suspend (JSONObject) -> JSONObject,
     homeDashboard: String,
+    expectedUserId: String? = null,
 ): EntityLearningProtocol.HomeDashboardResolution {
-    val choices = readAuthenticatedHomeDashboardChoices(request).items
+    val choices = readAuthenticatedHomeDashboardChoices(request, expectedUserId).items
     val explicit = EntityLearningProtocol.resolveHomeDashboard(
         homeDashboard, null, null, choices, allowFirstLegalFallback = false,
     )

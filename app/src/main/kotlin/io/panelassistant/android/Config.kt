@@ -1173,7 +1173,7 @@ class Config private constructor(
     /** Restore the exact owner-scoped preference state if the transactional SQLite evidence reset
      * fails. Identity fields are intentionally excluded: reset never owns or mutates the target. */
     internal fun restoreDashboardEntityEvidencePreferences(state: DashboardEntityBackupState): Boolean = synchronized(CONFIG_LOCK) {
-        if (dashboardEntityServerManaged) return false
+        if (localEntityFilterWritesBlocked) return false
         applyBatch { edit {
             putString("dashboard_entity_filter_ids", state.filterIds)
             putBoolean("dashboard_entity_filter_enabled", state.filterEnabled)
@@ -1698,7 +1698,7 @@ class Config private constructor(
      * Config setters. Direct HTTP uses this as its catalogue-wide persistence floor; specialized
      * setters still add their secondary-key and post-commit semantics in the same transaction. */
     internal fun setRaw(spec: SettingSpec, normalized: String) = synchronized(CONFIG_LOCK) {
-        check(!dashboardEntityServerManaged || spec.key !in LOCAL_ENTITY_FILTER_WRITE_KEYS) {
+        check(!localEntityFilterWritesBlocked || spec.key !in LOCAL_ENTITY_FILTER_WRITE_KEYS) {
             "entity filtering is managed in Panel Assistant"
         }
         val value = (SettingValue.validate(spec, normalized) as? Validation.Ok)?.normalized
@@ -1709,7 +1709,7 @@ class Config private constructor(
     /** Synchronously persist one validated registry value before a low-frequency live actuator is
      * acknowledged. Transient inputs and publish-only sensors have no durable configuration value. */
     internal fun commitRaw(spec: SettingSpec, normalized: String): Boolean = synchronized(CONFIG_LOCK) {
-        if (dashboardEntityServerManaged && spec.key in LOCAL_ENTITY_FILTER_WRITE_KEYS) return false
+        if (localEntityFilterWritesBlocked && spec.key in LOCAL_ENTITY_FILTER_WRITE_KEYS) return false
         if (spec.transient || spec.readOnly) return false
         val value = (SettingValue.validate(spec, normalized) as? Validation.Ok)?.normalized ?: return false
         val autoSleepChanged = spec.key == "auto_sleep" && boolPref("auto_sleep") != value.toBoolean()
@@ -1779,7 +1779,7 @@ class Config private constructor(
             val nextOrigin = nextUrl?.let(::canonicalHaOrigin)
             val releasesInstance = !clearsAll && nextUrl != null &&
                 (nextUrl.isBlank() || nextOrigin != null && nextOrigin != canonicalHaOrigin(haUrl))
-            if (!completeEntityRestore && !releasesInstance && dashboardEntityServerManaged &&
+            if (!completeEntityRestore && !releasesInstance && localEntityFilterWritesBlocked &&
                 (clearsAll || keys.any { it in LOCAL_ENTITY_FILTER_WRITE_KEYS })) return false
             publishDurably { writeTo(this) }
         }

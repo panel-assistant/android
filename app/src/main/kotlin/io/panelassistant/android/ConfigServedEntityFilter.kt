@@ -2,7 +2,9 @@ package io.panelassistant.android
 
 import android.content.SharedPreferences
 import io.panelassistant.android.Config.Companion.CONFIG_LOCK
+import io.panelassistant.android.dashboard.AutoScopeVerification
 import io.panelassistant.android.dashboard.EntityFilterProtocol
+import io.panelassistant.android.util.DashboardPath
 import java.util.Collections
 
 internal const val SERVED_FILTER_AUTHORITY_KEY = "dashboard_entity_filter_authority"
@@ -11,6 +13,19 @@ internal const val SERVED_FILTER_ORIGIN_KEY = "dashboard_entity_server_origin"
 internal const val SERVED_FILTER_WANTED_IDS_KEY = "dashboard_entity_server_wanted_ids"
 
 internal data class LegacyEntityAddPolicy(val autoStatic: Boolean, val autoRuntime: Boolean)
+private const val SERVED_FILTER_RELEASED_TARGET = "dashboard_entity_server_released_target"
+
+private fun Config.firstSetReleaseOwner(auto: Boolean): String =
+    (if (auto) "auto:" else "explicit:") + dashboardEntityTargetKey
+
+/** A typed release admitted the unfiltered renderer. An unresolved Auto route may open unfiltered
+ * on the same instance; a newly established root rechecks this marker before selecting a stream. */
+internal fun Config.releasedFirstSetFor(path: String): Boolean {
+    val auto = DashboardPath.followsAccountDefault(homeDashboard)
+    return dashboardEntityTargetKey.isNotBlank() && (path == dashboardEntityDashboardPath || auto && path.isEmpty()) &&
+        canonicalHaOrigin(haUrl) == dashboardEntityInstanceOrigin &&
+        prefs.getString(SERVED_FILTER_RELEASED_TARGET, "") == firstSetReleaseOwner(auto)
+}
 
 internal enum class ServedEntityFilterStatus {
     APPLIED,
@@ -63,10 +78,13 @@ internal fun Config.servedEntityFilterState(): ServedEntityFilterState? = synchr
 internal fun Config.canAcceptFirstServedEntityFilter(expectedTarget: String): Boolean = synchronized(CONFIG_LOCK) {
     val configuredPath = dashboardEntityScopePath(homeDashboard)
     expectedTarget.isNotBlank() && expectedTarget == dashboardEntityTargetKey &&
+        (!BuildConfig.ENTITY_FILTER_CENTRAL_ONLY || AutoScopeVerification.centralHomeVerified(this)) &&
         (configuredPath == "/" || configuredPath == dashboardEntityDashboardPath) &&
         dashboardEntityInstanceOrigin == canonicalHaOrigin(haUrl) &&
         dashboardEntityLearningEnabled && !dashboardEntityFilterEnabled &&
         !dashboardEntityLearningApplied && !dashboardEntityServerManaged &&
+        !(prefs.getString("dashboard_entity_applied_instance", "") == expectedTarget &&
+            prefs.getBoolean("dashboard_entity_learning_applied", false)) &&
         !(prefs.getString("dashboard_entity_filter_instance", "") == expectedTarget &&
             prefs.getBoolean("dashboard_entity_filter_enabled", false))
 }
@@ -108,7 +126,10 @@ internal fun Config.commitServedEntityFilter(
     if (old?.wantedIds == wanted) {
         return ServedEntityFilterResult(ServedEntityFilterStatus.APPLIED, pending = old.pending)
     }
-    val embodied = if (current != null && wanted != current && (defer || current.toHashSet().containsAll(wanted))) {
+    // On the first strict handover the server has projected the old baseline for its current user.
+    // A removal can be a permission withdrawal; do not carry the old IDs into new server authority.
+    val canDefer = !BuildConfig.ENTITY_FILTER_CENTRAL_ONLY || old != null
+    val embodied = if (canDefer && current != null && wanted != current && (defer || current.toHashSet().containsAll(wanted))) {
         current
     } else wanted
     if (!admit()) return ServedEntityFilterResult(ServedEntityFilterStatus.EXPIRED)
@@ -119,6 +140,7 @@ internal fun Config.commitServedEntityFilter(
     val changed = applyBatch { edit {
         remove(LEGACY_AUTO_HOLD_KEY)
         remove(LEGACY_AUTO_RECOVERY_KEY)
+        remove(SERVED_FILTER_RELEASED_TARGET)
         putString(SERVED_FILTER_AUTHORITY_KEY, "server")
         putString(SERVED_FILTER_INSTANCE_KEY, expectedInstance)
         putString(SERVED_FILTER_ORIGIN_KEY, dashboardEntityInstanceOrigin)
@@ -161,7 +183,7 @@ internal fun Config.commitPendingServedEntityFilter(
     ServedEntityFilterResult(ServedEntityFilterStatus.APPLIED, changed = true, streamChanged = true)
 }
 
-/** Release uses the last accepted set as the local analyzer's baseline, including deferred removals. */
+/** Ordinary builds resume from the accepted baseline. With no local selector, release opens the stream. */
 internal fun Config.releaseServedEntityFilter(
     expectedInstance: String,
     expectedOrigin: String? = null,
@@ -177,9 +199,19 @@ internal fun Config.releaseServedEntityFilter(
     if (!admit()) return ServedEntityFilterResult(ServedEntityFilterStatus.EXPIRED)
     if (!applyBatch { edit {
         stageServedFilterSubscription(this, state.wantedIds)
+        if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) {
+            putBoolean("dashboard_entity_filter_enabled", false)
+            putBoolean("dashboard_entity_learning_applied", false)
+        }
         clearServedEntityFilter(this)
+        if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) {
+            putString(SERVED_FILTER_RELEASED_TARGET, firstSetReleaseOwner(DashboardPath.followsAccountDefault(homeDashboard)))
+        }
     } }) return ServedEntityFilterResult(ServedEntityFilterStatus.PERSIST_FAILED, pending = state.pending)
-    ServedEntityFilterResult(ServedEntityFilterStatus.APPLIED, changed = true, streamChanged = state.pending)
+    ServedEntityFilterResult(
+        ServedEntityFilterStatus.APPLIED, changed = true,
+        streamChanged = BuildConfig.ENTITY_FILTER_CENTRAL_ONLY || state.pending,
+    )
 }
 
 private fun Config.currentServedInstance(expected: String, expectedOrigin: String? = null): Boolean =
@@ -197,7 +229,7 @@ private fun Config.stageServedFilterSubscription(editor: SharedPreferences.Edito
 }
 
 internal fun clearServedEntityFilter(editor: SharedPreferences.Editor) {
-    editor.remove(LEGACY_AUTO_HOLD_KEY).remove(SERVED_FILTER_AUTHORITY_KEY)
+    editor.remove(LEGACY_AUTO_HOLD_KEY).remove(SERVED_FILTER_RELEASED_TARGET).remove(SERVED_FILTER_AUTHORITY_KEY)
         .remove(SERVED_FILTER_INSTANCE_KEY)
         .remove(SERVED_FILTER_ORIGIN_KEY)
         .remove(SERVED_FILTER_WANTED_IDS_KEY)
@@ -209,4 +241,5 @@ internal val LOCAL_ENTITY_FILTER_WRITE_KEYS = setOf(
     "dashboard_entity_overrides", "dashboard_entity_override_instance", "dashboard_entity_auto_static",
     "dashboard_entity_auto_runtime", Config.DASHBOARD_ENTITY_INITIAL_ACTIVATION_PENDING_KEY,
     SERVED_FILTER_AUTHORITY_KEY, SERVED_FILTER_INSTANCE_KEY, SERVED_FILTER_ORIGIN_KEY, SERVED_FILTER_WANTED_IDS_KEY,
+    SERVED_FILTER_RELEASED_TARGET,
 )

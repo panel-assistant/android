@@ -48,9 +48,10 @@ class EntityObserverHostSourceTest {
         return DashboardFrontendBridge(DashboardRendererRig.allocate(Handler::class.java), scope, host, factory)
     }
 
-    @Test fun defaultAndUnavailableFactoriesKeepTheExactLegacySourceWithoutAssetReads() {
+    @Test fun absentOrUnavailableObserverKeepsLegacyFallbackOnlyWhenThatBuildAllowsIt() {
         val config = Config(fakePreferences(mapOf("ha_url" to "https://ha.example", "dashboard_entity_learning" to true)).instance)
-        val expected = EntityLearningProtocol.documentStartScript(config.haEffectiveUrl, origins, false)
+        val expected = if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) null
+            else EntityLearningProtocol.documentStartScript(config.haEffectiveUrl, origins, false)
         for (factory in listOf<((EntityFilterTelemetry.Lease?) -> EntityObserverDocumentBridge?)?>(
             null,
             { captured -> assertNull(captured); null },

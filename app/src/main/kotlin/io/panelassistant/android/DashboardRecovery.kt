@@ -284,7 +284,7 @@ internal fun entityFilterQuestionPending(
     entityFilterAnswered: Boolean,
     setupEverCompleted: Boolean = false,
     entityFilterEnabled: Boolean = false,
-): Boolean = builtinRenderer &&
+): Boolean = !BuildConfig.ENTITY_FILTER_CENTRAL_ONLY && builtinRenderer &&
     // The filter being ON is self-evident proof the question is moot: it cannot be true on a fresh panel
     // (the setting defaults off) and it is true on every panel that has ever been through this. Derived at
     // the moment of the check rather than trusted from a flag written once at startup — which is what failed.
@@ -310,15 +310,21 @@ internal fun entityFilterQuestionPending(
  * of "Use this dashboard": the rest of that step's answers never reached the panel and setup stopped half-way,
  * with the filter on and the question unanswered (bench Shelly X2i, 2026-11-09 and 2026-11-11).
  */
-internal fun setupQuestionHoldsRenderer(config: Config): Boolean = entityFilterQuestionPending(
-    builtinRenderer = true,
-    haUrl = config.haUrl,
-    haToken = config.haToken,
-    haRefreshToken = config.haRefreshToken,
-    entityFilterAnswered = config.setupEntityFilterAnswered,
-    setupEverCompleted = config.setupEverCompleted,
-    entityFilterEnabled = config.dashboardEntityLearningEnabled,
-)
+internal fun setupQuestionHoldsRenderer(config: Config, haUrl: String = config.haUrl): Boolean {
+    if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) {
+        return !config.setupEverCompleted && !config.setupHomeDashboardChosen &&
+            haUrl.isNotBlank() && (config.haToken.isNotBlank() || config.haRefreshToken.isNotBlank())
+    }
+    return entityFilterQuestionPending(
+        builtinRenderer = true,
+        haUrl = haUrl,
+        haToken = config.haToken,
+        haRefreshToken = config.haRefreshToken,
+        entityFilterAnswered = config.setupEntityFilterAnswered,
+        setupEverCompleted = config.setupEverCompleted,
+        entityFilterEnabled = config.dashboardEntityLearningEnabled,
+    )
+}
 
 /**
  * Exact document origins that may inherit panel startup scripts. This mirrors [dashboardNavigationAllowed]:

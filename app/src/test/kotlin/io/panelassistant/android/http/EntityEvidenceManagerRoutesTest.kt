@@ -99,6 +99,15 @@ class EntityEvidenceManagerRoutesTest {
             application { h.mount(this) }
             h.openCatalog(firstSet = true)
             val settings = h.settings()
+            if (io.panelassistant.android.BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) {
+                h.useConfigDatabaseWithColdLearner()
+                startApplication()
+                val beforeScreen = h.managedEvidence(JSONObject().put("first_set", true))
+                assertEquals(beforeScreen.second.toString(), 200, beforeScreen.first)
+                assertEquals("unfiltered", (beforeScreen.second as JSONObject).getString("stream"))
+                h.resetReads()
+                h.showRendererHold()
+            }
             val response = client.get("$PATH?first_set=true")
             assertEquals(HttpStatusCode.OK, response.status)
             val body = JSONObject(response.bodyAsText())
@@ -176,7 +185,9 @@ class EntityEvidenceManagerRoutesTest {
                 h.setSettings(first + settings)
                 val response = client.get("$PATH?first_set=true")
                 assertEquals(case, HttpStatusCode.OK, response.status)
-                assertUnavailable(JSONObject(response.bodyAsText()), "first_set_unavailable")
+                val body = JSONObject(response.bodyAsText())
+                assertFalse(case, body.getBoolean("available"))
+                assertUnavailable(body, "first_set_unavailable")
             }
             assertTrue(h.queries.isEmpty())
             h.assertNoInitializationOpeningOrWrites()
@@ -451,7 +462,34 @@ class EntityEvidenceManagerRoutesTest {
                 reply.javaClass.getMethod("getResult").invoke(reply)
         }
 
+        private var renderer: Any? = null
+
+        /** Config has opened ha-paneld.db, but the disabled learner's own pool has never opened it. */
+        fun useConfigDatabaseWithColdLearner() {
+            val context = field(fixture!!, "context") as Context
+            val process = unsafe.allocateInstance(loader.loadClass("io.panelassistant.android.persistence.AppState\$ProcessState"))
+            setField(process, "helper", requireNotNull(store))
+            val state = loader.loadClass("io.panelassistant.android.persistence.AppState")
+            val cache = state.getDeclaredField("processes").apply { isAccessible = true }.get(null)
+            val factory: () -> Any = { process }
+            cache.javaClass.methods.single { it.name == "getOrCreate" }.invoke(cache, context.packageName, factory)
+            val cold = unsafe.allocateInstance(loader.loadClass(STORE))
+            setField(cold, "appContext", context)
+            setField(manager!!, "store", cold)
+        }
+
+        fun showRendererHold() {
+            val type = loader.loadClass("io.panelassistant.android.EntityHoldRig")
+            val rig = type.constructors.single { it.parameterCount == 4 }.newInstance(field(fixture!!, "config"), true, 0L, false)
+            renderer = rig
+            type.getMethod("start").invoke(rig)
+        }
+
         fun releaseRendererHold() {
+            renderer?.let { rig ->
+                rig.javaClass.getMethod("advance", Long::class.javaPrimitiveType).invoke(rig, 90_000L)
+                return
+            }
             val hold = loader.loadClass("io.panelassistant.android.dashboard.RendererEntityHold")
             hold.getMethod("release", String::class.java, Long::class.javaPrimitiveType, String::class.java)
                 .invoke(hold.getField("INSTANCE").get(null), "entity_bootstrap", 90_001L, "")
@@ -713,6 +751,7 @@ class EntityEvidenceManagerRoutesTest {
         }
 
         override fun close() {
+            (renderer as? AutoCloseable)?.close()
             var failure: Throwable? = null
             fun cleanup(block: () -> Unit) {
                 try { block() } catch (next: Throwable) {

@@ -443,7 +443,8 @@ internal fun serviceConfigurationListener(
     voiceSettingsChanged: () -> Unit,
 ): android.content.SharedPreferences.OnSharedPreferenceChangeListener =
     android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == HaConnectionRoutes.EPOCH_KEY || key == SETUP_EVER_COMPLETED_PREF || key == PANEL_NOTIFICATIONS_KEY) {
+        if (key == HaConnectionRoutes.EPOCH_KEY || key == SETUP_EVER_COMPLETED_PREF || key == PANEL_NOTIFICATIONS_KEY ||
+            (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY && (key == "home_dashboard" || key == "dashboard_launch_path"))) {
             reconfigure(setOf(key))
         }
         // Wake clips read their end time as frames arrive; changing it never rearms the listener, but binds it to the

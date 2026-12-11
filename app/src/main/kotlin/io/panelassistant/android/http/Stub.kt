@@ -1,5 +1,6 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.BuildConfig
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.decodeURLPart
@@ -49,8 +50,8 @@ internal object StubEndpoints {
     /** The rendered pages and the `page.<name>` each one answers. */
     val PAGES: Map<String, String> = linkedMapOf(
         "/" to "info", "/configure" to "configure", "/setup" to "setup",
-        "/install" to "install", "/entities" to "entities", "/logs" to "logs",
-    )
+        "/install" to "install", "/logs" to "logs",
+    ).apply { if (!BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) put("/entities", "entities") }
     val HEALTH = listOf("/health", "/api/v1/health")
     val DIAG = listOf("/diag", "/api/v1/diag")
     const val UI = "/ui"
@@ -98,7 +99,7 @@ internal object StubEndpoints {
     /** Whether [rawPath] is gone: a step-1 retirement, or the local entity editor while the server manages it. */
     fun gone(rawPath: String, localEntityEditsBlocked: () -> Boolean = { false }): Boolean {
         val path = normalize(rawPath)
-        return (path == "/entities" && localEntityEditsBlocked()) || path in RETIRED
+        return (path == "/entities" && (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY || localEntityEditsBlocked())) || path in RETIRED
     }
 
     private fun matches(template: String, path: String): Boolean {

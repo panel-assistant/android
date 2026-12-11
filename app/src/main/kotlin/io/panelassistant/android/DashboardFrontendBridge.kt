@@ -379,7 +379,7 @@ internal class DashboardFrontendBridge(
     /** One selected initial document replaces the legacy learner; it never installs both. */
     fun legacyEntityLearningScript(config: Config, origins: Collection<String>, featureCostsEnabled: Boolean): String? {
         if (!config.dashboardEntityLearningEnabled || observerDocument?.let { it.v2 === v2BridgeDocument } == true) return null
-        if (config.dashboardEntityServerManaged) return null
+        if (config.localEntityFilterWritesBlocked) return null
         return EntityLearningProtocol.documentStartScript(config.haEffectiveUrl, origins, featureCostsEnabled)
     }
 

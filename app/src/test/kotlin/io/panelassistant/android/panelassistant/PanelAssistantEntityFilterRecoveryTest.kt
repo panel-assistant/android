@@ -1,5 +1,6 @@
 package io.panelassistant.android.panelassistant
 
+import io.panelassistant.android.BuildConfig
 import io.panelassistant.android.Config
 import io.panelassistant.android.HaAuthOwner
 import io.panelassistant.android.ServedEntityFilterResult
@@ -8,6 +9,7 @@ import io.panelassistant.android.commitDashboardEntitySubscription
 import io.panelassistant.android.commitServedEntityFilter
 import io.panelassistant.android.dashboard.EntityFilterProtocol
 import io.panelassistant.android.dashboardEntityFilterIds
+import io.panelassistant.android.dashboardEntityTargetKey
 import io.panelassistant.android.fakePreferences
 import io.panelassistant.android.prepareDashboardEntityInstance
 import io.panelassistant.android.releaseServedEntityFilter
@@ -50,8 +52,9 @@ class PanelAssistantEntityFilterRecoveryTest {
             owner.replaceDemand(DEMAND)
             runCurrent()
 
-            assertEquals(before, fixture.config.dashboardEntityBackupState())
-            assertNotNull(fixture.config.servedEntityFilterState())
+            val reloaded = Config(fixture.preferences.instance)
+            assertEquals(before, reloaded.dashboardEntityBackupState())
+            assertNotNull(reloaded.servedEntityFilterState())
             assertEquals(PanelAssistantTransportPhase.CONNECTED, owner.status.phase)
             assertFalse(socket.closed)
         } finally { owner.close(); runCurrent() }
@@ -99,18 +102,21 @@ class PanelAssistantEntityFilterRecoveryTest {
         } finally { owner.close(); runCurrent() }
     }
 
-    @Test fun positiveUnknownAnswersReachTheBoundaryThroughTheActualTransport() = runTest {
+    @Test fun positiveUnknownAnswersUseThePackagedRecoveryPolicyAtTheBoundary() = runTest {
         val fixture = Fixture()
-        val owner = owner(fixture, listOf(Socket(code = "unknown_command"), Socket(code = "unknown_command")))
+        val first = Socket(code = "unknown_command")
+        val second = Socket(code = "unknown_command")
+        val owner = owner(fixture, listOf(first, second))
         try {
             owner.replaceDemand(DEMAND)
             runCurrent()
+            assertEquals(1, first.helloCount)
             assertTrue(fixture.config.servedEntityFilterState() != null)
             fixture.clock.set(DAY)
             advanceTimeBy(1_001)
             runCurrent()
-            assertNull(fixture.config.servedEntityFilterState())
-            assertEquals(WANTED, fixture.config.dashboardEntityFilterIds)
+            assertEquals(1, second.helloCount)
+            fixture.assertAfterRecoverySignal()
         } finally { owner.close(); runCurrent() }
     }
 
@@ -156,7 +162,7 @@ class PanelAssistantEntityFilterRecoveryTest {
         fixture.clock.incrementAndGet()
         assertEquals(ServedEntityFilterStatus.APPLIED, fixture.unknown()?.status)
         assertNull(fixture.config.servedEntityFilterState())
-        assertEquals(WANTED, fixture.config.dashboardEntityFilterIds)
+        assertEquals(if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) emptyList() else WANTED, fixture.config.dashboardEntityFilterIds)
     }
 
     @Test fun failureAndOffPausesPreserveOnlyPreviouslyAnsweredRunningCredit() {
@@ -247,13 +253,16 @@ class PanelAssistantEntityFilterRecoveryTest {
         fixture.recovery.refused(old, "unknown_command")
         assertTrue(fixture.config.setHaConnection(OTHER_ORIGIN, ""))
         assertEquals("other-instance", fixture.config.prepareDashboardEntityInstance(OTHER_ORIGIN, "/office", "other-instance"))
-        assertTrue(fixture.config.commitDashboardEntitySubscription(true, listOf("sensor.other"), applied = true))
-        assertEquals(listOf("sensor.other"), fixture.config.dashboardEntityFilterIds)
+        val localIds = listOf("sensor.other")
+        assertEquals(!BuildConfig.ENTITY_FILTER_CENTRAL_ONLY,
+            fixture.config.commitDashboardEntitySubscription(true, localIds, applied = true))
+        val expectedIds = if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) emptyList() else localIds
+        assertEquals(expectedIds, fixture.config.dashboardEntityFilterIds)
         val replacement = fixture.config.dashboardEntityBackupState()
         fixture.clock.set(DAY)
         assertEquals(ServedEntityFilterStatus.STALE_INSTANCE, fixture.recovery.refused(old, "unknown_command")?.status)
         assertEquals(replacement, fixture.config.dashboardEntityBackupState())
-        assertEquals(listOf("sensor.other"), fixture.config.dashboardEntityFilterIds)
+        assertEquals(expectedIds, fixture.config.dashboardEntityFilterIds)
         assertNull(fixture.config.servedEntityFilterState())
     }
 
@@ -282,8 +291,25 @@ class PanelAssistantEntityFilterRecoveryTest {
 
         init {
             assertEquals(INSTANCE, config.prepareDashboardEntityInstance(ORIGIN, "/office", INSTANCE))
-            assertTrue(config.commitDashboardEntitySubscription(true, IDS, applied = true))
-            assertEquals(ServedEntityFilterStatus.APPLIED, config.commitServedEntityFilter(INSTANCE, WANTED, EntityFilterProtocol.hash(WANTED)).status)
+            assertEquals(ServedEntityFilterStatus.APPLIED,
+                config.commitServedEntityFilter(INSTANCE, IDS, EntityFilterProtocol.hash(IDS),
+                    expectedFirstTarget = config.dashboardEntityTargetKey).status)
+            val narrowed = config.commitServedEntityFilter(INSTANCE, WANTED, EntityFilterProtocol.hash(WANTED))
+            assertEquals(ServedEntityFilterStatus.APPLIED, narrowed.status)
+            assertTrue(narrowed.pending)
+        }
+
+        fun assertAfterRecoverySignal() {
+            val reloaded = Config(preferences.instance)
+            val stored = reloaded.servedEntityFilterState()
+            if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) {
+                assertEquals(IDS, stored?.embodiedIds)
+                assertEquals(WANTED, stored?.wantedIds)
+                assertEquals(IDS, reloaded.dashboardEntityFilterIds)
+            } else {
+                assertNull(stored)
+                assertEquals(WANTED, reloaded.dashboardEntityFilterIds)
+            }
         }
 
         fun attempt() = requireNotNull(recovery.capture(ORIGIN) { true })
@@ -306,16 +332,19 @@ class PanelAssistantEntityFilterRecoveryTest {
             },
             workerDispatcher = StandardTestDispatcher(testScheduler), monotonicMillis = fixture.clock::get,
             jitter = { 0 }, backoffBaseMs = 1_000, slowRetryMs = 1_000, warmupWindowMs = 0,
-            log = {}, observeForHello = { true }, onConnection = { _, _ -> onConnection() },
+            log = {}, observeForHello = { true }, onConnection = { _, _, _ -> onConnection() },
             filterReporter = PanelAssistantFilterReporter(), filterRecovery = recovery)
     }
 
     private class Socket(private val granted: Boolean = false, private val code: String? = null) : PanelAssistantTransportConnection {
         val incoming = Channel<String>(Channel.UNLIMITED)
         var closed = false
+        var helloCount = 0
+            private set
         override suspend fun send(text: String) {
             val frame = JSONObject(text)
             if (frame.getString("type") == "panel_assistant/hello") {
+                helloCount++
                 val reply = JSONObject().put("id", frame.getLong("id")).put("type", "result").put("success", code == null)
                 if (code != null) reply.put("error", JSONObject().put("code", code))
                 else reply.put("result", JSONObject().put("protocol", 5).put("session", "session")
