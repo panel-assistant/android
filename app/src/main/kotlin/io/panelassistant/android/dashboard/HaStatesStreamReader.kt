@@ -58,7 +58,7 @@ internal fun readHaStates(
     onProgress: (Int) -> Unit = {},
 ): List<EntityCatalogStore.StateRow> {
     val bounded = DeadlineBoundedInputStream(input, limits.maxBytes, limits.deadlineMs, nanoTime)
-    return StreamingJsonReader(InputStreamReader(bounded, Charsets.UTF_8)).use { reader ->
+    return StreamingJsonReader(InputStreamReader(bounded, Charsets.UTF_8).buffered(READER_BUFFER_CHARS)).use { reader ->
         reader.readStateRows(limits, onProgress).also { reader.requireEndDocument() }
     }
 }
@@ -80,7 +80,7 @@ internal fun readHaStatesReply(
     onProgress: (Int) -> Unit = {},
 ): List<EntityCatalogStore.StateRow>? {
     val bounded = DeadlineBoundedInputStream(input, limits.maxBytes, limits.deadlineMs, nanoTime)
-    return StreamingJsonReader(InputStreamReader(bounded, Charsets.UTF_8)).use { reader ->
+    return StreamingJsonReader(InputStreamReader(bounded, Charsets.UTF_8).buffered(READER_BUFFER_CHARS)).use { reader ->
         var id: String? = null
         var type = ""
         var success: Boolean? = null
@@ -128,6 +128,9 @@ internal fun readHaStatesReply(
 }
 
 private const val MAX_REPLY_SCALAR_CHARS = 64
+
+/** InputStreamReader.read() allocates per character; the reader pulls one character at a time. */
+private const val READER_BUFFER_CHARS = 8 * 1024
 private const val MAX_REPLY_ERROR_CHARS = 300
 
 private fun StreamingJsonReader.readStateRows(

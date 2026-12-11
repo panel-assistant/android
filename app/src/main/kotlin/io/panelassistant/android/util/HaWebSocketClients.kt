@@ -178,28 +178,7 @@ internal object HaWebSocketClients {
         install(WebSockets)
         engine {
             config {
-                followRedirects(false)
-                followSslRedirects(false)
-                connectTimeout(routeConnectTimeoutMs, TimeUnit.MILLISECONDS)
-                // Default-on in OkHttp 5; pinned so a future engine bump cannot silently drop the
-                // concurrent-family race this lane exists to provide.
-                fastFallback(true)
-                dns(
-                    if (resolver == null) {
-                        FamilyPlannedDns(
-                            preferIpv4 = preferIpv4,
-                            ipv4Only = ipv4Only,
-                            onResolved = resolvedFamilies?.let { it::remember },
-                        )
-                    } else {
-                        FamilyPlannedDns(
-                            preferIpv4 = preferIpv4,
-                            ipv4Only = ipv4Only,
-                            onResolved = resolvedFamilies?.let { it::remember },
-                            systemLookup = resolver,
-                        )
-                    },
-                )
+                routePlanned(preferIpv4, ipv4Only, routeConnectTimeoutMs, resolver, resolvedFamilies?.let { it::remember })
                 if (tls != null) sslSocketFactory(tls.socketFactory, tls.trustManager)
                 if (routeTracker != null && resolvedFamilies != null) {
                     socketFactory(RouteTrackingSocketFactory(routeTracker, resolvedFamilies))
@@ -209,6 +188,43 @@ internal object HaWebSocketClients {
         }
         if (routeTracker != null) client.attributes.put(routeTrackerKey, routeTracker)
         return client
+    }
+
+    /**
+     * The OkHttp client a raw, streamed Home Assistant socket uses ([io.panelassistant.android.dashboard]'s
+     * states read): the same route planning as [client], with no Ktor session to buffer whole messages.
+     */
+    fun okHttpClient(
+        preferIpv4: Boolean = false,
+        ipv4Only: Boolean = false,
+        readTimeoutMs: Long,
+    ): okhttp3.OkHttpClient = okhttp3.OkHttpClient.Builder()
+        .routePlanned(preferIpv4, ipv4Only, ROUTE_CONNECT_TIMEOUT_MS, null, null)
+        .readTimeout(readTimeoutMs, TimeUnit.MILLISECONDS)
+        .writeTimeout(readTimeoutMs, TimeUnit.MILLISECONDS)
+        .build()
+
+    /** Redirects off, the bounded route attempt, the family race and the address-family policy: one definition. */
+    private fun okhttp3.OkHttpClient.Builder.routePlanned(
+        preferIpv4: Boolean,
+        ipv4Only: Boolean,
+        routeConnectTimeoutMs: Long,
+        resolver: ((String) -> List<InetAddress>)?,
+        onResolved: ((List<InetAddress>, List<InetAddress>) -> Unit)?,
+    ): okhttp3.OkHttpClient.Builder = apply {
+        followRedirects(false)
+        followSslRedirects(false)
+        connectTimeout(routeConnectTimeoutMs, TimeUnit.MILLISECONDS)
+        // Default-on in OkHttp 5; pinned so a future engine bump cannot silently drop the
+        // concurrent-family race this lane exists to provide.
+        fastFallback(true)
+        dns(
+            if (resolver == null) {
+                FamilyPlannedDns(preferIpv4 = preferIpv4, ipv4Only = ipv4Only, onResolved = onResolved)
+            } else {
+                FamilyPlannedDns(preferIpv4 = preferIpv4, ipv4Only = ipv4Only, onResolved = onResolved, systemLookup = resolver)
+            },
+        )
     }
 
     /**

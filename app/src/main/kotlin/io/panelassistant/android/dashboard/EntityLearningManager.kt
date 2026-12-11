@@ -56,6 +56,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -117,7 +119,7 @@ class EntityLearningManager(
     @Volatile private var scanCounting = false
     /** Set by the last committed scan when Home Assistant's `/api/states` failed and the catalogue came over
      *  the WebSocket instead; shown on the Entities page so the owner can find the fault in Home Assistant. */
-    @Volatile private var statesNotice: String? = null
+    private val statesNotice = StatesNoticeSlot()
     @Volatile private var scanCountedRows = -1
     @Volatile private var scanGeneration = 0L
 
@@ -644,7 +646,7 @@ class EntityLearningManager(
             scanCost.close()
         }
         val expanded = expandTargets(snapshot.baseUrl, snapshot.authToken, scan.targets, checkNotNull(snapshot.route))
-        val catalogIds = states.asSequence().map { it.entityId.lowercase() }.toHashSet()
+        val catalogIds = catalogIdsForScan(fetched) { store.currentEntityIds(snapshot.instanceKey) }
         val friendlyNames = states.asSequence().filter { it.friendlyName.isNotBlank() }
             .associate { it.entityId.lowercase() to it.friendlyName }
         val lint = DashboardConfigurationLint.analyze(
@@ -725,12 +727,14 @@ class EntityLearningManager(
                     now = now,
                     issues = effectiveIssues,
                     defaultIgnoredFingerprints = defaultIgnoredFingerprints,
+                    complete = fetched.complete,
                 )
             },
             applyStoredOverrides = {
                 applyStoredOverrides(snapshot.instanceKey, snapshot.dashboardPath, snapshot.overrides)
             },
             publishDiagnostics = {
+                statesNotice.publish(snapshot.instanceKey, snapshot.dashboardPath, fetched.restFailure)
                 bootstrapBlockingIssues = effectiveIssues.count { it.optBoolean("blocking", false) }
                 dynamicExpressionsJson = encodeDynamicExpressions(scan.dynamicExpressions)
             },
@@ -745,8 +749,6 @@ class EntityLearningManager(
         // review round: `commitSync` above advances `missing_streak` for every entity absent from this
         // scan, and `desiredIds` excludes rows that reach three. A candidate measured before the commit
         // can therefore be larger than the one the apply installs, or empty where it looked sufficient.
-        // The catalogue is committed: say now, before any early return, how it was read.
-        statesNotice = fetched.restFailure?.let(::statesFallbackNotice)
         if (effectiveBlocking && !recoverUpgradeFilter(snapshot, rawIssues, now)) return@withContext
         val active = desiredIds(
             now, snapshot.instanceKey, snapshot.dashboardPath,
@@ -1164,7 +1166,7 @@ class EntityLearningManager(
                 .put("stream_entity_count", when { held -> 0; filtered && !released -> filterIds.size; else -> s.catalogCount })
                 .put("stream_filter_hash", if (filtered && !released) EntityFilterProtocol.hash(filterIds) else "")
                 .put("unresolved_count", s.unresolvedCount)
-                .put("error", s.error).put("states_notice", statesNotice ?: JSONObject.NULL).put("db_bytes", s.dbBytes).put("sync_running", syncJob?.isActive == true)
+                .put("error", s.error).put("states_notice", statesNotice.textFor(currentInstance, currentPath) ?: JSONObject.NULL).put("db_bytes", s.dbBytes).put("sync_running", syncJob?.isActive == true)
                 .toString()
         } catch (error: Exception) {
             span.outcome(FeatureCostOutcome.FAILURE)
@@ -1831,31 +1833,7 @@ internal suspend fun withHaSocket(
     token: String,
     route: HaConnectionRoute,
     block: suspend (suspend (JSONObject) -> JSONObject) -> Unit,
-) = withAuthenticatedHaSocket(config, base, token, route) {
-    var id = 0
-    suspend fun request(command: JSONObject): JSONObject = withEntityLearningDeadline(WS_REQUEST_TIMEOUT_MS) {
-        requireCurrentHaRoute(config, base, token, route)
-        val current = ++id; command.put("id", current); send(Frame.Text(command.toString()))
-        repeat(MAX_RESPONSE_FRAMES) {
-            val frame = incoming.receive() as? Frame.Text ?: return@repeat
-            val obj = JSONObject(frame.readText())
-            if (obj.optInt("id") == current && obj.optString("type") == "result") {
-                require(obj.optBoolean("success")) { obj.optJSONObject("error")?.optString("message") ?: "HA command failed" }
-                return@withEntityLearningDeadline obj
-            }
-        }
-        error("Home Assistant command exceeded response frame limit")
-    }
-    block(::request)
-}
-
-private suspend fun <T> withAuthenticatedHaSocket(
-    config: Config,
-    base: String,
-    token: String,
-    route: HaConnectionRoute,
-    block: suspend io.ktor.client.plugins.websocket.DefaultClientWebSocketSession.() -> T,
-): T {
+) {
     requireCurrentHaRoute(config, base, token, route)
     check(HaConnectionRoutes.verify(config, route)) { "Home Assistant instance unavailable" }
     val ws = EntityFilterProtocol.upstreamWebSocketUrl(base)
@@ -1868,7 +1846,7 @@ private suspend fun <T> withAuthenticatedHaSocket(
     try {
         val activeSession = withEntityLearningDeadline(WS_CONNECT_TIMEOUT_MS) { HaWebSocketClients.open(client, ws, MAX_WS_FRAME) }
         session = activeSession
-        return withEntityLearningDeadline(WS_SOCKET_TIMEOUT_MS) {
+        withEntityLearningDeadline(WS_SOCKET_TIMEOUT_MS) {
             with(activeSession) {
                 withEntityLearningDeadline(WS_AUTH_TIMEOUT_MS) {
                     (incoming.receive() as? Frame.Text)?.readText()
@@ -1877,7 +1855,21 @@ private suspend fun <T> withAuthenticatedHaSocket(
                     val auth = (incoming.receive() as? Frame.Text)?.readText().orEmpty()
                     require(auth.contains("\"type\":\"auth_ok\"")) { "Home Assistant WebSocket authentication failed" }
                 }
-                block()
+                var id = 0
+                suspend fun request(command: JSONObject): JSONObject = withEntityLearningDeadline(WS_REQUEST_TIMEOUT_MS) {
+                    requireCurrentHaRoute(config, base, token, route)
+                    val current = ++id; command.put("id", current); send(Frame.Text(command.toString()))
+                    repeat(MAX_RESPONSE_FRAMES) {
+                        val frame = incoming.receive() as? Frame.Text ?: return@repeat
+                        val obj = JSONObject(frame.readText())
+                        if (obj.optInt("id") == current && obj.optString("type") == "result") {
+                            require(obj.optBoolean("success")) { obj.optJSONObject("error")?.optString("message") ?: "HA command failed" }
+                            return@withEntityLearningDeadline obj
+                        }
+                    }
+                    error("Home Assistant command exceeded response frame limit")
+                }
+                block(::request)
             }
         }
     } finally {
@@ -1896,7 +1888,10 @@ internal class HaCatalogStates(
     val rows: List<EntityCatalogStore.StateRow>,
     val bytes: Long,
     val restFailure: HaStatesHttpFailure? = null,
-)
+) {
+    /** `/api/states` lists every visible state; the WebSocket fallback may have left some out. */
+    val complete: Boolean get() = restFailure == null
+}
 
 /**
  * Read every visible state for the entity catalogue. `GET /api/states` streams and is tried first. Home Assistant
@@ -1922,7 +1917,10 @@ internal suspend fun fetchHaCatalogStates(
     }
     Log.w("EntityLearning", "${restFailure.message}; reading the entity catalogue over the WebSocket instead")
     return try {
-        fetchHaStatesOverSocket(config, base, token, route, limits, onReadStart, onProgress)
+        fetchHaStatesOverSocket(config, base, token, route, limits, onReadStart, onProgress).also {
+            // An empty list cannot be the catalogue; keep Home Assistant's own failure in the error.
+            check(it.rows.isNotEmpty()) { "get_states returned no states" }
+        }
     } catch (failure: CancellationException) {
         throw failure
     } catch (failure: EntityLearningRouteChanged) {
@@ -1972,9 +1970,11 @@ private suspend fun fetchHaStatesOverRest(
     }
 }
 
-/** `get_states` over an authenticated socket. Home Assistant sends the whole list as one frame, so the frame's
- *  bytes are held once (bounded by [MAX_WS_FRAME]) and the same streaming projection as `/api/states` runs over
- *  them: no String copy of the frame and no JSON tree of the attributes. */
+/**
+ * `get_states` over a socket whose messages are streamed ([HaStreamedSocket]): Home Assistant sends the whole list
+ * as one message, and it flows through the same streaming projection and byte limit as `/api/states`, so no copy
+ * of it is ever held. The same route and credential checks as every other socket apply before the token leaves.
+ */
 private suspend fun fetchHaStatesOverSocket(
     config: Config,
     base: String,
@@ -1983,21 +1983,75 @@ private suspend fun fetchHaStatesOverSocket(
     limits: HaStatesReadLimits,
     onReadStart: () -> Unit,
     onProgress: (Int) -> Unit,
-): HaCatalogStates = withAuthenticatedHaSocket(config, base, token, route) {
-    withEntityLearningDeadline(limits.deadlineMs) {
-        requireCurrentHaRoute(config, base, token, route)
-        send(Frame.Text("""{"id":$STATES_COMMAND_ID,"type":"get_states"}"""))
-        repeat(MAX_RESPONSE_FRAMES) {
-            val frame = incoming.receive() as? Frame.Text ?: return@repeat
-            val bytes = frame.data
-            onReadStart()
-            val rows = runInterruptible(Dispatchers.IO) {
-                readHaStatesReply(bytes.inputStream(), STATES_COMMAND_ID, limits, onProgress = onProgress)
-            } ?: return@repeat
-            return@withEntityLearningDeadline HaCatalogStates(rows, bytes.size.toLong())
+): HaCatalogStates {
+    requireCurrentHaRoute(config, base, token, route)
+    check(HaConnectionRoutes.verify(config, route)) { "Home Assistant instance unavailable" }
+    val policy = AddressFamilyPolicy.fromConfig(config.addressFamily)
+    val client = HaWebSocketClients.okHttpClient(policy.initialPreferIpv4, policy.ipv4Only, STATES_HTTP_TIMEOUT_MS.toLong())
+    return withEntityLearningDeadline(WS_CONNECT_TIMEOUT_MS + WS_AUTH_TIMEOUT_MS + limits.deadlineMs) {
+        val opened = java.util.concurrent.atomic.AtomicReference<HaStreamedSocket?>()
+        try { coroutineScope {
+            // A blocked socket read does not notice an interrupt; cancelling the socket ends it at once.
+            val watcher = launch { try { awaitCancellation() } finally { opened.get()?.cancel() } }
+            try { runInterruptible(Dispatchers.IO) {
+                val socket = HaStreamedSocket.open(client, EntityFilterProtocol.upstreamWebSocketUrl(base))
+                opened.set(socket)
+                socket.readSmallText(MAX_AUTH_MESSAGE_BYTES)
+                requireCurrentHaRoute(config, base, token, route)
+                socket.sendText(JSONObject().put("type", "auth").put("access_token", token).toString())
+                val auth = socket.readSmallText(MAX_AUTH_MESSAGE_BYTES)
+                require(auth.contains("\"type\":\"auth_ok\"")) { "Home Assistant WebSocket authentication failed" }
+                requireCurrentHaRoute(config, base, token, route)
+                socket.sendText("""{"id":$STATES_COMMAND_ID,"type":"get_states"}""")
+                repeat(MAX_RESPONSE_FRAMES) {
+                    var bytes = 0L
+                    val rows = socket.readText { message ->
+                        val counted = CountingInputStream(message)
+                        onReadStart()
+                        readHaStatesReply(counted, STATES_COMMAND_ID, limits, onProgress = onProgress)
+                            .also { bytes = counted.bytesRead }
+                    } ?: return@repeat
+                    return@runInterruptible HaCatalogStates(rows, bytes)
+                }
+                error("Home Assistant get_states exceeded response frame limit")
+            } } finally { watcher.cancel() }
+        } } finally {
+            opened.get()?.close()
+            client.dispatcher.executorService.shutdown()
+            client.connectionPool.evictAll()
         }
-        error("Home Assistant get_states exceeded response frame limit")
     }
+}
+
+/**
+ * The entity IDs a scan treats as present. A read that cannot prove absence still counts every catalogued entity,
+ * so a literal the dashboard names keeps its dashboard evidence (and is not flagged as missing) because Home
+ * Assistant left it out of `get_states`, not because it is gone. On a first scan nothing is catalogued yet: an
+ * entity Home Assistant cannot serialise is missing from the dashboard's own state stream as well, and is learned
+ * at runtime if it ever appears there.
+ */
+internal fun catalogIdsForScan(fetched: HaCatalogStates, catalogued: () -> Collection<String>): HashSet<String> {
+    val ids = fetched.rows.asSequence().map { it.entityId.lowercase() }.toHashSet()
+    if (!fetched.complete) catalogued().mapTo(ids) { it.lowercase() }
+    return ids
+}
+
+/**
+ * How the last committed scan read its catalogue, for the Entities page. Published only from inside the guarded
+ * commit, keyed to the target that committed it: another Home Assistant or dashboard never shows it, and the next
+ * committed scan of any target replaces it (cleared when `/api/states` answered). A failed scan changes nothing,
+ * because the stored catalogue it describes is unchanged; the failure is the status's own error.
+ */
+internal class StatesNoticeSlot {
+    private class Notice(val instance: String, val path: String, val text: String)
+    @Volatile private var notice: Notice? = null
+
+    fun publish(instance: String, path: String, restFailure: HaStatesHttpFailure?) {
+        notice = restFailure?.let { Notice(instance, path, statesFallbackNotice(it)) }
+    }
+
+    fun textFor(instance: String, path: String): String? =
+        notice?.takeIf { it.instance == instance && it.path == path }?.text
 }
 
 /** The Entities page line for a catalogue read around a failed `/api/states`. Home Assistant's WebSocket
@@ -2010,6 +2064,7 @@ internal fun statesFallbackNotice(failure: HaStatesHttpFailure): String =
         "starts \"Unable to serialize to JSON\"."
 
 private const val STATES_COMMAND_ID = 1
+private const val MAX_AUTH_MESSAGE_BYTES = 64 * 1024
 private const val STATES_HTTP_TIMEOUT_MS = 30_000
 
 private const val MAX_WS_FRAME = 32L * 1024 * 1024

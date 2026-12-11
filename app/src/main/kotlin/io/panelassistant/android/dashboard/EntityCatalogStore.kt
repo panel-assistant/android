@@ -239,7 +239,13 @@ class EntityCatalogStore internal constructor(
         writableDatabase.execSQL(RECOVER_STATUS_SQL, arrayOf(instance, path, ifError.take(500)))
     }
 
-    /** Commit only a complete successful HA snapshot; failures never age current rows. */
+    /**
+     * Commit only a successful HA snapshot; failures never age current rows. A [complete] snapshot ages every
+     * entity it does not name and retires one missing from three in a row. A snapshot that cannot prove absence
+     * (Home Assistant's WebSocket `get_states` leaves out any entity it cannot serialise) refreshes the rows it
+     * names and leaves every other row and its streak as they were; the caller keeps their subscription evidence
+     * by counting them present ([catalogIdsForScan]).
+     */
     fun commitSync(
         instance: String,
         path: String,
@@ -253,20 +259,17 @@ class EntityCatalogStore internal constructor(
         now: Long,
         issues: List<JSONObject> = emptyList(),
         defaultIgnoredFingerprints: Set<String> = emptySet(),
+        complete: Boolean = true,
     ): Unit = observedWrite("catalog-sync") {
         val db = writableDatabase
         db.beginTransaction()
         try {
-            db.execSQL("UPDATE entity SET missing_streak=missing_streak+1 WHERE instance=?", arrayOf(instance))
+            catalogAgingBefore(complete).forEach { db.execSQL(it, arrayOf(instance)) }
             // The catalogue UI and promotion policy never read state attributes. Persisting them copied
             // the full /api/states payload into SQLite and made attribute-heavy installations spend
             // minutes allocating JSON strings and writing megabytes. A compiled upsert keeps the useful
             // state/registry projection and preserves first_seen_at in one statement per entity.
-            val upsert = db.compileStatement(
-                """INSERT OR REPLACE INTO entity(instance,entity_id,state,attributes_json,metadata_json,
-                   first_seen_at,last_seen_at,missing_streak,tombstone_at)
-                   VALUES(?,?,?,'{}',?,coalesce((SELECT first_seen_at FROM entity WHERE instance=? AND entity_id=?),?),?,0,0)""",
-            )
+            val upsert = db.compileStatement(UPSERT_ENTITY_SQL)
             try {
                 for (row in states) {
                     upsert.clearBindings()
@@ -281,7 +284,7 @@ class EntityCatalogStore internal constructor(
                     upsert.executeInsert()
                 }
             } finally { upsert.close() }
-            db.execSQL("UPDATE entity SET tombstone_at=? WHERE instance=? AND missing_streak>=3 AND tombstone_at=0", arrayOf<Any?>(now, instance))
+            db.execSQL(RETIRE_MISSING_SQL, arrayOf<Any?>(now, instance))
             db.execSQL("UPDATE dashboard_entity SET referenced_by_config=0 WHERE instance=? AND path=?", arrayOf(instance, path))
             for (id in derived) {
                 db.execSQL("INSERT OR IGNORE INTO dashboard_entity(instance,path,entity_id) VALUES(?,?,?)", arrayOf(instance, path, id))
@@ -497,20 +500,19 @@ class EntityCatalogStore internal constructor(
         includeRuntime: Boolean = true,
     ): List<String> {
         val cutoff = now - RUNTIME_RETENTION_MS
-        val evidence = buildList {
-            add("m.pinned=1")
-            if (includeStatic) add("m.referenced_by_config=1")
-            if (includeRuntime) add("m.last_access_at>=?")
-        }.joinToString(" OR ")
         val args = mutableListOf(instance, path)
         if (includeRuntime) args += cutoff.toString()
         return readableDatabase.rawQuery(
-            """SELECT m.entity_id FROM dashboard_entity m LEFT JOIN entity e ON e.instance=m.instance AND e.entity_id=m.entity_id
-               WHERE m.instance=? AND m.path=? AND m.excluded=0 AND ($evidence)
-               AND (e.entity_id IS NULL OR e.missing_streak<3) ORDER BY m.entity_id""",
+            activeIdsSql(includeStatic, includeRuntime),
             args.toTypedArray(),
         ).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
     }
+
+    /** Catalogued entities not yet retired: what a snapshot that cannot prove absence still counts as present. */
+    fun currentEntityIds(instance: String): Set<String> = readableDatabase.rawQuery(
+        CURRENT_ENTITY_IDS_SQL,
+        arrayOf(instance),
+    ).use { c -> buildSet { while (c.moveToNext()) add(c.getString(0)) } }
 
     /** Unpinned dashboard evidence, independent of exclusion and automatic-promotion policy. */
     fun suggestedIds(instance: String, path: String): List<String> = readableDatabase.rawQuery(
@@ -1108,6 +1110,34 @@ class EntityCatalogStore internal constructor(
 
     companion object {
         internal const val DATABASE_NAME = "ha-paneld.db"
+        /** Run before a commit's rows are written, each with the instance: a complete snapshot ages every row. */
+        internal fun catalogAgingBefore(complete: Boolean): List<String> =
+            if (complete) listOf("UPDATE entity SET missing_streak=missing_streak+1 WHERE instance=?") else emptyList()
+
+        /** Run after the rows, with (now, instance): retires a row missing from three complete snapshots. */
+        internal const val RETIRE_MISSING_SQL =
+            "UPDATE entity SET tombstone_at=? WHERE instance=? AND missing_streak>=3 AND tombstone_at=0"
+
+        /** Bound with instance, entity, state, metadata, instance, entity, now, now. */
+        internal const val UPSERT_ENTITY_SQL =
+            """INSERT OR REPLACE INTO entity(instance,entity_id,state,attributes_json,metadata_json,
+                   first_seen_at,last_seen_at,missing_streak,tombstone_at)
+                   VALUES(?,?,?,'{}',?,coalesce((SELECT first_seen_at FROM entity WHERE instance=? AND entity_id=?),?),?,0,0)"""
+
+        internal const val CURRENT_ENTITY_IDS_SQL = "SELECT entity_id FROM entity WHERE instance=? AND missing_streak<3"
+
+        /** Bound with instance, path and, with runtime evidence, the retention cutoff. */
+        internal fun activeIdsSql(includeStatic: Boolean, includeRuntime: Boolean): String {
+            val evidence = buildList {
+                add("m.pinned=1")
+                if (includeStatic) add("m.referenced_by_config=1")
+                if (includeRuntime) add("m.last_access_at>=?")
+            }.joinToString(" OR ")
+            return """SELECT m.entity_id FROM dashboard_entity m LEFT JOIN entity e ON e.instance=m.instance AND e.entity_id=m.entity_id
+               WHERE m.instance=? AND m.path=? AND m.excluded=0 AND ($evidence)
+               AND (e.entity_id IS NULL OR e.missing_streak<3) ORDER BY m.entity_id"""
+        }
+
         internal val RECOVER_STATUS_SQL =
             "UPDATE dashboard SET status='active',error='' WHERE instance=? AND path=? AND error=?"
         private const val VERSION = EntityCatalogSchema.CURRENT_VERSION
