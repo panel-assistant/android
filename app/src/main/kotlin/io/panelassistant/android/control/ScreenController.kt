@@ -610,6 +610,19 @@ class ScreenController(
     }
 
     /**
+     * Whether the vendor holds a lit panel's node at a level the app did not command, as Home Assistant's
+     * Shelly brightness entities (Core 2026.12) do by writing Stargate directly. Never while intentionally
+     * off, and never when the node cannot be read.
+     */
+    @Synchronized
+    fun vendorLevelDrifted(): Boolean {
+        if (intendedOff || admissionClosed.get()) return false
+        val level = backlight.getCommanded()
+        val node = vendor.level() ?: return false
+        return level > 0 && node != level
+    }
+
+    /**
      * Step the setting to [level], then hold it there for [VENDOR_SETTLE_MS] against a vendor write that
      * lands after the step: on Shelly 2.8.2 `Ui.Screen.Set` relit the node, the step put the app's level
      * on, and Stargate's own level (25) replaced it within 2 s. Assumes the node and the setting share a

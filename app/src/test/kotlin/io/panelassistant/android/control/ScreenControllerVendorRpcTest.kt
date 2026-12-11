@@ -189,6 +189,21 @@ class ScreenControllerVendorRpcTest {
         assertEquals("a deliberately dark panel stays dark", 0, vendor.node)
     }
 
+    /** Home Assistant's Shelly "Display brightness" moves the node while the panel is lit (Core 2026.12). */
+    @Test fun aVendorLevelSetWhileLitIsSeenAsDriftUntilTheAppsLevelIsBack() {
+        val sc = controller()
+        assertFalse("the app's own level is not drift", sc.vendorLevelDrifted())
+        vendor.node = 40
+        assertTrue(sc.vendorLevelDrifted())
+        sc.restoreLevelOverVendor()
+        assertEquals(128, vendor.node)
+        assertFalse(sc.vendorLevelDrifted())
+
+        sc.sleep()
+        vendor.node = 40
+        assertFalse("a deliberately dark panel is left to the vendor", sc.vendorLevelDrifted())
+    }
+
     /** Shelly 2.8.2: the wake relit, the app's level went on, and Stargate's 25 replaced it within 2 s. */
     @Test fun aLateVendorWriteAfterTheWakeDoesNotKeepTheAppsLevelOff() {
         val stargate = FakeVendorScreen(node = 151, onLevel = 25).apply { lateOverwriteMs = 1_500 }
