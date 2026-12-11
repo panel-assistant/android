@@ -243,7 +243,8 @@ int guard_maintenance_replacement_supervisor_adopt_app(const char nonce[65]) {
 }
 
 int guard_maintenance_replacement_worker_commit_app(const char nonce[65]) {
-    if (!guard_maintenance_supervised() || !nonce || !lower_hex_64(nonce)) return -1;
+    if ((!guard_maintenance_supervised() && !guard_maintenance_supervisor_authoritative()) ||
+        !nonce || !lower_hex_64(nonce)) return -1;
     pthread_mutex_lock(&guard_lock);
     int dir = open_guard_dir();
     guard_replacement replacement;
