@@ -359,12 +359,9 @@ internal class ServiceDisplay(
         if (vendorScreen.holdBrightness()) screen.restoreLevelOverVendor()
     }
 
-    /**
-     * Take the brightness back from a vendor that moved it while the panel runs: the app's level is the
-     * only one (maintainer, 2026-12-11), so its auto-brightness is switched off again and the level put back.
-     */
+    /** Take the brightness back from a vendor that moved it while the panel runs. */
     fun holdLevelAgainstVendor() {
-        if (::screen.isInitialized && screen.vendorLevelDrifted()) restoreLevelOverVendor()
+        if (::screen.isInitialized) screen.holdAgainstVendor()
     }
 
     /** The never-blank guard's periodic check. */

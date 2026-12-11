@@ -24,6 +24,9 @@ interface VendorScreen {
     /** Stop the vendor driving the backlight from its own light sensor, so the app's level is the only
      *  one. Idempotent; false when the vendor did not answer. */
     fun holdBrightness(): Boolean
+
+    /** Whether the vendor drives the backlight from its own light sensor; null when it did not answer. */
+    fun autoBrightness(): Boolean? = null
 }
 
 /** No vendor route: never answers and never reads, so the route falls back. */
@@ -94,7 +97,7 @@ class LocalRpcVendorScreen(
         } else "unrestored"
     }
 
-    private fun autoBrightness(): Boolean? = runCatching {
+    override fun autoBrightness(): Boolean? = runCatching {
         JSONObject(request("Ui.GetConfig") ?: return null)
             .getJSONObject("brightness").get("auto") as? Boolean
     }.getOrNull()

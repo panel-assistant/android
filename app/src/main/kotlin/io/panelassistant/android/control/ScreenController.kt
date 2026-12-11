@@ -610,16 +610,33 @@ class ScreenController(
     }
 
     /**
-     * Whether the vendor holds a lit panel's node at a level the app did not command, as Home Assistant's
-     * Shelly brightness entities (Core 2026.12) do by writing Stargate directly. Never while intentionally
-     * off, and never when the node cannot be read.
+     * Keep the app's level the only one (maintainer, 2026-12-11) against a vendor that changes it while the
+     * panel runs, as Home Assistant's Shelly brightness entities (Core 2026.12) do by writing Stargate
+     * directly: its auto-brightness is switched off again, and a lit panel's level put back. The vendor RPCs
+     * run outside this controller's lock, so a screen transition never waits on them, and the level gets a
+     * single step: the next period corrects a vendor write that lands after it.
      */
+    fun holdAgainstVendor() {
+        if (admissionClosed.get()) return
+        if (vendor.autoBrightness() != true && !vendorLevelDrifted()) return
+        if (vendor.holdBrightness()) stepToAppLevelOverVendor()
+    }
+
+    /** A lit panel's node at a level the app did not command; never while intentionally off or unreadable. */
     @Synchronized
-    fun vendorLevelDrifted(): Boolean {
+    private fun vendorLevelDrifted(): Boolean {
         if (intendedOff || admissionClosed.get()) return false
         val level = backlight.getCommanded()
         val node = vendor.level() ?: return false
         return level > 0 && node != level
+    }
+
+    /** Re-checked under the lock: a screen-off that landed during the RPCs keeps the panel dark. */
+    @Synchronized
+    private fun stepToAppLevelOverVendor() {
+        if (intendedOff || admissionClosed.get()) return
+        val level = backlight.getCommanded()
+        if (level > 0 && vendor.level() != level) stepSettingTo(level)
     }
 
     /**

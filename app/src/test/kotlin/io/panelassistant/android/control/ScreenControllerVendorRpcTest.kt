@@ -190,18 +190,75 @@ class ScreenControllerVendorRpcTest {
     }
 
     /** Home Assistant's Shelly "Display brightness" moves the node while the panel is lit (Core 2026.12). */
-    @Test fun aVendorLevelSetWhileLitIsSeenAsDriftUntilTheAppsLevelIsBack() {
+    /** Home Assistant's Shelly entities (Core 2026.12) move Stargate's level or switch its auto on. */
+    @Test fun thePeriodicHoldPutsTheAppsLevelBackAfterTheVendorMovesIt() {
         val sc = controller()
-        assertFalse("the app's own level is not drift", sc.vendorLevelDrifted())
-        vendor.node = 40
-        assertTrue(sc.vendorLevelDrifted())
-        sc.restoreLevelOverVendor()
-        assertEquals(128, vendor.node)
-        assertFalse(sc.vendorLevelDrifted())
+        sc.holdAgainstVendor()
+        assertEquals("nothing moved, nothing held", 0, vendor.holds)
 
+        vendor.node = 40
+        sc.holdAgainstVendor()
+        assertEquals(128, vendor.node)
+        assertEquals(1, vendor.holds)
+    }
+
+    @Test fun thePeriodicHoldSwitchesVendorAutoOffEvenWhenTheLevelStillMatches() {
+        val sc = controller()
+        vendor.auto = true
+        sc.holdAgainstVendor()
+        assertFalse(vendor.auto)
+        assertEquals(128, vendor.node)
+
+        vendor.auto = true
+        vendor.readable = false
+        sc.holdAgainstVendor()
+        assertFalse("an unreadable node does not hide a switched-on auto", vendor.auto)
+    }
+
+    @Test fun thePeriodicHoldLeavesTheLevelAloneOnceRemovalHasFencedTheCustody() {
+        val sc = controller()
+        vendor.holdAllowed = false
+        vendor.node = 40
+        vendor.auto = true
+        sc.holdAgainstVendor()
+        assertEquals(40, vendor.node)
+        assertTrue(vendor.auto)
+    }
+
+    @Test fun thePeriodicHoldLeavesADeliberatelyDarkPanelDark() {
+        val sc = controller()
         sc.sleep()
         vendor.node = 40
-        assertFalse("a deliberately dark panel is left to the vendor", sc.vendorLevelDrifted())
+        sc.holdAgainstVendor()
+        assertEquals("a dark panel is not a drift", 0, vendor.holds)
+        assertEquals(40, vendor.node)
+
+        vendor.auto = true
+        sc.holdAgainstVendor()
+        assertFalse(vendor.auto)
+        assertEquals(40, vendor.node)
+        assertTrue(sc.isIntendedOff())
+    }
+
+    @Test fun aScreenOffThatLandsDuringTheHoldsRpcKeepsThePanelDark() {
+        val sc = controller()
+        vendor.node = 40
+        vendor.duringHold = { vendor.duringHold = {}; sc.sleep() }
+        sc.holdAgainstVendor()
+        assertTrue(sc.isIntendedOff())
+        assertEquals(0, vendor.node)
+    }
+
+    @Test fun thePeriodicHoldNeverNapsSoAScreenTransitionDoesNotWaitOnIt() {
+        var naps = 0
+        val sc = ScreenController(
+            backlight, power, FakeRootShell(runResult = false), FakeDaemon(), wakeTap, ScreenOff.VENDOR_RPC,
+            nap = { naps++ }, vendor = vendor,
+        )
+        vendor.node = 40
+        sc.holdAgainstVendor()
+        assertEquals(128, vendor.node)
+        assertEquals(0, naps)
     }
 
     /** Shelly 2.8.2: the wake relit, the app's level went on, and Stargate's 25 replaced it within 2 s. */

@@ -314,7 +314,20 @@ class FakeVendorScreen(
     }
     override fun level(): Int? = if (readable) node else null
     var holds = 0
-    override fun holdBrightness(): Boolean { holds++; return answers }
+    /** Stargate's own auto-brightness; holding it switches it off. */
+    var auto: Boolean = false
+    /** False once removal has fenced the custody: a hold is refused. */
+    var holdAllowed: Boolean = true
+    /** Runs inside a hold, as if a screen transition landed during the RPC. */
+    var duringHold: () -> Unit = {}
+    override fun holdBrightness(): Boolean {
+        holds++
+        duringHold()
+        if (!answers || !holdAllowed) return false
+        auto = false
+        return true
+    }
+    override fun autoBrightness(): Boolean? = if (answers) auto else null
 }
 
 /** [Backlight] over the Android setting, which re-drives [vendor]'s node only when the value changes. */
