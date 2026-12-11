@@ -13,6 +13,7 @@ static constexpr char LOG_TAG[] = "ha-paneld/mww-frontend";
 // (esphome/components/micro_wake_word/preprocessor_settings.h).
 namespace {
     constexpr size_t FEATURE_DURATION_MS = 30;
+    constexpr int MAX_SAMPLE_RATE_HZ = 192000;
     constexpr float FILTERBANK_LOWER_BAND_LIMIT = 125.0f;
     constexpr float FILTERBANK_UPPER_BAND_LIMIT = 7500.0f;
 
@@ -34,6 +35,13 @@ namespace {
 
 MicroFrontendWrapper::MicroFrontendWrapper(int sampleRate, size_t stepSizeMs)
     : sampleRate_(sampleRate), stepSizeMs_(stepSizeMs) {
+    if (sampleRate_ <= 0 || sampleRate_ > MAX_SAMPLE_RATE_HZ || stepSizeMs_ == 0 || stepSizeMs_ > FEATURE_DURATION_MS) {
+        LOGE(LOG_TAG, "Invalid MicroFrontend config: sampleRate=%d, stepSizeMs=%zu (expected 1..%zu)",
+             sampleRate_, stepSizeMs_, FEATURE_DURATION_MS);
+        initialized_ = false;
+        return;
+    }
+
     struct FrontendConfig config{};
     FrontendFillConfigWithDefaults(&config);
 
