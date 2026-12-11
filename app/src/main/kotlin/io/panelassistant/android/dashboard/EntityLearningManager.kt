@@ -2008,12 +2008,11 @@ private suspend fun fetchHaStatesOverTemplate(
     withHaSocketExchange(config, base, token, route) { exchange ->
         onReadStart()
         var after = ""
-        var listed = 0
         while (true) {
             val reply = exchange(
                 JSONObject().put("type", "render_template").put("template", STATES_PAGE_TEMPLATE)
                     .put("report_errors", true)
-                    .put("variables", JSONObject().put("after", after).put("limit", STATES_PAGE_ROWS)),
+                    .put("variables", JSONObject().put("after", after).put("budget", HA_TEMPLATE_OUTPUT_CHARS)),
                 ::statesPageEvent,
             )
             exchange(JSONObject().put("type", "unsubscribe_events").put("subscription", reply.getInt("id")), ::haCommandResult)
@@ -2021,14 +2020,16 @@ private suspend fun fetchHaStatesOverTemplate(
             check(text != null && text.startsWith(STATES_PAGE_PREFIX)) { "Home Assistant sent an unexpected states page" }
             chars += text.length
             if (chars > limits.maxBytes) throw ByteLimitExceeded(limits.maxBytes)
-            val page = JSONArray(text.substring(STATES_PAGE_PREFIX.length))
-            for (i in 0 until page.length()) {
-                val row = page.getJSONArray(i)
-                validateHaStateRow(row.getString(0), row.getString(1), ++listed, limits, row.getString(2))?.let(rows::add)
-            }
-            onProgress(listed)
-            if (page.length() < STATES_PAGE_ROWS) break
-            val last = page.getJSONArray(page.length() - 1).getString(0)
+            val listed = rows.size
+            val page = readHaStates(
+                text.substring(STATES_PAGE_PREFIX.length).byteInputStream(), limits,
+                onProgress = { onProgress(listed + it) },
+            )
+            // A page ends where the output limit does, so only an empty page means the list is finished.
+            if (page.isEmpty()) break
+            check(listed + page.size <= limits.maxRows) { "states response exceeds ${limits.maxRows} rows" }
+            rows += page
+            val last = page.last().entityId
             check(last > after) { "Home Assistant's states pages did not advance" }
             after = last
         }
@@ -2073,27 +2074,41 @@ internal fun statesFallbackNotice(failure: HaStatesHttpFailure): String =
         "starts \"Unable to serialize to JSON\"."
 
 /**
- * One page of states: entity id, state and friendly name, in entity id order after `after`. The friendly name is
- * the attribute itself (empty when unset), as `/api/states` gives it; `state.name` would substitute the object id.
- * The output starts with a word so Home Assistant cannot read it as a list and send it as anything but a string.
+ * One page of states after entity id `after`, in entity id order, written in the shape of `/api/states` so that
+ * [readHaStates] reads both answers and the two cannot project a row differently. The template only decides what
+ * is safe to write: text (cut one past the reader's name limit, so an over-long name fails as it does there),
+ * whole numbers and booleans as they are, a float as the text Home Assistant's own encoder gives it (`to_json`;
+ * Jinja's `tojson` would write `1e-07` where `/api/states` writes `1e-7`, and the reader takes a number's text
+ * either way), and anything else as null, which the reader also turns a list or an object into.
+ *
+ * The template counts what it writes and stops before `budget`, so a page fits Home Assistant's output limit
+ * whatever the states contain; the first row always goes in. The output starts with a word so Home Assistant
+ * cannot read it as a list and send it as anything but a string.
  */
 private const val STATES_PAGE_PREFIX = "rows:"
 private const val STATES_PAGE_TEMPLATE =
-    "{%- set page = (states | selectattr('entity_id', 'gt', after) | sort(attribute='entity_id', case_sensitive=true) | list)[:limit] -%}" +
-        "{%- set ns = namespace(rows=[]) -%}" +
-        "{%- for s in page -%}{%- set ns.rows = ns.rows + [[s.entity_id, s.state, " +
-        "(s.attributes.friendly_name | default('', true) | string)[:255]]] -%}{%- endfor -%}" +
+    "{%- set ns = namespace(rows=[], size=7, full=false) -%}" +
+        "{%- for s in states | selectattr('entity_id', 'gt', after) | sort(attribute='entity_id', case_sensitive=true) -%}" +
+        "{%- if not ns.full -%}" +
+        "{%- set n = s.attributes.get('friendly_name') -%}" +
+        "{%- if n is string -%}{%- set v = n[:1025] -%}" +
+        "{%- elif n is boolean or n is integer -%}{%- set v = n -%}" +
+        "{%- elif n | typeof == 'float' -%}{%- set t = n | to_json -%}{%- set v = none if t == 'null' else t -%}" +
+        "{%- else -%}{%- set v = none -%}{%- endif -%}" +
+        "{%- set row = {'entity_id': s.entity_id, 'state': s.state, 'attributes': {'friendly_name': v}} -%}" +
+        "{%- set cost = (row | tojson | length) + 2 -%}" +
+        "{%- if ns.rows and ns.size + cost > budget -%}{%- set ns.full = true -%}" +
+        "{%- else -%}{%- set ns.rows = ns.rows + [row] -%}{%- set ns.size = ns.size + cost -%}{%- endif -%}" +
+        "{%- endif -%}{%- endfor -%}" +
         "rows:{{ ns.rows | tojson }}"
 
 /**
- * Rows per page, from Home Assistant's 262,144-character output limit. The template's `tojson` is Jinja's own,
- * which writes ASCII only: a character outside the Basic Multilingual Plane (an emoji) becomes two `\uXXXX`
- * escapes, twelve characters. An entity id is ASCII, at most 255 characters; a state is at most 255 code points
- * (Home Assistant's limit) and the template cuts the name to 255. So a row is at most
- * 255 + 12 * 255 + 12 * 255 + 14 = 6,389 characters, and 32 rows at most 204,448. Measured with Jinja itself:
- * 32 such rows render to 204,453 characters with the prefix, and 64 to 408,901, which Home Assistant refuses.
+ * Home Assistant's `MAX_TEMPLATE_OUTPUT`, 256 * 1024 characters: it refuses a longer rendering. The template's
+ * count starts at 7 for `rows:[]` and adds each row's own length plus 2 for the `, ` between rows, so it is never
+ * under the real length. One row is at most 255 (entity id) + 12 * 255 (state, an emoji written as two escapes)
+ * + 12 * 1,025 (name) characters and its keys, under 16,000, so the first row always fits.
  */
-private const val STATES_PAGE_ROWS = 32
+private const val HA_TEMPLATE_OUTPUT_CHARS = 256 * 1024
 private const val MAX_TEMPLATE_ERROR_CHARS = 300
 private const val STATES_HTTP_TIMEOUT_MS = 30_000
 

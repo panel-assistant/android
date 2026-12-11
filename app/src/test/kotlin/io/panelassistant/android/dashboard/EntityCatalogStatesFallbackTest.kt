@@ -30,80 +30,76 @@ import java.util.concurrent.ConcurrentLinkedQueue
 /**
  * The entity catalogue read the scan makes, against a stand-in Home Assistant. Home Assistant answers
  * `GET /api/states` with HTTP 500 when one entity's attributes cannot be serialised; the scan then reads the same
- * three fields as pages of a rendered template, which lists that entity too.
+ * rows as pages of a rendered template, which lists that entity too.
  *
- * The stand-in's messages are the ones a real Home Assistant 2026.8 sent for these commands: `result` with a null
- * result, then an `event` whose `result` is the rendered string; for a template error, the `event` with `error`
- * arrives before the `result`. A page is written as Jinja's `tojson` writes it, and refused over 262,144 characters.
+ * What the stand-in serves was captured from Home Assistant itself (the fixture's `source`): the `/api/states`
+ * body while every state could be serialised, and the pages its template engine rendered from the app's template
+ * for the same states once some could not. The stand-in answers only that template and that budget, so a change
+ * to either fails here until the fixture is captured again. The message sequence is the one a real Home Assistant
+ * sent: `result` with a null result, then an `event` whose `result` is the rendered string; for a template
+ * error, the `event` with `error` arrives before the `result`.
  */
 class EntityCatalogStatesFallbackTest {
     private val statesJson = """[{"entity_id":"light.kitchen","state":"on","attributes":{"friendly_name":"Kitchen","big":[1,2,3]}},""" +
         """{"entity_id":"sensor.power","state":"412","attributes":{}}]"""
 
-    /** 150 states, so five pages: among them the entity that breaks `/api/states`, and a name JSON must escape. */
-    private val machine: List<Triple<String, String, String>> = (
-        (0 until 147).map { Triple("sensor.sample_%03d".format(it), "$it", "Sample $it") } + listOf(
-            Triple("light.kitchen", "on", "Kitchen \"main\" \u00e9"),
-            Triple("sensor.boiler_flow", "61.5", "Boiler flow"),
-            Triple("sensor.boiler_unserialisable", "on", "Boiler return"),
-        )
-    ).sortedBy { it.first }
-
     private enum class Template { PAGES, ERROR, REFUSED, STUCK }
 
     private class StandIn(
         val restStatus: HttpStatusCode,
-        val states: List<Triple<String, String, String>> = emptyList(),
+        case: String = "catalogue",
         val template: Template = Template.PAGES,
     ) {
         val commands = ConcurrentLinkedQueue<JSONObject>()
         val restCalls = ConcurrentLinkedQueue<String>()
+        val restBody: String = fixture.getJSONObject("cases").getJSONObject(case).optString("rest")
+        val pages: JSONObject = fixture.getJSONObject("cases").getJSONObject(case).getJSONObject("pages")
 
         fun replies(command: JSONObject): List<String> {
             val id = command.getInt("id")
             val accepted = """{"id":$id,"type":"result","success":true,"result":null}"""
             if (command.getString("type") != "render_template") return listOf(accepted)
             val variables = command.getJSONObject("variables")
-            val after = if (template == Template.STUCK) "" else variables.getString("after")
-            val page = states.filter { it.first > after }.take(variables.getInt("limit"))
-            val rendered = "rows:" + page.joinToString(", ", "[", "]") { row ->
-                row.toList().joinToString(", ", "[", "]") { jinjaJson(it) }
-            }
-            if (rendered.length > 262_144) return listOf(tooLarge(id), accepted)
             val listeners = JSONObject("""{"all":true,"entities":[],"domains":[],"time":false}""")
-            return when (template) {
-                Template.REFUSED -> listOf("""{"id":$id,"type":"result","success":false,"error":{"code":"unknown_error","message":"Unknown error"}}""")
-                Template.ERROR -> listOf(tooLarge(id), accepted)
+            return when {
+                template == Template.REFUSED -> listOf("""{"id":$id,"type":"result","success":false,"error":{"code":"unknown_error","message":"Unknown error"}}""")
+                template == Template.ERROR || variables.getInt("budget") != fixture.getInt("budget") -> listOf(tooLarge(id), accepted)
+                command.getString("template") != fixture.getString("template") ->
+                    listOf(templateError(id, "the fixture was captured from a different template; capture it again"), accepted)
                 else -> listOf(
                     accepted,
                     // An earlier page's subscription firing again: found by id, so it must be passed over.
                     JSONObject().put("id", id - 2).put("type", "event")
                         .put("event", JSONObject().put("result", "rows:[]").put("listeners", listeners)).toString(),
-                    JSONObject().put("id", id).put("type", "event")
-                        .put("event", JSONObject().put("result", rendered).put("listeners", listeners)).toString(),
+                    JSONObject().put("id", id).put("type", "event").put(
+                        "event",
+                        JSONObject().put("listeners", listeners)
+                            .put("result", pages.getString(if (template == Template.STUCK) "" else variables.getString("after"))),
+                    ).toString(),
                 )
             }
         }
     }
 
     private companion object {
-        /** Home Assistant's answer to a template whose output passes its limit, as captured. */
-        fun tooLarge(id: Int) =
-            """{"id":$id,"type":"event","event":{"error":"Template output exceeded maximum size of 262144 characters","level":"ERROR"}}"""
+        val fixture = JSONObject(
+            requireNotNull(EntityCatalogStatesFallbackTest::class.java.getResource("/fixtures/ha-states-fallback.json")).readText(),
+        )
 
-        /** A string as Jinja's `tojson` writes it: ASCII only, every other UTF-16 unit as a six-character escape. */
-        fun jinjaJson(text: String): String = buildString {
-            append('"')
-            for (c in text) when {
-                c == '"' || c == '\\' -> append('\\').append(c)
-                c.code in 0x20..0x7E && c !in "<>&'" -> append(c)
-                else -> append("\\u%04x".format(c.code))
-            }
-            append('"')
-        }
+        /** Home Assistant's `MAX_TEMPLATE_OUTPUT`. */
+        const val OUTPUT_LIMIT = 262_144
+
+        /** The entities whose own name is what `/api/states` cannot serialise, beside the boiler's extra attribute. */
+        val UNLISTABLE = setOf("sensor.b_dec", "sensor.b_i70", "sensor.b_obj", "sensor.b_surrogate")
+
+        fun templateError(id: Int, error: String) =
+            JSONObject().put("id", id).put("type", "event").put("event", JSONObject().put("error", error).put("level", "ERROR")).toString()
+
+        /** Home Assistant's answer to a template whose output passes its limit, as captured. */
+        fun tooLarge(id: Int) = templateError(id, "Template output exceeded maximum size of 262144 characters")
     }
 
-    private fun withStandIn(standIn: StandIn, restBody: String, block: suspend (Config) -> Unit) = runBlocking {
+    private fun withStandIn(standIn: StandIn, restBody: String = standIn.restBody, block: suspend (Config) -> Unit) = runBlocking {
         val server = embeddedServer(CIO, port = 0, host = "127.0.0.1") {
             install(WebSockets)
             routing {
@@ -138,16 +134,16 @@ class EntityCatalogStatesFallbackTest {
         }
     }
 
-    private suspend fun fetch(config: Config): HaCatalogStates {
+    private suspend fun fetch(config: Config, limits: HaStatesReadLimits = HaStatesReadLimits()): HaCatalogStates {
         val route = HaConnectionRoutes.current(config)
-        return fetchHaCatalogStates(config, route.url, "test-token", route)
+        return fetchHaCatalogStates(config, route.url, "test-token", route, limits)
     }
 
-    private fun failureOf(standIn: StandIn): String {
+    private fun failureOf(standIn: StandIn, limits: HaStatesReadLimits = HaStatesReadLimits()): String {
         var message = ""
-        withStandIn(standIn, restBody = "") { config ->
+        withStandIn(standIn) { config ->
             try {
-                fetch(config)
+                fetch(config, limits)
                 fail("the read must fail")
             } catch (failure: IllegalStateException) {
                 message = failure.message.orEmpty()
@@ -156,17 +152,73 @@ class EntityCatalogStatesFallbackTest {
         return message
     }
 
-    @Test fun `a server error on api states reads every state in pages over the WebSocket`() {
-        val standIn = StandIn(HttpStatusCode.InternalServerError, machine)
-        withStandIn(standIn, restBody = "") { config ->
+    private fun rowsOf(standIn: StandIn): List<EntityCatalogStore.StateRow> {
+        var rows = emptyList<EntityCatalogStore.StateRow>()
+        withStandIn(standIn) { config -> rows = fetch(config).rows }
+        return rows
+    }
+
+    /** The scan's own two projections of a read, then its analysis of an auto-entities name rule. */
+    private fun nameRuleMatches(states: List<EntityCatalogStore.StateRow>, rule: String): Set<String> {
+        val catalogIds = states.asSequence().map { it.entityId.lowercase() }.toHashSet()
+        val friendlyNames = states.asSequence().filter { it.friendlyName.isNotBlank() }
+            .associate { it.entityId.lowercase() to it.friendlyName }
+        val dashboard = """{"views":[{"cards":[{"type":"custom:auto-entities","filter":{"include":[
+          {"domain":"sensor","name":"$rule"}
+        ]}}]}]}"""
+        return DashboardConfigurationLint.analyze(dashboard, catalogIds, emptyMap(), friendlyNames).safeEntityIds
+    }
+
+    @Test fun `a server error on api states reads the rows api states would have given`() {
+        val healthy = rowsOf(StandIn(HttpStatusCode.OK)).associateBy { it.entityId }
+        val fallback = rowsOf(StandIn(HttpStatusCode.InternalServerError)).associateBy { it.entityId }
+        // Zero, floats, booleans, null, lists, escapes and the longest emoji state and name: row for row the same.
+        assertEquals(76, healthy.size)
+        assertEquals(healthy, fallback.filterKeys { it in healthy })
+        assertEquals("0", healthy.getValue("sensor.v_int0").friendlyName)
+        assertEquals("1e-7", healthy.getValue("sensor.v_em7").friendlyName)
+        assertEquals("false", healthy.getValue("sensor.v_false").friendlyName)
+        assertEquals("", healthy.getValue("sensor.v_list").friendlyName)
+        assertEquals("\uD83D\uDE00".repeat(512), healthy.getValue("sensor.wide_039").friendlyName)
+        // The entities api states could not serialise are listed too.
+        assertEquals(UNLISTABLE, fallback.keys - healthy.keys)
+        assertEquals("Boiler return", fallback.getValue("sensor.boiler_unserialisable").friendlyName)
+    }
+
+    @Test fun `a name rule selects the same entities after a failed api states`() {
+        val healthy = rowsOf(StandIn(HttpStatusCode.OK))
+        val fallback = rowsOf(StandIn(HttpStatusCode.InternalServerError))
+        assertEquals(setOf("sensor.v_int0", "sensor.v_s0"), nameRuleMatches(healthy, "/^0$/"))
+        assertEquals(setOf("sensor.v_int0", "sensor.v_s0"), nameRuleMatches(fallback, "/^0$/"))
+        assertEquals(setOf("sensor.v_strue", "sensor.v_true"), nameRuleMatches(healthy, "/^true$/"))
+        assertEquals(setOf("sensor.v_strue", "sensor.v_true"), nameRuleMatches(fallback, "/^true$/"))
+        assertEquals(setOf("sensor.v_em7"), nameRuleMatches(fallback, "/^1e-7$/"))
+        assertEquals(setOf("sensor.boiler_flow", "sensor.boiler_unserialisable"), nameRuleMatches(fallback, "/^Boiler /"))
+    }
+
+    @Test fun `a page that ends at the output limit is not the end of the list`() {
+        val standIn = StandIn(HttpStatusCode.InternalServerError)
+        withStandIn(standIn) { config ->
             val states = fetch(config)
-            assertEquals(machine, states.rows.map { Triple(it.entityId, it.state, it.friendlyName) })
             assertEquals(500, states.restFailure?.status)
             val pages = standIn.commands.filter { it.getString("type") == "render_template" }
-            // The cursor travels as a variable; the template is the same text for every page.
-            assertEquals(listOf("") + listOf(31, 63, 95, 127).map { machine[it].first }, pages.map { it.getJSONObject("variables").getString("after") })
+            val served = pages.map { standIn.pages.getString(it.getJSONObject("variables").getString("after")) }
+            // Two pages of rows, the first cut by the limit, then the empty page that ends the list.
+            assertEquals(3, pages.size)
+            assertTrue(served.all { it.length <= OUTPUT_LIMIT })
+            assertTrue(served[0].length > OUTPUT_LIMIT - 16_000)
+            assertEquals("rows:[]", served[2])
+            val firstPageRows = JSONArray(served[0].removePrefix("rows:")).length()
+            assertEquals(80, states.rows.size)
+            assertTrue(firstPageRows < states.rows.size)
+            // The cursor travels as a variable, the last entity id of the page before; the template is one text.
+            assertEquals(
+                listOf("", states.rows[firstPageRows - 1].entityId, states.rows.last().entityId),
+                pages.map { it.getJSONObject("variables").getString("after") },
+            )
             assertEquals(1, pages.map { it.getString("template") }.distinct().size)
             assertTrue(pages.all { it.getBoolean("report_errors") })
+            assertTrue(pages.all { it.getJSONObject("variables").getInt("budget") == OUTPUT_LIMIT })
             // Each page's subscription is ended before the next page is asked for.
             assertEquals(
                 pages.map { it.getInt("id") },
@@ -178,37 +230,24 @@ class EntityCatalogStatesFallbackTest {
         }
     }
 
-    @Test fun `states and names full of emoji still fit Home Assistant's page limit`() {
-        // The longest state the catalogue accepts (255 UTF-16 units) and the longest name the template sends,
-        // each written by Home Assistant as twelve characters a code point.
-        val emoji = "\uD83D\uDE00"
-        val wide = (0 until 70).map { Triple("sensor.wide_%03d".format(it), emoji.repeat(127), emoji.repeat(255)) }
-        val standIn = StandIn(HttpStatusCode.InternalServerError, wide)
-        withStandIn(standIn, restBody = "") { config ->
-            assertEquals(wide, fetch(config).rows.map { Triple(it.entityId, it.state, it.friendlyName) })
-            assertEquals(3, standIn.commands.count { it.getString("type") == "render_template" })
-        }
+    @Test fun `a name over the reader's limit fails both reads the same way`() {
+        val healthy = failureOf(StandIn(HttpStatusCode.OK, "overlong"))
+        val fallback = failureOf(StandIn(HttpStatusCode.InternalServerError, "overlong"))
+        assertEquals("states friendly_name exceeds 1024 characters", healthy)
+        assertTrue(fallback, fallback.contains("states friendly_name exceeds 1024 characters"))
     }
 
-    @Test fun `a name rule still selects the entity that breaks api states`() {
-        val standIn = StandIn(HttpStatusCode.InternalServerError, machine)
-        withStandIn(standIn, restBody = "") { config ->
-            val states = fetch(config).rows
-            // The scan's own two projections of the read, then its analysis of an auto-entities name rule.
-            val catalogIds = states.asSequence().map { it.entityId.lowercase() }.toHashSet()
-            val friendlyNames = states.asSequence().filter { it.friendlyName.isNotBlank() }
-                .associate { it.entityId.lowercase() to it.friendlyName }
-            val dashboard = """{"views":[{"cards":[{"type":"custom:auto-entities","filter":{"include":[
-              {"domain":"sensor","name":"/^Boiler /"}
-            ]}}]}]}"""
-            val result = DashboardConfigurationLint.analyze(dashboard, catalogIds, emptyMap(), friendlyNames)
-            assertEquals(setOf("sensor.boiler_flow", "sensor.boiler_unserialisable"), result.safeEntityIds)
-        }
+    @Test fun `the row limit holds across pages as it does for api states`() {
+        // 76 rows from api states and 80 over the WebSocket, whose first page alone is under the limit.
+        val limits = HaStatesReadLimits(maxRows = 75)
+        assertEquals("states response exceeds 75 rows", failureOf(StandIn(HttpStatusCode.OK), limits))
+        val fallback = failureOf(StandIn(HttpStatusCode.InternalServerError), limits)
+        assertTrue(fallback, fallback.contains("states response exceeds 75 rows"))
     }
 
     @Test fun `a refused credential is not retried over the WebSocket`() {
         val standIn = StandIn(HttpStatusCode.Unauthorized)
-        withStandIn(standIn, restBody = "") { config ->
+        withStandIn(standIn) { config ->
             try {
                 fetch(config)
                 fail("a 401 must fail the read")
@@ -222,25 +261,25 @@ class EntityCatalogStatesFallbackTest {
     }
 
     @Test fun `when both reads fail the error names both of Home Assistant's answers`() {
-        val refused = failureOf(StandIn(HttpStatusCode.InternalServerError, machine, Template.REFUSED))
+        val refused = failureOf(StandIn(HttpStatusCode.InternalServerError, template = Template.REFUSED))
         assertTrue(refused, refused.contains("states request failed: HTTP 500"))
         assertTrue(refused, refused.contains("over the WebSocket failed too: Unknown error"))
     }
 
     @Test fun `a template error is named at once instead of waiting out the deadline`() {
-        val message = failureOf(StandIn(HttpStatusCode.InternalServerError, machine, Template.ERROR))
+        val message = failureOf(StandIn(HttpStatusCode.InternalServerError, template = Template.ERROR))
         assertTrue(message, message.contains("states request failed: HTTP 500"))
         assertTrue(message, message.contains("Template output exceeded maximum size of 262144 characters"))
     }
 
     @Test fun `an empty list keeps Home Assistant's own error`() {
-        val message = failureOf(StandIn(HttpStatusCode.InternalServerError, emptyList()))
+        val message = failureOf(StandIn(HttpStatusCode.InternalServerError, "empty"))
         assertTrue(message, message.contains("states request failed: HTTP 500"))
         assertTrue(message, message.contains("listed no states"))
     }
 
     @Test fun `pages that do not advance end the read`() {
-        val message = failureOf(StandIn(HttpStatusCode.InternalServerError, machine, Template.STUCK))
+        val message = failureOf(StandIn(HttpStatusCode.InternalServerError, template = Template.STUCK))
         assertTrue(message, message.contains("states pages did not advance"))
     }
 
