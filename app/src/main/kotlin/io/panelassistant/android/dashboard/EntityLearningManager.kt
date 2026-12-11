@@ -2086,12 +2086,14 @@ private const val STATES_PAGE_TEMPLATE =
         "rows:{{ ns.rows | tojson }}"
 
 /**
- * Rows per page, from Home Assistant's 262,144-character output limit. An entity id and a state are at most 255
- * characters (Home Assistant's own limits) and the template cuts the name to 255. JSON writes a control character
- * as six, and an entity id needs no escaping, so a row is at most 255 + 6 * 255 + 6 * 255 + 14 = 3,329 characters
- * and 64 rows at most 213,056.
+ * Rows per page, from Home Assistant's 262,144-character output limit. The template's `tojson` is Jinja's own,
+ * which writes ASCII only: a character outside the Basic Multilingual Plane (an emoji) becomes two `\uXXXX`
+ * escapes, twelve characters. An entity id is ASCII, at most 255 characters; a state is at most 255 code points
+ * (Home Assistant's limit) and the template cuts the name to 255. So a row is at most
+ * 255 + 12 * 255 + 12 * 255 + 14 = 6,389 characters, and 32 rows at most 204,448. Measured with Jinja itself:
+ * 32 such rows render to 204,453 characters with the prefix, and 64 to 408,901, which Home Assistant refuses.
  */
-private const val STATES_PAGE_ROWS = 64
+private const val STATES_PAGE_ROWS = 32
 private const val MAX_TEMPLATE_ERROR_CHARS = 300
 private const val STATES_HTTP_TIMEOUT_MS = 30_000
 

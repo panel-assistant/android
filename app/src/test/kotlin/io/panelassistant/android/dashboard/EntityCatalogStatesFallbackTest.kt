@@ -34,13 +34,13 @@ import java.util.concurrent.ConcurrentLinkedQueue
  *
  * The stand-in's messages are the ones a real Home Assistant 2026.8 sent for these commands: `result` with a null
  * result, then an `event` whose `result` is the rendered string; for a template error, the `event` with `error`
- * arrives before the `result`.
+ * arrives before the `result`. A page is written as Jinja's `tojson` writes it, and refused over 262,144 characters.
  */
 class EntityCatalogStatesFallbackTest {
     private val statesJson = """[{"entity_id":"light.kitchen","state":"on","attributes":{"friendly_name":"Kitchen","big":[1,2,3]}},""" +
         """{"entity_id":"sensor.power","state":"412","attributes":{}}]"""
 
-    /** 150 states, so three pages: among them the entity that breaks `/api/states`, and a name JSON must escape. */
+    /** 150 states, so five pages: among them the entity that breaks `/api/states`, and a name JSON must escape. */
     private val machine: List<Triple<String, String, String>> = (
         (0 until 147).map { Triple("sensor.sample_%03d".format(it), "$it", "Sample $it") } + listOf(
             Triple("light.kitchen", "on", "Kitchen \"main\" \u00e9"),
@@ -66,14 +66,14 @@ class EntityCatalogStatesFallbackTest {
             val variables = command.getJSONObject("variables")
             val after = if (template == Template.STUCK) "" else variables.getString("after")
             val page = states.filter { it.first > after }.take(variables.getInt("limit"))
-            val rendered = "rows:" + JSONArray(page.map { JSONArray(listOf(it.first, it.second, it.third)) })
+            val rendered = "rows:" + page.joinToString(", ", "[", "]") { row ->
+                row.toList().joinToString(", ", "[", "]") { jinjaJson(it) }
+            }
+            if (rendered.length > 262_144) return listOf(tooLarge(id), accepted)
             val listeners = JSONObject("""{"all":true,"entities":[],"domains":[],"time":false}""")
             return when (template) {
                 Template.REFUSED -> listOf("""{"id":$id,"type":"result","success":false,"error":{"code":"unknown_error","message":"Unknown error"}}""")
-                Template.ERROR -> listOf(
-                    """{"id":$id,"type":"event","event":{"error":"Template output exceeded maximum size of 262144 characters","level":"ERROR"}}""",
-                    accepted,
-                )
+                Template.ERROR -> listOf(tooLarge(id), accepted)
                 else -> listOf(
                     accepted,
                     // An earlier page's subscription firing again: found by id, so it must be passed over.
@@ -83,6 +83,23 @@ class EntityCatalogStatesFallbackTest {
                         .put("event", JSONObject().put("result", rendered).put("listeners", listeners)).toString(),
                 )
             }
+        }
+    }
+
+    private companion object {
+        /** Home Assistant's answer to a template whose output passes its limit, as captured. */
+        fun tooLarge(id: Int) =
+            """{"id":$id,"type":"event","event":{"error":"Template output exceeded maximum size of 262144 characters","level":"ERROR"}}"""
+
+        /** A string as Jinja's `tojson` writes it: ASCII only, every other UTF-16 unit as a six-character escape. */
+        fun jinjaJson(text: String): String = buildString {
+            append('"')
+            for (c in text) when {
+                c == '"' || c == '\\' -> append('\\').append(c)
+                c.code in 0x20..0x7E && c !in "<>&'" -> append(c)
+                else -> append("\\u%04x".format(c.code))
+            }
+            append('"')
         }
     }
 
@@ -147,7 +164,7 @@ class EntityCatalogStatesFallbackTest {
             assertEquals(500, states.restFailure?.status)
             val pages = standIn.commands.filter { it.getString("type") == "render_template" }
             // The cursor travels as a variable; the template is the same text for every page.
-            assertEquals(listOf("", machine[63].first, machine[127].first), pages.map { it.getJSONObject("variables").getString("after") })
+            assertEquals(listOf("") + listOf(31, 63, 95, 127).map { machine[it].first }, pages.map { it.getJSONObject("variables").getString("after") })
             assertEquals(1, pages.map { it.getString("template") }.distinct().size)
             assertTrue(pages.all { it.getBoolean("report_errors") })
             // Each page's subscription is ended before the next page is asked for.
@@ -158,6 +175,18 @@ class EntityCatalogStatesFallbackTest {
             val notice = statesFallbackNotice(checkNotNull(states.restFailure))
             assertTrue(notice, notice.contains("HTTP 500 Internal Server Error"))
             assertTrue(notice, notice.contains("Unable to serialize to JSON"))
+        }
+    }
+
+    @Test fun `states and names full of emoji still fit Home Assistant's page limit`() {
+        // The longest state the catalogue accepts (255 UTF-16 units) and the longest name the template sends,
+        // each written by Home Assistant as twelve characters a code point.
+        val emoji = "\uD83D\uDE00"
+        val wide = (0 until 70).map { Triple("sensor.wide_%03d".format(it), emoji.repeat(127), emoji.repeat(255)) }
+        val standIn = StandIn(HttpStatusCode.InternalServerError, wide)
+        withStandIn(standIn, restBody = "") { config ->
+            assertEquals(wide, fetch(config).rows.map { Triple(it.entityId, it.state, it.friendlyName) })
+            assertEquals(3, standIn.commands.count { it.getString("type") == "render_template" })
         }
     }
 
