@@ -413,11 +413,12 @@ class DashboardRegistryTrimTest {
         assertEquals("""["light.kitchen","sensor.hall_temperature"]""", sentEntityIds("""{"type":"auth_ok","ha_version":"2026.12.0b1"}"""))
     }
 
-    @Test fun anIdOutsideCoresFormatIsLeftOutOfTheRequest() {
-        // Core refuses the whole request for one malformed id, so only well-formed ids go.
-        val script = EntityFilterProtocol.documentStartScript(haUrl, listOf("light._bad", "light.kitchen", "sensor.a__b", "switch.end_"))
+    @Test fun anAllowListWithAnIdOutsideCoresFormatIsAskedUnfiltered() {
+        // Core refuses the whole request for one such id, yet registers some (light.kitchen__2 after a
+        // collision): dropping it would hide an allowed entity, so the trim alone filters.
+        val script = EntityFilterProtocol.documentStartScript(haUrl, listOf("light.kitchen", "light.kitchen__2"))
         val out = sentEntityIds("""{"type":"auth_ok","ha_version":"2026.12.2"}""", listOf(script))
-        assertEquals("""["light.kitchen"]""", out)
+        assertEquals("null", out)
     }
 
     @Test fun onlyTheHandshakesAuthOkSetsTheVersion() {

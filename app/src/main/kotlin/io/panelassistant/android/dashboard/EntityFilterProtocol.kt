@@ -137,7 +137,7 @@ object EntityFilterProtocol {
      * From Home Assistant 2026.12, as `auth_ok` reports it, `config/entity_registry/list_for_display` is
      * sent with the allow-list as its `entity_ids`, so the server leaves the other rows out; earlier
      * versions refuse the key, so it is sent only when the version takes it (not 2026.12 development
-     * builds), with only the ids Core's format accepts. A server that refuses it anyway is asked
+     * builds), and only when Core's format accepts every id. A server that refuses it anyway is asked
      * unfiltered from the page's next connection on.
      *
      * It also trims the two registry results the frontend loads for every connection, whatever the
@@ -178,8 +178,9 @@ object EntityFilterProtocol {
               if(!Native||Native.__haPaneldEntityFilter)return;
               const targetWsOrigins=$targetWsOrigins,targetWsPath=$targetWsPath,entityIds=$ids,emptySubscriptionEntityId=$emptySubscriptionEntityId,filterKeys=$filterKeys;
               const allowed=new Set(entityIds),registryCommands={'config/entity_registry/list_for_display':'entities','config/device_registry/list':'devices'};
-              // Core refuses the whole request for one id outside its entity id format.
-              const serverIds=entityIds.filter(id=>/^[a-z0-9]+(?:_[a-z0-9]+)*\.[a-z0-9]+(?:_[a-z0-9]+)*$/.test(id));
+              // Core refuses the whole request for one id outside its selector's format, and
+              // registers some (a collision's __2), so such an allow-list is asked unfiltered.
+              const serverIdsAccepted=entityIds.every(id=>/^[a-z0-9]+(?:_[a-z0-9]+)*\.[a-z0-9]+(?:_[a-z0-9]+)*$/.test(id));
               // A server that refused a filtered request is asked unfiltered from the next connection on.
               let serverFilterRefused=false;
               function FilteredWebSocket(url,protocols){
@@ -218,8 +219,8 @@ object EntityFilterProtocol {
                       if(typeof data==='string')try{
                         const message=JSON.parse(data);
                         if(message&&registryCommands[message.type])pending.set(message.id,registryCommands[message.type]);
-                        if(message&&serverFilter&&!serverFilterRefused&&message.type==='config/entity_registry/list_for_display'&&!Object.prototype.hasOwnProperty.call(message,'entity_ids')){
-                          message.entity_ids=serverIds.length?serverIds:[emptySubscriptionEntityId];
+                        if(message&&serverFilter&&serverIdsAccepted&&!serverFilterRefused&&message.type==='config/entity_registry/list_for_display'&&!Object.prototype.hasOwnProperty.call(message,'entity_ids')){
+                          message.entity_ids=entityIds.length?entityIds:[emptySubscriptionEntityId];
                           serverFiltered.add(message.id);
                           outgoing=JSON.stringify(message);
                         }
