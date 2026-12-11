@@ -200,7 +200,7 @@ $(BUILD)/guard-maintenance-boundary: $(CORE_SRCS) $(STUB) test/guard_boundary_ha
 	$(SHARED_CC) $(TEST_CFLAGS) -DHAPANELD_TEST $(UNIT_TMP) -DHAPANELD_TEST_SKIP_SELF_BINDING -DHAPANELD_BUILD_ID='"$(TEST_BUILD_ID)"' -I$(SRC_DIR) -Itest $(CORE_SRCS) $(STUB) \
 		test/guard_maintenance_boundary.c $(LDLIBS) -o $@
 
-$(BUILD)/stale-replacement-boundary: $(CORE_SRCS) $(STUB) test/guard_boundary_harness.h test/guard_maintenance_boundary.c | $(BUILD)
+$(BUILD)/stale-replacement-boundary: $(CORE_SRCS) $(STUB) test/guard_boundary_harness.h test/guard_maintenance_boundary.c $(VERIFIER_JAR) | $(BUILD)
 	$(SHARED_CC) $(TEST_CFLAGS) -DHAPANELD_TEST $(UNIT_TMP) -DHAPANELD_TEST_SKIP_SELF_BINDING -DHAPANELD_TEST_STALE_ONLY -DHAPANELD_BUILD_ID='"$(TEST_BUILD_ID)"' -I$(SRC_DIR) -Itest $(CORE_SRCS) $(STUB) \
 		test/guard_maintenance_boundary.c $(LDLIBS) -o $@
 
