@@ -382,4 +382,49 @@ class DashboardRegistryTrimTest {
         )
         assertEquals("""[[],1]""", out)
     }
+
+    /** The `entity_ids` the entity registry request went out with, per Home Assistant version in `auth_ok`. */
+    private fun sentEntityIds(authOk: String?, scripts: List<String> = installed()): String = page(
+        """
+        ${if (authOk == null) "" else "serve('$authOk');"}
+        const e=entityRequest();
+        const sent=socket.wire.map(w=>JSON.parse(w)).find(m=>m.id===e);
+        console.log(JSON.stringify(sent.entity_ids===undefined?null:sent.entity_ids));
+        """.trimIndent(),
+        scripts,
+    )
+
+    @Test fun homeAssistant2026_12IsAskedForOnlyTheAllowedEntities() {
+        val ids = """["light.kitchen","sensor.hall_temperature"]"""
+        assertEquals(ids, sentEntityIds("""{"type":"auth_ok","ha_version":"2026.12.2"}"""))
+        assertEquals(ids, sentEntityIds("""{"type":"auth_ok","ha_version":"2027.1.0.dev202612100230"}"""))
+    }
+
+    @Test fun earlierHomeAssistantIsAskedForTheWholeRegistry() {
+        // Before 2026.12 the command refuses an unknown key, so the trim alone keeps the rows out.
+        assertEquals("null", sentEntityIds("""{"type":"auth_ok","ha_version":"2026.11.4"}"""))
+        assertEquals("null", sentEntityIds(null))
+        assertEquals("null", sentEntityIds("""{"type":"auth_ok","ha_version":"2026.12.2"}""", installed(filter = false)))
+    }
+
+    @Test fun anEmptyAllowListAsksForNoRealEntity() {
+        val script = EntityFilterProtocol.documentStartScript(haUrl, emptyList())
+        val out = sentEntityIds("""{"type":"auth_ok","ha_version":"2026.12.2"}""", listOf(script))
+        assertEquals("""["${EntityFilterProtocol.EMPTY_SUBSCRIPTION_ENTITY_ID}"]""", out)
+    }
+
+    @Test fun aServerFilteredResultShowsTheSameAsATrimmedOne() {
+        val show = """
+            serve('{"type":"auth_ok","ha_version":"2026.12.2"}');
+            subscribeDeviceEvents();const e=entityRequest(),d=deviceRequest(),a=areaRequest();
+            const sent=socket.wire.map(w=>JSON.parse(w)).find(m=>m.id===e);
+            const filtered={...ENTITIES,entities:ENTITIES.entities.filter(r=>sent.entity_ids.includes(r.ei))};
+            serve('['+[result(e,filtered),result(d,DEVICES),result(a,AREAS)].map(m=>JSON.stringify(m)).join(',')+']');
+            console.log(JSON.stringify(['light.kitchen','sensor.hall_temperature'].map(shown).concat(Object.keys(hass.entities))));
+        """.trimIndent()
+        assertEquals(
+            """["Kitchen light/Hue/Kitchen","Hall temperature/Aqara/Hall","light.kitchen","sensor.hall_temperature"]""",
+            page(show),
+        )
+    }
 }

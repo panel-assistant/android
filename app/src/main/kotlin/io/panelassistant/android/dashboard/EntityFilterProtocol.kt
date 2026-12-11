@@ -134,8 +134,12 @@ object EntityFilterProtocol {
      * subscribe_entities command on the configured HA API socket. Static constants and the native
      * prototype are preserved so the frontend observes a normal WebSocket; auth never crosses a proxy.
      *
-     * It also trims the two registry results the frontend loads for every connection, which take no
-     * filter argument: `config/entity_registry/list_for_display` keeps only the allowed entities' rows,
+     * From Home Assistant 2026.12, as `auth_ok` reports it, `config/entity_registry/list_for_display` is
+     * sent with the allow-list as its `entity_ids`, so the server leaves the other rows out; earlier
+     * versions refuse the key, so it is sent only when the version takes it.
+     *
+     * It also trims the two registry results the frontend loads for every connection, whatever the
+     * server sent: `config/entity_registry/list_for_display` keeps only the allowed entities' rows,
      * and `config/device_registry/list` only the devices those rows name plus their parents (the frontend
      * fills a child device from its parent in the same list). The two arrive independently, so when an entity result
      * reaches a device the last device list withheld, it hands the frontend's own `device_registry_updated`
@@ -177,7 +181,7 @@ object EntityFilterProtocol {
                 try{
                   const u=new URL(String(url),location.href);
                   if(targetWsOrigins.includes(u.origin)&&u.pathname===targetWsPath){
-                    const pending=new Map(),deviceEvents=new Set(),stateEvents=new Set();let reachedDevices=null,lastDevices=null,delivered=null,held=null;
+                    const pending=new Map(),deviceEvents=new Set(),stateEvents=new Set();let reachedDevices=null,lastDevices=null,delivered=null,held=null,serverFilter=false;
                     const release=()=>{const m=held;held=null;if(socket.readyState===Native.OPEN)socket.dispatchEvent(new MessageEvent('message',{data:JSON.stringify(m)}))};
                     const keepIds=rows=>{
                       const keep=new Set(reachedDevices);
@@ -208,6 +212,10 @@ object EntityFilterProtocol {
                       if(typeof data==='string')try{
                         const message=JSON.parse(data);
                         if(message&&registryCommands[message.type])pending.set(message.id,registryCommands[message.type]);
+                        if(message&&serverFilter&&message.type==='config/entity_registry/list_for_display'&&!Object.prototype.hasOwnProperty.call(message,'entity_ids')){
+                          message.entity_ids=entityIds.length?entityIds:[emptySubscriptionEntityId];
+                          outgoing=JSON.stringify(message);
+                        }
                         if(message&&message.type==='subscribe_events'&&message.event_type==='device_registry_updated')deviceEvents.add(message.id);
                         if(message&&message.type==='subscribe_events'&&message.event_type==='state_changed')stateEvents.add(message.id);
                         if(message&&message.type==='subscribe_entities'){
@@ -222,6 +230,10 @@ object EntityFilterProtocol {
                       return Native.prototype.send.call(this,outgoing);
                     }});
                     socket.addEventListener('message',event=>{
+                      if(typeof event.data==='string'&&event.data.includes('"auth_ok"'))try{
+                        const v=/^(\d+)\.(\d+)/.exec(String(JSON.parse(event.data).ha_version||''));
+                        serverFilter=!!v&&(+v[1]>2026||(+v[1]===2026&&+v[2]>=12));
+                      }catch(e){}
                       const states=typeof event.data==='string'&&event.data.includes('state_changed');
                       if(!pending.size&&!states)return;
                       let decoded;try{decoded=JSON.parse(event.data)}catch(e){return}
