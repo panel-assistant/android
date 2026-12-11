@@ -62,6 +62,9 @@ static popen_rule popen_rules[MAX_POPEN_RULES];
 static int popen_rule_count;
 static int spawn_status = -1;
 static int spawn_real;
+#define MAX_DEFERRED_SPAWNS 64
+static struct { void *(*fn)(void *); void *arg; } deferred_spawns[MAX_DEFERRED_SPAWNS];
+static int deferred_spawn_count;
 static long last_pclose_offset = -1;
 static int sleep_call_count;
 static unsigned long sleep_total_ms;
@@ -105,6 +108,13 @@ void sysexec_stub_reset(void) {
 
 void sysexec_stub_set_spawn_result(int status) { spawn_status = status; }
 void sysexec_stub_set_spawn_real(int enabled) { spawn_real = enabled; }
+void sysexec_stub_drain_spawns(void) {
+    int count = deferred_spawn_count;
+    deferred_spawn_count = 0;
+    for (int i = 0; i < count; i++) {
+        if (deferred_spawns[i].fn) deferred_spawns[i].fn(deferred_spawns[i].arg);
+    }
+}
 
 void sysexec_stub_block_run(const char *needle) {
     pthread_mutex_lock(&run_block_lock);
@@ -426,7 +436,15 @@ long sysexec_stub_last_pclose_offset(void) { return last_pclose_offset; }
 // safe for parser tests and the default failure stays leak-free for fuzzing. One focused GPIO unit test
 // opts into the real pthread path to prove change delivery through the production reader loop.
 int sysexec_spawn(void *(*fn)(void *), void *arg) {
-    if (!spawn_real) return spawn_status;
+    if (!spawn_real) {
+        if (spawn_status == 0 && fn) {
+            if (deferred_spawn_count >= MAX_DEFERRED_SPAWNS) return -1;
+            deferred_spawns[deferred_spawn_count].fn = fn;
+            deferred_spawns[deferred_spawn_count].arg = arg;
+            deferred_spawn_count++;
+        }
+        return spawn_status;
+    }
     pthread_t thread;
     if (pthread_create(&thread, NULL, fn, arg) != 0) return -1;
     pthread_detach(thread);
