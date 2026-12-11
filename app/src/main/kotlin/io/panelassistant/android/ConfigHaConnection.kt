@@ -324,6 +324,7 @@ internal fun Config.forgetHaRoutes(editor: SharedPreferences.Editor) {
     // An explicit credential replacement can select a different HA user on the same instance.
     // Keep the old IDs and manual intent for custody, but require a fresh server selection for this user.
     if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) {
+        editor.remove(SERVED_FILTER_RELEASED_TARGET)
         val previousSelection = dashboardEntityServerManaged ||
             (prefs.getBoolean("dashboard_entity_learning", false) && prefs.getBoolean("dashboard_entity_filter_enabled", false) &&
                 prefs.getBoolean("dashboard_entity_learning_applied", false))

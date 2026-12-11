@@ -1,10 +1,12 @@
 package io.panelassistant.android.http
 
 import io.panelassistant.android.canonicalHaOrigin
+import io.panelassistant.android.BuildConfig
 import io.panelassistant.android.Config
 import io.panelassistant.android.DashboardEntityBackupState
 import io.panelassistant.android.HA_SIGN_IN_KEYS
 import io.panelassistant.android.HaConnectionRoutes
+import io.panelassistant.android.LOCAL_ENTITY_FILTER_WRITE_KEYS
 import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.ConfigBundle
 import io.panelassistant.android.config.Migrations
@@ -282,11 +284,16 @@ internal class ConfigBundleRoutes(
             call.respondText("""{"status":"not-found"}""", ContentType.Application.Json, HttpStatusCode.NotFound)
             return
         }
-        val entityState = revisionEntityState(bundle.values)
+        val savedEntityState = revisionEntityState(bundle.values)
+        // Settings rollback keeps today's HA credentials. An older snapshot cannot establish
+        // authority for them, so the current server continues to own the filter.
+        val keepServerFilter = BuildConfig.ENTITY_FILTER_CENTRAL_ONLY && savedEntityState != null
+        val entityState = savedEntityState.takeUnless { keepServerFilter }
         val ordinaryValues = bundle.values.filterKeys { !it.startsWith("$ENTITY_REVISION_PREFIX.") }
         val (migrated, _) = Migrations.migrate(bundle.schema, ordinaryValues)
         val accepted = LinkedHashMap<String, String>()
         for ((key, raw) in migrated.withoutRevisionHaConnection()) {
+            if (keepServerFilter && key in LOCAL_ENTITY_FILTER_WRITE_KEYS) continue
             if (SettingsRegistry.isPersistedExposure(key)) {
                 SettingValue.parseBool(raw)?.let { accepted[key] = it.toString() }
                 continue

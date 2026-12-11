@@ -2,6 +2,7 @@ package io.panelassistant.android.dashboard
 
 import io.panelassistant.android.BuildConfig
 import io.panelassistant.android.Config
+import io.panelassistant.android.HaConnectionRoutes
 import io.panelassistant.android.haUrl
 import io.panelassistant.android.dashboardEntityDashboardPath
 import io.panelassistant.android.releasedFirstSetFor
@@ -56,6 +57,7 @@ internal fun firstSetTarget(config: Config): RendererEntityHold.ServerTarget {
     } else DashboardPath.root(config.homeDashboard).orEmpty()
     return RendererEntityHold.ServerTarget(
         origin, if (origin == config.dashboardEntityInstanceOrigin) config.dashboardEntityInstanceUuid else "", auto, root,
+        HaConnectionRoutes.ownerKey(config),
     )
 }
 

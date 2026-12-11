@@ -27,7 +27,14 @@ import io.panelassistant.android.HaCredentialManager
 import io.panelassistant.android.LoopbackHa
 import io.panelassistant.android.haRouteEpoch
 import io.panelassistant.android.LiveSettingRequestOutcome
+import io.panelassistant.android.ServedEntityFilterStatus
+import io.panelassistant.android.commitServedEntityFilter
+import io.panelassistant.android.dashboardEntityFilterIds
 import io.panelassistant.android.dashboardEntityLearningEnabled
+import io.panelassistant.android.dashboardEntityServerManaged
+import io.panelassistant.android.dashboardEntityTargetKey
+import io.panelassistant.android.prepareDashboardEntityInstance
+import io.panelassistant.android.dashboard.EntityFilterProtocol
 import io.panelassistant.android.haAuthSnapshot
 import io.panelassistant.android.setHaClientId
 import io.panelassistant.android.setHaConnection
@@ -37,6 +44,7 @@ import io.panelassistant.android.setHaRefreshToken
 import io.panelassistant.android.setHaTokenExpiry
 import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.Config
+import io.panelassistant.android.DashboardEntityBackupState
 import io.panelassistant.android.config.ConfigBundle
 import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.control.SystemController
@@ -96,6 +104,49 @@ class ConfigBundleRoutesTest {
                 assertEquals(compatible.bodyAsText(), HttpStatusCode.OK, compatible.status)
                 assertEquals("Legacy panel", config.friendlyName)
                 assertTrue(config.dashboardEntityLearningEnabled)
+            }
+        }
+    }
+
+    @Test fun `settings rollback keeps server selection scoped to the current HA account`() {
+        assumeTrue(BuildConfig.ENTITY_FILTER_CENTRAL_ONLY)
+        PaneldServerHttpFixture().use { fixture ->
+            val config = fixture.config
+            val url = "http://ha.example:8123"
+            assertTrue(config.setHaConnection(url, "first-account"))
+            config.setHomeDashboard("/lovelace")
+            val instance = requireNotNull(config.prepareDashboardEntityInstance(url, "/lovelace", "test-ha"))
+            fun serve(ids: List<String>) {
+                assertEquals(ServedEntityFilterStatus.APPLIED, config.commitServedEntityFilter(
+                    instance, ids, EntityFilterProtocol.hash(ids), expectedFirstTarget = config.dashboardEntityTargetKey,
+                ).status)
+                assertEquals(ids, config.dashboardEntityFilterIds)
+            }
+
+            serve(listOf("sensor.first_account"))
+            testApplication {
+                application { mountConfigBundleRoutes(fixture, readEntityBackup = ::planEntityBackup) }
+                val imported = client.post("/api/v1/config/import") {
+                    setBody(ConfigBundle.fromValues(mapOf("friendly_name" to "Changed panel")).serialize())
+                }
+                assertEquals(imported.bodyAsText(), HttpStatusCode.OK, imported.status)
+                val revision = JSONArray(client.get("/api/v1/config/revisions").bodyAsText()).getJSONObject(0).getLong("id")
+                val restore = "/api/v1/config/revisions/$revision/restore"
+
+                assertTrue(config.setHaConnection(url, "second-account"))
+                val beforeSelection = client.post(restore)
+                assertEquals(beforeSelection.bodyAsText(), HttpStatusCode.OK, beforeSelection.status)
+                assertEquals("Contract panel", config.friendlyName)
+                assertEquals("second-account", config.haToken)
+                assertFalse(config.dashboardEntityServerManaged)
+                assertTrue(config.dashboardEntityFilterIds.isEmpty())
+
+                val current = listOf("sensor.second_account")
+                serve(current)
+                val afterSelection = client.post(restore)
+                assertEquals(afterSelection.bodyAsText(), HttpStatusCode.OK, afterSelection.status)
+                assertTrue(config.dashboardEntityServerManaged)
+                assertEquals(current, config.dashboardEntityFilterIds)
             }
         }
     }
@@ -798,6 +849,7 @@ class ConfigBundleRoutesTest {
         peer: () -> String = { "127.0.0.1" },
         onRenderer: (RendererPreparationCoordinator) -> Unit = {},
         config: Config = fixture.config,
+        readEntityBackup: (JSONObject) -> DashboardEntityBackupState = { error("No entity state") },
         onSensitiveAdmission: suspend () -> Unit = {},
     ) {
         intercept(ApplicationCallPipeline.Setup) { context.mutableOriginConnectionPoint.remoteAddress = peer() }
@@ -850,7 +902,7 @@ class ConfigBundleRoutesTest {
                         revisions = revisions,
                         values = values,
                         transaction = transaction,
-                        planEntityBackup = { error("No entity state") },
+                        planEntityBackup = readEntityBackup,
                         capabilities = {
                             kotlinx.coroutines.runBlocking { onSensitiveAdmission() }
                             Capabilities(networkAdb = true)

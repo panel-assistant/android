@@ -13,10 +13,10 @@ internal const val SERVED_FILTER_ORIGIN_KEY = "dashboard_entity_server_origin"
 internal const val SERVED_FILTER_WANTED_IDS_KEY = "dashboard_entity_server_wanted_ids"
 
 internal data class LegacyEntityAddPolicy(val autoStatic: Boolean, val autoRuntime: Boolean)
-private const val SERVED_FILTER_RELEASED_TARGET = "dashboard_entity_server_released_target"
+internal const val SERVED_FILTER_RELEASED_TARGET = "dashboard_entity_server_released_target"
 
 private fun Config.firstSetReleaseOwner(auto: Boolean): String =
-    (if (auto) "auto:" else "explicit:") + dashboardEntityTargetKey
+    (if (auto) "auto:" else "explicit:") + HaConnectionRoutes.ownerKey(this) + ":" + dashboardEntityTargetKey
 
 /** A typed release admitted the unfiltered renderer. An unresolved Auto route may open unfiltered
  * on the same instance; a newly established root rechecks this marker before selecting a stream. */

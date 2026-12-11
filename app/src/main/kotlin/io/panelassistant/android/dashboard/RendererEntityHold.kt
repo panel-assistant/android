@@ -28,9 +28,9 @@ internal object RendererEntityHold {
     const val BOUND_MS = 90_000L
 
     /** One hold: its kind's wire name, whether it has been released, since when, and what it failed on. */
-    data class ServerTarget(val origin: String, val instance: String, val auto: Boolean, val root: String) {
+    data class ServerTarget(val origin: String, val instance: String, val auto: Boolean, val root: String, val owner: String) {
         fun covers(target: ServerTarget): Boolean =
-            origin == target.origin && auto == target.auto && (root.isEmpty() || root == target.root) &&
+            owner == target.owner && origin == target.origin && auto == target.auto && (root.isEmpty() || root == target.root) &&
                 (instance.isEmpty() || instance == target.instance)
     }
 
@@ -70,7 +70,7 @@ internal object RendererEntityHold {
         current = Snapshot(kind, released = true, sinceMs = current?.sinceMs ?: nowMs, key = key, serverTarget = current?.serverTarget)
     }
 
-    /** A first-set timeout belongs to the HA that timed out. An initially unknown UUID may become known. */
+    /** A first-set timeout belongs to the account and HA that timed out. An initially unknown UUID may become known. */
     @Synchronized
     fun reconcileServerWait(target: ServerTarget, waiting: Boolean) {
         val hold = current ?: return

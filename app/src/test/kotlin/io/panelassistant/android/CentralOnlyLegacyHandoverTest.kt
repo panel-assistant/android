@@ -12,6 +12,7 @@ import kotlinx.coroutines.test.runTest
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -110,15 +111,8 @@ class CentralOnlyLegacyHandoverTest {
             assertFalse(config.commitDashboardEntitySubscription(true, listOf("light.other"), applied = true))
             assertEquals(before, config.dashboardEntityBackupState())
         }
-        val files = temporary.newFolder()
-        val context = object : ContextWrapper(null) {
-            override fun getApplicationContext() = this
-            override fun getFilesDir() = files
-            override fun getNoBackupFilesDir() = files
-            override fun getDatabasePath(name: String) = File(files, name)
-        }
         var changes = 0
-        val manager = EntityLearningManager(context, config, backgroundScope, onFilterChanged = { changes++ })
+        val manager = EntityLearningManager(managerContext(), config, backgroundScope, onFilterChanged = { changes++ })
         val runtime = PanelAssistantEntityFilterRuntime(config, manager, { 0L })
         val lease = EntityFilterTelemetry.started(local, EntityFilterProtocol.hash(local))
         try {
@@ -151,6 +145,47 @@ class CentralOnlyLegacyHandoverTest {
         } finally {
             EntityFilterTelemetry.stop(lease)
             manager.close()
+        }
+    }
+
+    private fun managerContext(): ContextWrapper {
+        val files = temporary.newFolder()
+        return object : ContextWrapper(null) {
+            override fun getApplicationContext() = this
+            override fun getFilesDir() = files
+            override fun getNoBackupFilesDir() = files
+            override fun getDatabasePath(name: String) = File(files, name)
+        }
+    }
+
+    @Test fun typedReleaseSurvivesRestartOnlyForTheReleasingAccount() = runTest {
+        assumeTrue(strict)
+        val home = "/lovelace"
+        val prefs = saved(mapOf(
+            "home_dashboard" to home, "dashboard_entity_dashboard_path" to home, "ha_refresh_token" to "first refresh",
+            "dashboard_entity_filter_enabled" to false, "dashboard_entity_learning_applied" to false,
+        ))
+        val config = Config(prefs.instance)
+        assertEquals(ServedEntityFilterStatus.APPLIED, config.commitServedEntityFilter(
+            instance, local, EntityFilterProtocol.hash(local), expectedFirstTarget = config.dashboardEntityTargetKey,
+        ).status)
+        val manager = EntityLearningManager(managerContext(), config, backgroundScope, onFilterChanged = {})
+        try {
+            val handler = PanelAssistantEntityFilterManagement(config, manager)
+            val release = handler.request(PanelAssistantEntityFilterManagement.RELEASE, JSONObject(), handler.captureSession(session())) { true }
+            assertEquals("applied", release?.outcome)
+        } finally { manager.close() }
+
+        assertTrue(config.setHaRefreshedTokenIfOwned(config.haAuthSnapshot(), "renewed access", 3600L))
+        EntityHoldRig(Config(prefs.instance)).use { sameAccount ->
+            sameAccount.start()
+            assertTrue(sameAccount.admitted.single().startsWith("disabled"))
+        }
+        config.setHaRefreshToken("second refresh")
+        EntityHoldRig(Config(prefs.instance)).use { newAccount ->
+            newAccount.start()
+            assertTrue("replacement account waits for its own first set", newAccount.admitted.isEmpty())
+            assertEquals("server_set", newAccount.shown.single().wire)
         }
     }
 

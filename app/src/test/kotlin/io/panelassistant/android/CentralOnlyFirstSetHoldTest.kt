@@ -52,6 +52,27 @@ class CentralOnlyFirstSetHoldTest {
         }
     }
 
+    @Test fun elapsedWaitOnLovelaceStartsAgainForANewAccountOnTheSameServer() {
+        val config = EntityHoldRig.freshLearner("/lovelace")
+        assertTrue(config.setHaConnection(config.haUrl, "first account"))
+        EntityHoldRig(config).use { rig ->
+            rig.start()
+            rig.advance(RendererEntityHold.BOUND_MS)
+            assertTrue(rig.admitted.single().startsWith("disabled"))
+            assertFalse(rig.gate.holdsRenderer(config))
+
+            assertTrue(config.setHaConnection(config.haUrl, "second account"))
+            rig.start()
+            assertEquals("replacement account gets a new wait", 1, rig.admitted.size)
+            assertEquals("server_set", rig.shown.last().wire)
+            rig.advance(RendererEntityHold.BOUND_MS - 1)
+            assertEquals(1, rig.admitted.size)
+            rig.advance(1)
+            assertEquals(2, rig.admitted.size)
+            assertTrue(rig.admitted.last().startsWith("disabled"))
+        }
+    }
+
     @Test fun staleDeadlineCannotOpenNewDashboardWhileItsOwnWaitIsStillRunning() {
         val config = EntityHoldRig.freshLearner("office")
         EntityHoldRig(config).use { rig ->
