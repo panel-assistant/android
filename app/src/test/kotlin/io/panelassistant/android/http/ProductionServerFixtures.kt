@@ -24,6 +24,7 @@ import java.nio.file.Files
 import java.sql.Connection
 import java.sql.DriverManager
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 import org.junit.Assert.assertTrue
 import sun.misc.Unsafe
 
@@ -63,6 +64,7 @@ internal fun withFullReadServer(block: (Config, PaneldServerHttpFixture) -> Unit
             })
             val learning = fixtureAllocate(io.panelassistant.android.dashboard.EntityLearningManager::class.java)
             fixtureSetField(learning, "config", config)
+            fixtureSetField(learning, "effectGeneration", AtomicLong())
             fixtureSetField(fixture.server, "entityLearning", learning)
             block(config, fixture)
         }

@@ -332,6 +332,11 @@ class Config private constructor(
             (old.accessToken.isNotEmpty() || old.refreshToken.isNotEmpty() || old.clientId.isNotEmpty())) ||
             (!accepted["ha_token"].isNullOrEmpty() && "ha_refresh_token" !in accepted && old.refreshToken.isNotEmpty())
 
+    private fun stageHaBindingRevocation(editor: SharedPreferences.Editor) {
+        if (editor is DurableStagingEditor) editor.stageHaBindingRevocation()
+        else forgetHaRoutes(editor)
+    }
+
     /** Apply secondary-key semantics for a validated bundle import using the SAME transaction as its
      *  primary values. These mirror the config form: clearing an identity also clears its credential,
      *  and a replacement HA access token supersedes an old refresh session unless a new refresh token
@@ -348,7 +353,7 @@ class Config private constructor(
         }
 
         val oldAuth = haAuthSnapshot()
-        if (importChangesHaBinding(oldAuth, accepted)) forgetHaRoutes(editor)
+        if (importChangesHaBinding(oldAuth, accepted)) stageHaBindingRevocation(editor)
         val haUrl = accepted["ha_url"]
         if (haUrl != null) {
             val normalized = haUrl.trimEnd('/')
@@ -1659,7 +1664,7 @@ class Config private constructor(
     /** Stage a typed write into [editor] (no commit) — used by the transactional bundle import. */
     fun stage(editor: SharedPreferences.Editor, spec: SettingSpec, normalized: String) {
         if (spec.key in setOf("ha_url", "ha_token", "ha_refresh_token", "ha_client_id") && normalized != getRaw(spec)) {
-            forgetHaRoutes(editor)
+            stageHaBindingRevocation(editor)
         }
         if (spec.key == PresenceMode.KEY && normalized != presenceMode.wire)
             editor.putLong(AUTO_SLEEP_GENERATION_PREF, nextAutoSleepGenerationLocked())
@@ -1754,6 +1759,13 @@ class Config private constructor(
         private var stagedHaUrl: String? = null
         private var stagedHandoverUrl: String? = null
         var completeEntityRestore = false
+
+        fun stageHaBindingRevocation() {
+            // Apply only the internal revocation beside the credential write. Raw setting edits
+            // made by the caller still pass the normal entity-write fence in commit().
+            val revocation = DurableStagingEditor().apply { forgetHaRoutes(this) }
+            operations.addAll(revocation.operations)
+        }
 
         override fun putString(key: String, value: String?): SharedPreferences.Editor {
             trackAddress(key, value)
