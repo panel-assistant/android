@@ -17,16 +17,17 @@ for signer in trusted other; do
         -alias signer -keyalg RSA -keysize 2048 -validity 365 -dname "CN=$signer" >/dev/null 2>&1
 done
 fingerprint=$(keytool -exportcert -keystore trusted.p12 -storepass testing -alias signer | sha256sum | cut -d' ' -f1)
-# Test keys never enter a production artifact. Compile the normal policy with just its app pin
-# substituted in this temporary directory, so signing the fixtures needs no release secret.
-sed -E "/APP_CERT_SHA256 =/{n;s/[0-9a-f]{64}/$fingerprint/;}" \
+# Test keys never enter a production artifact. Substitute the app and Companion pins only in
+# this temporary directory, so signing the fixtures needs no release secret.
+sed -E -e "/APP_CERT_SHA256 =/{n;s/[0-9a-f]{64}/$fingerprint/;}" \
+    -e "/COMPANION_CERT_SHA256 =/{n;s/[0-9a-f]{64}/$fingerprint/;}" \
     "$repo/app/src/main/java/io/panelassistant/android/util/InstallPins.java" > InstallPins.java
 mkdir classes
 javac --release 8 -cp "$apksig" -d classes InstallPins.java "$repo/helper/verifier/VerifyApk.java"
 
 mkdir assets
 printf 'verifier-fixture-content' > assets/payload
-for package in io.panelassistant.android io.test.other; do
+for package in io.panelassistant.android io.homeassistant.companion.android.minimal io.test.other; do
     cat > AndroidManifest.xml <<XML
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="$package">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="26"/>
@@ -50,6 +51,8 @@ sign v1 "$app" true false false trusted
 sign wrong-package io.test.other false true false trusted
 sign wrong-signer "$app" false true false other
 sign multiple "$app" false true false trusted --next-signer --ks other.p12 --ks-pass pass:testing
+sign companion io.homeassistant.companion.android.minimal false true false trusted
+sign companion-wrong-signer io.homeassistant.companion.android.minimal false true false other
 # A legitimate rotation to the pinned key is still outside the helper's single-key policy.
 "$build_tools/apksigner" rotate --out lineage --old-signer --ks other.p12 --ks-pass pass:testing \
     --new-signer --ks trusted.p12 --ks-pass pass:testing
@@ -87,15 +90,19 @@ if [[ -n $dispatcher ]]; then
     for file in wrong-signer modified v1 multiple; do
         "$dispatcher" "$java_bin" "$cp" INSTALLSTREAM2 $'FAIL APK_REJECTED\n' < "$file.apk"
     done
+    "$dispatcher" "$java_bin" "$cp" INSTALLSTREAM2 $'OK\n' companion < companion.apk
+    "$dispatcher" "$java_bin" "$cp" INSTALLSTREAMUPGRADE2 $'OK\n' companion < companion.apk
+    "$dispatcher" "$java_bin" "$cp" INSTALLSTREAM2 $'FAIL APK_REJECTED\n' < companion-wrong-signer.apk
     "$dispatcher" "$dir/unavailable-java" "$cp" INSTALLSTREAM2 $'FAIL VERIFY_UNAVAILABLE\n' < v2.apk
 fi
 
 expect 0 26 "$dir/v2.apk"
+expect 11 26 "$dir/companion.apk"
 expect 0 28 "$dir/v3.apk"
 expect 10 28 "$dir/rotation-28.apk"
 expect 10 33 "$dir/rotation-33.apk"
 expect 10 26 "$dir/v3.apk"
-for file in v1 wrong-package wrong-signer modified multiple "$app"; do
+for file in v1 wrong-package wrong-signer modified multiple companion-wrong-signer "$app"; do
     expect 10 26 "$dir/$file.apk"
 done
 expect 20 26 "$dir/missing.apk"

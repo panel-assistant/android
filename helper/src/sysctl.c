@@ -923,7 +923,7 @@ static int stage_install_verifier(void) {
     return ok ? 0 : -1;
 }
 
-static const char *verify_install_stage(uint64_t install_deadline) {
+static const char *verify_install_stage(uint64_t install_deadline, int *companion_downgrade) {
     char sdk[8] = "";
 #ifdef HAPANELD_TEST
     strcpy(sdk, "26"); // Host fixtures have no Android property area.
@@ -944,7 +944,10 @@ static const char *verify_install_stage(uint64_t install_deadline) {
     unsigned remaining = framework_remaining(install_deadline);
     int status = remaining ? sysexec_run_argv_timeout("/system/bin/sh", argv, 1, remaining, NULL) : -2;
     unlink(INSTALL_VERIFIER_PATH);
-    if (status == 0 && framework_remaining(install_deadline)) return NULL;
+    if ((status == 0 || command_exited_with(status, 11)) && framework_remaining(install_deadline)) {
+        *companion_downgrade = command_exited_with(status, 11);
+        return NULL;
+    }
     return command_exited_with(status, 10) ? "FAIL APK_REJECTED\n" : "FAIL VERIFY_UNAVAILABLE\n";
 }
 
@@ -1142,11 +1145,12 @@ static void install_stream(conn_ctx *ctx, const char *args, int upgrade_only, in
     if (!result && fsync(output) != 0) result = install_stage_error(errno);
     if (close(output) != 0 && !result) result = install_stage_error(errno);
     uint64_t install_deadline = deadline_after(HAPANELD_INSTALL_TIMEOUT_MS);
-    if (!result) result = verify_install_stage(install_deadline);
+    int companion_downgrade = 0;
+    if (!result) result = verify_install_stage(install_deadline, &companion_downgrade);
     if (!result) {
         const char *const upgrade_argv[] = { "pm", "install", "-r", INSTALL_STREAM_STAGE, NULL };
         const char *const replace_argv[] = { "pm", "install", "-r", "-d", INSTALL_STREAM_STAGE, NULL };
-        const char *const *argv = upgrade_only ? upgrade_argv : replace_argv;
+        const char *const *argv = !upgrade_only && companion_downgrade ? replace_argv : upgrade_argv;
         char pm_output[4096];
         size_t used = 0;
         unsigned remaining = framework_remaining(install_deadline);

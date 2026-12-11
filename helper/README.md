@@ -96,8 +96,8 @@ failure returns `FAIL VERIFY_UNAVAILABLE`. Both leave PackageManager untouched a
 staged APK. These two replies are also distinct on the legacy stream verbs. The verifier artifact
 is generated from the pinned Android build-tools 36.0.0 `apksigner.jar` and embedded in the helper
 ELF so the app process cannot replace its code or pins. `INSTALLSTREAMUPGRADE` and
-`INSTALLSTREAMUPGRADE2` reject downgrades through PackageManager; the non-upgrade verbs retain
-`-d` for the Companion restore/update route.
+`INSTALLSTREAMUPGRADE2` reject downgrades through PackageManager. The non-upgrade verbs use
+`-d` only when the verifier accepted the pinned Companion package, for its restore route.
 
 The reasoned install verbs return `NO_SPACE` for staging or PackageManager storage exhaustion,
 `STAGING_FAILED` for other staging errors, and `UPLOAD_FAILED` for an incomplete or malformed

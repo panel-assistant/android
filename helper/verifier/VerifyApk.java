@@ -23,7 +23,9 @@ public final class VerifyApk {
                 int sdk = Integer.parseInt(args[0]);
                 if (sdk >= 26) {
                     try (RandomAccessFile input = new RandomAccessFile(args[1], "r")) {
-                        status = allows(DataSources.asDataSource(input), sdk) ? 0 : 10;
+                        String acceptedPackage = acceptedPackage(DataSources.asDataSource(input), sdk);
+                        status = acceptedPackage == null ? 10 :
+                                InstallPins.COMPANION_PACKAGE.equals(acceptedPackage) ? 11 : 0;
                     }
                 }
             }
@@ -35,28 +37,29 @@ public final class VerifyApk {
         System.exit(status);
     }
 
-    private static boolean allows(DataSource apk, int sdk) throws Exception {
+    private static String acceptedPackage(DataSource apk, int sdk) throws Exception {
         ApkVerifier.Result result = new ApkVerifier.Builder(apk)
                 .setMinCheckedPlatformVersion(sdk).setMaxCheckedPlatformVersion(sdk)
                 .build().verify();
         if (!result.isVerified() || !(result.isVerifiedUsingV2Scheme() ||
-                result.isVerifiedUsingV3Scheme() || result.isVerifiedUsingV31Scheme())) return false;
+                result.isVerifiedUsingV3Scheme() || result.isVerifiedUsingV31Scheme())) return null;
         List<X509Certificate> signers = result.getSignerCertificates();
-        if (signers.size() != 1) return false;
+        if (signers.size() != 1) return null;
         X509Certificate signer = signers.get(0);
         // apksig's summary reports the last v3 record when signers target different SDKs.
         // Require one identity across every scheme checked for this device.
         List<ApkVerifier.Result.V2SchemeSignerInfo> v2 = result.getV2SchemeSigners();
         if (v2.size() > 1 || (!v2.isEmpty() && !signer.equals(v2.get(0).getCertificate())) ||
                 !sameV3Signer(result.getV3SchemeSigners(), signer) ||
-                !sameV3Signer(result.getV31SchemeSigners(), signer)) return false;
+                !sameV3Signer(result.getV31SchemeSigners(), signer)) return null;
         byte[] digest = MessageDigest.getInstance("SHA-256").digest(signer.getEncoded());
         StringBuilder hex = new StringBuilder(64);
         for (byte b : digest) {
             hex.append(Character.forDigit((b & 0xff) >>> 4, 16));
             hex.append(Character.forDigit(b & 15, 16));
         }
-        return InstallPins.allows(packageName(ApkUtils.getAndroidManifest(apk)), hex.toString());
+        String packageName = packageName(ApkUtils.getAndroidManifest(apk));
+        return InstallPins.allows(packageName, hex.toString()) ? packageName : null;
     }
 
     private static boolean sameV3Signer(List<ApkVerifier.Result.V3SchemeSignerInfo> records,

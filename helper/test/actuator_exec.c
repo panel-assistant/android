@@ -36,6 +36,7 @@ enum fixture { FAST, WEDGE_FIRST, WEDGE_SECOND, SHARED_RELOAD,
 static enum fixture mode;
 static const char *pm_program;
 static char *verifier_java, *verifier_classpath;
+static int signed_companion;
 static unsigned eof_polls;
 static size_t install_stage_remaining;
 static unsigned long interrupt_until_ms;
@@ -367,9 +368,9 @@ static unsigned long install_payload(enum fixture next, const char *command, con
                 out, observed->calls, expected, calls);
     CHECK(!strcmp(out, expected) && observed->calls == calls, label);
     if (calls == 1) {
-        const char *argv_start = !strncmp(command, "INSTALLSTREAMUPGRADE", 20)
-            ? "pm install -r " HAPANELD_TEST_TMP "/.hapaneld-helper-test/hapaneld-install.apk"
-            : "pm install -r -d " HAPANELD_TEST_TMP "/.hapaneld-helper-test/hapaneld-install.apk";
+        const char *argv_start = signed_companion && strncmp(command, "INSTALLSTREAMUPGRADE", 20)
+            ? "pm install -r -d " HAPANELD_TEST_TMP "/.hapaneld-helper-test/hapaneld-install.apk"
+            : "pm install -r " HAPANELD_TEST_TMP "/.hapaneld-helper-test/hapaneld-install.apk";
         CHECK(!strcmp(observed->commands[0], argv_start),
             "stream install invokes PackageManager once with the selected upgrade policy");
     }
@@ -552,6 +553,7 @@ static void reasoned_install_replies(void) {
 static void signed_install(char **args) {
     verifier_java = args[1];
     verifier_classpath = args[2];
+    signed_companion = args[5] != NULL;
     struct stat file;
     if (fstat(STDIN_FILENO, &file) != 0 || !S_ISREG(file.st_mode) || file.st_size <= 0) exit(2);
     size_t size = (size_t)file.st_size;
@@ -613,7 +615,7 @@ static void ordinary_actuators(void) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 1 && argc != 5) return 2;
+    if (argc != 1 && argc != 5 && (argc != 6 || strcmp(argv[5], "companion"))) return 2;
     char parent[] = "/tmp/hapaneld-actuator-exec-XXXXXX";
     if (!mkdtemp(parent)) return 2;
     snprintf(directory, sizeof directory, "%s", parent);
@@ -626,7 +628,7 @@ int main(int argc, char **argv) {
     signal(SIGPIPE, SIG_IGN);
     for (unsigned i = 0; i < MAX_CONN - 1; i++) if (!conn_admit()) return 2;
 
-    if (argc == 5) signed_install(argv);
+    if (argc != 1) signed_install(argv);
     else ordinary_actuators();
 
     for (unsigned i = 0; i < MAX_CONN - 1; i++) conn_release();
