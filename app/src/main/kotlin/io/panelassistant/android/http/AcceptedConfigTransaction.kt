@@ -6,6 +6,7 @@ import io.panelassistant.android.BuildConfig
 import io.panelassistant.android.CommandOrigin
 import io.panelassistant.android.Config
 import io.panelassistant.android.DashboardEntityBackupState
+import io.panelassistant.android.LOCAL_ENTITY_FILTER_WRITE_KEYS
 import io.panelassistant.android.HaAuthOwner
 import io.panelassistant.android.LiveSettingRequestOutcome
 import io.panelassistant.android.NativeLocale
@@ -180,11 +181,20 @@ internal class AcceptedConfigTransaction(
                         SettingValue.parseBool(raw) ?: error("validated automatic entity-filter value became invalid")
                     }
                 } else null
-                if (entityState == null && centralEntityLearning != null &&
-                    centralEntityLearning != config.dashboardEntityLearningEnabled
-                ) {
+                val localKeysWithoutCustody = if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY && entityState == null) {
+                    accepted.keys.intersect(LOCAL_ENTITY_FILTER_WRITE_KEYS)
+                } else emptySet()
+                val conflictingLocalKey = localKeysWithoutCustody.firstOrNull { key ->
+                    if (key == "dashboard_entity_learning") {
+                        centralEntityLearning != config.dashboardEntityLearningEnabled
+                    } else {
+                        val spec = SettingsRegistry.spec(key)
+                        spec == null || config.getRaw(spec) != accepted[key]
+                    }
+                }
+                if (conflictingLocalKey != null) {
                     earlyResult = ApplyAcceptedResult.CompatibilityRefused(
-                        "dashboard_entity_learning: entity filtering is managed by Panel Assistant",
+                        "$conflictingLocalKey: entity filtering is managed by Panel Assistant",
                     )
                     return@synchronizedTransaction
                 }
@@ -204,6 +214,8 @@ internal class AcceptedConfigTransaction(
                     when {
                         key == "panel_id" -> config.stagePanelId(editor, value)
                         SettingsRegistry.isPersistedExposure(key) -> editor.putBoolean(key, SettingValue.parseBool(value) == true)
+                        // A legacy snapshot may repeat retired settings alongside ordinary settings.
+                        key in localKeysWithoutCustody -> Unit
                         // A full central-only restore carries the preference with its owner-scoped state.
                         // Ordinary builds still delegate live enable/disable to the learner after commit.
                         key == "dashboard_entity_learning" -> {
