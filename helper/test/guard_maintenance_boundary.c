@@ -1,4 +1,7 @@
 #include "guard_boundary_harness.h"
+#include "guard_maintenance_internal.h"
+#include <poll.h>
+#include <sys/un.h>
 
 static void test_guardself_live_helper_identity(void) {
     char sha[65] = "", reply_line[256], expected[256];
@@ -587,7 +590,7 @@ static void test_stale_replacement_refusal_matrix(void) {
         case 2: write_file_mode(CUSTODY "/manifest.v1", "owned", 5, 0600); break;
         case 3: write_file_mode(CUSTODY "/.replacement.v1.tmp", "owned", 5, 0600); break;
         case 4: write_file_mode(HELPER_PREVIOUS, "owned", 5, 0700); break;
-        case 5: write_file_mode(HELPER_PREVIOUS ".tmp", "owned", 5, 0700); break;
+        case 5: stale_fixture(0); write_file_mode(HELPER_PREVIOUS ".tmp", "owned", 5, 0700); break;
         case 6: write_file_mode(HELPER_LIVE, "bad-old-app-helper-binary",
                                sizeof "bad-old-app-helper-binary" - 1, 0700); break;
         case 7: write_file_mode(HELPER_STAGE, "bad-new-app-helper-binary",
@@ -644,12 +647,10 @@ static void test_stale_replacement_live_owner_and_postswap_hold(void) {
         guard_test_set_fault(GUARD_TEST_FAULT_NONE);
         close(GUARD_REPLACEMENT_LEASE_FD);
         guard_test_drop_runtime();
-        static const char next_boot[] = "123e4567-e89b-12d3-a456-426614174001";
-        write_file_mode(BOOT_FILE, next_boot, sizeof next_boot - 1, 0600);
         CHECK(guard_maintenance_reconcile_stale_replacement() < 0 &&
               access(CUSTODY "/replacement.v1", F_OK) == 0 &&
               access(HELPER_PREVIOUS, F_OK) == 0,
-            "stale recovery preserves backup-durable and swapped custody phase=%d\n", swapped);
+            "same-boot stale recovery preserves backup-durable and swapped custody phase=%d\n", swapped);
     }
 }
 
@@ -2415,6 +2416,268 @@ static void test_root_drives_a_bound_plan(void) {
     create_fixed_test_dirs();
 }
 
+static void *hold_dir_flock_briefly(void *arg) {
+    int fd = *(int *)arg;
+    usleep(40000);
+    close(fd);
+    return NULL;
+}
+
+static void *accept_backlog_after_delay(void *arg) {
+    int srv = *(int *)arg;
+    usleep(80000);
+    int flags = fcntl(srv, F_GETFL, 0);
+    if (flags >= 0) (void)fcntl(srv, F_SETFL, flags | O_NONBLOCK);
+    for (int i = 0; i < 64; i++) {
+        int c = accept4(srv, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
+        if (c < 0) break;
+        close(c);
+    }
+    return NULL;
+}
+
+static uint64_t boundary_now_ms(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) abort();
+    return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL;
+}
+
+static void test_interrupted_replacement_recovery(void) {
+    static const char next_boot[] = "123e4567-e89b-12d3-a456-426614174001";
+    char nonce[65], recovered[65];
+
+    // (0): A failed boot-ID read must fail closed and never delete current-boot custody.
+    setup();
+    begin_granted_replacement(nonce);
+    guard_test_set_fault(GUARD_TEST_FAULT_REPLACEMENT_BACKUP_DIR_SYNC);
+    CHECK(guard_maintenance_replacement_stage_app(nonce) != 0, "boot-fail fixture\n");
+    guard_test_set_fault(GUARD_TEST_FAULT_NONE);
+    close(GUARD_REPLACEMENT_LEASE_FD);
+    guard_test_drop_runtime();
+    (void)unlink(BOOT_FILE);
+    CHECK(guard_maintenance_replacement_startup_reconcile_app(recovered) < 0 &&
+          access(CUSTODY "/replacement.v1", F_OK) == 0 &&
+          access(HELPER_PREVIOUS, F_OK) == 0,
+        "failed boot-ID read fails closed instead of treating record as prior boot\n");
+    (void)unlink(CUSTODY "/replacement.v1");
+    (void)unlink(HELPER_PREVIOUS);
+    guard_test_drop_runtime();
+
+    // (1): Reboot while GRANTED with .previous.tmp left behind during backup copy.
+    setup();
+    begin_granted_replacement(nonce);
+    write_file_mode(HELPER_PREVIOUS ".tmp", "partial-backup", 14, 0700);
+    close(GUARD_REPLACEMENT_LEASE_FD);
+    guard_test_drop_runtime();
+    write_file_mode(BOOT_FILE, next_boot, sizeof next_boot - 1, 0600);
+    CHECK(guard_maintenance_replacement_startup_reconcile_app(recovered) == 0 && recovered[0] == '\0',
+        "prior-boot GRANTED with .previous.tmp recovers cleanly to old live\n");
+    CHECK(access(HELPER_PREVIOUS ".tmp", F_OK) != 0 && access(CUSTODY "/replacement.v1", F_OK) != 0 &&
+          access(HELPER_LIVE, F_OK) == 0 && access(HELPER_STAGE, F_OK) == 0,
+        "prior-boot GRANTED .previous.tmp cleanup removes temp and journal while keeping binaries\n");
+
+    // (2a): Reboot while GRANTED with exact .previous (AFTER_BACKUP cut), interrupted
+    // after parent sync, remains restartable through normal supervisor startup.
+    setup();
+    begin_granted_replacement(nonce);
+    guard_test_set_fault(GUARD_TEST_FAULT_REPLACEMENT_AFTER_BACKUP);
+    CHECK(guard_maintenance_replacement_stage_app(nonce) != 0, "GRANTED+backup cut fixture\n");
+    guard_test_set_fault(GUARD_TEST_FAULT_NONE);
+    close(GUARD_REPLACEMENT_LEASE_FD);
+    guard_test_drop_runtime();
+    write_file_mode(BOOT_FILE, next_boot, sizeof next_boot - 1, 0600);
+    guard_test_set_fault(GUARD_TEST_FAULT_REPLACEMENT_ABORT_AFTER_PREVIOUS);
+    CHECK(guard_maintenance_replacement_startup_reconcile_app(recovered) < 0 &&
+          access(HELPER_PREVIOUS, F_OK) != 0 && access(CUSTODY "/replacement.v1", F_OK) == 0,
+        "crash after parent sync during prior-boot GRANTED cleanup leaves restartable journal\n");
+    guard_test_set_fault(GUARD_TEST_FAULT_NONE);
+    guard_test_drop_runtime();
+    CHECK(guard_maintenance_replacement_startup_reconcile_app(recovered) == 0 && recovered[0] == '\0' &&
+          access(CUSTODY "/replacement.v1", F_OK) != 0 &&
+          access(HELPER_LIVE, F_OK) == 0 && access(HELPER_STAGE, F_OK) == 0,
+        "second normal supervisor startup finishes prior-boot GRANTED cleanup after crash\n");
+
+    // (2b): Reboot during true BACKUP_DURABLE pre-swap (published via BACKUP_DIR_SYNC cut):
+    // recovers cleanly through BOTH startup_reconcile_app AND --reconcile-stale-replacement.
+    for (int via_stale = 0; via_stale < 2; via_stale++) {
+        setup();
+        begin_granted_replacement(nonce);
+        guard_test_set_fault(GUARD_TEST_FAULT_REPLACEMENT_BACKUP_DIR_SYNC);
+        CHECK(guard_maintenance_replacement_stage_app(nonce) != 0,
+            "true BACKUP_DURABLE pre-swap fixture %d\n", via_stale);
+        guard_test_set_fault(GUARD_TEST_FAULT_NONE);
+        close(GUARD_REPLACEMENT_LEASE_FD);
+        guard_test_drop_runtime();
+        write_file_mode(BOOT_FILE, next_boot, sizeof next_boot - 1, 0600);
+        if (via_stale) {
+            CHECK(guard_maintenance_reconcile_stale_replacement() == 1,
+                "--reconcile-stale-replacement recovers prior-boot BACKUP_DURABLE pre-swap\n");
+        } else {
+            CHECK(guard_maintenance_replacement_startup_reconcile_app(recovered) == 0 && recovered[0] == '\0',
+                "prior-boot BACKUP_DURABLE pre-swap recovers cleanly to old live\n");
+        }
+        CHECK(access(HELPER_PREVIOUS, F_OK) != 0 && access(CUSTODY "/replacement.v1", F_OK) != 0 &&
+              access(HELPER_LIVE, F_OK) == 0 && access(HELPER_STAGE, F_OK) == 0,
+            "prior-boot BACKUP_DURABLE pre-swap cleans backup and journal (via_stale=%d)\n", via_stale);
+    }
+
+    // (3): Reboot after live swap (both BACKUP_DURABLE post-swap and SWAPPED) finishes
+    // terminal cleanup directly via both entry points without returning a prior-boot nonce.
+    const enum guard_test_fault post_swap_cuts[2] = {
+        GUARD_TEST_FAULT_REPLACEMENT_AFTER_SWAP,
+        GUARD_TEST_FAULT_REPLACEMENT_SWAPPED_DIR_SYNC,
+    };
+    for (int via_stale = 0; via_stale < 2; via_stale++) {
+        for (int i = 0; i < 2; i++) {
+            setup();
+            begin_granted_replacement(nonce);
+            guard_test_set_fault(post_swap_cuts[i]);
+            CHECK(guard_maintenance_replacement_stage_app(nonce) != 0,
+                "post-swap cut fixture %d/%d\n", via_stale, i);
+            guard_test_set_fault(GUARD_TEST_FAULT_NONE);
+            close(GUARD_REPLACEMENT_LEASE_FD);
+            guard_test_drop_runtime();
+            write_file_mode(BOOT_FILE, next_boot, sizeof next_boot - 1, 0600);
+            if (via_stale) {
+                CHECK(guard_maintenance_reconcile_stale_replacement() == 1,
+                    "--reconcile-stale-replacement cleans prior-boot post-swap cut %d\n", i);
+            } else {
+                CHECK(guard_maintenance_replacement_startup_reconcile_app(recovered) == 0 && recovered[0] == '\0',
+                    "prior-boot post-swap cut %d finishes cleanup directly without prior-boot lease adoption\n", i);
+            }
+            CHECK(access(HELPER_PREVIOUS, F_OK) != 0 && access(CUSTODY "/replacement.v1", F_OK) != 0 &&
+                  access(HELPER_LIVE, F_OK) == 0 && access(HELPER_STAGE, F_OK) != 0,
+                "prior-boot post-swap cut %d keeps new live and removes backup and journal (via_stale=%d)\n",
+                i, via_stale);
+        }
+    }
+
+    // (4): Prior-boot synced journal temps (BACKUP_TMP_SYNCED and SWAPPED_TMP_SYNCED)
+    // recover cleanly via --reconcile-stale-replacement instead of stranding in HOLD.
+    const enum guard_test_fault synced_tmp_cuts[2] = {
+        GUARD_TEST_FAULT_REPLACEMENT_BACKUP_TMP_SYNCED,
+        GUARD_TEST_FAULT_REPLACEMENT_SWAPPED_TMP_SYNCED,
+    };
+    for (int i = 0; i < 2; i++) {
+        setup();
+        begin_granted_replacement(nonce);
+        guard_test_set_fault(synced_tmp_cuts[i]);
+        CHECK(guard_maintenance_replacement_stage_app(nonce) != 0 &&
+              access(CUSTODY "/.replacement.v1.tmp", F_OK) == 0,
+            "prior-boot synced tmp fixture %d\n", i);
+        guard_test_set_fault(GUARD_TEST_FAULT_NONE);
+        close(GUARD_REPLACEMENT_LEASE_FD);
+        guard_test_drop_runtime();
+        write_file_mode(BOOT_FILE, next_boot, sizeof next_boot - 1, 0600);
+        CHECK(guard_maintenance_reconcile_stale_replacement() == 1,
+            "--reconcile-stale-replacement recovers prior-boot synced tmp cut %d\n", i);
+        CHECK(access(CUSTODY "/.replacement.v1.tmp", F_OK) != 0 &&
+              access(CUSTODY "/replacement.v1", F_OK) != 0 &&
+              access(HELPER_PREVIOUS, F_OK) != 0 &&
+              access(HELPER_LIVE, F_OK) == 0,
+            "prior-boot synced tmp cut %d cleans temp, backup, and journal\n", i);
+    }
+
+    // (1): retire_stalled_replacement_owner must honor GUARD_STALE_CONNECT_TIMEOUT_MS
+    // (not block forever and not fail early on EAGAIN) when the listen backlog stays full.
+    setup();
+    begin_granted_replacement(nonce);
+    close(GUARD_REPLACEMENT_LEASE_FD);
+    guard_test_drop_runtime();
+    int owner_hold = open(CUSTODY "/.owner.lock", O_RDWR | O_NOFOLLOW | O_CLOEXEC);
+    CHECK(owner_hold >= 0 && flock(owner_hold, LOCK_EX | LOCK_NB) == 0, "owner lock fixture\n");
+    int srv = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    struct sockaddr_un addr = { .sun_family = AF_UNIX };
+    static const char sock_name[] = "hapaneld-guard-boundary-test";
+    memcpy(addr.sun_path + 1, sock_name, sizeof sock_name - 1);
+    socklen_t alen = (socklen_t)(offsetof(struct sockaddr_un, sun_path) + sizeof sock_name);
+    CHECK(srv >= 0 && bind(srv, (struct sockaddr *)&addr, alen) == 0 && listen(srv, 1) == 0,
+        "bind unaccepted abstract listener\n");
+    int fillers[32];
+    int filler_count = 0;
+    for (int i = 0; i < 32; i++) {
+        int c = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+        if (c < 0) break;
+        int rc = connect(c, (struct sockaddr *)&addr, alen);
+        if (rc == 0 || errno == EINPROGRESS) { fillers[filler_count++] = c; }
+        else { close(c); break; }
+    }
+    fflush(NULL);
+    uint64_t began = boundary_now_ms();
+    pid_t probe = fork();
+    if (probe == 0) {
+        int r = guard_maintenance_reconcile_stale_replacement();
+        _exit(r < 0 ? 0 : 1);
+    }
+    int probe_status = 0, reaped = 0;
+    if (probe > 1) {
+        for (int i = 0; i < 150; i++) {
+            if (waitpid(probe, &probe_status, WNOHANG) == probe) { reaped = 1; break; }
+            usleep(10000);
+        }
+        if (!reaped) {
+            kill(probe, SIGKILL);
+            waitpid(probe, &probe_status, 0);
+        }
+    }
+    uint64_t elapsed = boundary_now_ms() - began;
+    CHECK(probe > 1 && reaped && WIFEXITED(probe_status) && WEXITSTATUS(probe_status) == 0 &&
+          elapsed >= 200ULL && elapsed < 1200ULL,
+        "retire_stalled_replacement_owner bounds connect() on a full unaccepted backlog (elapsed=%llu)\n",
+        (unsigned long long)elapsed);
+
+    // (2): A transiently full AF_UNIX backlog that drains before the deadline still connects.
+    pthread_t drainer;
+    int drainer_started = pthread_create(&drainer, NULL, accept_backlog_after_delay, &srv) == 0;
+    CHECK(drainer_started, "backlog drain thread starts\n");
+    int connected = guard_connect_socket_bounded(&addr, alen, 600U);
+    if (drainer_started) pthread_join(drainer, NULL);
+    struct ucred peer_cred = { .pid = -1 };
+    socklen_t peer_len = sizeof peer_cred;
+    CHECK(connected >= 0 &&
+          getsockopt(connected, SOL_SOCKET, SO_PEERCRED, &peer_cred, &peer_len) == 0 &&
+          peer_cred.pid == getpid(),
+        "guard_connect_socket_bounded retries AF_UNIX EAGAIN and returns a connected socket\n");
+    if (connected >= 0) close(connected);
+    for (int i = 0; i < filler_count; i++) close(fillers[i]);
+    if (srv >= 0) close(srv);
+    if (owner_hold >= 0) close(owner_hold);
+
+    // (2): transient boot-time flock(dir) contention is retried briefly instead of spurious HOLD.
+    stale_fixture(1);
+    int dir_hold = open(CUSTODY, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    CHECK(dir_hold >= 0 && flock(dir_hold, LOCK_EX | LOCK_NB) == 0, "dir flock fixture\n");
+    pthread_t holder;
+    int holder_started = dir_hold >= 0 && pthread_create(&holder, NULL, hold_dir_flock_briefly, &dir_hold) == 0;
+    CHECK(holder_started, "dir flock release thread starts\n");
+    int rc = holder_started ? guard_maintenance_reconcile_stale_replacement() : -1;
+    if (holder_started) pthread_join(holder, NULL);
+    else if (dir_hold >= 0) close(dir_hold);
+    CHECK(rc == 1 && access(CUSTODY "/replacement.v1", F_OK) != 0,
+        "reconcile_stale_replacement briefly retries transient EWOULDBLOCK on dir flock (rc=%d)\n", rc);
+
+    // (1a): parent_grant export_lease failure aborts REQUESTED cleanly and returns NONE.
+    setup();
+    begin_requested_replacement();
+    guard_test_set_fault(GUARD_TEST_FAULT_REPLACEMENT_EXPORT_LEASE);
+    CHECK(guard_maintenance_replacement_parent_grant(recovered) == GUARD_REPLACEMENT_NONE,
+        "parent_grant returns NONE after aborting REQUESTED on export_lease failure\n");
+    guard_test_set_fault(GUARD_TEST_FAULT_NONE);
+    CHECK(access(CUSTODY "/replacement.v1", F_OK) != 0,
+        "parent_grant export_lease failure aborts REQUESTED journal cleanly\n");
+
+    // (1b): parent_grant post-rename dir-sync failure cleans GRANTED cleanly and returns NONE.
+    setup();
+    begin_requested_replacement();
+    guard_test_set_fault(GUARD_TEST_FAULT_REPLACEMENT_DIR_SYNC);
+    CHECK(guard_maintenance_replacement_parent_grant(recovered) == GUARD_REPLACEMENT_NONE,
+        "parent_grant returns NONE after cleaning GRANTED on post-rename dir-sync failure\n");
+    guard_test_set_fault(GUARD_TEST_FAULT_NONE);
+    CHECK(access(CUSTODY "/replacement.v1", F_OK) != 0 &&
+          access(CUSTODY "/.replacement.v1.tmp", F_OK) != 0,
+        "parent_grant post-rename dir-sync failure cleans GRANTED fence cleanly\n");
+}
+
 int main(void) {
     exec_from_canonical_helper();
     signal(SIGPIPE, SIG_IGN);
@@ -2486,6 +2749,7 @@ int main(void) {
     test_pm_nonzero_target_and_uncertain_target_matrix();
     test_root_resolves_the_present_package();
     test_root_drives_a_bound_plan();
+    test_interrupted_replacement_recovery();
     guard_test_reset();
     (void)unlink(BOOT_FILE);
     if (failures) {

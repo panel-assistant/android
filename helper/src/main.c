@@ -570,12 +570,21 @@ static int run_lifecycle(int argc, char **argv, const char *replacement_nonce, i
                     /* A published preserving request survives worker death. Grant still requires exact custody. */
                     if (recovery) worker_reset = preserve_adb ? WORKER_RETIRED_PRESERVING_ADB : WORKER_RETIRED;
                     char nonce[65];
-                    if (executor > 1 || pending_work != GUARD_WORK_NONE ||
-                        guard_maintenance_replacement_parent_grant(nonce) !=
-                            GUARD_REPLACEMENT_READY) {
+                    if (executor > 1 || pending_work != GUARD_WORK_NONE) {
                         /* A valid durable request may not preempt package work. */
                         worker_after_ms = now + 1000;
                         continue;
+                    }
+                    int granted = guard_maintenance_replacement_parent_grant(nonce);
+                    if (granted == GUARD_REPLACEMENT_NONE) {
+                        worker_after_ms = now + 1000;
+                        continue;
+                    }
+                    if (granted != GUARD_REPLACEMENT_READY) {
+                        /* An uncleaned replacement fence cannot be handed to a respawned worker;
+                         * exit so startup reconciliation or watchdog recovery handles it cleanly. */
+                        close(listener);
+                        return 1;
                     }
                     char *const replacement_argv[] = {
                         (char *)"hapaneld-helper", (char *)"--replace-app-lease", nonce, NULL,
@@ -587,12 +596,18 @@ static int run_lifecycle(int argc, char **argv, const char *replacement_nonce, i
                         ? ADB_RECOVERY_DRAIN_PRESERVING_REPLACEMENT : ADB_RECOVERY_DRAIN_LEGACY_REPLACEMENT;
                     if (sysexec_reap_pending() || (preserve_adb && !recovery) ||
                         (recovery && adb_recovery_owner_drain(drain_mode))) {
-                        (void)guard_maintenance_replacement_parent_abort(nonce);
+                        if (guard_maintenance_replacement_parent_abort(nonce) != 0) {
+                            close(listener);
+                            return 1;
+                        }
                         worker_after_ms = now + 1000;
                         continue;
                     }
                     execve(APP_HELPER_STAGE, replacement_argv, replacement_env);
-                    (void)guard_maintenance_replacement_parent_abort(nonce);
+                    if (guard_maintenance_replacement_parent_abort(nonce) != 0) {
+                        close(listener);
+                        return 1;
+                    }
                     worker_after_ms = now + 1000;
                     continue;
                 }
