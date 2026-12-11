@@ -33,7 +33,7 @@ static int failures;
 
 static int force_stop_count(void) {
     const char *const argv[] = { "am", "force-stop", PKG, NULL };
-    return sysexec_stub_count_argv("/system/bin/am", argv, 0);
+    return sysexec_stub_count_argv("/system/bin/am", argv, 1);
 }
 
 static int relaunch_count(void) {

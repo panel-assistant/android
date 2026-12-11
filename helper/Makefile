@@ -235,7 +235,7 @@ $(BUILD)/bounded-exec: test/bounded_exec.c $(SRC_DIR)/sysexec.c | $(BUILD)
 # Real dispatcher and bounded exec with host Android command and syscall fixtures.
 actuator-exec-test: run-actuator-exec
 $(BUILD)/actuator-exec: $(CORE_SRCS) $(SRC_DIR)/sysexec.c test/actuator_exec.c | $(BUILD)
-	$(SHARED_CC) $(TEST_CFLAGS) -DHAPANELD_TEST $(UNIT_TMP) -DHAPANELD_FRAMEWORK_TIMEOUT_MS=200U -DHAPANELD_INSTALL_TIMEOUT_MS=900U -DHAPANELD_INSTALL_DRAIN_TIMEOUT_MS=1000U -I$(SRC_DIR) -Itest $(CORE_SRCS) $(SRC_DIR)/sysexec.c test/actuator_exec.c $(LDLIBS) -Wl,--wrap=execve -Wl,--wrap=statvfs -Wl,--wrap=fsync -Wl,--wrap=write -Wl,--wrap=poll -o $@
+	$(SHARED_CC) $(TEST_CFLAGS) -DHAPANELD_TEST $(UNIT_TMP) -DHAPANELD_FRAMEWORK_TIMEOUT_MS=200U -DHAPANELD_INSTALL_TIMEOUT_MS=900U -DHAPANELD_INSTALL_DRAIN_TIMEOUT_MS=1000U -DHAPANELD_STREAM_TIMEOUT_MS=250U -DGUARD_PM_PATH_TIMEOUT_MS=200U -I$(SRC_DIR) -Itest $(CORE_SRCS) $(SRC_DIR)/sysexec.c test/actuator_exec.c $(LDLIBS) -Wl,--wrap=execve -Wl,--wrap=statvfs -Wl,--wrap=fsync -Wl,--wrap=write -Wl,--wrap=poll -o $@
 
 $(BUILD)/logcat-fixture: test/logcat_fixture.c | $(BUILD)
 	$(CC) $(CFLAGS) test/logcat_fixture.c -o $@

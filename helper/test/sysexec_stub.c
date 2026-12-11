@@ -420,6 +420,12 @@ int sysexec_stream_argv(const char *path, const char *const argv[], int output_f
     return rule->close_status;
 }
 
+int sysexec_stream_argv_timeout(const char *path, const char *const argv[], int output_fd,
+                                unsigned timeout_ms) {
+    (void)timeout_ms;
+    return sysexec_stream_argv(path, argv, output_fd);
+}
+
 long sysexec_stub_last_pclose_offset(void) { return last_pclose_offset; }
 
 // Threads stay inert by default: input.c/gpio.c keep bounded watcher state, so a configured success is

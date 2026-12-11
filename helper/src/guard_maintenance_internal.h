@@ -117,6 +117,9 @@
 #define GUARD_FORWARD_MIN_MS (2ULL * 60ULL * 1000ULL)
 #define GUARD_SQLITE_PROOF_MAX_BYTES (8ULL * 1024ULL * 1024ULL)
 #define GUARD_SQLITE_PROOF_TIMEOUT_MS 5000U
+#ifndef GUARD_PM_PATH_TIMEOUT_MS
+#define GUARD_PM_PATH_TIMEOUT_MS 5000U
+#endif
 #define GUARD_AM_TIMEOUT_MS 10000U
 #define GUARD_SQLITE_PATH "/system/bin/sqlite3"
 #define GUARD_PROBE_TABLE "db_compatibility_canary_v15"
@@ -275,5 +278,9 @@ int replacement_boot_current(const guard_replacement *replacement);
 int replacement_old_caller_exact(const guard_replacement *replacement);
 int replacement_request_topology_exact(const guard_replacement *replacement);
 int store_replacement_at(int dir, const guard_replacement *replacement);
+#ifdef HAPANELD_TEST
+extern int guard_test_use_real_pm_path;
+int guard_test_installed_apk_exact(const char *package, uint64_t bytes, const char *sha);
+#endif
 
 #endif

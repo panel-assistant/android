@@ -105,9 +105,12 @@ struct adb_property_capture {
 // exact bytes, including embedded NUL. Unattempted entries stay unknown (-1, zero bytes).
 void sysexec_capture_adb_properties(struct adb_property_capture *capture);
 
-// Execute an absolute path without a shell and copy stdout to an already-open descriptor. The child
-// receives /dev/null on stdin and stderr. Returns the raw child wait status, or -1 on I/O/fork error.
+// Execute an absolute path without a shell and copy stdout to an already-open descriptor under a
+// monotonic deadline and peer-disconnect watch. The child receives /dev/null on stdin and stderr.
+// Returns the raw child wait status, -1 on I/O, fork, or peer-disconnect failure, or -2 on timeout.
 int   sysexec_stream_argv(const char *path, const char *const argv[], int output_fd);
+int   sysexec_stream_argv_timeout(const char *path, const char *const argv[], int output_fd,
+                                  unsigned timeout_ms);
 
 // Spawn a detached background thread running fn(arg). Returns 0 on success, non-zero on failure.
 int   sysexec_spawn(void *(*fn)(void *), void *arg);
