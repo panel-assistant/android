@@ -635,7 +635,8 @@ static void ordinary_actuators(void) {
         mkdir(cdir, 0700);
         snprintf(cdir, sizeof cdir, "%s/.hapaneld-companion-test/data/user/0/io.homeassistant.companion.android.minimal/databases/HomeAssistantDB", HAPANELD_TEST_TMP);
         int db = open(cdir, O_WRONLY | O_CREAT | O_TRUNC, 0600);
-        if (db < 0 || write(db, "db", 2) != 2 || close(db) != 0) return 2;
+        CHECK(db >= 0 && write(db, "db", 2) == 2 && close(db) == 0,
+            "COMPANIONBACKUP fixture creates its isolated database");
 
         timed_case(WEDGE_FIRST, "COMPANIONBACKUP io.homeassistant.companion.android.minimal\nPING\n",
             "ERR RELAUNCH_ERR\nOK\n", 1,
