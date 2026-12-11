@@ -127,6 +127,7 @@ internal class SatelliteTurnRunner(
                         is VoiceTurnEvent.Transcript -> heard = event.text
                         is VoiceTurnEvent.End -> {
                             ended = event
+                            event.continueConversation?.let { continueConversation = it }
                             break
                         }
                     }

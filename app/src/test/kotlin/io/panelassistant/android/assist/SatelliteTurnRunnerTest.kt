@@ -123,6 +123,25 @@ class SatelliteTurnRunnerTest {
         }
     }
 
+    @Test fun `a follow-up decided after the reply started comes from the turn's end`() = runTest {
+        for ((onPlay, atEnd) in listOf(false to true, true to false)) {
+            val link = link()
+            val turn = async {
+                SatelliteTurnRunner(link.voice).run(VoiceTurnRequest("hey_jarvis"), { AutoCloseable {} }, {}, {})
+            }
+            runCurrent()
+            val runId = link.request(PanelAssistantVoice.COMMAND_VOICE_RUN).getLong("id")
+            link.answer(runId, JSONObject().put("handler_id", 5))
+            link.event(runId, "play", "url" to "/api/tts_proxy/r.mp3", "continue_conversation" to onPlay)
+            link.event(runId, "end", "continue_conversation" to atEnd)
+            runCurrent()
+            val outcome = turn.await()
+            link.pump()
+            assertNull(outcome.error)
+            assertEquals("play said $onPlay, end said $atEnd", atEnd, outcome.continueConversation)
+        }
+    }
+
     @Test fun `a panel that never hears the end of the command stops listening on its own`() = runTest {
         val link = link()
         var closed = 0
