@@ -1,6 +1,6 @@
 package io.panelassistant.android.http
 
-import io.panelassistant.android.dashboardEntityServerManaged
+import io.panelassistant.android.localEntityFilterWritesBlocked
 import io.panelassistant.android.Config
 import io.panelassistant.android.appVersion
 import io.panelassistant.android.haLinkUrl
@@ -38,7 +38,7 @@ internal class PageShell(
             setup +
             tab("dashboard", "./", strings.get("shell.nav.dashboard")) +
             tab("configure", "configure", strings.get("shell.nav.configure")) +
-            (if (config.dashboardEntityServerManaged) "" else tab("entities", "entities", strings.get("shell.nav.entities"))) +
+            (if (config.localEntityFilterWritesBlocked) "" else tab("entities", "entities", strings.get("shell.nav.entities"))) +
             tab("install", "install", strings.get("shell.nav.install")) +
             (if ("api" in hiddenTabs) "" else """<a href="${setupHref("api", strings, preserveExplicitEnglish)}">API</a>""") +
             "</div>"

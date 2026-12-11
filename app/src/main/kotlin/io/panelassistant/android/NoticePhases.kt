@@ -82,6 +82,7 @@ internal enum class EntityHoldKind(
     @androidx.annotation.StringRes val heroWord: Int?,
     @androidx.annotation.StringRes val title: Int?,
 ) {
+    SERVER_SET(R.string.preparing_dashboard, null, null),
     LEARNING(R.string.notice_pill_learning, null, null),
     ATTENTION(R.string.notice_pill_action_needed, null, null),
     TOO_MANY(R.string.notice_pill_action_needed, null, null),

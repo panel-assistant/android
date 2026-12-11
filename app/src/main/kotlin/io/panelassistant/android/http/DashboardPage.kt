@@ -1,6 +1,6 @@
 package io.panelassistant.android.http
 
-import io.panelassistant.android.dashboardEntityServerManaged
+import io.panelassistant.android.localEntityFilterWritesBlocked
 import io.panelassistant.android.Config
 import io.panelassistant.android.device.profile.ProfileLink
 import io.panelassistant.android.haLinkUrl
@@ -82,7 +82,7 @@ internal fun dashboardBody(
         rows.isBlank() -> ""
         else -> """<div class="card" data-layout-key="$id"><h2>${esc(title)}</h2>$pre<table id="$id">$rows</table>$post</div>"""
     }
-    val entityDiagnostics = if (config.dashboardEntityServerManaged) "" else
+    val entityDiagnostics = if (config.localEntityFilterWritesBlocked) "" else
         """ <a href="${localizedHref("entities", strings)}">${esc(strings.get("dashboard.ha_stream.open_diagnostics"))}</a>."""
     val capNote = """<p class="note"><a href="api/v1/diag" data-op="diag" data-relay-only data-file="diag.txt" target="_blank" style="color:var(--link)">⭳ ${esc(strings.get("dashboard.diagnostics_dump.link"))}</a> — ${esc(strings.get("dashboard.diagnostics_dump.explanation"))}</p>
 <div class="note" id="supportreport"><button type="button" class="pbtn" id="supportreportsend" onclick="supportReportSend()">${esc(strings.get("dashboard.support_report.send"))}</button> <button type="button" class="pbtn" id="supportreportcancel" onclick="supportReportCancel()" hidden>${esc(strings.get("dashboard.support_report.cancel"))}</button>

@@ -996,7 +996,7 @@ class PanelAssistantLogsTest {
             jitter = { 0 },
             observeForHello = { true },
             log = {},
-            onConnection = { _, _ -> accepted = true; true },
+            onConnection = { _, _, _ -> accepted = true; true },
             logs = sender,
             management = sharedSettings?.let {
                 PanelAssistantManagement.of({ PanelAssistantManagementSnapshot("", "") }, { _, _ -> null })

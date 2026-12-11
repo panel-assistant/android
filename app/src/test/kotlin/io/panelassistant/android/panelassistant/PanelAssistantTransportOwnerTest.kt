@@ -341,6 +341,38 @@ class PanelAssistantTransportOwnerTest : PanelAssistantTransportOwnerFixtures() 
         }
     }
 
+    @Test fun `choosing the first managed dashboard after hello opens a fresh authenticated socket once`() = runTest {
+        val prefs = fakePreferences(mapOf("ha_url" to OWNER.url, "ha_refresh_token" to OWNER.refreshToken))
+        val config = Config(prefs.instance)
+        val peer = Ha.accepting(capabilities = listOf("entity_filter"))
+        val sockets = List(2) { FakeConnection(peer) }
+        val harness = harness(*sockets.toTypedArray(), filterReporter = PanelAssistantFilterReporter())
+        fun refresh() = harness.owner.replaceDemand(config.panelAssistantTransportDemand(IDENTITY))
+        val listener = serviceConfigurationListener(reconfigure = { keys ->
+            if (configOwnerRefreshPlan(keys).panelAssistantTransport) refresh()
+        }) { error("unexpected voice refresh") }
+        fun choose(home: String) {
+            config.setHomeDashboard(home)
+            listener.onSharedPreferenceChanged(prefs.instance, "home_dashboard")
+            runCurrent()
+        }
+        try {
+            refresh()
+            runCurrent()
+            assertEquals(PanelAssistantTransportPhase.CONNECTED, harness.owner.status.phase)
+            choose("/first-dashboard/one")
+            val strict = io.panelassistant.android.BuildConfig.ENTITY_FILTER_CENTRAL_ONLY
+            assertEquals(strict, sockets.first().closed)
+            choose("/first-dashboard/two")
+            assertEquals(if (strict) 2 else 1, harness.connector.connects.size)
+            assertFalse(sockets[if (strict) 1 else 0].closed)
+            assertEquals(listOf("entity_filter"), harness.owner.status.session!!.capabilities)
+        } finally {
+            harness.owner.close()
+            runCurrent()
+        }
+    }
+
     @Test fun `a pending audio-enabled demand cannot send an offer after the setting turns off`() = runTest {
         val prefs = fakePreferences(mapOf(
             "ha_url" to OWNER.url, "ha_refresh_token" to OWNER.refreshToken, "notifications_enabled" to true,

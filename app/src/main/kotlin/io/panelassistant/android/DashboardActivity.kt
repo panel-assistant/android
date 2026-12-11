@@ -876,7 +876,7 @@ class DashboardActivity private constructor(
             // Configuring releases a native filter hold; the build it was holding back then starts here, or
             // nothing would, since the hold's own retry stops with it. That build also serves a pending
             // navigate or reload (it loads the navigate target, and its load start satisfies the reload).
-            val held = entityGate.holdsRenderer(config)
+            val held = entityGate.awaitingServerSelection || entityGate.holdsRenderer(config)
             entityGate.configureEntityFilter(config, prepared)
             if (held && !entityGate.holdsRenderer(config)) { buildAndLoad(config); return }
         }
@@ -1743,20 +1743,9 @@ class DashboardActivity private constructor(
             showPhysicalHaSignIn(url)
             return
         }
-        // Held until the wizard's entity-filter question is answered. Placed AFTER sign-in (which mints the
-        // credential this hold requires) and BEFORE any WebView is created, because the whole purpose is that
-        // the panel's first render is already the filtered one — loading unfiltered and reloading afterwards
-        // is the slow, laggy first impression this prevents.
-        if (entityFilterQuestionPending(
-                builtinRenderer = true,
-                haUrl = url,
-                haToken = config.haToken,
-                haRefreshToken = config.haRefreshToken,
-                entityFilterAnswered = config.setupEntityFilterAnswered,
-                setupEverCompleted = config.setupEverCompleted,
-                entityFilterEnabled = config.dashboardEntityLearningEnabled,
-            )
-        ) {
+        // Native sign-in can cover setup before the dashboard choice is saved. Reopen the
+        // outstanding setup question before admitting the renderer.
+        if (setupQuestionHoldsRenderer(config, url)) {
             entityGate.showWaitingForEntityFilterAnswer()
             return
         }
@@ -2036,7 +2025,9 @@ class DashboardActivity private constructor(
 
     private fun resolveHomeDashboardAndLoad(config: Config) {
         val owner = homeDashboardOwner(config)
-        val owned = homeDashboardResolution?.takeIf { it.owner == owner }
+        val owned = homeDashboardResolution?.takeIf { it.owner == owner && config.canOpenCentralAutoHome(it.resolution.path) }
+        if (owned == null && homeDashboardResolution?.owner == owner) homeDashboardResolution = null
+        fun cachedPath() = config.cachedHomeDashboardLaunchPath()?.takeIf { config.canOpenCentralAutoHome(it) }
         if (owned != null && owned.confirmed) {
             val path = owned.resolution.path
             if (path == null) {
@@ -2058,7 +2049,7 @@ class DashboardActivity private constructor(
         // leave the panel blank until that resolution finishes or fails, defeating the immediate
         // cached fallback at the one moment it is most needed.
         if (web == null) {
-            (owned?.resolution?.path ?: config.cachedHomeDashboardLaunchPath())?.let { path ->
+            (owned?.resolution?.path ?: cachedPath())?.let { path ->
                 if (owned == null) {
                     homeDashboardResolution = OwnedHomeDashboardResolution(
                         owner,
@@ -2094,7 +2085,7 @@ class DashboardActivity private constructor(
         var provisionalPath = homeDashboardResolution?.takeIf { it.owner == owner && !it.confirmed }
             ?.resolution?.path
         if (provisionalPath == null && owned == null) {
-            config.cachedHomeDashboardLaunchPath()?.let { cached ->
+            cachedPath()?.let { cached ->
                 provisionalPath = cached
                 homeDashboardResolution = OwnedHomeDashboardResolution(
                     owner,
@@ -2131,7 +2122,8 @@ class DashboardActivity private constructor(
                     // process-local authority must not answer for it: a warm relaunch would
                     // otherwise miss an account-default change, a removed dashboard or revoked
                     // access and confirm the cached path against a stale in-process result.
-                    forceLive = provisionalPath != null,
+                    forceLive = provisionalPath != null || (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY &&
+                        io.panelassistant.android.util.DashboardPath.followsAccountDefault(owner.configuredPath)),
                 )
             }
             val currentConfig = activityConfig
@@ -2161,6 +2153,9 @@ class DashboardActivity private constructor(
                 return@launch
             }
             admissionRetryPolicy.reset()
+            if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) currentConfig.synchronizedTransaction {
+                io.panelassistant.android.dashboard.AutoScopeVerification.rendererResolved(currentConfig, resolution.path)
+            }
             homeDashboardResolution = liveHomeDashboardResolution(currentOwner, resolution)
             updateSubstituteChip()
             val launchOwner = HomeDashboardLaunchCache.ownerFingerprint(
@@ -2275,6 +2270,13 @@ class DashboardActivity private constructor(
         rendererCreateHomePath = null
         if (destroyed || !BuiltinDashboard.ownsActivity(activityOwner)) return
         if (compatibilityReadyUrl != config.haEffectiveUrl.trim().trimEnd('/')) return
+        if (!config.canOpenCentralAutoHome(homePath)) {
+            // A newer live HOME resolution disagrees with the set still bound by the last hello.
+            // The changed launch path wakes transport. Re-admit on the normal bounded retry.
+            showDashboardBlocked(getString(R.string.dashboard_list_unavailable),
+                getString(R.string.dashboard_list_unavailable_detail), AdmissionOutcome.DASHBOARD_LIST_UNREADABLE)
+            return
+        }
         if (entityGate.holdsRenderer(config)) {
             entityGate.showWaitingForEntityBootstrap()
             return
@@ -2300,7 +2302,8 @@ class DashboardActivity private constructor(
             filterEpoch == entityGate.filterPreparationEpoch &&
             compatibilityReadyUrl == compatibility.normalizedUrl &&
             compatibility == compatibilityOwner(activityConfig) && homeOwner == homeDashboardOwner(activityConfig) &&
-            resolvedHomeDashboard(activityConfig) == homePath && BuiltinDashboard.navPath == navigate &&
+            resolvedHomeDashboard(activityConfig) == homePath && activityConfig.canOpenCentralAutoHome(homePath) &&
+            BuiltinDashboard.navPath == navigate &&
             target == activityConfig.dashboardEntityTargetKey &&
             instance == activityConfig.dashboardEntityInstanceKey && origin == activityConfig.dashboardEntityInstanceOrigin &&
             RendererEntityHold.released == null && !entityGate.holdsRenderer(activityConfig)

@@ -1,5 +1,6 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.BuildConfig
 import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.Migrations
 import io.panelassistant.android.config.SettingSpec
@@ -59,7 +60,7 @@ internal fun normalizeConfigPostParameters(
             val spec = SettingsRegistry.spec(name)
             val accepted = when {
                 spec != null -> {
-                    if (localEntityEditsBlocked && name == "dashboard_entity_learning") {
+                    if ((localEntityEditsBlocked || BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) && name == "dashboard_entity_learning") {
                         return ConfigPostParameters.Bad("$name: managed by Panel Assistant")
                     }
                     if (spec.readOnly) return ConfigPostParameters.Bad("$name: read-only")

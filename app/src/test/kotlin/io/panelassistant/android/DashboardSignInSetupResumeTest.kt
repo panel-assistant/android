@@ -36,6 +36,9 @@ class DashboardSignInSetupResumeTest {
 
         assertEquals("the setup question is what the panel holds on", true, rig.question != null)
         assertEquals("and the wizard opens with no Set up tap", listOf(SETUP_WIZARD_PATH), rig.opened)
+        val expectedActions = if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) listOf(R.string.set_up)
+            else listOf(R.string.set_up, R.string.skip_load_dashboard)
+        assertEquals(expectedActions, requireNotNull(rig.question).map { it.first })
         assertFalse("nothing is answered on the owner's behalf", rig.config.setupEntityFilterAnswered)
         assertFalse(rig.config.setupHomeDashboardChosen)
     }

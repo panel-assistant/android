@@ -1,6 +1,7 @@
 package io.panelassistant.android.http
 
 import io.panelassistant.android.dashboardEntityServerManaged
+import io.panelassistant.android.BuildConfig
 import io.panelassistant.android.Config
 import io.panelassistant.android.commitDashboardManualEntityFilter
 import io.panelassistant.android.dashboard.EntityFilterProtocol
@@ -70,6 +71,7 @@ internal class EntityRoutes(
                     entityLearning.writeExportJson(this)
                 }
             }
+            if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) return@ops
             localPost("/dashboard/entity-filter", name = "dashboard.entity_filter.set") { handleEntityFilterPost(call) }
             localPost("/dashboard/entities/issues", name = "dashboard.entities.issues.set") {
                 val obj = receiveEntityAdminJson(call) ?: return@localPost
