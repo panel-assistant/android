@@ -98,7 +98,7 @@ internal class LegacyPresenceOwnerChoiceTest : PanelRuntimeRig() {
         fun deliver(raw: Float) { sensors.emit(raw); advance(1); sensors.emit(raw) }
 
         /** The owner's on-panel setup through the reporter's own calibration calls, then Save. */
-        fun setUp() {
+        fun setUp(beforeSave: () -> Unit = {}) {
             var session = ""
             fun json() = JSONObject(reporter.proximityJson())
             fun step(raw: Float) {
@@ -122,6 +122,7 @@ internal class LegacyPresenceOwnerChoiceTest : PanelRuntimeRig() {
             holdUntil(NEAR, "wave_capture")
             holdUntil(NEAR, "review")
             reporter.proximityCalibrationVisible()
+            beforeSave()
             assertTrue(json().toString(), reporter.proximityCalibrationAction("save"))
             advance(1)
         }
@@ -186,10 +187,7 @@ internal class LegacyPresenceOwnerChoiceTest : PanelRuntimeRig() {
         assertEquals(emptyList<String>(), failures)
     }
 
-    /**
-     * The on-panel setup cannot be saved before the sensor is classified: its own readings settle the migration
-     * first, so Save's hand-over to Hybrid is the last word and nothing is left pending to overwrite it.
-     */
+    /** Ordinarily the setup's own readings settle the migration before Save, and Save hands over to Hybrid. */
     @Test fun theOnPanelSetupSavesAfterItsReadingsHaveSettledTheMigration() {
         val panel = Panel()
         panel.start()
@@ -197,6 +195,28 @@ internal class LegacyPresenceOwnerChoiceTest : PanelRuntimeRig() {
             panel.setUp()
             assertEquals("hybrid", panel.stored())
             assertEquals(false, panel.pending())
+            repeat(5) { panel.deliver(CLEAR) }
+            assertEquals("hybrid", panel.config.presenceMode.wire)
+        } finally {
+            panel.close()
+        }
+    }
+
+    /**
+     * The classification's commit can be refused while setup runs, leaving the migration pending at Save. Save is
+     * the owner's choice, so it settles the migration in its own commit, and no later reading can undo Hybrid.
+     */
+    @Test fun aSetupSaveSettlesAMigrationWhoseClassificationCommitWasRefused() {
+        val panel = Panel()
+        panel.start()
+        try {
+            panel.prefs.commitsSucceed.set(false)
+            panel.setUp(beforeSave = {
+                assertTrue("the refused classification left the migration pending", panel.pending())
+                panel.prefs.commitsSucceed.set(true)
+            })
+            assertEquals("hybrid", panel.stored())
+            assertEquals("Save settled the migration in the same commit", false, panel.pending())
             repeat(5) { panel.deliver(CLEAR) }
             assertEquals("hybrid", panel.config.presenceMode.wire)
         } finally {
