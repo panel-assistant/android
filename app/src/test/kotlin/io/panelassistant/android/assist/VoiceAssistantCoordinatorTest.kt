@@ -2109,9 +2109,11 @@ class VoiceAssistantCoordinatorTest {
         val fanout = io.panelassistant.android.audio.MicrophoneFanOut(
             deviceFactory = {
                 object : io.panelassistant.android.audio.PcmCaptureDevice {
+                    @Volatile private var opened = false
                     override fun open(): Boolean {
                         opens.incrementAndGet()
-                        return refusals.getAndUpdate { if (it > 0) it - 1 else 0 } == 0
+                        opened = refusals.getAndUpdate { if (it > 0) it - 1 else 0 } == 0
+                        return opened
                     }
                     override fun read(buffer: ShortArray, offset: Int, count: Int): Int {
                         val frame = frames.take()
@@ -2120,6 +2122,9 @@ class VoiceAssistantCoordinatorTest {
                         return count
                     }
                     override fun stop() {
+                        // Only an open recorder has a read to wake; a refused one's stop must not leave a stray
+                        // end-of-stream for the next recorder to read.
+                        if (!opened) return
                         stamps.offer(0L)
                         frames.offer(shortArrayOf())
                     }
