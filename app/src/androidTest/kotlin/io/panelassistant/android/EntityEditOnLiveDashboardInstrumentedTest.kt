@@ -20,6 +20,7 @@ import io.ktor.http.ContentType
 import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
 import io.panelassistant.android.dashboard.AutoScopeVerification
+import io.panelassistant.android.dashboard.EntityFilterProtocol
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -54,7 +55,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class EntityEditOnLiveDashboardInstrumentedTest {
     @Test fun aColdStartInstallsTheLearnedList() = onLiveDashboard { _, ha, _ ->
-        assertEquals(listOf("light.office", "light.hall"), ha.lastSubscription())
+        assertEquals(EntityFilterProtocol.normalize(listOf("light.office", "light.hall")), ha.lastSubscription())
     }
 
     @Test fun aPinKeepsTheDashboardAndInstallsTheNewList() = onLiveDashboard { config, ha, ui ->
@@ -101,7 +102,7 @@ class EntityEditOnLiveDashboardInstrumentedTest {
                     "authentications=${ha.authentications.size} window=${windowText()}",
                 ha.subscriptions.size > before && accept(ha.lastSubscription()),
             )
-            assertEquals("the page subscribes with exactly the stored list", stored, ha.lastSubscription())
+            assertEquals("the page subscribes with exactly the stored list", EntityFilterProtocol.normalize(stored), ha.lastSubscription())
         }
     }
 
