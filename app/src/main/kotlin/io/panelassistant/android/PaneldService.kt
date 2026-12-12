@@ -271,6 +271,7 @@ internal data class ConfigOwnerRefreshPlan(
     val panelAssistantTransport: Boolean,
     val androidDeviceName: Boolean,
     val microphoneMute: Boolean,
+    val cameraExposure: Boolean = false,
 )
 
 internal fun configOwnerRefreshPlan(changedKeys: Set<String>): ConfigOwnerRefreshPlan {
@@ -283,6 +284,8 @@ internal fun configOwnerRefreshPlan(changedKeys: Set<String>): ConfigOwnerRefres
         rendererTarget = changedKeys.any((ha + setOf("dashboard_package", "home_dashboard"))::contains),
         // The master switch closes a live session on this lane too, not only on the watchdog tick.
         camera = "camera_enabled" in changedKeys,
+        // The bias is read only when a capture request is built, so a live session must rebuild its request.
+        cameraExposure = "camera_exposure" in changedKeys,
         panelAssistantTransport = "http_port" in changedKeys || PANEL_NOTIFICATIONS_KEY in changedKeys ||
             (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY && ("home_dashboard" in changedKeys || "dashboard_launch_path" in changedKeys)) ||
             changedKeys.any(ha::contains),
@@ -1318,6 +1321,7 @@ class PaneldService internal constructor(
             io.panelassistant.android.http.PerfReader.updateRendererTarget(rendererTargetSnapshot())
         }
         if (ownerRefresh.camera && ::camera.isInitialized) runCatching { camera.onEnabledChanged() }
+        if (ownerRefresh.cameraExposure && ::camera.isInitialized) runCatching { camera.onExposureChanged() }
         // A camera switch moved on the Configure page, by a bundle import or by provisioning must reach
         // Home Assistant too; otherwise its switch keeps a position the panel has already left.
         if (ownerRefresh.camera) runCatching { core.publishCameraState() }
