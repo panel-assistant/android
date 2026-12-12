@@ -304,6 +304,8 @@ internal abstract class PanelRuntimeRig {
         val screen = ScreenController(
             if (brightnessSetting != null) brightness else screenBacklight, screenPower, screenRoot, screenDaemon, screenWakeTap,
             screenOff, nap = {}, accessibility = io.panelassistant.android.control.FakeDreamAccessibility(false),
+            // The service's durable store: a rig built over the same Config is the replacing process.
+            displacedTimeout = io.panelassistant.android.control.ConfigDisplacedScreenTimeout(config),
         )
         val companion = "io.homeassistant.companion.android.minimal"
         val system = SystemController(
