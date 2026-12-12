@@ -333,7 +333,7 @@ class AutoBrightnessControllerLockTest {
                 h.controller.submitPanelLux(LUX)
                 assertTrue("the tick wrote", h.helper.awaitWrites(1))
             },
-            Row("Home Assistant command, observer during the write", Delivery.DURING) { h, _ ->
+            Row("a direct level command (the writer Home Assistant and the navbar use), observer during the write", Delivery.DURING) { h, _ ->
                 h.helper.release.countDown()
                 h.brightness.setBrightness(200)
             },
@@ -346,6 +346,11 @@ class AutoBrightnessControllerLockTest {
                 h.helper.release.countDown()
                 setting.refuseNext = true
                 h.brightness.setBrightness(ANDROID_LEVEL)
+            },
+            Row("Android sets a level an app write just threw on", Delivery.AFTER, androidChange = true) { h, setting ->
+                h.helper.release.countDown()
+                setting.throwNext = true
+                runCatching { h.brightness.setBrightness(ANDROID_LEVEL) }
             },
         )
         val failures = mutableListOf<String>()
@@ -413,12 +418,17 @@ class AutoBrightnessControllerLockTest {
         @Volatile var value: Int? = initial
         @Volatile var afterStore: () -> Unit = {}
         @Volatile var refuseNext = false
+        @Volatile var throwNext = false
         val stores = CopyOnWriteArrayList<Int>()
 
         override fun write(value: Int): Boolean {
             if (refuseNext) {
                 refuseNext = false
                 return false
+            }
+            if (throwNext) {
+                throwNext = false
+                throw IllegalStateException("settings provider unavailable")
             }
             this.value = value
             stores += value

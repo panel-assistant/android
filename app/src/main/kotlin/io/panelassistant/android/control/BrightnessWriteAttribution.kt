@@ -1,19 +1,44 @@
 package io.panelassistant.android.control
 
-/** Bounded acknowledgement journal used to distinguish our Settings writes from another app's. */
+/**
+ * Bounded acknowledgement journal used to distinguish our Settings writes from another app's.
+ *
+ * A write claims its level with [begin] before Android has the value, because Android can deliver the
+ * observer before the writing thread returns. A pending claim never expires and is never evicted: it ends
+ * when the write resolves, with [accept] (from then it ages like any acknowledged write) or [cancel], which
+ * removes that claim only and leaves every earlier write of the same level owned.
+ */
 internal class BrightnessWriteAttribution(
     private val windowMs: Long = 3_000L,
     private val maximumEntries: Int = 16,
 ) {
-    private data class Entry(val level: Int, val writtenAtMs: Long)
-    private val entries = ArrayDeque<Entry>()
+    /** One write's claim on a level; identity, not level, names it. */
+    internal class Claim(val level: Int) {
+        /** Null while the write is pending. */
+        internal var acceptedAtMs: Long? = null
+    }
+
+    private val entries = ArrayList<Claim>()
 
     @Synchronized
-    fun record(level: Int, nowMs: Long) {
+    fun begin(level: Int): Claim = Claim(level.coerceIn(0, 255)).also { entries.add(it) }
+
+    /** Android accepted the claim's write. A claim the observer has already consumed stays consumed. */
+    @Synchronized
+    fun accept(claim: Claim, nowMs: Long) {
+        if (entries.none { it === claim }) return
+        claim.acceptedAtMs = nowMs
         prune(nowMs)
-        entries.addLast(Entry(level.coerceIn(0, 255), nowMs))
-        while (entries.size > maximumEntries) entries.removeFirst()
     }
+
+    /** Android stored nothing for this claim, so a change to its level is not this write's. */
+    @Synchronized
+    fun cancel(claim: Claim) {
+        entries.removeAll { it === claim }
+    }
+
+    @Synchronized
+    fun record(level: Int, nowMs: Long) = accept(begin(level), nowMs)
 
     @Synchronized
     fun consume(level: Int, nowMs: Long): Boolean {
@@ -26,9 +51,19 @@ internal class BrightnessWriteAttribution(
 
     @Synchronized internal fun sizeForTest(): Int = entries.size
 
+    /** Ages and bounds acknowledged writes only; a pending claim is the write in progress. */
     private fun prune(nowMs: Long) {
-        while (entries.firstOrNull()?.let { nowMs < it.writtenAtMs || nowMs - it.writtenAtMs > windowMs } == true) {
-            entries.removeFirst()
+        entries.removeAll { claim ->
+            val at = claim.acceptedAtMs ?: return@removeAll false
+            nowMs < at || nowMs - at > windowMs
+        }
+        var accepted = entries.count { it.acceptedAtMs != null }
+        val iterator = entries.iterator()
+        while (accepted > maximumEntries && iterator.hasNext()) {
+            if (iterator.next().acceptedAtMs != null) {
+                iterator.remove()
+                accepted -= 1
+            }
         }
     }
 }

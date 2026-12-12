@@ -36,4 +36,38 @@ class BrightnessWriteAttributionTest {
         repeat(10) { journal.record(it, it.toLong()) }
         assertEquals(3, journal.sizeForTest())
     }
+
+    /** An observer that took a pending claim leaves an earlier accepted write of the level owned when the new one fails. */
+    @Test fun aFailedClaimCancelsOnlyItselfNotAnEarlierWriteOfTheSameLevel() {
+        val journal = BrightnessWriteAttribution()
+        journal.record(120, 1_000)
+        val pending = journal.begin(120)
+        assertTrue("the observer takes one claim on 120", journal.consume(120, 1_010))
+        journal.cancel(pending)
+        assertTrue("the earlier accepted write of 120 is still owned", journal.consume(120, 1_020))
+        assertFalse(journal.consume(120, 1_030))
+    }
+
+    @Test fun aPendingClaimOutlivesTheWindowAndAnAcceptedOneAgesFromAcceptance() {
+        val journal = BrightnessWriteAttribution(windowMs = 3_000)
+        journal.record(50, 0)
+        journal.begin(120)
+        assertTrue("a write still pending after the window keeps its claim", journal.consume(120, 3_001))
+        val accepted = journal.begin(130)
+        journal.accept(accepted, 5_000)
+        assertTrue("aged from acceptance, not from the claim", journal.consume(130, 7_999))
+        val late = journal.begin(140)
+        journal.accept(late, 5_000)
+        assertFalse(journal.consume(140, 8_001))
+    }
+
+    @Test fun aPendingClaimNeverEvictsAnAcceptedWrite() {
+        val journal = BrightnessWriteAttribution(maximumEntries = 3)
+        repeat(3) { journal.record(10 + it, 1_000L + it) }
+        val refused = journal.begin(99)
+        // An outside change the observer looks up while the write is pending prunes the journal.
+        assertFalse(journal.consume(77, 1_050))
+        journal.cancel(refused)
+        repeat(3) { assertTrue("accepted write ${10 + it} is still owned", journal.consume(10 + it, 1_100)) }
+    }
 }
