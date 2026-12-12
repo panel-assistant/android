@@ -33,6 +33,9 @@ class ExposureAcrossLiveSessionTest {
 
     @Volatile private var ev = -2f
 
+    /** Reads still to fail, as a stored value of the wrong type makes the real setting throw. */
+    @Volatile private var failingReads = 0
+
     private fun owner() = CameraSessionOwner(
         context = context,
         hasCamera = { true },
@@ -40,7 +43,13 @@ class ExposureAcrossLiveSessionTest {
         defaultResolution = { CameraResolution.P480 },
         defaultFps = { 15 },
         defaultKbps = { 1_000 },
-        exposureEv = { ev },
+        exposureEv = {
+            if (failingReads > 0) {
+                failingReads--
+                throw ClassCastException("stored camera_exposure is not a Float")
+            }
+            ev
+        },
         permissionGranted = { true },
         indicator = CameraIndicator(context, LedEffectController(NoOpLedController()), restoreLed = {}, screenOff = { false }),
         // The real camera-typed foreground standing: Android refuses a camera open from the background without it.
@@ -59,7 +68,11 @@ class ExposureAcrossLiveSessionTest {
         return sum.toDouble() / (bitmap.width * bitmap.height)
     }
 
-    @Test fun aSavedExposureReachesTheLiveSessionAndEverySessionAfterIt() {
+    @Test fun aSavedExposureReachesTheLiveSessionAndEverySessionAfterIt() = withCamera { exposureFollowsTheSave() }
+
+    @Test fun aFailedExposureReadIsContainedAndTheNextReadApplies() = withCamera { failedReadsAreContained() }
+
+    private fun withCamera(body: () -> Unit) {
         if (android.os.Build.VERSION.SDK_INT >= 28) {
             InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.CAMERA)
         } else {
@@ -68,7 +81,7 @@ class ExposureAcrossLiveSessionTest {
         // The camera-in-use light is a precondition of every open; on a panel without an LED it is the overlay.
         shell("appops set ${context.packageName} SYSTEM_ALERT_WINDOW allow")
         try {
-            exposureFollowsTheSave()
+            body()
         } finally {
             shell("appops set ${context.packageName} SYSTEM_ALERT_WINDOW default")
         }
@@ -80,12 +93,15 @@ class ExposureAcrossLiveSessionTest {
         ).use { it.readBytes() }
     }
 
-    private fun exposureFollowsTheSave() {
+    private fun assumeCompensation() {
         val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
         val ranges = manager.cameraIdList.map { manager.getCameraCharacteristics(it).get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE) }
         Log.i(TAG, "exposure compensation ranges: $ranges")
         assumeTrue("the emulator camera advertises exposure compensation: $ranges", ranges.any { it != null && it.lower < 0 && it.upper > 0 })
+    }
 
+    private fun exposureFollowsTheSave() {
+        assumeCompensation()
         val owner = owner()
         try {
             ev = -2f
@@ -124,7 +140,52 @@ class ExposureAcrossLiveSessionTest {
         }
     }
 
+    /**
+     * A read that throws while a session is configured fails that open like any configure fault, and the
+     * owner's own reopen builds with the next good read; one that throws on a live refresh leaves the
+     * session serving its last request and the next save applies. Either escaping the camera thread would
+     * end the process.
+     */
+    private fun failedReadsAreContained() {
+        assumeCompensation()
+        val owner = owner()
+        try {
+            ev = -2f
+            failingReads = 1
+            val lease = acquireWithin(owner, REOPEN_WITHIN_MS) ?: error("no session after a failed read: ${owner.presentation()}")
+            try {
+                assertTrue("the failed read was consumed by the open", failingReads == 0)
+                val dark = brightness(owner)
+                failingReads = 1
+                ev = 2f
+                owner.onExposureChanged()
+                val held = brightness(owner)
+                Log.i(TAG, "failed refresh read: ev -2 $dark, held $held")
+                assertTrue("a failed refresh read keeps the session's request ($dark, $held)", held < dark + MARGIN && failingReads == 0)
+                owner.onExposureChanged()
+                val retried = brightness(owner)
+                Log.i(TAG, "retried refresh: ev +2 $retried")
+                assertTrue("the next good read applies the saved bias ($dark, $retried)", retried > dark + MARGIN)
+            } finally {
+                lease.close()
+            }
+        } finally {
+            failingReads = 0
+            owner.stop().get()
+        }
+    }
+
+    private fun acquireWithin(owner: CameraSessionOwner, ms: Long): CameraSessionOwner.Lease? {
+        val until = SystemClock.elapsedRealtime() + ms
+        while (true) {
+            owner.acquire(null)?.let { return it }
+            if (SystemClock.elapsedRealtime() > until) return null
+            SystemClock.sleep(500)
+        }
+    }
+
     private companion object {
+        const val REOPEN_WITHIN_MS = 20_000L
         const val TAG = "ExposureAcrossLiveSession"
         const val SETTLE_MS = 3_000L
         const val MARGIN = 8.0

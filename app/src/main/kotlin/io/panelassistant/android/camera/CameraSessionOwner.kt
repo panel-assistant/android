@@ -635,11 +635,13 @@ class CameraSessionOwner(
                         } else false
                     }
                     if (!live) { s.close(); return }
-                    val ev = exposureEv()
-                    val applied = synchronized(lock) {
-                        AppliedRequest(state.encoderWanted, ev).also { appliedRequest = it }
-                    }
                     try {
+                        // Read inside the guard: a setting that cannot be read fails this open like any other
+                        // configure fault instead of escaping the camera thread.
+                        val ev = exposureEv()
+                        val applied = synchronized(lock) {
+                            AppliedRequest(state.encoderWanted, ev).also { appliedRequest = it }
+                        }
                         val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
                             addTarget(r.surface)
                             fpsRange?.let { set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, it) }
@@ -1021,7 +1023,13 @@ class CameraSessionOwner(
             val session: CameraCaptureSession
             val reader: ImageReader
             val wanted: AppliedRequest
-            val ev = exposureEv()
+            // A read that throws leaves the marker clear, so the next trigger retries; it never escapes the
+            // camera thread.
+            val ev = runCatching { exposureEv() }.getOrElse {
+                Log.w(TAG, "exposure read failed: ${it.javaClass.simpleName}")
+                synchronized(lock) { appliedRequest = null }
+                return@post
+            }
             synchronized(lock) {
                 if (!state.isCurrent(attemptId) || state.phase != Phase.LIVE) return@post
                 val a = current?.takeIf { it.id == attemptId } ?: return@post
