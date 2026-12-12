@@ -59,13 +59,13 @@ class EntityEditOnLiveDashboardInstrumentedTest {
     }
 
     @Test fun aPinKeepsTheDashboardAndInstallsTheNewList() = onLiveDashboard { config, ha, ui ->
-        edit(config, "/dashboard/entities/override", JSONObject().put("entity_id", "sensor.extra").put("override", "pinned"))
+        edit(config, "/api/v1/dashboard/entities/override", JSONObject().put("entity_id", "sensor.extra").put("override", "pinned"))
         ui.afterEdit(ha) { "sensor.extra" in it }
     }
 
     @Test fun aConfirmedExclusionKeepsTheDashboardAndInstallsTheNewList() = onLiveDashboard { config, ha, ui ->
         edit(
-            config, "/dashboard/entities/override",
+            config, "/api/v1/dashboard/entities/override",
             JSONObject().put("entity_id", "light.hall").put("override", "forced_exclude").put("force", true),
         )
         ui.afterEdit(ha) { "light.hall" !in it }
