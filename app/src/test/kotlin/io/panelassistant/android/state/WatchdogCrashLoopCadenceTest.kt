@@ -22,7 +22,8 @@ import org.junit.Test
  * Invariant: a foreign dashboard that is dead at every observation is relaunched at most
  * [io.panelassistant.android.control.CrashLoopTracker.MAX_RELAUNCHES] times before the watchdog backs
  * off and the panel's health reports the external renderer as crash-looping — on the watchdog's real
- * cadence, whatever time each poll's probe and each relaunch take up to their helper timeouts. A dashboard that comes back to the
+ * cadence, however long each poll's probe and each relaunch take or however late the loop resumes: the budget
+ * counts relaunches since the dashboard was last foreground and has no time term. A dashboard that comes back to the
  * foreground after each relaunch keeps its full retry budget and raises no warning.
  *
  * Drives the production WatchdogController poll loop, its recovery policy and SystemController's
@@ -56,10 +57,12 @@ internal class WatchdogCrashLoopCadenceTest : PanelRuntimeRig() {
         val warned: Boolean,
         /** How long each START takes before the helper answers. */
         val startMs: Long = 0,
+        /** How late the loop resumes after each poll, as a busy dispatcher or a paused process makes it. */
+        val lateMs: Long = 0,
     )
 
     @Test fun aDashboardDeadAtEveryPollStopsBeingRelaunchedAndIsReported() {
-        // Short enough that even the slowest case's clock (2.5 times virtual time) stays inside one 30 min back-off.
+        // Short enough that even the slowest case's clock (about 2.3 times virtual time) stays inside one 30 min back-off.
         val horizonMs = 12 * 60_000L
         val cases = listOf(
             Case("always dead, instant probe", 0, { "DEAD" }, maxLaunches = 4, minLaunches = 4, warned = true),
@@ -67,6 +70,7 @@ internal class WatchdogCrashLoopCadenceTest : PanelRuntimeRig() {
             Case("always dead, probe at its 30 s timeout", 30_000, { "DEAD" }, maxLaunches = 4, minLaunches = 4, warned = true),
             Case("always dead, 29 s DEAD replies and a 10 s START", 29_000, { "DEAD" }, startMs = 10_000, maxLaunches = 4, minLaunches = 4, warned = true),
             Case("always dead, probe and START both at their timeouts", 30_000, { "DEAD" }, startMs = 30_000, maxLaunches = 4, minLaunches = 4, warned = true),
+            Case("always dead, 29.9 s probes, a 25 s START and 3 s late resumes", 29_900, { "DEAD" }, startMs = 25_000, lateMs = 3_000, maxLaunches = 4, minLaunches = 4, warned = true),
             // Control: dead twice, relaunched, then seen in the foreground; every crash is a fresh one.
             Case("recovers after each relaunch", 0, { if (it % 3 == 2) "FG" else "DEAD" }, maxLaunches = null, minLaunches = 6, warned = false),
         )
@@ -82,7 +86,7 @@ internal class WatchdogCrashLoopCadenceTest : PanelRuntimeRig() {
                 val virtual = TestScope()
                 val watchdog = WatchdogController(
                     system, rig.config, scope = virtual,
-                    clock = { virtual.testScheduler.currentTime + helper.probes * case.probeMs + helper.starts.size * case.startMs },
+                    clock = { virtual.testScheduler.currentTime + helper.probes * (case.probeMs + case.lateMs) + helper.starts.size * case.startMs },
                 )
                 watchdog.apply(true)
                 virtual.advanceTimeBy(horizonMs)

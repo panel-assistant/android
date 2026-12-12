@@ -43,5 +43,9 @@ class CrashLoopTracker(
         const val MAX_RELAUNCHES = 4          // relaunches allowed within the window before backing off
         const val WINDOW_MS = 180_000L        // 3 min sliding window
         const val BACKOFF_MS = 1_800_000L     // 30 min cool-off once a crash-loop is detected
+
+        /** A window that never evicts: relaunches count until [reset] or the back-off, so the budget does not
+         *  depend on how far apart slow polls or launches happen to space them. */
+        const val UNTIL_RESET = Long.MAX_VALUE
     }
 }

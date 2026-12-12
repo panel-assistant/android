@@ -19,8 +19,9 @@ import java.util.concurrent.atomic.AtomicLong
  *
  * - **foreign process died** — the dashboard crashed or was killed: relaunch it. Debounced over [DEAD_STREAK]
  *   consecutive dead checks so a momentary restart isn't mistaken for a crash. Relaunches are rate-limited
- *   by a [CrashLoopTracker]: if the app crashes on launch (e.g. an incompatible Companion update) and is
- *   relaunched too many times too fast, it backs off and publishes external recovery suppression rather
+ *   by a [CrashLoopTracker] that counts every dead relaunch since the dashboard was last seen foreground, however
+ *   long each poll or launch took: if the app crashes on launch (e.g. an incompatible Companion update) and is
+ *   relaunched [CrashLoopTracker.MAX_RELAUNCHES] times without coming back, it backs off and publishes external recovery suppression rather
  *   than storming the screen — cleared automatically when the dashboard comes back foreground.
  *   Built-in renderer DEAD is its own monotonic WebView latch; it bypasses this foreign-app budget.
  * - **backgrounded too long** — the dashboard is alive but hasn't been foreground for [BG_TIMEOUT_MS]
@@ -53,7 +54,7 @@ class WatchdogController(
         job = null
         if (!enabled) { Log.i(TAG, "watchdog off"); return }
         Log.i(TAG, "watchdog on (poll ${INTERVAL_MS / 1000}s, bg-return ${BG_TIMEOUT_MS / 1000}s)")
-        val policy = DashboardRecoveryPolicy(DEAD_STREAK, BG_TIMEOUT_MS, CrashLoopTracker(windowMs = CRASH_LOOP_WINDOW_MS))
+        val policy = DashboardRecoveryPolicy(DEAD_STREAK, BG_TIMEOUT_MS, CrashLoopTracker(windowMs = CrashLoopTracker.UNTIL_RESET))
         job = scope.periodic(INTERVAL_MS, initialDelayMs = INTERVAL_MS, tag = TAG, name = "watchdog") {
             val pkg = config.dashboardPackage
             val state = runCatching { system.dashboardState(pkg) }.getOrDefault(AppState.UNKNOWN)
@@ -115,15 +116,6 @@ class WatchdogController(
         private const val DEAD_STREAK = 2           // consecutive dead checks before a relaunch
         private const val BG_TIMEOUT_MS = 300_000L  // 5 min backgrounded -> return to dashboard
 
-        /**
-         * The crash-loop window, in this loop's own cadence. The loop waits INTERVAL_MS after each poll's work,
-         * so consecutive relaunches are DEAD_STREAK polls apart, each poll's APPSTATE probe taking up to its
-         * timeout, plus the relaunch itself up to the helper's START timeout. The tracker's own 3 min window
-         * could never hold MAX_RELAUNCHES such spacings, and a dashboard dying on every launch was relaunched
-         * forever. A su `am start` fallback after a failed START has no bound of its own and is not covered.
-         */
-        internal const val CRASH_LOOP_WINDOW_MS = CrashLoopTracker.MAX_RELAUNCHES *
-            (DEAD_STREAK * (INTERVAL_MS + SystemController.APPSTATE_TIMEOUT_MS) + SystemController.START_TIMEOUT_MS)
     }
 }
 

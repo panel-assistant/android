@@ -75,7 +75,7 @@ class SystemController(
      * safety boundary: never bypass it through su or an in-process background activity start. */
     private fun privilegedStart(component: String): PrivilegedStartResult {
         if (!AndroidInput.isComponent(component)) return PrivilegedStartResult.FAILED
-        return when ((daemon.sendLong("START $component", START_TIMEOUT_MS) as? DaemonLongResult.Reply)?.value) {
+        return when ((daemon.sendLong("START $component", 30_000L) as? DaemonLongResult.Reply)?.value) {
             "OK" -> PrivilegedStartResult.STARTED
             "BUSY" -> PrivilegedStartResult.BLOCKED
             else -> if (root.run("am start -n $component")) {
@@ -507,7 +507,7 @@ class SystemController(
         if (!AndroidInput.isPackage(pkg)) return AppState.UNKNOWN
         return ShortOperationRouter.value(
             ValueAttempt(PrivilegeRoute.DAEMON) {
-                when ((daemon.sendLong("APPSTATE $pkg", APPSTATE_TIMEOUT_MS) as? DaemonLongResult.Reply)?.value) {
+                when ((daemon.sendLong("APPSTATE $pkg", 30_000L) as? DaemonLongResult.Reply)?.value) {
                     "FG" -> AppState.FG
                     "BG" -> AppState.BG
                     "DEAD" -> AppState.DEAD
@@ -606,10 +606,6 @@ class SystemController(
     }
 
     companion object {
-        /** How long the watchdog's APPSTATE probe and a privileged START may wait for the helper. */
-        internal const val APPSTATE_TIMEOUT_MS = 30_000L
-        internal const val START_TIMEOUT_MS = 30_000L
-
         private const val TAG = "ha-paneld/system"
         private const val ANDROID_SETTINGS_PACKAGE = "com.android.settings"
 
