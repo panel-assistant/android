@@ -348,7 +348,6 @@ internal object EntityCatalogStorePreOpen {
     internal fun vaultedProfiles(filesDir: File): Map<String, String> {
         val importedDir = File(filesDir, IMPORTED_PROFILE_DIRECTORY)
         if (Files.notExists(importedDir.toPath(), LinkOption.NOFOLLOW_LINKS)) return emptyMap()
-        if (!Files.exists(importedDir.toPath(), LinkOption.NOFOLLOW_LINKS)) throw IOException("cannot look up ${importedDir.name}")
         fun list(dir: File) = (dir.listFiles() ?: throw IOException("cannot list ${dir.name}"))
             .filterNot { Files.isSymbolicLink(it.toPath()) }
         val entries = list(importedDir)
@@ -404,11 +403,6 @@ internal object EntityCatalogStorePreOpen {
             if (!Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) return false
         }
         if (!createDirectoriesDurably(parent, persistence)) return false
-        val root = importedDir.toPath().toRealPath()
-        val filesRoot = filesDir.toPath().toRealPath()
-        if (!root.startsWith(filesRoot)) return false
-        val expectedParent = if (parent == importedDir) root else root.resolve(parent.name)
-        if (parent.toPath().toRealPath() != expectedParent) return false
         if (Files.exists(destination.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) return true
         val staging = File(parent, ".${destination.name}.${System.nanoTime()}.tmp")
         try {
