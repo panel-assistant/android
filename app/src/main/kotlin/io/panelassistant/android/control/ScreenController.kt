@@ -499,6 +499,8 @@ class ScreenController(
             }
             ScreenOff.VENDOR_RPC -> when (val off = if (refusal != null) VendorOff.Refused(refusal) else sleepByVendor()) {
                 is VendorOff.Dark -> ScreenOff.VENDOR_RPC to off.reason
+                // No other route may blank it either while its level is not durable: stay at the floor.
+                is VendorOff.Unsaved -> return dimToFloor(off.reason)
                 is VendorOff.Refused -> when (val slept = sleepAndroid("the vendor screen RPC was refused (${off.reason}); fell back to the screen timeout")) {
                     AndroidSleep.Touched -> return cancelOffByTouch()
                     is AndroidSleep.Slept -> slept.route to slept.reason
@@ -626,7 +628,7 @@ class ScreenController(
         // Durable before the vendor blanks, as for the raw zero; refused before any vendor call.
         if (!recordOnLevel()) {
             wakeTap.disarm()
-            return VendorOff.Refused("the on level could not be saved")
+            return VendorOff.Unsaved("the on level could not be saved")
         }
         val answered = vendor.set(false)
         if (answered && awaitVendorLit(false)) return VendorOff.Dark(REASON_DECLARED)
@@ -646,6 +648,8 @@ class ScreenController(
     private sealed interface VendorOff {
         data class Dark(val reason: String) : VendorOff
         data class Refused(val reason: String) : VendorOff
+        /** The level could not be made durable: refused before any vendor call, overlay disarmed. */
+        data class Unsaved(val reason: String) : VendorOff
     }
 
     /**

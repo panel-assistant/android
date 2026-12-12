@@ -80,6 +80,23 @@ class VendorScreenLevelAcrossReplacementTest {
         assertEquals(200, panel.backlight.setting)
     }
 
+    /** Android's own sleep would blank it without a durable level too, so it is not the fallback here. */
+    @Test fun anUnsavedVendorOffStaysInteractiveAtTheFloorWhicheverAndroidSleepIsAvailable() {
+        for ((name, enable) in listOf<Pair<String, (FakeScreenPower) -> Unit>>(
+            "screen timeout" to { it.canWrite = true },
+            "device admin" to { it.adminActive = true },
+        )) {
+            val panel = Panel(owner)
+            enable(panel.power)
+            panel.store.commits = false
+            val sc = panel.process()
+            assertEquals(name, SleepOutcome.REFUSED, sc.sleep())
+            assertTrue("$name: Android stays awake", panel.power.interactive)
+            assertTrue("$name: held at the visible floor: ${panel.backlight.setting}", panel.backlight.setting in 1 until owner)
+            assertFalse("$name: the vendor was never asked to blank", false in panel.vendor.calls)
+        }
+    }
+
     @Test fun aPhysicalVendorWakeEndsTheRecordSoALaterLitProcessTakesTheCurrentSetting() {
         val panel = Panel(owner)
         val first = panel.process()
