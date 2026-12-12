@@ -323,16 +323,32 @@ internal object EntityCatalogStorePreOpen {
     /** Imported device profiles, which live outside the database, as the vault carries them. */
     internal fun vaultedProfiles(context: Context): Map<String, String> = vaultedProfiles(context.filesDir)
 
-    internal fun vaultedProfiles(filesDir: File): Map<String, String> =
-        File(filesDir, IMPORTED_PROFILE_DIRECTORY).listFiles()
-            ?.filter { it.isFile && it.length() <= MAX_VAULTED_PROFILE_BYTES }
-            ?.associate { it.name to it.readText() }
-            .orEmpty()
+    /**
+     * Keyed by path under the imported directory: `<id>/<revision>.yaml` as the registry writes revisions, and
+     * a bare file name for a flat file an older build left there.
+     */
+    internal fun vaultedProfiles(filesDir: File): Map<String, String> {
+        val importedDir = File(filesDir, IMPORTED_PROFILE_DIRECTORY)
+        val flat = importedDir.listFiles().orEmpty().filter { it.isFile }.map { it.name to it }
+        val revisions = importedDir.listFiles().orEmpty().filter { it.isDirectory }.flatMap { id ->
+            id.listFiles().orEmpty().filter { it.isFile && it.extension == "yaml" }.map { "${id.name}/${it.name}" to it }
+        }
+        return (flat + revisions)
+            .filter { (name, file) -> vaultedName(name) && file.length() <= MAX_VAULTED_PROFILE_BYTES }
+            .associate { (name, file) -> name to file.readText() }
+    }
+
+    /** One or two plain path segments: nothing a restore could resolve outside the imported directory. */
+    private fun vaultedName(name: String): Boolean {
+        val segments = name.split('/')
+        return segments.size in 1..2 && segments.all { it.isNotEmpty() && it != "." && it != ".." && '\\' !in it }
+    }
 
     /** Puts vaulted profiles back where nothing occupies the name; an existing profile is always more current. */
     internal fun restoreVaultedProfiles(filesDir: File, profiles: Map<String, String>) {
         val importedDir = File(filesDir, IMPORTED_PROFILE_DIRECTORY)
         profiles.forEach { (name, content) ->
+            if (!vaultedName(name)) return@forEach
             val destination = File(importedDir, name)
             if (!destination.exists() && destination.parentFile?.let { it.isDirectory || it.mkdirs() } == true) {
                 runCatching { destination.writeText(content) }
