@@ -11239,9 +11239,9 @@
    "state": "machine-cross-checked"
   },
   "install.apk.awaiting_panel_tap": {
-   "text": "Tap Install on the panel to install this APK.",
+   "text": "Щоб установити цей файл APK, торкніться «Встановити» на панелі.",
    "sourceHash": "0027d9c814491bed34b8867c1c409189501b72e8af8b9c6bcfaf2b962f11d274",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "install.apk.choose": {
    "text": "Вибрати APK…",
@@ -11269,9 +11269,9 @@
    "state": "machine-cross-checked"
   },
   "install.apk.panel_confirmation": {
-   "text": "To install other apps, allow Panel Assistant to install unknown apps in Android settings. Some managed panels cannot show the required confirmation even with permission. Only upload APKs you trust over the LAN.",
+   "text": "Щоб установити інші застосунки, у налаштуваннях Android дозвольте Panel Assistant установлювати невідомі застосунки. Деякі керовані панелі не можуть показати потрібне підтвердження й із цим дозволом. Через LAN завантажуйте лише APK, яким довіряєте.",
    "sourceHash": "6b0bd52cbad7fb20c1a1d423e34171168ddc896b1d629c12bc512067bcd068ac",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "install.apk.root_unavailable": {
    "text": "Для встановлення довільного APK потрібен root або допоміжний демон — вони недоступні на цій панелі.",

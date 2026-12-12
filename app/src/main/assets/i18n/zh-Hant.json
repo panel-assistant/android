@@ -6944,9 +6944,9 @@
       "state": "machine-cross-checked"
     },
     "install.apk.awaiting_panel_tap": {
-      "text": "Tap Install on the panel to install this APK.",
+      "text": "請在面板上點按「安裝」，以安裝這個 APK。",
       "sourceHash": "0027d9c814491bed34b8867c1c409189501b72e8af8b9c6bcfaf2b962f11d274",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.apk.choose": {
       "text": "選擇 APK…",
@@ -7104,9 +7104,9 @@
       "state": "machine-cross-checked"
     },
     "install.apk.panel_confirmation": {
-      "text": "To install other apps, allow Panel Assistant to install unknown apps in Android settings. Some managed panels cannot show the required confirmation even with permission. Only upload APKs you trust over the LAN.",
+      "text": "若要安裝其他應用程式，請在 Android 設定中允許 Panel Assistant 安裝未知應用程式。即使已授予此權限，部分受管理的面板仍無法顯示必要的確認提示。請只透過 LAN 上傳您信任的 APK。",
       "sourceHash": "6b0bd52cbad7fb20c1a1d423e34171168ddc896b1d629c12bc512067bcd068ac",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.apk.root_unavailable": {
       "text": "安裝任意 APK 需要 root 權限或背景輔助程式，此面板無法使用。",

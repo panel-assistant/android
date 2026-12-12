@@ -6944,9 +6944,9 @@
       "state": "machine-cross-checked"
     },
     "install.apk.awaiting_panel_tap": {
-      "text": "Tap Install on the panel to install this APK.",
+      "text": "Atinge „Instalează” pe panou pentru a instala acest APK.",
       "sourceHash": "0027d9c814491bed34b8867c1c409189501b72e8af8b9c6bcfaf2b962f11d274",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.apk.choose": {
       "text": "Alege fișierul APK…",
@@ -7104,9 +7104,9 @@
       "state": "machine-cross-checked"
     },
     "install.apk.panel_confirmation": {
-      "text": "To install other apps, allow Panel Assistant to install unknown apps in Android settings. Some managed panels cannot show the required confirmation even with permission. Only upload APKs you trust over the LAN.",
+      "text": "Ca să instalezi alte aplicații, permite în setările Android ca Panel Assistant să instaleze aplicații necunoscute. Unele panouri gestionate nu pot afișa confirmarea necesară nici cu permisiunea acordată. Încarcă prin LAN doar APK-uri de încredere.",
       "sourceHash": "6b0bd52cbad7fb20c1a1d423e34171168ddc896b1d629c12bc512067bcd068ac",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.apk.root_unavailable": {
       "text": "Pentru a instala un APK ales de tine este necesar accesul root sau serviciul auxiliar. Niciunul nu este disponibil pe acest panou.",

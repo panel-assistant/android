@@ -11239,9 +11239,9 @@
    "state": "machine-cross-checked"
   },
   "install.apk.awaiting_panel_tap": {
-   "text": "Tap Install on the panel to install this APK.",
+   "text": "Tik op het paneel op ‘Installeren’ om dit APK-bestand te installeren.",
    "sourceHash": "0027d9c814491bed34b8867c1c409189501b72e8af8b9c6bcfaf2b962f11d274",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "install.apk.choose": {
    "text": "Kies APK…",
@@ -11269,9 +11269,9 @@
    "state": "machine-cross-checked"
   },
   "install.apk.panel_confirmation": {
-   "text": "To install other apps, allow Panel Assistant to install unknown apps in Android settings. Some managed panels cannot show the required confirmation even with permission. Only upload APKs you trust over the LAN.",
+   "text": "Wil je andere apps installeren? Sta in Android-instellingen toe dat Panel Assistant onbekende apps installeert. Sommige beheerde panelen kunnen de vereiste bevestiging ook dan niet tonen. Upload via LAN alleen APK’s die je vertrouwt.",
    "sourceHash": "6b0bd52cbad7fb20c1a1d423e34171168ddc896b1d629c12bc512067bcd068ac",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "install.apk.root_unavailable": {
    "text": "Het installeren van een willekeurige APK vereist root of de helper-daemon — niet beschikbaar op dit paneel.",

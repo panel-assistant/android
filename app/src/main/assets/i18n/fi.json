@@ -6944,9 +6944,9 @@
       "state": "machine-cross-checked"
     },
     "install.apk.awaiting_panel_tap": {
-      "text": "Tap Install on the panel to install this APK.",
+      "text": "Asenna tämä APK napauttamalla paneelissa ”Asenna”.",
       "sourceHash": "0027d9c814491bed34b8867c1c409189501b72e8af8b9c6bcfaf2b962f11d274",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.apk.choose": {
       "text": "Valitse APK…",
@@ -7104,9 +7104,9 @@
       "state": "machine-cross-checked"
     },
     "install.apk.panel_confirmation": {
-      "text": "To install other apps, allow Panel Assistant to install unknown apps in Android settings. Some managed panels cannot show the required confirmation even with permission. Only upload APKs you trust over the LAN.",
+      "text": "Salli Panel Assistantille Android-asetuksissa tuntemattomien sovellusten asennus, jos asennat muita sovelluksia. Osa hallituista paneeleista ei silti voi näyttää vaadittua vahvistusta. Lähetä LANin kautta vain APK:t, joihin luotat.",
       "sourceHash": "6b0bd52cbad7fb20c1a1d423e34171168ddc896b1d629c12bc512067bcd068ac",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.apk.root_unavailable": {
       "text": "Vapaasti valitun APK:n asentaminen vaatii root-oikeudet tai tausta-apuohjelman. Ne eivät ole käytettävissä tässä paneelissa.",

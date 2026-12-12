@@ -6215,8 +6215,8 @@
     },
     "install.apk.awaiting_panel_tap": {
       "sourceHash": "0027d9c814491bed34b8867c1c409189501b72e8af8b9c6bcfaf2b962f11d274",
-      "state": "english-fallback",
-      "text": "Tap Install on the panel to install this APK."
+      "state": "machine-cross-checked",
+      "text": "Tocca «Installa» sul pannello per installare questo APK."
     },
     "install.apk.choose": {
       "sourceHash": "93bc2050724e81c543daf449e7bac462859143e1c137bbc254b2660661e4d9dc",
@@ -6375,8 +6375,8 @@
     },
     "install.apk.panel_confirmation": {
       "sourceHash": "6b0bd52cbad7fb20c1a1d423e34171168ddc896b1d629c12bc512067bcd068ac",
-      "state": "english-fallback",
-      "text": "To install other apps, allow Panel Assistant to install unknown apps in Android settings. Some managed panels cannot show the required confirmation even with permission. Only upload APKs you trust over the LAN."
+      "state": "machine-cross-checked",
+      "text": "Per installare altre app, autorizza Panel Assistant a installare app sconosciute nelle impostazioni Android. Alcuni pannelli gestiti non possono comunque mostrare la conferma richiesta. Carica via LAN solo APK di cui ti fidi."
     },
     "install.apk.root_unavailable": {
       "sourceHash": "12253abdd5c23f5aa5f4fab0e662da4ee9d6ac2716392c0e7e95b205a51a5f04",

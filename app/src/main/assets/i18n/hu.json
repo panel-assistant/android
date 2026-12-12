@@ -6944,9 +6944,9 @@
       "state": "machine-cross-checked"
     },
     "install.apk.awaiting_panel_tap": {
-      "text": "Tap Install on the panel to install this APK.",
+      "text": "Ennek az APK-nak a telepítéséhez érintse meg a panelen a „Telepítés” gombot.",
       "sourceHash": "0027d9c814491bed34b8867c1c409189501b72e8af8b9c6bcfaf2b962f11d274",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.apk.choose": {
       "text": "APK kiválasztása…",
@@ -7104,9 +7104,9 @@
       "state": "machine-cross-checked"
     },
     "install.apk.panel_confirmation": {
-      "text": "To install other apps, allow Panel Assistant to install unknown apps in Android settings. Some managed panels cannot show the required confirmation even with permission. Only upload APKs you trust over the LAN.",
+      "text": "Más appok telepítéséhez engedélyezze az Android beállításaiban, hogy a Panel Assistant ismeretlen appokat telepítsen. Egyes felügyelt panelek így sem tudják megjeleníteni a szükséges jóváhagyást. LAN-on csak megbízható APK-t töltsön fel.",
       "sourceHash": "6b0bd52cbad7fb20c1a1d423e34171168ddc896b1d629c12bc512067bcd068ac",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.apk.root_unavailable": {
       "text": "Tetszőleges APK telepítéséhez root jogosultság vagy a háttérben futó segédszolgáltatás szükséges. Ezen a panelen nem érhető el.",

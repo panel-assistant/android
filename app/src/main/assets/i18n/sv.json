@@ -6944,9 +6944,9 @@
       "state": "machine-cross-checked"
     },
     "install.apk.awaiting_panel_tap": {
-      "text": "Tap Install on the panel to install this APK.",
+      "text": "Tryck på ”Installera” på panelen för att installera den här APK-filen.",
       "sourceHash": "0027d9c814491bed34b8867c1c409189501b72e8af8b9c6bcfaf2b962f11d274",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.apk.choose": {
       "text": "Välj APK …",
@@ -7104,9 +7104,9 @@
       "state": "machine-cross-checked"
     },
     "install.apk.panel_confirmation": {
-      "text": "To install other apps, allow Panel Assistant to install unknown apps in Android settings. Some managed panels cannot show the required confirmation even with permission. Only upload APKs you trust over the LAN.",
+      "text": "Installera andra appar genom att i Android-inställningarna låta Panel Assistant installera okända appar. Vissa hanterade paneler kan ändå inte visa den bekräftelse som krävs. Ladda bara upp betrodda APK-filer via LAN.",
       "sourceHash": "6b0bd52cbad7fb20c1a1d423e34171168ddc896b1d629c12bc512067bcd068ac",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.apk.root_unavailable": {
       "text": "Installation av en valfri APK kräver root eller hjälptjänsten, vilket saknas på den här panelen.",
