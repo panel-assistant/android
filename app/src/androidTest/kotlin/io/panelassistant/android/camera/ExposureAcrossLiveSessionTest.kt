@@ -43,11 +43,8 @@ class ExposureAcrossLiveSessionTest {
         exposureEv = { ev },
         permissionGranted = { true },
         indicator = CameraIndicator(context, LedEffectController(NoOpLedController()), restoreLed = {}, screenOff = { false }),
-        foreground = object : CameraForegroundGate {
-            override fun promote(owner: Long, timeoutMs: Long) = true
-            override fun demote(owner: Long) = Unit
-            override fun demoteAll() = Unit
-        },
+        // The real camera-typed foreground standing: Android refuses a camera open from the background without it.
+        foreground = AndroidCameraForegroundGate(context),
     )
 
     private fun brightness(owner: CameraSessionOwner): Double {
@@ -63,8 +60,14 @@ class ExposureAcrossLiveSessionTest {
     }
 
     @Test fun aSavedExposureReachesTheLiveSessionAndEverySessionAfterIt() {
-        InstrumentationRegistry.getInstrumentation().uiAutomation
-            .executeShellCommand("pm grant ${context.packageName} ${Manifest.permission.CAMERA}").close()
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            automation.grantRuntimePermission(context.packageName, Manifest.permission.CAMERA)
+        } else {
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(
+                automation.executeShellCommand("pm grant ${context.packageName} ${Manifest.permission.CAMERA}"),
+            ).use { it.readBytes() }
+        }
         val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
         val ranges = manager.cameraIdList.map { manager.getCameraCharacteristics(it).get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE) }
         Log.i(TAG, "exposure compensation ranges: $ranges")
@@ -73,7 +76,7 @@ class ExposureAcrossLiveSessionTest {
         val owner = owner()
         try {
             ev = -2f
-            val lease = owner.acquire(null) ?: error("no session lease")
+            val lease = owner.acquire(null) ?: error("no session lease: ${owner.presentation()}")
             val dark = try {
                 val dark = brightness(owner)
                 // The save, through the call the configuration lane makes, with the lease still holding the session.
@@ -95,7 +98,7 @@ class ExposureAcrossLiveSessionTest {
             // Saved with no session open: the next session builds with it (control the base also passes).
             ev = -2f
             owner.onExposureChanged()
-            val reopened = owner.acquire(null) ?: error("no session lease after reopen")
+            val reopened = owner.acquire(null) ?: error("no session lease after reopen: ${owner.presentation()}")
             try {
                 val reopenedDark = brightness(owner)
                 Log.i(TAG, "reopened at ev -2 -> $reopenedDark (first session $dark)")
