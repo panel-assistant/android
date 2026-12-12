@@ -48,7 +48,7 @@ import org.junit.runner.RunWith
  * sends, and never answers an authentication, so no read can re-verify `Auto` while the test looks. The read that
  * verified the scope before the edit is recorded in-process, where a live resolution records it.
  *
- * On a WebView without the secure bridge (the API 27 image) the renderer stops at the blocked-WebView screen; there
+ * On a WebView that cannot run the filter (the API 27 image) the renderer stops at a WebView-too-old screen; there
  * the test asserts the stage that follows admission instead of the learning screen, and the installed list is
  * asserted on the image that has the bridge. Dedicated runner: one fresh process and cleared data per method.
  */
@@ -72,6 +72,13 @@ class EntityEditOnLiveDashboardInstrumentedTest {
     }
 
     private class Ui(val device: UiDevice, val bridge: Boolean, val config: Config) {
+        /** A screen the renderer reaches only once the learning hold has released it: the WebView it cannot use. */
+        fun pastTheHold(): Boolean {
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            return listOf(R.string.web_viewer_too_old_title, R.string.optimized_subscription_unavailable)
+                .any { device.hasObject(By.text(context.getString(it))) }
+        }
+
         fun windowText(): String = runCatching {
             ByteArrayOutputStream().also { device.dumpWindowHierarchy(it) }.toString("UTF-8")
                 .let { Regex("text=\"([^\"]+)\"").findAll(it).map { m -> m.groupValues[1] }.joinToString(" | ") }
@@ -81,12 +88,11 @@ class EntityEditOnLiveDashboardInstrumentedTest {
             val context = InstrumentationRegistry.getInstrumentation().targetContext
             val stored = config.dashboardEntityFilterIds
             if (!bridge) {
-                val blocked = context.getString(R.string.web_viewer_too_old_title)
                 SystemClock.sleep(5_000)
                 assertTrue(
                     "after the edit the renderer must pass the learning hold to its next stage; stored=$stored " +
                         "verified=${!AutoScopeVerification.unverified(config.homeDashboard)} window=${windowText()}",
-                    device.hasObject(By.text(blocked)),
+                    pastTheHold(),
                 )
                 return
             }
@@ -159,10 +165,9 @@ class EntityEditOnLiveDashboardInstrumentedTest {
                         ha.subscriptions.isNotEmpty(),
                     )
                 } else {
-                    val blocked = context.getString(R.string.web_viewer_too_old_title)
                     val deadline = SystemClock.uptimeMillis() + 30_000
-                    while (SystemClock.uptimeMillis() < deadline && !device.hasObject(By.text(blocked))) SystemClock.sleep(200)
-                    assertTrue("control: the cold start passes the hold; window=${ui.windowText()}", device.hasObject(By.text(blocked)))
+                    while (SystemClock.uptimeMillis() < deadline && !ui.pastTheHold()) SystemClock.sleep(200)
+                    assertTrue("control: the cold start passes the hold; window=${ui.windowText()}", ui.pastTheHold())
                 }
                 check(config, ha, ui)
             }
