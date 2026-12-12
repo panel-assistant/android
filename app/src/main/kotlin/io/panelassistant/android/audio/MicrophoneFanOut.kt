@@ -134,10 +134,13 @@ internal const val MIC_SUSTAINED_AUDIO_FRAMES = 100
  * caller that next leases or resumes retries once the backoff window from [micOpenBackoffMs] has
  * elapsed, so a consumer that reacts to `Error` by resuming cannot spin the hardware. A read that
  * reports a dead object ([MIC_READ_DEAD_OBJECT]), or [MIC_MAX_CONSECUTIVE_READ_ERRORS] other failed
- * reads in a row, also ends the generation, and while any lease is held the source rebuilds the device
- * by itself on a timer, through the same backoff, until a generation reads audio again: an audio server
- * restart must never leave a held wake-word lease deaf. Any other failed read is logged and retried. A
- * failure in a generation that had already been told to stop is that stop, and latches nothing.
+ * reads in a row, also ends the generation. After that, or after an open the platform refused, the source
+ * rebuilds the device by itself on a timer while any lease is held, through the same backoff, until a
+ * generation reads audio again: an audio server restart, or another app holding the microphone when the
+ * wake word arms, must never leave a held wake-word lease deaf. Only the newest timer may rebuild; one a
+ * hold, the last release, shutdown or a newer failure replaced does nothing when it runs. Any other failed
+ * read is logged and retried. A failure in a generation that had already been told to stop is that stop,
+ * and latches nothing.
  *
  * **Generations.** Every successful open starts a new generation. A lease that took frames from an
  * earlier one is given [PcmConsumer.onReset] before its first frame from the new one, and any frames it

@@ -6,6 +6,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -24,11 +25,13 @@ class MicrophoneFanOutRetryTimerTest {
         val clock = AtomicLong(1_000L)
         val refusals = AtomicInteger(1)
         val opens = AtomicInteger()
+        /** Devices made; the fan-out makes one in the same critical section that starts its capture. */
+        val devices = AtomicInteger()
         val muted = AtomicBoolean(false)
         val timers = CopyOnWriteArrayList<Timer>()
         var wake: MicLease? = null
         val fan = MicrophoneFanOut(
-            deviceFactory = { Device() },
+            deviceFactory = { devices.incrementAndGet(); Device() },
             backoffClockMs = clock::get,
             threadNamePrefix = "retry-timer-mic",
             rebuildScheduler = { delayMs, task ->
@@ -58,8 +61,6 @@ class MicrophoneFanOutRetryTimerTest {
         fun awaitOpens(count: Int): Boolean {
             val deadline = System.currentTimeMillis() + 5_000L
             while (System.currentTimeMillis() < deadline && opens.get() < count) Thread.sleep(1L)
-            // Lets a capture thread that is starting finish its open before the count is read again.
-            Thread.sleep(20L)
             return opens.get() == count
         }
 
@@ -70,7 +71,7 @@ class MicrophoneFanOutRetryTimerTest {
         }
 
         override fun close() {
-            fan.shutdown(2_000L)
+            assertTrue("the source's teardown completes", fan.shutdown(2_000L))
         }
     }
 
@@ -100,7 +101,6 @@ class MicrophoneFanOutRetryTimerTest {
             }, expectedReplacementDelayMs = 250L),
             Row("the source shuts down", { rig ->
                 rig.fan.shutdown(2_000L)
-                true
             }, expectedReplacementDelayMs = null),
         )
         val failures = mutableListOf<String>()
@@ -116,11 +116,17 @@ class MicrophoneFanOutRetryTimerTest {
                     failures += "${row.name}: setup did not reach a replacement (${rig.opens.get()} opens, ${rig.timers.size} timers)"
                     return@use
                 }
+                if (!rig.timers[0].cancelled.get()) {
+                    failures += "${row.name}: the replaced timer's handle was not cancelled"
+                    return@use
+                }
                 val opensBefore = rig.opens.get()
-                // The replaced timer's callback runs anyway, as one already past its sleep would.
+                val devicesBefore = rig.devices.get()
+                // The replaced timer's callback runs anyway, as one already past its sleep would. A rebuild makes
+                // its device before the callback returns, so the count settles the question without waiting.
                 rig.timers[0].task()
-                if (!rig.awaitOpens(opensBefore)) {
-                    failures += "${row.name}: the replaced timer opened the microphone (${rig.opens.get()} opens, expected $opensBefore)"
+                if (rig.devices.get() != devicesBefore) {
+                    failures += "${row.name}: the replaced timer started a capture (${rig.devices.get()} devices, expected $devicesBefore)"
                     return@use
                 }
                 val replacement = rig.timers.getOrNull(1)
@@ -133,6 +139,10 @@ class MicrophoneFanOutRetryTimerTest {
                     return@use
                 }
                 replacement.task()
+                if (rig.devices.get() != devicesBefore + 1) {
+                    failures += "${row.name}: the newest timer started no capture (${rig.devices.get()} devices)"
+                    return@use
+                }
                 if (!rig.awaitOpens(opensBefore + 1)) {
                     failures += "${row.name}: the newest timer did not reopen the microphone (${rig.opens.get()} opens)"
                 }
