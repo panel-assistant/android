@@ -152,18 +152,22 @@ internal class VoiceConfigureLockOrderTest {
         val sessionReading = CountDownLatch(1)
         val statusPublishing = CountDownLatch(1)
         val published = CountDownLatch(1)
+        // The callbacks run on the session and coordinator threads, so each records whether its first rendezvous
+        // met the other side rather than timing out; a timeout there would let the two reads run apart.
+        val readMetPublication = java.util.concurrent.atomic.AtomicReference<Boolean?>(null)
+        val publicationMetRead = java.util.concurrent.atomic.AtomicReference<Boolean?>(null)
         val wired = wired(
             beforeStatusRead = { peer ->
                 // Hello's own offer check reads the configuration before hello goes out; collide with the
                 // session loop's read after it.
                 if (peer.helloId.get() != null) {
                     sessionReading.countDown()
-                    statusPublishing.await(5, TimeUnit.SECONDS)
+                    readMetPublication.compareAndSet(null, statusPublishing.await(5, TimeUnit.SECONDS))
                 }
             },
             onStatusPublished = { voice ->
                 // Runs under the coordinator's monitor, as setCheckLocked calls it.
-                sessionReading.await(5, TimeUnit.SECONDS)
+                publicationMetRead.compareAndSet(null, sessionReading.await(5, TimeUnit.SECONDS))
                 statusPublishing.countDown()
                 voice.configurationChanged()
                 published.countDown()
@@ -177,6 +181,11 @@ internal class VoiceConfigureLockOrderTest {
             assertTrue("the coordinator's publication finished", published.await(10, TimeUnit.SECONDS))
             check.join(10_000)
             assertTrue("the coordinator start returned", !check.isAlive)
+            assertEquals("the publication began while the session loop was still reading", true, publicationMetRead.get())
+            assertTrue(
+                "the session loop's read waited for the publication instead of timing out",
+                awaitCondition(10_000) { readMetPublication.get() != null } && readMetPublication.get() == true,
+            )
 
             assertTrue(
                 "Home Assistant receives the published status as a later configuration",
