@@ -124,6 +124,22 @@ class VendorScreenLevelAcrossReplacementTest {
         assertEquals(owner, panel.backlight.setting)
     }
 
+    @Test fun anOwnerLevelSetWhileHeldAtTheFloorIsTheOneTheRetryRecords() {
+        // Untouched floor: the retry keeps the level before the refused off. Owner change: the newer setting.
+        for ((change, expected) in listOf(null to owner, 130 to 130)) {
+            val panel = Panel(owner)
+            val first = panel.process()
+            panel.store.commits = false
+            assertEquals(SleepOutcome.REFUSED, first.sleep())
+            change?.let(panel.backlight::setBrightness)
+            panel.store.commits = true
+            assertEquals(SleepOutcome.APPLIED, first.sleep())
+            assertEquals("change=$change: recorded", expected, panel.store.displacedOnLevel)
+            assertTrue(panel.process().recoverUnexpectedDark())
+            assertEquals("change=$change: relit", expected, panel.backlight.setting)
+        }
+    }
+
     @Test fun anOffThatCannotRecordTheLevelNeverAsksTheVendorToBlankAndTheNextOffRetries() {
         val panel = Panel(owner)
         val first = panel.process()
