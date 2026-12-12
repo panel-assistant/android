@@ -958,7 +958,8 @@ internal class PanelCommandDispatcher(
         // Local navigation only: strip any scheme + host so an external URL can't be pushed (the HA
         // Companion opens a disorienting in-app WebView for those). We keep just the path.
         val path = toLocalPath(target)
-        if (path.isEmpty()) return
+        // Nothing to open: answering Applied would claim a navigation that never happened.
+        require(path.isNotEmpty()) { "navigate target is empty" }
         system.endDream()
         if (config.dashboardPackage.isBlank() || config.dashboardPackage == SystemController.BUILTIN_DASHBOARD) {
             // Built-in renderer: set the target path and (re)launch DashboardActivity, which loads it —

@@ -84,6 +84,30 @@ internal class CompanionRepeatedNavigateTest : PanelRuntimeRig() {
     }
 
     @Test(timeout = 60_000)
+    fun aTargetWithNoPathIsNotReportedOrRecorded() {
+        val starts = mutableListOf<String>()
+        val rig = rig(
+            navigateStarts = starts,
+            rebootSucceeds = false,
+            configure = {
+                it.setRaw(requireNotNull(SettingsRegistry.spec("dashboard_package")), pkg)
+                it.setRaw(requireNotNull(SettingsRegistry.spec("home_dashboard")), "/lovelace/home")
+            },
+        )
+        try {
+            rig.start()
+            for (wire in listOf("", "   ", "\"\"")) {
+                val result = submitNative(rig, "navigate", CommandValue.Text(wire))
+                assertTrue("'$wire' opens nothing, so not Applied: $result", result == PanelAssistantCommandResult.Refused("invalid_value"))
+            }
+            assertEquals(emptyList<String>(), starts)
+            assertEquals("", rig.config.lastNavigate)
+        } finally {
+            rig.close()
+        }
+    }
+
+    @Test(timeout = 60_000)
     fun aNavigateNothingCouldDeliverIsNotReportedOrRecorded() {
         val starts = mutableListOf<String>()
         val rig = rig(
