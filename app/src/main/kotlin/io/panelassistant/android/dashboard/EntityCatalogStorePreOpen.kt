@@ -403,14 +403,16 @@ internal object EntityCatalogStorePreOpen {
             if (!Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) return false
         }
         if (!createDirectoriesDurably(parent, persistence)) return false
-        if (Files.exists(destination.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) return true
+        // A profile already on disk is kept, never replaced; anything else at its name (a directory, a link) is
+        // kept too, but the profile is still owed, so it is not counted as restored.
+        if (Files.exists(destination.toPath(), LinkOption.NOFOLLOW_LINKS)) return usableProfile(destination)
         val staging = File(parent, ".${destination.name}.${System.nanoTime()}.tmp")
         try {
             persistence.writeAndSync(staging, content.toByteArray(Charsets.UTF_8))
             try {
                 Files.createLink(destination.toPath(), staging.toPath())
             } catch (taken: FileAlreadyExistsException) {
-                return true
+                return usableProfile(destination)
             }
             persistence.syncDirectory(parent)
             return true
@@ -418,6 +420,8 @@ internal object EntityCatalogStorePreOpen {
             if (staging.exists()) persistence.delete(staging)
         }
     }
+
+    private fun usableProfile(file: File) = Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)
 
     /**
      * Restores vaulted configuration and imported profiles into a freshly created database.

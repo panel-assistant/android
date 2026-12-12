@@ -265,12 +265,17 @@ class ProfileVaultRecoveryTest {
     @Test fun restoredRowsCommitOnlyOnceEveryProfileIsBackOrRecordedAsOwed() {
         val profile = "community.custom/aa.yaml"
         val vaulted = mapOf(profile to "id: community.custom")
-        for (recordFails in listOf(false, true)) for (profileBlocked in listOf(false, true)) {
-            val case = "record fails=$recordFails, profile blocked=$profileBlocked"
+        // How the profile's name is obstructed: not at all, by a file where its directory goes, by a directory at its own name.
+        for (recordFails in listOf(false, true)) for (obstruction in listOf(null, "file for its directory", "directory at its name")) {
+            val profileBlocked = obstruction != null
+            val case = "record fails=$recordFails, obstruction=$obstruction"
             directory.deleteRecursively()
             assertTrue(ConfigVault.write(vaultDir, ConfigVault.Export(listOf(row), vaulted), 1000L) != null)
-            val blocker = File(imported, "community.custom").takeIf { profileBlocked }
-                ?.apply { parentFile!!.mkdirs(); writeText("in the way") }
+            val blocker = when (obstruction) {
+                "file for its directory" -> File(imported, "community.custom").apply { parentFile!!.mkdirs(); writeText("in the way") }
+                "directory at its name" -> File(imported, profile).apply { assertTrue(mkdirs()) }
+                else -> null
+            }
             val persistence = if (recordFails) UnrecordableDebt else FileProfileRevisionPersistence
             var committed = false
             val outcome = runCatching {
@@ -279,7 +284,8 @@ class ProfileVaultRecoveryTest {
             if (recordFails && profileBlocked) {
                 assertTrue("$case: the creation fails", outcome.exceptionOrNull() is EntityCatalogStorePreOpen.ProfileRecoveryUnrecorded)
                 assertFalse("$case: no rows commit", committed)
-                assertTrue(blocker!!.delete())
+                assertTrue("$case: the obstruction is kept", blocker!!.exists())
+                assertTrue(blocker.delete())
                 // The next open creates the database again and restores from the same vault.
                 assertEquals(emptyList<String>(), EntityCatalogStorePreOpen.restoreProfilesAroundRows(directory, vaulted, persistence) { committed = true })
                 assertTrue("$case: the retried creation commits", committed)
@@ -288,7 +294,8 @@ class ProfileVaultRecoveryTest {
                 assertEquals("$case: owed", if (profileBlocked) listOf(profile) else emptyList(), outcome.getOrThrow())
                 assertEquals("$case: the record stands only while owed", profileBlocked, EntityCatalogStorePreOpen.profileRestorePending(directory))
                 if (profileBlocked) {
-                    assertTrue(blocker!!.delete())
+                    assertTrue("$case: the obstruction is kept", blocker!!.exists())
+                    assertTrue(blocker.delete())
                     EntityCatalogStorePreOpen.retryPendingProfileRestore(directory)
                 }
             }
