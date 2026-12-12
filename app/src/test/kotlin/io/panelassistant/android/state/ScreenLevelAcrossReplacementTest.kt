@@ -1,28 +1,56 @@
 package io.panelassistant.android.state
 
+import io.panelassistant.android.MdnsAdvertiser
+import io.panelassistant.android.PaneldService
+import io.panelassistant.android.ServiceDisplay
+import io.panelassistant.android.ServiceTeardownBoundary
+import io.panelassistant.android.control.BrightnessSetting
 import io.panelassistant.android.control.BuiltinDashboard
-import io.panelassistant.android.control.FakeBacklight
+import io.panelassistant.android.control.FakeWakeTap
 import io.panelassistant.android.panelassistant.CommandValue
 import io.panelassistant.android.panelassistant.PanelAssistantCommandResult
 import io.panelassistant.android.testsupport.PanelRuntimeRig
+import io.panelassistant.android.util.ServiceRuntimeOwner
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
  * Invariant: a brightness-zero panel that went dark at the owner's level L relights at L, whichever
  * process wakes it: the one that turned it off, or one that replaced it (an app update or a crash) while
- * the backlight was still at zero. Excludes a newer positive level written meanwhile, which wins.
+ * the backlight was still at zero. The off never blanks before L is durable; a newer positive level
+ * written meanwhile wins.
  *
- * Driven through the production dispatcher and screen owner; a replacement is a second runtime built over
- * the same durable Config and the same backlight, without closing the first, as a killed process is.
+ * Driven through the production dispatcher, screen owner and the service's never-blank guard. A
+ * replacement is a second runtime with a new Config opened over the same durable store and the same
+ * Android brightness setting, built without closing the first, as a killed process is.
  */
 internal class ScreenLevelAcrossReplacementTest : PanelRuntimeRig() {
     @After fun restoreRenderer() { BuiltinDashboard.onScreenAwake(true) }
 
-    private enum class Wake { HA_ON_COMMAND, NEVER_BLANK_WATCHDOG }
+    /** Android's `SCREEN_BRIGHTNESS`: the one physical level both processes read and write. */
+    private class Setting(var level: Int) : BrightnessSetting {
+        val writes = mutableListOf<Int>()
+        override fun read() = level
+        override fun write(value: Int): Boolean { writes += value; level = value; return true }
+    }
 
-    private data class Case(val name: String, val replaced: Boolean, val wake: Wake, val relitMeanwhile: Int? = null)
+    private enum class Wake { HA_ON_COMMAND, NEVER_BLANK_GUARD }
+
+    private data class Case(
+        val name: String,
+        val replaced: Boolean,
+        val wake: Wake,
+        val relitMeanwhile: Int? = null,
+        /** The first off finds the store refusing commits; the retry is the next off. */
+        val firstOffUnsaved: Boolean = false,
+    )
 
     @Test(timeout = 120_000)
     fun aDarkPanelRelightsAtTheOwnersLevel() {
@@ -30,34 +58,78 @@ internal class ScreenLevelAcrossReplacementTest : PanelRuntimeRig() {
         val cases = listOf(
             Case("same process, Home Assistant ON", replaced = false, wake = Wake.HA_ON_COMMAND),
             Case("replaced process, Home Assistant ON", replaced = true, wake = Wake.HA_ON_COMMAND),
-            Case("replaced process, never-blank watchdog", replaced = true, wake = Wake.NEVER_BLANK_WATCHDOG),
+            Case("replaced process, never-blank guard", replaced = true, wake = Wake.NEVER_BLANK_GUARD),
             Case("replaced process, relit at 40 before the ON", replaced = true, wake = Wake.HA_ON_COMMAND, relitMeanwhile = 40),
+            Case("replaced process, the first off could not save the level", replaced = true, wake = Wake.HA_ON_COMMAND, firstOffUnsaved = true),
+            Case("replaced process, guard, the first off could not save the level", replaced = true, wake = Wake.NEVER_BLANK_GUARD, firstOffUnsaved = true),
         )
         for (case in cases) {
-            val backlight = FakeBacklight(ownerLevel)
-            val first = rig(screenBacklight = backlight)
+            val commits = AtomicBoolean(true)
+            val store = MemoryPreferences { commits.get() }
+            val setting = Setting(ownerLevel)
+            val firstTap = FakeWakeTap()
+            val first = rig(sharedPrefs = store, brightnessSetting = setting, screenWakeTap = firstTap)
             var second: Rig? = null
             try {
                 first.start()
+                if (case.firstOffUnsaved) {
+                    commits.set(false)
+                    assertNotEquals(case.name, PanelAssistantCommandResult.Applied, submitNative(first, "screen", CommandValue.Light(false)))
+                    assertFalse("${case.name}: never blanked before the level was durable", 0 in setting.writes)
+                    assertFalse("${case.name}: no touch overlay is left over a visible dashboard", firstTap.armed)
+                    commits.set(true)
+                    assertEquals(case.name, PanelAssistantCommandResult.Applied, submitNative(first, "screen", CommandValue.Light(true)))
+                    assertEquals(case.name, ownerLevel, setting.level)
+                }
                 assertEquals(case.name, PanelAssistantCommandResult.Applied, submitNative(first, "screen", CommandValue.Light(false)))
-                assertEquals(case.name, 0, backlight.level)
+                assertEquals(case.name, 0, setting.level)
 
                 val waking = if (case.replaced) {
-                    rig(sharedConfig = first.config, screenBacklight = backlight).also { second = it; it.start() }
+                    rig(sharedPrefs = store, brightnessSetting = setting).also { second = it; it.start() }
                 } else first
-                case.relitMeanwhile?.let { backlight.level = it }
-                backlight.calls.clear()
+                case.relitMeanwhile?.let { setting.level = it }
 
                 when (case.wake) {
                     Wake.HA_ON_COMMAND ->
                         assertEquals(case.name, PanelAssistantCommandResult.Applied, submitNative(waking, "screen", CommandValue.Light(true)))
-                    Wake.NEVER_BLANK_WATCHDOG -> waking.screen.recoverUnexpectedDark()
+                    Wake.NEVER_BLANK_GUARD -> guard(waking).relightIfUnexpectedlyDark()
                 }
-                assertEquals(case.name, case.relitMeanwhile ?: ownerLevel, backlight.level)
+                assertEquals(case.name, case.relitMeanwhile ?: ownerLevel, setting.level)
             } finally {
                 second?.close()
                 first.close()
             }
         }
+    }
+
+    /** The service's display owner over [rig]'s screen, as PaneldService runs its periodic guard. */
+    private fun guard(rig: Rig): ServiceDisplay {
+        val runtime = ServiceRuntimeOwner(
+            PaneldService.NetworkRuntime(rig.core, rig.commands, allocate(MdnsAdvertiser::class.java)),
+            "screen-level-guard-test",
+        )
+        val display = ServiceDisplay(
+            service = FakeContext(rig.tmp, MemoryPreferences()),
+            scope = CoroutineScope(Dispatchers.Unconfined),
+            teardownBoundary = ServiceTeardownBoundary(),
+            config = { rig.config },
+            profile = { error("the guard reads no profile") },
+            runtime = { runtime },
+            runtimeInstalled = { true },
+            liveSettingAuthority = { error("the guard queues no live setting") },
+            haLinks = { error("the guard touches no HA link") },
+            sensors = { error("the guard reads no sensor") },
+            sensorsReady = { false },
+            controls = { error("the guard uses no system control") },
+        )
+        ServiceDisplay::class.java.getDeclaredField("screen").apply { isAccessible = true }.set(display, rig.screen)
+        return display
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun <T> allocate(type: Class<T>): T {
+        val unsafe = Class.forName("sun.misc.Unsafe")
+        val field = unsafe.getDeclaredField("theUnsafe").apply { isAccessible = true }
+        return unsafe.getMethod("allocateInstance", Class::class.java).invoke(field.get(null), type) as T
     }
 }

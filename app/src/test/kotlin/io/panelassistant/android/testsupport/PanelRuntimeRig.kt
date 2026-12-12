@@ -169,6 +169,9 @@ internal abstract class PanelRuntimeRig {
 
     protected fun rig(
         sharedConfig: Config? = null,
+        /** The durable store a new Config opens over; two rigs given one store are a process and the one
+         *  that replaced it, the second reading only what the first committed. Its own commit rule applies. */
+        sharedPrefs: SharedPreferences? = null,
         hasTemperature: Boolean = true,
         buttonKeys: io.panelassistant.android.device.PanelButtonKeys = io.panelassistant.android.device.PanelButtonKeys.UNKNOWN,
         hasHumidity: Boolean = true,
@@ -277,7 +280,7 @@ internal abstract class PanelRuntimeRig {
         configure: (Config) -> Unit = {},
     ): Rig {
         val tmp = scratchDirectory("panel-runtime-rig").toFile()
-        val prefs = MemoryPreferences(commitsSucceed)
+        val prefs = sharedPrefs ?: MemoryPreferences(commitsSucceed)
         val context = FakeContext(tmp, prefs)
         val config = sharedConfig ?: newConfig(prefs, context.contentResolver)
         config.setRaw(requireNotNull(SettingsRegistry.spec("manufacturer")), "Golden Manufacturing")

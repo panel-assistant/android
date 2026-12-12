@@ -92,7 +92,8 @@ class ScreenTimeoutControllerTest {
         val held = object : DisplacedScreenTimeout {
             override var displacedMs = 60_000
             override var displacedStayOnMask = -1
-            override var displacedOnLevel = -1
+            override val displacedOnLevel = -1
+            override fun recordDisplacedOnLevel(level: Int) = true
         }
         val controller = ScreenTimeoutController(read = { live }, write = { live = it; true })
 
