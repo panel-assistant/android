@@ -449,18 +449,19 @@ fun EntityCatalogStore.truncateWal(): WalCheckpointOutcome {
  * under pressure. Any failure is simply "no verified backup".
  */
 fun EntityCatalogStore.writeVerifiedConfigurationBackup(now: Long = System.currentTimeMillis()): Boolean =
-    writeVerifiedConfigurationBackup(now) { EntityCatalogStorePreOpen.vaultedProfiles(appContext) }
+    writeVerifiedConfigurationBackup(now) {
+        EntityCatalogStorePreOpen.owedProfiles(appContext.filesDir) + EntityCatalogStorePreOpen.vaultedProfiles(appContext)
+    }
 
 /**
  * Rows and profile files are read separately, so the rows are read again after the files: a change between
  * them (a selection moving off a revision that is then deleted) refuses the capture rather than verifying
- * rows that name a profile the files no longer hold. Refused too while a vault restore still owes profiles.
+ * rows that name a profile the files no longer hold. Profiles a vault restore still owes are carried too.
  */
 internal fun EntityCatalogStore.writeVerifiedConfigurationBackup(
     now: Long,
     readProfiles: () -> Map<String, String>,
 ): Boolean = runCatching {
-    if (EntityCatalogStorePreOpen.profileRestorePending(appContext.filesDir)) return false
     val rows = exportAppState()
     val profiles = readProfiles()
     if (exportAppState() != rows) return false

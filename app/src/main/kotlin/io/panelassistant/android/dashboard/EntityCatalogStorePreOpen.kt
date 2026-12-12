@@ -329,9 +329,7 @@ internal object EntityCatalogStorePreOpen {
      * none: a generation without the profiles would become the newest and mask a complete one.
      */
     internal fun vaultGeneration(filesDir: File, rows: List<ConfigVault.StateRow>, now: Long): File? {
-        // While a restore still owes profiles, the newest generation is the one that holds them.
-        if (profileRestorePending(filesDir)) return null
-        val profiles = runCatching { vaultedProfiles(filesDir) }
+        val profiles = runCatching { owedProfiles(filesDir) + vaultedProfiles(filesDir) }
             .onFailure { retainDatabaseFailure("database-vault-profiles", it) }
             .getOrElse { return null }
         return ConfigVault.write(File(filesDir, ConfigVault.VAULT_DIRECTORY), ConfigVault.Export(rows, profiles), now)
@@ -492,6 +490,18 @@ internal object EntityCatalogStorePreOpen {
     /** A vault restore still owes profiles to the imported directory. */
     internal fun profileRestorePending(filesDir: File): Boolean = pendingProfileRestore(filesDir).exists()
 
+    /**
+     * The profiles a vault restore still owes, as the newest generation holds them. A capture carries them
+     * under what is on disk, so a generation written while they are owed never drops one, and a restore that
+     * keeps failing never stops backups.
+     */
+    internal fun owedProfiles(filesDir: File): Map<String, String> {
+        val marker = pendingProfileRestore(filesDir)
+        if (!marker.isFile) return emptyMap()
+        val names = marker.readLines().filter { it.isNotEmpty() }.toSet()
+        return ConfigVault.newestValid(File(filesDir, ConfigVault.VAULT_DIRECTORY))?.profiles.orEmpty().filterKeys { it in names }
+    }
+
     internal fun markProfileRestorePending(
         filesDir: File,
         names: Collection<String>,
@@ -518,7 +528,7 @@ internal object EntityCatalogStorePreOpen {
 
     /**
      * Called on every open: puts back the profiles a vault restore recorded as owed and could not restore then,
-     * from the generation it restored (no capture writes a newer one while the record stands). Names the
+     * from the newest generation, which carries them while the record stands ([owedProfiles]). Names the
      * generation no longer holds cannot be restored and are given up, with the failure retained.
      */
     internal fun retryPendingProfileRestore(
@@ -529,8 +539,7 @@ internal object EntityCatalogStorePreOpen {
             val marker = pendingProfileRestore(filesDir)
             if (!marker.isFile) return
             val names = marker.readLines().filter { it.isNotEmpty() }.toSet()
-            val vaulted = ConfigVault.newestValid(File(filesDir, ConfigVault.VAULT_DIRECTORY))?.profiles.orEmpty()
-            val owed = vaulted.filterKeys { it in names }
+            val owed = owedProfiles(filesDir)
             if (owed.size < names.size) {
                 retainDatabaseFailure("database-vault-profile-restore", IOException("${names.size - owed.size} owed profile(s) not in the vault"))
             }

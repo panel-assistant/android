@@ -71,13 +71,17 @@ class ConfigVaultRecoveryTest {
                 "https://ha.example.test",
                 scalar(store.writableDatabase, "SELECT value_text FROM app_state WHERE namespace='config' AND state_key='ha_url'"),
             )
-            assertFalse("no backup verifies while a profile is owed", store.writeVerifiedConfigurationBackup())
+            assertTrue(store.writeVerifiedConfigurationBackup())
+            assertEquals(
+                "a backup while the profile is owed still carries it",
+                "id: community.custom",
+                ConfigVault.newestValid(vaultDir)?.profiles?.get("community.custom/abc.yaml"),
+            )
         }
         assertTrue(blocker.delete())
 
         EntityCatalogStore(context).use { it.writableDatabase }
         assertEquals("id: community.custom", File(importedDir, "community.custom/abc.yaml").readText())
-        EntityCatalogStore(context).use { assertTrue("backups resume", it.writeVerifiedConfigurationBackup()) }
     }
 
     /** Rows that change while the backup reads the profile files are not verified as one capture. */

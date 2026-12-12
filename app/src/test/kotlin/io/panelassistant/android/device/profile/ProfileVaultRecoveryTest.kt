@@ -192,14 +192,16 @@ class ProfileVaultRecoveryTest {
 
         EntityCatalogStorePreOpen.retryPendingProfileRestore(directory)
         assertTrue("still owed while the name is blocked", EntityCatalogStorePreOpen.profileRestorePending(directory))
-        assertEquals("no generation is written while profiles are owed", null, EntityCatalogStorePreOpen.vaultGeneration(directory, listOf(row), 3000L))
+        assertTrue(EntityCatalogStorePreOpen.vaultGeneration(directory, listOf(row), 3000L) != null)
+        val written = requireNotNull(ConfigVault.newestValid(vaultDir)).profiles
+        assertEquals("a generation written while profiles are owed still carries them", vaulted, written.filterKeys { it in vaulted })
 
         assertTrue(blocker.delete())
         EntityCatalogStorePreOpen.retryPendingProfileRestore(directory)
         assertFalse(EntityCatalogStorePreOpen.profileRestorePending(directory))
         val recovered = registry().resolveForStartup()
         assertEquals("the reopened panel starts on its pin: ${recovered.issues}", ref, recovered.summary.ref)
-        assertTrue("captures resume", EntityCatalogStorePreOpen.vaultGeneration(directory, listOf(row), 4000L) != null)
+        assertEquals(emptyMap<String, String>(), EntityCatalogStorePreOpen.owedProfiles(directory))
     }
 
     @Test fun aLookupThatCannotTellWhetherProfilesExistWritesNoGeneration() {
