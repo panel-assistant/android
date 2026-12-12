@@ -82,6 +82,13 @@ class ProfileVaultRecoveryTest {
         assertEquals("the recovered panel starts on its pin, not the fallback: ${recovered.issues}", ref, recovered.summary.ref)
     }
 
+    /** The vault's existing per-profile bound applies to revisions as it did to flat files (256 KiB). */
+    @Test fun aRevisionAboveTheVaultBoundStaysOutOfTheCapture() {
+        File(imported, "custom/big.yaml").apply { parentFile!!.mkdirs(); writeText("x".repeat(256 * 1024 + 1)) }
+        File(imported, "custom/small.yaml").writeText("small")
+        assertEquals(setOf("custom/small.yaml"), EntityCatalogStorePreOpen.vaultedProfiles(directory).keys)
+    }
+
     @Test fun aRestoreNeverReplacesAProfileStillOnDiskAndNeverLeavesTheImportedDirectory() {
         val kept = File(imported, "custom/aa.yaml").apply { parentFile!!.mkdirs(); writeText("current") }
         EntityCatalogStorePreOpen.restoreVaultedProfiles(
