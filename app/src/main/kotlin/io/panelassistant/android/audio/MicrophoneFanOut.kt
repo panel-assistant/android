@@ -216,6 +216,8 @@ class MicrophoneFanOut(
     /** Set when a generation failed in a way only a rebuild cures; cleared once a generation reads audio. */
     private var rebuildWanted = false
     private var pendingRebuild: AutoCloseable? = null
+    /** Names the one rebuild timer that may act; a cancelled or replaced timer's callback finds it moved on. */
+    private var rebuildTicket = 0L
     @Volatile private var rebuildCount = 0
 
     /** Counts successful opens; frames carry it so each lease can tell a new generation from the old. */
@@ -488,11 +490,15 @@ class MicrophoneFanOut(
             val backoff = micOpenBackoffMs(consecutiveFailures)
             nextOpenAllowedAtMs = backoffClockMs() + backoff
             if (rebuild) rebuildWanted = true
-            delayMs = if (rebuildWanted && !shuttingDown && leases.isNotEmpty() && pendingRebuild == null) backoff else null
+            delayMs = if (rebuildWanted && !shuttingDown && leases.isNotEmpty()) backoff else null
             if (delayMs != null) {
+                // The newest failure owns the retry and its backoff: a timer left from an earlier failure (a lease
+                // started capture again after its deadline, and that open failed too) is replaced, never kept.
+                cancelRebuildLocked()
+                val ticket = rebuildTicket
                 // Started under the lock for the same reason the capture thread is: a shutdown that has
                 // taken the lock after this point sees the handle and cancels it.
-                pendingRebuild = scheduler(delayMs, ::rebuild)
+                pendingRebuild = scheduler(delayMs) { rebuild(ticket) }
             }
             publishLocked()
         }
@@ -500,8 +506,11 @@ class MicrophoneFanOut(
     }
 
     /** The rebuild timer's task: start a fresh generation if anything still wants the microphone. */
-    private fun rebuild() {
+    private fun rebuild(ticket: Long) {
         synchronized(lock) {
+            // A callback already past its sleep when a hold, the last release or a newer failure cancelled it.
+            if (ticket != rebuildTicket) return
+            rebuildTicket += 1
             pendingRebuild = null
             // A lease or resume may already have started a generation inside the backoff window.
             if (shuttingDown || leases.isEmpty() || !rebuildWanted || capturing) return
@@ -515,6 +524,7 @@ class MicrophoneFanOut(
 
     /** Caller must hold [lock]. */
     private fun cancelRebuildLocked() {
+        rebuildTicket += 1
         val pending = pendingRebuild ?: return
         pendingRebuild = null
         runCatching { pending.close() }
