@@ -15,6 +15,13 @@ internal interface ProfileRevisionPersistence {
     fun syncDirectory(directory: File)
 }
 
+/**
+ * One placement at a time under the profile directories. An import and a vault restore each check a revision's name
+ * and then place a file there; the check means nothing if the other can place between the two, so both hold this
+ * around check and rename. Both run in the app process.
+ */
+internal val PROFILE_PLACEMENT = Any()
+
 internal object FileProfileRevisionPersistence : ProfileRevisionPersistence {
     override fun createDirectory(directory: File): Boolean = directory.isDirectory || directory.mkdir()
 
@@ -115,10 +122,14 @@ internal class ProfileRevisionStore(
     private fun writeImmutable(target: File, raw: String): Boolean = runCatching {
         val parent = target.parentFile ?: error("revision has no parent directory")
         if (!createDirectoriesDurably(parent)) error("could not create revision directory")
+        synchronized(PROFILE_PLACEMENT) { placeImmutable(parent, target, raw) }
+    }.getOrDefault(false)
+
+    private fun placeImmutable(parent: File, target: File, raw: String): Boolean {
         if (target.exists()) {
-            if (readBounded(target) != raw) return@runCatching false
+            if (readBounded(target) != raw) return false
             revisionPersistence.syncDirectory(parent)
-            return@runCatching true
+            return true
         }
         val staging = File(parent, ".${target.name}.${System.nanoTime()}.tmp")
         try {
@@ -130,8 +141,8 @@ internal class ProfileRevisionStore(
         } finally {
             if (staging.exists()) revisionPersistence.delete(staging)
         }
-        true
-    }.getOrDefault(false)
+        return true
+    }
 
     private fun createDirectoriesDurably(directory: File): Boolean = createDirectoriesDurably(directory, revisionPersistence)
 

@@ -268,15 +268,20 @@ private fun inspectSqlite(file: File): DatabaseFileInspection? = runCatching {
                 !cursor.moveToNext()
         }
         // Android's own locale table is created when the helper opens the file, before onCreate's transaction, so a
-        // creation that failed or died leaves it alone at user_version 0; it holds nothing of the panel's.
+        // creation that failed or died leaves it alone at user_version 0. Only that exact table is passed over: one
+        // of any other shape could hold data, and the next locale refresh would erase it.
         val hasSchemaObjects = database.rawQuery(
-            "SELECT count(*) FROM sqlite_master WHERE name <> 'android_metadata'", emptyArray(),
+            "SELECT count(*) FROM sqlite_master WHERE NOT (type = 'table' AND name = 'android_metadata' AND sql = ?)",
+            arrayOf(ANDROID_LOCALE_TABLE_SQL),
         ).use { cursor ->
             !cursor.moveToFirst() || cursor.getLong(0) > 0
         }
         DatabaseFileInspection(database.version, integrityValid, hasSchemaObjects)
     }
 }.getOrNull()
+
+/** How Android's helper records its locale table in `sqlite_master` (`CREATE TABLE IF NOT EXISTS android_metadata (locale TEXT)`). */
+internal const val ANDROID_LOCALE_TABLE_SQL = "CREATE TABLE android_metadata (locale TEXT)"
 
 /** The isolated inspection's scratch directory, `<prefix><digits>` directly inside the cache directory. */
 internal const val RECOVERY_INSPECTION_DIRECTORY_PREFIX = "database-compatibility-"

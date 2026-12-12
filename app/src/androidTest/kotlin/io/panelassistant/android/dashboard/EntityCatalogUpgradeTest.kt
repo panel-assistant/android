@@ -65,9 +65,34 @@ class EntityCatalogUpgradeTest {
         SQLiteDatabase.openOrCreateDatabase(target, null).use { db ->
             assertEquals(0, db.version)
             assertEquals("android_metadata", scalar(db, "SELECT group_concat(name) FROM sqlite_master"))
+            // The exact shape the startup check passes over, as this Android writes it.
+            assertEquals(ANDROID_LOCALE_TABLE_SQL, scalar(db, "SELECT sql FROM sqlite_master WHERE name='android_metadata'"))
         }
 
         EntityCatalogStore(context).use { assertEquals(EntityCatalogSchema.CURRENT_VERSION, it.writableDatabase.version) }
+    }
+
+    /** A version-zero file whose locale table has any other shape may hold data, so it is refused and kept, not created over. */
+    @Test fun aVersionZeroFileWithADifferentLocaleTableIsRefusedAndKept() {
+        val target = context.getDatabasePath(EntityCatalogStore.DATABASE_NAME)
+        SQLiteDatabase.openDatabase(
+            target.path, null, SQLiteDatabase.CREATE_IF_NECESSARY or SQLiteDatabase.NO_LOCALIZED_COLLATORS,
+        ).use { db ->
+            db.execSQL("CREATE TABLE android_metadata (locale TEXT, owner_data TEXT)")
+            db.execSQL("INSERT INTO android_metadata(locale, owner_data) VALUES('en_GB', 'kept')")
+            assertEquals(0, db.version)
+        }
+
+        val refusal = try {
+            EntityCatalogStore(context).use { it.writableDatabase }
+            throw AssertionError("a version-zero file holding data was created over")
+        } catch (expected: DatabaseCompatibilityException) {
+            expected
+        }
+        assertEquals(DatabaseCompatibilityRefusal.PRIMARY_BELOW_MINIMUM, refusal.refusal)
+        SQLiteDatabase.openDatabase(target.path, null, SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS).use { kept ->
+            assertEquals("kept", scalar(kept, "SELECT owner_data FROM android_metadata"))
+        }
     }
 
     @Test fun publicV095DatabaseUpgradePreservesConfigInOneStep() {

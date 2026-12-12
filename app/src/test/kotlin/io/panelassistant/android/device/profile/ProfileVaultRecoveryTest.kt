@@ -229,6 +229,43 @@ class ProfileVaultRecoveryTest {
         assertEquals(emptyMap<String, String>(), EntityCatalogStorePreOpen.owedProfiles(directory))
     }
 
+    /**
+     * The live retry and an import of the same revision hold one placement lock between their check and their rename,
+     * so an import reported as stored keeps its bytes even when the vault holds other bytes under that name (the
+     * capture does not check that a file's bytes match its name). The import starts where an unlocked one would win.
+     */
+    @Test fun theLiveRetryNeverReplacesAnImportThatLandsWhileItPlacesTheSameRevision() {
+        val ref = importAndPin()
+        val name = "${ref.id}/${ref.revision}.yaml"
+        val current = File(imported, name).readText()
+        File(imported, name).writeText("$current\n# not the bytes this name stands for\n")
+        verifiedCapture()
+        assertTrue(imported.deleteRecursively())
+        assertTrue(EntityCatalogStorePreOpen.markProfileRestorePending(directory, setOf(name)))
+
+        val importer = registry()
+        val preview = importer.preview(current)
+        var result: ProfileMutation? = null
+        val thread = Thread { result = importer.importProfile(current, preview.previewToken!!) }
+        val racing = object : ProfileRevisionPersistence by FileProfileRevisionPersistence {
+            override fun atomicRename(source: File, target: File): Boolean {
+                if (target == File(imported, name) && thread.state == Thread.State.NEW) {
+                    thread.start()
+                    thread.join(1_000)
+                }
+                return FileProfileRevisionPersistence.atomicRename(source, target)
+            }
+        }
+        EntityCatalogStorePreOpen.retryPendingProfileRestore(directory, racing)
+        thread.join(10_000)
+        assertFalse("the import finished", thread.isAlive)
+        val onDisk = File(imported, name).readText()
+        assertTrue(
+            "an import reported as stored keeps its bytes (result=$result)",
+            result !is ProfileMutation.Success || onDisk == current,
+        )
+    }
+
     private val unsafe = Class.forName("sun.misc.Unsafe").getDeclaredField("theUnsafe")
         .apply { isAccessible = true }.get(null) as sun.misc.Unsafe
 

@@ -3,12 +3,12 @@ package io.panelassistant.android.dashboard
 import android.database.SQLException
 import java.io.File
 import java.io.IOException
-import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.LinkOption
 import io.panelassistant.android.device.profile.FileProfileRevisionPersistence
+import io.panelassistant.android.device.profile.PROFILE_PLACEMENT
 import io.panelassistant.android.device.profile.ProfileRevisionPersistence
 import io.panelassistant.android.device.profile.createDirectoriesDurably
 import android.content.Context
@@ -422,21 +422,21 @@ internal object EntityCatalogStorePreOpen {
             if (!Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) return false
         }
         if (!createDirectoriesDurably(parent, persistence)) return false
-        // A profile already on disk is kept, never replaced; anything else at its name (a directory, a link) is
-        // kept too, but the profile is still owed, so it is not counted as restored.
-        if (Files.exists(destination.toPath(), LinkOption.NOFOLLOW_LINKS)) return usableProfile(destination)
-        val staging = File(parent, ".${destination.name}.${System.nanoTime()}.tmp")
-        try {
-            persistence.writeAndSync(staging, content.toByteArray(Charsets.UTF_8))
+        // The check and the rename hold the placement lock the profile import holds, so an import cannot land between
+        // them and be replaced by these vaulted bytes.
+        synchronized(PROFILE_PLACEMENT) {
+            // A profile already on disk is kept, never replaced; anything else at its name (a directory, a link) is
+            // kept too, but the profile is still owed, so it is not counted as restored.
+            if (Files.exists(destination.toPath(), LinkOption.NOFOLLOW_LINKS)) return usableProfile(destination)
+            val staging = File(parent, ".${destination.name}.${System.nanoTime()}.tmp")
             try {
-                Files.move(staging.toPath(), destination.toPath())
-            } catch (taken: FileAlreadyExistsException) {
-                return usableProfile(destination)
+                persistence.writeAndSync(staging, content.toByteArray(Charsets.UTF_8))
+                if (!persistence.atomicRename(staging, destination)) return false
+                persistence.syncDirectory(parent)
+                return true
+            } finally {
+                if (staging.exists()) persistence.delete(staging)
             }
-            persistence.syncDirectory(parent)
-            return true
-        } finally {
-            if (staging.exists()) persistence.delete(staging)
         }
     }
 
