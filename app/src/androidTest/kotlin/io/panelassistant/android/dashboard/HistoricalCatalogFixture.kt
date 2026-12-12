@@ -53,6 +53,10 @@ internal object HistoricalCatalogFixture {
     fun clean(context: Context) {
         removeDatabase(context)
         File(context.filesDir, ConfigVault.VAULT_DIRECTORY).deleteRecursively()
+        // A method that replaced the folder with a link must not leave every later method behind the link.
+        File(context.filesDir, "device-profiles").toPath().let {
+            if (java.nio.file.Files.isSymbolicLink(it)) java.nio.file.Files.delete(it)
+        }
         File(context.filesDir, "device-profiles/imported").deleteRecursively()
     }
 

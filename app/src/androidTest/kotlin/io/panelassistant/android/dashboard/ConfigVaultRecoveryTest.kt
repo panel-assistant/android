@@ -136,7 +136,12 @@ class ConfigVaultRecoveryTest {
         val profiles = File(context.filesDir, "device-profiles")
         assertTrue(profiles.deleteRecursively())
         java.nio.file.Files.createSymbolicLink(profiles.toPath(), profiles.toPath())
-        EntityCatalogStore(context).use { assertFalse(it.writeVerifiedConfigurationBackup()) }
+        try {
+            EntityCatalogStore(context).use { assertFalse(it.writeVerifiedConfigurationBackup()) }
+        } finally {
+            // The loop outlives the method otherwise, and every later one in this process meets it.
+            java.nio.file.Files.delete(profiles.toPath())
+        }
     }
 
     /** Restoring over live configuration is the dangerous direction; a populated store is left alone. */
