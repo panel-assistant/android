@@ -627,7 +627,10 @@ class ScreenController(
      * relight, so the Android-sleep fallback never starts behind a node the vendor left at zero.
      */
     private fun sleepByVendor(): VendorOff {
-        noteOffStartLevel(backlight.getBrightness())
+        // The effective level, except while a refused off holds the floor: then a fresh positive command
+        // (the owner moving the setting while the node still reads the floor) is the owner's level.
+        val commanded = if (heldAtFloor) backlight.getCommanded() else 0
+        noteOffStartLevel(if (commanded > 0 && commanded != NO_WAKE_DIM) commanded else backlight.getBrightness())
         // Durable before the vendor blanks, as for the raw zero; refused before any vendor call.
         if (!recordOnLevel()) {
             wakeTap.disarm()
