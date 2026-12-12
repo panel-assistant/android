@@ -34,6 +34,7 @@ class ConfigVaultRecoveryTest {
         seedConfiguredPanel()
         HistoricalCatalogFixture.removeDatabase(context)
         assertTrue(File(importedDir, "custom.yaml").delete())
+        assertTrue(File(importedDir, "community.custom").deleteRecursively())
 
         EntityCatalogStore(context).use { store ->
             val db = store.writableDatabase
@@ -50,6 +51,11 @@ class ConfigVaultRecoveryTest {
             )
         }
         assertEquals("imported profiles must come back too", "id: custom", File(importedDir, "custom.yaml").readText())
+        assertEquals(
+            "imported revisions must come back too",
+            "id: community.custom",
+            File(importedDir, "community.custom/abc.yaml").readText(),
+        )
     }
 
     /** Restoring over live configuration is the dangerous direction; a populated store is left alone. */
@@ -117,6 +123,8 @@ class ConfigVaultRecoveryTest {
     private fun seedConfiguredPanel() {
         importedDir.mkdirs()
         File(importedDir, "custom.yaml").writeText("id: custom")
+        // The layout the profile registry writes revisions in.
+        File(importedDir, "community.custom/abc.yaml").apply { parentFile!!.mkdirs() }.writeText("id: community.custom")
         HistoricalCatalogFixture.create(context).use { db ->
             db.execSQL("INSERT INTO app_state_revision(committed_at,namespace,source) VALUES(1,'config','test')")
             db.execSQL(
