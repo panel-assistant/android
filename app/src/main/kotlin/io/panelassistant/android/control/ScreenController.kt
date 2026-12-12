@@ -45,13 +45,23 @@ interface DisplacedScreenTimeout {
 
     /** The `STAY_ON_WHILE_PLUGGED_IN` mask the route cleared for the sleep; -1 when none. */
     var displacedStayOnMask: Int
+
+    /** The on level an off displaced and no wake has restored yet; -1 when none. Durable, so a process
+     *  that replaces one which left the panel dark relights at the level that process would have used. */
+    val displacedOnLevel: Int
+
+    /** Durably record [level] (-1 clears it); false when the write did not commit. */
+    fun recordDisplacedOnLevel(level: Int): Boolean
 }
 
 /** Process-local [DisplacedScreenTimeout] for tests and callers with no durable store. */
 class InMemoryDisplacedScreenTimeout(
     override var displacedMs: Int = -1,
     override var displacedStayOnMask: Int = -1,
-) : DisplacedScreenTimeout
+    override var displacedOnLevel: Int = -1,
+) : DisplacedScreenTimeout {
+    override fun recordDisplacedOnLevel(level: Int): Boolean { displacedOnLevel = level; return true }
+}
 
 /** The durable store: shared by the screen-off route and prevent-idle-dim, which must agree on it. */
 class ConfigDisplacedScreenTimeout(private val config: io.panelassistant.android.Config) : DisplacedScreenTimeout {
@@ -62,6 +72,9 @@ class ConfigDisplacedScreenTimeout(private val config: io.panelassistant.android
     override var displacedStayOnMask: Int
         get() = config.displacedStayOnWhilePluggedIn
         set(v) { config.displacedStayOnWhilePluggedIn = v }
+
+    override val displacedOnLevel: Int get() = config.displacedScreenOnLevel
+    override fun recordDisplacedOnLevel(level: Int): Boolean = config.recordDisplacedScreenOnLevel(level)
 }
 
 /**
@@ -151,8 +164,52 @@ class ScreenController(
         restoreDisplacedTimeout()
     }
 
-    // Last known "on" level, used by the brightness fallback. Survives an off/on cycle.
-    @Volatile private var savedLevel = DEFAULT_ON
+    // Last known "on" level, used by the brightness and vendor wakes. Survives an off/on cycle and, through
+    // the durable store, a process replacement: an off records it before it blanks and a wake clears it, so
+    // a process that inherits the dark relights where the replaced one would have. Without a record (a lit
+    // start, or a dark left by an older build), the commanded setting is the owner's level when positive.
+    // Read lazily: the constructor touches no hardware, and a wake reads the setting it is about to restore.
+    @Volatile private var rememberedLevel: Int? = displacedTimeout.displacedOnLevel.takeIf { it in 1..255 }
+    private var savedLevel: Int
+        get() = rememberedLevel ?: backlight.getCommanded().takeIf { it in 1..255 } ?: DEFAULT_ON
+        set(value) { rememberedLevel = value }
+
+    // Set while a refused off holds the panel at the never-blank floor, so a following off keeps the owner's
+    // level rather than taking that floor as one. Cleared once the off ends. Guarded by this monitor.
+    private var heldAtFloor = false
+
+    /** The level an off starting at [reading] should restore: the reading, unless it is this app's own floor
+     *  still standing. A newer positive setting, made while the panel was held there, is the owner's level.
+     *  The hold itself lasts until the off ends, so a second refused off cannot take its own floor. */
+    /**
+     * What an off starting now reads as the owner's level: [effective] (the node) or the commanded setting, as the
+     * route measures it. While a refused off holds the floor, a fresh positive setting wins, else the node, so an
+     * owner change to either survives the retry.
+     */
+    private fun offStartReading(effective: Boolean): Int {
+        if (heldAtFloor) {
+            val commanded = backlight.getCommanded()
+            return if (commanded > 0 && commanded != NO_WAKE_DIM) commanded else backlight.getBrightness()
+        }
+        return if (effective) backlight.getBrightness() else backlight.getCommanded()
+    }
+
+    private fun noteOffStartLevel(reading: Int) {
+        if (reading <= 0 || (heldAtFloor && reading == NO_WAKE_DIM)) return
+        savedLevel = reading
+    }
+
+    /** The off this record belonged to ended: a later process starting lit takes the commanded level. */
+    private fun clearOnLevelRecord() {
+        heldAtFloor = false
+        if (displacedTimeout.displacedOnLevel != -1) runCatching { displacedTimeout.recordDisplacedOnLevel(-1) }
+    }
+
+    /** Record [savedLevel] for a replacing process; false when it did not commit. Under this monitor. */
+    private fun recordOnLevel(): Boolean =
+        runCatching { displacedTimeout.recordDisplacedOnLevel(savedLevel) }
+            .onFailure { Log.w(TAG, "could not record the on level", it) }
+            .getOrDefault(false)
 
     /** Invoked after a LOCAL touch-wake. A non-null epoch proves that this exact physical tap woke the
      * automatic OFF generation; null means it woke a manual OFF and must never train auto-sleep. */
@@ -376,6 +433,16 @@ class ScreenController(
         if (level > 0) savedLevel = level.coerceIn(1, 255)
     }
 
+    /**
+     * Record the level a bare ON found after its wake, unless an off has overtaken that ON: the off already
+     * recorded the level it darkened from, and a setting read afterwards (the vendor route leaves it at the
+     * pre-off value) is not a newer owner level. Ordered against the off by this controller's lock.
+     */
+    @Synchronized
+    fun noteObservedLevel(level: Int) {
+        if (!intendedOff) noteLevel(level)
+    }
+
     @Synchronized
     fun sleep(): SleepOutcome = sleepInternal(automatic = false)
 
@@ -397,6 +464,8 @@ class ScreenController(
         var androidSleepRefusal: String? = null
         var helperRefusedOff = false
         if (admissionClosed.get() || synchronized(visibleHolds) { visibleHolds.isNotEmpty() } || (automatic && intendedOff)) return SleepOutcome.REFUSED
+        // A repeat of an established vendor off: until the node reads lit, the panel is still under that off.
+        val repeatsVendorOff = intendedOff && appliedOffRoute == ScreenOff.VENDOR_RPC
         intendedOffGeneration = stateGeneration.incrementAndGet()
         intendedOffOrder = PanelEventOrder.next()
         automaticOffGeneration = if (automatic) intendedOffGeneration else 0L
@@ -456,8 +525,10 @@ class ScreenController(
                 is AndroidSleep.Slept -> slept.route to slept.reason
                 is AndroidSleep.Refused -> { androidSleepRefusal = slept.reason; null }
             }
-            ScreenOff.VENDOR_RPC -> when (val off = if (refusal != null) VendorOff.Refused(refusal) else sleepByVendor()) {
+            ScreenOff.VENDOR_RPC -> when (val off = if (refusal != null) VendorOff.Refused(refusal) else sleepByVendor(repeatsVendorOff)) {
                 is VendorOff.Dark -> ScreenOff.VENDOR_RPC to off.reason
+                // No other route may blank it either while its level is not durable: stay at the floor.
+                is VendorOff.Unsaved -> return if (off.stillDark) keepEarlierVendorOff(off.reason) else dimToFloor(off.reason)
                 is VendorOff.Refused -> when (val slept = sleepAndroid("the vendor screen RPC was refused (${off.reason}); fell back to the screen timeout")) {
                     AndroidSleep.Touched -> return cancelOffByTouch()
                     is AndroidSleep.Slept -> slept.route to slept.reason
@@ -493,8 +564,13 @@ class ScreenController(
         }
         // No daemon, no su — dim to 0 (only a dim on panels that clamp a minimum). Uses the raw setter
         // so it can reach 0: the public setBrightness floors at MIN_VISIBLE to stay never-blank.
-        val cur = backlight.getCommanded()
-        if (cur > 0) savedLevel = cur
+        noteOffStartLevel(offStartReading(effective = false))
+        // Durable before dark: a process replacing this one would otherwise relight at a default level.
+        // The next off retries the write.
+        if (!recordOnLevel()) {
+            wakeTap.disarm()
+            return dimToFloor("the on level could not be saved")
+        }
         backlight.setBrightnessRaw(0)
         appliedOffRoute = ScreenOff.BRIGHTNESS_ZERO
         brightnessZeroOff = true
@@ -510,7 +586,7 @@ class ScreenController(
                 }
             },
         )
-        Log.d(TAG, "screen -> off (brightness fallback; saved=$savedLevel)")
+        Log.d(TAG, "screen -> off (brightness fallback; saved=$rememberedLevel)")
         return if (observedDark() == true) {
             noteObservedDark(intendedOffGeneration)
             SleepOutcome.APPLIED
@@ -529,9 +605,9 @@ class ScreenController(
      * stale, un-tappable cards.
      */
     private fun dimToFloor(reason: String): SleepOutcome {
-        val cur = backlight.getCommanded()
-        if (cur > 0) savedLevel = cur
+        noteOffStartLevel(offStartReading(effective = false))
         backlight.setBrightness(NO_WAKE_DIM)
+        heldAtFloor = true
         rendererAsleep = false
         BuiltinDashboard.onScreenAwake(true)
         appliedOffRoute = ScreenOff.BRIGHTNESS_ZERO
@@ -539,7 +615,19 @@ class ScreenController(
             ScreenOff.BRIGHTNESS_ZERO,
             "the declared route was refused ($reason); dimmed to the never-blank floor instead",
         )
-        Log.w(TAG, "screen-off with $reason — dimming to floor (never-blank; saved=$savedLevel)")
+        Log.w(TAG, "screen-off with $reason — dimming to floor (never-blank; saved=$rememberedLevel)")
+        return SleepOutcome.REFUSED
+    }
+
+    /**
+     * A repeat vendor off that could not save its level, on a node the earlier off still holds dark: refused, yet
+     * the panel stays under that off, with its armed touch wake and the vendor route that relights it.
+     */
+    private fun keepEarlierVendorOff(reason: String): SleepOutcome {
+        appliedOffRoute = ScreenOff.VENDOR_RPC
+        recordSelection(ScreenOff.VENDOR_RPC, "$reason; kept the earlier off, already dark")
+        noteObservedDark(intendedOffGeneration)
+        Log.w(TAG, "repeat screen-off with $reason — kept the earlier vendor off")
         return SleepOutcome.REFUSED
     }
 
@@ -575,9 +663,24 @@ class ScreenController(
      * node. Null on a confirmed dark; else why not, with the overlay disarmed and the vendor asked to
      * relight, so the Android-sleep fallback never starts behind a node the vendor left at zero.
      */
-    private fun sleepByVendor(): VendorOff {
-        val level = backlight.getBrightness()
-        if (level > 0) savedLevel = level
+    private fun sleepByVendor(repeatsVendorOff: Boolean): VendorOff {
+        val earlierLevel = rememberedLevel
+        noteOffStartLevel(offStartReading(effective = true))
+        // Durable before the vendor blanks, as for the raw zero; refused before any vendor call.
+        if (!recordOnLevel()) {
+            // A repeat off can find the vendor already holding the node dark under the earlier off, whose level
+            // is durable. Blanking nothing, it keeps that off and its touch wake rather than dimming to a floor
+            // the node may not follow (the setting can already be at the floor). After an earlier vendor off an
+            // unreadable node counts as still dark: only a lit reading proves the panel visible.
+            val lit = vendor.lit()
+            if (lit == false || (lit == null && repeatsVendorOff)) {
+                // Kept whole: the earlier off's restore level too, not the reading this refused repeat took.
+                rememberedLevel = earlierLevel
+                return VendorOff.Unsaved("the on level could not be saved", stillDark = true)
+            }
+            wakeTap.disarm()
+            return VendorOff.Unsaved("the on level could not be saved")
+        }
         val answered = vendor.set(false)
         if (answered && awaitVendorLit(false)) return VendorOff.Dark(REASON_DECLARED)
         if (answered && vendor.lit() == null) return VendorOff.Dark(REASON_VENDOR_UNREAD)
@@ -596,6 +699,9 @@ class ScreenController(
     private sealed interface VendorOff {
         data class Dark(val reason: String) : VendorOff
         data class Refused(val reason: String) : VendorOff
+        /** The level could not be made durable: refused before any vendor call. Unless [stillDark] (the node
+         *  already dark under an earlier off, which is kept), the overlay is disarmed. */
+        data class Unsaved(val reason: String, val stillDark: Boolean = false) : VendorOff
     }
 
     /**
@@ -773,8 +879,9 @@ class ScreenController(
             }
             ScreenOff.BRIGHTNESS_ZERO -> Unit
         }
-        backlight.setBrightness(savedLevel.coerceAtLeast(MIN_ON))
-        return completeWake("screen -> on (brightness fallback; $savedLevel)")
+        val level = savedLevel.coerceAtLeast(MIN_ON)
+        backlight.setBrightness(level)
+        return completeWake("screen -> on (brightness fallback; $level)")
     }
 
     /**
@@ -942,6 +1049,8 @@ class ScreenController(
     fun noteBrightnessWhileOff(expectedGeneration: Long, level: Int) {
         if (!intendedOff || expectedGeneration != intendedOffGeneration || !brightnessZeroOff) return
         noteLevel(level)
+        // Already dark, so a failed write cannot refuse anything; the next maintain writes it again.
+        recordOnLevel()
         maintainBrightnessZeroOff()
     }
 
@@ -953,6 +1062,9 @@ class ScreenController(
         if (level > 0) {
             // The hardware node and Android's setting may use different scales.
             backlight.getCommanded().takeIf { it > 0 }?.let(::noteLevel)
+            // Durable before dark again, as at the off: a failed record leaves it visibly lit, still owned
+            // by this off, and the next tick retries both.
+            if (!recordOnLevel()) return
             backlight.setBrightnessRaw(0)
         }
     }
@@ -978,6 +1090,7 @@ class ScreenController(
         automaticOffGeneration = 0L
         intendedOff = false
         appliedOffRoute = null
+        clearOnLevelRecord()
         wakeTap.disarm()
         restoreDisplacedTimeout()
         rendererAsleep = false
@@ -1066,6 +1179,7 @@ class ScreenController(
         intendedOff = false
         brightnessZeroOff = false
         appliedOffRoute = null
+        clearOnLevelRecord()
         wakeTap.disarm()
         rendererAsleep = false
         BuiltinDashboard.onScreenAwake(true)

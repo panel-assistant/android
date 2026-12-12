@@ -415,7 +415,8 @@ internal class PanelCommandDispatcher(
             ensureOn = screen::ensureOn,
             setBrightness = brightness::trySetBrightness,
             commandedLevel = brightness::getCommanded,
-            noteLevel = screen::noteLevel,
+            // An explicit level is the owner's and always kept; a bare ON's reading yields to an off that overtook it.
+            noteLevel = if (command.brightness != null) screen::noteLevel else screen::noteObservedLevel,
             publish = core::publishScreenBrightness,
         )
         check(delivered) { "screen actuation failed; requested brightness not published" }

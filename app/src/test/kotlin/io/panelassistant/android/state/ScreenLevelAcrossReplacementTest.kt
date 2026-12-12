@@ -1,0 +1,413 @@
+package io.panelassistant.android.state
+
+import io.panelassistant.android.MdnsAdvertiser
+import io.panelassistant.android.PaneldService
+import io.panelassistant.android.ServiceDisplay
+import io.panelassistant.android.ServiceTeardownBoundary
+import io.panelassistant.android.control.BrightnessSetting
+import io.panelassistant.android.control.BuiltinDashboard
+import io.panelassistant.android.control.FakeWakeTap
+import io.panelassistant.android.panelassistant.CommandValue
+import io.panelassistant.android.panelassistant.PanelAssistantCommandResult
+import io.panelassistant.android.testsupport.PanelRuntimeRig
+import io.panelassistant.android.util.ServiceRuntimeOwner
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Invariant: a brightness-zero panel that went dark at the owner's level L relights at L, whichever
+ * process wakes it: the one that turned it off, or one that replaced it (an app update or a crash) while
+ * the backlight was still at zero. The off never blanks before L is durable; a newer positive level
+ * written meanwhile wins.
+ *
+ * Driven through the production dispatcher, screen owner and the service's never-blank guard. A
+ * replacement is a second runtime with a new Config opened over the same durable store and the same
+ * Android brightness setting, built without closing the first, as a killed process is.
+ */
+internal class ScreenLevelAcrossReplacementTest : PanelRuntimeRig() {
+    @After fun restoreRenderer() { BuiltinDashboard.onScreenAwake(true) }
+
+    /** Android's `SCREEN_BRIGHTNESS`: the one physical level both processes read and write. */
+    private class Setting(var level: Int) : BrightnessSetting {
+        val writes = mutableListOf<Int>()
+        override fun read() = level
+        override fun write(value: Int): Boolean { writes += value; level = value; return true }
+    }
+
+    private enum class Wake { HA_ON_COMMAND, NEVER_BLANK_GUARD }
+
+    /**
+     * Raw-zero route, through the Home Assistant dispatcher: a refused OFF holds the floor, the owner moves the
+     * setting or the panel's effective level (or neither), the retry commits, and a replacement process's ON
+     * relights at the owner's level. Ported from the review witness ss02-r6-raw-zero-retry.
+     */
+    @Test fun aRawZeroRetryRecordsTheOwnersLevelWhicheverWayItMovedWhileHeld() {
+        val ownerLevel = 90
+        for (change in listOf("untouched", "setting only", "node only")) {
+            val node = io.panelassistant.android.control.FakeVendorScreen(node = ownerLevel)
+            val backlight = io.panelassistant.android.control.SettingBacklight(node, setting = ownerLevel)
+            val commits = AtomicBoolean(true)
+            val store = MemoryPreferences { commits.get() }
+            val first = rig(sharedPrefs = store, screenBacklight = backlight)
+            var second: Rig? = null
+            try {
+                first.start()
+                commits.set(false)
+                assertNotEquals(change, PanelAssistantCommandResult.Applied, submitNative(first, "screen", CommandValue.Light(false)))
+                assertTrue("$change: held at the visible floor", backlight.getCommanded() in 1 until ownerLevel)
+                when (change) {
+                    "setting only" -> backlight.setting = 130
+                    "node only" -> node.node = 130
+                }
+                commits.set(true)
+                assertEquals(change, PanelAssistantCommandResult.Applied, submitNative(first, "screen", CommandValue.Light(false)))
+                val expected = if (change == "untouched") ownerLevel else 130
+                second = rig(sharedPrefs = store, screenBacklight = backlight).also { it.start() }
+                assertEquals(change, PanelAssistantCommandResult.Applied, submitNative(second!!, "screen", CommandValue.Light(true)))
+                assertEquals("$change: relit", expected, backlight.getBrightness())
+            } finally {
+                second?.close()
+                first.close()
+            }
+        }
+    }
+
+    /** The vendor route's setting, which interposes an automatic off between a bare ON's wake and its level read. */
+    private class InterposingSetting(val backlight: io.panelassistant.android.control.SettingBacklight) : BrightnessSetting {
+        var onPolicyRead: (() -> Unit)? = null
+        override fun read(): Int {
+            val action = onPolicyRead
+            if (action != null && StackWalker.getInstance().walk { frames ->
+                    frames.anyMatch { it.className == io.panelassistant.android.control.ScreenCommandPolicy::class.java.name }
+                }) {
+                onPolicyRead = null
+                action()
+            }
+            return backlight.getCommanded()
+        }
+        override fun write(value: Int): Boolean { backlight.setBrightness(value); return true }
+    }
+
+    private fun vendorRig(store: MemoryPreferences, setting: InterposingSetting, node: io.panelassistant.android.control.FakeVendorScreen): Rig {
+        val rig = rig(sharedPrefs = store, brightnessSetting = setting, screenOff = io.panelassistant.android.device.ScreenOff.VENDOR_RPC)
+        // One panel: the vendor node behind the dispatcher's brightness setting.
+        for ((field, value) in listOf("backlight" to setting.backlight, "vendor" to node)) {
+            io.panelassistant.android.control.ScreenController::class.java.getDeclaredField(field)
+                .apply { isAccessible = true }.set(rig.screen, value)
+        }
+        return rig.also { it.start() }
+    }
+
+    /**
+     * A bare Home Assistant ON overtaken by the vendor route's automatic off, between its wake and its level read,
+     * on a panel whose setting (90) and node (130) differ: the off records 130, and the ON's late reading of the
+     * setting it left behind never replaces it, so the next ON relights at 130 in the same process as after a
+     * replacement. Ported from the review witness ss02-r7-vendor-bare-on-race.
+     */
+    @Test fun aBareOnOvertakenByAnAutomaticOffNeverReplacesTheLevelThatOffRecorded() {
+        for (replaced in listOf(false, true)) {
+            val node = io.panelassistant.android.control.FakeVendorScreen(130, true, true, true, 128)
+            val setting = InterposingSetting(io.panelassistant.android.control.SettingBacklight(node, setting = 90))
+            val store = MemoryPreferences { true }
+            val first = vendorRig(store, setting, node)
+            var second: Rig? = null
+            try {
+                setting.onPolicyRead = { assertNotEquals("automatic off admitted", null, first.screen.sleepAutomatically()) }
+                assertEquals(PanelAssistantCommandResult.Applied, submitNative(first, "screen", CommandValue.Light(true)))
+                assertEquals("replaced=$replaced: the off darkened", 0, node.node)
+                assertEquals("replaced=$replaced: recorded", 130, first.config.displacedScreenOnLevel)
+                val waker = if (replaced) vendorRig(store, setting, node).also { second = it } else first
+                assertEquals(PanelAssistantCommandResult.Applied, submitNative(waker, "screen", CommandValue.Light(true)))
+                assertEquals("replaced=$replaced: relit", 130, node.node)
+            } finally {
+                second?.close()
+                first.close()
+            }
+        }
+    }
+
+    /**
+     * A repeated vendor OFF on a panel already dark, over owner level × whether the node reads back × whether the
+     * record commits: a refused
+     * repeat never strands the panel dark without its touch wake, and a person can still tap it back. At an owner
+     * level equal to the floor, the floor write cannot move the node, so the armed tap is the only way back.
+     * Ported from the review witnesses ss02-vendor-repeat-failed-save-*.
+     */
+    @Test fun aRefusedRepeatVendorOffNeverStrandsADarkPanelWithoutItsTouchWake() {
+        for (level in listOf(90, 10)) for (readable in listOf(true, false)) for (commitsRepeat in listOf(true, false)) {
+            val case = "owner=$level readable=$readable commits=$commitsRepeat"
+            val node = io.panelassistant.android.control.FakeVendorScreen(level, true, true, readable, 128)
+            val backlight = io.panelassistant.android.control.SettingBacklight(node, setting = level)
+            val setting = object : BrightnessSetting {
+                override fun read() = backlight.getCommanded()
+                override fun write(value: Int): Boolean { backlight.setBrightness(value); return true }
+            }
+            val tap = FakeWakeTap()
+            val commits = AtomicBoolean(true)
+            val store = MemoryPreferences { commits.get() }
+            val rig = rig(sharedPrefs = store, brightnessSetting = setting, screenOff = io.panelassistant.android.device.ScreenOff.VENDOR_RPC, screenWakeTap = tap)
+            io.panelassistant.android.control.ScreenController::class.java.getDeclaredField("vendor")
+                .apply { isAccessible = true }.set(rig.screen, node)
+            rig.start()
+            try {
+                assertEquals(case, PanelAssistantCommandResult.Applied, submitNative(rig, "screen", CommandValue.Light(false)))
+                assertEquals("$case: first off dark", 0, node.node)
+                commits.set(commitsRepeat)
+                val repeat = submitNative(rig, "screen", CommandValue.Light(false))
+                assertTrue("$case: visible or still tap-wakeable", node.node > 0 || tap.armed)
+                if (commitsRepeat) {
+                    assertEquals(case, PanelAssistantCommandResult.Applied, repeat)
+                } else {
+                    assertNotEquals(case, PanelAssistantCommandResult.Applied, repeat)
+                    assertEquals("$case: no further vendor call", 1, node.calls.size)
+                }
+                if (tap.armed) {
+                    tap.fireTap()
+                    assertTrue("$case: a tap brings it back", node.node > 0)
+                }
+            } finally {
+                rig.close()
+            }
+        }
+    }
+
+    private enum class RepeatWake { ORIGINAL_TAP, ORIGINAL_HA_ON, REPLACEMENT_HA_ON }
+
+    /** A vendor rig whose effective level comes through the production BLREAD fallback, unreadable on demand. */
+    private fun vendorBlreadRig(
+        store: android.content.SharedPreferences,
+        setting: BrightnessSetting,
+        node: io.panelassistant.android.control.FakeVendorScreen,
+        tap: FakeWakeTap,
+    ): Rig {
+        val rig = rig(sharedPrefs = store, brightnessSetting = setting, screenOff = io.panelassistant.android.device.ScreenOff.VENDOR_RPC, screenWakeTap = tap)
+        io.panelassistant.android.control.ScreenController::class.java.getDeclaredField("vendor")
+            .apply { isAccessible = true }.set(rig.screen, node)
+        val replies = object : HashMap<String, String>() {
+            override fun get(key: String): String? = if (key == "BLREAD" && node.readable) "${node.node} 255" else null
+        }
+        io.panelassistant.android.control.BrightnessController::class.java.getDeclaredField("daemon")
+            .apply { isAccessible = true }.set(brightnessOf(rig), io.panelassistant.android.control.FakeDaemon(replies, true))
+        return rig.also { it.start() }
+    }
+
+    private fun brightnessOf(rig: Rig) = io.panelassistant.android.control.ScreenController::class.java
+        .getDeclaredField("backlight").apply { isAccessible = true }.get(rig.screen) as io.panelassistant.android.control.BrightnessController
+
+    private fun refreshEffectiveRead(rig: Rig) =
+        (io.panelassistant.android.control.BrightnessController::class.java.getDeclaredField("effective")
+            .apply { isAccessible = true }.get(brightnessOf(rig)) as io.panelassistant.android.util.Cached<*>).invalidate()
+
+    /**
+     * A refused repeat vendor OFF that keeps the earlier off keeps its restore level too: on a panel whose node (130)
+     * and setting (90) differ, the earlier off recorded 130, and whether the node reads back or not during the repeat,
+     * a tap or Home Assistant ON in the same process relights at 130, as a replacement process does.
+     * Ported from the review witness VendorRepeatRestoreLevelReview.
+     */
+    @Test fun aRefusedRepeatVendorOffKeepsTheEarlierOffsRestoreLevelInEveryProcess() {
+        for (readable in listOf(true, false)) for (wake in RepeatWake.values()) {
+            val case = "readable=$readable wake=$wake"
+            val node = io.panelassistant.android.control.FakeVendorScreen(130, true, true, true, 128)
+            val backlight = io.panelassistant.android.control.SettingBacklight(node, setting = 90)
+            val setting = object : BrightnessSetting {
+                override fun read() = backlight.getCommanded()
+                override fun write(value: Int): Boolean { backlight.setBrightness(value); return true }
+            }
+            val tap = FakeWakeTap()
+            val commits = AtomicBoolean(true)
+            val store = MemoryPreferences { commits.get() }
+            val first = vendorBlreadRig(store, setting, node, tap)
+            var second: Rig? = null
+            try {
+                refreshEffectiveRead(first)
+                assertEquals(case, PanelAssistantCommandResult.Applied, submitNative(first, "screen", CommandValue.Light(false)))
+                assertEquals("$case: first record", 130, first.config.displacedScreenOnLevel)
+                node.readable = readable
+                refreshEffectiveRead(first)
+                commits.set(false)
+                assertNotEquals(case, PanelAssistantCommandResult.Applied, submitNative(first, "screen", CommandValue.Light(false)))
+                assertTrue("$case: tap kept", tap.armed)
+                when (wake) {
+                    RepeatWake.ORIGINAL_TAP -> tap.fireTap()
+                    RepeatWake.ORIGINAL_HA_ON ->
+                        assertEquals(case, PanelAssistantCommandResult.Applied, submitNative(first, "screen", CommandValue.Light(true)))
+                    RepeatWake.REPLACEMENT_HA_ON -> {
+                        second = vendorBlreadRig(store, setting, node, FakeWakeTap())
+                        assertEquals(case, PanelAssistantCommandResult.Applied, submitNative(second!!, "screen", CommandValue.Light(true)))
+                    }
+                }
+                assertEquals("$case: relit", 130, node.node)
+            } finally {
+                second?.close()
+                first.close()
+            }
+        }
+    }
+
+    /** The production persistence under the preferences facade, refusing one write when told. */
+    private class RefusingPersistence : io.panelassistant.android.persistence.StateNamespacePersistence {
+        val disk = HashMap<String, Any>()
+        var refuseNext = false
+        var failures = 0
+        private fun refuses() = refuseNext.also { if (it) { refuseNext = false; failures++ } }
+        @Synchronized override fun initialize(): Map<String, Any> = HashMap(disk)
+        @Synchronized override fun persist(mutation: io.panelassistant.android.persistence.StateMutation): Boolean {
+            if (refuses()) return false
+            if (mutation.clear) disk.clear()
+            mutation.changes.forEach { (key, value) -> if (value == null) disk.remove(key) else disk[key] = value }
+            return true
+        }
+        @Synchronized override fun replace(snapshot: Map<String, Any>): Boolean {
+            if (refuses()) return false
+            disk.clear(); disk.putAll(snapshot); return true
+        }
+    }
+
+    /**
+     * The refused repeat's record never reaches disk, even when an unrelated Config write follows it, through the
+     * production preferences facade: on a node (130) that differs from the setting (90), the earlier off's 130 is
+     * what a tap, a same-process ON and a replacement ON all relight at, with the node readable or not.
+     * Ported from the review witness VendorRepeatDurabilityReview.
+     */
+    @Test fun aRefusedRepeatRecordNeverReachesDiskThroughALaterUnrelatedWrite() {
+        for (readable in listOf(true, false)) for (unrelatedWrite in listOf(false, true)) for (wake in RepeatWake.values()) {
+            val case = "readable=$readable unrelatedWrite=$unrelatedWrite wake=$wake"
+            val node = io.panelassistant.android.control.FakeVendorScreen(130, true, true, true, 128)
+            val backlight = io.panelassistant.android.control.SettingBacklight(node, setting = 90)
+            val setting = object : BrightnessSetting {
+                override fun read() = backlight.getCommanded()
+                override fun write(value: Int): Boolean { backlight.setBrightness(value); return true }
+            }
+            val tap = FakeWakeTap()
+            val persistence = RefusingPersistence()
+            val writers = listOf(java.util.concurrent.Executors.newSingleThreadExecutor(), java.util.concurrent.Executors.newSingleThreadExecutor())
+            val store = io.panelassistant.android.persistence.SqliteStatePreferences(persistence, writers[0])
+            val first = vendorBlreadRig(store, setting, node, tap)
+            var second: Rig? = null
+            try {
+                refreshEffectiveRead(first)
+                assertEquals(case, PanelAssistantCommandResult.Applied, submitNative(first, "screen", CommandValue.Light(false)))
+                assertEquals("$case: first record", 130, first.config.displacedScreenOnLevel)
+                node.readable = readable
+                refreshEffectiveRead(first)
+                persistence.refuseNext = true
+                assertNotEquals(case, PanelAssistantCommandResult.Applied, submitNative(first, "screen", CommandValue.Light(false)))
+                assertEquals("$case: one refused write", 1, persistence.failures)
+                if (unrelatedWrite) assertTrue(case, first.config.commitBootChimeSilenced(true))
+                assertEquals("$case: on disk", 130, persistence.initialize()["displaced_screen_on_level"])
+                when (wake) {
+                    RepeatWake.ORIGINAL_TAP -> tap.fireTap()
+                    RepeatWake.ORIGINAL_HA_ON ->
+                        assertEquals(case, PanelAssistantCommandResult.Applied, submitNative(first, "screen", CommandValue.Light(true)))
+                    RepeatWake.REPLACEMENT_HA_ON -> {
+                        val reopened = io.panelassistant.android.persistence.SqliteStatePreferences(persistence, writers[1])
+                        second = vendorBlreadRig(reopened, setting, node, FakeWakeTap())
+                        assertEquals(case, PanelAssistantCommandResult.Applied, submitNative(second!!, "screen", CommandValue.Light(true)))
+                    }
+                }
+                assertEquals("$case: relit", 130, node.node)
+            } finally {
+                second?.close()
+                first.close()
+                writers.forEach { it.shutdown() }
+            }
+        }
+    }
+
+    private data class Case(
+        val name: String,
+        val replaced: Boolean,
+        val wake: Wake,
+        val relitMeanwhile: Int? = null,
+        /** The first off finds the store refusing commits; the retry is the very next off, from the floor. */
+        val firstOffUnsaved: Boolean = false,
+    )
+
+    @Test(timeout = 120_000)
+    fun aDarkPanelRelightsAtTheOwnersLevel() {
+        val ownerLevel = 90
+        val cases = listOf(
+            Case("same process, Home Assistant ON", replaced = false, wake = Wake.HA_ON_COMMAND),
+            Case("replaced process, Home Assistant ON", replaced = true, wake = Wake.HA_ON_COMMAND),
+            Case("replaced process, never-blank guard", replaced = true, wake = Wake.NEVER_BLANK_GUARD),
+            Case("replaced process, relit at 40 before the ON", replaced = true, wake = Wake.HA_ON_COMMAND, relitMeanwhile = 40),
+            Case("replaced process, the first off could not save the level", replaced = true, wake = Wake.HA_ON_COMMAND, firstOffUnsaved = true),
+            Case("replaced process, guard, the first off could not save the level", replaced = true, wake = Wake.NEVER_BLANK_GUARD, firstOffUnsaved = true),
+        )
+        for (case in cases) {
+            val commits = AtomicBoolean(true)
+            val store = MemoryPreferences { commits.get() }
+            val setting = Setting(ownerLevel)
+            val firstTap = FakeWakeTap()
+            val first = rig(sharedPrefs = store, brightnessSetting = setting, screenWakeTap = firstTap)
+            var second: Rig? = null
+            try {
+                first.start()
+                if (case.firstOffUnsaved) {
+                    commits.set(false)
+                    assertNotEquals(case.name, PanelAssistantCommandResult.Applied, submitNative(first, "screen", CommandValue.Light(false)))
+                    assertFalse("${case.name}: never blanked before the level was durable", 0 in setting.writes)
+                    assertFalse("${case.name}: no touch overlay is left over a visible dashboard", firstTap.armed)
+                    assertTrue("${case.name}: held at the visible floor, ${setting.level}", setting.level in 1 until ownerLevel)
+                    // The retry is the next OFF, straight from the floor.
+                    commits.set(true)
+                }
+                assertEquals(case.name, PanelAssistantCommandResult.Applied, submitNative(first, "screen", CommandValue.Light(false)))
+                assertEquals(case.name, 0, setting.level)
+
+                val waking = if (case.replaced) {
+                    rig(sharedPrefs = store, brightnessSetting = setting).also { second = it; it.start() }
+                } else first
+                case.relitMeanwhile?.let { setting.level = it }
+
+                when (case.wake) {
+                    Wake.HA_ON_COMMAND ->
+                        assertEquals(case.name, PanelAssistantCommandResult.Applied, submitNative(waking, "screen", CommandValue.Light(true)))
+                    Wake.NEVER_BLANK_GUARD -> guard(waking).relightIfUnexpectedlyDark()
+                }
+                assertEquals(case.name, case.relitMeanwhile ?: ownerLevel, setting.level)
+            } finally {
+                second?.close()
+                first.close()
+            }
+        }
+    }
+
+    /** The service's display owner over [rig]'s screen, as PaneldService runs its periodic guard. */
+    private fun guard(rig: Rig): ServiceDisplay {
+        val runtime = ServiceRuntimeOwner(
+            PaneldService.NetworkRuntime(rig.core, rig.commands, allocate(MdnsAdvertiser::class.java)),
+            "screen-level-guard-test",
+        )
+        val display = ServiceDisplay(
+            service = FakeContext(rig.tmp, MemoryPreferences()),
+            scope = CoroutineScope(Dispatchers.Unconfined),
+            teardownBoundary = ServiceTeardownBoundary(),
+            config = { rig.config },
+            profile = { error("the guard reads no profile") },
+            runtime = { runtime },
+            runtimeInstalled = { true },
+            liveSettingAuthority = { error("the guard queues no live setting") },
+            haLinks = { error("the guard touches no HA link") },
+            sensors = { error("the guard reads no sensor") },
+            sensorsReady = { false },
+            controls = { error("the guard uses no system control") },
+        )
+        ServiceDisplay::class.java.getDeclaredField("screen").apply { isAccessible = true }.set(display, rig.screen)
+        return display
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun <T> allocate(type: Class<T>): T {
+        val unsafe = Class.forName("sun.misc.Unsafe")
+        val field = unsafe.getDeclaredField("theUnsafe").apply { isAccessible = true }
+        return unsafe.getMethod("allocateInstance", Class::class.java).invoke(field.get(null), type) as T
+    }
+}

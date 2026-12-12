@@ -1300,6 +1300,15 @@ class Config private constructor(
             prefs.edit().putInt("displaced_stay_on_while_plugged_in", v).commit()
         }
 
+    // The on level (0-255 app scale) a screen-off displaced, restored on the next wake, also by a process
+    // that replaced the one that went dark. -1 = none recorded.
+    val displacedScreenOnLevel: Int get() = prefs.getInt("displaced_screen_on_level", -1)
+
+    /** Durably record [v] as [displacedScreenOnLevel]; false when the write did not commit, and then nothing of it
+     *  stays visible for a later, unrelated write to persist. */
+    fun recordDisplacedScreenOnLevel(v: Int): Boolean =
+        durableCommit { putInt("displaced_screen_on_level", v) }
+
     // Silence the firmware startup chime by zeroing the ring/notification volume via Settings.System.
     // Default on: fresh panels should reboot silently; an explicit saved choice remains authoritative.
     val silenceBootChime: Boolean get() = boolPref("silence_boot_chime")
