@@ -33,9 +33,12 @@ import java.util.concurrent.atomic.AtomicLong
 class WatchdogController(
     private val system: SystemController,
     private val config: Config,
+    // Seams for a test that drives the real poll loop on virtual time; production keeps the IO pool and
+    // the monotonic clock.
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val clock: () -> Long = SystemClock::elapsedRealtime,
     private val calibrationActive: () -> Boolean = { false },
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile
     private var job: Job? = null
     private val runGeneration = AtomicLong()
@@ -55,7 +58,7 @@ class WatchdogController(
             val pkg = config.dashboardPackage
             val state = runCatching { system.dashboardState(pkg) }.getOrDefault(AppState.UNKNOWN)
             if (generation != runGeneration.get() || pkg != config.dashboardPackage) return@periodic
-            val now = SystemClock.elapsedRealtime()
+            val now = clock()
             val decision = evaluateDashboardRecovery(
                 policy = policy,
                 pkg = pkg,
@@ -111,6 +114,7 @@ class WatchdogController(
         private const val INTERVAL_MS = 30_000L     // poll cadence
         private const val DEAD_STREAK = 2           // consecutive dead checks before a relaunch
         private const val BG_TIMEOUT_MS = 300_000L  // 5 min backgrounded -> return to dashboard
+
     }
 }
 
