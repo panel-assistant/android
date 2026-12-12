@@ -56,6 +56,20 @@ class EntityCatalogUpgradeTest {
         assertFalse(java.io.File(target.parentFile, "${target.name}.v8.superseded").exists())
     }
 
+    /**
+     * An open that failed or died inside onCreate leaves what Android wrote before it: its locale table at user_version 0.
+     * That holds nothing of the panel's, so the next open creates the database instead of refusing it for ever.
+     */
+    @Test fun aCreationThatDidNotCommitIsCreatedAgainOnTheNextOpen() {
+        val target = context.getDatabasePath(EntityCatalogStore.DATABASE_NAME)
+        SQLiteDatabase.openOrCreateDatabase(target, null).use { db ->
+            assertEquals(0, db.version)
+            assertEquals("android_metadata", scalar(db, "SELECT group_concat(name) FROM sqlite_master"))
+        }
+
+        EntityCatalogStore(context).use { assertEquals(EntityCatalogSchema.CURRENT_VERSION, it.writableDatabase.version) }
+    }
+
     @Test fun publicV095DatabaseUpgradePreservesConfigInOneStep() {
         HistoricalCatalogFixture.create(context).use { db ->
             assertFalse("the fixture must exercise the API-27 non-WAL pre-open path", db.isWriteAheadLoggingEnabled)

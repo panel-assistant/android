@@ -267,7 +267,11 @@ private fun inspectSqlite(file: File): DatabaseFileInspection? = runCatching {
             cursor.moveToFirst() && cursor.getString(0).equals("ok", ignoreCase = true) &&
                 !cursor.moveToNext()
         }
-        val hasSchemaObjects = database.rawQuery("SELECT count(*) FROM sqlite_master", emptyArray()).use { cursor ->
+        // Android's own locale table is created when the helper opens the file, before onCreate's transaction, so a
+        // creation that failed or died leaves it alone at user_version 0; it holds nothing of the panel's.
+        val hasSchemaObjects = database.rawQuery(
+            "SELECT count(*) FROM sqlite_master WHERE name <> 'android_metadata'", emptyArray(),
+        ).use { cursor ->
             !cursor.moveToFirst() || cursor.getLong(0) > 0
         }
         DatabaseFileInspection(database.version, integrityValid, hasSchemaObjects)
