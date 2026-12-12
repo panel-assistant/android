@@ -37,8 +37,10 @@ internal object ScreenCommandPolicy {
         if (ensureOn() == WakeOutcome.ACTUATION_FAILED) return false
         val explicit = command.brightness
         if (explicit != null && !setBrightness(explicit)) return false
-        val level = explicit ?: commandedLevel().coerceAtLeast(1)
-        noteLevel(level)
+        val commanded = explicit ?: commandedLevel()
+        val level = commanded.coerceAtLeast(1)
+        // A zero reading means an off raced in after ensureOn; it is not a level for the next wake.
+        noteLevel(commanded)
         publish(level)
         return true
     }

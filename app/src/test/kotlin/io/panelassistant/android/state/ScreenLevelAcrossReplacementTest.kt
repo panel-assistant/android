@@ -48,7 +48,7 @@ internal class ScreenLevelAcrossReplacementTest : PanelRuntimeRig() {
         val replaced: Boolean,
         val wake: Wake,
         val relitMeanwhile: Int? = null,
-        /** The first off finds the store refusing commits; the retry is the next off. */
+        /** The first off finds the store refusing commits; the retry is the very next off, from the floor. */
         val firstOffUnsaved: Boolean = false,
     )
 
@@ -77,9 +77,9 @@ internal class ScreenLevelAcrossReplacementTest : PanelRuntimeRig() {
                     assertNotEquals(case.name, PanelAssistantCommandResult.Applied, submitNative(first, "screen", CommandValue.Light(false)))
                     assertFalse("${case.name}: never blanked before the level was durable", 0 in setting.writes)
                     assertFalse("${case.name}: no touch overlay is left over a visible dashboard", firstTap.armed)
+                    assertTrue("${case.name}: held at the visible floor, ${setting.level}", setting.level in 1 until ownerLevel)
+                    // The retry is the next OFF, straight from the floor.
                     commits.set(true)
-                    assertEquals(case.name, PanelAssistantCommandResult.Applied, submitNative(first, "screen", CommandValue.Light(true)))
-                    assertEquals(case.name, ownerLevel, setting.level)
                 }
                 assertEquals(case.name, PanelAssistantCommandResult.Applied, submitNative(first, "screen", CommandValue.Light(false)))
                 assertEquals(case.name, 0, setting.level)

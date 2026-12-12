@@ -80,6 +80,33 @@ class VendorScreenLevelAcrossReplacementTest {
         assertEquals(200, panel.backlight.setting)
     }
 
+    @Test fun aPhysicalVendorWakeEndsTheRecordSoALaterLitProcessTakesTheCurrentSetting() {
+        val panel = Panel(owner)
+        val first = panel.process()
+        first.sleep()
+        panel.vendor.node = 128  // someone woke it at the vendor's own control
+        assertTrue("the physical wake is adopted", first.reconcilePhysicalWake())
+        panel.backlight.setBrightness(200)  // the owner's later brightness, while lit
+        val second = panel.process()
+        panel.vendor.node = 0  // the vendor darkens by itself
+        assertTrue(second.recoverUnexpectedDark())
+        assertEquals(200, panel.backlight.setting)
+    }
+
+    @Test fun twoConsecutiveOffsTheFirstUnsavedRecordTheOwnersLevelNotTheFloor() {
+        val panel = Panel(owner)
+        val first = panel.process()
+        panel.store.commits = false
+        first.sleep()
+        assertTrue("held at the visible floor: ${panel.backlight.setting}", panel.backlight.setting in 1 until owner)
+        panel.store.commits = true
+        first.sleep()
+        assertEquals(0, panel.vendor.node)
+        assertEquals(owner, panel.store.displacedOnLevel)
+        assertTrue(panel.process().recoverUnexpectedDark())
+        assertEquals(owner, panel.backlight.setting)
+    }
+
     @Test fun anOffThatCannotRecordTheLevelNeverAsksTheVendorToBlankAndTheNextOffRetries() {
         val panel = Panel(owner)
         val first = panel.process()
