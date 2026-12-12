@@ -4,6 +4,8 @@ import io.panelassistant.android.dashboard.EntityCatalogStorePreOpen
 import io.panelassistant.android.persistence.ConfigVault
 import io.panelassistant.android.testsupport.scratchDirectory
 import java.io.File
+import java.io.IOException
+import java.nio.file.Files
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -13,8 +15,10 @@ import org.junit.Test
 
 /**
  * Invariant: a configuration vault that verifies carries every imported profile revision the panel holds,
- * so a recovery from that vault alone resolves the pinned custom revision again. Excludes revisions over
- * the vault's size limit, which it never carried.
+ * so a recovery from that vault alone resolves the pinned custom revision again; a capture that cannot
+ * read them all fails rather than verifying a partial set. A restore creates each profile whole or not at
+ * all, only inside the imported directory, never over a file already there, and a failed one is retried
+ * by the next restore. Excludes revisions over the vault's size limit, which it never carried.
  *
  * Production pieces in isolated files: the registry's own import writes the revision, the vault capture and
  * read-back the backup uses, the restore's profile step, then a fresh registry over the recovered files.
@@ -80,6 +84,64 @@ class ProfileVaultRecoveryTest {
         // The service resolves its profile at start; a missing pin falls back to the generic profile.
         val recovered = registry().resolveForStartup()
         assertEquals("the recovered panel starts on its pin, not the fallback: ${recovered.issues}", ref, recovered.summary.ref)
+    }
+
+    /** A persistence whose write lands half the bytes and then fails, as a power cut or full disk would. */
+    private object TornWrites : ProfileRevisionPersistence by FileProfileRevisionPersistence {
+        override fun writeAndSync(file: java.io.File, bytes: ByteArray) {
+            file.writeBytes(bytes.copyOf(bytes.size / 2))
+            throw IOException("write interrupted")
+        }
+    }
+
+    @Test fun anInterruptedRestoreLeavesNoTornProfileAndTheNextRestoreRecoversThePin() {
+        val first = registry()
+        val raw = ProfileYaml.serialize(testProfileDocument(facts = facts))
+        val preview = first.preview(raw)
+        assertTrue(first.importProfile(raw, preview.previewToken!!) is ProfileMutation.Success)
+        val ref = preview.summary!!.ref
+        assertTrue(first.select(ProfileSelection.Pinned(ref), first.status().catalogRevision) is ProfileMutation.Success)
+        verifiedCapture()
+        assertTrue(imported.deleteRecursively())
+        val vaulted = requireNotNull(ConfigVault.newestValid(vaultDir)).profiles
+        val name = "${ref.id}/${ref.revision}.yaml"
+
+        assertEquals(listOf(name), EntityCatalogStorePreOpen.restoreVaultedProfiles(directory, vaulted, TornWrites))
+        val idDir = File(imported, ref.id)
+        assertEquals("nothing torn or staged occupies the name", emptyList<String>(), idDir.list().orEmpty().toList())
+
+        assertEquals(emptyList<String>(), EntityCatalogStorePreOpen.restoreVaultedProfiles(directory, vaulted))
+        val recovered = registry().resolveForStartup()
+        assertEquals("the retry recovers the pin: ${recovered.issues}", ref, recovered.summary.ref)
+    }
+
+    @Test fun aCaptureThatCannotListTheImportedDirectoryFailsRatherThanVerifyingNothing() {
+        File(directory, "device-profiles").mkdirs()
+        imported.writeText("not a directory")
+        val read = runCatching { EntityCatalogStorePreOpen.vaultedProfiles(directory) }
+        assertTrue("an unreadable directory is a failure, not an empty set: $read", read.exceptionOrNull() is IOException)
+    }
+
+    @Test fun aRestoreNeverFollowsALinkedProfileDirectoryOutOfTheImportedDirectory() {
+        val outside = File(directory, "outside").apply { mkdirs() }
+        File(outside, "foreign.yaml").writeText("not a profile of this panel")
+        imported.mkdirs()
+        Files.createSymbolicLink(File(imported, "custom").toPath(), outside.toPath())
+        assertEquals(
+            listOf("custom/aa.yaml"),
+            EntityCatalogStorePreOpen.restoreVaultedProfiles(directory, mapOf("custom/aa.yaml" to "vaulted")),
+        )
+        assertEquals(listOf("foreign.yaml"), outside.list().orEmpty().toList())
+        assertEquals("the capture does not follow it either", emptyMap<String, String>(), EntityCatalogStorePreOpen.vaultedProfiles(directory))
+    }
+
+    @Test fun aProfileReadFailureWritesNoGenerationThatWouldMaskACompleteOne() {
+        File(imported, "custom/aa.yaml").apply { parentFile!!.mkdirs(); writeText("kept") }
+        assertTrue(EntityCatalogStorePreOpen.vaultGeneration(directory, listOf(row), 1000L) != null)
+        assertTrue(imported.deleteRecursively())
+        imported.writeText("not a directory")
+        assertEquals(null, EntityCatalogStorePreOpen.vaultGeneration(directory, listOf(row), 2000L))
+        assertEquals(mapOf("custom/aa.yaml" to "kept"), requireNotNull(ConfigVault.newestValid(vaultDir)).profiles)
     }
 
     /** The vault's existing per-profile bound applies to revisions as it did to flat files (256 KiB). */

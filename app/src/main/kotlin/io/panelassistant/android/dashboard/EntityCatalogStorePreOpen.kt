@@ -2,6 +2,11 @@ package io.panelassistant.android.dashboard
 
 import android.database.SQLException
 import java.io.File
+import java.io.IOException
+import java.nio.file.FileAlreadyExistsException
+import java.nio.file.Files
+import io.panelassistant.android.device.profile.FileProfileRevisionPersistence
+import io.panelassistant.android.device.profile.ProfileRevisionPersistence
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import io.panelassistant.android.persistence.ConfigVault
@@ -311,13 +316,18 @@ internal object EntityCatalogStorePreOpen {
             ).use { db -> readAppStateRows(db) }
         }.onFailure { retainDatabaseFailure("database-vault-read", it) }.getOrDefault(emptyList())
 
-        val profiles = runCatching { vaultedProfiles(context) }.getOrDefault(emptyMap())
+        vaultGeneration(context.filesDir, rows, System.currentTimeMillis())
+    }
 
-        ConfigVault.write(
-            File(context.filesDir, ConfigVault.VAULT_DIRECTORY),
-            ConfigVault.Export(rows, profiles),
-            System.currentTimeMillis(),
-        )
+    /**
+     * Writes one vault generation of [rows] with the imported profiles. A profile read that fails writes
+     * none: a generation without the profiles would become the newest and mask a complete one.
+     */
+    internal fun vaultGeneration(filesDir: File, rows: List<ConfigVault.StateRow>, now: Long): File? {
+        val profiles = runCatching { vaultedProfiles(filesDir) }
+            .onFailure { retainDatabaseFailure("database-vault-profiles", it) }
+            .getOrElse { return null }
+        return ConfigVault.write(File(filesDir, ConfigVault.VAULT_DIRECTORY), ConfigVault.Export(rows, profiles), now)
     }
 
     /** Imported device profiles, which live outside the database, as the vault carries them. */
@@ -325,34 +335,78 @@ internal object EntityCatalogStorePreOpen {
 
     /**
      * Keyed by path under the imported directory: `<id>/<revision>.yaml` as the registry writes revisions, and
-     * a bare file name for a flat file an older build left there.
+     * a bare file name for a flat file an older build left there. A directory that exists but cannot be
+     * listed, or a profile that cannot be read, throws: a partial map must never be verified as the backup.
+     * Links are not followed; nothing the registry writes is one.
      */
     internal fun vaultedProfiles(filesDir: File): Map<String, String> {
         val importedDir = File(filesDir, IMPORTED_PROFILE_DIRECTORY)
-        val flat = importedDir.listFiles().orEmpty().filter { it.isFile }.map { it.name to it }
-        val revisions = importedDir.listFiles().orEmpty().filter { it.isDirectory }.flatMap { id ->
-            id.listFiles().orEmpty().filter { it.isFile && it.extension == "yaml" }.map { "${id.name}/${it.name}" to it }
+        if (!importedDir.exists()) return emptyMap()
+        fun list(dir: File) = (dir.listFiles() ?: throw IOException("cannot list ${dir.name}"))
+            .filterNot { Files.isSymbolicLink(it.toPath()) }
+        val entries = list(importedDir)
+        val flat = entries.filter { it.isFile }.map { it.name to it }
+        val revisions = entries.filter { it.isDirectory }.flatMap { id ->
+            list(id).filter { it.isFile && it.extension == "yaml" }.map { "${id.name}/${it.name}" to it }
         }
         return (flat + revisions)
             .filter { (name, file) -> vaultedName(name) && file.length() <= MAX_VAULTED_PROFILE_BYTES }
             .associate { (name, file) -> name to file.readText() }
     }
 
-    /** One or two plain path segments: nothing a restore could resolve outside the imported directory. */
+    /** One or two plain path segments, none hidden (staging files are): nothing a restore could resolve
+     *  outside the imported directory. */
     private fun vaultedName(name: String): Boolean {
         val segments = name.split('/')
-        return segments.size in 1..2 && segments.all { it.isNotEmpty() && it != "." && it != ".." && '\\' !in it }
+        return segments.size in 1..2 && segments.all { it.isNotEmpty() && !it.startsWith('.') && '\\' !in it }
     }
 
-    /** Puts vaulted profiles back where nothing occupies the name; an existing profile is always more current. */
-    internal fun restoreVaultedProfiles(filesDir: File, profiles: Map<String, String>) {
+    /**
+     * Puts vaulted profiles back where nothing occupies the name; an existing profile is always more current.
+     * Each is staged and synced beside its destination, then linked into place, which fails rather than
+     * replaces when the name is taken, so an interrupted restore leaves no torn profile to block the next.
+     * The destination's directory must really be the imported directory or one of its own subdirectories.
+     * Returns the names it could not restore.
+     */
+    internal fun restoreVaultedProfiles(
+        filesDir: File,
+        profiles: Map<String, String>,
+        persistence: ProfileRevisionPersistence = FileProfileRevisionPersistence,
+    ): List<String> {
         val importedDir = File(filesDir, IMPORTED_PROFILE_DIRECTORY)
-        profiles.forEach { (name, content) ->
-            if (!vaultedName(name)) return@forEach
-            val destination = File(importedDir, name)
-            if (!destination.exists() && destination.parentFile?.let { it.isDirectory || it.mkdirs() } == true) {
-                runCatching { destination.writeText(content) }
+        return profiles.mapNotNull { (name, content) ->
+            name.takeUnless { runCatching { restoreVaultedProfile(importedDir, name, content, persistence) }.getOrDefault(false) }
+        }
+    }
+
+    private fun restoreVaultedProfile(
+        importedDir: File,
+        name: String,
+        content: String,
+        persistence: ProfileRevisionPersistence,
+    ): Boolean {
+        if (!vaultedName(name)) return false
+        val destination = File(importedDir, name)
+        val parent = destination.parentFile ?: return false
+        if (!parent.isDirectory && !parent.mkdirs()) return false
+        val root = importedDir.toPath().toRealPath()
+        val filesRoot = importedDir.parentFile?.parentFile?.toPath()?.toRealPath() ?: return false
+        if (!root.startsWith(filesRoot)) return false
+        val expectedParent = if (parent == importedDir) root else root.resolve(parent.name)
+        if (parent.toPath().toRealPath() != expectedParent) return false
+        if (Files.exists(destination.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) return true
+        val staging = File(parent, ".${destination.name}.${System.nanoTime()}.tmp")
+        try {
+            persistence.writeAndSync(staging, content.toByteArray(Charsets.UTF_8))
+            try {
+                Files.createLink(destination.toPath(), staging.toPath())
+            } catch (taken: FileAlreadyExistsException) {
+                return true
             }
+            persistence.syncDirectory(parent)
+            return true
+        } finally {
+            if (staging.exists()) persistence.delete(staging)
         }
     }
 
@@ -400,8 +454,11 @@ internal object EntityCatalogStorePreOpen {
             }
 
             // Profiles are files, so they are restored only where nothing occupies the name.
-            restoreVaultedProfiles(context.filesDir, export.profiles)
-            lastConfigRestore = ConfigRestore(export.rows.size, export.profiles.size)
+            val unrestored = restoreVaultedProfiles(context.filesDir, export.profiles)
+            if (unrestored.isNotEmpty()) {
+                retainDatabaseFailure("database-vault-profile-restore", IOException("${unrestored.size} profile(s) not restored"))
+            }
+            lastConfigRestore = ConfigRestore(export.rows.size, export.profiles.size - unrestored.size)
         }.onFailure { retainDatabaseFailure("database-vault-restore", it) }
     }
 
