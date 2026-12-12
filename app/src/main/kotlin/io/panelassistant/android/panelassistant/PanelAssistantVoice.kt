@@ -227,13 +227,35 @@ internal class PanelAssistantVoice(
     }
 
     /** The next request to send as message [id], or null when none is waiting. */
-    fun next(id: Long): String? = synchronized(lock) {
+    fun next(id: Long): String? {
+        // A Configure leaves the queue before its configuration is read, and the read happens outside
+        // [lock]: it takes the voice coordinator's monitor, and the coordinator enqueues a status change
+        // here while holding it. Taken first, a change published during the read queues the next Configure.
+        val configuring = synchronized(lock) {
+            live?.takeIf { outbound.firstOrNull() == Outbound.Configure }?.also { outbound.removeFirst() }
+        }
+        val read = configuring?.let { configuration() }
+        return synchronized(lock) {
+            if (configuring == null) return@synchronized takeLocked(id, null)
+            // A newer session queued its own Configure; this read belongs to the old one.
+            if (live !== configuring) return@synchronized null
+            takeLocked(id, Outbound.Configure to (read ?: return@synchronized null))
+        }
+    }
+
+    /** Called holding [lock]: the queued item, or the Configure [next] already took with its configuration. */
+    private fun takeLocked(id: Long, configured: kotlin.Pair<Outbound, PanelAssistantVoiceConfiguration>?): String? {
         val session = live ?: return null
-        val item = outbound.removeFirstOrNull() ?: return null
+        val item = configured?.first ?: outbound.removeFirstOrNull() ?: return null
         val message = JSONObject().put("id", id).put("session", session.token)
         when (item) {
             Outbound.Configure -> {
-                val current = configuration() ?: return null
+                val current = configured?.second ?: run {
+                    // A cancelled turn ahead of it left the Configure first; [next] takes it on its next call.
+                    outbound.addFirst(item)
+                    wake.trySend(Unit)
+                    return null
+                }
                 message.put("type", COMMAND_VOICE_CONFIGURATION)
                     .put("enabled", current.enabled)
                     .put(
@@ -278,7 +300,7 @@ internal class PanelAssistantVoice(
             }
         }
         requests[id] = item
-        message.toString()
+        return message.toString()
     }
 
     /**
