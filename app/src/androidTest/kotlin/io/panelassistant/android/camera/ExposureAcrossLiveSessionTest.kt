@@ -60,14 +60,27 @@ class ExposureAcrossLiveSessionTest {
     }
 
     @Test fun aSavedExposureReachesTheLiveSessionAndEverySessionAfterIt() {
-        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
         if (android.os.Build.VERSION.SDK_INT >= 28) {
-            automation.grantRuntimePermission(context.packageName, Manifest.permission.CAMERA)
+            InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.CAMERA)
         } else {
-            android.os.ParcelFileDescriptor.AutoCloseInputStream(
-                automation.executeShellCommand("pm grant ${context.packageName} ${Manifest.permission.CAMERA}"),
-            ).use { it.readBytes() }
+            shell("pm grant ${context.packageName} ${Manifest.permission.CAMERA}")
         }
+        // The camera-in-use light is a precondition of every open; on a panel without an LED it is the overlay.
+        shell("appops set ${context.packageName} SYSTEM_ALERT_WINDOW allow")
+        try {
+            exposureFollowsTheSave()
+        } finally {
+            shell("appops set ${context.packageName} SYSTEM_ALERT_WINDOW default")
+        }
+    }
+
+    private fun shell(command: String) {
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(
+            InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command),
+        ).use { it.readBytes() }
+    }
+
+    private fun exposureFollowsTheSave() {
         val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
         val ranges = manager.cameraIdList.map { manager.getCameraCharacteristics(it).get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE) }
         Log.i(TAG, "exposure compensation ranges: $ranges")
