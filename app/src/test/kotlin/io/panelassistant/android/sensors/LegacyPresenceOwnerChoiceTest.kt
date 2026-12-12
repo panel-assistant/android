@@ -8,27 +8,38 @@ import android.hardware.ProximitySensorManager
 import android.hardware.Sensor
 import android.os.SystemClock
 import io.panelassistant.android.Config
+import io.panelassistant.android.FakePreferences
 import io.panelassistant.android.LEGACY_PANEL_PRESENCE_PENDING_PREF
+import io.panelassistant.android.LiveSettingAuthority
+import io.panelassistant.android.PanelCommandDispatcher
 import io.panelassistant.android.PresenceMode
-import io.panelassistant.android.adoptHybridAfterSetup
+import io.panelassistant.android.autoSleepGeneration
 import io.panelassistant.android.config.ChannelOption
-import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.control.fakeProfile
+import io.panelassistant.android.device.profile.BundledProfileFixtures
+import io.panelassistant.android.fakePreferences
 import io.panelassistant.android.presenceMode
+import io.panelassistant.android.requestLiveSetting
 import io.panelassistant.android.testsupport.PanelRuntimeRig
 import io.panelassistant.android.testsupport.scratchDirectory
 import java.io.File
-import java.lang.reflect.Proxy
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
 /**
  * A panel upgraded from a pre-1.0 "panel sensor" auto-sleep source settles its presence mode once its
- * sensor proves what it is, and that can be long after the upgrade. A mode the owner picks in the meantime
- * is the owner's: the later sensor reading must not write the migration's preset over it. A save that only
- * repeats the mode on show is no choice, so the migration still settles.
+ * sensor proves what it is, and that can be long after the upgrade. A mode the owner changes to in the
+ * meantime is the owner's: the later sensor reading must not write the migration's preset over it, so the
+ * mode Auto sleep follows stays the chosen one. A save that only repeats the mode on show is no choice, and
+ * a choice that never committed leaves the migration to settle as before.
+ *
+ * Each panel is a schema-17 store run through the real upgrade, a real Config over a store whose commits
+ * are all-or-nothing, the real SensorReporter over a ranged HAL, and the doors the owner uses: Home
+ * Assistant's command, the panel's own settings door (Configure, import), and the on-panel setup.
  */
 internal class LegacyPresenceOwnerChoiceTest : PanelRuntimeRig() {
     private val reporters = mutableListOf<SensorReporter>()
@@ -38,108 +49,164 @@ internal class LegacyPresenceOwnerChoiceTest : PanelRuntimeRig() {
         try { reporters.forEach { it.stop().get() } } finally { SystemClock.endSensorTest() }
     }
 
+    private inner class Panel {
+        val prefs: FakePreferences = fakePreferences(
+            initial = mapOf("config_schema" to 17, "auto_sleep_source" to "panel", "auto_sleep" to true),
+        )
+        val config = Config(prefs.instance)
+        val sensors = ProximitySensorManager(Sensor.REPORTING_MODE_CONTINUOUS)
+        lateinit var reporter: SensorReporter
+        lateinit var rig: Rig
+        val authority = LiveSettingAuthority(PanelCommandDispatcher.APPLY_SETTING_KEYS, bootIdentity = { "boot" })
+
+        fun start() {
+            assertTrue("the schema step ran", config.migrateLiveStore())
+            assertTrue("the upgrade left the panel-sensor migration pending", pending())
+            val files = scratchDirectory("legacy-presence").toFile()
+            val context = object : ContextWrapper(null) {
+                private val resolver = object : ContentResolver(null) {}
+                override fun getApplicationContext(): Context = this
+                override fun getSystemService(name: String): Any? = if (name == Context.SENSOR_SERVICE) sensors else null
+                override fun getContentResolver(): ContentResolver = resolver
+                override fun getFilesDir(): File = files
+                override fun getNoBackupFilesDir(): File = files
+                override fun getDatabasePath(name: String): File = File(files, name)
+                override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences = prefs.instance
+                override fun getPackageName(): String = "io.github.maxlyth.hapaneld"
+            }
+            val models = SensorReporterProfileChangeTest.MemoryModels()
+            reporter = SensorReporter(
+                context, config, fakeProfile(id = "generic"),
+                subscribeToTouches = { AutoCloseable {} },
+                proximityModels = { models },
+                profileIds = { BundledProfileFixtures.bundledById.keys },
+            ).also { reporters += it; it.prepare() }
+            reporter.start(onLux = {}, onProximity = { _, _, _ -> })
+            advance(0)
+            rig = rig(sharedConfig = config, hasProximity = true)
+        }
+
+        fun pending() = prefs.values.containsKey(LEGACY_PANEL_PRESENCE_PENDING_PREF)
+        fun stored() = prefs.values[PresenceMode.KEY] as String?
+
+        fun settingsDoor(value: String) =
+            requestLiveSetting(authority, config, { rig.commands }, PresenceMode.KEY, value, { true }) {}
+
+        /** The HAL's first non-binary reading proves a ranged sensor, which is what settles the legacy source. */
+        fun classify() = deliver(37f)
+
+        fun deliver(raw: Float) { sensors.emit(raw); advance(1); sensors.emit(raw) }
+
+        /** The owner's on-panel setup through the reporter's own calibration calls, then Save. */
+        fun setUp() {
+            var session = ""
+            fun json() = JSONObject(reporter.proximityJson())
+            fun step(raw: Float) {
+                if (session.isNotEmpty()) { reporter.proximityCalibrationHeartbeat(session); reporter.proximityCalibrationVisible() }
+                repeat(50) { sensors.emit(raw); advance(5) }
+            }
+            fun holdUntil(raw: Float, next: String) {
+                var waited = 0L
+                while (json().getString("stage") != next) {
+                    assertTrue("stuck in ${json().getString("stage")} waiting for $next", waited < 120_000)
+                    step(raw); waited += 250
+                }
+            }
+            assertTrue(reporter.startProximityCalibration())
+            session = json().getString("sessionId")
+            repeat(4) { step(CLEAR) }
+            assertTrue(json().toString(), reporter.proximityCalibrationAction("begin"))
+            holdUntil(CLEAR, "near")
+            holdUntil(NEAR, "return_clear")
+            holdUntil(CLEAR, "wave_baseline")
+            holdUntil(NEAR, "wave_capture")
+            holdUntil(NEAR, "review")
+            reporter.proximityCalibrationVisible()
+            assertTrue(json().toString(), reporter.proximityCalibrationAction("save"))
+            advance(1)
+        }
+
+        fun close() = rig.close()
+    }
+
     private class Row(
         val name: String,
-        val expected: PresenceMode,
-        val markerAfterChoice: Boolean,
-        val choose: (Rig, Config) -> Unit,
+        /** The stored mode, and so the mode Auto sleep follows, once the sensor has been classified. */
+        val expected: String,
+        /** Whether the owner's step left the migration pending; false means it settled it in the same commit. */
+        val pendingAfterChoice: Boolean,
+        val choose: (Panel) -> Unit,
     )
 
-    @Test fun aModeTheOwnerPicksBeforeTheSensorIsClassifiedSurvivesTheLateMigration() {
-        val spec = requireNotNull(SettingsRegistry.spec(PresenceMode.KEY))
+    @Test fun aModeTheOwnerChangesToBeforeTheSensorIsClassifiedSurvivesTheLateMigration() {
         val rows = listOf(
-            Row("Home Assistant selects Off", PresenceMode.OFF, markerAfterChoice = false) { rig, _ ->
-                rig.commands.handlePresenceMode(ChannelOption("off", "Off"))
+            Row("Home Assistant selects Off", "off", pendingAfterChoice = false) {
+                it.rig.commands.handlePresenceMode(ChannelOption("off", "Off"))
             },
-            Row("Home Assistant selects Manual", PresenceMode.MANUAL, markerAfterChoice = false) { rig, _ ->
-                rig.commands.handlePresenceMode(ChannelOption("manual", "Manual"))
+            Row("Home Assistant selects Manual", "manual", pendingAfterChoice = false) {
+                it.rig.commands.handlePresenceMode(ChannelOption("manual", "Manual"))
             },
-            Row("Configure saves Off", PresenceMode.OFF, markerAfterChoice = false) { _, config ->
-                config.setRaw(spec, "off")
+            Row("the panel's settings door (Configure, import) saves Off", "off", pendingAfterChoice = false) {
+                it.settingsDoor("off")
             },
-            Row("setup is saved in Automatic", PresenceMode.HYBRID, markerAfterChoice = false) { _, config ->
-                config.adoptHybridAfterSetup()
+            Row("control: nobody chooses", "automatic", pendingAfterChoice = true) { },
+            Row("control: the settings door saves the mode on show", "automatic", pendingAfterChoice = true) {
+                it.settingsDoor(it.config.presenceMode.wire)
             },
-            Row("control: nobody chooses", PresenceMode.AUTOMATIC, markerAfterChoice = true) { _, _ -> },
-            Row("control: Configure saves the mode on show", PresenceMode.AUTOMATIC, markerAfterChoice = true) { _, config ->
-                config.setRaw(spec, config.presenceMode.wire)
+            Row("control: Home Assistant's Off never commits", "automatic", pendingAfterChoice = true) {
+                it.prefs.commitsSucceed.set(false)
+                runCatching { it.rig.commands.handlePresenceMode(ChannelOption("off", "Off")) }
+                it.prefs.commitsSucceed.set(true)
             },
         )
         val failures = mutableListOf<String>()
         for (row in rows) {
-            val (prefs, sensors, config) = upgradedPanel()
-            val rig = rig(sharedConfig = config, hasProximity = true)
+            val panel = Panel()
+            panel.start()
             try {
-                row.choose(rig, config)
-                val markerAfterChoice = prefs.contains(LEGACY_PANEL_PRESENCE_PENDING_PREF)
-                // The HAL's first non-binary reading proves a ranged sensor, which settles the legacy source.
-                sensors.deliver(37f)
-                val seen = "mode ${config.presenceMode.wire}, marker after choice $markerAfterChoice, " +
-                    "marker now ${prefs.contains(LEGACY_PANEL_PRESENCE_PENDING_PREF)}"
-                if (config.presenceMode != row.expected || markerAfterChoice != row.markerAfterChoice ||
-                    prefs.contains(LEGACY_PANEL_PRESENCE_PENDING_PREF)
+                row.choose(panel)
+                val pendingAfterChoice = panel.pending()
+                val storedAfterChoice = panel.stored()
+                val generationAfterChoice = panel.config.autoSleepGeneration
+                panel.classify()
+                val seen = "stored ${panel.stored()}, Auto sleep follows ${panel.config.presenceMode.wire}, " +
+                    "pending after choice $pendingAfterChoice, pending now ${panel.pending()}"
+                // Over an owner's change the classification touches nothing: not the mode, not Auto sleep's generation.
+                val untouched = row.pendingAfterChoice ||
+                    (panel.stored() == storedAfterChoice && panel.config.autoSleepGeneration == generationAfterChoice)
+                if (panel.stored() != row.expected || panel.config.presenceMode.wire != row.expected ||
+                    pendingAfterChoice != row.pendingAfterChoice || panel.pending() || !untouched
                 ) {
-                    failures += "${row.name}: $seen; expected ${row.expected.wire}"
+                    failures += "${row.name}: $seen; expected ${row.expected}"
                 }
             } finally {
-                rig.close()
+                panel.close()
             }
         }
         assertEquals(emptyList<String>(), failures)
     }
 
-    /** A panel just upgraded: the schema step left the legacy marker, and its ranged HAL has reported nothing yet. */
-    private fun upgradedPanel(): Triple<SharedPreferences, ProximitySensorManager, Config> {
-        val sensors = ProximitySensorManager(Sensor.REPORTING_MODE_CONTINUOUS)
-        val files = scratchDirectory("legacy-presence").toFile()
-        val prefs = preferences()
-        prefs.edit().putBoolean(LEGACY_PANEL_PRESENCE_PENDING_PREF, true).commit()
-        val context = object : ContextWrapper(null) {
-            private val resolver = object : ContentResolver(null) {}
-            override fun getApplicationContext(): Context = this
-            override fun getSystemService(name: String): Any? = if (name == Context.SENSOR_SERVICE) sensors else null
-            override fun getContentResolver(): ContentResolver = resolver
-            override fun getFilesDir(): File = files
-            override fun getNoBackupFilesDir(): File = files
-            override fun getDatabasePath(name: String): File = File(files, name)
-            override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences = prefs
-            override fun getPackageName(): String = "io.github.maxlyth.hapaneld"
+    /**
+     * The on-panel setup cannot be saved before the sensor is classified: its own readings settle the migration
+     * first, so Save's hand-over to Hybrid is the last word and nothing is left pending to overwrite it.
+     */
+    @Test fun theOnPanelSetupSavesAfterItsReadingsHaveSettledTheMigration() {
+        val panel = Panel()
+        panel.start()
+        try {
+            panel.setUp()
+            assertEquals("hybrid", panel.stored())
+            assertEquals(false, panel.pending())
+            repeat(5) { panel.deliver(CLEAR) }
+            assertEquals("hybrid", panel.config.presenceMode.wire)
+        } finally {
+            panel.close()
         }
-        val config = Config(prefs)
-        val reporter = SensorReporter(context, config, fakeProfile(id = "generic"), subscribeToTouches = { AutoCloseable {} })
-            .also { reporters += it; it.prepare() }
-        reporter.start(onLux = {}, onProximity = { _, _, _ -> })
-        SystemClock.advanceSensorTest(0)
-        return Triple(prefs, sensors, config)
     }
 
-    private fun ProximitySensorManager.deliver(raw: Float) { emit(raw); SystemClock.advanceSensorTest(1); emit(raw) }
-
-    private fun preferences(): SharedPreferences {
-        val values = mutableMapOf<String, Any>()
-        val editor = Proxy.newProxyInstance(SharedPreferences.Editor::class.java.classLoader,
-            arrayOf(SharedPreferences.Editor::class.java)) { proxy, method, args ->
-            when (method.name) {
-                "putString", "putInt", "putLong", "putFloat", "putBoolean", "putStringSet" -> {
-                    val key = args!![0] as String
-                    args[1]?.let { values[key] = it } ?: values.remove(key)
-                    proxy
-                }
-                "remove" -> { values.remove(args!![0] as String); proxy }
-                "clear" -> { values.clear(); proxy }
-                "commit" -> true
-                else -> null
-            }
-        } as SharedPreferences.Editor
-        return Proxy.newProxyInstance(SharedPreferences::class.java.classLoader,
-            arrayOf(SharedPreferences::class.java)) { _, method, args ->
-            when (method.name) {
-                "getAll" -> values.toMap()
-                "getString", "getInt", "getLong", "getFloat", "getBoolean", "getStringSet" -> values[args!![0]] ?: args[1]
-                "contains" -> values.containsKey(args!![0])
-                "edit" -> editor
-                else -> null
-            }
-        } as SharedPreferences
+    private companion object {
+        const val CLEAR = 100f
+        const val NEAR = 50f
+        fun advance(millis: Long) = SystemClock.advanceSensorTest(millis)
     }
 }
