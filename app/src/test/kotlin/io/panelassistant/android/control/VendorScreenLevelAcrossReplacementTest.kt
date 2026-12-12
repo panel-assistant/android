@@ -133,6 +133,27 @@ class VendorScreenLevelAcrossReplacementTest {
             "setting only" to { p -> p.backlight.setting = 130 },
             "node only" to { p -> p.vendor.node = 130 },
         )
+        // Each also with the retry refused a second time first: its own floor must not become the level.
+        for ((change, move) in changes) for (refusedAgain in listOf(false, true)) {
+            val expected = if (change == "untouched") owner else 130
+            val panel = Panel(owner)
+            val first = panel.process()
+            panel.store.commits = false
+            assertEquals(SleepOutcome.REFUSED, first.sleep())
+            move(panel)
+            if (refusedAgain) {
+                assertEquals(SleepOutcome.REFUSED, first.sleep())
+                assertTrue("change=$change: still lit after the second refusal", panel.vendor.node > 0)
+                assertEquals("change=$change: nothing durable yet", -1, panel.store.displacedOnLevel)
+            }
+            panel.store.commits = true
+            assertEquals(SleepOutcome.APPLIED, first.sleep())
+            assertEquals("change=$change refusedAgain=$refusedAgain: recorded", expected, panel.store.displacedOnLevel)
+            assertTrue(panel.process().recoverUnexpectedDark())
+            assertEquals("change=$change refusedAgain=$refusedAgain: relit", expected, panel.backlight.setting)
+        }
+        // The same moves and a second refused off, then a wake in the same process: the second refusal's own
+        // floor never becomes the level the wake restores.
         for ((change, move) in changes) {
             val expected = if (change == "untouched") owner else 130
             val panel = Panel(owner)
@@ -140,11 +161,9 @@ class VendorScreenLevelAcrossReplacementTest {
             panel.store.commits = false
             assertEquals(SleepOutcome.REFUSED, first.sleep())
             move(panel)
-            panel.store.commits = true
-            assertEquals(SleepOutcome.APPLIED, first.sleep())
-            assertEquals("change=$change: recorded", expected, panel.store.displacedOnLevel)
-            assertTrue(panel.process().recoverUnexpectedDark())
-            assertEquals("change=$change: relit", expected, panel.backlight.setting)
+            assertEquals(SleepOutcome.REFUSED, first.sleep())
+            first.wake()
+            assertEquals("change=$change: woken after a second refusal", expected, panel.backlight.setting)
         }
     }
 

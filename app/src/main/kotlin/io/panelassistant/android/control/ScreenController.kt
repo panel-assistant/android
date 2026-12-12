@@ -179,11 +179,11 @@ class ScreenController(
     private var heldAtFloor = false
 
     /** The level an off starting at [reading] should restore: the reading, unless it is this app's own floor
-     *  still standing. A newer positive setting, made while the panel was held there, is the owner's level. */
+     *  still standing. A newer positive setting, made while the panel was held there, is the owner's level.
+     *  The hold itself lasts until the off ends, so a second refused off cannot take its own floor. */
     private fun noteOffStartLevel(reading: Int) {
         if (reading <= 0 || (heldAtFloor && reading == NO_WAKE_DIM)) return
         savedLevel = reading
-        heldAtFloor = false
     }
 
     /** The off this record belonged to ended: a later process starting lit takes the commanded level. */
