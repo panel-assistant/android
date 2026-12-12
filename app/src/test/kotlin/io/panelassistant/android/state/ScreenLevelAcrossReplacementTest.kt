@@ -178,6 +178,79 @@ internal class ScreenLevelAcrossReplacementTest : PanelRuntimeRig() {
         }
     }
 
+    private enum class RepeatWake { ORIGINAL_TAP, ORIGINAL_HA_ON, REPLACEMENT_HA_ON }
+
+    /** A vendor rig whose effective level comes through the production BLREAD fallback, unreadable on demand. */
+    private fun vendorBlreadRig(
+        store: MemoryPreferences,
+        setting: BrightnessSetting,
+        node: io.panelassistant.android.control.FakeVendorScreen,
+        tap: FakeWakeTap,
+    ): Rig {
+        val rig = rig(sharedPrefs = store, brightnessSetting = setting, screenOff = io.panelassistant.android.device.ScreenOff.VENDOR_RPC, screenWakeTap = tap)
+        io.panelassistant.android.control.ScreenController::class.java.getDeclaredField("vendor")
+            .apply { isAccessible = true }.set(rig.screen, node)
+        val replies = object : HashMap<String, String>() {
+            override fun get(key: String): String? = if (key == "BLREAD" && node.readable) "${node.node} 255" else null
+        }
+        io.panelassistant.android.control.BrightnessController::class.java.getDeclaredField("daemon")
+            .apply { isAccessible = true }.set(brightnessOf(rig), io.panelassistant.android.control.FakeDaemon(replies, true))
+        return rig.also { it.start() }
+    }
+
+    private fun brightnessOf(rig: Rig) = io.panelassistant.android.control.ScreenController::class.java
+        .getDeclaredField("backlight").apply { isAccessible = true }.get(rig.screen) as io.panelassistant.android.control.BrightnessController
+
+    private fun refreshEffectiveRead(rig: Rig) =
+        (io.panelassistant.android.control.BrightnessController::class.java.getDeclaredField("effective")
+            .apply { isAccessible = true }.get(brightnessOf(rig)) as io.panelassistant.android.util.Cached<*>).invalidate()
+
+    /**
+     * A refused repeat vendor OFF that keeps the earlier off keeps its restore level too: on a panel whose node (130)
+     * and setting (90) differ, the earlier off recorded 130, and whether the node reads back or not during the repeat,
+     * a tap or Home Assistant ON in the same process relights at 130, as a replacement process does.
+     * Ported from the review witness VendorRepeatRestoreLevelReview.
+     */
+    @Test fun aRefusedRepeatVendorOffKeepsTheEarlierOffsRestoreLevelInEveryProcess() {
+        for (readable in listOf(true, false)) for (wake in RepeatWake.values()) {
+            val case = "readable=$readable wake=$wake"
+            val node = io.panelassistant.android.control.FakeVendorScreen(130, true, true, true, 128)
+            val backlight = io.panelassistant.android.control.SettingBacklight(node, setting = 90)
+            val setting = object : BrightnessSetting {
+                override fun read() = backlight.getCommanded()
+                override fun write(value: Int): Boolean { backlight.setBrightness(value); return true }
+            }
+            val tap = FakeWakeTap()
+            val commits = AtomicBoolean(true)
+            val store = MemoryPreferences { commits.get() }
+            val first = vendorBlreadRig(store, setting, node, tap)
+            var second: Rig? = null
+            try {
+                refreshEffectiveRead(first)
+                assertEquals(case, PanelAssistantCommandResult.Applied, submitNative(first, "screen", CommandValue.Light(false)))
+                assertEquals("$case: first record", 130, first.config.displacedScreenOnLevel)
+                node.readable = readable
+                refreshEffectiveRead(first)
+                commits.set(false)
+                assertNotEquals(case, PanelAssistantCommandResult.Applied, submitNative(first, "screen", CommandValue.Light(false)))
+                assertTrue("$case: tap kept", tap.armed)
+                when (wake) {
+                    RepeatWake.ORIGINAL_TAP -> tap.fireTap()
+                    RepeatWake.ORIGINAL_HA_ON ->
+                        assertEquals(case, PanelAssistantCommandResult.Applied, submitNative(first, "screen", CommandValue.Light(true)))
+                    RepeatWake.REPLACEMENT_HA_ON -> {
+                        second = vendorBlreadRig(store, setting, node, FakeWakeTap())
+                        assertEquals(case, PanelAssistantCommandResult.Applied, submitNative(second!!, "screen", CommandValue.Light(true)))
+                    }
+                }
+                assertEquals("$case: relit", 130, node.node)
+            } finally {
+                second?.close()
+                first.close()
+            }
+        }
+    }
+
     private data class Case(
         val name: String,
         val replaced: Boolean,

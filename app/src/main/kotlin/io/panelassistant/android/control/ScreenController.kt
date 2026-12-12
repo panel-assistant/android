@@ -664,6 +664,7 @@ class ScreenController(
      * relight, so the Android-sleep fallback never starts behind a node the vendor left at zero.
      */
     private fun sleepByVendor(repeatsVendorOff: Boolean): VendorOff {
+        val earlierLevel = rememberedLevel
         noteOffStartLevel(offStartReading(effective = true))
         // Durable before the vendor blanks, as for the raw zero; refused before any vendor call.
         if (!recordOnLevel()) {
@@ -673,6 +674,8 @@ class ScreenController(
             // unreadable node counts as still dark: only a lit reading proves the panel visible.
             val lit = vendor.lit()
             if (lit == false || (lit == null && repeatsVendorOff)) {
+                // Kept whole: the earlier off's restore level too, not the reading this refused repeat took.
+                rememberedLevel = earlierLevel
                 return VendorOff.Unsaved("the on level could not be saved", stillDark = true)
             }
             wakeTap.disarm()
