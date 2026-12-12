@@ -54,8 +54,29 @@ class EntityCatalogStatesFallbackTest {
         val commands = ConcurrentLinkedQueue<JSONObject>()
         val restCalls = ConcurrentLinkedQueue<String>()
         val restBody: String = fixture.getJSONObject("cases").getJSONObject(case).optString("rest")
-        val pages: JSONObject = fixture.getJSONObject("cases").getJSONObject(case).getJSONObject("pages")
-        val account: JSONObject = fixture.getJSONObject("cases").getJSONObject(case).getJSONObject("accounts").getJSONObject(account)
+        val answers: JSONObject = fixture.getJSONObject("cases").getJSONObject(case).getJSONObject("accounts").getJSONObject(account)
+        private val sources = answers.getJSONArray("entity_sources")
+        private val others = answers.getJSONArray("others")
+        private var sourcesAsked = 0
+
+        private fun keys(index: Int, withOthers: Boolean): Set<String> =
+            sources.getJSONObject(index).keys().asSequence().toSet() +
+                (if (withOthers) others.getJSONObject(index).optJSONObject("a")?.keys()?.asSequence()?.toSet().orEmpty() else emptySet())
+
+        /** The captured page for this cursor and this list of the account's entities (null for an administrator). */
+        fun page(after: String, shown: Int?): String? {
+            val pages = answers.getJSONArray("pages")
+            return (0 until pages.length()).map(pages::getJSONObject)
+                .firstOrNull { it.getString("after") == after && (if (shown == null) it.isNull("shown") else it.optInt("shown", -1) == shown) }
+                ?.getString("result")
+        }
+
+        /** Which captured list the command's `shown` is: null for none, -1 for one Home Assistant never gave. */
+        private fun shownIndex(variables: JSONObject): Int? {
+            if (variables.isNull("shown")) return null
+            val shown = variables.getJSONObject("shown").keys().asSequence().toSet()
+            return (0 until sources.length()).firstOrNull { keys(it, withOthers = true) == shown } ?: -1
+        }
 
         fun replies(command: JSONObject): List<String> {
             val id = command.getInt("id")
@@ -63,23 +84,28 @@ class EntityCatalogStatesFallbackTest {
             fun result(value: Any) = JSONObject().put("id", id).put("type", "result").put("success", true).put("result", value).toString()
             when (command.getString("type")) {
                 "render_template" -> Unit
-                "auth/current_user" -> return listOf(result(account.getJSONObject("current_user")))
-                "entity/source" -> return listOf(result(account.getJSONObject("entity_source")))
+                "auth/current_user" -> return listOf(result(answers.getJSONObject("current_user")))
+                // Each call gets the next captured list; the last one repeats.
+                "entity/source" -> return listOf(result(sources.getJSONObject(minOf(sourcesAsked++, sources.length() - 1))))
                 "subscribe_entities" -> {
-                    val asked = (0 until command.getJSONArray("entity_ids").length()).joinToString(",") { command.getJSONArray("entity_ids").getString(it) }
-                    val event = account.getJSONObject("subscribe").optJSONObject(asked)
-                        ?: return listOf("""{"id":$id,"type":"result","success":false,"error":{"code":"not_captured","message":"the fixture holds no answer for these ids"}}""")
-                    return listOf(accepted, JSONObject().put("id", id).put("type", "event").put("event", event).toString())
+                    // The account's other states, for the list just given: answered only for exactly that list.
+                    val index = minOf(sourcesAsked, sources.length()) - 1
+                    val excluded = command.getJSONObject("exclude").getJSONArray("entities")
+                    if ((0 until excluded.length()).map(excluded::getString).toSet() != keys(index, withOthers = false))
+                        return listOf("""{"id":$id,"type":"result","success":false,"error":{"code":"not_captured","message":"the fixture holds no answer for this exclusion"}}""")
+                    return listOf(accepted, JSONObject().put("id", id).put("type", "event").put("event", others.getJSONObject(index)).toString())
                 }
                 else -> return listOf(accepted)
             }
             val variables = command.getJSONObject("variables")
             val listeners = JSONObject("""{"all":true,"entities":[],"domains":[],"time":false}""")
+            val rendered = page(if (template == Template.STUCK) "" else variables.getString("after"), shownIndex(variables))
             return when {
                 template == Template.REFUSED -> listOf("""{"id":$id,"type":"result","success":false,"error":{"code":"unknown_error","message":"Unknown error"}}""")
                 template == Template.ERROR || variables.getInt("budget") != fixture.getInt("budget") -> listOf(tooLarge(id), accepted)
                 command.getString("template") != fixture.getString("template") ->
                     listOf(templateError(id, "the fixture was captured from a different template; capture it again"), accepted)
+                rendered == null -> listOf(templateError(id, "the fixture holds no page for this cursor and list"), accepted)
                 else -> listOf(
                     accepted,
                     // An earlier page's subscription firing again: found by id, so it must be passed over.
@@ -87,8 +113,7 @@ class EntityCatalogStatesFallbackTest {
                         .put("event", JSONObject().put("result", "rows:[]").put("listeners", listeners)).toString(),
                     JSONObject().put("id", id).put("type", "event").put(
                         "event",
-                        JSONObject().put("listeners", listeners)
-                            .put("result", pages.getString(if (template == Template.STUCK) "" else variables.getString("after"))),
+                        JSONObject().put("listeners", listeners).put("result", rendered),
                     ).toString(),
                 )
             }
@@ -190,7 +215,7 @@ class EntityCatalogStatesFallbackTest {
         val healthy = rowsOf(StandIn(HttpStatusCode.OK)).associateBy { it.entityId }
         val fallback = rowsOf(StandIn(HttpStatusCode.InternalServerError)).associateBy { it.entityId }
         // Zero, floats, booleans, null, lists, escapes and the longest emoji state and name: row for row the same.
-        assertEquals(78, healthy.size)
+        assertEquals(77, healthy.size)
         assertEquals(healthy, fallback.filterKeys { it in healthy })
         assertEquals("0", healthy.getValue("sensor.v_int0").friendlyName)
         assertEquals("1e-7", healthy.getValue("sensor.v_em7").friendlyName)
@@ -207,37 +232,59 @@ class EntityCatalogStatesFallbackTest {
 
     private fun commandTypes(standIn: StandIn) = standIn.commands.map { it.getString("type") }
 
+    private val hiddenFromAccount = "states request failed: HTTP 500 Internal Server Error, and reading the states over the " +
+        "WebSocket failed too: Home Assistant does not list every entity for this account, so the entities were not read"
+
     @Test fun `an administrator is listed every state as api states lists it`() {
         val standIn = StandIn(HttpStatusCode.InternalServerError)
-        assertEquals(87, rowsOf(standIn).size)
-        // Home Assistant does not filter /api/states for an administrator, so nothing more is asked.
+        assertEquals(86, rowsOf(standIn).size)
+        // Home Assistant does not filter /api/states for an administrator, so its list is not asked for.
         assertEquals("auth/current_user", commandTypes(standIn).first())
-        assertTrue(commandTypes(standIn).none { it == "entity/source" || it == "subscribe_entities" })
+        assertTrue(commandTypes(standIn).none { it == "entity/source" })
+        assertTrue(standIn.commands.filter { it.getString("type") == "render_template" }.all { it.getJSONObject("variables").isNull("shown") })
     }
 
-    @Test fun `a panel account reads the list once Home Assistant shows it every entity`() {
-        val admin = rowsOf(StandIn(HttpStatusCode.InternalServerError))
-        val standIn = StandIn(HttpStatusCode.InternalServerError, account = "user")
-        assertEquals(admin, rowsOf(standIn))
-        assertEquals(listOf("auth/current_user", "entity/source"), commandTypes(standIn).take(2))
-        // The one state no integration provides is checked through the command that applies the read policy.
-        val checks = standIn.commands.filter { it.getString("type") == "subscribe_entities" }
-        assertEquals(listOf("[\"sensor.script_power\"]"), checks.map { it.getJSONArray("entity_ids").toString() })
-        assertTrue(standIn.commands.any { it.getString("type") == "unsubscribe_events" && it.getInt("subscription") == checks.single().getInt("id") })
+    @Test fun `a panel account reads the rows api states would have given it`() {
+        val healthy = rowsOf(StandIn(HttpStatusCode.OK, "accounts", account = "user"))
+        val standIn = StandIn(HttpStatusCode.InternalServerError, "accounts", account = "user")
+        val fallback = rowsOf(standIn)
+        assertEquals(27, healthy.size)
+        assertEquals(healthy.associateBy { it.entityId }, fallback.associateBy { it.entityId })
+        assertEquals(setOf("sensor.zero_name"), nameRuleMatches(healthy, "/^0$/"))
+        assertEquals(setOf("sensor.zero_name"), nameRuleMatches(fallback, "/^0$/"))
+        // The account's own list is read once and travels with every page, so Home Assistant applies it.
+        assertEquals(listOf("auth/current_user", "entity/source", "subscribe_entities", "unsubscribe_events"), commandTypes(standIn).take(4))
+        assertEquals(1, commandTypes(standIn).count { it == "entity/source" })
+        // 25 entities an integration provides and two restored states, which only the second command lists.
+        assertEquals(25, standIn.commands.first { it.getString("type") == "subscribe_entities" }.getJSONObject("exclude").getJSONArray("entities").length())
+        assertTrue(fallback.any { it.entityId == "sensor.restored_unit" })
+        assertTrue(standIn.commands.filter { it.getString("type") == "render_template" }.all { it.getJSONObject("variables").getJSONObject("shown").length() == 27 })
     }
 
-    @Test fun `an account whose read policy hides entities is given no list`() {
-        val message = failureOf(StandIn(HttpStatusCode.InternalServerError, account = "restricted"))
-        assertTrue(message, message.contains("states request failed: HTTP 500"))
-        assertTrue(message, message.contains("did not confirm that this account may read"))
+    @Test fun `an account whose read policy hides entities is told nothing about them`() {
+        val standIn = StandIn(HttpStatusCode.InternalServerError, "accounts", account = "restricted")
+        // The whole error, which the scan stores and the Entities page shows: no entity, no state, no count.
+        assertEquals(hiddenFromAccount, failureOf(standIn))
+        // Nothing Home Assistant sent this account's read carried a hidden entity either.
+        assertEquals("hidden:[]", standIn.page("", 0))
+        // One fresh list in case an entity had only just appeared, then no more.
+        assertEquals(2, commandTypes(standIn).count { it == "entity/source" })
+        assertEquals(2, commandTypes(standIn).count { it == "render_template" })
     }
 
-    @Test fun `a state only an administrator can be shown fails the read for a panel account`() {
-        // No integration provides it and it cannot be serialised, so no command shows it to a non-administrator.
-        val admin = rowsOf(StandIn(HttpStatusCode.InternalServerError, "unconfirmable"))
+    @Test fun `an entity that appears after the account's list is read with a fresh list`() {
+        val standIn = StandIn(HttpStatusCode.InternalServerError, "accounts", account = "late")
+        val rows = rowsOf(standIn)
+        assertEquals(28, rows.size)
+        assertTrue(rows.any { it.entityId == "sensor.late_arrival" })
+        assertEquals(2, commandTypes(standIn).count { it == "entity/source" })
+    }
+
+    @Test fun `a state no integration provides fails the read for a panel account`() {
+        // Home Assistant lists such a state for no account, so only an administrator's read can include it.
+        val admin = rowsOf(StandIn(HttpStatusCode.InternalServerError, "unprovided"))
         assertEquals(listOf("sensor.boiler_flow", "sensor.script_unserialisable"), admin.map { it.entityId })
-        val message = failureOf(StandIn(HttpStatusCode.InternalServerError, "unconfirmable", account = "user"))
-        assertTrue(message, message.contains("may read 1 of the entities, the first sensor.script_unserialisable"))
+        assertEquals(hiddenFromAccount, failureOf(StandIn(HttpStatusCode.InternalServerError, "unprovided", account = "user")))
     }
 
     @Test fun `a name rule selects the same entities after a failed api states`() {
@@ -257,14 +304,14 @@ class EntityCatalogStatesFallbackTest {
             val states = fetch(config)
             assertEquals(500, states.restFailure?.status)
             val pages = standIn.commands.filter { it.getString("type") == "render_template" }
-            val served = pages.map { standIn.pages.getString(it.getJSONObject("variables").getString("after")) }
+            val served = pages.map { standIn.page(it.getJSONObject("variables").getString("after"), null)!! }
             // Two pages of rows, the first cut by the limit, then the empty page that ends the list.
             assertEquals(3, pages.size)
             assertTrue(served.all { it.length <= OUTPUT_LIMIT })
             assertTrue(served[0].length > OUTPUT_LIMIT - 16_000)
             assertEquals("rows:[]", served[2])
             val firstPageRows = JSONArray(served[0].removePrefix("rows:")).length()
-            assertEquals(87, states.rows.size)
+            assertEquals(86, states.rows.size)
             assertTrue(firstPageRows < states.rows.size)
             // The cursor travels as a variable, the last entity id of the page before; the template is one text.
             assertEquals(
@@ -293,8 +340,8 @@ class EntityCatalogStatesFallbackTest {
     }
 
     @Test fun `the row limit holds across pages as it does for api states`() {
-        assertEquals("states response exceeds 77 rows", failureOf(StandIn(HttpStatusCode.OK), HaStatesReadLimits(maxRows = 77)))
-        // 87 rows over the WebSocket: the first page's 80 are under this limit, the second page passes it.
+        assertEquals("states response exceeds 76 rows", failureOf(StandIn(HttpStatusCode.OK), HaStatesReadLimits(maxRows = 76)))
+        // 86 rows over the WebSocket: the first page's 79 are under this limit, the second page passes it.
         val fallback = failureOf(StandIn(HttpStatusCode.InternalServerError), HaStatesReadLimits(maxRows = 85))
         assertTrue(fallback, fallback.contains("states response exceeds 85 rows"))
     }

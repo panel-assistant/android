@@ -1995,9 +1995,13 @@ private suspend fun fetchHaStatesOverRest(
  * not an offset, so an entity added or removed between pages neither repeats nor hides another.
  *
  * `/api/states` lists a non-administrator only the entities the account's read policy allows; a template lists
- * every state. So for a non-administrator every listed entity must also be one Home Assistant shows this account
- * through a command that applies the policy: `entity/source` (every entity an integration provides) and, for an
- * id it lacks, `subscribe_entities`. If any is not confirmed the read fails; it never returns part of a list.
+ * every state. So a non-administrator's read first asks Home Assistant, through two commands that apply the
+ * policy, which entities the account is listed: `entity/source` (every entity an integration provides, whether
+ * or not its state can be serialised) and `subscribe_entities` excluding those (the remaining states, which a
+ * real Home Assistant has: registry entries restored without their integration, and states a script set). It
+ * sends that list with every page. The template tests each state against it before it reads the state, and on
+ * the first one outside it returns a fixed marker and no rows. The app therefore receives data only for entities
+ * the account is shown, and the read is whole or it fails; the error names no entity and no count.
  */
 private suspend fun fetchHaStatesOverTemplate(
     config: Config,
@@ -2011,48 +2015,60 @@ private suspend fun fetchHaStatesOverTemplate(
     val rows = ArrayList<EntityCatalogStore.StateRow>()
     var chars = 0L
     withHaSocketExchange(config, base, token, route) { exchange ->
-        // Null for an administrator, who /api/states does not filter either.
-        val listedForAccount = if (
+        val administrator =
             exchange(JSONObject().put("type", "auth/current_user"), ::haCommandResult).getJSONObject("result").optBoolean("is_admin")
-        ) null else exchange(JSONObject().put("type", "entity/source"), ::haCommandResult).getJSONObject("result").keys().asSequence().toHashSet()
         onReadStart()
-        var after = ""
-        while (true) {
-            val reply = exchange(
-                JSONObject().put("type", "render_template").put("template", STATES_PAGE_TEMPLATE)
-                    .put("report_errors", true)
-                    .put("variables", JSONObject().put("after", after).put("budget", HA_TEMPLATE_OUTPUT_CHARS)),
-                ::statesPageEvent,
-            )
-            exchange(JSONObject().put("type", "unsubscribe_events").put("subscription", reply.getInt("id")), ::haCommandResult)
-            val text = reply.getJSONObject("event").get("result") as? String
-            check(text != null && text.startsWith(STATES_PAGE_PREFIX)) { "Home Assistant sent an unexpected states page" }
-            chars += text.length
-            if (chars > limits.maxBytes) throw ByteLimitExceeded(limits.maxBytes)
-            val listed = rows.size
-            val page = readHaStates(
-                text.substring(STATES_PAGE_PREFIX.length).byteInputStream(), limits,
-                onProgress = { onProgress(listed + it) },
-            )
-            // A page ends where the output limit does, so only an empty page means the list is finished.
-            if (page.isEmpty()) break
-            check(listed + page.size <= limits.maxRows) { "states response exceeds ${limits.maxRows} rows" }
-            if (listedForAccount != null) {
-                val unconfirmed = page.mapNotNullTo(LinkedHashSet()) { it.entityId.takeUnless(listedForAccount::contains) }
-                for (ids in unconfirmed.toList().chunked(READ_CHECK_IDS)) {
-                    val shown = exchange(JSONObject().put("type", "subscribe_entities").put("entity_ids", JSONArray(ids)), ::commandEvent)
-                    exchange(JSONObject().put("type", "unsubscribe_events").put("subscription", shown.getInt("id")), ::haCommandResult)
-                    shown.getJSONObject("event").optJSONObject("a")?.keys()?.forEach(unconfirmed::remove)
-                }
-                check(unconfirmed.isEmpty()) {
-                    "Home Assistant did not confirm that this account may read ${unconfirmed.size} of the entities, " +
-                        "the first ${unconfirmed.first().take(MAX_ENTITY_ID_IN_ERROR)}"
-                }
+        // An entity that appears between the account's list and the first page looks hidden; one fresh list settles it.
+        var attempts = if (administrator) 1 else HIDDEN_STATE_ATTEMPTS
+        attempt@ while (true) {
+            attempts--
+            rows.clear()
+            // Null for an administrator, whom /api/states does not filter either. Otherwise the entities Home
+            // Assistant lists for this account: the template writes nothing unless every state is among them.
+            val shown: Any = if (administrator) JSONObject.NULL else JSONObject().also { shown ->
+                val provided = JSONArray()
+                exchange(JSONObject().put("type", "entity/source"), ::haCommandResult).getJSONObject("result").keys()
+                    .forEach { shown.put(it, true); provided.put(it) }
+                // States no integration currently provides (restored ones, or set by a script): the account's
+                // states other than those just listed, which is a short answer on an ordinary Home Assistant.
+                val others = exchange(
+                    JSONObject().put("type", "subscribe_entities").put("exclude", JSONObject().put("entities", provided)),
+                    ::commandEvent,
+                )
+                exchange(JSONObject().put("type", "unsubscribe_events").put("subscription", others.getInt("id")), ::haCommandResult)
+                chars += others.getJSONObject("event").toString().length
+                if (chars > limits.maxBytes) throw ByteLimitExceeded(limits.maxBytes)
+                others.getJSONObject("event").optJSONObject("a")?.keys()?.forEach { shown.put(it, true) }
             }
-            rows += page
-            val last = page.last().entityId
-            check(last > after) { "Home Assistant's states pages did not advance" }
-            after = last
+            var after = ""
+            while (true) {
+                val command = JSONObject().put("type", "render_template").put("template", STATES_PAGE_TEMPLATE)
+                    .put("report_errors", true)
+                    .put("variables", JSONObject().put("after", after).put("budget", HA_TEMPLATE_OUTPUT_CHARS).put("shown", shown))
+                val reply = exchange(command, ::statesPageEvent)
+                exchange(JSONObject().put("type", "unsubscribe_events").put("subscription", reply.getInt("id")), ::haCommandResult)
+                val text = reply.getJSONObject("event").get("result") as? String
+                if (text == STATES_PAGE_HIDDEN) {
+                    // Every page tests every remaining state, so the first page of a read speaks for all of it.
+                    if (rows.isEmpty() && attempts > 0) continue@attempt
+                    error(STATES_HIDDEN_FROM_ACCOUNT)
+                }
+                check(text != null && text.startsWith(STATES_PAGE_PREFIX)) { "Home Assistant sent an unexpected states page" }
+                chars += text.length
+                if (chars > limits.maxBytes) throw ByteLimitExceeded(limits.maxBytes)
+                val listed = rows.size
+                val page = readHaStates(
+                    text.substring(STATES_PAGE_PREFIX.length).byteInputStream(), limits,
+                    onProgress = { onProgress(listed + it) },
+                )
+                // A page ends where the output limit does, so only an empty page means the list is finished.
+                if (page.isEmpty()) break@attempt
+                check(listed + page.size <= limits.maxRows) { "states response exceeds ${limits.maxRows} rows" }
+                rows += page
+                val last = page.last().entityId
+                check(last > after) { "Home Assistant's states pages did not advance" }
+                after = last
+            }
         }
     }
     return HaCatalogStates(rows, chars)
@@ -2108,15 +2124,22 @@ internal fun statesFallbackNotice(failure: HaStatesHttpFailure): String =
  * Jinja's `tojson` would write `1e-07` where `/api/states` writes `1e-7`, and the reader takes a number's text
  * either way), and anything else as null, which the reader also turns a list or an object into.
  *
+ * `shown` is null for an administrator; otherwise an object keyed by the entity ids the account is listed, and a
+ * state outside it, anywhere after `after` and not only within this page, makes the answer `hidden:[]` before any
+ * field of that state is read.
+ *
  * The template counts what it writes and stops before `budget`, so a page fits Home Assistant's output limit
  * whatever the states contain; the first row always goes in. The output starts with a word so Home Assistant
  * cannot read it as a list and send it as anything but a string.
  */
 private const val STATES_PAGE_PREFIX = "rows:"
+private const val STATES_PAGE_HIDDEN = "hidden:[]"
 private const val STATES_PAGE_TEMPLATE =
-    "{%- set ns = namespace(rows=[], size=7, full=false) -%}" +
+    "{%- set ns = namespace(rows=[], size=7, full=false, hidden=false) -%}" +
         "{%- for s in states | selectattr('entity_id', 'gt', after) | sort(attribute='entity_id', case_sensitive=true) -%}" +
-        "{%- if not ns.full -%}" +
+        "{%- if ns.hidden -%}" +
+        "{%- elif shown is not none and s.entity_id not in shown -%}{%- set ns.hidden = true -%}{%- set ns.rows = [] -%}" +
+        "{%- elif not ns.full -%}" +
         "{%- set n = s.attributes.get('friendly_name') -%}" +
         "{%- if n is string -%}{%- set v = n[:1025] -%}" +
         "{%- elif n is boolean or (n is integer and -9223372036854775808 <= n <= 18446744073709551615) -%}{%- set v = n -%}" +
@@ -2127,7 +2150,7 @@ private const val STATES_PAGE_TEMPLATE =
         "{%- if ns.rows and ns.size + cost > budget -%}{%- set ns.full = true -%}" +
         "{%- else -%}{%- set ns.rows = ns.rows + [row] -%}{%- set ns.size = ns.size + cost -%}{%- endif -%}" +
         "{%- endif -%}{%- endfor -%}" +
-        "rows:{{ ns.rows | tojson }}"
+        "{{ 'hidden' if ns.hidden else 'rows' }}:{{ ns.rows | tojson }}"
 
 /**
  * Home Assistant's `MAX_TEMPLATE_OUTPUT`, 256 * 1024 characters: it refuses a longer rendering. The template's
@@ -2137,9 +2160,12 @@ private const val STATES_PAGE_TEMPLATE =
  */
 private const val HA_TEMPLATE_OUTPUT_CHARS = 256 * 1024
 
-/** Entity ids in one `subscribe_entities` read check; an id is at most 255 characters, so the request stays under 64 KiB. */
-private const val READ_CHECK_IDS = 256
-private const val MAX_ENTITY_ID_IN_ERROR = 80
+/** One list of the account's entities, and one fresh one if a state was outside the first. */
+private const val HIDDEN_STATE_ATTEMPTS = 2
+
+/** Says nothing of which entity or how many: the account may not know either. */
+private const val STATES_HIDDEN_FROM_ACCOUNT =
+    "Home Assistant does not list every entity for this account, so the entities were not read"
 private const val MAX_TEMPLATE_ERROR_CHARS = 300
 private const val STATES_HTTP_TIMEOUT_MS = 30_000
 
