@@ -350,7 +350,8 @@ internal object EntityCatalogStorePreOpen {
      * a bare file name for a flat file an older build left there. A directory that exists but cannot be
      * listed, a lookup that cannot tell whether it exists, or a profile that cannot be read, throws: a partial
      * map must never be verified as the backup.
-     * Links are not followed; nothing the registry writes is one. Every entry is classified by a no-follow
+     * Links are not followed (a link is neither a file nor a directory to a no-follow lookup); nothing the
+     * registry writes is one. Every entry is classified by a no-follow
      * lookup that throws when it fails, so an entry that cannot be classified fails the capture instead of
      * being left out as if it were neither a file nor a directory.
      */
@@ -362,7 +363,6 @@ internal object EntityCatalogStorePreOpen {
         if (Files.notExists(importedDir.toPath(), LinkOption.NOFOLLOW_LINKS)) return emptyMap()
         fun list(dir: File) = (dir.listFiles() ?: throw IOException("cannot list ${dir.name}"))
             .map { it to attributes(it.toPath()) }
-            .filterNot { (_, kind) -> kind.isSymbolicLink }
         val entries = list(importedDir)
         val flat = entries.filter { (_, kind) -> kind.isRegularFile }.map { (file, kind) -> Triple(file.name, file, kind) }
         val revisions = entries.filter { (_, kind) -> kind.isDirectory }.flatMap { (id, _) ->
