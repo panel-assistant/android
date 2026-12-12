@@ -79,6 +79,60 @@ internal class ScreenLevelAcrossReplacementTest : PanelRuntimeRig() {
         }
     }
 
+    /** The vendor route's setting, which interposes an automatic off between a bare ON's wake and its level read. */
+    private class InterposingSetting(val backlight: io.panelassistant.android.control.SettingBacklight) : BrightnessSetting {
+        var onPolicyRead: (() -> Unit)? = null
+        override fun read(): Int {
+            val action = onPolicyRead
+            if (action != null && StackWalker.getInstance().walk { frames ->
+                    frames.anyMatch { it.className == io.panelassistant.android.control.ScreenCommandPolicy::class.java.name }
+                }) {
+                onPolicyRead = null
+                action()
+            }
+            return backlight.getCommanded()
+        }
+        override fun write(value: Int): Boolean { backlight.setBrightness(value); return true }
+    }
+
+    private fun vendorRig(store: MemoryPreferences, setting: InterposingSetting, node: io.panelassistant.android.control.FakeVendorScreen): Rig {
+        val rig = rig(sharedPrefs = store, brightnessSetting = setting, screenOff = io.panelassistant.android.device.ScreenOff.VENDOR_RPC)
+        // One panel: the vendor node behind the dispatcher's brightness setting.
+        for ((field, value) in listOf("backlight" to setting.backlight, "vendor" to node)) {
+            io.panelassistant.android.control.ScreenController::class.java.getDeclaredField(field)
+                .apply { isAccessible = true }.set(rig.screen, value)
+        }
+        return rig.also { it.start() }
+    }
+
+    /**
+     * A bare Home Assistant ON overtaken by the vendor route's automatic off, between its wake and its level read,
+     * on a panel whose setting (90) and node (130) differ: the off records 130, and the ON's late reading of the
+     * setting it left behind never replaces it, so the next ON relights at 130 in the same process as after a
+     * replacement. Ported from the review witness ss02-r7-vendor-bare-on-race.
+     */
+    @Test fun aBareOnOvertakenByAnAutomaticOffNeverReplacesTheLevelThatOffRecorded() {
+        for (replaced in listOf(false, true)) {
+            val node = io.panelassistant.android.control.FakeVendorScreen(130, true, true, true, 128)
+            val setting = InterposingSetting(io.panelassistant.android.control.SettingBacklight(node, setting = 90))
+            val store = MemoryPreferences { true }
+            val first = vendorRig(store, setting, node)
+            var second: Rig? = null
+            try {
+                setting.onPolicyRead = { assertNotEquals("automatic off admitted", null, first.screen.sleepAutomatically()) }
+                assertEquals(PanelAssistantCommandResult.Applied, submitNative(first, "screen", CommandValue.Light(true)))
+                assertEquals("replaced=$replaced: the off darkened", 0, node.node)
+                assertEquals("replaced=$replaced: recorded", 130, first.config.displacedScreenOnLevel)
+                val waker = if (replaced) vendorRig(store, setting, node).also { second = it } else first
+                assertEquals(PanelAssistantCommandResult.Applied, submitNative(waker, "screen", CommandValue.Light(true)))
+                assertEquals("replaced=$replaced: relit", 130, node.node)
+            } finally {
+                second?.close()
+                first.close()
+            }
+        }
+    }
+
     private data class Case(
         val name: String,
         val replaced: Boolean,

@@ -433,6 +433,16 @@ class ScreenController(
         if (level > 0) savedLevel = level.coerceIn(1, 255)
     }
 
+    /**
+     * Record the level a bare ON found after its wake, unless an off has overtaken that ON: the off already
+     * recorded the level it darkened from, and a setting read afterwards (the vendor route leaves it at the
+     * pre-off value) is not a newer owner level. Ordered against the off by this controller's lock.
+     */
+    @Synchronized
+    fun noteObservedLevel(level: Int) {
+        if (!intendedOff) noteLevel(level)
+    }
+
     @Synchronized
     fun sleep(): SleepOutcome = sleepInternal(automatic = false)
 
