@@ -148,6 +148,28 @@ class ProfileVaultRecoveryTest {
     }
 
     /** The vault's existing per-profile bound applies to revisions as it did to flat files (256 KiB). */
+    /**
+     * A directory that lists but whose entries cannot be looked up (a read-only directory without search
+     * permission, EACCES per entry): the capture fails rather than leaving them out, so no generation masks the
+     * complete one. Over each level an entry can sit at: a revision inside an id directory, a flat file, the id
+     * directory itself. CaptureMetadataWitness (evidence) drops the permission for real through both writers.
+     */
+    @Test fun anEntryThatCannotBeLookedUpFailsTheCaptureAndTheCompleteGenerationStaysNewest() {
+        File(imported, "custom/aa.yaml").apply { parentFile!!.mkdirs(); writeText("kept") }
+        File(imported, "flat.yaml").writeText("flat")
+        assertTrue(EntityCatalogStorePreOpen.vaultGeneration(directory, listOf(row), 1000L) != null)
+        val complete = requireNotNull(ConfigVault.newestValid(vaultDir)).profiles
+        assertEquals(setOf("custom/aa.yaml", "flat.yaml"), complete.keys)
+        for (unreadable in listOf(File(imported, "custom/aa.yaml"), File(imported, "flat.yaml"), File(imported, "custom"))) {
+            val lookup: (java.nio.file.Path) -> java.nio.file.attribute.BasicFileAttributes = { path ->
+                if (path == unreadable.toPath()) throw java.nio.file.AccessDeniedException(path.toString())
+                Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes::class.java, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+            }
+            assertEquals(unreadable.name, null, EntityCatalogStorePreOpen.vaultGeneration(directory, listOf(row), 2000L, lookup))
+            assertEquals(unreadable.name, complete, requireNotNull(ConfigVault.newestValid(vaultDir)).profiles)
+        }
+    }
+
     @Test fun aRevisionAboveTheVaultBoundStaysOutOfTheCapture() {
         File(imported, "custom/big.yaml").apply { parentFile!!.mkdirs(); writeText("x".repeat(256 * 1024 + 1)) }
         File(imported, "custom/small.yaml").writeText("small")

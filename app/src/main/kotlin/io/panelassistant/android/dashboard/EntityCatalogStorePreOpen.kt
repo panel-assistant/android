@@ -5,6 +5,8 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.LinkOption
 import io.panelassistant.android.device.profile.FileProfileRevisionPersistence
 import io.panelassistant.android.device.profile.ProfileRevisionPersistence
@@ -328,8 +330,13 @@ internal object EntityCatalogStorePreOpen {
      * Writes one vault generation of [rows] with the imported profiles. A profile read that fails writes
      * none: a generation without the profiles would become the newest and mask a complete one.
      */
-    internal fun vaultGeneration(filesDir: File, rows: List<ConfigVault.StateRow>, now: Long): File? {
-        val profiles = runCatching { owedProfiles(filesDir) + vaultedProfiles(filesDir) }
+    internal fun vaultGeneration(
+        filesDir: File,
+        rows: List<ConfigVault.StateRow>,
+        now: Long,
+        attributes: (Path) -> BasicFileAttributes = ::profileEntryKind,
+    ): File? {
+        val profiles = runCatching { owedProfiles(filesDir) + vaultedProfiles(filesDir, attributes) }
             .onFailure { retainDatabaseFailure("database-vault-profiles", it) }
             .getOrElse { return null }
         return ConfigVault.write(File(filesDir, ConfigVault.VAULT_DIRECTORY), ConfigVault.Export(rows, profiles), now)
@@ -343,22 +350,32 @@ internal object EntityCatalogStorePreOpen {
      * a bare file name for a flat file an older build left there. A directory that exists but cannot be
      * listed, a lookup that cannot tell whether it exists, or a profile that cannot be read, throws: a partial
      * map must never be verified as the backup.
-     * Links are not followed; nothing the registry writes is one.
+     * Links are not followed; nothing the registry writes is one. Every entry is classified by a no-follow
+     * lookup that throws when it fails, so an entry that cannot be classified fails the capture instead of
+     * being left out as if it were neither a file nor a directory.
      */
-    internal fun vaultedProfiles(filesDir: File): Map<String, String> {
+    internal fun vaultedProfiles(
+        filesDir: File,
+        attributes: (Path) -> BasicFileAttributes = ::profileEntryKind,
+    ): Map<String, String> {
         val importedDir = File(filesDir, IMPORTED_PROFILE_DIRECTORY)
         if (Files.notExists(importedDir.toPath(), LinkOption.NOFOLLOW_LINKS)) return emptyMap()
         fun list(dir: File) = (dir.listFiles() ?: throw IOException("cannot list ${dir.name}"))
-            .filterNot { Files.isSymbolicLink(it.toPath()) }
+            .map { it to attributes(it.toPath()) }
+            .filterNot { (_, kind) -> kind.isSymbolicLink }
         val entries = list(importedDir)
-        val flat = entries.filter { it.isFile }.map { it.name to it }
-        val revisions = entries.filter { it.isDirectory }.flatMap { id ->
-            list(id).filter { it.isFile && it.extension == "yaml" }.map { "${id.name}/${it.name}" to it }
+        val flat = entries.filter { (_, kind) -> kind.isRegularFile }.map { (file, kind) -> Triple(file.name, file, kind) }
+        val revisions = entries.filter { (_, kind) -> kind.isDirectory }.flatMap { (id, _) ->
+            list(id).filter { (file, kind) -> kind.isRegularFile && file.extension == "yaml" }
+                .map { (file, kind) -> Triple("${id.name}/${file.name}", file, kind) }
         }
         return (flat + revisions)
-            .filter { (name, file) -> vaultedName(name) && file.length() <= MAX_VAULTED_PROFILE_BYTES }
-            .associate { (name, file) -> name to file.readText() }
+            .filter { (name, _, kind) -> vaultedName(name) && kind.size() <= MAX_VAULTED_PROFILE_BYTES }
+            .associate { (name, file, _) -> name to file.readText() }
     }
+
+    private fun profileEntryKind(path: Path): BasicFileAttributes =
+        Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
 
     /** One or two plain path segments, none hidden (staging files are): nothing a restore could resolve
      *  outside the imported directory. */
