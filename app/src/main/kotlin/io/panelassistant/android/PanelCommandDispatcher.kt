@@ -970,17 +970,15 @@ internal class PanelCommandDispatcher(
             core.reconcile("navigate")
             return
         }
-        if (path == config.lastNavigate) {
-            // Already on this path — the deeplink is a no-op, so reload the dashboard instead.
-            system.reloadDashboard(config.dashboardPackage)
-        } else {
-            val companion = system.resolveDashboard(config.dashboardPackage)
-                .takeIf { RendererResolver.companionHomeRoute(it, config.homeDashboard) != null }
-            if (companion != null) navigate.navigate("homeassistant://navigate$path", companion)
-            else navigate.navigate("homeassistant://navigate$path")
-            config.lastNavigate = path
-            core.reconcile("navigate")
-        }
+        // A repeated path sends its deep link again, as the built-in branch does: the owner may have moved
+        // by touch since. Reloading instead force-stops Companion, which reopens its home, not the target.
+        val companion = system.resolveDashboard(config.dashboardPackage)
+            .takeIf { RendererResolver.companionHomeRoute(it, config.homeDashboard) != null }
+        val delivered = if (companion != null) navigate.navigate("homeassistant://navigate$path", companion)
+        else navigate.navigate("homeassistant://navigate$path")
+        check(delivered) { "navigate to $path reached no dashboard" }
+        config.lastNavigate = path
+        core.reconcile("navigate")
     }
 
     /** Reduce any posted value to a leading-slash local path: drop `scheme://` and the `host:port`
