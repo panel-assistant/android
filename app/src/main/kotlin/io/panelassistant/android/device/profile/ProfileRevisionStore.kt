@@ -37,6 +37,21 @@ internal object FileProfileRevisionPersistence : ProfileRevisionPersistence {
     }
 }
 
+/** Creates each missing directory down to [directory], syncing its parent after each one so the new entry
+ *  survives an interruption. */
+internal fun createDirectoriesDurably(directory: File, persistence: ProfileRevisionPersistence): Boolean {
+    if (directory.isDirectory) return true
+    val missing = generateSequence(directory) { it.parentFile }
+        .takeWhile { !it.exists() }
+        .toList()
+    missing.asReversed().forEach { candidate ->
+        val parent = candidate.parentFile ?: return false
+        if (!persistence.createDirectory(candidate)) return false
+        persistence.syncDirectory(parent)
+    }
+    return directory.isDirectory
+}
+
 /**
  * The on-disk home of immutable profile revisions: imported revisions under `device-profiles/imported/<id>/<sha256>.yaml`
  * and retained bundled rollback snapshots under `device-profiles/rollback/`. It owns the layout and the
@@ -118,18 +133,7 @@ internal class ProfileRevisionStore(
         true
     }.getOrDefault(false)
 
-    private fun createDirectoriesDurably(directory: File): Boolean {
-        if (directory.isDirectory) return true
-        val missing = generateSequence(directory) { it.parentFile }
-            .takeWhile { !it.exists() }
-            .toList()
-        missing.asReversed().forEach { candidate ->
-            val parent = candidate.parentFile ?: return false
-            if (!revisionPersistence.createDirectory(candidate)) return false
-            revisionPersistence.syncDirectory(parent)
-        }
-        return directory.isDirectory
-    }
+    private fun createDirectoriesDurably(directory: File): Boolean = createDirectoriesDurably(directory, revisionPersistence)
 
     fun deleteImmutable(file: File): Boolean = runCatching {
         val parent = file.parentFile ?: error("revision has no parent directory")

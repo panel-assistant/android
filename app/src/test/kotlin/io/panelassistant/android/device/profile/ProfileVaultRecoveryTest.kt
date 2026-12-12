@@ -169,4 +169,71 @@ class ProfileVaultRecoveryTest {
         assertFalse(File(directory, "device-profiles/escaped.yaml").exists())
         assertFalse(File(directory, "escaped2.yaml").exists())
     }
+
+    private fun importAndPin(): ProfileRef {
+        val first = registry()
+        val raw = ProfileYaml.serialize(testProfileDocument(facts = facts))
+        val preview = first.preview(raw)
+        assertTrue(first.importProfile(raw, preview.previewToken!!) is ProfileMutation.Success)
+        val ref = preview.summary!!.ref
+        assertTrue(first.select(ProfileSelection.Pinned(ref), first.status().catalogRevision) is ProfileMutation.Success)
+        return ref
+    }
+
+    /** The database's own open runs this retry; ConfigVaultRecoveryTest (on device) reopens the real one. */
+    @Test fun aProfileTheRestoreOwedIsPutBackByTheNextOpenAndThePinResolves() {
+        val ref = importAndPin()
+        verifiedCapture()
+        assertTrue(imported.deleteRecursively())
+        val vaulted = requireNotNull(ConfigVault.newestValid(vaultDir)).profiles
+        assertTrue(EntityCatalogStorePreOpen.markProfileRestorePending(directory, vaulted.keys))
+        val blocker = File(imported, ref.id).apply { parentFile!!.mkdirs(); writeText("in the way") }
+        assertEquals(vaulted.keys.toList(), EntityCatalogStorePreOpen.restoreVaultedProfiles(directory, vaulted))
+
+        EntityCatalogStorePreOpen.retryPendingProfileRestore(directory)
+        assertTrue("still owed while the name is blocked", EntityCatalogStorePreOpen.profileRestorePending(directory))
+        assertEquals("no generation is written while profiles are owed", null, EntityCatalogStorePreOpen.vaultGeneration(directory, listOf(row), 3000L))
+
+        assertTrue(blocker.delete())
+        EntityCatalogStorePreOpen.retryPendingProfileRestore(directory)
+        assertFalse(EntityCatalogStorePreOpen.profileRestorePending(directory))
+        val recovered = registry().resolveForStartup()
+        assertEquals("the reopened panel starts on its pin: ${recovered.issues}", ref, recovered.summary.ref)
+        assertTrue("captures resume", EntityCatalogStorePreOpen.vaultGeneration(directory, listOf(row), 4000L) != null)
+    }
+
+    @Test fun aLookupThatCannotTellWhetherProfilesExistWritesNoGeneration() {
+        // A link to itself: the imported directory can be neither found nor ruled out.
+        val profiles = File(directory, "device-profiles")
+        Files.createSymbolicLink(profiles.toPath(), profiles.toPath())
+        assertTrue(runCatching { EntityCatalogStorePreOpen.vaultedProfiles(directory) }.exceptionOrNull() is IOException)
+        assertEquals(null, EntityCatalogStorePreOpen.vaultGeneration(directory, listOf(row), 1000L))
+        assertEquals(null, ConfigVault.newestValid(vaultDir))
+    }
+
+    @Test fun aRestoreCreatesNothingThroughALinkedAncestor() {
+        val outside = File(directory, "outside").apply { mkdirs() }
+        Files.createSymbolicLink(File(directory, "device-profiles").toPath(), outside.toPath())
+        assertEquals(
+            listOf("custom/aa.yaml"),
+            EntityCatalogStorePreOpen.restoreVaultedProfiles(directory, mapOf("custom/aa.yaml" to "vaulted")),
+        )
+        assertEquals("nothing was created outside", emptyList<String>(), outside.list().orEmpty().toList())
+    }
+
+    private class Recording : ProfileRevisionPersistence by FileProfileRevisionPersistence {
+        val created = mutableListOf<File>()
+        val synced = mutableListOf<File>()
+        override fun createDirectory(directory: File) = FileProfileRevisionPersistence.createDirectory(directory).also { created += directory }
+        override fun syncDirectory(directory: File) { FileProfileRevisionPersistence.syncDirectory(directory); synced += directory }
+    }
+
+    @Test fun eachDirectoryARestoreCreatesIsSyncedIntoItsParent() {
+        val recording = Recording()
+        assertEquals(emptyList<String>(), EntityCatalogStorePreOpen.restoreVaultedProfiles(directory, mapOf("custom/aa.yaml" to "vaulted"), recording))
+        val idDir = File(imported, "custom")
+        assertEquals(listOf(File(directory, "device-profiles"), imported, idDir), recording.created)
+        for (created in recording.created) assertTrue("${created.name}'s entry synced", created.parentFile in recording.synced)
+        assertTrue("the profile's entry synced", idDir in recording.synced)
+    }
 }

@@ -5,8 +5,10 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import io.panelassistant.android.device.profile.FileProfileRevisionPersistence
 import io.panelassistant.android.device.profile.ProfileRevisionPersistence
+import io.panelassistant.android.device.profile.createDirectoriesDurably
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import io.panelassistant.android.persistence.ConfigVault
@@ -225,6 +227,9 @@ internal object EntityCatalogStorePreOpen {
     /** A profile is a small YAML document; anything larger is not one and is not worth vaulting. */
     private const val MAX_VAULTED_PROFILE_BYTES = 256L * 1024
 
+    /** Beside the generations; [ConfigVault] reads only its own `config-*.vault` names. */
+    private const val PROFILE_RESTORE_PENDING = "profile-restore-pending"
+
     // ---- Schema downgrade safety net (Tier-2). See reconcilePreOpen() below. ----
     internal val DATABASE_RESTORE_OPEN_LEASE = DatabaseRestoreOpenLease()
 
@@ -324,6 +329,8 @@ internal object EntityCatalogStorePreOpen {
      * none: a generation without the profiles would become the newest and mask a complete one.
      */
     internal fun vaultGeneration(filesDir: File, rows: List<ConfigVault.StateRow>, now: Long): File? {
+        // While a restore still owes profiles, the newest generation is the one that holds them.
+        if (profileRestorePending(filesDir)) return null
         val profiles = runCatching { vaultedProfiles(filesDir) }
             .onFailure { retainDatabaseFailure("database-vault-profiles", it) }
             .getOrElse { return null }
@@ -336,12 +343,14 @@ internal object EntityCatalogStorePreOpen {
     /**
      * Keyed by path under the imported directory: `<id>/<revision>.yaml` as the registry writes revisions, and
      * a bare file name for a flat file an older build left there. A directory that exists but cannot be
-     * listed, or a profile that cannot be read, throws: a partial map must never be verified as the backup.
+     * listed, a lookup that cannot tell whether it exists, or a profile that cannot be read, throws: a partial
+     * map must never be verified as the backup.
      * Links are not followed; nothing the registry writes is one.
      */
     internal fun vaultedProfiles(filesDir: File): Map<String, String> {
         val importedDir = File(filesDir, IMPORTED_PROFILE_DIRECTORY)
-        if (!importedDir.exists()) return emptyMap()
+        if (Files.notExists(importedDir.toPath(), LinkOption.NOFOLLOW_LINKS)) return emptyMap()
+        if (!Files.exists(importedDir.toPath(), LinkOption.NOFOLLOW_LINKS)) throw IOException("cannot look up ${importedDir.name}")
         fun list(dir: File) = (dir.listFiles() ?: throw IOException("cannot list ${dir.name}"))
             .filterNot { Files.isSymbolicLink(it.toPath()) }
         val entries = list(importedDir)
@@ -365,8 +374,9 @@ internal object EntityCatalogStorePreOpen {
      * Puts vaulted profiles back where nothing occupies the name; an existing profile is always more current.
      * Each is staged and synced beside its destination, then linked into place, which fails rather than
      * replaces when the name is taken, so an interrupted restore leaves no torn profile to block the next.
-     * The destination's directory must really be the imported directory or one of its own subdirectories.
-     * Returns the names it could not restore.
+     * The destination's directory must really be the imported directory or one of its own subdirectories:
+     * every level from the files directory down is checked before anything is created, and each directory it
+     * creates is synced into its parent. Returns the names it could not restore.
      */
     internal fun restoreVaultedProfiles(
         filesDir: File,
@@ -388,9 +398,16 @@ internal object EntityCatalogStorePreOpen {
         if (!vaultedName(name)) return false
         val destination = File(importedDir, name)
         val parent = destination.parentFile ?: return false
-        if (!parent.isDirectory && !parent.mkdirs()) return false
+        val filesDir = importedDir.parentFile?.parentFile ?: return false
+        // Each level that exists must be a directory, not a link; the first missing one ends the walk.
+        for (level in generateSequence(parent) { it.parentFile }.takeWhile { it != filesDir }.toList().asReversed()) {
+            val path = level.toPath()
+            if (Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) break
+            if (!Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) return false
+        }
+        if (!createDirectoriesDurably(parent, persistence)) return false
         val root = importedDir.toPath().toRealPath()
-        val filesRoot = importedDir.parentFile?.parentFile?.toPath()?.toRealPath() ?: return false
+        val filesRoot = filesDir.toPath().toRealPath()
         if (!root.startsWith(filesRoot)) return false
         val expectedParent = if (parent == importedDir) root else root.resolve(parent.name)
         if (parent.toPath().toRealPath() != expectedParent) return false
@@ -428,6 +445,11 @@ internal object EntityCatalogStorePreOpen {
             val export = ConfigVault.newestValid(vaultDir) ?: return
             if (countRows(db, "app_state") != 0) return
 
+            // Recorded before the rows commit: once they do, this database is never created again, so the
+            // record is what makes a later open retry profiles this restore could not put back.
+            if (export.profiles.isNotEmpty() && !markProfileRestorePending(context.filesDir, export.profiles.keys)) {
+                retainDatabaseFailure("database-vault-profile-pending", IOException("pending profile restore not recorded"))
+            }
             db.beginTransaction()
             try {
                 db.execSQL(
@@ -457,9 +479,68 @@ internal object EntityCatalogStorePreOpen {
             val unrestored = restoreVaultedProfiles(context.filesDir, export.profiles)
             if (unrestored.isNotEmpty()) {
                 retainDatabaseFailure("database-vault-profile-restore", IOException("${unrestored.size} profile(s) not restored"))
+            } else {
+                clearProfileRestorePending(context.filesDir)
             }
             lastConfigRestore = ConfigRestore(export.rows.size, export.profiles.size - unrestored.size)
         }.onFailure { retainDatabaseFailure("database-vault-restore", it) }
+    }
+
+    private fun pendingProfileRestore(filesDir: File) =
+        File(File(filesDir, ConfigVault.VAULT_DIRECTORY), PROFILE_RESTORE_PENDING)
+
+    /** A vault restore still owes profiles to the imported directory. */
+    internal fun profileRestorePending(filesDir: File): Boolean = pendingProfileRestore(filesDir).exists()
+
+    internal fun markProfileRestorePending(
+        filesDir: File,
+        names: Collection<String>,
+        persistence: ProfileRevisionPersistence = FileProfileRevisionPersistence,
+    ): Boolean = runCatching {
+        val marker = pendingProfileRestore(filesDir)
+        val parent = marker.parentFile ?: return false
+        if (!createDirectoriesDurably(parent, persistence)) return false
+        val staging = File(parent, ".${marker.name}.${System.nanoTime()}.tmp")
+        try {
+            persistence.writeAndSync(staging, names.joinToString("\n").toByteArray(Charsets.UTF_8))
+            if (!persistence.atomicRename(staging, marker)) return false
+            persistence.syncDirectory(parent)
+        } finally {
+            if (staging.exists()) persistence.delete(staging)
+        }
+        true
+    }.getOrDefault(false)
+
+    private fun clearProfileRestorePending(filesDir: File, persistence: ProfileRevisionPersistence = FileProfileRevisionPersistence) {
+        val marker = pendingProfileRestore(filesDir)
+        if (marker.exists() && persistence.delete(marker)) marker.parentFile?.let(persistence::syncDirectory)
+    }
+
+    /**
+     * Called on every open: puts back the profiles a vault restore recorded as owed and could not restore then,
+     * from the generation it restored (no capture writes a newer one while the record stands). Names the
+     * generation no longer holds cannot be restored and are given up, with the failure retained.
+     */
+    internal fun retryPendingProfileRestore(
+        filesDir: File,
+        persistence: ProfileRevisionPersistence = FileProfileRevisionPersistence,
+    ) {
+        runCatching {
+            val marker = pendingProfileRestore(filesDir)
+            if (!marker.isFile) return
+            val names = marker.readLines().filter { it.isNotEmpty() }.toSet()
+            val vaulted = ConfigVault.newestValid(File(filesDir, ConfigVault.VAULT_DIRECTORY))?.profiles.orEmpty()
+            val owed = vaulted.filterKeys { it in names }
+            if (owed.size < names.size) {
+                retainDatabaseFailure("database-vault-profile-restore", IOException("${names.size - owed.size} owed profile(s) not in the vault"))
+            }
+            val unrestored = restoreVaultedProfiles(filesDir, owed, persistence)
+            if (unrestored.isEmpty()) {
+                clearProfileRestorePending(filesDir, persistence)
+            } else {
+                retainDatabaseFailure("database-vault-profile-restore", IOException("${unrestored.size} profile(s) not restored"))
+            }
+        }.onFailure { retainDatabaseFailure("database-vault-profile-restore", it) }
     }
 
     private fun countRows(db: SQLiteDatabase, table: String): Int =

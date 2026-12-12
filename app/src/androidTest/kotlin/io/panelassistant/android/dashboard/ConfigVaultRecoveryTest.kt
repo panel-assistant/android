@@ -9,6 +9,7 @@ import io.panelassistant.android.persistence.ConfigVault
 import java.io.File
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -56,6 +57,49 @@ class ConfigVaultRecoveryTest {
             "id: community.custom",
             File(importedDir, "community.custom/abc.yaml").readText(),
         )
+    }
+
+    /** A profile the restore could not write while the database was created is put back by the next open. */
+    @Test fun aProfileTheRestoreCouldNotWriteIsRestoredWhenTheDatabaseIsReopened() {
+        seedConfiguredPanel()
+        HistoricalCatalogFixture.removeDatabase(context)
+        assertTrue(File(importedDir, "community.custom").deleteRecursively())
+        val blocker = File(importedDir, "community.custom").apply { writeText("in the way") }
+
+        EntityCatalogStore(context).use { store ->
+            assertEquals(
+                "https://ha.example.test",
+                scalar(store.writableDatabase, "SELECT value_text FROM app_state WHERE namespace='config' AND state_key='ha_url'"),
+            )
+            assertFalse("no backup verifies while a profile is owed", store.writeVerifiedConfigurationBackup())
+        }
+        assertTrue(blocker.delete())
+
+        EntityCatalogStore(context).use { it.writableDatabase }
+        assertEquals("id: community.custom", File(importedDir, "community.custom/abc.yaml").readText())
+        EntityCatalogStore(context).use { assertTrue("backups resume", it.writeVerifiedConfigurationBackup()) }
+    }
+
+    /** Rows that change while the backup reads the profile files are not verified as one capture. */
+    @Test fun aBackupWhoseRowsChangeWhileItReadsTheProfilesIsRefused() {
+        seedConfiguredPanel()
+        EntityCatalogStore(context).use { store ->
+            assertTrue("control", store.writeVerifiedConfigurationBackup(3000L) { EntityCatalogStorePreOpen.vaultedProfiles(context) })
+            val changed = store.writeVerifiedConfigurationBackup(4000L) {
+                store.writableDatabase.execSQL("UPDATE app_state SET value_text='https://other.example.test' WHERE state_key='ha_url'")
+                EntityCatalogStorePreOpen.vaultedProfiles(context)
+            }
+            assertFalse(changed)
+        }
+    }
+
+    /** A lookup that cannot tell whether the profiles exist fails the backup rather than verifying none. */
+    @Test fun aBackupThatCannotLookUpTheProfilesIsRefused() {
+        seedConfiguredPanel()
+        val profiles = File(context.filesDir, "device-profiles")
+        assertTrue(profiles.deleteRecursively())
+        java.nio.file.Files.createSymbolicLink(profiles.toPath(), profiles.toPath())
+        EntityCatalogStore(context).use { assertFalse(it.writeVerifiedConfigurationBackup()) }
     }
 
     /** Restoring over live configuration is the dangerous direction; a populated store is left alone. */
