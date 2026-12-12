@@ -45,12 +45,17 @@ interface DisplacedScreenTimeout {
 
     /** The `STAY_ON_WHILE_PLUGGED_IN` mask the route cleared for the sleep; -1 when none. */
     var displacedStayOnMask: Int
+
+    /** The on level a brightness off displaced, for the next wake; -1 when none recorded. Durable, so a
+     *  process that replaces one which left the backlight at zero relights at the owner's level. */
+    var displacedOnLevel: Int
 }
 
 /** Process-local [DisplacedScreenTimeout] for tests and callers with no durable store. */
 class InMemoryDisplacedScreenTimeout(
     override var displacedMs: Int = -1,
     override var displacedStayOnMask: Int = -1,
+    override var displacedOnLevel: Int = -1,
 ) : DisplacedScreenTimeout
 
 /** The durable store: shared by the screen-off route and prevent-idle-dim, which must agree on it. */
@@ -62,6 +67,10 @@ class ConfigDisplacedScreenTimeout(private val config: io.panelassistant.android
     override var displacedStayOnMask: Int
         get() = config.displacedStayOnWhilePluggedIn
         set(v) { config.displacedStayOnWhilePluggedIn = v }
+
+    override var displacedOnLevel: Int
+        get() = config.displacedScreenOnLevel
+        set(v) { config.displacedScreenOnLevel = v }
 }
 
 /**
@@ -151,8 +160,14 @@ class ScreenController(
         restoreDisplacedTimeout()
     }
 
-    // Last known "on" level, used by the brightness fallback. Survives an off/on cycle.
-    @Volatile private var savedLevel = DEFAULT_ON
+    // Last known "on" level, used by the brightness fallback. Survives an off/on cycle, and a process
+    // replacement through the durable store: a new process otherwise relit a dark panel at DEFAULT_ON.
+    @Volatile private var savedLevel = displacedTimeout.displacedOnLevel.takeIf { it in 1..255 } ?: DEFAULT_ON
+        set(value) {
+            if (field == value) return
+            field = value
+            displacedTimeout.displacedOnLevel = value
+        }
 
     /** Invoked after a LOCAL touch-wake. A non-null epoch proves that this exact physical tap woke the
      * automatic OFF generation; null means it woke a manual OFF and must never train auto-sleep. */
