@@ -154,6 +154,10 @@ class BrightnessController internal constructor(
         // Read before the write: once Android has the new value its ramp may already have moved the node.
         val settingBefore = if (scale.firmwareDrivesNode) setting.read() else null
         val nodeBefore = if (scale.firmwareDrivesNode) hardwareWriter.read() else null
+        // Claim the value before Android has it: the observer can run on the main looper before this write
+        // returns, and an unclaimed value there reads as an Android change and starts a manual preference.
+        val claimedAtMs = SystemClock.elapsedRealtime()
+        writeAttribution.record(v, claimedAtMs)
         val settingWritten = try {
             setting.write(v).also { written -> if (written) Log.d(TAG, "brightness setting -> $v (level $level)") }
         } catch (e: SecurityException) {
@@ -163,7 +167,9 @@ class BrightnessController internal constructor(
         if (settingWritten) {
             // Only a write Android accepted may claim the setting; a failed one leaves the last owner.
             scale.recordOwned(level, v)
-            writeAttribution.record(v, SystemClock.elapsedRealtime())
+        } else {
+            // Android stored nothing, so a change to this value now is someone else's.
+            writeAttribution.consume(v, claimedAtMs)
         }
         // Where the firmware drives the node from the setting, a change that moves Android's target on a lit
         // node is its to apply: a node write would jump ahead of Android's ramp and the ramp would pull it
