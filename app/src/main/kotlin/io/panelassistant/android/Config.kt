@@ -1168,6 +1168,8 @@ class Config private constructor(
             .putString("dashboard_entity_applied_instance", state.appliedOwner)
             .putString("dashboard_entity_overrides", state.overrides)
             .putString("dashboard_entity_override_instance", state.overrideOwner)
+            // A restore replaces the operator's entries wholesale; nothing held from before it may return.
+            .remove(DASHBOARD_ENTITY_HELD_OVERRIDES_KEY)
             .putBoolean(DASHBOARD_ENTITY_INITIAL_ACTIVATION_PENDING_KEY, state.initialActivationPending)
             .putString(SERVED_FILTER_AUTHORITY_KEY, state.servedAuthority)
             .putString(SERVED_FILTER_INSTANCE_KEY, state.servedInstance)

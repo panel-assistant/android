@@ -294,12 +294,24 @@ fun Config.adoptDashboardEntityInstance(
             // edit. Match on the instance component alone, and keep the owner's own path so the
             // record still says where the intent was captured.
             val overrideOwner = prefs.getString("dashboard_entity_override_instance", "").orEmpty()
-            if (overrideOwner.isBlank() || overrideOwner == legacyKey ||
+            val adoptsOverrides = overrideOwner.isBlank() || overrideOwner == legacyKey ||
                 dashboardEntityInstanceOf(overrideOwner) == legacyKey
-            ) {
+            if (adoptsOverrides) {
                 val capturedPath = dashboardEntityPathOf(overrideOwner).ifBlank { normalizedPath }
                 putString("dashboard_entity_override_instance",
                     dashboardEntityTargetKey(stableKey, capturedPath))
+            }
+            // This instance's entries that an edit made before identification held aside come back, under
+            // the edits made since.
+            val held = prefs.getString(DASHBOARD_ENTITY_HELD_OVERRIDES_KEY, "").orEmpty()
+            if (dashboardEntityInstanceOf(held.substringBefore('\n')) == stableKey &&
+                (adoptsOverrides || dashboardEntityInstanceOf(overrideOwner) == stableKey)
+            ) {
+                putString("dashboard_entity_overrides", encodeDashboardEntityOverrides(
+                    decodeDashboardEntityOverrides(held.substringAfter('\n', "")) +
+                        decodeDashboardEntityOverrides(stringPref("dashboard_entity_overrides")),
+                ))
+                remove(DASHBOARD_ENTITY_HELD_OVERRIDES_KEY)
             }
         }
     }
@@ -434,20 +446,41 @@ internal val Config.dashboardEntityInitialActivationPending: Boolean
 /** Backup-safe expert overrides; the derived catalog and metrics remain rebuildable SQLite state. */
 val Config.dashboardEntityOverrides: Map<String, String>
     get() = if (!entityStateOwnedByInstance("dashboard_entity_override_instance")) emptyMap() else
-        stringPref("dashboard_entity_overrides").lineSequence().mapNotNull { line ->
-        val marker = line.firstOrNull() ?: return@mapNotNull null
-        val id = line.drop(1).trim().takeIf { it.isNotEmpty() } ?: return@mapNotNull null
-        when (marker) { '+' -> id to "pinned"; '-' -> id to "forced_exclude"; else -> null }
-    }.toMap()
+        decodeDashboardEntityOverrides(stringPref("dashboard_entity_overrides"))
+
+private fun decodeDashboardEntityOverrides(raw: String): Map<String, String> = raw.lineSequence().mapNotNull { line ->
+    val marker = line.firstOrNull() ?: return@mapNotNull null
+    val id = line.drop(1).trim().takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+    when (marker) { '+' -> id to "pinned"; '-' -> id to "forced_exclude"; else -> null }
+}.toMap()
+
+private fun encodeDashboardEntityOverrides(values: Map<String, String>): String = values.toSortedMap().mapNotNull { (id, value) ->
+    when (value) { "pinned" -> "+$id"; "forced_exclude" -> "-$id"; else -> null }
+}.joinToString("\n")
+
+/**
+ * Pins and exclusions that a replacement found owned by an instance the panel could not yet see: the owner
+ * key on the first line, the entries after it. An address change hides an instance's entries until the
+ * panel identifies that Home Assistant again; they are the operator's work, so a replacement made in
+ * between holds them here instead of overwriting them, and [adoptDashboardEntityInstance] returns them.
+ */
+internal const val DASHBOARD_ENTITY_HELD_OVERRIDES_KEY = "dashboard_entity_overrides_held"
+
+private fun Config.stageDashboardEntityOverrideReplacement(editor: SharedPreferences.Editor, encoded: String, owner: String) {
+    val raw = stringPref("dashboard_entity_overrides")
+    val rawOwner = prefs.getString("dashboard_entity_override_instance", "").orEmpty()
+    if (raw.isNotBlank() && rawOwner.isNotBlank() && !entityStateOwnedByInstance("dashboard_entity_override_instance")) {
+        editor.putString(DASHBOARD_ENTITY_HELD_OVERRIDES_KEY, "$rawOwner\n$raw")
+    }
+    editor.putString("dashboard_entity_overrides", encoded)
+    editor.putString("dashboard_entity_override_instance", owner)
+}
 
 fun Config.setDashboardEntityOverrides(values: Map<String, String>): Boolean = synchronized(CONFIG_LOCK) {
     if (localEntityFilterWritesBlocked) return false
-    val encoded = values.toSortedMap().mapNotNull { (id, value) ->
-        when (value) { "pinned" -> "+$id"; "forced_exclude" -> "-$id"; else -> null }
-    }.joinToString("\n")
+    val encoded = encodeDashboardEntityOverrides(values)
     return applyBatch { edit {
-        putString("dashboard_entity_overrides", encoded)
-        putString("dashboard_entity_override_instance", dashboardEntityTargetKey)
+        stageDashboardEntityOverrideReplacement(this, encoded, dashboardEntityTargetKey)
     } }
 }
 
@@ -497,8 +530,7 @@ fun Config.commitDashboardEntityEvidenceReset(clearFilter: Boolean): Boolean = s
     val target = dashboardEntityTargetKey
     if (target.isBlank()) return false
     return applyBatch { edit {
-        putString("dashboard_entity_overrides", "")
-        putString("dashboard_entity_override_instance", target)
+        stageDashboardEntityOverrideReplacement(this, "", target)
         putBoolean("dashboard_entity_learning_applied", false)
         putString("dashboard_entity_applied_instance", target)
         remove(DASHBOARD_ENTITY_INITIAL_ACTIVATION_PENDING_KEY)
