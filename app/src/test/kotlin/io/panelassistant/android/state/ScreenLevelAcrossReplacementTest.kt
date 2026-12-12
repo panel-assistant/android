@@ -182,7 +182,7 @@ internal class ScreenLevelAcrossReplacementTest : PanelRuntimeRig() {
 
     /** A vendor rig whose effective level comes through the production BLREAD fallback, unreadable on demand. */
     private fun vendorBlreadRig(
-        store: MemoryPreferences,
+        store: android.content.SharedPreferences,
         setting: BrightnessSetting,
         node: io.panelassistant.android.control.FakeVendorScreen,
         tap: FakeWakeTap,
@@ -247,6 +247,76 @@ internal class ScreenLevelAcrossReplacementTest : PanelRuntimeRig() {
             } finally {
                 second?.close()
                 first.close()
+            }
+        }
+    }
+
+    /** The production persistence under the preferences facade, refusing one write when told. */
+    private class RefusingPersistence : io.panelassistant.android.persistence.StateNamespacePersistence {
+        val disk = HashMap<String, Any>()
+        var refuseNext = false
+        var failures = 0
+        private fun refuses() = refuseNext.also { if (it) { refuseNext = false; failures++ } }
+        @Synchronized override fun initialize(): Map<String, Any> = HashMap(disk)
+        @Synchronized override fun persist(mutation: io.panelassistant.android.persistence.StateMutation): Boolean {
+            if (refuses()) return false
+            if (mutation.clear) disk.clear()
+            mutation.changes.forEach { (key, value) -> if (value == null) disk.remove(key) else disk[key] = value }
+            return true
+        }
+        @Synchronized override fun replace(snapshot: Map<String, Any>): Boolean {
+            if (refuses()) return false
+            disk.clear(); disk.putAll(snapshot); return true
+        }
+    }
+
+    /**
+     * The refused repeat's record never reaches disk, even when an unrelated Config write follows it, through the
+     * production preferences facade: on a node (130) that differs from the setting (90), the earlier off's 130 is
+     * what a tap, a same-process ON and a replacement ON all relight at, with the node readable or not.
+     * Ported from the review witness VendorRepeatDurabilityReview.
+     */
+    @Test fun aRefusedRepeatRecordNeverReachesDiskThroughALaterUnrelatedWrite() {
+        for (readable in listOf(true, false)) for (unrelatedWrite in listOf(false, true)) for (wake in RepeatWake.values()) {
+            val case = "readable=$readable unrelatedWrite=$unrelatedWrite wake=$wake"
+            val node = io.panelassistant.android.control.FakeVendorScreen(130, true, true, true, 128)
+            val backlight = io.panelassistant.android.control.SettingBacklight(node, setting = 90)
+            val setting = object : BrightnessSetting {
+                override fun read() = backlight.getCommanded()
+                override fun write(value: Int): Boolean { backlight.setBrightness(value); return true }
+            }
+            val tap = FakeWakeTap()
+            val persistence = RefusingPersistence()
+            val writers = listOf(java.util.concurrent.Executors.newSingleThreadExecutor(), java.util.concurrent.Executors.newSingleThreadExecutor())
+            val store = io.panelassistant.android.persistence.SqliteStatePreferences(persistence, writers[0])
+            val first = vendorBlreadRig(store, setting, node, tap)
+            var second: Rig? = null
+            try {
+                refreshEffectiveRead(first)
+                assertEquals(case, PanelAssistantCommandResult.Applied, submitNative(first, "screen", CommandValue.Light(false)))
+                assertEquals("$case: first record", 130, first.config.displacedScreenOnLevel)
+                node.readable = readable
+                refreshEffectiveRead(first)
+                persistence.refuseNext = true
+                assertNotEquals(case, PanelAssistantCommandResult.Applied, submitNative(first, "screen", CommandValue.Light(false)))
+                assertEquals("$case: one refused write", 1, persistence.failures)
+                if (unrelatedWrite) assertTrue(case, first.config.commitBootChimeSilenced(true))
+                assertEquals("$case: on disk", 130, persistence.initialize()["displaced_screen_on_level"])
+                when (wake) {
+                    RepeatWake.ORIGINAL_TAP -> tap.fireTap()
+                    RepeatWake.ORIGINAL_HA_ON ->
+                        assertEquals(case, PanelAssistantCommandResult.Applied, submitNative(first, "screen", CommandValue.Light(true)))
+                    RepeatWake.REPLACEMENT_HA_ON -> {
+                        val reopened = io.panelassistant.android.persistence.SqliteStatePreferences(persistence, writers[1])
+                        second = vendorBlreadRig(reopened, setting, node, FakeWakeTap())
+                        assertEquals(case, PanelAssistantCommandResult.Applied, submitNative(second!!, "screen", CommandValue.Light(true)))
+                    }
+                }
+                assertEquals("$case: relit", 130, node.node)
+            } finally {
+                second?.close()
+                first.close()
+                writers.forEach { it.shutdown() }
             }
         }
     }
