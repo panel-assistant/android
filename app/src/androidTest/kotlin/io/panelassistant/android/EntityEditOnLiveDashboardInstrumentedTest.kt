@@ -102,7 +102,9 @@ class EntityEditOnLiveDashboardInstrumentedTest {
                     "authentications=${ha.authentications.size} window=${windowText()}",
                 ha.subscriptions.size > before && accept(ha.lastSubscription()),
             )
-            assertEquals("the page subscribes with exactly the stored list", EntityFilterProtocol.normalize(stored), ha.lastSubscription())
+            // An empty list is subscribed as the filter's one placeholder id, never as "everything".
+            val expected = EntityFilterProtocol.normalize(stored).ifEmpty { listOf(EntityFilterProtocol.EMPTY_SUBSCRIPTION_ENTITY_ID) }
+            assertEquals("the page subscribes with exactly the stored list", expected, ha.lastSubscription())
         }
     }
 
