@@ -251,6 +251,51 @@ class ProfileVaultRecoveryTest {
         assertEquals(setOf(two), requireNotNull(ConfigVault.newestValid(vaultDir)).profiles.keys)
     }
 
+    /** Refuses to put the owed record in place, as a full or unwritable vault directory would. */
+    private object UnrecordableDebt : ProfileRevisionPersistence by FileProfileRevisionPersistence {
+        override fun atomicRename(source: File, target: File) =
+            target.name != "profile-restore-pending" && FileProfileRevisionPersistence.atomicRename(source, target)
+    }
+
+    /**
+     * The restore's own ordering around its row commit, over each way the record and the profile write can fail:
+     * the rows commit only once the profile is back or recorded as owed. When neither holds, nothing commits and
+     * the creation fails, so the next open restores again (ConfigVaultRecoveryTest reopens the real one on device).
+     */
+    @Test fun restoredRowsCommitOnlyOnceEveryProfileIsBackOrRecordedAsOwed() {
+        val profile = "community.custom/aa.yaml"
+        val vaulted = mapOf(profile to "id: community.custom")
+        for (recordFails in listOf(false, true)) for (profileBlocked in listOf(false, true)) {
+            val case = "record fails=$recordFails, profile blocked=$profileBlocked"
+            directory.deleteRecursively()
+            assertTrue(ConfigVault.write(vaultDir, ConfigVault.Export(listOf(row), vaulted), 1000L) != null)
+            val blocker = File(imported, "community.custom").takeIf { profileBlocked }
+                ?.apply { parentFile!!.mkdirs(); writeText("in the way") }
+            val persistence = if (recordFails) UnrecordableDebt else FileProfileRevisionPersistence
+            var committed = false
+            val outcome = runCatching {
+                EntityCatalogStorePreOpen.restoreProfilesAroundRows(directory, vaulted, persistence) { committed = true }
+            }
+            if (recordFails && profileBlocked) {
+                assertTrue("$case: the creation fails", outcome.exceptionOrNull() is EntityCatalogStorePreOpen.ProfileRecoveryUnrecorded)
+                assertFalse("$case: no rows commit", committed)
+                assertTrue(blocker!!.delete())
+                // The next open creates the database again and restores from the same vault.
+                assertEquals(emptyList<String>(), EntityCatalogStorePreOpen.restoreProfilesAroundRows(directory, vaulted, persistence) { committed = true })
+                assertTrue("$case: the retried creation commits", committed)
+            } else {
+                assertTrue("$case: the rows commit", committed)
+                assertEquals("$case: owed", if (profileBlocked) listOf(profile) else emptyList(), outcome.getOrThrow())
+                assertEquals("$case: the record stands only while owed", profileBlocked, EntityCatalogStorePreOpen.profileRestorePending(directory))
+                if (profileBlocked) {
+                    assertTrue(blocker!!.delete())
+                    EntityCatalogStorePreOpen.retryPendingProfileRestore(directory)
+                }
+            }
+            assertEquals("$case: the profile is back", "id: community.custom", File(imported, profile).readText())
+        }
+    }
+
     @Test fun aLookupThatCannotTellWhetherProfilesExistWritesNoGeneration() {
         // A link to itself: the imported directory can be neither found nor ruled out.
         val profiles = File(directory, "device-profiles")

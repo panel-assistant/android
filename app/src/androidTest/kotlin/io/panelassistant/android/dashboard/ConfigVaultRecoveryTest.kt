@@ -84,6 +84,39 @@ class ConfigVaultRecoveryTest {
         assertEquals("id: community.custom", File(importedDir, "community.custom/abc.yaml").readText())
     }
 
+    /**
+     * A profile the restore can neither put back nor record as owed fails the database creation, which rolls back,
+     * so no profile selection commits without its profile and the next open restores both.
+     */
+    @Test fun aProfileThatCanNeitherBeRestoredNorRecordedFailsTheCreationAndTheNextOpenRestoresBoth() {
+        seedConfiguredPanel()
+        HistoricalCatalogFixture.removeDatabase(context)
+        assertTrue(File(importedDir, "community.custom").deleteRecursively())
+        val profileBlocker = File(importedDir, "community.custom").apply { writeText("in the way") }
+        val recordBlocker = File(vaultDir, "profile-restore-pending").apply { assertTrue(mkdir()) }
+
+        assertTrue(
+            "the creation fails rather than committing rows whose profile nothing would put back",
+            runCatching { EntityCatalogStore(context).use { it.writableDatabase } }.isFailure,
+        )
+        assertFalse(File(importedDir, "community.custom/abc.yaml").exists())
+        assertTrue(profileBlocker.delete())
+        assertTrue(recordBlocker.delete())
+
+        EntityCatalogStore(context).use { store ->
+            assertEquals(
+                "https://ha.example.test",
+                scalar(store.writableDatabase, "SELECT value_text FROM app_state WHERE namespace='config' AND state_key='ha_url'"),
+            )
+            assertTrue(store.writeVerifiedConfigurationBackup())
+        }
+        assertEquals("id: community.custom", File(importedDir, "community.custom/abc.yaml").readText())
+        assertEquals(
+            "id: community.custom",
+            ConfigVault.newestValid(vaultDir)?.profiles?.get("community.custom/abc.yaml"),
+        )
+    }
+
     /** Rows that change while the backup reads the profile files are not verified as one capture. */
     @Test fun aBackupWhoseRowsChangeWhileItReadsTheProfilesIsRefused() {
         seedConfiguredPanel()

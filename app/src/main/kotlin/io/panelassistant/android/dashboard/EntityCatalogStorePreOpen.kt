@@ -426,7 +426,9 @@ internal object EntityCatalogStorePreOpen {
      * is kept anyway because restoring *over* live configuration is the one genuinely dangerous
      * direction and must be impossible rather than merely unreachable. Only a generation whose digest
      * verifies is considered, and a failure leaves the fresh database untouched rather than
-     * half-populated — losing a recovery is recoverable, corrupting one is not.
+     * half-populated — losing a recovery is recoverable, corrupting one is not. The one failure that is thrown
+     * is a profile that can neither be put back nor recorded as owed ([restoreProfilesAroundRows]): the creation
+     * then fails and rolls back, so the next open restores again.
      *
      * On first install the vault is absent and this is a no-op. Clearing app data removes the vault
      * along with the database, so a deliberate reset stays a reset.
@@ -437,45 +439,72 @@ internal object EntityCatalogStorePreOpen {
             val export = ConfigVault.newestValid(vaultDir) ?: return
             if (countRows(db, "app_state") != 0) return
 
-            // Recorded before the rows commit: once they do, this database is never created again, so the
-            // record is what makes a later open retry profiles this restore could not put back.
-            if (export.profiles.isNotEmpty() && !markProfileRestorePending(context.filesDir, export.profiles.keys)) {
-                retainDatabaseFailure("database-vault-profile-pending", IOException("pending profile restore not recorded"))
-            }
-            db.beginTransaction()
-            try {
-                db.execSQL(
-                    "INSERT INTO app_state_revision(committed_at,namespace,source) VALUES(?,?,?)",
-                    arrayOf<Any?>(System.currentTimeMillis(), "config", "config-vault"),
-                )
-                val revision = countRows(db, "app_state_revision").toLong()
-                export.rows.map { it.namespace }.distinct().forEach { namespace ->
+            val unrestored = restoreProfilesAroundRows(context.filesDir, export.profiles) {
+                db.beginTransaction()
+                try {
                     db.execSQL(
-                        "INSERT OR IGNORE INTO app_state_namespace(namespace,imported_at,legacy_name) VALUES(?,?,'')",
-                        arrayOf<Any?>(namespace, System.currentTimeMillis()),
+                        "INSERT INTO app_state_revision(committed_at,namespace,source) VALUES(?,?,?)",
+                        arrayOf<Any?>(System.currentTimeMillis(), "config", "config-vault"),
                     )
+                    val revision = countRows(db, "app_state_revision").toLong()
+                    export.rows.map { it.namespace }.distinct().forEach { namespace ->
+                        db.execSQL(
+                            "INSERT OR IGNORE INTO app_state_namespace(namespace,imported_at,legacy_name) VALUES(?,?,'')",
+                            arrayOf<Any?>(namespace, System.currentTimeMillis()),
+                        )
+                    }
+                    export.rows.forEach { row ->
+                        db.execSQL(
+                            "INSERT OR REPLACE INTO app_state(namespace,state_key,value_type,value_text,updated_at,revision) " +
+                                "VALUES(?,?,?,?,?,?)",
+                            arrayOf<Any?>(row.namespace, row.key, row.type, row.valueText, row.updatedAt, revision),
+                        )
+                    }
+                    db.setTransactionSuccessful()
+                } finally {
+                    db.endTransaction()
                 }
-                export.rows.forEach { row ->
-                    db.execSQL(
-                        "INSERT OR REPLACE INTO app_state(namespace,state_key,value_type,value_text,updated_at,revision) " +
-                            "VALUES(?,?,?,?,?,?)",
-                        arrayOf<Any?>(row.namespace, row.key, row.type, row.valueText, row.updatedAt, revision),
-                    )
-                }
-                db.setTransactionSuccessful()
-            } finally {
-                db.endTransaction()
             }
 
-            // Profiles are files, so they are restored only where nothing occupies the name.
-            val unrestored = restoreVaultedProfiles(context.filesDir, export.profiles)
-            if (unrestored.isNotEmpty()) {
-                retainDatabaseFailure("database-vault-profile-restore", IOException("${unrestored.size} profile(s) not restored"))
-            }
-            settleProfileRestorePending(context.filesDir, unrestored)
             lastConfigRestore = ConfigRestore(export.rows.size, export.profiles.size - unrestored.size)
-        }.onFailure { retainDatabaseFailure("database-vault-restore", it) }
+        }.onFailure {
+            if (it is ProfileRecoveryUnrecorded) throw it
+            retainDatabaseFailure("database-vault-restore", it)
+        }
     }
+
+    /**
+     * Commits a restore's rows with [commitRows] only once every vaulted profile is either back on disk or recorded as
+     * owed: once the rows commit, this database is never created again, so the record is what makes a later open
+     * retry a profile this restore could not put back. Without the record the profiles go back first, and if one
+     * cannot, this throws before the rows commit, failing and rolling back the database creation so the next open
+     * creates it and restores again, rather than committing a selection whose profile nothing would put back.
+     * Returns the profiles still owed.
+     */
+    internal fun restoreProfilesAroundRows(
+        filesDir: File,
+        profiles: Map<String, String>,
+        persistence: ProfileRevisionPersistence = FileProfileRevisionPersistence,
+        commitRows: () -> Unit,
+    ): List<String> {
+        var restoredFirst: List<String>? = null
+        if (profiles.isNotEmpty() && !markProfileRestorePending(filesDir, profiles.keys, persistence)) {
+            restoredFirst = restoreVaultedProfiles(filesDir, profiles, persistence)
+            if (restoredFirst.isNotEmpty()) throw ProfileRecoveryUnrecorded(restoredFirst.size)
+        }
+        commitRows()
+        // Profiles are files, so they are restored only where nothing occupies the name.
+        val unrestored = restoredFirst ?: restoreVaultedProfiles(filesDir, profiles, persistence)
+        if (unrestored.isNotEmpty()) {
+            retainDatabaseFailure("database-vault-profile-restore", IOException("${unrestored.size} profile(s) not restored"))
+        }
+        settleProfileRestorePending(filesDir, unrestored, persistence)
+        return unrestored
+    }
+
+    /** Fails a database creation whose restore could neither put a profile back nor record that it owes one. */
+    internal class ProfileRecoveryUnrecorded(count: Int) :
+        IllegalStateException("$count profile(s) neither restored nor recorded as owed")
 
     private fun pendingProfileRestore(filesDir: File) =
         File(File(filesDir, ConfigVault.VAULT_DIRECTORY), PROFILE_RESTORE_PENDING)
