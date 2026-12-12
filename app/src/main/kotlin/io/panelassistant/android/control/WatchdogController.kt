@@ -116,14 +116,14 @@ class WatchdogController(
         private const val BG_TIMEOUT_MS = 300_000L  // 5 min backgrounded -> return to dashboard
 
         /**
-         * The crash-loop window, in this loop's own cadence. Relaunches can come no closer than DEAD_STREAK
-         * polls, and the loop waits INTERVAL_MS after each poll's work, so the tracker's own 3 min window
-         * could never hold its MAX_RELAUNCHES and a dashboard dying on every launch was relaunched forever.
-         * The window holds MAX_RELAUNCHES such spacings with each poll allowed twice its interval: its
-         * APPSTATE probe may wait up to 30 s (= INTERVAL_MS), then the launch.
+         * The crash-loop window, in this loop's own cadence. The loop waits INTERVAL_MS after each poll's work,
+         * so consecutive relaunches are DEAD_STREAK polls apart, each poll's APPSTATE probe taking up to its
+         * timeout, plus the relaunch itself up to the helper's START timeout. The tracker's own 3 min window
+         * could never hold MAX_RELAUNCHES such spacings, and a dashboard dying on every launch was relaunched
+         * forever. A su `am start` fallback after a failed START has no bound of its own and is not covered.
          */
-        internal const val CRASH_LOOP_WINDOW_MS =
-            CrashLoopTracker.MAX_RELAUNCHES * DEAD_STREAK * 2 * INTERVAL_MS
+        internal const val CRASH_LOOP_WINDOW_MS = CrashLoopTracker.MAX_RELAUNCHES *
+            (DEAD_STREAK * (INTERVAL_MS + SystemController.APPSTATE_TIMEOUT_MS) + SystemController.START_TIMEOUT_MS)
     }
 }
 
