@@ -9,6 +9,7 @@ import io.panelassistant.android.DashboardEntityDefaultResolverMigration
 import io.panelassistant.android.clearDashboardEntityDefaultResolverRebootstrapPending
 import io.panelassistant.android.commitDashboardEntitySubscription
 import io.panelassistant.android.dashboardEntityFilterEnabled
+import io.panelassistant.android.dashboardEntityFilterIds
 import io.panelassistant.android.migrateDashboardEntityDefaultResolver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -84,7 +85,9 @@ class AutoScopeAcrossEntityEditsTest {
             try {
                 AutoScopeVerification.markVerified(config.homeDashboard)
                 assertFalse("$name: control, admitted before the edit", shouldHoldRendererForEntityBootstrap(config))
+                val before = config.dashboardEntityFilterIds
                 edit(manager)
+                assertTrue("$name: the edit changed the list and relaunched the renderer", relaunches > 0 && config.dashboardEntityFilterIds != before)
                 assertFalse("$name: still admitted after the edit (relaunches=$relaunches)", shouldHoldRendererForEntityBootstrap(config))
             } finally {
                 manager.close()

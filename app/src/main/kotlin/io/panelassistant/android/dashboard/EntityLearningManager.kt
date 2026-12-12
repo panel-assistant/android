@@ -530,7 +530,7 @@ class EntityLearningManager(
         check(config.commitDashboardEntitySubscription(true, active, applied = true)) {
             "failed to commit learned entity set"
         }
-        invalidateEffects(reopensAutoScope = false)
+        invalidateEffects()
         if (preview.streamChange) onFilterChanged()
         resetBootstrapPending = false
         store.markStatus(instance(), dashboardPath(), "active")
@@ -1407,7 +1407,7 @@ class EntityLearningManager(
         ensureInitialized()
         val targetInstance = instance()
         val targetPath = dashboardPath()
-        invalidateEffects(reopensAutoScope = false)
+        invalidateEffects()
         require(store.setIssueIgnored(targetInstance, targetPath, fingerprint, ignored, System.currentTimeMillis())) {
             "dashboard issue is no longer present"
         }
@@ -1424,7 +1424,7 @@ class EntityLearningManager(
         val targetPath = dashboardPath()
         val selection = blockingIssueSelection(store.issuesJson(targetInstance, targetPath))
         if (!selection.allIgnorable) return false
-        invalidateEffects(reopensAutoScope = false)
+        invalidateEffects()
         val now = System.currentTimeMillis()
         check(selection.fingerprints.all { store.setIssueIgnored(targetInstance, targetPath, it, true, now) }) {
             "dashboard issues changed while applying overrides"
@@ -1668,7 +1668,7 @@ class EntityLearningManager(
 
     /**
      * [reopensAutoScope] is false for an owner's edit of the selection itself (a pin, an exclusion, the promotion
-     * policy, an ignored issue, confirming the learned set): it changes which ids this dashboard keeps, not which
+     * policy): it changes which ids this dashboard keeps, not which
      * dashboard `Auto` resolves to, so the live read that verified the scope still stands and the renderer the edit
      * relaunches installs the new list rather than holding behind the learning screen.
      */
