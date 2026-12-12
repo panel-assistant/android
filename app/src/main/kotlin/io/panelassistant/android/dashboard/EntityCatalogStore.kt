@@ -221,7 +221,7 @@ class EntityCatalogStore internal constructor(
         super.onOpen(db)
         // Profiles a vault restore could not put back when this database was created are retried here, before
         // anything reads the profile selection the restored rows carry.
-        EntityCatalogStorePreOpen.retryPendingProfileRestore(appContext.filesDir)
+        runCatching { appContext.filesDir }.getOrNull()?.let(EntityCatalogStorePreOpen::retryPendingProfileRestore)
         if (retainedGuardJoinPending || !restoredOpenPending) {
             evidenceDatabase = db
             return

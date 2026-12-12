@@ -471,9 +471,8 @@ internal object EntityCatalogStorePreOpen {
             val unrestored = restoreVaultedProfiles(context.filesDir, export.profiles)
             if (unrestored.isNotEmpty()) {
                 retainDatabaseFailure("database-vault-profile-restore", IOException("${unrestored.size} profile(s) not restored"))
-            } else {
-                clearProfileRestorePending(context.filesDir)
             }
+            settleProfileRestorePending(context.filesDir, unrestored)
             lastConfigRestore = ConfigRestore(export.rows.size, export.profiles.size - unrestored.size)
         }.onFailure { retainDatabaseFailure("database-vault-restore", it) }
     }
@@ -515,9 +514,21 @@ internal object EntityCatalogStorePreOpen {
         true
     }.getOrDefault(false)
 
-    private fun clearProfileRestorePending(filesDir: File, persistence: ProfileRevisionPersistence = FileProfileRevisionPersistence) {
+    /** Narrows the record to [unrestored] after an attempt, or clears it: a profile already put back is no
+     *  longer owed, so an owner deleting it later is not undone by the next open or carried by a capture. */
+    private fun settleProfileRestorePending(
+        filesDir: File,
+        unrestored: List<String>,
+        persistence: ProfileRevisionPersistence = FileProfileRevisionPersistence,
+    ) {
         val marker = pendingProfileRestore(filesDir)
-        if (marker.exists() && persistence.delete(marker)) marker.parentFile?.let(persistence::syncDirectory)
+        if (unrestored.isNotEmpty()) {
+            if (!markProfileRestorePending(filesDir, unrestored, persistence)) {
+                retainDatabaseFailure("database-vault-profile-pending", IOException("pending profile restore not narrowed"))
+            }
+        } else if (marker.exists() && persistence.delete(marker)) {
+            marker.parentFile?.let(persistence::syncDirectory)
+        }
     }
 
     /**
@@ -538,11 +549,10 @@ internal object EntityCatalogStorePreOpen {
                 retainDatabaseFailure("database-vault-profile-restore", IOException("${names.size - owed.size} owed profile(s) not in the vault"))
             }
             val unrestored = restoreVaultedProfiles(filesDir, owed, persistence)
-            if (unrestored.isEmpty()) {
-                clearProfileRestorePending(filesDir, persistence)
-            } else {
+            if (unrestored.isNotEmpty()) {
                 retainDatabaseFailure("database-vault-profile-restore", IOException("${unrestored.size} profile(s) not restored"))
             }
+            settleProfileRestorePending(filesDir, unrestored, persistence)
         }.onFailure { retainDatabaseFailure("database-vault-profile-restore", it) }
     }
 

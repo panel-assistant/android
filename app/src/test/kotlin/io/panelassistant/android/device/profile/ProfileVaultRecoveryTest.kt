@@ -1,5 +1,8 @@
 package io.panelassistant.android.device.profile
 
+import android.content.ContextWrapper
+import android.database.sqlite.SQLiteDatabase
+import io.panelassistant.android.dashboard.EntityCatalogStore
 import io.panelassistant.android.dashboard.EntityCatalogStorePreOpen
 import io.panelassistant.android.persistence.ConfigVault
 import io.panelassistant.android.testsupport.scratchDirectory
@@ -202,6 +205,50 @@ class ProfileVaultRecoveryTest {
         val recovered = registry().resolveForStartup()
         assertEquals("the reopened panel starts on its pin: ${recovered.issues}", ref, recovered.summary.ref)
         assertEquals(emptyMap<String, String>(), EntityCatalogStorePreOpen.owedProfiles(directory))
+    }
+
+    private val unsafe = Class.forName("sun.misc.Unsafe").getDeclaredField("theUnsafe")
+        .apply { isAccessible = true }.get(null) as sun.misc.Unsafe
+
+    /** The database's real open callback, on a store allocated as the platform would hand it one. */
+    private fun openStore(withContext: Boolean = true) {
+        val store = unsafe.allocateInstance(EntityCatalogStore::class.java) as EntityCatalogStore
+        if (withContext) {
+            val context = object : ContextWrapper(null) { override fun getFilesDir(): File = directory }
+            unsafe.putObject(store, unsafe.objectFieldOffset(EntityCatalogStore::class.java.getDeclaredField("appContext")), context)
+        }
+        store.onOpen(unsafe.allocateInstance(SQLiteDatabase::class.java) as SQLiteDatabase)
+    }
+
+    @Test fun theDatabaseOpenPutsBackWhatTheRestoreOwed() {
+        val ref = importAndPin()
+        verifiedCapture()
+        assertTrue(imported.deleteRecursively())
+        assertTrue(EntityCatalogStorePreOpen.markProfileRestorePending(directory, requireNotNull(ConfigVault.newestValid(vaultDir)).profiles.keys))
+        openStore(withContext = false) // a store without its context opens as before and retries nothing
+        assertTrue(EntityCatalogStorePreOpen.profileRestorePending(directory))
+        openStore()
+        assertFalse(EntityCatalogStorePreOpen.profileRestorePending(directory))
+        val recovered = registry().resolveForStartup()
+        assertEquals("the opened panel starts on its pin: ${recovered.issues}", ref, recovered.summary.ref)
+    }
+
+    @Test fun aProfilePutBackIsNoLongerOwedSoDeletingItLaterSticks() {
+        val one = "one/aa.yaml"
+        val two = "two/bb.yaml"
+        assertTrue(ConfigVault.write(vaultDir, ConfigVault.Export(listOf(row), mapOf(one to "first", two to "second")), 1000L) != null)
+        assertTrue(EntityCatalogStorePreOpen.markProfileRestorePending(directory, listOf(one, two)))
+        val blocker = File(imported, "two").apply { parentFile!!.mkdirs(); writeText("in the way") }
+        EntityCatalogStorePreOpen.retryPendingProfileRestore(directory)
+        assertEquals(mapOf(two to "second"), EntityCatalogStorePreOpen.owedProfiles(directory))
+
+        assertTrue("the owner deletes the restored profile", File(imported, one).delete())
+        assertTrue(blocker.delete())
+        EntityCatalogStorePreOpen.retryPendingProfileRestore(directory)
+        assertFalse("the deleted profile stays deleted", File(imported, one).exists())
+        assertEquals("second", File(imported, two).readText())
+        assertTrue(EntityCatalogStorePreOpen.vaultGeneration(directory, listOf(row), 2000L) != null)
+        assertEquals(setOf(two), requireNotNull(ConfigVault.newestValid(vaultDir)).profiles.keys)
     }
 
     @Test fun aLookupThatCannotTellWhetherProfilesExistWritesNoGeneration() {
