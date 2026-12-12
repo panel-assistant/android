@@ -168,8 +168,11 @@ class ScreenController(
     // the durable store, a process replacement: an off records it before it blanks and a wake clears it, so
     // a process that inherits the dark relights where the replaced one would have. Without a record (a lit
     // start, or a dark left by an older build), the commanded setting is the owner's level when positive.
-    @Volatile private var savedLevel = displacedTimeout.displacedOnLevel.takeIf { it in 1..255 }
-        ?: backlight.getCommanded().takeIf { it in 1..255 } ?: DEFAULT_ON
+    // Read lazily: the constructor touches no hardware, and a wake reads the setting it is about to restore.
+    @Volatile private var rememberedLevel: Int? = displacedTimeout.displacedOnLevel.takeIf { it in 1..255 }
+    private var savedLevel: Int
+        get() = rememberedLevel ?: backlight.getCommanded().takeIf { it in 1..255 } ?: DEFAULT_ON
+        set(value) { rememberedLevel = value }
 
     /** Record [savedLevel] for a replacing process; false when it did not commit. Under this monitor. */
     private fun recordOnLevel(): Boolean =
@@ -539,7 +542,7 @@ class ScreenController(
                 }
             },
         )
-        Log.d(TAG, "screen -> off (brightness fallback; saved=$savedLevel)")
+        Log.d(TAG, "screen -> off (brightness fallback; saved=$rememberedLevel)")
         return if (observedDark() == true) {
             noteObservedDark(intendedOffGeneration)
             SleepOutcome.APPLIED
@@ -568,7 +571,7 @@ class ScreenController(
             ScreenOff.BRIGHTNESS_ZERO,
             "the declared route was refused ($reason); dimmed to the never-blank floor instead",
         )
-        Log.w(TAG, "screen-off with $reason — dimming to floor (never-blank; saved=$savedLevel)")
+        Log.w(TAG, "screen-off with $reason — dimming to floor (never-blank; saved=$rememberedLevel)")
         return SleepOutcome.REFUSED
     }
 
@@ -772,8 +775,9 @@ class ScreenController(
             }
             ScreenOff.BRIGHTNESS_ZERO -> Unit
         }
-        backlight.setBrightness(savedLevel.coerceAtLeast(MIN_ON))
-        return completeWake("screen -> on (brightness fallback; $savedLevel)")
+        val level = savedLevel.coerceAtLeast(MIN_ON)
+        backlight.setBrightness(level)
+        return completeWake("screen -> on (brightness fallback; $level)")
     }
 
     /**
