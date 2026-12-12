@@ -145,6 +145,10 @@ class BrightnessController internal constructor(
      *  only — every other caller must use [setBrightness] to preserve the never-blank guarantee. */
     override fun setBrightnessRaw(level: Int) { writeSequencer.write(level.coerceIn(0, 255)) }
 
+    /** Under the write lock, so a brightness the navbar or Home Assistant sets mid-step lands after it, and wins. */
+    override fun reassertCommandedIf(stale: (commanded: Int) -> Boolean): Boolean =
+        synchronized(writeSequencer) { super.reassertCommandedIf(stale) }
+
     private fun applyBrightnessUnserialized(level: Int): Boolean {
         val v = scale.settingFor(level)
         // Read before the write: once Android has the new value its ramp may already have moved the node.

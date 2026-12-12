@@ -610,6 +610,41 @@ class ScreenController(
     }
 
     /**
+     * Keep the app's level the only one (maintainer, 2026-12-11) against a vendor that changes it while the
+     * panel runs, as Home Assistant's Shelly brightness entities (Core 2026.12) do by writing Stargate
+     * directly: its auto-brightness is switched off again, and a lit panel's level put back. The vendor RPCs
+     * run outside this controller's lock, so a screen transition never waits on them, and the level gets a
+     * single step: the next period corrects a vendor write that lands after it. The step runs inside the
+     * vendor's hold, so the removal route's hand-back cannot complete between the hold and the step.
+     */
+    fun holdAgainstVendor() {
+        if (admissionClosed.get()) return
+        if (vendor.autoBrightness() != true && !vendorLevelDrifted()) return
+        vendor.holdBrightness(::stepToAppLevelOverVendor)
+    }
+
+    /** A lit panel's node at a level the app did not command; never while intentionally off or unreadable. */
+    @Synchronized
+    private fun vendorLevelDrifted(): Boolean {
+        if (intendedOff || admissionClosed.get()) return false
+        val level = backlight.getCommanded()
+        val node = vendor.level() ?: return false
+        return level > 0 && node != level
+    }
+
+    /**
+     * Re-checked under the lock: a screen-off that landed during the RPCs keeps the panel dark. The node is
+     * read first and the commanded level only inside the backlight's write lock, so a brightness the navbar
+     * set while the node read ran is the level kept, not overwritten with an older one.
+     */
+    @Synchronized
+    private fun stepToAppLevelOverVendor() {
+        if (intendedOff || admissionClosed.get()) return
+        val node = vendor.level()
+        backlight.reassertCommandedIf { level -> level > 0 && node != level }
+    }
+
+    /**
      * Step the setting to [level], then hold it there for [VENDOR_SETTLE_MS] against a vendor write that
      * lands after the step: on Shelly 2.8.2 `Ui.Screen.Set` relit the node, the step put the app's level
      * on, and Stargate's own level (25) replaced it within 2 s. Assumes the node and the setting share a

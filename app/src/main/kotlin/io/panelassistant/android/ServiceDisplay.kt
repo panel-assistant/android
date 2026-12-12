@@ -356,7 +356,12 @@ internal class ServiceDisplay(
     }
 
     fun restoreLevelOverVendor() {
-        if (vendorScreen.holdBrightness()) screen.restoreLevelOverVendor()
+        vendorScreen.holdBrightness { screen.restoreLevelOverVendor() }
+    }
+
+    /** Take the brightness back from a vendor that moved it while the panel runs. */
+    fun holdLevelAgainstVendor() {
+        if (::screen.isInitialized) screen.holdAgainstVendor()
     }
 
     /** The never-blank guard's periodic check. */

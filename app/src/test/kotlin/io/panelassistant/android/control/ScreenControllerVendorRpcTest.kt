@@ -189,6 +189,107 @@ class ScreenControllerVendorRpcTest {
         assertEquals("a deliberately dark panel stays dark", 0, vendor.node)
     }
 
+    /** Home Assistant's Shelly entities (Core 2026.12) move Stargate's level or switch its auto on. */
+    @Test fun thePeriodicHoldPutsTheAppsLevelBackAfterTheVendorMovesIt() {
+        val sc = controller()
+        sc.holdAgainstVendor()
+        assertEquals("nothing moved, nothing held", 0, vendor.holds)
+
+        vendor.node = 40
+        sc.holdAgainstVendor()
+        assertEquals(128, vendor.node)
+        assertEquals(1, vendor.holds)
+    }
+
+    /** The navbar slider writes the backlight without the screen's lock; its newer level is the one kept. */
+    @Test fun aBrightnessTheNavbarSetsWhileTheHoldReadsTheNodeIsKept() {
+        val sc = controller()
+        vendor.node = 40
+        // The hold reads the node twice (drift check, then under the lock); the slider moves during the second.
+        vendor.duringLevelRead = { read -> if (read == 2) backlight.setBrightness(180) }
+        sc.holdAgainstVendor()
+        assertEquals(180, backlight.setting)
+        assertEquals(180, vendor.node)
+    }
+
+    /** The removal route's hand-back takes the vendor's custody; the app's step must be inside it. */
+    @Test fun theHoldPutsTheLevelBackInsideTheVendorsCustody() {
+        val inside = mutableListOf<Boolean>()
+        val watched = object : Backlight by backlight {
+            override fun setBrightness(level: Int) { inside += vendor.inHold; backlight.setBrightness(level) }
+            // The interface's own step, so its writes come back through the override above.
+            override fun reassertCommandedIf(stale: (commanded: Int) -> Boolean) = super.reassertCommandedIf(stale)
+        }
+        val sc = ScreenController(
+            watched, power, FakeRootShell(runResult = false), FakeDaemon(), wakeTap, ScreenOff.VENDOR_RPC,
+            nap = {}, vendor = vendor,
+        )
+        vendor.node = 40
+        sc.holdAgainstVendor()
+        assertEquals(128, vendor.node)
+        assertTrue("the step wrote", inside.isNotEmpty())
+        assertTrue("every write ran inside the hold: $inside", inside.all { it })
+    }
+
+    @Test fun thePeriodicHoldSwitchesVendorAutoOffEvenWhenTheLevelStillMatches() {
+        val sc = controller()
+        vendor.auto = true
+        sc.holdAgainstVendor()
+        assertFalse(vendor.auto)
+        assertEquals(128, vendor.node)
+
+        vendor.auto = true
+        vendor.readable = false
+        sc.holdAgainstVendor()
+        assertFalse("an unreadable node does not hide a switched-on auto", vendor.auto)
+    }
+
+    @Test fun thePeriodicHoldLeavesTheLevelAloneOnceRemovalHasFencedTheCustody() {
+        val sc = controller()
+        vendor.holdAllowed = false
+        vendor.node = 40
+        vendor.auto = true
+        sc.holdAgainstVendor()
+        assertEquals(40, vendor.node)
+        assertTrue(vendor.auto)
+    }
+
+    @Test fun thePeriodicHoldLeavesADeliberatelyDarkPanelDark() {
+        val sc = controller()
+        sc.sleep()
+        vendor.node = 40
+        sc.holdAgainstVendor()
+        assertEquals("a dark panel is not a drift", 0, vendor.holds)
+        assertEquals(40, vendor.node)
+
+        vendor.auto = true
+        sc.holdAgainstVendor()
+        assertFalse(vendor.auto)
+        assertEquals(40, vendor.node)
+        assertTrue(sc.isIntendedOff())
+    }
+
+    @Test fun aScreenOffThatLandsDuringTheHoldsRpcKeepsThePanelDark() {
+        val sc = controller()
+        vendor.node = 40
+        vendor.duringHold = { vendor.duringHold = {}; sc.sleep() }
+        sc.holdAgainstVendor()
+        assertTrue(sc.isIntendedOff())
+        assertEquals(0, vendor.node)
+    }
+
+    @Test fun thePeriodicHoldNeverNapsSoAScreenTransitionDoesNotWaitOnIt() {
+        var naps = 0
+        val sc = ScreenController(
+            backlight, power, FakeRootShell(runResult = false), FakeDaemon(), wakeTap, ScreenOff.VENDOR_RPC,
+            nap = { naps++ }, vendor = vendor,
+        )
+        vendor.node = 40
+        sc.holdAgainstVendor()
+        assertEquals(128, vendor.node)
+        assertEquals(0, naps)
+    }
+
     /** Shelly 2.8.2: the wake relit, the app's level went on, and Stargate's 25 replaced it within 2 s. */
     @Test fun aLateVendorWriteAfterTheWakeDoesNotKeepTheAppsLevelOff() {
         val stargate = FakeVendorScreen(node = 151, onLevel = 25).apply { lateOverwriteMs = 1_500 }

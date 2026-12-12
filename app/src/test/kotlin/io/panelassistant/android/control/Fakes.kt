@@ -312,9 +312,35 @@ class FakeVendorScreen(
         sinceOnMs = before + ms
         lateOverwriteMs?.let { at -> if (before < at && before + ms >= at) node = onLevel }
     }
-    override fun level(): Int? = if (readable) node else null
+    /** Runs on every node read, as if another writer moved the brightness while the read's RPC ran. */
+    var duringLevelRead: (read: Int) -> Unit = {}
+    private var levelReads = 0
+    override fun level(): Int? {
+        duringLevelRead(++levelReads)
+        return if (readable) node else null
+    }
     var holds = 0
-    override fun holdBrightness(): Boolean { holds++; return answers }
+    /** Stargate's own auto-brightness; holding it switches it off. */
+    var auto: Boolean = false
+    /** False once removal has fenced the custody: a hold is refused. */
+    var holdAllowed: Boolean = true
+    /** Runs inside a hold, as if a screen transition landed during the RPC. */
+    var duringHold: () -> Unit = {}
+    override fun holdBrightness(): Boolean {
+        holds++
+        duringHold()
+        if (!answers || !holdAllowed) return false
+        auto = false
+        return true
+    }
+    override fun autoBrightness(): Boolean? = if (answers) auto else null
+    /** True while the hold's own [whileHeld] runs. */
+    var inHold = false
+        private set
+    override fun holdBrightness(whileHeld: () -> Unit): Boolean {
+        inHold = true
+        try { return super.holdBrightness(whileHeld) } finally { inHold = false }
+    }
 }
 
 /** [Backlight] over the Android setting, which re-drives [vendor]'s node only when the value changes. */

@@ -24,6 +24,16 @@ interface VendorScreen {
     /** Stop the vendor driving the backlight from its own light sensor, so the app's level is the only
      *  one. Idempotent; false when the vendor did not answer. */
     fun holdBrightness(): Boolean
+
+    /**
+     * [holdBrightness], then [whileHeld] (the app's own level going back on) before anything can hand the
+     * brightness back to the vendor, so a completed hand-back is never overwritten. Without [whileHeld], and
+     * false, when the hold was refused.
+     */
+    fun holdBrightness(whileHeld: () -> Unit): Boolean = holdBrightness().also { held -> if (held) whileHeld() }
+
+    /** Whether the vendor drives the backlight from its own light sensor; null when it did not answer. */
+    fun autoBrightness(): Boolean? = null
 }
 
 /** No vendor route: never answers and never reads, so the route falls back. */
@@ -69,6 +79,12 @@ class LocalRpcVendorScreen(
         setAutoBrightness(false)
     }
 
+    // The app's write runs inside the same custody, so the removal route's restore lands after it, or the
+    // hold sees the restored custody and refuses.
+    override fun holdBrightness(whileHeld: () -> Unit): Boolean = synchronized(CUSTODY_LOCK) {
+        super.holdBrightness(whileHeld)
+    }
+
     /** Fence runtime writes before restoring. A missing historical baseline is never guessed. */
     fun restoreBrightness(): String = synchronized(CUSTODY_LOCK) {
         var state = custody.read()
@@ -94,7 +110,7 @@ class LocalRpcVendorScreen(
         } else "unrestored"
     }
 
-    private fun autoBrightness(): Boolean? = runCatching {
+    override fun autoBrightness(): Boolean? = runCatching {
         JSONObject(request("Ui.GetConfig") ?: return null)
             .getJSONObject("brightness").get("auto") as? Boolean
     }.getOrNull()
