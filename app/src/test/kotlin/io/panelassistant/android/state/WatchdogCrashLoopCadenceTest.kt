@@ -57,13 +57,14 @@ internal class WatchdogCrashLoopCadenceTest : PanelRuntimeRig() {
     )
 
     @Test fun aDashboardDeadAtEveryPollStopsBeingRelaunchedAndIsReported() {
-        val horizonMs = 20 * 60_000L
+        // Short enough that even the slowest case's clock (twice virtual time) stays inside one 30 min back-off.
+        val horizonMs = 12 * 60_000L
         val cases = listOf(
             Case("always dead, instant probe", 0, { "DEAD" }, maxLaunches = 4, minLaunches = 4, warned = true),
             Case("always dead, 5 s probe", 5_000, { "DEAD" }, maxLaunches = 4, minLaunches = 4, warned = true),
             Case("always dead, probe at its 30 s timeout", 30_000, { "DEAD" }, maxLaunches = 4, minLaunches = 4, warned = true),
             // Control: dead twice, relaunched, then seen in the foreground; every crash is a fresh one.
-            Case("recovers after each relaunch", 0, { if (it % 3 == 2) "FG" else "DEAD" }, maxLaunches = null, minLaunches = 10, warned = false),
+            Case("recovers after each relaunch", 0, { if (it % 3 == 2) "FG" else "DEAD" }, maxLaunches = null, minLaunches = 6, warned = false),
         )
         for (case in cases) {
             val rig = rig()
@@ -86,8 +87,8 @@ internal class WatchdogCrashLoopCadenceTest : PanelRuntimeRig() {
                 val state = PanelStatus.dashboardRecoveryState(WALLBOARD, "io.panelassistant.android", 0L)
                 watchdog.stop()
 
-                case.maxLaunches?.let { assertTrue("${case.name}: $launches relaunches in 20 min", launches <= it) }
-                assertTrue("${case.name}: $launches relaunches in 20 min", launches >= case.minLaunches)
+                case.maxLaunches?.let { assertTrue("${case.name}: $launches relaunches in 12 min", launches <= it) }
+                assertTrue("${case.name}: $launches relaunches in 12 min", launches >= case.minLaunches)
                 assertEquals(
                     case.name,
                     if (case.warned) DashboardRecoveryState.EXTERNAL_RENDERER else DashboardRecoveryState.NONE,

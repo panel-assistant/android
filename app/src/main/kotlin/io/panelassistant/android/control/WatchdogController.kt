@@ -53,7 +53,7 @@ class WatchdogController(
         job = null
         if (!enabled) { Log.i(TAG, "watchdog off"); return }
         Log.i(TAG, "watchdog on (poll ${INTERVAL_MS / 1000}s, bg-return ${BG_TIMEOUT_MS / 1000}s)")
-        val policy = DashboardRecoveryPolicy(DEAD_STREAK, BG_TIMEOUT_MS)
+        val policy = DashboardRecoveryPolicy(DEAD_STREAK, BG_TIMEOUT_MS, CrashLoopTracker(windowMs = CRASH_LOOP_WINDOW_MS))
         job = scope.periodic(INTERVAL_MS, initialDelayMs = INTERVAL_MS, tag = TAG, name = "watchdog") {
             val pkg = config.dashboardPackage
             val state = runCatching { system.dashboardState(pkg) }.getOrDefault(AppState.UNKNOWN)
@@ -115,6 +115,15 @@ class WatchdogController(
         private const val DEAD_STREAK = 2           // consecutive dead checks before a relaunch
         private const val BG_TIMEOUT_MS = 300_000L  // 5 min backgrounded -> return to dashboard
 
+        /**
+         * The crash-loop window, in this loop's own cadence. Relaunches can come no closer than DEAD_STREAK
+         * polls, and the loop waits INTERVAL_MS after each poll's work, so the tracker's own 3 min window
+         * could never hold its MAX_RELAUNCHES and a dashboard dying on every launch was relaunched forever.
+         * The window holds MAX_RELAUNCHES such spacings with each poll allowed twice its interval: its
+         * APPSTATE probe may wait up to 30 s (= INTERVAL_MS), then the launch.
+         */
+        internal const val CRASH_LOOP_WINDOW_MS =
+            CrashLoopTracker.MAX_RELAUNCHES * DEAD_STREAK * 2 * INTERVAL_MS
     }
 }
 
