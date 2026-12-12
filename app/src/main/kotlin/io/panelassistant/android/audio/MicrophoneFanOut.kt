@@ -394,7 +394,9 @@ class MicrophoneFanOut(
             return
         }
         if (!device.open()) {
-            failCapture("microphone could not be opened")
+            // Rebuilt on the backoff timer like a failed read: a lease held through the refusal (the wake word,
+            // armed while another app had the microphone) takes no new lease that would start capture again.
+            failCapture("microphone could not be opened", rebuild = true)
             device.close()
             finishCapture()
             return

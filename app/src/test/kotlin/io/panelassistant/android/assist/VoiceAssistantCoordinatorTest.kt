@@ -2090,7 +2090,12 @@ class VoiceAssistantCoordinatorTest {
      * The real capture fan-out, the real microWakeWord engine and detector and the real coordinator, fed
      * 10 ms frames whose capture timestamps the test sets, so the time a turn takes can pass between frames.
      */
-    private inner class ListenerRig(memory: Int = 40, clips: WakeClips? = null) : AutoCloseable {
+    private inner class ListenerRig(memory: Int = 40, clips: WakeClips? = null, refusedOpens: Int = 0) : AutoCloseable {
+        /** Recorder opens the platform refuses first, as when another app holds the microphone. */
+        private val refusals = java.util.concurrent.atomic.AtomicInteger(refusedOpens)
+        val opens = java.util.concurrent.atomic.AtomicInteger()
+        /** Rebuilds the fan-out scheduled; the test runs one to stand for its backoff elapsing. */
+        val rebuilds = java.util.concurrent.LinkedBlockingQueue<() -> Unit>()
         val phrase = ShortArray(MicrophoneSource.SAMPLES_PER_FRAME) { 1000 }
         val stopWord = ShortArray(MicrophoneSource.SAMPLES_PER_FRAME) { 2000 }
         val silence = ShortArray(MicrophoneSource.SAMPLES_PER_FRAME)
@@ -2104,7 +2109,10 @@ class VoiceAssistantCoordinatorTest {
         val fanout = io.panelassistant.android.audio.MicrophoneFanOut(
             deviceFactory = {
                 object : io.panelassistant.android.audio.PcmCaptureDevice {
-                    override fun open() = true
+                    override fun open(): Boolean {
+                        opens.incrementAndGet()
+                        return refusals.getAndUpdate { if (it > 0) it - 1 else 0 } == 0
+                    }
                     override fun read(buffer: ShortArray, offset: Int, count: Int): Int {
                         val frame = frames.take()
                         if (frame.isEmpty()) return 0
@@ -2120,6 +2128,7 @@ class VoiceAssistantCoordinatorTest {
             },
             // Taken once per frame, just before its read: each frame carries the stamp queued with it.
             nanoTime = { stamps.take() },
+            rebuildScheduler = { _, task -> rebuilds.put(task); AutoCloseable {} },
         )
         val c = VoiceAssistantCoordinator(
             scope = scope,
@@ -2191,6 +2200,43 @@ class VoiceAssistantCoordinatorTest {
             c.shutdown(1_000)
             fanout.shutdown(1_000)
         }
+    }
+
+    /**
+     * A recorder the platform refuses when the wake word first arms, because another app holds the
+     * microphone for a moment, must not leave the wake word deaf once the microphone is free. Whatever
+     * arrives next without the owner turning voice off and on, the phrase must start a turn again.
+     */
+    @Test
+    fun `the wake word hears again once a microphone refused at arming is free`() {
+        data class Row(val name: String, val refusedOpens: Int, val after: (ListenerRig) -> Unit)
+        val rows = listOf(
+            Row("the backoff elapses", 1) { },
+            Row("the panel comes to the foreground", 1) { it.c.retryStart() },
+            Row("control: the first open succeeds", 0) { },
+            Row("control: the owner turns voice off and on", 1) { it.c.stop(); it.c.start() },
+        )
+        val failures = mutableListOf<String>()
+        for (row in rows) {
+            runners.clear()
+            ListenerRig(refusedOpens = row.refusedOpens).use { rig ->
+                rig.c.start()
+                settleUntil { rig.opens.get() >= 1 }
+                // The other app lets go of the microphone; then the row's trigger, then the backoff's time.
+                row.after(rig)
+                settleUntil { rig.rebuilds.isNotEmpty() || rig.opens.get() > row.refusedOpens }
+                rig.rebuilds.poll()?.invoke()
+                settleUntil { rig.opens.get() > row.refusedOpens }
+                if (rig.opens.get() <= row.refusedOpens) {
+                    failures += "${row.name}: no recorder opened after the refusal (${rig.opens.get()} opens, state ${state.current()})"
+                    return@use
+                }
+                rig.hearSilence(WakeWordDetector.DEFAULT_WARMUP_INFERENCES + 20)
+                rig.wake().release.complete(AssistOutcome())
+                awaitRunFinished(rig.c)
+            }
+        }
+        assertEquals(emptyList<String>(), failures)
     }
 
     /** How a turn ends; every ending hands the microphone back to the wake word the same way. */
