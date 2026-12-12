@@ -84,6 +84,33 @@ internal class CompanionRepeatedNavigateTest : PanelRuntimeRig() {
     }
 
     @Test(timeout = 60_000)
+    fun theSelectedCompanionBuildTakesTheLinkWhateverItsHome() {
+        val full = "io.homeassistant.companion.android"
+        for (home in listOf("", "/lovelace/home")) {
+            val starts = mutableListOf<String>()
+            val rig = rig(
+                navigateStarts = starts,
+                rebootSucceeds = false,
+                // Both builds installed; the owner picked the full one.
+                systemEnv = io.panelassistant.android.control.FakeSystemEnv(installed = setOf(pkg, full)),
+                configure = {
+                    it.setRaw(requireNotNull(SettingsRegistry.spec("dashboard_package")), full)
+                    it.setRaw(requireNotNull(SettingsRegistry.spec("home_dashboard")), home)
+                },
+            )
+            try {
+                rig.start()
+                assertEquals("home '$home'", PanelAssistantCommandResult.Applied, submitNative(rig, "navigate", target))
+                assertEquals("home '$home'", PanelAssistantCommandResult.Applied, submitNative(rig, "navigate", target))
+                val link = "$full:homeassistant://navigate$target"
+                assertEquals("home '$home'", listOf(link, link), starts)
+            } finally {
+                rig.close()
+            }
+        }
+    }
+
+    @Test(timeout = 60_000)
     fun aTargetWithNoPathIsNotReportedOrRecorded() {
         val starts = mutableListOf<String>()
         val rig = rig(

@@ -973,8 +973,10 @@ internal class PanelCommandDispatcher(
         }
         // A repeated path sends its deep link again, as the built-in branch does: the owner may have moved
         // by touch since. Reloading instead force-stops Companion, which reopens its home, not the target.
+        // The selected Companion takes the link whatever its home route: an Auto home must not send it to
+        // the other Companion build when both are installed.
         val companion = system.resolveDashboard(config.dashboardPackage)
-            .takeIf { RendererResolver.companionHomeRoute(it, config.homeDashboard) != null }
+            .takeIf { it in RendererResolver.LEGACY_COMPANION_PACKAGE_SET }
         val delivered = if (companion != null) navigate.navigate("homeassistant://navigate$path", companion)
         else navigate.navigate("homeassistant://navigate$path")
         check(delivered) { "navigate to $path reached no dashboard" }
