@@ -20045,6 +20045,20 @@
       "surface": "entities",
       "text": "Suggested dashboard entities"
     },
+    "install.apk.awaiting_panel_tap": {
+      "text": "Tap Install on the panel to install this APK.",
+      "sourceHash": "0027d9c814491bed34b8867c1c409189501b72e8af8b9c6bcfaf2b962f11d274",
+      "surface": "install",
+      "context": "Shown while Android waits for an on-panel APK installation confirmation.",
+      "risk": "consequential",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [
+        "APK"
+      ],
+      "softMaxChars": 80,
+      "hardMaxChars": 160
+    },
     "install.apk.choose": {
       "text": "Choose APK…",
       "sourceHash": "93bc2050724e81c543daf449e7bac462859143e1c137bbc254b2660661e4d9dc",
@@ -20446,6 +20460,23 @@
       "frozen": [],
       "softMaxChars": 40,
       "hardMaxChars": 80
+    },
+    "install.apk.panel_confirmation": {
+      "text": "To install other apps, allow Panel Assistant to install unknown apps in Android settings. Some managed panels cannot show the required confirmation even with permission. Only upload APKs you trust over the LAN.",
+      "sourceHash": "6b0bd52cbad7fb20c1a1d423e34171168ddc896b1d629c12bc512067bcd068ac",
+      "surface": "install",
+      "context": "Static panel administration interface copy.",
+      "risk": "consequential",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [
+        "Panel Assistant",
+        "Android",
+        "APK",
+        "LAN"
+      ],
+      "softMaxChars": 222,
+      "hardMaxChars": 444
     },
     "install.apk.root_unavailable": {
       "text": "Installing an arbitrary APK needs root or the helper daemon — unavailable on this panel.",

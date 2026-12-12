@@ -99,6 +99,8 @@ internal data class ApkUploadRouteDependencies(
     val createStagingFile: () -> File,
     val inspect: suspend (File) -> UploadedApkIdentity?,
     val startInstall: (PendingUploadStore.Entry, InstallProgress.Ticket) -> Unit,
+    val directSuAvailable: () -> Boolean = rootAvailable,
+    val confirmOtherUpload: () -> Boolean = { false },
     val maxBytes: Long = PaneldServer.MAX_APK_UPLOAD_BYTES,
     val usableSpace: (File) -> Long = { staged -> staged.parentFile?.usableSpace ?: 0L },
     val receiveBody: (InputStream, OutputStream, Long) -> Long = { input, output, maxBytes ->
@@ -420,9 +422,15 @@ internal suspend fun stageInspect(
             StagedBytes.Written -> Unit
         }
         val identity = dependencies.inspect(staged) ?: return refused(HttpStatusCode.BadRequest, "not-an-apk")
-        if (identity.pkg != dependencies.ownPackage && !dependencies.rootAvailable()) {
-            // Admitted only as this app's own update: an arbitrary APK still needs root or the helper.
-            return refused(HttpStatusCode.ServiceUnavailable, "no-root")
+        if (identity.pkg != dependencies.ownPackage) {
+            if (!dependencies.rootAvailable()) return refused(HttpStatusCode.ServiceUnavailable, "no-root")
+            val route = AppInstaller.reviewedUploadRoute(
+                identity.pkg, identity.signerSha256s, dependencies.ownPackage,
+                dependencies.directSuAvailable(), hasDaemon = true, canConfirm = dependencies.confirmOtherUpload,
+            )
+            if (route == AppInstaller.InstallRoute.NONE) {
+                return refused(HttpStatusCode.ServiceUnavailable, "panel-confirmation-unavailable")
+            }
         }
         val entry = dependencies.pending.stage(lease, staged, identity)
         if (entry == null) {

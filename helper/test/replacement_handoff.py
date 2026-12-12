@@ -327,6 +327,11 @@ pid_t __wrap_waitpid(pid_t pid, int *status, int options) {
                '-DSOCK_NAME="'+socket_name+'"', '-DAPP_DATA="'+str(root/'app')+'"',
                 '-I'+str(helper/'src'), *map(str, sources),
                '-lpthread', '-o', str(root/role/'helper')]
+    if 'HAPANELD_VERIFIER_BLOB' in (helper/'src/sysctl.c').read_text():
+        verifier = candidate/'helper/build/apk-verifier.jar'
+        if not verifier.is_file():
+            subprocess.run(['make', '-C', str(candidate/'helper'), 'build/apk-verifier.jar'], check=True)
+        command.insert(1, f'-DHAPANELD_VERIFIER_BLOB="{verifier}"')
     if grant_fault:
         command.insert(1, '-Wl,--wrap=renameat')
     if missing_journal:

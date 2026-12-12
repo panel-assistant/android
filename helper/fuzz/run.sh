@@ -41,6 +41,7 @@ for symbol in "${WRAPS[@]}"; do LINK+=("-Wl,--wrap=$symbol"); done
 FLAGS=(-O1 -g -Wall -Wextra -Werror -DHAPANELD_TEST -DHAPANELD_TEST_SKIP_SELF_BINDING
     '-DHAPANELD_BUILD_ID="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"'
     -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -Isrc -Itest)
+FLAGS+=("-DHAPANELD_VERIFIER_BLOB=\"$HELPER/build/apk-verifier.jar\"")
 if [[ "$MODE" == libfuzzer ]]; then
     COMPILER="${CLANG:-clang}"
     FLAGS+=(-DHAPANELD_LIBFUZZER -fsanitize=fuzzer)
@@ -61,6 +62,7 @@ fi
 if [[ "$PHASE" == run ]]; then
     [[ -x "$BINARY" ]] || { echo "No prebuilt $BINARY; run with HAPANELD_FUZZ_PHASE=build first" >&2; exit 2; }
 else
+make -C "$HELPER" --no-print-directory -s build/apk-verifier.jar
 echo ">> compiling $MODE driver with $COMPILER (real core, isolated filesystem + no-exec boundary)"
 if [[ "$TARGET" == parser ]]; then
     (cd "$HELPER" && "$COMPILER" "${FLAGS[@]}" "${CORE_SRCS[@]}" test/sysexec_stub.c \

@@ -294,8 +294,9 @@ else:
                  'ADB_RECOVERY_TCP':p/'tcp', 'ADB_RECOVERY_TCP6':p/'tcp6',
                  'ADB_RECOVERY_SOCKET':sock, 'ADB_RECOVERY_SHELL':'/bin/sh', 'PROPS_FIXTURE_DIR':p,
                  'RECOVERY_REPLACEMENT_TEST_ROOT':p}
+        make_env = {k: v for k, v in os.environ.items() if k not in ('MAKEFLAGS', 'MFLAGS', 'MAKELEVEL')}
         sources = subprocess.check_output(['make','--no-print-directory','-s','print-core'],cwd=ROOT,text=True,
-                                          env={k: v for k, v in os.environ.items() if k not in ('MAKEFLAGS', 'MFLAGS', 'MAKELEVEL')}).split()
+                                          env=make_env).split()
         # Properties are read and written in process; this run's directory stands in for init.
         sources = ['test/props_fixture.c' if s == 'src/props.c' else s for s in sources]
         # Only these read the per-run defines below. When the Makefile has compiled every other
@@ -314,6 +315,11 @@ else:
             linked = [shared('src/sysexec.c')]
             main_source = shared('src/main.c')
         else:
+            # Older source trees used for comparison predate the embedded verifier.
+            if (ROOT/'verifier/build.py').is_file():
+                verifier = 'build/apk-verifier.jar'
+                subprocess.run(['make', '--no-print-directory', '-s', verifier], cwd=ROOT, env=make_env, check=True)
+                flags['HAPANELD_VERIFIER_BLOB'] = ROOT.resolve()/verifier
             linked = ['src/sysexec.c']
             main_source = 'src/main.c'
         cuts = str(FIXTURE_ROOT/'test/adb_recovery_replacement_cuts.c')

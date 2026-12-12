@@ -45,13 +45,12 @@ object AppInstaller {
     internal enum class InstallRoute { SU, DAEMON, CONFIRMED, NONE }
 
     // Pinned signers (public certificate fingerprints — NOT secrets).
-    private const val RELEASE_SIGNER = "ac6193307fb0b70113aae205d7549406f96e063bc5491b67b1d5694a34b0e339"
     /** This app's own pin: what a self-update candidate must match. */
-    val HA_PANELD = Pin(AppIdentity.OWN, RELEASE_SIGNER)
-    val COMPANION_MINIMAL = Pin("io.homeassistant.companion.android.minimal", "11194ba809b42ddf0e1a7dec6842a59c7ff1119c5482e95febffd5c6014daa5a")
+    val HA_PANELD = Pin(InstallPins.APP_PACKAGE, InstallPins.APP_CERT_SHA256)
+    val COMPANION_MINIMAL = Pin(InstallPins.COMPANION_PACKAGE, InstallPins.COMPANION_CERT_SHA256)
 
     /** Android System WebView, which the uninstall route refuses and the removable-app list leaves out. */
-    const val WEBVIEW_PKG = "com.android.webview"
+    const val WEBVIEW_PKG = InstallPins.WEBVIEW_PACKAGE
 
     /** Files a build before 0.9.11 kept to roll back an in-app WebView update; nothing reads them now. */
     internal fun deleteRetiredWebViewRollback(filesDir: File) = listOf(
@@ -342,7 +341,7 @@ object AppInstaller {
         context: Context,
         apk: File,
     ): InstallOutcome = if (GuardDbProcessAdmission.ordinaryMutationsAllowed()) {
-        installLocalApkAdmitted(context, apk, component = "apk")
+        installLocalApkAdmitted(context, apk, component = "apk", reviewedUpload = true)
     } else {
         guardDbInstallBlocked("apk")
     }
@@ -362,6 +361,7 @@ object AppInstaller {
         component: String,
         beforeInstall: (() -> Boolean)? = null,
         strictUpgrade: Boolean = false,
+        reviewedUpload: Boolean = false,
         beforeStrictSubmit: (() -> InstallOutcome.Failure?)? = null,
     ): InstallOutcome = withContext(Dispatchers.IO) {
         fun deleteInput() {
@@ -391,7 +391,13 @@ object AppInstaller {
         val replacingSelf = requireNotNull(info).pkg == context.packageName
         val hasSu = Su.available()
         val hasDaemon = HelperClient.available()
-        val route = selectInstallRoute(hasSu, hasDaemon, replacingSelf && ConfirmedSelfInstaller.available(context))
+        val route = if (reviewedUpload) {
+            reviewedUploadRoute(info.pkg, info.signerSha256s, context.packageName, hasSu, hasDaemon) {
+                ConfirmedSelfInstaller.available(context, otherPackage = !replacingSelf)
+            }
+        } else {
+            selectInstallRoute(hasSu, hasDaemon, replacingSelf && ConfirmedSelfInstaller.available(context))
+        }
         if (route == InstallRoute.NONE) {
             deleteInput()
             return@withContext retryable("skipped: no permitted installer", "install-no-permitted-route", component)
@@ -458,9 +464,9 @@ object AppInstaller {
 
             val outcome: InstallOutcome = if (route == InstallRoute.CONFIRMED) {
                 try {
-                    ConfirmedSelfInstaller.install(context, apk, info.versionCode, submit) {
+                    ConfirmedSelfInstaller.install(context, apk, info.pkg, info.versionCode, submit) {
                         InstallProgress.presentRunning(
-                            "Tap Install on the panel to finish the update",
+                            "Tap Install on the panel to finish installing ${info.pkg}",
                             InstallPresentation("install-awaiting-confirmation", mapOf("component" to component)),
                         )
                     }
@@ -473,6 +479,7 @@ object AppInstaller {
                     File(context.filesDir, HelperInstallTransaction.STAGING_DIR),
                     beforeSubmit = submissionRefusal,
                     strictUpgrade = strictUpgrade,
+                    replacingSelf = replacingSelf,
                     component = component,
                     retainSource = strictUpgrade,
                 )
@@ -664,6 +671,24 @@ object AppInstaller {
             digest.update(buffer, 0, read)
         }
         return digest.digest().joinToString("") { byte -> "%02x".format(byte) }
+    }
+
+    /** A reviewed upload can use a helper only for our app or the separately pinned Companion.
+     * Other packages keep the direct-su route, or require Android confirmation on a helper-only panel. */
+    internal fun reviewedUploadRoute(
+        pkg: String,
+        signers: Set<String>,
+        ownPackage: String,
+        hasSu: Boolean,
+        hasDaemon: Boolean,
+        canConfirm: () -> Boolean,
+    ): InstallRoute = when {
+        hasSu -> InstallRoute.SU
+        hasDaemon && (pkg == ownPackage ||
+            pkg == COMPANION_MINIMAL.pkg && signers.singleOrNull().equals(COMPANION_MINIMAL.certSha256, true)) ->
+            InstallRoute.DAEMON
+        (pkg == ownPackage || hasDaemon) && canConfirm() -> InstallRoute.CONFIRMED
+        else -> InstallRoute.NONE
     }
 
     /** [confirmedSelf] is true only for the running app's own update on a panel that may ask Android to

@@ -53,6 +53,8 @@ internal fun controlPlaneDependencies(
         rootAvailable = { HelperClient.available() || Su.availableCachedIsolated() },
         confirmedSelfUpdate = { ConfirmedSelfInstaller.available(appContext) },
         ownPackage = appContext.packageName,
+        directSuAvailable = { Su.availableCachedIsolated() },
+        confirmOtherUpload = { ConfirmedSelfInstaller.available(appContext, otherPackage = true) },
         pending = pendingApks,
         createStagingFile = { ApkUploadStaging.create(appContext.cacheDir) },
         inspect = { staged ->

@@ -51,8 +51,12 @@ else:
                  'ADB_RECOVERY_GETPROP':prop, 'ADB_RECOVERY_SETPROP':prop,
                  'ADB_RECOVERY_TCP':p/'tcp', 'ADB_RECOVERY_TCP6':p/'tcp6',
                  'ADB_RECOVERY_SOCKET':sock, 'ADB_RECOVERY_SHELL':'/bin/sh', 'PROPS_FIXTURE_DIR':p}
+        verifier = 'build/apk-verifier.jar'
+        make_env = {k: v for k, v in os.environ.items() if k not in ('MAKEFLAGS', 'MFLAGS', 'MAKELEVEL')}
+        subprocess.run(['make', '--no-print-directory', '-s', verifier], cwd=ROOT, env=make_env, check=True)
+        flags['HAPANELD_VERIFIER_BLOB'] = ROOT/verifier
         sources = subprocess.check_output(['make','--no-print-directory','-s','print-core'],cwd=ROOT,text=True,
-                                          env={k: v for k, v in os.environ.items() if k not in ('MAKEFLAGS', 'MFLAGS', 'MAKELEVEL')}).split()
+                                          env=make_env).split()
         # Properties are read and written in process; this run's directory stands in for init.
         sources = ['test/props_fixture.c' if s == 'src/props.c' else s for s in sources]
         subprocess.run(['cc','-O1','-g','-Wall','-Wextra','-Werror','-Wno-format-truncation',

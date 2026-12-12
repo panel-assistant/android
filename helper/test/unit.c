@@ -1306,12 +1306,12 @@ static void test_sysctl_execution_results(void) {
 
     // INSTALLSTREAM waits for READY before the client sends binary bytes, then installs only after the
     // exact declared length reaches root-owned staging. Block pm install so the staged bytes can be
-    // inspected before terminal cleanup.
+    // inspected before terminal cleanup. The sysexec stub admits verification in this framing test.
     const char *stream_stage = install_stage;
     const char *symlink_target = HAPANELD_TEST_TMP "/hapaneld-helper-install-stream-target";
-    const char payload[] = { 0x50, 0x4b, 0x03, 0x04, 0x7f };
+    const char payload[] = { 1, 0, 2, 0, 3 };
     unlink(stream_stage);
-    sysexec_stub_reset();
+    sysexec_stub_reset(); sysexec_stub_add_popen("verify-apk", "HAPANELD_APK_VERIFIED ALLOW\n", 0);
     sysexec_stub_block_run("pm install");
     int stream_sv[2];
     socketpair(AF_UNIX, SOCK_STREAM, 0, stream_sv);
@@ -1342,7 +1342,7 @@ static void test_sysctl_execution_results(void) {
 
     // Provider upgrades preserve Android's downgrade rejection. Exercise dispatch and exact argv,
     // including the completed upload, so a missing handler cannot pass by submitting nothing.
-    sysexec_stub_reset();
+    sysexec_stub_reset(); sysexec_stub_add_popen("verify-apk", "HAPANELD_APK_VERIFIED ALLOW\n", 0);
     socketpair(AF_UNIX, SOCK_STREAM, 0, stream_sv);
     stream = (stream_dispatch_job){ .fd = stream_sv[0], .line = "INSTALLSTREAMUPGRADE 5" };
     pthread_create(&stream_thread, NULL, stream_dispatch_worker, &stream);
@@ -1361,12 +1361,12 @@ static void test_sysctl_execution_results(void) {
     const char *const upgrade_argv[] = { "pm", "install", "-r", stream_stage, NULL };
     CHECK(sysexec_stub_count_argv("/system/bin/pm", upgrade_argv, 1) == 1,
           "INSTALLSTREAMUPGRADE submits exactly one ordinary replacement without downgrade override\n");
-    CHECK(sysexec_stub_count_argv_calls() == 1,
+    CHECK(sysexec_stub_count_argv_prefix((const char *const[]){ "pm", NULL }) == 1,
           "INSTALLSTREAMUPGRADE never retries another installer or removes the provider\n");
     CHECK(access(stream_stage, F_OK) != 0, "INSTALLSTREAMUPGRADE removes root staging after success\n");
 
     // Package-manager failure is a terminal ERR and still removes the completed root staging file.
-    sysexec_stub_reset();
+    sysexec_stub_reset(); sysexec_stub_add_popen("verify-apk", "HAPANELD_APK_VERIFIED ALLOW\n", 0);
     sysexec_stub_fail_run("pm install", 1);
     socketpair(AF_UNIX, SOCK_STREAM, 0, stream_sv);
     stream = (stream_dispatch_job){ .fd = stream_sv[0], .line = "INSTALLSTREAM 5" };
@@ -1387,7 +1387,7 @@ static void test_sysctl_execution_results(void) {
     CHECK(target >= 0 && write(target, "sentinel", 8) == 8, "create symlink target fixture\n");
     close(target);
     CHECK(symlink(symlink_target, stream_stage) == 0, "preplant install-stage symlink\n");
-    sysexec_stub_reset();
+    sysexec_stub_reset(); sysexec_stub_add_popen("verify-apk", "HAPANELD_APK_VERIFIED ALLOW\n", 0);
     socketpair(AF_UNIX, SOCK_STREAM, 0, stream_sv);
     stream = (stream_dispatch_job){ .fd = stream_sv[0], .line = "INSTALLSTREAM 5" };
     pthread_create(&stream_thread, NULL, stream_dispatch_worker, &stream);

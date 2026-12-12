@@ -493,13 +493,16 @@ class ControlPlaneRoutesTest {
     }
 
     @Test
-    fun aRootlessPanelStagesOnlyItsOwnUpdateForTheConfirmedInstallRoute() = testApplication {
+    fun reviewedUploadsRequireAPermittedInstallRouteBeforeIssuingAToken() = testApplication {
+        var helper = false
         var confirmed = false
         var identity = UploadedApkIdentity("own.panel", "1.0.1", null)
         val pending = PendingUploadStore { "upload-token" }.also { it.open() }
         val upload = ApkUploadRouteDependencies(
             enabled = { true },
-            rootAvailable = { false },
+            rootAvailable = { helper },
+            directSuAvailable = { false },
+            confirmOtherUpload = { confirmed },
             confirmedSelfUpdate = { confirmed },
             ownPackage = "own.panel",
             pending = pending,
@@ -524,6 +527,17 @@ class ControlPlaneRoutesTest {
         // Any other package is still refused: the tap route carries the app's own update only.
         identity = UploadedApkIdentity("other.app", "2.0", null)
         assertUpload("apk", HttpStatusCode.ServiceUnavailable, """{"ok":false,"error":"no-root"}""")
+
+        helper = true
+        confirmed = false
+        assertUpload("apk", HttpStatusCode.ServiceUnavailable, """{"ok":false,"error":"panel-confirmation-unavailable"}""")
+        assertEquals(null, pending.pendingSummary())
+        confirmed = true
+        assertUpload(
+            "apk",
+            HttpStatusCode.OK,
+            """{"ok":true,"token":"upload-token","package":"other.app","version":"2.0","signer":"unsigned"}""",
+        )
     }
 
     /** A URL is a source for the SAME review flow, so it must reach the same staged file, the same

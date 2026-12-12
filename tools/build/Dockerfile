@@ -10,7 +10,7 @@ ENV ANDROID_SDK_ROOT=/opt/android-sdk \
     PATH=/opt/android-sdk/cmdline-tools/latest/bin:/opt/android-sdk/platform-tools:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends unzip curl ca-certificates \
+ && apt-get install -y --no-install-recommends unzip curl ca-certificates python3 \
  && rm -rf /var/lib/apt/lists/*
 
 # Android command-line tools (12.0 / 11076708).
@@ -25,8 +25,8 @@ RUN mkdir -p /opt/android-sdk/cmdline-tools \
 RUN yes | sdkmanager --licenses >/dev/null \
  && sdkmanager \
       "platform-tools" \
-      "platforms;android-35" \
-      "build-tools;35.0.0" \
+      "platforms;android-37.0" \
+      "build-tools;36.0.0" \
       "ndk;27.0.12077973" \
       "cmake;3.22.1" >/dev/null
 

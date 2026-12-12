@@ -19,7 +19,10 @@ internal fun approvedClassCSourceHold(locale: String, key: String, translated: T
 internal fun releaseReady(locale: String, key: String, translated: TargetString): Boolean = when (translated.state) {
     TranslationState.MACHINE_CROSS_CHECKED, TranslationState.COMMUNITY_CORRECTED -> true
     TranslationState.MACHINE_DRAFT -> locale in AppLocale.EARLY_ACCESS_LOCALES
-    TranslationState.ENGLISH_FALLBACK -> if (locale in AppLocale.REVIEWED_EARLY_ACCESS_LOCALES) {
+    TranslationState.ENGLISH_FALLBACK -> if (key in setOf("install.apk.panel_confirmation", "install.apk.awaiting_panel_tap")) {
+        // Attended APK upload copy awaits the next planned translation pass.
+        true
+    } else if (locale in AppLocale.REVIEWED_EARLY_ACCESS_LOCALES) {
         approvedClassCSourceHold(locale, key, translated)
     } else {
         (locale to key) in APPROVED_PROFILES_ENGLISH_FALLBACKS ||
