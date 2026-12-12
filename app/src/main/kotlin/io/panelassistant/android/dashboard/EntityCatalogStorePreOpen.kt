@@ -321,11 +321,24 @@ internal object EntityCatalogStorePreOpen {
     }
 
     /** Imported device profiles, which live outside the database, as the vault carries them. */
-    internal fun vaultedProfiles(context: Context): Map<String, String> =
-        File(context.filesDir, IMPORTED_PROFILE_DIRECTORY).listFiles()
+    internal fun vaultedProfiles(context: Context): Map<String, String> = vaultedProfiles(context.filesDir)
+
+    internal fun vaultedProfiles(filesDir: File): Map<String, String> =
+        File(filesDir, IMPORTED_PROFILE_DIRECTORY).listFiles()
             ?.filter { it.isFile && it.length() <= MAX_VAULTED_PROFILE_BYTES }
             ?.associate { it.name to it.readText() }
             .orEmpty()
+
+    /** Puts vaulted profiles back where nothing occupies the name; an existing profile is always more current. */
+    internal fun restoreVaultedProfiles(filesDir: File, profiles: Map<String, String>) {
+        val importedDir = File(filesDir, IMPORTED_PROFILE_DIRECTORY)
+        profiles.forEach { (name, content) ->
+            val destination = File(importedDir, name)
+            if (!destination.exists() && destination.parentFile?.let { it.isDirectory || it.mkdirs() } == true) {
+                runCatching { destination.writeText(content) }
+            }
+        }
+    }
 
     /**
      * Restores vaulted configuration and imported profiles into a freshly created database.
@@ -370,15 +383,8 @@ internal object EntityCatalogStorePreOpen {
                 db.endTransaction()
             }
 
-            // Profiles are files, so they are restored only where nothing occupies the name; an
-            // existing profile is always more current than a vaulted copy.
-            val importedDir = File(context.filesDir, IMPORTED_PROFILE_DIRECTORY)
-            export.profiles.forEach { (name, content) ->
-                val destination = File(importedDir, name)
-                if (!destination.exists() && destination.parentFile?.let { it.isDirectory || it.mkdirs() } == true) {
-                    runCatching { destination.writeText(content) }
-                }
-            }
+            // Profiles are files, so they are restored only where nothing occupies the name.
+            restoreVaultedProfiles(context.filesDir, export.profiles)
             lastConfigRestore = ConfigRestore(export.rows.size, export.profiles.size)
         }.onFailure { retainDatabaseFailure("database-vault-restore", it) }
     }
