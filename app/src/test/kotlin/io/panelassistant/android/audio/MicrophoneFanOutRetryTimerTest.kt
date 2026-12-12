@@ -29,11 +29,15 @@ class MicrophoneFanOutRetryTimerTest {
         val devices = AtomicInteger()
         val muted = AtomicBoolean(false)
         val timers = CopyOnWriteArrayList<Timer>()
+        /** Every capture thread the fan-out started, so a test can wait for a refused one to finish leaving. */
+        val captures = CopyOnWriteArrayList<Thread>()
         var wake: MicLease? = null
         val fan = MicrophoneFanOut(
             deviceFactory = { devices.incrementAndGet(); Device() },
             backoffClockMs = clock::get,
-            threadNamePrefix = "retry-timer-mic",
+            threadNamePrefix = CAPTURE,
+            // Capture threads carry the bare prefix; each lease's delivery worker adds its own suffix and lives on.
+            threadFactory = { body, name -> Thread(body, name).also { if (name == CAPTURE) captures += it } },
             rebuildScheduler = { delayMs, task ->
                 val timer = Timer(delayMs, task).also { timers += it }
                 AutoCloseable { timer.cancelled.set(true) }
@@ -63,6 +67,12 @@ class MicrophoneFanOutRetryTimerTest {
             while (System.currentTimeMillis() < deadline && opens.get() < count) Thread.sleep(1L)
             return opens.get() == count
         }
+
+        /**
+         * Joins every capture thread started so far. Each was refused its open, so each ends; until it has, its
+         * cleanup can still be under way when a timer's callback runs, and the callback would only defer.
+         */
+        fun joinCaptures(): Boolean = captures.all { thread -> thread.join(5_000L); !thread.isAlive }
 
         fun awaitTimers(count: Int): Boolean {
             val deadline = System.currentTimeMillis() + 5_000L
@@ -107,12 +117,12 @@ class MicrophoneFanOutRetryTimerTest {
         for (row in rows) {
             Rig().use { rig ->
                 rig.wake = rig.lease()
-                if (!rig.awaitOpens(1) || !rig.awaitTimers(1)) {
+                if (!rig.awaitOpens(1) || !rig.awaitTimers(1) || !rig.joinCaptures()) {
                     failures += "${row.name}: the refused first open scheduled no retry (${rig.opens.get()} opens, ${rig.timers.size} timers)"
                     return@use
                 }
                 assertEquals(250L, rig.timers[0].delayMs)
-                if (!row.replace(rig)) {
+                if (!row.replace(rig) || !rig.joinCaptures()) {
                     failures += "${row.name}: setup did not reach a replacement (${rig.opens.get()} opens, ${rig.timers.size} timers)"
                     return@use
                 }
@@ -154,10 +164,14 @@ class MicrophoneFanOutRetryTimerTest {
     @Test fun theRetryTimerReopensARefusedMicrophoneOnItsOwn() {
         Rig().use { rig ->
             rig.wake = rig.lease()
-            assertEquals(true, rig.awaitOpens(1) && rig.awaitTimers(1))
+            assertEquals(true, rig.awaitOpens(1) && rig.awaitTimers(1) && rig.joinCaptures())
             rig.timers[0].task()
             assertEquals("the backoff's timer reopens the microphone for the held lease", true, rig.awaitOpens(2))
             assertEquals("and the open that succeeds schedules nothing more", 1, rig.timers.size)
         }
+    }
+
+    private companion object {
+        const val CAPTURE = "retry-timer-mic"
     }
 }
