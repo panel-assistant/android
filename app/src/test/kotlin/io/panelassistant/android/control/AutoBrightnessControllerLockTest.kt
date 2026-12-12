@@ -341,16 +341,28 @@ class AutoBrightnessControllerLockTest {
                 h.helper.release.countDown()
                 assertTrue(h.brightness.reassertCommandedIf { true })
             },
-            Row("Android changes the setting", Delivery.AFTER, androidChange = true) { _, _ -> },
-            Row("Android sets a level an app write just failed to store", Delivery.AFTER, androidChange = true) { h, setting ->
+            Row("Android changes the setting", Delivery.AFTER, androidLevels = listOf(ANDROID_LEVEL)) { _, _ -> },
+            Row("Android sets a level an app write just failed to store", Delivery.AFTER, androidLevels = listOf(ANDROID_LEVEL)) { h, setting ->
                 h.helper.release.countDown()
                 setting.refuseNext = true
                 h.brightness.setBrightness(ANDROID_LEVEL)
             },
-            Row("Android sets a level an app write just threw on", Delivery.AFTER, androidChange = true) { h, setting ->
+            Row("Android sets a level an app write just threw on", Delivery.AFTER, androidLevels = listOf(ANDROID_LEVEL)) { h, setting ->
                 h.helper.release.countDown()
                 setting.throwNext = true
                 runCatching { h.brightness.setBrightness(ANDROID_LEVEL) }
+            },
+            Row(
+                "an earlier write's late observer arrives while a repeat of its level is refused, then Android leaves and returns",
+                Delivery.NONE,
+                androidLevels = listOf(OTHER_ANDROID_LEVEL, ANDROID_LEVEL),
+            ) { h, setting ->
+                h.helper.release.countDown()
+                h.brightness.setBrightness(ANDROID_LEVEL)
+                setting.refuseNext = true
+                setting.onRefuse = { h.deliver() }
+                h.brightness.setBrightness(ANDROID_LEVEL)
+                assertEquals("the repeat reached the setting and was refused", 1, setting.refusals)
             },
         )
         val failures = mutableListOf<String>()
@@ -376,6 +388,7 @@ class AutoBrightnessControllerLockTest {
             )
             val main = Executors.newSingleThreadExecutor { Thread(it, "main") }
             closeables += { main.shutdownNow() }
+            h.deliver = { main.submit { observer.onChange(false) }.get(5, TimeUnit.SECONDS) }
             if (row.delivery == Delivery.DURING) {
                 // Android has the value and the main looper delivers before the writer returns from the write.
                 setting.afterStore = { main.submit { observer.onChange(false) }.get(5, TimeUnit.SECONDS) }
@@ -384,15 +397,15 @@ class AutoBrightnessControllerLockTest {
             setting.afterStore = {}
             val appStores = setting.stores.toList()
             if (row.delivery == Delivery.AFTER) repeat(appStores.size) { main.submit { observer.onChange(false) }.get(5, TimeUnit.SECONDS) }
-            if (row.androidChange) {
-                setting.value = ANDROID_LEVEL
+            for (level in row.androidLevels) {
+                setting.value = level
                 main.submit { observer.onChange(false) }.get(5, TimeUnit.SECONDS)
             }
             lane.submit {}.get(5, TimeUnit.SECONDS)
 
-            val wrong = if (row.androidChange) {
+            val wrong = if (row.androidLevels.isNotEmpty()) {
                 "attributed $attributed, captured $captured".takeUnless {
-                    attributed == listOf(ANDROID_LEVEL) && captured == listOf(true)
+                    attributed == row.androidLevels && captured == row.androidLevels.map { true }
                 }
             } else {
                 "stored $appStores, attributed to Android $attributed".takeUnless {
@@ -404,12 +417,13 @@ class AutoBrightnessControllerLockTest {
         assertEquals(emptyList<String>(), failures)
     }
 
-    private enum class Delivery { DURING, AFTER }
+    /** NONE: the row delivers its own observer callbacks. */
+    private enum class Delivery { DURING, AFTER, NONE }
 
     private class Row(
         val name: String,
         val delivery: Delivery,
-        val androidChange: Boolean = false,
+        val androidLevels: List<Int> = emptyList(),
         val trigger: (Harness, ObservedSetting) -> Unit,
     )
 
@@ -419,11 +433,16 @@ class AutoBrightnessControllerLockTest {
         @Volatile var afterStore: () -> Unit = {}
         @Volatile var refuseNext = false
         @Volatile var throwNext = false
+        /** Runs inside a refused write, before it returns. */
+        @Volatile var onRefuse: () -> Unit = {}
+        @Volatile var refusals = 0
         val stores = CopyOnWriteArrayList<Int>()
 
         override fun write(value: Int): Boolean {
             if (refuseNext) {
                 refuseNext = false
+                refusals += 1
+                onRefuse()
                 return false
             }
             if (throwNext) {
@@ -443,7 +462,10 @@ class AutoBrightnessControllerLockTest {
         val controller: AutoBrightnessController,
         val helper: BlockingHelper,
         val brightness: BrightnessController,
-    )
+    ) {
+        /** Delivers one observer callback on the main lane; set by the row loop. */
+        var deliver: () -> Unit = {}
+    }
 
     /** Blocks the first actuation before its action runs; counts completed actuations. */
     private class HeldGate {
@@ -615,6 +637,7 @@ class AutoBrightnessControllerLockTest {
         const val LUX = 50.0
         const val INITIAL_SETTING = 128
         const val ANDROID_LEVEL = 60
+        const val OTHER_ANDROID_LEVEL = 180
         const val PROMPT_MS = 2_000L
         const val SITE_LAT = 51.5
         const val SITE_LON = -0.1

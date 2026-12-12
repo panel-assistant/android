@@ -37,15 +37,39 @@ class BrightnessWriteAttributionTest {
         assertEquals(3, journal.sizeForTest())
     }
 
-    /** An observer that took a pending claim leaves an earlier accepted write of the level owned when the new one fails. */
     @Test fun aFailedClaimCancelsOnlyItselfNotAnEarlierWriteOfTheSameLevel() {
         val journal = BrightnessWriteAttribution()
         journal.record(120, 1_000)
         val pending = journal.begin(120)
-        assertTrue("the observer takes one claim on 120", journal.consume(120, 1_010))
         journal.cancel(pending)
         assertTrue("the earlier accepted write of 120 is still owned", journal.consume(120, 1_020))
         assertFalse(journal.consume(120, 1_030))
+    }
+
+    /** A report taken while a repeat of the level is pending is the accepted write's, whatever the repeat does next. */
+    @Test fun aReportDuringARepeatOfTheLevelTakesTheAcceptedWrite() {
+        val refusedRepeat = BrightnessWriteAttribution()
+        refusedRepeat.record(120, 1_000)
+        val refused = refusedRepeat.begin(120)
+        assertTrue(refusedRepeat.consume(120, 1_010))
+        refusedRepeat.cancel(refused)
+        assertFalse("nothing is left to swallow a genuine return to 120", refusedRepeat.consume(120, 1_020))
+
+        val acceptedRepeat = BrightnessWriteAttribution()
+        acceptedRepeat.record(120, 1_000)
+        val accepted = acceptedRepeat.begin(120)
+        assertTrue(acceptedRepeat.consume(120, 1_010))
+        acceptedRepeat.accept(accepted, 1_015)
+        assertTrue("the repeat keeps its own claim for its own report", acceptedRepeat.consume(120, 1_020))
+        assertFalse(acceptedRepeat.consume(120, 1_030))
+
+        // Two writers of one level: the older is still pending when the newer is accepted and reported.
+        val overlapping = BrightnessWriteAttribution()
+        val older = overlapping.begin(120)
+        overlapping.record(120, 1_000)
+        assertTrue(overlapping.consume(120, 1_010))
+        overlapping.cancel(older)
+        assertFalse("the refused older write leaves no claim behind", overlapping.consume(120, 1_020))
     }
 
     @Test fun aPendingClaimOutlivesTheWindowAndAnAcceptedOneAgesFromAcceptance() {

@@ -40,10 +40,16 @@ internal class BrightnessWriteAttribution(
     @Synchronized
     fun record(level: Int, nowMs: Long) = accept(begin(level), nowMs)
 
+    /**
+     * Takes the oldest accepted claim on [level], and a pending one only when none is accepted. An accepted
+     * write's report is certain; a pending write may yet be refused, and a report credited to it would leave
+     * the accepted claim behind to swallow a genuine change.
+     */
     @Synchronized
     fun consume(level: Int, nowMs: Long): Boolean {
         prune(nowMs)
-        val index = entries.indexOfLast { it.level == level }
+        var index = entries.indexOfFirst { it.level == level && it.acceptedAtMs != null }
+        if (index < 0) index = entries.indexOfFirst { it.level == level }
         if (index < 0) return false
         entries.removeAt(index)
         return true
