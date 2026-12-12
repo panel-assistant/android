@@ -334,6 +334,13 @@ class FakeVendorScreen(
         return true
     }
     override fun autoBrightness(): Boolean? = if (answers) auto else null
+    /** True while the hold's own [whileHeld] runs. */
+    var inHold = false
+        private set
+    override fun holdBrightness(whileHeld: () -> Unit): Boolean {
+        inHold = true
+        try { return super.holdBrightness(whileHeld) } finally { inHold = false }
+    }
 }
 
 /** [Backlight] over the Android setting, which re-drives [vendor]'s node only when the value changes. */

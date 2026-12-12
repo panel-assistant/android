@@ -212,6 +212,25 @@ class ScreenControllerVendorRpcTest {
         assertEquals(180, vendor.node)
     }
 
+    /** The removal route's hand-back takes the vendor's custody; the app's step must be inside it. */
+    @Test fun theHoldPutsTheLevelBackInsideTheVendorsCustody() {
+        val inside = mutableListOf<Boolean>()
+        val watched = object : Backlight by backlight {
+            override fun setBrightness(level: Int) { inside += vendor.inHold; backlight.setBrightness(level) }
+            // The interface's own step, so its writes come back through the override above.
+            override fun reassertCommandedIf(stale: (commanded: Int) -> Boolean) = super.reassertCommandedIf(stale)
+        }
+        val sc = ScreenController(
+            watched, power, FakeRootShell(runResult = false), FakeDaemon(), wakeTap, ScreenOff.VENDOR_RPC,
+            nap = {}, vendor = vendor,
+        )
+        vendor.node = 40
+        sc.holdAgainstVendor()
+        assertEquals(128, vendor.node)
+        assertTrue("the step wrote", inside.isNotEmpty())
+        assertTrue("every write ran inside the hold: $inside", inside.all { it })
+    }
+
     @Test fun thePeriodicHoldSwitchesVendorAutoOffEvenWhenTheLevelStillMatches() {
         val sc = controller()
         vendor.auto = true

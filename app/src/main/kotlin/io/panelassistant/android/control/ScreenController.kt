@@ -614,12 +614,13 @@ class ScreenController(
      * panel runs, as Home Assistant's Shelly brightness entities (Core 2026.12) do by writing Stargate
      * directly: its auto-brightness is switched off again, and a lit panel's level put back. The vendor RPCs
      * run outside this controller's lock, so a screen transition never waits on them, and the level gets a
-     * single step: the next period corrects a vendor write that lands after it.
+     * single step: the next period corrects a vendor write that lands after it. The step runs inside the
+     * vendor's hold, so the removal route's hand-back cannot complete between the hold and the step.
      */
     fun holdAgainstVendor() {
         if (admissionClosed.get()) return
         if (vendor.autoBrightness() != true && !vendorLevelDrifted()) return
-        if (vendor.holdBrightness()) stepToAppLevelOverVendor()
+        vendor.holdBrightness(::stepToAppLevelOverVendor)
     }
 
     /** A lit panel's node at a level the app did not command; never while intentionally off or unreadable. */
