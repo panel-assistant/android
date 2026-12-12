@@ -15,28 +15,38 @@ import io.panelassistant.android.util.CompanionInstaller
  * in-app navigation. Needs on-device validation; the deep-link contract may differ by build. The
  * uniform `text.<panel>_navigate` entity is stable regardless of how this resolves.
  */
-class NavigateController(private val context: Context) {
+class NavigateController internal constructor(
+    /** Starts one ACTION_VIEW for [url], targeted at the package when one is given; throws when Android refuses it. */
+    private val startView: (url: String, pkg: String?) -> Unit,
+) {
+    constructor(context: Context) : this({ url, pkg ->
+        context.startActivity(
+            Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (pkg != null) setPackage(pkg)
+            },
+        )
+    })
 
-    fun navigate(url: String, companionPackage: String? = DEFAULT_COMPANION) {
+    /** Hands [url] to the Companion, else to the system default. False when nothing was started: a Companion
+     *  data operation suppressed it, or Android refused both starts. */
+    fun navigate(url: String, companionPackage: String? = DEFAULT_COMPANION): Boolean {
         if (CompanionDataOperationGate.blocksImplicitNavigation()) {
             Log.i(TAG, "navigate suppressed while Companion data operation is active")
-            return
-        }
-        val targeted = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            if (companionPackage != null) setPackage(companionPackage)
+            return false
         }
         try {
-            context.startActivity(targeted)
+            startView(url, companionPackage)
             Log.d(TAG, "navigate -> $url (pkg=$companionPackage)")
+            return true
         } catch (e: Exception) {
             try {
-                context.startActivity(
-                    Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                )
+                startView(url, null)
                 Log.d(TAG, "navigate -> $url (system default)")
+                return true
             } catch (e2: Exception) {
                 Log.w(TAG, "navigate failed for $url", e2)
+                return false
             }
         }
     }

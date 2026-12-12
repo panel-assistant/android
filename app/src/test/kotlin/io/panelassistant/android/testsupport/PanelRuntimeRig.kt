@@ -185,6 +185,8 @@ internal abstract class PanelRuntimeRig {
             override fun off() = true
         },
         companionHomeReturns: MutableList<String>? = null,
+        /** Records each ACTION_VIEW the navigate controller starts, as `<package>:<url>`; null keeps Android's start. */
+        navigateStarts: MutableList<String>? = null,
         // A speaker panel by default, as every bundled profile is; null is a profile declaring none.
         media: io.panelassistant.android.media.PanelMediaPlayer? = io.panelassistant.android.media.PanelMediaPlayer(
             streams = { _, _, _ -> error("this rig plays no media") },
@@ -442,7 +444,8 @@ internal abstract class PanelRuntimeRig {
             core = core,
             brightness = brightness,
             screen = screen,
-            navigate = NavigateController(context),
+            navigate = navigateStarts?.let { starts -> NavigateController { url, pkg -> starts += "$pkg:$url" } }
+                ?: NavigateController(context),
             volume = volume,
             system = system,
             // Never usable unless asked for: a navbar command that reaches the controller throws here.
