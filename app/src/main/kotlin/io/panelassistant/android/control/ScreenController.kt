@@ -526,7 +526,7 @@ class ScreenController(
             ScreenOff.VENDOR_RPC -> when (val off = if (refusal != null) VendorOff.Refused(refusal) else sleepByVendor()) {
                 is VendorOff.Dark -> ScreenOff.VENDOR_RPC to off.reason
                 // No other route may blank it either while its level is not durable: stay at the floor.
-                is VendorOff.Unsaved -> return dimToFloor(off.reason)
+                is VendorOff.Unsaved -> return if (off.stillDark) keepEarlierVendorOff(off.reason) else dimToFloor(off.reason)
                 is VendorOff.Refused -> when (val slept = sleepAndroid("the vendor screen RPC was refused (${off.reason}); fell back to the screen timeout")) {
                     AndroidSleep.Touched -> return cancelOffByTouch()
                     is AndroidSleep.Slept -> slept.route to slept.reason
@@ -617,6 +617,18 @@ class ScreenController(
         return SleepOutcome.REFUSED
     }
 
+    /**
+     * A repeat vendor off that could not save its level, on a node the earlier off still holds dark: refused, yet
+     * the panel stays under that off, with its armed touch wake and the vendor route that relights it.
+     */
+    private fun keepEarlierVendorOff(reason: String): SleepOutcome {
+        appliedOffRoute = ScreenOff.VENDOR_RPC
+        recordSelection(ScreenOff.VENDOR_RPC, "$reason; kept the earlier off, already dark")
+        noteObservedDark(intendedOffGeneration)
+        Log.w(TAG, "repeat screen-off with $reason — kept the earlier vendor off")
+        return SleepOutcome.REFUSED
+    }
+
     private fun cancelOffByTouch(): SleepOutcome {
         // Someone is using the panel: the off is cancelled, not failed. No lock, no dim.
         wake()
@@ -653,6 +665,10 @@ class ScreenController(
         noteOffStartLevel(offStartReading(effective = true))
         // Durable before the vendor blanks, as for the raw zero; refused before any vendor call.
         if (!recordOnLevel()) {
+            // A repeat off can find the vendor already holding the node dark under the earlier off, whose level
+            // is durable. Blanking nothing, it keeps that off and its touch wake rather than dimming to a floor
+            // the node may not follow (the setting can already be at the floor).
+            if (vendor.lit() == false) return VendorOff.Unsaved("the on level could not be saved", stillDark = true)
             wakeTap.disarm()
             return VendorOff.Unsaved("the on level could not be saved")
         }
@@ -674,8 +690,9 @@ class ScreenController(
     private sealed interface VendorOff {
         data class Dark(val reason: String) : VendorOff
         data class Refused(val reason: String) : VendorOff
-        /** The level could not be made durable: refused before any vendor call, overlay disarmed. */
-        data class Unsaved(val reason: String) : VendorOff
+        /** The level could not be made durable: refused before any vendor call. Unless [stillDark] (the node
+         *  already dark under an earlier off, which is kept), the overlay is disarmed. */
+        data class Unsaved(val reason: String, val stillDark: Boolean = false) : VendorOff
     }
 
     /**

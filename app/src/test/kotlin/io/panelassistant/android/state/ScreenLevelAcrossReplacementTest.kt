@@ -133,6 +133,50 @@ internal class ScreenLevelAcrossReplacementTest : PanelRuntimeRig() {
         }
     }
 
+    /**
+     * A repeated vendor OFF on a panel already dark, over owner level × whether the record commits: a refused
+     * repeat never strands the panel dark without its touch wake, and a person can still tap it back. At an owner
+     * level equal to the floor, the floor write cannot move the node, so the armed tap is the only way back.
+     * Ported from the review witnesses ss02-vendor-repeat-failed-save-*.
+     */
+    @Test fun aRefusedRepeatVendorOffNeverStrandsADarkPanelWithoutItsTouchWake() {
+        for (level in listOf(90, 10)) for (commitsRepeat in listOf(true, false)) {
+            val case = "owner=$level commits=$commitsRepeat"
+            val node = io.panelassistant.android.control.FakeVendorScreen(level, true, true, true, 128)
+            val backlight = io.panelassistant.android.control.SettingBacklight(node, setting = level)
+            val setting = object : BrightnessSetting {
+                override fun read() = backlight.getCommanded()
+                override fun write(value: Int): Boolean { backlight.setBrightness(value); return true }
+            }
+            val tap = FakeWakeTap()
+            val commits = AtomicBoolean(true)
+            val store = MemoryPreferences { commits.get() }
+            val rig = rig(sharedPrefs = store, brightnessSetting = setting, screenOff = io.panelassistant.android.device.ScreenOff.VENDOR_RPC, screenWakeTap = tap)
+            io.panelassistant.android.control.ScreenController::class.java.getDeclaredField("vendor")
+                .apply { isAccessible = true }.set(rig.screen, node)
+            rig.start()
+            try {
+                assertEquals(case, PanelAssistantCommandResult.Applied, submitNative(rig, "screen", CommandValue.Light(false)))
+                assertEquals("$case: first off dark", 0, node.node)
+                commits.set(commitsRepeat)
+                val repeat = submitNative(rig, "screen", CommandValue.Light(false))
+                assertTrue("$case: visible or still tap-wakeable", node.node > 0 || tap.armed)
+                if (commitsRepeat) {
+                    assertEquals(case, PanelAssistantCommandResult.Applied, repeat)
+                } else {
+                    assertNotEquals(case, PanelAssistantCommandResult.Applied, repeat)
+                    assertEquals("$case: no further vendor call", 1, node.calls.size)
+                }
+                if (tap.armed) {
+                    tap.fireTap()
+                    assertTrue("$case: a tap brings it back", node.node > 0)
+                }
+            } finally {
+                rig.close()
+            }
+        }
+    }
+
     private data class Case(
         val name: String,
         val replaced: Boolean,
