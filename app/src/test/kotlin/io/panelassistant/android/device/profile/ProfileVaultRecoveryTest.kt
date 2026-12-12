@@ -69,7 +69,7 @@ class ProfileVaultRecoveryTest {
         assertTrue(first.importProfile(raw, preview.previewToken!!) is ProfileMutation.Success)
         val ref = preview.summary!!.ref
         assertTrue(first.select(ProfileSelection.Pinned(ref), first.status().catalogRevision) is ProfileMutation.Success)
-        assertEquals(ref, first.status().active!!.ref)
+        assertEquals("pinned, active from the next start", ProfileSelection.Pinned(ref), first.status().selection)
 
         val captured = verifiedCapture()
         assertTrue("the verified vault carries the pinned revision: ${captured.keys}", "${ref.id}/${ref.revision}.yaml" in captured)
@@ -77,7 +77,9 @@ class ProfileVaultRecoveryTest {
         assertTrue(imported.deleteRecursively())
         EntityCatalogStorePreOpen.restoreVaultedProfiles(directory, requireNotNull(ConfigVault.newestValid(vaultDir)).profiles)
 
-        assertEquals("the recovered panel resolves its pin, not the fallback", ref, registry().status().active!!.ref)
+        // The service resolves its profile at start; a missing pin falls back to the generic profile.
+        val recovered = registry().resolveForStartup()
+        assertEquals("the recovered panel starts on its pin, not the fallback: ${recovered.issues}", ref, recovered.summary.ref)
     }
 
     @Test fun aRestoreNeverReplacesAProfileStillOnDiskAndNeverLeavesTheImportedDirectory() {
