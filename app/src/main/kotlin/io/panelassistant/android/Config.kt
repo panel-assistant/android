@@ -1675,8 +1675,11 @@ class Config private constructor(
         if (spec.key in setOf("ha_url", "ha_token", "ha_refresh_token", "ha_client_id") && normalized != getRaw(spec)) {
             stageHaBindingRevocation(editor)
         }
-        if (spec.key == PresenceMode.KEY && normalized != presenceMode.wire)
+        if (spec.key == PresenceMode.KEY && normalized != presenceMode.wire) {
             editor.putLong(AUTO_SLEEP_GENERATION_PREF, nextAutoSleepGenerationLocked())
+            // A mode the owner changes to is theirs: the pre-1.0 panel-sensor migration must not settle over it.
+            editor.remove(LEGACY_PANEL_PRESENCE_PENDING_PREF)
+        }
         // A central setting changed here becomes this panel's own, or follows All panels again when set to the All
         // panels value; the fleet's own writes carry that value, so they never mark it.
         io.panelassistant.android.panelassistant.CentralGroup.ALL.forEach { it.stageOwn(this, editor, spec, normalized) }

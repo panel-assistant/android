@@ -49,5 +49,9 @@ fun Config.resolveLegacyPanelPresence(hasWizardModel: Boolean, ranged: Boolean):
  */
 fun Config.adoptHybridAfterSetup(): Boolean = synchronized(CONFIG_LOCK) {
     if (presenceMode != PresenceMode.AUTOMATIC) return@synchronized false
-    durableCommit { putString(PresenceMode.KEY, PresenceMode.HYBRID.wire) }
+    durableCommit {
+        putString(PresenceMode.KEY, PresenceMode.HYBRID.wire)
+        // The setup Save is an owner's choice, so the pre-1.0 migration no longer settles this panel.
+        remove(LEGACY_PANEL_PRESENCE_PENDING_PREF)
+    }
 }
