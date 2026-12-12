@@ -158,6 +158,14 @@ class ProfileVaultRecoveryTest {
             mapOf("custom/aa.yaml" to "vaulted", "../escaped.yaml" to "x", "custom/../../escaped2.yaml" to "x"),
         )
         assertEquals("current", kept.readText())
+        // Hidden names are staging files, never profiles: a restore does not create one, a capture skips one.
+        assertEquals(
+            listOf("custom/.aa.yaml"),
+            EntityCatalogStorePreOpen.restoreVaultedProfiles(directory, mapOf("custom/.aa.yaml" to "vaulted")),
+        )
+        assertFalse(File(imported, "custom/.aa.yaml").exists())
+        File(imported, ".flat.yaml.1.tmp").writeText("staging")
+        assertEquals(setOf("custom/aa.yaml"), EntityCatalogStorePreOpen.vaultedProfiles(directory).keys)
         assertFalse(File(directory, "device-profiles/escaped.yaml").exists())
         assertFalse(File(directory, "escaped2.yaml").exists())
     }
