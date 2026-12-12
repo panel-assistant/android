@@ -70,4 +70,13 @@ class BrightnessWriteAttributionTest {
         journal.cancel(refused)
         repeat(3) { assertTrue("accepted write ${10 + it} is still owned", journal.consume(10 + it, 1_100)) }
     }
+
+    /** The observer samples the clock at 100, the writer accepts at 101, then the observer takes the journal. */
+    @Test fun anAcceptanceNewerThanTheObserversClockSampleIsStillOwned() {
+        val journal = BrightnessWriteAttribution()
+        val claim = journal.begin(120)
+        journal.accept(claim, 101)
+        assertTrue(journal.consume(120, 100))
+        assertFalse(journal.consume(120, 100))
+    }
 }

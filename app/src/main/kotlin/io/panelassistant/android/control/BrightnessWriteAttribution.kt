@@ -51,11 +51,14 @@ internal class BrightnessWriteAttribution(
 
     @Synchronized internal fun sizeForTest(): Int = entries.size
 
-    /** Ages and bounds acknowledged writes only; a pending claim is the write in progress. */
+    /**
+     * Ages and bounds acknowledged writes only; a pending claim is the write in progress. An acceptance newer
+     * than [nowMs] is kept: the observer read its clock before the writer accepted, then took this monitor after.
+     */
     private fun prune(nowMs: Long) {
         entries.removeAll { claim ->
             val at = claim.acceptedAtMs ?: return@removeAll false
-            nowMs < at || nowMs - at > windowMs
+            nowMs - at > windowMs
         }
         var accepted = entries.count { it.acceptedAtMs != null }
         val iterator = entries.iterator()
