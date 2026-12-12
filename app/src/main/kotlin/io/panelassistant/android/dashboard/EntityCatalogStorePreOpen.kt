@@ -386,8 +386,10 @@ internal object EntityCatalogStorePreOpen {
 
     /**
      * Puts vaulted profiles back where nothing occupies the name; an existing profile is always more current.
-     * Each is staged and synced beside its destination, then linked into place, which fails rather than
-     * replaces when the name is taken, so an interrupted restore leaves no torn profile to block the next.
+     * Each is staged and synced beside its destination, then renamed into place by a move that refuses rather
+     * than replaces when the name is taken, so an interrupted restore leaves no torn profile to block the next.
+     * Not a hard link: Android refuses apps a link in their own data from Android 9 on, which failed every
+     * restore there.
      * The destination's directory must really be the imported directory or one of its own subdirectories:
      * every level from the files directory down is checked before anything is created, and each directory it
      * creates is synced into its parent. Returns the names it could not restore.
@@ -427,7 +429,7 @@ internal object EntityCatalogStorePreOpen {
         try {
             persistence.writeAndSync(staging, content.toByteArray(Charsets.UTF_8))
             try {
-                Files.createLink(destination.toPath(), staging.toPath())
+                Files.move(staging.toPath(), destination.toPath())
             } catch (taken: FileAlreadyExistsException) {
                 return usableProfile(destination)
             }
