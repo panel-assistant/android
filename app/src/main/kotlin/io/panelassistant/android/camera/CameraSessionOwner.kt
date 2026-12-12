@@ -118,17 +118,11 @@ class CameraSessionOwner(
     private var boundTarget: CameraResolution? = null
     private var boundFps = 15
 
-    /**
-     * What the current repeating request was built for, or null before one exists.
-     *
-     * One repeating request serves both the snapshot and the stream, so the processing budget cannot be
-     * per frame — but it must not be fixed at session open either. Deciding it once was the defect the
-     * first submission carried: a stream that joined a snapshot-opened session inherited the expensive
-     * pipeline on every frame, which is exactly the cost the policy exists to avoid, and a snapshot on a
-     * stream-opened session was stuck with the cheap one. The request now follows demand and the exposure
-     * setting, and this field exists so an unchanged pair does not re-issue it for nothing.
-     */
-    private var appliedRequest: AppliedRequest? = null
+
+    /** Repeating requests issued so far, by every attempt; written on the camera thread. Lets a test tell a re-issue from none. */
+    @Volatile
+    internal var requestsIssued = 0
+        private set
 
     /** The demand and exposure bias one repeating request was built from; the bias is sampled once per build. */
     private data class AppliedRequest(val forStream: Boolean, val exposureEv: Float)
@@ -159,6 +153,19 @@ class CameraSessionOwner(
         /** Kept so the repeating request can be rebuilt when stream demand changes. */
         var characteristics: CameraCharacteristics? = null
         var fpsRange: Range<Int>? = null
+
+        /**
+         * What the current repeating request was built for, or null before one exists.
+         *
+         * One repeating request serves both the snapshot and the stream, so the processing budget cannot be
+         * per frame — but it must not be fixed at session open either. Deciding it once was the defect the
+         * first submission carried: a stream that joined a snapshot-opened session inherited the expensive
+         * pipeline on every frame, which is exactly the cost the policy exists to avoid, and a snapshot on a
+         * stream-opened session was stuck with the cheap one. The request now follows demand and the exposure
+         * setting, and this field exists so an unchanged pair does not re-issue it for nothing. The attempt holds
+         * it, so a late callback of an ended attempt can only touch its own.
+         */
+        var appliedRequest: AppliedRequest? = null
 
         /**
          * The encoder this attempt opened, if a stream wanted one. It is the attempt's hardware, not
@@ -535,7 +542,6 @@ class CameraSessionOwner(
         }
         boundTarget = requested ?: defaultResolution()
         boundFps = (bindingFps ?: defaultFps()).coerceIn(1, 30)
-        appliedRequest = null
         policy = CameraSessionPolicy(frameIntervalMs = 1_000L / boundFps)
         deliveryPacer = FramePacer(boundFps)
         // The finish of the session that ended may still be pending, and it will not touch a readiness
@@ -640,7 +646,7 @@ class CameraSessionOwner(
                         // configure fault instead of escaping the camera thread.
                         val ev = exposureEv()
                         val applied = synchronized(lock) {
-                            AppliedRequest(state.encoderWanted, ev).also { appliedRequest = it }
+                            AppliedRequest(state.encoderWanted, ev).also { attempt.appliedRequest = it }
                         }
                         val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
                             addTarget(r.surface)
@@ -655,6 +661,7 @@ class CameraSessionOwner(
                         // session, because a converged sensor that briefly re-hunts should not send an
                         // already-waiting snapshot back to the start.
                         s.setRepeatingRequest(request, exposureWatcher(attempt), h)
+                        requestsIssued++
                     } catch (e: Exception) {
                         openFailed(attempt, CameraFault.CONFIGURE, CameraRefusal.FAILED, e.javaClass.simpleName)
                         return
@@ -1023,11 +1030,10 @@ class CameraSessionOwner(
             val session: CameraCaptureSession
             val reader: ImageReader
             val wanted: AppliedRequest
-            // A read that throws leaves the marker clear, so the next trigger retries; it never escapes the
-            // camera thread.
+            // A read that throws issues nothing, so the marker still describes the live request and the next
+            // trigger compares against it; it never escapes the camera thread.
             val ev = runCatching { exposureEv() }.getOrElse {
                 Log.w(TAG, "exposure read failed: ${it.javaClass.simpleName}")
-                synchronized(lock) { appliedRequest = null }
                 return@post
             }
             synchronized(lock) {
@@ -1036,8 +1042,8 @@ class CameraSessionOwner(
                 session = a.session ?: return@post
                 reader = a.reader ?: return@post
                 wanted = AppliedRequest(state.encoderWanted, ev)
-                if (appliedRequest == wanted) return@post
-                appliedRequest = wanted
+                if (a.appliedRequest == wanted) return@post
+                a.appliedRequest = wanted
                 attempt = a
             }
             runCatching {
@@ -1048,9 +1054,10 @@ class CameraSessionOwner(
                     applyProcessing(this, attempt.characteristics, wanted)
                 }.build()
                 session.setRepeatingRequest(request, exposureWatcher(attempt), h)
+                requestsIssued++
             }.onFailure {
                 Log.w(TAG, "processing refresh failed: ${it.javaClass.simpleName}")
-                synchronized(lock) { appliedRequest = null }
+                synchronized(lock) { attempt.appliedRequest = null }
             }
         }
     }

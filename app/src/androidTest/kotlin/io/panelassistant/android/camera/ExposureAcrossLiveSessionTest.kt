@@ -12,6 +12,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import io.panelassistant.android.CoreInstrumentation
 import io.panelassistant.android.control.LedEffectController
 import io.panelassistant.android.hardware.NoOpLedController
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -71,6 +72,8 @@ class ExposureAcrossLiveSessionTest {
     @Test fun aSavedExposureReachesTheLiveSessionAndEverySessionAfterIt() = withCamera { exposureFollowsTheSave() }
 
     @Test fun aFailedExposureReadIsContainedAndTheNextReadApplies() = withCamera { failedReadsAreContained() }
+
+    @Test fun aStaleFailedRefreshOfAnEndedSessionLeavesTheNextSessionsRequestAlone() = withCamera { staleFailureIsScoped() }
 
     private fun withCamera(body: () -> Unit) {
         if (android.os.Build.VERSION.SDK_INT >= 28) {
@@ -156,6 +159,14 @@ class ExposureAcrossLiveSessionTest {
             try {
                 assertTrue("the failed read was consumed by the open", failingReads == 0)
                 val dark = brightness(owner)
+                // A failed read issues nothing, so an unchanged setting after it issues nothing either.
+                val issued = owner.requestsIssued
+                failingReads = 1
+                owner.onExposureChanged()
+                SystemClock.sleep(HANDLER_MS)
+                owner.onExposureChanged()
+                SystemClock.sleep(HANDLER_MS)
+                assertTrue("an unchanged read after a failed one re-issues nothing", failingReads == 0 && owner.requestsIssued == issued)
                 failingReads = 1
                 ev = 2f
                 owner.onExposureChanged()
@@ -175,6 +186,46 @@ class ExposureAcrossLiveSessionTest {
         }
     }
 
+    /**
+     * A refresh posted for a session that has since ended can still run on the camera thread. Its failed read must touch
+     * only its own session: the next session keeps its request, so an unchanged setting is not issued again.
+     */
+    private fun staleFailureIsScoped() {
+        assumeCompensation()
+        val owner = owner()
+        try {
+            ev = -2f
+            val first = owner.acquire(null) ?: error("no session lease: ${owner.presentation()}")
+            val ended = attemptId(owner)
+            first.close()
+            val lease = acquireWithin(owner, REOPEN_WITHIN_MS) ?: error("no second session: ${owner.presentation()}")
+            try {
+                brightness(owner)
+                assertTrue("a new session replaced the first", attemptId(owner) != ended)
+                val issued = owner.requestsIssued
+                failingReads = 1
+                CameraSessionOwner::class.java.getDeclaredMethod("refreshProcessing", Long::class.javaPrimitiveType)
+                    .apply { isAccessible = true }.invoke(owner, ended)
+                SystemClock.sleep(HANDLER_MS)
+                assertTrue("the stale refresh ran its read", failingReads == 0)
+                owner.onExposureChanged()
+                SystemClock.sleep(HANDLER_MS)
+                assertEquals("an unchanged setting is not issued again after a stale failure", issued, owner.requestsIssued)
+            } finally {
+                lease.close()
+            }
+        } finally {
+            failingReads = 0
+            owner.stop().get()
+        }
+    }
+
+    private fun attemptId(owner: CameraSessionOwner): Long {
+        val attempt = CameraSessionOwner::class.java.getDeclaredField("current").apply { isAccessible = true }.get(owner)
+            ?: error("no current session")
+        return attempt.javaClass.getDeclaredField("id").apply { isAccessible = true }.getLong(attempt)
+    }
+
     private fun acquireWithin(owner: CameraSessionOwner, ms: Long): CameraSessionOwner.Lease? {
         val until = SystemClock.elapsedRealtime() + ms
         while (true) {
@@ -186,6 +237,7 @@ class ExposureAcrossLiveSessionTest {
 
     private companion object {
         const val REOPEN_WITHIN_MS = 20_000L
+        const val HANDLER_MS = 1_000L
         const val TAG = "ExposureAcrossLiveSession"
         const val SETTLE_MS = 3_000L
         const val MARGIN = 8.0
