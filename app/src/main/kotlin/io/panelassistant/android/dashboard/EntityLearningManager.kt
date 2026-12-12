@@ -1194,7 +1194,7 @@ class EntityLearningManager(
         val encoded = previousOverrides.toMutableMap().apply {
             for (id in ids) if (override == "auto") remove(id) else put(id, override)
         }
-        invalidateEffects()
+        invalidateEffects(reopensAutoScope = false)
         val targetInstance = instance()
         val targetPath = dashboardPath()
         val applied = config.dashboardEntityLearningApplied
@@ -1275,7 +1275,7 @@ class EntityLearningManager(
             activeEntityIds = active.takeIf { changed },
             applied = applied,
         )) { "failed to commit promotion policy" }
-        invalidateEffects()
+        invalidateEffects(reopensAutoScope = false)
         if (changed) onFilterChanged()
         return JSONObject().put("ok", true).put("auto_static", staticRefs)
             .put("auto_runtime", runtimeRefs).put("entity_count", active.size).toString()
@@ -1666,12 +1666,18 @@ class EntityLearningManager(
             ?: error("failed to prepare entity-learning target")
     }
 
-    private fun invalidateEffects(cancelSync: Boolean = true) {
+    /**
+     * [reopensAutoScope] is false for an owner's edit of the selection itself (a pin, an exclusion, the promotion
+     * policy): it changes which ids this dashboard keeps, not which
+     * dashboard `Auto` resolves to, so the live read that verified the scope still stands and the renderer the edit
+     * relaunches installs the new list rather than holding behind the learning screen.
+     */
+    private fun invalidateEffects(cancelSync: Boolean = true, reopensAutoScope: Boolean = true) {
         synchronized(this) {
-            // Whatever invalidated the effects — endpoint, credentials, the dashboard setting — re-opens
-            // the question this verification answered, so it stops vouching for the retained list and the
-            // renderer holds again until a fresh read lands.
-            AutoScopeVerification.invalidate()
+            // Whatever changed the target — endpoint, credentials, the dashboard setting — re-opens the question
+            // this verification answered, so it stops vouching for the retained list and the renderer holds again
+            // until a fresh read lands.
+            if (reopensAutoScope) AutoScopeVerification.invalidate()
             effectGeneration.incrementAndGet()
             promotionJob?.cancel()
             promotionJob = null
