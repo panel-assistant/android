@@ -1956,7 +1956,8 @@ class PaneldService internal constructor(
                 controls.repairAdminHomeFromCapturedRoute()
             }
             // A vendor that moves the backlight behind the app (Home Assistant's Shelly display entities)
-            // is answered while the owner is still looking: a node read, nothing on panels without one.
+            // is answered while the owner is still looking: a node read and an auto-brightness RPC, nothing
+            // on panels without a vendor screen.
             scope.periodic(
                 intervalMs = VENDOR_HOLD_MS,
                 initialDelayMs = 15_000L,
@@ -2731,8 +2732,8 @@ class PaneldService internal constructor(
         private const val COMPANION_STARTUP_STATUS_POLL_MS = 2_000L
         // Never-blank-screen watchdog poll interval; re-lights an unintentionally-dark panel within one tick.
         private const val SCREEN_WATCHDOG_MS = 60_000L
-        // Longer than ScreenController's 3 s vendor settle window, which one hold can spend, so holds never
-        // overlap; at 60 s (the never-blank cadence) a changed slider sat a minute before snapping back.
+        // A hold never naps, so a changed Shelly slider snaps back within 5 s; at 60 s (the never-blank
+        // cadence) it sat a minute before snapping back.
         private const val VENDOR_HOLD_MS = 5_000L
         private const val INSTALL_RECONCILE_MS = 60_000L
         internal const val WAKE_WORKER_JOIN_MS = 500L

@@ -16,4 +16,17 @@ interface Backlight {
 
     /** The level the app commanded (the Android setting), which a vendor can leave the node away from. */
     fun getCommanded(): Int = getBrightness()
+
+    /**
+     * Step the setting off and back onto the commanded level when [stale] says it needs it, reading that
+     * level as the step runs: a newer level another writer set first is the one put back, never an older one.
+     * True when it stepped. A controller with its own write lock holds it across the read and the step.
+     */
+    fun reassertCommandedIf(stale: (commanded: Int) -> Boolean): Boolean {
+        val level = getCommanded()
+        if (!stale(level)) return false
+        setBrightness(if (level < 255) level + 1 else level - 1)
+        setBrightness(level)
+        return true
+    }
 }

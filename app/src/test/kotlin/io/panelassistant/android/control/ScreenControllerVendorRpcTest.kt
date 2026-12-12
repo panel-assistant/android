@@ -189,7 +189,6 @@ class ScreenControllerVendorRpcTest {
         assertEquals("a deliberately dark panel stays dark", 0, vendor.node)
     }
 
-    /** Home Assistant's Shelly "Display brightness" moves the node while the panel is lit (Core 2026.12). */
     /** Home Assistant's Shelly entities (Core 2026.12) move Stargate's level or switch its auto on. */
     @Test fun thePeriodicHoldPutsTheAppsLevelBackAfterTheVendorMovesIt() {
         val sc = controller()
@@ -200,6 +199,17 @@ class ScreenControllerVendorRpcTest {
         sc.holdAgainstVendor()
         assertEquals(128, vendor.node)
         assertEquals(1, vendor.holds)
+    }
+
+    /** The navbar slider writes the backlight without the screen's lock; its newer level is the one kept. */
+    @Test fun aBrightnessTheNavbarSetsWhileTheHoldReadsTheNodeIsKept() {
+        val sc = controller()
+        vendor.node = 40
+        // The hold reads the node twice (drift check, then under the lock); the slider moves during the second.
+        vendor.duringLevelRead = { read -> if (read == 2) backlight.setBrightness(180) }
+        sc.holdAgainstVendor()
+        assertEquals(180, backlight.setting)
+        assertEquals(180, vendor.node)
     }
 
     @Test fun thePeriodicHoldSwitchesVendorAutoOffEvenWhenTheLevelStillMatches() {

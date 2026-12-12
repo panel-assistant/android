@@ -312,7 +312,13 @@ class FakeVendorScreen(
         sinceOnMs = before + ms
         lateOverwriteMs?.let { at -> if (before < at && before + ms >= at) node = onLevel }
     }
-    override fun level(): Int? = if (readable) node else null
+    /** Runs on every node read, as if another writer moved the brightness while the read's RPC ran. */
+    var duringLevelRead: (read: Int) -> Unit = {}
+    private var levelReads = 0
+    override fun level(): Int? {
+        duringLevelRead(++levelReads)
+        return if (readable) node else null
+    }
     var holds = 0
     /** Stargate's own auto-brightness; holding it switches it off. */
     var auto: Boolean = false

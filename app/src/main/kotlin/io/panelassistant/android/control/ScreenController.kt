@@ -631,12 +631,16 @@ class ScreenController(
         return level > 0 && node != level
     }
 
-    /** Re-checked under the lock: a screen-off that landed during the RPCs keeps the panel dark. */
+    /**
+     * Re-checked under the lock: a screen-off that landed during the RPCs keeps the panel dark. The node is
+     * read first and the commanded level only inside the backlight's write lock, so a brightness the navbar
+     * set while the node read ran is the level kept, not overwritten with an older one.
+     */
     @Synchronized
     private fun stepToAppLevelOverVendor() {
         if (intendedOff || admissionClosed.get()) return
-        val level = backlight.getCommanded()
-        if (level > 0 && vendor.level() != level) stepSettingTo(level)
+        val node = vendor.level()
+        backlight.reassertCommandedIf { level -> level > 0 && node != level }
     }
 
     /**
