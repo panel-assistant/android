@@ -134,15 +134,16 @@ internal class ScreenLevelAcrossReplacementTest : PanelRuntimeRig() {
     }
 
     /**
-     * A repeated vendor OFF on a panel already dark, over owner level × whether the record commits: a refused
+     * A repeated vendor OFF on a panel already dark, over owner level × whether the node reads back × whether the
+     * record commits: a refused
      * repeat never strands the panel dark without its touch wake, and a person can still tap it back. At an owner
      * level equal to the floor, the floor write cannot move the node, so the armed tap is the only way back.
      * Ported from the review witnesses ss02-vendor-repeat-failed-save-*.
      */
     @Test fun aRefusedRepeatVendorOffNeverStrandsADarkPanelWithoutItsTouchWake() {
-        for (level in listOf(90, 10)) for (commitsRepeat in listOf(true, false)) {
-            val case = "owner=$level commits=$commitsRepeat"
-            val node = io.panelassistant.android.control.FakeVendorScreen(level, true, true, true, 128)
+        for (level in listOf(90, 10)) for (readable in listOf(true, false)) for (commitsRepeat in listOf(true, false)) {
+            val case = "owner=$level readable=$readable commits=$commitsRepeat"
+            val node = io.panelassistant.android.control.FakeVendorScreen(level, true, true, readable, 128)
             val backlight = io.panelassistant.android.control.SettingBacklight(node, setting = level)
             val setting = object : BrightnessSetting {
                 override fun read() = backlight.getCommanded()

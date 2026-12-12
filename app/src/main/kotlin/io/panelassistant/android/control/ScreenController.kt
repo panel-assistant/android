@@ -464,6 +464,8 @@ class ScreenController(
         var androidSleepRefusal: String? = null
         var helperRefusedOff = false
         if (admissionClosed.get() || synchronized(visibleHolds) { visibleHolds.isNotEmpty() } || (automatic && intendedOff)) return SleepOutcome.REFUSED
+        // A repeat of an established vendor off: until the node reads lit, the panel is still under that off.
+        val repeatsVendorOff = intendedOff && appliedOffRoute == ScreenOff.VENDOR_RPC
         intendedOffGeneration = stateGeneration.incrementAndGet()
         intendedOffOrder = PanelEventOrder.next()
         automaticOffGeneration = if (automatic) intendedOffGeneration else 0L
@@ -523,7 +525,7 @@ class ScreenController(
                 is AndroidSleep.Slept -> slept.route to slept.reason
                 is AndroidSleep.Refused -> { androidSleepRefusal = slept.reason; null }
             }
-            ScreenOff.VENDOR_RPC -> when (val off = if (refusal != null) VendorOff.Refused(refusal) else sleepByVendor()) {
+            ScreenOff.VENDOR_RPC -> when (val off = if (refusal != null) VendorOff.Refused(refusal) else sleepByVendor(repeatsVendorOff)) {
                 is VendorOff.Dark -> ScreenOff.VENDOR_RPC to off.reason
                 // No other route may blank it either while its level is not durable: stay at the floor.
                 is VendorOff.Unsaved -> return if (off.stillDark) keepEarlierVendorOff(off.reason) else dimToFloor(off.reason)
@@ -661,14 +663,18 @@ class ScreenController(
      * node. Null on a confirmed dark; else why not, with the overlay disarmed and the vendor asked to
      * relight, so the Android-sleep fallback never starts behind a node the vendor left at zero.
      */
-    private fun sleepByVendor(): VendorOff {
+    private fun sleepByVendor(repeatsVendorOff: Boolean): VendorOff {
         noteOffStartLevel(offStartReading(effective = true))
         // Durable before the vendor blanks, as for the raw zero; refused before any vendor call.
         if (!recordOnLevel()) {
             // A repeat off can find the vendor already holding the node dark under the earlier off, whose level
             // is durable. Blanking nothing, it keeps that off and its touch wake rather than dimming to a floor
-            // the node may not follow (the setting can already be at the floor).
-            if (vendor.lit() == false) return VendorOff.Unsaved("the on level could not be saved", stillDark = true)
+            // the node may not follow (the setting can already be at the floor). After an earlier vendor off an
+            // unreadable node counts as still dark: only a lit reading proves the panel visible.
+            val lit = vendor.lit()
+            if (lit == false || (lit == null && repeatsVendorOff)) {
+                return VendorOff.Unsaved("the on level could not be saved", stillDark = true)
+            }
             wakeTap.disarm()
             return VendorOff.Unsaved("the on level could not be saved")
         }
