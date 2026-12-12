@@ -61,16 +61,18 @@ class EntityEditOnLiveDashboardInstrumentedTest {
     }
 
     @Test fun aPinKeepsTheDashboardAndInstallsTheNewList() = onLiveDashboard { config, ha, ui ->
-        edit(config, "/api/v1/dashboard/entities/override", JSONObject().put("entity_id", "sensor.extra").put("override", "pinned"))
-        ui.afterEdit(ha) { "sensor.extra" in it }
+        ui.afterEdit(ha, {
+            edit(config, "/api/v1/dashboard/entities/override", JSONObject().put("entity_id", "sensor.extra").put("override", "pinned"))
+        }) { "sensor.extra" in it }
     }
 
     @Test fun aConfirmedExclusionKeepsTheDashboardAndInstallsTheNewList() = onLiveDashboard { config, ha, ui ->
-        edit(
-            config, "/api/v1/dashboard/entities/override",
-            JSONObject().put("entity_id", "light.hall").put("override", "forced_exclude").put("force", true),
-        )
-        ui.afterEdit(ha) { "light.hall" !in it }
+        ui.afterEdit(ha, {
+            edit(
+                config, "/api/v1/dashboard/entities/override",
+                JSONObject().put("entity_id", "light.hall").put("override", "forced_exclude").put("force", true),
+            )
+        }) { "light.hall" !in it }
     }
 
     private class Ui(val device: UiDevice, val bridge: Boolean, val config: Config) {
@@ -86,8 +88,13 @@ class EntityEditOnLiveDashboardInstrumentedTest {
                 .let { Regex("text=\"([^\"]+)\"").findAll(it).map { m -> m.groupValues[1] }.joinToString(" | ") }
         }.getOrDefault("(no window dump)")
 
-        fun afterEdit(ha: FakeHa, accept: (List<String>) -> Boolean) {
-            val context = InstrumentationRegistry.getInstrumentation().targetContext
+        /**
+         * Runs [edit] and checks what follows it. The subscription count is taken before the edit: the route asks for the
+         * reload before it answers, so a fast reload can subscribe before the POST returns.
+         */
+        fun afterEdit(ha: FakeHa, edit: () -> Unit, accept: (List<String>) -> Boolean) {
+            val before = ha.subscriptions.size
+            edit()
             val stored = config.dashboardEntityFilterIds
             if (!bridge) {
                 SystemClock.sleep(5_000)
@@ -98,7 +105,6 @@ class EntityEditOnLiveDashboardInstrumentedTest {
                 )
                 return
             }
-            val before = ha.subscriptions.size
             val deadline = SystemClock.uptimeMillis() + 20_000
             while (SystemClock.uptimeMillis() < deadline) {
                 if (ha.subscriptions.size > before && accept(ha.lastSubscription())) break
