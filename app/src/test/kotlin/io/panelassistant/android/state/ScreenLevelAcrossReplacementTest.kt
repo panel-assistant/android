@@ -43,6 +43,42 @@ internal class ScreenLevelAcrossReplacementTest : PanelRuntimeRig() {
 
     private enum class Wake { HA_ON_COMMAND, NEVER_BLANK_GUARD }
 
+    /**
+     * Raw-zero route, through the Home Assistant dispatcher: a refused OFF holds the floor, the owner moves the
+     * setting or the panel's effective level (or neither), the retry commits, and a replacement process's ON
+     * relights at the owner's level. Ported from the review witness ss02-r6-raw-zero-retry.
+     */
+    @Test fun aRawZeroRetryRecordsTheOwnersLevelWhicheverWayItMovedWhileHeld() {
+        val ownerLevel = 90
+        for (change in listOf("untouched", "setting only", "node only")) {
+            val node = io.panelassistant.android.control.FakeVendorScreen(node = ownerLevel)
+            val backlight = io.panelassistant.android.control.SettingBacklight(node, setting = ownerLevel)
+            val commits = AtomicBoolean(true)
+            val store = MemoryPreferences { commits.get() }
+            val first = rig(sharedPrefs = store, screenBacklight = backlight)
+            var second: Rig? = null
+            try {
+                first.start()
+                commits.set(false)
+                assertNotEquals(change, PanelAssistantCommandResult.Applied, submitNative(first, "screen", CommandValue.Light(false)))
+                assertTrue("$change: held at the visible floor", backlight.getCommanded() in 1 until ownerLevel)
+                when (change) {
+                    "setting only" -> backlight.setting = 130
+                    "node only" -> node.node = 130
+                }
+                commits.set(true)
+                assertEquals(change, PanelAssistantCommandResult.Applied, submitNative(first, "screen", CommandValue.Light(false)))
+                val expected = if (change == "untouched") ownerLevel else 130
+                second = rig(sharedPrefs = store, screenBacklight = backlight).also { it.start() }
+                assertEquals(change, PanelAssistantCommandResult.Applied, submitNative(second!!, "screen", CommandValue.Light(true)))
+                assertEquals("$change: relit", expected, backlight.getBrightness())
+            } finally {
+                second?.close()
+                first.close()
+            }
+        }
+    }
+
     private data class Case(
         val name: String,
         val replaced: Boolean,

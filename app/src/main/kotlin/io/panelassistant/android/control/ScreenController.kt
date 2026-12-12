@@ -181,6 +181,19 @@ class ScreenController(
     /** The level an off starting at [reading] should restore: the reading, unless it is this app's own floor
      *  still standing. A newer positive setting, made while the panel was held there, is the owner's level.
      *  The hold itself lasts until the off ends, so a second refused off cannot take its own floor. */
+    /**
+     * What an off starting now reads as the owner's level: [effective] (the node) or the commanded setting, as the
+     * route measures it. While a refused off holds the floor, a fresh positive setting wins, else the node, so an
+     * owner change to either survives the retry.
+     */
+    private fun offStartReading(effective: Boolean): Int {
+        if (heldAtFloor) {
+            val commanded = backlight.getCommanded()
+            return if (commanded > 0 && commanded != NO_WAKE_DIM) commanded else backlight.getBrightness()
+        }
+        return if (effective) backlight.getBrightness() else backlight.getCommanded()
+    }
+
     private fun noteOffStartLevel(reading: Int) {
         if (reading <= 0 || (heldAtFloor && reading == NO_WAKE_DIM)) return
         savedLevel = reading
@@ -539,7 +552,7 @@ class ScreenController(
         }
         // No daemon, no su — dim to 0 (only a dim on panels that clamp a minimum). Uses the raw setter
         // so it can reach 0: the public setBrightness floors at MIN_VISIBLE to stay never-blank.
-        noteOffStartLevel(backlight.getCommanded())
+        noteOffStartLevel(offStartReading(effective = false))
         // Durable before dark: a process replacing this one would otherwise relight at a default level.
         // The next off retries the write.
         if (!recordOnLevel()) {
@@ -580,7 +593,7 @@ class ScreenController(
      * stale, un-tappable cards.
      */
     private fun dimToFloor(reason: String): SleepOutcome {
-        noteOffStartLevel(backlight.getCommanded())
+        noteOffStartLevel(offStartReading(effective = false))
         backlight.setBrightness(NO_WAKE_DIM)
         heldAtFloor = true
         rendererAsleep = false
@@ -627,10 +640,7 @@ class ScreenController(
      * relight, so the Android-sleep fallback never starts behind a node the vendor left at zero.
      */
     private fun sleepByVendor(): VendorOff {
-        // The effective level, except while a refused off holds the floor: then a fresh positive command
-        // (the owner moving the setting while the node still reads the floor) is the owner's level.
-        val commanded = if (heldAtFloor) backlight.getCommanded() else 0
-        noteOffStartLevel(if (commanded > 0 && commanded != NO_WAKE_DIM) commanded else backlight.getBrightness())
+        noteOffStartLevel(offStartReading(effective = true))
         // Durable before the vendor blanks, as for the raw zero; refused before any vendor call.
         if (!recordOnLevel()) {
             wakeTap.disarm()
