@@ -378,8 +378,13 @@ internal class ServiceSystemControls(
         closeOwner("watchdog") { watchdog.stop() }
     }
 
-    fun closeTouchSound(closeOwner: (String, () -> Unit) -> Unit) {
-        if (::touchSound.isInitialized) closeOwner("touch sound") { touchSound.close() }
+    /** Starts closing this generation's click; [closed] receives the future the service finalizer waits for. */
+    fun closeTouchSound(closeOwner: (String, () -> Unit) -> Unit, closed: java.util.concurrent.atomic.AtomicReference<java.util.concurrent.Future<Unit>?>) {
+        if (!::touchSound.isInitialized) {
+            closed.set(java.util.concurrent.CompletableFuture.completedFuture(Unit))
+            return
+        }
+        closeOwner("touch sound") { closed.set(touchSound.close()) }
     }
 
     fun closeLedEffect(closeOwner: (String, () -> Unit) -> Unit) {
