@@ -153,6 +153,48 @@ class NspanelProGen2RelayTest {
         }
     }
 
+    @Test fun gen2ExcessContiguousNodesAboveCapStillExposeBothRelaysForBothPermissionPaths() {
+        for (writable in listOf(true, false)) {
+            val sysfs = scratchDirectory("gen2-excess-$writable").toFile()
+            try {
+                val stRelay = File(sysfs, "st_relay").apply { mkdirs() }
+                (1..17).forEach { File(stRelay, "relay$it").writeText(if (it == 2) "1\n" else "0\n") }
+                val mode = File(stRelay, "mode").apply { writeText("2,0\n") }
+                val resolved = resolve(GEN2)
+                assertEquals("nspanel-pro-gen2", resolved.profile.id)
+                val root = FakeRootShell()
+                val helper = fourNodeHelper().apply { missing = true }
+                val relay = RelayController(
+                    profile = resolved.profile,
+                    root = root,
+                    daemon = helper.client,
+                    relayFile = { path ->
+                        object : File(sysfs, path.removePrefix("/sys/class/")) {
+                            override fun canWrite() = writable && super.canWrite()
+                        }
+                    },
+                )
+                assertEquals("writable=$writable", 2, relay.count())
+                assertEquals("writable=$writable", false, relay.read(1))
+                assertEquals("writable=$writable", true, relay.read(2))
+                assertNull("writable=$writable", relay.read(3))
+                assertTrue("writable=$writable", root.ran.isEmpty())
+                assertEquals("writable=$writable", 0, root.availabilityChecks)
+                assertTrue("writable=$writable", relay.set(1, true))
+                assertFalse("writable=$writable", relay.set(3, true))
+                if (writable) {
+                    assertEquals("1", File(stRelay, "relay1").readText())
+                    assertTrue(root.ran.isEmpty())
+                } else {
+                    assertEquals(listOf("printf '%s' '1' > /sys/class/st_relay/relay1"), root.ran)
+                }
+                assertEquals("2,0\n", mode.readText())
+            } finally {
+                sysfs.deleteRecursively()
+            }
+        }
+    }
+
     @Test fun genericPx30EvbMatchesGen1WithoutOverridingExactS9eOrGen2Identity() {
         assertEquals("s9e", resolve(DeviceFacts("unknown", "px30_evb", "s9_android_1.1.0")).profile.id)
         assertEquals("nspanel-pro", resolve(DeviceFacts("unknown", "px30_evb", "")).profile.id)

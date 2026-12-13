@@ -163,6 +163,24 @@ class RelayControllerTest {
             )
             assertEquals("gap inside bound cap=$cap must fail closed", 0, relay.count())
         }
+
+        // Uncapped > 16 contiguous nodes still fail closed, while capped discovery bounds first.
+        val excess = sysfs.newFolder("st_relay_17")
+        (1..17).forEach { File(excess, "relay$it").writeText("0\n") }
+        val uncapped = RelayController(
+            fakeProfile(appCanSu = true, relayBase = fallback, relayCount = null),
+            FakeRootShell(),
+            wire().apply { missing = true }.client,
+            relayFile = { path -> File(sysfs.root, path.replace("/sys/class/st_relay", "st_relay_17")) },
+        )
+        assertEquals(0, uncapped.count())
+        val capped = RelayController(
+            fakeProfile(appCanSu = true, relayBase = fallback, relayCount = 2),
+            FakeRootShell(),
+            wire().apply { missing = true }.client,
+            relayFile = { path -> File(sysfs.root, path.replace("/sys/class/st_relay", "st_relay_17")) },
+        )
+        assertEquals(2, capped.count())
     }
 
     @Test fun directAccessRequiresDeclaredSupportedBaseAndWritableReadableBinaryNodes() {

@@ -177,20 +177,19 @@ class RelayController(
 
     /** Access checks run as the app UID. Never write a node merely to discover capabilities. */
     private fun directRelayCount(base: String, requireWritable: Boolean): Int? = try {
-        val indices = relayFile(base).list()
-            ?.mapNotNull { Regex("relay([1-9][0-9]*)").matchEntire(it)?.groupValues?.get(1)?.toIntOrNull() }
-            ?.toSet()
-            ?: return null
-        var contiguous = 0
-        while (contiguous < 17 && (contiguous + 1) in indices) contiguous++
-        if (contiguous == 0 || contiguous > 16) return null
-        // Gaps inside the declared board relays (or anywhere when uncapped) fail closed; sparse
-        // nodes strictly above relayCap are ignored once 1..offered are contiguous and valid.
-        val bound = relayCap ?: Int.MAX_VALUE
-        if (indices.any { it in (contiguous + 1)..bound }) return null
-        val checkCount = minOf(contiguous, bound)
-        contiguous.takeIf {
-            (1..checkCount).all { n ->
+        val names = relayFile(base).list()?.filter { RELAY_NODE_NAME.matches(it) } ?: return null
+        val cap = relayCap
+        // When the profile declares hardware.relay_count, ignore every node above the cap before
+        // validating count and contiguity so excess or sparse nodes above the cap never hide 1..cap.
+        val relevant = if (cap != null) {
+            names.mapNotNull { it.removePrefix("relay").toIntOrNull()?.takeIf { n -> n <= cap } }.toSet()
+        } else {
+            if (names.size > 16) return null
+            names.map { it.removePrefix("relay").toIntOrNull() ?: return null }.toSet()
+        }
+        if (relevant.isEmpty() || relevant.size > 16 || relevant != (1..relevant.size).toSet()) null
+        else relevant.size.takeIf { count ->
+            (1..count).all { n ->
                 val node = relayFile("$base/relay$n")
                 node.canRead() && (!requireWritable || node.canWrite()) && readDirect(node) != null
             }
@@ -383,6 +382,7 @@ class RelayController(
 
     private companion object {
         const val BUTTON_LED_COUNT = 4
+        val RELAY_NODE_NAME = Regex("relay[1-9][0-9]*")
 
         // Reviewed relay nodes outside a relay class, relay 1 first, driven only by direct app-UID I/O.
         // green_enable and gpioN_enable on the same base are deliberately absent: on the X2 green_enable
