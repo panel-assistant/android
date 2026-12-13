@@ -190,18 +190,35 @@ object BuiltinDashboard {
      *  renderer is (re)launched and reads this on load. Null = fall back to the configured home
      *  dashboard. Lets `navigate` drive the built-in WebView the way a deep link drives the Companion. */
     var navPath: String?
-        get() = pendingNavPath.get()
-        set(value) = pendingNavPath.set(value)
-    private val pendingNavPath = java.util.concurrent.atomic.AtomicReference<String?>(null)
+        get() = pendingNavPath.get().path
+        set(value) = pendingNavPath.set(NavSlot(value))
+
+    /** One write to [navPath]. Every write, a clear included, installs a new holder, so a hand-back can tell
+     *  that nothing has touched the slot since its take. */
+    private class NavSlot(val path: String?)
+    private val pendingNavPath = java.util.concurrent.atomic.AtomicReference(NavSlot(null))
+
+    /** A target taken by [takeNavPath], with the empty holder the take left behind. */
+    class NavTake internal constructor(val path: String?, internal val left: Any)
 
     /** Consume-once read of [navPath]: a navigate is a one-shot target, not a standing state — without
      *  this, one navigate becomes the permanent reload target of every later crash rebuild and
      *  interstitial recovery (which should return to the configured home instead). One atomic take, so a
      *  navigation published by the command worker at the same moment is either taken or left, never lost. */
-    fun consumeNavPath(): String? = pendingNavPath.getAndSet(null)
+    fun consumeNavPath(): String? = pendingNavPath.getAndSet(NavSlot(null)).path
 
-    /** Puts back a target a consumer took but cannot show yet, unless a newer navigation arrived since. */
-    fun restoreNavPath(path: String) { pendingNavPath.compareAndSet(null, path) }
+    /** [consumeNavPath] for a consumer that may have to hand the target back with [handBackNavPath]. */
+    fun takeNavPath(): NavTake {
+        val left = NavSlot(null)
+        return NavTake(pendingNavPath.getAndSet(left).path, left)
+    }
+
+    /** Puts back a target a consumer took but cannot show yet, only while nothing has written the slot since the
+     *  take: a newer navigation stays in its place, and a reload's clear stays cleared. */
+    fun handBackNavPath(take: NavTake) {
+        val path = take.path ?: return
+        pendingNavPath.compareAndSet(take.left as NavSlot, NavSlot(path))
+    }
 
     // A singleTask relaunch reaching the live renderer can mean two different things: "reload the page"
     // (an explicit reload command / changed credentials) or merely "come to the foreground" (the kiosk /

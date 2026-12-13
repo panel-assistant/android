@@ -900,7 +900,8 @@ class DashboardActivity private constructor(
             rendererCreateHomePath?.takeIf { web == null }?.let { buildCompatibleAndLoad(config, it) }
             return
         }
-        val nav = BuiltinDashboard.consumeNavPath()
+        val navTake = BuiltinDashboard.takeNavPath()
+        val nav = navTake.path
         val reload = BuiltinDashboard.consumeReloadRequest()
         val reloadReason = BuiltinDashboard.consumeReloadReason()
         if (reload) statusScreens.announceDeliberateRestart(reloadReason)
@@ -930,9 +931,9 @@ class DashboardActivity private constructor(
         consentToRetry("new load") // a deliberate reload/navigate (or a config change) is the retry consent
         if (w == null) {
             // No WebView to navigate: keep the target for the build in progress, which loads it (currentUrl),
-            // rather than drop it when that build is already under way. A newer navigation that arrived
-            // since this one was taken stays in its place.
-            nav?.let(BuiltinDashboard::restoreNavPath)
+            // rather than drop it when that build is already under way. A newer navigation, or a reload's
+            // clear, written since this one was taken stays in its place.
+            BuiltinDashboard.handBackNavPath(navTake)
             buildAndLoad(config)
             return
         }

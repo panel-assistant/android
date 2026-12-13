@@ -8,49 +8,61 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
- * Invariant: on the built-in dashboard, the page the renderer is left to load is the most recently accepted
- * `navigate`. Taking the pending target and handing it back to a rebuild never discards a newer target that
- * Home Assistant's command worker published in between.
+ * Invariant: on the built-in dashboard, the page the renderer loads is the outcome of the most recent accepted
+ * `navigate` or `reload` command: the newest navigation's page, or home after a reload. Taking the pending target
+ * and handing it back to a rebuild never brings back a target that a later command replaced or cleared.
  *
- * Each navigation goes through the HA-facing production dispatcher, which publishes the target and records it as the
- * panel's last navigation. The renderer side is its own intent handling with no WebView (a renderer being checked or rebuilt),
- * which takes the pending target and hands it back to the build in progress. A newer navigation arrives while
- * the deliberate-restart notice is painted, which runs between the take and the hand-back.
+ * Every command goes through the HA-facing production dispatcher. The renderer side is its own intent handling
+ * (`handleNewIntent`) with no WebView, which takes the pending target and hands it back to the build in progress; the
+ * page that build loads is then read from the renderer's own `currentUrl`, which every admitted load uses. The later
+ * commands arrive while the deliberate-restart notice is painted, which runs between the take and the hand-back.
  */
 internal class DashboardNavigateOrderTest : PanelRuntimeRig() {
-    private data class Case(val name: String, val reload: Boolean, val newer: String?, val expected: String?)
+    private data class Case(val name: String, val reload: Boolean, val later: List<Pair<String, String>>, val loads: String)
 
     @Test(timeout = 120_000)
-    fun theRendererIsLeftWithTheNewestAcceptedNavigation() {
+    fun theRendererLoadsTheOutcomeOfTheNewestCommand() {
+        val navigateB = "navigate" to "/lovelace/b"
+        val reload = "reload" to "PRESS"
         val cases = listOf(
-            Case("a newer navigation arrives during a reload with no WebView", reload = true, newer = "/lovelace/b", expected = "/lovelace/b"),
-            Case("control: a reload with nothing newer keeps the target", reload = true, newer = null, expected = "/lovelace/a"),
-            Case("control: a navigation alone with no WebView keeps the target", reload = false, newer = null, expected = "/lovelace/a"),
+            Case("a newer navigation arrives during a reload with no WebView", reload = true, later = listOf(navigateB), loads = "/lovelace/b"),
+            Case("a newer navigation and then a reload arrive", reload = true, later = listOf(navigateB, reload), loads = HOME),
+            Case("a reload arrives", reload = true, later = listOf(reload), loads = HOME),
+            Case("control: a reload with nothing newer keeps the target", reload = true, later = emptyList(), loads = "/lovelace/a"),
+            Case("control: a navigation alone with no WebView keeps the target", reload = false, later = emptyList(), loads = "/lovelace/a"),
         )
         val outcomes = cases.map { case ->
             val panel = rig()
             panel.start()
-            try { DashboardRendererRig(setupQuestion = true).use { rig ->
-                val paint = DashboardStatusScreens::class.java.getDeclaredField("paintReloadCard").apply { isAccessible = true }
-                @Suppress("UNCHECKED_CAST")
-                val painted = paint.get(rig.statusScreens) as (androidx.appcompat.app.AppCompatActivity, android.view.View?, String) -> android.view.View
-                paint.set(rig.statusScreens, { a: androidx.appcompat.app.AppCompatActivity, v: android.view.View?, r: String ->
-                    case.newer?.let { // Home Assistant's newer navigate, accepted by the command worker
-                        assertEquals(case.name, PanelAssistantCommandResult.Applied, submitNative(panel, "navigate", it))
-                    }
-                    painted(a, v, r)
-                })
-                rig.phase = RendererPhase.NONE // a native status or admission screen owns the display
-                assertEquals(case.name, PanelAssistantCommandResult.Applied, submitNative(panel, "navigate", "/lovelace/a"))
-                if (case.reload) BuiltinDashboard.requestExplicitReload("test")
-                rig.relaunch(Intent()) // reaches the build, which reopens the setup question here
-                Triple(case.name, BuiltinDashboard.consumeNavPath(), panel.config.lastNavigate)
-            } } finally {
+            try {
+                DashboardRendererRig(setupQuestion = true).use { rig ->
+                    val paint = DashboardStatusScreens::class.java.getDeclaredField("paintReloadCard").apply { isAccessible = true }
+                    @Suppress("UNCHECKED_CAST")
+                    val painted = paint.get(rig.statusScreens) as (androidx.appcompat.app.AppCompatActivity, android.view.View?, String) -> android.view.View
+                    paint.set(rig.statusScreens, { a: androidx.appcompat.app.AppCompatActivity, v: android.view.View?, r: String ->
+                        for ((channel, payload) in case.later) submitNative(panel, channel, payload) // Home Assistant's later commands
+                        painted(a, v, r)
+                    })
+                    rig.phase = RendererPhase.NONE // a native status or admission screen owns the display
+                    if (case.reload) submitNative(panel, "reload", "PRESS")
+                    assertEquals(case.name, PanelAssistantCommandResult.Applied, submitNative(panel, "navigate", "/lovelace/a"))
+                    rig.relaunch(Intent()) // reaches the build, which reopens the setup question here
+                    val currentUrl = DashboardActivity::class.java.getDeclaredMethod("currentUrl", Config::class.java, String::class.java)
+                        .apply { isAccessible = true }
+                    val url = currentUrl.invoke(rig.activity, rig.config, HOME.removePrefix("/")) as String
+                    case.name to "/" + url.substringAfter("${DashboardRendererRig.HA}/").substringBefore('?')
+                }
+            } finally {
                 panel.close()
                 BuiltinDashboard.consumeReloadRequest()
                 BuiltinDashboard.consumeReloadReason()
+                BuiltinDashboard.navPath = null
             }
         }
-        assertEquals(cases.map { Triple(it.name, it.expected, it.expected) }, outcomes)
+        assertEquals(cases.map { it.name to it.loads }, outcomes)
+    }
+
+    private companion object {
+        const val HOME = "/lovelace/home"
     }
 }
