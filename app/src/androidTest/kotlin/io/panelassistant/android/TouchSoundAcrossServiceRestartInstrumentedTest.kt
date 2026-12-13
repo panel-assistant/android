@@ -60,8 +60,10 @@ class TouchSoundAcrossServiceRestartInstrumentedTest {
         val context = instrumentation.targetContext
         val config = Config(context)
         assertEquals("Runner must clear app data before every method", "", config.haUrl)
-        // The click's overlay needs the permission a panel holds for its navigation bar.
+        // A panel holds both: the click's overlay needs the one it uses for its navigation bar, and touch sound records
+        // and restores Android's own touch-sound flag through the settings permission before it turns anything on.
         device.executeShellCommand("appops set ${context.packageName} SYSTEM_ALERT_WINDOW allow")
+        device.executeShellCommand("appops set ${context.packageName} WRITE_SETTINGS allow")
         try {
             PaneldService.start(context)
             assertTrue("The panel's local HTTP server must listen", listens(config.httpPort, true))
