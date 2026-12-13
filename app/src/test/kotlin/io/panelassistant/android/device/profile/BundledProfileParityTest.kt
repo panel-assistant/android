@@ -895,6 +895,10 @@ class BundledProfileParityTest {
      * SoC aliases without consulting a second compiled detector.
      */
     private fun resolutionMatrix(): List<ResolutionFixture> = listOf(
+        ResolutionFixture("first-generation 86P exact device and firmware", DeviceFacts("px30_evb", "px30_evb", "NSPanel86P_4.0.12"), "nspanel-pro"),
+        ResolutionFixture("first-generation 120P exact device and firmware", DeviceFacts("px30_evb", "px30_evb", "NSPanel120P_4.0.12"), "nspanel-pro"),
+        ResolutionFixture("first-generation exact px30_evb device alone", DeviceFacts("unknown", "px30_evb", ""), "nspanel-pro"),
+        ResolutionFixture("second-generation Android 11 exact device", DeviceFacts("unknown", "PX30_Android11", "NSPanel86P_4.9.0"), "nspanel-pro-gen2"),
         ResolutionFixture("reference model", DeviceFacts("PX30_EVB", "px30", ""), "nspanel-pro"),
         ResolutionFixture("second-generation reference device", DeviceFacts("", "rk3326-s", ""), "nspanel-pro"),
         ResolutionFixture("firmware identity", DeviceFacts("unknown", "unknown", "NSPanel120P_3.7.1"), "nspanel-pro"),
@@ -921,6 +925,8 @@ class BundledProfileParityTest {
         ResolutionFixture("collision: exact device over vendor firmware", DeviceFacts("tpa10", "tpa10", "s9_android_1.1.0"), "tpa10"),
         ResolutionFixture("collision: exact device over broad rk3576 model", DeviceFacts("rk3576_u", "wf2489t", "s9_android_1.1.0"), "smt1019"),
         ResolutionFixture("collision: exact rk3566 device over broad rk3576 model", DeviceFacts("rk3576_u", "rk3566_t", ""), "zx-smt156"),
+        ResolutionFixture("collision: exact px30_evb device over s9e firmware", DeviceFacts("unknown", "px30_evb", "s9_android_1.1.0"), "nspanel-pro"),
+        ResolutionFixture("collision: exact PX30_Android11 device over Gen 1 firmware", DeviceFacts("px30_evb", "PX30_Android11", "NSPanel86P_4.9.0"), "nspanel-pro-gen2"),
         ResolutionFixture("collision: firmware identity over broad rk3576 model", DeviceFacts("rk3576_u", "unrelated", "NSPanel120P_3.7.1"), "nspanel-pro"),
         ResolutionFixture("case-insensitive identity", DeviceFacts("RK3576_U", "WF2489T", ""), "smt1019"),
     )
@@ -1086,8 +1092,8 @@ class BundledProfileParityTest {
             "generic.yaml" to "16088624128aa375bc28fb747e535f93aa43c65881b5041a6fedc3ce4de056d2",
             "meta-portal.yaml" to "2817983e13d4e7d327149caecebf400276afdba02b330d46422bcb8b74ddd5de",
             "meta-portal-10-gen2.yaml" to "9c2f19ef4bb776e585c17a8bbab9245e5a3ce474aa7e2c3d70758474023da130",
-            "nspanel-pro.yaml" to "5d0e85fd3ae5190f6ad1c570d42401d8858431fd0b23556cd28eee476e45b43b",
-            "nspanel-pro-gen2.yaml" to "f9017c593d6edbdb18e8444ace5defb0d6fb6a785f8b90e509b1b756b7db02d6",
+            "nspanel-pro.yaml" to "06061bd6e26d2ae0ebb12f623c756a45775221caa66c11548b64d6c423d545aa",
+            "nspanel-pro-gen2.yaml" to "85499c5ca4cf82f0d4dcce037709447f7e64c3222ddc1e0feb7c7949a6b1d570",
             "s9e.yaml" to "d3f82fdeb52e73bb891121d1589a31d2ff8b60ea35bbbd78b3799dd720cc6da2",
             "shelly-wall-display-v2.yaml" to "68520dc16295d169039c61f02df9aa38a39c28f47da6cefe7cb01b9d3caa117b",
             "shelly-wall-display-xl.yaml" to "1474a50218cfde7715f0f41ddd2d294bf3f362a655b3e28ab13ba41ccf61e984",

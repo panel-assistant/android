@@ -1,6 +1,6 @@
 schema: 2
 id: nspanel-pro
-version: 2.0.6
+version: 2.0.7
 display_name: Sonoff NSPanel Pro
 soc_class: PX30 / rk3326
 logging:
@@ -22,6 +22,7 @@ metadata:
   tested_firmware:
     - NSPanel 86P firmware before and after 3.0.0
     - NSPanel 120P firmware before and after 3.5.0
+    - NSPanel 86P / 120P 4.0.12 (Android 8.1, px30_evb)
   limitations: []
 requires:
   # logging.known_noise needs the 1.0.0 parser; older cores reject the field.
@@ -36,6 +37,14 @@ match:
   priority: 500
   fallback: false
   any:
+    # First-generation 86P and 120P firmware images run Android 8.1 on ro.product.device px30_evb;
+    # Gen 2 runs Android 11 on PX30_Android11 and outranks this branch at priority 960.
+    - priority: 950
+      all:
+        - field: device
+          op: equals
+          values:
+            - px30_evb
     # Observed Build.PRODUCT on NSPanel 86P/120P firmware images.
     - priority: 920
       all:
@@ -83,18 +92,21 @@ hardware:
     transfer: perceptual
     floor: 10
     route: setting
-  # Verified by capture on three panels — two 86P and one 120P. The microphone is a PDM part on
+  # Verified by capture on three panels — two 86P and one 120P (RK809 audio codec; the 120P also
+  # fits an ES7202 PDM ADC on i2c@ff190000 0x32). The microphone is a PDM part on
   # ALSA card 0 device 1, and it is the only path that carries it: the analog codec device reports
   # `Capture MIC Path: Main Mic` and returns exact zeros. The PDM DAI accepts two to eight channels
   # and only channels 2 and 3 are live, so a two-channel capture reads a dead pair and looks like
   # a panel with no microphone. Android's own input path is what the app uses; this flag records
-  # that the hardware is present, not how it is reached.
+  # that the hardware is present, not how it is reached. First-generation 86P and 120P have no
+  # on-board relays and no camera hardware.
   microphone: true
   has_button_backlight: false
   touch_click_gain: 0.45
   zigbee_gateway_dir: /vendor/bin/siliconlabs_host
 sensors:
-  # These are the Android sensor capabilities observed on the NSPanel family.
+  # Android SensorManager TYPE_LIGHT and TYPE_PROXIMITY (APDS-993x on 86P/120P; 120P kernel also
+  # carries a CHSC proximity driver). SoC temperature reads /sys/class/thermal/thermal_zone0/temp.
   proximity_technology: Infrared
   light_technology: Ambient light
   cht8305: false

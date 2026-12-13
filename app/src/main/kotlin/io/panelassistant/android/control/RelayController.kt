@@ -61,12 +61,14 @@ class RelayController(
     private val ledBase: Int? = profile.buttonLedGpioBase
     // Physical relays the profile declares. Discovery never offers a node above it.
     private val relayCap: Int? = profile.relayCount
+    private val appCanSu: Boolean = profile.appCanSu
     // Relays on the vendor /dev/gpio_control ioctl (SMT97T), relay 1 first. Exclusive with relay classes.
     // Driven only on the reviewed board whose live build string names it, whatever profile declares them.
     private val gpioRelays: List<Int> = profile.relayGpioControl.takeIf { GpioControlRelays.boardMatches(it, buildDevice(), buildDisplay()) }.orEmpty()
 
     @Volatile private var resolvedBase: String? = null
-    private var directRelays = false
+    @Volatile private var directReadRelays = false
+    @Volatile private var directWriteRelays = false
     @Volatile private var resolvedRelayCount: Int? = if (candidateBases.isEmpty() && gpioRelays.isEmpty()) 0 else null
     @Volatile private var resolvedLedCount: Int = if (ledBase == null) 0 else BUTTON_LED_COUNT
 
@@ -97,7 +99,7 @@ class RelayController(
                 DIRECT_ONLY_RELAY_NODES[candidate]?.let { nodes ->
                     val count = directOnlyRelayCount(candidate, nodes)
                     if (count > 0) {
-                        cost.work(units = adopt(candidate, count, direct = true).toLong())
+                        cost.work(units = adopt(candidate, count, directRead = true, directWrite = true).toLong())
                         return
                     }
                     continue
@@ -108,20 +110,32 @@ class RelayController(
                     probeFailed = true
                     continue
                 }
-                val directCount = directRelayCount(candidate)
-                val count = try {
-                    directCount ?: daemon.relayCount(relayClass)
+                val directRwCount = directRelayCount(candidate, requireWritable = true)
+                if (directRwCount != null && directRwCount > 0) {
+                    cost.work(units = adopt(candidate, directRwCount, directRead = true, directWrite = true).toLong())
+                    return
+                }
+                val helperCount = try {
+                    daemon.relayCount(relayClass)
                 } catch (_: Exception) {
                     null
                 }
-                if (count == null) {
-                    probeFailed = true
+                if (helperCount != null) {
+                    if (helperCount > 0) {
+                        cost.work(units = adopt(candidate, helperCount, directRead = false, directWrite = false).toLong())
+                        return
+                    }
                     continue
                 }
-                if (count > 0) {
-                    cost.work(units = adopt(candidate, count, direct = directCount != null).toLong())
+                // When the helper is absent on an app-su panel whose relay nodes are world-readable
+                // (plain cat, su write), discover and read directly without invoking su passively.
+                val directReadCount = if (appCanSu) directRelayCount(candidate, requireWritable = false) else null
+                if (directReadCount != null && directReadCount > 0) {
+                    cost.work(units = adopt(candidate, directReadCount, directRead = true, directWrite = false).toLong())
                     return
                 }
+                probeFailed = true
+                continue
             }
             // An unknown candidate may recover. Absence is established only when all are known empty.
             if (probeFailed) cost.outcome(FeatureCostOutcome.FAILURE) else synchronized(this) {
@@ -132,12 +146,13 @@ class RelayController(
         }
     }
 
-    private fun adopt(base: String, count: Int, direct: Boolean): Int {
+    private fun adopt(base: String, count: Int, directRead: Boolean, directWrite: Boolean): Int {
         val offered = relayCap?.let { minOf(count, it) } ?: count
         synchronized(this) {
             if (resolvedRelayCount == null) {
                 resolvedBase = base
-                directRelays = direct
+                directReadRelays = directRead
+                directWriteRelays = directWrite
                 resolvedRelayCount = offered
             }
         }
@@ -161,14 +176,17 @@ class RelayController(
         DIRECT_ONLY_RELAY_NODES[base]?.let { "$base/${it[n - 1]}" } ?: "$base/relay$n"
 
     /** Access checks run as the app UID. Never write a node merely to discover capabilities. */
-    private fun directRelayCount(base: String): Int? = try {
+    private fun directRelayCount(base: String, requireWritable: Boolean): Int? = try {
         val names = relayFile(base).list()?.filter { it.matches(Regex("relay[1-9][0-9]*")) }
         if (names.isNullOrEmpty() || names.size > 16 ||
             names.toSet() != (1..names.size).map { "relay$it" }.toSet()) null
-        else names.size.takeIf {
-            names.all { name ->
-                val node = relayFile("$base/$name")
-                node.canRead() && node.canWrite() && readDirect(node) != null
+        else {
+            val checkCount = relayCap?.let { minOf(names.size, it) } ?: names.size
+            names.size.takeIf {
+                (1..checkCount).all { n ->
+                    val node = relayFile("$base/relay$n")
+                    node.canRead() && (!requireWritable || node.canWrite()) && readDirect(node) != null
+                }
             }
         }
     } catch (_: Exception) { null }
@@ -198,7 +216,7 @@ class RelayController(
         var outcome = FeatureCostOutcome.FAILURE
         try {
             val value = if (on) "1" else "0"
-            val ok = if (directRelays) {
+            val ok = if (directWriteRelays) {
                 try {
                     val node = relayFile(relayNode(base, n))
                     if (base in DIRECT_ONLY_RELAY_NODES) {
@@ -228,11 +246,11 @@ class RelayController(
         if (gpioRelays.isNotEmpty()) return gpioControl.read(gpioRelays[n - 1])
         val base = resolvedBase ?: return null
         val relayClass = HelperRelayClass.fromSysfsBase(base)
-        if (!directRelays && relayClass == null) return null
+        if (!directReadRelays && relayClass == null) return null
         val cost = FeatureCosts.registry.beginSynchronous(FeatureCostOperation.RELAY_STATE_READ)
         var outcome = FeatureCostOutcome.SUCCESS
         return try {
-            (if (directRelays || relayClass == null) readDirect(relayFile(relayNode(base, n)))
+            (if (directReadRelays || relayClass == null) readDirect(relayFile(relayNode(base, n)))
             else daemon.relayRead(relayClass, n)).also { if (it == null) outcome = FeatureCostOutcome.FAILURE }
         } catch (failure: Exception) {
             outcome = FeatureCostOutcome.FAILURE

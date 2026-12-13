@@ -15,8 +15,10 @@ import io.panelassistant.android.device.profile.ResolvedProfile
 import io.panelassistant.android.device.profile.RuntimeProfileRegistry
 import io.panelassistant.android.testsupport.scratchDirectory
 import io.panelassistant.android.util.ZigbeeReadFixture
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -68,6 +70,81 @@ class NspanelProGen2RelayTest {
             assertTrue(relay.set(2, true))
             assertEquals(1, root.ran.size)
             assertTrue(root.ran.single(), root.ran.single().contains("/sys/class/st_relay/relay2"))
+        }
+    }
+
+    @Test fun gen2DirectWritableStRelayWorksOfflineAndPreservesModeAndCap() {
+        val sysfs = scratchDirectory("gen2-direct-rw").toFile()
+        try {
+            val stRelay = File(sysfs, "st_relay").apply { mkdirs() }
+            val relay1 = File(stRelay, "relay1").apply { writeText("0\n") }
+            val relay2 = File(stRelay, "relay2").apply { writeText("1\n") }
+            // Phantom nodes above relay_count (even non-binary) and power-on mode must neither block nor be modified.
+            val relay3 = File(stRelay, "relay3").apply { writeText("invalid\n") }
+            val mode = File(stRelay, "mode").apply { writeText("2,0\n") }
+            val resolved = resolve(GEN2)
+            assertEquals("nspanel-pro-gen2", resolved.profile.id)
+            val root = FakeRootShell(available = false)
+            val helper = fourNodeHelper().apply { missing = true }
+            val relay = RelayController(
+                profile = resolved.profile,
+                root = root,
+                daemon = helper.client,
+                relayFile = { path -> File(sysfs, path.removePrefix("/sys/class/")) },
+            )
+            assertEquals(2, relay.count())
+            assertEquals(false, relay.read(1))
+            assertEquals(true, relay.read(2))
+            assertNull(relay.read(3))
+            assertTrue(relay.set(1, true))
+            assertEquals("1", relay1.readText())
+            assertFalse(relay.set(3, true))
+            assertEquals("invalid\n", relay3.readText())
+            assertEquals("2,0\n", mode.readText())
+            assertTrue(root.ran.isEmpty())
+            assertEquals(0, root.availabilityChecks)
+            assertTrue(helper.bytes.isEmpty())
+        } finally {
+            sysfs.deleteRecursively()
+        }
+    }
+
+    @Test fun gen2ReadableOnlyStRelayWithoutHelperReadsDirectlyAndWritesViaSu() {
+        val sysfs = scratchDirectory("gen2-read-su").toFile()
+        try {
+            val stRelay = File(sysfs, "st_relay").apply { mkdirs() }
+            File(stRelay, "relay1").writeText("1\n")
+            File(stRelay, "relay2").writeText("0\n")
+            val mode = File(stRelay, "mode").apply { writeText("2,2\n") }
+            val resolved = resolve(GEN2)
+            assertEquals("nspanel-pro-gen2", resolved.profile.id)
+            assertTrue(resolved.profile.appCanSu)
+            val root = FakeRootShell()
+            val helper = fourNodeHelper().apply { missing = true }
+            val relay = RelayController(
+                profile = resolved.profile,
+                root = root,
+                daemon = helper.client,
+                relayFile = { path ->
+                    object : File(sysfs, path.removePrefix("/sys/class/")) {
+                        override fun canWrite() = false
+                    }
+                },
+            )
+            assertEquals(2, relay.count())
+            assertEquals(true, relay.read(1))
+            assertEquals(false, relay.read(2))
+            // Passive discovery and state reads must never spawn su.
+            assertTrue(root.ran.isEmpty())
+            assertTrue(root.outputRan.isEmpty())
+            assertEquals(0, root.availabilityChecks)
+            assertTrue(relay.set(2, true))
+            assertEquals(listOf("printf '%s' '1' > /sys/class/st_relay/relay2"), root.ran)
+            assertFalse(relay.set(3, true))
+            assertEquals(1, root.ran.size)
+            assertEquals("2,2\n", mode.readText())
+        } finally {
+            sysfs.deleteRecursively()
         }
     }
 

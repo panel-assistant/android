@@ -1,6 +1,6 @@
 schema: 2
 id: nspanel-pro-gen2
-version: 1.0.2
+version: 1.0.3
 display_name: Sonoff NSPanel Pro Gen2
 soc_class: RK3326-S
 soc:
@@ -17,7 +17,7 @@ metadata:
   limitations:
     - Written from Sonoff's firmware for this panel (4.7.0 to 4.9.0). An owner has installed it and switched the relays through this control path.
     - The two relays switch mains loads. Which relay is which follows Sonoff's firmware.
-    - Sonoff's panel app keeps its own relay settings, such as power-on state, interlock and pulse. While it runs it may also switch the relays, and ha-paneld does not apply those settings.
+    - Sonoff's panel app keeps its own relay settings, such as power-on state (/sys/class/st_relay/mode), interlock and pulse. While it runs it may also switch the relays; ha-paneld preserves /sys/class/st_relay/mode and does not apply those settings.
     - Settings beyond the relays use conservative defaults until an owner reports how the panel behaves.
 requires:
   # hardware.relay_count arrives in 1.0.5. An older core refuses the profile as an unknown field,
@@ -52,9 +52,11 @@ platform:
     vendor_home_packages:
       - com.eWeLinkControlPanel
 hardware:
-  # The relays are /sys/class/st_relay/relay1 and relay2: 1 or 0, written as root, readable back.
-  # The relay class can hold more relayN nodes than relays (the first-generation 120P shows four
-  # with none behind them), so the count is pinned to two.
+  # The relays are /sys/class/st_relay/relay1 and relay2 (1 or 0, driven offline with no cloud or
+  # Zigbee dependency, either directly when app-writable or via su). /sys/class/st_relay/mode holds
+  # power-on state and is preserved rather than overwritten. The relay class can hold more relayN
+  # nodes than relays (the first-generation 120P shows four with none behind them), so the count is
+  # pinned to two.
   relay_base: /sys/class/st_relay
   relay_count: 2
   led:
@@ -70,7 +72,8 @@ hardware:
   microphone: true
   has_button_backlight: false
 sensors:
-  # Android lists a Sensortek STK3A light and proximity part on these units, as on the first generation.
+  # Android SensorManager TYPE_LIGHT and TYPE_PROXIMITY (Sensortek STK3A / APDS-993x family).
+  # SoC temperature reads /sys/class/thermal/thermal_zone0/temp; no camera hardware is fitted.
   proximity_technology: Infrared
   light_technology: Ambient light
   cht8305: false
