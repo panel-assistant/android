@@ -58,6 +58,7 @@ internal class AutoBrightnessController(
         wallClockMs = wallClockMs,
         elapsedRealtimeMs = elapsedRealtimeMs,
         bootCount = { AndroidManualBrightnessPreferenceStore.bootCount(context) },
+        visibleFloor = brightness.minVisibleLevel,
     ),
     private val baselineCache: AdaptiveBaselineCache = AdaptiveBaselineCache(),
     private val canWriteBrightness: () -> Boolean = brightness::canWrite,
@@ -209,14 +210,15 @@ internal class AutoBrightnessController(
     ): Boolean {
         // The Android observer delivers after a root read, so a change can arrive after close.
         if (closed || !config.autoBrightness) return false
-        val automatic = lastAutomaticTarget.takeIf { it >= BrightnessController.MIN_VISIBLE }
-            ?: brightness.getCommanded().takeIf { it >= BrightnessController.MIN_VISIBLE }
-            ?: level.coerceIn(BrightnessController.MIN_VISIBLE, 255)
+        val floor = brightness.minVisibleLevel
+        val automatic = lastAutomaticTarget.takeIf { it >= floor }
+            ?: brightness.getCommanded().takeIf { it >= floor }
+            ?: level.coerceIn(floor, 255)
         val applied = priorAppliedBrightness(
             origin = origin,
-            commandedLevel = brightness.getCommanded().takeIf { it >= BrightnessController.MIN_VISIBLE },
-            lastAutomaticApplied = priorAppliedLevel?.takeIf { it >= BrightnessController.MIN_VISIBLE }
-                ?: lastAppliedTarget.takeIf { it >= BrightnessController.MIN_VISIBLE },
+            commandedLevel = brightness.getCommanded().takeIf { it >= floor },
+            lastAutomaticApplied = priorAppliedLevel?.takeIf { it >= floor }
+                ?: lastAppliedTarget.takeIf { it >= floor },
             automaticTarget = automatic,
         )
         val captured = preference.capture(
@@ -232,7 +234,7 @@ internal class AutoBrightnessController(
             evaluationGeneration.incrementAndGet()
             persistenceFuture?.cancel(false)
             persistenceFuture = scheduler.schedule(preference::persistCurrent, COMMAND_SETTLE_MS, TimeUnit.MILLISECONDS)
-            lastAppliedTarget = level.coerceIn(BrightnessController.MIN_VISIBLE, 255)
+            lastAppliedTarget = level.coerceIn(floor, 255)
             Log.i(TAG, "temporary brightness preference started (${origin.name.lowercase()})")
         }
         return captured
@@ -311,7 +313,7 @@ internal class AutoBrightnessController(
         reconcileHistorySource()
         val automatic = lastAutomaticTarget.takeIf { it >= 0 }
         val manual = preference.snapshot(
-            automaticTarget = automatic ?: BrightnessController.MIN_VISIBLE,
+            automaticTarget = automatic ?: brightness.minVisibleLevel,
             modelContextKey = judgedContext(),
             ambientSourceKey = activeSourceKey,
         )

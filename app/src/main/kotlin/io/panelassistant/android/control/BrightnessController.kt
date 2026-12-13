@@ -113,8 +113,12 @@ class BrightnessController internal constructor(
     private val screenTimeout: ScreenTimeoutController = systemScreenTimeout(context),
     // Android's lowest brightness setting; read only for a profile whose firmware drives the node.
     private val androidMinimumSource: () -> Int = ::androidBrightnessSettingMinimum,
+    // Hardware minimum visible brightness level on the 0..255 scale; defaults to MIN_VISIBLE (10).
+    minVisible: Int = MIN_VISIBLE,
 ) : Backlight {
     constructor(context: Context) : this(context, HelperClient, BacklightScale.IDENTITY)
+
+    internal val minVisibleLevel: Int = minVisible.coerceIn(1, 255)
 
     private val hardwareWriter = BrightnessHardwareWriter(daemon, scale.nodeCurve)
     private val androidMinimum by lazy {
@@ -139,7 +143,7 @@ class BrightnessController internal constructor(
      */
     override fun setBrightness(level: Int) { trySetBrightness(level) }
 
-    internal fun trySetBrightness(level: Int): Boolean = writeSequencer.write(level.coerceIn(MIN_VISIBLE, 255))
+    internal fun trySetBrightness(level: Int): Boolean = writeSequencer.write(level.coerceIn(minVisibleLevel, 255))
 
     /** Apply a raw level with NO minimum floor (0 allowed). For [ScreenController]'s screen-off fallback
      *  only — every other caller must use [setBrightness] to preserve the never-blank guarantee. */

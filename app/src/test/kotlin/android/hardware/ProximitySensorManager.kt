@@ -13,17 +13,19 @@ class ProximitySensorManager(reportingMode: Int, withLight: Boolean = false) : S
     var acceptsRegistration = true
     var successfulRegistrations = 0
         private set
+    var proximityLookups = 0
+        private set
     var onSuccessfulRegistration: ((Int) -> Unit)? = null
     private var listener: SensorEventListener? = null
     private var handler: Handler? = null
 
     override fun getDefaultSensor(type: Int): Sensor? = when (type) {
-        Sensor.TYPE_PROXIMITY -> proximity
+        Sensor.TYPE_PROXIMITY -> { proximityLookups++; proximity }
         Sensor.TYPE_LIGHT -> light
         else -> null
     }
     override fun getSensorList(type: Int): List<Sensor> =
-        if (type == Sensor.TYPE_PROXIMITY) listOf(proximity) else emptyList()
+        if (type == Sensor.TYPE_PROXIMITY) { proximityLookups++; listOf(proximity) } else emptyList()
 
     override fun registerListener(listener: SensorEventListener?, sensor: Sensor?, samplingPeriodUs: Int, handler: Handler?): Boolean {
         if (sensor != null && sensor === light) {

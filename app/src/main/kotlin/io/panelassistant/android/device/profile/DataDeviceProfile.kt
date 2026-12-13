@@ -10,6 +10,7 @@ import io.panelassistant.android.device.PackageDesiredState
 import io.panelassistant.android.device.PackageIntent
 import io.panelassistant.android.device.ProvisioningImportance
 import io.panelassistant.android.device.ProvisioningIntent
+import io.panelassistant.android.device.RelayPolarity
 import io.panelassistant.android.device.ScreenOff
 import io.panelassistant.android.device.VendorService
 import io.panelassistant.android.device.SuForm
@@ -58,6 +59,7 @@ class DataDeviceProfile internal constructor(
     override val backlightTransfer: TransferCurve = validCurve(document.hardware.backlight?.curve)
     override val backlightRoute: BacklightRoute =
         if (document.hardware.backlight?.route == "setting") BacklightRoute.SETTING else BacklightRoute.NODE
+    override val minBrightness = document.hardware.minBrightness
     override val buttonBacklightTransfer: TransferCurve = validCurve(document.hardware.buttonBacklight)
     override val screenOff = ScreenOff.ofYaml(document.hardware.screenOff) ?: ScreenOff.BRIGHTNESS_ZERO
     override val hasButtonBacklight = document.hardware.hasButtonBacklight
@@ -72,8 +74,12 @@ class DataDeviceProfile internal constructor(
     override val relayBase = document.hardware.relayBase
     override val relayBaseFallbacks = document.hardware.relayBaseFallbacks
     override val relayCount = document.hardware.relayCount
+    override val relayPolarity = document.hardware.relayPolarity?.let {
+        RelayPolarity.ofYaml(it) ?: error("Unknown relay polarity '$it' in an unvalidated profile.")
+    } ?: RelayPolarity.NORMAL
     override val relayGpioControl = document.hardware.relayGpioControl
     override val buttonLedGpioBase = document.hardware.buttonLedGpioBase
+    override val proximityDeclared = document.sensors.proximityDeclared
     override val proximityTech = document.sensors.proximityTechnology
     override val proximityCalibration = document.sensors.proximityCalibration
     override val proximityGpio = document.sensors.proximityGpio

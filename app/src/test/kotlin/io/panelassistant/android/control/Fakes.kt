@@ -3,6 +3,7 @@ package io.panelassistant.android.control
 import io.panelassistant.android.device.DeviceProfile
 import io.panelassistant.android.device.EvdevButton
 import io.panelassistant.android.device.LedMechanism
+import io.panelassistant.android.device.RelayPolarity
 import io.panelassistant.android.device.ScreenOff
 import io.panelassistant.android.device.SuForm
 import io.panelassistant.android.metrics.MetricSource
@@ -22,6 +23,9 @@ fun fakeProfile(
     relayBase: String? = null,
     relayBaseFallbacks: List<String> = emptyList(),
     relayCount: Int? = null,
+    relayPolarity: RelayPolarity = RelayPolarity.NORMAL,
+    minBrightness: Int? = null,
+    proximityDeclared: Boolean? = null,
     buttonLedGpioBase: Int? = null,
     zigbeeGatewayDir: String? = null,
     evdevButtons: List<EvdevButton> = emptyList(),
@@ -44,6 +48,9 @@ fun fakeProfile(
     override val relayBase = relayBase
     override val relayBaseFallbacks = relayBaseFallbacks
     override val relayCount = relayCount
+    override val relayPolarity = relayPolarity
+    override val minBrightness = minBrightness
+    override val proximityDeclared = proximityDeclared
     override val buttonLedGpioBase = buttonLedGpioBase
     override val hasButtonBacklight = hasButtonBacklight
     override val manufacturer: String? = null

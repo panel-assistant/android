@@ -334,7 +334,19 @@ class BundledProfileParityTest {
         }
 
         assertEquals(
-            EXPECTED_BUNDLED_IDS - setOf("generic", "meta-portal", "meta-portal-10-gen2", "shelly-wall-display", "shelly-wall-display-v2", "shelly-wall-display-xl"),
+            EXPECTED_BUNDLED_IDS - setOf(
+                "generic",
+                "meta-portal",
+                "meta-portal-10-gen2",
+                "shelly-wall-display",
+                "shelly-wall-display-d1",
+                "shelly-wall-display-u1",
+                "shelly-wall-display-v2",
+                "shelly-wall-display-x1",
+                "shelly-wall-display-x1i",
+                "shelly-wall-display-x2",
+                "shelly-wall-display-xl",
+            ),
             featureBearing.map { it.document.id }.toSet(),
         )
         featureBearing.forEach { source ->
@@ -902,9 +914,14 @@ class BundledProfileParityTest {
         ResolutionFixture("exact device", DeviceFacts("unrelated", "tpa10", ""), "tpa10"),
         ResolutionFixture("exact rk3566 device", DeviceFacts("unrelated", "rk3566_t", ""), "zx-smt156"),
         ResolutionFixture("XL display codename", DeviceFacts("blake", "", ""), "shelly-wall-display-xl"),
-        ResolutionFixture("modern display sku", DeviceFacts("rk3326", "SAWD-5A1XX10EU0", ""), "shelly-wall-display-v2"),
+        ResolutionFixture("modern display sku fallback", DeviceFacts("rk3326", "SAWD-5X00000000", ""), "shelly-wall-display-v2"),
+        ResolutionFixture("X2i display sku", DeviceFacts("rk3326", "SAWD-5A1XX10EU0", ""), "shelly-wall-display-x2i"),
         ResolutionFixture("X2i as the bench unit reports itself", DeviceFacts("Jenna", "Jenna", "shelly_x2_1.0.0"), "shelly-wall-display-x2i"),
-        ResolutionFixture("legacy display codename", DeviceFacts("stargate", "", ""), "shelly-wall-display"),
+        ResolutionFixture("X1 display codename", DeviceFacts("stargate", "", ""), "shelly-wall-display-x1"),
+        ResolutionFixture("X2 display codename", DeviceFacts("pegasus", "", ""), "shelly-wall-display-x2"),
+        ResolutionFixture("X1i display codename", DeviceFacts("cally", "", ""), "shelly-wall-display-x1i"),
+        ResolutionFixture("U1 display codename", DeviceFacts("maverick", "", ""), "shelly-wall-display-u1"),
+        ResolutionFixture("D1 display codename", DeviceFacts("dayna", "", ""), "shelly-wall-display-d1"),
         ResolutionFixture("legacy display chipset", DeviceFacts("", "k400_mt6580", ""), "shelly-wall-display"),
         ResolutionFixture("sandboxed ioctl device", DeviceFacts("rk3576_u", "wf2489t", ""), "smt1019"),
         ResolutionFixture("ioctl device", DeviceFacts("rk3576_u", "wf1589t", ""), "wf1589t"),
@@ -1072,7 +1089,12 @@ class BundledProfileParityTest {
             "nspanel-pro",
             "nspanel-pro-gen2",
             "s9e",
+            "shelly-wall-display-d1",
+            "shelly-wall-display-u1",
             "shelly-wall-display-v2",
+            "shelly-wall-display-x1",
+            "shelly-wall-display-x1i",
+            "shelly-wall-display-x2",
             "shelly-wall-display-xl",
             "shelly-wall-display-x2i",
             "shelly-wall-display",
@@ -1089,9 +1111,14 @@ class BundledProfileParityTest {
             "nspanel-pro.yaml" to "08c2628c3a472a9b74039f5d4999d35e352a360bb24442dc69a08769a6a512bb",
             "nspanel-pro-gen2.yaml" to "85499c5ca4cf82f0d4dcce037709447f7e64c3222ddc1e0feb7c7949a6b1d570",
             "s9e.yaml" to "d3f82fdeb52e73bb891121d1589a31d2ff8b60ea35bbbd78b3799dd720cc6da2",
+            "shelly-wall-display-d1.yaml" to "9e51002c02a2d77ad9972087aa7cb92a194eaf15873be3d897fef1fec04d6cdc",
+            "shelly-wall-display-u1.yaml" to "bcff583289861e810f4700f28177c6f22b8835d9c14908b06686f747e7c6d792",
             "shelly-wall-display-v2.yaml" to "68520dc16295d169039c61f02df9aa38a39c28f47da6cefe7cb01b9d3caa117b",
-            "shelly-wall-display-xl.yaml" to "1474a50218cfde7715f0f41ddd2d294bf3f362a655b3e28ab13ba41ccf61e984",
-            "shelly-wall-display-x2i.yaml" to "58e710e95a795f8e967d5450c3afbb4cf0cdf779b19ee38eaa3c516ac39d09b5",
+            "shelly-wall-display-x1.yaml" to "f2e8e635c2cbd3229be5145cb8e6e0eb8b7f09a4cce6343bb9edc9a392832fbd",
+            "shelly-wall-display-x1i.yaml" to "4928a5cc0b475110aed7f0f31e9972102b5392332dfc4d0181ffa18d9ffc4bec",
+            "shelly-wall-display-x2.yaml" to "bc2dc72cd1f68e4babdab69277d1e02330b17e95b93184d333c152defc7807ba",
+            "shelly-wall-display-xl.yaml" to "62519e789f738c91b51e43bce8291d69074f7bdc47aabd36f0b4d651da0ed980",
+            "shelly-wall-display-x2i.yaml" to "b8ac5400afbe5454225930faba951a061316254af3f3794b11f5230daeeafb27",
             "shelly-wall-display.yaml" to "4f62e60118998296bb82f3c723b5bd561f1ea3e957d508e2757c03bb9ff14963",
             "smt1019.yaml" to "ccf23e819f3e5eea79a5f7efab3bfd38331cedfd40b6185f3ced915b4ac845a1",
             "tpa10.yaml" to "0d7fabc9fff76e7949c4575aec7b75a6e73facf44ac98af928c2ff06280c4d75",
@@ -1128,8 +1155,18 @@ class BundledProfileParityTest {
 
         /** Branch-level collisions belong here; matrix-level cross-profile collisions are pinned above. */
         val BRANCH_WITNESS_COLLISIONS: Map<BranchWitnessKey, String> = mapOf(
+            BranchWitnessKey("shelly-wall-display", 0, 0, "stargate") to "shelly-wall-display-x1",
+            BranchWitnessKey("shelly-wall-display", 0, 0, "pegasus") to "shelly-wall-display-x2",
+            BranchWitnessKey("shelly-wall-display", 1, 0, "stargate") to "shelly-wall-display-x1",
+            BranchWitnessKey("shelly-wall-display", 1, 0, "pegasus") to "shelly-wall-display-x2",
             BranchWitnessKey("shelly-wall-display-v2", 0, 0, "blake") to "shelly-wall-display-xl",
+            BranchWitnessKey("shelly-wall-display-v2", 0, 0, "cally") to "shelly-wall-display-x1i",
+            BranchWitnessKey("shelly-wall-display-v2", 0, 0, "maverick") to "shelly-wall-display-u1",
+            BranchWitnessKey("shelly-wall-display-v2", 0, 0, "dayna") to "shelly-wall-display-d1",
             BranchWitnessKey("shelly-wall-display-v2", 1, 0, "blake") to "shelly-wall-display-xl",
+            BranchWitnessKey("shelly-wall-display-v2", 1, 0, "cally") to "shelly-wall-display-x1i",
+            BranchWitnessKey("shelly-wall-display-v2", 1, 0, "maverick") to "shelly-wall-display-u1",
+            BranchWitnessKey("shelly-wall-display-v2", 1, 0, "dayna") to "shelly-wall-display-d1",
         )
     }
 }

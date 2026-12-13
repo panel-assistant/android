@@ -14,8 +14,8 @@ internal object ScreenCommandPolicy {
     /** [brightness] is null when the command did not carry one. A present value is already floored. */
     data class Command(val on: Boolean, val brightness: Int?)
 
-    fun parse(light: CommandValue.Light): Command =
-        Command(light.on, light.brightness?.coerceIn(BrightnessController.MIN_VISIBLE, 255))
+    fun parse(light: CommandValue.Light, minVisible: Int = BrightnessController.MIN_VISIBLE): Command =
+        Command(light.on, light.brightness?.coerceIn(minVisible.coerceIn(1, 255), 255))
 
     /**
      * Run an ON command against the screen. The screen is lit first if it is not already; a bare ON on

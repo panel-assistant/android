@@ -1,0 +1,90 @@
+schema: 2
+id: shelly-wall-display-x2
+version: 1.0.0
+display_name: Shelly Wall Display X2
+soc_class: Unconfirmed
+metadata:
+  author: ha-paneld maintainers
+  source: https://panel-assistant.io/go/docs?page=hardware/shelly-wall-display
+  license: Apache-2.0
+  maturity: experimental
+  limitations:
+    - Hardware facts are derived from Shelly Wall Display X2 (Pegasus, SAWD-2A1XX10EU1) firmware analysis and still need live-hardware confirmation.
+    - One on-board relay is offered directly via /sys/devices/platform/leds/red_enable only when the app can open that node for writing; green_enable switches the same relay and is intentionally omitted. Relay terminals are inert on USB power.
+    - Proximity uses normal binary polarity (0 = near, 1 = clear) as reported by the X2 Android HAL; calibrate on the panel if firmware reports a ranged scale.
+requires:
+  min_core_version: 1.0.0
+  drivers:
+    - screen.brightness-zero
+    - relay.sysfs
+    - sensor.android
+match:
+  priority: 980
+  fallback: false
+  any:
+    - priority: 980
+      all:
+        - field: model
+          op: equals
+          values:
+            - pegasus
+    - priority: 980
+      all:
+        - field: device
+          op: equals
+          values:
+            - pegasus
+    - priority: 980
+      all:
+        - field: model
+          op: starts_with
+          values:
+            - sawd-2a1xx10eu1
+    - priority: 980
+      all:
+        - field: device
+          op: starts_with
+          values:
+            - sawd-2a1xx10eu1
+platform:
+  su_form: none
+  app_can_su: false
+  has_recents: true
+  has_native_navbar: false
+  launcher:
+    vendor_home_packages:
+      - cloud.shelly.stargate
+hardware:
+  led:
+    mechanism: none
+    transfer: identity
+  screen_off: brightness-zero
+  min_brightness: 1
+  has_button_backlight: false
+  relay_base: /sys/devices/platform/leds
+  relay_count: 1
+sensors:
+  proximity_technology: Infrared
+  proximity_calibration:
+    format_version: 2
+    revision: 1
+    mode: binary
+    clear_raw: 1.0
+    near_raw: 0.0
+    verification: Shelly Wall Display X2 (Pegasus) normal binary proximity polarity (0 = near, 1 = clear).
+  light_technology: Ambient light
+  cht8305: false
+  room_temp_offset_c: 0.0
+identity:
+  manufacturer: Shelly
+  model: Wall Display X2
+  model_label_strategy: display-name
+input:
+  evdev_buttons: []
+cpu: {}
+display: {}
+provisioning:
+  software: {}
+  display: {}
+  packages: []
+  recipes: []

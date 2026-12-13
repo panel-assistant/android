@@ -116,7 +116,13 @@ class NavbarCapabilityDefaultTest {
         assertEquals(
             "a profile joining or leaving this set changes what a fresh panel does on first boot",
             // The modern Shelly models share the X2i's Stargate firmware, which ignores the Recents key.
-            listOf("shelly-wall-display-v2", "shelly-wall-display-x2i"),
+            listOf(
+                "shelly-wall-display-d1",
+                "shelly-wall-display-u1",
+                "shelly-wall-display-v2",
+                "shelly-wall-display-x1i",
+                "shelly-wall-display-x2i",
+            ),
             stranded.map(DeviceProfile::id),
         )
         // The near misses, named so a future edit to either profile has to come through this test.
@@ -216,7 +222,17 @@ class NavbarCapabilityDefaultTest {
         // starts with the bar behind the bottom-edge swipe (maintainer, 2026-10-13).
         val shellyIds = profiles.map(DeviceProfile::id).filter { it.startsWith("shelly-wall-display") }
         assertEquals(
-            listOf("shelly-wall-display", "shelly-wall-display-v2", "shelly-wall-display-x2i", "shelly-wall-display-xl"),
+            listOf(
+                "shelly-wall-display",
+                "shelly-wall-display-d1",
+                "shelly-wall-display-u1",
+                "shelly-wall-display-v2",
+                "shelly-wall-display-x1",
+                "shelly-wall-display-x1i",
+                "shelly-wall-display-x2",
+                "shelly-wall-display-x2i",
+                "shelly-wall-display-xl",
+            ),
             shellyIds,
         )
         for (id in shellyIds) {

@@ -7,6 +7,7 @@ import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.config.Validation
 import io.panelassistant.android.device.LedMechanism
 import io.panelassistant.android.device.LocalWake
+import io.panelassistant.android.device.RelayPolarity
 import io.panelassistant.android.device.ScreenOff
 import io.panelassistant.android.device.SuForm
 import io.panelassistant.android.audio.CaptureDownmix
@@ -244,6 +245,11 @@ internal object ProfileValidator {
                 reject("hardware.backlight.route", "A backlight curve must name its route: setting or node.")
             }
         }
+        document.hardware.minBrightness?.let { min ->
+            if (min !in 1..127) {
+                reject("hardware.min_brightness", "Minimum brightness must be between 1 and 127.", "min-brightness-range")
+            }
+        }
         document.hardware.microphoneCapture?.let { capture ->
             val path = "hardware.microphone_capture"
             if (document.hardware.microphoneDeclared == false) {
@@ -314,6 +320,14 @@ internal object ProfileValidator {
             if (count !in 1..16) reject("hardware.relay_count", "Expected 1 through 16 relays.", "relay-count-range")
             if (document.hardware.relayBase == null && document.hardware.relayGpioControl.isEmpty()) reject("hardware.relay_count", "A relay count needs hardware.relay_base or hardware.relay_gpio_control.", "relay-count-needs-base")
         }
+        document.hardware.relayPolarity?.let { polarity ->
+            if (RelayPolarity.ofYaml(polarity) == null) {
+                reject("hardware.relay_polarity", "Unknown relay polarity '$polarity'; expected normal or inverted.", "unknown-relay-polarity", mapOf("value" to polarity))
+            }
+            if (document.hardware.relayBase == null && document.hardware.relayGpioControl.isEmpty()) {
+                reject("hardware.relay_polarity", "Relay polarity needs hardware.relay_base or hardware.relay_gpio_control.", "relay-polarity-needs-base")
+            }
+        }
         document.hardware.relayGpioControl.takeIf { it.isNotEmpty() }?.let { gpios ->
             // Only reviewed board mappings: these GPIOs switch mains loads, and an imported profile also
             // supplies its own identity match, so it must not be able to point the ioctl at other pins.
@@ -334,6 +348,26 @@ internal object ProfileValidator {
         document.hardware.buttonLedGpioBase?.let { if (it !in 0..4092) reject("hardware.button_led_gpio_base", "GPIO block base must be between 0 and 4092.", "gpio-block-base-range") }
         document.sensors.proximityGpio?.let {
             if (it !in 0..4095) reject("sensors.proximity_gpio", "GPIO must be between 0 and 4095.", "gpio-range")
+        }
+        if (document.sensors.proximityDeclared == false) {
+            if (document.sensors.proximityTechnology != null) {
+                reject("sensors.proximity_technology", "A proximity technology cannot be declared when sensors.proximity is false.")
+            }
+            if (document.sensors.proximityCalibration != null) {
+                reject("sensors.proximity_calibration", "A proximity calibration cannot be declared when sensors.proximity is false.")
+            }
+            if (document.sensors.proximityGpio != null) {
+                reject("sensors.proximity_gpio", "A proximity GPIO cannot be declared when sensors.proximity is false.")
+            }
+            if (document.sensors.vi530x) {
+                reject("sensors.vi530x", "VI530x proximity cannot be enabled when sensors.proximity is false.")
+            }
+            if (document.input.proximityKeys != null) {
+                reject("input.proximity_keys", "Proximity keys cannot be declared when sensors.proximity is false.")
+            }
+            if (LocalWake.PROXIMITY.yamlName in document.hardware.localWake.orEmpty()) {
+                reject("hardware.local_wake", "Proximity wake cannot be declared when sensors.proximity is false.")
+            }
         }
         document.sensors.proximityCalibration?.let { calibration ->
             val path = "sensors.proximity_calibration"

@@ -196,15 +196,15 @@ private class SchemaReader(private val issues: MutableList<ProfileIssue>) {
         val vendorService = map(launcher["vendor_service"], "platform.launcher.vendor_service", setOf("activity", "port"))
         val hardware = map(root["hardware"], "hardware", setOf(
             "led", "screen_off", "has_button_backlight", "local_wake", "zigbee_gateway_dir", "relay_base",
-            "relay_base_fallbacks", "relay_count", "relay_gpio_control", "button_led_gpio_base", "touch_click_gain", "camera", "microphone", "speaker",
-            "camera_lens_offset_px", "backlight", "button_backlight", "microphone_capture",
+            "relay_base_fallbacks", "relay_count", "relay_polarity", "relay_gpio_control", "button_led_gpio_base", "touch_click_gain", "camera", "microphone", "speaker",
+            "camera_lens_offset_px", "backlight", "min_brightness", "button_backlight", "microphone_capture",
         ), required = true).orEmpty()
         val led = map(hardware["led"], "hardware.led", setOf("mechanism", "transfer", "gamma", "points", "floor", "count"), required = true).orEmpty()
         val sensors = map(
             root["sensors"],
             "sensors",
             setOf(
-                "proximity_technology", "proximity_gpio", "light_technology", "cht8305", "vi530x", "room_temp_offset_c", "proximity_calibration",
+                "proximity", "proximity_technology", "proximity_gpio", "light_technology", "cht8305", "vi530x", "room_temp_offset_c", "proximity_calibration",
             ) + LEGACY_PROXIMITY_CLASSIFIER_KEYS,
         ).orEmpty()
         val identity = map(root["identity"], "identity", setOf("manufacturer", "model", "model_label_strategy")).orEmpty()
@@ -326,6 +326,7 @@ private class SchemaReader(private val issues: MutableList<ProfileIssue>) {
                 relayBase = string(hardware, "relay_base", "hardware"),
                 relayBaseFallbacks = stringList(hardware["relay_base_fallbacks"], "hardware.relay_base_fallbacks"),
                 relayCount = integer(hardware, "relay_count", "hardware"),
+                relayPolarity = string(hardware, "relay_polarity", "hardware"),
                 relayGpioControl = intList(hardware["relay_gpio_control"], "hardware.relay_gpio_control"),
                 buttonLedGpioBase = integer(hardware, "button_led_gpio_base", "hardware"),
                 touchClickGain = float(hardware, "touch_click_gain", "hardware"),
@@ -335,10 +336,12 @@ private class SchemaReader(private val issues: MutableList<ProfileIssue>) {
                 hasSpeaker = boolean(hardware, "speaker", "hardware") ?: true,
                 cameraLensOffsetPx = integer(hardware, "camera_lens_offset_px", "hardware"),
                 backlight = backlight(hardware["backlight"]),
+                minBrightness = integer(hardware, "min_brightness", "hardware"),
                 buttonBacklight = map(hardware["button_backlight"], "hardware.button_backlight", CURVE_KEYS)
                     ?.let { lightCurve(it, "hardware.button_backlight", transferRequired = true) },
             ),
             sensors = ProfileSensors(
+                proximityDeclared = boolean(sensors, "proximity", "sensors"),
                 proximityTechnology = string(sensors, "proximity_technology", "sensors"),
                 proximityCalibration = proximityCalibration(sensors["proximity_calibration"]),
                 proximityGpio = integer(sensors, "proximity_gpio", "sensors"),
@@ -832,6 +835,7 @@ internal fun ProfileDocument.toYamlMap(): Map<String, Any?> = linkedMapOf(
         "relay_base" to hardware.relayBase,
         "relay_base_fallbacks" to hardware.relayBaseFallbacks.takeIf { it.isNotEmpty() },
         "relay_count" to hardware.relayCount,
+        "relay_polarity" to hardware.relayPolarity,
         "relay_gpio_control" to hardware.relayGpioControl.takeIf { it.isNotEmpty() },
         "button_led_gpio_base" to hardware.buttonLedGpioBase,
         "touch_click_gain" to hardware.touchClickGain,
@@ -854,9 +858,11 @@ internal fun ProfileDocument.toYamlMap(): Map<String, Any?> = linkedMapOf(
         "backlight" to hardware.backlight?.let { backlight ->
             backlight.curve.toYamlFields().apply { put("route", backlight.route) }.withoutNullValues()
         },
+        "min_brightness" to hardware.minBrightness,
         "button_backlight" to hardware.buttonBacklight?.toYamlFields()?.withoutNullValues(),
     ).withoutNullValues(),
     "sensors" to linkedMapOf(
+        "proximity" to sensors.proximityDeclared,
         "proximity_technology" to sensors.proximityTechnology,
         "proximity_gpio" to sensors.proximityGpio,
         "proximity_calibration" to sensors.proximityCalibration?.let {

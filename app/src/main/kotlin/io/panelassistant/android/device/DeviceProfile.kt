@@ -176,6 +176,10 @@ interface DeviceProfile {
     val buttonBacklightTransfer: io.panelassistant.android.hardware.TransferCurve
         get() = io.panelassistant.android.hardware.TransferCurve.Identity
 
+    /** Hardware minimum visible backlight level on the 0..255 scale (`hardware.min_brightness`), or null
+     *  to keep [io.panelassistant.android.control.BrightnessController.MIN_VISIBLE]. */
+    val minBrightness: Int? get() = null
+
     /** Preferred true-screen-off path (runtime tiering still falls back as needed). */
     val screenOff: ScreenOff
 
@@ -199,11 +203,18 @@ interface DeviceProfile {
      *  them (the NSPanel Pro 120P shows four). */
     val relayCount: Int? get() = null
 
+    /** Logic level for on-board relays: [RelayPolarity.NORMAL] (`1` = on, `0` = off) or [RelayPolarity.INVERTED] (`0` = on, `1` = off). */
+    val relayPolarity: RelayPolarity get() = RelayPolarity.NORMAL
+
     /** GPIOs of relays switched through `/dev/gpio_control`, relay 1 first; empty when none. */
     val relayGpioControl: List<Int> get() = emptyList()
 
     /** First GPIO number of the button-LED block (e.g. 147 on the S9E), or null if none. */
     val buttonLedGpioBase: Int?
+
+    /** Board proximity declaration (`sensors.proximity`): `false` suppresses proximity even when the
+     *  platform enumerates a stub HAL sensor; null defers to runtime probing. */
+    val proximityDeclared: Boolean? get() = null
 
     /** Declared proximity-sensor technology (e.g. "Time-of-Flight", "Infrared", "Radar"), or null if
      *  unknown. Android's Sensor API has no technology field and the HAL reports generic AOSP names
@@ -491,3 +502,24 @@ enum class BacklightRoute { SETTING, NODE }
 
 /** The panel's physical keys as its profile declares them: mapped evdev keys, none at all, or unknown. */
 enum class PanelButtonKeys { PROFILED, NONE, UNKNOWN }
+
+/** Logic level for on-board relays: [NORMAL] (`1` = on, `0` = off) or [INVERTED] (`0` = on, `1` = off). */
+enum class RelayPolarity(val yamlName: String) {
+    NORMAL("normal"),
+    INVERTED("inverted"),
+    ;
+
+    /** Translate a raw hardware high/low level (`1` = true, `0` = false) into logical on/off state. */
+    fun toLogical(wireHigh: Boolean): Boolean = if (this == INVERTED) !wireHigh else wireHigh
+
+    /** Translate a logical on/off state into the raw hardware high/low level (`1` = true, `0` = false). */
+    fun toWire(on: Boolean): Boolean = if (this == INVERTED) !on else on
+
+    /** Sysfs ASCII value written to the relay node for logical state [on]. */
+    fun toSysfsValue(on: Boolean): String = if (toWire(on)) "1" else "0"
+
+    companion object {
+        /** The one list of accepted `hardware.relay_polarity` names; null for anything else. */
+        fun ofYaml(name: String): RelayPolarity? = entries.firstOrNull { it.yamlName == name }
+    }
+}
