@@ -64,7 +64,7 @@ data class ZigbeeJoinAttempt(
 /**
  * What zgateway's own log says about one search, read from the byte offset taken just before it was sent.
  * The 4.x gateway logs every message it receives (`mqtt_sub : topic: …`) and publishes (`mqtt_pub : …`),
- * and answers a request with the request's own `reqSequence`; a joined network carries the gateway's own.
+ * and answers a request with the request's own `reqClientId` and `reqSequence`; a joined network carries the gateway's own.
  */
 internal object ZigbeeJoinLog {
     private val LINE = Regex("""mqtt_(sub|pub) : topic: (\S+?), payload: (\{.*?\}), property:(.*)""")
@@ -77,7 +77,8 @@ internal object ZigbeeJoinLog {
     )
 
     fun read(text: String, sequence: Long): Reading {
-        val ours = "reqSequence:$sequence"
+        // Another client's request can carry the same number (the vendor app's are epoch milliseconds too).
+        val ours = setOf("reqClientId:${ZigbeeController.CLIENT_PUBLISH}", "reqSequence:$sequence")
         var received = false
         var pairing: Boolean? = null
         var countdown: Int? = null
@@ -85,7 +86,7 @@ internal object ZigbeeJoinLog {
         for (match in LINE.findAll(text)) {
             val (direction, topic, payload, property) = match.destructured
             val body = runCatching { JSONObject(payload) }.getOrNull() ?: continue
-            val answersUs = property.trim().split(Regex("[,\\s]+")).contains(ours)
+            val answersUs = property.trim().split(Regex("[,\\s]+")).containsAll(ours)
             when {
                 direction == "sub" && topic == "zigbee/system/pair" && answersUs && body.optBoolean("pair", false) ->
                     received = true

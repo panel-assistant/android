@@ -358,7 +358,7 @@ class ZigbeeController(
         private const val PAIR_START = "{\"pair\":true}"
         private const val TOPIC_AVAILABILITY = "zigbee/system/availability"
         private const val AVAILABILITY_ONLINE = "\"online\":true"
-        private const val CLIENT_PUBLISH = "hapaneld_zp"
+        internal const val CLIENT_PUBLISH = "hapaneld_zp"
         private const val TAG = "ha-paneld/zigbee"
         /** The 4.x gateway's own log (its retained `log/information` names this path). */
         internal const val GATEWAY_LOG = "/data/vendor/siliconlabs_host/zgateway.log"

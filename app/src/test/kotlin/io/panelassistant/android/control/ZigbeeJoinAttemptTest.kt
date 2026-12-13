@@ -221,6 +221,14 @@ class ZigbeeJoinAttemptTest {
         assertEquals(false, controller.lastJoin!!.received)
     }
 
+    @Test fun anotherClientsRequestWithTheSameNumberIsNotOurs() {
+        val theirs = "$received\n$answered".replace("reqClientId:hapaneld_zp", "reqClientId:zigbee")
+        val controller = controller(ScriptedRoot(log = { theirs }))
+        assertTrue(controller.join())
+        assertEquals(ZigbeeJoinOutcome.NOT_RECEIVED, controller.lastJoin!!.outcome)
+        assertEquals(false, controller.lastJoin!!.received)
+    }
+
     @Test fun anOffWhileTheGatewaySearchesEndsTheLook() {
         val clock = JoinTestClock()
         var wanted = true
