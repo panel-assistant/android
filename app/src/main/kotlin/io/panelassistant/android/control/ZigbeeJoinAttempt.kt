@@ -93,8 +93,10 @@ internal object ZigbeeJoinLog {
                     pairing = body.optBoolean("pairing", false)
                     if (body.has("countdown")) countdown = body.optInt("countdown")
                 }
+                // A network report counts only after the gateway took or answered this request: the gateway
+                // also reports its network on its own, and that report says nothing about this search.
                 direction == "pub" && (topic == "zigbee/system/paired" || topic == "zigbee/system/pair-information") &&
-                    body.optString("panID", "").isNotBlank() -> {
+                    (received || pairing != null) && body.optString("panID", "").isNotBlank() -> {
                     val pan = body.optString("panID", "").ifBlank { null }
                     val channel = if (body.has("channel")) body.optInt("channel") else null
                     // PAN id and channel, as zgateway names its network: "573f/15".

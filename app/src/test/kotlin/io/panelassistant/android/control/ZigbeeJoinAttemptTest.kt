@@ -40,8 +40,11 @@ class ZigbeeJoinAttemptTest {
     private val online = """{"online":true,"reason":"zigbee app start","firmware":"FWGW-AIB01-EFR32MG21-1.0.0-20220831.180000.000-FACTORY","software":""}"""
 
     private class Gateway(var role: String = "Repeater") : Daemon by FakeDaemon() {
+        var running = true
+        var readable = true
         override fun zigbeeStateRead() =
-            HelperZigbeeStateRead.Read(HelperZigbeeState(setOf("run.sh", "zgateway", "mosquitto"), true, false, null))
+            if (readable) HelperZigbeeStateRead.Read(HelperZigbeeState(setOf("run.sh", "zgateway", "mosquitto"), running, false, null))
+            else HelperZigbeeStateRead.Unavailable()
         override fun zigbeeRole() = role
     }
 
@@ -50,7 +53,7 @@ class ZigbeeJoinAttemptTest {
         private val availability: String? = "",
         private val log: (Int) -> String? = { "" },
         private val logSize: String? = "52473",
-        private val publishes: Boolean = true,
+        var publishes: Boolean = true,
         private val onAvailability: () -> Unit = {},
     ) : RootShell {
         val commands = mutableListOf<String>()
@@ -152,6 +155,54 @@ class ZigbeeJoinAttemptTest {
         assertTrue(controller.join())
         assertEquals(ZigbeeJoinOutcome.JOINED, controller.lastJoin!!.outcome)
         assertEquals("573f/15", controller.lastJoin!!.network)
+    }
+
+    @Test fun aNetworkReportWithoutThisRequestIsNotAJoin() {
+        val controller = controller(ScriptedRoot(log = { network }))
+        assertTrue(controller.join())
+        assertEquals(ZigbeeJoinOutcome.NOT_RECEIVED, controller.lastJoin!!.outcome)
+        assertNull(controller.lastJoin!!.network)
+    }
+
+    @Test fun aMissingGatewayLogFailsTheReadInsteadOfReadingEmpty() {
+        val controller = controller(ScriptedRoot())
+        fun sh(cmd: String): Pair<Int, String> {
+            val process = ProcessBuilder("sh", "-c", cmd).redirectErrorStream(true).start()
+            val out = process.inputStream.bufferedReader().readText()
+            return process.waitFor() to out
+        }
+        val missing = sh(controller.logSince(0, "/nonexistent/zgateway.log"))
+        assertTrue(missing.first != 0, "a missing log must fail the read: ${missing.second}")
+        val log = kotlin.io.path.createTempFile("zgateway", ".log").toFile()
+        try {
+            log.writeText("[INFO] boot\n$received\n")
+            val read = sh(controller.logSince(0, log.path))
+            assertEquals(0, read.first)
+            assertEquals("$received\n", read.second)
+        } finally {
+            log.delete()
+        }
+    }
+
+    @Test fun aJoinThatFailsBeforeItsSearchReplacesThePreviousRecord() {
+        val root = ScriptedRoot(log = { "$received\n$answered" })
+        val gateway = Gateway()
+        val controller = ZigbeeController(fakeProfile(zigbeeGatewayDir = dir), root, gateway, JoinTestClock(), { it.run() })
+        assertTrue(controller.join())
+        assertEquals(ZigbeeJoinOutcome.SEARCH_ENDED, controller.lastJoin!!.outcome)
+        // The gateway is stopped and run.sh fails: this join was accepted but never sent.
+        gateway.running = false
+        root.publishes = false
+        assertFalse(controller.join())
+        assertEquals(ZigbeeJoinOutcome.SEND_FAILED, controller.lastJoin!!.outcome)
+        assertEquals(1, root.searches().size)
+        // The gateway's state cannot be read at all.
+        root.publishes = true
+        gateway.running = true
+        assertTrue(controller.join())
+        gateway.readable = false
+        assertFalse(controller.join())
+        assertEquals(ZigbeeJoinOutcome.SEND_FAILED, controller.lastJoin!!.outcome)
     }
 
     @Test fun aReceivedSearchTheGatewayNeverAnswersIsNoReply() {

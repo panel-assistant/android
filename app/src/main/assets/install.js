@@ -933,11 +933,18 @@
     cell.textContent = parts.join(' · ');
     row.style.display = '';
     // The gateway's answer arrives within seconds to minutes: follow it while the wait is still open.
-    if (join.outcome === 'waiting' || join.outcome === 'searching') {
-      setTimeout(function () {
-        api('radio').then(function (d) { if (d && d.present) showRadioJoin(d.last_join); }).catch(function () {});
-      }, 5000);
-    }
+    if (join.outcome === 'waiting' || join.outcome === 'searching') followRadioJoin();
+  }
+
+  // One read every 5 s; a read that fails or answers without the radio is tried again, so the row never
+  // stays on a stale open outcome. Only a panel that says it has no radio ends the follow.
+  function followRadioJoin() {
+    setTimeout(function () {
+      api('radio').then(function (d) {
+        if (d && d.present) showRadioJoin(d.last_join);
+        else if (!d || d.present !== false) followRadioJoin();
+      }).catch(followRadioJoin);
+    }, 5000);
   }
 
   // Radio card: show it only when this panel actually has an EFR32 radio gateway.

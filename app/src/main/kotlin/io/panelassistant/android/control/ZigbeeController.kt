@@ -122,9 +122,9 @@ class ZigbeeController(
      * NSPPT-managed: `run_guard_process.sh`. Vendor-native: launch `guard_process.sh` DETACHED (it's a
      * while-true watchdog — must not block the su call). Then best-effort nudge the role to Repeater.
      */
-    fun enable(): Boolean = state()?.let { enable(it, requestJoin = false) { true } } ?: false
+    fun enable(): Boolean = state()?.let { enable(it, join = null) { true } } ?: false
 
-    private fun enable(state: HelperZigbeeState, requestJoin: Boolean, joinStillWanted: () -> Boolean): Boolean {
+    private fun enable(state: HelperZigbeeState, join: JoinRun?, joinStillWanted: () -> Boolean): Boolean {
         val dir = dir ?: return false
         val layout = ZigbeeGatewayLayout.fromFiles(state.files)
         if (layout == ZigbeeGatewayLayout.UNKNOWN) return false
@@ -139,14 +139,17 @@ class ZigbeeController(
             ZigbeeGatewayLayout.VENDOR_4X -> root.runSingleAttempt("sh $dir/run.sh >/dev/null 2>&1", 12_000L)
             ZigbeeGatewayLayout.UNKNOWN -> false
         }
-        if (!ok) return false
+        if (!ok) {
+            if (join != null && layout == ZigbeeGatewayLayout.VENDOR_4X) joinNotSent(join, "the gateway did not start")
+            return false
+        }
         runCatching {
             val r = role()
             if (!r.equals(ROLE_REPEATER, ignoreCase = true)) setRole(ROLE_REPEATER)
         }
         // Stock 4.x firmware only searches for a coordinator's network when asked to; the owner has
         // opened permit join for this request, so ask once, and only for an explicit join.
-        if (requestJoin && layout == ZigbeeGatewayLayout.VENDOR_4X) return search(dir, joinStillWanted)
+        if (join != null && layout == ZigbeeGatewayLayout.VENDOR_4X) return search(dir, join, joinStillWanted)
         return ok
     }
 
@@ -159,9 +162,8 @@ class ZigbeeController(
      * with a 180 s countdown, and one sent while the gateway was still starting was answered when it
      * started. So no wait and no repeat: one search, then a bounded look at the gateway's own log.
      */
-    private fun search(dir: String, stillWanted: () -> Boolean): Boolean {
-        val requestedAt = clock.wallMs()
-        val generation = newJoin()
+    private fun search(dir: String, join: JoinRun, stillWanted: () -> Boolean): Boolean {
+        val (generation, requestedAt) = join
         if (!stillWanted()) {
             Log.i(TAG, "zigbee join: cancelled before the search (router off or app stopping)")
             record(generation, ZigbeeJoinAttempt(requestedAt, ZigbeeJoinOutcome.CANCELLED))
@@ -283,13 +285,25 @@ class ZigbeeController(
      * owner's explicit Request join; it never comes from a boot or switch reconcile.
      */
     fun reconcile(desiredOn: Boolean, requestJoin: Boolean = false, joinStillWanted: () -> Boolean = { true }): Boolean {
-        val state = state() ?: return false
-        if (ZigbeeGatewayLayout.fromFiles(state.files) == ZigbeeGatewayLayout.UNKNOWN) return false
+        // An accepted join starts its record here, so a run that fails before the search never leaves the
+        // previous attempt standing as if it were this one.
+        val join = if (requestJoin && desiredOn) JoinRun(newJoin(), clock.wallMs()) else null
+        val state = state() ?: return false.also { join?.let { joinNotSent(it, "the gateway state could not be read") } }
+        val layout = ZigbeeGatewayLayout.fromFiles(state.files)
+        if (layout == ZigbeeGatewayLayout.UNKNOWN) return false.also { join?.let { joinNotSent(it, "no gateway layout") } }
         return when {
-            desiredOn -> enable(state, requestJoin, joinStillWanted)
+            desiredOn -> enable(state, join, joinStillWanted)
             state.running || state.guardRunning -> disable(state)
             else -> true
         }
+    }
+
+    /** One accepted Request join: its generation and the wall time that is also its reqSequence. */
+    private data class JoinRun(val generation: Long, val requestedAtMs: Long)
+
+    private fun joinNotSent(join: JoinRun, why: String) {
+        Log.w(TAG, "zigbee join: not sent, $why")
+        record(join.generation, ZigbeeJoinAttempt(join.requestedAtMs, ZigbeeJoinOutcome.SEND_FAILED))
     }
 
     /** Publish a role switch to the local broker. Allowlist the role so an arbitrary string can never
@@ -320,9 +334,12 @@ class ZigbeeController(
         "export LD_LIBRARY_PATH=$dir; $dir/mosquitto_sub -h 127.0.0.1 -p 1883 -i hapaneld_zw -t $topic -C 1 -W 1 " +
             "2>/dev/null; true"
 
-    /** The gateway's search lines logged since [offset]; a log that was rotated meanwhile is read whole. */
-    private fun logSince(offset: Long): String =
-        "f=$GATEWAY_LOG; if [ \$(wc -c < \$f) -lt $offset ]; then cat \$f; else tail -c +${offset + 1} \$f; fi | " +
+    /**
+     * The gateway's search lines logged since [offset]; a log that was rotated meanwhile is read whole. A
+     * missing or unreadable log fails the read, so it can never pass for a log that holds no answer.
+     */
+    internal fun logSince(offset: Long, log: String = GATEWAY_LOG): String =
+        "f=$log; [ -r \$f ] || exit 1; if [ \$(wc -c < \$f) -lt $offset ]; then cat \$f; else tail -c +${offset + 1} \$f; fi | " +
             "grep -E 'mqtt_(sub|pub) : topic: zigbee/system/(pair|pairing|paired|pair-information),' | tail -n 40; true"
 
     companion object {

@@ -207,6 +207,35 @@ for (const engine of ['Chromium', 'WebKit']) {
     assert.match(shown, / · the gateway is searching for a network \(180 s\)$/);
   });
 
+  browserTest(`Install keeps following an open Zigbee join after a failed read (${engine})`, async (t) => {
+    const projection = await realCatalogueProjection('en', ['shell.', 'install.']);
+    const html = '<div id="radiocard" style="display:none"><table><tr><td id="radio-status"></td></tr>' +
+      '<tr><td id="radio-health"></td></tr><tr id="radio-join-row" style="display:none"><td id="radio-join"></td></tr></table></div>';
+    const join = { requested_at_ms: 1797175016000, gateway_ready: true, received: true, countdown: 180, network: null };
+    let reads = 0;
+    const { page } = await rig(t, {
+      engine, projection, html,
+      route(request, response, url) {
+        if (url.pathname !== '/api/v1/radio') return false;
+        reads += 1;
+        // The second read fails (a browser retries a reset connection itself, so the panel answers an error);
+        // the third finds the search over.
+        if (reads === 2) {
+          response.writeHead(503, { 'content-type': 'application/json' });
+          response.end(JSON.stringify({ error: 'unavailable' }));
+          return true;
+        }
+        const outcome = reads === 1 ? 'searching' : 'search_ended';
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ present: true, status: 'starting', state: 'starting', last_join: { ...join, outcome } }));
+        return true;
+      },
+    });
+    await page.waitForFunction(() => / · search ended without joining$/.test(document.getElementById('radio-join').textContent),
+      null, { timeout: 20000 });
+    assert.ok(reads >= 3, `reads=${reads}`);
+  });
+
   browserTest(`Install hides the join row before any Zigbee join request (${engine})`, async (t) => {
     const projection = await realCatalogueProjection('en', ['shell.', 'install.']);
     const html = '<div id="radiocard" style="display:none"><table><tr><td id="radio-status"></td></tr>' +
