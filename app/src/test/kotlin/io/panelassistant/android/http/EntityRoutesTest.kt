@@ -183,7 +183,9 @@ class EntityRoutesTest {
     private fun failLearner(fixture: PaneldServerHttpFixture) {
         val server = fixture.server
         val learner = server.javaClass.getDeclaredField("entityLearning").apply { isAccessible = true }.get(server)
-        // A real synchronous failure of the learner: every entry point checks it is still open.
+        // A real synchronous failure of the learner: every entry point checks it is still open. The fixture
+        // allocates the learner without its constructor, and a scan reads its Config before that check.
+        EntityLearningManager::class.java.getDeclaredField("config").apply { isAccessible = true }.set(learner, fixture.config)
         EntityLearningManager::class.java.getDeclaredField("closed").apply { isAccessible = true }.setBoolean(learner, true)
     }
 
