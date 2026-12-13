@@ -21,6 +21,7 @@ import io.panelassistant.android.localEntityFilterWritesBlocked
 import io.panelassistant.android.adoptDashboardEntityInstance
 import io.panelassistant.android.clearDashboardEntityDefaultResolverRebootstrapPending
 import io.panelassistant.android.commitDashboardEntityEvidenceReset
+import io.panelassistant.android.dashboardEntityOverridesHiddenUntilIdentified
 import io.panelassistant.android.commitDashboardEntityLearningMode
 import io.panelassistant.android.commitDashboardEntityPromotionPolicy
 import io.panelassistant.android.commitDashboardEntitySubscription
@@ -49,9 +50,6 @@ import io.panelassistant.android.haUrl
 import io.panelassistant.android.markDashboardEntityScopeNamespaceMigrated
 import io.panelassistant.android.migrateDashboardEntityDefaultResolver
 import io.panelassistant.android.prepareDashboardEntityInstance
-import io.panelassistant.android.DashboardEntityOverrideEdit
-import io.panelassistant.android.editDashboardEntityOverrides
-import io.panelassistant.android.revertDashboardEntityOverrideEdit
 import io.panelassistant.android.setDashboardEntityOverrides
 import io.panelassistant.android.stableOwner
 import io.panelassistant.android.control.BuiltinDashboard
@@ -1191,12 +1189,13 @@ class EntityLearningManager(
     private fun applyOverrides(ids: List<String>, override: String, force: Boolean) = synchronized(this) {
         requireLocalFilterAuthority()
         ensureInitialized()
+        requireSavedOverridesVisible()
         require(override in setOf("auto", "pinned", "forced_exclude")) { "invalid override" }
         require(override != "forced_exclude" || force) { "force confirmation required" }
         val previousOverrides = config.dashboardEntityOverrides
-        // The edit applies to the row under this target or not at all: an address save in between refuses it.
-        val expectedTarget = config.dashboardEntityTargetKey
-        var edit: DashboardEntityOverrideEdit? = null
+        val encoded = previousOverrides.toMutableMap().apply {
+            for (id in ids) if (override == "auto") remove(id) else put(id, override)
+        }
         invalidateEffects(reopensAutoScope = false)
         val targetInstance = instance()
         val targetPath = dashboardPath()
@@ -1204,10 +1203,7 @@ class EntityLearningManager(
         val previousFilter = config.dashboardEntityFilterIds
         var active = previousFilter
         runEntityOverrideTransaction(
-            commitOverridePreferences = {
-                edit = config.editDashboardEntityOverrides(ids, override, expectedTarget)
-                edit != null
-            },
+            commitOverridePreferences = { config.setDashboardEntityOverrides(encoded) },
             applyStoreOverride = { store.setOverrides(targetInstance, targetPath, ids, override) },
             commitActiveFilter = {
                 active = desiredIds(System.currentTimeMillis(), targetInstance, targetPath)
@@ -1216,9 +1212,20 @@ class EntityLearningManager(
             restoreStoreOverride = {
                 ids.forEach { id -> store.setOverride(targetInstance, targetPath, id, previousOverrides[id] ?: "auto") }
             },
-            restoreOverridePreferences = { edit?.let(config::revertDashboardEntityOverrideEdit) ?: true },
+            restoreOverridePreferences = { config.setDashboardEntityOverrides(previousOverrides) },
         )
         if (applied && active != previousFilter) onFilterChanged()
+    }
+
+    /**
+     * Saved pins and exclusions belong to the Home Assistant this panel last identified. After an address change they
+     * stay hidden until the first completed scan at the new address identifies that instance again; an edit or a
+     * reset before then would replace them unseen, so it is refused until that scan. A scan that completes without
+     * an identity ends the wait, so a panel that can never identify its Home Assistant is not locked out.
+     */
+    private fun requireSavedOverridesVisible() {
+        if (config.dashboardEntityOverridesHiddenUntilIdentified() &&
+            store.snapshot(instance(), dashboardPath()).lastSyncAt == 0L) throw EntityEditAwaitingIdentification()
     }
 
     /** Tester recovery/reset: discard derived dashboard evidence, never credentials or the HA catalog. */
@@ -1227,6 +1234,7 @@ class EntityLearningManager(
             requireLocalFilterAuthority()
             if (!confirm) return JSONObject().put("ok", false).put("confirmation_required", true).toString()
             ensureInitialized()
+            requireSavedOverridesVisible()
             check(syncJob?.isActive != true) { "synchronization is running" }
             val preferenceSnapshot = config.dashboardEntityBackupState()
             val previousBootstrapPending = resetBootstrapPending
@@ -2304,6 +2312,11 @@ internal fun recordBrowserObserverCosts(
 internal const val UNKNOWN_READ_SYNC = "unknown-entity-read"
 
 /** A card-read lookup scan stops cleanly (no degraded status, no rerun) once its policy refuses it. */
+internal class EntityEditAwaitingIdentification : IllegalStateException(
+    "Saved pins and exclusions are hidden until the panel confirms which Home Assistant it reaches at the new " +
+        "address. That happens on the next completed scan; try again after it.",
+)
+
 internal class UnknownReadLookupWithdrawn : CancellationException("card-read lookup no longer allowed")
 
 /** Any scan may run except a card-read lookup (or its route retry) once the lookup policy refuses it. */

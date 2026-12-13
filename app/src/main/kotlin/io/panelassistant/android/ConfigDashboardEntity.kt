@@ -294,28 +294,13 @@ fun Config.adoptDashboardEntityInstance(
             // edit. Match on the instance component alone, and keep the owner's own path so the
             // record still says where the intent was captured.
             val overrideOwner = prefs.getString("dashboard_entity_override_instance", "").orEmpty()
-            val row = DashboardEntityOverrideRow.parse(prefs.getString("dashboard_entity_overrides", "").orEmpty())
-            val held = row.takeHeld(stableKey)
             if (overrideOwner.isBlank() || overrideOwner == legacyKey ||
-                dashboardEntityInstanceOf(overrideOwner) == legacyKey ||
-                dashboardEntityInstanceOf(overrideOwner) == stableKey
+                dashboardEntityInstanceOf(overrideOwner) == legacyKey
             ) {
                 val capturedPath = dashboardEntityPathOf(overrideOwner).ifBlank { normalizedPath }
                 putString("dashboard_entity_override_instance",
                     dashboardEntityTargetKey(stableKey, capturedPath))
-                // Edits made before identification apply over what this instance held: a return to automatic
-                // removes, a pin or an exclusion replaces.
-                val merged = LinkedHashMap(held)
-                for ((id, op) in row.current) if (op == '~') merged.remove(id) else merged[id] = op
-                row.current.clear()
-                row.current.putAll(merged.filterValues { it != '~' })
-            } else if (held.isNotEmpty()) {
-                // The current entries belong to another identified instance: hold them and return this one's.
-                row.holdCurrent(overrideOwner)
-                row.current.putAll(held.filterValues { it != '~' })
-                putString("dashboard_entity_override_instance", dashboardEntityTargetKey(stableKey, normalizedPath))
             }
-            putString("dashboard_entity_overrides", row.encode(dashboardEntityOverrideLimit()))
         }
     }
 }
@@ -455,117 +440,6 @@ val Config.dashboardEntityOverrides: Map<String, String>
         when (marker) { '+' -> id to "pinned"; '-' -> id to "forced_exclude"; else -> null }
     }.toMap()
 
-/**
- * The saved-pins row, `dashboard_entity_overrides`, as the operator's entries for every instance it has seen.
- *
- * Lines `+id` and `-id` are the current owner's pins and exclusions (`dashboard_entity_override_instance`);
- * `~id` records a return to automatic made before the current instance was identified. `@owner op` lines are
- * entries held for another owner. An address change hides an instance's entries until the panel identifies
- * that Home Assistant again; an edit in between holds them here, and identification returns them with the
- * edits made since applied over them. Panel Assistant's handover and every older reader take only `+` and `-`
- * lines, which stay the current owner's; backups, restores and rollbacks copy the row whole.
- */
-private class DashboardEntityOverrideRow(
-    val current: LinkedHashMap<String, Char> = LinkedHashMap(),
-    val held: LinkedHashMap<String, LinkedHashMap<String, Char>> = LinkedHashMap(),
-) {
-    fun encode(limit: Int): String {
-        val head = current.toSortedMap().map { (id, op) -> "$op$id" }
-        val sections = held.entries.map { (owner, entries) -> entries.toSortedMap().map { (id, op) -> "@$owner $op$id" } }
-            .toMutableList()
-        // The setting's own size limit bounds what is held; the oldest owner's entries go first.
-        while (sections.isNotEmpty() && (head + sections.flatten()).sumOf { it.length + 1 } - 1 > limit) sections.removeAt(0)
-        return (head + sections.flatten()).joinToString("\n")
-    }
-
-    /** Hold the current entries for [owner] and start an empty set. */
-    fun holdCurrent(owner: String) {
-        if (current.isEmpty()) return
-        held.getOrPut(owner) { LinkedHashMap() }.putAll(current)
-        current.clear()
-    }
-
-    /** Remove and return what is held for [instanceKey], under any dashboard path, oldest first. */
-    fun takeHeld(instanceKey: String): Map<String, Char> = LinkedHashMap<String, Char>().also { merged ->
-        held.keys.filter { dashboardEntityInstanceOf(it) == instanceKey }.forEach { owner ->
-            held.remove(owner)?.let(merged::putAll)
-        }
-    }
-
-    companion object {
-        fun parse(raw: String) = DashboardEntityOverrideRow().also { row ->
-            for (line in raw.lineSequence()) {
-                if (line.startsWith('@')) {
-                    val split = line.lastIndexOf(' ')
-                    if (split <= 1) continue
-                    val entry = line.substring(split + 1)
-                    val op = entry.firstOrNull()?.takeIf { it in "+-~" } ?: continue
-                    val id = entry.drop(1).trim().takeIf(String::isNotEmpty) ?: continue
-                    row.held.getOrPut(line.substring(1, split)) { LinkedHashMap() }[id] = op
-                } else {
-                    val op = line.firstOrNull()?.takeIf { it in "+-~" } ?: continue
-                    val id = line.drop(1).trim().takeIf(String::isNotEmpty) ?: continue
-                    row.current[id] = op
-                }
-            }
-        }
-    }
-}
-
-private fun Config.dashboardEntityOverrideLimit(): Int = specOf("dashboard_entity_overrides").maxChars
-
-/** The rows an edit wrote and replaced, so a failed transaction can put back exactly what it found. */
-internal data class DashboardEntityOverrideEdit(
-    val previousRaw: String,
-    val previousOwner: String,
-    val raw: String,
-    val owner: String,
-)
-
-/**
- * Apply an owner's edit of [ids] to the saved row in one transaction, against the target the caller read its
- * view under. Entries the current target cannot see are held rather than replaced. Null when local writes are
- * blocked, the target is unset, or it changed since [expectedTarget] was read.
- */
-internal fun Config.editDashboardEntityOverrides(
-    ids: Collection<String>,
-    override: String,
-    expectedTarget: String,
-): DashboardEntityOverrideEdit? = synchronized(CONFIG_LOCK) {
-    if (localEntityFilterWritesBlocked) return null
-    val target = dashboardEntityTargetKey
-    if (target.isBlank() || target != expectedTarget) return null
-    val previousRaw = prefs.getString("dashboard_entity_overrides", "").orEmpty()
-    val previousOwner = prefs.getString("dashboard_entity_override_instance", "").orEmpty()
-    val row = DashboardEntityOverrideRow.parse(previousRaw)
-    if (previousOwner.isNotBlank() && !entityStateOwnedByInstance("dashboard_entity_override_instance")) {
-        row.holdCurrent(previousOwner)
-    }
-    // A return to automatic made before identification must outlive the merge with what is held.
-    val identified = dashboardEntityInstanceUuid.isNotBlank()
-    for (id in ids) when (override) {
-        "pinned" -> row.current[id] = '+'
-        "forced_exclude" -> row.current[id] = '-'
-        else -> if (identified) row.current.remove(id) else row.current[id] = '~'
-    }
-    val raw = row.encode(dashboardEntityOverrideLimit())
-    val committed = applyBatch { edit {
-        putString("dashboard_entity_overrides", raw)
-        putString("dashboard_entity_override_instance", target)
-    } }
-    return DashboardEntityOverrideEdit(previousRaw, previousOwner, raw, target).takeIf { committed }
-}
-
-/** Put back what [edit] replaced, unless something has written the row since. */
-internal fun Config.revertDashboardEntityOverrideEdit(edit: DashboardEntityOverrideEdit): Boolean = synchronized(CONFIG_LOCK) {
-    if (prefs.getString("dashboard_entity_overrides", "").orEmpty() != edit.raw ||
-        prefs.getString("dashboard_entity_override_instance", "").orEmpty() != edit.owner) return false
-    applyBatch { edit {
-        putString("dashboard_entity_overrides", edit.previousRaw)
-        putString("dashboard_entity_override_instance", edit.previousOwner)
-    } }
-}
-
 fun Config.setDashboardEntityOverrides(values: Map<String, String>): Boolean = synchronized(CONFIG_LOCK) {
     if (localEntityFilterWritesBlocked) return false
     val encoded = values.toSortedMap().mapNotNull { (id, value) ->
@@ -618,16 +492,19 @@ fun Config.commitDashboardEntitySubscription(
 
 /** Reset rebuildable learning preferences in one commit. The default preserves the known-good live
  * allow-list; an explicit clean-slate reset also clears it without disabling automatic learning. */
+/** Saved pins or exclusions are owned by another target while this one has no verified Home Assistant identity. */
+internal fun Config.dashboardEntityOverridesHiddenUntilIdentified(): Boolean = synchronized(CONFIG_LOCK) {
+    val owner = prefs.getString("dashboard_entity_override_instance", "").orEmpty()
+    prefs.getString("dashboard_entity_overrides", "").orEmpty().isNotBlank() && owner.isNotBlank() &&
+        owner != dashboardEntityTargetKey && dashboardEntityInstanceUuid.isBlank()
+}
+
 fun Config.commitDashboardEntityEvidenceReset(clearFilter: Boolean): Boolean = synchronized(CONFIG_LOCK) {
     if (localEntityFilterWritesBlocked) return false
     val target = dashboardEntityTargetKey
     if (target.isBlank()) return false
-    val row = DashboardEntityOverrideRow.parse(prefs.getString("dashboard_entity_overrides", "").orEmpty())
-    val owner = prefs.getString("dashboard_entity_override_instance", "").orEmpty()
-    if (owner.isNotBlank() && !entityStateOwnedByInstance("dashboard_entity_override_instance")) row.holdCurrent(owner)
-    row.current.clear()
     return applyBatch { edit {
-        putString("dashboard_entity_overrides", row.encode(dashboardEntityOverrideLimit()))
+        putString("dashboard_entity_overrides", "")
         putString("dashboard_entity_override_instance", target)
         putBoolean("dashboard_entity_learning_applied", false)
         putString("dashboard_entity_applied_instance", target)

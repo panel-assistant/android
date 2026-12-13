@@ -4,6 +4,7 @@ import io.panelassistant.android.dashboardEntityServerManaged
 import io.panelassistant.android.BuildConfig
 import io.panelassistant.android.Config
 import io.panelassistant.android.commitDashboardManualEntityFilter
+import io.panelassistant.android.dashboard.EntityEditAwaitingIdentification
 import io.panelassistant.android.dashboard.EntityFilterProtocol
 import io.panelassistant.android.dashboard.EntityFilterTelemetry
 import io.panelassistant.android.dashboard.EntityLearningManager
@@ -119,6 +120,7 @@ internal class EntityRoutes(
                         obj.optString("entity_id"), obj.optString("override"), obj.optBoolean("force", false),
                     )
                 }.getOrElse {
+                    if (it is EntityEditAwaitingIdentification) return@localPost call.respondText("${it.message}\n", status = HttpStatusCode.Conflict)
                     return@localPost call.respondText("invalid override: ${it.message}\n", status = HttpStatusCode.BadRequest)
                 }
                 val status = if (JSONObject(response).optBoolean("confirmation_required")) HttpStatusCode.Conflict else HttpStatusCode.OK
@@ -134,6 +136,7 @@ internal class EntityRoutes(
                         ids, obj.optBoolean("all_candidates", false), obj.optString("override"), obj.optBoolean("force", false),
                     )
                 }.getOrElse {
+                    if (it is EntityEditAwaitingIdentification) return@localPost call.respondText("${it.message}\n", status = HttpStatusCode.Conflict)
                     return@localPost call.respondText("invalid bulk override: ${it.message}\n", status = HttpStatusCode.BadRequest)
                 }
                 val status = if (JSONObject(response).optBoolean("confirmation_required")) HttpStatusCode.Conflict else HttpStatusCode.OK
