@@ -10,15 +10,32 @@ import android.os.Handler
  * project has no Robolectric, and `ShadowSensorManager.setForceListenersToFail` would be global to
  * every sensor rather than the light one.
  */
-class FakeSensorManager(private val activates: Boolean, hasProximity: Boolean = false) : SensorManager() {
+class FakeSensorManager(
+    private val activates: Boolean,
+    hasProximity: Boolean = false,
+    hasTemperature: Boolean = false,
+    hasHumidity: Boolean = false,
+    hasLight: Boolean = true,
+) : SensorManager() {
     val light: Sensor = allocate(Sensor::class.java)
+    private val exposedLight: Sensor? = if (hasLight) light else null
     private val proximity: Sensor? = if (hasProximity) allocate(Sensor::class.java) else null
+    private val temperature: Sensor? = if (hasTemperature) allocate(Sensor::class.java) else null
+    private val humidity: Sensor? = if (hasHumidity) allocate(Sensor::class.java) else null
     var lightRegistrations = 0
+        private set
+    var proximityRegistrations = 0
+        private set
+    var temperatureRegistrations = 0
+        private set
+    var humidityRegistrations = 0
         private set
 
     override fun getDefaultSensor(type: Int): Sensor? = when (type) {
-        Sensor.TYPE_LIGHT -> light
+        Sensor.TYPE_LIGHT -> exposedLight
         Sensor.TYPE_PROXIMITY -> proximity
+        Sensor.TYPE_AMBIENT_TEMPERATURE -> temperature
+        Sensor.TYPE_RELATIVE_HUMIDITY -> humidity
         else -> null
     }
 
@@ -28,7 +45,12 @@ class FakeSensorManager(private val activates: Boolean, hasProximity: Boolean = 
         samplingPeriodUs: Int,
         handler: Handler?,
     ): Boolean {
-        if (sensor === light) lightRegistrations++
+        when {
+            sensor === light -> lightRegistrations++
+            sensor === proximity -> proximityRegistrations++
+            sensor === temperature -> temperatureRegistrations++
+            sensor === humidity -> humidityRegistrations++
+        }
         return activates
     }
 
@@ -36,8 +58,13 @@ class FakeSensorManager(private val activates: Boolean, hasProximity: Boolean = 
 
     override fun unregisterListener(listener: SensorEventListener?, sensor: Sensor?) = Unit
 
-    override fun getSensorList(type: Int): List<Sensor> =
-        if (type == Sensor.TYPE_LIGHT) listOf(light) else emptyList()
+    override fun getSensorList(type: Int): List<Sensor> = when (type) {
+        Sensor.TYPE_LIGHT -> listOfNotNull(exposedLight)
+        Sensor.TYPE_PROXIMITY -> listOfNotNull(proximity)
+        Sensor.TYPE_AMBIENT_TEMPERATURE -> listOfNotNull(temperature)
+        Sensor.TYPE_RELATIVE_HUMIDITY -> listOfNotNull(humidity)
+        else -> emptyList()
+    }
 
     private companion object {
         @Suppress("UNCHECKED_CAST")

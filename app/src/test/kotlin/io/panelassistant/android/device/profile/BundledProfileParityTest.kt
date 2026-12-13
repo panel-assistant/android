@@ -341,7 +341,9 @@ class BundledProfileParityTest {
             assertEquals(
                 "${source.document.id} uses schema fields introduced in rc1",
                 when {
-                    source.document.logging.knownNoise.isNotEmpty() || source.document.hardware.relayCount != null -> "1.0.0"
+                    source.document.logging.knownNoise.isNotEmpty() ||
+                        source.document.hardware.relayCount != null ||
+                        source.document.match.any.any { group -> group.all.any { it.field == ProfileFact.BUILD_DISPLAY } } -> "1.0.0"
                     source.document.platform.vendorMdns.isNotEmpty() -> "1.0.0-preview1"
                     source.document.display.geometry.isEmpty() -> "0.9.5-rc1"
                     else -> "0.9.8-rc2"
@@ -908,6 +910,16 @@ class BundledProfileParityTest {
         ResolutionFixture("legacy display chipset", DeviceFacts("", "k400_mt6580", ""), "shelly-wall-display"),
         ResolutionFixture("sandboxed ioctl device", DeviceFacts("rk3576_u", "wf2489t", ""), "smt1019"),
         ResolutionFixture("ioctl device", DeviceFacts("rk3576_u", "wf1589t", ""), "wf1589t"),
+        ResolutionFixture(
+            "Sunworld P76S01 V0.02 build display",
+            DeviceFacts("rk3576s_u", "rk3576s_u", "1.0.0", "P76S01-A14-55P-MIPI-720x1280-20260722-V0.02"),
+            "sunworld-p76s01",
+        ),
+        ResolutionFixture(
+            "generic RK3576S without P76S01 build display stays generic",
+            DeviceFacts("rk3576s_u", "rk3576s_u", "1.0.0", "rk3576s_u-userdebug 14 UQ1A.240205.004.B1"),
+            "generic",
+        ),
         ResolutionFixture("vendor firmware", DeviceFacts("foo", "bar", "s9_android_1.1.0"), "s9e"),
         ResolutionFixture("Portal 10 inch second generation", DeviceFacts("portal", "omni", ""), "meta-portal-10-gen2"),
         ResolutionFixture("Portal 1st gen", DeviceFacts("portal", "aloha", ""), "meta-portal"),
@@ -920,6 +932,11 @@ class BundledProfileParityTest {
         ResolutionFixture("collision: exact codename over broad reference SoC", DeviceFacts("PX30_EVB", "Jenna", ""), "shelly-wall-display-x2i"),
         ResolutionFixture("collision: exact device over vendor firmware", DeviceFacts("tpa10", "tpa10", "s9_android_1.1.0"), "tpa10"),
         ResolutionFixture("collision: exact device over broad rk3576 model", DeviceFacts("rk3576_u", "wf2489t", "s9_android_1.1.0"), "smt1019"),
+        ResolutionFixture(
+            "collision: P76S01 build display over broad rk3576 model",
+            DeviceFacts("rk3576_u", "rk3576s_u", "1.0.0", "P76S01-A14-55P-MIPI-720x1280-20260722-V0.02"),
+            "sunworld-p76s01",
+        ),
         ResolutionFixture("collision: exact rk3566 device over broad rk3576 model", DeviceFacts("rk3576_u", "rk3566_t", ""), "zx-smt156"),
         ResolutionFixture("collision: firmware identity over broad rk3576 model", DeviceFacts("rk3576_u", "unrelated", "NSPanel120P_3.7.1"), "nspanel-pro"),
         ResolutionFixture("case-insensitive identity", DeviceFacts("RK3576_U", "WF2489T", ""), "smt1019"),
@@ -1077,6 +1094,7 @@ class BundledProfileParityTest {
             "shelly-wall-display-x2i",
             "shelly-wall-display",
             "smt1019",
+            "sunworld-p76s01",
             "tpa10",
             "wf1589t",
             "zx-smt156",
@@ -1094,6 +1112,7 @@ class BundledProfileParityTest {
             "shelly-wall-display-x2i.yaml" to "58e710e95a795f8e967d5450c3afbb4cf0cdf779b19ee38eaa3c516ac39d09b5",
             "shelly-wall-display.yaml" to "4f62e60118998296bb82f3c723b5bd561f1ea3e957d508e2757c03bb9ff14963",
             "smt1019.yaml" to "ccf23e819f3e5eea79a5f7efab3bfd38331cedfd40b6185f3ced915b4ac845a1",
+            "sunworld-p76s01.yaml" to "b0250f998487d332093e5478e659039abbe813061bc20b860e9c79bfb27fbe78",
             "tpa10.yaml" to "0d7fabc9fff76e7949c4575aec7b75a6e73facf44ac98af928c2ff06280c4d75",
             "wf1589t.yaml" to "d899f9fce75bcd5dc55f10a546896a0164642ba3e4b93aec0300bbb217bfd0a2",
             "zx-smt156.yaml" to "8c5fe65c26eaefb964899dfaf596adf6df485285a94ce0eeecd65b2d833a389e",

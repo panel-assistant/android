@@ -215,11 +215,16 @@ class ProfileAuthoritySourceContractTest {
         assertTrue("unofficial profile catalog is empty", unofficial.isNotEmpty())
         assertEquals(UNOFFICIAL_PROFILE_IDS, unofficial.mapTo(mutableSetOf()) { it.document.id })
 
+        val bundledManufacturers = BundledProfileFixtures.bundled
+            .mapNotNull { it.document.identity.manufacturer?.trim()?.lowercase() }
+            .toSet()
         val identities = unofficial.flatMap { loaded ->
             buildList {
                 add(loaded.document.id)
                 add(loaded.document.displayName)
-                loaded.document.identity.manufacturer?.let(::add)
+                loaded.document.identity.manufacturer
+                    ?.takeUnless { it.trim().lowercase() in bundledManufacturers }
+                    ?.let(::add)
                 loaded.document.identity.model?.let(::add)
                 loaded.document.match.any.flatMap { it.all }
                     .filter { it.field == ProfileFact.MODEL || it.field == ProfileFact.DEVICE }.flatMap { it.values }.forEach(::add)
