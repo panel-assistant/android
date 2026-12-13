@@ -17,7 +17,11 @@ function fixture(overrides = {}) {
   class Panel {
     constructor() { this.hass = root.hass; this.urlPath = 'test'; this.isConnected = true; this.lovelace = {editMode: false}; }
     async _fetchConfig(force = false) {
-      const result = await (this.llConfProm ?? this.hass.connection.sendMessagePromise({type: 'lovelace/config', url_path: this.urlPath, force}));
+      // As the frontend does: take the window preload once, use it only for its own dashboard, refetch on failure.
+      let preload;
+      if (host.llConfProm) { if (host.llConfUrlPath === this.urlPath) preload = host.llConfProm; host.llConfProm = undefined; }
+      const fresh = () => this.hass.connection.sendMessagePromise({type: 'lovelace/config', url_path: this.urlPath, force});
+      const result = await (this.llConfProm ?? preload?.catch(fresh) ?? fresh());
       this._setLovelaceConfig(result, result);
       return result;
     }
@@ -467,6 +471,28 @@ test('a preexisting preload cannot acquire a begin token or qualify a read', asy
   assert.equal(f.requestCount, 0); assert.equal(f.events.includes('begin'), false);
   f.port.read(f.owners[0], 'light.preload', true); f.port.flush(raw({'light.preload': 1}));
   assert.equal(f.projections[0].owners[0].owner, null); assert.equal(f.callbacks.length, 0);
+});
+
+test('a cold load at a preloaded dashboard sends its own gated request and is learned', async () => {
+  const f = fixture(), preloaded = {title: 'preloaded'};
+  f.host.llConfUrlPath = 'test'; f.host.llConfProm = Promise.resolve(preloaded);
+  assert.equal(await f.panel._fetchConfig(), f.config);
+  assert.equal(f.host.llConfProm, undefined);
+  assert.equal(f.requestCount, 1);
+  assert.deepEqual(f.events, ['arm', 'begin', 'core', 'codec', 'capture', 'strategy']);
+  const message = raw({'light.cold': 1});
+  f.port.read(f.owners[0], 'light.cold', true); f.port.flush(message); await f.port.settled();
+  assert.deepEqual(f.callbacks, [{handle: 'entity-load-1', raw: message}]);
+  assert.deepEqual(f.retired, []);
+});
+
+test('a load the observer cannot own leaves the preload to the native loader', async () => {
+  const f = fixture(), preloaded = {title: 'preloaded'};
+  f.panel.hass = {connection: {sendMessagePromise: f.connection.sendMessagePromise}, states: {}};
+  f.host.llConfUrlPath = 'test'; f.host.llConfProm = Promise.resolve(preloaded);
+  assert.equal(await f.panel._fetchConfig(), preloaded);
+  assert.equal(f.requestCount, 0); assert.equal(f.port.active, false);
+  assert.equal(f.events.includes('begin'), false);
 });
 
 test('observer timeout releases exactly one original Core request and retires late ownership', async () => {
