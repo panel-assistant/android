@@ -17,6 +17,14 @@ internal sealed interface TameOwnedMarkers {
     data object Unavailable : TameOwnedMarkers
 }
 
+/**
+ * One vendor-package mutator at a time, process-wide. A reconcile pass and a hand-back each read the desired
+ * selection and the ownership markers and then act on the packages; one running inside the other acts on
+ * what the other has already changed, as when a pass disables the vendor launcher a hand-back has just given
+ * HOME back to, after hand-back removed the marker that would have let any later pass restore it.
+ */
+internal val TAME_MUTATION_LOCK = Any()
+
 /** Result of one exact desired-state pass. */
 internal data class TameReconcileResult(
     val attempted: Int,

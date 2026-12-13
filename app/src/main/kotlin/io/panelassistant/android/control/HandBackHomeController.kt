@@ -39,7 +39,9 @@ internal class HandBackHomeController(
      * @param profileKnown packages this panel's device profile names as ones ha-paneld tames on this
      *   hardware — the only authority that may adopt a package carrying no ownership marker.
      */
-    fun handBack(profileKnown: Set<String>): Result {
+    fun handBack(profileKnown: Set<String>): Result = synchronized(TAME_MUTATION_LOCK) { handBackExclusively(profileKnown) }
+
+    private fun handBackExclusively(profileKnown: Set<String>): Result {
         val owned = ownedMarkers()
         val markerPackages = (owned as? TameOwnedMarkers.Ready)?.byPackage?.keys.orEmpty()
         val homes = homeCandidates()
