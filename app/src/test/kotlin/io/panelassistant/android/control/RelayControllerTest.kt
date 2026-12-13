@@ -101,16 +101,86 @@ class RelayControllerTest {
     @Test fun declaredRelayCountHidesNodesAboveIt() {
         val nodes = sysfs.newFolder("st_relay")
         (1..4).forEach { File(nodes, "relay$it").writeText("0\n") }
+        File(nodes, "relay3").writeText("phantom\n")
         val root = FakeRootShell(available = false)
         val direct = RelayController(fakeProfile(relayBase = fallback, relayCount = 2), root, wire().apply { missing = true }.client,
             relayFile = { path -> File(sysfs.root, path.removePrefix("/sys/class/")) })
         assertEquals(2, direct.count())
-        assertFalse(direct.set(3, true)); assertNull(direct.read(3)); assertEquals("0\n", File(nodes, "relay3").readText())
+        assertFalse(direct.set(3, true)); assertNull(direct.read(3)); assertEquals("phantom\n", File(nodes, "relay3").readText())
         assertTrue(direct.set(2, true)); assertEquals("1", File(nodes, "relay2").readText())
         val helperRoot = FakeRootShell()
         val helper = RelayController(fakeProfile(relayBase = fallback, relayCount = 2), helperRoot, wire().apply { count("ST_RELAY", "4") }.client)
         assertEquals(2, helper.count()); assertFalse(helper.set(4, true)); assertTrue(helperRoot.ran.isEmpty())
         assertEquals(1, RelayController(fakeProfile(relayBase = fallback, relayCount = 2), FakeRootShell(), wire().apply { count("ST_RELAY", "1") }.client).count())
+    }
+
+    @Test fun readableOnlyDirectFallbackRequiresAppCanSuAndNeverOverridesKnownEmptyHelper() {
+        val nodes = sysfs.newFolder("st_relay_ro")
+        val relay1 = File(nodes, "relay1").apply { writeText("0\n") }
+        File(nodes, "relay2").writeText("1\n")
+        fun readOnlyRelay(appCanSu: Boolean, wire: ZigbeeReadFixture, root: FakeRootShell) = RelayController(
+            fakeProfile(appCanSu = appCanSu, relayBase = fallback, relayCount = 2),
+            root,
+            wire.client,
+            relayFile = { path ->
+                object : File(sysfs.root, path.replace("/sys/class/st_relay", "st_relay_ro")) {
+                    override fun canWrite() = false
+                }
+            },
+        )
+        // Without appCanSu, readable-only nodes stay closed when the helper is absent.
+        val noSuRoot = FakeRootShell(available = false)
+        val noSu = readOnlyRelay(appCanSu = false, wire = wire().apply { missing = true }, root = noSuRoot)
+        assertEquals(0, noSu.count()); assertFalse(noSu.set(1, true)); assertTrue(noSuRoot.ran.isEmpty())
+
+        // With appCanSu, a known-empty helper reply (COUNT=0) is authoritative and not overridden.
+        val emptyRoot = FakeRootShell()
+        val knownEmpty = readOnlyRelay(appCanSu = true, wire = wire().apply { count("ST_RELAY", "0") }, root = emptyRoot)
+        assertEquals(0, knownEmpty.count()); assertTrue(emptyRoot.ran.isEmpty())
+
+        // With appCanSu and an unavailable helper, readable-only nodes read directly and write via su,
+        // even when a sparse node exists strictly above relayCount.
+        File(nodes, "relay4").writeText("0\n")
+        val suRoot = FakeRootShell()
+        val suRelay = readOnlyRelay(appCanSu = true, wire = wire().apply { missing = true }, root = suRoot)
+        assertEquals(2, suRelay.count())
+        assertEquals(false, suRelay.read(1)); assertEquals(true, suRelay.read(2))
+        assertTrue(suRoot.ran.isEmpty()); assertEquals(0, suRoot.availabilityChecks)
+        assertTrue(suRelay.set(1, true))
+        assertEquals(listOf("printf '%s' '1' > $fallback/relay1"), suRoot.ran)
+        assertEquals("0\n", relay1.readText())
+
+        // A gap inside the declared relay count (or when uncapped) still fails closed.
+        val gapped = sysfs.newFolder("st_relay_gap")
+        File(gapped, "relay1").writeText("0\n")
+        File(gapped, "relay3").writeText("1\n")
+        for (cap in listOf(null, 3)) {
+            val relay = RelayController(
+                fakeProfile(appCanSu = true, relayBase = fallback, relayCount = cap),
+                FakeRootShell(),
+                wire().apply { missing = true }.client,
+                relayFile = { path -> File(sysfs.root, path.replace("/sys/class/st_relay", "st_relay_gap")) },
+            )
+            assertEquals("gap inside bound cap=$cap must fail closed", 0, relay.count())
+        }
+
+        // Uncapped > 16 contiguous nodes still fail closed, while capped discovery bounds first.
+        val excess = sysfs.newFolder("st_relay_17")
+        (1..17).forEach { File(excess, "relay$it").writeText("0\n") }
+        val uncapped = RelayController(
+            fakeProfile(appCanSu = true, relayBase = fallback, relayCount = null),
+            FakeRootShell(),
+            wire().apply { missing = true }.client,
+            relayFile = { path -> File(sysfs.root, path.replace("/sys/class/st_relay", "st_relay_17")) },
+        )
+        assertEquals(0, uncapped.count())
+        val capped = RelayController(
+            fakeProfile(appCanSu = true, relayBase = fallback, relayCount = 2),
+            FakeRootShell(),
+            wire().apply { missing = true }.client,
+            relayFile = { path -> File(sysfs.root, path.replace("/sys/class/st_relay", "st_relay_17")) },
+        )
+        assertEquals(2, capped.count())
     }
 
     @Test fun directAccessRequiresDeclaredSupportedBaseAndWritableReadableBinaryNodes() {

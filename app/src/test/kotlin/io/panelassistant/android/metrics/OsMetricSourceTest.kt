@@ -3,6 +3,8 @@ package io.panelassistant.android.metrics
 import io.panelassistant.android.control.FakeDaemon
 import io.panelassistant.android.control.FakeRootShell
 import io.panelassistant.android.platform.Daemon
+import io.panelassistant.android.testsupport.scratchDirectory
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -59,5 +61,23 @@ class OsMetricSourceTest {
 
         assertEquals("T=2384 H=5895", source.roomClimateDaemon())
         assertEquals(listOf("CHT8305"), daemon.sent)
+    }
+
+    @Test fun thermalZone0TemperatureSurvivesAnUnreadableSiblingZoneThroughPanelMetrics() {
+        val thermalRoot = scratchDirectory("thermal-zones").toFile()
+        try {
+            File(thermalRoot, "thermal_zone0").apply { mkdirs() }.let { File(it, "temp").writeText("45123\n") }
+            // A directory named `temp` passes exists() and throws IOException on readText(), modelling an unreadable kernel zone.
+            File(File(thermalRoot, "thermal_zone1"), "temp").mkdirs()
+            val daemon = FakeDaemon()
+            val source = OsMetricSource(daemon = daemon, root = FakeRootShell(), thermalDir = thermalRoot)
+            val metrics = PanelMetrics(source = source, clock = { 10_000L }, elapsedRealtime = { 1_000L })
+
+            assertEquals(listOf(45123L), source.thermalMilliValues())
+            assertEquals(45.1, requireNotNull(metrics.systemSnapshot().socTempC), 0.05)
+            assertTrue("readable thermal_zone0 should not fall back to helper PERFDUMP", daemon.sent.isEmpty())
+        } finally {
+            thermalRoot.deleteRecursively()
+        }
     }
 }

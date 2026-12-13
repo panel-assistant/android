@@ -57,6 +57,7 @@ class OsMetricSource(
     private val daemon: Daemon = HelperClient,
     private val root: RootShell = Su,
     private val directRead: (String) -> String? = { path -> File(path).readText() },
+    private val thermalDir: File = File("/sys/class/thermal"),
 ) : MetricSource {
 
     override fun perfDump(): String? = daemon.sendBytes("PERFDUMP")?.toString(Charsets.UTF_8)
@@ -66,8 +67,12 @@ class OsMetricSource(
     override fun loadavgText(): String? = read("/proc/loadavg")
 
     override fun thermalMilliValues(): List<Long> = runCatching {
-        File("/sys/class/thermal").listFiles { f -> f.name.startsWith("thermal_zone") }
-            ?.mapNotNull { File(it, "temp").takeIf { t -> t.exists() }?.readText()?.trim()?.toLongOrNull() }
+        thermalDir.listFiles { f -> f.name.startsWith("thermal_zone") }
+            ?.mapNotNull { zone ->
+                runCatching {
+                    File(zone, "temp").takeIf { it.exists() }?.readText()?.trim()?.toLongOrNull()
+                }.getOrNull()
+            }
             ?: emptyList()
     }.getOrDefault(emptyList())
 
