@@ -189,21 +189,49 @@ object BuiltinDashboard {
     /** The dashboard path the renderer should show — set by a `navigate` command, then the
      *  renderer is (re)launched and reads this on load. Null = fall back to the configured home
      *  dashboard. Lets `navigate` drive the built-in WebView the way a deep link drives the Companion. */
-    @Volatile var navPath: String? = null
+    var navPath: String?
+        get() = pendingNavPath.get().path
+        set(value) = pendingNavPath.set(NavSlot(value))
+
+    /** One write to [navPath]. Every write, a clear included, installs a new holder, so a hand-back can tell
+     *  that nothing has touched the slot since its take. */
+    private class NavSlot(val path: String?)
+    private val pendingNavPath = java.util.concurrent.atomic.AtomicReference(NavSlot(null))
+
+    /** A target taken by [takeNavPath], with the empty holder the take left behind. */
+    class NavTake internal constructor(val path: String?, internal val left: Any)
 
     /** Consume-once read of [navPath]: a navigate is a one-shot target, not a standing state — without
      *  this, one navigate becomes the permanent reload target of every later crash rebuild and
-     *  interstitial recovery (which should return to the configured home instead). */
-    @Synchronized fun consumeNavPath(): String? = navPath.also { navPath = null }
+     *  interstitial recovery (which should return to the configured home instead). One atomic take, so a
+     *  navigation published by the command worker at the same moment is either taken or left, never lost. */
+    fun consumeNavPath(): String? = pendingNavPath.getAndSet(NavSlot(null)).path
+
+    /** [consumeNavPath] for a consumer that may have to hand the target back with [handBackNavPath]. */
+    fun takeNavPath(): NavTake {
+        val left = NavSlot(null)
+        return NavTake(pendingNavPath.getAndSet(left).path, left)
+    }
+
+    /** Puts back a target a consumer took but cannot show yet, only while nothing has written the slot since the
+     *  take: a newer navigation stays in its place, and a reload's clear stays cleared. */
+    fun handBackNavPath(take: NavTake) {
+        val path = take.path ?: return
+        pendingNavPath.compareAndSet(take.left as NavSlot, NavSlot(path))
+    }
 
     // A singleTask relaunch reaching the live renderer can mean two different things: "reload the page"
     // (an explicit reload command / changed credentials) or merely "come to the foreground" (the kiosk /
     // watchdog return loops). The launch travels through `am start`, which can't carry that distinction
     // reliably — instead reload requesters set this in-process flag just before launching, and the
     // renderer's onNewIntent consumes it. Absent flag + healthy page = foreground only, so a kiosk
-    // snap-back no longer blanks the dashboard with a full reload. Any page load that starts after the
-    // request also satisfies it (recordLoadStart), so a cold start or rebuild never leaves it armed.
+    // snap-back no longer blanks the dashboard with a full reload. A load that chose its page from the pending
+    // commands (the intent's own load, a cold start or rebuild) also satisfies the requests it saw
+    // (recordLoadStart); a refresh of the page already shown (low memory, pull-to-refresh, the watchdog)
+    // satisfies none, so a newer reload still reaches home through its own intent.
     @Volatile private var reloadRequested = false
+    /** Counts accepted reload requests, so a load satisfies only the requests it saw when it chose its page. */
+    @Volatile private var reloadRequests = 0L
 
     @Volatile private var reloadReason = ""
 
@@ -217,8 +245,15 @@ object BuiltinDashboard {
         rebuilds = 0
         rebuildWindowStart = 0L
         reloadRequested = true
+        reloadRequests += 1
         reloadReason = reason
     }
+
+    /** How many reload requests have been accepted so far; a caller choosing a page reads it first. */
+    fun reloadRequests(): Long = reloadRequests
+
+    /** For [recordLoadStart]: a load that refreshes the page already shown and satisfies no reload request. */
+    const val NO_RELOADS_SATISFIED = -1L
 
     @Synchronized fun consumeReloadRequest(): Boolean = reloadRequested.also { reloadRequested = false }
 
@@ -294,12 +329,13 @@ object BuiltinDashboard {
     private val warmTti = ArrayDeque<Long>()        // recent WARM durations (ms), newest last, capped at TTI_RING
 
     /** Record a page load STARTING. The first call since process start pins the cold-load origin. Main-thread.
-     *  A starting load also satisfies any pending reload request (cold start, rebuild, watchdog);
-     *  handleNewIntent reads the request before its own load starts. */
-    @Synchronized fun recordLoadStart(nowMs: Long) {
+     *  A load that chose its page (the intent's own load, a cold start or rebuild) satisfies the reload requests
+     *  up to [satisfiesReloadsUpTo], read before that choice; a later request, and every request when a refresh
+     *  of the page already shown starts, stays pending for its own relaunch. */
+    @Synchronized fun recordLoadStart(nowMs: Long, satisfiesReloadsUpTo: Long = NO_RELOADS_SATISFIED) {
         if (firstLoadStartAt < 0) firstLoadStartAt = nowMs
         lastLoadStartAt = nowMs
-        consumeSupersededReload()
+        if (reloadRequests <= satisfiesReloadsUpTo) consumeSupersededReload()
     }
 
     /** Record the frontend reaching `connected`. The first connect since process start closes the cold

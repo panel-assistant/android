@@ -80,7 +80,7 @@ class DashboardRendererPhaseTest {
         val page = RecordingWebView("$HA/lovelace")
         rig.show(page)
         rig.phase = RendererPhase.LOADING
-        rig.pace("loadStarted", 25_000L)
+        rig.pace("loadStarted", 25_000L, BuiltinDashboard.reloadRequests())
         val session = rig.bridge.beginDocument(page, rig.config, rig.get("rendererGeneration") as Long)
 
         rig.call("onConnectionStatus", ExternalBusProtocol.ConnectionEvent.CONNECTED, rig.get("rendererGeneration"), session)
@@ -145,7 +145,7 @@ class DashboardRendererPhaseTest {
         rig.show(page)
         rig.phase = RendererPhase.LOADING
 
-        rig.pace("loadStarted", 25_000L)
+        rig.pace("loadStarted", 25_000L, BuiltinDashboard.reloadRequests())
 
         assertTrue("the load's timers run: ${page.calls}", "resumeTimers" in page.calls)
     }
