@@ -88,6 +88,27 @@ class DashboardIdleReturnTickTest {
         assertTrue(notice.shouldLog(Tick.Unresolved))
     }
 
+    @Test fun `a dashboard root home navigates once per idle episode, not every tick`() {
+        // PA-528846: home /dashboard-nspanel; the frontend settles on its first view's path, so target()
+        // never sees the panel as home and every 60 s tick sent another bus navigate.
+        val episode = DashboardIdleReturnPolicy.ReturnEpisode()
+        val current = resolved(owner, "dashboard-nspanel")
+        val due = { tick(2, HOUR, { ownedHomeDashboardPath(current, owner) }) { home ->
+            DashboardIdleReturnPolicy.target("/dashboard-nspanel/0", null, home)
+        } }
+        val touchedAt = 1_000L
+        assertTrue(episode.admit(due(), touchedAt))
+        repeat(6) { assertFalse(episode.admit(due(), touchedAt)) }
+        // A touch starts a new episode: a deliberate visit to another view of the same dashboard returns home.
+        val other = tick(2, HOUR, { ownedHomeDashboardPath(current, owner) }) { home ->
+            DashboardIdleReturnPolicy.target("/dashboard-nspanel/lights", null, home)
+        }
+        assertEquals(Tick.Return("dashboard-nspanel"), other)
+        assertTrue(episode.admit(other, 2_000L))
+        assertFalse(episode.admit(other, 2_000L))
+        assertFalse(episode.admit(Tick.AtHome, 3_000L))
+    }
+
     private fun resolved(owner: HomeDashboardResolutionOwner, path: String?) = OwnedHomeDashboardResolution(
         owner,
         EntityLearningProtocol.HomeDashboardResolution(path, EntityLearningProtocol.HomeDashboardSource.EXPLICIT),
