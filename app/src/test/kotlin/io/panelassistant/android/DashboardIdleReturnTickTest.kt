@@ -88,51 +88,94 @@ class DashboardIdleReturnTickTest {
         assertTrue(notice.shouldLog(Tick.Unresolved))
     }
 
+    /** The frontend accepts the return, lands on the root and redirects to its first view. */
+    private fun landedOnFirstView() = DashboardIdleReturnPolicy.ReturnLatch().apply {
+        assertTrue(admit(ROOT, "$HA_URL/dashboard-nspanel/lights"))
+        pageAt("$HA_URL/dashboard-nspanel")
+        completed("dashboard-nspanel", success = true)
+        pageAt(FIRST_VIEW)
+    }
+
     @Test fun `a confirmed return holds while the page stays where home resolved to`() {
         // PA-528846: home /dashboard-nspanel; the frontend settles on its first view's path, so target()
         // never reads the panel as home and every 60 s tick sent another bus navigate.
-        val latch = DashboardIdleReturnPolicy.ReturnLatch()
-        val ret = Tick.Return("dashboard-nspanel")
-        assertTrue(latch.admit(ret, FIRST_VIEW))
-        latch.completed("dashboard-nspanel", success = true)
-        repeat(6) { assertFalse("tick ${it + 2} re-navigated", latch.admit(ret, FIRST_VIEW)) }
+        val latch = landedOnFirstView()
+        repeat(6) { assertFalse("tick ${it + 2} re-navigated", latch.admit(ROOT, FIRST_VIEW)) }
     }
 
-    @Test fun `a page moved off the settled route without a touch is returned home again`() {
-        val latch = confirmedAt(FIRST_VIEW)
-        // A Home Assistant navigate (or the frontend itself) moved the page; no touch, so lastTouchAt is unchanged.
-        assertTrue(latch.admit(Tick.Return("dashboard-nspanel"), "$HA_URL/dashboard-nspanel/lights"))
+    @Test fun `the answer may arrive after the redirect`() {
+        val latch = DashboardIdleReturnPolicy.ReturnLatch()
+        assertTrue(latch.admit(ROOT, OTHER_VIEW))
+        latch.pageAt("$HA_URL/dashboard-nspanel")
+        latch.pageAt(FIRST_VIEW)
         latch.completed("dashboard-nspanel", success = true)
-        assertFalse(latch.admit(Tick.Return("dashboard-nspanel"), FIRST_VIEW))
+        assertFalse(latch.admit(ROOT, FIRST_VIEW))
+    }
+
+    @Test fun `a move reported before the next due tick ends the hold`() {
+        // A link, Back or a notification navigate between the confirmed return and the next tick,
+        // with no touch and no bus navigate from Home Assistant.
+        for (away in listOf("$HA_URL/dashboard-nspanel/lights", "$HA_URL/energy", "$HA_URL/dashboard-nspanel/0/x")) {
+            val latch = landedOnFirstView()
+            latch.pageAt(away)
+            assertTrue("held on $away", latch.admit(ROOT, away))
+        }
+    }
+
+    @Test fun `a second child redirect is a move, not the landing`() {
+        val latch = landedOnFirstView()
+        latch.pageAt("$HA_URL/dashboard-nspanel/lights")
+        assertTrue(latch.admit(ROOT, "$HA_URL/dashboard-nspanel/lights"))
+    }
+
+    @Test fun `a page away from where the return landed is returned home even unreported`() {
+        assertTrue(landedOnFirstView().admit(ROOT, OTHER_VIEW))
+    }
+
+    @Test fun `a move ends the hold so a later child of home is not taken for the landing`() {
+        val latch = DashboardIdleReturnPolicy.ReturnLatch()
+        assertTrue(latch.admit(ROOT, OTHER_VIEW))
+        latch.pageAt("$HA_URL/dashboard-nspanel")
+        latch.completed("dashboard-nspanel", success = true)
+        latch.pageAt("$HA_URL/energy")
+        latch.pageAt("$HA_URL/dashboard-nspanel/lights")
+        assertTrue(latch.admit(ROOT, "$HA_URL/dashboard-nspanel/lights"))
+    }
+
+    @Test fun `an explicit home holds only while the page stays on it`() {
+        val home = Tick.Return("lovelace/home")
+        val latch = DashboardIdleReturnPolicy.ReturnLatch()
+        assertTrue(latch.admit(home, OTHER_VIEW))
+        latch.pageAt("$HA_URL/lovelace/home")
+        latch.completed("lovelace/home", success = true)
+        assertFalse(latch.admit(home, "$HA_URL/lovelace/home"))
+        latch.pageAt(OTHER_VIEW)
+        assertTrue(latch.admit(home, OTHER_VIEW))
     }
 
     @Test fun `another chosen navigation supersedes the held return`() {
-        val latch = confirmedAt(FIRST_VIEW)
+        val latch = landedOnFirstView()
         latch.otherNavigation()
-        assertTrue(latch.admit(Tick.Return("dashboard-nspanel"), FIRST_VIEW))
+        assertTrue(latch.admit(ROOT, FIRST_VIEW))
     }
 
     @Test fun `a failed or unanswered return is sent again on the next due tick`() {
         val latch = DashboardIdleReturnPolicy.ReturnLatch()
-        val ret = Tick.Return("lovelace/home")
-        assertTrue(latch.admit(ret, OTHER_VIEW))
-        latch.completed("lovelace/home", success = false) // a frontend error or the bus timeout
-        assertTrue("a failed return is retried", latch.admit(ret, OTHER_VIEW))
-        // No answer at all (no bus session when it was sent): still retried.
-        assertTrue("an unanswered return is retried", latch.admit(ret, OTHER_VIEW))
+        assertTrue(latch.admit(ROOT, OTHER_VIEW))
+        latch.pageAt("$HA_URL/dashboard-nspanel")
+        latch.pageAt(FIRST_VIEW)
+        latch.completed("dashboard-nspanel", success = false) // a frontend error or the bus timeout
+        assertTrue("a failed return is retried", latch.admit(ROOT, FIRST_VIEW))
+        // No answer at all (no bus session when it was sent), though the page reported the root: retried.
+        latch.pageAt("$HA_URL/dashboard-nspanel")
+        assertTrue("an unanswered return is retried", latch.admit(ROOT, "$HA_URL/dashboard-nspanel"))
         latch.completed("other/path", success = true)
-        assertTrue("another command's answer confirms nothing", latch.admit(ret, OTHER_VIEW))
+        assertTrue("another command's answer confirms nothing", latch.admit(ROOT, OTHER_VIEW))
     }
 
     @Test fun `ticks that need no return never send one`() {
         val latch = DashboardIdleReturnPolicy.ReturnLatch()
         listOf(Tick.Off, Tick.NotIdle, Tick.Unresolved, Tick.AtHome).forEach { assertFalse(latch.admit(it, OTHER_VIEW)) }
-    }
-
-    private fun confirmedAt(route: String) = DashboardIdleReturnPolicy.ReturnLatch().apply {
-        assertTrue(admit(Tick.Return("dashboard-nspanel"), "$HA_URL/other"))
-        completed("dashboard-nspanel", success = true)
-        assertFalse(admit(Tick.Return("dashboard-nspanel"), route))
     }
 
     private fun resolved(owner: HomeDashboardResolutionOwner, path: String?) = OwnedHomeDashboardResolution(
@@ -151,5 +194,6 @@ class DashboardIdleReturnTickTest {
         const val HA_URL = "https://ha.example"
         const val FIRST_VIEW = "$HA_URL/dashboard-nspanel/0"
         const val OTHER_VIEW = "$HA_URL/other/view"
+        val ROOT = Tick.Return("dashboard-nspanel")
     }
 }

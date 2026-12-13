@@ -43,40 +43,59 @@ internal object DashboardIdleReturnPolicy {
         }
     }
 
-    /** Sends an idle return until Home Assistant confirms it, then holds while the page stays on the
-     *  route it settled on. A dashboard-root home (`/dashboard-nspanel`) settles on its first view's path,
-     *  which [target] never reads as home; without this the panel re-navigated on every tick (PA-528846).
-     *  A failed or unanswered return is sent again; a move off the settled route, or any other chosen
-     *  navigation ([otherNavigation]), lets the next due tick return home again. */
+    /** Holds an idle return only while the page stays where that return put it. A dashboard-root home
+     *  (`/dashboard-nspanel`) settles on its first view's path, which [target] never reads as home;
+     *  without this the panel re-navigated on every tick (PA-528846).
+     *
+     *  Invariant: a due tick sends nothing only when the frontend confirmed the last return and every URL
+     *  the page reported since it was sent is that return landing on the home route, then at most one
+     *  redirect to a direct child of it (the frontend opening the dashboard's first view). Any other
+     *  reported URL (a link, Back, a notification or Home Assistant navigate) ends the hold, so the next
+     *  due tick returns home. A failed or unanswered return is sent again. */
     class ReturnLatch {
         private var sent: String? = null
         private var delivered = false
-        private var settledRoute: String? = null
+        private var landed: String? = null
+        private var redirected = false
 
         /** Whether to send [tick]'s return with the page on [route]. */
         fun admit(tick: Tick, route: String): Boolean {
             if (tick !is Tick.Return) return false
-            if (tick.target == sent && delivered) {
-                // The first tick after a confirmed return reads where home resolved to.
-                if (settledRoute == null) settledRoute = route
-                if (route == settledRoute) return false
-            }
+            if (tick.target == sent && delivered && route == landed) return false
             sent = tick.target
             delivered = false
-            settledRoute = null
+            landed = null
+            redirected = false
             return true
         }
 
         /** The frontend's answer to a bus navigate to [path]. */
         fun completed(path: String, success: Boolean) {
-            if (path == sent && settledRoute == null) delivered = success
+            if (path == sent) delivered = success
         }
 
-        /** A navigation chosen by someone else (a Home Assistant navigate, a correction) supersedes the return. */
+        /** A URL the page reported in its history (pushState, replaceState, Back, a load). */
+        fun pageAt(url: String) {
+            val target = sent ?: return
+            val home = normalizeDashboardEntityPath(target.substringBefore('?'))
+            val path = normalizeDashboardEntityPath(url)
+            val child = path.removePrefix(home.trimEnd('/') + "/")
+            when {
+                path == home -> landed = url
+                landed != null && !redirected && child != path && child.isNotEmpty() && '/' !in child -> {
+                    landed = url
+                    redirected = true
+                }
+                else -> otherNavigation()
+            }
+        }
+
+        /** A navigation chosen by someone else supersedes the return. */
         fun otherNavigation() {
             sent = null
             delivered = false
-            settledRoute = null
+            landed = null
+            redirected = false
         }
     }
 

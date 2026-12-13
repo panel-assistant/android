@@ -34,9 +34,16 @@ class DashboardIdleReturnActivityTest {
         return sent - before
     }
 
+    /** What the frontend does with the return: it lands on the root, answers, and opens the first view. */
+    private fun frontendLands() {
+        rig.call("onPageHistory", "$HA/dashboard-nspanel")
+        rig.call("onBusNavigateCompleted", "dashboard-nspanel", true)
+        rig.call("onPageHistory", "$HA/dashboard-nspanel/0")
+    }
+
     @Test fun anAnsweredReturnToADashboardRootIsSentOnce() {
         assertEquals(1L, ticks(1))
-        rig.call("onBusNavigateCompleted", "dashboard-nspanel", true)
+        frontendLands()
         assertEquals("no further navigates while the page stays on the first view", 0L, ticks(6))
     }
 
@@ -49,11 +56,23 @@ class DashboardIdleReturnActivityTest {
 
     @Test fun aHomeAssistantNavigateToAnotherViewWithoutATouchIsReturnedFrom() {
         ticks(1)
+        rig.call("onPageHistory", "$HA/dashboard-nspanel")
         rig.call("onBusNavigateCompleted", "dashboard-nspanel", true)
-        // Before the next tick reads where home settled, Home Assistant sends the panel to another view.
+        // Before the frontend opens the first view, Home Assistant sends the panel to another view of the
+        // same dashboard: a direct child of home, which must not be taken for the first-view redirect.
         rig.call("sendBusNavigate", "dashboard-nspanel/lights", false, false)
+        rig.call("onPageHistory", "$HA/dashboard-nspanel/lights")
         rig.show(RecordingWebView("$HA/dashboard-nspanel/lights"))
         assertEquals("the idle return goes home again, not holding on the other view", 1L, ticks(1))
+    }
+
+    @Test fun aMoveThePageReportsAfterTheReturnLandedIsReturnedFrom() {
+        // A link, Back or a notification navigate moves the page with no touch and no bus navigate.
+        ticks(1)
+        frontendLands()
+        rig.call("onPageHistory", "$HA/dashboard-nspanel/lights")
+        rig.show(RecordingWebView("$HA/dashboard-nspanel/lights"))
+        assertEquals("the idle return goes home again", 1L, ticks(1))
     }
 
     /** The bridge hands the frontend's answer to a bus navigate to its host, success or not. */
