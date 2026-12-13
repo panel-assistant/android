@@ -18,6 +18,7 @@ internal fun releaseReady(locale: String, key: String, translated: TargetString)
         (locale to key) in APPROVED_PROFILES_ENGLISH_FALLBACKS ||
             key in ZIGBEE_JOIN_PENDING_TRANSLATION ||
             key in ACCESSIBILITY_LOCK_PENDING_TRANSLATION ||
+            key in PORTAL_USB_ADB_PENDING_TRANSLATION ||
             EarlyAccessReviewHold.holds(locale, key, translated)
 }
 
@@ -30,6 +31,13 @@ private val ZIGBEE_JOIN_PENDING_TRANSLATION = setOf("install.radio.last_join") +
 private val ACCESSIBILITY_LOCK_PENDING_TRANSLATION = setOf(
     "dashboard.capability.note.accessibility_lock",
     "dashboard.capability.note.accessibility_lock_wake",
+)
+
+/** English for the Meta Portal opt-in USB ADB persistence setting; the translation pass that reviews them removes this set. */
+private val PORTAL_USB_ADB_PENDING_TRANSLATION = setOf(
+    "settings.usb_adb_persist.label",
+    "settings.usb_adb_persist.summary",
+    "settings.usb_adb_persist.help",
 )
 
 class ReleaseReadinessContractTest {

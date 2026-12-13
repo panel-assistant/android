@@ -911,6 +911,8 @@ class BundledProfileParityTest {
         ResolutionFixture("vendor firmware", DeviceFacts("foo", "bar", "s9_android_1.1.0"), "s9e"),
         ResolutionFixture("Portal 10 inch second generation", DeviceFacts("portal", "omni", ""), "meta-portal-10-gen2"),
         ResolutionFixture("Portal 1st gen", DeviceFacts("portal", "aloha", ""), "meta-portal"),
+        ResolutionFixture("Portal Go", DeviceFacts("portal go", "terry", ""), "meta-portal"),
+        ResolutionFixture("Portal+ 2nd gen", DeviceFacts("portal+", "cipher", ""), "meta-portal"),
         ResolutionFixture("Portal Mini", DeviceFacts("portal mini", "omni", ""), "meta-portal"),
         ResolutionFixture("Portal+ 1st gen", DeviceFacts("portal+", "aloha", ""), "meta-portal"),
         ResolutionFixture("Portal TV has no screen", DeviceFacts("portaltv", "ripley", ""), "generic"),
@@ -1084,8 +1086,8 @@ class BundledProfileParityTest {
         )
         val EXPECTED_BUNDLED_SHA256 = mapOf(
             "generic.yaml" to "16088624128aa375bc28fb747e535f93aa43c65881b5041a6fedc3ce4de056d2",
-            "meta-portal.yaml" to "2817983e13d4e7d327149caecebf400276afdba02b330d46422bcb8b74ddd5de",
-            "meta-portal-10-gen2.yaml" to "9c2f19ef4bb776e585c17a8bbab9245e5a3ce474aa7e2c3d70758474023da130",
+            "meta-portal.yaml" to "f71937a12aa98e0dc16b06b4f758e5872b4bbb4cf3441787729bb09023f55fbe",
+            "meta-portal-10-gen2.yaml" to "cbc958e3e545af6c395e3fe7f3539962fcb5e04acec7dc963947db62f601ad8d",
             "nspanel-pro.yaml" to "5d0e85fd3ae5190f6ad1c570d42401d8858431fd0b23556cd28eee476e45b43b",
             "nspanel-pro-gen2.yaml" to "f9017c593d6edbdb18e8444ace5defb0d6fb6a785f8b90e509b1b756b7db02d6",
             "s9e.yaml" to "d3f82fdeb52e73bb891121d1589a31d2ff8b60ea35bbbd78b3799dd720cc6da2",

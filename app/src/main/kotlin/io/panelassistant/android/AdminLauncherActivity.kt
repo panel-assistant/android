@@ -5,6 +5,7 @@ import android.content.pm.ResolveInfo
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.util.Log
@@ -17,6 +18,8 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import io.panelassistant.android.control.MetaPortalSupport
+import io.panelassistant.android.control.PortalSettingsIntents
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -109,7 +112,8 @@ class AdminLauncherActivity : AppCompatActivity() {
             val language = readActivityStateOffMain { Config(applicationContext).uiLanguage }
             if (!isActive) return@launch
             NativeLocale.apply(language)
-            setContentView(buildUi())
+            val isPortal = MetaPortalSupport.isPortalPanel(PaneldService.activeProfileId, Build.DEVICE)
+            setContentView(buildUi(isPortal))
         }
     }
 
@@ -119,7 +123,7 @@ class AdminLauncherActivity : AppCompatActivity() {
         super.onPause()
     }
 
-    private fun buildUi(): View {
+    private fun buildUi(isPortal: Boolean): View {
         val dashboardTarget = dashboardTarget()
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -146,7 +150,7 @@ class AdminLauncherActivity : AppCompatActivity() {
         ))
 
         // Admin shortcuts — the things you open a drawer to reach but that aren't ordinary app icons.
-        root.addView(grid(adminTiles(dashboardTarget)))
+        root.addView(grid(adminTiles(dashboardTarget, isPortal)))
 
         root.addView(text(getString(R.string.apps), 14f, subtle, bold = true, padTop = 18, padBottom = 8))
         val apps = installedApps(dashboardTarget)
@@ -177,7 +181,7 @@ class AdminLauncherActivity : AppCompatActivity() {
         val onClick: () -> Unit,
     )
 
-    private fun adminTiles(dashboardTarget: RendererTarget?): List<Tile> = buildList {
+    private fun adminTiles(dashboardTarget: RendererTarget?, isPortal: Boolean): List<Tile> = buildList {
         when (dashboardTarget) {
             RendererTarget.Builtin -> add(Tile(getString(R.string.dashboard), appIcon(packageName), "HA") {
                 startSafely(builtinDashboardIntent())
@@ -188,7 +192,7 @@ class AdminLauncherActivity : AppCompatActivity() {
             null -> Unit
         }
         add(Tile(getString(R.string.settings), appIcon("com.android.settings"), "⚙") {
-            startSafely(Intent(Settings.ACTION_SETTINGS))
+            startSafely(PortalSettingsIntents.androidSettingsIntent(isPortal, ::canResolveIntent))
         })
         webViewSettingsAction { action ->
             runCatching { packageManager.resolveActivity(Intent(action), 0) != null }.getOrDefault(false)
@@ -197,6 +201,13 @@ class AdminLauncherActivity : AppCompatActivity() {
                 startSafely(Intent(action))
             })
         }
+        if (isPortal) {
+            PortalSettingsIntents.developerOptionsIntent(::canResolveIntent)?.let { devIntent ->
+                add(Tile(getString(R.string.developer_options), appIcon("com.android.settings"), "⚙") {
+                    startSafely(devIntent)
+                })
+            }
+        }
         // ha-paneld's own front-door screen (wordmark + config URL/QR + dashboard/config buttons).
         add(Tile("Panel Assistant", appIcon(packageName), "cfg") {
             startSafely(Intent(this@AdminLauncherActivity, MainActivity::class.java).apply {
@@ -204,6 +215,9 @@ class AdminLauncherActivity : AppCompatActivity() {
             })
         })
     }
+
+    private fun canResolveIntent(intent: Intent): Boolean =
+        runCatching { packageManager.resolveActivity(intent, 0) != null }.getOrDefault(false)
 
     /** Lay tiles out in a column-count grid sized to the panel width (square 480 → 4 cols). */
     private fun grid(tiles: List<Tile>): GridLayout {

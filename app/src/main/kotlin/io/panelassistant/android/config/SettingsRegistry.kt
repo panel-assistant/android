@@ -829,6 +829,14 @@ object SettingsRegistry {
             validate = TamePackagePolicy::normalize,
         ),
         SettingSpec(
+            key = "usb_adb_persist", type = SettingType.BOOL, group = "System",
+            tier = Tier.ADVANCED, summary = "Restore USB debugging after restart or vendor resets on Meta Portal.",
+            label = "Keep USB ADB on", default = "false", scope = Scope.DEVICE,
+            liveApply = true,
+            help = "**Optional:** off by default. On Meta Portal devices, vendor services can turn USB debugging off at startup or during background sync.\n\n**What it does:** while enabled, Panel Assistant restores Android's USB debugging setting (`adb_enabled`) at startup and when it is turned off, using the `WRITE_SECURE_SETTINGS` permission granted at install.\n\n**USB only:** network (TCP) ADB cannot be persisted across restarts by an ordinary app; only USB debugging is restored.\n\n**Turning it off:** stops restoring USB debugging and leaves its current Android state as it is.",
+            availableWhen = { it.canPersistUsbAdb },
+        ),
+        SettingSpec(
             key = "network_adb", type = SettingType.BOOL, group = "System",
             tier = Tier.ADVANCED, summary = "Security risk. Leaves ADB open on port 5555, across restarts.",
             label = "Network ADB", default = "false", scope = Scope.DEVICE,

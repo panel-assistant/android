@@ -19,6 +19,7 @@
 
     <string name="settings">Configuración</string>
     <string name="webview_provider">WebView</string>
+    <string name="developer_options">Developer options</string>
     <string name="back_to_dashboard">Volver al panel de control</string>
     <string name="security_mode">Modo de seguridad</string>
     <string name="security_mode_hardened_summary">El modo reforzado está activado. Las solicitudes de alto impacto procedentes de la red necesitan aprobación en este panel. Pendientes: %1$d.</string>

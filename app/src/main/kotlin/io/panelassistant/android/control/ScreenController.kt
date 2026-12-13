@@ -144,6 +144,8 @@ class ScreenController(
     private val vendor: VendorScreen = NoVendorScreen,
     /** A screensaver keeps the panel interactive and lit, so an ON would otherwise leave it in front. */
     private val accessibility: AccessibilityActions = PanelAccessibilityService,
+    /** Called after a displaced `SCREEN_OFF_TIMEOUT` is restored, so Portal standby custody can re-settle. */
+    private val onDisplacedTimeoutRestored: () -> Unit = {},
 ) {
     init {
         // A process that died while the screen-timeout route had the panel asleep left its short
@@ -853,8 +855,12 @@ class ScreenController(
         }
         val displaced = displacedTimeout.displacedMs
         if (displaced <= 0) return
-        if (power.setScreenOffTimeoutMs(displaced)) displacedTimeout.displacedMs = -1
-        else Log.w(TAG, "could not restore the screen timeout ($displaced ms); will retry on the next wake")
+        if (power.setScreenOffTimeoutMs(displaced)) {
+            displacedTimeout.displacedMs = -1
+            runCatching(onDisplacedTimeoutRestored)
+        } else {
+            Log.w(TAG, "could not restore the screen timeout ($displaced ms); will retry on the next wake")
+        }
     }
 
     /** Best-effort wake injection; the caller's wakelock pulse is the actual guarantee. */

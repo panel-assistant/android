@@ -36,7 +36,12 @@ internal fun restorableSettingValue(key: String, value: String, configuredOrigin
 /** Live settings the panel cannot apply because it lacks the required capability. */
 internal fun unavailableRestoreSettings(values: Map<String, String>, capabilities: Capabilities): List<String> =
     values.filter { (key, value) ->
-        SettingsRegistry.spec(key)?.let { it.liveApply && !it.canApplyValue(value, capabilities) } == true
+        SettingsRegistry.spec(key)?.let {
+            it.liveApply && !it.canApplyValue(value, capabilities) &&
+                // Restoring the off/default state of Meta Portal's opt-in USB ADB setting is a safe
+                // no-op on non-Portal panels; only an ON ("true") choice requires Portal + permission.
+                !(key == "usb_adb_persist" && value == "false")
+        } == true
     }.keys.toList()
 
 internal fun RestoreConfigPlan.withAvailableLiveSettings(

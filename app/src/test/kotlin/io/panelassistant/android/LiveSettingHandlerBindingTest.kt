@@ -28,6 +28,7 @@ class LiveSettingHandlerBindingTest {
         override fun handleVoiceEnabled(on: Boolean) = record("handleVoiceEnabled", on)
         override fun handleNetAdb(on: Boolean) = record("handleNetAdb", on)
         override fun handleAdbKeepOff(on: Boolean, previousValue: String?) = record("handleAdbKeepOff", on)
+        override fun handleUsbAdbPersist(on: Boolean) = record("handleUsbAdbPersist", on)
         override fun handleZigbee(on: Boolean) = record("handleZigbee", on)
         override fun handleAutoBrightnessMaximum(percent: Int) = record("handleAutoBrightnessMaximum", percent)
         override fun handleAutoBrightnessMinimum(percent: Int) = record("handleAutoBrightnessMinimum", percent)
@@ -79,6 +80,7 @@ class LiveSettingHandlerBindingTest {
             Case("voice_enabled", "true", expected = invocation("handleVoiceEnabled", true)),
             Case("network_adb", "true", expected = invocation("handleNetAdb", true)),
             Case("adb_keep_off", "true", expected = invocation("handleAdbKeepOff", true)),
+            Case("usb_adb_persist", "true", expected = invocation("handleUsbAdbPersist", true)),
             Case("zigbee_router", "true", expected = invocation("handleZigbee", true)),
             Case(
                 "auto_brightness_minimum_percent",
@@ -211,6 +213,7 @@ class LiveSettingHandlerBindingTest {
             // The voice assistant is a Home Assistant satellite, never an external command switch.
             "voice_enabled",
             "adb_keep_off",
+            "usb_adb_persist",
             "auto_brightness_minimum_percent",
             "auto_brightness_maximum_percent",
             "auto_brightness_response_percent",

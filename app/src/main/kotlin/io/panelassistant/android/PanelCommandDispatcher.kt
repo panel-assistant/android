@@ -109,6 +109,9 @@ internal class PanelCommandDispatcher(
     // The root helper's command line, for the button backlight.
     private val helperSend: (String) -> String? = HelperClient::send,
     private val onAutoSleepConfigChanged: (Boolean) -> Unit = {},
+    private val applyUsbAdbPersist: (Boolean) -> io.panelassistant.android.control.ControlApplyOutcome = {
+        io.panelassistant.android.control.ControlApplyOutcome.UNAVAILABLE
+    },
     // The named operations the HTTP routes register (protocol section 20.3), served by [manage].
     manageTable: ManageTable = ManageTable(),
     manageFamilies: Map<String, ManageFamily> = ManageFamilies.DEFAULT,
@@ -813,6 +816,13 @@ internal class PanelCommandDispatcher(
         }
     }
 
+    override fun handleUsbAdbPersist(on: Boolean) {
+        requireControlApplied("usb_adb_persist", applyUsbAdbPersist(on)) {
+            "USB ADB persistence transition failed"
+        }
+        core.reconcile("diag_usb_debugging")
+    }
+
     /** A sensitive command's one-shot panel approval binds to the approval key of the origin that sent it;
      * service-side replays of already-approved HTTP writes bypass this helper. A dispatch with no origin is
      * a programming error, never a reason to borrow another principal. */
@@ -1140,6 +1150,7 @@ internal enum class LiveSettingEffectOwner(val settingKey: String) {
     VOICE("voice_enabled"),
     NETWORK_ADB("network_adb"),
     ADB_KEEP_OFF("adb_keep_off"),
+    USB_ADB_PERSIST("usb_adb_persist"),
     ZIGBEE("zigbee_router"),
     AUTO_BRIGHTNESS_MINIMUM("auto_brightness_minimum_percent"),
     AUTO_BRIGHTNESS_MAXIMUM("auto_brightness_maximum_percent"),
@@ -1235,6 +1246,7 @@ internal interface LiveSettingHandlers {
     fun handleVoiceEnabled(on: Boolean)
     fun handleNetAdb(on: Boolean)
     fun handleAdbKeepOff(on: Boolean, previousValue: String? = null)
+    fun handleUsbAdbPersist(on: Boolean)
     fun handleZigbee(on: Boolean)
     fun handleAutoBrightnessMaximum(percent: Int)
     fun handleAutoBrightnessMinimum(percent: Int)
@@ -1307,6 +1319,7 @@ internal fun dispatchLiveSetting(
         LiveSettingEffectOwner.VOICE -> handlers.handleVoiceEnabled(on())
         LiveSettingEffectOwner.NETWORK_ADB -> handlers.handleNetAdb(on())
         LiveSettingEffectOwner.ADB_KEEP_OFF -> handlers.handleAdbKeepOff(on(), previousValue)
+        LiveSettingEffectOwner.USB_ADB_PERSIST -> handlers.handleUsbAdbPersist(on())
         LiveSettingEffectOwner.ZIGBEE -> handlers.handleZigbee(on())
         LiveSettingEffectOwner.AUTO_BRIGHTNESS_MINIMUM -> handlers.handleAutoBrightnessMinimum(integer())
         LiveSettingEffectOwner.AUTO_BRIGHTNESS_MAXIMUM -> handlers.handleAutoBrightnessMaximum(integer())

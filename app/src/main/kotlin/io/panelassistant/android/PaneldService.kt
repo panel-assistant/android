@@ -658,6 +658,7 @@ class PaneldService : Service() {
         // Resolve one immutable profile revision before constructing any hardware owner. Activations are
         // restart-bound, so every controller below observes this exact object for the service lifetime.
         profile = resolvedProfile.profile
+        activeProfileId = profile.id
         io.panelassistant.android.input.AccessibilityKeyRouter.configure(profile)
         activeProfileIdentity = resolvedProfile.summary.ref.let { "${it.id}@${it.revision}" }
         profileActivationGeneration = resolvedProfile.activationGeneration
@@ -1004,6 +1005,7 @@ class PaneldService : Service() {
         onAutoSleepConfigChanged = {
             acceptCommittedAutoSleepSetting(liveSettingAuthority) { displayPower.refreshAutoSleepPresence() }
         },
+        applyUsbAdbPersist = controls::applyUsbAdbPersist,
         manageTable = manageTable,
     )
 
@@ -1467,8 +1469,11 @@ class PaneldService : Service() {
             "Audio playback" to voiceAudio.audio.snapshot().statusText(),
         )
         appDatabase?.let { extras["App database"] = it }
-        if (io.panelassistant.android.input.PortalStartupOverlayDismissal.supportsProfile(profile.id)) {
+        if (io.panelassistant.android.control.MetaPortalSupport.isMetaPortalProfile(profile.id)) {
             extras["Meta Portal name"] = portalNameStatus
+            extras["Keep USB ADB on"] = if (config.usbAdbPersist) "on" else "off"
+            extras["Audio volume alias"] = io.panelassistant.android.control.PortalVolumeAlias
+                .readVolumeAliasProperty().ifEmpty { "none" }
         }
         // Rolling 24-hour Wi-Fi outage count — present only once the window holds an episode or
         // dropped evidence, so a stable panel (or an Ethernet panel) never carries a zero row.
@@ -1586,6 +1591,8 @@ class PaneldService : Service() {
                 // Network ADB is switched through su: offer it while su is known to work, from this
                 // snapshot's privilege view rather than another root call.
                 networkAdb = directSuReady,
+                canPersistUsbAdb = io.panelassistant.android.control.MetaPortalSupport.isMetaPortalProfile(profile.id) &&
+                    io.panelassistant.android.control.AndroidUsbAdbStore(this).canWriteSecureSettings(),
                 zigbeePresent = controllers?.let {
                     zigbeeCapabilityPresent(
                         declaredGateway = profile.zigbeeGatewayDir != null,
@@ -1680,6 +1687,8 @@ class PaneldService : Service() {
             reconcileHelperInstallStaging()
             displayPower.registerBrightnessPreferenceObserver()
             controls.startUsbDebuggingFeedback()
+            controls.startUsbAdbPersistence()
+            controls.startPortalVolumeObserver()
             controls.startAccessibilityRestore()
             displayPower.startAdaptive()
             EntityLearningRuntime.attach(entityLearning)
@@ -2116,6 +2125,8 @@ class PaneldService : Service() {
         teardownBoundary.markStopping()
         portalNameAccessibility.cancelPortalRename()
         controls.closeUsbDebuggingFeedback()
+        controls.closeUsbAdbPersistence()
+        controls.closePortalVolumeObserver()
         controls.closeAccessibilityRestore()
         notifications.releaseForeground()
         portalStartupOverlayDismissal?.close()
@@ -2662,6 +2673,7 @@ class PaneldService : Service() {
 
     companion object {
         internal const val TAG = "ha-paneld/svc"
+        @Volatile internal var activeProfileId: String? = null
         private const val CAMERA_STOP_MS = 3_000L
         // Local observation cadence; the one-minute state audit of state-convergence.md.
         private const val STATE_OBSERVATION_MS = 60_000L

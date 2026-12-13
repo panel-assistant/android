@@ -14,7 +14,7 @@ class PaneldServerConfigWiringTest {
             "adb_keep_off", "auto_brightness_response_percent", "auto_sleep",
             "cpu_governor", "dashboard_idle_return_min", "dashboard_theme", "ha_area", "home_dashboard", "kiosk_lock",
             "navbar_mode", "network_adb", "presence_mode", "prevent_idle_dim", "silence_boot_chime",
-            "touch_sound", "voice_enabled", "wake_on_wave", "watchdog_enabled",
+            "touch_sound", "usb_adb_persist", "voice_enabled", "wake_on_wave", "watchdog_enabled",
             "zigbee_router",
         )
 
