@@ -332,6 +332,11 @@ export function installEntityObserverLoad(options) {
     if (current && root === current.root && hass?.connection === current.connection && clean(current)) tokens.set(token, current);
     return token;
   }
+  // Whether a read made with this token now lands in its load's own bin: the load is current and has captured its source.
+  function owned(token) {
+    const load = token && tokens.get(token);
+    return Boolean(load?.owner) && clean(load);
+  }
   function read(token, id, present, operation, states, state) {
     if (!active) return;
     try {
@@ -537,7 +542,7 @@ export function installEntityObserverLoad(options) {
     }
     return result;
   }
-  const port = Object.freeze({bind, owner, read, flush, follow, drop: () => stop('collector_loss'), stop,
+  const port = Object.freeze({bind, owner, owned, read, flush, follow, drop: () => stop('collector_loss'), stop,
     get active() { return active; }, get losses() { return losses; }, async settled() { await drain; }});
   try {
     Object.defineProperty(proto, '_fetchConfig', {configurable: true, writable: true,

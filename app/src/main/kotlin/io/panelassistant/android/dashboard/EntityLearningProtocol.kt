@@ -546,8 +546,52 @@ object EntityLearningProtocol {
                     recordAccess(p,Reflect.has(t,p)$accessOwner);
         """.trimEnd()
         val witnessHas = if (mountedEntityCardWitness) ",'has',proxy" else ""
+        // Frontend cards that take entity state from the "states" context (the entity card, group rows and
+        // others in the frontend after 2026.12) never read root.hass.states, and that context is fed the raw
+        // states map, not the proxy above. Wrapping the context's deliveries gives those cards the proxy.
+        val contextOwner = if (observerPortName != null) {
+            "let owner;if(observerPort&&typeof observerPort.owned==='function'){" +
+                "const root=document.querySelector('home-assistant');owner=callObserverPort('owner',[root,root&&root.hass]);" +
+                "if(observerStopped||callObserverPort('owned',[owner])!==true)return value}" +
+                // Without a port the access-only collector observes nothing; the legacy one still learns.
+                (if (accessOnly) "else return value;" else "")
+        } else ""
+        val contextTarget = if (observerPortName != null) "observerTargets.set(proxy,value);" else ""
+        val contextStopped = if (accessOnly) "||observerStopped" else ""
+        val contextSetup = """
+          // Invariant, with an observer port: a context consumer reads through a recording proxy only once the
+          // current load has captured its source, and that proxy stops recording when the next load arms. A
+          // delivery before the capture hands over the raw map, so no context read can sit unowned beside the
+          // load's own reads, and a proxy kept from an earlier load cannot join a later one.
+          let contextProxies=new WeakMap(),contextGeneration=0;
+          const contextCallbacks=new WeakMap();
+          function contextStates(value){
+            try{
+              if(!value||typeof value!=='object'||wrapped.has(value)$contextStopped)return value;
+              let proxy=contextProxies.get(value);if(proxy)return proxy;
+              $contextOwner
+              const generation=contextGeneration;
+              proxy=statesProxy(value$accessOwner,()=>generation===contextGeneration);
+              ${contextTarget}wrapped.add(proxy);contextProxies.set(value,proxy);
+              return proxy;
+            }catch(e){return value}
+          }
+          if(typeof window.addEventListener==='function')window.addEventListener('context-request',event=>{
+            try{
+              if(!event||event.context!=='states'||typeof event.callback!=='function')return;
+              const callback=event.callback;
+              let wrapper=contextCallbacks.get(callback);
+              if(!wrapper){
+                wrapper=function(value,unsubscribe){return callback.call(this,contextStates(value),unsubscribe)};
+                contextCallbacks.set(callback,wrapper);
+              }
+              event.callback=wrapper;
+            }catch(e){}
+          },true);
+        """.trimIndent()
         val wrapStart = if (observerPortName != null) """
           function wrapStates(root,h,force=false){
+            if(force){contextProxies=new WeakMap();contextGeneration++}
             let s=h&&h.states;
             if(force&&observerTargets.has(s))s=observerTargets.get(s);
             if(observerStopped||!root||!h||!s||(!force&&wrapped.has(s)))return;
@@ -649,21 +693,26 @@ object EntityLearningProtocol {
           }
           ${if (observerPortName != null) "if(!observerStopped)accessTimer=" else ""}setInterval(flush,2000);
           $metricsAndSocketScript
-          $wrapStart
+          function statesProxy(s$accessOwner,live){
               const proxy=new Proxy(s,{
                 ownKeys(t){enumerating=true;queueMicrotask(()=>enumerating=false);return Reflect.ownKeys(t)},
                 get(t,p,r){
-                  if(validId(p)&&!enumerating){$witnessRead$ordinaryRead
+                  if(validId(p)&&!enumerating&&(!live||live())){$witnessRead$ordinaryRead
                   }
                   return Reflect.get(t,p,r)
                 },
                 has(t,p){
-                  if(validId(p)&&!enumerating){
+                  if(validId(p)&&!enumerating&&(!live||live())){
                     recordAccess(p,Reflect.has(t,p)$accessOwner$witnessHas);
                   }
                   return Reflect.has(t,p)
                 }
               });
+              return proxy;
+          }
+          $contextSetup
+          $wrapStart
+              const proxy=statesProxy(s$accessOwner);
           $wrapEnd
         })();
         """.trimIndent()
