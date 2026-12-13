@@ -243,6 +243,7 @@ class DashboardActivity private constructor(
         override fun nativeAssist() = dashboardNativeAssist == true
         override fun showAssist(request: ExternalBusProtocol.Incoming.AssistShow) = startDashboardAssist(request)
         override fun onNavigateCompleted(path: String, success: Boolean) = onBusNavigateCompleted(path, success)
+        override fun onNavigateChosen(path: String) = onBridgeNavigateChosen()
     }, observerFactory = createObserverFactory())
 
     private fun createObserverFactory(): ((EntityFilterTelemetry.Lease?) -> EntityObserverDocumentBridge?)? {
@@ -1413,6 +1414,7 @@ class DashboardActivity private constructor(
         val urls = (0 until history.size).map { history.getItemAtIndex(it).url }
         val steps = BuiltinDashboard.previousPageSteps(urls, history.currentIndex) ?: return false
         noteDeliberateDashboardNavigation()
+        idleReturnLatch.otherNavigation()
         // From the page, not goBackOrForward: Chromium skips history entries a page added without a
         // user gesture when the embedder goes back, which is every entry a Home Assistant navigate adds.
         w.evaluateJavascript("history.go(-$steps)", null)
@@ -1426,6 +1428,9 @@ class DashboardActivity private constructor(
     private fun onBusNavigateCompleted(path: String, success: Boolean) = idleReturnLatch.completed(path, success)
 
     private fun onPageHistory(url: String) = idleReturnLatch.pageAt(url)
+
+    /** Like every chosen navigation ([sendBusNavigate]), a notification card's link ends an idle return's hold. */
+    private fun onBridgeNavigateChosen() = idleReturnLatch.otherNavigation()
 
     private fun sendBusNavigate(path: String, replace: Boolean = true, idleReturn: Boolean = false) {
         if (!idleReturn) idleReturnLatch.otherNavigation()

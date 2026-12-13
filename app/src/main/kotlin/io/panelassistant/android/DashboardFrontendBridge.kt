@@ -109,6 +109,8 @@ internal class DashboardFrontendBridge(
         fun showAssist(request: ExternalBusProtocol.Incoming.AssistShow) {}
         /** The frontend answered, or timed out, a bus navigate to [path]. */
         fun onNavigateCompleted(path: String, success: Boolean) {}
+        /** The bridge itself chose a navigation to [path] (a notification card's link). */
+        fun onNavigateChosen(path: String) {}
     }
 
     // One bounded owner for typed app→frontend commands and their per-document result correlation.
@@ -605,7 +607,10 @@ internal class DashboardFrontendBridge(
                 if (!config.notificationsEnabled) return
                 val forwarded = PanelNotificationRuntime.callback(notificationAttachment, incoming.callback)
                 // The card opens a same-HA path through the frontend's own navigation, as any link would.
-                if (forwarded) incoming.uri?.let { navigate(it, replace = false) }
+                if (forwarded) incoming.uri?.let {
+                    host.onNavigateChosen(it)
+                    navigate(it, replace = false)
+                }
             }
             HaPaneldV2Protocol.Incoming.EntityFilterSubscriptionModified -> {
                 val lease = filterLease ?: return

@@ -92,6 +92,85 @@ class DashboardIdleReturnActivityTest {
         assertEquals("each due tick returns home from the popup", 3L, ticks(3))
     }
 
+    @Test fun aNotificationLinkBeforeTheFirstViewOpensIsReturnedFrom() {
+        ticks(1)
+        rig.call("onPageHistory", "$HA/dashboard-nspanel")
+        rig.call("onBusNavigateCompleted", "dashboard-nspanel", true)
+        // A notification card's link to another view of home, before the frontend opens the first view.
+        rig.call("onBridgeNavigateChosen")
+        rig.call("onPageHistory", "$HA/dashboard-nspanel/lights")
+        rig.show(RecordingWebView("$HA/dashboard-nspanel/lights"))
+        assertEquals("each due tick returns home from the linked view", 3L, ticks(3))
+    }
+
+    /** A notification card's link reaches the host as a chosen navigation before the bridge sends it. */
+    @Test fun theBridgeReportsANotificationLinkToItsHost() {
+        val events = mutableListOf<String>()
+        val host = java.lang.reflect.Proxy.newProxyInstance(
+            javaClass.classLoader, arrayOf(DashboardFrontendBridge.Host::class.java),
+        ) { _, method, args ->
+            when (method.name) {
+                "rendererCurrent", "routeCurrent" -> true
+                "onNavigateChosen" -> { events += "chosen ${args[0]}"; Unit }
+                else -> if (method.returnType == Boolean::class.javaPrimitiveType) false else null
+            }
+        } as DashboardFrontendBridge.Host
+        val bridge = DashboardFrontendBridge(
+            rig.get("main") as android.os.Handler, kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Job()), host,
+        )
+        fun field(name: String) = DashboardFrontendBridge::class.java.getDeclaredField(name).apply { isAccessible = true }
+        val bus = field("externalBus").get(bridge) as ExternalBusController
+        val session = bus.beginDocument(rendererGeneration = 1L, kioskEnabled = false)
+        field("session").set(bridge, session)
+        val owner = rig.config.haAuthSnapshot().stableOwner()
+        val unbind = PanelNotificationRuntime.bindCallbacks(owner) { true }
+        val attachment = PanelNotificationRuntime.attach(owner) { _, _ -> null }
+        try {
+            field("notificationAttachment").set(bridge, attachment)
+            rig.config.edit { putBoolean(io.panelassistant.android.config.SettingsRegistry.PANEL_NOTIFICATIONS_KEY, true) }
+            DashboardFrontendBridge::class.java.declaredMethods.single { it.name == "handleHaPaneldV2" }
+                .apply { isAccessible = true }
+                .invoke(bridge, HaPaneldV2Protocol.Incoming.NotificationCallback(
+                    io.panelassistant.android.panelassistant.PanelNotificationCallback("n1", "t", "URI"), "/dashboard-nspanel/lights",
+                ), rig.config, 1L, session, null)
+            assertEquals(listOf("chosen /dashboard-nspanel/lights"), events)
+        } finally {
+            PanelNotificationRuntime.detach(attachment)
+            unbind()
+        }
+    }
+
+    @Test fun aRemoteBackBeforeTheFirstViewOpensIsReturnedFrom() {
+        ticks(1)
+        rig.call("onPageHistory", "$HA/dashboard-nspanel")
+        rig.call("onBusNavigateCompleted", "dashboard-nspanel", true)
+        // Home Assistant's back command, before the frontend opens the first view, to a view of home.
+        rig.set("web", HistoryWebView("$HA/dashboard-nspanel/lights", "$HA/dashboard-nspanel"))
+        rig.call("goBackInHistory")
+        rig.call("onPageHistory", "$HA/dashboard-nspanel/lights")
+        rig.show(RecordingWebView("$HA/dashboard-nspanel/lights"))
+        assertEquals("each due tick returns home from where Back went", 3L, ticks(3))
+    }
+
+    /** A page whose history holds [urls], the last one current. */
+    private class HistoryWebView(private vararg val urls: String) : android.webkit.WebView(android.content.ContextWrapper(null)) {
+        override fun getUrl(): String = urls.last()
+        override fun evaluateJavascript(script: String, resultCallback: android.webkit.ValueCallback<String>?) = Unit
+        override fun copyBackForwardList() = object : android.webkit.WebBackForwardList() {
+            override fun getCurrentItem() = getItemAtIndex(currentIndex)
+            override fun getCurrentIndex() = urls.size - 1
+            override fun getItemAtIndex(index: Int) = object : android.webkit.WebHistoryItem() {
+                override fun getUrl() = urls[index]
+                override fun getOriginalUrl() = urls[index]
+                override fun getTitle() = ""
+                override fun getFavicon() = null
+                override fun clone() = this
+            }
+            override fun getSize() = urls.size
+            override fun clone() = this
+        }
+    }
+
     /** The bridge hands the frontend's answer to a bus navigate to its host, success or not. */
     @Test fun theBridgeReportsANavigateAnswerToItsHost() {
         val answers = mutableListOf<Pair<String, Boolean>>()
