@@ -131,6 +131,33 @@ class DashboardIdleReturnTickTest {
         assertFalse(latch.admit(ROOT, FIRST_VIEW))
     }
 
+    @Test fun `a popup as the first child after a root landing is a move, not the redirect`() {
+        val latch = DashboardIdleReturnPolicy.ReturnLatch()
+        assertTrue(latch.admit(ROOT, OTHER_VIEW))
+        latch.pageAt("$HA_URL/dashboard-nspanel")
+        latch.completed("dashboard-nspanel", success = true)
+        latch.pageAt("$FIRST_VIEW#popup")
+        repeat(3) { assertTrue("held on the popup at tick ${it + 2}", latch.admit(ROOT, "$FIRST_VIEW#popup")) }
+    }
+
+    @Test fun `a query the return did not carry is a move, not the landing or the redirect`() {
+        for (reports in listOf(listOf("$HA_URL/dashboard-nspanel?edit=1"), listOf("$HA_URL/dashboard-nspanel", "$FIRST_VIEW?edit=1"))) {
+            val latch = DashboardIdleReturnPolicy.ReturnLatch()
+            assertTrue(latch.admit(ROOT, OTHER_VIEW))
+            latch.completed("dashboard-nspanel", success = true)
+            reports.forEach(latch::pageAt)
+            assertTrue("held on ${reports.last()}", latch.admit(ROOT, reports.last()))
+        }
+        // The return's own query is carried by the landing and the redirect.
+        val themed = Tick.Return("dashboard-nspanel?theme=dark")
+        val latch = DashboardIdleReturnPolicy.ReturnLatch()
+        assertTrue(latch.admit(themed, OTHER_VIEW))
+        latch.completed("dashboard-nspanel?theme=dark", success = true)
+        latch.pageAt("$HA_URL/dashboard-nspanel?theme=dark")
+        latch.pageAt("$FIRST_VIEW?theme=dark")
+        assertFalse(latch.admit(themed, "$FIRST_VIEW?theme=dark"))
+    }
+
     @Test fun `a popup or query opened on an explicit home after the landing is a move`() {
         for (later in listOf("$HA_URL/lovelace/0?theme=dark#popup", "$HA_URL/lovelace/0?theme=light")) {
             val home = Tick.Return("lovelace/0?theme=dark")

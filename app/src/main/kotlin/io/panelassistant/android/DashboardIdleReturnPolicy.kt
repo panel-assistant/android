@@ -83,6 +83,9 @@ internal object DashboardIdleReturnPolicy {
             val path = normalizeDashboardEntityPath(url)
             val child = path.removePrefix(home.trimEnd('/') + "/")
             when {
+                // A fragment (a popup) or another query is never where this return lands, root or first view.
+                '#' in url || comparableDashboardQuery(runCatching { java.net.URI(url).rawQuery }.getOrNull()) !=
+                    comparableDashboardQuery(target.substringAfter('?', "")) -> otherNavigation()
                 // The landing: once, so a later popup fragment or query on home is a move, not home.
                 landed == null && path == home -> landed = url
                 !redirected && child != path && child.isNotEmpty() && '/' !in child -> {
