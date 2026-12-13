@@ -204,6 +204,33 @@ internal fun Config.panelAssistantTransportDemand(identity: PanelAssistantHelloI
     )
 }
 
+/**
+ * Publish a value read outside [publishIfRunning]'s lock so that a read older than one already published never
+ * replaces it. Two refreshes (an account cutover's callback and a network reconfiguration) can each read before the
+ * other publishes; without this the older read could publish last and leave the transport on a retired credential.
+ * Every committed change is followed by its own refresh, so the newest read is at least as fresh as any commit.
+ */
+internal class LatestReadPublication<D>(
+    private val read: () -> D,
+    /** Runs the block under the owner's lock when the owner is running; returns whether it ran. */
+    private val publishIfRunning: (() -> Unit) -> Boolean,
+) {
+    private val reads = java.util.concurrent.atomic.AtomicLong()
+    /** Guarded by [publishIfRunning]'s lock. */
+    private var published = 0L
+
+    fun refresh(publish: (D) -> Unit): Boolean {
+        val order = reads.incrementAndGet()
+        val value = read()
+        return publishIfRunning {
+            if (order > published) {
+                published = order
+                publish(value)
+            }
+        }
+    }
+}
+
 /** Retire the binding at its configuration write, even before the service publishes new demand. */
 internal fun Config.withBackupReclaimOwner(
     teardown: ServiceTeardownBoundary,
@@ -292,6 +319,10 @@ internal class ServiceHaLinks(
     filterRuntimeFactory: ((() -> Long, io.panelassistant.android.panelassistant.PanelAssistantBlobs) -> PanelAssistantEntityFilterRuntime)? = null,
 ) {
     val haSocketClock: () -> Long = { android.os.SystemClock.elapsedRealtime() }
+    /** Declared before init: a refresh can be requested by anything init wires. */
+    private val demandRefresh = LatestReadPublication({ currentPanelAssistantTransportDemand() }) { publish ->
+        runtime().runIfRunning { publish() }
+    }
     val haSessionAuthority: DashboardHaApiSessionProvider
     val haApi: KtorHaAmbientTransport
     private val filterObserverPublication: PanelAssistantFilterObserverRuntime.Publication?
@@ -583,8 +614,7 @@ internal class ServiceHaLinks(
     /** Start, keep or stop native transport only on the successfully started, admitted service owner. */
     fun refreshPanelAssistantTransport() {
         if (!::panelAssistantTransport.isInitialized) return
-        val demand = currentPanelAssistantTransportDemand()
-        runtime().runIfRunning { publishDemand(demand) }
+        demandRefresh.refresh(::publishDemand)
     }
 
     /** Hand the transport its demand and tell the renderer whether a native session now watches Home Assistant. */
