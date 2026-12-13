@@ -246,7 +246,16 @@ internal fun Config.commitHaConnectionRecord(
  * A credential stored while no address was set can only belong to the first address, so setting that address
  * keeps it: Configure sends each field as it is committed, and a token can arrive first. */
 internal fun haOriginChanges(previousUrl: String, posted: String?): Boolean =
-    posted != null && previousUrl.isNotBlank() && posted.trimEnd('/') != previousUrl.trimEnd('/')
+    posted != null && previousUrl.isNotBlank() && haAddressKey(posted) != haAddressKey(previousUrl)
+
+/** One spelling per Home Assistant address: scheme and host case, a trailing dot and a default port are not a
+ * move. The path still counts, and an address that does not parse is compared as typed. */
+private fun haAddressKey(raw: String): String {
+    val trimmed = raw.trim().trimEnd('/')
+    val origin = canonicalHaOrigin(trimmed) ?: return trimmed
+    val path = runCatching { URI(trimmed).rawPath }.getOrNull().orEmpty().trimEnd('/')
+    return origin + path
+}
 
 /** Certificate ownership uses the same canonical host as the TLS clients. */
 internal fun canonicalHaTrustOrigin(raw: String): String? {
