@@ -216,6 +216,15 @@ class AutoSleepControllerTest {
                 wall.set(TODAY + 3L * DAY)
                 repeat(3) { store.recordGap(PANEL_PARTITION, AutoSleepLocalEvidence.PROXIMITY, 28L * MINUTE) }
             }, listOf(TODAY), learned),
+            Row("days ahead of the clock fill storage, then a gap is learned today", { store, wall ->
+                // Written from the farthest down, each write's clock is behind the days already kept.
+                (8L downTo 1L).forEach { day -> wall.set(TODAY + day * DAY); store.recordGap(PANEL_PARTITION, AutoSleepLocalEvidence.PROXIMITY, MINUTE) }
+                wall.set(TODAY - 6L * DAY)
+                repeat(3) { store.recordGap(PANEL_PARTITION, AutoSleepLocalEvidence.PROXIMITY, 20L * MINUTE) }
+                (-5L..-1L).forEach { day -> wall.set(TODAY + day * DAY); store.recordGap(PANEL_PARTITION, AutoSleepLocalEvidence.PROXIMITY, MINUTE) }
+                wall.set(TODAY)
+                store.recordGap(PANEL_PARTITION, AutoSleepLocalEvidence.PROXIMITY, MINUTE)
+            }, listOf(TODAY), learned),
             Row("control: a week-old schedule expires", twentyMinuteGaps(listOf(-10L)), listOf(TODAY), MIN_AUTO_SLEEP_LEASE_MS),
         )
         val leases = rows.map { row ->

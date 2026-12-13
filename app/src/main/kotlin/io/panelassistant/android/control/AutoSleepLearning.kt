@@ -165,7 +165,7 @@ internal class AutoSleepLearningStore private constructor(
         val json = JSONObject()
             .put("correction_floor_ms", state.correctionFloorMs)
             .put("last_correction_at_ms", state.lastCorrectionAtEpochMs)
-            .put("days", JSONArray().apply { state.days.sortedByDescending(DayEvidence::day).take(MAX_STORED_DAYS).forEach { row ->
+            .put("days", JSONArray().apply { stored(state.days, day(now)).forEach { row ->
                 put(JSONObject()
                     .put("day", row.day)
                     .put("touch", JSONArray(row.touch.toList()))
@@ -174,6 +174,15 @@ internal class AutoSleepLearningStore private constructor(
         preferences.edit().putString(KEY_PARTITION, owner).putString(KEY_STATE, json.toString()).apply()
         dirty = false
         lastWriteAtEpochMs = now
+    }
+
+    /**
+     * The days to persist, in the order [read] takes them back: every day of the retained week first, so a day
+     * ahead of the clock never pushes one out, then days ahead of the clock, nearest first, in the space left.
+     */
+    private fun stored(days: List<DayEvidence>, today: Long): List<DayEvidence> {
+        val (ahead, retained) = days.partition { it.day > today }
+        return (retained.sortedByDescending(DayEvidence::day) + ahead.sortedBy(DayEvidence::day)).take(MAX_STORED_DAYS)
     }
 
     private fun counts(array: JSONArray?): IntArray = IntArray(BUCKET_COUNT) { index ->
@@ -248,7 +257,7 @@ internal class AutoSleepLearningStore private constructor(
         const val MAX_BUCKET_COUNT = 10_000
         const val MIN_PERCENTILE_EVIDENCE = 3
         const val RETENTION_DAYS = 7L
-        /** A retained week plus a week ahead of the clock, newest first, so no learned day is pushed out. */
+        /** A retained week plus up to a week ahead of the clock; see [stored] for which days take the space. */
         const val MAX_STORED_DAYS = 2 * RETENTION_DAYS.toInt()
         const val BUCKET_MS = 5L * 60_000L
         const val LEASE_MARGIN_MS = 2L * 60_000L
