@@ -1158,7 +1158,8 @@ class SystemControllerTest {
         BuiltinDashboard.releaseActivityOwner(builtinOwner)
         requestBuiltinReloadThatLaunches()
         builtinOwner = BuiltinDashboard.acquireActivityOwner()   // initializeRenderer
-        BuiltinDashboard.recordLoadStart(1_000L)                 // buildAndLoad -> loadStarted
+        // buildAndLoad reads the reload count before it chooses its page, then starts the load with it.
+        BuiltinDashboard.recordLoadStart(1_000L, BuiltinDashboard.reloadRequests())
         // Hours later: HOME / navbar Dashboard / kiosk return delivers a plain singleTask intent.
         assertFalse(
             "plain return after a cold-start load still sees reload=true: restart card + reload of a healthy page",
@@ -1173,7 +1174,8 @@ class SystemControllerTest {
         BuiltinDashboard.releaseActivityOwner(builtinOwner)
         builtinOwner = BuiltinDashboard.acquireActivityOwner()   // initializeRenderer, before preparation suspends
         requestBuiltinReloadThatLaunches()                       // onNewIntent -> early return, nothing consumed
-        BuiltinDashboard.recordLoadStart(2_000L)                 // preparation done -> buildAndLoad -> loadStarted
+        // Preparation done -> buildAndLoad, which reads the reload count before choosing its page.
+        BuiltinDashboard.recordLoadStart(2_000L, BuiltinDashboard.reloadRequests())
         assertFalse(
             "plain return after the cold-start load still sees reload=true: restart card + reload of a healthy page",
             BuiltinDashboard.consumeReloadRequest(),
