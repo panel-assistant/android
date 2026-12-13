@@ -830,7 +830,8 @@ class VoiceAssistantCoordinator internal constructor(
             runJob = null
             if (pendingReconfigure) {
                 pendingReconfigure = false
-                disarmLocked()
+                // The run's foreground claim carries over to the listener it arms; it is released below if unused.
+                disarmLocked(keepForeground = true)
                 if (armed) armEngineLocked(settings())
             }
             val lease = wakeLease
@@ -1193,7 +1194,7 @@ class VoiceAssistantCoordinator internal constructor(
         state.set(VoiceState.IDLE)
     }
 
-    private fun disarmLocked() {
+    private fun disarmLocked(keepForeground: Boolean = false) {
         // Retiring the listener invalidates its callbacks: a hit already in flight names a generation
         // that no longer matches and is refused rather than starting a run for a closed engine.
         engineGeneration += 1
@@ -1203,7 +1204,7 @@ class VoiceAssistantCoordinator internal constructor(
         resumeWatch = null
         engine?.close()
         engine = null
-        if (runJob == null && checkJob == null && levelLease == null) releaseForegroundLocked()
+        if (!keepForeground && runJob == null && checkJob == null && levelLease == null) releaseForegroundLocked()
     }
 
     /** Lease [mic] for a [MicrophoneSelfCheck]; the wake word arms from its result if it passes. */

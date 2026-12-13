@@ -457,19 +457,22 @@ class VoiceAssistantCoordinatorTest {
 
     /**
      * Invariant: once an unproven microphone's check passes while voice is armed with a wake word, the wake word
-     * listens, whether or not a run was playing at the moment the verdict landed. Here the run is a playback-only
-     * Home Assistant announcement (`listen_after` false, as ServiceVoiceAudio hands `voice_announce` over), so
-     * nothing else rearms the listener when it ends.
+     * listens, whether or not a run was playing at the moment the verdict landed, and without giving up the
+     * microphone foreground claim the check holds. Here the run is a playback-only Home Assistant announcement
+     * (`listen_after` false): a `voice_announce` frame on the session, through the service's own announcement
+     * channel (ServiceVoiceAudio's PanelAssistantVoice and its handover to this coordinator), so nothing else
+     * rearms the listener when it ends. [refuseReclaim] makes Android refuse any foreground claim after the first.
      */
-    private fun checkVerdictDuringAnnouncement(live: Boolean): Pair<Boolean, Boolean> {
+    private fun checkVerdictDuringAnnouncement(live: Boolean, refuseReclaim: Boolean = false): Pair<Boolean, Boolean> {
         presence = MicrophonePresence.UNPROVEN
         val c = coordinator()
         c.start()
         assertEquals(MicrophoneCheck.RUNNING, c.microphoneStatus().check)
+        if (refuseReclaim) foregroundAccepts = false
         sounding = CompletableDeferred()
-        val done = CompletableDeferred<Boolean>()
-        c.announce(VoiceAnnouncement("doorbell.mp3", null, listenAfter = false) { done.complete(it) })
+        announceFromHomeAssistant(c, "https://ha.example/api/tts_proxy/doorbell.mp3")
         settleUntil { played.isNotEmpty() }
+        assertEquals(listOf("https://ha.example/api/tts_proxy/doorbell.mp3"), played.toList())
         assertTrue("the announcement is playing", c.running)
         mic.speakForCheck(live)
         settleUntil { c.microphoneStatus().check != MicrophoneCheck.RUNNING }
@@ -484,9 +487,41 @@ class VoiceAssistantCoordinatorTest {
         return listening to runners.isNotEmpty()
     }
 
+    /** A playback-only `voice_announce` from Home Assistant, as the session delivers it to the service's voice channel. */
+    private fun announceFromHomeAssistant(c: VoiceAssistantCoordinator, url: String) {
+        val service = io.panelassistant.android.ServiceVoiceAudio(
+            service = android.content.ContextWrapper(null),
+            scope = scope,
+            teardownBoundary = io.panelassistant.android.ServiceTeardownBoundary(),
+            notifications = io.panelassistant.android.DashboardRendererRig.allocate(io.panelassistant.android.ServiceNotifications::class.java),
+            config = { io.panelassistant.android.Config(io.panelassistant.android.fakePreferences().instance) },
+            profile = { error("no profile is read for an announcement") },
+            standingDown = { false },
+            silentBootChime = { false },
+            runtime = { error("no runtime is read for an announcement") },
+            volume = { error("no volume is read for an announcement") },
+            mainHandler = { error("no handler is read for an announcement") },
+            reconfigure = {},
+        )
+        io.panelassistant.android.ServiceVoiceAudio::class.java.getDeclaredField("voice").apply { isAccessible = true }.set(service, c)
+        service.buildAnnouncements()
+        val frame = org.json.JSONObject().put("id", 1).put("type", "event").put(
+            "event",
+            org.json.JSONObject().put("kind", "voice_announce").put("announce_id", "doorbell_1").put("url", url)
+                .put("preannounce_url", org.json.JSONObject.NULL).put("listen_after", false),
+        )
+        assertTrue("the voice channel takes the announcement", service.panelAssistantVoice.onFrame(frame, helloId = 1))
+    }
+
     @Test
     fun `a microphone check that passes during an announcement arms the wake word when it ends`() {
         assertEquals("wake word listening, and a wake hit starts a turn", true to true, checkVerdictDuringAnnouncement(live = true))
+        assertEquals("the check's foreground claim carries over to the listener", listOf(true), foregroundCalls.toList().take(2))
+    }
+
+    @Test
+    fun `a microphone check that passes during an announcement arms the wake word even when Android refuses a new claim`() {
+        assertEquals("wake word listening, and a wake hit starts a turn", true to true, checkVerdictDuringAnnouncement(live = true, refuseReclaim = true))
     }
 
     @Test
