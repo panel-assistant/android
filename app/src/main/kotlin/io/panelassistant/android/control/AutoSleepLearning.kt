@@ -59,10 +59,12 @@ internal class AutoSleepLearningStore private constructor(
     fun learnedLease(partition: String, baseLeaseMs: Long): AutoSleepLearnedLease {
         val now = epochMillis()
         val state = stateFor(partition)
-        if (state.prune(day(now), now)) dirty = true
+        val today = day(now)
+        if (state.prune(today, now)) dirty = true
         flushIfDue(now)
-        val touch = percentile(aggregate(state.days.map(DayEvidence::touch)), 0.90)
-        val proximity = percentile(aggregate(state.days.map(DayEvidence::proximity)), 0.75)
+        val days = state.days.filter { it.day in window(today) }
+        val touch = percentile(aggregate(days.map(DayEvidence::touch)), 0.90)
+        val proximity = percentile(aggregate(days.map(DayEvidence::proximity)), 0.75)
         val correction = decayedCorrection(state, now)
         val touchLease = touch?.let { bucketUpperMs(it.first) + LEASE_MARGIN_MS }
         val proximityLease = proximity?.let { bucketUpperMs(it.first) + LEASE_MARGIN_MS }
@@ -138,9 +140,9 @@ internal class AutoSleepLearningStore private constructor(
                 lastCorrectionAtEpochMs = json.optLong("last_correction_at_ms", 0L),
             )
             val days = json.optJSONArray("days") ?: JSONArray()
-            for (index in 0 until days.length().coerceAtMost(RETENTION_DAYS.toInt())) {
-                val row = days.optJSONObject(index) ?: continue
-                state.days += DayEvidence(
+            state.days += (0 until days.length().coerceAtMost(MAX_STORED_DAYS)).mapNotNull { index ->
+                val row = days.optJSONObject(index) ?: return@mapNotNull null
+                DayEvidence(
                     row.optLong("day"),
                     counts(row.optJSONArray("touch")),
                     counts(row.optJSONArray("proximity")),
@@ -163,7 +165,7 @@ internal class AutoSleepLearningStore private constructor(
         val json = JSONObject()
             .put("correction_floor_ms", state.correctionFloorMs)
             .put("last_correction_at_ms", state.lastCorrectionAtEpochMs)
-            .put("days", JSONArray().apply { state.days.sortedBy(DayEvidence::day).forEach { row ->
+            .put("days", JSONArray().apply { state.days.sortedByDescending(DayEvidence::day).take(MAX_STORED_DAYS).forEach { row ->
                 put(JSONObject()
                     .put("day", row.day)
                     .put("touch", JSONArray(row.touch.toList()))
@@ -182,8 +184,14 @@ internal class AutoSleepLearningStore private constructor(
         rows.sumOf { it[bucket].toLong() }.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
     }
 
+    /**
+     * Only days older than the retention window go. A day ahead of the clock is kept: a clock that is behind
+     * (an early boot date, or a step back) cannot tell learned days from days a fast clock wrote, and deleting
+     * them loses the schedule for good. The lease reads only [window], so such days count once the clock
+     * reaches them.
+     */
     private fun LearningState.prune(today: Long, now: Long): Boolean {
-        var changed = days.removeAll { it.day !in (today - RETENTION_DAYS + 1)..today }
+        var changed = days.removeAll { it.day < window(today).first }
         if (lastCorrectionAtEpochMs > 0L && now - lastCorrectionAtEpochMs > RETENTION_MS) {
             correctionFloorMs = MIN_AUTO_SLEEP_LEASE_MS
             lastCorrectionAtEpochMs = 0L
@@ -213,6 +221,7 @@ internal class AutoSleepLearningStore private constructor(
         return counts.lastIndex to total
     }
 
+    private fun window(today: Long): LongRange = (today - RETENTION_DAYS + 1)..today
     private fun bucketUpperMs(bucket: Int): Long = (bucket + 1L) * BUCKET_MS
     private fun day(epochMs: Long): Long = epochMs / DAY_MS
     private fun fingerprint(raw: String): String = MessageDigest.getInstance("SHA-256")
@@ -239,6 +248,8 @@ internal class AutoSleepLearningStore private constructor(
         const val MAX_BUCKET_COUNT = 10_000
         const val MIN_PERCENTILE_EVIDENCE = 3
         const val RETENTION_DAYS = 7L
+        /** A retained week plus a week ahead of the clock, newest first, so no learned day is pushed out. */
+        const val MAX_STORED_DAYS = 2 * RETENTION_DAYS.toInt()
         const val BUCKET_MS = 5L * 60_000L
         const val LEASE_MARGIN_MS = 2L * 60_000L
         const val MAX_PROXIMITY_LEARNED_MS = 30L * 60_000L
