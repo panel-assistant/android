@@ -492,6 +492,13 @@ fun Config.commitDashboardEntitySubscription(
 
 /** Reset rebuildable learning preferences in one commit. The default preserves the known-good live
  * allow-list; an explicit clean-slate reset also clears it without disabling automatic learning. */
+/** Saved pins or exclusions are owned by another target while this one has no verified Home Assistant identity. */
+internal fun Config.dashboardEntityOverridesHiddenUntilIdentified(): Boolean = synchronized(CONFIG_LOCK) {
+    val owner = prefs.getString("dashboard_entity_override_instance", "").orEmpty()
+    prefs.getString("dashboard_entity_overrides", "").orEmpty().isNotBlank() && owner.isNotBlank() &&
+        owner != dashboardEntityTargetKey && dashboardEntityInstanceUuid.isBlank()
+}
+
 fun Config.commitDashboardEntityEvidenceReset(clearFilter: Boolean): Boolean = synchronized(CONFIG_LOCK) {
     if (localEntityFilterWritesBlocked) return false
     val target = dashboardEntityTargetKey
@@ -568,6 +575,20 @@ internal fun Config.stageDashboardEntityHaUrlChange(editor: SharedPreferences.Ed
     editor.remove("dashboard_entity_instance")
         .remove("dashboard_entity_instance_uuid")
         .putString("dashboard_entity_instance_origin", next)
+        // The destination's catalogue may hold a scan from an earlier visit; the learner forgets it before any
+        // scan at this binding can end the wait for identification. A counter, so a later save is never cleared.
+        .putLong(DASHBOARD_ENTITY_SCAN_RESET_PENDING_KEY, dashboardEntityScanResetPending + 1)
+}
+
+private const val DASHBOARD_ENTITY_SCAN_RESET_PENDING_KEY = "dashboard_entity_scan_reset_pending"
+
+/** Nonzero while an address save's request to forget the destination's earlier scan is outstanding. */
+internal val Config.dashboardEntityScanResetPending: Long
+    get() = prefs.getLong(DASHBOARD_ENTITY_SCAN_RESET_PENDING_KEY, 0L)
+
+/** Settle the request read as [pending]; a save made since leaves its own request in place. */
+internal fun Config.clearDashboardEntityScanResetPending(pending: Long): Boolean = synchronized(CONFIG_LOCK) {
+    dashboardEntityScanResetPending != pending || applyBatch { edit { remove(DASHBOARD_ENTITY_SCAN_RESET_PENDING_KEY) } }
 }
 
 private const val DASHBOARD_ENTITY_DEFAULT_RESOLVER_VERSION_KEY =

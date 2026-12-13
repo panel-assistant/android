@@ -427,6 +427,11 @@ class EntityCatalogStore internal constructor(
         } finally { db.endTransaction() }
     }
 
+    /** Forget when every dashboard was last scanned, whatever its instance or path; the catalogues stay. */
+    fun forgetSyncTimes(): Unit = observedWrite("catalog-forget-scans") {
+        writableDatabase.execSQL("UPDATE dashboard SET last_sync_at=0 WHERE last_sync_at!=0")
+    }
+
     /** Clear rebuildable evidence for one dashboard while retaining the instance-wide HA catalog. */
     fun resetEvidence(instance: String, path: String): Unit = observedWrite("catalog-reset") {
         val db = writableDatabase
