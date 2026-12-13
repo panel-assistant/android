@@ -49,6 +49,9 @@ import io.panelassistant.android.haUrl
 import io.panelassistant.android.markDashboardEntityScopeNamespaceMigrated
 import io.panelassistant.android.migrateDashboardEntityDefaultResolver
 import io.panelassistant.android.prepareDashboardEntityInstance
+import io.panelassistant.android.DashboardEntityOverrideEdit
+import io.panelassistant.android.editDashboardEntityOverrides
+import io.panelassistant.android.revertDashboardEntityOverrideEdit
 import io.panelassistant.android.setDashboardEntityOverrides
 import io.panelassistant.android.stableOwner
 import io.panelassistant.android.control.BuiltinDashboard
@@ -1191,9 +1194,9 @@ class EntityLearningManager(
         require(override in setOf("auto", "pinned", "forced_exclude")) { "invalid override" }
         require(override != "forced_exclude" || force) { "force confirmation required" }
         val previousOverrides = config.dashboardEntityOverrides
-        val encoded = previousOverrides.toMutableMap().apply {
-            for (id in ids) if (override == "auto") remove(id) else put(id, override)
-        }
+        // The edit applies to the row under this target or not at all: an address save in between refuses it.
+        val expectedTarget = config.dashboardEntityTargetKey
+        var edit: DashboardEntityOverrideEdit? = null
         invalidateEffects(reopensAutoScope = false)
         val targetInstance = instance()
         val targetPath = dashboardPath()
@@ -1201,7 +1204,10 @@ class EntityLearningManager(
         val previousFilter = config.dashboardEntityFilterIds
         var active = previousFilter
         runEntityOverrideTransaction(
-            commitOverridePreferences = { config.setDashboardEntityOverrides(encoded) },
+            commitOverridePreferences = {
+                edit = config.editDashboardEntityOverrides(ids, override, expectedTarget)
+                edit != null
+            },
             applyStoreOverride = { store.setOverrides(targetInstance, targetPath, ids, override) },
             commitActiveFilter = {
                 active = desiredIds(System.currentTimeMillis(), targetInstance, targetPath)
@@ -1210,7 +1216,7 @@ class EntityLearningManager(
             restoreStoreOverride = {
                 ids.forEach { id -> store.setOverride(targetInstance, targetPath, id, previousOverrides[id] ?: "auto") }
             },
-            restoreOverridePreferences = { config.setDashboardEntityOverrides(previousOverrides) },
+            restoreOverridePreferences = { edit?.let(config::revertDashboardEntityOverrideEdit) ?: true },
         )
         if (applied && active != previousFilter) onFilterChanged()
     }
