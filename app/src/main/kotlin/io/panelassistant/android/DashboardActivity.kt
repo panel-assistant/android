@@ -1137,7 +1137,8 @@ class DashboardActivity private constructor(
             publishPendingSettings()
             activityConfig.synchronizedTransaction {
                 if (!bridge.current(generation, session)) return@synchronizedTransaction
-                BuiltinDashboard.recordConnected(SystemClock.elapsedRealtime()) // TTI: load-start → interactive
+                // The page's own route, current here under the configuration lock: setup's proof belongs to it.
+                BuiltinDashboard.recordConnected(SystemClock.elapsedRealtime(), rendererRoute?.epoch ?: BuiltinDashboard.NO_ROUTE_EPOCH) // TTI: load-start → interactive
                 // A subsequent unfinished setup journey is a repair once the panel has rendered.
                 if (!activityConfig.setupEverCompleted) activityConfig.recordBuiltinSetupCompletion()
             }

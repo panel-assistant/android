@@ -31,6 +31,7 @@ import io.panelassistant.android.setupEverCompleted
 import io.panelassistant.android.setupHomeDashboardChosen
 import io.panelassistant.android.setupIdentityConfirmed
 import io.panelassistant.android.setupQuestionHoldsRenderer
+import io.panelassistant.android.haRouteEpoch
 import io.panelassistant.android.setupRenderAttestation
 import io.panelassistant.android.util.Json
 import io.panelassistant.android.util.RendererPreparationCoordinator
@@ -160,7 +161,10 @@ internal class SetupState(
         val builtin = renderer is SetupJourney.RendererChoice.Builtin
         val fingerprint = setupProofFingerprint()
         val proof = when {
-            builtin && BuiltinDashboard.frontendEverConnected -> SetupJourney.RenderProof(
+            // Only a connection made under the configured route epoch: a page that connected before the address,
+            // account or client changed proves nothing about the new one.
+            builtin && BuiltinDashboard.frontendEverConnected &&
+                BuiltinDashboard.frontendConnectedRouteEpoch == config.haRouteEpoch() -> SetupJourney.RenderProof(
                 source = SetupJourney.ProofSource.BUILTIN_FRONTEND_CONNECTED,
                 certain = true,
                 observedAtMs = BuiltinDashboard.lastFrontendConnectedAtMs.takeIf { it >= 0 },
