@@ -6,6 +6,7 @@ import {installEntityObserverLoad} from '../../app/src/main/assets/entity-observ
 const source = hash => ({version: 'pa-lovelace-source-v1', hash: hash.repeat(64)});
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return {promise, resolve, reject}; };
 const tick = () => new Promise(resolve => setImmediate(resolve));
+const nothing = Symbol.for('lit-nothing');
 const raw = (accessed, missing = []) => JSON.stringify({type: 'entityLearningAccesses', payload: {accessed, missing}});
 function fixture(overrides = {}) {
   const events = [], callbacks = [], projections = [], retired = [], owners = [];
@@ -78,8 +79,9 @@ test('fresh original Core request is gated, captured before strategy and reporte
 function mountedFixture(overrides = {}) {
   class EntityCard {
     render(map = this.hass.states, id = this._config.entity, has = false) {
-      // The frontend after 2026.12 renders the state its "states" context delivered and reads no hass.states.
-      if (Object.hasOwn(this, '_stateObj')) return this._stateObj?.state;
+      // The frontend after 2026.12 renders the state its "states" context delivered and reads no hass.states,
+      // and draws Lit's nothing until its formatters arrive.
+      if (Object.hasOwn(this, '_stateObj')) return this.blank ? nothing : {_$litType$: 1, values: [this._stateObj?.state]};
       const value = has ? id in map : map[id]?.state;
       if (this.failure) throw this.failure;
       return value;
@@ -326,22 +328,32 @@ test('a context-fed card render is witnessed by one read of its own entity retur
   const f = mountedFixture();
   await f.panel._fetchConfig();
   f.card._stateObj = f.registry[f.dynamic];
-  assert.equal(f.card.render(), 'original display');
+  assert.deepEqual(f.card.render().values, ['original display']);
   const message = raw({[f.dynamic]: 1});
   f.port.flush(message); await f.port.settled();
   assert.deepEqual(f.callbacks, [{handle: 'entity-load-1', raw: message}]);
   assert.deepEqual(f.projections[0].owners[0].rendered, [f.dynamic]);
 });
 
+test('a context-fed card that renders nothing is not witnessed and reads nothing', async () => {
+  const f = mountedFixture();
+  await f.panel._fetchConfig();
+  f.card._stateObj = f.registry[f.dynamic]; f.card.blank = true;
+  assert.equal(f.card.render(), nothing);
+  f.port.flush(raw({[f.dynamic]: 1})); await f.port.settled();
+  assert.deepEqual(f.callbacks, [], 'a blank render made no read to report');
+  assert.equal(f.projections.some(p => p.owners.some(o => o.rendered.includes(f.dynamic))), false);
+});
+
 test('a context-fed card holding another state object, or another entity, is not witnessed', async () => {
   const f = mountedFixture();
   await f.panel._fetchConfig();
   f.card._stateObj = {...f.registry[f.dynamic]};
-  assert.equal(f.card.render(), 'original display');
+  assert.deepEqual(f.card.render().values, ['original display']);
   f.card._stateObj = f.registry['sensor.registry'];
-  assert.equal(f.card.render(), 'registry only');
+  assert.deepEqual(f.card.render().values, ['registry only']);
   f.card._stateObj = undefined;
-  assert.equal(f.card.render(), undefined);
+  assert.deepEqual(f.card.render().values, [undefined]);
   const message = raw({[f.dynamic]: 1});
   f.port.flush(message); await f.port.settled();
   assert.deepEqual(f.callbacks, [{handle: 'entity-load-1', raw: message}], 'only the matching-id card read its entity');

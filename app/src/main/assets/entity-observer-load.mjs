@@ -310,7 +310,10 @@ export function installEntityObserverLoad(options) {
         // The entity card in the frontend after 2026.12 renders the state its "states" context delivered
         // (_stateObj) and reads no hass.states itself. Then the proof is one read of the card's own entity on
         // its hass.states, still inside this render, that returns exactly the state object the card rendered.
-        if (candidate && !candidate.bin && !result?.then && '_stateObj' in this) {
+        // A render that drew nothing (Lit's nothing, or no template object, as when its formatters have not
+        // arrived yet) proves nothing, so it makes no read.
+        if (candidate && !candidate.bin && result !== null && typeof result === 'object' && !result.then &&
+            '_stateObj' in this) {
           const rendered = this._stateObj;
           if (rendered && typeof rendered === 'object' && rendered.entity_id === id) {
             // Through the collector's proxy, so read() binds candidate.bin exactly as a card's own read does.
