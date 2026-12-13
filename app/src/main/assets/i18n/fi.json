@@ -8433,6 +8433,11 @@
       "sourceHash": "596df1c31c28dc7246e5800d5e578b4c428528f03e73441ce8f5e2c49ef7db47",
       "state": "machine-cross-checked"
     },
+    "install.radio.last_join": {
+      "text": "Last join request",
+      "sourceHash": "aefa0ceba044fd29b4d68512e3d2153e93c89361e22f52c77b18faf333c27014",
+      "state": "english-fallback"
+    },
     "install.radio.note_prefix": {
       "text": "Zigbee-yhdyskäytävä toimii tämän paneelin Silicon Labs EFR32 -piirillä. Ota liittyminen käyttöön tai yritä uudelleen kohdassa",
       "sourceHash": "9826954ce0ab47870f4e5026c43631c629d449185c859ca06e12bdab31d2b929",
@@ -8447,6 +8452,51 @@
       "text": "Radion laiteohjelmisto",
       "sourceHash": "6117cf43d34093b4f6a3d4a7a6f1a085790200d929b26deb6da34afc5060b20a",
       "state": "machine-cross-checked"
+    },
+    "install.radio_join.cancelled": {
+      "text": "cancelled before it was sent",
+      "sourceHash": "491d2aed5212555d630e345d0e6e41c9d56b9e0ebb8ea101ab21aab42da61c89",
+      "state": "english-fallback"
+    },
+    "install.radio_join.joined": {
+      "text": "joined a network",
+      "sourceHash": "83b4ba41857342ccb9b04774e4947867cd67480804434ab7d8c23b8ce99405fa",
+      "state": "english-fallback"
+    },
+    "install.radio_join.no_reply": {
+      "text": "received, but the gateway did not answer",
+      "sourceHash": "cc7fa15fd7ecb67887d0da89aafc4cd7ba6c11b623e2148923a463b8119bec2c",
+      "state": "english-fallback"
+    },
+    "install.radio_join.not_received": {
+      "text": "sent, but the gateway did not receive it",
+      "sourceHash": "e80add8c34091f4fde6f8ad3809d93c2521e578b1a9258e934efe9af339b0e35",
+      "state": "english-fallback"
+    },
+    "install.radio_join.search_ended": {
+      "text": "search ended without joining",
+      "sourceHash": "93bfc119ddad09b280bf5c4e560792cff06d3b0059bba8084f7aed9b415eeb19",
+      "state": "english-fallback"
+    },
+    "install.radio_join.searching": {
+      "text": "the gateway is searching for a network",
+      "sourceHash": "e64d0c4697ca47dbf8b48b379a27f993e90937173f472174d5b8467c627fc3f2",
+      "state": "english-fallback"
+    },
+    "install.radio_join.send_failed": {
+      "text": "could not be sent to the gateway",
+      "sourceHash": "b55ed7fdc9df35fa4765b12a1d2a4edfafcfce04a453604100eafe5416f66e9f",
+      "state": "english-fallback"
+    },
+    "install.radio_join.unobserved": {
+      "text": "sent, the gateway's answer could not be read",
+      "sourceHash": "c5967267c5d26c04f5fb1014b66cc56bce427f9f1eb6e23d38aad2a787e76086",
+      "state": "english-fallback"
+    },
+    "install.radio_join.waiting": {
+      "text": "sent, waiting for the gateway",
+      "sourceHash": "0d1e97057eb96c60b78c7c3f2db97b6a936564f5a778cf128111c34a604abdc1",
+      "state": "english-fallback"
     },
     "install.radio_state.contained": {
       "text": "häiriö rajattu",
