@@ -25,6 +25,7 @@
   var COMPONENT_STATUS = Object.freeze({"started":"install.component_status.started","busy":"install.component_status.busy","bad-component":"install.component_status.bad_component","bad-action":"install.component_status.bad_action","bad-version":"install.component_status.bad_version","uncomparable-version":"install.component_status.uncomparable_version","downgrade-refused":"install.component_status.downgrade_refused"});
   var APK_STATUS = Object.freeze({"started":"install.apk_status.started","busy":"install.apk_status.busy","stale-or-missing":"install.apk_status.stale_or_missing","disabled":"install.apk_status.disabled","no-root":"install.apk_status.no_root","panel-confirmation-unavailable":"install.apk.panel_confirmation","invalid-url":"install.apk_status.invalid_url","upload-busy":"install.apk_status.upload_busy","stopping":"install.apk_status.stopping","upload-staging-failed":"install.apk_status.upload_staging_failed","insufficient-storage":"install.apk_status.insufficient_storage","upload-too-large":"install.apk_status.upload_too_large","fetch-too-large":"install.apk_status.fetch_too_large","upload-timeout":"install.apk_status.upload_timeout","fetch-timeout":"install.apk_status.fetch_timeout","fetch-failed":"install.apk_status.fetch_failed","cancelled":"install.apk_status.cancelled","invalid-request":"install.apk_status.invalid_request","not-an-apk":"install.apk_status.not_an_apk"});
   var RESTORE_OUTCOME = Object.freeze({"succeeded":"install.restore_outcome.succeeded","partial":"install.restore_outcome.partial","failed":"install.restore_outcome.failed","skipped":"install.restore_outcome.skipped","rolled_back":"install.restore_outcome.rolled_back","rollback_failed":"install.restore_outcome.rollback_failed"});
+  var RADIO_JOIN = Object.freeze({"cancelled":"install.radio_join.cancelled","send_failed":"install.radio_join.send_failed","waiting":"install.radio_join.waiting","not_received":"install.radio_join.not_received","no_reply":"install.radio_join.no_reply","searching":"install.radio_join.searching","search_ended":"install.radio_join.search_ended","joined":"install.radio_join.joined","unobserved":"install.radio_join.unobserved"});
   var RADIO_STATE = Object.freeze({"off":"install.radio_state.off","starting":"install.radio_state.starting","healthy":"install.radio_state.healthy","degraded_unjoined":"install.radio_state.degraded_unjoined","degraded_high_cpu":"install.radio_state.degraded_high_cpu","runaway":"install.radio_state.runaway","contained":"install.radio_state.contained","containment_failed":"install.radio_state.containment_failed","unknown":"install.radio_state.unknown"});
   var CONFIG_IMPORT_STATUS = Object.freeze({"too-large":"install.config_import_status.too_large","timeout":"install.config_import_status.timeout","bad-bundle":"install.config_import_status.bad_bundle","wrong-kind-or-schema":"install.config_import_status.wrong_kind_or_schema","bad-expected-cfg":"install.config_import_status.bad_expected_cfg","rejected":"install.config_import_status.rejected","dry_run":"install.config_import_status.dry_run","no-op":"install.config_import_status.no_op","stale-preview":"install.config_import_status.stale_preview","error":"install.config_import_status.error","database-compatibility-refused":"install.config_import_status.database_compatibility_refused","applied":"install.config_import_status.applied","partial":"install.config_import_status.partial","restored":"install.config_import_status.restored"});
   var COMPONENT_LABEL = Object.freeze({paneld:'Panel Assistant',companion:'Home Assistant Companion',webview:'System WebView',apk:'APK'});
@@ -918,6 +919,27 @@
   // preview token but not the panel-side file. (Issue #96)
   apkProbePending();
 
+  // The last Request join on a stock 4.x gateway: when it was sent and what the gateway logged about it.
+  function showRadioJoin(join) {
+    var row = document.getElementById('radio-join-row'), cell = document.getElementById('radio-join');
+    if (!row || !cell) return;
+    if (!join || typeof join.outcome !== 'string') { row.style.display = 'none'; return; }
+    var at = Number(join.requested_at_ms), parts = [];
+    if (isFinite(at) && at > 0) parts.push(new Date(at).toLocaleTimeString(locale));
+    var outcome = closedToken(RADIO_JOIN, join.outcome);
+    if (join.outcome === 'searching' && typeof join.countdown === 'number') outcome += ' (' + join.countdown + ' s)';
+    if (join.outcome === 'joined' && typeof join.network === 'string') outcome += ' (' + join.network + ')';
+    parts.push(outcome);
+    cell.textContent = parts.join(' · ');
+    row.style.display = '';
+    // The gateway's answer arrives within seconds to minutes: follow it while the wait is still open.
+    if (join.outcome === 'waiting' || join.outcome === 'searching') {
+      setTimeout(function () {
+        api('radio').then(function (d) { if (d && d.present) showRadioJoin(d.last_join); }).catch(function () {});
+      }, 5000);
+    }
+  }
+
   // Radio card: show it only when this panel actually has an EFR32 radio gateway.
   var initialRadioLoad = api('radio').then(function (d) {
     if (!d || !d.present) return true;
@@ -925,6 +947,7 @@
         health = document.getElementById('radio-health');
     if (st) setPresented(st, d.presentations && d.presentations.status, d.status || '');
     if (health) health.textContent = closedToken(RADIO_STATE, d.state || 'unknown');
+    showRadioJoin(d.last_join);
     if (card) { card.style.display = ''; scheduleInstallColumnAlignment(); }
     return true;
   }).catch(function () { return false; });

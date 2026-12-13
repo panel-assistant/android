@@ -20,7 +20,8 @@ $apk
 $uninstall
 <div class="card" id="radiocard" data-layout-key="radio-firmware" style="display:none"><h2>${esc(strings.get("install.radio.title"))}</h2>
 <table><tr><th>${esc(strings.get("install.radio.efr32"))}</th><td id="radio-status">…</td></tr>
-<tr><th>${esc(strings.get("install.radio.gateway_health"))}</th><td id="radio-health">…</td></tr></table>
+<tr><th>${esc(strings.get("install.radio.gateway_health"))}</th><td id="radio-health">…</td></tr>
+<tr id="radio-join-row" style="display:none"><th>${esc(strings.get("install.radio.last_join"))}</th><td id="radio-join">…</td></tr></table>
 <p class="note">${esc(strings.get("install.radio.note_prefix"))} <a href="${localizedHref("configure#cfg-zigbee_join", strings)}">${esc(strings.get("install.radio.configure_join"))}</a>. <span class="muted">${esc(strings.get("install.radio.thread_planned"))}</span></p></div>
 <div class="card" data-layout-key="health-audit"><h2>${esc(strings.get("install.audit.title"))}</h2>
 <p class="note">${esc(strings.get("install.audit.description"))}</p>
