@@ -228,6 +228,8 @@ object BuiltinDashboard {
     // snap-back no longer blanks the dashboard with a full reload. Any page load that starts after the
     // request also satisfies it (recordLoadStart), so a cold start or rebuild never leaves it armed.
     @Volatile private var reloadRequested = false
+    /** Counts accepted reload requests, so a load satisfies only the requests it saw when it chose its page. */
+    @Volatile private var reloadRequests = 0L
 
     @Volatile private var reloadReason = ""
 
@@ -241,8 +243,12 @@ object BuiltinDashboard {
         rebuilds = 0
         rebuildWindowStart = 0L
         reloadRequested = true
+        reloadRequests += 1
         reloadReason = reason
     }
+
+    /** How many reload requests have been accepted so far; a caller choosing a page reads it first. */
+    fun reloadRequests(): Long = reloadRequests
 
     @Synchronized fun consumeReloadRequest(): Boolean = reloadRequested.also { reloadRequested = false }
 
@@ -319,11 +325,12 @@ object BuiltinDashboard {
 
     /** Record a page load STARTING. The first call since process start pins the cold-load origin. Main-thread.
      *  A starting load also satisfies any pending reload request (cold start, rebuild, watchdog);
-     *  handleNewIntent reads the request before its own load starts. */
-    @Synchronized fun recordLoadStart(nowMs: Long) {
+     *  handleNewIntent reads the request before its own load starts. A request accepted after the load chose its
+     *  page ([satisfiesReloadsUpTo] read before that choice) stays pending for its own relaunch. */
+    @Synchronized fun recordLoadStart(nowMs: Long, satisfiesReloadsUpTo: Long = reloadRequests) {
         if (firstLoadStartAt < 0) firstLoadStartAt = nowMs
         lastLoadStartAt = nowMs
-        consumeSupersededReload()
+        if (reloadRequests <= satisfiesReloadsUpTo) consumeSupersededReload()
     }
 
     /** Record the frontend reaching `connected`. The first connect since process start closes the cold

@@ -204,7 +204,11 @@ internal class DashboardRendererRig(
 }
 
 /** A WebView that records what the renderer asks of it. */
-internal class RecordingWebView(private val pageUrl: String?) : WebView(ContextWrapper(null)) {
+internal class RecordingWebView(
+    private val pageUrl: String?,
+    /** Answer each script at once, as a live page's JavaScript thread does, so work queued behind it runs. */
+    private val answerScripts: Boolean = false,
+) : WebView(ContextWrapper(null)) {
     val calls = mutableListOf<String>()
     override fun getUrl(): String? = pageUrl
     override fun loadUrl(url: String) { calls += "loadUrl $url" }
@@ -214,7 +218,10 @@ internal class RecordingWebView(private val pageUrl: String?) : WebView(ContextW
     override fun pauseTimers() { calls += "pauseTimers" }
     override fun resumeTimers() { calls += "resumeTimers" }
     override fun destroy() { calls += "destroy" }
-    override fun evaluateJavascript(script: String, resultCallback: ValueCallback<String>?) { calls += "evaluateJavascript" }
+    override fun evaluateJavascript(script: String, resultCallback: ValueCallback<String>?) {
+        calls += "evaluateJavascript"
+        if (answerScripts) resultCallback?.onReceiveValue(null)
+    }
     override fun loadDataWithBaseURL(baseUrl: String?, data: String, mimeType: String?, encoding: String?, historyUrl: String?) {
         calls += "loadData"
     }

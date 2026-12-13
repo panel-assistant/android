@@ -900,9 +900,13 @@ class DashboardActivity private constructor(
             rendererCreateHomePath?.takeIf { web == null }?.let { buildCompatibleAndLoad(config, it) }
             return
         }
+        // The reload first, then the navigation: a reload clears any navigation accepted before it, so a navigation
+        // taken after the reload was read is always the newer command. The load below satisfies only the reloads
+        // counted here; one accepted later keeps its own relaunch.
+        val observedReloads = BuiltinDashboard.reloadRequests()
+        val reload = BuiltinDashboard.consumeReloadRequest()
         val navTake = BuiltinDashboard.takeNavPath()
         val nav = navTake.path
-        val reload = BuiltinDashboard.consumeReloadRequest()
         val reloadReason = BuiltinDashboard.consumeReloadReason()
         if (reload) statusScreens.announceDeliberateRestart(reloadReason)
         val w = web
@@ -942,7 +946,7 @@ class DashboardActivity private constructor(
         // load — that store is what actually re-renders HA (see selectedThemeJs; force-dark alone is a
         // no-op on HA). The write must precede loadUrl: localStorage is synchronous and origin-scoped,
         // so the reloaded frontend boots straight into the new scheme.
-        applyDashboardForceDark(w)
+        applyDashboardForceDark(w, DashboardTheme.forcedDark(config.dashboardThemeEffective))
         val targetPath = nav ?: resolvedHomeDashboard(config)
             ?: return readmitForHomeDashboard(if (reload) "reload" else "relaunch")
         val url = ExternalAuthProtocol.dashboardUrl(config.haEffectiveUrl, targetPath)
@@ -968,7 +972,7 @@ class DashboardActivity private constructor(
             bridge.expectPageStart(url)
             w.loadUrl(url)
         }
-        pacer.loadStarted()
+        pacer.loadStarted(satisfiesReloadsUpTo = observedReloads)
     }
 
     /**
@@ -2446,11 +2450,13 @@ class DashboardActivity private constructor(
             if (!pacer.screenAwake) pacer.scheduleDarkSettle()
             return
         }
+        // A reload accepted after this page is chosen keeps its own relaunch.
+        val observedReloads = BuiltinDashboard.reloadRequests()
         val target = currentUrl(config, homePath)
         noteAppNavigationTarget(android.net.Uri.parse(target).path.orEmpty())
         bridge.expectPageStart(target)
         w.loadUrl(target)
-        pacer.loadStarted()
+        pacer.loadStarted(satisfiesReloadsUpTo = observedReloads)
         // buildAndLoad is reached from service-triggered singleTask intents and renderer recovery as
         // well as initial startup. Own dark settling here so no caller can leave a replacement WebView
         // running indefinitely behind a sleeping display while it waits for a connection callback.

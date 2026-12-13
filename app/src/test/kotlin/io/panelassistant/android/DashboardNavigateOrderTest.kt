@@ -62,6 +62,58 @@ internal class DashboardNavigateOrderTest : PanelRuntimeRig() {
         assertEquals(cases.map { it.name to it.loads }, outcomes)
     }
 
+    private data class LiveCase(val name: String, val first: List<Pair<String, String>>, val later: List<Pair<String, String>>, val loads: List<String>)
+
+    /**
+     * The same invariant with the dashboard page live: each relaunch the commands cause is delivered to the
+     * renderer's own intent handling, and the result is every `loadUrl` the page received. A reload accepted
+     * while an older load is being chosen keeps its own relaunch: the older load does not satisfy it.
+     */
+    @Test(timeout = 120_000)
+    fun aLivePageLoadsTheOutcomeOfTheNewestCommand() {
+        val navigateA = "navigate" to "/lovelace/a"
+        val reload = "reload" to "PRESS"
+        val cases = listOf(
+            LiveCase("a reload arrives while a navigation's load is chosen", first = listOf(reload, navigateA), later = listOf(reload),
+                loads = listOf("/lovelace/a", HOME)),
+            LiveCase("control: a reload after a navigation", first = listOf(navigateA, reload), later = emptyList(), loads = listOf(HOME)),
+            LiveCase("control: a navigation after a reload", first = listOf(reload, navigateA), later = emptyList(), loads = listOf("/lovelace/a")),
+        )
+        val outcomes = cases.map { case ->
+            val panel = rig()
+            panel.start()
+            try {
+                DashboardRendererRig().use { rig ->
+                    val page = RecordingWebView("${DashboardRendererRig.HA}$HOME", answerScripts = true)
+                    rig.show(page)
+                    rig.admitted(HOME.removePrefix("/"))
+                    rig.phase = RendererPhase.CONNECTED
+                    val paint = DashboardStatusScreens::class.java.getDeclaredField("paintReloadCard").apply { isAccessible = true }
+                    @Suppress("UNCHECKED_CAST")
+                    val painted = paint.get(rig.statusScreens) as (androidx.appcompat.app.AppCompatActivity, android.view.View?, String) -> android.view.View
+                    var later = case.later
+                    paint.set(rig.statusScreens, { a: androidx.appcompat.app.AppCompatActivity, v: android.view.View?, r: String ->
+                        val now = later; later = emptyList()
+                        for ((channel, payload) in now) submitNative(panel, channel, payload) // Home Assistant's later commands
+                        painted(a, v, r)
+                    })
+                    for ((channel, payload) in case.first) submitNative(panel, channel, payload)
+                    rig.relaunch(Intent()) // the first command's relaunch
+                    rig.phase = RendererPhase.CONNECTED // the chosen page connected
+                    rig.relaunch(Intent()) // the later command's relaunch
+                    case.name to page.calls.filter { it.startsWith("loadUrl ") }
+                        .map { "/" + it.removePrefix("loadUrl ${DashboardRendererRig.HA}/").substringBefore('?') }
+                }
+            } finally {
+                panel.close()
+                BuiltinDashboard.consumeReloadRequest()
+                BuiltinDashboard.consumeReloadReason()
+                BuiltinDashboard.navPath = null
+            }
+        }
+        assertEquals(cases.map { it.name to it.loads }, outcomes)
+    }
+
     private companion object {
         const val HOME = "/lovelace/home"
     }
