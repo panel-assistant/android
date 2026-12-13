@@ -75,6 +75,14 @@ class DashboardIdleReturnActivityTest {
         assertEquals("the idle return goes home again", 1L, ticks(1))
     }
 
+    @Test fun aPopupOpenedOnHomeAfterTheReturnIsReturnedFrom() {
+        ticks(1)
+        frontendLands()
+        rig.call("onPageHistory", "$HA/dashboard-nspanel/0#popup")
+        rig.show(RecordingWebView("$HA/dashboard-nspanel/0#popup"))
+        assertEquals("a popup the return did not open is cleared", 1L, ticks(1))
+    }
+
     /** The bridge hands the frontend's answer to a bus navigate to its host, success or not. */
     @Test fun theBridgeReportsANavigateAnswerToItsHost() {
         val answers = mutableListOf<Pair<String, Boolean>>()
