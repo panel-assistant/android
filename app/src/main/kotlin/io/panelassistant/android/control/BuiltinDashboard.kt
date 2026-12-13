@@ -189,12 +189,19 @@ object BuiltinDashboard {
     /** The dashboard path the renderer should show — set by a `navigate` command, then the
      *  renderer is (re)launched and reads this on load. Null = fall back to the configured home
      *  dashboard. Lets `navigate` drive the built-in WebView the way a deep link drives the Companion. */
-    @Volatile var navPath: String? = null
+    var navPath: String?
+        get() = pendingNavPath.get()
+        set(value) = pendingNavPath.set(value)
+    private val pendingNavPath = java.util.concurrent.atomic.AtomicReference<String?>(null)
 
     /** Consume-once read of [navPath]: a navigate is a one-shot target, not a standing state — without
      *  this, one navigate becomes the permanent reload target of every later crash rebuild and
-     *  interstitial recovery (which should return to the configured home instead). */
-    @Synchronized fun consumeNavPath(): String? = navPath.also { navPath = null }
+     *  interstitial recovery (which should return to the configured home instead). One atomic take, so a
+     *  navigation published by the command worker at the same moment is either taken or left, never lost. */
+    fun consumeNavPath(): String? = pendingNavPath.getAndSet(null)
+
+    /** Puts back a target a consumer took but cannot show yet, unless a newer navigation arrived since. */
+    fun restoreNavPath(path: String) { pendingNavPath.compareAndSet(null, path) }
 
     // A singleTask relaunch reaching the live renderer can mean two different things: "reload the page"
     // (an explicit reload command / changed credentials) or merely "come to the foreground" (the kiosk /

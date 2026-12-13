@@ -930,8 +930,9 @@ class DashboardActivity private constructor(
         consentToRetry("new load") // a deliberate reload/navigate (or a config change) is the retry consent
         if (w == null) {
             // No WebView to navigate: keep the target for the build in progress, which loads it (currentUrl),
-            // rather than drop it when that build is already under way.
-            nav?.let { BuiltinDashboard.navPath = it }
+            // rather than drop it when that build is already under way. A newer navigation that arrived
+            // since this one was taken stays in its place.
+            nav?.let(BuiltinDashboard::restoreNavPath)
             buildAndLoad(config)
             return
         }
