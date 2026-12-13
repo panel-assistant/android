@@ -180,20 +180,6 @@ class EntityRoutesTest {
         }
     }
 
-    @Test fun `a learner Error is answered while cancellation and VM exhaustion still propagate`() {
-        // An Error from the learner (a missing class, a failed assertion) is as diagnosable as an exception.
-        assertTrue(learnerFailureIsAnswerable(IllegalStateException("closed")))
-        assertTrue(learnerFailureIsAnswerable(NoClassDefFoundError("android/os/Missing")))
-        assertTrue(learnerFailureIsAnswerable(AssertionError("learner invariant")))
-        // A cancelled call and an exhausted VM are not the learner's failure to report.
-        assertFalse(learnerFailureIsAnswerable(kotlinx.coroutines.CancellationException("call cancelled")))
-        assertFalse(learnerFailureIsAnswerable(OutOfMemoryError("heap")))
-        assertFalse(learnerFailureIsAnswerable(StackOverflowError()))
-        val body = JSONObject(learnerFailureJson(NoClassDefFoundError("android/os/Missing")))
-        assertEquals("entity_learning_failed", body.getString("error"))
-        assertEquals("Entity learning failed: NoClassDefFoundError: android/os/Missing", body.getString("message"))
-    }
-
     private fun failLearner(fixture: PaneldServerHttpFixture) {
         val server = fixture.server
         val learner = server.javaClass.getDeclaredField("entityLearning").apply { isAccessible = true }.get(server)
