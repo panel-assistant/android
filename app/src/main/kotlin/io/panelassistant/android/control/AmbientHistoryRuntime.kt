@@ -116,8 +116,8 @@ internal class AmbientHistoryRuntime(
                     // the identity lock through it so configure() cannot make another partition
                     // current while this transaction still applies active-first retention.
                     store.seedAmbientHistory(samples, wallClockMs())
-                    val since = wallClockMs() / AMBIENT_MINUTE_MS - AMBIENT_RETENTION_MINUTES
-                    store.ambientHistory(expectedContextId, expectedSourceId, since)
+                    val nowMinute = wallClockMs() / AMBIENT_MINUTE_MS
+                    store.ambientHistory(expectedContextId, expectedSourceId, nowMinute - AMBIENT_RETENTION_MINUTES, nowMinute)
                 }
             }.onSuccess {
                 if (run == generation.get() && contextId == expectedContextId && sourceId == expectedSourceId) {
@@ -142,8 +142,9 @@ internal class AmbientHistoryRuntime(
         val run = generation.get()
         val contextSnapshot = contextId
         val sourceSnapshot = sourceId
-        val since = wallClockMs() / AMBIENT_MINUTE_MS - AMBIENT_RETENTION_MINUTES
-        runCatching { store.ambientHistory(contextSnapshot, sourceSnapshot, since) }
+        val nowMinute = wallClockMs() / AMBIENT_MINUTE_MS
+        // Stop at the current minute: rows a fast clock wrote stay hidden until the clock reaches them.
+        runCatching { store.ambientHistory(contextSnapshot, sourceSnapshot, nowMinute - AMBIENT_RETENTION_MINUTES, nowMinute) }
             .onSuccess {
                 if (run == generation.get() && contextSnapshot == contextId && sourceSnapshot == sourceId) cached = it
             }
