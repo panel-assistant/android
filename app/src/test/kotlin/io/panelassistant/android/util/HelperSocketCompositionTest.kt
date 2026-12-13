@@ -157,6 +157,18 @@ class HelperSocketCompositionTest {
         }
     }
 
+    @Test(timeout = 30_000)
+    fun noMainHelperListeningIsReportedAsUnreachableNotAsAFailedExchange() {
+        // The production client throws before sending anything when no admitted helper answers.
+        val absent = Files.createTempDirectory("hapaneld-absent").resolve("main.sock")
+        val diagnostics = io.panelassistant.android.panelassistant.LocalAdbLeaseDiagnostics(observer = {})
+        val ready = adbReady(absent, diagnostics)
+        assertEquals(false, ready.getBoolean("ready"), ready.toString())
+        assertEquals("helper_unreachable", diagnostics.custodyUnavailable())
+        assertTrue(diagnostics.summary().contains(" recovery_custody=helper_unreachable "), diagnostics.summary())
+        Files.deleteIfExists(absent.parent)
+    }
+
     @Test(timeout = 10_000)
     fun recoveryBootstrapRefusesTheHostFixtureBuildAndInvalidArgumentsBeforePublication() {
         // This host fixture advertises a fixed test build, not the app's expected embedded digest.

@@ -329,6 +329,9 @@ private data class HelperIdentityProbe(
 )
 
 /** Applies a bootstrap decision on the same connection that will receive the privileged operation. */
+/** No admitted main helper answered before anything was sent: nothing is indeterminate. */
+internal class HelperRecoveryUnavailable : IllegalStateException("main helper recovery unavailable")
+
 internal class IdentityAdmittingHelperClient(
     private val transport: HelperCommandTransport,
     private val nowNs: () -> Long = System::nanoTime,
@@ -498,7 +501,7 @@ internal class IdentityAdmittingHelperClient(
     }.getOrDefault(false)
 
     override fun adbRecoveryExchange(header: String, payload: ByteArray, timeoutMs: Int, submit: (() -> Unit) -> Boolean): ByteArray? {
-        val session = openAdbRecoverySession() ?: error("main helper recovery unavailable")
+        val session = openAdbRecoverySession() ?: throw HelperRecoveryUnavailable()
         // Exceptions after submission remain indeterminate to the caller: never retry or reopen.
         return session.use { it.adbRecoveryExchange(header, payload, timeoutMs, submit) }
     }

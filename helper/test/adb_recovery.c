@@ -24,6 +24,8 @@ char fixture_app_data[512], fixture_app_user_data[512];
 static char fixture_socket[64], fixture_main_socket[64];
 static void *fixture_lease_region;
 static void *fixture_mmap(void *address, size_t length, int protection, int flags, int file, off_t offset) {
+    /* The refusal-code slot is one pointer and stays a real private-to-the-lifecycle mapping. */
+    if (length == sizeof(void *)) return mmap(address, length, protection, flags, file, offset);
     (void)address; (void)length; (void)protection; (void)flags; (void)file; (void)offset;
     return fixture_lease_region; /* shared with the test so it can hold the actuator */
 }
@@ -1070,10 +1072,17 @@ static void retry_reason_follows_test(void) {
     pid_t incumbent = refusing_incumbent();
     pid_t lifecycle = launch_logged_lifecycle();
     CHECK(main_answers("STATUS\n", "UNAVAILABLE incumbent_refused", 3000), "first refusal is reported");
+    /* A client the socket worker has already accepted (within the 30 s idle bound). */
+    int held = connect_owner(); usleep(200000);
     pid_t holder = hold_custody_lock();
     kill(incumbent, SIGKILL); waitpid(incumbent, NULL, 0);
-    /* Each refused lock wait blocks the lifecycle parent for 6 s before the worker is replaced. */
+    /* Each refused lock wait blocks the lifecycle parent for 6 s before the code changes. */
     CHECK(main_answers("STATUS\n", "UNAVAILABLE custody_lock_held", 20000), "a changed refusal replaces the first one in STATUS");
+    char reply[160] = "";
+    read_deadline = now_ms() + 4000;
+    CHECK(held >= 0 && !write_all(held, "PING\n", 5) && !read_line(held, reply, sizeof reply) && !strcmp(reply, "OK"),
+          "a changed refusal keeps the socket worker's open clients");
+    if (held >= 0) close(held);
     kill(holder, SIGKILL); waitpid(holder, NULL, 0);
     CHECK(main_answers("STATUS\n", "READY 1 ", 9000), "custody follows once both obstacles clear");
     kill_lifecycle(&lifecycle);

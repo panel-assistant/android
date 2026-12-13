@@ -731,7 +731,8 @@ internal class RootLocalAdbEndpoint(
 
     override fun state(): LocalAdbState? {
         val (reason, state) = runCatching<Pair<String?, LocalAdbState?>> {
-            val input = exchange("STATUS") ?: return@runCatching "helper_unreachable" to null
+            val input = try { exchange("STATUS") } catch (_: io.panelassistant.android.util.HelperRecoveryUnavailable) { null }
+                ?: return@runCatching "helper_unreachable" to null
             val text = line(input)
             UNAVAILABLE.matchEntire(text)?.let { return@runCatching it.groupValues[1] to null }
             if (text == "ERR") return@runCatching "helper_refused" to null

@@ -1183,8 +1183,26 @@ static int custody_root(const char *path, long magic) {
 /* Why recovery custody is unavailable: one fixed code per refusal site, so STATUS and the
  * app's diagnostics can say which check refused (stderr is /dev/null on a panel). */
 static const char *unavailable_reason = "starting";
-static int refuse(const char *code) { unavailable_reason = code; return -1; }
-const char *adb_recovery_unavailable_reason(void) { return unavailable_reason; }
+/* The lifecycle forks its socket worker without exec, so a code (a string literal) has the same
+ * address in both; a shared slot lets a later retry's code reach the running worker without
+ * replacing it and dropping its clients. Without the slot the worker keeps the code it forked with. */
+static _Atomic(const char *) *shared_reason;
+static void share_reason(void) {
+    if (shared_reason) return;
+    void *slot = mmap(NULL, sizeof *shared_reason, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    if (slot == MAP_FAILED) return;
+    shared_reason = slot;
+    atomic_store(shared_reason, unavailable_reason);
+}
+static void set_reason(const char *code) {
+    share_reason();
+    unavailable_reason = code;
+    if (shared_reason) atomic_store(shared_reason, code);
+}
+static int refuse(const char *code) { set_reason(code); return -1; }
+const char *adb_recovery_unavailable_reason(void) {
+    return shared_reason ? atomic_load(shared_reason) : unavailable_reason;
+}
 static int custody_groups_refused(int result) {
     return refuse(result == -2 ? "cgroup_unknown_domain" : result == -3 ? "cgroup_absent" : "cgroup_unreadable");
 }
@@ -1289,7 +1307,7 @@ static int owner_init(int standalone) {
     recovery_log_identity();
     guardian = start_guardian(server);
     if (guardian < 0) { refuse("guardian_failed"); close(custody_lock); custody_lock = -1; close(server); return 1; }
-    unavailable_reason = "none";
+    set_reason("none");
     return 0;
 }
 
@@ -1458,7 +1476,7 @@ void cmd_adb_recovery(conn_ctx *ctx, const char *args) {
         /* No owner in this lifecycle: say which check refused it, on STATUS only. */
         if (ctx->request_len == 6 && !memcmp(ctx->request, "STATUS", 6)) {
             char reply[64];
-            int n = snprintf(reply, sizeof reply, "UNAVAILABLE %s\n", unavailable_reason);
+            int n = snprintf(reply, sizeof reply, "UNAVAILABLE %s\n", adb_recovery_unavailable_reason());
             if (n > 0 && (size_t)n < sizeof reply) { (void)write_all(ctx->fd, reply, (size_t)n); return; }
         }
         goto refused;
@@ -1517,6 +1535,7 @@ static int owner_channel_open(void) {
     return 0;
 }
 int adb_recovery_owner_init(void) {
+    share_reason(); /* before the first worker forks, whichever way init returns */
     if (owner_channel_open()) { refuse("channel_failed"); return -1; }
     int initialized = owner_init(0);
     if (initialized) {
