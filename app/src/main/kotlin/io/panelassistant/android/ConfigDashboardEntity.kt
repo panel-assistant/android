@@ -575,15 +575,21 @@ internal fun Config.stageDashboardEntityHaUrlChange(editor: SharedPreferences.Ed
     editor.remove("dashboard_entity_instance")
         .remove("dashboard_entity_instance_uuid")
         .putString("dashboard_entity_instance_origin", next)
-        // When this address was bound: only a scan completed after it can end the wait for identification.
-        .putLong(DASHBOARD_ENTITY_ORIGIN_BOUND_AT_KEY, System.currentTimeMillis())
+        // The destination's catalogue may hold a scan from an earlier visit; the learner forgets it before any
+        // scan at this binding can end the wait for identification. A counter, so a later save is never cleared.
+        .putLong(DASHBOARD_ENTITY_SCAN_RESET_PENDING_KEY, dashboardEntityScanResetPending + 1)
 }
 
-private const val DASHBOARD_ENTITY_ORIGIN_BOUND_AT_KEY = "dashboard_entity_instance_origin_bound_at"
+private const val DASHBOARD_ENTITY_SCAN_RESET_PENDING_KEY = "dashboard_entity_scan_reset_pending"
 
-/** When the current Home Assistant address was saved; 0 when unknown (before this was recorded, or restored). */
-internal val Config.dashboardEntityOriginBoundAt: Long
-    get() = prefs.getLong(DASHBOARD_ENTITY_ORIGIN_BOUND_AT_KEY, 0L)
+/** Nonzero while an address save's request to forget the destination's earlier scan is outstanding. */
+internal val Config.dashboardEntityScanResetPending: Long
+    get() = prefs.getLong(DASHBOARD_ENTITY_SCAN_RESET_PENDING_KEY, 0L)
+
+/** Settle the request read as [pending]; a save made since leaves its own request in place. */
+internal fun Config.clearDashboardEntityScanResetPending(pending: Long): Boolean = synchronized(CONFIG_LOCK) {
+    dashboardEntityScanResetPending != pending || applyBatch { edit { remove(DASHBOARD_ENTITY_SCAN_RESET_PENDING_KEY) } }
+}
 
 private const val DASHBOARD_ENTITY_DEFAULT_RESOLVER_VERSION_KEY =
     "dashboard_entity_default_resolver_version"

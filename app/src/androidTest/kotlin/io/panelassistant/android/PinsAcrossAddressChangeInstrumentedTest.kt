@@ -63,12 +63,17 @@ class PinsAcrossAddressChangeInstrumentedTest {
         )
     }
 
-    @Test fun aScanFromAnEarlierVisitDoesNotEndTheWait() = onServedPanel(SAVED) { config, port ->
+    @Test fun aScanFromAnEarlierVisitDoesNotEndTheWait() = earlierScanWaits(stamp = 100L)
+
+    /** The clock was set back since the earlier visit, so its scan carries a time after the address save. */
+    @Test fun aScanStampedAheadOfTheClockDoesNotEndTheWait() = earlierScanWaits(stamp = System.currentTimeMillis() + 86_400_000L)
+
+    /** The destination's catalogue holds a scan from an earlier visit, before the panel identified the instance there. */
+    private fun earlierScanWaits(stamp: Long) = onServedPanel(SAVED) { config, port ->
         val url = "http://localhost:$port"
         val legacy = EntityLearningProtocol.hash(EntityFilterProtocol.origin(url))
-        // The catalogue kept from an earlier visit to this address, before the panel identified the instance there.
         EntityCatalogStore(InstrumentationRegistry.getInstrumentation().targetContext).commitSync(
-            legacy, "/", emptyList(), emptyMap(), "{}", "fixture", emptySet(), emptyList(), "ok", 100L,
+            legacy, "/", emptyList(), emptyMap(), "{}", "fixture", emptySet(), emptyList(), "ok", stamp,
         )
         moveTo(config, url)
         val (code, text) = post(config, "/api/v1/dashboard/entities/override", JSON, pin("sensor.new").toString())

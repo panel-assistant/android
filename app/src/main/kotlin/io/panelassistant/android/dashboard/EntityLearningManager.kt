@@ -22,7 +22,8 @@ import io.panelassistant.android.adoptDashboardEntityInstance
 import io.panelassistant.android.clearDashboardEntityDefaultResolverRebootstrapPending
 import io.panelassistant.android.commitDashboardEntityEvidenceReset
 import io.panelassistant.android.dashboardEntityOverridesHiddenUntilIdentified
-import io.panelassistant.android.dashboardEntityOriginBoundAt
+import io.panelassistant.android.clearDashboardEntityScanResetPending
+import io.panelassistant.android.dashboardEntityScanResetPending
 import io.panelassistant.android.commitDashboardEntityLearningMode
 import io.panelassistant.android.commitDashboardEntityPromotionPolicy
 import io.panelassistant.android.commitDashboardEntitySubscription
@@ -202,6 +203,8 @@ class EntityLearningManager(
         // observations and ignored issues, which no rescan can reproduce.
         applyScopeNamespaceMigration()
         prepareCurrentTarget()
+        runCatching { forgetScanFromEarlierVisit() }
+            .onFailure { Log.w(TAG, "entity-learning earlier scan not forgotten: ${it.message}") }
         val resolverMigration = applyDefaultResolverMigration()
         refreshTargetDiagnostics()
         if (BuildConfig.ENTITY_FILTER_PROTOTYPE) {
@@ -348,6 +351,8 @@ class EntityLearningManager(
             invalidateEffects(cancelSync = true)
             runCatching { prepareCurrentTarget() }
                 .onFailure { Log.w(TAG, "entity-learning target preparation failed: ${it.message}") }
+            runCatching { forgetScanFromEarlierVisit() }
+                .onFailure { Log.w(TAG, "entity-learning earlier scan not forgotten: ${it.message}") }
             val resolverMigration = applyDefaultResolverMigration()
             refreshTargetDiagnostics()
             if (config.dashboardEntityLearningEnabled &&
@@ -1221,16 +1226,24 @@ class EntityLearningManager(
     /**
      * Saved pins and exclusions belong to the Home Assistant this panel last identified. After an address change they
      * stay hidden until the first completed scan at the new address identifies that instance again; an edit or a
-     * reset before then would replace them unseen, so it is refused until that scan. Only a scan completed after the
-     * address was saved counts: a catalogue kept from an earlier visit to the same address does not. A scan that
-     * completes without an identity ends the wait, so a panel that can never identify its Home Assistant is not
-     * locked out.
+     * reset before then would replace them unseen, so it is refused until that scan. Only a scan at this binding
+     * counts: the address save asks for the destination's earlier scan to be forgotten, and edits wait while that
+     * request is outstanding. A scan that completes without an identity ends the wait, so a panel that can never
+     * identify its Home Assistant is not locked out.
      */
     private fun requireSavedOverridesVisible() {
-        if (config.dashboardEntityOverridesHiddenUntilIdentified() &&
-            store.snapshot(instance(), dashboardPath()).lastSyncAt <= config.dashboardEntityOriginBoundAt) {
+        if (config.dashboardEntityOverridesHiddenUntilIdentified() && (config.dashboardEntityScanResetPending != 0L ||
+                store.snapshot(instance(), dashboardPath()).lastSyncAt == 0L)) {
             throw EntityEditAwaitingIdentification()
         }
+    }
+
+    /** Settle an address save's request: the destination's catalogue forgets a scan kept from an earlier visit. */
+    private fun forgetScanFromEarlierVisit() {
+        val pending = config.dashboardEntityScanResetPending
+        if (pending == 0L) return
+        store.forgetLastSync(instance(), dashboardPath())
+        config.clearDashboardEntityScanResetPending(pending)
     }
 
     /** Tester recovery/reset: discard derived dashboard evidence, never credentials or the HA catalog. */
