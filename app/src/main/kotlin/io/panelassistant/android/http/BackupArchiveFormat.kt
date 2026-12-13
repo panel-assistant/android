@@ -12,6 +12,7 @@ import io.panelassistant.android.haAuthSnapshot
 import io.panelassistant.android.managedHaRefreshFingerprint
 import io.panelassistant.android.persistence.ConfigVault
 import io.panelassistant.android.restoredSignIn
+import io.panelassistant.android.withStoredHaUrlSpelling
 import io.panelassistant.android.stableOwner
 import io.panelassistant.android.util.InstallPresentation
 import io.panelassistant.android.util.Json
@@ -205,7 +206,8 @@ internal fun RestoreConfigPlan.admitManagedSignIn(config: Config): RestoreConfig
 }
 
 internal fun RestoreConfigPlan.admitSignIn(config: Config, nowEpochSec: Long): RestoreConfigPlan {
-    val plan = admitManagedSignIn(config)
+    // Another spelling of the stored address is no server move, so the archive's sign-in is judged as for the same server.
+    val plan = copy(values = values.withStoredHaUrlSpelling(config.haAuthSnapshot().url)).admitManagedSignIn(config)
     val admitted = restoredSignIn(plan.values, config.haAuthSnapshot(), nowEpochSec)
     return if (admitted.size == plan.values.size) plan
     else plan.copy(values = admitted, warnings = plan.warnings + "the backup's sign-in had expired; the panel's own sign-in was kept")

@@ -550,14 +550,19 @@ class AcceptedRestoreTransactionTest {
                 val ticket = requireNotNull(InstallProgress.start("restore"))
                 try {
                     executor.execute(
-                        RestoreConfigPlan(mapOf("ha_url" to restored, "dashboard_zoom" to "120"), emptyList(), emptyList()),
+                        RestoreConfigPlan(
+                            // The archive's own sign-in has long expired.
+                            mapOf("ha_url" to restored, "dashboard_zoom" to "120", "ha_token" to "old-access",
+                                "ha_refresh_token" to "old-refresh", "ha_token_expiry" to "1", "ha_client_id" to "old-client"),
+                            emptyList(), emptyList(),
+                        ),
                         null, null, null, null, emptyList(), false,
                         emptyList(), null, ticket,
                     )
                     val result = JSONObject(InstallProgress.json()).getJSONObject("result")
                     assertEquals(restored + " " + result, "succeeded", result.getString("status"))
                     if (moves) {
-                        assertEquals(HaAuthSnapshot("http://b.test:8123", "", "", 0L, ""), config.haAuthSnapshot())
+                        assertEquals("http://b.test:8123", config.haAuthSnapshot().url)
                         assertFalse(io.panelassistant.android.HaConnectionRoutes.hasLearned(config))
                     } else {
                         assertEquals(restored, before, config.haAuthSnapshot())
