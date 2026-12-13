@@ -35,9 +35,18 @@ internal class HelperInstallTransaction(
                 refusal == null
             }
         }
-        val streamCommand = "${if (strictUpgrade) "INSTALLSTREAMUPGRADE" else "INSTALLSTREAM"} ${apk.length()}"
-        val streamed = if (submissionAllowed == null) daemon.sendFile(streamCommand, apk, timeoutMs)
-            else daemon.sendFile(streamCommand, apk, timeoutMs, submissionAllowed)
+        fun sendStream(verb: String): DaemonStreamResult {
+            val command = "$verb ${apk.length()}"
+            return if (submissionAllowed == null) daemon.sendFile(command, apk, timeoutMs)
+            else daemon.sendFile(command, apk, timeoutMs, submissionAllowed)
+        }
+        var streamed = sendStream(if (strictUpgrade) "INSTALLSTREAMUPGRADE" else "INSTALLSTREAM")
+        // A helper provisioned before 1.0 lacks the upgrade-only verb, and a panel without app root cannot
+        // replace it. An unsupported verb accepted no bytes; the caller's admission refuses a downgrade and
+        // runs again before this submission.
+        if (streamed == DaemonStreamResult.Unsupported && strictUpgrade && beforeSubmit != null) {
+            streamed = sendStream("INSTALLSTREAM")
+        }
         when (streamed) {
             is DaemonStreamResult.Reply -> {
                 apk.delete()
@@ -54,7 +63,8 @@ internal class HelperInstallTransaction(
             DaemonStreamResult.Unsupported -> Unit
         }
 
-        // Older helpers' verbs permit downgrades. Never negotiate down to them for a provider update.
+        // Without a caller admission a provider update never reaches a verb that permits downgrades,
+        // and the path-based verb is never used for one.
         if (strictUpgrade) {
             apk.delete()
             return InstallOutcome.Rejected("install refused: helper does not support upgrade-only installation")
