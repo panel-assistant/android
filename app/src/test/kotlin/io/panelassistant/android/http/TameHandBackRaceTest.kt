@@ -11,6 +11,10 @@ import io.panelassistant.android.persistence.SqliteStatePreferences
 import io.panelassistant.android.persistence.StateMutation
 import io.panelassistant.android.persistence.StateNamespacePersistence
 import io.panelassistant.android.persistence.commitWithDurableVisibility
+import io.ktor.client.request.post
+import io.ktor.http.HttpStatusCode
+import io.ktor.server.routing.routing
+import io.ktor.server.testing.testApplication
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -23,8 +27,9 @@ import org.junit.Test
  * disabled, whenever the pass was admitted: one already acting on the launcher finishes before the hand-back
  * reads anything, and one that starts during the hand-back sees the cleared selection.
  *
- * The real [TameReconcileAuthority], [TameDesiredStateReconciler] and [HandBackHomeController] over one fake
- * package, overlay and HOME backend, with the ownership markers in the real state store.
+ * The owner's hand-back request through the real route, [HandBackHomeController], [TameReconcileAuthority] and
+ * [TameDesiredStateReconciler] over one fake package, overlay and HOME backend, with the ownership markers in the
+ * real state store.
  */
 class TameHandBackRaceTest {
     private enum class Step { STOP, DISABLE, OVERLAY }
@@ -126,7 +131,24 @@ class TameHandBackRaceTest {
             previousHomeComponent = { LAUNCHER_HOME },
         )
         val result = AtomicReference<HandBackHomeController.Result>()
-        val handBackThread = Thread { result.set(handBack.handBack(setOf(LAUNCHER))) }
+        val status = AtomicReference<HttpStatusCode>()
+        // The owner's request, through the route Panel Assistant calls.
+        val handBackThread = Thread {
+            testApplication {
+                application {
+                    routing {
+                        handBackHomeRoutes(
+                            HandBackHomeRouteDependencies(
+                                profileKnownPackages = { setOf(LAUNCHER) },
+                                handBack = { known -> handBack.handBack(known).also(result::set) },
+                                recordTamed = { HandBackHomePolicy.RecordOutcome.UNKNOWN },
+                            ),
+                        )
+                    }
+                }
+                status.set(client.post("/api/v1/hand-back-home").status)
+            }
+        }
         try {
             when {
                 row.holdPassAt != null -> {
@@ -156,6 +178,7 @@ class TameHandBackRaceTest {
             authority.closeAndJoin(2_000)
             writer.shutdownNow()
         }
+        if (status.get() != HttpStatusCode.OK) return "the route answered ${status.get()}"
         val done = result.get() as? HandBackHomeController.Result.Done ?: return "hand-back answered ${result.get()}"
         val wrong = buildList {
             if (done.outcome.homeHandedTo != LAUNCHER) add("hand-back reported HOME to ${done.outcome.homeHandedTo}")
