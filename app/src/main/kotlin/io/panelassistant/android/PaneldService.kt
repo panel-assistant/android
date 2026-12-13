@@ -2322,6 +2322,7 @@ class PaneldService internal constructor(
                 }
             }
             controls.closeLedEffect(::closeOwner)
+            controls.closeTouchSound(::closeOwner)
             gestures.close(::closeOwnerResult, asyncTeardownDeadline)
             displayPower.closeWakeAndPower(::closeOwnerResult, asyncTeardownDeadline)
             closeOwner("performance reader") { io.panelassistant.android.http.PerfReader.stop() }

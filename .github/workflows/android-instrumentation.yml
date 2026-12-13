@@ -310,6 +310,13 @@ jobs:
             clear_app_data io.panelassistant.android;
             clear_app_data io.panelassistant.android.test;
             run_one "io.panelassistant.android.PinsAcrossAddressChangeInstrumentedTest#$method" "pins-address-$method" 120;
+            done;
+            for method in touchSoundTurnedOffAfterARestartPlaysNoClick aRestartWithTouchSoundOnLeavesOneClick controlTouchSoundTurnedOffWithoutARestart; do
+            adb shell am force-stop io.panelassistant.android;
+            adb shell am force-stop io.panelassistant.android.test;
+            clear_app_data io.panelassistant.android;
+            clear_app_data io.panelassistant.android.test;
+            run_one "io.panelassistant.android.TouchSoundAcrossServiceRestartInstrumentedTest#$method" "touch-sound-$method" 120;
             done'
 
       - name: Run all status surface cases on the smallest supported panel

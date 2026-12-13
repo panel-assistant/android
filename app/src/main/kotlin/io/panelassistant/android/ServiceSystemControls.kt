@@ -378,6 +378,10 @@ internal class ServiceSystemControls(
         closeOwner("watchdog") { watchdog.stop() }
     }
 
+    fun closeTouchSound(closeOwner: (String, () -> Unit) -> Unit) {
+        if (::touchSound.isInitialized) closeOwner("touch sound") { touchSound.close() }
+    }
+
     fun closeLedEffect(closeOwner: (String, () -> Unit) -> Unit) {
         closeOwner("LED effect") { ledEffect.close() }
     }

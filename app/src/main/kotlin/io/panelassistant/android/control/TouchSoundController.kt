@@ -175,16 +175,39 @@ class TouchSoundController(context: Context, clickGain: Float) {
                 ?.play(clickId, clickGain, clickGain, 1, 0, 1f)
         }
         if (touchSubscription == null) Log.w(TAG, "touch-click overlay unavailable")
+        else openClickSubscriptions.incrementAndGet()
     }
 
-    private fun disableOverlay() = main.post {
-        touchSubscription?.close()
+    private fun disableOverlay() = main.post { closeSubscription() }
+
+    /**
+     * Service teardown. The touch observer is process-wide and survives a same-process service restart, so the
+     * click this controller subscribed would otherwise keep playing after the successor turns touch sound off.
+     * The subscription stops dispatching at once; the pool is released on the main thread after it.
+     */
+    fun close() {
+        main.post {
+            closeSubscription()
+            pool?.release()
+            pool = null
+            clickId = 0
+            clickReady = false
+        }
+    }
+
+    private fun closeSubscription() {
+        val subscription = touchSubscription ?: return
         touchSubscription = null
+        subscription.close()
+        openClickSubscriptions.decrementAndGet()
     }
 
     companion object {
         private const val TAG = "ha-paneld/touchsound"
         private const val CLICK_FILE = "ha-paneld-touch-click-v1.wav"
+
+        /** Touch-click subscriptions open in this process, across controllers; device tests read it. */
+        internal val openClickSubscriptions = java.util.concurrent.atomic.AtomicInteger()
     }
 }
 
