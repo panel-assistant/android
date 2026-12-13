@@ -7,6 +7,7 @@ import io.panelassistant.android.dashboard.EntityCatalogStore
 import io.panelassistant.android.dashboard.HistoricalCatalogFixture
 import io.panelassistant.android.dashboard.ambientHistory
 import io.panelassistant.android.dashboard.recordAmbientHistory
+import io.panelassistant.android.dashboard.use
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
