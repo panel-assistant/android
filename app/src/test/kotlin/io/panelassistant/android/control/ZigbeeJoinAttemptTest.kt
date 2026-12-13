@@ -51,6 +51,7 @@ class ZigbeeJoinAttemptTest {
         private val log: (Int) -> String? = { "" },
         private val logSize: String? = "52473",
         private val publishes: Boolean = true,
+        private val onAvailability: () -> Unit = {},
     ) : RootShell {
         val commands = mutableListOf<String>()
         var logReads = 0
@@ -62,7 +63,7 @@ class ZigbeeJoinAttemptTest {
         override fun runOutputIsolatedBounded(cmd: String, maxBytes: Long, timeoutMs: Long): String? {
             commands += cmd
             return when {
-                "zigbee/system/availability" in cmd -> availability
+                "zigbee/system/availability" in cmd -> availability.also { onAvailability() }
                 cmd.startsWith("wc -c") -> logSize
                 "tail -c" in cmd -> log(logReads++)
                 else -> null
@@ -205,6 +206,42 @@ class ZigbeeJoinAttemptTest {
                     "join_received=true join_countdown=180 join_network=-",
             ),
         )
+    }
+
+    @Test fun anOffWhileTheGatewayIsReadCancelsTheSearch() {
+        var wanted = true
+        val root = ScriptedRoot(onAvailability = { wanted = false })
+        val controller = controller(root)
+        assertTrue(controller.join { wanted })
+        assertTrue(root.searches().isEmpty())
+        assertEquals(ZigbeeJoinOutcome.CANCELLED, controller.lastJoin!!.outcome)
+    }
+
+    @Test fun anOlderLookNeverOverwritesANewerRequest() {
+        val queued = mutableListOf<Runnable>()
+        lateinit var controller: ZigbeeController
+        var newer = false
+        // A second Request join begins while the first look's log read is blocked.
+        val root = ScriptedRoot(log = { if (!newer) { newer = true; controller.join() }; "$received\n$answered" })
+        controller = ZigbeeController(fakeProfile(zigbeeGatewayDir = dir), root, Gateway(), JoinTestClock(), { queued += it })
+        assertTrue(controller.join())
+        queued.removeAt(0).run()
+        assertEquals(2, root.searches().size)
+        assertEquals(ZigbeeJoinOutcome.WAITING, controller.lastJoin!!.outcome)
+        queued.single().run()
+        assertEquals(ZigbeeJoinOutcome.SEARCH_ENDED, controller.lastJoin!!.outcome)
+    }
+
+    @Test fun failedLogReadsLeaveTheAnswerUnknown() {
+        val unread = controller(ScriptedRoot(log = { null }))
+        assertTrue(unread.join())
+        assertEquals(ZigbeeJoinOutcome.UNOBSERVED, unread.lastJoin!!.outcome)
+        assertNull(unread.lastJoin!!.received)
+        // The request was seen, then every read failed until the wait ended: unknown, never no_reply.
+        val partly = controller(ScriptedRoot(log = { if (it == 0) received else null }))
+        assertTrue(partly.join())
+        assertEquals(ZigbeeJoinOutcome.UNOBSERVED, partly.lastJoin!!.outcome)
+        assertEquals(true, partly.lastJoin!!.received)
     }
 
     @Test fun aDiagnosticsDumpBuiltBeforeTheJoinCarriesTheCurrentZigbeeLine() {

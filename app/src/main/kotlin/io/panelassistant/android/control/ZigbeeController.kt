@@ -77,6 +77,21 @@ class ZigbeeController(
     @Volatile var lastJoin: ZigbeeJoinAttempt? = null
         private set
 
+    /** Each Request join's generation; only the newest one writes [lastJoin], checked and written under [joinLock]. */
+    private val joinLock = Any()
+    private var joinGeneration = 0L
+
+    private fun newJoin(): Long = synchronized(joinLock) { ++joinGeneration }
+
+    private fun isNewest(generation: Long): Boolean = synchronized(joinLock) { generation == joinGeneration }
+
+    /** Record [attempt] unless a newer Request join has begun since [generation] did. */
+    private fun record(generation: Long, attempt: ZigbeeJoinAttempt): Boolean = synchronized(joinLock) {
+        if (generation != joinGeneration) return false
+        lastJoin = attempt
+        true
+    }
+
     /** One bounded, complete helper observation. Direct su readiness does not gate the helper. */
     internal fun observe(includeRole: Boolean): ZigbeeObservation = when (val read = stateRead()) {
         is HelperZigbeeStateRead.Unavailable -> UNKNOWN_OBSERVATION.copy(unavailableReason = read.reason)
@@ -146,9 +161,10 @@ class ZigbeeController(
      */
     private fun search(dir: String, stillWanted: () -> Boolean): Boolean {
         val requestedAt = clock.wallMs()
+        val generation = newJoin()
         if (!stillWanted()) {
             Log.i(TAG, "zigbee join: cancelled before the search (router off or app stopping)")
-            lastJoin = ZigbeeJoinAttempt(requestedAt, ZigbeeJoinOutcome.CANCELLED)
+            record(generation, ZigbeeJoinAttempt(requestedAt, ZigbeeJoinOutcome.CANCELLED))
             return true
         }
         // Whether the gateway had started: its retained availability on the broker run.sh restarts.
@@ -156,11 +172,17 @@ class ZigbeeController(
             ?.contains(AVAILABILITY_ONLINE)
         val offset = root.runOutputIsolatedBounded("wc -c < $GATEWAY_LOG; true", READ_MAX_BYTES, READ_TIMEOUT_MS)
             ?.trim()?.toLongOrNull()
+        // Both reads block; an OFF, a stop or a newer runtime during them still cancels the search.
+        if (!stillWanted()) {
+            Log.i(TAG, "zigbee join: cancelled before the search (router off or app stopping)")
+            record(generation, ZigbeeJoinAttempt(requestedAt, ZigbeeJoinOutcome.CANCELLED, ready))
+            return true
+        }
         // The single attempt never replays the publish after an ambiguous completion, as run() may.
         val sent = root.runSingleAttempt(searchCommand(dir, requestedAt))
         if (!sent) {
             Log.w(TAG, "zigbee join: search publish failed")
-            lastJoin = ZigbeeJoinAttempt(requestedAt, ZigbeeJoinOutcome.SEND_FAILED, ready)
+            record(generation, ZigbeeJoinAttempt(requestedAt, ZigbeeJoinOutcome.SEND_FAILED, ready))
             return false
         }
         Log.i(TAG, "zigbee join: search sent reqSequence=$requestedAt gateway_started=${ready ?: "unknown"}")
@@ -169,8 +191,8 @@ class ZigbeeController(
             if (offset == null) ZigbeeJoinOutcome.UNOBSERVED else ZigbeeJoinOutcome.WAITING,
             ready,
         )
-        lastJoin = attempt
-        if (offset != null) observeLater(Runnable { observe(attempt, offset, stillWanted) })
+        if (!record(generation, attempt)) return true
+        if (offset != null) observeLater(Runnable { observe(attempt, generation, offset, stillWanted) })
         return true
     }
 
@@ -179,23 +201,30 @@ class ZigbeeController(
      * a joined network until the gateway's countdown ends. The gateway announces no end to a search, so a
      * countdown that runs out without a network is the search ending. An OFF or an app stop ends the look.
      */
-    private fun observe(attempt: ZigbeeJoinAttempt, offset: Long, stillWanted: () -> Boolean) {
+    private fun observe(attempt: ZigbeeJoinAttempt, generation: Long, offset: Long, stillWanted: () -> Boolean) {
         // A newer Request join replaces this one's record; this look then ends without writing.
-        fun current() = lastJoin?.requestedAtMs == attempt.requestedAtMs
         val start = clock.nowMs()
         var reading = ZigbeeJoinLog.Reading(false, null, null, null)
         var deadline = start + REPLY_WAIT_MS
         var searching = false
         var expired = false
-        while (current() && stillWanted()) {
+        // A failed log read proves nothing: only a read that succeeded can say the gateway did not answer.
+        var anyRead = false
+        var lastReadOk = false
+        while (isNewest(generation) && stillWanted()) {
             val text = root.runOutputIsolatedBounded(logSince(offset), LOG_MAX_BYTES, READ_TIMEOUT_MS)
-            if (text != null) reading = ZigbeeJoinLog.read(text, attempt.requestedAtMs)
+            lastReadOk = text != null
+            if (text != null) {
+                anyRead = true
+                reading = ZigbeeJoinLog.read(text, attempt.requestedAtMs)
+            }
             if (reading.network != null || reading.pairing == false) break
             if (reading.pairing == true && !searching) {
                 searching = true
                 val window = (reading.countdown?.toLong()?.times(1000L) ?: SEARCH_WAIT_MS).coerceAtMost(SEARCH_WAIT_MS)
                 deadline = clock.nowMs() + window
-                lastJoin = attempt.copy(outcome = ZigbeeJoinOutcome.SEARCHING, received = true, countdown = reading.countdown)
+                val answered = attempt.copy(outcome = ZigbeeJoinOutcome.SEARCHING, received = true, countdown = reading.countdown)
+                if (!record(generation, answered)) return
                 Log.i(TAG, "zigbee join: gateway searching countdown=${reading.countdown ?: "-"}")
             }
             if (clock.nowMs() >= deadline) { expired = true; break }
@@ -206,18 +235,15 @@ class ZigbeeController(
             // Answered false, its countdown ran out, or the router was turned off while it searched.
             reading.pairing != null -> ZigbeeJoinOutcome.SEARCH_ENDED
             !expired -> ZigbeeJoinOutcome.UNOBSERVED // the look stopped early: router off or app stopping
+            !lastReadOk -> ZigbeeJoinOutcome.UNOBSERVED // the log could not be read at the end of the wait
             reading.received -> ZigbeeJoinOutcome.NO_REPLY
             else -> ZigbeeJoinOutcome.NOT_RECEIVED
         }
-        if (!current()) return
-        lastJoin = attempt.copy(
-            outcome = outcome,
-            received = reading.received || reading.pairing != null,
-            countdown = reading.countdown,
-            network = reading.network,
-        )
+        val received = if (anyRead) reading.received || reading.pairing != null else null
+        val closed = attempt.copy(outcome = outcome, received = received, countdown = reading.countdown, network = reading.network)
+        if (!record(generation, closed)) return
         Log.i(TAG, "zigbee join: ${outcome.wireValue} after ${clock.nowMs() - start}ms " +
-            "received=${lastJoin?.received} countdown=${reading.countdown ?: "-"} network=${reading.network ?: "-"}")
+            "received=${received ?: "unknown"} countdown=${reading.countdown ?: "-"} network=${reading.network ?: "-"}")
     }
 
     /**
