@@ -642,6 +642,8 @@ internal class PanelCommandDispatcher(
         if (on) onZigbeeExplicitRetry()
         synchronized(zigbeeIntentLock) {
             config.setZigbeeRouterEnabled(on) // persist desired state so it survives a reboot (boot-restore)
+            // A saved OFF ends any open join look now: a later ON can coalesce it away before it is actuated.
+            if (!on) zigbee.endJoinLook()
             admitZigbee(ZigbeeWant(on))
         }
     }
