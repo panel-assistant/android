@@ -73,6 +73,7 @@ class DashboardRendererHomeDashboardTest {
         val pendingCorrection = rig.get("provisionalHomeDashboardEpoch")
         rig.config.edit { putInt("dashboard_idle_return_min", 1) }
         rig.set("idleUnresolvedNotice", DashboardIdleReturnPolicy.UnresolvedNotice())
+        rig.set("idleReturnEpisode", DashboardIdleReturnPolicy.ReturnEpisode())
         rig.set("lastTouchAt", -10 * 60_000L)
 
         rig.call("onIdleCheck")
