@@ -63,9 +63,11 @@ class AmbientHistoryAcrossWrongClockTest {
                 }
                 assertTrue("$name: the runtime did not finish its write", runtime.closeAndJoin(10_000L))
             }
-            name to original.count { (partition, minutes) -> !stored(partition).containsAll(minutes) }
+            // The written minute proves the writer ran, so the kept history is not a write that never happened.
+            val written = wrong / AMBIENT_MINUTE_MS in stored(CONTEXT to if (writer == Writer.FLUSH) PANEL else HA)
+            Triple(name, original.count { (partition, minutes) -> !stored(partition).containsAll(minutes) }, written)
         }
-        assertEquals(rows.map { it.first to 0 }, lost)
+        assertEquals(rows.map { Triple(it.first, 0, true) }, lost)
     }
 
     @Test fun rowsAFastClockWroteStayHiddenAfterTheClockIsCorrected() {
@@ -87,16 +89,55 @@ class AmbientHistoryAcrossWrongClockTest {
         assertEquals(original.getValue(CONTEXT to PANEL).sorted(), read)
     }
 
+    /**
+     * One live runtime, as the controller holds it, while its wall clock moves under it: the history it hands
+     * the controller and the chart never shows a minute ahead of the clock, and a start on an old date gets the
+     * week back once the clock recovers, without waiting for a write.
+     */
+    @Test fun aLiveRuntimeFollowsTheClockInBothDirections() {
+        val outcomes = listOf("starts on an old date, recovers", "steps back two days", "a fast clock is corrected").map { name ->
+            cleanBefore()
+            val original = populate().getValue(CONTEXT to PANEL).sorted()
+            val clock = java.util.concurrent.atomic.AtomicLong(now)
+            val (from, marker) = when (name) {
+                "starts on an old date, recovers" -> {
+                    // A minute the old date can read, so the test knows the runtime's first read happened then.
+                    val old = (now - 30L * DAY_MS) / AMBIENT_MINUTE_MS - 1L
+                    insert(CONTEXT, PANEL, old)
+                    now - 30L * DAY_MS to old
+                }
+                "a fast clock is corrected" -> {
+                    val ahead = now + DAY_MS
+                    runtime({ ahead }).also { runtime ->
+                        runtime.configure(CONTEXT, PANEL)
+                        runtime.record(ahead, 900.0, 1_000L, baselineEligible = true)
+                        assertTrue(runtime.closeAndJoin(10_000L))
+                    }
+                    ahead to ahead / AMBIENT_MINUTE_MS
+                }
+                else -> now to original.last()
+            }
+            clock.set(from)
+            val live = runtime(clock::get)
+            try {
+                live.configure(CONTEXT, PANEL)
+                awaitHistory(live) { marker in it }
+                val to = if (name == "steps back two days") now - 2L * DAY_MS else now
+                clock.set(to)
+                val toMinute = to / AMBIENT_MINUTE_MS
+                val atOnce = live.history().map { it.key.minute }
+                val settled = awaitHistory(live) { minutes -> minutes == original.filter { it <= toMinute } }
+                Triple(name, atOnce.none { it > toMinute }, settled == original.filter { it <= toMinute })
+            } finally { live.closeAndJoin(10_000L) }
+        }
+        assertEquals(outcomes.map { Triple(it.first, true, true) }, outcomes)
+    }
+
     /** Control: a write at the right time still removes a minute older than the seven-day window. */
     @Test fun aWriteAtTheRightTimeStillExpiresMinutesOlderThanSevenDays() {
         val original = populate()
         val expired = nowMinute - AMBIENT_RETENTION_MINUTES - 60L
-        EntityCatalogStore(context).use { store ->
-            store.writableDatabase.execSQL(
-                "INSERT INTO ambient_lux_minute(context_id,source_id,minute,min_lux,max_lux,last_lux) VALUES(?,?,?,1,1,1)",
-                arrayOf<Any?>(CONTEXT, PANEL, expired),
-            )
-        }
+        insert(CONTEXT, PANEL, expired)
         assertTrue(expired in stored(CONTEXT to PANEL))
         runtime({ now }).also { runtime ->
             runtime.configure(CONTEXT, PANEL)
@@ -106,6 +147,25 @@ class AmbientHistoryAcrossWrongClockTest {
         val panel = stored(CONTEXT to PANEL)
         assertTrue("an expired minute survived", expired !in panel)
         assertTrue(panel.containsAll(original.getValue(CONTEXT to PANEL)))
+    }
+
+    /** A row the window filters would refuse, written straight to the catalogue. */
+    private fun insert(contextId: String, sourceId: String, minute: Long) = EntityCatalogStore(context).use { store ->
+        store.writableDatabase.execSQL(
+            "INSERT INTO ambient_lux_minute(context_id,source_id,minute,min_lux,max_lux,last_lux) VALUES(?,?,?,1,1,1)",
+            arrayOf<Any?>(contextId, sourceId, minute),
+        )
+    }
+
+    /** Polls the runtime's history until [settled] holds, for up to ten seconds, and returns its minutes. */
+    private fun awaitHistory(runtime: AmbientHistoryRuntime, settled: (List<Long>) -> Boolean): List<Long> {
+        val deadline = android.os.SystemClock.uptimeMillis() + 10_000L
+        var minutes = runtime.history().map { it.key.minute }
+        while (!settled(minutes) && android.os.SystemClock.uptimeMillis() < deadline) {
+            android.os.SystemClock.sleep(50L)
+            minutes = runtime.history().map { it.key.minute }
+        }
+        return minutes
     }
 
     /** The runtime owns and closes its store, as the controller's does. */
