@@ -22,6 +22,7 @@ import io.panelassistant.android.adoptDashboardEntityInstance
 import io.panelassistant.android.clearDashboardEntityDefaultResolverRebootstrapPending
 import io.panelassistant.android.commitDashboardEntityEvidenceReset
 import io.panelassistant.android.dashboardEntityOverridesHiddenUntilIdentified
+import io.panelassistant.android.dashboardEntityOriginBoundAt
 import io.panelassistant.android.commitDashboardEntityLearningMode
 import io.panelassistant.android.commitDashboardEntityPromotionPolicy
 import io.panelassistant.android.commitDashboardEntitySubscription
@@ -1220,12 +1221,16 @@ class EntityLearningManager(
     /**
      * Saved pins and exclusions belong to the Home Assistant this panel last identified. After an address change they
      * stay hidden until the first completed scan at the new address identifies that instance again; an edit or a
-     * reset before then would replace them unseen, so it is refused until that scan. A scan that completes without
-     * an identity ends the wait, so a panel that can never identify its Home Assistant is not locked out.
+     * reset before then would replace them unseen, so it is refused until that scan. Only a scan completed after the
+     * address was saved counts: a catalogue kept from an earlier visit to the same address does not. A scan that
+     * completes without an identity ends the wait, so a panel that can never identify its Home Assistant is not
+     * locked out.
      */
     private fun requireSavedOverridesVisible() {
         if (config.dashboardEntityOverridesHiddenUntilIdentified() &&
-            store.snapshot(instance(), dashboardPath()).lastSyncAt == 0L) throw EntityEditAwaitingIdentification()
+            store.snapshot(instance(), dashboardPath()).lastSyncAt <= config.dashboardEntityOriginBoundAt) {
+            throw EntityEditAwaitingIdentification()
+        }
     }
 
     /** Tester recovery/reset: discard derived dashboard evidence, never credentials or the HA catalog. */

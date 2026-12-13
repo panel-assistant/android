@@ -63,6 +63,19 @@ class PinsAcrossAddressChangeInstrumentedTest {
         )
     }
 
+    @Test fun aScanFromAnEarlierVisitDoesNotEndTheWait() = onServedPanel(SAVED) { config, port ->
+        val url = "http://localhost:$port"
+        val legacy = EntityLearningProtocol.hash(EntityFilterProtocol.origin(url))
+        // The catalogue kept from an earlier visit to this address, before the panel identified the instance there.
+        EntityCatalogStore(InstrumentationRegistry.getInstrumentation().targetContext).commitSync(
+            legacy, "/", emptyList(), emptyMap(), "{}", "fixture", emptySet(), emptyList(), "ok", 100L,
+        )
+        moveTo(config, url)
+        val (code, text) = post(config, "/api/v1/dashboard/entities/override", JSON, pin("sensor.new").toString())
+        assertTrue("the edit waits for identification: ($code, $text)", code == 409 && "confirms which Home Assistant" in text)
+        assertEquals("nothing was written: $SAVED; owner $STABLE", savedRow(config))
+    }
+
     @Test fun aCompletedScanWithoutAnIdentityEndsTheWait() = onServedPanel(SAVED) { config, port ->
         val legacy = moveTo(config, "http://localhost:$port")
         EntityCatalogStore(InstrumentationRegistry.getInstrumentation().targetContext).commitSync(

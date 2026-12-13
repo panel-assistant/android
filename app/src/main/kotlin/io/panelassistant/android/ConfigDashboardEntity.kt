@@ -575,7 +575,15 @@ internal fun Config.stageDashboardEntityHaUrlChange(editor: SharedPreferences.Ed
     editor.remove("dashboard_entity_instance")
         .remove("dashboard_entity_instance_uuid")
         .putString("dashboard_entity_instance_origin", next)
+        // When this address was bound: only a scan completed after it can end the wait for identification.
+        .putLong(DASHBOARD_ENTITY_ORIGIN_BOUND_AT_KEY, System.currentTimeMillis())
 }
+
+private const val DASHBOARD_ENTITY_ORIGIN_BOUND_AT_KEY = "dashboard_entity_instance_origin_bound_at"
+
+/** When the current Home Assistant address was saved; 0 when unknown (before this was recorded, or restored). */
+internal val Config.dashboardEntityOriginBoundAt: Long
+    get() = prefs.getLong(DASHBOARD_ENTITY_ORIGIN_BOUND_AT_KEY, 0L)
 
 private const val DASHBOARD_ENTITY_DEFAULT_RESOLVER_VERSION_KEY =
     "dashboard_entity_default_resolver_version"
