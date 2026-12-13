@@ -9,7 +9,9 @@
 // `outcome` is applied, superseded, pending_approval, refused or failed; a non-applied answer carries a
 // section 11 `code`, and `result` always carries the body the route returns today (an error body too).
 // A request that never reached the panel (network down, socket closed) rejects instead of resolving.
-// `onValue(value, state, first)` receives the family's body with state "known", or null with "unavailable";
+// `onValue(value, state, first, answered)` receives the family's body with state "known", or null with
+// "unavailable"; `answered` marks an unavailable family the panel itself reported (a read it answered with a
+// failure), as against one it could not be reached for, where a page's own request would only reopen the door;
 // `first` marks the first known value after the subscription was (re)opened.
 //
 // Two implementations behind it:
@@ -287,6 +289,8 @@
     var settings = {}; settings[channel] = value;
     return this.request("settings", settings);
   };
+  // The last delivery of an HTTP poll that failed, by kind: distinct objects, so no family's text can match.
+  var ANSWERED = {}, UNREACHED = {};
   HttpTransport.prototype.start = function (sub) {
     var self = this, family = FAMILIES[sub.family];
     // An append family (logs) streams only over the frame protocol; plain HTTP has no route for it.
@@ -310,10 +314,13 @@
         if (sub.stopped || sub.generation !== generation || text === last) return;
         last = text;
         sub.onValue(value, "known");
-      }, function () {
-        if (sub.stopped || sub.generation !== generation || last === "") return;
-        last = "";
-        sub.onValue(null, "unavailable");
+      }, function (failure) {
+        // A failure the panel answered is told apart from one where it could not be reached, so an answer
+        // after an outage is still delivered; a repeat of the same kind is not.
+        var kind = failure && failure.outcome ? ANSWERED : UNREACHED;
+        if (sub.stopped || sub.generation !== generation || last === kind) return;
+        last = kind;
+        sub.onValue(null, "unavailable", kind === ANSWERED);
       }).then(function () {
         if (!sub.stopped && sub.generation === generation) sub.timer = setTimeout(poll, family.floor);
       });
@@ -375,7 +382,7 @@
         if (!sub || sub.stopped) return;
         message.observations.forEach(function (observation) {
           if (observation.state === "known") sub.onValue(observation.value, "known");
-          else sub.onValue(null, "unavailable");
+          else sub.onValue(null, "unavailable", true);
         });
         return;
       }
@@ -678,10 +685,10 @@
     var sub = { family: family, args: args || {}, stopped: true, closed: false, fresh: false };
     // The first known value after the panel (re)opened the subscription is flagged: an append family's first
     // update is its backlog, which replaces what an earlier opening delivered.
-    sub.onValue = function (value, state) {
+    sub.onValue = function (value, state, answered) {
       var first = sub.fresh && state === "known";
       if (first) sub.fresh = false;
-      onValue(value, state, first);
+      onValue(value, state, first, state !== "known" && !!answered);
     };
     subscriptions.push(sub);
     if (!hidden()) transport().start(sub);

@@ -1,5 +1,6 @@
 package io.panelassistant.android.control
 
+import io.panelassistant.android.device.profile.BundledProfileFixtures
 import io.panelassistant.android.platform.Daemon
 import io.panelassistant.android.platform.HelperGpioState
 import io.panelassistant.android.platform.HelperRelayClass
@@ -52,6 +53,49 @@ class RelayControllerTest {
         first.delete(); first.mkdir(); assertFalse(relay.set(1, false)); assertNull(relay.read(1))
         assertTrue(root.ran.isEmpty()); assertTrue(root.outputRan.isEmpty()); assertEquals(0, root.availabilityChecks)
         assertTrue(wire.bytes.isEmpty())
+    }
+
+    // [openDenied] keeps every access check passing but sends the open to a directory, which the kernel
+    // refuses for writing even as root: the kernfs case where the mode allows access and open() fails.
+    private fun legacyShelly(wire: ZigbeeReadFixture, root: RootShell, openDenied: Boolean = false): RelayController =
+        RelayController(BundledProfileFixtures.bundledById.getValue("shelly-wall-display").profile(), root, wire.client, relayFile = { path ->
+            object : File(sysfs.root, path.removePrefix("/sys/devices/platform/")) {
+                override fun toPath(): java.nio.file.Path = if (openDenied) sysfs.root.toPath() else super.toPath()
+            }
+        })
+
+    @Test fun legacyShellyProfileDrivesOneRelayThroughTheAppWritableRedEnableNodeOnly() {
+        val leds = sysfs.newFolder("leds")
+        val red = File(leds, "red_enable").apply { writeText("0\n") }
+        val others = listOf("green_enable", "gpio3_enable", "gpio4_enable", "gpio5_enable").map { File(leds, it).apply { writeText("0\n") } }
+        val wire = wire().apply { missing = true }; val root = FakeRootShell(available = false)
+        val relay = legacyShelly(wire, root)
+        assertEquals(1, relay.count())
+        assertEquals("0\n", red.readText())
+        assertEquals(false, relay.read(1))
+        assertTrue(relay.set(1, true)); assertEquals("1\n", red.readText()); assertEquals(true, relay.read(1))
+        assertTrue(relay.set(1, false)); assertEquals("0\n", red.readText())
+        assertFalse(relay.set(2, true)); assertNull(relay.read(2))
+        others.forEach { assertEquals("0\n", it.readText()) }
+        assertTrue(root.ran.isEmpty()); assertTrue(wire.bytes.isEmpty())
+
+        // A read-back other than 0/1 still offers the relay, with its state unknown rather than OFF.
+        red.writeText("enabled\n")
+        assertEquals(1, legacyShelly(wire().apply { missing = true }, FakeRootShell(available = false)).count())
+        assertNull(relay.read(1))
+
+        // Access checks pass but the app's write open is refused: no relay, and neither the helper nor root is asked.
+        red.writeText("0\n")
+        val lockedWire = wire(); val lockedRoot = FakeRootShell()
+        val locked = legacyShelly(lockedWire, lockedRoot, openDenied = true)
+        assertTrue(File(leds, "red_enable").canWrite())
+        assertEquals(0, locked.count()); assertFalse(locked.set(1, true)); assertNull(locked.read(1))
+        assertEquals("0\n", red.readText()); assertTrue(lockedRoot.ran.isEmpty()); assertTrue(lockedWire.bytes.isEmpty())
+
+        // A legacy model without the node offers none, and a write after the node vanished never creates it.
+        red.delete()
+        assertEquals(0, legacyShelly(wire().apply { missing = true }, FakeRootShell(available = false)).count())
+        assertFalse(relay.set(1, true)); assertFalse(red.exists())
     }
 
     @Test fun declaredRelayCountHidesNodesAboveIt() {

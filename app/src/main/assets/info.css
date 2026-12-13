@@ -194,8 +194,8 @@ canvas{width:100%;display:block;background:var(--chart-bg);border:1px solid var(
 #noisyentities th:first-child,#noisyentities td:first-child{width:auto}
 #noisyentities .num{white-space:nowrap}
 /* In rem, so the nowrap phone headers still fit under a larger browser text size. */
-#noisyentities .rate{width:4.25rem}
-#noisyentities .payload{width:4.875rem}
+#noisyentities .rate{width:4.75rem}
+#noisyentities .payload{width:5.25rem}
 /* Install-tab managed-component rows: name on the left, channel/version picker + actions on the right. */
 /* Fact row: a name or label at the start, its value or controls at the end, a divider between rows. */
 .fact{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between;margin:0;padding:10px 0;border-bottom:1px solid var(--divider)}

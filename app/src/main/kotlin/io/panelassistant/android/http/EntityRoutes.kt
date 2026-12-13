@@ -2,12 +2,14 @@ package io.panelassistant.android.http
 
 import io.panelassistant.android.dashboardEntityServerManaged
 import io.panelassistant.android.BuildConfig
+import android.util.Log
 import io.panelassistant.android.Config
 import io.panelassistant.android.commitDashboardManualEntityFilter
 import io.panelassistant.android.dashboard.EntityEditAwaitingIdentification
 import io.panelassistant.android.dashboard.EntityFilterProtocol
 import io.panelassistant.android.dashboard.EntityFilterTelemetry
 import io.panelassistant.android.dashboard.EntityLearningManager
+import io.panelassistant.android.logship.LogCapture
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.routing.Route
@@ -16,6 +18,7 @@ import io.ktor.server.routing.post
 import io.panelassistant.android.dashboardEntityFilterEnabled
 import io.panelassistant.android.dashboardEntityFilterIds
 import io.panelassistant.android.setDashboardEntityFilter
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -30,20 +33,26 @@ internal class EntityRoutes(
             // Experimental built-in-renderer entity filter. The exact ids are accepted at runtime
             // but never echoed, logged, or included in config exports; status is count+hash.
             get("/dashboard/entity-filter") {
-                call.respondText(entityFilterStatusJson(), ContentType.Application.Json)
+                val body = call.learner { entityFilterStatusJson() } ?: return@get
+                call.respondText(body, ContentType.Application.Json)
             }
             get("/dashboard/entities") {
-                call.respondText(
+                val query = call.request.queryParameters
+                val body = call.learner {
                     entityLearning.entitiesJson(
-                        call.request.queryParameters["q"].orEmpty(),
-                        call.request.queryParameters["filter"] ?: "active",
-                        call.request.queryParameters["limit"]?.toIntOrNull() ?: 100,
-                        call.request.queryParameters["offset"]?.toIntOrNull() ?: 0,
-                        call.request.queryParameters["sort"] ?: "entity_id",
-                        call.request.queryParameters["dir"] ?: "asc",
-                    ),
-                    ContentType.Application.Json,
-                )
+                        query["q"].orEmpty(),
+                        query["filter"] ?: "active",
+                        query["limit"]?.toIntOrNull() ?: 100,
+                        query["offset"]?.toIntOrNull() ?: 0,
+                        query["sort"] ?: "entity_id",
+                        query["dir"] ?: "asc",
+                    )
+                } ?: return@get
+                call.respondText(body, ContentType.Application.Json)
+            }
+            get("/dashboard/entities/sync") {
+                val body = call.learner { entityLearning.statusJson() } ?: return@get
+                call.respondText(body, ContentType.Application.Json)
             }
             get("/dashboard/entities/evidence") {
                 val query = call.request.queryParameters
@@ -62,15 +71,21 @@ internal class EntityRoutes(
                 }
                 call.respondText(response, ContentType.Application.Json)
             }
-            get("/dashboard/entities/sync") { call.respondText(entityLearning.statusJson(), ContentType.Application.Json) }
             get("/dashboard/entities/issues") {
-                call.respondText(entityLearning.issuesJson(), ContentType.Application.Json)
+                val body = call.learner { entityLearning.issuesJson() } ?: return@get
+                call.respondText(body, ContentType.Application.Json)
             }
             get("/dashboard/entities/export") {
+                // Setup failures are answered before the response starts, and before the attachment name, so a
+                // plain link never saves the error under the export's file name. Another door (the sidebar relay,
+                // the stub socket) sends its answer whole, so there the export is written first and a store
+                // failure part-way is answered too. Over HTTP the export streams; a store failure after the first
+                // byte cannot change the status any more, and the stream ends short.
+                val write = call.learner { entityLearning.prepareExport() } ?: return@get
+                val buffered = if (call.http == null) call.learner { java.io.StringWriter().also(write).toString() } ?: return@get else null
                 call.response.headers.append("Content-Disposition", "attachment; filename=ha-paneld-entities.json")
-                call.respondTextWriter(ContentType.Application.Json) {
-                    entityLearning.writeExportJson(this)
-                }
+                if (buffered != null) call.respondText(buffered, ContentType.Application.Json)
+                else call.respondTextWriter(ContentType.Application.Json) { write(this) }
             }
             if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) return@ops
             localPost("/dashboard/entity-filter", name = "dashboard.entity_filter.set") { handleEntityFilterPost(call) }
@@ -84,19 +99,27 @@ internal class EntityRoutes(
                 val response = runCatching {
                     entityLearning.setIssueIgnored(obj.optString("fingerprint"), obj.optBoolean("ignored"))
                 }.getOrElse {
-                    return@localPost call.respondText("invalid issue override: ${it.message}\n", status = HttpStatusCode.BadRequest)
+                    return@localPost call.respondText("invalid issue override: ${redactedMessage(it)}\n", status = HttpStatusCode.BadRequest)
                 }
                 call.respondText(response, ContentType.Application.Json)
             }
             localPost("/dashboard/entities/sync", name = "dashboard.entities.sync.set") {
-                if (entityLearning.syncNow("manual")) {
-                    call.respondText(entityLearning.statusJson(), ContentType.Application.Json, HttpStatusCode.Accepted)
-                } else call.respondText("synchronization already running\n", status = HttpStatusCode.Conflict)
+                val started = call.learner { entityLearning.syncNow("manual") } ?: return@localPost
+                if (!started) return@localPost call.respondText("synchronization already running\n", status = HttpStatusCode.Conflict)
+                // The scan is running: a status that cannot be read says so without calling the scan failed.
+                val body = try {
+                    entityLearning.statusJson()
+                } catch (error: Throwable) {
+                    if (!learnerFailureIsAnswerable(error)) throw error
+                    Log.w(TAG, "entity status after a started scan failed: ${redactedTrace(error)}")
+                    learnerFailureJson(error)
+                }
+                call.respondText(body, ContentType.Application.Json, HttpStatusCode.Accepted)
             }
             localPost("/dashboard/entities/activate") {
                 val obj = receiveEntityAdminJson(call, allowBlank = true) ?: return@localPost
                 val response = runCatching { entityLearning.activate(obj.optBoolean("confirm", false)) }.getOrElse {
-                    return@localPost call.respondText("activation failed: ${it.message}\n", status = HttpStatusCode.BadRequest)
+                    return@localPost call.respondText("activation failed: ${redactedMessage(it)}\n", status = HttpStatusCode.BadRequest)
                 }
                 val status = if (JSONObject(response).optBoolean("confirmation_required")) HttpStatusCode.Conflict else HttpStatusCode.OK
                 call.respondText(response, ContentType.Application.Json, status)
@@ -109,7 +132,7 @@ internal class EntityRoutes(
                 val response = runCatching {
                     entityLearning.setPromotionPolicy(obj.optBoolean("auto_static"), obj.optBoolean("auto_runtime"))
                 }.getOrElse {
-                    return@localPost call.respondText("invalid policy: ${it.message}\n", status = HttpStatusCode.BadRequest)
+                    return@localPost call.respondText("invalid policy: ${redactedMessage(it)}\n", status = HttpStatusCode.BadRequest)
                 }
                 call.respondText(response, ContentType.Application.Json)
             }
@@ -121,7 +144,7 @@ internal class EntityRoutes(
                     )
                 }.getOrElse {
                     if (it is EntityEditAwaitingIdentification) return@localPost call.respondText("${it.message}\n", status = HttpStatusCode.Conflict)
-                    return@localPost call.respondText("invalid override: ${it.message}\n", status = HttpStatusCode.BadRequest)
+                    return@localPost call.respondText("invalid override: ${redactedMessage(it)}\n", status = HttpStatusCode.BadRequest)
                 }
                 val status = if (JSONObject(response).optBoolean("confirmation_required")) HttpStatusCode.Conflict else HttpStatusCode.OK
                 call.respondText(response, ContentType.Application.Json, status)
@@ -137,7 +160,7 @@ internal class EntityRoutes(
                     )
                 }.getOrElse {
                     if (it is EntityEditAwaitingIdentification) return@localPost call.respondText("${it.message}\n", status = HttpStatusCode.Conflict)
-                    return@localPost call.respondText("invalid bulk override: ${it.message}\n", status = HttpStatusCode.BadRequest)
+                    return@localPost call.respondText("invalid bulk override: ${redactedMessage(it)}\n", status = HttpStatusCode.BadRequest)
                 }
                 val status = if (JSONObject(response).optBoolean("confirmation_required")) HttpStatusCode.Conflict else HttpStatusCode.OK
                 call.respondText(response, ContentType.Application.Json, status)
@@ -150,7 +173,7 @@ internal class EntityRoutes(
                         clearFilter = obj.optBoolean("clear_filter", false),
                     )
                 }.getOrElse {
-                    return@localPost call.respondText("reset failed: ${it.message}\n", status = HttpStatusCode.Conflict)
+                    return@localPost call.respondText("reset failed: ${redactedMessage(it)}\n", status = HttpStatusCode.Conflict)
                 }
                 val status = if (JSONObject(response).optBoolean("confirmation_required")) HttpStatusCode.Conflict else HttpStatusCode.OK
                 call.respondText(response, ContentType.Application.Json, status)
@@ -193,16 +216,18 @@ internal class EntityRoutes(
         }
         val update = runCatching { EntityFilterProtocol.parseUpdate(body) }
             .getOrElse {
-                call.respondText("invalid entity filter: ${it.message}\n", status = HttpStatusCode.BadRequest)
+                call.respondText("invalid entity filter: ${redactedMessage(it)}\n", status = HttpStatusCode.BadRequest)
                 return
             }
         if (update.mode == "automatic") {
             val requested = update.enabled ?: true
-            if (!entityLearning.setEnabled(requested)) {
+            val enabled = call.learner { entityLearning.setEnabled(requested) } ?: return
+            if (!enabled) {
                 call.respondText("configuration commit failed\n", status = HttpStatusCode.InternalServerError)
                 return
             }
-            call.respondText(entityFilterStatusJson(), ContentType.Application.Json)
+            val status = call.learner { entityFilterStatusJson() } ?: return
+            call.respondText(status, ContentType.Application.Json)
             return
         }
         val ids = update.entityIds ?: config.dashboardEntityFilterIds
@@ -226,7 +251,48 @@ internal class EntityRoutes(
             call.respondText("configuration commit failed\n", status = HttpStatusCode.InternalServerError)
             return
         }
-        call.respondText(entityFilterStatusJson(), ContentType.Application.Json)
         onFilterChanged()
+        val status = call.learner { entityFilterStatusJson() } ?: return
+        call.respondText(status, ContentType.Application.Json)
+    }
+
+    /**
+     * [read]'s value, or null once the learner's failure has been answered. The learner opens its
+     * catalogue and binds its target lazily, on the request thread, so a throw there reached the page
+     * as a bare 500 with no body: an empty status, empty lists and "Scan failed to start." with
+     * nothing to say why. The answer names the failure, and the log keeps its stack.
+     */
+    private suspend fun <T> OpCall.learner(read: () -> T): T? = try {
+        read()
+    } catch (error: Throwable) {
+        if (!learnerFailureIsAnswerable(error)) throw error
+        Log.w(TAG, "entity learning request failed: ${redactedTrace(error)}")
+        respondText(learnerFailureJson(error), ContentType.Application.Json, HttpStatusCode.InternalServerError)
+        null
+    }
+
+    private companion object {
+        const val TAG = "EntityRoutes"
     }
 }
+
+/**
+ * A learner failure the route answers: anything but cancellation and the virtual machine's own failures. Its
+ * lazy setup can also fail with a linkage or initializer error, which must not leave a bare 500 either.
+ */
+internal fun learnerFailureIsAnswerable(error: Throwable): Boolean =
+    error !is CancellationException && error !is VirtualMachineError
+
+internal fun learnerFailureJson(error: Throwable): String = JSONObject()
+    .put("error", "entity_learning_failed")
+    .put("message", "Entity learning failed: ${error.javaClass.simpleName}: ${error.message?.let(LogCapture::redact) ?: "no detail"}")
+    .toString()
+
+/**
+ * A failure's message as a route may answer it. The learner's setup parses stored Home Assistant addresses, and a
+ * parser's message can quote its input: the log's redaction removes credentials and tokens it could carry.
+ */
+internal fun redactedMessage(error: Throwable): String = LogCapture.redact(error.message.toString())
+
+/** A failure's stack trace with every message in its cause chain redacted, as the panel's log receives it. */
+internal fun redactedTrace(error: Throwable): String = LogCapture.redact(error.stackTraceToString())
