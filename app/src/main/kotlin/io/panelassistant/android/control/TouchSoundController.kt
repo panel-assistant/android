@@ -175,7 +175,6 @@ class TouchSoundController(context: Context, clickGain: Float) {
                 ?.play(clickId, clickGain, clickGain, 1, 0, 1f)
         }
         if (touchSubscription == null) Log.w(TAG, "touch-click overlay unavailable")
-        else openClickSubscriptions.incrementAndGet()
     }
 
     private fun disableOverlay() = main.post { closeSubscription() }
@@ -199,15 +198,14 @@ class TouchSoundController(context: Context, clickGain: Float) {
         val subscription = touchSubscription ?: return
         touchSubscription = null
         subscription.close()
-        openClickSubscriptions.decrementAndGet()
     }
+
+    /** Whether this controller's click is subscribed to the shared touch observer. Main thread only; device tests read it. */
+    internal fun clickWired(): Boolean = touchSubscription != null
 
     companion object {
         private const val TAG = "ha-paneld/touchsound"
         private const val CLICK_FILE = "ha-paneld-touch-click-v1.wav"
-
-        /** Touch-click subscriptions open in this process, across controllers; device tests read it. */
-        internal val openClickSubscriptions = java.util.concurrent.atomic.AtomicInteger()
     }
 }
 

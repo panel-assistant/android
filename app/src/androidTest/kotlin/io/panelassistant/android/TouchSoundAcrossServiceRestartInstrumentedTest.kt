@@ -24,7 +24,7 @@ import org.junit.runner.RunWith
  * platform permissions. A real service stop cannot stand in for it here: without the privileged helper the HTTP
  * teardown cannot prove the CDP relay absent, so the service ends the process instead of releasing a successor.
  * Dedicated runner: one fresh process and cleared data per method; the runner grants the overlay and settings
- * permissions a panel holds before the test starts, because changing an app-op kills the process the test runs in.
+ * permissions a panel holds before the test starts, and the row checks both.
  */
 @RunWith(AndroidJUnit4::class)
 class TouchSoundAcrossServiceRestartInstrumentedTest {
@@ -35,29 +35,30 @@ class TouchSoundAcrossServiceRestartInstrumentedTest {
     @Test fun touchSoundTurnedOffAfterASuccessorTakesOverPlaysNoClick() = onPanel {
         val stopped = controller()
         assertTrue(stopped.set(true))
-        awaitClicks("touch sound on wires one click", 1)
+        awaitWired("touch sound on wires one click", stopped to true)
         stopped.close()
         val successor = controller()
         assertTrue(successor.set(true))
         assertTrue(successor.set(false))
-        awaitClicks("no click plays after the owner turns touch sound off", 0)
+        awaitWired("no click plays after the owner turns touch sound off", stopped to false, successor to false)
     }
 
     @Test fun aSuccessorWithTouchSoundOnLeavesOneClick() = onPanel {
         val stopped = controller()
         assertTrue(stopped.set(true))
-        awaitClicks("touch sound on wires one click", 1)
+        awaitWired("touch sound on wires one click", stopped to true)
         stopped.close()
-        assertTrue(controller().set(true))
-        awaitClicks("the successor wires its own click and the stopped service's is gone", 1)
+        val successor = controller()
+        assertTrue(successor.set(true))
+        awaitWired("the successor wires its own click and the stopped service's is gone", stopped to false, successor to true)
     }
 
     @Test fun controlTouchSoundTurnedOffWithoutAHandOver() = onPanel {
         val only = controller()
         assertTrue(only.set(true))
-        awaitClicks("touch sound on wires one click", 1)
+        awaitWired("touch sound on wires one click", only to true)
         assertTrue(only.set(false))
-        awaitClicks("no click plays after the owner turns touch sound off", 0)
+        awaitWired("no click plays after the owner turns touch sound off", only to false)
     }
 
     private fun controller() = TouchSoundController(InstrumentationRegistry.getInstrumentation().targetContext, 1f)
@@ -73,16 +74,26 @@ class TouchSoundAcrossServiceRestartInstrumentedTest {
         val context = instrumentation.targetContext
         assertTrue("The runner must grant the overlay permission", android.provider.Settings.canDrawOverlays(context))
         assertTrue("The runner must grant the settings permission", android.provider.Settings.System.canWrite(context))
-        assertEquals("no click is wired before the test", 0, TouchSoundController.openClickSubscriptions.get())
         check()
     }
 
-    /** Waits for the process's live click subscriptions to settle at [expected]. */
-    private fun awaitClicks(message: String, expected: Int) {
+    /**
+     * Waits for each controller's click to settle at its expected state. Each controller is read on its own, not
+     * as a process-wide count, because the app's real service starts with the test process and its controller
+     * may wire a click of its own from the platform flag the rows change.
+     */
+    private fun awaitWired(message: String, vararg expected: Pair<TouchSoundController, Boolean>) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        fun wired(): List<Boolean> {
+            var read = emptyList<Boolean>()
+            instrumentation.runOnMainSync { read = expected.map { it.first.clickWired() } }
+            return read
+        }
+        val want = expected.map { it.second }
         val deadline = SystemClock.uptimeMillis() + 20_000
-        while (SystemClock.uptimeMillis() < deadline && TouchSoundController.openClickSubscriptions.get() != expected) SystemClock.sleep(100)
+        while (SystemClock.uptimeMillis() < deadline && wired() != want) SystemClock.sleep(100)
         // Settled, not passing through: a late subscription from either controller would show here.
         SystemClock.sleep(1_000)
-        assertEquals(message, expected, TouchSoundController.openClickSubscriptions.get())
+        assertEquals(message, want, wired())
     }
 }
