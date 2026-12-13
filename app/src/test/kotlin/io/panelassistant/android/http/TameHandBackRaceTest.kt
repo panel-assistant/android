@@ -1,6 +1,7 @@
 package io.panelassistant.android.http
 
 import io.panelassistant.android.control.HandBackHomeController
+import io.panelassistant.android.control.TAME_MUTATION_LOCK
 import io.panelassistant.android.control.HandBackHomePolicy
 import io.panelassistant.android.control.TameDesiredStateReconciler
 import io.panelassistant.android.control.TamePackageObservation
@@ -15,9 +16,11 @@ import io.ktor.client.request.post
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
+import java.lang.management.ManagementFactory
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -103,8 +106,9 @@ class TameHandBackRaceTest {
             clearAbsent = { error("the launcher is installed") },
         )
         val passes = CountDownLatch(1)
+        val passReads = AtomicInteger()
         val authority = TameReconcileAuthority(
-            readDesired = { desired.get() },
+            readDesired = { passReads.incrementAndGet(); desired.get() },
             reconcile = { value, stopping -> reconciler.reconcile(value, stopping).also { passes.countDown() } },
             stopping = { false },
         )
@@ -157,16 +161,16 @@ class TameHandBackRaceTest {
                     authority.request()
                     check(passHeld.await(5, TimeUnit.SECONDS)) { "the pass never reached ${row.holdPassAt}" }
                     handBackThread.start()
-                    // Give the hand-back every chance to run inside the held pass before the pass resumes.
-                    handBackThread.join(500)
+                    // Release the pass only once the hand-back waits on the lock, or has already acted inside it.
+                    if (!await { blockedOnTameLock() || result.get() != null }) return "the hand-back never reached the lock"
                     releasePass.countDown()
                 }
                 row.passDuringHandBack -> {
                     handBackThread.start()
                     check(handBackHeld.await(5, TimeUnit.SECONDS))
                     authority.request()
-                    // Give the pass every chance to read the selection the hand-back is about to clear.
-                    Thread.sleep(300)
+                    // Release the hand-back only once the pass waits on the lock, or has already read the selection.
+                    if (!await { blockedOnTameLock() || passReads.get() > 0 }) return "the pass never reached the lock"
                     releaseHandBack.countDown()
                 }
                 else -> handBackThread.start()
@@ -191,6 +195,23 @@ class TameHandBackRaceTest {
             if (desired.get().isNotEmpty()) add("the selection is ${desired.get()}")
         }
         return wrong.takeIf { it.isNotEmpty() }?.joinToString("; ")
+    }
+
+    private fun await(condition: () -> Boolean): Boolean {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (System.nanoTime() < deadline) {
+            if (condition()) return true
+            Thread.sleep(2)
+        }
+        return condition()
+    }
+
+    /** Some thread is blocked entering [TAME_MUTATION_LOCK]; the holder is the side the row holds. */
+    private fun blockedOnTameLock(): Boolean {
+        val lock = System.identityHashCode(TAME_MUTATION_LOCK)
+        return ManagementFactory.getThreadMXBean().dumpAllThreads(true, false).any {
+            it.threadState == Thread.State.BLOCKED && it.lockInfo?.identityHashCode == lock
+        }
     }
 
     private class MapPersistence(initial: Map<String, Any>) : StateNamespacePersistence {
