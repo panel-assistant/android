@@ -28,6 +28,7 @@ internal fun Route.radioRoutes(
             .put("status", st.publicSummary())
             .put("state", st.state.wireValue)
             .put("attributes", JSONObject(st.attributesJson()))
+            .put("last_join", st.lastJoin?.json() ?: JSONObject.NULL)
             .toString()
         call.respondText(body, ContentType.Application.Json)
     }

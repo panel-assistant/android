@@ -105,6 +105,8 @@ data class ZigbeeHealthSnapshot(
     val restartCount: Int = 0,
     val containment: ZigbeeContainmentResult = ZigbeeContainmentResult.NONE,
     val recursiveWatchdogAssignment: Boolean = false,
+    /** The last explicit Request join; local diagnostics and the Radio page only, never entity attributes. */
+    val lastJoin: ZigbeeJoinAttempt? = null,
 ) {
     fun attributesJson(): String = JSONObject()
         .put("firmware", firmware ?: JSONObject.NULL)
@@ -119,6 +121,14 @@ data class ZigbeeHealthSnapshot(
         .put("containment_result", containment.wireValue)
         .put("recursive_watchdog_assignment", recursiveWatchdogAssignment)
         .toString()
+
+    /** The `[zigbee-health]` line of the diagnostics dump; the last Request join closes it. */
+    fun diagnosticLine(): String =
+        "[zigbee-health] state=${state.wireValue} layout=$layout package=${packageVersion ?: "-"} " +
+            "joined=${joined ?: "unknown"} role=${role ?: "-"} gateway_cpu=${gatewayCpu ?: -1} " +
+            "guard_cpu=${guardCpu ?: -1} restarts_10m=$restartCount " +
+            "containment=${containment.wireValue} recursive_watchdog=$recursiveWatchdogAssignment " +
+            (lastJoin?.diagnosticFields() ?: "join=none")
 
     fun publicSummary(): String {
         val details = mutableListOf(state.wireValue)
@@ -354,6 +364,8 @@ class ZigbeeHealthPolicy(
 interface ZigbeeGatewayHealthSource {
     fun observe(): ZigbeeGatewayObservation
     fun contain(layout: ZigbeeGatewayLayout): ZigbeeContainmentResult
+    /** The last explicit Request join, read live rather than at the minute's sample. */
+    fun lastJoin(): ZigbeeJoinAttempt? = null
 }
 
 class AndroidZigbeeGatewayHealthSource(
@@ -385,6 +397,8 @@ class AndroidZigbeeGatewayHealthSource(
             recursiveWatchdogAssignment = sample.recursiveWatchdogAssignment,
         )
     }
+
+    override fun lastJoin(): ZigbeeJoinAttempt? = controller.lastJoin
 
     override fun contain(layout: ZigbeeGatewayLayout): ZigbeeContainmentResult {
         if (layout == ZigbeeGatewayLayout.VENDOR_NATIVE || layout == ZigbeeGatewayLayout.VENDOR_4X) {
@@ -471,7 +485,7 @@ class ZigbeeHealthMonitor(
         }
     }
 
-    fun snapshot(): ZigbeeHealthSnapshot = current
+    fun snapshot(): ZigbeeHealthSnapshot = source.lastJoin()?.let { current.copy(lastJoin = it) } ?: current
 
     fun stop(): Boolean {
         generation.updateAndGet { if (it == 0L) 2L else it + 1L }

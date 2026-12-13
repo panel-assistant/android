@@ -69,8 +69,12 @@ internal class ZigbeeJoinRequestTest : PanelRuntimeRig() {
             assertTrue(awaitCondition { root.searches() >= 1 }, "the join request reached the gateway")
             // The worker is serial: the switch's run finished before the join's run published its search.
             assertEquals(1, root.searches())
-            assertEquals("${"export LD_LIBRARY_PATH=$dir; $dir/mosquitto_pub -h 127.0.0.1 -p 1883 -i hapaneld_zp "}$search",
-                root.commands().single { search in it })
+            // The vendor app's MQTT v5 envelope, its sequence the request's wall time.
+            assertTrue(
+                Regex("""export LD_LIBRARY_PATH=$dir; $dir/mosquitto_pub -h 127\.0\.0\.1 -p 1883 -i hapaneld_zp -V 5 """ +
+                    """-D publish user-property reqClientId hapaneld_zp -D publish user-property reqSequence \d+ """)
+                    .containsMatchIn(root.commands().single { search in it }),
+            )
             assertEquals(1, ArrayList(root.singleAttempts).count { search in it }, "the search took the path that never replays")
         } finally { rig.close() }
     }
