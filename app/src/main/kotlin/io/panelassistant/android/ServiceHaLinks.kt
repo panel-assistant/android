@@ -204,6 +204,47 @@ internal fun Config.panelAssistantTransportDemand(identity: PanelAssistantHelloI
     )
 }
 
+/**
+ * The service's transport refresh: one coherent read of the demand (credential and route epoch under the lock every
+ * configuration commit takes), published only if no later read has been published.
+ */
+internal fun Config.transportDemandRefresh(
+    identity: () -> PanelAssistantHelloIdentity,
+    publishIfRunning: (() -> Unit) -> Boolean,
+) = LatestReadPublication(
+    read = { panelAssistantTransportDemand(identity()) },
+    coherently = { capture -> synchronizedTransaction(capture) },
+    publishIfRunning = publishIfRunning,
+)
+
+/**
+ * Publish a value read outside [publishIfRunning]'s lock so that a read older than one already published never
+ * replaces it. Two refreshes (an account cutover's callback and a network reconfiguration) can each read before the
+ * other publishes; without this an older read could publish last and leave the transport on a retired credential.
+ * The order number and the read are taken together in [coherently], under the lock every commit takes, so read
+ * order is commit order; every committed change is followed by its own refresh.
+ */
+internal class LatestReadPublication<D>(
+    private val read: () -> D,
+    private val coherently: (() -> Pair<Long, D>) -> Pair<Long, D>,
+    /** Runs the block under the owner's lock when the owner is running; returns whether it ran. */
+    private val publishIfRunning: (() -> Unit) -> Boolean,
+) {
+    private val reads = java.util.concurrent.atomic.AtomicLong()
+    /** Guarded by [publishIfRunning]'s lock. */
+    private var published = 0L
+
+    fun refresh(publish: (D) -> Unit): Boolean {
+        val (order, value) = coherently { reads.incrementAndGet() to read() }
+        return publishIfRunning {
+            if (order > published) {
+                published = order
+                publish(value)
+            }
+        }
+    }
+}
+
 /** Retire the binding at its configuration write, even before the service publishes new demand. */
 internal fun Config.withBackupReclaimOwner(
     teardown: ServiceTeardownBoundary,
@@ -292,6 +333,10 @@ internal class ServiceHaLinks(
     filterRuntimeFactory: ((() -> Long, io.panelassistant.android.panelassistant.PanelAssistantBlobs) -> PanelAssistantEntityFilterRuntime)? = null,
 ) {
     val haSocketClock: () -> Long = { android.os.SystemClock.elapsedRealtime() }
+    /** Declared before init: a refresh can be requested by anything init wires. */
+    private val demandRefresh = config.transportDemandRefresh(::panelAssistantHelloIdentity) { publish ->
+        runtime().runIfRunning { publish() }
+    }
     val haSessionAuthority: DashboardHaApiSessionProvider
     val haApi: KtorHaAmbientTransport
     private val filterObserverPublication: PanelAssistantFilterObserverRuntime.Publication?
@@ -573,18 +618,19 @@ internal class ServiceHaLinks(
     }
 
     fun currentPanelAssistantTransportDemand(): PanelAssistantTransportDemand? =
-        config.panelAssistantTransportDemand(PanelAssistantHelloIdentity(
-            did = panelAssistantDiscoveryId(config.deviceUid),
-            appVersion = BuildConfig.VERSION_NAME,
-            appVersionCode = BuildConfig.VERSION_CODE,
-            httpPort = config.httpPort,
-        ))
+        config.panelAssistantTransportDemand(panelAssistantHelloIdentity())
+
+    private fun panelAssistantHelloIdentity() = PanelAssistantHelloIdentity(
+        did = panelAssistantDiscoveryId(config.deviceUid),
+        appVersion = BuildConfig.VERSION_NAME,
+        appVersionCode = BuildConfig.VERSION_CODE,
+        httpPort = config.httpPort,
+    )
 
     /** Start, keep or stop native transport only on the successfully started, admitted service owner. */
     fun refreshPanelAssistantTransport() {
         if (!::panelAssistantTransport.isInitialized) return
-        val demand = currentPanelAssistantTransportDemand()
-        runtime().runIfRunning { publishDemand(demand) }
+        demandRefresh.refresh(::publishDemand)
     }
 
     /** Hand the transport its demand and tell the renderer whether a native session now watches Home Assistant. */
