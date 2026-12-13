@@ -455,6 +455,46 @@ class VoiceAssistantCoordinatorTest {
         assertEquals(MicrophoneStatus(MicrophonePresence.PROVEN, MicrophoneCheck.NOT_RUN), c.microphoneStatus())
     }
 
+    /**
+     * Invariant: once an unproven microphone's check passes while voice is armed with a wake word, the wake word
+     * listens, whether or not a run was playing at the moment the verdict landed. Here the run is a playback-only
+     * Home Assistant announcement (`listen_after` false, as ServiceVoiceAudio hands `voice_announce` over), so
+     * nothing else rearms the listener when it ends.
+     */
+    private fun checkVerdictDuringAnnouncement(live: Boolean): Pair<Boolean, Boolean> {
+        presence = MicrophonePresence.UNPROVEN
+        val c = coordinator()
+        c.start()
+        assertEquals(MicrophoneCheck.RUNNING, c.microphoneStatus().check)
+        sounding = CompletableDeferred()
+        val done = CompletableDeferred<Boolean>()
+        c.announce(VoiceAnnouncement("doorbell.mp3", null, listenAfter = false) { done.complete(it) })
+        settleUntil { played.isNotEmpty() }
+        assertTrue("the announcement is playing", c.running)
+        mic.speakForCheck(live)
+        settleUntil { c.microphoneStatus().check != MicrophoneCheck.RUNNING }
+        assertEquals(if (live) MicrophoneCheck.PASSED else MicrophoneCheck.SILENT, c.microphoneStatus().check)
+        assertTrue("the verdict landed while the announcement still played", c.running)
+        sounding?.complete(Unit)
+        awaitRunFinished(c)
+        val listening = c.listening
+        // With no other start event, the owner saying the wake word is what has to start a turn.
+        engines.lastOrNull()?.fireAfterTurn(WakeWordActivation("okay_nabu", "okay nabu"))
+        settleUntil { runners.isNotEmpty() }
+        return listening to runners.isNotEmpty()
+    }
+
+    @Test
+    fun `a microphone check that passes during an announcement arms the wake word when it ends`() {
+        assertEquals("wake word listening, and a wake hit starts a turn", true to true, checkVerdictDuringAnnouncement(live = true))
+    }
+
+    @Test
+    fun `control - a microphone check that fails during an announcement arms nothing when it ends`() {
+        assertEquals("nothing listens after a failed check", false to false, checkVerdictDuringAnnouncement(live = false))
+        assertTrue(mic.activeLeases.isEmpty())
+    }
+
     @Test
     fun `an unproven microphone that hears the room passes its check and then arms the wake word`() {
         presence = MicrophonePresence.UNPROVEN

@@ -1239,6 +1239,9 @@ class VoiceAssistantCoordinator internal constructor(
                     setCheckLocked(verdict, detail.takeIf { verdict == MicrophoneCheck.NO_AUDIO })
                     if (verdict == MicrophoneCheck.PASSED && runJob == null) {
                         armEngineLocked(settings())
+                    } else if (verdict == MicrophoneCheck.PASSED) {
+                        // A run holds the shared state (an announcement playing): arm as it drains, as start() does.
+                        pendingReconfigure = true
                     } else if (verdict.failed) {
                         state.set(VoiceState.ERROR)
                     }
