@@ -216,9 +216,17 @@ class AutoSleepControllerTest {
                 wall.set(TODAY + 3L * DAY)
                 repeat(3) { store.recordGap(PANEL_PARTITION, AutoSleepLocalEvidence.PROXIMITY, 28L * MINUTE) }
             }, listOf(TODAY), learned),
-            Row("days ahead of the clock fill storage, then a gap is learned today", { store, wall ->
+            Row("two learned weeks are stored, then a gap is learned 30 days behind", { store, wall ->
+                // Written from the newest down, each write's clock is behind the days already kept.
+                wall.set(TODAY)
+                repeat(3) { store.recordGap(PANEL_PARTITION, AutoSleepLocalEvidence.PROXIMITY, 20L * MINUTE) }
+                (-1L downTo -13L).forEach { day -> wall.set(TODAY + day * DAY); store.recordGap(PANEL_PARTITION, AutoSleepLocalEvidence.PROXIMITY, MINUTE) }
+                wall.set(TODAY - 30L * DAY)
+                store.recordGap(PANEL_PARTITION, AutoSleepLocalEvidence.PROXIMITY, MINUTE)
+            }, listOf(TODAY), learned),
+            Row("storage is full of days ahead of the clock, then a gap is learned today", { store, wall ->
                 // Written from the farthest down, each write's clock is behind the days already kept.
-                (8L downTo 1L).forEach { day -> wall.set(TODAY + day * DAY); store.recordGap(PANEL_PARTITION, AutoSleepLocalEvidence.PROXIMITY, MINUTE) }
+                (22L downTo 1L).forEach { day -> wall.set(TODAY + day * DAY); store.recordGap(PANEL_PARTITION, AutoSleepLocalEvidence.PROXIMITY, MINUTE) }
                 wall.set(TODAY - 6L * DAY)
                 repeat(3) { store.recordGap(PANEL_PARTITION, AutoSleepLocalEvidence.PROXIMITY, 20L * MINUTE) }
                 (-5L..-1L).forEach { day -> wall.set(TODAY + day * DAY); store.recordGap(PANEL_PARTITION, AutoSleepLocalEvidence.PROXIMITY, MINUTE) }
