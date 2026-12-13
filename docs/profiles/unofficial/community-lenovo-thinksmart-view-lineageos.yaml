@@ -1,8 +1,11 @@
 schema: 2
 id: community.lenovo-thinksmart-view-lineageos
-version: 0.3.0
+version: 0.4.0
 display_name: Unofficial Lenovo ThinkSmart View (LineageOS)
 soc_class: Qualcomm MSM8953
+logging:
+  known_noise:
+    - selinux-permissive
 soc:
   model: Qualcomm Snapdragon 624
   cpu_cores:
@@ -19,14 +22,17 @@ metadata:
   tested_firmware:
     - lineage_starfire-userdebug 8.1.0 OPM7.181205.001 d41d2fdda0; Home Assistant dim, screen-off and wake confirmed
   limitations:
-    - Evidence comes from one contributor's ThinkSmart View running a community LineageOS 8.1 image with this profile in use. It is not maintainer-validated or fleet-qualified.
-    - This profile does not support the Lenovo firmware supplied with the retail product. Flashing, recovery and maintenance of the community Android image remain outside the ha-paneld project.
+    - Evidence comes from one contributor's ThinkSmart View running a community LineageOS 15.1 (Android 8.1) image and static analysis of lineage-15.1-20240531 builds. It is not maintainer-validated or fleet-qualified.
+    - This profile matches only owner-installed LineageOS builds (ro.lineage.device=starfire) and never matches stock Lenovo Teams firmware. Panel Assistant does not offer bootloader unlocking, flashing or ROM installation.
     - The contributor confirmed that Home Assistant can dim this panel, turn it fully off and wake it again. Touch is not a wake source; a volume button wakes it locally.
+    - The keyevent screen-off route refuses to sleep a panel that has a PIN, pattern or password configured, and dims to a visible floor instead.
     - Android brightness requires the Modify system settings permission. Without it, brightness commands fail even though the keyevent screen route may still be available.
+    - Userspace is 32-bit armeabi-v7a only; 64-bit arm64-v8a binaries cannot run, and Android 8.1 WebView packages are limited to com.android.webview (capped at Chromium 138 on API 27).
     - The profile draft reported Android ambient-light and proximity sensors, and Lenovo lists both for this product. Their readings have not been characterized on this installation.
     - Camera and microphone hardware are not declared because their Android capture paths have not been tested on the community firmware.
 requires:
-  min_core_version: 0.9.7-rc3
+  # lineage_device matching arrives in 1.1.0; an older core refuses the profile as an unknown field. (Debug builds report 1.0.0.)
+  min_core_version: 1.0.0
   drivers:
     - access.android-su
     - screen.keyevent
@@ -45,6 +51,10 @@ match:
           op: equals
           values:
             - starfire
+        - field: lineage_device
+          op: equals
+          values:
+            - starfire
 platform:
   su_form: android
   app_can_su: true
@@ -55,6 +65,8 @@ hardware:
     mechanism: none
     transfer: identity
   screen_off: keyevent
+  local_wake:
+    - button
   has_button_backlight: false
 sensors:
   proximity_technology: Android proximity sensor
@@ -69,7 +81,13 @@ input:
   evdev_buttons: []
 cpu: {}
 display:
-  physical_ppi: 189
+  geometry:
+    - width_px: 1280
+      height_px: 800
+      active_diagonal_in: 8.0
+      factory_base_dpi: 260
+      evidence: specification
+      evidence_note: Lenovo ThinkSmart View specification, 8.0-inch 1280x800 (ro.sf.lcd_density=260).
 provisioning:
   software: {}
   display: {}

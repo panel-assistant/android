@@ -167,6 +167,8 @@ private fun ProfileMatchGroup.matchRule(facts: DeviceFacts): ProfileMatchedRule?
             ProfileFact.DEVICE -> facts.device
             ProfileFact.PRODUCT_VERSION -> facts.productVersion
             ProfileFact.BUILD_DISPLAY -> facts.buildDisplay
+            ProfileFact.LINEAGE_DEVICE -> facts.lineageDevice
+            ProfileFact.SYSTEM_DEVICE -> facts.systemDevice
         }
         val value = predicate.values.firstOrNull { expected ->
             when (predicate.op) {

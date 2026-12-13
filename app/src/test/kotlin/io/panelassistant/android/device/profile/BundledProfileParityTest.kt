@@ -606,29 +606,48 @@ class BundledProfileParityTest {
         val candidate = BundledProfileFixtures.unofficial.single {
             it.document.id == "community.cronos-lineageos18"
         }.document
-        val exact = DeviceFacts(
+        val exactDisplay = DeviceFacts(
             model = "amzn echo show 5 (2nd generation)",
             device = "cronos",
             productVersion = "",
+            buildDisplay = "lineage_cronos-userdebug 11 RQ3A.211001.001 eng.test test-keys",
+            systemDevice = "cronos",
+        )
+        val exactLineageProp = DeviceFacts(
+            model = "Echo Show 5 (2nd Generation)",
+            device = "cronos",
+            productVersion = "",
+            buildDisplay = "RQ3A.211001.001",
+            lineageDevice = "cronos",
+            systemDevice = "cronos",
         )
 
-        assertTrue("observed compound identity no longer matches", candidate.matches(exact))
-        assertFalse("device-only identity must not match", candidate.matches(exact.copy(model = "unrelated")))
-        assertFalse("model-only identity must not match", candidate.matches(exact.copy(device = "unrelated")))
+        assertTrue("LineageOS build_display identity must match", candidate.matches(exactDisplay))
+        assertTrue("LineageOS lineage_device identity must match", candidate.matches(exactLineageProp))
+        assertFalse(
+            "stock Fire OS without ro.product.system.device must not match",
+            candidate.matches(exactDisplay.copy(systemDevice = "", buildDisplay = "NS65751/8851", lineageDevice = "")),
+        )
+        assertFalse(
+            "stock Fire OS with ro.product.system.device alone must not match",
+            candidate.matches(exactDisplay.copy(buildDisplay = "PS8123/1234", lineageDevice = "")),
+        )
+        assertFalse("lineage build without cronos system_device must not match", candidate.matches(exactDisplay.copy(systemDevice = "unrelated")))
 
-        val branch = candidate.match.any.single()
+        assertEquals(2, candidate.match.any.size)
         assertEquals(
             setOf(
-                ProfilePredicate(ProfileFact.DEVICE, ProfileMatchOp.EQUALS, listOf("cronos")),
-                ProfilePredicate(
-                    ProfileFact.MODEL,
-                    ProfileMatchOp.EQUALS,
-                    listOf("amzn echo show 5 (2nd generation)"),
+                setOf(
+                    ProfilePredicate(ProfileFact.SYSTEM_DEVICE, ProfileMatchOp.EQUALS, listOf("cronos")),
+                    ProfilePredicate(ProfileFact.BUILD_DISPLAY, ProfileMatchOp.STARTS_WITH, listOf("lineage_cronos")),
+                ),
+                setOf(
+                    ProfilePredicate(ProfileFact.SYSTEM_DEVICE, ProfileMatchOp.EQUALS, listOf("cronos")),
+                    ProfilePredicate(ProfileFact.LINEAGE_DEVICE, ProfileMatchOp.EQUALS, listOf("cronos")),
                 ),
             ),
-            branch.all.toSet(),
+            candidate.match.any.map { it.all.toSet() }.toSet(),
         )
-        assertEquals("compound matcher must not contain duplicate predicates", 2, branch.all.size)
     }
 
     @Test fun unofficialThinkSmartMatcherRequiresTheObservedCompoundIdentity() {
@@ -639,9 +658,11 @@ class BundledProfileParityTest {
             model = "lenovo starview",
             device = "starfire",
             productVersion = "",
+            lineageDevice = "starfire",
         )
 
-        assertTrue("observed compound identity no longer matches", candidate.matches(exact))
+        assertTrue("observed compound LineageOS identity no longer matches", candidate.matches(exact))
+        assertFalse("stock Lenovo firmware without ro.lineage.device must not match", candidate.matches(exact.copy(lineageDevice = "")))
         assertFalse("model-only identity must not match", candidate.matches(exact.copy(device = "unrelated")))
         assertFalse("device-only identity must not match", candidate.matches(exact.copy(model = "unrelated")))
 
@@ -650,10 +671,11 @@ class BundledProfileParityTest {
             setOf(
                 ProfilePredicate(ProfileFact.MODEL, ProfileMatchOp.EQUALS, listOf("lenovo starview")),
                 ProfilePredicate(ProfileFact.DEVICE, ProfileMatchOp.EQUALS, listOf("starfire")),
+                ProfilePredicate(ProfileFact.LINEAGE_DEVICE, ProfileMatchOp.EQUALS, listOf("starfire")),
             ),
             branch.all.toSet(),
         )
-        assertEquals("compound matcher must not contain duplicate predicates", 2, branch.all.size)
+        assertEquals("compound matcher must not contain duplicate predicates", 3, branch.all.size)
     }
 
     @Test fun unofficialThinkSmartSelectsProvenSleepAndConservativeHardware() {
@@ -661,12 +683,13 @@ class BundledProfileParityTest {
             it.document.id == "community.lenovo-thinksmart-view-lineageos"
         }.document
 
-        assertEquals("0.9.7-rc3", candidate.requires.minCoreVersion)
+        assertEquals("1.0.0", candidate.requires.minCoreVersion)
         assertEquals(setOf("access.android-su", "screen.keyevent", "sensor.android"), candidate.requires.drivers)
         assertEquals("android", candidate.platform.suForm)
         assertTrue("the contributor proved app-accessible su", candidate.platform.appCanSu)
         assertEquals("the contributor explicitly declares no native navigation bar", false, candidate.platform.hasNativeNavbar)
         assertEquals("keyevent", candidate.hardware.screenOff)
+        assertEquals(listOf("button"), candidate.hardware.localWake)
         assertEquals("none", candidate.hardware.led.mechanism)
         assertFalse("no panel button backlight was reported", candidate.hardware.hasButtonBacklight)
         assertNull("the community firmware camera path is undeclared, so Android decides", candidate.hardware.cameraDeclared)
@@ -675,7 +698,10 @@ class BundledProfileParityTest {
         assertEquals("Ambient light", candidate.sensors.lightTechnology)
         assertFalse("the panel uses ordinary Android sensors rather than CHT8305", candidate.sensors.cht8305)
         assertTrue("standard Android volume keys must not be grabbed through evdev", candidate.input.evdevButtons.isEmpty())
-        assertEquals(189, candidate.display.physicalPpi)
+        assertEquals(listOf("selinux-permissive"), candidate.logging.knownNoise)
+        val geometry = requireNotNull(BundledProfileFixtures.unofficialById.getValue(candidate.id).profile().displayGeometry(1280, 800))
+        assertEquals(260, geometry.factoryBaseDpi)
+        assertEquals(8.0, requireNotNull(geometry.physical).diagonalInches, 0.01)
         assertFalse("a community profile must remain import-only", candidate.match.fallback)
         assertEquals(
             listOf("lineage_starfire-userdebug 8.1.0 OPM7.181205.001 d41d2fdda0; Home Assistant dim, screen-off and wake confirmed"),
@@ -686,6 +712,7 @@ class BundledProfileParityTest {
         assertEquals("Qualcomm Snapdragon 624", soc.model)
         assertNull("the product source does not establish an introduction year", soc.introducedYear)
         assertEquals(listOf(ProfileCpuCoreCluster("Arm Cortex-A53", 8)), soc.cpuCores)
+        assertNull("WebView ABI and provider fields stay with the WebView delivery row", candidate.provisioning.software.webView)
         assertTrue("unverified vendor package changes must stay empty", candidate.provisioning.packages.isEmpty())
         assertTrue("unverified provisioning recipes must stay empty", candidate.provisioning.recipes.isEmpty())
     }
@@ -947,6 +974,8 @@ class BundledProfileParityTest {
                     ProfileFact.DEVICE to "unmatched-device",
                     ProfileFact.PRODUCT_VERSION to "unmatched-version",
                     ProfileFact.BUILD_DISPLAY to "unmatched-display",
+                    ProfileFact.LINEAGE_DEVICE to "unmatched-lineage",
+                    ProfileFact.SYSTEM_DEVICE to "unmatched-system-device",
                 )
                 group.all.forEachIndexed { index, predicate ->
                     values[predicate.field] = if (index == predicateIndex) {
@@ -967,6 +996,8 @@ class BundledProfileParityTest {
                         device = values.getValue(ProfileFact.DEVICE),
                         productVersion = values.getValue(ProfileFact.PRODUCT_VERSION),
                         buildDisplay = values.getValue(ProfileFact.BUILD_DISPLAY),
+                        lineageDevice = values.getValue(ProfileFact.LINEAGE_DEVICE),
+                        systemDevice = values.getValue(ProfileFact.SYSTEM_DEVICE),
                     ),
                 )
             }
@@ -994,6 +1025,8 @@ class BundledProfileParityTest {
             ProfileFact.DEVICE -> matchingFacts.copy(device = nearValue)
             ProfileFact.PRODUCT_VERSION -> matchingFacts.copy(productVersion = nearValue)
             ProfileFact.BUILD_DISPLAY -> matchingFacts.copy(buildDisplay = nearValue)
+            ProfileFact.LINEAGE_DEVICE -> matchingFacts.copy(lineageDevice = nearValue)
+            ProfileFact.SYSTEM_DEVICE -> matchingFacts.copy(systemDevice = nearValue)
         }
     }
 
@@ -1100,6 +1133,7 @@ class BundledProfileParityTest {
             "zx-smt97.yaml" to "376d9fcde08908daf0d7d7f52c4f0cf279ca08247e2fa619d6b69c4d02482eee",
         )
         val EXPECTED_UNOFFICIAL_IDS = setOf(
+            "community.amazon-echo-show-lineageos18",
             "community.cronos-lineageos18",
             "community.lenovo-thinksmart-view-lineageos",
             "community.rpi4-konstakang-lineageos",
@@ -1107,6 +1141,7 @@ class BundledProfileParityTest {
             "community.yc-sm10p",
         )
         val EXPECTED_UNOFFICIAL_FILENAMES = setOf(
+            "community-amazon-echo-show-lineageos18.yaml",
             "community-cronos-lineageos18.yaml",
             "community-lenovo-thinksmart-view-lineageos.yaml",
             "community-rpi4-konstakang-lineageos.yaml",
@@ -1114,10 +1149,12 @@ class BundledProfileParityTest {
             "community-yc-sm10p.yaml",
         )
         val EXPECTED_UNOFFICIAL_SHA256 = mapOf(
+            "community-amazon-echo-show-lineageos18.yaml" to
+                "c2d9a2d85f071eb02b6a224d33b4fe2bcd21f3538affef6040c629c8aaf82b4b",
             "community-cronos-lineageos18.yaml" to
-                "cf42398b58f8683d642356ec77527358397dde7ef43ddebaca97da9306d3e5b2",
+                "3ab8d6cd46a6121877d7e472b5153cf9cc5528c4e4f2a0fae98c5c1b0ab1123b",
             "community-lenovo-thinksmart-view-lineageos.yaml" to
-                "12a11b6c84e9a5d2e5f16fee6846068e715f43c012df91d2e9699ec9255c02e4",
+                "da9acf743f6adda7379c113ca13201b2b5e8cca91a200237e18e21bd7d134086",
             "community-rpi4-konstakang-lineageos.yaml" to
                 "53d19935e662fde6402afa1fd135df31257782df4d5f19f22a4798a6f1951c77",
             "community-sunworld-yc-sm55p-p76s01.yaml" to

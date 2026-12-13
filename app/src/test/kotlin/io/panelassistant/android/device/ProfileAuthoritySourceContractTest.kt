@@ -222,7 +222,13 @@ class ProfileAuthoritySourceContractTest {
                 loaded.document.identity.manufacturer?.let(::add)
                 loaded.document.identity.model?.let(::add)
                 loaded.document.match.any.flatMap { it.all }
-                    .filter { it.field == ProfileFact.MODEL || it.field == ProfileFact.DEVICE }.flatMap { it.values }.forEach(::add)
+                    .filter {
+                        it.field == ProfileFact.MODEL ||
+                            it.field == ProfileFact.DEVICE ||
+                            it.field == ProfileFact.LINEAGE_DEVICE ||
+                            it.field == ProfileFact.SYSTEM_DEVICE
+                    }
+                    .flatMap { it.values }.forEach(::add)
             }
         }.map(String::trim).filter { it.length >= 4 }.map(String::lowercase).toSet()
 
@@ -297,6 +303,7 @@ class ProfileAuthoritySourceContractTest {
                 "(?:profile\\.)?)?(?:DeviceProfile|DataDeviceProfile|ProfileDocument)\\b",
         )
         val UNOFFICIAL_PROFILE_IDS = setOf(
+            "community.amazon-echo-show-lineageos18",
             "community.cronos-lineageos18",
             "community.lenovo-thinksmart-view-lineageos",
             "community.rpi4-konstakang-lineageos",

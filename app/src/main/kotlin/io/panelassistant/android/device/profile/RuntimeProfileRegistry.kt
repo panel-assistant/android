@@ -1778,6 +1778,8 @@ class RuntimeProfileRegistry internal constructor(
             Build.DEVICE.orEmpty(),
             SystemProps.get("ro.product.version"),
             Build.DISPLAY.orEmpty(),
+            SystemProps.get("ro.lineage.device"),
+            SystemProps.get("ro.product.system.device"),
         )
 
         private fun bundledNames(context: Context): List<String> =

@@ -95,6 +95,8 @@ enum class ProfileFact(val yamlName: String) {
     DEVICE("device"),
     PRODUCT_VERSION("product_version"),
     BUILD_DISPLAY("build_display"),
+    LINEAGE_DEVICE("lineage_device"),
+    SYSTEM_DEVICE("system_device"),
 }
 
 enum class ProfileMatchOp(val yamlName: String) {
