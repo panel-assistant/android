@@ -237,15 +237,16 @@
   // closed socket at once, so reading then would reconnect as fast as the panel refuses. The lists are read again whenever the family changes or returns,
   // since a returning value may equal the one before the failure; while a row's menu has focus that waits
   // until focus leaves, so a choice being made is not redrawn under the pointer.
-  var probing=false,probeBusy=false,probeTimer=null,unavailableSeen=false,listsStale=false,lastSync=null,lastRows=null;
+  var probing=false,probeBusy=false,probeTimer=null,unavailableSeen=false,unreachable=false,listsStale=false,lastSync=null,lastRows=null;
   /* An automatic refresh never replaces a pending list read, whatever started it (a poll, a search, a page or a
      sort), so a list slower than the poll answers before it is read again; a change seen meanwhile reads once
-     more when the last pending read settles. */
-  function refreshLists(){if(document.querySelector('.entity-list select:focus'))return;if(listsBusy()){listsStale=true;return}listsStale=false;return loadAll()}
+     more when the last pending read settles. A hidden page, or a panel that cannot be reached, keeps the refresh
+     pending for the next observation the panel answers, so a deferred read never reopens a closed socket early. */
+  function refreshLists(){if(document.hidden||unreachable){listsStale=true;return}if(document.querySelector('.entity-list select:focus'))return;if(listsBusy()){listsStale=true;return}listsStale=false;return loadAll()}
   /* One round reads each member once. A round still waiting is not joined by another, so a list slower than the
      interval answers before it is read again; a hidden page reads nothing, as its subscriptions stop. */
   function probeAnswered(){if(!probing||probeBusy||document.hidden)return;probeBusy=true;listsStale=true;var lists=refreshLists();Promise.all([transport.request('dashboard.entities.sync'),transport.request('dashboard.entities.issues')]).then(function(rs){if(!probing)return;if(rs[0].outcome==='applied')applyStatus(rs[0].result);else statusUnavailable(rs[0]);if(rs[1].outcome==='applied')applyIssues(rs[1].result);else issuesUnavailable(rs[1])}).catch(function(){}).then(function(){return lists}).catch(function(){}).then(function(){probeBusy=false})}
   /* One timer handle, cleared before each start or reschedule, so a restart never leaves a second loop. */
   function probeTick(){clearTimeout(probeTimer);if(!probing)return;probeAnswered();probeTimer=setTimeout(probeTick,transport.families.entities.floor)}
-  loadAll();transport.subscribe('entities',function(v,known,first,answered){if(known!=='known'||!v){statusUnavailable();issuesUnavailable();unavailableSeen=true;if(!answered)probing=false;else if(!probing){probing=true;probeTick()}return}probing=false;if(unavailableSeen){unavailableSeen=false;listsStale=true}applyStatus(v['dashboard.entities.sync']);try{applyIssues(v['dashboard.entities.issues'])}catch(e){issuesUnavailable()}var sync=JSON.stringify(v['dashboard.entities.sync']),rows=JSON.stringify(v['dashboard.entities']);/* A scan, or row rates moving between scans, re-reads the lists, as the old 10 s poll did. */if(lastSync!==null&&(sync!==lastSync||rows!==lastRows))listsStale=true;lastSync=sync;lastRows=rows;if(listsStale)refreshLists()});
+  loadAll();transport.subscribe('entities',function(v,known,first,answered){if(known!=='known'||!v){statusUnavailable();issuesUnavailable();unavailableSeen=true;unreachable=!answered;if(!answered)probing=false;else if(!probing){probing=true;probeTick()}return}probing=false;unreachable=false;if(unavailableSeen){unavailableSeen=false;listsStale=true}applyStatus(v['dashboard.entities.sync']);try{applyIssues(v['dashboard.entities.issues'])}catch(e){issuesUnavailable()}var sync=JSON.stringify(v['dashboard.entities.sync']),rows=JSON.stringify(v['dashboard.entities']);/* A scan, or row rates moving between scans, re-reads the lists, as the old 10 s poll did. */if(lastSync!==null&&(sync!==lastSync||rows!==lastRows))listsStale=true;lastSync=sync;lastRows=rows;if(listsStale)refreshLists()});
 })();
