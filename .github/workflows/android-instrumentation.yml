@@ -304,7 +304,7 @@ jobs:
             clear_app_data io.panelassistant.android.test;
             run_one "io.panelassistant.android.EntityEditOnLiveDashboardInstrumentedTest#$method" "entity-edit-$method" 150;
             done;
-            for method in editsDuringAnAddressChangeWaitForIdentification aScanFromAnEarlierVisitDoesNotEndTheWait aScanStampedAheadOfTheClockDoesNotEndTheWait aCompletedScanWithoutAnIdentityEndsTheWait controlNothingSavedDoesNotWait controlAnEditWithoutAnAddressChange; do
+            for method in editsDuringAnAddressChangeWaitForIdentification aScanFromAnEarlierVisitDoesNotEndTheWait aScanStampedAheadOfTheClockDoesNotEndTheWait aDashboardChangeDuringTheWaitStillWaits aCompletedScanWithoutAnIdentityEndsTheWait controlNothingSavedDoesNotWait controlAnEditWithoutAnAddressChange; do
             adb shell am force-stop io.panelassistant.android;
             adb shell am force-stop io.panelassistant.android.test;
             clear_app_data io.panelassistant.android;

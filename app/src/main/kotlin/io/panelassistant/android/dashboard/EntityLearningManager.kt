@@ -1227,8 +1227,8 @@ class EntityLearningManager(
      * Saved pins and exclusions belong to the Home Assistant this panel last identified. After an address change they
      * stay hidden until the first completed scan at the new address identifies that instance again; an edit or a
      * reset before then would replace them unseen, so it is refused until that scan. Only a scan at this binding
-     * counts: the address save asks for the destination's earlier scan to be forgotten, and edits wait while that
-     * request is outstanding. A scan that completes without an identity ends the wait, so a panel that can never
+     * counts: the address save asks for every earlier scan to be forgotten, whichever instance or dashboard the
+     * panel then reads, and edits wait while that request is outstanding. No wall-clock order is involved. A scan that completes without an identity ends the wait, so a panel that can never
      * identify its Home Assistant is not locked out.
      */
     private fun requireSavedOverridesVisible() {
@@ -1238,11 +1238,11 @@ class EntityLearningManager(
         }
     }
 
-    /** Settle an address save's request: the destination's catalogue forgets a scan kept from an earlier visit. */
+    /** Settle an address save's request: the catalogue forgets every scan kept from before it. */
     private fun forgetScanFromEarlierVisit() {
         val pending = config.dashboardEntityScanResetPending
         if (pending == 0L) return
-        store.forgetLastSync(instance(), dashboardPath())
+        store.forgetSyncTimes()
         config.clearDashboardEntityScanResetPending(pending)
     }
 

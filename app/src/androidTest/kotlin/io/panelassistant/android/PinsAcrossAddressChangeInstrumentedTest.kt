@@ -68,14 +68,23 @@ class PinsAcrossAddressChangeInstrumentedTest {
     /** The clock was set back since the earlier visit, so its scan carries a time after the address save. */
     @Test fun aScanStampedAheadOfTheClockDoesNotEndTheWait() = earlierScanWaits(stamp = System.currentTimeMillis() + 86_400_000L)
 
+    /** The home dashboard moves during the wait to another dashboard the earlier visit had also scanned. */
+    @Test fun aDashboardChangeDuringTheWaitStillWaits() = earlierScanWaits(stamp = 100L, paths = listOf("/", "/lovelace-kiosk")) { config ->
+        val (code, text) = post(config, "/api/v1/config", "application/x-www-form-urlencoded", "home_dashboard=lovelace-kiosk")
+        assertTrue("the configuration route must accept the dashboard: $text", code < 400)
+    }
+
     /** The destination's catalogue holds a scan from an earlier visit, before the panel identified the instance there. */
-    private fun earlierScanWaits(stamp: Long) = onServedPanel(SAVED) { config, port ->
+    private fun earlierScanWaits(stamp: Long, paths: List<String> = listOf("/"), during: (Config) -> Unit = {}) =
+        onServedPanel(SAVED) { config, port ->
         val url = "http://localhost:$port"
         val legacy = EntityLearningProtocol.hash(EntityFilterProtocol.origin(url))
-        EntityCatalogStore(InstrumentationRegistry.getInstrumentation().targetContext).commitSync(
-            legacy, "/", emptyList(), emptyMap(), "{}", "fixture", emptySet(), emptyList(), "ok", stamp,
+        val store = EntityCatalogStore(InstrumentationRegistry.getInstrumentation().targetContext)
+        for (path in paths) store.commitSync(
+            legacy, path, emptyList(), emptyMap(), "{}", "fixture", emptySet(), emptyList(), "ok", stamp,
         )
         moveTo(config, url)
+        during(config)
         val (code, text) = post(config, "/api/v1/dashboard/entities/override", JSON, pin("sensor.new").toString())
         assertTrue("the edit waits for identification: ($code, $text)", code == 409 && "confirms which Home Assistant" in text)
         assertEquals("nothing was written: $SAVED; owner $STABLE", savedRow(config))
@@ -113,6 +122,10 @@ class PinsAcrossAddressChangeInstrumentedTest {
         saveAddress(config, url)
         val legacy = EntityLearningProtocol.hash(EntityFilterProtocol.origin(url))
         awaitTrue("the learner selects the new address's target") { config.dashboardEntityInstanceKey == legacy }
+        // Settled, so a refusal below comes from the forgotten scan rather than from the request still being open.
+        awaitTrue("the learner settles the address save's request to forget earlier scans") {
+            config.dashboardEntityScanResetPending == 0L
+        }
         return legacy
     }
 
