@@ -463,7 +463,12 @@ class VoiceAssistantCoordinatorTest {
      * channel (ServiceVoiceAudio's PanelAssistantVoice and its handover to this coordinator), so nothing else
      * rearms the listener when it ends. [refuseReclaim] makes Android refuse any foreground claim after the first.
      */
-    private fun checkVerdictDuringAnnouncement(live: Boolean, refuseReclaim: Boolean = false): Pair<Boolean, Boolean> {
+    private fun checkVerdictDuringAnnouncement(
+        live: Boolean,
+        refuseReclaim: Boolean = false,
+        /** The announcement ends before the check has heard enough to pass. */
+        endsFirst: Boolean = false,
+    ): Pair<Boolean, Boolean> {
         presence = MicrophonePresence.UNPROVEN
         val c = coordinator()
         c.start()
@@ -474,12 +479,20 @@ class VoiceAssistantCoordinatorTest {
         settleUntil { played.isNotEmpty() }
         assertEquals(listOf("https://ha.example/api/tts_proxy/doorbell.mp3"), played.toList())
         assertTrue("the announcement is playing", c.running)
+        if (endsFirst) {
+            sounding?.complete(Unit)
+            awaitRunFinished(c)
+            assertEquals("the check is still listening", MicrophoneCheck.RUNNING, c.microphoneStatus().check)
+        }
         mic.speakForCheck(live)
         settleUntil { c.microphoneStatus().check != MicrophoneCheck.RUNNING }
         assertEquals(if (live) MicrophoneCheck.PASSED else MicrophoneCheck.SILENT, c.microphoneStatus().check)
-        assertTrue("the verdict landed while the announcement still played", c.running)
-        sounding?.complete(Unit)
-        awaitRunFinished(c)
+        if (!endsFirst) {
+            assertTrue("the verdict landed while the announcement still played", c.running)
+            sounding?.complete(Unit)
+            awaitRunFinished(c)
+        }
+        settleUntil { c.listening }
         val listening = c.listening
         // With no other start event, the owner saying the wake word is what has to start a turn.
         engines.lastOrNull()?.fireAfterTurn(WakeWordActivation("okay_nabu", "okay nabu"))
@@ -517,6 +530,16 @@ class VoiceAssistantCoordinatorTest {
     fun `a microphone check that passes during an announcement arms the wake word when it ends`() {
         assertEquals("wake word listening, and a wake hit starts a turn", true to true, checkVerdictDuringAnnouncement(live = true))
         assertEquals("the check's foreground claim carries over to the listener", listOf(true), foregroundCalls.toList().take(2))
+    }
+
+    @Test
+    fun `a microphone check that passes after an announcement ended keeps its claim and arms the wake word`() {
+        assertEquals(
+            "wake word listening, and a wake hit starts a turn",
+            true to true,
+            checkVerdictDuringAnnouncement(live = true, refuseReclaim = true, endsFirst = true),
+        )
+        assertEquals("the check's foreground claim was never given up", listOf(true), foregroundCalls.toList().take(2))
     }
 
     @Test

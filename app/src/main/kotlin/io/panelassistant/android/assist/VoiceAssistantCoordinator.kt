@@ -841,7 +841,8 @@ class VoiceAssistantCoordinator internal constructor(
                 lease.resume()
                 state.set(rest)
             } else {
-                if (levelLease == null) releaseForegroundLocked()
+                // A capture check still running holds the claim; its own completion arms or releases it.
+                if (levelLease == null && checkJob == null) releaseForegroundLocked()
                 state.set(if (armed) rest else VoiceState.OFF)
             }
         }
