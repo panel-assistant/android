@@ -81,6 +81,7 @@ object SettingsRegistry {
     const val DEFAULT_SILENCE_BOOT_CHIME = true
     const val DEFAULT_ADDRESS_FAMILY = "Automatic"
     const val ADDRESS_FAMILY_KEY = "network_address_family"
+    internal const val HA_TIME_SYNC_KEY = "ha_time_sync"
     internal const val PANEL_NOTIFICATIONS_KEY = "notifications_enabled"
     /** The address family key before schema 15, carried forward by migration. */
     const val LEGACY_ADDRESS_FAMILY_KEY = "mqtt_address_family"
@@ -376,6 +377,18 @@ object SettingsRegistry {
             help = "Applies to the panel's Home Assistant WebSocket connections; plain HTTPS reads " +
                 "always try every published address. Automatic learns a working route and falls back between IPv6 and IPv4. Prefer IPv4 keeps IPv6 as a " +
                 "fallback; Force IPv4 rejects endpoints with no IPv4 address.",
+        ),
+
+        SettingSpec(
+            key = HA_TIME_SYNC_KEY, type = SettingType.BOOL, group = "System",
+            tier = Tier.BASIC, summary = "Keep this panel's clock and timezone aligned with Home Assistant.",
+            label = "Use Home Assistant time and timezone", default = "true", scope = Scope.DEVICE,
+            liveApply = true,
+            help = "Check Home Assistant's time over the existing connection every five minutes. " +
+                "Apply time and timezone changes where Android permissions or existing root access allow them. " +
+                "Failures are logged; a large remaining clock error or timezone mismatch shows a warning. " +
+                "Android's automatic time settings and any configured NTP server are kept. " +
+                "Turn this off to leave timekeeping to Android. A clock that prevents a secure connection may need manual correction.",
         ),
 
         // ---- Behaviour ---------------------------------------------------------------------------

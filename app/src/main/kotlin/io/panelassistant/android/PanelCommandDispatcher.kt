@@ -909,6 +909,13 @@ internal class PanelCommandDispatcher(
         core.reconcile("screen_off_timeout")
     }
 
+    // The session worker reads this durable intent before every correction.
+    override fun handleHaTimeSync(on: Boolean) {
+        check(config.commitRaw(requireNotNull(SettingsRegistry.spec(SettingsRegistry.HA_TIME_SYNC_KEY)), on.toString())) {
+            "Home Assistant time preference could not be persisted"
+        }
+    }
+
     /** Nothing to actuate: the server owns HA registry write-back. */
     override fun handleHaAreaPublishOnly() = Unit
 

@@ -287,6 +287,9 @@ object Su : RootShell by productionSu {
     fun runOutputLong(cmd: String, timeoutMs: Long): String? = productionSu.runOutputLong(cmd, timeoutMs)
     fun runSingleAttemptOutput(cmd: String, timeoutMs: Long): Pair<Int, String>? =
         productionSu.runSingleAttemptOutput(cmd, timeoutMs)
+
+    internal fun runObservedSingleAttempt(command: () -> String?): Boolean =
+        productionSu.runObservedSingleAttempt(command = command)
 }
 
 private val productionSu = SuShell()
@@ -372,6 +375,15 @@ internal class SuShell(
         val form = workingForm() ?: return false
         return (runBounded("run-single", argvOneShot(form, cmd), timeoutMs) { it.waitFor() } == 0)
             .also { if (it) noteAnswering(true) }
+    }
+
+    /** A single attempt using an already proven form. Build the command only after acquiring the bounded
+     * one-shot lease so the caller can abandon a stale or superseded operation before launch. */
+    internal fun runObservedSingleAttempt(timeoutMs: Long = CMD_TIMEOUT_MS, command: () -> String?): Boolean {
+        if (!observedUsable()) return false
+        return (runBounded("run-observed-single", MonotonicDeadline(timeoutMs), argv = {
+            if (!observedUsable()) null else command()?.let { argvOneShot(formState.current(), it) }
+        }) { it.waitFor() } == 0).also { if (it) noteAnswering(true) }
     }
 
     /**
@@ -660,6 +672,13 @@ internal class SuShell(
         argv: Array<String>,
         deadline: MonotonicDeadline,
         reader: (Process) -> T,
+    ): T? = runBounded(label, deadline, argv = { argv }, reader = reader)
+
+    private fun <T> runBounded(
+        label: String,
+        deadline: MonotonicDeadline,
+        argv: () -> Array<String>?,
+        reader: (Process) -> T,
     ): T? {
         if (execFailureCache.shouldSkipExec()) {
             noteSkippedExec()
@@ -669,11 +688,14 @@ internal class SuShell(
             deadline = deadline,
             threadName = "ha-paneld-su-1shot",
             gate = oneShotLaunchGate,
-            launch = {
+            launch = launchProcess@{
+                if (deadline.remainingMs() <= 0L) return@launchProcess null
+                val args = argv() ?: return@launchProcess null
+                if (deadline.remainingMs() <= 0L) return@launchProcess null
                 try {
-                    launch(argv)
+                    launch(args)
                 } catch (error: Exception) {
-                    logExecFailure("$label exec failed: ${argv.joinToString(" ")}", error)
+                    logExecFailure("$label exec failed: ${args.joinToString(" ")}", error)
                     null
                 }
             },

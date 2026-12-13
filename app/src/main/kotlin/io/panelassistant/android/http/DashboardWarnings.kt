@@ -43,6 +43,24 @@ internal fun haSignInBanner(strings: AppStrings): String = notice(
         """<a href="${localizedHref("configure#cfg-ha-oauth", strings)}">${esc(strings.get("dashboard.banner.ha_sign_in.action"))}</a>.""",
 )
 
+/** A measured mismatch still present after the best effort correction, shared by page and status. */
+internal fun haTimeNotice(
+    enabled: Boolean,
+    snapshot: io.panelassistant.android.panelassistant.HaTimeSyncSnapshot,
+    strings: AppStrings,
+): NoticeSpec? {
+    if (!enabled || !snapshot.warning) return null
+    return NoticeSpec(
+        NoticeSeverity.ACTION_NEEDED,
+        title = esc(strings.get("runtime.ha_time.title")),
+        detail = esc(formattedString(strings, "runtime.ha_time.detail",
+            "minutes" to ((snapshot.offsetMs ?: 0L) / 60_000L).toString(),
+            "zone" to (snapshot.timeZone ?: "unknown"),
+            "ha_zone" to (snapshot.haTimeZone ?: "unknown"),
+        )),
+    )
+}
+
 internal fun recoveryNotice(state: PanelStatus.DashboardRecoveryState, strings: AppStrings): NoticeSpec? {
     val key = when (state) {
         PanelStatus.DashboardRecoveryState.NONE -> return null

@@ -271,6 +271,7 @@ internal class PanelAssistantTransportOwner(
     private val onFilterUnsupported: (io.panelassistant.android.sensors.HaApiSession, PanelAssistantSession, (() -> Unit) -> Unit) -> Unit = { _, _, _ -> },
     /** Posts a renderer wake. The renderer re-reads the admitted grant when it handles the wake. */
     private val onFilterGrantChanged: () -> Unit = {},
+    private val timeSync: PanelAssistantTimeSync? = null,
 ) : AutoCloseable {
     // Capability loss can return selection to the local analyzer only in builds that still have one.
     private val filterRecovery = if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) null else filterRecovery
@@ -346,7 +347,10 @@ internal class PanelAssistantTransportOwner(
             // its restart notice: the successor's hello reports the current phase. Only another Home
             // Assistant, or none, retires it.
             val previous = demand
-            if (previous?.credential != next?.credential) certificateLeaseOwner = null
+            if (previous?.credential != next?.credential) {
+                certificateLeaseOwner = null
+                timeSync?.retire()
+            }
             val sameHomeAssistant = previous != null && next != null &&
                 !haOriginChanges(previous.credential.url, next.credential.url)
             logs?.authority(next?.credential)
@@ -428,6 +432,7 @@ internal class PanelAssistantTransportOwner(
             if (stopped) return
             stopped = true
             synchronized(reclaimLock) { generation.incrementAndGet() }
+            timeSync?.retire()
             filterRecovery?.pause()
             onLifecycleRetired()
             job?.cancel()
@@ -933,6 +938,14 @@ internal class PanelAssistantTransportOwner(
                 frames.close(failure)
             }
         }
+        val clockSync = timeSync?.takeIf { requests != null }?.let { synchronizer ->
+            launch {
+                synchronizer.run(
+                    sessionCurrent = { generation.get() == run },
+                    publishCurrent = { publish -> lifecycleCurrent(run, publish) },
+                )
+            }
+        }
         val reportAnswers = HashMap<Long, CompletableDeferred<String?>>()
         val clipBlobs = blobs.forSession(authenticated) { generation.get() == run }
         // On the owner's scope, off the session loop: a PUT blocked in I/O must never hold the session's teardown.
@@ -951,6 +964,8 @@ internal class PanelAssistantTransportOwner(
         try {
             sessionLoop(run, connection, session, reporting, filtering, loading, commanding, managing, frames, speaking, streaming, notifying, helloId, reportAnswers, uploadClip)
         } finally {
+            // This scope joins the cancelled clock reader before the caller closes the session requests.
+            clockSync?.cancel()
             // A report handed over without an answer may or may not have been stored; the owner sees an error.
             reportAnswers.values.forEach { it.complete(null) }
             // Retire capture authority before coroutineScope waits for a cancelled socket reader.

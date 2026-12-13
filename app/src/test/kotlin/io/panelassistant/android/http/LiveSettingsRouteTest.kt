@@ -70,6 +70,66 @@ class LiveSettingsRouteTest {
             }
         }
 
+    @Test fun `time sync defaults on and Configure opt-out survives a durable reload without reconnect`() =
+        withRouteConfig { config, persistence, _, live ->
+            val spec = requireNotNull(io.panelassistant.android.config.SettingsRegistry.spec("ha_time_sync"))
+            val unsafe = sun.misc.Unsafe::class.java.getDeclaredField("theUnsafe").run {
+                isAccessible = true
+                get(null) as sun.misc.Unsafe
+            }
+            val commands = unsafe.allocateInstance(io.panelassistant.android.PanelCommandDispatcher::class.java)
+                as io.panelassistant.android.PanelCommandDispatcher
+            fixtureSetField(commands, "config", config)
+            val server = routeServer(config) { key, value ->
+                io.panelassistant.android.dispatchLiveSetting(
+                    key, io.panelassistant.android.liveSettingValue(spec, value), config.getRaw(spec), commands,
+                )
+                live += key
+                io.panelassistant.android.LiveSettingRequestOutcome.APPLIED
+            }
+            fixtureSetField(server, "onReconfigure", { _: Set<String> -> live += "reconfigure" })
+            assertTrue(config.haTimeSyncEnabled)
+            testApplication {
+                application {
+                    paneldRoot({ emptySet() }, { false }, { "/setup" }) {
+                        route("/api/v1") { with(server) { installDirectConfigPostRoute { Capabilities() } } }
+                    }
+                }
+                val response = client.submitForm("/api/v1/config", Parameters.build { append("ha_time_sync", "false") }) {
+                    accept(ContentType.Application.Json)
+                }
+                assertEquals(HttpStatusCode.OK, response.status)
+                assertEquals(false, config.haTimeSyncEnabled)
+                val reopenedWriter = java.util.concurrent.Executors.newSingleThreadExecutor()
+                try {
+                    val reopened = io.panelassistant.android.Config(
+                        io.panelassistant.android.persistence.SqliteStatePreferences(persistence, reopenedWriter),
+                    )
+                    assertEquals(false, reopened.haTimeSyncEnabled)
+                } finally {
+                    reopenedWriter.shutdownNow()
+                }
+                assertEquals(listOf("ha_time_sync"), live, "opt-out is live and must not rebuild the HA connection")
+            }
+        }
+
+    @Test fun `time sync uses the ordinary per-panel Configure boolean row`() =
+        withFullReadServer { _, fixture ->
+            testApplication {
+                application { fixture.mount(this) }
+                val response = client.get("/api/v1/config/schema?lang=en")
+                assertEquals(HttpStatusCode.OK, response.status)
+                val entries = org.json.JSONArray(response.bodyAsText())
+                val row = (0 until entries.length()).map(entries::getJSONObject)
+                    .single { it.getString("key") == "ha_time_sync" }
+                assertEquals("Use Home Assistant time and timezone", row.getString("label"))
+                assertEquals("BOOL", row.getString("type"))
+                assertEquals("System", row.getString("group"))
+                assertEquals("true", row.getString("default"))
+                assertTrue(row.getString("help").contains("existing connection every five minutes"))
+            }
+        }
+
     // Configure sends each field as it is committed, so a token can reach the panel before its first address.
     @Test fun `a token sent before the first address stays with it and never follows the panel to another`() =
         withRouteConfig { config, _, server, _ ->

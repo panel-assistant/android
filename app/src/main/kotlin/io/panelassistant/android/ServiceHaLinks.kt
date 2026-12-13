@@ -459,6 +459,11 @@ internal class ServiceHaLinks(
             blobs = managementBlobs,
             bluetooth = panelAssistantBluetooth,
             requests = panelAssistantRequests,
+            timeSync = io.panelassistant.android.panelassistant.PanelAssistantTimeSync(
+                reads = panelAssistantRequests,
+                platform = io.panelassistant.android.platform.AndroidHaTime(context),
+                enabled = { config.haTimeSyncEnabled && !teardownBoundary.isStopping },
+            ),
             notifications = PanelNotificationRuntime,
             notificationAudio = PanelNotificationAudioSink { owner, url, critical, fresh, eligible ->
                 if (config.notificationsEnabled) {

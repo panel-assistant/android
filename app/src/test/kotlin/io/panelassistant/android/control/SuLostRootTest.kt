@@ -14,6 +14,7 @@ import java.io.PipedOutputStream
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -210,6 +211,80 @@ class SuLostRootTest {
             assertPassive(false)
         } finally {
             release.countDown()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test fun `an observed one shot does not probe or wait on the shared control monitor`() {
+        assertFalse(su.runObservedSingleAttempt { error("unproven root must not build a command") })
+        assertEquals(0, launches.get())
+        assertTrue(su.runSingleAttempt("true", 1_000L))
+
+        val running = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        launchOverride = { argv ->
+            if (argv.last() == "hold") {
+                running.countDown()
+                ExitedProcess(0, "", release)
+            } else null
+        }
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            val held = pool.submit<Boolean> { su.runSingleAttempt("hold", 30_000L) }
+            assertTrue(running.await(2, TimeUnit.SECONDS))
+            val launchesBeforeContention = launches.get()
+            val competing = pool.submit<Boolean> { su.runObservedSingleAttempt(50) { "true" } }
+            assertFalse(competing.get(2, TimeUnit.SECONDS))
+            assertEquals(launchesBeforeContention, launches.get())
+            release.countDown()
+            assertTrue(held.get(2, TimeUnit.SECONDS))
+        } finally {
+            release.countDown()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test fun `an observed one shot builds its command after custody and can drop a retired request`() {
+        assertTrue(su.runSingleAttempt("true", 1_000L))
+        val running = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val requested = AtomicBoolean(true)
+        val tried = AtomicInteger()
+        launchOverride = { argv ->
+            if (argv.last() == "hold") {
+                running.countDown()
+                ExitedProcess(0, "", release)
+            } else null
+        }
+        val pool = Executors.newSingleThreadExecutor()
+        val result = FutureTask {
+            su.runObservedSingleAttempt(5_000L) {
+                tried.incrementAndGet()
+                "true".takeIf { requested.get() }
+            }
+        }
+        val contender = Thread(result).apply { isDaemon = true }
+        try {
+            val held = pool.submit<Boolean> { su.runSingleAttempt("hold", 30_000L) }
+            assertTrue(running.await(2, TimeUnit.SECONDS))
+            val launchesBeforeContention = launches.get()
+            contender.start()
+            val waitDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+            while (contender.state != Thread.State.TIMED_WAITING && System.nanoTime() < waitDeadline) {
+                Thread.sleep(1L)
+            }
+            assertEquals(Thread.State.TIMED_WAITING, contender.state)
+            assertEquals(0, tried.get())
+            requested.set(false)
+            release.countDown()
+            assertTrue(held.get(2, TimeUnit.SECONDS))
+            assertFalse(result.get(2, TimeUnit.SECONDS))
+            assertEquals(1, tried.get())
+            assertEquals(launchesBeforeContention, launches.get())
+            assertTrue(su.runObservedSingleAttempt { "true" })
+        } finally {
+            release.countDown()
+            contender.interrupt()
             pool.shutdownNow()
         }
     }

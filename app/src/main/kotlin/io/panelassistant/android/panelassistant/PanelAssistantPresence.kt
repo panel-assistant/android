@@ -365,6 +365,7 @@ internal interface PanelAssistantHaReads {
         const val LUX_SOURCES = "lux_sources"
         const val LUX_HISTORY = "lux_history"
         const val LIGHT_SOURCES = "light_sources"
+        const val TIME = "time"
         const val CODE_NO_SESSION = "session_unavailable"
         const val CODE_TIMEOUT = "timeout"
         const val CODE_SESSION_CLOSED = "session_closed"
