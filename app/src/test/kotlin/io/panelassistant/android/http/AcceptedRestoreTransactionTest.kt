@@ -13,6 +13,7 @@ import io.panelassistant.android.sensors.ProximityCalibrationRuntime
 import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.HaAuthSnapshot
+import io.panelassistant.android.haRouteEpoch
 import io.panelassistant.android.LiveSettingRequestOutcome
 import io.panelassistant.android.OwnerChoicesPlan
 import io.panelassistant.android.device.profile.DeviceFacts
@@ -521,6 +522,51 @@ class AcceptedRestoreTransactionTest {
                 assertEquals("moved-panel", config.panelId)
             } finally {
                 InstallProgress.finish(ticket, "test cleanup")
+            }
+        }
+    }
+
+    @Test fun aRestoreWithAnotherSpellingOfTheAddressKeepsTheLearnedRouteAndSignIn() = runBlocking {
+        for ((restored, moves) in listOf("http://A.Test:8123" to false, "http://a.test:8123/" to false, "http://b.test:8123" to true)) {
+            PaneldServerHttpFixture().use { fixture ->
+                val config = fixture.config
+                config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Restore contract panel")
+                assertTrue(config.setHaConnection("http://a.test:8123", "a-access"))
+                config.setHaRefreshToken("a-refresh")
+                config.setHaTokenExpiry(9_999_999_999L)
+                config.setHaClientId("a-client")
+                assertTrue(io.panelassistant.android.HaConnectionRoutes.learn(
+                    config, io.panelassistant.android.HaConnectionRoutes.current(config),
+                    io.panelassistant.android.HaConnectionAdvertisement("a".repeat(32), "b".repeat(32), emptyList()),
+                ))
+                val before = config.haAuthSnapshot()
+                val epoch = config.haRouteEpoch()
+                val executor = restoreExecutor(
+                    fixture,
+                    capabilities = { Capabilities(networkAdb = true) },
+                    persist = { true },
+                    onReconfigure = {},
+                )
+                val ticket = requireNotNull(InstallProgress.start("restore"))
+                try {
+                    executor.execute(
+                        RestoreConfigPlan(mapOf("ha_url" to restored, "dashboard_zoom" to "120"), emptyList(), emptyList()),
+                        null, null, null, null, emptyList(), false,
+                        emptyList(), null, ticket,
+                    )
+                    val result = JSONObject(InstallProgress.json()).getJSONObject("result")
+                    assertEquals(restored + " " + result, "succeeded", result.getString("status"))
+                    if (moves) {
+                        assertEquals(HaAuthSnapshot("http://b.test:8123", "", "", 0L, ""), config.haAuthSnapshot())
+                        assertFalse(io.panelassistant.android.HaConnectionRoutes.hasLearned(config))
+                    } else {
+                        assertEquals(restored, before, config.haAuthSnapshot())
+                        assertTrue(restored, io.panelassistant.android.HaConnectionRoutes.hasLearned(config))
+                        assertEquals(restored, epoch, config.haRouteEpoch())
+                    }
+                } finally {
+                    InstallProgress.finish(ticket, "test cleanup")
+                }
             }
         }
     }

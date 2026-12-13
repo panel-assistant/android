@@ -246,7 +246,21 @@ internal fun Config.commitHaConnectionRecord(
  * A credential stored while no address was set can only belong to the first address, so setting that address
  * keeps it: Configure sends each field as it is committed, and a token can arrive first. */
 internal fun haOriginChanges(previousUrl: String, posted: String?): Boolean =
-    posted != null && previousUrl.isNotBlank() && haAddressKey(posted) != haAddressKey(previousUrl)
+    posted != null && previousUrl.isNotBlank() && posted.trimEnd('/') != previousUrl.trimEnd('/')
+
+/** [incoming] as the panel stores it. Another spelling of [stored] keeps the stored one, so the learned route, its
+ * owner fingerprint, the route epoch and every raw comparison downstream see no move; a genuine move passes as
+ * written. Applied where a Configure save, an import or a restore admits `ha_url`. */
+internal fun storedHaUrlSpelling(stored: String, incoming: String): String =
+    if (stored.isNotBlank() && incoming.isNotBlank() && incoming != stored &&
+        haAddressKey(incoming) == haAddressKey(stored)
+    ) stored else incoming
+
+internal fun Map<String, String>.withStoredHaUrlSpelling(stored: String): Map<String, String> {
+    val posted = this["ha_url"] ?: return this
+    val kept = storedHaUrlSpelling(stored, posted)
+    return if (kept == posted) this else this + ("ha_url" to kept)
+}
 
 /** One spelling per Home Assistant address: scheme and host case, a trailing dot and a default port are not a
  * move. The path still counts, and an address that does not parse is compared as typed. */
