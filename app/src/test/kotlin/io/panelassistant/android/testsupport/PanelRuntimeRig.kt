@@ -286,7 +286,7 @@ internal abstract class PanelRuntimeRig {
 
         val sysfs = SysfsRootShell()
         val relay = RelayController(
-            fakeProfile(relayBase = RELAY_BASE, buttonLedGpioBase = LED_GPIO_BASE),
+            fakeProfile(appCanSu = true, relayBase = RELAY_BASE, buttonLedGpioBase = LED_GPIO_BASE),
             sysfs,
             sysfs.observations(),
         )

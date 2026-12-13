@@ -107,6 +107,8 @@ object DiagReader {
                     stayOnDefeatsTimeout = android != null &&
                         android.stayOnWhilePluggedInMask() > 0 && !android.canWriteSecureSettings(),
                     localWake = profile.localWake,
+                    accessibilityLockReady = android != null &&
+                        io.panelassistant.android.input.PanelAccessibilityService.canLockScreen(),
                 )
             },
             if (showRgbLedCapability(profile)) rgbLedCapability(ledBackend) else null,
@@ -215,6 +217,8 @@ object DiagReader {
         stayOnDefeatsTimeout: Boolean = false,
         /** The profile's `hardware.local_wake`; null keeps the generic wake wording. */
         localWake: Set<LocalWake>? = null,
+        /** Accessibility service is connected on API 28+, so `GLOBAL_ACTION_LOCK_SCREEN` can sleep the screen. */
+        accessibilityLockReady: Boolean = false,
     ): Cap {
         val sleepNote = { id: String -> localWake?.let { note("${id}_wake", "wake" to localWakeNote(it)) } ?: note(id) }
         val dimOnly = { why: String -> Cap("screen_power", "degraded", note("dim_only", "reason" to note(why))) }
@@ -234,10 +238,16 @@ object DiagReader {
             ScreenOff.SCREEN_TIMEOUT -> when {
                 canWriteSettings && !stayOnDefeatsTimeout -> androidSleep("android_timeout")
                 deviceAdminActive -> androidSleep("device_admin_lock")
+                accessibilityLockReady -> androidSleep("accessibility_lock")
                 else -> dimOnly("dim_android_sleep_grant")
             }
             ScreenOff.DEVICE_ADMIN ->
                 if (deviceAdminActive) androidSleep("device_admin_lock") else dimOnly("dim_android_sleep_grant")
+            ScreenOff.ACCESSIBILITY_LOCK -> when {
+                accessibilityLockReady -> androidSleep("accessibility_lock")
+                deviceAdminActive -> androidSleep("device_admin_lock")
+                else -> dimOnly("dim_android_sleep_grant")
+            }
             // Whether the vendor answers is known only at the next off, which falls back on its own.
             ScreenOff.VENDOR_RPC -> Cap("screen_power", "ok", note("backlight_off_vendor"))
         }

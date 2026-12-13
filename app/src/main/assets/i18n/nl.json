@@ -2753,6 +2753,16 @@
    "sourceHash": "69751952a2f35b1eb2a5741d3dc93ed9e6e8e2f278fea5da3a3a7fc5c862dd19",
    "state": "machine-cross-checked"
   },
+  "dashboard.capability.note.accessibility_lock": {
+   "text": "Android sleep via the accessibility screen lock; Home Assistant always wakes it, a local touch only where this panel's touchscreen is a platform wake source",
+   "sourceHash": "79356e077b32c6dbe70149a3d577210fe353527a62587cceec5d327b96d60fb2",
+   "state": "english-fallback"
+  },
+  "dashboard.capability.note.accessibility_lock_wake": {
+   "text": "Android sleep via the accessibility screen lock; {wake}",
+   "sourceHash": "827a7c3a80bb01ca5316d101d9fffaceb9ff4a90e2b39048c21bba1c9c812b39",
+   "state": "english-fallback"
+  },
   "dashboard.capability.note.android_sleep": {
    "text": "Android-slaapstand via KEYCODE_SLEEP; Home Assistant wekt het altijd, een lokale aanraking alleen als het touchscreen van dit paneel een wekbron van het platform is",
    "sourceHash": "e1923775e4c2c360f03fd9f4a5fa04cc2eb3fd63f044804acd8b4ec60250669a",

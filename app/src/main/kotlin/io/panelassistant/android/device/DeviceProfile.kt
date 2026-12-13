@@ -386,11 +386,13 @@ enum class ScreenOff(val yamlName: String) {
     KEYEVENT("keyevent"),
     SCREEN_TIMEOUT("screen-timeout"),
     DEVICE_ADMIN("device-admin"),
+    ACCESSIBILITY_LOCK("accessibility-lock"),
     VENDOR_RPC("vendor-rpc"),
     ;
 
     /** True for the routes that put Android itself noninteractive rather than blanking a backlight. */
-    val sleepsAndroid: Boolean get() = this == KEYEVENT || this == SCREEN_TIMEOUT || this == DEVICE_ADMIN
+    val sleepsAndroid: Boolean get() =
+        this == KEYEVENT || this == SCREEN_TIMEOUT || this == DEVICE_ADMIN || this == ACCESSIBILITY_LOCK
 
     companion object {
         /** The one list of accepted `hardware.screen_off` names; null for anything else. */

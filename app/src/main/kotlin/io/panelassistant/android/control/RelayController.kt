@@ -1,6 +1,7 @@
 package io.panelassistant.android.control
 
 import io.panelassistant.android.device.DeviceProfile
+import io.panelassistant.android.device.SuForm
 import io.panelassistant.android.metrics.FeatureCostOperation
 import io.panelassistant.android.metrics.FeatureCostOutcome
 import io.panelassistant.android.metrics.FeatureCosts
@@ -61,6 +62,9 @@ class RelayController(
     private val ledBase: Int? = profile.buttonLedGpioBase
     // Physical relays the profile declares. Discovery never offers a node above it.
     private val relayCap: Int? = profile.relayCount
+    // Profiles without su (`su_form: none`, `app_can_su: false`) have no privileged write route, so
+    // sysfs relays on them are direct-only and never fall back to helper discovery or root writes.
+    private val directOnlySysfs: Boolean = !profile.appCanSu && profile.suForm == SuForm.NONE
     // Relays on the vendor /dev/gpio_control ioctl (SMT97T), relay 1 first. Exclusive with relay classes.
     // Driven only on the reviewed board whose live build string names it, whatever profile declares them.
     private val gpioRelays: List<Int> = profile.relayGpioControl.takeIf { GpioControlRelays.boardMatches(it, buildDevice(), buildDisplay()) }.orEmpty()
@@ -109,6 +113,17 @@ class RelayController(
                     continue
                 }
                 val directCount = directRelayCount(candidate)
+                if (directOnlySysfs) {
+                    if (directCount == null) {
+                        probeFailed = true
+                        continue
+                    }
+                    if (directCount > 0) {
+                        cost.work(units = adopt(candidate, directCount, direct = true).toLong())
+                        return
+                    }
+                    continue
+                }
                 val count = try {
                     directCount ?: daemon.relayCount(relayClass)
                 } catch (_: Exception) {
@@ -163,10 +178,13 @@ class RelayController(
     /** Access checks run as the app UID. Never write a node merely to discover capabilities. */
     private fun directRelayCount(base: String): Int? = try {
         val names = relayFile(base).list()?.filter { it.matches(Regex("relay[1-9][0-9]*")) }
-        if (names.isNullOrEmpty() || names.size > 16 ||
-            names.toSet() != (1..names.size).map { "relay$it" }.toSet()) null
-        else names.size.takeIf {
-            names.all { name ->
+        if (names.isNullOrEmpty() || names.size > 16) return null
+        val nameSet = names.toSet()
+        val inspected = relayCap?.let { minOf(names.size, it) } ?: names.size
+        val expected = (1..inspected).map { "relay$it" }
+        if (inspected <= 0 || !nameSet.containsAll(expected) || (relayCap == null && nameSet.size != expected.size)) return null
+        inspected.takeIf {
+            expected.all { name ->
                 val node = relayFile("$base/$name")
                 node.canRead() && node.canWrite() && readDirect(node) != null
             }
@@ -206,7 +224,7 @@ class RelayController(
                     } else node.writeText(value)
                     true
                 } catch (_: Exception) { false }
-            } else root.writeSysfs(relayNode(base, n), value)
+            } else if (directOnlySysfs) false else root.writeSysfs(relayNode(base, n), value)
             if (ok) outcome = FeatureCostOutcome.SUCCESS
             return ok
         } finally {
@@ -228,7 +246,7 @@ class RelayController(
         if (gpioRelays.isNotEmpty()) return gpioControl.read(gpioRelays[n - 1])
         val base = resolvedBase ?: return null
         val relayClass = HelperRelayClass.fromSysfsBase(base)
-        if (!directRelays && relayClass == null) return null
+        if (!directRelays && (directOnlySysfs || relayClass == null)) return null
         val cost = FeatureCosts.registry.beginSynchronous(FeatureCostOperation.RELAY_STATE_READ)
         var outcome = FeatureCostOutcome.SUCCESS
         return try {

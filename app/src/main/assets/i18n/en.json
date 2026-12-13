@@ -8891,6 +8891,37 @@
       "softMaxChars": 19,
       "hardMaxChars": 26
     },
+    "dashboard.capability.note.accessibility_lock": {
+      "text": "Android sleep via the accessibility screen lock; Home Assistant always wakes it, a local touch only where this panel's touchscreen is a platform wake source",
+      "sourceHash": "79356e077b32c6dbe70149a3d577210fe353527a62587cceec5d327b96d60fb2",
+      "surface": "dashboard",
+      "context": "Runtime diagnostics capability detail matched from a closed backend value or structured family; preserve privilege, hardware, command and placeholder terminology and render as text, not HTML.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [
+        "Home Assistant",
+        "Android"
+      ],
+      "softMaxChars": 225,
+      "hardMaxChars": 320
+    },
+    "dashboard.capability.note.accessibility_lock_wake": {
+      "text": "Android sleep via the accessibility screen lock; {wake}",
+      "sourceHash": "827a7c3a80bb01ca5316d101d9fffaceb9ff4a90e2b39048c21bba1c9c812b39",
+      "surface": "dashboard",
+      "context": "Runtime diagnostics capability detail for a screen-off route that puts Android to sleep, matched from a closed backend value; {wake} is the clause list saying how a dark panel wakes, as this panel's profile declares it. Preserve privilege, hardware, command and placeholder terminology and render as text, not HTML.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [
+        "{wake}"
+      ],
+      "frozen": [
+        "Android"
+      ],
+      "softMaxChars": 80,
+      "hardMaxChars": 115
+    },
     "dashboard.capability.note.android_sleep": {
       "text": "Android sleep via KEYCODE_SLEEP; Home Assistant always wakes it, a local touch only where this panel's touchscreen is a platform wake source",
       "sourceHash": "e1923775e4c2c360f03fd9f4a5fa04cc2eb3fd63f044804acd8b4ec60250669a",

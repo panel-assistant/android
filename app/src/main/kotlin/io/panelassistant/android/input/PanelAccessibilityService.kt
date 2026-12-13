@@ -27,6 +27,7 @@ import io.panelassistant.android.R
 import io.panelassistant.android.setupEverCompleted
 import io.panelassistant.android.builtInRendererReady
 import io.panelassistant.android.platform.AccessibilityActions
+import io.panelassistant.android.platform.accessibilityLockScreenSupported
 import io.panelassistant.android.platform.dreamInFront
 import io.panelassistant.android.platform.accessibilityScreenshotGranted
 import io.panelassistant.android.platform.AndroidSystemEnv
@@ -527,6 +528,13 @@ class PanelAccessibilityService : AccessibilityService() {
         override fun connected(): Boolean = instance != null
         override fun back(): Boolean = instance?.performGlobalAction(GLOBAL_ACTION_BACK) ?: false
         override fun recents(): Boolean = instance?.performGlobalAction(GLOBAL_ACTION_RECENTS) ?: false
+        override fun canLockScreen(): Boolean =
+            accessibilityLockScreenSupported(Build.VERSION.SDK_INT, instance != null)
+
+        override fun lockScreen(): Boolean {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false
+            return instance?.performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN) ?: false
+        }
 
         /** See [dreamInFront]. Both settings keys are readable by apps (`@Readable` in AOSP). */
         override fun dreamShowing(): Boolean = runCatching {

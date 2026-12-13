@@ -17,6 +17,7 @@ internal fun releaseReady(locale: String, key: String, translated: TargetString)
     TranslationState.ENGLISH_FALLBACK ->
         (locale to key) in APPROVED_PROFILES_ENGLISH_FALLBACKS ||
             key in ZIGBEE_JOIN_PENDING_TRANSLATION ||
+            key in ACCESSIBILITY_LOCK_PENDING_TRANSLATION ||
             EarlyAccessReviewHold.holds(locale, key, translated)
 }
 
@@ -24,6 +25,12 @@ internal fun releaseReady(locale: String, key: String, translated: TargetString)
 private val ZIGBEE_JOIN_PENDING_TRANSLATION = setOf("install.radio.last_join") +
     listOf("cancelled", "send_failed", "waiting", "not_received", "no_reply", "searching", "search_ended", "joined", "unobserved")
         .map { "install.radio_join.$it" }
+
+/** English the accessibility lock-screen off driver added to diagnostics capabilities; the translation pass that reviews them removes this set. */
+private val ACCESSIBILITY_LOCK_PENDING_TRANSLATION = setOf(
+    "dashboard.capability.note.accessibility_lock",
+    "dashboard.capability.note.accessibility_lock_wake",
+)
 
 class ReleaseReadinessContractTest {
     // Source-text reason: loads the shipped i18n catalogues as input data.

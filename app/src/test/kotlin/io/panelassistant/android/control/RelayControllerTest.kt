@@ -27,11 +27,11 @@ class RelayControllerTest {
     private fun ZigbeeReadFixture.count(selector: String, value: String) = reply("RELAYREAD $selector COUNT", "RELAYREAD $selector COUNT=$value\n")
     private fun ZigbeeReadFixture.value(selector: String, relay: Int, value: String) = reply("RELAYREAD $selector $relay", "RELAYREAD $selector RELAY=$relay VALUE=$value\n")
     private fun ZigbeeReadFixture.gpio(pin: Int, value: String = "?", prepared: String = "?") = reply("GPIOREAD $pin", "GPIOREAD $pin VALUE=$value PREPARED=$prepared\n")
-    private fun controller(wire: ZigbeeReadFixture, root: RootShell = FakeRootShell(), primary: String? = base, fallbacks: List<String> = emptyList(), leds: Int? = null) =
-        RelayController(fakeProfile(relayBase = primary, relayBaseFallbacks = fallbacks, buttonLedGpioBase = leds), root, wire.client)
+    private fun controller(wire: ZigbeeReadFixture, root: RootShell = FakeRootShell(), primary: String? = base, fallbacks: List<String> = emptyList(), leds: Int? = null, appCanSu: Boolean = true) =
+        RelayController(fakeProfile(appCanSu = appCanSu, relayBase = primary, relayBaseFallbacks = fallbacks, buttonLedGpioBase = leds), root, wire.client)
 
-    private fun directController(wire: ZigbeeReadFixture, root: RootShell, primary: String? = base, writable: Boolean = true, readable: Boolean = true): RelayController =
-        RelayController(fakeProfile(relayBase = primary), root, wire.client, relayFile = { path ->
+    private fun directController(wire: ZigbeeReadFixture, root: RootShell, primary: String? = base, writable: Boolean = true, readable: Boolean = true, appCanSu: Boolean = false): RelayController =
+        RelayController(fakeProfile(appCanSu = appCanSu, relayBase = primary), root, wire.client, relayFile = { path ->
             object : File(sysfs.root, path.removePrefix("/sys/class/")) {
                 override fun canWrite() = writable && super.canWrite()
                 override fun canRead() = readable && super.canRead()
@@ -108,9 +108,9 @@ class RelayControllerTest {
         assertFalse(direct.set(3, true)); assertNull(direct.read(3)); assertEquals("0\n", File(nodes, "relay3").readText())
         assertTrue(direct.set(2, true)); assertEquals("1", File(nodes, "relay2").readText())
         val helperRoot = FakeRootShell()
-        val helper = RelayController(fakeProfile(relayBase = fallback, relayCount = 2), helperRoot, wire().apply { count("ST_RELAY", "4") }.client)
+        val helper = RelayController(fakeProfile(appCanSu = true, relayBase = fallback, relayCount = 2), helperRoot, wire().apply { count("ST_RELAY", "4") }.client)
         assertEquals(2, helper.count()); assertFalse(helper.set(4, true)); assertTrue(helperRoot.ran.isEmpty())
-        assertEquals(1, RelayController(fakeProfile(relayBase = fallback, relayCount = 2), FakeRootShell(), wire().apply { count("ST_RELAY", "1") }.client).count())
+        assertEquals(1, RelayController(fakeProfile(appCanSu = true, relayBase = fallback, relayCount = 2), FakeRootShell(), wire().apply { count("ST_RELAY", "1") }.client).count())
     }
 
     @Test fun directAccessRequiresDeclaredSupportedBaseAndWritableReadableBinaryNodes() {
@@ -139,7 +139,7 @@ class RelayControllerTest {
         File(nodes, "relay1").writeText("0")
         val wire = wire().apply { count("STRELAY", "1"); value("STRELAY", 1, "1") }
         val root = FakeRootShell()
-        val relay = directController(wire, root, writable = false)
+        val relay = directController(wire, root, writable = false, appCanSu = true)
         assertEquals(1, relay.count()); assertEquals(true, relay.read(1)); assertTrue(relay.set(1, true))
         assertEquals("0", File(nodes, "relay1").readText())
         assertEquals(listOf("printf '%s' '1' > $base/relay1"), root.ran)
@@ -317,7 +317,7 @@ class RelayControllerTest {
                 override fun relayRead(relayClass: HelperRelayClass, relay: Int): Boolean? { entered.countDown(); release.await(); return true }
                 override fun gpioRead(pin: Int, timeoutMs: Long): HelperGpioState { entered.countDown(); release.await(); return HelperGpioState(true, true) }
             }
-            val relay = RelayController(fakeProfile(relayBase = base, buttonLedGpioBase = 147), root, daemon)
+            val relay = RelayController(fakeProfile(appCanSu = true, relayBase = base, buttonLedGpioBase = 147), root, daemon)
             val worker = Thread { when (operation) { "count" -> relay.count(); "read" -> relay.read(1); else -> relay.ledRead(0) } }.apply { isDaemon = true; start() }
             try {
                 assertTrue(entered.await(2, TimeUnit.SECONDS)); assertTrue(ledSetWithin(relay))

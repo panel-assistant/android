@@ -320,7 +320,11 @@ class ProfileYamlSecurityTest {
     /** The unprivileged Android-sleep routes validate on a sandboxed profile, require their own driver,
      *  and reach their own runtime route. */
     @Test fun `screen-timeout and device-admin validate without su and reach their routes`() {
-        mapOf("screen-timeout" to ScreenOff.SCREEN_TIMEOUT, "device-admin" to ScreenOff.DEVICE_ADMIN).forEach { (token, route) ->
+        mapOf(
+            "screen-timeout" to ScreenOff.SCREEN_TIMEOUT,
+            "device-admin" to ScreenOff.DEVICE_ADMIN,
+            "accessibility-lock" to ScreenOff.ACCESSIBILITY_LOCK,
+        ).forEach { (token, route) ->
             val base = testProfileDocument()
             val document = base.copy(
                 platform = ProfilePlatform("none", appCanSu = false),
@@ -386,7 +390,7 @@ class ProfileYamlSecurityTest {
 
         assertEquals(listOf("none", "android", "toolbox"), ProfileMetadata.schema.fields.single { it.path == "platform.su_form" }.enumValues)
         assertEquals(
-            listOf("brightness-zero", "su-blpower", "daemon-blpower", "keyevent", "screen-timeout", "device-admin", "vendor-rpc"),
+            listOf("brightness-zero", "su-blpower", "daemon-blpower", "keyevent", "screen-timeout", "device-admin", "accessibility-lock", "vendor-rpc"),
             ProfileMetadata.schema.fields.single { it.path == "hardware.screen_off" }.enumValues,
         )
         assertEquals(SuForm.TOOLBOX, runtime(withSu("toolbox", true)).suForm)
@@ -656,6 +660,7 @@ class ProfileYamlSecurityTest {
             // Added 2026-10-08: unprivileged Android sleep (WRITE_SETTINGS, device admin); no helper.
             "screen.screen-timeout" to ProfileHelperAuthorityDemand.NONE,
             "screen.device-admin" to ProfileHelperAuthorityDemand.NONE,
+            "screen.accessibility-lock" to ProfileHelperAuthorityDemand.NONE,
             "screen.vendor-rpc" to ProfileHelperAuthorityDemand.NONE,
             "sensor.android" to ProfileHelperAuthorityDemand.NONE,
             "sensor.cht8305-daemon" to ProfileHelperAuthorityDemand.REQUIRED,
