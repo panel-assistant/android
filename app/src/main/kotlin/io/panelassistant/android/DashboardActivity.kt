@@ -1216,6 +1216,8 @@ class DashboardActivity : AppCompatActivity() {
 
     private fun onBusNavigateCompleted(path: String, success: Boolean) = idleReturnLatch.completed(path, success)
 
+    private fun onPageHistory(url: String) = idleReturnLatch.pageAt(url)
+
     private fun sendBusNavigate(path: String, replace: Boolean = true, idleReturn: Boolean = false) {
         if (!idleReturn) idleReturnLatch.otherNavigation()
         noteDeliberateDashboardNavigation(path)
@@ -2289,6 +2291,7 @@ class DashboardActivity : AppCompatActivity() {
             // be yanked back by the delayed correction.
             override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
                 if (!rendererCurrent(generation, view)) return
+                onPageHistory(url)
                 if (observedDashboardNavigationIsForeign(url)) noteDeliberateDashboardNavigation()
             }
 
