@@ -51,10 +51,16 @@ internal class HelperInstallTransaction(
             return if (submissionAllowed == null) daemon.sendFile(command, apk, timeoutMs)
             else daemon.sendFile(command, apk, timeoutMs, submissionAllowed)
         }
+        // An unsupported verb accepts no bytes. Recheck live admission before the same-policy fallback.
         val reasoned = sendStream("${streamVerb}2")
         val readReason = reasoned != DaemonStreamResult.Unsupported
-        // An unsupported verb accepts no bytes. Recheck live admission before the same-policy fallback.
-        val streamed = if (readReason) reasoned else sendStream(streamVerb)
+        var streamed = if (readReason) reasoned else sendStream(streamVerb)
+        // A helper provisioned before 1.0 lacks the upgrade-only verbs, and a panel without app root cannot
+        // replace it. The caller's admission refuses a downgrade and runs again before this submission.
+        // The reasoned verbs arrived with the upgrade-only ones, so such a helper knows only INSTALLSTREAM.
+        if (streamed == DaemonStreamResult.Unsupported && upgradeOnly && beforeSubmit != null) {
+            streamed = sendStream("INSTALLSTREAM")
+        }
         when (streamed) {
             is DaemonStreamResult.Reply -> {
                 deleteInput()
@@ -72,7 +78,8 @@ internal class HelperInstallTransaction(
             DaemonStreamResult.Unsupported -> Unit
         }
 
-        // Older helpers' verbs permit downgrades. Self and provider updates require an upgrade-only verb.
+        // Without a caller admission an upgrade-only install never reaches a verb that permits downgrades,
+        // and the path-based verb is never used for one.
         if (upgradeOnly) {
             deleteInput()
             return InstallOutcome.Retryable("install refused: helper does not support upgrade-only installation")
