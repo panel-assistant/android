@@ -239,6 +239,15 @@ class ZigbeeJoinAttemptTest {
         assertEquals(ZigbeeJoinOutcome.SEARCH_ENDED, controller.lastJoin!!.outcome)
     }
 
+    @Test fun anOffDuringALogReadDropsWhatThatReadSaw() {
+        var wanted = true
+        val root = ScriptedRoot(log = { if (it == 1) { wanted = false; "$received\n$answered\n$network" } else "$received\n$answered" })
+        val controller = controller(root)
+        assertTrue(controller.join { wanted })
+        assertEquals(ZigbeeJoinOutcome.SEARCH_ENDED, controller.lastJoin!!.outcome)
+        assertNull(controller.lastJoin!!.network)
+    }
+
     @Test fun aPublishThatFailsIsRecorded() {
         val controller = controller(ScriptedRoot(publishes = false))
         assertFalse(controller.join())

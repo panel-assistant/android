@@ -215,6 +215,8 @@ class ZigbeeController(
         var lastReadOk = false
         while (isNewest(generation) && stillWanted()) {
             val text = root.runOutputIsolatedBounded(logSince(offset), LOG_MAX_BYTES, READ_TIMEOUT_MS)
+            // The read blocks: an OFF, a stop or a newer request during it ends the look, and what it saw is dropped.
+            if (!isNewest(generation) || !stillWanted()) break
             lastReadOk = text != null
             if (text != null) {
                 anyRead = true
