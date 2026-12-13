@@ -195,6 +195,28 @@ browserTest('Version picker uses every shipped locale for all unavailable reason
   }
 });
 
+for (const engine of ['Chromium', 'WebKit']) {
+  browserTest(`Install shows the last Zigbee join request and its outcome (${engine})`, async (t) => {
+    const projection = await realCatalogueProjection('en', ['shell.', 'install.']);
+    const html = '<div id="radiocard" style="display:none"><table><tr><td id="radio-status"></td></tr>' +
+      '<tr><td id="radio-health"></td></tr><tr id="radio-join-row" style="display:none"><td id="radio-join"></td></tr></table></div>';
+    const searching = { requested_at_ms: 1797175016000, outcome: 'searching', gateway_ready: true, received: true, countdown: 180, network: null };
+    const { page } = await rig(t, { engine, projection, html, radio: { present: true, status: 'starting', state: 'starting', last_join: searching } });
+    await page.waitForFunction(() => document.getElementById('radio-join-row').style.display === '');
+    const shown = await page.locator('#radio-join').textContent();
+    assert.match(shown, / · the gateway is searching for a network \(180 s\)$/);
+  });
+
+  browserTest(`Install hides the join row before any Zigbee join request (${engine})`, async (t) => {
+    const projection = await realCatalogueProjection('en', ['shell.', 'install.']);
+    const html = '<div id="radiocard" style="display:none"><table><tr><td id="radio-status"></td></tr>' +
+      '<tr><td id="radio-health"></td></tr><tr id="radio-join-row" style="display:none"><td id="radio-join"></td></tr></table></div>';
+    const { page } = await rig(t, { engine, projection, html, radio: { present: true, status: 'starting', state: 'starting', last_join: null } });
+    await page.waitForFunction(() => document.getElementById('radio-health').textContent.length > 0);
+    assert.equal(await page.locator('#radio-join-row').evaluate((row) => row.style.display), 'none');
+  });
+}
+
 for (const engine of ['Chromium', 'WebKit']) browserTest(`Install localizes closed wire tokens from the real German catalogue projection in ${engine}`, async (t) => {
   const projection = await realCatalogueProjection('de', ['shell.', 'install.']);
   const { page } = await rig(t, {

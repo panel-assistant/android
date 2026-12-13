@@ -2,6 +2,7 @@ package io.panelassistant.android.control
 
 import io.panelassistant.android.platform.Daemon
 import io.panelassistant.android.platform.HelperZigbeeState
+import io.panelassistant.android.platform.HelperZigbeeStateRead
 import io.panelassistant.android.platform.RootShell
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -39,7 +40,8 @@ class ZigbeeJoinAttemptTest {
     private val online = """{"online":true,"reason":"zigbee app start","firmware":"FWGW-AIB01-EFR32MG21-1.0.0-20220831.180000.000-FACTORY","software":""}"""
 
     private class Gateway(var role: String = "Repeater") : Daemon by FakeDaemon() {
-        override fun zigbeeState() = HelperZigbeeState(setOf("run.sh", "zgateway", "mosquitto"), true, false, null)
+        override fun zigbeeStateRead() =
+            HelperZigbeeStateRead.Read(HelperZigbeeState(setOf("run.sh", "zgateway", "mosquitto"), true, false, null))
         override fun zigbeeRole() = role
     }
 
