@@ -138,7 +138,7 @@ internal fun Route.handBackHomeRoutes(dependencies: HandBackHomeRouteDependencie
  */
 internal fun handBackHomeDependencies(
     config: Config,
-    tameController: () -> TameController,
+    tameController: () -> io.panelassistant.android.control.TameActuators,
     profileKnownPackages: () -> Set<String>,
     setHome: (String) -> Boolean,
     ownPackage: () -> String,

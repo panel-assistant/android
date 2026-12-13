@@ -5,14 +5,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
- * The production wiring behind [TameHandBackRaceTest]: TameController and Config need an Android context, so the
- * race test builds the controller and the authority from fakes. This pins the production call sites instead, so a
- * new caller of a vendor-package actuator cannot bypass the two entry points that hold TAME_MUTATION_LOCK: the
+ * The call sites [TameHandBackRaceTest] cannot see: it drives the production hand-back dependencies and authority,
+ * but not every other caller. This pins them, so a new caller of a vendor-package actuator cannot bypass the two
+ * entry points that hold TAME_MUTATION_LOCK: the
  * authority's pass (every reconcileBlocklist call except the hand-back's own restore) and
  * HandBackHomeController.handBack (the restore and the re-enable), its only public entry point.
  *
- * Source-text reason: the production composition needs TameController and Config, which have no JVM seam (no
- * Robolectric), so the call sites are the only production-shaped evidence a unit test can read.
+ * Source-text reason: a caller that does not exist yet cannot be exercised; the call sites are the contract.
  */
 class TameMutationEntryPointsTest {
     @Test

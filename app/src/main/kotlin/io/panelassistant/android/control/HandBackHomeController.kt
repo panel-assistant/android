@@ -104,7 +104,7 @@ internal class HandBackHomeController(
 /** The same restore transaction serves explicit removal and recovery of abandoned first setup. */
 internal fun handBackHomeController(
     config: Config,
-    tame: TameController,
+    tame: TameActuators,
     setHome: (String) -> Boolean,
     ownPackage: String,
     clearDesiredState: () -> Boolean = config::clearHandBackDesiredState,

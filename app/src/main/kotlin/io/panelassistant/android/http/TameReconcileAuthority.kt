@@ -21,7 +21,7 @@ internal class TameReconcileAuthority(
     private val retryDelayMs: Long = 5_000L,
     private val onBacklogChanged: (Int) -> Unit = {},
 ) {
-    constructor(config: Config, tame: TameController, stopping: () -> Boolean) : this(
+    constructor(config: Config, tame: io.panelassistant.android.control.TameActuators, stopping: () -> Boolean) : this(
         readDesired = { config.tameVendorPackages.toSet() },
         reconcile = { desired, stopping ->
             val cost = FeatureCosts.registry.span(FeatureCostOperation.TAME_MUTATION)

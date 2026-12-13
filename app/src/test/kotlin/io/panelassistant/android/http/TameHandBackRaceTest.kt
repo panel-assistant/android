@@ -1,6 +1,9 @@
 package io.panelassistant.android.http
 
-import io.panelassistant.android.control.HandBackHomeController
+import io.panelassistant.android.Config
+import io.panelassistant.android.control.TameActuators
+import io.panelassistant.android.control.TameOwnedMarkers
+import io.panelassistant.android.fakePreferences
 import io.panelassistant.android.control.TAME_MUTATION_LOCK
 import io.panelassistant.android.control.HandBackHomePolicy
 import io.panelassistant.android.control.TameDesiredStateReconciler
@@ -30,9 +33,11 @@ import org.junit.Test
  * disabled, whenever the pass was admitted: one already acting on the launcher finishes before the hand-back
  * reads anything, and one that starts during the hand-back sees the cleared selection.
  *
- * The owner's hand-back request through the real route, [HandBackHomeController], [TameReconcileAuthority] and
- * [TameDesiredStateReconciler] over one fake package, overlay and HOME backend, with the ownership markers in the
- * real state store.
+ * The owner's hand-back request through the route and the production [handBackHomeDependencies], and the
+ * authority's production constructor, both over one real [io.panelassistant.android.Config] holding the saved
+ * selection and the original HOME. Only TameController's package actions are replaced ([TameActuators] over one
+ * fake package, overlay and HOME backend, driving the real [TameDesiredStateReconciler]); the ownership markers live
+ * in the real state store.
  */
 class TameHandBackRaceTest {
     private enum class Step { STOP, DISABLE, OVERLAY }
@@ -56,8 +61,12 @@ class TameHandBackRaceTest {
         val markerKey = TameStatePolicy.markerKey(LAUNCHER)
         val writer = Executors.newSingleThreadExecutor()
         val state = SqliteStatePreferences(MapPersistence(mapOf(markerKey to "foreground")), writer)
-        // The launcher is tamed, selected and owned; ha-paneld is HOME.
-        val desired = AtomicReference(setOf(LAUNCHER))
+        // The durable selection and the original HOME live in the real Config; the launcher is tamed and owned.
+        val passReads = AtomicInteger()
+        val config = Config(fakePreferences(
+            mapOf("tame_vendor_packages" to LAUNCHER, "device_local_previous_home_component" to LAUNCHER_HOME),
+            onGetString = { key, _ -> if (key == "tame_vendor_packages" && onPassThread()) passReads.incrementAndGet() },
+        ).instance)
         val disabled = java.util.concurrent.ConcurrentHashMap.newKeySet<String>().apply { add(LAUNCHER) }
         val overlay = java.util.concurrent.ConcurrentHashMap(mapOf(LAUNCHER to "deny"))
         val home = AtomicReference("$OWN/.DashboardActivity")
@@ -106,50 +115,45 @@ class TameHandBackRaceTest {
             clearAbsent = { error("the launcher is installed") },
         )
         val passes = CountDownLatch(1)
-        val passReads = AtomicInteger()
-        val authority = TameReconcileAuthority(
-            readDesired = { passReads.incrementAndGet(); desired.get() },
-            reconcile = { value, stopping -> reconciler.reconcile(value, stopping).also { passes.countDown() } },
-            stopping = { false },
-        )
-        val handBack = HandBackHomeController(
-            ownedMarkers = {
+        // The package actions TameController performs, over the fake backend; everything above them is production.
+        val actuators = object : TameActuators {
+            override fun reconcileBlocklist(packages: Set<String>, stopping: () -> Boolean) =
+                reconciler.reconcile(packages, stopping).also { if (onPassThread()) passes.countDown() }
+            override fun ownedMarkerSnapshot(): TameOwnedMarkers {
                 if (row.passDuringHandBack && handBackHeld.count > 0) {
                     handBackHeld.countDown()
                     check(releaseHandBack.await(10, TimeUnit.SECONDS))
                 }
-                TameStatePolicy.parseOwnedMarkers(state.all)
-            },
-            packageStates = { packages ->
+                return TameStatePolicy.parseOwnedMarkers(state.all)
+            }
+            override fun handBackPackageStates(packages: Set<String>) =
                 packages.associateWith { HandBackHomePolicy.PackageState(present = true, disabledByUser = it in disabled) }
-            },
-            homeCandidates = {
-                listOf(OWN, LAUNCHER).map {
-                    HandBackHomePolicy.HomeCandidate(it, if (it == OWN) "$OWN/.DashboardActivity" else LAUNCHER_HOME, it !in disabled)
-                }
-            },
-            clearDesiredState = { desired.set(emptySet()); true },
-            restoreOwned = { reconciler.reconcile(emptySet()) },
-            enable = { pkg -> disabled.remove(pkg); true },
-            setHome = { component -> home.set(component); true },
-            observeHome = { home.get() },
-            ownPackage = OWN,
-            previousHomeComponent = { LAUNCHER_HOME },
+            override fun handBackHomeCandidates() = listOf(OWN, LAUNCHER).map {
+                HandBackHomePolicy.HomeCandidate(it, if (it == OWN) "$OWN/.DashboardActivity" else LAUNCHER_HOME, it !in disabled)
+            }
+            override fun restoreEveryOwnedPackage() { reconcileBlocklist(emptySet()) }
+            override fun adoptAndEnable(pkg: String): Boolean { disabled.remove(pkg); return true }
+            override fun recordExternallyTamed(pkg: String) = HandBackHomePolicy.RecordOutcome.UNKNOWN
+            override fun observeDefaultHomeComponent(): String = home.get()
+        }
+        val authority = TameReconcileAuthority(
+            config = config,
+            tame = actuators,
+            stopping = { false },
         )
-        val result = AtomicReference<HandBackHomeController.Result>()
         val status = AtomicReference<HttpStatusCode>()
-        // The owner's request, through the route Panel Assistant calls.
+        // The owner's request, through the route and the production dependencies Panel Assistant reaches.
         val handBackThread = Thread {
             testApplication {
                 application {
                     routing {
-                        handBackHomeRoutes(
-                            HandBackHomeRouteDependencies(
-                                profileKnownPackages = { setOf(LAUNCHER) },
-                                handBack = { known -> handBack.handBack(known).also(result::set) },
-                                recordTamed = { HandBackHomePolicy.RecordOutcome.UNKNOWN },
-                            ),
-                        )
+                        handBackHomeRoutes(handBackHomeDependencies(
+                            config = config,
+                            tameController = { actuators },
+                            profileKnownPackages = { setOf(LAUNCHER) },
+                            setHome = { component -> home.set(component); true },
+                            ownPackage = { OWN },
+                        ))
                     }
                 }
                 status.set(client.post("/api/v1/hand-back-home").status)
@@ -162,7 +166,7 @@ class TameHandBackRaceTest {
                     check(passHeld.await(5, TimeUnit.SECONDS)) { "the pass never reached ${row.holdPassAt}" }
                     handBackThread.start()
                     // Release the pass only once the hand-back waits on the lock, or has already acted inside it.
-                    if (!await { blockedOnTameLock() || result.get() != null }) return "the hand-back never reached the lock"
+                    if (!await { blockedOnTameLock() || status.get() != null }) return "the hand-back never reached the lock"
                     releasePass.countDown()
                 }
                 row.passDuringHandBack -> {
@@ -185,17 +189,18 @@ class TameHandBackRaceTest {
             writer.shutdownNow()
         }
         if (status.get() != HttpStatusCode.OK) return "the route answered ${status.get()}"
-        val done = result.get() as? HandBackHomeController.Result.Done ?: return "hand-back answered ${result.get()}"
         val wrong = buildList {
-            if (done.outcome.homeHandedTo != LAUNCHER) add("hand-back reported HOME to ${done.outcome.homeHandedTo}")
             if (LAUNCHER in disabled) add("the launcher is disabled")
             if (home.get() != LAUNCHER_HOME) add("HOME is ${home.get()}")
             if (overlay[LAUNCHER] != "foreground") add("its overlay is ${overlay[LAUNCHER]}")
             if (state.contains(markerKey)) add("an ownership marker remains")
-            if (desired.get().isNotEmpty()) add("the selection is ${desired.get()}")
+            if (config.tameVendorPackages.isNotEmpty()) add("the saved selection is ${config.tameVendorPackages}")
         }
         return wrong.takeIf { it.isNotEmpty() }?.joinToString("; ")
     }
+
+    /** The authority's pass runs on its own dispatcher thread; the hand-back's restore runs on the caller's. */
+    private fun onPassThread() = Thread.currentThread().name.startsWith("ha-paneld-tame")
 
     private fun await(condition: () -> Boolean): Boolean {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
