@@ -402,6 +402,7 @@ class AndroidZigbeeGatewayHealthSource(
 
     override fun contain(layout: ZigbeeGatewayLayout): ZigbeeContainmentResult {
         if (layout == ZigbeeGatewayLayout.VENDOR_NATIVE || layout == ZigbeeGatewayLayout.VENDOR_4X) {
+            controller.endJoinLook()
             return when (daemon.send("ZIGBEECONTAIN")) {
                 "OK" -> ZigbeeContainmentResult.COMPLETE
                 "PARTIAL" -> ZigbeeContainmentResult.PARTIAL
