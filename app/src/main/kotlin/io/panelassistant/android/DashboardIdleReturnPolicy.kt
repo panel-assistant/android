@@ -43,6 +43,19 @@ internal object DashboardIdleReturnPolicy {
         }
     }
 
+    /** Admits one [Tick.Return] per idle episode, an episode being the time since the touch at
+     *  [touchedAt]. A dashboard-root home (`/dashboard-nspanel`) settles on its first view's path, so
+     *  [target] never reads it as home; without this the panel re-navigated on every tick (PA-528846). */
+    class ReturnEpisode {
+        private var returnedFor: Long? = null
+
+        fun admit(tick: Tick, touchedAt: Long): Boolean {
+            if (tick !is Tick.Return || returnedFor == touchedAt) return false
+            returnedFor = touchedAt
+            return true
+        }
+    }
+
     /** Return the fragment-free home target when idle navigation is needed; null means already home. */
     fun target(
         currentPath: String,

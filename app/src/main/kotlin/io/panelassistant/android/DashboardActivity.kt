@@ -440,6 +440,7 @@ class DashboardActivity private constructor(
     private var lastTouchAt = 0L
     private val idleCheck = Runnable { onIdleCheck() }
     private val idleUnresolvedNotice = DashboardIdleReturnPolicy.UnresolvedNotice()
+    private val idleReturnEpisode = DashboardIdleReturnPolicy.ReturnEpisode()
     // Last light pull-to-refresh — a second pull inside the window escalates to a full hard reload.
     private var lastLightRefreshAt = 0L
     /** When the reconnecting cover first went up, for its "unreachable for" hero; 0 while it is down. */
@@ -1493,7 +1494,7 @@ class DashboardActivity private constructor(
         if (idleUnresolvedNotice.shouldLog(tick)) {
             Log.w(TAG, "idle ${minutes}min — home dashboard not resolved yet; idle return waits for it")
         }
-        if (tick !is DashboardIdleReturnPolicy.Tick.Return) return
+        if (tick !is DashboardIdleReturnPolicy.Tick.Return || !idleReturnEpisode.admit(tick, lastTouchAt)) return
         Log.i(TAG, "idle ${minutes}min — returning to home dashboard (/${tick.target})")
         sendBusNavigate(tick.target)
     }
