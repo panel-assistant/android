@@ -61,7 +61,7 @@ Newline-terminated ASCII on the abstract UNIX socket `@hapaneld-helper`. Ordinar
 | `CDPSTATE` | argument-free fixed relay process/listener exposure observation (protocol 1.13) | `CDPSTATE PRESENT` / `CDPSTATE ABSENT` / `CDPSTATE UNKNOWN` / `ERR` |
 | `ADBSTATE` | argument-free bounded fixed Android ADB properties and direct TCP listener inventory (protocol 1.10) | `PROPS=<0 or 1 or ?> LISTEN=<0 or 1 or ?>` / `ERR` |
 | `ADBRECOVERYENSURE` | argument-free legacy readiness/bootstrap probe for the shared recovery owner (protocol 1.15) | `ADBRECOVERYENSURE READY` / `ADBRECOVERYENSURE UNAVAILABLE` / `ERR` for arguments |
-| `STATUS` | read the shared recovery lease (protocol 1.16) | `READY 1 <build-id> <managed> <hold> <security-unverified>` / `ERR` |
+| `STATUS` | read the shared recovery lease (protocol 1.16); a lifecycle without recovery custody names the check that refused it | `READY 1 <build-id> <managed> <hold> <security-unverified>` / `UNAVAILABLE <reason>` / `ERR` |
 | `ARM <nonce>` / `BEAT <nonce>` | arm or renew the healthy-app recovery lease using a 64-character lowercase hexadecimal nonce (protocol 1.16) | `OK` / `HELD` / `ERR` |
 | `RECOVER <nonce>` | reopen network ADB and hold it open until a fresh compatible session (protocol 1.16) | `OK` / `ERR` |
 | `SHELL <timeout-ms> <bytes>` | execute the following exact program bytes as root; timeout 1..180000 ms, program 1..65536 bytes with no NUL (protocol 1.16) | `RESULT <exit-code> <timeout-flag> <truncated-flag> <output-bytes>` then exact merged output bytes, at most 32768; `BUSY` / `ERR` |
@@ -134,6 +134,8 @@ printable UTF-8; quoted commas are supported. Unknown SSIDs, ambiguous quoting, 
 representations, controls, malformed UTF-8 and oversized SSIDs are unavailable. No raw dump,
 BSSID or MAC address is returned. These formats follow Android's WifiShellCommand/WifiInfo;
 no vendor-specific stdout format is assumed.
+
+`STATUS` answers `UNAVAILABLE <reason>` when this lifecycle holds no recovery custody, and only for `STATUS`; every other recovery verb still answers `ERR`. The reason is one fixed code for the check that refused the latest attempt: `not_root`, `cgroup_unreadable`, `cgroup_unknown_domain` (a uid/pid service group in a hierarchy other than memory or cgroup v2), `cgroup_absent`, `init_unified_not_root`, `unified_group_foreign`, `unified_root_refused`, `init_memory_not_root`, `memory_group_foreign`, `memory_root_refused`, `cgroup_move_ineffective`, `session_refused`, `socket_failed`, `directory_unavailable`, `directory_refused`, `startup_stale`, `retiring_unreadable`, `retiring_undrained`, `bind_failed`, `incumbent_current` (a same-build owner already serves recovery), `incumbent_refused`, `custody_lock_held`, `custody_lock_refused`, `listen_failed`, `lease_map_failed`, `guardian_failed` or `channel_failed`, and `starting` before the first attempt. Custody is retried for the process's life; when the code changes, the socket worker is replaced so `STATUS` follows it. A helper started through Magisk's `su` begins in `/dev/memcg/apps`, the parent of init's per-app groups, which init never kills; like an Android `uid_N/pid_N` group it is left for the proved memcg root.
 
 `ZIGBEESTATE`, `ZIGBEEHEALTH` and `ZIGBEEROLE` accept no arguments. Paths are fixed to
 `/vendor/bin/siliconlabs_host`, `/data/vendor/siliconlabs_host` and `/proc`; callers cannot select

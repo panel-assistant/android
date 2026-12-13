@@ -505,8 +505,10 @@ static int run_lifecycle(int argc, char **argv, const char *replacement_nonce, i
     int recovery = adb_recovery_owner_init() == 0;
     long long recovery_retry_delay_ms = RECOVERY_RETRY_FIRST_MS;
     long long recovery_retry_at_ms = 0;
+    const char *refused_reason = adb_recovery_unavailable_reason();
     if (!recovery) {
-        fprintf(stderr, "hapaneld-helper recovery custody unavailable; ARM disabled\n");
+        fprintf(stderr, "hapaneld-helper recovery custody unavailable (%s); ARM disabled\n",
+                adb_recovery_unavailable_reason());
         recovery_retry_at_ms = monotonic_millis() + recovery_retry_delay_ms;
     }
     enum { WORKER_READY, WORKER_LOST, WORKER_RETIRED, WORKER_RETIRED_PRESERVING_ADB } worker_reset = WORKER_READY;
@@ -671,7 +673,12 @@ static int run_lifecycle(int argc, char **argv, const char *replacement_nonce, i
                 /* The running worker predates the owner channel; its successor carries it. */
                 if (worker > 1) (void)kill(worker, SIGTERM);
             } else {
-                fprintf(stderr, "hapaneld-helper recovery custody retry refused\n");
+                fprintf(stderr, "hapaneld-helper recovery custody retry refused (%s)\n",
+                        adb_recovery_unavailable_reason());
+                /* The worker answers STATUS with the code it inherited; a changed code
+                 * reaches the app through its successor, as acquired custody does. */
+                if (strcmp(refused_reason, adb_recovery_unavailable_reason()) && worker > 1) (void)kill(worker, SIGTERM);
+                refused_reason = adb_recovery_unavailable_reason();
                 if (recovery_retry_delay_ms < RECOVERY_RETRY_CAP_MS / 2) recovery_retry_delay_ms *= 2;
                 else recovery_retry_delay_ms = RECOVERY_RETRY_CAP_MS;
                 long long after = monotonic_millis();

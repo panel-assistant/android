@@ -29,6 +29,8 @@ internal class LocalAdbLeaseDiagnostics(
     private val renewalGaps = Histogram()
     private val healthyRenewalGaps = Histogram()
     private val lockWaits = Histogram()
+    // Why the helper's ADB recovery is unavailable, from the last STATUS: null when ready, "unknown" before any.
+    @Volatile private var custodyReason: String? = "unknown"
 
     // uptimeMillis and the recovery owner's CLOCK_MONOTONIC both exclude deep sleep.
     fun now(): Long = runCatching(clock).getOrDefault(0L)
@@ -77,6 +79,10 @@ internal class LocalAdbLeaseDiagnostics(
         if (record) emit("skip", now(), "reason=$reason operation=$operation unhealthy_since_renewal=$unhealthySinceRenewal")
     }
 
+    fun custody(reason: String?) { custodyReason = reason }
+    /** The last STATUS's reason recovery is unavailable; null when it answered ready or has not answered yet. */
+    fun custodyUnavailable(): String? = custodyReason.takeIf { it != "unknown" }
+
     fun lockWait(since: Long) = observe {
         val at = now()
         val wait = (at - since).coerceAtLeast(0)
@@ -94,7 +100,7 @@ internal class LocalAdbLeaseDiagnostics(
     }
 
     @Synchronized fun summary(): String = "adb_lease scope=process_local reset=process_or_runtime_restart process_id=$processId runtime_id=$runtimeId age_ms=${(now() - started).coerceAtLeast(0)} elapsed_age_ms=${(elapsedNow() - startedElapsed).coerceAtLeast(0)} gap_clock=uptime_monotonic arms=$arms beats=$beats " +
-        skips.entries.joinToString(" ") { "skip_${it.key}=${it.value}" } + " " +
+        skips.entries.joinToString(" ") { "skip_${it.key}=${it.value}" } + " recovery_custody=${custodyReason ?: "ready"} " +
         listOf("beat_gap" to beatGaps, "renewal_gap" to renewalGaps, "healthy_renewal_gap" to healthyRenewalGaps, "lock_wait_ge1000" to lockWaits).joinToString(" ") { (name, values) -> values.summary(name) } +
         " percentiles=fixed_histogram_upper_bounds_ms beat_gap_rearm=censored"
 
@@ -134,4 +140,5 @@ internal object LocalAdbLeaseDiagnosticHolder {
     @Volatile private var source: LocalAdbLeaseDiagnostics? = null
     fun install(source: LocalAdbLeaseDiagnostics) { this.source = source }
     fun summary(): String = runCatching { source?.summary() }.getOrNull() ?: "adb_lease scope=process_local state=not_started"
+    fun custodyUnavailable(): String? = runCatching { source?.custodyUnavailable() }.getOrNull()
 }

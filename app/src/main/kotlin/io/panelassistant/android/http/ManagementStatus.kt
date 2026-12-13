@@ -198,6 +198,8 @@ internal fun managementStatusJson(
         // The hello's `features`, readable here too before any session exists.
         "\"features\":[${PanelAssistantTransportProtocol.FEATURES.joinToString(",") { jsonStr(it) }}]," +
         "\"root_lost_since_boot\":${runCatching(rootLostSinceBoot).getOrDefault(false)}," +
+        // Why the helper's ADB recovery is unavailable (its fixed code), null when ready or not yet asked.
+        "\"adb_recovery_unavailable\":${io.panelassistant.android.panelassistant.LocalAdbLeaseDiagnosticHolder.custodyUnavailable()?.let(::jsonStr) ?: "null"}," +
         "\"screen_lock_secure\":${runCatching(screenLockSecure).getOrNull() ?: "null"}," +
         storageProof +
         homeProofJson +
