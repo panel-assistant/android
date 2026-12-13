@@ -84,6 +84,8 @@ class TameHandBackRaceTest {
                         step(Step.STOP)
                         step(Step.DISABLE)
                         disabled += pkg
+                        // Android drops a disabled package's HOME role; the remaining home is ha-paneld.
+                        if (home.get().substringBefore('/') == pkg) home.set("$OWN/.DashboardActivity")
                         step(Step.OVERLAY)
                         overlay[pkg] = "deny"
                         true
