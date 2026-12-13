@@ -38,7 +38,7 @@ function fixture(overrides = {}) {
   const port = installEntityObserverLoad({host, panelPrototype: Panel.prototype, native,
     async codec(value) { events.push('codec'); assert.equal(value, config); return source(value.title === 'C' ? 'c' : 'd'); },
     viewForLoad: () => 'view', onProjection: value => projections.push(value), ...overrides.options});
-  port.bind((top, hass) => { events.push('arm'); assert.equal(top, root); owners.push(port.owner(top, hass)); }, () => { stopped++; },
+  port.bind((top, hass) => { events.push('arm'); assert.equal(top, root); owners.push(port.owner(top, hass)); overrides.arm?.(port); }, () => { stopped++; },
     () => overrides.flush?.(port));
   const panel = new Panel();
   return {port, panel, host, root, connection, native, owners, events, callbacks, projections, retired,
@@ -585,6 +585,15 @@ test('codec snapshot contract preserves read-time source while hashing asynchron
   assert.equal(await loading, f.config);
   f.port.read(f.owners[0], 'light.one', true); f.port.flush(raw({'light.one': 1})); await f.port.settled();
   assert.equal(f.projections[0].owners[0].owner.source.hash, 'c'.repeat(64));
+});
+
+test('an observer that stops during arm leaves the preload to the native loader', async () => {
+  // As the collector does when wrapping hass.states fails inside arm (collector_wrap).
+  const f = fixture({arm: port => port.stop('collector_wrap')}), preloaded = {title: 'preloaded'};
+  f.host.llConfUrlPath = 'test'; f.host.llConfProm = Promise.resolve(preloaded);
+  assert.equal(await f.panel._fetchConfig(), preloaded);
+  assert.equal(f.requestCount, 0); assert.equal(f.port.active, false);
+  assert.deepEqual(f.events, ['arm', 'strategy']);
 });
 
 test('an inactive installer stops a subsequently bound collector immediately', () => {

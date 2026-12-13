@@ -516,11 +516,13 @@ export function installEntityObserverLoad(options) {
       wrapConnection(load.connection);
       const result = arm(load.root, load.root.hass, true);
       if (result && typeof result.then === 'function') throw Error('Collector arm must be synchronous');
-      // The frontend preloads the config of the dashboard opened from the URL (every dashboard from
-      // 2026.12, only "lovelace" before), before this module can wrap the request. That preload predates
-      // begin, so its load could never be learned. Dropping it before the native loader takes it makes
-      // the loader send the one fresh request this load owns: one extra Core read, no extra render.
-      if (host.llConfProm !== undefined) host.llConfProm = undefined;
+      // The frontend preloads the config of the dashboard opened from the URL, before this module can wrap
+      // the request: only "lovelace" in released frontends, and any dashboard in frontends after 2026.12
+      // (frontend #56217, not yet in a tagged release). That preload predates begin, so its load could never
+      // be learned. Dropping it before the native loader takes it makes the loader send the one fresh
+      // request this load owns: one extra Core read, no extra render. Only while this load is still the
+      // armed one: arm can stop the observer synchronously, and then the native loader keeps the preload.
+      if (clean(load) && host.llConfProm !== undefined) host.llConfProm = undefined;
     } catch (error) { fail(error); }
     try { return Reflect.apply(fetch, this, args); }
     finally {
