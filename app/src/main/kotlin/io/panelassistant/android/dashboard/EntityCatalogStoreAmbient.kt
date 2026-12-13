@@ -59,7 +59,7 @@ internal fun EntityCatalogStore.recordAmbientHistory(
                     statement.executeUpdateDelete()
                 }
         } finally { statement.close() }
-        pruneAmbientHistory(db, oldestMinute, nowMinute, activeContextId, activeSourceId)
+        pruneAmbientHistory(db, oldestMinute, activeContextId, activeSourceId)
         db.setTransactionSuccessful()
     } finally { db.endTransaction() }
 }
@@ -109,7 +109,7 @@ internal fun EntityCatalogStore.seedAmbientHistory(samples: List<AmbientMinuteAg
                 }
         } finally { statement.close() }
         val active = samples.last().key
-        pruneAmbientHistory(db, oldestMinute, nowMinute, active.contextId, active.sourceId)
+        pruneAmbientHistory(db, oldestMinute, active.contextId, active.sourceId)
         db.setTransactionSuccessful()
     } finally { db.endTransaction() }
 }
@@ -135,15 +135,19 @@ internal fun EntityCatalogStore.ambientHistory(
 } }
 
 /** Retain the complete active seven-day partition first and every irreplaceable panel-sensor
- * minute second, then spend the fixed remainder on recoverable inactive HA evidence. */
+ * minute second, then spend the fixed remainder on recoverable inactive HA evidence.
+ *
+ * A minute ahead of the wall clock is kept: a clock that is behind (an old boot date, or a step back)
+ * cannot tell real history from rows a fast clock wrote, and deleting would lose irreplaceable panel
+ * evidence for good. Readers stop at the current minute, so rows ahead of the clock stay hidden until
+ * it reaches them. */
 private fun pruneAmbientHistory(
     db: SQLiteDatabase,
     oldestMinute: Long,
-    nowMinute: Long,
     activeContextId: String,
     activeSourceId: String,
 ) {
-    db.execSQL("DELETE FROM ambient_lux_minute WHERE minute<? OR minute>?", arrayOf(oldestMinute, nowMinute))
+    db.execSQL("DELETE FROM ambient_lux_minute WHERE minute<?", arrayOf(oldestMinute))
     db.execSQL(
         """DELETE FROM ambient_lux_minute WHERE rowid IN (
            SELECT rowid FROM ambient_lux_minute
