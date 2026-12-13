@@ -157,6 +157,9 @@ class EntityLearningManager(
     // Live catalog-scan progress, for the setup wizard's entity-filter question. Deliberately not persisted
     // and not part of the catalog snapshot: it is a fact about a scan in flight, worthless a second later.
     @Volatile private var scanCounting = false
+    /** Set by the last committed scan when Home Assistant's `/api/states` failed and the catalogue came over
+     *  the WebSocket instead; shown on the Entities page so the owner can find the fault in Home Assistant. */
+    private val statesNotice = StatesNoticeSlot()
     @Volatile private var scanCountedRows = -1
     @Volatile private var scanGeneration = 0L
 
@@ -772,7 +775,8 @@ class EntityLearningManager(
         val target = captureAuthenticatedTarget()
         // Authentication can suspend for a token refresh; the owner may turn the filter off meanwhile.
         requireLookupAuthority(lookup)
-        val states = fetchStates(target.baseUrl, target.authToken, target.route)
+        val fetched = fetchStates(target.baseUrl, target.authToken, target.route)
+        val states = fetched.rows
         syncWork += states.size
         require(states.isNotEmpty()) { "Home Assistant returned no visible states" }
 
@@ -912,6 +916,7 @@ class EntityLearningManager(
                 applyStoredOverrides(snapshot.instanceKey, snapshot.dashboardPath, snapshot.overrides)
             },
             publishDiagnostics = {
+                statesNotice.publish(snapshot.instanceKey, snapshot.dashboardPath, fetched.restFailure)
                 bootstrapBlockingIssues = effectiveIssues.count { it.optBoolean("blocking", false) }
                 dynamicExpressionsJson = encodeDynamicExpressions(scan.dynamicExpressions)
             },
@@ -1387,7 +1392,7 @@ class EntityLearningManager(
                 .put("stream_entity_count", when { held -> 0; filtered && !released -> filterIds.size; else -> s.catalogCount })
                 .put("stream_filter_hash", if (filtered && !released) EntityFilterProtocol.hash(filterIds) else "")
                 .put("unresolved_count", s.unresolvedCount)
-                .put("error", s.error).put("db_bytes", s.dbBytes).put("sync_running", syncJob?.isActive == true)
+                .put("error", s.error).put("states_notice", statesNotice.textFor(currentInstance, currentPath) ?: JSONObject.NULL).put("db_bytes", s.dbBytes).put("sync_running", syncJob?.isActive == true)
                 .toString()
         } catch (error: Exception) {
             span.outcome(FeatureCostOutcome.FAILURE)
@@ -1994,46 +1999,30 @@ class EntityLearningManager(
         val registryMetadataComplete: Boolean,
     )
 
-    private suspend fun fetchStates(base: String, token: String, route: HaConnectionRoute): List<EntityCatalogStore.StateRow> =
-        runInterruptible(Dispatchers.IO) {
-            val generation = effectGeneration.get()
-            requireCurrentHaRoute(config, base, token, route)
-            val cost = FeatureCosts.registry.span(FeatureCostOperation.ENTITY_STATES_FETCH_PARSE)
-            val c = (URL(base.trimEnd('/') + "/api/states").openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = false
-                connectTimeout = HTTP_TIMEOUT_MS; readTimeout = HTTP_TIMEOUT_MS
-                setRequestProperty("Authorization", "Bearer $token"); setRequestProperty("Accept", "application/json")
-            }
-            try {
-                if (c.responseCode !in 200..299) {
-                    c.closeBody()
-                    error("states request failed: HTTP ${c.responseCode}")
-                }
-                // /api/states includes every attribute payload. Stream over it without hydrating the
-                // attributes, but reject a response that exceeds any resource or wall-clock bound.
-                val limits = HaStatesReadLimits()
-                c.inputStream.use { body ->
-                    if (c.contentLengthLong > limits.maxBytes) throw ByteLimitExceeded(limits.maxBytes)
-                    val counted = CountingInputStream(body)
+    private suspend fun fetchStates(base: String, token: String, route: HaConnectionRoute): HaCatalogStates {
+        val generation = effectGeneration.get()
+        val cost = FeatureCosts.registry.span(FeatureCostOperation.ENTITY_STATES_FETCH_PARSE)
+        try {
+            return fetchHaCatalogStates(
+                config, base, token, route,
+                onReadStart = {
                     scanCountedRows = 0
                     scanGeneration = generation
                     scanCounting = true
-                    readHaStates(counted, limits, onProgress = { scanCountedRows = it }).also {
-                        cost.work(units = it.size.toLong(), bytes = counted.bytesRead)
-                    }
-                }
-            } catch (failure: Throwable) {
-                scanCountedRows = -1
-                cost.outcome(failure.featureCostOutcome())
-                throw failure
-            } finally {
-                // Clear on every exit, success or failure: a stuck "still counting" would leave the wizard
-                // waiting for a number that is never coming, which is worse than showing none.
-                scanCounting = false
-                cost.close()
-                c.disconnect()
-            }
+                },
+                onProgress = { scanCountedRows = it },
+            ).also { cost.work(units = it.rows.size.toLong(), bytes = it.bytes) }
+        } catch (failure: Throwable) {
+            scanCountedRows = -1
+            cost.outcome(failure.featureCostOutcome())
+            throw failure
+        } finally {
+            // Clear on every exit, success or failure: a stuck "still counting" would leave the wizard
+            // waiting for a number that is never coming, which is worse than showing none.
+            scanCounting = false
+            cost.close()
         }
+    }
 
     private fun fetchHaConfig(base: String, token: String, route: HaConnectionRoute): String {
         requireCurrentHaRoute(config, base, token, route)
@@ -2157,7 +2146,6 @@ class EntityLearningManager(
 
     companion object {
         private const val TAG = "EntityLearning"
-        private const val HTTP_TIMEOUT_MS = 30_000
         private const val HA_CONFIG_TIMEOUT_MS = 10_000
         private const val MAX_HA_CONFIG_BYTES = 256L * 1024
         private const val SYNC_TIMEOUT_MS = 120_000L
@@ -2204,6 +2192,27 @@ internal suspend fun withHaSocket(
     token: String,
     route: HaConnectionRoute,
     block: suspend (suspend (JSONObject) -> JSONObject) -> Unit,
+) = withHaSocketExchange(config, base, token, route) { exchange ->
+    block { command -> exchange(command, ::haCommandResult) }
+}
+
+/** A command's `result` message, or null for any other message with its id. A refused command throws. */
+private fun haCommandResult(reply: JSONObject): JSONObject? {
+    if (reply.optString("type") != "result") return null
+    require(reply.optBoolean("success")) { reply.optJSONObject("error")?.optString("message") ?: "HA command failed" }
+    return reply
+}
+
+/**
+ * One authenticated Home Assistant socket. [block] gets an exchange: send a command, then hand each message that
+ * carries the command's id to `answer` until it returns one. A message with another id is ignored.
+ */
+internal suspend fun withHaSocketExchange(
+    config: Config,
+    base: String,
+    token: String,
+    route: HaConnectionRoute,
+    block: suspend (suspend (JSONObject, (JSONObject) -> JSONObject?) -> JSONObject) -> Unit,
 ) {
     requireCurrentHaRoute(config, base, token, route)
     check(HaConnectionRoutes.verify(config, route)) { "Home Assistant instance unavailable" }
@@ -2227,20 +2236,20 @@ internal suspend fun withHaSocket(
                     require(auth.contains("\"type\":\"auth_ok\"")) { "Home Assistant WebSocket authentication failed" }
                 }
                 var id = 0
-                suspend fun request(command: JSONObject): JSONObject = withEntityLearningDeadline(WS_REQUEST_TIMEOUT_MS) {
+                suspend fun exchange(
+                    command: JSONObject,
+                    answer: (JSONObject) -> JSONObject?,
+                ): JSONObject = withEntityLearningDeadline(WS_REQUEST_TIMEOUT_MS) {
                     requireCurrentHaRoute(config, base, token, route)
                     val current = ++id; command.put("id", current); send(Frame.Text(command.toString()))
                     repeat(MAX_RESPONSE_FRAMES) {
                         val frame = incoming.receive() as? Frame.Text ?: return@repeat
                         val obj = JSONObject(frame.readText())
-                        if (obj.optInt("id") == current && obj.optString("type") == "result") {
-                            require(obj.optBoolean("success")) { obj.optJSONObject("error")?.optString("message") ?: "HA command failed" }
-                            return@withEntityLearningDeadline obj
-                        }
+                        if (obj.optInt("id") == current) answer(obj)?.let { return@withEntityLearningDeadline it }
                     }
                     error("Home Assistant command exceeded response frame limit")
                 }
-                block(::request)
+                block(::exchange)
             }
         }
     } finally {
@@ -2248,6 +2257,279 @@ internal suspend fun withHaSocket(
         client.close()
     }
 }
+
+/** Home Assistant answered `GET /api/states` with a status outside 2xx. The message keeps its old wording:
+ *  the bootstrap hold tells a refused credential from other failures by "HTTP 401" and "HTTP 403". */
+internal class HaStatesHttpFailure(val status: Int, val reason: String) :
+    IllegalStateException("states request failed: HTTP $status" + (if (reason.isBlank()) "" else " $reason"))
+
+/** The entity catalogue as read, and the `/api/states` failure it was read around, if any. */
+internal class HaCatalogStates(
+    val rows: List<EntityCatalogStore.StateRow>,
+    val bytes: Long,
+    val restFailure: HaStatesHttpFailure? = null,
+)
+
+/**
+ * Read every visible state for the entity catalogue. `GET /api/states` streams and is tried first. Home Assistant
+ * builds that response in one piece, so a single entity whose attributes it cannot serialise turns the whole
+ * request into HTTP 500 on every try, while the dashboard keeps working. A server error therefore falls back to
+ * [fetchHaStatesOverTemplate]. Any other failure (a refused credential, a timeout, an oversized answer) is not
+ * retried there.
+ */
+internal suspend fun fetchHaCatalogStates(
+    config: Config,
+    base: String,
+    token: String,
+    route: HaConnectionRoute,
+    limits: HaStatesReadLimits = HaStatesReadLimits(),
+    onReadStart: () -> Unit = {},
+    onProgress: (Int) -> Unit = {},
+): HaCatalogStates {
+    val restFailure = try {
+        return fetchHaStatesOverRest(config, base, token, route, limits, onReadStart, onProgress)
+    } catch (failure: HaStatesHttpFailure) {
+        if (failure.status !in 500..599) throw failure
+        failure
+    }
+    Log.w("EntityLearning", "${restFailure.message}; reading the entity catalogue over the WebSocket instead")
+    return try {
+        fetchHaStatesOverTemplate(config, base, token, route, limits, onReadStart, onProgress).also {
+            // An empty list cannot be the catalogue; keep Home Assistant's own failure in the error.
+            check(it.rows.isNotEmpty()) { "Home Assistant listed no states" }
+        }
+    } catch (failure: CancellationException) {
+        throw failure
+    } catch (failure: EntityLearningRouteChanged) {
+        throw failure
+    } catch (failure: Throwable) {
+        throw IllegalStateException(
+            "${restFailure.message}, and reading the states over the WebSocket failed too: " +
+                (failure.message ?: failure.javaClass.simpleName),
+            failure,
+        ).apply { addSuppressed(restFailure) }
+    }.let { HaCatalogStates(it.rows, it.bytes, restFailure) }
+}
+
+private suspend fun fetchHaStatesOverRest(
+    config: Config,
+    base: String,
+    token: String,
+    route: HaConnectionRoute,
+    limits: HaStatesReadLimits,
+    onReadStart: () -> Unit,
+    onProgress: (Int) -> Unit,
+): HaCatalogStates = runInterruptible(Dispatchers.IO) {
+    requireCurrentHaRoute(config, base, token, route)
+    val c = (URL(base.trimEnd('/') + "/api/states").openConnection() as HttpURLConnection).apply {
+        instanceFollowRedirects = false
+        connectTimeout = STATES_HTTP_TIMEOUT_MS; readTimeout = STATES_HTTP_TIMEOUT_MS
+        setRequestProperty("Authorization", "Bearer $token"); setRequestProperty("Accept", "application/json")
+    }
+    try {
+        if (c.responseCode !in 200..299) {
+            val status = c.responseCode
+            val reason = c.responseMessage.orEmpty().take(80)
+            c.closeBody()
+            throw HaStatesHttpFailure(status, reason)
+        }
+        // /api/states includes every attribute payload. Stream over it without hydrating the
+        // attributes, but reject a response that exceeds any resource or wall-clock bound.
+        c.inputStream.use { body ->
+            if (c.contentLengthLong > limits.maxBytes) throw ByteLimitExceeded(limits.maxBytes)
+            val counted = CountingInputStream(body)
+            onReadStart()
+            val rows = readHaStates(counted, limits, onProgress = onProgress)
+            HaCatalogStates(rows, counted.bytesRead)
+        }
+    } finally {
+        c.disconnect()
+    }
+}
+
+/**
+ * The same three fields as `/api/states`, read as pages of a template rendered over the socket every other Home
+ * Assistant command here uses. A template reads the state machine directly and never serialises an attribute, so
+ * the entity that breaks `/api/states` is listed like any other and the catalogue is whole. (The WebSocket
+ * `get_states` command would leave that entity out, and sends every attribute of every entity as one message.)
+ *
+ * Home Assistant refuses a template output over 256 KiB, which bounds every message. Pages follow the entity id,
+ * not an offset, so an entity added or removed between pages neither repeats nor hides another.
+ *
+ * `/api/states` lists a non-administrator only the entities the account's read policy allows; a template lists
+ * every state. So a non-administrator's read first asks Home Assistant, through two commands that apply the
+ * policy, which entities the account is listed: `entity/source` (every entity an integration provides, whether
+ * or not its state can be serialised) and `subscribe_entities` excluding those (the remaining states, which a
+ * real Home Assistant has: registry entries restored without their integration, and states a script set). It
+ * sends that list with every page. The template tests each state against it before it reads the state, and on
+ * the first one outside it returns a fixed marker and no rows. The app therefore receives data only for entities
+ * the account is shown, and the read is whole or it fails; the error names no entity and no count.
+ */
+private suspend fun fetchHaStatesOverTemplate(
+    config: Config,
+    base: String,
+    token: String,
+    route: HaConnectionRoute,
+    limits: HaStatesReadLimits,
+    onReadStart: () -> Unit,
+    onProgress: (Int) -> Unit,
+): HaCatalogStates {
+    val rows = ArrayList<EntityCatalogStore.StateRow>()
+    var chars = 0L
+    withHaSocketExchange(config, base, token, route) { exchange ->
+        val administrator =
+            exchange(JSONObject().put("type", "auth/current_user"), ::haCommandResult).getJSONObject("result").optBoolean("is_admin")
+        onReadStart()
+        // An entity that appears between the account's list and the first page looks hidden; one fresh list settles it.
+        var attempts = if (administrator) 1 else HIDDEN_STATE_ATTEMPTS
+        attempt@ while (true) {
+            attempts--
+            rows.clear()
+            // Null for an administrator, whom /api/states does not filter either. Otherwise the entities Home
+            // Assistant lists for this account: the template writes nothing unless every state is among them.
+            val shown: Any = if (administrator) JSONObject.NULL else JSONObject().also { shown ->
+                val provided = JSONArray()
+                exchange(JSONObject().put("type", "entity/source"), ::haCommandResult).getJSONObject("result").keys()
+                    .forEach { shown.put(it, true); provided.put(it) }
+                // States no integration currently provides (restored ones, or set by a script): the account's
+                // states other than those just listed, which is a short answer on an ordinary Home Assistant.
+                val others = exchange(
+                    JSONObject().put("type", "subscribe_entities").put("exclude", JSONObject().put("entities", provided)),
+                    ::commandEvent,
+                )
+                exchange(JSONObject().put("type", "unsubscribe_events").put("subscription", others.getInt("id")), ::haCommandResult)
+                chars += others.getJSONObject("event").toString().length
+                if (chars > limits.maxBytes) throw ByteLimitExceeded(limits.maxBytes)
+                others.getJSONObject("event").optJSONObject("a")?.keys()?.forEach { shown.put(it, true) }
+            }
+            var after = ""
+            while (true) {
+                val command = JSONObject().put("type", "render_template").put("template", STATES_PAGE_TEMPLATE)
+                    .put("report_errors", true)
+                    .put("variables", JSONObject().put("after", after).put("budget", HA_TEMPLATE_OUTPUT_CHARS).put("shown", shown))
+                val reply = exchange(command, ::statesPageEvent)
+                exchange(JSONObject().put("type", "unsubscribe_events").put("subscription", reply.getInt("id")), ::haCommandResult)
+                val text = reply.getJSONObject("event").get("result") as? String
+                if (text == STATES_PAGE_HIDDEN) {
+                    // Every page tests every remaining state, so the first page of a read speaks for all of it.
+                    if (rows.isEmpty() && attempts > 0) continue@attempt
+                    error(STATES_HIDDEN_FROM_ACCOUNT)
+                }
+                check(text != null && text.startsWith(STATES_PAGE_PREFIX)) { "Home Assistant sent an unexpected states page" }
+                chars += text.length
+                if (chars > limits.maxBytes) throw ByteLimitExceeded(limits.maxBytes)
+                val listed = rows.size
+                val page = readHaStates(
+                    text.substring(STATES_PAGE_PREFIX.length).byteInputStream(), limits,
+                    onProgress = { onProgress(listed + it) },
+                )
+                // A page ends where the output limit does, so only an empty page means the list is finished.
+                if (page.isEmpty()) break@attempt
+                check(listed + page.size <= limits.maxRows) { "states response exceeds ${limits.maxRows} rows" }
+                rows += page
+                val last = page.last().entityId
+                check(last > after) { "Home Assistant's states pages did not advance" }
+                after = last
+            }
+        }
+    }
+    return HaCatalogStates(rows, chars)
+}
+
+/** The first event of a subscription command: null until it arrives; a refused command throws. */
+private fun commandEvent(reply: JSONObject): JSONObject? =
+    if (haCommandResult(reply) != null) null else reply.takeIf { it.has("event") }
+
+/** The rendered page of a `render_template` command: null until it arrives; a refused command or a template
+ *  error (which Home Assistant reports as an event because the command asks for it) throws. */
+private fun statesPageEvent(reply: JSONObject): JSONObject? {
+    if (haCommandResult(reply) != null) return null
+    val event = reply.optJSONObject("event") ?: return null
+    check(!event.has("error")) { "states template failed: " + event.optString("error").take(MAX_TEMPLATE_ERROR_CHARS) }
+    return reply.takeIf { event.has("result") }
+}
+
+/**
+ * How the last committed scan read its catalogue, for the Entities page. Published only from inside the guarded
+ * commit, keyed to the target that committed it: another Home Assistant or dashboard never shows it, and the next
+ * committed scan of any target replaces it (cleared when `/api/states` answered). A failed scan changes nothing,
+ * because the stored catalogue it describes is unchanged; the failure is the status's own error.
+ */
+internal class StatesNoticeSlot {
+    private class Notice(val instance: String, val path: String, val text: String)
+    @Volatile private var notice: Notice? = null
+
+    fun publish(instance: String, path: String, restFailure: HaStatesHttpFailure?) {
+        notice = restFailure?.let { Notice(instance, path, statesFallbackNotice(it)) }
+    }
+
+    fun textFor(instance: String, path: String): String? =
+        notice?.takeIf { it.instance == instance && it.path == path }?.text
+}
+
+/** The Entities page line for a catalogue read around a failed `/api/states`. Home Assistant's WebSocket
+ *  dashboard connection logs each entity it cannot send, which is the owner's way to the fault. */
+internal fun statesFallbackNotice(failure: HaStatesHttpFailure): String =
+    "Home Assistant answered /api/states with HTTP ${failure.status}" +
+        (if (failure.reason.isBlank()) "" else " ${failure.reason}") +
+        ", so Panel Assistant read the entities over its WebSocket instead. This usually means an entity " +
+        "has an attribute Home Assistant cannot convert to JSON; its log names the entity in a line that " +
+        "starts \"Unable to serialize to JSON\"."
+
+/**
+ * One page of states after entity id `after`, in entity id order, written in the shape of `/api/states` so that
+ * [readHaStates] reads both answers and the two cannot project a row differently. The template only decides what
+ * is safe to write: text (cut one past the reader's name limit, so an over-long name fails as it does there),
+ * booleans and whole numbers in the range Home Assistant's encoder takes (signed and unsigned 64-bit; a larger one
+ * is what breaks `/api/states`, and Jinja cannot write one of thousands of digits at all) as they are, a float as
+ * the text Home Assistant's own encoder gives it (`to_json`;
+ * Jinja's `tojson` would write `1e-07` where `/api/states` writes `1e-7`, and the reader takes a number's text
+ * either way), and anything else as null, which the reader also turns a list or an object into.
+ *
+ * `shown` is null for an administrator; otherwise an object keyed by the entity ids the account is listed, and a
+ * state outside it, anywhere after `after` and not only within this page, makes the answer `hidden:[]` before any
+ * field of that state is read.
+ *
+ * The template counts what it writes and stops before `budget`, so a page fits Home Assistant's output limit
+ * whatever the states contain; the first row always goes in. The output starts with a word so Home Assistant
+ * cannot read it as a list and send it as anything but a string.
+ */
+private const val STATES_PAGE_PREFIX = "rows:"
+private const val STATES_PAGE_HIDDEN = "hidden:[]"
+private const val STATES_PAGE_TEMPLATE =
+    "{%- set ns = namespace(rows=[], size=7, full=false, hidden=false) -%}" +
+        "{%- for s in states | selectattr('entity_id', 'gt', after) | sort(attribute='entity_id', case_sensitive=true) -%}" +
+        "{%- if ns.hidden -%}" +
+        "{%- elif shown is not none and s.entity_id not in shown -%}{%- set ns.hidden = true -%}{%- set ns.rows = [] -%}" +
+        "{%- elif not ns.full -%}" +
+        "{%- set n = s.attributes.get('friendly_name') -%}" +
+        "{%- if n is string -%}{%- set v = n[:1025] -%}" +
+        "{%- elif n is boolean or (n is integer and -9223372036854775808 <= n <= 18446744073709551615) -%}{%- set v = n -%}" +
+        "{%- elif n | typeof == 'float' -%}{%- set t = n | to_json -%}{%- set v = none if t == 'null' else t -%}" +
+        "{%- else -%}{%- set v = none -%}{%- endif -%}" +
+        "{%- set row = {'entity_id': s.entity_id, 'state': s.state, 'attributes': {'friendly_name': v}} -%}" +
+        "{%- set cost = (row | tojson | length) + 2 -%}" +
+        "{%- if ns.rows and ns.size + cost > budget -%}{%- set ns.full = true -%}" +
+        "{%- else -%}{%- set ns.rows = ns.rows + [row] -%}{%- set ns.size = ns.size + cost -%}{%- endif -%}" +
+        "{%- endif -%}{%- endfor -%}" +
+        "{{ 'hidden' if ns.hidden else 'rows' }}:{{ ns.rows | tojson }}"
+
+/**
+ * Home Assistant's `MAX_TEMPLATE_OUTPUT`, 256 * 1024 characters: it refuses a longer rendering. The template's
+ * count starts at 7 for `rows:[]` and adds each row's own length plus 2 for the `, ` between rows, so it is never
+ * under the real length. One row is at most 255 (entity id) + 12 * 255 (state, an emoji written as two escapes)
+ * + 12 * 1,025 (name) characters and its keys, under 16,000, so the first row always fits.
+ */
+private const val HA_TEMPLATE_OUTPUT_CHARS = 256 * 1024
+
+/** One list of the account's entities, and one fresh one if a state was outside the first. */
+private const val HIDDEN_STATE_ATTEMPTS = 2
+
+/** Says nothing of which entity or how many: the account may not know either. */
+private const val STATES_HIDDEN_FROM_ACCOUNT =
+    "Home Assistant does not list every entity for this account, so the entities were not read"
+private const val MAX_TEMPLATE_ERROR_CHARS = 300
+private const val STATES_HTTP_TIMEOUT_MS = 30_000
 
 private const val MAX_WS_FRAME = 32L * 1024 * 1024
 private const val WS_CONNECT_TIMEOUT_MS = 15_000L
