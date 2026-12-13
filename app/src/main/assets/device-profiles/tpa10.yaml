@@ -1,6 +1,6 @@
 schema: 2
 id: tpa10
-version: 2.0.6
+version: 2.0.7
 display_name: Tuya TPA10
 soc_class: rk3566
 soc:
@@ -87,11 +87,18 @@ identity:
   model: TPA10
   model_label_strategy: display-name
 input:
+  # DTS /gpio-keys carries both the physical mic-mute switch (SW_MUTE_DEVICE=14) and the camera-cover
+  # shutter detect switch (SW_CAMERA_LENS_COVER=9) on /dev/input/event8; both are watched ungrabbed.
   evdev_buttons:
     - node: /dev/input/event8
       code: 14
       grab: false
       event_type: KEYCODE_MUTE
+      sw: true
+    - node: /dev/input/event8
+      code: 9
+      grab: false
+      event_type: KEYCODE_CAMERA_COVER
       sw: true
 cpu:
   governors:

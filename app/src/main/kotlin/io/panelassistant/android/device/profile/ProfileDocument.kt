@@ -95,6 +95,7 @@ enum class ProfileFact(val yamlName: String) {
     DEVICE("device"),
     PRODUCT_VERSION("product_version"),
     BUILD_DISPLAY("build_display"),
+    SMATEK_SHOW_NAVIGATIONBAR("smatek_show_navigationbar"),
 }
 
 enum class ProfileMatchOp(val yamlName: String) {

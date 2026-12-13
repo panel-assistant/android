@@ -315,12 +315,12 @@ internal object ProfileValidator {
         document.hardware.relayGpioControl.takeIf { it.isNotEmpty() }?.let { gpios ->
             // Only reviewed board mappings: these GPIOs switch mains loads, and an imported profile also
             // supplies its own identity match, so it must not be able to point the ioctl at other pins.
-            // A shipped profile only: an imported copy, even of the reviewed mapping, never drives these relays.
+            // A shipped profile only: an imported copy, even of a reviewed mapping, never drives these relays.
             if (!bundled) {
-                reject("hardware.relay_gpio_control", "gpio_control relays are available only in the shipped SMT97T profile.", "relay-gpio-bundled-only")
+                reject("hardware.relay_gpio_control", "gpio_control relays are available only in reviewed shipped profiles.", "relay-gpio-bundled-only")
             }
-            if (gpios != GpioControlRelays.SMT97_GPIOS) {
-                reject("hardware.relay_gpio_control", "Only the reviewed Electron SMT97T relay mapping [4, 5] is supported.", "relay-gpio-unreviewed")
+            if (!GpioControlRelays.isReviewedForProfile(document.id, gpios)) {
+                reject("hardware.relay_gpio_control", "Only reviewed shipped gpio_control relay mappings are supported.", "relay-gpio-unreviewed")
             }
             if (document.hardware.relayBase != null || document.hardware.relayBaseFallbacks.isNotEmpty()) {
                 reject("hardware.relay_gpio_control", "Declare either a relay class or gpio_control relays, not both.", "relay-mechanism-exclusive")

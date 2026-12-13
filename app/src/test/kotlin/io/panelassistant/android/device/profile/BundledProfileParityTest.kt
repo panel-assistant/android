@@ -346,11 +346,16 @@ class BundledProfileParityTest {
         assertEquals("daemon-blpower", sunworld.document.hardware.screenOff)
         assertFalse(sunworld.profile().appCanSu)
         assertEquals("Time-of-Flight (VI5300)", bundledById.getValue("tpa10").document.sensors.proximityTechnology)
-        for (id in listOf("smt1019", "zx-smt156", "sunworld-p76s01")) {
+        // Both Electron boards share the SMT97T's /dev/gpio_control mapping: index 3 is relay 1, index 2 is relay 2.
+        for (id in listOf("smt1019", "zx-smt156")) {
             val profile = bundledById.getValue(id).profile()
             assertNull(profile.relayBase)
-            assertTrue(profile.relayGpioControl.isEmpty())
+            assertEquals(listOf(3, 2), profile.relayGpioControl)
+            assertEquals(2, profile.relayCount)
         }
+        val sunworldProfile = sunworld.profile()
+        assertNull(sunworldProfile.relayBase)
+        assertTrue(sunworldProfile.relayGpioControl.isEmpty())
     }
 
     @Test fun bundledProfilesUsingNewSchemaFieldsRequireTheRc1Core() {
@@ -379,7 +384,9 @@ class BundledProfileParityTest {
                 "${source.document.id} uses schema fields introduced in rc1",
                 when {
                     source.document.logging.knownNoise.isNotEmpty() || source.document.hardware.relayCount != null ||
-                        source.document.match.any.any { group -> group.all.any { it.field == ProfileFact.BUILD_DISPLAY } } -> "1.0.0"
+                        source.document.match.any.any { group ->
+                            group.all.any { it.field == ProfileFact.BUILD_DISPLAY || it.field == ProfileFact.SMATEK_SHOW_NAVIGATIONBAR }
+                        } -> "1.0.0"
                     source.document.platform.vendorMdns.isNotEmpty() -> "1.0.0-preview1"
                     source.document.display.geometry.isEmpty() -> "0.9.5-rc1"
                     else -> "0.9.8-rc2"
@@ -963,6 +970,13 @@ class BundledProfileParityTest {
         ResolutionFixture("sandboxed ioctl device", DeviceFacts("rk3576_u", "wf2489t", ""), "smt1019"),
         ResolutionFixture("ioctl device", DeviceFacts("rk3576_u", "wf1589t", ""), "wf1589t"),
         ResolutionFixture("vendor firmware", DeviceFacts("foo", "bar", "s9_android_1.1.0"), "s9e"),
+        ResolutionFixture("s9e rk3566_r with S9_Android firmware", DeviceFacts("rk3566_r", "rk3566_r", "S9_Android_1.0.2"), "s9e"),
+        ResolutionFixture("s9e rk3566_r with S9_Android firmware and smatek navbar true", DeviceFacts("rk3566_r", "rk3566_r", "S9_Android_1.1.0", smatekShowNavigationBar = "true"), "s9e"),
+        ResolutionFixture("s9e rk3566_r with S9_Android firmware and smatek navbar false", DeviceFacts("rk3566_r", "rk3566_r", "S9_Android_1.0.2", smatekShowNavigationBar = "false"), "s9e"),
+        ResolutionFixture("generic rk3566_r without S9_Android firmware stays generic", DeviceFacts("rk3566_r", "rk3566_r", "", smatekShowNavigationBar = ""), "generic"),
+        ResolutionFixture("generic rk3566_r with smatek navbar alone stays generic", DeviceFacts("rk3566_r", "rk3566_r", "", smatekShowNavigationBar = "true"), "generic"),
+        ResolutionFixture("nspanel pro with smatek navbar stays nspanel", DeviceFacts("PX30_EVB", "px30_evb", "NSPanel120P_4.0.12", smatekShowNavigationBar = "true"), "nspanel-pro"),
+        ResolutionFixture("non-s9e s900 product version stays generic", DeviceFacts("rk3566_r", "rk3566_r", "S900_1.0", smatekShowNavigationBar = ""), "generic"),
         ResolutionFixture("Portal 10 inch second generation", DeviceFacts("portal", "omni", ""), "meta-portal-10-gen2"),
         ResolutionFixture("Portal 1st gen", DeviceFacts("portal", "aloha", ""), "meta-portal"),
         ResolutionFixture("Portal Mini", DeviceFacts("portal mini", "omni", ""), "meta-portal"),
@@ -1003,6 +1017,7 @@ class BundledProfileParityTest {
                     ProfileFact.DEVICE to "unmatched-device",
                     ProfileFact.PRODUCT_VERSION to "unmatched-version",
                     ProfileFact.BUILD_DISPLAY to "unmatched-display",
+                    ProfileFact.SMATEK_SHOW_NAVIGATIONBAR to "unmatched-smatek-navbar",
                 )
                 group.all.forEachIndexed { index, predicate ->
                     values[predicate.field] = if (index == predicateIndex) {
@@ -1023,6 +1038,7 @@ class BundledProfileParityTest {
                         device = values.getValue(ProfileFact.DEVICE),
                         productVersion = values.getValue(ProfileFact.PRODUCT_VERSION),
                         buildDisplay = values.getValue(ProfileFact.BUILD_DISPLAY),
+                        smatekShowNavigationBar = values.getValue(ProfileFact.SMATEK_SHOW_NAVIGATIONBAR),
                     ),
                 )
             }
@@ -1050,6 +1066,7 @@ class BundledProfileParityTest {
             ProfileFact.DEVICE -> matchingFacts.copy(device = nearValue)
             ProfileFact.PRODUCT_VERSION -> matchingFacts.copy(productVersion = nearValue)
             ProfileFact.BUILD_DISPLAY -> matchingFacts.copy(buildDisplay = nearValue)
+            ProfileFact.SMATEK_SHOW_NAVIGATIONBAR -> matchingFacts.copy(smatekShowNavigationBar = nearValue)
         }
     }
 
@@ -1150,7 +1167,7 @@ class BundledProfileParityTest {
             "meta-portal-10-gen2.yaml" to "cbc958e3e545af6c395e3fe7f3539962fcb5e04acec7dc963947db62f601ad8d",
             "nspanel-pro.yaml" to "08c2628c3a472a9b74039f5d4999d35e352a360bb24442dc69a08769a6a512bb",
             "nspanel-pro-gen2.yaml" to "85499c5ca4cf82f0d4dcce037709447f7e64c3222ddc1e0feb7c7949a6b1d570",
-            "s9e.yaml" to "0d68efa10fcf69f5ba8c5acadee6de9f0316e5512d592628b44f520f79c86c19",
+            "s9e.yaml" to "ca047ef500cad9bcf1b29fa07e6313ed9c9532e1a26cf2d5bd7253506b691239",
             "shelly-wall-display-d1.yaml" to "6a730b3d7c5300843a79ecb7a02835075d9dea7cee5c7a79abd979afd882f74a",
             "shelly-wall-display-u1.yaml" to "d4c5d55af210498db94c3629805489ea44154d0f154afb8959752b8ebd365bcc",
             "shelly-wall-display-v2.yaml" to "68520dc16295d169039c61f02df9aa38a39c28f47da6cefe7cb01b9d3caa117b",
@@ -1161,10 +1178,10 @@ class BundledProfileParityTest {
             "shelly-wall-display-x2i.yaml" to "67170165bd4f0b649fac4d1077faebd0df06d5b8257cce384f535b48e307bb5b",
             "shelly-wall-display.yaml" to "4f62e60118998296bb82f3c723b5bd561f1ea3e957d508e2757c03bb9ff14963",
             "sunworld-p76s01.yaml" to "b4f58aea9daf2632b6dfcd62a1722b3f15c02cc87e4b1ed1b5e6ec312af48829",
-            "smt1019.yaml" to "dc742c9e795fc210273967a3e9f33b2790738ca3579cf61d98b40b8e763c8ae6",
-            "tpa10.yaml" to "ac05496db58ebd4a69676060ad31b0788bd97d7514303c437ec16c11934cf1d6",
+            "smt1019.yaml" to "3b78725dd71f9562be090c03c748fed4e95ec99324bde781814be83c09799251",
+            "tpa10.yaml" to "0605250065258c59e8502ff22eb2cc49280cdb9346838d3ffddf2d7a5cfa202f",
             "wf1589t.yaml" to "d899f9fce75bcd5dc55f10a546896a0164642ba3e4b93aec0300bbb217bfd0a2",
-            "zx-smt156.yaml" to "2615292793c990371f35f2a0138ef0f034368851b375abb5f563fe9b9696f419",
+            "zx-smt156.yaml" to "e66c8fde191e05419211a7ff5acf162b37bdbcc88768db4637120d74977808a7",
             "zx-smt97.yaml" to "376d9fcde08908daf0d7d7f52c4f0cf279ca08247e2fa619d6b69c4d02482eee",
         )
         val EXPECTED_UNOFFICIAL_IDS = setOf(

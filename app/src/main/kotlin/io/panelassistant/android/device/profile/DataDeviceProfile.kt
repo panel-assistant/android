@@ -162,6 +162,7 @@ internal fun ProfileDocument.matchedGroupPriority(rawFacts: DeviceFacts): Int? {
                 ProfileFact.DEVICE -> facts.device
                 ProfileFact.PRODUCT_VERSION -> facts.productVersion
                 ProfileFact.BUILD_DISPLAY -> facts.buildDisplay
+                ProfileFact.SMATEK_SHOW_NAVIGATIONBAR -> facts.smatekShowNavigationBar
             }
             predicate.values.any { expected ->
                 when (predicate.op) {
