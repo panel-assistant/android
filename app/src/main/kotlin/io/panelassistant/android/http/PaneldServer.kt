@@ -27,6 +27,7 @@ import io.panelassistant.android.platform.PublicVendorMetadata
 import io.panelassistant.android.platform.AndroidVendorSoftwareStore
 import io.panelassistant.android.platform.PanelPermissionRepair
 import io.panelassistant.android.util.GuardDbProcessAdmission
+import io.panelassistant.android.control.withLiveZigbeeHealthLine
 import io.panelassistant.android.control.CdpRelay
 import io.panelassistant.android.control.CompanionDataOperationState
 import io.panelassistant.android.control.DensityController
@@ -249,7 +250,9 @@ class PaneldServer internal constructor(
     private val stubBlobs = StubBlobs(java.io.File(cacheDir, "ui-blobs"))
 
     /** The diag text, with the stub's 410 counts; `/diag`, `/api/v1/diag` and the `diag` read all answer it. */
-    private fun diagText(): String = managementObservations.diagStaleOk().trimEnd('\n') + "\n" + goneCounts.text()
+    private fun diagText(): String =
+        withLiveZigbeeHealthLine(managementObservations.diagStaleOk(), radioStatus()?.diagnosticLine())
+            .trimEnd('\n') + "\n" + goneCounts.text()
 
     /** The report Send to the developer uploads: this panel, its diagnostics dump and its recent app log. */
     private fun supportReport(): String = PanelSupportReport.render(

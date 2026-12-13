@@ -124,7 +124,7 @@ data class ZigbeeHealthSnapshot(
 
     /** The `[zigbee-health]` line of the diagnostics dump; the last Request join closes it. */
     fun diagnosticLine(): String =
-        "[zigbee-health] state=${state.wireValue} layout=$layout package=${packageVersion ?: "-"} " +
+        "$ZIGBEE_HEALTH_LINE_PREFIX state=${state.wireValue} layout=$layout package=${packageVersion ?: "-"} " +
             "joined=${joined ?: "unknown"} role=${role ?: "-"} gateway_cpu=${gatewayCpu ?: -1} " +
             "guard_cpu=${guardCpu ?: -1} restarts_10m=$restartCount " +
             "containment=${containment.wireValue} recursive_watchdog=$recursiveWatchdogAssignment " +
@@ -629,4 +629,20 @@ class ZigbeeHealthMonitor(
         const val STOP_JOIN_MS = 2_000L
         private const val TAG = "ha-paneld/zigbee-health"
     }
+}
+
+internal const val ZIGBEE_HEALTH_LINE_PREFIX = "[zigbee-health]"
+
+/**
+ * [report] with its `[zigbee-health]` line replaced by [live]. The diagnostics dump is served from a
+ * last-known copy that can predate the last Request join; this line is in memory and cheap, so the
+ * dump and a support report always carry the current one.
+ */
+internal fun withLiveZigbeeHealthLine(report: String, live: String?): String {
+    if (live == null) return report
+    val lines = report.split('\n').toMutableList()
+    val at = lines.indexOfFirst { it.startsWith(ZIGBEE_HEALTH_LINE_PREFIX) }
+    if (at < 0) return report
+    lines[at] = live
+    return lines.joinToString("\n")
 }

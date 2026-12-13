@@ -207,6 +207,18 @@ class ZigbeeJoinAttemptTest {
         )
     }
 
+    @Test fun aDiagnosticsDumpBuiltBeforeTheJoinCarriesTheCurrentZigbeeLine() {
+        val before = ZigbeeHealthSnapshot(state = ZigbeeHealthState.STARTING, layout = "vendor-native-4.x", joined = false, role = "Repeater")
+        val cached = "[panel] model=x\n${before.diagnosticLine()}\n[voice] off\n"
+        val live = before.copy(lastJoin = ZigbeeJoinAttempt(seq, ZigbeeJoinOutcome.SEARCHING, gatewayReady = true, received = true, countdown = 180))
+            .diagnosticLine()
+        val served = withLiveZigbeeHealthLine(cached, live)
+        assertEquals("[panel] model=x\n$live\n[voice] off\n", served)
+        assertTrue(served.contains(" join=searching "))
+        assertEquals(cached, withLiveZigbeeHealthLine(cached, null))
+        assertEquals("[panel] model=x\n", withLiveZigbeeHealthLine("[panel] model=x\n", live))
+    }
+
     @Test fun theSnapshotCarriesTheControllersLastJoinAsSoonAsItChanges() {
         val controller = controller(ScriptedRoot(log = { received }))
         val monitor = ZigbeeHealthMonitor(
