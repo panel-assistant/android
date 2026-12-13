@@ -28,7 +28,7 @@ class HelperInstallTransactionTest {
         val source = apk("old-helper.apk", byteArrayOf(1, 2, 3))
         val daemon = LongDaemon(DaemonLongResult.Reply("OK"), DaemonStreamResult.Unsupported)
         assertTrue(HelperInstallTransaction(daemon).install(source, temporary.newFolder(), strictUpgrade = true) is InstallOutcome.Rejected)
-        assertEquals("INSTALLSTREAMUPGRADE 3", daemon.streamCalls.single().first)
+        assertEquals(listOf("INSTALLSTREAMUPGRADE 3"), daemon.streamCalls.map { it.first })
         assertTrue(daemon.calls.isEmpty())
         assertFalse(source.exists())
     }
