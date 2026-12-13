@@ -62,9 +62,11 @@ class RelayController(
     // Physical relays the profile declares. Discovery never offers a node above it.
     private val relayCap: Int? = profile.relayCount
     private val appCanSu: Boolean = profile.appCanSu
-    // Relays on the vendor /dev/gpio_control ioctl (SMT97T), relay 1 first. Exclusive with relay classes.
-    // Driven only on the reviewed board whose live build string names it, whatever profile declares them.
-    private val gpioRelays: List<Int> = profile.relayGpioControl.takeIf { GpioControlRelays.boardMatches(it, buildDevice(), buildDisplay()) }.orEmpty()
+    // Relays on the vendor /dev/gpio_control ioctl (SMT97T / SMT1019 / ZX-SMT156), relay 1 first.
+    // Exclusive with relay classes; driven only when both the selected profile and live board match.
+    private val gpioRelays: List<Int> = profile.relayGpioControl.takeIf {
+        GpioControlRelays.boardMatches(profile.id, it, buildDevice(), buildDisplay())
+    }.orEmpty()
 
     @Volatile private var resolvedBase: String? = null
     @Volatile private var directReadRelays = false

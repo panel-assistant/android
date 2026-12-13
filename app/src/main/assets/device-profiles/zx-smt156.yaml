@@ -1,6 +1,6 @@
 schema: 2
 id: zx-smt156
-version: 3.1.3
+version: 3.2.0
 display_name: ZX-SMT156 / RK3566_T
 soc_class: Rockchip rk3566
 soc:
@@ -26,15 +26,19 @@ metadata:
     - >-
       Room climate is an optional enhanced capability; its scaling is evidence-backed but still awaits
       reporter comparison with the vendor UI.
-    - The relay control path is not established.
+    - >-
+      The two /dev/gpio_control relays (index 3 = IN1, index 2 = IN2) have not yet been switched by this
+      profile on a unit.
     - Without the root helper, the optional room-climate reader needs locally approved enhanced access.
     - >-
       The reported installation had no app-accessible su; USB adb-root, vendor engineering, and persistent
       unlock routes remain uncharacterised, while runtime route probes remain decisive.
 requires:
-  min_core_version: 0.9.5-rc1
+  # hardware.relay_gpio_control and relay_count require 1.0.0+ (1.0.5+ on release builds; debug reports 1.0.0).
+  min_core_version: 1.0.0
   drivers:
     - led.rk3576-ioctl
+    - relay.gpio-control
     - screen.brightness-zero
     - sensor.android
     - sensor.cht8305-daemon
@@ -67,6 +71,12 @@ hardware:
     transfer: rk3576-four-bit
   screen_off: brightness-zero
   has_button_backlight: false
+  # Two relays on /dev/gpio_control: index 3 = Relay 1 (IN1), index 2 = Relay 2 (IN2); indices 0 and 1 are
+  # digital IO-1/IO-2. Driven only when live Build.DEVICE is rk3566_t and Build.DISPLAY starts with ZX-SMT156-.
+  relay_count: 2
+  relay_gpio_control:
+    - 3
+    - 2
 sensors:
   light_technology: Ambient light
   # The GXHT30 vendor driver uses the helper's exact CHT8305-compatible centi-unit input route.

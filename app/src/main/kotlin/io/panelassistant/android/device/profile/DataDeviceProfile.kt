@@ -167,6 +167,7 @@ private fun ProfileMatchGroup.matchRule(facts: DeviceFacts): ProfileMatchedRule?
             ProfileFact.DEVICE -> facts.device
             ProfileFact.PRODUCT_VERSION -> facts.productVersion
             ProfileFact.BUILD_DISPLAY -> facts.buildDisplay
+            ProfileFact.SMATEK_SHOW_NAVIGATIONBAR -> facts.smatekShowNavigationBar
         }
         val value = predicate.values.firstOrNull { expected ->
             when (predicate.op) {

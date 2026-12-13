@@ -1,6 +1,6 @@
 schema: 2
 id: smt1019
-version: 3.0.3
+version: 3.1.0
 display_name: ZHICAI SMT1019
 soc_class: rk3576
 soc:
@@ -25,9 +25,11 @@ metadata:
   limitations:
     - Stock firmware has no su; RGB LED control needs a separately installed root helper.
 requires:
-  min_core_version: 0.9.5-rc1
+  # hardware.relay_gpio_control and relay_count require 1.0.0+ (1.0.5+ on release builds; debug reports 1.0.0).
+  min_core_version: 1.0.0
   drivers:
     - led.rk3576-ioctl-daemon
+    - relay.gpio-control
     - screen.daemon-blpower
     - sensor.cht8305-daemon
     - sensor.vi530x-daemon
@@ -60,6 +62,12 @@ hardware:
   # its owner reports voice working once a microphone is declared, so voice is offered here.
   microphone: true
   has_button_backlight: false
+  # Two relays on world-writable /dev/gpio_control (0777): index 3 = Relay 1 (IN1), index 2 = Relay 2 (IN2).
+  # Indices 0 and 1 on the same node are digital IO-1/IO-2, kept distinct from mains relays.
+  relay_count: 2
+  relay_gpio_control:
+    - 3
+    - 2
 sensors:
   # Same GXHT30 part and the same vendor evdev layout as the ZX-SMT156, which already ships this route:
   # `sun-ths` / `sun-hum` are in the helper's exact climate allowlist and are point-read via EVIOCGABS.

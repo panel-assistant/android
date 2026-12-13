@@ -736,12 +736,15 @@ data class DeviceFacts(
     val productVersion: String,
     /** `ro.build.display.id` (Android `Build.DISPLAY`): the only fact that tells some vendor boards apart. */
     val buildDisplay: String = "",
+    /** `persist.smatek.show.navigationbar`: separates Smatek panels from generic Rockchip boards. */
+    val smatekShowNavigationBar: String = "",
 ) {
     fun normalized(): DeviceFacts = DeviceFacts(
         model = model.lowercase(),
         device = device.lowercase(),
         productVersion = productVersion.lowercase(),
         buildDisplay = buildDisplay.lowercase(),
+        smatekShowNavigationBar = smatekShowNavigationBar.lowercase(),
     )
 }
 
