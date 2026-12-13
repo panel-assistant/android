@@ -24,7 +24,9 @@ class PanelAssistantSharedSettingsOrderTest {
             gestures: Map<String, String>,
             central: Map<CentralGroup, Map<String, String>?>,
             voice: io.panelassistant.android.assist.CentralVoice?,
-        ): Boolean { stored = applied; return true }
+            admit: () -> Boolean,
+            route: io.panelassistant.android.HaConnectionRoute?,
+        ): Boolean { if (!admit()) return false; stored = applied; return true }
     }
 
     private fun apply(commandId: String, id: String, revision: Long) = PanelAssistantSessionEvent.Manage(

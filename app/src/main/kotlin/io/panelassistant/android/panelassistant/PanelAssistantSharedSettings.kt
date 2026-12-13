@@ -13,13 +13,17 @@ internal interface PanelAssistantSharedSettingsStore {
     /**
      * Record [applied] with its gesture map and the values it carried for each central group ([CentralGroup]; null
      * for a group it carried none for), plus the central voice record, in one commit. A group [central] does not
-     * name keeps what it recorded.
+     * name keeps what it recorded. Nothing is written, and false returned, unless [admit] holds and [route] (the
+     * sending session's route, when known) is still the panel's current route, both read inside the commit's lock:
+     * an apply from a retired session must not land after an account cutover or a successor's revision.
      */
     fun record(
         applied: PanelAssistantSharedSettingsRevision,
         gestures: Map<String, String>,
         central: Map<CentralGroup, Map<String, String>?> = emptyMap(),
         voice: CentralVoice? = null,
+        admit: () -> Boolean = { true },
+        route: io.panelassistant.android.HaConnectionRoute? = null,
     ): Boolean
 
     companion object {
@@ -47,7 +51,13 @@ internal interface PanelAssistantSharedSettingsStore {
                 gestures: Map<String, String>,
                 central: Map<CentralGroup, Map<String, String>?>,
                 voice: CentralVoice?,
+                admit: () -> Boolean,
+                route: io.panelassistant.android.HaConnectionRoute?,
             ): Boolean = config.synchronizedTransaction {
+                if (!admit()) return@synchronizedTransaction false
+                if (route != null && !io.panelassistant.android.HaConnectionRoutes.isCurrent(config, route)) {
+                    return@synchronizedTransaction false
+                }
                 // The first fleet values a panel takes for a group leave every value it shows as its own, in the same
                 // commit, so a crash can never let All panels overwrite one; later values keep the own set as it is.
                 val records = CentralGroup.ALL.associateWith { group ->
@@ -96,6 +106,8 @@ internal object PanelAssistantSharedSettings {
         args: JSONObject,
         store: PanelAssistantSharedSettingsStore,
         logsGranted: Boolean,
+        admit: () -> Boolean = { true },
+        route: io.panelassistant.android.HaConnectionRoute? = null,
         regrant: (Map<String, Int>) -> Boolean,
     ): PanelAssistantManageReply {
         val invalid = PanelAssistantManageReply(
@@ -144,7 +156,7 @@ internal object PanelAssistantSharedSettings {
         // The settings first, the record after: a revision is recorded only once it took effect, so a failed
         // attempt is tried again by a repeat or the next hello rather than skipped as already applied.
         if (logs != null && logsGranted && !regrant(logs)) return failed
-        if (!store.record(applied, gestures, central, voice)) return failed
+        if (!store.record(applied, gestures, central, voice, admit, route)) return failed
         return answer
     }
 }

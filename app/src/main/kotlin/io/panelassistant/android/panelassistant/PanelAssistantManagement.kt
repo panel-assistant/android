@@ -518,7 +518,12 @@ internal class PanelAssistantManagementRequests(
                         PanelAssistantManageReply(PanelAssistantTransportProtocol.OUTCOME_SUPERSEDED, null, null)
                     } else {
                         sharedSettingsRan = ticket
-                        PanelAssistantSharedSettings.apply(event.args ?: JSONObject(), store, logsGranted) { sources ->
+                        // Checked inside the record's commit, under the lock an account cutover also takes. The cutover runs in
+                        // this session, so its clear moves the route before the session is replaced; a reconnect moves the session.
+                        PanelAssistantSharedSettings.apply(
+                            event.args ?: JSONObject(), store, logsGranted,
+                            admit = { !closed && isSessionCurrent() }, route = route,
+                        ) { sources ->
                             !closed && logs?.regrant(logLease, sources) == true
                         }
                     }
