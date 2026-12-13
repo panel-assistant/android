@@ -59,6 +59,8 @@ internal class DashboardFrontendBridge(
         fun onThemeUpdate(generation: Long, session: ExternalBusController.Session)
         fun onAuthRejected(generation: Long)
         fun openConfigScreen()
+        /** The frontend answered, or timed out, a bus navigate to [path]. */
+        fun onNavigateCompleted(path: String, success: Boolean)
     }
 
     // One bounded owner for typed app→frontend commands and their per-document result correlation.
@@ -402,6 +404,8 @@ internal class DashboardFrontendBridge(
         }
         val error = completion.error?.let { " error=${it.code.orEmpty()}:${it.message.orEmpty()}" }.orEmpty()
         Log.d(TAG, "bus result command=$kind success=${completion.success}$error")
+        (completion.kind as? ExternalBusController.CommandKind.Navigate)
+            ?.let { host.onNavigateCompleted(it.path, completion.success) }
         dispatch(completion.followUp)
         if (completion.retryKiosk) {
             main.postDelayed(

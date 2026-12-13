@@ -43,16 +43,40 @@ internal object DashboardIdleReturnPolicy {
         }
     }
 
-    /** Admits one [Tick.Return] per idle episode, an episode being the time since the touch at
-     *  [touchedAt]. A dashboard-root home (`/dashboard-nspanel`) settles on its first view's path, so
-     *  [target] never reads it as home; without this the panel re-navigated on every tick (PA-528846). */
-    class ReturnEpisode {
-        private var returnedFor: Long? = null
+    /** Sends an idle return until Home Assistant confirms it, then holds while the page stays on the
+     *  route it settled on. A dashboard-root home (`/dashboard-nspanel`) settles on its first view's path,
+     *  which [target] never reads as home; without this the panel re-navigated on every tick (PA-528846).
+     *  A failed or unanswered return is sent again; a move off the settled route, or any other chosen
+     *  navigation ([otherNavigation]), lets the next due tick return home again. */
+    class ReturnLatch {
+        private var sent: String? = null
+        private var delivered = false
+        private var settledRoute: String? = null
 
-        fun admit(tick: Tick, touchedAt: Long): Boolean {
-            if (tick !is Tick.Return || returnedFor == touchedAt) return false
-            returnedFor = touchedAt
+        /** Whether to send [tick]'s return with the page on [route]. */
+        fun admit(tick: Tick, route: String): Boolean {
+            if (tick !is Tick.Return) return false
+            if (tick.target == sent && delivered) {
+                // The first tick after a confirmed return reads where home resolved to.
+                if (settledRoute == null) settledRoute = route
+                if (route == settledRoute) return false
+            }
+            sent = tick.target
+            delivered = false
+            settledRoute = null
             return true
+        }
+
+        /** The frontend's answer to a bus navigate to [path]. */
+        fun completed(path: String, success: Boolean) {
+            if (path == sent && settledRoute == null) delivered = success
+        }
+
+        /** A navigation chosen by someone else (a Home Assistant navigate, a correction) supersedes the return. */
+        fun otherNavigation() {
+            sent = null
+            delivered = false
+            settledRoute = null
         }
     }
 

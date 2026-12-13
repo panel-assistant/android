@@ -88,25 +88,51 @@ class DashboardIdleReturnTickTest {
         assertTrue(notice.shouldLog(Tick.Unresolved))
     }
 
-    @Test fun `a dashboard root home navigates once per idle episode, not every tick`() {
+    @Test fun `a confirmed return holds while the page stays where home resolved to`() {
         // PA-528846: home /dashboard-nspanel; the frontend settles on its first view's path, so target()
-        // never sees the panel as home and every 60 s tick sent another bus navigate.
-        val episode = DashboardIdleReturnPolicy.ReturnEpisode()
-        val current = resolved(owner, "dashboard-nspanel")
-        val due = { tick(2, HOUR, { ownedHomeDashboardPath(current, owner) }) { home ->
-            DashboardIdleReturnPolicy.target("/dashboard-nspanel/0", null, home)
-        } }
-        val touchedAt = 1_000L
-        assertTrue(episode.admit(due(), touchedAt))
-        repeat(6) { assertFalse(episode.admit(due(), touchedAt)) }
-        // A touch starts a new episode: a deliberate visit to another view of the same dashboard returns home.
-        val other = tick(2, HOUR, { ownedHomeDashboardPath(current, owner) }) { home ->
-            DashboardIdleReturnPolicy.target("/dashboard-nspanel/lights", null, home)
-        }
-        assertEquals(Tick.Return("dashboard-nspanel"), other)
-        assertTrue(episode.admit(other, 2_000L))
-        assertFalse(episode.admit(other, 2_000L))
-        assertFalse(episode.admit(Tick.AtHome, 3_000L))
+        // never reads the panel as home and every 60 s tick sent another bus navigate.
+        val latch = DashboardIdleReturnPolicy.ReturnLatch()
+        val ret = Tick.Return("dashboard-nspanel")
+        assertTrue(latch.admit(ret, FIRST_VIEW))
+        latch.completed("dashboard-nspanel", success = true)
+        repeat(6) { assertFalse("tick ${it + 2} re-navigated", latch.admit(ret, FIRST_VIEW)) }
+    }
+
+    @Test fun `a page moved off the settled route without a touch is returned home again`() {
+        val latch = confirmedAt(FIRST_VIEW)
+        // A Home Assistant navigate (or the frontend itself) moved the page; no touch, so lastTouchAt is unchanged.
+        assertTrue(latch.admit(Tick.Return("dashboard-nspanel"), "$HA_URL/dashboard-nspanel/lights"))
+        latch.completed("dashboard-nspanel", success = true)
+        assertFalse(latch.admit(Tick.Return("dashboard-nspanel"), FIRST_VIEW))
+    }
+
+    @Test fun `another chosen navigation supersedes the held return`() {
+        val latch = confirmedAt(FIRST_VIEW)
+        latch.otherNavigation()
+        assertTrue(latch.admit(Tick.Return("dashboard-nspanel"), FIRST_VIEW))
+    }
+
+    @Test fun `a failed or unanswered return is sent again on the next due tick`() {
+        val latch = DashboardIdleReturnPolicy.ReturnLatch()
+        val ret = Tick.Return("lovelace/home")
+        assertTrue(latch.admit(ret, OTHER_VIEW))
+        latch.completed("lovelace/home", success = false) // a frontend error or the bus timeout
+        assertTrue("a failed return is retried", latch.admit(ret, OTHER_VIEW))
+        // No answer at all (no bus session when it was sent): still retried.
+        assertTrue("an unanswered return is retried", latch.admit(ret, OTHER_VIEW))
+        latch.completed("other/path", success = true)
+        assertTrue("another command's answer confirms nothing", latch.admit(ret, OTHER_VIEW))
+    }
+
+    @Test fun `ticks that need no return never send one`() {
+        val latch = DashboardIdleReturnPolicy.ReturnLatch()
+        listOf(Tick.Off, Tick.NotIdle, Tick.Unresolved, Tick.AtHome).forEach { assertFalse(latch.admit(it, OTHER_VIEW)) }
+    }
+
+    private fun confirmedAt(route: String) = DashboardIdleReturnPolicy.ReturnLatch().apply {
+        assertTrue(admit(Tick.Return("dashboard-nspanel"), "$HA_URL/other"))
+        completed("dashboard-nspanel", success = true)
+        assertFalse(admit(Tick.Return("dashboard-nspanel"), route))
     }
 
     private fun resolved(owner: HomeDashboardResolutionOwner, path: String?) = OwnedHomeDashboardResolution(
@@ -122,5 +148,8 @@ class DashboardIdleReturnTickTest {
     private companion object {
         const val MINUTE = 60_000L
         const val HOUR = 60 * MINUTE
+        const val HA_URL = "https://ha.example"
+        const val FIRST_VIEW = "$HA_URL/dashboard-nspanel/0"
+        const val OTHER_VIEW = "$HA_URL/other/view"
     }
 }
