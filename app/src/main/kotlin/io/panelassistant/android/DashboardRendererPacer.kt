@@ -280,7 +280,7 @@ internal class DashboardRendererPacer(private val main: Handler, private val hos
     /** Called after every page load that should be health-checked (initial, navigate, watchdog reload,
      *  network-regain reload): reset the connected state + arm the handshake watchdog — but only while the
      *  screen is awake, since a paused WebView can't run the JS that completes the handshake. */
-    fun loadStarted(handshakeMs: Long = INITIAL_HANDSHAKE_MS, satisfiesReloadsUpTo: Long = BuiltinDashboard.reloadRequests()) {
+    fun loadStarted(handshakeMs: Long = INITIAL_HANDSHAKE_MS, satisfiesReloadsUpTo: Long = BuiltinDashboard.NO_RELOADS_SATISFIED) {
         awaitingFrontendReconnect = false
         wakeMediaRecovery.invalidate()
         host.loadStarting()

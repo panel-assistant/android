@@ -62,7 +62,16 @@ internal class DashboardNavigateOrderTest : PanelRuntimeRig() {
         assertEquals(cases.map { it.name to it.loads }, outcomes)
     }
 
-    private data class LiveCase(val name: String, val first: List<Pair<String, String>>, val later: List<Pair<String, String>>, val loads: List<String>)
+    private data class LiveCase(
+        val name: String,
+        val first: List<Pair<String, String>>,
+        val later: List<Pair<String, String>>,
+        val loads: List<String>,
+        /** Commands accepted after the first page connected, before their relaunch arrives. */
+        val beforeRelaunch: List<Pair<String, String>> = emptyList(),
+        /** Android reports low memory in that window, and the renderer refreshes the page it shows. */
+        val lowMemory: Boolean = false,
+    )
 
     /**
      * The same invariant with the dashboard page live: each relaunch the commands cause is delivered to the
@@ -78,6 +87,10 @@ internal class DashboardNavigateOrderTest : PanelRuntimeRig() {
                 loads = listOf("/lovelace/a", HOME)),
             LiveCase("control: a reload after a navigation", first = listOf(navigateA, reload), later = emptyList(), loads = listOf(HOME)),
             LiveCase("control: a navigation after a reload", first = listOf(reload, navigateA), later = emptyList(), loads = listOf("/lovelace/a")),
+            LiveCase("a low-memory refresh runs before a newer reload's relaunch", first = listOf(reload, navigateA), later = emptyList(),
+                beforeRelaunch = listOf(reload), lowMemory = true, loads = listOf("/lovelace/a", HOME)),
+            LiveCase("control: a newer reload's relaunch with no refresh", first = listOf(reload, navigateA), later = emptyList(),
+                beforeRelaunch = listOf(reload), loads = listOf("/lovelace/a", HOME)),
         )
         val outcomes = cases.map { case ->
             val panel = rig()
@@ -100,6 +113,9 @@ internal class DashboardNavigateOrderTest : PanelRuntimeRig() {
                     for ((channel, payload) in case.first) submitNative(panel, channel, payload)
                     rig.relaunch(Intent()) // the first command's relaunch
                     rig.phase = RendererPhase.CONNECTED // the chosen page connected
+                    for ((channel, payload) in case.beforeRelaunch) submitNative(panel, channel, payload)
+                    if (case.lowMemory) rig.pace("onLowMemory") // the activity forwards Android's report here; the panel is dark
+                    rig.phase = RendererPhase.CONNECTED
                     rig.relaunch(Intent()) // the later command's relaunch
                     case.name to page.calls.filter { it.startsWith("loadUrl ") }
                         .map { "/" + it.removePrefix("loadUrl ${DashboardRendererRig.HA}/").substringBefore('?') }

@@ -225,8 +225,10 @@ object BuiltinDashboard {
     // watchdog return loops). The launch travels through `am start`, which can't carry that distinction
     // reliably — instead reload requesters set this in-process flag just before launching, and the
     // renderer's onNewIntent consumes it. Absent flag + healthy page = foreground only, so a kiosk
-    // snap-back no longer blanks the dashboard with a full reload. Any page load that starts after the
-    // request also satisfies it (recordLoadStart), so a cold start or rebuild never leaves it armed.
+    // snap-back no longer blanks the dashboard with a full reload. A load that chose its page from the pending
+    // commands (the intent's own load, a cold start or rebuild) also satisfies the requests it saw
+    // (recordLoadStart); a refresh of the page already shown (low memory, pull-to-refresh, the watchdog)
+    // satisfies none, so a newer reload still reaches home through its own intent.
     @Volatile private var reloadRequested = false
     /** Counts accepted reload requests, so a load satisfies only the requests it saw when it chose its page. */
     @Volatile private var reloadRequests = 0L
@@ -249,6 +251,9 @@ object BuiltinDashboard {
 
     /** How many reload requests have been accepted so far; a caller choosing a page reads it first. */
     fun reloadRequests(): Long = reloadRequests
+
+    /** For [recordLoadStart]: a load that refreshes the page already shown and satisfies no reload request. */
+    const val NO_RELOADS_SATISFIED = -1L
 
     @Synchronized fun consumeReloadRequest(): Boolean = reloadRequested.also { reloadRequested = false }
 
@@ -324,10 +329,10 @@ object BuiltinDashboard {
     private val warmTti = ArrayDeque<Long>()        // recent WARM durations (ms), newest last, capped at TTI_RING
 
     /** Record a page load STARTING. The first call since process start pins the cold-load origin. Main-thread.
-     *  A starting load also satisfies any pending reload request (cold start, rebuild, watchdog);
-     *  handleNewIntent reads the request before its own load starts. A request accepted after the load chose its
-     *  page ([satisfiesReloadsUpTo] read before that choice) stays pending for its own relaunch. */
-    @Synchronized fun recordLoadStart(nowMs: Long, satisfiesReloadsUpTo: Long = reloadRequests) {
+     *  A load that chose its page (the intent's own load, a cold start or rebuild) satisfies the reload requests
+     *  up to [satisfiesReloadsUpTo], read before that choice; a later request, and every request when a refresh
+     *  of the page already shown starts, stays pending for its own relaunch. */
+    @Synchronized fun recordLoadStart(nowMs: Long, satisfiesReloadsUpTo: Long = NO_RELOADS_SATISFIED) {
         if (firstLoadStartAt < 0) firstLoadStartAt = nowMs
         lastLoadStartAt = nowMs
         if (reloadRequests <= satisfiesReloadsUpTo) consumeSupersededReload()
