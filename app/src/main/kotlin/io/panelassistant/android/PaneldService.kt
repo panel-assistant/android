@@ -568,10 +568,6 @@ class PaneldService internal constructor(
         )
         preparedConfig.ensureDeviceUid()
         preparedConfig.ensurePanelId()
-        val preparedLiveSettings = LiveSettingAuthority.persistent(
-            this@PaneldService, PanelCommandDispatcher.APPLY_SETTING_KEYS,
-            onLatePending = { key -> scheduleLiveSettingRetries(setOf(key)) },
-        )
         val wifiStore = AndroidWifiOutageStore(this@PaneldService)
         val preparedEntityLearning = EntityLearningManager(
             context = this@PaneldService,
@@ -608,6 +604,12 @@ class PaneldService internal constructor(
         // An older same-process service must finish teardown before this generation changes them.
         restartLease.awaitPredecessor()
         if (teardownBoundary.isStopping) return
+        // The journal is read once into memory. Read it only after the older generation has drained its
+        // commands, or an entry a newer Home Assistant command retired there would replay here.
+        val preparedLiveSettings = LiveSettingAuthority.persistent(
+            this@PaneldService, PanelCommandDispatcher.APPLY_SETTING_KEYS,
+            onLatePending = { key -> scheduleLiveSettingRetries(setOf(key)) },
+        )
         when (BundledHelperInstaller.ensureCurrent(this@PaneldService)) {
             BundledHelperInstaller.Result.INSTALLED -> Log.i(TAG, "migrated bundled root helper for this release")
             BundledHelperInstaller.Result.FAILED,

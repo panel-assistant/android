@@ -1,0 +1,102 @@
+package io.panelassistant.android
+
+import android.os.SystemClock
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.UiDevice
+import io.panelassistant.android.util.ServiceRestartBarrier
+import java.util.concurrent.CompletableFuture
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * Invariant: a service generation that replaces an older one in the same process replays exactly the saved-settings
+ * journal the older one left when it finished. An entry the older generation retired while it drained (a newer Home
+ * Assistant command superseding a deferred Configure intent) is never replayed, and an entry it wrote while draining
+ * is replayed at its newest value.
+ *
+ * The real service: [PaneldService.start] creates the successor, which waits on the same process restart barrier a
+ * stopping generation holds. The test holds that barrier itself, as the older generation, and changes the journal
+ * through a [LiveSettingAuthority] over the same durable store, the object the older generation's dispatcher retires
+ * entries through. It does so only once the successor's startup lane is parked at the barrier, so the successor has
+ * done everything it does before the wait. Releasing the barrier lets the successor finish startup and run its
+ * replay; the owner-visible result is the setting's stored value. A second pending setting, left untouched, proves
+ * the replay ran before the result is read. Dedicated runner: one fresh process and cleared data per method.
+ */
+@RunWith(AndroidJUnit4::class)
+class LiveSettingAcrossServiceReplacementInstrumentedTest {
+    @Test fun aHomeAssistantCommandThatRetiredTheIntentWhileTheOldServiceDrainedIsNotReversed() =
+        replacement(expectedDimPrevented = false) { old, config ->
+            // PanelCommandDispatcher.handlePreventIdleDim stores the command's value, then consume() retires the
+            // queued Configure intent through onExternalSettingApplied, which is the old authority's discard.
+            assertTrue(config.commitRaw(config.specOf(KEY), "false"))
+            assertTrue(old.discard(KEY))
+        }
+
+    @Test fun aNewerConfigureIntentJournalledWhileTheOldServiceDrainedReplaysAtItsNewestValue() =
+        replacement(expectedDimPrevented = false) { old, _ ->
+            old.applyOrQueue(KEY, "false") { _, _ -> LiveSettingApplyResult.DEFERRED }
+        }
+
+    @Test fun controlAnIntentNothingRetiredReplaysAfterTheReplacement() =
+        replacement(expectedDimPrevented = true) { _, _ -> }
+
+    private fun replacement(expectedDimPrevented: Boolean, whileOldServiceDrains: (LiveSettingAuthority, Config) -> Unit) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val device = UiDevice.getInstance(instrumentation)
+        assertTrue(
+            "This fixture requires a disposable emulator",
+            listOf("ro.kernel.qemu", "ro.boot.qemu").any { device.executeShellCommand("getprop $it").trim() == "1" },
+        )
+        val context = instrumentation.targetContext
+        val config = Config(context)
+        assertFalse("Runner must clear app data before every method", config.preventIdleDim)
+        val witness = !config.touchSound
+
+        // The older generation: it holds the process restart barrier until its teardown is complete.
+        val barrier = PaneldService::class.java.getDeclaredField("SERVICE_RESTART_BARRIER")
+            .apply { isAccessible = true }.get(null) as ServiceRestartBarrier
+        val older = barrier.enter()
+        val olderPredecessor = ServiceRestartBarrier.Lease::class.java.getDeclaredField("predecessor")
+            .apply { isAccessible = true }.get(older) as CompletableFuture<*>
+        assertTrue("No other service generation may be running in this fresh process", olderPredecessor.isDone)
+        val old = LiveSettingAuthority.persistent(context, PanelCommandDispatcher.APPLY_SETTING_KEYS)
+        // Configure's deferred request to prevent idle dimming, which the older generation never applied.
+        old.applyOrQueue(KEY, "true") { _, _ -> LiveSettingApplyResult.DEFERRED }
+        old.applyOrQueue(WITNESS, witness.toString()) { _, _ -> LiveSettingApplyResult.DEFERRED }
+
+        try {
+            PaneldService.start(context)
+            awaitTrue("the successor's startup lane must park at the restart barrier") {
+                threadsIn("ServiceRestartBarrier\$Lease.awaitPredecessor")
+            }
+            whileOldServiceDrains(old, config)
+        } finally {
+            older.completeTeardown()
+        }
+
+        awaitTrue("the successor must replay the untouched pending setting") {
+            config.touchSound == witness
+        }
+        awaitTrue("the successor's replay must finish") { !threadsIn("LiveSettingAuthority.replayKeysObserved") }
+        assertEquals("the stored dimming setting after the replacement", expectedDimPrevented, config.preventIdleDim)
+    }
+
+    private fun threadsIn(frame: String): Boolean = Thread.getAllStackTraces().values.any { stack ->
+        stack.any { "${it.className.substringAfterLast('.')}.${it.methodName}" == frame }
+    }
+
+    private fun awaitTrue(message: String, condition: () -> Boolean) {
+        val deadline = SystemClock.uptimeMillis() + 30_000
+        while (SystemClock.uptimeMillis() < deadline && !condition()) SystemClock.sleep(50)
+        assertTrue(message, condition())
+    }
+
+    private companion object {
+        const val KEY = "prevent_idle_dim"
+        const val WITNESS = "touch_sound"
+    }
+}
