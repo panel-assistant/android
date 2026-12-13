@@ -248,6 +248,33 @@ class ZigbeeJoinAttemptTest {
         assertNull(controller.lastJoin!!.network)
     }
 
+    @Test fun anOffAndOnDuringALogReadStillEndTheLook() {
+        lateinit var controller: ZigbeeController
+        val root = ScriptedRoot(log = {
+            if (it == 1) { controller.disable(); "$received\n$answered\n$network" } else "$received\n$answered"
+        })
+        controller = controller(root)
+        assertTrue(controller.join()) // the setting reads ON again by the time the read returns
+        assertEquals(ZigbeeJoinOutcome.SEARCH_ENDED, controller.lastJoin!!.outcome)
+        assertNull(controller.lastJoin!!.network)
+        assertEquals(2, root.logReads, "no log read after the gateway was stopped")
+    }
+
+    @Test fun aHealthContainmentDuringALogReadEndsTheLook() {
+        lateinit var controller: ZigbeeController
+        val root = ScriptedRoot(log = {
+            if (it == 1) {
+                AndroidZigbeeGatewayHealthSource(dir, controller, daemon = Gateway(), productVersion = { null })
+                    .contain(ZigbeeGatewayLayout.VENDOR_4X)
+                "$received\n$answered\n$network"
+            } else "$received\n$answered"
+        })
+        controller = controller(root)
+        assertTrue(controller.join())
+        assertEquals(ZigbeeJoinOutcome.SEARCH_ENDED, controller.lastJoin!!.outcome)
+        assertNull(controller.lastJoin!!.network)
+    }
+
     @Test fun aPublishThatFailsIsRecorded() {
         val controller = controller(ScriptedRoot(publishes = false))
         assertFalse(controller.join())

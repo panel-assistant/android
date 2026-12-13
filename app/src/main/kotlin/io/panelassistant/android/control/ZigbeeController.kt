@@ -85,6 +85,20 @@ class ZigbeeController(
 
     private fun isNewest(generation: Long): Boolean = synchronized(joinLock) { generation == joinGeneration }
 
+    /**
+     * An OFF or a containment stops the gateway, so it ends any open look for good: the generation moves on,
+     * a later ON cannot revive that look, and a search or wait still open is closed here.
+     */
+    internal fun endJoinLook() = synchronized(joinLock) {
+        joinGeneration++
+        val open = lastJoin ?: return@synchronized
+        lastJoin = when (open.outcome) {
+            ZigbeeJoinOutcome.SEARCHING -> open.copy(outcome = ZigbeeJoinOutcome.SEARCH_ENDED)
+            ZigbeeJoinOutcome.WAITING -> open.copy(outcome = ZigbeeJoinOutcome.UNOBSERVED)
+            else -> open
+        }
+    }
+
     /** Record [attempt] unless a newer Request join has begun since [generation] did. */
     private fun record(generation: Long, attempt: ZigbeeJoinAttempt): Boolean = synchronized(joinLock) {
         if (generation != joinGeneration) return false
@@ -261,6 +275,7 @@ class ZigbeeController(
         val dir = dir ?: return false
         val layout = ZigbeeGatewayLayout.fromFiles(state.files)
         if (layout == ZigbeeGatewayLayout.UNKNOWN) return false
+        endJoinLook()
         // NSPPT-managed: the clean stop script. Vendor-native (no stop arg): kill the guard — it's the
         // supervisor + CPU hog + respawner, and it's killable (shell domain). Match it by full cmdline via
         // ps, EXCLUDING our own su/sh shells (`-c`) and grep, so we don't kill the shell running this (the
