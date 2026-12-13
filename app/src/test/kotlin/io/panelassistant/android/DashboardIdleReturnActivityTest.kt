@@ -92,6 +92,37 @@ class DashboardIdleReturnActivityTest {
         assertEquals("each due tick returns home from the popup", 3L, ticks(3))
     }
 
+    @Test fun aRemoteBackBeforeTheFirstViewOpensIsReturnedFrom() {
+        ticks(1)
+        rig.call("onPageHistory", "$HA/dashboard-nspanel")
+        rig.call("onBusNavigateCompleted", "dashboard-nspanel", true)
+        // Home Assistant's back command, before the frontend opens the first view, to a view of home.
+        rig.set("web", HistoryWebView("$HA/dashboard-nspanel/lights", "$HA/dashboard-nspanel"))
+        rig.call("goBackInHistory")
+        rig.call("onPageHistory", "$HA/dashboard-nspanel/lights")
+        rig.show(RecordingWebView("$HA/dashboard-nspanel/lights"))
+        assertEquals("each due tick returns home from where Back went", 3L, ticks(3))
+    }
+
+    /** A page whose history holds [urls], the last one current. */
+    private class HistoryWebView(private vararg val urls: String) : android.webkit.WebView(android.content.ContextWrapper(null)) {
+        override fun getUrl(): String = urls.last()
+        override fun evaluateJavascript(script: String, resultCallback: android.webkit.ValueCallback<String>?) = Unit
+        override fun copyBackForwardList() = object : android.webkit.WebBackForwardList() {
+            override fun getCurrentItem() = getItemAtIndex(currentIndex)
+            override fun getCurrentIndex() = urls.size - 1
+            override fun getItemAtIndex(index: Int) = object : android.webkit.WebHistoryItem() {
+                override fun getUrl() = urls[index]
+                override fun getOriginalUrl() = urls[index]
+                override fun getTitle() = ""
+                override fun getFavicon() = null
+                override fun clone() = this
+            }
+            override fun getSize() = urls.size
+            override fun clone() = this
+        }
+    }
+
     /** The bridge hands the frontend's answer to a bus navigate to its host, success or not. */
     @Test fun theBridgeReportsANavigateAnswerToItsHost() {
         val answers = mutableListOf<Pair<String, Boolean>>()
