@@ -314,7 +314,158 @@ class AutoBrightnessControllerLockTest {
         assertNotNull("the preference was persisted at stop", store.load())
     }
 
-    private class Harness(val controller: AutoBrightnessController, val helper: BlockingHelper)
+    /**
+     * Android may deliver the `SCREEN_BRIGHTNESS` observer on the main looper before the thread that wrote
+     * the setting has returned from the write. A write this app made must never be attributed to Android,
+     * whichever unattended trigger made it and whenever the observer runs, or an automatic step becomes a
+     * manual preference that holds automatic brightness back. A change nobody here made still must be.
+     */
+    @Test(timeout = 30_000)
+    fun `an app brightness write is never taken for an Android change whenever the observer runs`() {
+        val rows = listOf(
+            Row("automatic tick, observer during the write", Delivery.DURING) { h, _ ->
+                h.helper.release.countDown()
+                h.controller.submitPanelLux(LUX)
+                assertTrue("the tick wrote", h.helper.awaitWrites(1))
+            },
+            Row("automatic tick, observer after the write", Delivery.AFTER) { h, _ ->
+                h.helper.release.countDown()
+                h.controller.submitPanelLux(LUX)
+                assertTrue("the tick wrote", h.helper.awaitWrites(1))
+            },
+            Row("a direct level command (the writer Home Assistant and the navbar use), observer during the write", Delivery.DURING) { h, _ ->
+                h.helper.release.countDown()
+                h.brightness.setBrightness(200)
+            },
+            Row("re-assert step, observer during each write", Delivery.DURING) { h, _ ->
+                h.helper.release.countDown()
+                assertTrue(h.brightness.reassertCommandedIf { true })
+            },
+            Row("Android changes the setting", Delivery.AFTER, androidLevels = listOf(ANDROID_LEVEL)) { _, _ -> },
+            Row("Android sets a level an app write just failed to store", Delivery.AFTER, androidLevels = listOf(ANDROID_LEVEL)) { h, setting ->
+                h.helper.release.countDown()
+                setting.refuseNext = true
+                h.brightness.setBrightness(ANDROID_LEVEL)
+            },
+            Row("Android sets a level an app write just threw on", Delivery.AFTER, androidLevels = listOf(ANDROID_LEVEL)) { h, setting ->
+                h.helper.release.countDown()
+                setting.throwNext = true
+                runCatching { h.brightness.setBrightness(ANDROID_LEVEL) }
+            },
+            Row(
+                "an earlier write's late observer arrives while a repeat of its level is refused, then Android leaves and returns",
+                Delivery.NONE,
+                androidLevels = listOf(OTHER_ANDROID_LEVEL, ANDROID_LEVEL),
+            ) { h, setting ->
+                h.helper.release.countDown()
+                h.brightness.setBrightness(ANDROID_LEVEL)
+                setting.refuseNext = true
+                setting.onRefuse = { h.deliver() }
+                h.brightness.setBrightness(ANDROID_LEVEL)
+                assertEquals("the repeat reached the setting and was refused", 1, setting.refusals)
+            },
+        )
+        val failures = mutableListOf<String>()
+        for (row in rows) {
+            val setting = ObservedSetting(INITIAL_SETTING)
+            val h = harness(setting = setting)
+            val lane = Executors.newSingleThreadExecutor()
+            closeables += { lane.shutdownNow() }
+            val attributed = CopyOnWriteArrayList<Int>()
+            val captured = CopyOnWriteArrayList<Boolean>()
+            val observer = BrightnessSettingObserver(
+                handler = null,
+                initialLevel = INITIAL_SETTING,
+                readSetting = setting::read,
+                levelFromSetting = h.brightness::levelFromSetting,
+                consumeOwnedWrite = { h.brightness.consumeOwnedSettingChange(it) },
+                observedDark = { false },
+                noteExternal = { level, prior ->
+                    attributed += level
+                    captured += h.controller.noteExternalBrightness(level, BrightnessPreferenceOrigin.ANDROID_SYSTEM, prior)
+                },
+                background = { task -> lane.execute(task) },
+            )
+            val main = Executors.newSingleThreadExecutor { Thread(it, "main") }
+            closeables += { main.shutdownNow() }
+            h.deliver = { main.submit { observer.onChange(false) }.get(5, TimeUnit.SECONDS) }
+            if (row.delivery == Delivery.DURING) {
+                // Android has the value and the main looper delivers before the writer returns from the write.
+                setting.afterStore = { main.submit { observer.onChange(false) }.get(5, TimeUnit.SECONDS) }
+            }
+            row.trigger(h, setting)
+            setting.afterStore = {}
+            val appStores = setting.stores.toList()
+            if (row.delivery == Delivery.AFTER) repeat(appStores.size) { main.submit { observer.onChange(false) }.get(5, TimeUnit.SECONDS) }
+            for (level in row.androidLevels) {
+                setting.value = level
+                main.submit { observer.onChange(false) }.get(5, TimeUnit.SECONDS)
+            }
+            lane.submit {}.get(5, TimeUnit.SECONDS)
+
+            val wrong = if (row.androidLevels.isNotEmpty()) {
+                "attributed $attributed, captured $captured".takeUnless {
+                    attributed == row.androidLevels && captured == row.androidLevels.map { true }
+                }
+            } else {
+                "stored $appStores, attributed to Android $attributed".takeUnless {
+                    appStores.isNotEmpty() && attributed.isEmpty()
+                }
+            }
+            if (wrong != null) failures += "${row.name}: $wrong"
+        }
+        assertEquals(emptyList<String>(), failures)
+    }
+
+    /** NONE: the row delivers its own observer callbacks. */
+    private enum class Delivery { DURING, AFTER, NONE }
+
+    private class Row(
+        val name: String,
+        val delivery: Delivery,
+        val androidLevels: List<Int> = emptyList(),
+        val trigger: (Harness, ObservedSetting) -> Unit,
+    )
+
+    /** `SCREEN_BRIGHTNESS`: [afterStore] runs once Android holds a stored value, before the write returns. */
+    private class ObservedSetting(initial: Int) : BrightnessSetting {
+        @Volatile var value: Int? = initial
+        @Volatile var afterStore: () -> Unit = {}
+        @Volatile var refuseNext = false
+        @Volatile var throwNext = false
+        /** Runs inside a refused write, before it returns. */
+        @Volatile var onRefuse: () -> Unit = {}
+        @Volatile var refusals = 0
+        val stores = CopyOnWriteArrayList<Int>()
+
+        override fun write(value: Int): Boolean {
+            if (refuseNext) {
+                refuseNext = false
+                refusals += 1
+                onRefuse()
+                return false
+            }
+            if (throwNext) {
+                throwNext = false
+                throw IllegalStateException("settings provider unavailable")
+            }
+            this.value = value
+            stores += value
+            afterStore()
+            return true
+        }
+
+        override fun read(): Int? = value
+    }
+
+    private class Harness(
+        val controller: AutoBrightnessController,
+        val helper: BlockingHelper,
+        val brightness: BrightnessController,
+    ) {
+        /** Delivers one observer callback on the main lane; set by the row loop. */
+        var deliver: () -> Unit = {}
+    }
 
     /** Blocks the first actuation before its action runs; counts completed actuations. */
     private class HeldGate {
@@ -411,6 +562,7 @@ class AutoBrightnessControllerLockTest {
         historyExecutor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor(),
         store: MemoryPreferenceStore = MemoryPreferenceStore(),
         clock: () -> Long = { System.nanoTime() / 1_000_000L },
+        setting: BrightnessSetting? = null,
     ): Harness {
         val files = scratchDirectory("auto-brightness-lock").toFile().also { it.deleteOnExit() }
         val prefs = proxyPreferences()
@@ -420,9 +572,11 @@ class AutoBrightnessControllerLockTest {
             if (haEntity.isNotEmpty()) setAutoBrightnessHaEntity(haEntity)
         }
         val helper = BlockingHelper()
+        val brightness = setting?.let { BrightnessController(context, helper, BacklightScale.IDENTITY, it) }
+            ?: BrightnessController(context, helper)
         val controller = AutoBrightnessController(
             context = context,
-            brightness = BrightnessController(context, helper),
+            brightness = brightness,
             config = config,
             actuationGate = actuationGate,
             wallClockMs = wallClockMs,
@@ -441,7 +595,7 @@ class AutoBrightnessControllerLockTest {
             helper.release.countDown()
             controller.closeAndJoin(timeoutMs = 5_000L)
         }
-        return Harness(controller, helper)
+        return Harness(controller, helper, brightness)
     }
 
     private fun returnsPromptly(label: String, call: () -> Unit) {
@@ -481,6 +635,9 @@ class AutoBrightnessControllerLockTest {
 
     private companion object {
         const val LUX = 50.0
+        const val INITIAL_SETTING = 128
+        const val ANDROID_LEVEL = 60
+        const val OTHER_ANDROID_LEVEL = 180
         const val PROMPT_MS = 2_000L
         const val SITE_LAT = 51.5
         const val SITE_LON = -0.1
