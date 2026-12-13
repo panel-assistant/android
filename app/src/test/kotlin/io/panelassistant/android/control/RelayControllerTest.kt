@@ -138,7 +138,9 @@ class RelayControllerTest {
         val knownEmpty = readOnlyRelay(appCanSu = true, wire = wire().apply { count("ST_RELAY", "0") }, root = emptyRoot)
         assertEquals(0, knownEmpty.count()); assertTrue(emptyRoot.ran.isEmpty())
 
-        // With appCanSu and an unavailable helper, readable-only nodes read directly and write via su.
+        // With appCanSu and an unavailable helper, readable-only nodes read directly and write via su,
+        // even when a sparse node exists strictly above relayCount.
+        File(nodes, "relay4").writeText("0\n")
         val suRoot = FakeRootShell()
         val suRelay = readOnlyRelay(appCanSu = true, wire = wire().apply { missing = true }, root = suRoot)
         assertEquals(2, suRelay.count())
@@ -147,6 +149,20 @@ class RelayControllerTest {
         assertTrue(suRelay.set(1, true))
         assertEquals(listOf("printf '%s' '1' > $fallback/relay1"), suRoot.ran)
         assertEquals("0\n", relay1.readText())
+
+        // A gap inside the declared relay count (or when uncapped) still fails closed.
+        val gapped = sysfs.newFolder("st_relay_gap")
+        File(gapped, "relay1").writeText("0\n")
+        File(gapped, "relay3").writeText("1\n")
+        for (cap in listOf(null, 3)) {
+            val relay = RelayController(
+                fakeProfile(appCanSu = true, relayBase = fallback, relayCount = cap),
+                FakeRootShell(),
+                wire().apply { missing = true }.client,
+                relayFile = { path -> File(sysfs.root, path.replace("/sys/class/st_relay", "st_relay_gap")) },
+            )
+            assertEquals("gap inside bound cap=$cap must fail closed", 0, relay.count())
+        }
     }
 
     @Test fun directAccessRequiresDeclaredSupportedBaseAndWritableReadableBinaryNodes() {

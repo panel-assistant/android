@@ -177,16 +177,22 @@ class RelayController(
 
     /** Access checks run as the app UID. Never write a node merely to discover capabilities. */
     private fun directRelayCount(base: String, requireWritable: Boolean): Int? = try {
-        val names = relayFile(base).list()?.filter { it.matches(Regex("relay[1-9][0-9]*")) }
-        if (names.isNullOrEmpty() || names.size > 16 ||
-            names.toSet() != (1..names.size).map { "relay$it" }.toSet()) null
-        else {
-            val checkCount = relayCap?.let { minOf(names.size, it) } ?: names.size
-            names.size.takeIf {
-                (1..checkCount).all { n ->
-                    val node = relayFile("$base/relay$n")
-                    node.canRead() && (!requireWritable || node.canWrite()) && readDirect(node) != null
-                }
+        val indices = relayFile(base).list()
+            ?.mapNotNull { Regex("relay([1-9][0-9]*)").matchEntire(it)?.groupValues?.get(1)?.toIntOrNull() }
+            ?.toSet()
+            ?: return null
+        var contiguous = 0
+        while (contiguous < 17 && (contiguous + 1) in indices) contiguous++
+        if (contiguous == 0 || contiguous > 16) return null
+        // Gaps inside the declared board relays (or anywhere when uncapped) fail closed; sparse
+        // nodes strictly above relayCap are ignored once 1..offered are contiguous and valid.
+        val bound = relayCap ?: Int.MAX_VALUE
+        if (indices.any { it in (contiguous + 1)..bound }) return null
+        val checkCount = minOf(contiguous, bound)
+        contiguous.takeIf {
+            (1..checkCount).all { n ->
+                val node = relayFile("$base/relay$n")
+                node.canRead() && (!requireWritable || node.canWrite()) && readDirect(node) != null
             }
         }
     } catch (_: Exception) { null }

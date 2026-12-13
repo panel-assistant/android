@@ -79,8 +79,8 @@ class NspanelProGen2RelayTest {
             val stRelay = File(sysfs, "st_relay").apply { mkdirs() }
             val relay1 = File(stRelay, "relay1").apply { writeText("0\n") }
             val relay2 = File(stRelay, "relay2").apply { writeText("1\n") }
-            // Phantom nodes above relay_count (even non-binary) and power-on mode must neither block nor be modified.
-            val relay3 = File(stRelay, "relay3").apply { writeText("invalid\n") }
+            // Sparse or non-binary nodes above relay_count and power-on mode must neither block nor be modified.
+            val relay4 = File(stRelay, "relay4").apply { writeText("invalid\n") }
             val mode = File(stRelay, "mode").apply { writeText("2,0\n") }
             val resolved = resolve(GEN2)
             assertEquals("nspanel-pro-gen2", resolved.profile.id)
@@ -99,7 +99,8 @@ class NspanelProGen2RelayTest {
             assertTrue(relay.set(1, true))
             assertEquals("1", relay1.readText())
             assertFalse(relay.set(3, true))
-            assertEquals("invalid\n", relay3.readText())
+            assertFalse(relay.set(4, true))
+            assertEquals("invalid\n", relay4.readText())
             assertEquals("2,0\n", mode.readText())
             assertTrue(root.ran.isEmpty())
             assertEquals(0, root.availabilityChecks)
@@ -115,6 +116,8 @@ class NspanelProGen2RelayTest {
             val stRelay = File(sysfs, "st_relay").apply { mkdirs() }
             File(stRelay, "relay1").writeText("1\n")
             File(stRelay, "relay2").writeText("0\n")
+            // A sparse node strictly above relay_count (relay4 without relay3) must not suppress relay1..2.
+            val relay4 = File(stRelay, "relay4").apply { writeText("0\n") }
             val mode = File(stRelay, "mode").apply { writeText("2,2\n") }
             val resolved = resolve(GEN2)
             assertEquals("nspanel-pro-gen2", resolved.profile.id)
@@ -141,11 +144,21 @@ class NspanelProGen2RelayTest {
             assertTrue(relay.set(2, true))
             assertEquals(listOf("printf '%s' '1' > /sys/class/st_relay/relay2"), root.ran)
             assertFalse(relay.set(3, true))
+            assertFalse(relay.set(4, true))
             assertEquals(1, root.ran.size)
+            assertEquals("0\n", relay4.readText())
             assertEquals("2,2\n", mode.readText())
         } finally {
             sysfs.deleteRecursively()
         }
+    }
+
+    @Test fun genericPx30EvbMatchesGen1WithoutOverridingExactS9eOrGen2Identity() {
+        assertEquals("s9e", resolve(DeviceFacts("unknown", "px30_evb", "s9_android_1.1.0")).profile.id)
+        assertEquals("nspanel-pro", resolve(DeviceFacts("unknown", "px30_evb", "")).profile.id)
+        assertEquals("nspanel-pro", resolve(DeviceFacts("px30_evb", "px30_evb", "NSPanel86P_4.0.12")).profile.id)
+        assertEquals("nspanel-pro", resolve(DeviceFacts("px30_evb", "px30_evb", "NSPanel120P_4.0.12")).profile.id)
+        assertEquals("nspanel-pro-gen2", resolve(DeviceFacts("px30_evb", "PX30_Android11", "NSPanel86P_4.9.0")).profile.id)
     }
 
     @Test fun nearMissDevicesStayOffTheGen2Profile() {

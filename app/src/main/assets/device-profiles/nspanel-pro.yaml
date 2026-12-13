@@ -37,14 +37,6 @@ match:
   priority: 500
   fallback: false
   any:
-    # First-generation 86P and 120P firmware images run Android 8.1 on ro.product.device px30_evb;
-    # Gen 2 runs Android 11 on PX30_Android11 and outranks this branch at priority 960.
-    - priority: 950
-      all:
-        - field: device
-          op: equals
-          values:
-            - px30_evb
     # Observed Build.PRODUCT on NSPanel 86P/120P firmware images.
     - priority: 920
       all:
@@ -53,6 +45,15 @@ match:
           values:
             - nspanel
             - s6_android_
+    # First-generation 86P and 120P images use Rockchip's generic px30_evb device name (Android 8.1);
+    # keep this below vendor-specific firmware rules (such as S9E at 930 and Gen 2 at 960) and above
+    # broad SoC fallbacks (910).
+    - priority: 915
+      all:
+        - field: device
+          op: equals
+          values:
+            - px30_evb
     - priority: 910
       all:
         # PX30/rk3326 is the stable hardware-family fingerprint on these panels.
