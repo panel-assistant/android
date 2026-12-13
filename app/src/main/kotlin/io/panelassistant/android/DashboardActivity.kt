@@ -520,6 +520,7 @@ class DashboardActivity private constructor(
         }
         activityOwner = BuiltinDashboard.acquireActivityOwner()
         BuiltinDashboard.setBackHandler(activityOwner) { onMain(::goBackInHistory) == true }
+        BuiltinDashboard.setSnapshotCapture(activityOwner) { timeoutMs -> captureWindowSnapshotPng(timeoutMs) }
         PanelGestureRuntime.setPage(activityOwner, gesturePage)
         if (dashboardIsTopResumed) {
             BuiltinDashboard.setActivityForeground(activityOwner, true)
@@ -1688,6 +1689,19 @@ class DashboardActivity private constructor(
 
     /** The foreground built-in renderer owns its timeout policy directly (see [RendererScreenHold]). */
     private fun applyRendererScreenPolicy() = rendererScreenHold.apply()
+
+    /** In-app PixelCopy window snapshot (API 26+) for rootless panels without API 30+ accessibility capture. */
+    private fun captureWindowSnapshotPng(timeoutMs: Long): ByteArray? =
+        io.panelassistant.android.platform.captureActivityWindowPng(
+            activity = this,
+            timeoutMs = timeoutMs,
+            maxBytes = 32L * 1024 * 1024,
+            main = main,
+            isEligibleOnMain = {
+                !destroyed && !isFinishing && !isDestroyed && dashboardIsTopResumed &&
+                    BuiltinDashboard.ownsActivity(activityOwner)
+            },
+        )
 
     /** Page zoom (%). Re-read + applied on resume so a live `dashboard_zoom` change lands; the POST
      *  path also reloads the page, since a fresh load is where the initial scale reliably takes effect. */

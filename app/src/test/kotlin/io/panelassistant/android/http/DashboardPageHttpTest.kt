@@ -199,6 +199,46 @@ class DashboardPageHttpTest {
                 assertEquals(true, shot())
                 val html = client.get("/?lang=en") { header(HttpHeaders.Cookie, "wiz_escape=1") }.bodyAsText()
                 assertTrue(html.contains("id=\"shotcard\" data-layout-key=\"screenshot\" data-capture-ok=\"1\""))
+                val a11yAccess = fixture.server.screenAccess()
+                assertEquals(true, a11yAccess.getBoolean("view"))
+            }
+        }
+    }
+
+    @Test fun `a rootless api 26 to 29 panel offers the screenshot card and screen access when pixelcopy is ready`() {
+        PaneldServerHttpFixture().use { fixture ->
+            fixture.enablePages()
+            fixture.enableWarmDashboard()
+            var foreground = false
+            fixture.useInteractive(io.panelassistant.android.control.InteractiveController(
+                canSu = false,
+                root = io.panelassistant.android.control.FakeRootShell(available = false, runResult = false),
+                daemon = io.panelassistant.android.control.FakeDaemon(available = false),
+                accessibility = object : io.panelassistant.android.platform.AccessibilityActions {
+                    override fun connected() = true
+                    override fun back() = false
+                    override fun recents() = false
+                    override fun tap(x: Int, y: Int) = false
+                    override fun canScreenshot() = false
+                },
+                dashboardSnapshot = object : io.panelassistant.android.platform.DashboardSnapshotCapture {
+                    override fun canCapture() = foreground
+                    override fun capturePng(timeoutMs: Long): ByteArray? = null
+                },
+            ))
+            testApplication {
+                application { fixture.server.mount(this) }
+                suspend fun shot() = org.json.JSONObject(client.get("/api/v1/info?lang=en").bodyAsText()).getBoolean("shot")
+
+                assertEquals(false, shot())
+                assertEquals(false, fixture.server.screenAccess().getBoolean("view"))
+                assertEquals(true, fixture.server.screenAccess().getBoolean("control"))
+
+                foreground = true
+                assertEquals(true, shot())
+                assertEquals(true, fixture.server.screenAccess().getBoolean("view"))
+                val html = client.get("/?lang=en") { header(HttpHeaders.Cookie, "wiz_escape=1") }.bodyAsText()
+                assertTrue(html.contains("id=\"shotcard\" data-layout-key=\"screenshot\" data-capture-ok=\"1\""))
             }
         }
     }

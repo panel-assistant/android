@@ -3,7 +3,9 @@ package io.panelassistant.android.control
 import android.view.KeyEvent
 import io.panelassistant.android.input.PanelAccessibilityService
 import io.panelassistant.android.platform.AccessibilityActions
+import io.panelassistant.android.platform.BuiltinDashboardSnapshot
 import io.panelassistant.android.platform.Daemon
+import io.panelassistant.android.platform.DashboardSnapshotCapture
 import io.panelassistant.android.platform.RootShell
 import io.panelassistant.android.util.HelperClient
 import java.util.concurrent.TimeUnit
@@ -17,14 +19,17 @@ import java.util.concurrent.locks.ReentrantLock
  *
  * Screenshot deliberately keeps the helper's raw-byte protocol: empty bytes/EOF are failure, not a
  * textual `ERR` reply. A non-empty byte stream is accepted exactly as it was by the HTTP endpoint.
- * The accessibility capture (Android 11+) comes after both root routes, so a panel with root or the
- * helper captures exactly as before and a panel with neither still has a screenshot.
+ * The accessibility capture (Android 11+) comes after both root routes, followed by an in-app
+ * `PixelCopy` dashboard window snapshot (API 26+) when the built-in dashboard is foreground, so a
+ * panel with root, the helper, or Android 11+ accessibility captures full-display exactly as before
+ * while rootless API 26–29 panels still get a live dashboard snapshot.
  */
 internal class InteractiveController(
     private val canSu: Boolean,
     private val root: RootShell = Su,
     private val daemon: Daemon = HelperClient,
     private val accessibility: AccessibilityActions = PanelAccessibilityService,
+    private val dashboardSnapshot: DashboardSnapshotCapture = BuiltinDashboardSnapshot,
 ) {
     private val screenshotLock = ReentrantLock(true)
 
@@ -47,21 +52,29 @@ internal class InteractiveController(
                     ?.takeUnless { it.isEmpty() }
             }
             val accessibility = accessibilityCapture()
-            if (canSu) ShortOperationRouter.value(su, helper, accessibility)
-            else ShortOperationRouter.value(helper, su, accessibility)
+            val snapshot = dashboardSnapshotCapture()
+            if (canSu) ShortOperationRouter.value(su, helper, accessibility, snapshot)
+            else ShortOperationRouter.value(helper, su, accessibility, snapshot)
         }
     }
 
     /** Whether any capture route can serve a screenshot now; root routes are [rootReady]'s to say. */
-    fun screenshotReady(rootReady: Boolean): Boolean = rootReady || accessibility.canScreenshot()
+    fun screenshotReady(rootReady: Boolean): Boolean =
+        rootReady || accessibility.canScreenshot() || dashboardSnapshot.canCapture()
 
     private fun accessibilityCapture() = ValueAttempt(PrivilegeRoute.ACCESSIBILITY) {
         accessibility.screenshot(ACCESSIBILITY_CAPTURE_TIMEOUT_MS)?.takeUnless { it.isEmpty() }
     }
 
+    private fun dashboardSnapshotCapture() = ValueAttempt(PrivilegeRoute.APP) {
+        if (!dashboardSnapshot.canCapture()) null
+        else dashboardSnapshot.capturePng(ACCESSIBILITY_CAPTURE_TIMEOUT_MS)?.takeUnless { it.isEmpty() }
+    }
+
     /** One post-tap capture route. Unlike the general screenshot endpoint, this cannot multiply the
      * combined operation's completion time by falling through several privileged transports. A panel
-     * without su uses the accessibility capture only when no helper answers. */
+     * without su uses accessibility capture (API 30+) or an in-app dashboard snapshot (API 26+) only
+     * when no helper answers. */
     fun screenshotOnceWithRoute(waitForInFlightMs: Long): RoutedValue<ByteArray>? =
         withScreenshotLock(waitForInFlightMs) {
             val attempt = if (canSu) {
@@ -71,6 +84,8 @@ internal class InteractiveController(
                 }
             } else if (accessibility.canScreenshot() && !daemon.available()) {
                 accessibilityCapture()
+            } else if (dashboardSnapshot.canCapture() && !daemon.available()) {
+                dashboardSnapshotCapture()
             } else {
                 ValueAttempt(PrivilegeRoute.DAEMON) {
                     daemon.sendBytesBounded("SCREENCAP", MAX_SCREENSHOT_BYTES)
@@ -95,8 +110,9 @@ internal class InteractiveController(
         }
     }
 
-    /** Whether a screenshot route is there now: root, the helper or the accessibility capture. */
-    fun canView(): Boolean = root.observedUsable() || accessibility.canScreenshot() || daemon.available()
+    /** Whether a screenshot route is there now: root, the helper, accessibility capture, or in-app dashboard snapshot. */
+    fun canView(): Boolean =
+        root.observedUsable() || accessibility.canScreenshot() || daemon.available() || dashboardSnapshot.canCapture()
 
     /** Whether the one route [tapOnceWithRoute] uses is live: su on a su profile, otherwise the accessibility service. */
     fun canControl(): Boolean = if (canSu) root.observedUsable() else accessibility.connected()

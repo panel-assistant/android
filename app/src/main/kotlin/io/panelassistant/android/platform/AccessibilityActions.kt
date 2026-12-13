@@ -11,6 +11,12 @@ interface AccessibilityActions {
     /** Perform Android's global Recents action. */
     fun recents(): Boolean
 
+    /** Whether [lockScreen] can work now: the service is connected on Android 9 (API 28) or later. */
+    fun canLockScreen(): Boolean = false
+
+    /** Perform Android's global lock-screen action (`GLOBAL_ACTION_LOCK_SCREEN`, API 28+). */
+    fun lockScreen(): Boolean = false
+
     /** Inject and complete a tap at device-pixel coordinates. */
     fun tap(x: Int, y: Int): Boolean
 
@@ -74,3 +80,7 @@ internal fun accessibilityScreenshotGranted(sdkInt: Int, capabilities: Int?): Bo
 
 /** `AccessibilityServiceInfo.CAPABILITY_CAN_TAKE_SCREENSHOT` (API 30). */
 private const val CAPABILITY_CAN_TAKE_SCREENSHOT = 0x80
+
+/** `AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN` arrived on Android 9 (API 28). */
+internal fun accessibilityLockScreenSupported(sdkInt: Int, connected: Boolean): Boolean =
+    sdkInt >= 28 && connected

@@ -80,11 +80,12 @@ class ConfigDisplacedScreenTimeout(private val config: io.panelassistant.android
 /**
  * Screen on/off — vendor-free with one serialized transition owner.
  *
- * The active profile selects helper, direct `su`, keyevent, screen-timeout, device-admin or
- * brightness-zero as the preferred route. Both bl_power routes ask the helper first and use `su` only
- * when no helper answers at all (a helper refusal degrades to brightness, never to `su`), and read
- * `bl_power` from the helper only, so repeated observation never starts a root shell; screen-timeout falls through to device-admin and then the visible
- * dim; an explicit brightness-zero profile never probes a privileged actuator.
+ * The active profile selects helper, direct `su`, keyevent, screen-timeout, device-admin,
+ * accessibility-lock, vendor-rpc or brightness-zero as the preferred route. Both bl_power routes ask
+ * the helper first and use `su` only when no helper answers at all (a helper refusal degrades to
+ * brightness, never to `su`), and read `bl_power` from the helper only, so repeated observation never
+ * starts a root shell; screen-timeout falls through to device-admin, then accessibility-lock, and then
+ * the visible dim; an explicit brightness-zero profile never probes a privileged actuator.
  *
  * Whether a screen-off that goes through the keyguard (`DevicePolicyManager.lockNow()`, or any route
  * that leaves Android noninteractive) is acceptable depends on the panel, not on a fixed rule. On a
@@ -118,18 +119,19 @@ class ConfigDisplacedScreenTimeout(private val config: io.panelassistant.android
  *   screen-on broadcast and not only from the state sync tick — see [reconcilePhysicalWake]. The route
  *   also refuses to sleep a device with a configured credential
  *   ([ScreenPower.isDeviceSecure]): it exists for rooted boards where nothing else reports the PIN.
- * - [ScreenOff.SCREEN_TIMEOUT] and [ScreenOff.DEVICE_ADMIN] reach the same noninteractive state with
- *   no privilege and share the keyevent route's way back (the wakelock pulse, and adoption of a
- *   platform wake through [reconcilePhysicalWake]); the overlay is not armed for the same reason.
- *   Screen-timeout stops the renderer holding the screen on, writes a short `SCREEN_OFF_TIMEOUT` and
- *   waits for Android to sleep; the displaced value is restored on every wake and at the next
- *   construction, so a crash cannot leave the short timeout in force. A set `stay_on_while_plugged_in`
- *   would keep Android awake regardless, so with `WRITE_SECURE_SETTINGS` it is cleared for the sleep
- *   and restored with the timeout; without that grant the route does not wait at all. When
- *   `WRITE_SETTINGS` is missing, stay-on cannot be cleared, or the timeout does not take, it falls
- *   back to `lockNow()` if the app is an active device admin,
- *   else to the visible dim. These two routes sleep a secured device too and record the PIN-on-wake
- *   consequence in the selection reason.
+ * - [ScreenOff.SCREEN_TIMEOUT], [ScreenOff.DEVICE_ADMIN] and [ScreenOff.ACCESSIBILITY_LOCK] reach the
+ *   same noninteractive state with no privilege and share the keyevent route's way back (the wakelock
+ *   pulse, and adoption of a platform wake through [reconcilePhysicalWake]); the overlay is not armed
+ *   for the same reason. Screen-timeout stops the renderer holding the screen on, writes a short
+ *   `SCREEN_OFF_TIMEOUT` and waits for Android to sleep; the displaced value is restored on every wake
+ *   and at the next construction, so a crash cannot leave the short timeout in force. A set
+ *   `stay_on_while_plugged_in` would keep Android awake regardless, so with `WRITE_SECURE_SETTINGS` it
+ *   is cleared for the sleep and restored with the timeout; without that grant the route does not wait
+ *   at all. When `WRITE_SETTINGS` is missing, stay-on cannot be cleared, or the timeout does not take,
+ *   it falls back to `lockNow()` if the app is an active device admin, then to
+ *   `GLOBAL_ACTION_LOCK_SCREEN` (API 28+) through the connected accessibility service, else to the
+ *   visible dim. These routes sleep a secured device too and record the PIN-on-wake consequence in the
+ *   selection reason.
  * - [ScreenOff.VENDOR_RPC] asks the vendor's system app ([VendorScreen], Shelly's Stargate) to blank
  *   the backlight. Android stays interactive, so it belongs to the backlight family: the touch overlay
  *   is armed first, and the off counts once the backlight node reads dark, or once the vendor answered
@@ -303,6 +305,11 @@ class ScreenController(
         return power.brightenWhileOn()
     }
 
+    /** While intentionally asleep via an Android-sleep fallback (e.g. vendor-rpc falling back to
+     *  screen-timeout, device-admin or accessibility-lock), Android interactivity is the live state. */
+    private fun observationRoute(): ScreenOff =
+        if (intendedOff && appliedOffRoute?.sleepsAndroid == true) appliedOffRoute ?: route else route
+
     /** Best-effort: is the backlight actually dark? bl_power 4=off/0=on (root/daemon panels); else the
      *  brightness-fallback path where 0 == off. Unknown → false (never re-light on a guess). */
     fun observedDark(): Boolean? {
@@ -311,7 +318,7 @@ class ScreenController(
             // A powered backlight with an effective level of zero is still physically dark.
             return if (power == 0) effective() else true
         }
-        return when (route) {
+        return when (observationRoute()) {
             // Without a bl_power reading, a zero level is still dark; a positive one proves nothing while
             // this controller holds the backlight powered down, so it is unknown rather than lit. Treating it
             // as lit would let the state tick adopt a false wake and disarm the touch wake on a dark panel.
@@ -319,7 +326,8 @@ class ScreenController(
                 ?: effective().takeUnless { it == false && holdsBlPowerOff() }
             // Android's own interactivity IS this route's screen state; there is no backlight node to
             // read and no third "unknown" answer to give.
-            ScreenOff.KEYEVENT, ScreenOff.SCREEN_TIMEOUT, ScreenOff.DEVICE_ADMIN -> !power.isInteractive()
+            ScreenOff.KEYEVENT, ScreenOff.SCREEN_TIMEOUT, ScreenOff.DEVICE_ADMIN, ScreenOff.ACCESSIBILITY_LOCK ->
+                !power.isInteractive()
             ScreenOff.BRIGHTNESS_ZERO -> effective()
             // The node, never the setting: the vendor blanks the node and leaves SCREEN_BRIGHTNESS lit.
             ScreenOff.VENDOR_RPC -> vendor.lit()?.not()
@@ -333,11 +341,12 @@ class ScreenController(
      */
     fun observedLit(): Boolean? {
         val effectiveLit = { backlight.getBrightness().takeIf { it >= 0 }?.let { it > 0 } }
-        return when (route) {
+        return when (observationRoute()) {
             ScreenOff.DAEMON_BLPOWER, ScreenOff.SU_BLPOWER -> observedBlPower()?.let { powerState ->
                 if (powerState == 0) effectiveLit() else false
             }
-            ScreenOff.KEYEVENT, ScreenOff.SCREEN_TIMEOUT, ScreenOff.DEVICE_ADMIN -> power.isInteractive()
+            ScreenOff.KEYEVENT, ScreenOff.SCREEN_TIMEOUT, ScreenOff.DEVICE_ADMIN, ScreenOff.ACCESSIBILITY_LOCK ->
+                power.isInteractive()
             ScreenOff.BRIGHTNESS_ZERO -> effectiveLit()
             ScreenOff.VENDOR_RPC -> vendor.lit()?.let { it && power.isInteractive() }
         }
@@ -348,8 +357,8 @@ class ScreenController(
     private fun observedBlPower(): Int? = when (route) {
         ScreenOff.DAEMON_BLPOWER, ScreenOff.SU_BLPOWER ->
             daemon.send("BLPOWER")?.trim()?.toIntOrNull()?.takeIf { it in 0..4 }
-        ScreenOff.KEYEVENT, ScreenOff.SCREEN_TIMEOUT, ScreenOff.DEVICE_ADMIN, ScreenOff.BRIGHTNESS_ZERO,
-        ScreenOff.VENDOR_RPC -> null
+        ScreenOff.KEYEVENT, ScreenOff.SCREEN_TIMEOUT, ScreenOff.DEVICE_ADMIN, ScreenOff.ACCESSIBILITY_LOCK,
+        ScreenOff.BRIGHTNESS_ZERO, ScreenOff.VENDOR_RPC -> null
     }
 
     /** Startup adoption's darkness check. Without a helper `BLPOWER` answer, a positive level cannot rule
@@ -489,7 +498,7 @@ class ScreenController(
                 if (power.isDeviceSecure()) "a device credential would gate the wake" else null
             // Same unprivileged way back as keyevent. A credential is reported, not refused: whether a
             // PIN on wake is acceptable is the panel owner's call (see the class KDoc).
-            ScreenOff.SCREEN_TIMEOUT, ScreenOff.DEVICE_ADMIN -> null
+            ScreenOff.SCREEN_TIMEOUT, ScreenOff.DEVICE_ADMIN, ScreenOff.ACCESSIBILITY_LOCK -> null
             else -> if (
                 wakeTap.canArm() && wakeTap.arm {
                     // A touch observer may hand work to another thread. By the time that worker runs,
@@ -541,6 +550,14 @@ class ScreenController(
                     androidSleepRefusal = "no active device admin could lock the screen"
                     null
                 }
+            ScreenOff.ACCESSIBILITY_LOCK -> when {
+                sleepByAccessibilityLock() -> ScreenOff.ACCESSIBILITY_LOCK to withPinNote(REASON_DECLARED)
+                sleepByLockNow() -> ScreenOff.DEVICE_ADMIN to withPinNote("accessibility lock was unavailable; fell back to the device-admin lock")
+                else -> {
+                    androidSleepRefusal = "neither accessibility lock nor an active device admin could lock the screen"
+                    null
+                }
+            }
             ScreenOff.BRIGHTNESS_ZERO -> null
         }
         if (poweredOff != null) {
@@ -645,7 +662,7 @@ class ScreenController(
         data object Touched : AndroidSleep
     }
 
-    /** The unprivileged Android-sleep chain: the short screen timeout, then the device-admin lock. */
+    /** The unprivileged Android-sleep chain: the short screen timeout, the device-admin lock, then accessibility lock. */
     private fun sleepAndroid(timeoutReason: String): AndroidSleep {
         val timeoutRefusal = sleepByTimeout() ?: return AndroidSleep.Slept(ScreenOff.SCREEN_TIMEOUT, withPinNote(timeoutReason))
         if (timeoutRefusal == REFUSAL_TOUCHED) return AndroidSleep.Touched
@@ -655,7 +672,13 @@ class ScreenController(
                 withPinNote("the screen timeout was unavailable ($timeoutRefusal); fell back to the device-admin lock"),
             )
         }
-        return AndroidSleep.Refused("$timeoutRefusal, and no active device admin could lock the screen")
+        if (sleepByAccessibilityLock()) {
+            return AndroidSleep.Slept(
+                ScreenOff.ACCESSIBILITY_LOCK,
+                withPinNote("the screen timeout was unavailable ($timeoutRefusal) and no active device admin could lock the screen; fell back to the accessibility screen lock"),
+            )
+        }
+        return AndroidSleep.Refused("$timeoutRefusal, and no active device admin or accessibility lock could lock the screen")
     }
 
     /**
@@ -857,7 +880,7 @@ class ScreenController(
                 )
             }
             // Never changed the brightness either; the unprivileged pulse alone is the wake.
-            ScreenOff.SCREEN_TIMEOUT, ScreenOff.DEVICE_ADMIN -> {
+            ScreenOff.SCREEN_TIMEOUT, ScreenOff.DEVICE_ADMIN, ScreenOff.ACCESSIBILITY_LOCK -> {
                 return completeWake("screen -> on (wakelock pulse; ${wakingRoute.yamlName})")
             }
             ScreenOff.VENDOR_RPC -> {
@@ -965,6 +988,10 @@ class ScreenController(
     /** `lockNow()` as an active device admin, proven by Android leaving the interactive state. */
     private fun sleepByLockNow(): Boolean =
         power.isDeviceAdminActive() && power.lockNow() && awaitInteractive(false, LOCK_CONFIRM_MS)
+
+    /** `GLOBAL_ACTION_LOCK_SCREEN` (API 28+) through accessibility, proven by Android leaving the interactive state. */
+    private fun sleepByAccessibilityLock(): Boolean =
+        accessibility.canLockScreen() && accessibility.lockScreen() && awaitInteractive(false, LOCK_CONFIRM_MS)
 
     private fun withPinNote(reason: String): String =
         if (power.isDeviceSecure()) "$reason; a screen lock credential is set, so waking needs the PIN" else reason
