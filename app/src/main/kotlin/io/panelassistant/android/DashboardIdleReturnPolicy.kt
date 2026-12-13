@@ -48,8 +48,9 @@ internal object DashboardIdleReturnPolicy {
      *  without this the panel re-navigated on every tick (PA-528846).
      *
      *  Invariant: a due tick sends nothing only when the frontend confirmed the last return and every URL
-     *  the page reported since it was sent is that return landing on the home route, then at most one
-     *  redirect to a direct child of it (the frontend opening the dashboard's first view). Any other
+     *  the page reported since it was sent is that return landing once on the home route and/or then
+     *  one redirect to a direct child of it (the frontend opening the dashboard's first view; the landing
+     *  itself may go unreported). A repeat of the current URL is no move. Any other
      *  reported URL (a link, Back, a notification or Home Assistant navigate) ends the hold, so the next
      *  due tick returns home. A failed or unanswered return is sent again. */
     class ReturnLatch {
@@ -77,12 +78,14 @@ internal object DashboardIdleReturnPolicy {
         /** A URL the page reported in its history (pushState, replaceState, Back, a load). */
         fun pageAt(url: String) {
             val target = sent ?: return
+            if (url == landed) return
             val home = normalizeDashboardEntityPath(target.substringBefore('?'))
             val path = normalizeDashboardEntityPath(url)
             val child = path.removePrefix(home.trimEnd('/') + "/")
             when {
-                path == home -> landed = url
-                landed != null && !redirected && child != path && child.isNotEmpty() && '/' !in child -> {
+                // The landing: once, so a later popup fragment or query on home is a move, not home.
+                landed == null && path == home -> landed = url
+                !redirected && child != path && child.isNotEmpty() && '/' !in child -> {
                     landed = url
                     redirected = true
                 }

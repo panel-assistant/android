@@ -122,6 +122,28 @@ class DashboardIdleReturnTickTest {
         }
     }
 
+    @Test fun `a redirect reported without its root landing still settles`() {
+        val latch = DashboardIdleReturnPolicy.ReturnLatch()
+        assertTrue(latch.admit(ROOT, OTHER_VIEW))
+        latch.completed("dashboard-nspanel", success = true)
+        latch.pageAt(FIRST_VIEW)
+        latch.pageAt(FIRST_VIEW) // a repeated report of the same URL is no move
+        assertFalse(latch.admit(ROOT, FIRST_VIEW))
+    }
+
+    @Test fun `a popup or query opened on an explicit home after the landing is a move`() {
+        for (later in listOf("$HA_URL/lovelace/0?theme=dark#popup", "$HA_URL/lovelace/0?theme=light")) {
+            val home = Tick.Return("lovelace/0?theme=dark")
+            val latch = DashboardIdleReturnPolicy.ReturnLatch()
+            assertTrue(latch.admit(home, OTHER_VIEW))
+            latch.pageAt("$HA_URL/lovelace/0?theme=dark")
+            latch.completed("lovelace/0?theme=dark", success = true)
+            assertFalse(latch.admit(home, "$HA_URL/lovelace/0?theme=dark"))
+            latch.pageAt(later)
+            assertTrue("held on $later", latch.admit(home, later))
+        }
+    }
+
     @Test fun `a second child redirect is a move, not the landing`() {
         val latch = landedOnFirstView()
         latch.pageAt("$HA_URL/dashboard-nspanel/lights")
