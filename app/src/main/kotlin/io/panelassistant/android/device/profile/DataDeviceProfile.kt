@@ -14,6 +14,7 @@ import io.panelassistant.android.device.RelayPolarity
 import io.panelassistant.android.device.ScreenOff
 import io.panelassistant.android.device.VendorService
 import io.panelassistant.android.device.SuForm
+import io.panelassistant.android.device.WebViewPolicy
 import io.panelassistant.android.hardware.LedTransfer
 import io.panelassistant.android.hardware.TransferCurve
 
@@ -98,6 +99,13 @@ class DataDeviceProfile internal constructor(
         DisplayGeometryResolver.resolve(document.display, productVersion, physicalWidthPx, physicalHeightPx)
     override val provisioning = ProvisioningIntent(
         webViewArtifactId = document.provisioning.software.webView?.artifact,
+        webViewPolicy = document.provisioning.software.webView?.let {
+            WebViewPolicy(
+                abis = it.abis.toSet(),
+                providers = it.providers.toSet(),
+                maxMajor = it.maxMajor,
+            )
+        } ?: WebViewPolicy.EMPTY,
         companionMaxVersion = document.provisioning.software.companion?.maxVersion,
         density = when (val density = document.provisioning.display.density) {
             is ProfileDensity.Fixed -> density.value

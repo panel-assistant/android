@@ -1,6 +1,6 @@
 schema: 2
 id: community.lenovo-thinksmart-view-lineageos
-version: 0.4.0
+version: 0.4.1
 display_name: Unofficial Lenovo ThinkSmart View (LineageOS)
 soc_class: Qualcomm MSM8953
 logging:
@@ -31,12 +31,13 @@ metadata:
     - The profile draft reported Android ambient-light and proximity sensors, and Lenovo lists both for this product. Their readings have not been characterized on this installation.
     - Camera and microphone hardware are not declared because their Android capture paths have not been tested on the community firmware.
 requires:
-  # lineage_device matching arrives in 1.1.0; an older core refuses the profile as an unknown field. (Debug builds report 1.0.0.)
-  min_core_version: 1.0.0
+  # lineage_device matching and provisioning.software.webview ABI/provider/max_major fields require the 1.1.0-rc1+ parser.
+  min_core_version: 1.1.0-rc1
   drivers:
     - access.android-su
     - screen.keyevent
     - sensor.android
+    - update.webview
 match:
   priority: 500
   fallback: false
@@ -89,7 +90,14 @@ display:
       evidence: specification
       evidence_note: Lenovo ThinkSmart View specification, 8.0-inch 1280x800 (ro.sf.lcd_density=260).
 provisioning:
-  software: {}
+  software:
+    webview:
+      # 32-bit armeabi-v7a Android 8.1 (API 27); config_webview_packages.xml whitelists com.android.webview only, capped at Chromium 138.
+      abis:
+        - armeabi-v7a
+      providers:
+        - com.android.webview
+      max_major: 138
   display: {}
   packages: []
   recipes: []

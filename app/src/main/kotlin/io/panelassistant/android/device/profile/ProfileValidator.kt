@@ -513,9 +513,53 @@ internal object ProfileValidator {
             if (tier !in setOf("Performance", "Efficiency", "Auto")) reject("cpu.governors.$tier", "Unknown HA CPU tier.", "unknown-ha-cpu-tier")
             if (!Regex("^[a-z][a-z0-9_-]{0,31}$").matches(governor)) reject("cpu.governors.$tier", "Invalid Linux governor name.", "linux-governor-name-invalid")
         }
-        document.provisioning.software.webView?.artifact?.let { artifact ->
-            if (artifact !in ProfileArtifacts.webViews) {
-                reject("provisioning.software.webview.artifact", "Unknown core-owned WebView artifact '$artifact'.", "unknown-webview-artifact", mapOf("value" to artifact))
+        document.provisioning.software.webView?.let { webView ->
+            if (webView.artifact == null && webView.abis.isEmpty() && webView.providers.isEmpty() && webView.maxMajor == null) {
+                reject("provisioning.software.webview", "Declare at least one of artifact, abis, providers or max_major.")
+            }
+            if (webView.abis.size > ProfileWebViewProvisioning.KNOWN_ABIS.size) {
+                reject("provisioning.software.webview.abis", "At most ${ProfileWebViewProvisioning.KNOWN_ABIS.size} WebView ABIs are allowed.")
+            }
+            webView.abis.forEachIndexed { index, abi ->
+                val path = "provisioning.software.webview.abis[$index]"
+                if (abi !in ProfileWebViewProvisioning.KNOWN_ABIS) {
+                    reject(path, "Unknown Android ABI '$abi'; expected one of ${ProfileWebViewProvisioning.KNOWN_ABIS.sorted().joinToString()}.")
+                } else if (webView.abis.indexOf(abi) != index) {
+                    reject(path, "Duplicate WebView ABI '$abi'.")
+                }
+            }
+            if (webView.providers.size > ProfileWebViewProvisioning.MAX_PROVIDERS) {
+                reject("provisioning.software.webview.providers", "At most ${ProfileWebViewProvisioning.MAX_PROVIDERS} WebView provider packages are allowed.")
+            }
+            webView.providers.forEachIndexed { index, pkg ->
+                val path = "provisioning.software.webview.providers[$index]"
+                if (!packagePattern.matches(pkg)) {
+                    reject(path, "Invalid Android package name.", "android-package-name-invalid")
+                } else if (webView.providers.indexOf(pkg) != index) {
+                    reject(path, "Duplicate WebView provider package '$pkg'.")
+                }
+            }
+            webView.maxMajor?.let { maxMajor ->
+                if (maxMajor !in 1..ProfileWebViewProvisioning.MAX_MAJOR_UPPER_BOUND) {
+                    reject("provisioning.software.webview.max_major", "Maximum Chromium major must be between 1 and ${ProfileWebViewProvisioning.MAX_MAJOR_UPPER_BOUND}.")
+                }
+            }
+            webView.artifact?.let { artifact ->
+                val spec = ProfileArtifacts.webViews[artifact]
+                if (spec == null) {
+                    reject("provisioning.software.webview.artifact", "Unknown core-owned WebView artifact '$artifact'.", "unknown-webview-artifact", mapOf("value" to artifact))
+                } else {
+                    if (webView.abis.isNotEmpty() && !spec.abis.containsAll(webView.abis)) {
+                        val missing = webView.abis.filterNot { it in spec.abis }.joinToString()
+                        reject("provisioning.software.webview.artifact", "WebView artifact '$artifact' does not provide required ABI(s): $missing.")
+                    }
+                    if (webView.providers.isNotEmpty() && spec.packageName !in webView.providers) {
+                        reject("provisioning.software.webview.artifact", "WebView artifact '$artifact' package '${spec.packageName}' is not allowed by provisioning.software.webview.providers.")
+                    }
+                    if (webView.maxMajor != null && (spec.major <= 0 || spec.major > webView.maxMajor)) {
+                        reject("provisioning.software.webview.artifact", "WebView artifact '$artifact' Chromium major ${spec.major} exceeds provisioning.software.webview.max_major (${webView.maxMajor}).")
+                    }
+                }
             }
         }
         document.provisioning.software.companion?.maxVersion?.let { version ->
@@ -561,7 +605,7 @@ internal object ProfileValidator {
         if (document.provisioning.packages.any { it.importance == ProfileProvisioningImportance.RECOMMENDED }) {
             add(ProfileRisk.PACKAGE_DISABLE_RECOMMENDATIONS)
         }
-        if (document.provisioning.software.webView != null) add(ProfileRisk.WEBVIEW_INSTALL)
+        if (document.provisioning.software.webView?.artifact != null) add(ProfileRisk.WEBVIEW_INSTALL)
         if (overridesBundled) add(ProfileRisk.OVERRIDES_BUNDLED)
     }
 

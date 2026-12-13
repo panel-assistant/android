@@ -397,8 +397,20 @@ data class ProfileProvisioningSoftware(
 
 data class ProfileWebViewProvisioning(
     /** Core-owned artifact id; profile files never define APK URLs or signer trust roots. */
-    val artifact: String,
-)
+    val artifact: String? = null,
+    /** Android ABIs this panel's userspace requires a WebView APK to provide (e.g. `armeabi-v7a`). */
+    val abis: List<String> = emptyList(),
+    /** Framework-whitelisted WebView provider package names (`config_webview_packages.xml`). */
+    val providers: List<String> = emptyList(),
+    /** Maximum Chromium major version supported on this panel's OS/API level (e.g. 138 on API 27). */
+    val maxMajor: Int? = null,
+) {
+    companion object {
+        val KNOWN_ABIS: Set<String> = setOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
+        const val MAX_PROVIDERS = 8
+        const val MAX_MAJOR_UPPER_BOUND = 9999
+    }
+}
 
 data class ProfileCompanionProvisioning(
     val maxVersion: String,

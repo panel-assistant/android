@@ -284,6 +284,9 @@ interface DeviceProfile {
      *  still decide whether an ordinary replacement is possible. null leaves the provider alone. */
     val recommendedWebView: WebViewSpec? get() = provisioning.webViewArtifactId?.let(ProfileArtifacts.webViews::get)
 
+    /** Profile-declared WebView ABI, provider whitelist, and Chromium major ceiling. */
+    val webViewPolicy: WebViewPolicy get() = provisioning.webViewPolicy
+
     /** The newest HA Companion version known-good on this platform, or null = no cap. The Companion
      *  auto-updater refuses to install a release NEWER than this. 2026.6.5-minimal crash-loops on
      *  PX30/Android 8.1 (missing `CarUxRestrictionsManager` class), so the NSPanel Pro pins to 2026.5.4.
@@ -295,6 +298,7 @@ interface DeviceProfile {
 /** Provisioning policy normalized from the profile schema for runtime consumers. */
 data class ProvisioningIntent(
     val webViewArtifactId: String? = null,
+    val webViewPolicy: WebViewPolicy = WebViewPolicy.EMPTY,
     val companionMaxVersion: String? = null,
     val density: Int? = null,
     val fontScale: Float? = null,
@@ -303,6 +307,26 @@ data class ProvisioningIntent(
 ) {
     companion object {
         val EMPTY = ProvisioningIntent()
+    }
+}
+
+/**
+ * Profile-declared WebView compatibility constraints (`provisioning.software.webview`).
+ * Empty [abis] or [providers] leaves that dimension unconstrained by the profile (runtime device
+ * observation and compiled pins still apply). When [abis] is non-empty, a candidate APK must ship
+ * native libraries for every ABI the panel's userspace requires.
+ */
+data class WebViewPolicy(
+    val abis: Set<String> = emptySet(),
+    val providers: Set<String> = emptySet(),
+    val maxMajor: Int? = null,
+) {
+    fun admitsPackage(packageName: String): Boolean = providers.isEmpty() || packageName in providers
+    fun admitsAbis(apkAbis: Set<String>): Boolean = abis.isEmpty() || apkAbis.containsAll(abis)
+    fun admitsMajor(major: Int): Boolean = maxMajor == null || (major in 1..maxMajor)
+
+    companion object {
+        val EMPTY = WebViewPolicy()
     }
 }
 
@@ -351,6 +375,7 @@ data class WebViewSpec(
     val minSdk: Int,
     val maxSdk: Int? = null,
     val installClass: String = "same_package_same_signer",
+    val packageName: String = io.panelassistant.android.util.InstallPins.WEBVIEW_PACKAGE,
 ) {
     /** Chromium major of [version] (e.g. 138), or 0 if unparseable. */
     val major: Int get() = version.substringBefore('.').toIntOrNull() ?: 0

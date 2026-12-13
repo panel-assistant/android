@@ -353,6 +353,9 @@ class BundledProfileParityTest {
             assertEquals(
                 "${source.document.id} uses schema fields introduced in rc1",
                 when {
+                    source.document.provisioning.software.webView?.let {
+                        it.abis.isNotEmpty() || it.providers.isNotEmpty() || it.maxMajor != null
+                    } == true -> "1.1.0-rc1"
                     source.document.logging.knownNoise.isNotEmpty() ||
                         source.document.hardware.relayCount != null ||
                         source.document.match.any.any { group ->
@@ -699,8 +702,8 @@ class BundledProfileParityTest {
             it.document.id == "community.lenovo-thinksmart-view-lineageos"
         }.document
 
-        assertEquals("1.0.0", candidate.requires.minCoreVersion)
-        assertEquals(setOf("access.android-su", "screen.keyevent", "sensor.android"), candidate.requires.drivers)
+        assertEquals("1.1.0-rc1", candidate.requires.minCoreVersion)
+        assertEquals(setOf("access.android-su", "screen.keyevent", "sensor.android", "update.webview"), candidate.requires.drivers)
         assertEquals("android", candidate.platform.suForm)
         assertTrue("the contributor proved app-accessible su", candidate.platform.appCanSu)
         assertEquals("the contributor explicitly declares no native navigation bar", false, candidate.platform.hasNativeNavbar)
@@ -1171,9 +1174,9 @@ class BundledProfileParityTest {
             "generic.yaml" to "16088624128aa375bc28fb747e535f93aa43c65881b5041a6fedc3ce4de056d2",
             "meta-portal.yaml" to "2817983e13d4e7d327149caecebf400276afdba02b330d46422bcb8b74ddd5de",
             "meta-portal-10-gen2.yaml" to "9c2f19ef4bb776e585c17a8bbab9245e5a3ce474aa7e2c3d70758474023da130",
-            "nspanel-pro.yaml" to "08c2628c3a472a9b74039f5d4999d35e352a360bb24442dc69a08769a6a512bb",
+            "nspanel-pro.yaml" to "a56bd48b2a6a87aabaf8db8c833381299f6d0d55388e90e3b40efb6a0e5253c5",
             "nspanel-pro-gen2.yaml" to "85499c5ca4cf82f0d4dcce037709447f7e64c3222ddc1e0feb7c7949a6b1d570",
-            "s9e.yaml" to "5bbe21fbd96249a25d19fd19ea33f6376954af5f8520ba3b65731659fafb10ef",
+            "s9e.yaml" to "6a5e61bd7cdc2a0e949d9e275e8ac5be328c2355495bbc29971e15a7288d6787",
             "shelly-wall-display-d1.yaml" to "9e51002c02a2d77ad9972087aa7cb92a194eaf15873be3d897fef1fec04d6cdc",
             "shelly-wall-display-u1.yaml" to "bcff583289861e810f4700f28177c6f22b8835d9c14908b06686f747e7c6d792",
             "shelly-wall-display-v2.yaml" to "68520dc16295d169039c61f02df9aa38a39c28f47da6cefe7cb01b9d3caa117b",
@@ -1185,7 +1188,7 @@ class BundledProfileParityTest {
             "shelly-wall-display.yaml" to "4f62e60118998296bb82f3c723b5bd561f1ea3e957d508e2757c03bb9ff14963",
             "smt1019.yaml" to "6aa6a3322178a2a94aa059f69cf03f93fb6989958863fab9bcbfd9dc7688b6e2",
             "sunworld-p76s01.yaml" to "b4f58aea9daf2632b6dfcd62a1722b3f15c02cc87e4b1ed1b5e6ec312af48829",
-            "tpa10.yaml" to "8ab6bfce4aa5156595f2fcc4decfdbd60394bb3170abab98e2a52f10ed372615",
+            "tpa10.yaml" to "7bfafb2621f0e4d89ba4f474dc2dfd5db3bdc28fa95ec7ba247bb565d7c1505d",
             "wf1589t.yaml" to "d899f9fce75bcd5dc55f10a546896a0164642ba3e4b93aec0300bbb217bfd0a2",
             "zx-smt156.yaml" to "c1124468a7a0e04735c81a04697648d54df5795a646a6209f4e3a99112af7184",
             "zx-smt97.yaml" to "376d9fcde08908daf0d7d7f52c4f0cf279ca08247e2fa619d6b69c4d02482eee",
@@ -1212,7 +1215,7 @@ class BundledProfileParityTest {
             "community-cronos-lineageos18.yaml" to
                 "3ab8d6cd46a6121877d7e472b5153cf9cc5528c4e4f2a0fae98c5c1b0ab1123b",
             "community-lenovo-thinksmart-view-lineageos.yaml" to
-                "da9acf743f6adda7379c113ca13201b2b5e8cca91a200237e18e21bd7d134086",
+                "39feca7f1219fd69c38123ab7b08fbe6326127ec399888cc92d3d59d088e7a93",
             "community-rpi4-konstakang-lineageos.yaml" to
                 "53d19935e662fde6402afa1fd135df31257782df4d5f19f22a4798a6f1951c77",
             "community-sunworld-yc-sm55p-p76s01.yaml" to
