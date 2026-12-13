@@ -78,6 +78,8 @@ test('fresh original Core request is gated, captured before strategy and reporte
 function mountedFixture(overrides = {}) {
   class EntityCard {
     render(map = this.hass.states, id = this._config.entity, has = false) {
+      // The frontend after 2026.12 renders the state its "states" context delivered and reads no hass.states.
+      if (Object.hasOwn(this, '_stateObj')) return this._stateObj?.state;
       const value = has ? id in map : map[id]?.state;
       if (this.failure) throw this.failure;
       return value;
@@ -318,6 +320,32 @@ test('a connected native card render witnesses its actual state GET in a mixed o
   assert.equal(Object.isFrozen(projection.owners[0].rendered), true);
   f.port.stop();
   assert.equal(f.EntityCard.prototype.render, f.originalRender);
+});
+
+test('a context-fed card render is witnessed by one read of its own entity returning the state it rendered', async () => {
+  const f = mountedFixture();
+  await f.panel._fetchConfig();
+  f.card._stateObj = f.registry[f.dynamic];
+  assert.equal(f.card.render(), 'original display');
+  const message = raw({[f.dynamic]: 1});
+  f.port.flush(message); await f.port.settled();
+  assert.deepEqual(f.callbacks, [{handle: 'entity-load-1', raw: message}]);
+  assert.deepEqual(f.projections[0].owners[0].rendered, [f.dynamic]);
+});
+
+test('a context-fed card holding another state object, or another entity, is not witnessed', async () => {
+  const f = mountedFixture();
+  await f.panel._fetchConfig();
+  f.card._stateObj = {...f.registry[f.dynamic]};
+  assert.equal(f.card.render(), 'original display');
+  f.card._stateObj = f.registry['sensor.registry'];
+  assert.equal(f.card.render(), 'registry only');
+  f.card._stateObj = undefined;
+  assert.equal(f.card.render(), undefined);
+  const message = raw({[f.dynamic]: 1});
+  f.port.flush(message); await f.port.settled();
+  assert.deepEqual(f.callbacks, [{handle: 'entity-load-1', raw: message}], 'only the matching-id card read its entity');
+  assert.deepEqual(f.projections[0].owners[0].rendered, []);
 });
 
 test('a configured ID, HAS, other state map, missing state and excluded render lifetime stay diagnostic', async () => {

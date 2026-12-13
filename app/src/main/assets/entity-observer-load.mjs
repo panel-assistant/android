@@ -307,6 +307,16 @@ export function installEntityObserverLoad(options) {
       rendering = candidate;
       try {
         const result = Reflect.apply(descriptor.value, this, args);
+        // The entity card in the frontend after 2026.12 renders the state its "states" context delivered
+        // (_stateObj) and reads no hass.states itself. Then the proof is one read of the card's own entity on
+        // its hass.states, still inside this render, that returns exactly the state object the card rendered.
+        if (candidate && !candidate.bin && !result?.then && '_stateObj' in this) {
+          const rendered = this._stateObj;
+          if (rendered && typeof rendered === 'object' && rendered.entity_id === id) {
+            // Through the collector's proxy, so read() binds candidate.bin exactly as a card's own read does.
+            if (candidate.states[id] !== rendered) candidate.bin = null;
+          }
+        }
         if (candidate?.bin && bins.get(load.owner) === candidate.bin && !result?.then &&
             this._config?.entity === id && this.hass?.connection === load.connection &&
             this.hass.states === candidate.states && activeView(this, load) === view) {
