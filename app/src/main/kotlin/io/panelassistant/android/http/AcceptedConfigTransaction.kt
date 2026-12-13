@@ -16,6 +16,7 @@ import io.panelassistant.android.isHaOAuthAttemptCurrent
 import io.panelassistant.android.normalizeDashboardEntityPath
 import io.panelassistant.android.setupQuestionHoldsRenderer
 import io.panelassistant.android.stableOwner
+import io.panelassistant.android.withStoredHaUrlSpelling
 import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.ConfigBundle
 import io.panelassistant.android.config.SettingValue
@@ -167,15 +168,17 @@ internal class AcceptedConfigTransaction(
                     earlyResult = ApplyAcceptedResult.Stale
                     return@synchronizedTransaction
                 }
+                // Another spelling of the stored address is no move: the learned route and sign-in stay.
+                val respelled = requested.withStoredHaUrlSpelling(config.haAuthSnapshot().url)
                 val accepted = if (importCertificateOrigin != null) {
                     // Certificate delivery over the authenticated Home Assistant session can land while this import waits.
                     val current = HaTrustedCertificatesAdmission.Current.of(config)
-                    HaTrustedCertificatesAdmission.refusal(importCertificateOrigin, requested, current)?.let { reason ->
+                    HaTrustedCertificatesAdmission.refusal(importCertificateOrigin, respelled, current)?.let { reason ->
                         earlyResult = ApplyAcceptedResult.HaCertificateRefused(reason)
                         return@synchronizedTransaction
                     }
-                    HaTrustedCertificatesAdmission.withOriginChange(requested, current)
-                } else requested
+                    HaTrustedCertificatesAdmission.withOriginChange(respelled, current)
+                } else respelled
                 val centralEntityLearning = if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) {
                     accepted["dashboard_entity_learning"]?.let { raw ->
                         SettingValue.parseBool(raw) ?: error("validated automatic entity-filter value became invalid")

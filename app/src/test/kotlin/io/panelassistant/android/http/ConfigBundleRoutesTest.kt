@@ -630,6 +630,40 @@ class ConfigBundleRoutesTest {
         }
     }
 
+    @Test fun `an import with another spelling of the address keeps the learned route and sign-in`() {
+        for ((imported, moves) in listOf("http://A.Test:8123" to false, "http://a.test:8123/" to false, "http://b.test:8123" to true)) {
+            PaneldServerHttpFixture().use { fixture ->
+                val config = fixture.config
+                assertTrue(config.setHaConnection("http://a.test:8123", "a-access"))
+                config.setHaRefreshToken("a-refresh")
+                config.setHaTokenExpiry(9_999_999_999L)
+                config.setHaClientId("a-client")
+                assertTrue(io.panelassistant.android.HaConnectionRoutes.learn(
+                config, io.panelassistant.android.HaConnectionRoutes.current(config),
+                io.panelassistant.android.HaConnectionAdvertisement("a".repeat(32), "b".repeat(32), emptyList()),
+            ))
+                val before = config.haAuthSnapshot()
+                val epoch = config.haRouteEpoch()
+                testApplication {
+                    application { mountConfigBundleRoutes(fixture) }
+                    val response = client.post("/api/v1/config/import") {
+                        header(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                        setBody(ConfigBundle.fromValues(mapOf("ha_url" to imported)).serialize())
+                    }
+                    assertEquals(response.bodyAsText(), HttpStatusCode.OK, response.status)
+                }
+                if (moves) {
+                    assertEquals(HaAuthSnapshot("http://b.test:8123", "", "", 0L, ""), config.haAuthSnapshot())
+                    assertFalse(io.panelassistant.android.HaConnectionRoutes.hasLearned(config))
+                } else {
+                    assertEquals(imported, before, config.haAuthSnapshot())
+                    assertTrue(imported, io.panelassistant.android.HaConnectionRoutes.hasLearned(config))
+                    assertEquals(imported, epoch, config.haRouteEpoch())
+                }
+            }
+        }
+    }
+
     private fun importOntoSignedInPanel(
         query: String,
         values: Map<String, String>,

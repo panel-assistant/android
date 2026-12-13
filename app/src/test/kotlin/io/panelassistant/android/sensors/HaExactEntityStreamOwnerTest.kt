@@ -659,11 +659,28 @@ class HaExactEntityStreamOwnerTest {
             runCurrent()
         }
         assertEquals(3, transport.subscribeCount)
-        assertEquals(HaExactEntityStreamPhase.RECONNECTING, observer.statuses.last().phase)
+        // Parked: no reconnect follows, so the status must not say one is coming.
+        assertEquals(HaExactEntityStreamPhase.STOPPED, observer.statuses.last().phase)
 
         advanceTimeBy(24L * 60L * 60_000L)
         runCurrent()
         assertEquals(3, transport.subscribeCount)
+        owner.close()
+    }
+
+    @Test fun `a non-transient failure parks the stream and says it stopped`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val transport = FakeTransport().apply { nonTransientFailures = 1 }
+        val observer = RecordingObserver()
+        val owner = owner(dispatcher, transport, observer, reconnectBaseMs = 10, reconnectMaxMs = 10)
+
+        owner.replaceAmbientSource(ENTITY_A)
+        runCurrent()
+        advanceTimeBy(24L * 60L * 60_000L)
+        runCurrent()
+        assertEquals(1, transport.subscribeCount)
+        assertEquals(HaExactEntityStreamPhase.STOPPED, observer.statuses.last().phase)
+        assertTrue(observer.statuses.last().detail.contains("unexpected reply"))
         owner.close()
     }
 
@@ -826,6 +843,7 @@ class HaExactEntityStreamOwnerTest {
         var rejectSubscriptions = 0
         var subscribeTimeouts = 0
         var protocolSubscriptionFailures = 0
+        var nonTransientFailures = 0
         var stateTimeouts = 0
         var subscribeCount = 0
         val subscriptions = mutableListOf<Set<String>>()
@@ -842,6 +860,7 @@ class HaExactEntityStreamOwnerTest {
             if (rejectSubscriptions-- > 0) throw HaAuthenticationException("rejected")
             if (subscribeTimeouts-- > 0) awaitCancellation()
             if (protocolSubscriptionFailures-- > 0) throw HaProtocolException("invalid handshake")
+            if (nonTransientFailures-- > 0) throw IllegalStateException("unexpected reply")
             return connections.removeFirst()
         }
 

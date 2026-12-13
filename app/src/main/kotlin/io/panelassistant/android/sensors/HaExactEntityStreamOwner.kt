@@ -677,19 +677,24 @@ internal class HaExactEntityStreamOwner(
                 if (error !is HaStreamLivenessException) reportPath(HaPathFailureKind.SERVER)
                 protocolFailures = nextAttempt(protocolFailures)
                 attempt = nextAttempt(attempt)
+                // A parked stream says so: no reconnect follows, so the surfaces stop waiting for one.
+                val parked = protocolFailures >= MAX_PROTOCOL_ATTEMPTS
                 publishTransportStatus(
-                    run, expected, HaExactEntityStreamPhase.RECONNECTING,
+                    run, expected,
+                    if (parked) HaExactEntityStreamPhase.STOPPED else HaExactEntityStreamPhase.RECONNECTING,
                     safeDetail(error, "Home Assistant stream unavailable"), attempt,
                 )
-                if (protocolFailures >= MAX_PROTOCOL_ATTEMPTS) return
+                if (parked) return
             } catch (error: Exception) {
                 reportPath(haPathFailureKind(error))
                 attempt = nextAttempt(attempt)
+                val parked = !isTransient(error)
                 publishTransportStatus(
-                    run, expected, HaExactEntityStreamPhase.RECONNECTING,
+                    run, expected,
+                    if (parked) HaExactEntityStreamPhase.STOPPED else HaExactEntityStreamPhase.RECONNECTING,
                     safeDetail(error, "Home Assistant stream unavailable"), attempt,
                 )
-                if (!isTransient(error)) return
+                if (parked) return
             } finally {
                 withContext(NonCancellable + workerDispatcher) {
                     withTimeoutOrNull(closeTimeoutMs) {

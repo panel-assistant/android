@@ -171,6 +171,11 @@ class PaneldServiceStartupTest {
             configOwnerRefreshPlan(setOf("keep_awake")),
         )
         assertTrue(configOwnerRefreshPlan(setOf("panel_id")).autoSleep)
+        // An Area-only import or restore: Auto sleep and Room lights follow the new room.
+        assertEquals(
+            ConfigOwnerRefreshPlan(false, true, false, false, false, false, false, false, false),
+            configOwnerRefreshPlan(setOf("ha_area")),
+        )
         assertTrue(configOwnerRefreshPlan(setOf("presence_mode")).autoSleep)
         assertTrue(configOwnerRefreshPlan(setOf("auto_sleep_touch_delay_seconds")).autoSleep)
         assertTrue(configOwnerRefreshPlan(setOf("room_lights_presence")).autoSleep)

@@ -278,7 +278,9 @@ internal fun configOwnerRefreshPlan(changedKeys: Set<String>): ConfigOwnerRefres
     val ha = setOf("ha_url", "ha_token", "ha_refresh_token", "ha_token_expiry", "ha_client_id", HaConnectionRoutes.EPOCH_KEY)
     return ConfigOwnerRefreshPlan(
         adaptiveBrightness = changedKeys.any(ha::contains),
-        autoSleep = changedKeys.any((ha + setOf("panel_id", PresenceMode.KEY, "auto_sleep_touch_delay_seconds", ROOM_LIGHTS_PRESENCE_KEY, PRESENCE_LIGHT_SOURCES_PREF))::contains),
+        // The Area names the room whose presence and lights Auto sleep follows; an import or restore that
+        // changes only the Area must refresh it as the Configure door does (noteAreaChanged).
+        autoSleep = changedKeys.any((ha + setOf("panel_id", "ha_area", PresenceMode.KEY, "auto_sleep_touch_delay_seconds", ROOM_LIGHTS_PRESENCE_KEY, PRESENCE_LIGHT_SOURCES_PREF))::contains),
         keepAwake = "keep_awake" in changedKeys,
         launcherHome = changedKeys.any(setOf("launcher_package", "dashboard_package", "ha_url", SETUP_EVER_COMPLETED_PREF)::contains),
         rendererTarget = changedKeys.any((ha + setOf("dashboard_package", "home_dashboard"))::contains),

@@ -11,6 +11,7 @@ import io.panelassistant.android.presenceMode
 import io.panelassistant.android.dashboardEntityLearningEnabled
 import io.panelassistant.android.haAuthSnapshot
 import io.panelassistant.android.haOriginChanges
+import io.panelassistant.android.storedHaUrlSpelling
 import io.panelassistant.android.haRefreshToken
 import io.panelassistant.android.haToken
 import io.panelassistant.android.haUrl
@@ -106,6 +107,18 @@ internal class DirectConfigPost(
         // ordinary `ha_url` write from here on.
         val handoverPost = onboarding.augmentPostWithVerifiedHandover(normalizedPost, currentHaUrl)
         var p = handoverPost.parameters
+        // Another spelling of the stored address is no move: the learned route and sign-in stay.
+        p["ha_url"]?.let { posted ->
+            val kept = storedHaUrlSpelling(currentHaUrl, posted)
+            if (kept != posted) {
+                val respelled = p
+                p = io.ktor.http.Parameters.build {
+                    for (name in respelled.names()) {
+                        if (name == "ha_url") append(name, kept) else respelled.getAll(name).orEmpty().forEach { append(name, it) }
+                    }
+                }
+            }
+        }
         // Judged on the rewritten parameters: on a configured panel a handover is dropped but anything posted with
         // it is still carried, so only what this save would actually write decides.
         val ignored = ArrayList<String>()
