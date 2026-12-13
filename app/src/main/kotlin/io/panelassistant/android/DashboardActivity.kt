@@ -242,6 +242,7 @@ class DashboardActivity private constructor(
         }
         override fun nativeAssist() = dashboardNativeAssist == true
         override fun showAssist(request: ExternalBusProtocol.Incoming.AssistShow) = startDashboardAssist(request)
+        override fun onNavigateCompleted(path: String, success: Boolean) = onBusNavigateCompleted(path, success)
     }, observerFactory = createObserverFactory())
 
     private fun createObserverFactory(): ((EntityFilterTelemetry.Lease?) -> EntityObserverDocumentBridge?)? {
@@ -440,7 +441,7 @@ class DashboardActivity private constructor(
     private var lastTouchAt = 0L
     private val idleCheck = Runnable { onIdleCheck() }
     private val idleUnresolvedNotice = DashboardIdleReturnPolicy.UnresolvedNotice()
-    private val idleReturnEpisode = DashboardIdleReturnPolicy.ReturnEpisode()
+    private val idleReturnLatch = DashboardIdleReturnPolicy.ReturnLatch()
     // Last light pull-to-refresh — a second pull inside the window escalates to a full hard reload.
     private var lastLightRefreshAt = 0L
     /** When the reconnecting cover first went up, for its "unreachable for" hero; 0 while it is down. */
@@ -1422,7 +1423,10 @@ class DashboardActivity private constructor(
         runCatching(block).onFailure { Log.w(TAG, "main-thread dashboard operation failed", it) }.getOrNull()
     }
 
-    private fun sendBusNavigate(path: String, replace: Boolean = true) {
+    private fun onBusNavigateCompleted(path: String, success: Boolean) = idleReturnLatch.completed(path, success)
+
+    private fun sendBusNavigate(path: String, replace: Boolean = true, idleReturn: Boolean = false) {
+        if (!idleReturn) idleReturnLatch.otherNavigation()
         noteDeliberateDashboardNavigation(path)
         noteAppNavigationTarget(path)
         bridge.navigate(path, replace)
@@ -1478,12 +1482,12 @@ class DashboardActivity private constructor(
         if (!pacer.screenAwake || !frontendConnected || authLatched) return
         val config = activityConfig
         val minutes = config.dashboardIdleReturnMin
+        val current = runCatching { android.net.Uri.parse(web?.url) }.getOrNull()
         val tick = DashboardIdleReturnPolicy.tick(
             minutes = minutes,
             idleMs = SystemClock.elapsedRealtime() - lastTouchAt,
             homeDashboard = { resolvedHomeDashboard(config) },
         ) { home ->
-            val current = runCatching { android.net.Uri.parse(web?.url) }.getOrNull()
             DashboardIdleReturnPolicy.target(
                 currentPath = current?.path.orEmpty(),
                 currentQuery = current?.encodedQuery,
@@ -1494,9 +1498,9 @@ class DashboardActivity private constructor(
         if (idleUnresolvedNotice.shouldLog(tick)) {
             Log.w(TAG, "idle ${minutes}min — home dashboard not resolved yet; idle return waits for it")
         }
-        if (tick !is DashboardIdleReturnPolicy.Tick.Return || !idleReturnEpisode.admit(tick, lastTouchAt)) return
+        if (tick !is DashboardIdleReturnPolicy.Tick.Return || !idleReturnLatch.admit(tick, web?.url.orEmpty())) return
         Log.i(TAG, "idle ${minutes}min — returning to home dashboard (/${tick.target})")
-        sendBusNavigate(tick.target)
+        sendBusNavigate(tick.target, idleReturn = true)
     }
 
     /** Register once and return whether Android already has a default network. When false, onCreate
