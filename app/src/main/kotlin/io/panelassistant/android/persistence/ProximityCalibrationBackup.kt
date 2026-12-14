@@ -4,6 +4,7 @@ import android.content.Context
 import io.panelassistant.android.dashboard.EntityCatalogStore
 import io.panelassistant.android.dashboard.exportProximityModels
 import io.panelassistant.android.dashboard.insertProximityModelIfAbsent
+import io.panelassistant.android.dashboard.readProximityModel
 import io.panelassistant.android.dashboard.readThenClose
 import io.panelassistant.android.sensors.ProximityCalibrationRuntime
 import io.panelassistant.android.util.Json
@@ -22,8 +23,25 @@ import org.json.JSONObject
 internal interface ProximityCalibrationCustody {
     fun export(): List<EntityCatalogStore.ProximityModelRow>
 
-    /** Writes each row whose key holds nothing yet, and returns how many it wrote. */
-    fun restore(rows: List<EntityCatalogStore.ProximityModelRow>): Int
+    /** Fills gaps and reports the inserted and already-present rows. Remaining rows failed. */
+    fun restore(rows: List<EntityCatalogStore.ProximityModelRow>): ProximityCalibrationRestore
+}
+
+internal data class ProximityCalibrationRestore(val inserted: Int = 0, val existing: Int = 0)
+
+internal fun restoreProximityCalibrations(
+    rows: List<EntityCatalogStore.ProximityModelRow>,
+    insert: (EntityCatalogStore.ProximityModelRow) -> Boolean,
+    exists: (String) -> Boolean,
+): ProximityCalibrationRestore {
+    var inserted = 0
+    var existing = 0
+    for (row in rows) runCatching {
+        // SQLite can ignore an insert for reasons other than a fingerprint collision.
+        if (insert(row)) inserted++
+        else if (exists(row.fingerprint)) existing++
+    }
+    return ProximityCalibrationRestore(inserted, existing)
 }
 
 /** The catalog's model table, opened per call like the backup's other reads. */
@@ -32,8 +50,9 @@ internal class CatalogProximityCalibrationCustody(private val context: Context) 
 
     override fun restore(rows: List<EntityCatalogStore.ProximityModelRow>) =
         readThenClose(EntityCatalogStore(context), { it.close() }) { store ->
-            // Each row on its own: one that fails must not keep the others out.
-            rows.count { row -> runCatching { store.insertProximityModelIfAbsent(row) }.getOrDefault(false) }
+            restoreProximityCalibrations(rows, store::insertProximityModelIfAbsent) {
+                store.readProximityModel(it) != null
+            }
         }
 }
 

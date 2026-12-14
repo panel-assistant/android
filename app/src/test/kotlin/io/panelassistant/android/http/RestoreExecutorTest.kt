@@ -56,6 +56,62 @@ class RestoreExecutorTest {
         }
     }
 
+    @Test fun anUnreadableMarkerStillReportsInterruptionButAnUnreadableDirectoryIsUnknown() {
+        val directory = folder.newFolder()
+        val journal = RestoreJournal { directory }
+        try {
+            assertFalse(RestoreJournal { folder.newFile() }.reportInterrupted())
+            assertSame(JSONObject.NULL, JSONObject(InstallProgress.json()).opt("restore_interrupted"))
+            assertFalse(journal.reportInterrupted())
+            assertFalse(JSONObject(InstallProgress.json()).getBoolean("restore_interrupted"))
+            journal.begin()
+            val marker = directory.listFiles()!!.single()
+            check(marker.delete() && marker.mkdir())
+            assertTrue(journal.reportInterrupted())
+            val status = JSONObject(InstallProgress.json())
+            assertTrue(status.getBoolean("restore_interrupted"))
+            assertEquals("partial", status.getJSONObject("result").getString("status"))
+        } finally {
+            journal.end()
+            InstallProgress.finish(requireNotNull(InstallProgress.start("Restore")), "test cleanup", clearsInterruptedRestore = true)
+        }
+    }
+
+    @Test fun anUnavailableJournalDoesNotBlockTheLaneOrClearTheReportedInterruption() = runBlocking {
+        PaneldServerHttpFixture().use { fixture ->
+            val journal = RestoreJournal { fixture.directory }
+            journal.begin()
+            check(journal.reportInterrupted())
+            try {
+                val ticket = requireNotNull(InstallProgress.start("Restore"))
+                try {
+                    executor(
+                        fixture,
+                        commit = RestoreConfigCommit { values, _, _, _, publish, _, afterApply ->
+                            publish("durable", applied(values))
+                            afterApply()
+                            applied(values)
+                        },
+                        rollback = { _, _, _, _ -> error("an unavailable journal must not roll back configuration") },
+                    ).execute(
+                        RestoreConfigPlan(emptyMap(), emptyList(), emptyList()),
+                        null, null, null, null, emptyList(), false, emptyList(), null, ticket,
+                    )
+                    val status = JSONObject(InstallProgress.json())
+                    assertEquals("succeeded", status.getJSONObject("result").getString("status"))
+                    assertTrue(status.getBoolean("restore_interrupted"))
+                    val next = requireNotNull(InstallProgress.start("Backup"))
+                    InstallProgress.finish(next, "done")
+                } finally {
+                    InstallProgress.finish(ticket, "test cleanup")
+                }
+            } finally {
+                journal.end()
+                InstallProgress.finish(requireNotNull(InstallProgress.start("Restore")), "test cleanup", clearsInterruptedRestore = true)
+            }
+        }
+    }
+
     @Test fun importsPrecedeConfigRearmingAndRemainAfterRollback() = runBlocking {
         val catalog = wakeWordCatalog(folder.newFolder())
         PaneldServerHttpFixture().use { fixture ->
