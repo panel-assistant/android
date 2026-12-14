@@ -62,32 +62,36 @@ class CameraRtspServer(
     private var audioLease: AutoCloseable? = null
     /** Set by the current lease's source when it stopped by itself; such a lease serves no viewer. */
     private var audioRetired: java.util.concurrent.atomic.AtomicBoolean? = null
-    /** The epoch [audioLease] was started under, so a replacement it asks for cannot replace a newer source. */
-    private var audioLeaseEpoch = 0L
+    /** Set when a demand change kept the current lease: had its source's stop been told first, it was replaced. */
+    private var audioKeptByDemand: java.util.concurrent.atomic.AtomicBoolean? = null
 
     /** Foreign capture calls never run under the client lock. One STREAM lease serves all viewers. */
     private fun refreshAudio(): Unit = refreshAudio(retiredEpoch = null)
 
-    /** [retiredEpoch] is set only by a source's own automatic replacement request: it acts only while that source is current. */
+    /** [retiredEpoch] is set only by a source's own automatic replacement request: it acts only while that source is
+     *  current, which [audioEpoch] proves, since every new lease and every drop advances it. */
     private fun refreshAudio(retiredEpoch: Long?): Unit = synchronized(audioLock) {
-        if (retiredEpoch != null && (audioLease == null || audioLeaseEpoch != retiredEpoch)) return@synchronized
+        if (retiredEpoch != null && (audioLease == null || audioEpoch.get() != retiredEpoch)) return@synchronized
         val wanted = synchronized(lock) { !stopped && advertised.get() != null && clients.any { it.playing && it.session.audioRtpChannel != null } }
         if (!wanted) {
             synchronized(lock) { audioEpoch.incrementAndGet() }
             val retiring = audioLease
             audioLease = null
             audioRetired = null
+            audioKeptByDemand = null
             runCatching { retiring?.close() }
-        } else if (audioLease == null || audioRetired?.get() == true) {
-            // A source that stopped by itself is replaced here. One that had delivered audio is replaced at
-            // once, off its capture thread, so a lone viewer gets sound back; one that stopped before any
-            // audio waits for the next demand change, so an encoder that cannot start never loops.
+        } else if (demandFindsNoLiveSource()) {
+            // A source that stopped by itself is replaced here. One that had delivered audio, or that a demand
+            // change found still standing before its stop was told (its source releases capture first), is
+            // replaced at once, off its capture thread; one that stopped before any audio with no demand change
+            // since waits for the next one, so an encoder that cannot start never loops.
             val silent = audioLease
             audioLease = null
             runCatching { silent?.close() }
             val epoch = synchronized(lock) { audioEpoch.incrementAndGet() }
             val retired = java.util.concurrent.atomic.AtomicBoolean(false)
             val delivered = java.util.concurrent.atomic.AtomicBoolean(false)
+            val keptByDemand = java.util.concurrent.atomic.AtomicBoolean(false)
             val started = runCatching { audio?.start({ unit, ptsUs ->
                 delivered.set(true)
                 val targets = synchronized(lock) {
@@ -96,14 +100,21 @@ class CameraRtspServer(
                 targets.forEach { it.sendAudio(unit, ptsUs, epoch) }
             }, {
                 retired.set(true)
-                if (delivered.get()) Thread({ refreshAudio(retiredEpoch = epoch) }, "camera-rtsp-audio-replace").apply { isDaemon = true }.start()
+                if (delivered.get() || keptByDemand.get()) Thread({ refreshAudio(retiredEpoch = epoch) }, "camera-rtsp-audio-replace").apply { isDaemon = true }.start()
             }) }.onFailure { log("camera audio could not start: ${it.javaClass.simpleName}") }.getOrNull()
             if (audioEpoch.get() == epoch) {
                 audioLease = started
                 audioRetired = retired
-                audioLeaseEpoch = epoch
+                audioKeptByDemand = keptByDemand
             } else runCatching { started?.close() }
         }
+    }
+
+    /** Under [audioLock]. Marks the standing lease as seen by this demand change BEFORE reading its stop, so of a
+     *  stop told meanwhile and this change, at least one sees the other and the source is replaced. */
+    private fun demandFindsNoLiveSource(): Boolean {
+        audioKeptByDemand?.set(true)
+        return audioLease == null || audioRetired?.get() == true
     }
 
     /**

@@ -293,8 +293,9 @@ class CameraRtspServerTest {
      * Invariant: while an audio viewer plays, a camera audio source that stopped by itself never stands in
      * for live capture. The next demand change (a viewer joining, or a viewer pausing and resuming while
      * another keeps demand, or a video-only viewer joining) opens a fresh source that reaches every audio viewer.
-     * A source that had delivered audio is replaced at once, so a lone viewer gets sound back; one that
-     * stopped before any audio waits for the next demand change, so a failing encoder cannot loop.
+     * A source that had delivered audio, or that a demand change found standing before its stop was told, is
+     * replaced at once, so no viewer is left silent; one that stopped before any audio with no demand change since
+     * waits for the next one, so a failing encoder cannot loop.
      * A late retirement from a source already closed changes nothing. A video-only viewer alone never opens
      * the microphone (audioUsesOneOnDemandEncode... above).
      */
@@ -363,6 +364,23 @@ class CameraRtspServerTest {
                         audio.outputs[1](byteArrayOf(9), 0L)
                         assertEquals(listOf<Byte>(9), second.readAudio())
                         assertEquals(listOf<Byte>(9), third.readAudio())
+                    }
+                }
+            },
+            // AndroidCameraAudioSource releases capture before it tells the owner, so a PLAY can land in between.
+            Row("a viewer joins before the stopping source has told the owner, before any audio", 2) { audio, server, source, url ->
+                Client(server.boundPort!!).use { first ->
+                    first.playBoth(url)
+                    await("first audio encode") { audio.starts.get() == 1 }
+                    Client(server.boundPort!!).use { second ->
+                        second.playBoth(url)
+                        await("the second PLAY found the source standing") { source.keyFrames.get() == 2 }
+                        assertEquals(1, audio.starts.get())
+                        audio.retire(0)
+                        await("a fresh source with no further demand change") { audio.starts.get() == 2 }
+                        audio.outputs[1](byteArrayOf(4), 0L)
+                        assertEquals(listOf<Byte>(4), first.readAudio())
+                        assertEquals(listOf<Byte>(4), second.readAudio())
                     }
                 }
             },
