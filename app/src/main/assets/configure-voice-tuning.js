@@ -122,7 +122,15 @@
     lastHeard, lastReply, lastResult].forEach(function (n) { root.appendChild(n); });
 
   async function post(action, owner) {
-    var reply = await window.PaneldTransport.request("voice.diagnostics.set", { action: action, sessionId: session });
+    // A read begun before this action must not undo the session state its reply establishes.
+    var resume = action !== "heartbeat" && watch;
+    if (resume) { watch.close(); watch = null; }
+    var reply;
+    try {
+      reply = await window.PaneldTransport.request("voice.diagnostics.set", { action: action, sessionId: session });
+    } finally {
+      if (resume && root.isConnected) watchVoice();
+    }
     if (reply.outcome !== "applied") {
       var body = reply.result, reason = body && typeof body === "object" ? body.error : (typeof body === "string" ? body : "");
       var error = new Error(L("refused", { reason: reason || reply.code || reply.outcome }));
@@ -551,13 +559,16 @@
   }
 
   // The Voice card asks for this node while voice is on; the diagnostics family is read only while it is shown.
-  cfg.voiceTuningNode = function () {
+  function watchVoice() {
     if (!watch) {
       watch = window.PaneldTransport.subscribe("voice", function (d, state) {
         if (!root.isConnected) { watch.close(); watch = null; return; }
         if (state === "known" && d && typeof d === "object") show(d);
       });
     }
+  }
+  cfg.voiceTuningNode = function () {
+    watchVoice();
     paint();
     return root;
   };
