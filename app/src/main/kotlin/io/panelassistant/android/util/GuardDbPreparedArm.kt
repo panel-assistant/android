@@ -6,10 +6,12 @@ import android.system.Os
 import android.system.OsConstants
 import io.panelassistant.android.persistence.CleanDatabaseProof
 import java.io.File
-import java.io.FileOutputStream
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 
 /**
@@ -176,6 +178,7 @@ internal class GuardDbPreparedArmStore(
 ) {
     private val record = File(directory, "guard-db-prepared-arm.v1")
     private val temporary = File(directory, ".guard-db-prepared-arm.v1.pending")
+    private val staging = File(directory, ".guard-db-prepared-arm.v1.staging")
 
     /**
      * Whether the record or its pending write exists at all, read without reconciling either. The
@@ -221,18 +224,30 @@ internal class GuardDbPreparedArmStore(
     private fun publish(prepared: GuardDbPreparedArm): Boolean {
         if (!directory.isDirectory || Files.isSymbolicLink(directory.toPath())) return false
         if (!Files.notExists(temporary.toPath(), LinkOption.NOFOLLOW_LINKS)) return false
-        return runCatching {
-            FileOutputStream(temporary).use { output ->
-                output.write(encodeGuardDbPreparedArm(prepared))
-                Os.chmod(temporary.absolutePath, 0x180)
-                output.fd.sync()
+        // A cut can leave any prefix of the bytes. They are written under a name load never reads, and
+        // only a complete, synced file is moved onto the record. CREATE_NEW keeps one publication at a
+        // time across store instances; clear removes a cut publication's residue.
+        val created = runCatching {
+            FileChannel.open(staging.toPath(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+        }.getOrNull() ?: return false
+        val moved = runCatching {
+            created.use { channel ->
+                Os.chmod(staging.absolutePath, 0x180)
+                val bytes = ByteBuffer.wrap(encodeGuardDbPreparedArm(prepared))
+                while (bytes.hasRemaining()) channel.write(bytes)
+                channel.force(true)
             }
             Files.move(
-                temporary.toPath(), record.toPath(),
+                staging.toPath(), record.toPath(),
                 StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING,
             )
-            syncDirectory(directory)
-        }.getOrDefault(false).also { temporary.delete() }
+        }.isSuccess
+        // This writer owns the staging name only until the move; after it a successor may hold it.
+        if (!moved) {
+            staging.delete()
+            return false
+        }
+        return runCatching { syncDirectory(directory) }.getOrDefault(false)
     }
 
     @Synchronized
@@ -241,7 +256,29 @@ internal class GuardDbPreparedArmStore(
         if (current is GuardDbPreparedArmLoad.Valid && current.prepared.session != expectedSession) return false
         if (current is GuardDbPreparedArmLoad.Corrupt) return false
         if (current is GuardDbPreparedArmLoad.Valid && !record.delete()) return false
+        // A cut publication's residue; load never reads this name. Callers never overlap publication with
+        // settlement: maintenance state and the process boundary order them.
+        runCatching { Files.deleteIfExists(staging.toPath()) }
         return syncDirectory(directory)
+    }
+
+    /**
+     * Clears the proof of a session still at INTENT. BASELINE_READY is promoted only after the proof is
+     * retained, so at INTENT no proof material has authority: an unreadable record or pending write (an
+     * earlier build's writer cut mid-write) is discarded with it, links are removed and never followed.
+     * A readable proof for another session still refuses.
+     */
+    @Synchronized
+    fun clearUnpromoted(expectedSession: String): Boolean {
+        val current = load()
+        val recorded = loadRecord()
+        if (recorded is GuardDbPreparedArmLoad.Valid && recorded.prepared.session != expectedSession) return false
+        val removed = runCatching {
+            if (current is GuardDbPreparedArmLoad.Corrupt) Files.deleteIfExists(temporary.toPath())
+            if (current !is GuardDbPreparedArmLoad.Absent) Files.deleteIfExists(record.toPath())
+            Files.deleteIfExists(staging.toPath())
+        }.isSuccess
+        return removed && syncDirectory(directory)
     }
 }
 

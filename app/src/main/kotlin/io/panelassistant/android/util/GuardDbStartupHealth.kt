@@ -128,26 +128,47 @@ internal object GuardDbStartupAcknowledger {
         check(Looper.myLooper() != Looper.getMainLooper()) {
             "Guard DB startup inspection must not run on the main thread"
         }
+        return reconcileBeforeMaintenanceServer(
+            context = context,
+            sentinelStore = guardDbSentinelStore(context),
+            preparedStore = guardDbPreparedArmStore(context),
+            currentBootNonce = guardDbBootNonce(),
+            reacquireStatus = { reacquireStatus(context) },
+        )
+    }
+
+    internal fun reconcileBeforeMaintenanceServer(
+        context: Context,
+        sentinelStore: GuardDbSentinelStore,
+        preparedStore: GuardDbPreparedArmStore,
+        currentBootNonce: String?,
+        reacquireStatus: () -> GuardDbMaintenanceClient.StatusProbe,
+    ): Boolean {
         val load = GuardDbProcessAdmission.current()
         if (load is GuardDbSentinelLoad.Absent) return true
         val sentinel = (load as? GuardDbSentinelLoad.Valid)?.sentinel ?: return false
-        if (guardDbBootNonce() != sentinel.bootNonce) return false
-        val probe = reacquireStatus(context)
+        // Every state past INTENT is bound to the boot that armed it. An INTENT never reached helper
+        // custody (that needs BASELINE_READY and a second physical approval), so after a reboot an
+        // EMPTY helper settles it to ordinary startup exactly as in the boot that wrote it.
+        val sameBoot = currentBootNonce == sentinel.bootNonce
+        if (!sameBoot && sentinel.state != GuardDbSentinelState.INTENT) return false
+        val probe = reacquireStatus()
         val status = (probe as? GuardDbMaintenanceClient.StatusProbe.Valid)?.status ?: return false
         when (guardDbFreshProcessRoute(sentinel.state, status.phase)) {
             GuardDbFreshProcessRoute.ORDINARY_PANELD -> {
-                val preparedCleared = guardDbPreparedArmStore(context).clear(sentinel.session)
+                // This route is INTENT only, where no proof material has authority yet.
+                val preparedCleared = preparedStore.clearUnpromoted(sentinel.session)
                 if (!preparedCleared) return false
-                val cleared = guardDbSentinelStore(context).clear(sentinel.session)
+                val cleared = sentinelStore.clear(sentinel.session)
                 // Application skipped ordinary initialization in this process. Keep its in-memory
                 // admission fence until the maintenance service starts an ordinary fresh process.
                 return cleared
             }
-            GuardDbFreshProcessRoute.WRITER_FREE_MAINTENANCE -> Unit
+            GuardDbFreshProcessRoute.WRITER_FREE_MAINTENANCE -> if (!sameBoot) return false
         }
         if (status.phase == GuardDbMaintenanceProtocol.Phase.EMPTY) {
             if (sentinel.state != GuardDbSentinelState.BASELINE_READY) return false
-            when (val prepared = guardDbPreparedArmStore(context).load()) {
+            when (val prepared = preparedStore.load()) {
                 GuardDbPreparedArmLoad.Absent -> return false
                 GuardDbPreparedArmLoad.Corrupt -> return false
                 is GuardDbPreparedArmLoad.Valid -> {
@@ -166,12 +187,11 @@ internal object GuardDbStartupAcknowledger {
                     context.getDatabasePath(EntityCatalogStore.DATABASE_NAME),
                 ).clearRestored(sentinel.session)
             ) return false
-            if (!guardDbPreparedArmStore(context).clear(sentinel.session)) return false
-            val cleared = guardDbSentinelStore(context).clear(sentinel.session)
+            if (!preparedStore.clear(sentinel.session)) return false
+            val cleared = sentinelStore.clear(sentinel.session)
             // The durable absence is for the next process; this one remains maintenance-only.
             return cleared
         }
-        val sentinelStore = guardDbSentinelStore(context)
         if (!sentinelStore.promoteArmed(sentinel.session)) return false
         GuardDbProcessAdmission.update(sentinelStore.load())
 

@@ -93,6 +93,33 @@ class GuardDbMaintenanceServerRoutesTest {
         )
     }
 
+    @Test fun `mounted commit and cancel never settle an INTENT receipt`() = testApplication {
+        // Startup settles an INTENT with an EMPTY helper (GuardDbEarlierBootIntentStartupTest); these
+        // actions are not a way out for one, with or without a retained proof.
+        val fixture = fixture(GuardDbSentinelState.INTENT).apply {
+            transport.armSupported = true
+            transport.currentStatus = empty()
+        }
+        assertTrue(fixture.sentinelStore.write(fixture.sentinel))
+        assertTrue(fixture.preparedStore.write(fixture.prepared))
+        install(fixture)
+        val body = generationBody(fixture.session, 0L)
+
+        val commit = postArmCommit(body, DIRECT_PEER)
+        val cancel = client.post("/api/v1/guard-db/cancel") {
+            header(TEST_PEER_HEADER, DIRECT_PEER)
+            contentType(ContentType.Application.Json)
+            setBody(body)
+        }
+
+        assertEquals(commit.bodyAsText(), HttpStatusCode.Conflict, commit.status)
+        assertEquals(cancel.bodyAsText(), HttpStatusCode.Conflict, cancel.status)
+        assertTrue(fixture.broker.pending().isEmpty())
+        assertTrue(fixture.transport.commands.none { it.startsWith("GUARDPREPARE ") || it.startsWith("GUARDCANCEL ") })
+        assertTrue(fixture.sentinelStore.load() is io.panelassistant.android.util.GuardDbSentinelLoad.Valid)
+        assertTrue(fixture.preparedStore.load() is GuardDbPreparedArmLoad.Valid)
+    }
+
     @Test fun `successor admits direct LAN and refuses loopback before route work`() = testApplication {
         val fixture = fixture()
         install(fixture)
