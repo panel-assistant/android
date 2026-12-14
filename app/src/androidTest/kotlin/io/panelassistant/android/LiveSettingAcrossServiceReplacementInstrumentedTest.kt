@@ -37,16 +37,21 @@ class LiveSettingAcrossServiceReplacementInstrumentedTest {
         }
 
     @Test fun aNewerConfigureIntentJournalledWhileTheOldServiceDrainedReplaysAtItsNewestValue() =
-        replacement(expected = { initial -> initial }) { old, _, initial ->
+        replacement(expected = { initial -> initial }) { old, config, initial ->
+            // The stored value moves to the older intent, then a newer Configure request asks for the other value.
+            // Only a replay of the newest journal entry can bring the stored value back.
+            assertTrue(config.commitRaw(config.specOf(KEY), (!initial).toString()))
             old.applyOrQueue(KEY, initial.toString()) { _, _ -> LiveSettingApplyResult.DEFERRED }
+            assertEquals("stored before the successor is released", !initial, config.preventIdleDim)
         }
 
     @Test fun controlAnIntentNothingRetiredReplaysAfterTheReplacement() =
         replacement(expected = { initial -> !initial }) { _, _, _ -> }
 
     /**
-     * The deferred Configure intent is the opposite of the setting's value on this cleared emulator ([initial]); the
-     * newer values the older generation writes while draining restore [initial], so a stale replay shows as a flip.
+     * The deferred Configure intent is the opposite of the setting's value on this cleared emulator ([initial]). The
+     * Home Assistant row keeps [initial] stored, so a stale replay shows as a flip; the newer-intent row stores the
+     * opposite first, so only a replay of the newest entry restores [initial].
      */
     private fun replacement(
         expected: (initial: Boolean) -> Boolean,
@@ -77,15 +82,15 @@ class LiveSettingAcrossServiceReplacementInstrumentedTest {
             awaitTrue("the already-running service generation must finish its teardown") { noGenerationRunning() }
         }
         val older = barrier.enter()
-        val olderPredecessor = ServiceRestartBarrier.Lease::class.java.getDeclaredField("predecessor")
-            .apply { isAccessible = true }.get(older) as CompletableFuture<*>
-        assertTrue("No other service generation may be running in this fresh process", olderPredecessor.isDone)
-        val old = LiveSettingAuthority.persistent(context, PanelCommandDispatcher.APPLY_SETTING_KEYS)
-        // Configure's deferred request to prevent idle dimming, which the older generation never applied.
-        old.applyOrQueue(KEY, (!initial).toString()) { _, _ -> LiveSettingApplyResult.DEFERRED }
-        old.applyOrQueue(WITNESS, witness.toString()) { _, _ -> LiveSettingApplyResult.DEFERRED }
-
+        // Every step after the lease is taken runs under this finally, so a failed check never parks the process.
         try {
+            val olderPredecessor = ServiceRestartBarrier.Lease::class.java.getDeclaredField("predecessor")
+                .apply { isAccessible = true }.get(older) as CompletableFuture<*>
+            assertTrue("No other service generation may be running in this fresh process", olderPredecessor.isDone)
+            val old = LiveSettingAuthority.persistent(context, PanelCommandDispatcher.APPLY_SETTING_KEYS)
+            // Configure's deferred request to prevent idle dimming, which the older generation never applied.
+            old.applyOrQueue(KEY, (!initial).toString()) { _, _ -> LiveSettingApplyResult.DEFERRED }
+            old.applyOrQueue(WITNESS, witness.toString()) { _, _ -> LiveSettingApplyResult.DEFERRED }
             PaneldService.start(context)
             awaitTrue("the successor's startup lane must park at the restart barrier") {
                 threadsIn("ServiceRestartBarrier\$Lease.awaitPredecessor")
