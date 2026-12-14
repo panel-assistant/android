@@ -17,9 +17,15 @@ class PowerSafetyController(
     /** Durable read of the last actual screen-off; never probes su or the helper daemon on its own. */
     private val screenRouteSelection: () -> RouteSelection,
     private val directRootExpected: Boolean = false,
-    /** The stay-on mask and SCREEN_OFF_TIMEOUT a held screen-timeout sleep displaced, or null. While
-     *  it is held, those values, not the temporary 0 and short timeout, are the panel's configured ones. */
-    private val heldSleep: () -> DisplacedScreenTimeout? = { null },
+    /** The configured SCREEN_OFF_TIMEOUT and stay-on mask, read as one observation with any held screen-timeout
+     *  sleep (whose displaced values, not the temporary short timeout and 0, are then the configured ones). */
+    private val sleepSettings: () -> ConfiguredSleepSettings = {
+        val resolver = context.applicationContext.contentResolver
+        ConfiguredSleepSettings(
+            screenOffTimeoutMs = runCatching { Settings.System.getInt(resolver, Settings.System.SCREEN_OFF_TIMEOUT) }.getOrNull(),
+            stayOnWhilePluggedIn = runCatching { Settings.Global.getInt(resolver, STAY_ON_WHILE_PLUGGED_IN) }.getOrNull(),
+        )
+    },
 ) {
     private val app = context.applicationContext
     private val powerManager = app.getSystemService(Context.POWER_SERVICE) as PowerManager
@@ -41,22 +47,17 @@ class PowerSafetyController(
                 ?.getIntExtra(BatteryManager.EXTRA_PLUGGED, -1)
                 ?.takeIf { it >= 0 }
         }.getOrNull()
-        val held = heldSleep()
-        val stayOn = configuredDuringSleep(held?.displacedStayOnMask ?: -1, runCatching {
-            Settings.Global.getInt(app.contentResolver, STAY_ON_WHILE_PLUGGED_IN)
-        }.getOrNull())
+        val sleep = sleepSettings()
         return PowerSafetyObservation(
             keepAwakeConfigured = keepAwakeConfigured,
             wakeLockHeld = locks.wakeLockHeld,
             wifiLockRequired = locks.wifiLockRequired,
             wifiLockHeld = locks.wifiLockHeld,
             preventIdleDimConfigured = preventIdleDimConfigured,
-            screenOffTimeoutMs = configuredDuringSleep(held?.displacedMs ?: -1, runCatching {
-                Settings.System.getInt(app.contentResolver, Settings.System.SCREEN_OFF_TIMEOUT)
-            }.getOrNull()),
+            screenOffTimeoutMs = sleep.screenOffTimeoutMs,
             interactive = runCatching { powerManager.isInteractive }.getOrNull(),
             pluggedMask = plugged,
-            stayOnWhilePluggedIn = stayOn,
+            stayOnWhilePluggedIn = sleep.stayOnWhilePluggedIn,
             deviceIdleMode = runCatching { powerManager.isDeviceIdleMode }.getOrNull(),
             ignoringBatteryOptimizations = runCatching {
                 powerManager.isIgnoringBatteryOptimizations(app.packageName)
@@ -178,6 +179,9 @@ class PowerSafetyController(
         const val STAY_ON_WHILE_PLUGGED_IN = "stay_on_while_plugged_in"
     }
 }
+
+/** The panel's configured screen timeout and stay-on mask; null where Android's value could not be read. */
+data class ConfiguredSleepSettings(val screenOffTimeoutMs: Int?, val stayOnWhilePluggedIn: Int?)
 
 /** While a sleep holds a displaced value, that value, not the temporary live one, is configured. */
 internal fun configuredDuringSleep(displaced: Int, live: Int?): Int? = if (displaced > 0) displaced else live
