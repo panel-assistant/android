@@ -37,12 +37,11 @@ interface AppSizing {
 
 internal class FrameworkSizing(private val context: Context) : AppSizing {
     private val directCommands = DirectAppCommands()
-    // The policy that hides the window service from an app cannot change while the process runs.
-    private val windowCommandAnswers by lazy { windowDensity(null)?.contains("Physical density") == true }
+    private val windowCommand = WindowCommandProbe({ windowDensity(null) })
 
     override fun densityReady(): Boolean =
         context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) ==
-            PackageManager.PERMISSION_GRANTED && windowCommandAnswers
+            PackageManager.PERMISSION_GRANTED && windowCommand.answers()
 
     override fun fontReady(): Boolean = Settings.System.canWrite(context)
 
@@ -80,5 +79,30 @@ internal class FrameworkSizing(private val context: Context) : AppSizing {
     private companion object {
         const val TAG = "ha-paneld/sizing"
         const val DENSITY_FORCED = "display_density_forced"
+    }
+}
+
+/**
+ * Whether `cmd window density` answers for the app. An answer, or a reply without one, is kept for the
+ * process: the policy that hides the window service from an app cannot change while it runs. A command
+ * that did not finish in time (null) says nothing about that policy, so it is asked again after [retryMs].
+ */
+internal class WindowCommandProbe(
+    private val probe: () -> String?,
+    private val nowMs: () -> Long = { android.os.SystemClock.elapsedRealtime() },
+    private val retryMs: Long = 60_000L,
+) {
+    private var settled: Boolean? = null
+    private var unansweredAtMs: Long? = null
+
+    @Synchronized fun answers(): Boolean {
+        settled?.let { return it }
+        unansweredAtMs?.let { if (nowMs() - it < retryMs) return false }
+        val output = probe()
+        if (output == null) {
+            unansweredAtMs = nowMs()
+            return false
+        }
+        return output.contains("Physical density").also { settled = it }
     }
 }
