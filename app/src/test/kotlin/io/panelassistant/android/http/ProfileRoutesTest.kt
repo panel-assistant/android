@@ -639,6 +639,69 @@ class ProfileRoutesTest {
     }
 
     @Test
+    fun draftAndTemplateRoutesDistinguishLineageOnlyFromSystemOnlyIds() = testApplication {
+        val admin = FakeProfileAdmin()
+        var currentFacts = readPassiveDeviceFacts(
+            model = "Panel X",
+            device = "board_x",
+            systemProp = { key -> if (key == "ro.lineage.device") "cronos" else "" },
+        )
+        fun currentReport() = PassiveProfileReportFactory.create(
+            PassiveProbeSnapshot(
+                generatedAtEpochMs = 800L,
+                facts = currentFacts,
+                androidSdk = 30,
+                abis = listOf("armeabi-v7a"),
+                board = "mt8163",
+                hardware = "mt8163",
+                widthPx = 960,
+                heightPx = 480,
+                densityDpi = 160,
+                sensors = emptySet(),
+                ledJniReadable = false,
+                ws2812PwmReadable = false,
+                sysfsRgbReadable = false,
+                cpuGovernors = emptyList(),
+            ),
+        )
+        application {
+            routing {
+                route("/api/v1") {
+                    profileRoutes(
+                        ProfileRouteDependencies(
+                            admin,
+                            readOnly = ProfileRouteReadOnlyProviders(
+                                template = {
+                                    val report = currentReport()
+                                    ProfileDraftFactory.create(report.facts, report).rawYaml
+                                },
+                                deviceDraft = { ProfileDraftFactory.fromReport(currentReport()) },
+                            ),
+                        ),
+                    )
+                }
+            }
+        }
+
+        val lineageOnlyDraftId = ProfileYaml.parse(client.get("/api/v1/profiles/device-draft").bodyAsText()).document!!.id
+        val lineageOnlyTemplateId = ProfileYaml.parse(client.get("/api/v1/profiles/template").bodyAsText()).document!!.id
+        assertEquals(lineageOnlyDraftId, lineageOnlyTemplateId)
+
+        currentFacts = readPassiveDeviceFacts(
+            model = "Panel X",
+            device = "board_x",
+            systemProp = { key -> if (key == "ro.product.system.device") "cronos" else "" },
+        )
+        val systemOnlyDraftId = ProfileYaml.parse(client.get("/api/v1/profiles/device-draft").bodyAsText()).document!!.id
+        val systemOnlyTemplateId = ProfileYaml.parse(client.get("/api/v1/profiles/template").bodyAsText()).document!!.id
+        assertEquals(systemOnlyDraftId, systemOnlyTemplateId)
+        assertTrue(
+            "HTTP device-draft must not emit the same ID for lineage-only and system-only facts",
+            lineageOnlyDraftId != systemOnlyDraftId,
+        )
+    }
+
+    @Test
     fun theSocketCarriesTheYamlBodyAndPreviewTokenThePageSendsAsArguments() = testApplication {
         val admin = FakeProfileAdmin()
         val table = io.panelassistant.android.ManageTable()

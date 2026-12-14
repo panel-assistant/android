@@ -23,8 +23,8 @@ object ProfileDraftFactory {
             add(normalized.model)
             add(normalized.device)
             add(normalized.productVersion)
-            if (normalized.lineageDevice.isNotBlank()) add(normalized.lineageDevice)
-            if (normalized.systemDevice.isNotBlank()) add(normalized.systemDevice)
+            if (normalized.lineageDevice.isNotBlank()) add("${ProfileFact.LINEAGE_DEVICE.yamlName}=${normalized.lineageDevice}")
+            if (normalized.systemDevice.isNotBlank()) add("${ProfileFact.SYSTEM_DEVICE.yamlName}=${normalized.systemDevice}")
         }.joinToString("|")
         val hashSuffix = ProfileYaml.sha256(seed).take(10)
         val labelSeed = normalized.model.ifBlank { normalized.device.ifBlank { "unknown-panel" } }

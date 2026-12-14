@@ -62,6 +62,22 @@ class ProfileDraftFactoryTest {
         assertFalse(parsed.matches(stockFacts))
         assertFalse(parsed.matches(lineageFacts.copy(lineageDevice = "")))
         assertFalse(parsed.matches(lineageFacts.copy(systemDevice = "other")))
+
+        val lineageOnlyId = ProfileYaml.parse(
+            ProfileDraftFactory.create(stockFacts.copy(lineageDevice = "cronos")).rawYaml,
+        ).document!!.id
+        val systemOnlyId = ProfileYaml.parse(
+            ProfileDraftFactory.create(stockFacts.copy(systemDevice = "cronos")).rawYaml,
+        ).document!!.id
+        val bothSameValueId = ProfileYaml.parse(
+            ProfileDraftFactory.create(stockFacts.copy(lineageDevice = "cronos", systemDevice = "cronos")).rawYaml,
+        ).document!!.id
+        assertTrue(
+            "lineage-only and system-only drafts with the same value must have distinct IDs",
+            lineageOnlyId != systemOnlyId,
+        )
+        assertTrue(lineageOnlyId != bothSameValueId)
+        assertTrue(systemOnlyId != bothSameValueId)
     }
 
     @Test fun `non ascii model still produces valid ascii community id`() {
