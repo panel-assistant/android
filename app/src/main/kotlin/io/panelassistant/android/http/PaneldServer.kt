@@ -387,6 +387,8 @@ class PaneldServer internal constructor(
         playAudio, onInstallComponent,
         buildBackupArtifact = ::buildBackupArtifact,
         streamableBackup = { backupBuilder().streamable() },
+        webViewPolicy = { profile.webViewPolicy },
+        observeWebView = { io.panelassistant.android.util.AndroidWebViewUpdateIo.observe(appContext, profile.id) },
     ).copy(
         wakeWords = { wakeWords.takeIf { liveCapabilities(managementObservations.snapStaleOk().caps).microphone.offered } },
         wakeWordsChanged = onWakeWordsChanged,

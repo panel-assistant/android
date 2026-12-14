@@ -410,7 +410,16 @@
     'fetch-failed': 'the panel could not download that link',
     'cancelled': 'the download was cancelled',
     'invalid-request': 'the panel rejected this request identifier',
-    'not-an-apk': 'that file is not a readable APK'
+    'not-an-apk': 'that file is not a readable APK',
+    'webview-provider-unknown': 'could not verify the panel’s installed WebView provider',
+    'webview-different-provider': 'that WebView APK does not match this panel’s allowed installed WebView provider',
+    'webview-play-managed': 'this panel’s WebView is managed by Google Play and cannot be replaced here',
+    'webview-installer-unknown': 'could not verify whether Google Play manages this panel’s WebView',
+    'webview-signer-mismatch': 'that WebView APK’s signature does not match the installed WebView provider',
+    'webview-unsupported-sdk': 'that WebView APK is outside this panel’s Android SDK or Chromium version limit',
+    'webview-unsupported-abi': 'that WebView APK does not include all native architectures required by this panel',
+    'webview-version-unknown': 'could not verify the WebView APK or installed WebView version',
+    'webview-downgrade': 'installing the same or an older System WebView version is not permitted'
   };
   function apkErrorText(code) {
     var fallback = APK_ERRORS[code] || code || 'error', key = APK_STATUS[code];

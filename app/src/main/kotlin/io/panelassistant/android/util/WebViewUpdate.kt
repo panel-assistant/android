@@ -47,6 +47,31 @@ internal data class WebViewApk(
     val abis: Set<String>,
 )
 
+/** Inspected generic APK metadata checked against the panel's installed WebView safety bounds. */
+internal data class GenericWebViewCandidate(
+    val pkg: String,
+    val versionName: String,
+    val versionCode: Long,
+    val signers: Set<String>,
+    val minSdk: Int?,
+    val abis: Set<String>,
+)
+
+/** Refusal emitted when a generic APK candidate targets the WebView provider and violates its safety bounds. */
+internal data class WebViewSafetyRefusal(
+    val reason: String,
+    val detail: String,
+) {
+    val httpError: String get() = "webview-${reason.replace('_', '-')}"
+}
+
+/** Single-source generic APK admission outcome, carrying provider classification into submission. */
+internal sealed class GenericWebViewDecision {
+    object NotWebView : GenericWebViewDecision()
+    object AdmittedUpgrade : GenericWebViewDecision()
+    data class Refused(val refusal: WebViewSafetyRefusal) : GenericWebViewDecision()
+}
+
 internal enum class InstalledApkReadback { EXACT, DIFFERENT, UNAVAILABLE }
 
 /** Production IO is injected into the same owner the HTTP and native requests call. */
@@ -466,12 +491,6 @@ internal class WebViewUpdate(
             observed.boundVersionCode != null && observed.boundVersionCode >= spec.versionCode &&
             observed.engineVersion?.let { compareEngine(it, spec.version) }?.let { it >= 0 } == true
 
-    private fun abisCompatible(observedAbis: Set<String>, apkAbis: Set<String>, activePolicy: WebViewPolicy): Boolean =
-        apkAbis.isNotEmpty() &&
-            observedAbis.intersect(apkAbis).isNotEmpty() &&
-            ("arm64-v8a" !in observedAbis || "arm64-v8a" in apkAbis) &&
-            activePolicy.admitsAbis(apkAbis)
-
     private fun refusal(
         observed: WebViewObservation,
         spec: WebViewSpec?,
@@ -595,9 +614,123 @@ internal class WebViewUpdate(
         internal fun needsReadback(value: JSONObject) =
             value.optString("state") == "submitted_unknown" || value.optBoolean(AWAITING_READBACK)
 
+        internal fun abisCompatible(
+            observedAbis: Set<String>,
+            apkAbis: Set<String>,
+            activePolicy: WebViewPolicy = WebViewPolicy.EMPTY,
+        ): Boolean = apkAbis.isNotEmpty() &&
+            observedAbis.intersect(apkAbis).isNotEmpty() &&
+            ("arm64-v8a" !in observedAbis || "arm64-v8a" in apkAbis) &&
+            activePolicy.admitsAbis(apkAbis)
+
+        internal fun targetsProvider(
+            pkg: String,
+            currentProviderPackage: String?,
+            activePolicy: WebViewPolicy = WebViewPolicy.EMPTY,
+        ): Boolean = pkg == AppInstaller.WEBVIEW_PKG ||
+            pkg in activePolicy.providers ||
+            (currentProviderPackage != null && pkg == currentProviderPackage)
+
+        /** Cheaply skips non-WebView APKs; observes live provider state only when [candidate] targets it. */
+        internal fun evaluateGenericCandidate(
+            candidate: GenericWebViewCandidate,
+            activePolicy: WebViewPolicy = WebViewPolicy.EMPTY,
+            currentProviderPackage: () -> String? = { null },
+            observe: () -> WebViewObservation? = { null },
+        ): GenericWebViewDecision {
+            val activeProvider = runCatching { currentProviderPackage() }.getOrNull()
+            if (!targetsProvider(candidate.pkg, activeProvider, activePolicy)) {
+                return GenericWebViewDecision.NotWebView
+            }
+            val observed = runCatching { observe() }.getOrNull()
+            val refusal = genericCandidateRefusal(candidate, observed, activePolicy, activeProvider)
+            return if (refusal != null) GenericWebViewDecision.Refused(refusal)
+            else GenericWebViewDecision.AdmittedUpgrade
+        }
+
+        /**
+         * One shared definition of the managed WebView safety bounds for generic APK installs
+         * (Install-tab upload, URL fetch, session blob, and local commit) after [evaluateGenericCandidate]
+         * has established that [candidate] targets the WebView provider.
+         */
+        private fun genericCandidateRefusal(
+            candidate: GenericWebViewCandidate,
+            observed: WebViewObservation?,
+            activePolicy: WebViewPolicy,
+            activeProvider: String?,
+        ): WebViewSafetyRefusal? {
+            if (observed == null) {
+                return WebViewSafetyRefusal("provider_unknown", "installed WebView provider could not be observed")
+            }
+            if (activeProvider != null && observed.providerPackage != activeProvider) {
+                return WebViewSafetyRefusal(
+                    "different_provider",
+                    "installed WebView provider changed from $activeProvider to ${observed.providerPackage ?: "unknown"}",
+                )
+            }
+            if (!activePolicy.admitsPackage(candidate.pkg) || observed.providerPackage != candidate.pkg) {
+                return WebViewSafetyRefusal(
+                    "different_provider",
+                    "WebView candidate ${candidate.pkg} does not match the panel's allowed installed provider",
+                )
+            }
+            if (observed.playManaged == true) {
+                return WebViewSafetyRefusal("play_managed", "installed WebView provider is managed by Google Play")
+            }
+            if (observed.playManaged == null) {
+                return WebViewSafetyRefusal("installer_unknown", "installed WebView installer ownership could not be verified")
+            }
+            val observedSigners = observed.signers.mapTo(hashSetOf()) { it.lowercase() }
+            val candidateSigners = candidate.signers.mapTo(hashSetOf()) { it.lowercase() }
+            if (observedSigners.isEmpty() || candidateSigners.isEmpty() || candidateSigners != observedSigners) {
+                return WebViewSafetyRefusal("signer_mismatch", "WebView candidate signer does not match the installed provider")
+            }
+            if (candidate.minSdk == null || observed.sdk < candidate.minSdk) {
+                return WebViewSafetyRefusal(
+                    "unsupported_sdk",
+                    "WebView candidate requires Android SDK ${candidate.minSdk ?: "unknown"} on SDK ${observed.sdk}",
+                )
+            }
+            val candidateMajor = candidate.versionName.substringBefore('.').toIntOrNull()?.takeIf { it > 0 }
+                ?: return WebViewSafetyRefusal(
+                    "version_unknown",
+                    "WebView candidate version ${candidate.versionName} is not a valid Chromium version",
+                )
+            if (!activePolicy.admitsMajor(candidateMajor)) {
+                return WebViewSafetyRefusal(
+                    "unsupported_sdk",
+                    "WebView Chromium major $candidateMajor exceeds panel limit ${activePolicy.maxMajor}",
+                )
+            }
+            if (!abisCompatible(observed.abis, candidate.abis, activePolicy)) {
+                return WebViewSafetyRefusal(
+                    "unsupported_abi",
+                    "WebView candidate ABIs do not cover the panel's required ABIs",
+                )
+            }
+            if (observed.versionCode == null || candidate.versionCode <= 0L || observed.engineVersion == null) {
+                return WebViewSafetyRefusal("version_unknown", "WebView candidate or installed version could not be proven")
+            }
+            val engineCmp = compareEngine(observed.engineVersion, candidate.versionName)
+                ?: return WebViewSafetyRefusal(
+                    "version_unknown",
+                    "WebView candidate version ${candidate.versionName} cannot be compared with installed engine ${observed.engineVersion}",
+                )
+            val packageVersionNotUpgrade = observed.versionName
+                ?.let { compareEngine(it, candidate.versionName) }
+                ?.let { it >= 0 } == true
+            if (candidate.versionCode <= observed.versionCode || engineCmp >= 0 || packageVersionNotUpgrade) {
+                return WebViewSafetyRefusal(
+                    "downgrade",
+                    "WebView candidate must be a strictly newer version than the installed provider",
+                )
+            }
+            return null
+        }
+
         private val STATES = setOf("downloading", "verified", "submitted_unknown", "installed", "deferred", "rejected")
         internal fun compareEngine(left: String, right: String): Int? {
-            fun parts(raw: String): List<Long>? = raw.split('.').takeIf { it.size == 4 }?.map { it.toLongOrNull() ?: return null }
+            fun parts(raw: String): List<Long>? = raw.split('.').takeIf { it.size == 4 }?.map { it.toLongOrNull()?.takeIf { n -> n >= 0L } ?: return null }
             val a = parts(left) ?: return null
             val b = parts(right) ?: return null
             for (i in a.indices) if (a[i] != b[i]) return a[i].compareTo(b[i])

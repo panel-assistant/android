@@ -13,7 +13,12 @@ import io.panelassistant.android.util.ReleaseCatalog
 import io.panelassistant.android.util.StreamDeadline
 import io.panelassistant.android.util.UpdateChecker
 import io.panelassistant.android.backup.PanelBackup
+import io.panelassistant.android.device.WebViewPolicy
+import io.panelassistant.android.util.GenericWebViewCandidate
+import io.panelassistant.android.util.GenericWebViewDecision
 import io.panelassistant.android.util.InstallOutcome
+import io.panelassistant.android.util.WebViewObservation
+import io.panelassistant.android.util.WebViewUpdate
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -110,6 +115,12 @@ internal data class ApkUploadRouteDependencies(
     val fetch: (String, File, Long, DownloadAbort) -> AppInstaller.DownloadResult = { url, dest, maxBytes, abort ->
         AppInstaller.download(url, dest, maxBytes, abort)
     },
+    /** Active device profile WebView constraints applied when an uploaded/fetched APK targets the WebView provider. */
+    val webViewPolicy: () -> WebViewPolicy = { WebViewPolicy.EMPTY },
+    /** Cheap lookup of the active WebView provider package name so ordinary APKs avoid provider observation. */
+    val currentWebViewPackage: () -> String? = { null },
+    /** Full WebView provider observation invoked only when a candidate targets the panel's WebView provider. */
+    val observeWebView: () -> WebViewObservation? = { null },
 )
 
 /**
@@ -157,6 +168,8 @@ internal data class UploadedApkIdentity(
     val signerSha256: String?,
     val signerSha256s: Set<String> = setOfNotNull(signerSha256),
     val versionCode: Long = 0L,
+    val minSdk: Int? = null,
+    val abis: Set<String> = emptySet(),
 )
 
 /** Consumes the ordinary upload claim: installs the staged file, then deletes it. */
@@ -431,6 +444,18 @@ internal suspend fun stageInspect(
             if (route == AppInstaller.InstallRoute.NONE) {
                 return refused(HttpStatusCode.ServiceUnavailable, "panel-confirmation-unavailable")
             }
+        }
+        val webViewDecision = WebViewUpdate.evaluateGenericCandidate(
+            GenericWebViewCandidate(
+                identity.pkg, identity.version, identity.versionCode,
+                identity.signerSha256s, identity.minSdk, identity.abis,
+            ),
+            dependencies.webViewPolicy(),
+            dependencies.currentWebViewPackage,
+            dependencies.observeWebView,
+        )
+        if (webViewDecision is GenericWebViewDecision.Refused) {
+            return refused(HttpStatusCode.UnprocessableEntity, webViewDecision.refusal.httpError)
         }
         val entry = dependencies.pending.stage(lease, staged, identity)
         if (entry == null) {
