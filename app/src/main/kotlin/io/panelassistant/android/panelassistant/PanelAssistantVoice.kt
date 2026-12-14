@@ -189,13 +189,26 @@ internal class PanelAssistantVoice(
     }
 
     /** The next request to send as message [id], or null when none is waiting. */
-    fun next(id: Long): String? = synchronized(lock) {
-        val session = live ?: return null
-        val item = outbound.removeFirstOrNull() ?: return null
+    fun next(id: Long): String? {
+        val session = synchronized(lock) {
+            val session = live ?: return null
+            val item = outbound.removeFirstOrNull() ?: return null
+            if (item != Outbound.Configure) return takeLocked(id, session, item)
+            session
+        }
+        // The coordinator publishes status under its monitor, taking our lock. Read its status unlocked
+        // after dequeueing so a change during the read can queue another configuration.
+        val current = configuration() ?: return null
+        return synchronized(lock) {
+            if (live !== session) null else takeLocked(id, session, Outbound.Configure, current)
+        }
+    }
+
+    private fun takeLocked(id: Long, session: Live, item: Outbound, configuration: PanelAssistantVoiceConfiguration? = null): String {
         val message = JSONObject().put("id", id).put("session", session.token)
         when (item) {
             Outbound.Configure -> {
-                val current = configuration() ?: return null
+                val current = checkNotNull(configuration)
                 message.put("type", COMMAND_VOICE_CONFIGURATION)
                     .put("enabled", current.enabled)
                     .put(
@@ -236,7 +249,7 @@ internal class PanelAssistantVoice(
             }
         }
         requests[id] = item
-        message.toString()
+        return message.toString()
     }
 
     /**
