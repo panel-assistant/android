@@ -5,6 +5,7 @@ import io.panelassistant.android.dashboard.RECOVERY_INSPECTION_DIRECTORY_PREFIX
 import io.panelassistant.android.http.ApkUploadStaging
 import io.panelassistant.android.util.AppInstaller
 import io.panelassistant.android.util.CompanionHelperProtocol
+import io.panelassistant.android.util.GuardDbAppStaging
 import io.panelassistant.android.util.GuardDbMaintenanceProtocol
 import io.panelassistant.android.util.guardDbCandidateName
 import io.panelassistant.android.util.guardDbCandidatePendingName
@@ -48,6 +49,14 @@ internal class DisposableFileRule(
     val retain: (List<File>) -> Set<String> = { emptySet() },
     val ownedFile: (File) -> Boolean = { true },
     val matchesInstalledUpload: (File) -> Boolean = { false },
+    /**
+     * Deletes a file the sweep chose; null when its owner, deciding again under its own lock, keeps it.
+     * The second argument repeats the sweep's own age and process-start proof against the file as it is
+     * then, for an owner that can replace the file under that lock.
+     */
+    val delete: (File, stillEligible: () -> Boolean) -> Boolean? = { file, _ -> Files.deleteIfExists(file.toPath()) },
+    /** Files whose presence the other deletions' re-checks rest on; the sweep deletes them last. */
+    val deleteLast: (File) -> Boolean = { false },
 )
 
 /**
@@ -99,6 +108,8 @@ internal class DisposableFileSweeper(
     private val processStartMillis: Long,
     private val nowMillis: () -> Long = System::currentTimeMillis,
     private val minimumAgeMs: Long = DISPOSABLE_ORPHAN_MINIMUM_AGE_MS,
+    /** The boundary as it is at each file check; a clock stepped back since the sweep began lowers it. */
+    private val liveProcessStart: () -> Long? = { processStartMillis },
 ) {
     fun sweep(rule: DisposableFileRule): DisposableSweepResult {
         val empty = DisposableSweepResult(rule.dataClass, 0, 0L, 0, 0)
@@ -113,24 +124,32 @@ internal class DisposableFileSweeper(
         val retained = runCatching { rule.retain(candidates) }.getOrNull()
             // A retention rule that cannot decide keeps everything rather than guessing.
             ?: return empty.copy(filesRetained = candidates.size)
-        val now = nowMillis()
         var deleted = 0
         var freed = 0L
         var kept = 0
         var failures = 0
-        candidates.forEach { file ->
+        // File, clock and boundary all read afresh each time: a rule whose owner can replace a file re-proves
+        // it at the unlink, and a replacement written under a clock stepped back must not look old.
+        fun eligible(file: File): Boolean {
             val modified = file.lastModified()
+            val processStart = liveProcessStart() ?: return false
+            val now = nowMillis()
             // Keep earlier-upload proof conservative when a filesystem rounds to seconds.
-            val canVerifyEarlierUpload = modified / 1_000L < processStartMillis / 1_000L
-            if (file.name in retained ||
-                !disposableFileOrphaned(modified, processStartMillis, now, 0L) ||
-                (now - modified < minimumAgeMs && !(canVerifyEarlierUpload && rule.matchesInstalledUpload(file)))
-            ) {
+            val canVerifyEarlierUpload = modified / 1_000L < processStart / 1_000L
+            return disposableFileOrphaned(modified, processStart, now, 0L) &&
+                !(now - modified < minimumAgeMs && !(canVerifyEarlierUpload && rule.matchesInstalledUpload(file)))
+        }
+        candidates.sortedBy(rule.deleteLast).forEach { file ->
+            if (file.name in retained || !eligible(file)) {
                 kept++
                 return@forEach
             }
             val bytes = file.length().coerceAtLeast(0L)
-            val removed = runCatching { Files.deleteIfExists(file.toPath()) }.getOrDefault(false)
+            val removed = runCatching { rule.delete(file) { eligible(file) } }.getOrDefault(false)
+            if (removed == null) {
+                kept++
+                return@forEach
+            }
             if (removed && !Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS)) {
                 deleted++
                 freed = storageRemediationSaturatingAdd(freed, bytes)
@@ -230,14 +249,15 @@ private fun disposableTree(top: File): DisposableTree {
  *
  * Every Guard DB file is admitted only through [guardDbFileOwned], the staging's own file proof. The
  * staged `guard-db-candidate-<role>.apk` pair is process-independent by design, so a process-start
- * proof alone cannot show it abandoned; it is admitted only once [guardDbPairUnarmable]
- * ([GuardDbAppStaging.unarmable]) proves no ARM can use it, evaluated at most once per sweep. The
- * default admits no pair.
+ * proof alone cannot show it abandoned; it is admitted only once [guardDbPair]'s
+ * [GuardDbAppStaging.unarmable] proves no ARM can use it against [installedApk], and each member is
+ * deleted only through [GuardDbAppStaging.deleteIfUnarmable], which proves it again under the lock a
+ * claim takes. Without both, no pair is admitted.
  */
 internal fun appOwnedDisposableFileRules(
     cacheDir: File,
     filesDir: File,
-    guardDbPairUnarmable: () -> Boolean = { false },
+    guardDbPair: GuardDbAppStaging? = null,
     installedApk: File? = null,
     guardDbFileOwned: (File) -> Boolean,
 ): List<DisposableFileRule> = listOf(
@@ -279,7 +299,13 @@ internal fun appOwnedDisposableFileRules(
         DisposableDataClass.GUARD_DB_CANDIDATES,
         filesDir,
         exactNames(GuardDbMaintenanceProtocol.Role.values().map(::guardDbCandidateName)),
-        ownedFile = lazy(guardDbPairUnarmable).let { unarmable -> { file -> guardDbFileOwned(file) && unarmable.value } },
+        ownedFile = lazy { guardDbPair != null && installedApk != null && guardDbPair.unarmable(installedApk) }
+            .let { unarmable -> { file -> guardDbFileOwned(file) && unarmable.value } },
+        delete = { file, stillEligible ->
+            if (guardDbPair == null || installedApk == null) null else guardDbPair.deleteIfUnarmable(file, installedApk, stillEligible)
+        },
+        // The verdict rests on A: once A is gone a lone B proves nothing, so B goes first.
+        deleteLast = { file -> file.name == guardDbCandidateName(GuardDbMaintenanceProtocol.Role.A) },
     ),
 )
 
