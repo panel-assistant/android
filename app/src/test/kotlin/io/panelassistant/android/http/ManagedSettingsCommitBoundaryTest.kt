@@ -23,6 +23,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.advanceTimeBy
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -278,8 +279,14 @@ class ManagedSettingsCommitBoundaryTest : PanelAssistantTransportOwnerFixtures()
 
     @Test fun selectingExternalClearsPreviewFromAConnectedPanel() = checkPreviewSwitch("builtin", "com.example.dashboard", false)
 
+    @Test fun retryDuringCoalescedBuiltinSelectionKeepsTheExternalOffer() =
+        checkPreviewSwitch("com.example.dashboard", "builtin", true, coalescedRetry = true)
+
+    @Test fun retryDuringCoalescedExternalSelectionKeepsTheBuiltinOffer() =
+        checkPreviewSwitch("builtin", "com.example.dashboard", false, coalescedRetry = true)
+
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    private fun checkPreviewSwitch(initial: String, selected: String, expectedView: Boolean) = runTest {
+    private fun checkPreviewSwitch(initial: String, selected: String, expectedView: Boolean, coalescedRetry: Boolean = false) = runTest {
         PaneldServerHttpFixture().use { fixture ->
             fixture.enablePages()
             fixture.values["ha_url"] = OWNER.url
@@ -292,7 +299,7 @@ class ManagedSettingsCommitBoundaryTest : PanelAssistantTransportOwnerFixtures()
                 system.resolveDashboard(fixture.config.dashboardPackage) == SystemController.BUILTIN_DASHBOARD
             }
             val peer = Ha.accepting(capabilities = listOf("management", "ui_bundle"))
-            val sockets = List(3) { FakeConnection(peer) }
+            val sockets = List(if (coalescedRetry) 4 else 3) { FakeConnection(peer) }
             val harness = harness(
                 *sockets.toTypedArray(), management = FakeManagement(), screenAccess = fixture.server::screenAccess,
             )
@@ -301,8 +308,9 @@ class ManagedSettingsCommitBoundaryTest : PanelAssistantTransportOwnerFixtures()
                 true
             }
             val preparation = renderer { RendererPreparationState(fixture.config.dashboardPackage, OWNER.url) }
+            var deferRefresh = false
             val commit = transaction(fixture, preparation, system = system, onReconfigure = { keys ->
-                if (configOwnerRefreshPlan(keys).panelAssistantTransport) demand.refresh(harness.owner::replaceDemand)
+                if (!deferRefresh && configOwnerRefreshPlan(keys).panelAssistantTransport) demand.refresh(harness.owner::replaceDemand)
             }) { _, _ -> LiveSettingRequestOutcome.APPLIED }
 
             fun advertisedView(): Boolean {
@@ -322,12 +330,28 @@ class ManagedSettingsCommitBoundaryTest : PanelAssistantTransportOwnerFixtures()
             try {
                 demand.refresh(harness.owner::replaceDemand)
                 assertEquals(!expectedView, advertisedView())
+                if (coalescedRetry) {
+                    // Service reconfigure callbacks can coalesce. Retry the old demand while the
+                    // other renderer is committed, then commit back before the refresh reads it.
+                    deferRefresh = true
+                    select(selected)
+                    sockets.first().inbound.close()
+                    runCurrent()
+                    advanceTimeBy(1_000)
+                    runCurrent()
+                    assertEquals(2, harness.connector.connects.size)
+                    select(initial)
+                    deferRefresh = false
+                    demand.refresh(harness.owner::replaceDemand)
+                    assertEquals("equal final demand must retain a correct hello", !expectedView, advertisedView())
+                    assertEquals(2, harness.connector.connects.size)
+                }
                 select(selected)
                 assertEquals(expectedView, advertisedView())
                 // Auto is also built-in. Choosing another external app leaves the same offer too.
                 select(if (expectedView) "" else "com.example.other")
                 assertEquals(expectedView, advertisedView())
-                assertEquals(2, harness.connector.connects.size)
+                assertEquals(if (coalescedRetry) 3 else 2, harness.connector.connects.size)
                 select(initial)
                 assertEquals(!expectedView, advertisedView())
             } finally {

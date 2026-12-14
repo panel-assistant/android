@@ -82,7 +82,7 @@ class InteractiveControllerTest {
         private var ready: Boolean = false,
         private val capture: ByteArray? = null,
     ) : DashboardSnapshotCapture {
-        override fun canOffer() = offered || ready
+        override fun canOffer(builtinDashboardConfigured: Boolean?) = offered || ready
         override fun canCapture() = ready
         override fun capturePng(timeoutMs: Long): ByteArray? {
             calls += "app:pixelcopy"
@@ -418,7 +418,7 @@ class InteractiveControllerTest {
 
         // Background state: view/card is advertised from stable support, while capture stays gated.
         assertTrue(ic.screenshotReady(rootReady = false))
-        assertTrue(ic.canView())
+        assertTrue(ic.canView(builtinDashboard = true))
         assertTrue(ic.canControl())
         assertNull(ic.screenshotWithRoute())
         assertFalse("backgrounded PixelCopy must not attempt capture", "app:pixelcopy" in calls)
@@ -458,7 +458,7 @@ class InteractiveControllerTest {
             accessibility = Accessibility(a11yCalls, capture = a11yPng, isConnected = true),
             dashboardSnapshot = Snapshot(a11yCalls, ready = true, capture = byteArrayOf(28)),
         )
-        assertTrue(a11yController.canView())
+        assertTrue(a11yController.canView(builtinDashboard = false))
         assertTrue(a11yController.canControl())
         assertEquals(PrivilegeRoute.ACCESSIBILITY, a11yController.screenshotWithRoute()?.route)
         assertFalse("in-app PixelCopy must not run when accessibility takeScreenshot succeeded", "app:pixelcopy" in a11yCalls)

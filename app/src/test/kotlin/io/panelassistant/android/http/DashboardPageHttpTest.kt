@@ -200,7 +200,7 @@ class DashboardPageHttpTest {
                 assertEquals(true, shot())
                 val html = client.get("/?lang=en") { header(HttpHeaders.Cookie, "wiz_escape=1") }.bodyAsText()
                 assertTrue(html.contains("id=\"shotcard\" data-layout-key=\"screenshot\" data-capture-ok=\"1\""))
-                val a11yAccess = fixture.server.screenAccess()
+                val a11yAccess = fixture.server.screenAccess(builtinDashboard = false)
                 assertEquals(true, a11yAccess.getBoolean("view"))
             }
         }
@@ -232,7 +232,7 @@ class DashboardPageHttpTest {
                                 appVersionCode = 3084,
                             ),
                             capabilities = listOf("management"),
-                            screenAccess = fixture.server.screenAccess(),
+                            screenAccess = fixture.server.screenAccess(builtinConfigured),
                         ),
                     )
                     assertEquals(true, helloFrame.getJSONObject("screen_access").getBoolean("view"))
@@ -250,7 +250,7 @@ class DashboardPageHttpTest {
 
                     // Step 3: External dashboard configuration does not advertise PixelCopy support.
                     builtinConfigured = false
-                    assertEquals(false, fixture.server.screenAccess().getBoolean("view"))
+                    assertEquals(false, fixture.server.screenAccess(builtinConfigured).getBoolean("view"))
                     assertEquals(false, shot())
                 }
             }

@@ -24,8 +24,9 @@ import java.util.concurrent.atomic.AtomicReference
 interface DashboardSnapshotCapture {
     /** Stable capability advertisement for `screen_access.view` and the dashboard Screenshot card:
      *  true on API 26+ when this panel is configured to use the built-in dashboard, even before
-     *  `DashboardActivity` resumes, so Panel Assistant does not cache `view=false` for the session. */
-    fun canOffer(): Boolean = canCapture()
+     *  `DashboardActivity` resumes, so Panel Assistant does not cache `view=false` for the session.
+     *  A hello supplies its demand selection; callers without a session use the live configuration. */
+    fun canOffer(builtinDashboardConfigured: Boolean? = null): Boolean = canCapture()
 
     /** Whether the built-in dashboard window can be captured right now (API 26+, foreground, registered). */
     fun canCapture(): Boolean = false
@@ -74,8 +75,8 @@ internal class BuiltinDashboardSnapshot(
     private val builtinDashboardConfigured: () -> Boolean = { false },
     private val sdkInt: () -> Int = { Build.VERSION.SDK_INT },
 ) : DashboardSnapshotCapture {
-    override fun canOffer(): Boolean =
-        pixelCopyWindowOffered(sdkInt(), builtinDashboardConfigured())
+    override fun canOffer(builtinDashboardConfigured: Boolean?): Boolean =
+        pixelCopyWindowOffered(sdkInt(), builtinDashboardConfigured ?: this.builtinDashboardConfigured())
 
     override fun canCapture(): Boolean = pixelCopyWindowSupported(
         sdkInt = sdkInt(),
