@@ -931,7 +931,8 @@ internal class PanelCommandDispatcher(
         // Local navigation only: strip any scheme + host so an external URL can't be pushed (the HA
         // Companion opens a disorienting in-app WebView for those). We keep just the path.
         val path = toLocalPath(target)
-        if (path.isEmpty()) return
+        // Nothing to open: answering Applied would claim a navigation that never happened.
+        require(path.isNotEmpty()) { "navigate target is empty" }
         system.endDream()
         if (config.dashboardPackage.isBlank() || config.dashboardPackage == SystemController.BUILTIN_DASHBOARD) {
             // Built-in renderer: set the target path and (re)launch DashboardActivity, which loads it —
@@ -943,17 +944,17 @@ internal class PanelCommandDispatcher(
             core.reconcile("navigate")
             return
         }
-        if (path == config.lastNavigate) {
-            // Already on this path — the deeplink is a no-op, so reload the dashboard instead.
-            system.reloadDashboard(config.dashboardPackage)
-        } else {
-            val companion = system.resolveDashboard(config.dashboardPackage)
-                .takeIf { RendererResolver.companionHomeRoute(it, config.homeDashboard) != null }
-            if (companion != null) navigate.navigate("homeassistant://navigate$path", companion)
-            else navigate.navigate("homeassistant://navigate$path")
-            config.lastNavigate = path
-            core.reconcile("navigate")
-        }
+        // A repeated path sends its deep link again, as the built-in branch does: the owner may have moved
+        // by touch since. Reloading instead force-stops Companion, which reopens its home, not the target.
+        // The selected Companion takes the link whatever its home route: an Auto home must not send it to
+        // the other Companion build when both are installed.
+        val companion = system.resolveDashboard(config.dashboardPackage)
+            .takeIf { it in RendererResolver.LEGACY_COMPANION_PACKAGE_SET }
+        val delivered = if (companion != null) navigate.navigate("homeassistant://navigate$path", companion)
+        else navigate.navigate("homeassistant://navigate$path")
+        check(delivered) { "navigate to $path reached no dashboard" }
+        config.lastNavigate = path
+        core.reconcile("navigate")
     }
 
     /** Reduce any posted value to a leading-slash local path: drop `scheme://` and the `host:port`
