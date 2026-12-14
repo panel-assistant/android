@@ -526,6 +526,20 @@ jobs:
       - name: Compile check (-Werror)
         run: make -C helper
 
+      - name: Set up JDK 17
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: platform-tools
+
+      - name: Install verifier build and test tools
+        run: .github/scripts/install-android-sdk.sh "build-tools;36.0.0" "platforms;android-37.0"
+
       # The helper takes its transaction lock under a root-owned parent and checks the
       # directory is owned by the calling user, which holds on a panel because the
       # daemon is root. Hosted runners are unprivileged, so the suite runs as root.
@@ -561,9 +575,9 @@ jobs:
           # systemd runner keeps init in /init.scope, so run the suite in its own PID and cgroup namespace.
           # Containers (the private CI) already put init at the root and may refuse new namespaces.
           if sudo unshare --pid --fork --mount-proc --cgroup true; then
-            sudo unshare --pid --fork --mount-proc --cgroup "${suite[@]}"
+            sudo ANDROID_SDK_ROOT="$ANDROID_HOME" unshare --pid --fork --mount-proc --cgroup "${suite[@]}"
           else
-            sudo "${suite[@]}"
+            sudo ANDROID_SDK_ROOT="$ANDROID_HOME" "${suite[@]}"
           fi
 
       - name: Save robustness corpus
