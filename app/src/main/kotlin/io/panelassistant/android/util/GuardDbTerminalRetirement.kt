@@ -86,8 +86,11 @@ internal class GuardDbTerminalRetirementStore(
         val bytes = runCatching { temporary.readBytes() }.getOrNull() ?: return false
         val current = loadRecord()
         // Only write() creates this file, and it fsyncs the bytes before the move that commits them, so
-        // bytes that do not parse are a write cut before it returned: nothing was committed or sent. The
-        // committed record stands, unless it is itself corrupt.
+        // bytes that do not parse are a write cut before it returned, and the record it would have replaced
+        // is still the committed state. A cut first INTENT sent nothing; a cut completion leaves the INTENT,
+        // which still fences until the route settles it from the helper's status. A corrupt record keeps
+        // the file. A failed sync answers Corrupt once; the discarded bytes were never committed, so the
+        // next load needs no sync, and a lost unlink only brings the same torn bytes back to discard.
         val pending = parseGuardDbTerminalRetirement(bytes) ?: return current != GuardDbTerminalRetirementLoad.Corrupt &&
             runCatching { Files.deleteIfExists(temporary.toPath()) && syncDirectory(directory) }.getOrDefault(false)
         val allowed = when (current) {

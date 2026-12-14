@@ -222,6 +222,26 @@ class GuardDbTerminalRetirementTest {
         }
     }
 
+    @Test fun `a torn pending write whose discard sync fails answers corrupt once and then the record`() {
+        val directory = temporary.newFolder("retirement-pending-sync")
+        val pending = directory.resolve(".guard-db-terminal-retirement.v1.pending")
+        writeFsynced(pending, encodeGuardDbTerminalRetirement(intent).copyOf(40))
+        var syncs = 0
+        val store = GuardDbTerminalRetirementStore(
+            directory,
+            syncDirectory = { ++syncs > 1 },
+            validateFile = { it.isFile },
+        )
+
+        assertTrue(store.load() is GuardDbTerminalRetirementLoad.Corrupt)
+        assertFalse(pending.exists())
+        assertEquals(GuardDbTerminalRetirementLoad.Absent, store.load())
+        assertEquals(1, syncs)
+        // A new command still needs a durable INTENT first.
+        assertTrue(store.writeIntent(intent))
+        assertEquals(GuardDbTerminalRetirementLoad.Valid(intent), store.load())
+    }
+
     @Test fun `dangling retirement record is corrupt and cannot authorize replacement`() {
         val directory = temporary.newFolder("retirement-dangling")
         val record = directory.resolve("guard-db-terminal-retirement.v1").toPath()

@@ -16,6 +16,7 @@ import io.panelassistant.android.util.GuardDbTerminalRetirementLoad
 import io.panelassistant.android.util.GuardDbTerminalRetirementState
 import io.panelassistant.android.util.GuardDbTerminalRetirementStore
 import io.panelassistant.android.util.GuardDbWriteCut
+import io.panelassistant.android.util.encodeGuardDbTerminalRetirement
 import io.panelassistant.android.util.InstallProgress
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -31,6 +32,7 @@ import io.ktor.server.routing.routing
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import java.io.File
+import java.io.FileOutputStream
 import java.security.SecureRandom
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -515,27 +517,42 @@ class GuardDbTerminalRetirementRoutesTest {
         assertTrue(fixture.transport.longCommands.isEmpty())
     }
 
-    @Test fun `a retirement record write cut by a process kill never fences the panel or its retry`() {
-        data class Row(val name: String, val mode: String, val bytes: Int, val intentCommitted: Boolean)
+    @Test fun `an interrupted retirement record write never strands the panel and a committed intent fences until settled`() {
+        // [fenced]: a durable INTENT exists after restart. [helperEmpty]: the helper already retired the
+        // evidence, so the retry settles without approval or a command; otherwise it asks and sends one.
+        data class Row(val name: String, val fenced: Boolean, val helperEmpty: Boolean, val interrupt: (File, Fixture) -> Unit)
         val rows = listOf(
-            Row("first intent, killed before any bytes", "retirement-intent", bytes = 0, intentCommitted = false),
-            Row("first intent, killed after a short write", "retirement-intent", bytes = 64, intentCommitted = false),
-            Row("completion, killed after a short write", "retirement-complete", bytes = 64, intentCommitted = true),
+            Row("first intent, killed before any bytes", fenced = false, helperEmpty = false) { directory, _ ->
+                GuardDbWriteCut.run(temporary.root, directory, "retirement-intent", 0)
+            },
+            Row("first intent, killed after a short write", fenced = false, helperEmpty = false) { directory, _ ->
+                GuardDbWriteCut.run(temporary.root, directory, "retirement-intent", 64)
+            },
+            Row("completion, killed after a short write", fenced = true, helperEmpty = true) { directory, fixture ->
+                assertTrue(fixture.store.writeIntent(fixture.intent))
+                GuardDbWriteCut.run(temporary.root, directory, "retirement-complete", 64)
+            },
+            // The control: a first intent whose bytes were fsynced before the kill, so it was written whole.
+            Row("first intent, killed after its fsync before the move", fenced = true, helperEmpty = false) { directory, fixture ->
+                FileOutputStream(File(directory, ".guard-db-terminal-retirement.v1.pending")).use { output ->
+                    output.write(encodeGuardDbTerminalRetirement(fixture.intent))
+                    output.fd.sync()
+                }
+            },
         )
         rows.forEachIndexed { index, row ->
             val directory = temporary.newFolder("cut-$index")
             val fixture = fixture(directory = directory)
-            if (row.intentCommitted) assertTrue(row.name, fixture.store.writeIntent(fixture.intent))
-            GuardDbWriteCut.run(temporary.root, directory, row.mode, row.bytes)
+            row.interrupt(directory, fixture)
             try {
                 // The next process: admission primed from fresh stores over the same directory, as
                 // Application.attachBaseContext does. Only a committed intent fences ordinary mutations.
                 reopen(directory)
-                assertEquals(row.name, !row.intentCommitted, GuardDbProcessAdmission.ordinaryMutationsAllowed())
+                assertEquals(row.name, !row.fenced, GuardDbProcessAdmission.ordinaryMutationsAllowed())
 
                 testApplication {
                     install(fixture)
-                    if (row.intentCommitted) {
+                    if (row.helperEmpty) {
                         fixture.transport.statusReply = fixture.emptyStatus
                     } else {
                         assertEquals(row.name, HttpStatusCode.Accepted, postRetirement(fixture.body, DIRECT_PEER).status)
@@ -548,7 +565,7 @@ class GuardDbTerminalRetirementRoutesTest {
                     GuardDbTerminalRetirementState.COMPLETE,
                     (fixture.store.load() as GuardDbTerminalRetirementLoad.Valid).retirement.state,
                 )
-                assertEquals(row.name, if (row.intentCommitted) 0 else 1, fixture.transport.longCommands.size)
+                assertEquals(row.name, if (row.helperEmpty) 0 else 1, fixture.transport.longCommands.size)
                 assertTrue(row.name, GuardDbProcessAdmission.ordinaryMutationsAllowed())
             } finally {
                 GuardDbProcessAdmission.update(GuardDbSentinelLoad.Absent)
