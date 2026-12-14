@@ -80,6 +80,8 @@ class MdnsAdvertiser(
     // The production cadence is fixed; a shorter interval lets the real responder recovery run in a JVM test.
     private val refreshIntervalMs: Long = REFRESH_MS,
     private val createDns: (InetAddress, String) -> JmDNS = ::MdnsSendRetryDns,
+    // The production retry delays are fixed; shorter ones let a JVM test reach a later attempt and exhaustion.
+    recoveryBackoffMs: LongArray = MdnsLivenessPolicy.BACKOFF_MS,
 ) {
     // The serial learned from this panel's own adbd announcement; the health line reads the same holder.
     private val ownAdbSerial = OwnAdbSerial.shared
@@ -105,7 +107,7 @@ class MdnsAdvertiser(
     @Volatile private var secondaryBoundIp: String? = null
     private var advertisedPort: Int? = null
     private var advertisedProps: Map<String, String>? = null
-    private val liveness = MdnsLivenessPolicy()
+    private val liveness = MdnsLivenessPolicy(backoffMs = recoveryBackoffMs)
     private data class RecoveryRequest(
         val dns: JmDNS?,
         val generation: Long,
@@ -208,6 +210,9 @@ class MdnsAdvertiser(
                     reconcileSecondary(secondaryIp)
                     return@start true
                 }
+                // A scheduled retry owns an undrained teardown for this topology (a changed one resets it). A
+                // duplicate callback must neither tear down early nor move the generation that retry is admitted on.
+                if (jmdns != null && !browsing && liveness.hasPendingRecovery()) return@start false
                 Log.i(TAG, "mDNS address changed or advertiser stopped (bound=$boundIp lan=$lanIp); rebinding")
                 if (!stopResources(MonotonicDeadline(OWNER_STOP_MS))) {
                     // A teardown that could not drain still owns its socket: never stack a second responder on
@@ -712,13 +717,7 @@ enum class MdnsReasonCode(val wireValue: String) {
 /** Typed counterpart of [mdnsHealthWarning], preserving its exact precedence and null behavior. */
 internal fun mdnsHealthPresentation(health: MdnsHealth): InstallPresentation? = when {
     health.lanIp == null -> null
-    !health.advertising -> InstallPresentation("status-mdns-not-running")
-    health.boundIp != health.lanIp -> health.boundIp?.let { boundIp ->
-        InstallPresentation.create(
-            "status-mdns-stale-address",
-            mapOf("bound_ip" to boundIp, "lan_ip" to health.lanIp),
-        )
-    }
+    // A teardown that never drained leaves the responder stopped; exhaustion is still the reason to show.
     health.liveness.state == MdnsLivenessState.EXHAUSTED -> InstallPresentation.create(
         "status-mdns-unresponsive",
         mapOf(
@@ -726,6 +725,13 @@ internal fun mdnsHealthPresentation(health: MdnsHealth): InstallPresentation? = 
             "reason_code" to (health.liveness.reasonCode ?: MdnsReasonCode.NO_RESPONSE).wireValue,
         ),
     )
+    !health.advertising -> InstallPresentation("status-mdns-not-running")
+    health.boundIp != health.lanIp -> health.boundIp?.let { boundIp ->
+        InstallPresentation.create(
+            "status-mdns-stale-address",
+            mapOf("bound_ip" to boundIp, "lan_ip" to health.lanIp),
+        )
+    }
     health.liveness.state == MdnsLivenessState.RECOVERING -> InstallPresentation.create(
         "status-mdns-recovering",
         mapOf("reason_code" to (health.liveness.reasonCode ?: MdnsReasonCode.NO_RESPONSE).wireValue),
@@ -737,16 +743,16 @@ internal fun mdnsHealthPresentation(health: MdnsHealth): InstallPresentation? = 
 internal fun mdnsHealthWarning(health: MdnsHealth): String? = when {
     // Before DHCP there is nothing useful to advertise; the network cards already explain that state.
     health.lanIp == null -> null
+    health.liveness.state == MdnsLivenessState.EXHAUSTED ->
+        "⚠ <b>Panel discovery (mDNS) is unresponsive</b> — automatic recovery stopped after " +
+            "${health.liveness.recoveryAttempts} attempts (${health.liveness.lastReason ?: "no response"}). " +
+            "Reconnect the panel to the network or restart Panel Assistant."
     !health.advertising ->
         "⚠ <b>Panel discovery (mDNS) is not running</b> — this panel will not appear in other panels' " +
             "switcher menus or Home Assistant discovery. Reconnect the panel to the network or restart Panel Assistant."
     health.boundIp != health.lanIp ->
         "⚠ <b>Panel discovery (mDNS) has a stale address</b> (${health.boundIp}, now ${health.lanIp}) — " +
             "other panels cannot reach this one from their switcher until it rebinds."
-    health.liveness.state == MdnsLivenessState.EXHAUSTED ->
-        "⚠ <b>Panel discovery (mDNS) is unresponsive</b> — automatic recovery stopped after " +
-            "${health.liveness.recoveryAttempts} attempts (${health.liveness.lastReason ?: "no response"}). " +
-            "Reconnect the panel to the network or restart Panel Assistant."
     health.liveness.state == MdnsLivenessState.RECOVERING ->
         "⚠ <b>Panel discovery (mDNS) is recovering</b> — ${health.liveness.lastReason ?: "no response"}."
     else -> null
@@ -773,7 +779,7 @@ internal data class MdnsRecoveryReservation(val delayMs: Long, val token: Long)
 internal class MdnsLivenessPolicy(
     private val deadSweeps: Int = 3,
     private val maxAttempts: Int = 3,
-    private val backoffMs: LongArray = longArrayOf(0L, 60_000L, 300_000L),
+    private val backoffMs: LongArray = BACKOFF_MS,
 ) {
     private var misses = 0
     private var attempts = 0
@@ -815,6 +821,8 @@ internal class MdnsLivenessPolicy(
     ): MdnsRecoveryReservation? = reserveRecovery(nowMs, failure, code)
 
     @Synchronized fun isCurrent(token: Long): Boolean = recoveryPending && reservationToken == token
+
+    @Synchronized fun hasPendingRecovery(): Boolean = recoveryPending
 
     @Synchronized fun recoveryFinished(token: Long = reservationToken) {
         if (recoveryPending && reservationToken == token) recoveryPending = false
@@ -867,6 +875,10 @@ internal class MdnsLivenessPolicy(
         recoveryPending = true
         reservationToken++
         return MdnsRecoveryReservation(delay, reservationToken)
+    }
+
+    companion object {
+        val BACKOFF_MS = longArrayOf(0L, 60_000L, 300_000L)
     }
 
     private fun resetHealthy() {

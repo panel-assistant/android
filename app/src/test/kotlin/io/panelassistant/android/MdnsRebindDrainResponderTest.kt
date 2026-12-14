@@ -21,8 +21,9 @@ import org.junit.Test
  * event. A newer address or a lost network while the resolve is held wins instead.
  */
 class MdnsRebindDrainResponderTest {
-    private enum class Then { NOTHING, NEWER_ADDRESS, NETWORK_LOST }
+    private enum class Then { NOTHING, NEWER_ADDRESS, NETWORK_LOST, DUPLICATE_DURING_BACKOFF, NEVER_DRAINS }
 
+    /** [expected] is the address it must end advertising on; null when it must end without the new one. */
     private data class Row(val name: String, val resolveOutlivesDrain: Boolean, val then: Then, val expected: String?)
 
     @Test fun anAddressChangeDuringAnUndrainedResolveStillReachesTheNewAddress() {
@@ -31,6 +32,9 @@ class MdnsRebindDrainResponderTest {
             Row("control: resolve drains in time", resolveOutlivesDrain = false, Then.NOTHING, NEW),
             Row("a newer address arrives while held", resolveOutlivesDrain = true, Then.NEWER_ADDRESS, NEWER),
             Row("the network is lost while held", resolveOutlivesDrain = true, Then.NETWORK_LOST, null),
+            // Android delivers one address through both onAvailable and onLinkPropertiesChanged.
+            Row("the same address again while the retry waits", resolveOutlivesDrain = true, Then.DUPLICATE_DURING_BACKOFF, NEW),
+            Row("the resolve never ends", resolveOutlivesDrain = true, Then.NEVER_DRAINS, null),
         )
         val failures = rows.mapIndexedNotNull { index, row -> runRow(index, row)?.let { "${row.name}: $it" } }
         assertTrue(failures.joinToString("\n"), failures.isEmpty())
@@ -48,6 +52,7 @@ class MdnsRebindDrainResponderTest {
             runtimeHttpPort = 8888,
             acquireMulticastLock = { {} },
             discoveryId = { null },
+            recoveryBackoffMs = longArrayOf(0L, BACKOFF_MS, BACKOFF_MS),
             createDns = { address, name ->
                 object : MdnsSendRetryDns(address, name) {
                     // JmDNS's resolve wait ignores interrupts; hold this one as the real one holds a slow answer.
@@ -55,7 +60,7 @@ class MdnsRebindDrainResponderTest {
                         if (!type.startsWith(ADB)) return super.getServiceInfo(type, name, timeout)
                         resolving.countDown()
                         if (!row.resolveOutlivesDrain) return null
-                        val deadline = MonotonicDeadline(10_000)
+                        val deadline = MonotonicDeadline(30_000)
                         while (release.count > 0 && deadline.remainingMs() > 0) {
                             try { release.await(deadline.remainingMs(), TimeUnit.MILLISECONDS) } catch (_: InterruptedException) {}
                         }
@@ -86,11 +91,25 @@ class MdnsRebindDrainResponderTest {
                 Then.NOTHING -> Unit
                 Then.NEWER_ADDRESS -> topologyCallback(NEWER)
                 Then.NETWORK_LOST -> topologyCallback(null)
+                Then.DUPLICATE_DURING_BACKOFF -> {
+                    // The immediate retry has failed too and the next one is scheduled.
+                    if (!waitFor(10_000) { advertiser.health().liveness.recoveryAttempts >= 2 }) return "the first retry never failed"
+                    topologyCallback(NEW)
+                }
+                Then.NEVER_DRAINS -> {
+                    val exhausted = waitFor(25_000) { advertiser.health().liveness.state == MdnsLivenessState.EXHAUSTED }
+                    val health = advertiser.health()
+                    if (!exhausted) return "retries never ran out: ${health.liveness}"
+                    if (health.liveness.reasonCode != MdnsReasonCode.TEARDOWN_FAILED) return "exhausted for ${health.liveness.reasonCode}"
+                    val warning = mdnsHealthWarning(health)
+                    if (warning?.contains("automatic recovery stopped after 3 attempts") != true) return "the health warning was: $warning"
+                    if (mdnsHealthPresentation(health)?.code != "status-mdns-unresponsive") return "the typed status was ${mdnsHealthPresentation(health)}"
+                    return null
+                }
             }
             // The resolve ends on its own budget after the topology callback has returned; no event follows.
             release.countDown()
 
-            val bound = waitFor(8_000) { row.expected != null && advertiser.health().let { it.advertising && it.boundIp == row.expected } }
             if (row.expected == null) {
                 Thread.sleep(3_000)
                 val health = advertiser.health()
@@ -98,6 +117,7 @@ class MdnsRebindDrainResponderTest {
                 // on); what must not happen is the retry for the superseded address bringing the advertisement back.
                 return if (health.advertising || health.boundIp == NEW) "advertising on ${health.boundIp} after the network was lost" else null
             }
+            val bound = waitFor(8_000) { advertiser.health().let { it.advertising && it.boundIp == row.expected } }
             if (!bound) return "still bound to ${advertiser.health().boundIp}, advertising=${advertiser.health().advertising}"
             if (!hasAddress(row.expected, panel, row.expected)) return "bound to ${row.expected} but not heard there"
             return null
@@ -135,5 +155,6 @@ class MdnsRebindDrainResponderTest {
         val OLD = "127.${1 + RUN % 250}.${RUN / 250 % 250}.21"
         val NEW = "127.${1 + RUN % 250}.${RUN / 250 % 250}.22"
         val NEWER = "127.${1 + RUN % 250}.${RUN / 250 % 250}.23"
+        const val BACKOFF_MS = 1_500L
     }
 }
