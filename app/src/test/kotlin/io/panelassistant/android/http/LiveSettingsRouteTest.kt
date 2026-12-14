@@ -15,21 +15,21 @@ import io.ktor.server.testing.testApplication
 import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
 import io.panelassistant.android.Config
+import io.panelassistant.android.LiveSettingAuthority
 import io.panelassistant.android.LiveSettingRequestOutcome
-import io.panelassistant.android.PanelCommandDispatcher
 import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.SettingsRegistry
-import io.panelassistant.android.dispatchLiveSetting
 import io.panelassistant.android.haToken
 import io.panelassistant.android.haUrl
-import io.panelassistant.android.liveSettingValue
 import io.panelassistant.android.panelassistant.HaTimeSyncStatus
 import io.panelassistant.android.panelassistant.PanelAssistantHaReads
 import io.panelassistant.android.panelassistant.PanelAssistantReadException
 import io.panelassistant.android.panelassistant.PanelAssistantTimeSync
 import io.panelassistant.android.platform.HaTimePlatform
 import io.panelassistant.android.platform.HaTimeWrite
+import io.panelassistant.android.requestLiveSetting
 import io.panelassistant.android.setHaConnection
+import io.panelassistant.android.testsupport.PanelRuntimeRig
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
@@ -45,7 +45,7 @@ import kotlin.test.assertTrue
 
 /** Live settings: the Configure page follows the panel through the `config` family and sends each field as it is
  *  committed, through the production routes and the stub socket door. */
-class LiveSettingsRouteTest {
+internal class LiveSettingsRouteTest : PanelRuntimeRig() {
     @Test fun `a config subscription over the stub socket follows a setting changed through another door`() =
         withFullReadServer { config, fixture ->
             config.setHaConnection("http://ha.test", "private-test-token")
@@ -93,27 +93,28 @@ class LiveSettingsRouteTest {
 
     @Test fun `time sync defaults on and Configure opt-out survives a durable reload without reconnect`() =
         withRouteConfig { config, persistence, _, live ->
-            val server = timePreferenceServer(config, live)
-            fixtureSetField(server, "onReconfigure", { _: Set<String> -> live += "reconfigure" })
-            assertTrue(config.haTimeSyncEnabled)
-            testApplication {
-                application {
-                    paneldRoot({ emptySet() }, { false }, { "/setup" }) {
-                        route("/api/v1") { with(server) { installDirectConfigPostRoute { Capabilities() } } }
+            withTimePreferenceServer(config, live) { server ->
+                fixtureSetField(server, "onReconfigure", { _: Set<String> -> live += "reconfigure" })
+                assertTrue(config.haTimeSyncEnabled)
+                testApplication {
+                    application {
+                        paneldRoot({ emptySet() }, { false }, { "/setup" }) {
+                            route("/api/v1") { with(server) { installDirectConfigPostRoute { Capabilities() } } }
+                        }
                     }
+                    client.saveTimePreference(false)
+                    assertEquals(false, config.haTimeSyncEnabled)
+                    val reopenedWriter = java.util.concurrent.Executors.newSingleThreadExecutor()
+                    try {
+                        val reopened = io.panelassistant.android.Config(
+                            io.panelassistant.android.persistence.SqliteStatePreferences(persistence, reopenedWriter),
+                        )
+                        assertEquals(false, reopened.haTimeSyncEnabled)
+                    } finally {
+                        reopenedWriter.shutdownNow()
+                    }
+                    assertEquals(listOf("ha_time_sync"), live, "opt-out is live and must not rebuild the HA connection")
                 }
-                client.saveTimePreference(false)
-                assertEquals(false, config.haTimeSyncEnabled)
-                val reopenedWriter = java.util.concurrent.Executors.newSingleThreadExecutor()
-                try {
-                    val reopened = io.panelassistant.android.Config(
-                        io.panelassistant.android.persistence.SqliteStatePreferences(persistence, reopenedWriter),
-                    )
-                    assertEquals(false, reopened.haTimeSyncEnabled)
-                } finally {
-                    reopenedWriter.shutdownNow()
-                }
-                assertEquals(listOf("ha_time_sync"), live, "opt-out is live and must not rebuild the HA connection")
             }
         }
 
@@ -145,12 +146,14 @@ class LiveSettingsRouteTest {
             http.saveTimePreference(false)
             http.saveTimePreference(true)
             worker.answerTime()
-            assertEquals(1, worker.clockWrites, "a retired poll must not write after the toggle")
+            assertEquals(1, worker.clockWrites, "a retired poll must not set the clock after the toggle")
+            assertEquals(1, worker.zoneWrites, "a retired poll must not set the timezone after the toggle")
             assertFalse(HaTimeSyncStatus.snapshot().warning, "a retired poll must not publish after the toggle")
 
             worker.nextPoll()
             worker.answerTime()
             assertEquals(2, worker.clockWrites)
+            assertEquals(2, worker.zoneWrites)
             assertTrue(HaTimeSyncStatus.snapshot().warning)
         }
 
@@ -198,18 +201,23 @@ class LiveSettingsRouteTest {
             }
         }
 
-    private fun timePreferenceServer(config: Config, live: MutableList<String>): PaneldServer {
-        val spec = requireNotNull(SettingsRegistry.spec(SettingsRegistry.HA_TIME_SYNC_KEY))
-        val unsafe = sun.misc.Unsafe::class.java.getDeclaredField("theUnsafe").run {
-            isAccessible = true
-            get(null) as sun.misc.Unsafe
-        }
-        val commands = unsafe.allocateInstance(PanelCommandDispatcher::class.java) as PanelCommandDispatcher
-        fixtureSetField(commands, "config", config)
-        return routeServer(config) { key, value ->
-            dispatchLiveSetting(key, liveSettingValue(spec, value), config.getRaw(spec), commands)
-            live += key
-            LiveSettingRequestOutcome.APPLIED
+    private fun withTimePreferenceServer(config: Config, live: MutableList<String>, block: (PaneldServer) -> Unit) {
+        val authority = LiveSettingAuthority(SettingsRegistry.liveApplyKeys().toSet())
+        val runtime = rig(sharedConfig = config, onExternalSettingApplied = authority::discard)
+        try {
+            block(routeServer(config) { key, value ->
+                requestLiveSetting(
+                    authority,
+                    config,
+                    { runtime.commands },
+                    key,
+                    value,
+                    unlockKiosk = { error("Unexpected kiosk unlock") },
+                    refreshAutoSleep = { error("Unexpected auto-sleep refresh") },
+                ).also { if (it == LiveSettingRequestOutcome.APPLIED) live += key }
+            })
+        } finally {
+            runtime.close()
         }
     }
 
@@ -225,24 +233,25 @@ class LiveSettingsRouteTest {
     @OptIn(ExperimentalCoroutinesApi::class)
     private fun withTimeWorker(block: suspend (HttpClient, TimeWorker) -> Unit) =
         withRouteConfig { config, _, _, live ->
-            val server = timePreferenceServer(config, live)
-            testApplication {
-                application {
-                    paneldRoot({ emptySet() }, { false }, { "/setup" }) {
-                        route("/api/v1") { with(server) { installDirectConfigPostRoute { Capabilities() } } }
+            withTimePreferenceServer(config, live) { server ->
+                testApplication {
+                    application {
+                        paneldRoot({ emptySet() }, { false }, { "/setup" }) {
+                            route("/api/v1") { with(server) { installDirectConfigPostRoute { Capabilities() } } }
+                        }
                     }
-                }
-                val worker = TimeWorker()
-                val runtime = PanelAssistantTimeSync(worker, worker, { config.haTimeSyncEnabled }, worker::elapsed, log = {})
-                runtime.retire()
-                val job = worker.scope.backgroundScope.launch { runtime.run({ true }) { it() } }
-                worker.scope.runCurrent()
-                try {
-                    block(client, worker)
-                } finally {
-                    job.cancel()
-                    worker.scope.runCurrent()
+                    val worker = TimeWorker()
+                    val runtime = PanelAssistantTimeSync(worker, worker, { config.haTimeSyncEnabled }, worker::elapsed, log = {})
                     runtime.retire()
+                    val job = worker.scope.backgroundScope.launch { runtime.run({ true }) { it() } }
+                    worker.scope.runCurrent()
+                    try {
+                        block(client, worker)
+                    } finally {
+                        job.cancel()
+                        worker.scope.runCurrent()
+                        runtime.retire()
+                    }
                 }
             }
         }
@@ -255,6 +264,8 @@ class LiveSettingsRouteTest {
             private set
         var clockWrites = 0
             private set
+        var zoneWrites = 0
+            private set
 
         fun elapsed() = scope.testScheduler.currentTime
 
@@ -263,7 +274,7 @@ class LiveSettingsRouteTest {
             scope.runCurrent()
         }
 
-        fun answerTime() = reply(Result.success(JSONObject().put("epoch_ms", EPOCH + elapsed()).put("time_zone", "UTC")))
+        fun answerTime() = reply(Result.success(JSONObject().put("epoch_ms", EPOCH + elapsed()).put("time_zone", HA_ZONE)))
 
         fun refuseTime() = reply(Result.failure(PanelAssistantReadException("invalid_format")))
 
@@ -280,8 +291,14 @@ class LiveSettingsRouteTest {
 
         override fun currentTimeMs(): Long = EPOCH + elapsed() - 600_000
         override fun timeZone(): String = "UTC"
-        override fun supportsTimeZone(zone: String): Boolean = zone == "UTC"
-        override fun setTimeZone(zone: String, admit: () -> Boolean): HaTimeWrite = error("Timezone already matches")
+        override fun supportsTimeZone(zone: String): Boolean = zone == HA_ZONE
+
+        override fun setTimeZone(zone: String, admit: () -> Boolean): HaTimeWrite {
+            assertEquals(HA_ZONE, zone)
+            if (!admit()) return HaTimeWrite.SKIPPED
+            zoneWrites++
+            return HaTimeWrite.UNAVAILABLE
+        }
 
         override fun setTime(epochAtWrite: () -> Long?): HaTimeWrite {
             if (epochAtWrite() == null) return HaTimeWrite.SKIPPED
@@ -291,6 +308,7 @@ class LiveSettingsRouteTest {
 
         private companion object {
             const val EPOCH = 1_800_000_000_000L
+            const val HA_ZONE = "Europe/London"
         }
     }
 }

@@ -290,9 +290,8 @@ private fun sameBinding(config: Config, route: HaConnectionRoute): Boolean =
     HaConnectionRoutes.current(config).let { it.owner == route.owner && it.epoch == route.epoch }
 
 /** A durable account or route change retires clock authority before renderer/reconfigure callbacks run. */
-internal fun Config.isHaTimeBindingCurrent(binding: HaConnectionRoute?): Boolean = synchronizedTransaction {
+internal fun Config.isHaTimeBindingCurrent(binding: HaConnectionRoute?): Boolean =
     binding != null && HaConnectionRoutes.current(this) == binding
-}
 
 /**
  * The addresses Home Assistant may call the panel from: the session's connected peer, then every address the route
@@ -475,7 +474,7 @@ internal class ServiceHaLinks(
                 enabled = { config.haTimeSyncEnabled && !teardownBoundary.isStopping },
             ),
             timeSyncCurrent = {
-                config.synchronizedTransaction { config.isHaTimeBindingCurrent(timeBinding) } && !teardownBoundary.isStopping
+                config.isHaTimeBindingCurrent(timeBinding) && !teardownBoundary.isStopping
             },
             notifications = PanelNotificationRuntime,
             notificationAudio = PanelNotificationAudioSink { owner, url, critical, fresh, eligible ->

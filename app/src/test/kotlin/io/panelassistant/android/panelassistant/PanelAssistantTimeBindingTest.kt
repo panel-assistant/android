@@ -291,7 +291,7 @@ class PanelAssistantTimeBindingTest : PanelAssistantTransportOwnerFixtures() {
             ),
             timeSyncCurrent = {
                 admissionWait?.bindingCheckStarted()
-                config.synchronizedTransaction { config.isHaTimeBindingCurrent(learnedBinding) } && !teardownBoundary.isStopping
+                config.isHaTimeBindingCurrent(learnedBinding) && !teardownBoundary.isStopping
             },
             onConnection = { auth, hello, _ ->
                 bindAcceptedHello(config, auth.route, hello, onBinding = { learnedBinding = it }) { emptyList() }
