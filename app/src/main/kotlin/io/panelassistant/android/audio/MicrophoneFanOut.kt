@@ -134,7 +134,7 @@ internal const val MIC_SUSTAINED_AUDIO_FRAMES = 100
  * caller that next leases or resumes retries once the backoff window from [micOpenBackoffMs] has
  * elapsed, so a consumer that reacts to `Error` by resuming cannot spin the hardware. A read that
  * reports a dead object ([MIC_READ_DEAD_OBJECT]), or [MIC_MAX_CONSECUTIVE_READ_ERRORS] other failed
- * reads in a row, also ends the generation, and while any lease is held the source rebuilds the device
+ * reads in a row, also ends the generation. After that or a refused open, a held lease rebuilds the device
  * by itself on a timer, through the same backoff, until a generation reads audio again: an audio server
  * restart must never leave a held wake-word lease deaf. Any other failed read is logged and retried.
  *
@@ -199,6 +199,8 @@ class MicrophoneFanOut(
     /** Set when a generation failed in a way only a rebuild cures; cleared once a generation reads audio. */
     private var rebuildWanted = false
     private var pendingRebuild: AutoCloseable? = null
+    /** Names the one rebuild timer that may act; a cancelled or replaced timer's callback finds it moved on. */
+    private var rebuildTicket = 0L
     @Volatile private var rebuildCount = 0
 
     /** Counts successful opens; frames carry it so each lease can tell a new generation from the old. */
@@ -351,7 +353,9 @@ class MicrophoneFanOut(
             return
         }
         if (!device.open()) {
-            failCapture("microphone could not be opened")
+            // Rebuilt on the backoff timer like a failed read: a lease held through the refusal (the wake word,
+            // armed while another app had the microphone) takes no new lease that would start capture again.
+            failCapture("microphone could not be opened", rebuild = true)
             device.close()
             finishCapture()
             return
@@ -434,11 +438,15 @@ class MicrophoneFanOut(
             val backoff = micOpenBackoffMs(consecutiveFailures)
             nextOpenAllowedAtMs = backoffClockMs() + backoff
             if (rebuild) rebuildWanted = true
-            delayMs = if (rebuildWanted && !shuttingDown && leases.isNotEmpty() && pendingRebuild == null) backoff else null
+            delayMs = if (rebuildWanted && !shuttingDown && leases.isNotEmpty()) backoff else null
             if (delayMs != null) {
+                // The newest failure owns the retry and its backoff: a timer left from an earlier failure (a lease
+                // started capture again after its deadline, and that open failed too) is replaced, never kept.
+                cancelRebuildLocked()
+                val ticket = rebuildTicket
                 // Started under the lock for the same reason the capture thread is: a shutdown that has
                 // taken the lock after this point sees the handle and cancels it.
-                pendingRebuild = scheduler(delayMs, ::rebuild)
+                pendingRebuild = scheduler(delayMs) { rebuild(ticket) }
             }
             publishLocked()
         }
@@ -446,8 +454,11 @@ class MicrophoneFanOut(
     }
 
     /** The rebuild timer's task: start a fresh generation if anything still wants the microphone. */
-    private fun rebuild() {
+    private fun rebuild(ticket: Long) {
         synchronized(lock) {
+            // A callback already past its sleep when shutdown, the last release or a newer failure cancelled it.
+            if (ticket != rebuildTicket) return
+            rebuildTicket += 1
             pendingRebuild = null
             // A lease or resume may already have started a generation inside the backoff window.
             if (shuttingDown || leases.isEmpty() || !rebuildWanted || capturing) return
@@ -461,6 +472,7 @@ class MicrophoneFanOut(
 
     /** Caller must hold [lock]. */
     private fun cancelRebuildLocked() {
+        rebuildTicket += 1
         val pending = pendingRebuild ?: return
         pendingRebuild = null
         runCatching { pending.close() }
