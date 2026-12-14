@@ -37,9 +37,9 @@ internal object ConfirmedSelfInstaller {
     /**
      * What this session asks of the person at the panel. From Android 12 an app that declares
      * `UPDATE_PACKAGES_WITHOUT_USER_ACTION` may update itself with no prompt, whoever installed it. Android
-     * still asks when one of its other conditions fails (the install-unknown-apps permission is off,
-     * another installer owns the app's updates, the update targets an SDK Android now considers old, or
-     * the app updated itself silently moments before); the session then reports
+     * still asks when one of its other conditions fails (another installer owns the app's updates, the
+     * update targets an SDK Android now considers old, or the app updated itself silently moments before;
+     * this route is offered only while the install-unknown-apps permission is on); the session then reports
      * `STATUS_PENDING_USER_ACTION`, and [follow] shows the confirmation as before. Every other package is
      * always confirmed. Null before Android 12, which has no such setting.
      */
@@ -85,14 +85,16 @@ internal object ConfirmedSelfInstaller {
     }
 
     /**
-     * Follow one committed session to its end. A confirmation request is shown through [showConfirmation]
-     * and announced through [onAwaitingConfirmation] once; a session nobody confirms within [timeoutMs]
+     * Follow one committed session to its end. A confirmation request first calls [beforeConfirmation] (the
+     * caller lets state writes resume, since the answer may take minutes), is then shown through
+     * [showConfirmation] and announced through [onAwaitingConfirmation] once; a session nobody confirms within [timeoutMs]
      * ends as retryable. On success Android usually replaces this process before the report arrives.
      * A reported success counts only when [successConfirmed] sees the new version installed, so a report
      * that did not come from a finished install can never hold the caller's success-only state.
      */
     internal suspend fun follow(
         reports: ReceiveChannel<SessionReport>,
+        beforeConfirmation: () -> Unit,
         showConfirmation: (Intent?) -> Boolean,
         onAwaitingConfirmation: () -> Unit,
         successConfirmed: () -> Boolean,
@@ -109,6 +111,7 @@ internal object ConfirmedSelfInstaller {
                     step.outcome
                 }
                 is Step.Confirm -> {
+                    beforeConfirmation()
                     if (!showConfirmation(step.confirmation)) {
                         return@withTimeoutOrNull InstallOutcome.Retryable(
                             "update not confirmed: the panel could not show Android's install confirmation",
@@ -186,7 +189,7 @@ internal object ConfirmedSelfInstaller {
         apk: File,
         targetPackage: String,
         expectedVersionCode: Long,
-        submit: (() -> Unit) -> InstallOutcome.Failure?,
+        submission: AppInstaller.InstallSubmission,
         onAwaitingConfirmation: () -> Unit,
     ): InstallOutcome {
         val selfUpdate = targetPackage == context.packageName
@@ -233,7 +236,7 @@ internal object ConfirmedSelfInstaller {
                 val status = PendingIntent.getBroadcast(
                     context, sessionId, Intent(action).setPackage(context.packageName), flags,
                 )
-                submit {
+                submission.submit {
                     session.commit(status.intentSender)
                     committed = true
                 }?.let { refusal ->
@@ -243,6 +246,7 @@ internal object ConfirmedSelfInstaller {
             }
             val outcome = follow(
                 reports,
+                beforeConfirmation = submission::releaseBeforeConfirmation,
                 showConfirmation = { confirmation ->
                     confirmation != null && runCatching {
                         val target = confirmation.resolveActivityInfo(context.packageManager, 0)?.applicationInfo

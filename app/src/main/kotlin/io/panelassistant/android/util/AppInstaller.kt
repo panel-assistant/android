@@ -441,7 +441,7 @@ object AppInstaller {
                 )
             },
             beforeSubmit = { submissionRefusal?.invoke()?.also { deleteInput() } },
-        ) { submit ->
+        ) { submission ->
             if (route == InstallRoute.SU) {
                 val out = try {
                     // Stream the APK straight into `pm install -S <size>` — no intermediate /data/local/tmp copy
@@ -464,7 +464,7 @@ object AppInstaller {
 
             val outcome: InstallOutcome = if (route == InstallRoute.CONFIRMED) {
                 try {
-                    ConfirmedSelfInstaller.install(context, apk, info.pkg, info.versionCode, submit) {
+                    ConfirmedSelfInstaller.install(context, apk, info.pkg, info.versionCode, submission) {
                         InstallProgress.presentRunning(
                             "Tap Install on the panel to finish installing ${info.pkg}",
                             InstallPresentation("install-awaiting-confirmation", mapOf("component" to component)),
@@ -583,26 +583,49 @@ object AppInstaller {
         return quiesce()
     }
 
-    /** Privileged replacement holds state through success/process death. Android's confirmed route
-     * commits its session before asking for a tap, so only that submission holds the state lease. */
+    /**
+     * The state-write fence around one package submission. [submit] commits the session inside the fence,
+     * or says why it may not be submitted. [releaseBeforeConfirmation] lets state writes resume because
+     * Android is about to ask the person at the panel, who may take minutes to answer; it is the only way
+     * the fence ends before the install does.
+     */
+    internal interface InstallSubmission {
+        fun submit(commit: () -> Unit): InstallOutcome.Failure?
+        fun releaseBeforeConfirmation()
+    }
+
+    /**
+     * Replacing the app holds the state fence until the process is replaced, so no admitted write is still
+     * queued when Android stops it. It ends early only when the install fails (state stays this app's) or,
+     * on the confirmed route, when Android asks for a tap first. Android's confirmed route commits its
+     * session before it knows whether it will ask, so that route takes the fence at submission.
+     */
     internal suspend fun installWithStateQuiescence(
         route: InstallRoute,
         prepare: (() -> io.panelassistant.android.persistence.StateQuiescence?)?,
         onDeferred: () -> InstallOutcome.Failure,
         beforeSubmit: () -> InstallOutcome.Failure? = { null },
-        install: suspend ((() -> Unit) -> InstallOutcome.Failure?) -> InstallOutcome,
+        install: suspend (InstallSubmission) -> InstallOutcome,
     ): InstallOutcome {
         if (route == InstallRoute.CONFIRMED) {
-            return install { commit ->
-                val lease = if (prepare == null) null else prepare() ?: return@install onDeferred()
-                try {
-                    beforeSubmit() ?: run {
-                        commit()
-                        null
+            var lease: io.panelassistant.android.persistence.StateQuiescence? = null
+            var installSucceeded = false
+            try {
+                return install(object : InstallSubmission {
+                    override fun submit(commit: () -> Unit): InstallOutcome.Failure? {
+                        if (prepare != null) lease = prepare() ?: return onDeferred()
+                        return beforeSubmit() ?: run {
+                            commit()
+                            null
+                        }
                     }
-                } finally {
-                    lease?.close()
-                }
+
+                    override fun releaseBeforeConfirmation() {
+                        lease?.close()
+                    }
+                }).also { installSucceeded = it is InstallOutcome.Succeeded }
+            } finally {
+                finishSelfReplaceQuiescence(lease, installSucceeded)
             }
         }
         val lease = if (prepare == null) null else prepare() ?: return onDeferred()
@@ -610,7 +633,15 @@ object AppInstaller {
         try {
             // Snapshot/flush can outlive the hello that admitted them: re-read live authority.
             beforeSubmit()?.let { return it }
-            return install { commit -> commit(); null }.also {
+            return install(object : InstallSubmission {
+                override fun submit(commit: () -> Unit): InstallOutcome.Failure? {
+                    commit()
+                    return null
+                }
+
+                // A privileged install never asks the person at the panel.
+                override fun releaseBeforeConfirmation() = Unit
+            }).also {
                 installSucceeded = it is InstallOutcome.Succeeded
             }
         } finally {

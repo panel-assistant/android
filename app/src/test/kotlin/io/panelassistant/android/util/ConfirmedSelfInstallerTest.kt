@@ -22,6 +22,7 @@ class ConfirmedSelfInstallerTest {
                 SessionReport(PackageInstaller.STATUS_PENDING_USER_ACTION, null),
                 SessionReport(PackageInstaller.STATUS_SUCCESS, null),
             ),
+            beforeConfirmation = {},
             showConfirmation = { shown++; true },
             onAwaitingConfirmation = { announced++ },
             successConfirmed = { true },
@@ -37,6 +38,7 @@ class ConfirmedSelfInstallerTest {
                 SessionReport(PackageInstaller.STATUS_PENDING_USER_ACTION, null),
                 SessionReport(PackageInstaller.STATUS_FAILURE_ABORTED, "user"),
             ),
+            beforeConfirmation = {},
             showConfirmation = { true },
             onAwaitingConfirmation = {},
             successConfirmed = { true },
@@ -52,6 +54,7 @@ class ConfirmedSelfInstallerTest {
         var announced = false
         val outcome = ConfirmedSelfInstaller.follow(
             reports(SessionReport(PackageInstaller.STATUS_PENDING_USER_ACTION, null)),
+            beforeConfirmation = {},
             showConfirmation = { false },
             onAwaitingConfirmation = { announced = true },
             successConfirmed = { true },
@@ -63,6 +66,7 @@ class ConfirmedSelfInstallerTest {
     @Test fun nobodyTappingEndsAsRetryableAfterTheTimeout() = runTest {
         val outcome = ConfirmedSelfInstaller.follow(
             reports(SessionReport(PackageInstaller.STATUS_PENDING_USER_ACTION, null)),
+            beforeConfirmation = {},
             showConfirmation = { true },
             onAwaitingConfirmation = {},
             successConfirmed = { true },
@@ -93,6 +97,7 @@ class ConfirmedSelfInstallerTest {
         // holding its success-only state.
         val outcome = ConfirmedSelfInstaller.follow(
             reports(SessionReport(PackageInstaller.STATUS_SUCCESS, null)),
+            beforeConfirmation = {},
             showConfirmation = { true },
             onAwaitingConfirmation = {},
             successConfirmed = { false },
@@ -107,6 +112,7 @@ class ConfirmedSelfInstallerTest {
         // The installed-version lookup can throw (package manager unavailable); that is not proof of success.
         val outcome = ConfirmedSelfInstaller.follow(
             reports(SessionReport(PackageInstaller.STATUS_SUCCESS, null)),
+            beforeConfirmation = {},
             showConfirmation = { true },
             onAwaitingConfirmation = {},
             successConfirmed = { throw IllegalStateException("package lookup failed") },

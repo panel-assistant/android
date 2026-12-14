@@ -26,14 +26,15 @@ class SelfInstallQuiescenceTest {
         Fixture().use { fixture ->
             val reports = Channel<SessionReport>(Channel.UNLIMITED)
             val awaitingTap = CountDownLatch(1)
-            val installing = fixture.install(AppInstaller.InstallRoute.CONFIRMED) { submit ->
-                submit {
+            val installing = fixture.install(AppInstaller.InstallRoute.CONFIRMED) { submission ->
+                submission.submit {
                     fixture.installEntered.countDown()
                     assertTrue(fixture.finishInstall.await(5, TimeUnit.SECONDS))
                     reports.trySend(SessionReport(PackageInstaller.STATUS_PENDING_USER_ACTION, null))
                 }?.let { return@install it }
                 ConfirmedSelfInstaller.follow(
                     reports,
+                    beforeConfirmation = submission::releaseBeforeConfirmation,
                     showConfirmation = { true },
                     onAwaitingConfirmation = { awaitingTap.countDown() },
                     successConfirmed = { true },
@@ -54,6 +55,101 @@ class SelfInstallQuiescenceTest {
                 fixture.assertDurable()
             } finally {
                 reports.close()
+            }
+        }
+    }
+
+    /** Android replaces the app straight after an update it does not ask about: no admitted write may still be queued. */
+    @Test fun confirmedSessionAndroidDoesNotAskAboutKeepsTheWriteFenceUntilProcessReplacement() {
+        Fixture().use { fixture ->
+            val reports = Channel<SessionReport>(Channel.UNLIMITED)
+            val installing = fixture.install(AppInstaller.InstallRoute.CONFIRMED) { submission ->
+                submission.submit { fixture.installEntered.countDown() }?.let { return@install it }
+                ConfirmedSelfInstaller.follow(
+                    reports,
+                    beforeConfirmation = submission::releaseBeforeConfirmation,
+                    showConfirmation = { true },
+                    onAwaitingConfirmation = {},
+                    successConfirmed = { true },
+                    timeoutMs = 10_000,
+                )
+            }
+            try {
+                assertTrue(fixture.installEntered.await(5, TimeUnit.SECONDS))
+                val writing = fixture.saveConfig()
+                assertBlocked(writing)
+                reports.trySend(SessionReport(PackageInstaller.STATUS_SUCCESS, null))
+                assertEquals(InstallOutcome.Succeeded, awaitCompletion(installing))
+                assertBlocked(writing)
+                fixture.lease?.close() // what process replacement does
+                assertTrue(awaitCompletion(writing))
+            } finally {
+                reports.close()
+            }
+        }
+    }
+
+    /** Every end of a confirmed session that leaves this app running gives state writes back. */
+    @Test fun confirmedSessionEndsTheWriteFenceWheneverTheAppKeepsRunning() {
+        class Ending(
+            val name: String,
+            val timeoutMs: Long = 10_000,
+            val showConfirmation: Boolean = true,
+            val successConfirmed: Boolean = true,
+            val throwAfterCommit: Boolean = false,
+            val end: (Channel<SessionReport>) -> Unit = {},
+        )
+        val endings = listOf(
+            Ending("refused without asking") {
+                it.trySend(SessionReport(PackageInstaller.STATUS_FAILURE_INCOMPATIBLE, "INSTALL_FAILED_UPDATE_INCOMPATIBLE"))
+            },
+            Ending("cancelled or refused by a verifier") {
+                it.trySend(SessionReport(PackageInstaller.STATUS_FAILURE_ABORTED, null))
+            },
+            Ending("success reported but not installed", successConfirmed = false) {
+                it.trySend(SessionReport(PackageInstaller.STATUS_SUCCESS, null))
+            },
+            Ending("installer stopped reporting") { it.close() },
+            Ending("no report in time", timeoutMs = 1_000),
+            Ending("confirmation could not be shown", showConfirmation = false) {
+                it.trySend(SessionReport(PackageInstaller.STATUS_PENDING_USER_ACTION, null))
+            },
+            Ending("failed after commit", throwAfterCommit = true),
+        )
+        for (ending in endings) {
+            Fixture().use { fixture ->
+                val reports = Channel<SessionReport>(Channel.UNLIMITED)
+                val ended = CountDownLatch(1)
+                val installing = fixture.install(AppInstaller.InstallRoute.CONFIRMED) { submission ->
+                    submission.submit { fixture.installEntered.countDown() }?.let { return@install it }
+                    if (ending.throwAfterCommit) {
+                        assertTrue(ended.await(5, TimeUnit.SECONDS))
+                        throw IllegalStateException("session lost")
+                    }
+                    ConfirmedSelfInstaller.follow(
+                        reports,
+                        beforeConfirmation = submission::releaseBeforeConfirmation,
+                        showConfirmation = { ending.showConfirmation },
+                        onAwaitingConfirmation = {},
+                        successConfirmed = { ending.successConfirmed },
+                        timeoutMs = ending.timeoutMs,
+                    )
+                }
+                try {
+                    assertTrue(ending.name, fixture.installEntered.await(5, TimeUnit.SECONDS))
+                    val writing = fixture.saveConfig()
+                    assertBlocked(writing)
+                    ending.end(reports)
+                    ended.countDown()
+                    val outcome = runCatching { awaitCompletion(installing) }.getOrNull()
+                    if (!ending.throwAfterCommit) {
+                        assertTrue("${ending.name}: $outcome", outcome is InstallOutcome.Failure)
+                    }
+                    assertTrue("${ending.name}: the write must complete", awaitCompletion(writing, 2))
+                    fixture.assertDurable()
+                } finally {
+                    reports.close()
+                }
             }
         }
     }
@@ -95,8 +191,8 @@ class SelfInstallQuiescenceTest {
             route = AppInstaller.InstallRoute.CONFIRMED,
             prepare = { null },
             onDeferred = { refusal },
-        ) { submit ->
-            submit { submitted = true } ?: InstallOutcome.Succeeded
+        ) { submission ->
+            submission.submit { submitted = true } ?: InstallOutcome.Succeeded
         }
         assertEquals(refusal, outcome)
         assertFalse(submitted)
@@ -130,7 +226,7 @@ class SelfInstallQuiescenceTest {
 
         fun install(
             route: AppInstaller.InstallRoute,
-            install: suspend ((() -> Unit) -> InstallOutcome.Failure?) -> InstallOutcome,
+            install: suspend (AppInstaller.InstallSubmission) -> InstallOutcome,
         ): Future<InstallOutcome> = callers.submit<InstallOutcome> {
             runBlocking {
                 AppInstaller.installWithStateQuiescence(

@@ -60,6 +60,7 @@ class ConfirmedSelfInstallerInstrumentedTest {
             first = attempt()
         }
         assertEquals("Android asked the panel to confirm the app's own update", 0, first.asked)
+        assertEquals("an update Android does not ask about must keep the state fence", 0, first.released)
         val outcome = first.outcome
         assertTrue(
             "the candidate should reach Android's install step and be refused there: $outcome",
@@ -69,10 +70,11 @@ class ConfirmedSelfInstallerInstrumentedTest {
         // Android asks for this one; the session must show its confirmation and announce it once.
         val second = attempt(timeoutMs = CONFIRMATION_WAIT_MS)
         assertEquals("the confirmation fallback should announce itself once", 1, second.asked)
+        assertTrue("state writes must resume before Android's confirmation is shown", second.releasedBeforeAsking)
         assertEquals("nobody confirmed, so the install is still waiting", null, second.outcome)
     }
 
-    private class Attempt(val asked: Int, val outcome: InstallOutcome?)
+    private class Attempt(val asked: Int, val released: Int, val releasedBeforeAsking: Boolean, val outcome: InstallOutcome?)
 
     /**
      * One install of the candidate. It stops once Android asks (nobody here taps Install), and a null
@@ -80,12 +82,25 @@ class ConfirmedSelfInstallerInstrumentedTest {
      */
     private fun attempt(timeoutMs: Long = INSTALL_TIMEOUT_MS): Attempt {
         val asked = AtomicInteger()
+        val released = AtomicInteger()
+        var releasedBeforeAsking = false
+        val submission = object : AppInstaller.InstallSubmission {
+            override fun submit(commit: () -> Unit): InstallOutcome.Failure? {
+                commit()
+                return null
+            }
+
+            override fun releaseBeforeConfirmation() {
+                released.incrementAndGet()
+            }
+        }
         val outcome = runBlocking {
             val install = async(Dispatchers.Default) {
                 ConfirmedSelfInstaller.install(
-                    context, candidate, context.packageName, 1L,
-                    submit = { commit -> commit(); null },
-                ) { asked.incrementAndGet() }
+                    context, candidate, context.packageName, 1L, submission,
+                ) {
+                    if (asked.incrementAndGet() == 1) releasedBeforeAsking = released.get() > 0
+                }
             }
             val deadline = SystemClock.elapsedRealtime() + timeoutMs
             while (!install.isCompleted && asked.get() == 0 && SystemClock.elapsedRealtime() < deadline) delay(100)
@@ -100,7 +115,7 @@ class ConfirmedSelfInstallerInstrumentedTest {
         }
         // A shown confirmation outlives its abandoned session; put the launcher back for the next attempt.
         if (asked.get() > 0) instrumentation.uiAutomation.executeShellCommand("input keyevent KEYCODE_HOME").close()
-        return Attempt(asked.get(), outcome)
+        return Attempt(asked.get(), released.get(), releasedBeforeAsking, outcome)
     }
 
     private companion object {
