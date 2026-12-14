@@ -7,7 +7,11 @@ internal class LogNoise(private val render: (LogCaptureRecord) -> String) {
 
     fun accept(line: String, record: LogCaptureRecord?, rules: Set<String>): List<String> {
         if (record == null) return listOf(line)
-        val known = if ("selinux-permissive" in rules && isPermissiveAudit(record)) "selinux-permissive" else null
+        val known = when {
+            "selinux-permissive" in rules && isPermissiveAudit(record) -> "selinux-permissive"
+            isCodecBufferPoolStatistics(record) -> CODEC_BUFFER_POOL
+            else -> null
+        }
         val key = known ?: if (record.priority >= 5) repeatKey(record) else return listOf(line)
         val output = mutableListOf<String>()
         var count = counts[key]
@@ -48,6 +52,11 @@ internal class LogNoise(private val render: (LogCaptureRecord) -> String) {
             // Keep normalized audit keys distinct from literal messages with an empty stamp.
             return "audit\u0000$prefix${stamp.groupValues[1]}${record.message.substring(stamp.range.last + 1)}"
         }
+
+        // Codec2 prints these counters every few seconds while decoding video.
+        private const val CODEC_BUFFER_POOL = "codec2-bufferpool"
+        private fun isCodecBufferPoolStatistics(record: LogCaptureRecord): Boolean =
+            record.priority <= 3 && record.tag == "BufferPoolAccessor2.0" && record.message.startsWith("bufferpool2 ")
 
         private fun isPermissiveAudit(record: LogCaptureRecord): Boolean =
             record.priority < 6 && record.message.startsWith("type=1400 audit(") &&
