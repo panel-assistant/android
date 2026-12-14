@@ -122,6 +122,18 @@ class PowerSafetyScreenTimeoutSleepTest {
         assertReportsTheShortTimeout("refused retry")
     }
 
+    @Test fun aWakeWhoseRestoreAndPulseBothFailStillReportsTheShortTimeout() {
+        screen.sleep()
+        power.canWrite = false
+        power.canWriteSecure = false
+
+        // Android stays asleep: the explicit wake fails after its restore did, so the off keeps its intent and route.
+        assertFalse(screen.wake())
+        assertTrue("precondition: the off still holds", screen.isIntendedOff())
+        assertEquals("precondition: the failed restore kept its record", Int.MAX_VALUE, displaced.displacedMs)
+        assertReportsTheShortTimeout("failed wake")
+    }
+
     @Test fun aDeviceAdminFallbackAfterAFailedRestoreReportsTheShortTimeout() {
         screen.sleep()
         power.canWrite = false
