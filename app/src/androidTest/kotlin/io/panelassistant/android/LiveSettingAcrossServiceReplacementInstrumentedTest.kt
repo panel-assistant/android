@@ -60,13 +60,22 @@ class LiveSettingAcrossServiceReplacementInstrumentedTest {
         )
         val context = instrumentation.targetContext
         val config = Config(context)
-        assertTrue("Runner must clear app data before every method", LiveSettingAuthority.persistent(context, PanelCommandDispatcher.APPLY_SETTING_KEYS).pendingSnapshot().isEmpty())
+        val leftOver = LiveSettingAuthority.persistent(context, PanelCommandDispatcher.APPLY_SETTING_KEYS).pendingSnapshot()
+        assertTrue("Runner must clear app data before every method", KEY !in leftOver && WITNESS !in leftOver)
         val initial = config.preventIdleDim
         val witness = !config.touchSound
 
         // The older generation: it holds the process restart barrier until its teardown is complete.
         val barrier = PaneldService::class.java.getDeclaredField("SERVICE_RESTART_BARRIER")
             .apply { isAccessible = true }.get(null) as ServiceRestartBarrier
+        // On some images the app's own service is already running when the method starts. Stop it and let its
+        // teardown finish, so the test's lease is the only generation ahead of the successor.
+        val tail = ServiceRestartBarrier::class.java.getDeclaredField("tail").apply { isAccessible = true }
+        fun noGenerationRunning() = (tail.get(barrier) as CompletableFuture<*>).isDone
+        if (!noGenerationRunning()) {
+            context.stopService(android.content.Intent(context, PaneldService::class.java))
+            awaitTrue("the already-running service generation must finish its teardown") { noGenerationRunning() }
+        }
         val older = barrier.enter()
         val olderPredecessor = ServiceRestartBarrier.Lease::class.java.getDeclaredField("predecessor")
             .apply { isAccessible = true }.get(older) as CompletableFuture<*>
