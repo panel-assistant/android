@@ -71,7 +71,8 @@ class MdnsRebindDrainResponderTest {
         try {
             topologyCallback(OLD)
             if (!hasAddress(OLD, panel, OLD)) return "the first advertisement never appeared"
-            adbd.registerService(ServiceInfo.create(ADB_TYPE, "adb-REBIND$RUN$index", 5555, ""))
+            // A collision-renamed name is never learned as a serial, so the process-wide holder stays untouched.
+            adbd.registerService(ServiceInfo.create(ADB_TYPE, "adb-REBIND$RUN$index (2)", 5555, ""))
             // A query on the link makes the adbd answer, as another device's browse does on a panel's LAN.
             val heard = JmDNS.create(InetAddress.getByName(OLD), "rebind-drain-query-$index").use { query ->
                 val deadline = MonotonicDeadline(10_000)

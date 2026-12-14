@@ -215,7 +215,7 @@ class MdnsAdvertiser(
                     // bounded recovery circuit once the old work (a resolve, at most RESOLVE_MS) has drained.
                     liveness.observeTerminalFailure(
                         monotonicMs(), "responder teardown did not drain", MdnsReasonCode.TEARDOWN_FAILED,
-                    )?.let { submitRecovery(jmdns, "responder teardown did not drain", it, expectedEpoch, lanIp) }
+                    )?.let { submitRecovery(jmdns, "responder teardown did not drain", it) }
                     return@start false
                 }
             }
