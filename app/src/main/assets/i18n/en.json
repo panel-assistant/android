@@ -20318,8 +20318,8 @@
       "hardMaxChars": 44
     },
     "install.display.description": {
-      "text": "Match a Home Assistant dashboard's size to a desktop browser. Density scales the whole layout (lower dpi = more fits); text size scales WebView text. Panel firmware often ships these mismatched to the physical screen. Applies live, persists across reboot; needs supported privileged panel access.",
-      "sourceHash": "fb8d1b6511f384a1c658fdca81d2aefbe95743ce50dfa3f007fc71827a76824f",
+      "text": "Experimental / R&D — the right values aren't dialled in yet; experiment at your own pace. Match a Home Assistant dashboard's size to a desktop browser. Density scales the whole layout (lower dpi = more fits); text size scales WebView text. Panel firmware often ships these mismatched to the physical screen. Applies live, persists across reboot; needs supported privileged panel access.",
+      "sourceHash": "5e97348c3ea77a0f8b232346421555ca377c5c4fc7b4f5dd286e938d87462a9b",
       "surface": "install",
       "context": "Static panel administration interface copy.",
       "risk": "ordinary",
@@ -22311,8 +22311,8 @@
       "hardMaxChars": 316
     },
     "install.radio.thread_planned": {
-      "text": "Thread NCP flashing is planned — not yet available.",
-      "sourceHash": "39d66ed5c156f317575df87a9511bc13f94065cb9d6be6fae81eab4c25768ce3",
+      "text": "Thread NCP flashing is planned (experimental) — not yet available.",
+      "sourceHash": "7891edb2cba374dfaf02489aff727159d6ab084079c75383abaccf4b0cad8192",
       "surface": "install",
       "context": "Static panel administration interface copy.",
       "risk": "ordinary",
@@ -33470,7 +33470,7 @@
       "text": "Root-only casual-use lock. Hides Android system bars and returns to the selected dashboard within about 3 seconds when another app or Recents opens. It does not hide Home Assistant navigation.\n\nRelease it:\n\n- here, or from Home Assistant\n- through adb\n- with 7 rapid top-left taps\n- during the 60-second unlocked window after reboot",
       "sourceHash": "a5aea4a70feac20a926a91470d535b063611aec3d0053a9ffeb139dacab4e8f7",
       "surface": "settings",
-      "context": "Configure > Behaviour > Lock Android to dashboard: supporting help for the kiosk_lock setting.",
+      "context": "Configure > Behaviour > Lock Android to dashboard (experimental): supporting help for the kiosk_lock setting.",
       "risk": "ordinary",
       "siblings": [
         "settings.kiosk_lock.label"
@@ -33488,8 +33488,8 @@
       "hardMaxChars": 585
     },
     "settings.kiosk_lock.label": {
-      "text": "Lock Android to dashboard",
-      "sourceHash": "877477aa46c733a7f8b70c25b1fd6d5e9d2aa0fede3b55aa82fa4911492aeb8d",
+      "text": "Lock Android to dashboard (experimental)",
+      "sourceHash": "d8de0e2c0913e951dbe60ae09b03614c48b5b8a495c69ca0c45fa2798de27c63",
       "surface": "settings",
       "context": "Configure > Behaviour: label for the kiosk_lock setting.",
       "risk": "ordinary",
