@@ -425,12 +425,18 @@ else:
                             ('ADBRECOVERYENSURE /proc/self/exe', 'ERR\n')):
                         s.sendall((command_text + '\n').encode())
                         assert line(s, 256) == expected, 'ordinary ENSURE argument control failed: ' + command_text
-                # Recovery verbs terminate their main connection, including a refused request.
+                # Recovery verbs terminate their main connection, including a refused request. Without
+                # recovery custody STATUS names the check that refused it (one fixed word); the rest refuse.
                 for command_text in ('ARM ' + 'a'*64, 'BEAT ' + 'a'*64, 'RECOVER', 'STATUS', 'SHELL 1 0'):
                     with socket.socket(socket.AF_UNIX) as s:
                         s.settimeout(ENSURE_TIMEOUT); s.connect('\0' + sock + '-ordinary-' + NEW[0])
                         s.sendall((command_text + '\n').encode())
-                        assert line(s, 256) == 'ERR\n', 'ordinary admin-endpoint control failed: ' + command_text
+                        answer = line(s, 256)
+                        if command_text == 'STATUS':
+                            assert re.fullmatch(r'UNAVAILABLE [a-z_]+\n', answer), \
+                                'ordinary admin-endpoint STATUS failed: ' + repr(answer)
+                        else:
+                            assert answer == 'ERR\n', 'ordinary admin-endpoint control failed: ' + command_text
                         assert s.recv(1) == b'', 'refused recovery request did not close its connection: ' + command_text
                 try: peer, _ = recovery_probe.accept()
                 except BlockingIOError: pass
