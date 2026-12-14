@@ -2,6 +2,12 @@
 
 The full notes for every release and pre-release, from 1.0.0 on, are on [panel-assistant.io](https://panel-assistant.io/go/release-notes). Each section here is a short summary with a link to them; earlier sections are the full notes as they were released.
 
+## v1.0.9 - 2026-12-14
+
+Fixes for problems owners reported with 1.0.8: Zigbee pairing on NSPanel Pro, the entity list when Home Assistant cannot list its states, a panel that kept going back to its home page while in use, ADB recovery on Magisk-rooted panels and WebView updates on panels whose root helper predates 1.0. It also brings updated support for the Shelly Wall Display X2i and the Meta Portal family, now including Portal Go and Portal+ (2nd gen).
+
+[Full release notes](https://panel-assistant.io/go/release-notes?v=1.0.9&component=panel-app)
+
 ## v1.0.8 - 2026-12-11
 
 This update gives the network wait screen a way to Android's network settings, cuts false wake words after an Assist turn, fixes Zigbee joins on stock 4.x Sonoff firmware, stops brightness changes flickering, and makes Auto sleep ask Home Assistant less often. Pairs with Panel Assistant 1.0.8, which offers each panel the update.
