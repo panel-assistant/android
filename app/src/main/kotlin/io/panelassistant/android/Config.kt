@@ -1127,6 +1127,8 @@ class Config private constructor(
     /** Built-in renderer: dashboard page zoom %. 100 matches the HA Companion's default sizing (which
      *  scales the page by device density), so a switched-over panel keeps its layout. */
     val dashboardZoom: Int get() = intPrefInRange("dashboard_zoom")
+    /** The owner set a zoom, which every default yields to. */
+    val dashboardZoomStored: Boolean get() = prefs.contains("dashboard_zoom")
     fun setDashboardZoom(pct: Int) { edit { putInt("dashboard_zoom", pct) } }
 
     /** Exact owner-scoped filter state for full backup and local config revisions. Derived SQLite
@@ -1434,6 +1436,12 @@ class Config private constructor(
         profile = p
     }
 
+    /** The service's attach: also publishes the profile's zoom default to the dashboard Activity's Config. */
+    fun attachServiceProfile(p: DeviceProfile) {
+        attachProfile(p)
+        ServiceProfileZoom.publish(p.settingDefaults["dashboard_zoom"]?.toIntOrNull())
+    }
+
     private fun profileStateSuffix(profile: DeviceProfile): String =
         "${sanitizeProfileIdentity(profile.id)}.${sanitizeProfileIdentity(profile.revision)}"
 
@@ -1601,6 +1609,9 @@ class Config private constructor(
                 ?: profile?.microphoneCapture?.source?.takeIf { it in spec.options } ?: spec.default
             "auto_brightness_minimum_percent", "auto_brightness_maximum_percent" ->
                 profileBrightnessDefault(spec, declared)
+            // The dashboard Activity's own Config has no profile; it takes the one the service published.
+            "dashboard_zoom" -> declared ?: ServiceProfileZoom.declared?.takeIf { profile == null }?.toString()
+                ?: spec.default
             else -> declared ?: spec.default
         }
     }
