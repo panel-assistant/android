@@ -269,14 +269,31 @@ class ScreenController(
     fun isIntendedOff(): Boolean = intendedOff
 
     /** What the screen-timeout sleep this controller currently holds displaced, or null while it holds
-     *  none. A record left by a failed restore is not configured state, whether the panel is awake or
-     *  a later off fell back to another route: the live values are then what the panel runs. */
-    fun heldSleepRecord(): DisplacedScreenTimeout? =
-        displacedTimeout.takeIf { intendedOff && (appliedOffRoute == ScreenOff.SCREEN_TIMEOUT || timeoutSleepPending) }
+     *  none: from just before the short timeout is written until the attempt to restore it has ended, whatever
+     *  the screen intent and route say meanwhile. A record left by a failed restore is not configured state,
+     *  whether the panel is awake or a later off fell back to another route: the live values are then what
+     *  the panel runs. */
+    fun heldSleepRecord(): DisplacedScreenTimeout? = displacedTimeout.takeIf { timeoutDisplaced }
 
-    /** True from the short timeout's write until [restoreDisplacedTimeout]: Android's Settings observer can read the
-     *  setting while [sleepByTimeout] still waits for the sleep, before [appliedOffRoute] names the route. */
-    @Volatile private var timeoutSleepPending = false
+    /** [read] the held record and the live settings as one observation: retried when a displacement began or
+     *  ended during it, so a record read before the short write never pairs with the short value after it. */
+    fun <T> readWithHeldSleepRecord(read: (DisplacedScreenTimeout?) -> T): T {
+        while (true) {
+            val changes = displacementChanges
+            val value = read(heldSleepRecord())
+            if (displacementChanges == changes) return value
+        }
+    }
+
+    @Volatile private var timeoutDisplaced = false
+    @Volatile private var displacementChanges = 0L
+
+    /** Under this monitor. */
+    private fun setTimeoutDisplaced(displaced: Boolean) {
+        if (timeoutDisplaced == displaced) return
+        timeoutDisplaced = displaced
+        displacementChanges++
+    }
 
     /** Keep the held/live timeout choice and its write atomic with sleep and wake restoration. */
     @Synchronized
@@ -967,7 +984,7 @@ class ScreenController(
         }
         val touchesBefore = touchCount()
         BuiltinDashboard.releaseKeepScreenOn(true)
-        timeoutSleepPending = true
+        setTimeoutDisplaced(true)
         val outcome = if (!power.setScreenOffTimeoutMs(SLEEP_TIMEOUT_MS)) {
             "the short screen timeout could not be written"
         } else {
@@ -1003,7 +1020,6 @@ class ScreenController(
     /** Put back the timeout the screen-timeout route displaced and let the renderer hold the screen
      *  on again. A failed write keeps the record, so the next wake or start tries again. */
     private fun restoreDisplacedTimeout() {
-        timeoutSleepPending = false
         BuiltinDashboard.releaseKeepScreenOn(false)
         val stayOn = displacedTimeout.displacedStayOnMask
         if (stayOn > 0) {
@@ -1011,9 +1027,12 @@ class ScreenController(
             else Log.w(TAG, "could not restore $STAY_ON_SETTING ($stayOn); will retry on the next wake")
         }
         val displaced = displacedTimeout.displacedMs
-        if (displaced <= 0) return
-        if (power.setScreenOffTimeoutMs(displaced)) displacedTimeout.displacedMs = -1
-        else Log.w(TAG, "could not restore the screen timeout ($displaced ms); will retry on the next wake")
+        if (displaced > 0) {
+            if (power.setScreenOffTimeoutMs(displaced)) displacedTimeout.displacedMs = -1
+            else Log.w(TAG, "could not restore the screen timeout ($displaced ms); will retry on the next wake")
+        }
+        // Only now: until the restore attempt has ended, the live setting can still be the short one.
+        setTimeoutDisplaced(false)
     }
 
     /** Best-effort wake injection; the caller's wakelock pulse is the actual guarantee. */
