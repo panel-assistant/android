@@ -10,10 +10,12 @@ import io.panelassistant.android.util.GuardDbMaintenanceProtocol
 import io.panelassistant.android.util.GuardDbMaintenanceTransport
 import io.panelassistant.android.util.GuardDbProcessAdmission
 import io.panelassistant.android.util.GuardDbSentinelLoad
+import io.panelassistant.android.util.GuardDbSentinelStore
 import io.panelassistant.android.util.GuardDbTerminalRetirement
 import io.panelassistant.android.util.GuardDbTerminalRetirementLoad
 import io.panelassistant.android.util.GuardDbTerminalRetirementState
 import io.panelassistant.android.util.GuardDbTerminalRetirementStore
+import io.panelassistant.android.util.GuardDbWriteCut
 import io.panelassistant.android.util.InstallProgress
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -513,6 +515,76 @@ class GuardDbTerminalRetirementRoutesTest {
         assertTrue(fixture.transport.longCommands.isEmpty())
     }
 
+    @Test fun `a retirement record write cut by a process kill never fences the panel or its retry`() {
+        data class Row(val name: String, val mode: String, val bytes: Int, val intentCommitted: Boolean)
+        val rows = listOf(
+            Row("first intent, killed before any bytes", "retirement-intent", bytes = 0, intentCommitted = false),
+            Row("first intent, killed after a short write", "retirement-intent", bytes = 64, intentCommitted = false),
+            Row("completion, killed after a short write", "retirement-complete", bytes = 64, intentCommitted = true),
+        )
+        rows.forEachIndexed { index, row ->
+            val directory = temporary.newFolder("cut-$index")
+            val fixture = fixture(directory = directory)
+            if (row.intentCommitted) assertTrue(row.name, fixture.store.writeIntent(fixture.intent))
+            GuardDbWriteCut.run(temporary.root, directory, row.mode, row.bytes)
+            try {
+                // The next process: admission primed from fresh stores over the same directory, as
+                // Application.attachBaseContext does. Only a committed intent fences ordinary mutations.
+                reopen(directory)
+                assertEquals(row.name, !row.intentCommitted, GuardDbProcessAdmission.ordinaryMutationsAllowed())
+
+                testApplication {
+                    install(fixture)
+                    if (row.intentCommitted) {
+                        fixture.transport.statusReply = fixture.emptyStatus
+                    } else {
+                        assertEquals(row.name, HttpStatusCode.Accepted, postRetirement(fixture.body, DIRECT_PEER).status)
+                        assertTrue(row.name, fixture.broker.approve(fixture.broker.pending().single().id))
+                    }
+                    assertEquals(row.name, HttpStatusCode.OK, postRetirement(fixture.body, DIRECT_PEER).status)
+                }
+                assertEquals(
+                    row.name,
+                    GuardDbTerminalRetirementState.COMPLETE,
+                    (fixture.store.load() as GuardDbTerminalRetirementLoad.Valid).retirement.state,
+                )
+                assertEquals(row.name, if (row.intentCommitted) 0 else 1, fixture.transport.longCommands.size)
+                assertTrue(row.name, GuardDbProcessAdmission.ordinaryMutationsAllowed())
+            } finally {
+                GuardDbProcessAdmission.update(GuardDbSentinelLoad.Absent)
+                GuardDbProcessAdmission.updateTerminalRetirement(GuardDbTerminalRetirementLoad.Absent)
+            }
+        }
+    }
+
+    @Test fun `a torn pending write beside a corrupt committed record still fences and refuses`() = testApplication {
+        val directory = temporary.newFolder("corrupt-record")
+        File(directory, "guard-db-terminal-retirement.v1").writeText("corrupt\n")
+        File(directory, ".guard-db-terminal-retirement.v1.pending").writeText("malformed\n")
+        val fixture = fixture(directory = directory)
+        try {
+            reopen(directory)
+            assertFalse(GuardDbProcessAdmission.ordinaryMutationsAllowed())
+            install(fixture)
+
+            val refused = postRetirement(fixture.body, DIRECT_PEER)
+            assertEquals(HttpStatusCode.Locked, refused.status)
+            assertTrue(refused.bodyAsText().contains("retirement-record-corrupt"))
+            assertTrue(fixture.broker.pending().isEmpty())
+            assertTrue(fixture.transport.longCommands.isEmpty())
+        } finally {
+            GuardDbProcessAdmission.update(GuardDbSentinelLoad.Absent)
+            GuardDbProcessAdmission.updateTerminalRetirement(GuardDbTerminalRetirementLoad.Absent)
+        }
+    }
+
+    private fun reopen(directory: File) {
+        GuardDbProcessAdmission.prime(
+            GuardDbSentinelStore(directory, syncDirectory = { true }, validateMarker = { it.isFile }),
+            GuardDbTerminalRetirementStore(directory, syncDirectory = { true }, validateFile = { it.isFile }),
+        )
+    }
+
     private fun ApplicationTestBuilder.install(fixture: Fixture) {
         application {
             intercept(ApplicationCallPipeline.Setup) {
@@ -534,13 +606,16 @@ class GuardDbTerminalRetirementRoutesTest {
             setBody(body)
         }
 
-    private fun fixture(syncDirectory: (File) -> Boolean = { true }): Fixture {
+    private fun fixture(
+        syncDirectory: (File) -> Boolean = { true },
+        directory: File = temporary.newFolder("retirement-${System.nanoTime()}"),
+    ): Fixture {
         if (RemoteDebugSecurityTransitionGate.authorityEpoch() <= 0L) {
             RemoteDebugSecurityTransitionGate.mutate {}
         }
         return Fixture(
             store = GuardDbTerminalRetirementStore(
-                temporary.newFolder("retirement-${System.nanoTime()}"),
+                directory,
                 syncDirectory = syncDirectory,
                 validateFile = { it.isFile },
             ),

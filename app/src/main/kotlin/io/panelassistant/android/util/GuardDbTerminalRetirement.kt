@@ -82,10 +82,15 @@ internal class GuardDbTerminalRetirementStore(
 
     private fun reconcilePending(): Boolean {
         if (Files.notExists(temporary.toPath(), LinkOption.NOFOLLOW_LINKS)) return true
-        if (!validateFile(temporary) || temporary.length() !in 1..2048) return false
-        val pending = runCatching { temporary.readBytes() }.getOrNull()
-            ?.let(::parseGuardDbTerminalRetirement) ?: return false
-        val allowed = when (val current = loadRecord()) {
+        if (!validateFile(temporary) || temporary.length() > 2048) return false
+        val bytes = runCatching { temporary.readBytes() }.getOrNull() ?: return false
+        val current = loadRecord()
+        // Only write() creates this file, and it fsyncs the bytes before the move that commits them, so
+        // bytes that do not parse are a write cut before it returned: nothing was committed or sent. The
+        // committed record stands, unless it is itself corrupt.
+        val pending = parseGuardDbTerminalRetirement(bytes) ?: return current != GuardDbTerminalRetirementLoad.Corrupt &&
+            runCatching { Files.deleteIfExists(temporary.toPath()) && syncDirectory(directory) }.getOrDefault(false)
+        val allowed = when (current) {
             GuardDbTerminalRetirementLoad.Absent -> pending.state == GuardDbTerminalRetirementState.INTENT
             GuardDbTerminalRetirementLoad.Corrupt -> false
             is GuardDbTerminalRetirementLoad.Valid -> when (current.retirement.state to pending.state) {

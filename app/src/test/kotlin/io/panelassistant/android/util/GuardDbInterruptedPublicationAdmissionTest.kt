@@ -3,7 +3,6 @@ package io.panelassistant.android.util
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -11,8 +10,6 @@ import java.io.File
 import java.io.FileOutputStream
 import java.nio.file.Files
 import java.nio.file.LinkOption
-import java.nio.file.Paths
-import java.util.concurrent.TimeUnit
 
 /**
  * A startup-marker publication cut by a process kill, reopened through the process admission that
@@ -36,7 +33,7 @@ class GuardDbInterruptedPublicationAdmissionTest {
 
     @Test fun `publisher killed before any bytes reach the file reopens to the dashboard`() {
         val directory = temporary.newFolder("cut-empty")
-        cutPublisher(directory, "intent", bytes = 0)
+        GuardDbWriteCut.run(temporary.root, directory, "intent", bytes = 0)
         assertEquals(listOf(0L), residueSizes(directory))
 
         assertEquals(Outcome.ORDINARY, reopen(directory))
@@ -45,7 +42,7 @@ class GuardDbInterruptedPublicationAdmissionTest {
 
     @Test fun `publisher killed after a short write reopens to the dashboard`() {
         val directory = temporary.newFolder("cut-short")
-        cutPublisher(directory, "intent", bytes = 64)
+        GuardDbWriteCut.run(temporary.root, directory, "intent", bytes = 64)
         assertEquals(listOf(64L), residueSizes(directory))
 
         assertEquals(Outcome.ORDINARY, reopen(directory))
@@ -55,7 +52,7 @@ class GuardDbInterruptedPublicationAdmissionTest {
     @Test fun `promotion killed after a short write keeps the INTENT record`() {
         val directory = temporary.newFolder("cut-promotion")
         assertTrue(store(directory).write(GuardDbPublishCutMain.intent))
-        cutPublisher(directory, "promote", bytes = 64)
+        GuardDbWriteCut.run(temporary.root, directory, "promote", bytes = 64)
         assertEquals(listOf(64L), residueSizes(directory))
 
         assertEquals(Outcome.MAINTENANCE_SERVICE, reopen(directory))
@@ -135,50 +132,6 @@ class GuardDbInterruptedPublicationAdmissionTest {
         .filter { it.name.startsWith(".guard-db-maintenance.v1.") }
         .map { it.length() }
 
-    /**
-     * Runs the real publisher in a child JVM whose libc write() is interposed: the first write into
-     * [directory] transfers exactly [bytes] bytes and the process then gets SIGKILL, so the writer never
-     * returns or cleans up.
-     */
-    private fun cutPublisher(directory: File, mode: String, bytes: Int) {
-        assumeTrue("the write cut interposes libc and reads /proc: Linux hosts only", File("/proc/self/fd").isDirectory)
-        val shim = compileWriteCutShim()
-        val java = Paths.get(System.getProperty("java.home"), "bin", "java").toString()
-        val process = ProcessBuilder(
-            java, "-cp", System.getProperty("java.class.path"),
-            GuardDbPublishCutMain::class.java.name, directory.absolutePath, mode,
-        ).apply {
-            environment()["LD_PRELOAD"] = shim.absolutePath
-            environment()["CUT_PATH"] = directory.absolutePath + "/"
-            environment()["CUT_BYTES"] = bytes.toString()
-            redirectErrorStream(true)
-        }.start()
-        try {
-            assertTrue("publisher did not end within 60 s", process.waitFor(60, TimeUnit.SECONDS))
-            val output = process.inputStream.bufferedReader().readText()
-            // 128 + SIGKILL: the cut happened inside the publisher, before it could return or clean up.
-            assertEquals("publisher was not cut: $output", 137, process.exitValue())
-        } finally {
-            process.destroyForcibly().waitFor(10, TimeUnit.SECONDS)
-        }
-    }
-
-    private fun compileWriteCutShim(): File {
-        val library = File(temporary.root, "write-cut.so")
-        if (library.isFile) return library
-        val source = File(temporary.root, "write-cut.c").apply { writeText(WRITE_CUT_SHIM) }
-        val compile = ProcessBuilder("cc", "-shared", "-fPIC", "-o", library.absolutePath, source.absolutePath, "-ldl")
-            .redirectErrorStream(true).start()
-        try {
-            assertTrue("cc did not end within 60 s", compile.waitFor(60, TimeUnit.SECONDS))
-            val output = compile.inputStream.bufferedReader().readText()
-            assertEquals("cc failed: $output", 0, compile.exitValue())
-        } finally {
-            compile.destroyForcibly().waitFor(10, TimeUnit.SECONDS)
-        }
-        return library
-    }
-
     private fun store(directory: File) =
         GuardDbSentinelStore(directory, syncDirectory = { true }, validateMarker = { it.isFile })
 
@@ -191,45 +144,6 @@ class GuardDbInterruptedPublicationAdmissionTest {
 
     private companion object {
         const val STAGING = ".guard-db-maintenance.v1.staging"
-
-        val WRITE_CUT_SHIM = """
-            #define _GNU_SOURCE
-            #include <dlfcn.h>
-            #include <signal.h>
-            #include <stdio.h>
-            #include <stdlib.h>
-            #include <string.h>
-            #include <unistd.h>
-
-            static int under_cut_path(int fd) {
-                const char *want = getenv("CUT_PATH");
-                char link[64], path[4096];
-                if (!want) return 0;
-                snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
-                ssize_t n = readlink(link, path, sizeof path - 1);
-                if (n <= 0) return 0;
-                path[n] = 0;
-                return strncmp(path, want, strlen(want)) == 0;
-            }
-
-            ssize_t write(int fd, const void *buf, size_t count) {
-                static ssize_t (*real_write)(int, const void *, size_t);
-                if (!real_write) real_write = (ssize_t (*)(int, const void *, size_t)) dlsym(RTLD_NEXT, "write");
-                if (under_cut_path(fd)) {
-                    size_t keep = (size_t) atoi(getenv("CUT_BYTES"));
-                    size_t done = 0;
-                    if (keep > count) _exit(3); /* the record is shorter than the requested cut */
-                    while (done < keep) {
-                        ssize_t n = real_write(fd, (const char *) buf + done, keep - done);
-                        if (n <= 0) _exit(4);
-                        done += (size_t) n;
-                    }
-                    kill(getpid(), SIGKILL);
-                    pause();
-                }
-                return real_write(fd, buf, count);
-            }
-        """.trimIndent()
     }
 }
 
@@ -252,11 +166,30 @@ object GuardDbPublishCutMain {
         httpPort = 8888,
     )
 
+    /** A terminal retirement intent for the retirement modes; its content is never read after a cut. */
+    internal val retirement = GuardDbTerminalRetirement(
+        state = GuardDbTerminalRetirementState.INTENT,
+        session = "1".repeat(64),
+        finalGeneration = 20L,
+        bootNonce = "2".repeat(64),
+        aSha256 = "a".repeat(64),
+        aVersionCode = 568L,
+        aSchema = 14,
+        outcome = GuardDbMaintenanceProtocol.Outcome.CANARY_PASSED,
+        evidenceSha256 = "e".repeat(64),
+    )
+
     @JvmStatic fun main(args: Array<String>) {
         val store = GuardDbSentinelStore(File(args[0]), syncDirectory = { true }, validateMarker = { it.isFile })
+        val retirements = GuardDbTerminalRetirementStore(File(args[0]), syncDirectory = { true }, validateFile = { it.isFile })
         val published = when (args[1]) {
             "intent" -> store.write(intent)
             "promote" -> store.promoteBaselineReady(intent.session)
+            "retirement-intent" -> retirements.writeIntent(retirement)
+            // Completes whatever intent the directory already holds.
+            "retirement-complete" -> retirements.markComplete(
+                (retirements.load() as GuardDbTerminalRetirementLoad.Valid).retirement,
+            )
             else -> error("unknown mode ${args[1]}")
         }
         println("publisher returned $published without being cut")
