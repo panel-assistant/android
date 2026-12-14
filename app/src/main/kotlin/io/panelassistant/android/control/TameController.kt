@@ -19,6 +19,19 @@ import io.panelassistant.android.util.AndroidInput
 import io.panelassistant.android.util.CompanionInstaller
 import io.panelassistant.android.util.HelperClient
 
+/** The vendor-package actuators the hand-back and the reconcile authority drive; [TameController] in production. */
+internal interface TameActuators {
+    fun reconcileBlocklist(packages: Set<String>, stopping: () -> Boolean = { false }): TameReconcileResult
+    fun ownedMarkerSnapshot(): TameOwnedMarkers
+    fun handBackPackageStates(packages: Set<String>): Map<String, HandBackHomePolicy.PackageState>
+    fun handBackHomeCandidates(): List<HandBackHomePolicy.HomeCandidate>?
+    fun restoreEveryOwnedPackage()
+    fun adoptAndEnable(pkg: String): Boolean
+    fun recordExternallyTamed(pkg: String): HandBackHomePolicy.RecordOutcome
+    fun observeDefaultHomeComponent(): String?
+}
+
+
 /**
  * **Taming intrusive vendor packages.** A firmware update can leave a vendor app that relaunches on
  * boot and even draws a floating widget over the dashboard (seen on the NSPanel Pro 120P after a Sonoff
@@ -36,7 +49,7 @@ import io.panelassistant.android.util.HelperClient
  * telephony, the framework, and ha-paneld itself. Only installed packages are acted on. The feature is
  * **off by default** — the blocklist is empty unless the user deliberately populates it.
  */
-class TameController(
+internal class TameController(
     private val context: Context,
     // Invoked right after [reassertTame] disables a package that WAS the current default home (a vendor kiosk
     // like eWeLink left as home). The caller re-asserts the dashboard as the default home AND foregrounds
@@ -44,7 +57,7 @@ class TameController(
     // 300s "dashboard backgrounded" watchdog eventually returns to it (a ~5-minute blank-to-dashboard gap
     // seen on boot). Default no-op so plain construction (tests / non-boot use) is unaffected.
     private val onDefaultHomeDisabled: () -> Unit = {},
-) {
+) : TameActuators {
     private val state = AppState.preferences(context, "controller-state")
     private val desiredStateReconciler = TameDesiredStateReconciler(
         readOwned = ::readOwnedMarkers,
@@ -56,7 +69,7 @@ class TameController(
     )
 
     /** Reconcile desired state against the existing write-ahead overlay restoration records. */
-    internal fun reconcileBlocklist(packages: Set<String>, stopping: () -> Boolean = { false }): TameReconcileResult =
+    override fun reconcileBlocklist(packages: Set<String>, stopping: () -> Boolean): TameReconcileResult =
         desiredStateReconciler.reconcile(packages, stopping)
 
     /** Installed, safe recommended selections; mutation remains owned by [reconcileBlocklist]. */
@@ -300,7 +313,7 @@ class TameController(
     // ── Handing the home screen back ───────────────────────────────────────────────────────────────
 
     /** The write-ahead ownership snapshot, for the hand-back decision. */
-    internal fun ownedMarkerSnapshot(): TameOwnedMarkers = readOwnedMarkers()
+    override fun ownedMarkerSnapshot(): TameOwnedMarkers = readOwnedMarkers()
 
     /**
      * Presence plus the *reason* a package is disabled.
@@ -311,7 +324,7 @@ class TameController(
      * [toCandidate] does for the UI, where it does not matter — would let hand-back enable vendor apps that
      * were never ha-paneld's to touch. An unreadable state stays null and refuses.
      */
-    internal fun handBackPackageStates(packages: Set<String>): Map<String, HandBackHomePolicy.PackageState> {
+    override fun handBackPackageStates(packages: Set<String>): Map<String, HandBackHomePolicy.PackageState> {
         val apps = installedAppsOrNull() ?: throw IllegalStateException("installed-package inventory unavailable")
         val pm = context.packageManager
         return packages.associateWith { pkg ->
@@ -327,7 +340,7 @@ class TameController(
      * Every package declaring `CATEGORY_HOME`, including disabled ones, with the component to hand the role
      * to. Null when the query failed — a hand-back must never read that as "no launcher exists".
      */
-    internal fun handBackHomeCandidates(): List<HandBackHomePolicy.HomeCandidate>? = try {
+    override fun handBackHomeCandidates(): List<HandBackHomePolicy.HomeCandidate>? = try {
         val pm = context.packageManager
         pm.queryIntentActivities(
             Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
@@ -348,7 +361,7 @@ class TameController(
     }
 
     /** Roll every ownership marker back, exactly as removing a package from the desired set would. */
-    internal fun restoreEveryOwnedPackage() {
+    override fun restoreEveryOwnedPackage() {
         reconcileBlocklist(emptySet())
     }
 
@@ -358,7 +371,7 @@ class TameController(
      * No overlay app-op is restored, because none was ever captured: ha-paneld did not perform this disable
      * and inventing a prior mode would be worse than leaving the current one alone.
      */
-    internal fun adoptAndEnable(pkg: String): Boolean = reenable(pkg)
+    override fun adoptAndEnable(pkg: String): Boolean = reenable(pkg)
 
     /**
      * Claim ownership of a package something outside the app disabled, so hand-back can reverse it.
@@ -374,7 +387,7 @@ class TameController(
      * ownership record only, and an owned package outside the desired set is what the reconciler treats as
      * "restore this".
      */
-    internal fun recordExternallyTamed(pkg: String): HandBackHomePolicy.RecordOutcome {
+    override fun recordExternallyTamed(pkg: String): HandBackHomePolicy.RecordOutcome {
         // The same brick-guard the tame path uses. Without it a caller could claim ownership of a critical
         // package -- including this app's OTHER application id during the migration -- and an ownership
         // marker is exactly what puts a package into the hand-back set and the replacement-home ranking.
@@ -407,7 +420,7 @@ class TameController(
     /** Observe which package currently owns the home role, for the hand-back readback. */
     internal fun observeDefaultHome(): String? = currentDefaultHome()
 
-    internal fun observeDefaultHomeComponent(): String? =
+    override fun observeDefaultHomeComponent(): String? =
         io.panelassistant.android.platform.AndroidSystemEnv(context).defaultHome()?.component
 
     /** Write-ahead-own [pkg], then force-stop + disable boot-relaunch + deny its overlay permission. */

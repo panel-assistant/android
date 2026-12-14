@@ -2,7 +2,8 @@ package io.panelassistant.android.http
 
 import android.util.Log
 import io.panelassistant.android.Config
-import io.panelassistant.android.control.TameController
+import io.panelassistant.android.control.TAME_MUTATION_LOCK
+import io.panelassistant.android.control.TameActuators
 import io.panelassistant.android.metrics.FeatureCosts
 import io.panelassistant.android.metrics.FeatureCostOperation
 import io.panelassistant.android.metrics.FeatureCostOutcome
@@ -20,7 +21,7 @@ internal class TameReconcileAuthority(
     private val retryDelayMs: Long = 5_000L,
     private val onBacklogChanged: (Int) -> Unit = {},
 ) {
-    constructor(config: Config, tame: TameController, stopping: () -> Boolean) : this(
+    constructor(config: Config, tame: TameActuators, stopping: () -> Boolean) : this(
         readDesired = { config.tameVendorPackages.toSet() },
         reconcile = { desired, stopping ->
             val cost = FeatureCosts.registry.span(FeatureCostOperation.TAME_MUTATION)
@@ -73,8 +74,11 @@ internal class TameReconcileAuthority(
         try {
             var failureRetries = 0
             while (!shouldStop()) {
-                val desired = readDesired()
-                val result = reconcile(desired, ::shouldStop)
+                // A hand-back that held the lock has already cleared the selection this pass must see.
+                val (desired, result) = synchronized(TAME_MUTATION_LOCK) {
+                    val desired = readDesired()
+                    desired to reconcile(desired, ::shouldStop)
+                }
                 if (shouldStop()) return@consume
                 // A concurrent commit supersedes this pass. Re-read immediately rather than acting on a
                 // submitted generation/delta; a queued signal remains as a harmless final consistency pass.

@@ -1,7 +1,7 @@
 package io.panelassistant.android.http
 
 import io.panelassistant.android.Config
-import io.panelassistant.android.control.TameController
+import io.panelassistant.android.control.TameActuators
 import io.panelassistant.android.control.HandBackHomeController
 import io.panelassistant.android.control.handBackHomeController
 import io.panelassistant.android.control.HandBackHomePolicy
@@ -160,7 +160,7 @@ internal fun Route.handBackHomeRoutes(dependencies: HandBackHomeRouteDependencie
  */
 internal fun handBackHomeDependencies(
     config: Config,
-    tameController: () -> TameController,
+    tameController: () -> TameActuators,
     profileKnownPackages: () -> Set<String>,
     setHome: (String) -> Boolean,
     ownPackage: () -> String,
