@@ -62,9 +62,15 @@ class CameraRtspServer(
     private var audioLease: AutoCloseable? = null
     /** Set by the current lease's source when it stopped by itself; such a lease serves no viewer. */
     private var audioRetired: java.util.concurrent.atomic.AtomicBoolean? = null
+    /** The epoch [audioLease] was started under, so a replacement it asks for cannot replace a newer source. */
+    private var audioLeaseEpoch = 0L
 
     /** Foreign capture calls never run under the client lock. One STREAM lease serves all viewers. */
-    private fun refreshAudio(): Unit = synchronized(audioLock) {
+    private fun refreshAudio(): Unit = refreshAudio(retiredEpoch = null)
+
+    /** [retiredEpoch] is set only by a source's own automatic replacement request: it acts only while that source is current. */
+    private fun refreshAudio(retiredEpoch: Long?): Unit = synchronized(audioLock) {
+        if (retiredEpoch != null && (audioLease == null || audioLeaseEpoch != retiredEpoch)) return@synchronized
         val wanted = synchronized(lock) { !stopped && advertised.get() != null && clients.any { it.playing && it.session.audioRtpChannel != null } }
         if (!wanted) {
             synchronized(lock) { audioEpoch.incrementAndGet() }
@@ -90,11 +96,12 @@ class CameraRtspServer(
                 targets.forEach { it.sendAudio(unit, ptsUs, epoch) }
             }, {
                 retired.set(true)
-                if (delivered.get()) Thread({ refreshAudio() }, "camera-rtsp-audio-replace").apply { isDaemon = true }.start()
+                if (delivered.get()) Thread({ refreshAudio(retiredEpoch = epoch) }, "camera-rtsp-audio-replace").apply { isDaemon = true }.start()
             }) }.onFailure { log("camera audio could not start: ${it.javaClass.simpleName}") }.getOrNull()
             if (audioEpoch.get() == epoch) {
                 audioLease = started
                 audioRetired = retired
+                audioLeaseEpoch = epoch
             } else runCatching { started?.close() }
         }
     }

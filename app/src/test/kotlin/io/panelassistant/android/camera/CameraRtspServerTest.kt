@@ -268,9 +268,10 @@ class CameraRtspServerTest {
         private val retirements = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
         override fun available() = permitted
         override fun start(output: (ByteArray, Long) -> Unit, retired: () -> Unit): AutoCloseable {
-            starts.incrementAndGet()
+            // Callbacks first: a waiter that sees the new start count indexes them at once.
             outputs += output
             retirements += retired
+            starts.incrementAndGet()
             return AutoCloseable { closes.incrementAndGet() }
         }
 
@@ -396,6 +397,25 @@ class CameraRtspServerTest {
                         assertEquals(listOf<Byte>(3), only.readAudio())
                         assertEquals(listOf<Byte>(3), joining.readAudio())
                     }
+                }
+            },
+            Row("a closed source that had delivered audio stops late, after a newer one stopped before any", 2) { audio, server, _, url ->
+                Client(server.boundPort!!).use { first ->
+                    val session = first.playBoth(url)
+                    await("first audio encode") { audio.starts.get() == 1 }
+                    audio.outputs[0](byteArrayOf(1), 0L)
+                    assertEquals(listOf<Byte>(1), first.readAudio())
+                    assertEquals(200, first.request("TEARDOWN", url, "Session: $session").status)
+                    await("the last viewer closed it") { audio.closes.get() == 1 }
+                }
+                Client(server.boundPort!!).use { second ->
+                    second.playBoth(url)
+                    await("a new encode for the new viewer") { audio.starts.get() == 2 }
+                    audio.retire(1)
+                    audio.retire(0)
+                    // The automatic replacement in the lone-viewer row took well under this.
+                    Thread.sleep(500)
+                    assertEquals("the old source's late stop cannot replace the newer one", 2, audio.starts.get())
                 }
             },
             Row("control: nothing stopped and a second audio viewer joins", 1) { audio, server, source, url ->
