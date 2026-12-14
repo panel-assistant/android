@@ -28,6 +28,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PaneldServiceStartupTest {
+    @Test fun areaOnlyImportRefreshesAutoSleep() {
+        assertEquals(
+            ConfigOwnerRefreshPlan(false, true, false, false, false, false, false, false, false),
+            configOwnerRefreshPlan(setOf("ha_area")),
+        )
+    }
+
     @Test fun inlineLateNavbarFailureDoesNotSpendRetryBudgetTwice() {
         val service = PaneldService()
         val attempts = AtomicInteger()
