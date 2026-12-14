@@ -272,7 +272,11 @@ class ScreenController(
      *  none. A record left by a failed restore is not configured state, whether the panel is awake or
      *  a later off fell back to another route: the live values are then what the panel runs. */
     fun heldSleepRecord(): DisplacedScreenTimeout? =
-        displacedTimeout.takeIf { intendedOff && appliedOffRoute == ScreenOff.SCREEN_TIMEOUT }
+        displacedTimeout.takeIf { intendedOff && (appliedOffRoute == ScreenOff.SCREEN_TIMEOUT || timeoutSleepPending) }
+
+    /** True from the short timeout's write until [restoreDisplacedTimeout]: Android's Settings observer can read the
+     *  setting while [sleepByTimeout] still waits for the sleep, before [appliedOffRoute] names the route. */
+    @Volatile private var timeoutSleepPending = false
 
     /** Keep the held/live timeout choice and its write atomic with sleep and wake restoration. */
     @Synchronized
@@ -963,6 +967,7 @@ class ScreenController(
         }
         val touchesBefore = touchCount()
         BuiltinDashboard.releaseKeepScreenOn(true)
+        timeoutSleepPending = true
         val outcome = if (!power.setScreenOffTimeoutMs(SLEEP_TIMEOUT_MS)) {
             "the short screen timeout could not be written"
         } else {
@@ -998,6 +1003,7 @@ class ScreenController(
     /** Put back the timeout the screen-timeout route displaced and let the renderer hold the screen
      *  on again. A failed write keeps the record, so the next wake or start tries again. */
     private fun restoreDisplacedTimeout() {
+        timeoutSleepPending = false
         BuiltinDashboard.releaseKeepScreenOn(false)
         val stayOn = displacedTimeout.displacedStayOnMask
         if (stayOn > 0) {
