@@ -499,6 +499,38 @@ static void test_replacement_shared_lock_admission(void) {
           access(SHARED_LOCK, F_OK) != 0 &&
           file_equals(HELPER_STAGE, new_helper, sizeof new_helper - 1),
         "dead-PID shared lock is reclaimed and released on validation failure (got %s)\n", reply);
+
+    /* A writer killed between its mkdir and its pid write leaves an empty lock. Past the longest a
+     * transaction may run it is reclaimed; anything younger, or with an unreadable owner, still holds. */
+    static const struct { const char *name; const char *pid; long age; int reclaimed; } rows[] = {
+        { "young empty lock", NULL, 5, 0 },
+        { "young empty pid record", "", 5, 0 },
+        { "empty lock just inside the bound", NULL, HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS - 10, 0 },
+        { "abandoned empty lock", NULL, HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS + 10, 1 },
+        { "abandoned empty pid record", "", HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS + 10, 1 },
+        { "old lock with an unreadable owner", "abc\n", HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS + 10, 0 },
+    };
+    for (size_t i = 0; i < sizeof rows / sizeof rows[0]; i++) {
+        setup();
+        write_file_mode(HELPER_LIVE, old_helper, sizeof old_helper - 1, 0700);
+        write_file_mode(HELPER_STAGE, new_helper, sizeof new_helper - 1, 0700);
+        CHECK(mkdir(SHARED_LOCK, 0700) == 0, "create %s fixture\n", rows[i].name);
+        if (rows[i].pid)
+            write_file_mode(SHARED_LOCK_PID, rows[i].pid, strlen(rows[i].pid), 0600);
+        struct timespec times[2];
+        CHECK(clock_gettime(CLOCK_REALTIME, &times[0]) == 0, "read the clock\n");
+        times[0].tv_sec -= rows[i].age;
+        times[1] = times[0];
+        CHECK(utimensat(AT_FDCWD, SHARED_LOCK, times, AT_SYMLINK_NOFOLLOW) == 0,
+            "age %s fixture\n", rows[i].name);
+        dispatch_once(command, reply, sizeof reply);
+        CHECK(strcmp(reply, "ERR HOLD replacement\n") == 0 &&
+              access(CUSTODY "/replacement.v1", F_OK) != 0 &&
+              (access(SHARED_LOCK, F_OK) != 0) == rows[i].reclaimed &&
+              file_equals(HELPER_STAGE, new_helper, sizeof new_helper - 1),
+            "%s is %s (got %s)\n", rows[i].name,
+            rows[i].reclaimed ? "reclaimed and released on validation failure" : "kept", reply);
+    }
 }
 
 static void test_replacement_respects_installstream_package_gate(void) {

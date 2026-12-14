@@ -106,6 +106,10 @@
 #define HELPER_TRANSACTION_LOCK_NAME ".hapaneld-helper-transaction.lock"
 #endif
 #define HELPER_TRANSACTION_LOCK_PID "pid"
+/* An empty transaction lock (no pid record, or an empty one) whose directory is at least this old was
+ * left by a writer killed between its mkdir and its pid write: no caller lets a transaction run longer.
+ * The app's shell writers apply the same bound (BundledHelperInstaller.kt). */
+#define HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS 120
 #define GUARD_MAX_RECORD_BYTES 4096
 #define GUARD_MAX_APK_BYTES (256ULL * 1024ULL * 1024ULL)
 #define GUARD_MAX_DB_BYTES (64ULL * 1024ULL * 1024ULL)

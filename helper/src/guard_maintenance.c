@@ -5098,6 +5098,31 @@ static int create_helper_transaction_lock(int parent, helper_transaction_lock *l
     return 0;
 }
 
+static int helper_transaction_lock_abandoned(int dir, const struct stat *dir_stat) {
+    struct stat pid;
+    int empty;
+    if (fstatat(dir, HELPER_TRANSACTION_LOCK_PID, &pid, AT_SYMLINK_NOFOLLOW) == 0)
+        empty = S_ISREG(pid.st_mode) && pid.st_size == 0 && pid.st_nlink == 1 &&
+            pid.st_uid == geteuid() && pid.st_gid == getegid();
+    else
+        empty = errno == ENOENT;
+    struct timespec now;
+    return empty && clock_gettime(CLOCK_REALTIME, &now) == 0 &&
+        now.tv_sec - dir_stat->st_mtime >= HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS;
+}
+
+/* Removes an abandoned empty lock only while it is still the same directory, still empty and still old. */
+static int reclaim_abandoned_helper_transaction_lock(int parent, int dir,
+                                                     const struct stat *dir_before) {
+    struct stat dir_after;
+    if (!helper_transaction_lock_dir_exact(parent, dir, &dir_after) ||
+        !stat_identity_unchanged_strict(dir_before, &dir_after) ||
+        !helper_transaction_lock_namespace_exact(dir) ||
+        !helper_transaction_lock_abandoned(dir, &dir_after)) return -1;
+    if (unlinkat(dir, HELPER_TRANSACTION_LOCK_PID, 0) != 0 && errno != ENOENT) return -1;
+    return unlinkat(parent, HELPER_TRANSACTION_LOCK_NAME, AT_REMOVEDIR);
+}
+
 static int acquire_helper_transaction_lock(helper_transaction_lock *lock) {
     memset(lock, 0, sizeof *lock);
     lock->parent = -1;
@@ -5116,8 +5141,17 @@ static int acquire_helper_transaction_lock(helper_transaction_lock *lock) {
     struct stat dir_before, pid_before, dir_after, pid_after;
     pid_t holder = -1, rebound_holder = -1;
     int exact = dir >= 0 && helper_transaction_lock_dir_exact(parent, dir, &dir_before) &&
-        helper_transaction_lock_namespace_exact(dir) &&
-        helper_transaction_lock_pid_exact(dir, &holder, &pid_before) == 0;
+        helper_transaction_lock_namespace_exact(dir);
+    if (exact && helper_transaction_lock_pid_exact(dir, &holder, &pid_before) != 0) {
+        int reclaimed = helper_transaction_lock_abandoned(dir, &dir_before) &&
+            reclaim_abandoned_helper_transaction_lock(parent, dir, &dir_before) == 0;
+        close(dir);
+        if (!reclaimed || create_helper_transaction_lock(parent, lock) != 0) {
+            close(parent);
+            return HELPER_TRANSACTION_LOCK_HOLD;
+        }
+        return HELPER_TRANSACTION_LOCK_ACQUIRED;
+    }
     if (!exact) {
         if (dir >= 0) close(dir);
         close(parent);
