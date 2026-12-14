@@ -99,7 +99,12 @@ internal class SatelliteTurnRunner(
                             continueConversation = event.continueConversation
                             try {
                                 val stream = event.stream
-                                if (stream != null) playback.playStream(stream) else playback.play(event.url)
+                                // A reply can start before the agent decides whether to ask a question.
+                                if (stream != null) {
+                                    continueConversation = playback.playStream(stream)
+                                } else {
+                                    playback.play(event.url)
+                                }
                             } catch (failed: AssistPlaybackException) {
                                 error = AssistError(failed.code, failed.message.orEmpty())
                             } finally {
@@ -119,6 +124,7 @@ internal class SatelliteTurnRunner(
                         is VoiceTurnEvent.Transcript -> heard = event.text
                         is VoiceTurnEvent.End -> {
                             ended = event
+                            event.continueConversation?.let { continueConversation = it }
                             break
                         }
                     }

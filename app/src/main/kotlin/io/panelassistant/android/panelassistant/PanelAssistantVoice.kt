@@ -94,8 +94,14 @@ internal sealed interface VoiceTurnEvent {
      * The turn is over; nothing follows. Newer Panel Assistant releases say how it ended: [outcome] is the
      * intent's response type (`action_done`, `query_answer`, `error`) and [code] its error code, such as
      * `no_intent_match`. Older releases send neither, and the panel derives the result from what it heard.
+     * [continueConversation] is set when a reply started before the agent decided whether it asks a
+     * follow-up question; it then replaces what the play said.
      */
-    data class End(val outcome: String? = null, val code: String? = null) : VoiceTurnEvent
+    data class End(
+        val outcome: String? = null,
+        val code: String? = null,
+        val continueConversation: Boolean? = null,
+    ) : VoiceTurnEvent
 }
 
 /**
@@ -329,7 +335,9 @@ internal class PanelAssistantVoice(
         // Only Panel Assistant releases that show the conversation send these; earlier ones never do.
         "transcript" -> (event.opt("text") as? String)?.let { VoiceTurnEvent.Transcript(it) }
         "reply" -> (event.opt("text") as? String)?.let { VoiceTurnEvent.Reply(it, event.opt("final") == true) }
-        "end" -> VoiceTurnEvent.End(token(event.opt("outcome")), token(event.opt("code")))
+        "end" -> VoiceTurnEvent.End(
+            token(event.opt("outcome")), token(event.opt("code")), event.opt("continue_conversation") as? Boolean,
+        )
         else -> null
     }
 
