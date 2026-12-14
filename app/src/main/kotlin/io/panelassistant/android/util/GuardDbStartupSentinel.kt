@@ -11,6 +11,7 @@ import java.io.FileOutputStream
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicReference
 
@@ -155,6 +156,20 @@ internal class GuardDbSentinelStore(
      */
     fun present(): Boolean = listOf(temporary, marker).any { !Files.notExists(it.toPath(), LinkOption.NOFOLLOW_LINKS) }
 
+    /**
+     * Removes an empty pending file, the one residue a process cut or power loss leaves between
+     * [publish] creating the file and its fsync (one write of the whole record follows the create).
+     * It never held a record, so it means what no pending file means. Anything else stays for [load]
+     * to judge. Process birth only: another store instance may be mid-publication at any later point.
+     */
+    @Synchronized
+    fun discardUnwrittenPending() {
+        val attributes = runCatching {
+            Files.readAttributes(temporary.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+        }.getOrNull() ?: return
+        if (attributes.isRegularFile && attributes.size() == 0L && temporary.delete()) syncDirectory(directory)
+    }
+
     @Synchronized
     fun load(): GuardDbSentinelLoad {
         if (!reconcilePending()) return GuardDbSentinelLoad.Corrupt
@@ -284,9 +299,13 @@ internal object GuardDbProcessAdmission {
         GuardDbTerminalRetirementLoad.Absent,
     )
 
-    fun prime(context: Context): GuardDbSentinelLoad {
-        terminalRetirement.set(guardDbTerminalRetirementStore(context).load())
-        return guardDbSentinelStore(context).load().also(sentinel::set)
+    fun prime(context: Context): GuardDbSentinelLoad =
+        prime(guardDbSentinelStore(context), guardDbTerminalRetirementStore(context))
+
+    fun prime(store: GuardDbSentinelStore, retirement: GuardDbTerminalRetirementStore): GuardDbSentinelLoad {
+        terminalRetirement.set(retirement.load())
+        store.discardUnwrittenPending()
+        return store.load().also(sentinel::set)
     }
     fun current(): GuardDbSentinelLoad = sentinel.get()
     fun maintenanceRequired(): Boolean = current() !is GuardDbSentinelLoad.Absent
