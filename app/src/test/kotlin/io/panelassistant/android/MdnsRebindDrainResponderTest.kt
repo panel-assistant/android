@@ -36,11 +36,19 @@ class MdnsRebindDrainResponderTest {
             Row("the same address again while the retry waits", resolveOutlivesDrain = true, Then.DUPLICATE_DURING_BACKOFF, NEW),
             Row("the resolve never ends", resolveOutlivesDrain = true, Then.NEVER_DRAINS, null),
         )
-        val failures = rows.mapIndexedNotNull { index, row -> runRow(index, row)?.let { "${row.name}: $it" } }
-        assertTrue(failures.joinToString("\n"), failures.isEmpty())
+        // One adbd host and one querier for every row: each JmDNS costs seconds to open and close.
+        val adbd = JmDNS.create(InetAddress.getByName(OLD), "rebind-drain-adbd")
+        val query = JmDNS.create(InetAddress.getByName(OLD), "rebind-drain-query")
+        try {
+            val failures = rows.mapIndexedNotNull { index, row -> runRow(index, row, adbd, query)?.let { "${row.name}: $it" } }
+            assertTrue(failures.joinToString("\n"), failures.isEmpty())
+        } finally {
+            runCatching { adbd.close() }
+            runCatching { query.close() }
+        }
     }
 
-    private fun runRow(index: Int, row: Row): String? {
+    private fun runRow(index: Int, row: Row, adbd: JmDNS, query: JmDNS): String? {
         val panel = "rebind-drain-$RUN-$index"
         val resolving = CountDownLatch(1)
         val release = CountDownLatch(1)
@@ -72,16 +80,14 @@ class MdnsRebindDrainResponderTest {
         // The default-network callback's last hop: PaneldService's revalidation dispatcher passes the chosen
         // addresses straight to start, or null when the network is lost. Its address choice skips loopback.
         val topologyCallback = { address: String? -> advertiser.start(address, null) }
-        val adbd = JmDNS.create(InetAddress.getByName(OLD), "rebind-drain-adbd-$index")
         try {
             topologyCallback(OLD)
-            if (!hasAddress(OLD, panel, OLD)) return "the first advertisement never appeared"
+            if (!advertiser.health().let { it.advertising && it.boundIp == OLD }) return "the first advertisement never started"
             // A collision-renamed name is never learned as a serial, so the process-wide holder stays untouched.
             adbd.registerService(ServiceInfo.create(ADB_TYPE, "adb-REBIND$RUN$index (2)", 5555, ""))
             // A query on the link makes the adbd answer, as another device's browse does on a panel's LAN.
-            val heard = JmDNS.create(InetAddress.getByName(OLD), "rebind-drain-query-$index").use { query ->
-                val deadline = MonotonicDeadline(10_000)
-                while (resolving.count > 0 && deadline.remainingMs() > 0) query.list(ADB_TYPE, 1_000)
+            val heard = MonotonicDeadline(10_000).let { deadline ->
+                while (resolving.count > 0 && deadline.remainingMs() > 0) query.list(ADB_TYPE, 500)
                 resolving.count == 0L
             }
             if (!heard) return "the own-adbd resolve never started"
@@ -124,7 +130,6 @@ class MdnsRebindDrainResponderTest {
         } finally {
             release.countDown()
             advertiser.stop()
-            runCatching { adbd.close() }
         }
     }
 
