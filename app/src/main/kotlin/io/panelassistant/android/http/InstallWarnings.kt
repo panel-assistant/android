@@ -7,7 +7,10 @@ import io.panelassistant.android.i18n.Strings as AppStrings
  *  other panel, Play-managed ones included, is a row of the update guide's table above its sideload steps. */
 internal fun webViewUpdateSteps(profileId: String): String = when (profileId) {
     "tpa10" -> "https://panel-assistant.io/go/docs?page=hardware/tpa10#webview-update-this-first"
-    "shelly-wall-display" -> "https://panel-assistant.io/go/docs?page=hardware/shelly-wall-display#webview"
+    "shelly-wall-display",
+    "shelly-wall-display-x1",
+    "shelly-wall-display-x2",
+    -> "https://panel-assistant.io/go/docs?page=hardware/shelly-wall-display#webview"
     else -> "https://panel-assistant.io/go/update-webview"
 }
 

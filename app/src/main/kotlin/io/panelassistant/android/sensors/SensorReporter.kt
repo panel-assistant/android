@@ -50,7 +50,9 @@ internal fun proximityAcquisition(
     hasHal: Boolean,
     hasStkRaw: Boolean = false,
     hasKeyProximity: Boolean = false,
+    proximityDeclared: Boolean? = null,
 ): ProximityAcquisition = when {
+    proximityDeclared == false -> ProximityAcquisition.ABSENT
     hasKeyProximity -> ProximityAcquisition.ANDROID_KEYS
     hasVi530x -> ProximityAcquisition.VI530X
     proximityGpio != null -> ProximityAcquisition.GPIO
@@ -162,6 +164,7 @@ class SensorReporter internal constructor(
     private val proximityModels: (Context) -> ProximityModelStore = { SqliteProximityModelStore(EntityCatalogStore(it)) },
     /** Every profile id a calibration of this same source may have been saved under. */
     private val profileIds: () -> Collection<String> = { RuntimeProfileRegistry.bundledProfileIds(context) },
+    private val stkRawReader: StkRawProximityReader = StkRawProximityReader(),
 ) {
     /** True while the screen is intended off, so a touch is the tap that wakes it. Set by the service. */
     @Volatile var screenDark: () -> Boolean = { false }
@@ -187,7 +190,7 @@ class SensorReporter internal constructor(
         },
         onChange = { notifyLightAvailability() },
     )
-    private val proximitySensor: Sensor? = sm.getDefaultSensor(Sensor.TYPE_PROXIMITY)
+    private val proximitySensor: Sensor? = if (profile.proximityDeclared == false) null else sm.getDefaultSensor(Sensor.TYPE_PROXIMITY)
     private val hasCht8305: Boolean = profile.hasCht8305
     private val tempSensor: Sensor? = sm.getDefaultSensor(Sensor.TYPE_AMBIENT_TEMPERATURE)
     private val humiditySensor: Sensor? = sm.getDefaultSensor(Sensor.TYPE_RELATIVE_HUMIDITY)
@@ -201,16 +204,16 @@ class SensorReporter internal constructor(
     private val humidityUse = environmentalSensorUse(hasCht8305, humiditySensor != null)
     private val roomClimateMetrics: PanelMetrics? = if (hasCht8305) PanelMetrics() else null
     private val proximityGpio: Int? = profile.proximityGpio
-    private val stkRawReader = StkRawProximityReader()
     private var stkRawExecutor: ScheduledExecutorService? = null
     private var stkRawGate: StkRawProximityGate? = null
     private var stkRawWatchdog: Runnable? = null
-    private val proximityAcquisition = proximityAcquisition(
+    private val proximityAcquisition = if (profile.proximityDeclared == false) ProximityAcquisition.ABSENT else proximityAcquisition(
         hasVi530x = profile.hasVi530x,
         proximityGpio = proximityGpio,
         hasHal = proximitySensor != null,
         hasStkRaw = stkRawReader.isPresent(),
         hasKeyProximity = profile.proximityKeys != null,
+        proximityDeclared = profile.proximityDeclared,
     )
     private val proximityPolicy = proximitySourcePolicy(
         proximityAcquisition,

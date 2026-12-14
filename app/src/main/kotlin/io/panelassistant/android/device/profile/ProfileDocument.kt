@@ -163,6 +163,8 @@ data class ProfileHardware(
      * the count to discovery.
      */
     val relayCount: Int? = null,
+    /** Logic level for on-board relays (`hardware.relay_polarity`): `normal` (1 = on) or `inverted` (0 = on). Null defaults to normal. */
+    val relayPolarity: String? = null,
     /**
      * GPIO numbers of relays switched through the vendor `/dev/gpio_control` ioctl
      * (`hardware.relay_gpio_control`), one per relay in order: relay 1 is the first entry. Used where a
@@ -208,6 +210,8 @@ data class ProfileHardware(
     val cameraLensOffsetPx: Int? = null,
     /** Backlight transfer curve; null (the key absent) is the identity passthrough. */
     val backlight: ProfileBacklight? = null,
+    /** Hardware minimum visible backlight level on the 0..255 scale (`hardware.min_brightness`), 1 through 127; null keeps the core default. */
+    val minBrightness: Int? = null,
     /** Key-backlight transfer curve (`hardware.button_backlight`); null is the identity passthrough. */
     val buttonBacklight: ProfileLightCurve? = null,
 )
@@ -255,6 +259,8 @@ data class ProfileLed(
 }
 
 data class ProfileSensors(
+    /** Explicit proximity presence (`sensors.proximity`): `false` declares no proximity hardware and suppresses HAL probing. */
+    val proximityDeclared: Boolean? = null,
     val proximityTechnology: String? = null,
     val proximityCalibration: ProfileProximityCalibration? = null,
     val proximityGpio: Int? = null,

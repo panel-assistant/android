@@ -184,6 +184,7 @@ internal class ServiceDisplay(
         brightness = BrightnessController(
             service,
             scale = io.panelassistant.android.control.BacklightScale.forProfile(profile(), config().ownedBacklightLevel),
+            minVisible = profile().minBrightness ?: BrightnessController.MIN_VISIBLE,
         )
         vendorScreen = profile().vendorService?.let { io.panelassistant.android.platform.LocalRpcVendorScreen(it.port, config().vendorBrightnessCustody()) }
             ?: io.panelassistant.android.platform.NoVendorScreen

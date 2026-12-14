@@ -397,7 +397,7 @@ internal class PanelCommandDispatcher(
     }
 
     private fun handleScreen(light: CommandValue.Light) {
-        val command = io.panelassistant.android.control.ScreenCommandPolicy.parse(light)
+        val command = io.panelassistant.android.control.ScreenCommandPolicy.parse(light, brightness.minVisibleLevel)
         if (!command.on) {
             val outcome = screen.sleep()
             core.publishScreenOff()

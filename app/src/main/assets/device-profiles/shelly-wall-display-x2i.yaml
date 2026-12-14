@@ -1,6 +1,6 @@
 schema: 2
 id: shelly-wall-display-x2i
-version: 2.7.1
+version: 2.8.0
 display_name: Shelly Wall Display X2i
 soc_class: rk3326
 logging:
@@ -63,6 +63,18 @@ match:
           op: equals
           values:
             - jenna
+    - priority: 990
+      all:
+        - field: model
+          op: starts_with
+          values:
+            - sawd-5a1xx10eu0
+    - priority: 990
+      all:
+        - field: device
+          op: starts_with
+          values:
+            - sawd-5a1xx10eu0
 platform:
   # Nothing ha-paneld needs on this panel requires privilege: sensors, brightness,
   # permission grants and launcher takeover all work as an ordinary app.
@@ -89,12 +101,14 @@ platform:
     - ShellyWallDisplay-*._shelly._tcp
 hardware:
   relay_base: /sys/class/strelay
+  relay_count: 2
   led:
     mechanism: none
     transfer: identity
   # The backlight sysfs node refuses an unprivileged write; Stargate, a system app, writes it
   # for the app through Ui.Screen.Set on the vendor_service port. Falls back to the screen timeout.
   screen_off: vendor-rpc
+  min_brightness: 3
   # From full screen-off, Android wakes on any touch (WAKE_REASON_WAKE_MOTION); a wave wakes it
   # through ha-paneld once proximity is calibrated. The panel has no button.
   local_wake:
@@ -115,6 +129,13 @@ hardware:
   has_button_backlight: false
 sensors:
   proximity_technology: Infrared
+  proximity_calibration:
+    format_version: 2
+    revision: 1
+    mode: binary
+    clear_raw: 0.0
+    near_raw: 1.0
+    verification: Shelly Wall Display X2i (Jenna) inverted Android HAL binary proximity (1 = near, 0 = clear); bypassed when STK raw sysfs is present.
   light_technology: Ambient light
   cht8305: false
   room_temp_offset_c: 0.0

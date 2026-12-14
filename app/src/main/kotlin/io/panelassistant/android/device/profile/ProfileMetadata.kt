@@ -8,6 +8,7 @@ import io.panelassistant.android.hardware.LedTransfer
 import io.panelassistant.android.hardware.Ws2812LedController
 import io.panelassistant.android.device.SuForm
 import io.panelassistant.android.device.LocalWake
+import io.panelassistant.android.device.RelayPolarity
 import io.panelassistant.android.device.ScreenOff
 
 /** Core-owned vocabulary available to untrusted profile files. */
@@ -126,6 +127,7 @@ object ProfileMetadata {
             field("hardware.backlight.gamma", "number", false, "Power-law exponent for transfer gamma, 0.2 through 5.0."),
             field("hardware.backlight.points", "integer[][]", false, "Control points for transfer points: [request, hardware] pairs from [0, 0] to [255, 255]."),
             field("hardware.backlight.floor", "integer", false, "Hardware level, 0 through 127, that the lowest non-zero brightness lands on; not with points."),
+            field("hardware.min_brightness", "integer", false, "Hardware minimum visible backlight level on the 0..255 scale, 1 through 127; defaults to 10."),
             field("hardware.button_backlight.transfer", "enum", false, "Key-backlight transfer curve; needs has_button_backlight.", CURVE_NAMES),
             field("hardware.button_backlight.gamma", "number", false, "Power-law exponent for transfer gamma, 0.2 through 5.0."),
             field("hardware.button_backlight.points", "integer[][]", false, "Control points for transfer points: [request, hardware] pairs from [0, 0] to [255, 255]."),
@@ -149,8 +151,10 @@ object ProfileMetadata {
             field("hardware.relay_base_fallbacks", "path[]", false, "Alternative relay sysfs classes."),
             field("hardware.relay_gpio_control", "integer[]", false, "GPIOs of relays on the vendor /dev/gpio_control ioctl, relay 1 first."),
             field("hardware.relay_count", "integer", false, "Relays the board carries, 1 through 16; nodes above it are never offered."),
+            field("hardware.relay_polarity", "enum", false, "Logic level for on-board relays: normal (1 = on, 0 = off) or inverted (0 = on, 1 = off).", RelayPolarity.entries.map { it.yamlName }),
             field("hardware.button_led_gpio_base", "integer", false, "First GPIO in a button LED block."),
             field("hardware.touch_click_gain", "number", false, "Touch-click feedback volume, 0.05 through 1.0."),
+            field("sensors.proximity", "boolean", false, "Board carries a proximity sensor; false suppresses proximity even when Android enumerates a stub HAL sensor."),
             field("sensors.proximity_technology", "string", false, "Author-declared proximity technology."),
             field("sensors.proximity_gpio", "integer", false, "Supported raw binary proximity GPIO."),
             field("sensors.proximity_calibration.presence_supported", "boolean", false, "Defaults true. False requires format 2 with verified wave capability and suppresses ordinary presence."),

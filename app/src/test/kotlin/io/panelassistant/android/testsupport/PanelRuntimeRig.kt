@@ -226,6 +226,8 @@ internal abstract class PanelRuntimeRig {
         /** The SCREEN_OFF_TIMEOUT setting prevent_idle_dim writes; null keeps Android's, which is an inert stub here. */
         screenOffTimeout: io.panelassistant.android.control.ScreenTimeoutController? = null,
         brightnessSetting: io.panelassistant.android.control.BrightnessSetting? = null,
+        minBrightness: Int = BrightnessController.MIN_VISIBLE,
+        relayController: RelayController? = null,
         /** The screen-off route a profile declares, the backlight the screen controller reads (a test
          *  moves its level as a vendor brightness writer would), the root shell it powers it through when
          *  no helper answers, and the root helper that reads and powers it. */
@@ -297,15 +299,15 @@ internal abstract class PanelRuntimeRig {
         configure(config)
 
         val sysfs = SysfsRootShell()
-        val relay = RelayController(
-            fakeProfile(relayBase = RELAY_BASE, buttonLedGpioBase = LED_GPIO_BASE),
+        val relay = relayController ?: RelayController(
+            fakeProfile(appCanSu = true, relayBase = RELAY_BASE, buttonLedGpioBase = LED_GPIO_BASE),
             sysfs,
             sysfs.observations(),
         )
         val brightness = if (brightnessSetting != null) {
-            BrightnessController(context, FakeDaemon(), setting = brightnessSetting)
-        } else screenOffTimeout?.let { BrightnessController(context, FakeDaemon(), screenTimeout = it) }
-            ?: BrightnessController(context, FakeDaemon())
+            BrightnessController(context, FakeDaemon(), setting = brightnessSetting, minVisible = minBrightness)
+        } else screenOffTimeout?.let { BrightnessController(context, FakeDaemon(), screenTimeout = it, minVisible = minBrightness) }
+            ?: BrightnessController(context, FakeDaemon(), minVisible = minBrightness)
         val screen = ScreenController(
             if (brightnessSetting != null) brightness else screenBacklight, screenPower, screenRoot, screenDaemon, screenWakeTap,
             screenOff, nap = {}, accessibility = io.panelassistant.android.control.FakeDreamAccessibility(false),
@@ -365,8 +367,8 @@ internal abstract class PanelRuntimeRig {
             microphone = if (hasMicrophone) io.panelassistant.android.audio.MicrophonePresence.PROVEN
             else io.panelassistant.android.audio.MicrophonePresence.ABSENT,
             hasCamera = hasCamera,
-            relays = 2,
-            buttonLeds = 1,
+            relays = if (relayController != null) relay.count() else 2,
+            buttonLeds = if (relayController != null) relay.ledCount() else 1,
             canInstallVerifiedApps = true,
             hasWifi = true,
             cpuGovernors = cpuGovernor != null,

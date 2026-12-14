@@ -1,6 +1,8 @@
 package io.panelassistant.android.control
 
 import io.panelassistant.android.device.DeviceProfile
+import io.panelassistant.android.device.RelayPolarity
+import io.panelassistant.android.device.SuForm
 import io.panelassistant.android.metrics.FeatureCostOperation
 import io.panelassistant.android.metrics.FeatureCostOutcome
 import io.panelassistant.android.metrics.FeatureCosts
@@ -61,7 +63,11 @@ class RelayController(
     private val ledBase: Int? = profile.buttonLedGpioBase
     // Physical relays the profile declares. Discovery never offers a node above it.
     private val relayCap: Int? = profile.relayCount
+    private val relayPolarity: RelayPolarity = profile.relayPolarity
     private val appCanSu: Boolean = profile.appCanSu
+    // Profiles without su (`su_form: none`, `app_can_su: false`) have no privileged write route, so
+    // sysfs relays on them are direct-only and never fall back to helper discovery or root writes.
+    private val directOnlySysfs: Boolean = !profile.appCanSu && profile.suForm == SuForm.NONE
     // Relays on the vendor /dev/gpio_control ioctl (SMT97T / SMT1019 / ZX-SMT156), relay 1 first.
     // Exclusive with relay classes; driven only when both the selected profile and live board match.
     private val gpioRelays: List<Int> = profile.relayGpioControl.takeIf {
@@ -113,6 +119,17 @@ class RelayController(
                     continue
                 }
                 val directRwCount = directRelayCount(candidate, requireWritable = true)
+                if (directOnlySysfs) {
+                    if (directRwCount == null) {
+                        probeFailed = true
+                        continue
+                    }
+                    if (directRwCount > 0) {
+                        cost.work(units = adopt(candidate, directRwCount, directRead = true, directWrite = true).toLong())
+                        return
+                    }
+                    continue
+                }
                 if (directRwCount != null && directRwCount > 0) {
                     cost.work(units = adopt(candidate, directRwCount, directRead = true, directWrite = true).toLong())
                     return
@@ -166,18 +183,19 @@ class RelayController(
     private fun directOnlyRelayCount(base: String, nodes: List<String>): Int = try {
         nodes.takeWhile { name ->
             val node = relayFile("$base/$name")
-            node.isFile && node.canRead() && openLegacyRelayOutput(node).use { true }
+            node.isFile && node.canRead() && openSysfsRelayOutput(node).use { true }
         }.size
     } catch (_: Exception) { 0 }
 
     /** Open an existing sysfs attribute as the app UID without creating or truncating it. */
-    private fun openLegacyRelayOutput(node: File) =
+    private fun openSysfsRelayOutput(node: File) =
         Files.newOutputStream(node.toPath(), StandardOpenOption.WRITE)
 
     private fun relayNode(base: String, n: Int): String =
         DIRECT_ONLY_RELAY_NODES[base]?.let { "$base/${it[n - 1]}" } ?: "$base/relay$n"
 
-    /** Access checks run as the app UID. Never write a node merely to discover capabilities. */
+    /** Access checks run as the app UID using a non-creating, non-truncating write-open probe when
+     *  writability is required (SELinux can deny open even when mode bits allow). Never writes a node. */
     private fun directRelayCount(base: String, requireWritable: Boolean): Int? = try {
         val names = relayFile(base).list()?.filter { RELAY_NODE_NAME.matches(it) } ?: return null
         val cap = relayCap
@@ -193,7 +211,8 @@ class RelayController(
         else relevant.size.takeIf { count ->
             (1..count).all { n ->
                 val node = relayFile("$base/relay$n")
-                node.canRead() && (!requireWritable || node.canWrite()) && readDirect(node) != null
+                node.canRead() && readDirect(node) != null &&
+                    (!requireWritable || (node.canWrite() && openSysfsRelayOutput(node).use { true }))
             }
         }
     } catch (_: Exception) { null }
@@ -217,21 +236,21 @@ class RelayController(
     }
 
     private fun setResolved(n: Int, on: Boolean): Boolean {
-        if (gpioRelays.isNotEmpty()) return gpioControl.write(gpioRelays[n - 1], on)
+        if (gpioRelays.isNotEmpty()) return gpioControl.write(gpioRelays[n - 1], relayPolarity.toWire(on))
         val base = resolvedBase ?: return false
         val started = FeatureCosts.registry.beginSynchronous(FeatureCostOperation.RELAY_HARDWARE_WRITE)
         var outcome = FeatureCostOutcome.FAILURE
         try {
-            val value = if (on) "1" else "0"
+            val value = relayPolarity.toSysfsValue(on)
             val ok = if (directWriteRelays) {
                 try {
                     val node = relayFile(relayNode(base, n))
                     if (base in DIRECT_ONLY_RELAY_NODES) {
-                        openLegacyRelayOutput(node).use { it.write(value.toByteArray()) }
+                        openSysfsRelayOutput(node).use { it.write(value.toByteArray()) }
                     } else node.writeText(value)
                     true
                 } catch (_: Exception) { false }
-            } else root.writeSysfs(relayNode(base, n), value)
+            } else if (directOnlySysfs) false else root.writeSysfs(relayNode(base, n), value)
             if (ok) outcome = FeatureCostOutcome.SUCCESS
             return ok
         } finally {
@@ -247,18 +266,19 @@ class RelayController(
     /** Current state of relay [n], retaining the legacy false fallback for existing callers. */
     fun get(n: Int): Boolean = read(n) == true
 
-    /** Physical state, preserving unreadable as null rather than inventing OFF. */
+    /** Physical state translated through [relayPolarity], preserving unreadable as null rather than inventing OFF. */
     fun read(n: Int): Boolean? {
         if (n !in 1..count()) return null
-        if (gpioRelays.isNotEmpty()) return gpioControl.read(gpioRelays[n - 1])
+        if (gpioRelays.isNotEmpty()) return gpioControl.read(gpioRelays[n - 1])?.let(relayPolarity::toLogical)
         val base = resolvedBase ?: return null
         val relayClass = HelperRelayClass.fromSysfsBase(base)
-        if (!directReadRelays && relayClass == null) return null
+        if (!directReadRelays && (directOnlySysfs || relayClass == null)) return null
         val cost = FeatureCosts.registry.beginSynchronous(FeatureCostOperation.RELAY_STATE_READ)
         var outcome = FeatureCostOutcome.SUCCESS
         return try {
-            (if (directReadRelays || relayClass == null) readDirect(relayFile(relayNode(base, n)))
-            else daemon.relayRead(relayClass, n)).also { if (it == null) outcome = FeatureCostOutcome.FAILURE }
+            val raw = if (directReadRelays || relayClass == null) readDirect(relayFile(relayNode(base, n)))
+            else daemon.relayRead(relayClass, n)
+            raw?.let(relayPolarity::toLogical).also { if (it == null) outcome = FeatureCostOutcome.FAILURE }
         } catch (failure: Exception) {
             outcome = FeatureCostOutcome.FAILURE
             throw failure

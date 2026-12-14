@@ -166,6 +166,8 @@ class NoticeRowsHttpTest {
         val expected = mapOf(
             "tpa10" to "https://panel-assistant.io/go/docs?page=hardware/tpa10#webview-update-this-first",
             "shelly-wall-display" to "https://panel-assistant.io/go/docs?page=hardware/shelly-wall-display#webview",
+            "shelly-wall-display-x1" to "https://panel-assistant.io/go/docs?page=hardware/shelly-wall-display#webview",
+            "shelly-wall-display-x2" to "https://panel-assistant.io/go/docs?page=hardware/shelly-wall-display#webview",
             "nspanel-pro" to "https://panel-assistant.io/go/update-webview",
         )
         val finding = HealthAudit.Finding(HealthAudit.Kind.WEBVIEW_OLD, "Chrome 60")

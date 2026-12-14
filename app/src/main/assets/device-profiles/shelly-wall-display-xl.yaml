@@ -1,6 +1,6 @@
 schema: 2
 id: shelly-wall-display-xl
-version: 1.0.0
+version: 1.1.0
 display_name: Shelly Wall Display XL
 soc_class: Unconfirmed
 metadata:
@@ -10,11 +10,13 @@ metadata:
   maturity: experimental
   limitations:
     - Named button and proximity inputs are based on XL Linux input captures. Android accessibility delivery on the XL still needs live-hardware confirmation.
-    - Proximity uses gpio_keys F5 near and F6 far pulses. The polarity is inferred from the reported captures; calibrate on the panel before using proximity actions.
+    - One on-board relay is offered directly via /sys/class/strelay/relay1 with inverted polarity (0 = on, 1 = off) only when the app can read and write the node without privilege; relay terminals are inert on USB power.
+    - Proximity uses normal polarity via gpio_keys F5 near and F6 far pulses (mapped to 1 = near, 0 = clear by the Android key router); calibrate on the panel before using proximity wake.
     - Screen and Stargate service routes follow the shared modern Shelly firmware behavior; runtime checks determine availability.
 requires:
-  min_core_version: 0.9.5-rc1
+  min_core_version: 1.0.0
   drivers:
+    - relay.sysfs
     - screen.vendor-rpc
     - sensor.android
     - input.android-keys
@@ -32,6 +34,16 @@ match:
         - field: device
           op: equals
           values: [blake]
+    - priority: 980
+      all:
+        - field: model
+          op: starts_with
+          values: [sawd-3a1xe10eu2]
+    - priority: 980
+      all:
+        - field: device
+          op: starts_with
+          values: [sawd-3a1xe10eu2]
 platform:
   # The application UID is sandboxed; privileged operations use the helper route.
   su_form: none
@@ -51,14 +63,26 @@ platform:
       activity: cloud.shelly.stargate/.activities.MainActivity
       port: 8021
 hardware:
+  relay_base: /sys/class/strelay
+  relay_count: 1
+  relay_polarity: inverted
   led:
     mechanism: none
     transfer: identity
   # Projected from the X2i: Stargate's Ui.Screen.Set, confirmed on the backlight node. Falls back to
   # the screen timeout, then to dimming when Android does not sleep or the secure-settings grant is missing.
   screen_off: vendor-rpc
+  min_brightness: 1
   has_button_backlight: false
 sensors:
+  proximity_technology: Infrared
+  proximity_calibration:
+    format_version: 2
+    revision: 1
+    mode: binary
+    clear_raw: 0.0
+    near_raw: 1.0
+    verification: Shelly Wall Display XL (Blake) normal proximity via gpio_keys (F5 near -> 1, F6 far -> 0).
   light_technology: Ambient light
   cht8305: false
   room_temp_offset_c: 0.0
