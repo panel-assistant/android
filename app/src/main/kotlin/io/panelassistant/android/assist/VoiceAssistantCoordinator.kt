@@ -614,7 +614,8 @@ class VoiceAssistantCoordinator internal constructor(
                         runJob = null
                         if (pendingReconfigure) {
                             pendingReconfigure = false
-                            disarmLocked()
+                            // Carry the microphone claim over to the listener. Release it below if unused.
+                            disarmLocked(keepForeground = true)
                             if (armed) armEngineLocked(settings())
                         }
                         val lease = wakeLease
@@ -626,7 +627,7 @@ class VoiceAssistantCoordinator internal constructor(
                             lease.resume()
                             state.set(rest)
                         } else {
-                            if (levelLease == null) releaseForegroundLocked()
+                            if (levelLease == null && checkJob == null) releaseForegroundLocked()
                             state.set(if (armed) rest else VoiceState.OFF)
                         }
                     }
@@ -945,7 +946,7 @@ class VoiceAssistantCoordinator internal constructor(
         state.set(VoiceState.IDLE)
     }
 
-    private fun disarmLocked() {
+    private fun disarmLocked(keepForeground: Boolean = false) {
         // Retiring the listener invalidates its callbacks: a hit already in flight names a generation
         // that no longer matches and is refused rather than starting a run for a closed engine.
         engineGeneration += 1
@@ -954,7 +955,7 @@ class VoiceAssistantCoordinator internal constructor(
         resumeWatch = null
         engine?.close()
         engine = null
-        if (runJob == null && checkJob == null && levelLease == null) releaseForegroundLocked()
+        if (!keepForeground && runJob == null && checkJob == null && levelLease == null) releaseForegroundLocked()
     }
 
     /** Lease [mic] for a [MicrophoneSelfCheck]; the wake word arms from its result if it passes. */
@@ -990,6 +991,9 @@ class VoiceAssistantCoordinator internal constructor(
                     setCheckLocked(verdict, detail.takeIf { verdict == MicrophoneCheck.NO_AUDIO })
                     if (verdict == MicrophoneCheck.PASSED && runJob == null) {
                         armEngineLocked(settings())
+                    } else if (verdict == MicrophoneCheck.PASSED) {
+                        // A run holds the shared state (an announcement playing): arm as it drains, as start() does.
+                        pendingReconfigure = true
                     } else if (verdict.failed) {
                         state.set(VoiceState.ERROR)
                     }
