@@ -260,6 +260,25 @@ internal class GuardDbPreparedArmStore(
         runCatching { Files.deleteIfExists(staging.toPath()) }
         return syncDirectory(directory)
     }
+
+    /**
+     * Clears the proof of a session still at INTENT. BASELINE_READY is promoted only after the proof is
+     * retained, so at INTENT no proof material has authority: an unreadable record or pending write (an
+     * earlier build's writer cut mid-write) is discarded with it, links are removed and never followed.
+     * A readable proof for another session still refuses.
+     */
+    @Synchronized
+    fun clearUnpromoted(expectedSession: String): Boolean {
+        val current = load()
+        val recorded = loadRecord()
+        if (recorded is GuardDbPreparedArmLoad.Valid && recorded.prepared.session != expectedSession) return false
+        val removed = runCatching {
+            if (current is GuardDbPreparedArmLoad.Corrupt) Files.deleteIfExists(temporary.toPath())
+            if (current !is GuardDbPreparedArmLoad.Absent) Files.deleteIfExists(record.toPath())
+            Files.deleteIfExists(staging.toPath())
+        }.isSuccess
+        return removed && syncDirectory(directory)
+    }
 }
 
 internal fun guardDbPreparedArmStore(context: Context): GuardDbPreparedArmStore =

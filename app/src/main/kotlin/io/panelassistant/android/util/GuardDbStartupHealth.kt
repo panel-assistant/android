@@ -156,7 +156,8 @@ internal object GuardDbStartupAcknowledger {
         val status = (probe as? GuardDbMaintenanceClient.StatusProbe.Valid)?.status ?: return false
         when (guardDbFreshProcessRoute(sentinel.state, status.phase)) {
             GuardDbFreshProcessRoute.ORDINARY_PANELD -> {
-                val preparedCleared = preparedStore.clear(sentinel.session)
+                // This route is INTENT only, where no proof material has authority yet.
+                val preparedCleared = preparedStore.clearUnpromoted(sentinel.session)
                 if (!preparedCleared) return false
                 val cleared = sentinelStore.clear(sentinel.session)
                 // Application skipped ordinary initialization in this process. Keep its in-memory

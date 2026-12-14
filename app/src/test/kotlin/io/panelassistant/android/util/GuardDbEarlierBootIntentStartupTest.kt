@@ -74,7 +74,7 @@ class GuardDbEarlierBootIntentStartupTest {
         securityAuthorityEpoch = 41L,
     )
 
-    private enum class Proof { NONE, DURABLE, CUT_SHORT_WRITE }
+    private enum class Proof { NONE, DURABLE, CUT_SHORT_WRITE, LEGACY_SHORT_WRITE, LEGACY_EMPTY, OTHER_SESSION }
 
     private class Row(
         val name: String,
@@ -96,6 +96,15 @@ class GuardDbEarlierBootIntentStartupTest {
         val baseline = intent.copy(state = GuardDbSentinelState.BASELINE_READY)
         val rows = listOf(
             Row("earlier-boot INTENT, no proof, helper EMPTY", intent, Proof.NONE, thisBoot, empty, "ordinary", 1),
+            // An earlier release's writer exposed bytes at the pending name; the cut left a prefix there.
+            Row("earlier-boot INTENT, earlier release's proof write cut after 64 bytes, helper EMPTY",
+                intent, Proof.LEGACY_SHORT_WRITE, thisBoot, empty, "ordinary", 1),
+            Row("earlier-boot INTENT, earlier release's proof write cut before any bytes, helper EMPTY",
+                intent, Proof.LEGACY_EMPTY, thisBoot, empty, "ordinary", 1),
+            Row("earlier-boot INTENT, readable proof for another session, helper EMPTY",
+                intent, Proof.OTHER_SESSION, thisBoot, empty, "maintenance", 1),
+            Row("same-boot BASELINE_READY, earlier release's cut proof write, helper EMPTY",
+                baseline.copy(bootNonce = thisBoot), Proof.LEGACY_SHORT_WRITE, thisBoot, empty, "maintenance", 1),
             Row("earlier-boot INTENT, proof written before the promotion, helper EMPTY",
                 intent, Proof.DURABLE, thisBoot, empty, "ordinary", 1),
             Row("earlier-boot INTENT, boot identity unreadable, helper EMPTY",
@@ -130,6 +139,10 @@ class GuardDbEarlierBootIntentStartupTest {
         when (row.proof) {
             Proof.NONE -> Unit
             Proof.DURABLE -> assertTrue(row.name, preparedStore.write(prepared.copy(bootNonce = row.sentinel.bootNonce)))
+            Proof.LEGACY_SHORT_WRITE -> File(directory, ".guard-db-prepared-arm.v1.pending")
+                .writeBytes(encodeGuardDbPreparedArm(prepared).copyOf(64))
+            Proof.LEGACY_EMPTY -> File(directory, ".guard-db-prepared-arm.v1.pending").createNewFile()
+            Proof.OTHER_SESSION -> assertTrue(row.name, preparedStore.write(prepared.copy(session = "9".repeat(64))))
             Proof.CUT_SHORT_WRITE -> {
                 cutProofPublisher(directory, row.sentinel.bootNonce, bytes = 64)
                 assertEquals(row.name, listOf(64L), proofResidueSizes(directory))
@@ -178,7 +191,11 @@ class GuardDbEarlierBootIntentStartupTest {
             assertTrue(row.name, GuardDbProcessAdmission.current() is GuardDbSentinelLoad.Valid)
         } else {
             assertTrue(row.name, sentinelStore.load() is GuardDbSentinelLoad.Valid)
-            assertEquals(row.name, row.proof == Proof.DURABLE, reopenedPrepared.load() is GuardDbPreparedArmLoad.Valid)
+            when (row.proof) {
+                Proof.DURABLE, Proof.OTHER_SESSION -> assertTrue(row.name, reopenedPrepared.load() is GuardDbPreparedArmLoad.Valid)
+                Proof.LEGACY_SHORT_WRITE -> assertEquals(row.name, GuardDbPreparedArmLoad.Corrupt, reopenedPrepared.load())
+                else -> assertEquals(row.name, GuardDbPreparedArmLoad.Absent, reopenedPrepared.load())
+            }
         }
     }
 
