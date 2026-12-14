@@ -15,9 +15,17 @@ object ProfileDraftFactory {
             if (normalized.model.isNotBlank()) add(exact(ProfileFact.MODEL, normalized.model))
             if (normalized.device.isNotBlank()) add(exact(ProfileFact.DEVICE, normalized.device))
             if (normalized.productVersion.isNotBlank()) add(exact(ProfileFact.PRODUCT_VERSION, normalized.productVersion))
+            if (normalized.lineageDevice.isNotBlank()) add(exact(ProfileFact.LINEAGE_DEVICE, normalized.lineageDevice))
+            if (normalized.systemDevice.isNotBlank()) add(exact(ProfileFact.SYSTEM_DEVICE, normalized.systemDevice))
             if (isEmpty()) add(exact(ProfileFact.MODEL, "unknown"))
         }
-        val seed = listOf(normalized.model, normalized.device, normalized.productVersion).joinToString("|")
+        val seed = buildList {
+            add(normalized.model)
+            add(normalized.device)
+            add(normalized.productVersion)
+            if (normalized.lineageDevice.isNotBlank()) add(normalized.lineageDevice)
+            if (normalized.systemDevice.isNotBlank()) add(normalized.systemDevice)
+        }.joinToString("|")
         val hashSuffix = ProfileYaml.sha256(seed).take(10)
         val labelSeed = normalized.model.ifBlank { normalized.device.ifBlank { "unknown-panel" } }
         val slug = labelSeed.lowercase().map { if (it in 'a'..'z' || it in '0'..'9') it else '-' }

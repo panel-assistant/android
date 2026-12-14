@@ -42,6 +42,8 @@ object PassiveProfileReportFactory {
             add(observed("match.any[].all[].field = model", snapshot.facts.model, "android.os.Build.MODEL"))
             add(observed("match.any[].all[].field = device", snapshot.facts.device, "android.os.Build.DEVICE"))
             add(observed("match.any[].all[].field = product_version", snapshot.facts.productVersion, "ro.product.version"))
+            add(observed("match.any[].all[].field = lineage_device", snapshot.facts.lineageDevice, "ro.lineage.device"))
+            add(observed("match.any[].all[].field = system_device", snapshot.facts.systemDevice, "ro.product.system.device"))
             add(observed("evidence.android_sdk", snapshot.androidSdk.toString(), "android.os.Build.VERSION.SDK_INT"))
             add(observed("evidence.abis", snapshot.abis.joinToString(","), "android.os.Build.SUPPORTED_ABIS"))
             add(observed("evidence.board", snapshot.board, "android.os.Build.BOARD"))
@@ -72,11 +74,30 @@ object PassiveProfileReportFactory {
     )
 }
 
+internal fun readPassiveDeviceFacts(
+    model: String = Build.MODEL.orEmpty(),
+    device: String = Build.DEVICE.orEmpty(),
+    buildDisplay: String = Build.DISPLAY.orEmpty(),
+    systemProp: (String) -> String = SystemProps::get,
+): DeviceFacts = DeviceFacts(
+    model = model,
+    device = device,
+    productVersion = systemProp("ro.product.version"),
+    buildDisplay = buildDisplay,
+    lineageDevice = systemProp("ro.lineage.device"),
+    systemDevice = systemProp("ro.product.system.device"),
+)
+
 /**
  * Deliberately does not call su, the helper, Shizuku, Accessibility, a shell, or any write API.
  * Missing/unreadable evidence stays absent rather than triggering an active characterization probe.
  */
-class AndroidPassiveProfileProbe(private val context: Context) {
+class AndroidPassiveProfileProbe internal constructor(
+    private val context: Context,
+    private val readFacts: () -> DeviceFacts,
+) {
+    constructor(context: Context) : this(context, ::readPassiveDeviceFacts)
+
     fun report(nowEpochMs: Long = System.currentTimeMillis()): PassiveProfileReport =
         PassiveProfileReportFactory.create(snapshot(nowEpochMs))
 
@@ -98,14 +119,7 @@ class AndroidPassiveProfileProbe(private val context: Context) {
         val rgbNodes = listOf("red", "green", "blue").map { File("/sys/class/leds/$it") }
         return PassiveProbeSnapshot(
             generatedAtEpochMs = nowEpochMs,
-            facts = DeviceFacts(
-                Build.MODEL.orEmpty(),
-                Build.DEVICE.orEmpty(),
-                SystemProps.get("ro.product.version"),
-                Build.DISPLAY.orEmpty(),
-                SystemProps.get("ro.lineage.device"),
-                SystemProps.get("ro.product.system.device"),
-            ),
+            facts = readFacts(),
             androidSdk = Build.VERSION.SDK_INT,
             abis = Build.SUPPORTED_ABIS.orEmpty().map(::clean).filter(String::isNotBlank).take(MAX_ABIS),
             board = clean(Build.BOARD.orEmpty()),

@@ -28,9 +28,40 @@ class ProfileDraftFactoryTest {
         assertEquals(setOf("screen.brightness-zero", "sensor.android"), parsed.requires.drivers)
         assertEquals("Ambient light", parsed.sensors.lightTechnology)
         assertEquals("Android proximity sensor", parsed.sensors.proximityTechnology)
+        assertEquals(
+            "community.panel-x.${ProfileYaml.sha256("panel x|board_x|fw_1.2.3").take(10)}",
+            parsed.id,
+        )
+        val fields = parsed.match.any.single().all.map { it.field }.toSet()
+        assertFalse(ProfileFact.LINEAGE_DEVICE in fields)
+        assertFalse(ProfileFact.SYSTEM_DEVICE in fields)
         assertTrue(parsed.matches(facts))
         assertFalse(parsed.matches(facts.copy(device = "different")))
         assertTrue(parsed.metadata.limitations.all { "TODO:" in it })
+    }
+
+    @Test fun `passive draft includes lineage and system device predicates when present and separates from stock`() {
+        val stockFacts = DeviceFacts("Panel X", "board_x", "")
+        val lineageFacts = DeviceFacts(
+            model = "Panel X",
+            device = "board_x",
+            productVersion = "",
+            lineageDevice = "Starfire",
+            systemDevice = "Cronos",
+        )
+        val stockDraft = ProfileDraftFactory.create(stockFacts)
+        val lineageDraft = ProfileDraftFactory.create(lineageFacts)
+        val parsed = ProfileYaml.parse(lineageDraft.rawYaml).document!!
+
+        assertTrue(ProfileValidator.validate(parsed, "1.0.0", bundled = false).isEmpty())
+        assertTrue(parsed.id != ProfileYaml.parse(stockDraft.rawYaml).document!!.id)
+        val predicates = parsed.match.any.single().all
+        assertTrue(ProfilePredicate(ProfileFact.LINEAGE_DEVICE, ProfileMatchOp.EQUALS, listOf("starfire")) in predicates)
+        assertTrue(ProfilePredicate(ProfileFact.SYSTEM_DEVICE, ProfileMatchOp.EQUALS, listOf("cronos")) in predicates)
+        assertTrue(parsed.matches(lineageFacts))
+        assertFalse(parsed.matches(stockFacts))
+        assertFalse(parsed.matches(lineageFacts.copy(lineageDevice = "")))
+        assertFalse(parsed.matches(lineageFacts.copy(systemDevice = "other")))
     }
 
     @Test fun `non ascii model still produces valid ascii community id`() {
