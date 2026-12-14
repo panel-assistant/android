@@ -126,6 +126,7 @@ class ConfigBundleRoutesTest {
             val config = fixture.config
             val url = "http://ha.test:8123"
             assertTrue(config.setHaConnection(url, ""))
+            config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Original panel")
             val originalName = config.friendlyName
             testApplication {
                 application { mountConfigBundleRoutes(fixture) }
