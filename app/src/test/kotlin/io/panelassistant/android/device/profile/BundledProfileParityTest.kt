@@ -1112,7 +1112,7 @@ class BundledProfileParityTest {
             "shelly-wall-display-x2i.yaml" to "58e710e95a795f8e967d5450c3afbb4cf0cdf779b19ee38eaa3c516ac39d09b5",
             "shelly-wall-display.yaml" to "4f62e60118998296bb82f3c723b5bd561f1ea3e957d508e2757c03bb9ff14963",
             "smt1019.yaml" to "ccf23e819f3e5eea79a5f7efab3bfd38331cedfd40b6185f3ced915b4ac845a1",
-            "sunworld-p76s01.yaml" to "b0250f998487d332093e5478e659039abbe813061bc20b860e9c79bfb27fbe78",
+            "sunworld-p76s01.yaml" to "b4f58aea9daf2632b6dfcd62a1722b3f15c02cc87e4b1ed1b5e6ec312af48829",
             "tpa10.yaml" to "0d7fabc9fff76e7949c4575aec7b75a6e73facf44ac98af928c2ff06280c4d75",
             "wf1589t.yaml" to "d899f9fce75bcd5dc55f10a546896a0164642ba3e4b93aec0300bbb217bfd0a2",
             "zx-smt156.yaml" to "8c5fe65c26eaefb964899dfaf596adf6df485285a94ce0eeecd65b2d833a389e",

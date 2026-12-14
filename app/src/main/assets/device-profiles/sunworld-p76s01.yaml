@@ -33,12 +33,19 @@ metadata:
       values remain unconfirmed across OEM enclosures and must not catch SMT1019 or generic RK3576
       boards.
     - >-
-      Relays, RS-485/RS-232/KNX expansion UARTs (/dev/ttyS1, /dev/ttyS6, /dev/ttyS9) and the
-      GPIO0_D3 motion input are optional daughterboards and are not declared fixed.
+      Stock V0.02 proves userdebug shell root (/system/xbin/su), not app-UID su. Screen-off uses
+      daemon-blpower so helper diagnostics remain active and Repair never promises inaccessible
+      app-su steps; ScreenController still falls through daemon -> su -> brightness-zero at runtime.
     - >-
-      AHT20 temperature/humidity and EM3071x ambient light/proximity are enabled in the base board
-      device tree but OEM enclosures may omit individual parts; Android SensorManager probes each
-      at runtime and only publishes sensors that Android exposes and activates.
+      Relays, RS-485/RS-232/KNX expansion UARTs (/dev/ttyS1, /dev/ttyS6, /dev/ttyS9) and the
+      GPIO0_D3 motion input are optional daughterboards with no protocol or Linux GPIO/input probe
+      contract in the board spec; none is declared fixed, and daughterboard drivers await live
+      characterization.
+    - >-
+      EM3071x ambient light settles absent if Android SensorManager refuses activation. AHT20
+      temperature and humidity are exposed whenever SensorManager lists the sensors and publish once
+      readings arrive; an unpopulated DTS stub that refuses listener registration still appears
+      present with no value yet rather than settling absent.
     - >-
       The GC2145 camera is skipped in this profile (left undeclared so Android runtime enumeration
       decides) because enclosures vary and no bezel lens offset is measured.
@@ -54,8 +61,7 @@ requires:
   # (Debug builds report 1.0.0.)
   min_core_version: 1.0.0
   drivers:
-    - access.android-su
-    - screen.su-blpower
+    - screen.daemon-blpower
     - sensor.android
 match:
   # ro.product.system.{device,model} use generic Rockchip RK3576S defaults and live ro.product.*
@@ -72,20 +78,21 @@ match:
           values:
             - p76s01-
 platform:
-  # V0.02 is an Android 14 userdebug build carrying /system/xbin/su (su 0 <cmd>, android form).
-  # Runtime probes remain decisive; ScreenController tries the root helper first and falls back to
-  # su bl_power or brightness-zero when unavailable.
-  su_form: android
-  app_can_su: true
+  # Stock V0.02 proves userdebug shell root (/system/xbin/su), not app-UID su; follow the helper
+  # posture used by RK3576 profiles so helper diagnostics stay visible and Repair never promises
+  # inaccessible app-su steps. Runtime probes remain decisive.
+  su_form: none
+  app_can_su: false
   has_recents: true
 hardware:
   led:
     mechanism: none
     transfer: identity
   # Kernel enables Linux pwm-backlight (bl_power=4 for true dark screen while Android stays
-  # interactive). ScreenController prefers the helper daemon when reachable and uses su bl_power
-  # otherwise, degrading to brightness-zero if neither privileged route is available.
-  screen_off: su-blpower
+  # interactive). The helper drives bl_power; ScreenController falls through daemon -> su ->
+  # brightness-zero at runtime, so helper-less rooted builds can still use direct su and unrooted
+  # builds degrade to brightness-zero.
+  screen_off: daemon-blpower
   has_button_backlight: false
 sensors:
   # EM3071x ambient light and proximity (i2c@2aca0000) and AHT20 temperature/humidity are probed

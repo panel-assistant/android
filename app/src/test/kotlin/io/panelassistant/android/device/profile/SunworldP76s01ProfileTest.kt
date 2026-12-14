@@ -14,6 +14,10 @@ import io.panelassistant.android.control.FakeDaemon
 import io.panelassistant.android.control.FakeRootShell
 import io.panelassistant.android.control.FakeScreenPower
 import io.panelassistant.android.control.FakeWakeTap
+import io.panelassistant.android.control.PowerRepairCapability
+import io.panelassistant.android.control.PowerSafetyObservation
+import io.panelassistant.android.control.PowerSafetyPolicy
+import io.panelassistant.android.control.PrivilegedRouteObservation
 import io.panelassistant.android.control.RelayController
 import io.panelassistant.android.control.ScreenController
 import io.panelassistant.android.control.SleepOutcome
@@ -21,6 +25,8 @@ import io.panelassistant.android.device.DeviceProfile
 import io.panelassistant.android.device.LedMechanism
 import io.panelassistant.android.device.ScreenOff
 import io.panelassistant.android.device.SuForm
+import io.panelassistant.android.http.DiagReader
+import io.panelassistant.android.http.PageHealth
 import io.panelassistant.android.sensors.SensorReporter
 import io.panelassistant.android.testsupport.scratchDirectory
 import io.panelassistant.android.util.ZigbeeReadFixture
@@ -30,15 +36,15 @@ import java.util.concurrent.ConcurrentHashMap
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
  * Caller-level verification for the bundled Sunworld P76S01 profile: startup resolution through
- * [RuntimeProfileRegistry], bl_power screen-off through [ScreenController], Android SensorManager
- * probing through [SensorReporter], and runtime-only optional daughterboards through [RelayController].
+ * [RuntimeProfileRegistry], helper-backed bl_power screen-off and privilege posture through
+ * [ScreenController], [DiagReader], and [PageHealth], Android SensorManager probing through
+ * [SensorReporter], and runtime-only optional daughterboards through [RelayController].
  */
 class SunworldP76s01ProfileTest {
 
@@ -88,11 +94,50 @@ class SunworldP76s01ProfileTest {
         )
     }
 
-    @Test fun screenControllerDrivesBlPowerViaHelperThenSuAndDegradesSafelyWithoutPrivilege() {
+    @Test fun helperBackedBlPowerPreservesHelperDiagnosticsAvoidsFalseSuRepairAndFallsThroughRuntimeRoutes() {
         val profile = resolveP76s01()
-        assertEquals(SuForm.ANDROID, profile.suForm)
-        assertTrue(profile.appCanSu)
-        assertEquals(ScreenOff.SU_BLPOWER, profile.screenOff)
+        // The panel has userdebug shell root (/system/xbin/su), not app-UID su: helper-backed posture
+        // keeps helper diagnostics visible and avoids promising inaccessible app-su Repair steps.
+        assertEquals(SuForm.NONE, profile.suForm)
+        assertFalse(profile.appCanSu)
+        assertTrue("helper diagnostics must remain active on P76S01", profile.usesDaemon)
+        assertEquals(ScreenOff.DAEMON_BLPOWER, profile.screenOff)
+
+        // DiagReader surfaces helper daemon status and reports helper/su/unprivileged screen-off routes.
+        assertEquals("ok", DiagReader.helperDaemonCapability(profile, daemon = true).status)
+        assertEquals("none", DiagReader.helperDaemonCapability(profile, daemon = false).status)
+        assertEquals("ok", DiagReader.screenOnOffCapability(profile.screenOff, su = false, daemon = true).status)
+        assertEquals("ok", DiagReader.screenOnOffCapability(profile.screenOff, su = true, daemon = false).status)
+        assertEquals("degraded", DiagReader.screenOnOffCapability(profile.screenOff, su = false, daemon = false).status)
+
+        // PageHealth must not advertise DEGRADED / actionable app-su Repair when directSuReady is false.
+        val prefs = proxyPreferences()
+        val files = scratchDirectory("sunworld-p76s01-health").toFile().also { it.deleteOnExit() }
+        val ctx = FakeContext(files, prefs, FakeSensorManager(activates = false))
+        val pageHealth = PageHealth(ctx, newConfig(prefs, ctx.contentResolver))
+        val systemCaution = PowerSafetyPolicy.assess(
+            PowerSafetyObservation(
+                keepAwakeConfigured = true,
+                wakeLockHeld = true,
+                wifiLockRequired = false,
+                wifiLockHeld = false,
+                preventIdleDimConfigured = true,
+                screenOffTimeoutMs = Int.MAX_VALUE,
+                interactive = true,
+                pluggedMask = 1,
+                stayOnWhilePluggedIn = 0,
+                deviceIdleMode = false,
+                ignoringBatteryOptimizations = false,
+                screenOffMechanism = profile.screenOff.yamlName,
+            ),
+        )
+        val advisory = pageHealth.powerSafetyAdvisory(
+            privilege = PrivilegedRouteObservation(directSuReady = false, helperRootReady = true),
+            appCanSu = { profile.appCanSu },
+            powerSafety = { systemCaution },
+        )
+        assertEquals(PowerRepairCapability.APP_ONLY, advisory.repairCapability)
+        assertFalse("must not offer inaccessible app-su Repair steps", advisory.repairActionable)
 
         // When the helper daemon answers, ScreenController uses helper bl_power first.
         val helperBacklight = FakeBacklight().apply { level = 140 }
@@ -110,7 +155,7 @@ class SunworldP76s01ProfileTest {
         assertTrue("helper must be asked before su", helperDaemon.sent.contains("SCREEN OFF"))
         assertTrue("su must not run when helper already blanked bl_power", helperRoot.ran.isEmpty())
 
-        // Without a helper, ScreenController drives bl_power=4 through su.
+        // On a helper-less rooted unit (e.g. owner-added Magisk), ScreenController still falls through to su bl_power=4.
         val suBacklight = FakeBacklight().apply { level = 140 }
         val suRoot = FakeRootShell(runResult = true)
         val withSu = ScreenController(
@@ -123,11 +168,11 @@ class SunworldP76s01ProfileTest {
         )
         assertEquals(SleepOutcome.APPLIED, withSu.sleep())
         assertTrue(
-            "su bl_power must write bl_power=4",
+            "su bl_power fallback must write bl_power=4",
             suRoot.ran.any { it.contains("bl_power") && it.contains("echo 4") },
         )
 
-        // If neither helper nor su succeeds (e.g. a non-rooted SKU), ScreenController degrades cleanly.
+        // If neither helper nor su succeeds, ScreenController degrades cleanly to brightness-zero.
         val unprivBacklight = FakeBacklight().apply { level = 140 }
         val unprivRoot = FakeRootShell(runResult = false)
         val withoutPrivilege = ScreenController(
@@ -142,7 +187,7 @@ class SunworldP76s01ProfileTest {
         assertEquals(0, unprivBacklight.level)
     }
 
-    @Test fun sensorReporterProbesAht20AndEm3071xThroughSensorManagerAndHandlesAbsentHardware() {
+    @Test fun sensorReporterProbesAht20AndEm3071xThroughSensorManagerAndHandlesStubAndAbsentHardware() {
         val profile = resolveP76s01()
         assertFalse("AHT20 must use SensorManager, not the CHT8305 helper route", profile.hasCht8305)
         assertNull("GPIO0_D3 motion input is an optional daughterboard and must never be declared fixed", profile.proximityGpio)
@@ -170,8 +215,31 @@ class SunworldP76s01ProfileTest {
         assertEquals(1, presentSensors.humidityRegistrations)
         presentReporter.stop().get()
 
-        // Enclosure SKU where EM3071x is declared in DTS but unpopulated on I2C (activation fails)
-        // and AHT20 / proximity are absent from SensorManager.
+        // Enclosure SKU where DTS stubs expose light + climate in SensorManager but refuse activation:
+        // ambient light settles absent, while environmental sensors stay present with null values (waiting).
+        val (stubReporter, stubSensors) = sensorReporter(
+            profile = profile,
+            activates = false,
+            hasLight = true,
+            hasProximity = false,
+            hasTemperature = true,
+            hasHumidity = true,
+        )
+        stubReporter.start(onLux = {}, onProximity = { _, _, _ -> })
+        assertEquals(1, stubSensors.lightRegistrations)
+        assertEquals(1, stubSensors.temperatureRegistrations)
+        assertEquals(1, stubSensors.humidityRegistrations)
+        assertEquals(false, stubReporter.lightChannel())
+        assertTrue(stubReporter.hasTemperature())
+        assertTrue(stubReporter.hasHumidity())
+        val stubJson = stubReporter.valuesJson()
+        assertTrue("refused AHT20 temperature stub remains present/waiting: $stubJson",
+            stubJson.contains("\"temperature\":{\"present\":true,\"c\":null,\"age_s\":null,\"source\":\"android\"}"))
+        assertTrue("refused AHT20 humidity stub remains present/waiting: $stubJson",
+            stubJson.contains("\"humidity\":{\"present\":true,\"pct\":null,\"age_s\":null,\"source\":\"android\"}"))
+        stubReporter.stop().get()
+
+        // Enclosure SKU where SensorManager does not expose AHT20 or proximity at all.
         val (absentReporter, absentSensors) = sensorReporter(
             profile = profile,
             activates = false,
@@ -348,7 +416,7 @@ class SunworldP76s01ProfileTest {
                         if (value == null) values.remove(args[0] as String) else values[args[0] as String] = value
                         proxy
                     }
-                    "remove" -> { values.remove(args!![0] as String); proxy }
+                    "remove" -> { values.remove(args[0] as String); proxy }
                     "clear" -> { values.clear(); proxy }
                     "commit" -> true
                     else -> null
