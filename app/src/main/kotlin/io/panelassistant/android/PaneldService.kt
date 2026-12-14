@@ -2259,6 +2259,7 @@ class PaneldService internal constructor(
         val ownerCleanup = ServiceOwnerCleanupTracker()
         val mdnsRetirement = AtomicReference<CompletableFuture<Boolean>?>(null)
         val sensorPersistenceClosed = AtomicReference<Future<Unit>?>(null)
+        val touchSoundClosed = AtomicReference<Future<Unit>?>(null)
         val stopped = runtime.shutdown(teardownDeadline.remainingMs()) { activeRuntime ->
             fun closeOwner(name: String, close: () -> Unit) {
                 ownerCleanup.run(close)?.let { error ->
@@ -2327,6 +2328,7 @@ class PaneldService internal constructor(
                 }
             }
             controls.closeLedEffect(::closeOwner)
+            controls.closeTouchSound(::closeOwner, touchSoundClosed)
             gestures.close(::closeOwnerResult, asyncTeardownDeadline)
             displayPower.closeWakeAndPower(::closeOwnerResult, asyncTeardownDeadline)
             closeOwner("performance reader") { io.panelassistant.android.http.PerfReader.stop() }
@@ -2368,6 +2370,7 @@ class PaneldService internal constructor(
             ownerCleanup,
             mdnsRetirement,
             sensorPersistenceClosed,
+            touchSoundClosed,
         )
         // stopSelf() removes START_STICKY. Re-arm only an app-internal profile/WebView/recovery
         // boundary while the old predecessor barrier remains closed. A provisioner stop never sets
@@ -2393,6 +2396,7 @@ class PaneldService internal constructor(
         ownerCleanup: ServiceOwnerCleanupTracker,
         mdnsRetirement: AtomicReference<CompletableFuture<Boolean>?>,
         sensorPersistenceClosed: AtomicReference<Future<Unit>?>,
+        touchSoundClosed: AtomicReference<Future<Unit>?>,
     ) {
         Thread {
             var shutdownFreeze: StateQuiescence? = null
@@ -2463,6 +2467,21 @@ class PaneldService internal constructor(
                     return@Thread finishTeardownAfterExternalStateIsSafe(
                         completed = false,
                         reason = "proximity persistence did not drain",
+                        shutdownFreeze = shutdownFreeze,
+                    )
+                }
+                // A same-process successor subscribes its own click to the shared touch observer: this generation's
+                // click is unsubscribed and its pool released first, or the process exits and drops both.
+                val touchSoundClose = touchSoundClosed.get()
+                    ?: return@Thread finishTeardownAfterExternalStateIsSafe(
+                        completed = false,
+                        reason = "touch sound cleanup did not start",
+                        shutdownFreeze = shutdownFreeze,
+                    )
+                if (!awaitFinalizerFuture(finalizerDeadline, touchSoundClose)) {
+                    return@Thread finishTeardownAfterExternalStateIsSafe(
+                        completed = false,
+                        reason = "touch sound click did not close",
                         shutdownFreeze = shutdownFreeze,
                     )
                 }
