@@ -2,6 +2,7 @@ package io.panelassistant.android.http
 
 import io.ktor.client.request.get
 import io.ktor.client.request.header
+import io.ktor.client.statement.bodyAsBytes
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -199,7 +200,77 @@ class DashboardPageHttpTest {
                 assertEquals(true, shot())
                 val html = client.get("/?lang=en") { header(HttpHeaders.Cookie, "wiz_escape=1") }.bodyAsText()
                 assertTrue(html.contains("id=\"shotcard\" data-layout-key=\"screenshot\" data-capture-ok=\"1\""))
+                val a11yAccess = fixture.server.screenAccess()
+                assertEquals(true, a11yAccess.getBoolean("view"))
             }
+        }
+    }
+
+    @Test fun `a rootless api 26 to 29 panel advertises view in background hello and captures on the same session after resume`() {
+        val owner = io.panelassistant.android.control.BuiltinDashboard.acquireActivityOwner()
+        val png = byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 28)
+        var builtinConfigured = true
+        try {
+            io.panelassistant.android.control.BuiltinDashboard.setSnapshotCapture(owner) { png }
+            io.panelassistant.android.control.BuiltinDashboard.setActivityForeground(owner, false)
+            PaneldServerHttpFixture().use { fixture ->
+                fixture.enablePages()
+                fixture.enableWarmDashboard()
+                fixture.useInteractive(io.panelassistant.android.control.InteractiveController(
+                    canSu = false,
+                    root = io.panelassistant.android.control.FakeRootShell(available = false, runResult = false),
+                    daemon = io.panelassistant.android.control.FakeDaemon(available = false),
+                    accessibility = object : io.panelassistant.android.platform.AccessibilityActions {
+                        override fun connected() = true
+                        override fun back() = false
+                        override fun recents() = false
+                        override fun tap(x: Int, y: Int) = false
+                        override fun canScreenshot() = false
+                    },
+                    dashboardSnapshot = io.panelassistant.android.platform.BuiltinDashboardSnapshot(
+                        builtinDashboardConfigured = { builtinConfigured },
+                        sdkInt = { 28 },
+                    ),
+                ))
+                testApplication {
+                    application { fixture.mount(this) }
+                    suspend fun shot() = org.json.JSONObject(client.get("/api/v1/info?lang=en").bodyAsText()).getBoolean("shot")
+
+                    // Step 1: Panel connects while DashboardActivity is still backgrounded; hello states view=true
+                    // so Panel Assistant does not cache view=false for the whole session, while live capture stays gated.
+                    val helloFrame = org.json.JSONObject(
+                        io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol.hello(
+                            id = 1L,
+                            identity = io.panelassistant.android.panelassistant.PanelAssistantHelloIdentity(
+                                did = "0123456789abcdef",
+                                appVersion = "1.1.0",
+                                appVersionCode = 3084,
+                            ),
+                            capabilities = listOf("management"),
+                            screenAccess = fixture.server.screenAccess(),
+                        ),
+                    )
+                    assertEquals(true, helloFrame.getJSONObject("screen_access").getBoolean("view"))
+                    assertEquals(true, helloFrame.getJSONObject("screen_access").getBoolean("control"))
+                    assertEquals(true, shot())
+                    val html = client.get("/?lang=en") { header(HttpHeaders.Cookie, "wiz_escape=1") }.bodyAsText()
+                    assertTrue(html.contains("id=\"shotcard\" data-layout-key=\"screenshot\" data-capture-ok=\"1\""))
+                    assertEquals(HttpStatusCode.ServiceUnavailable, client.get("/api/v1/screenshot.png").status)
+
+                    // Step 2: Same session — DashboardActivity resumes; live capture now succeeds without reconnecting hello.
+                    io.panelassistant.android.control.BuiltinDashboard.setActivityForeground(owner, true)
+                    val captured = client.get("/api/v1/screenshot.png")
+                    assertEquals(HttpStatusCode.OK, captured.status)
+                    org.junit.Assert.assertArrayEquals(png, captured.bodyAsBytes())
+
+                    // Step 3: External dashboard configuration does not advertise PixelCopy support.
+                    builtinConfigured = false
+                    assertEquals(false, fixture.server.screenAccess().getBoolean("view"))
+                    assertEquals(false, shot())
+                }
+            }
+        } finally {
+            io.panelassistant.android.control.BuiltinDashboard.releaseActivityOwner(owner)
         }
     }
 }

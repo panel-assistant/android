@@ -288,7 +288,10 @@ class PaneldServer internal constructor(
 
     // Display sizing (density + text scale): su or the helper, else the app's own settings grants.
     private val density = DensityController(canSu = profile.appCanSu, app = FrameworkSizing(appContext))
-    private val interactive = InteractiveController(canSu = profile.appCanSu)
+    private val interactive = InteractiveController(
+        canSu = profile.appCanSu,
+        dashboardSnapshot = io.panelassistant.android.platform.BuiltinDashboardSnapshot(::effectiveDashboardIsBuiltin),
+    )
     // On-panel config revision history (ring buffer) — written on every successful apply.
     private val revisions = RevisionStore(appContext.filesDir)
     private val performanceBindingSecret: String by lazy {

@@ -40,6 +40,7 @@ object BuiltinDashboard {
         authLatched = false
         pendingSettings = null
         backHandler = null
+        snapshotCapture = null
         filterGrantListener = null
         return owner
     }
@@ -111,6 +112,7 @@ object BuiltinDashboard {
         authLatched = false
         foreground = false
         backHandler = null
+        snapshotCapture = null
         filterGrantListener = null
     }
 
@@ -121,6 +123,21 @@ object BuiltinDashboard {
 
     /** Back on the dashboard, or null when no dashboard owns the renderer. Not on the main thread. */
     fun back(): Boolean? = backHandler?.invoke()
+
+    // The owning dashboard's in-app PixelCopy window snapshot handler (API 26+ rootless fallback).
+    private var snapshotCapture: ((Long) -> ByteArray?)? = null
+
+    @Synchronized fun setSnapshotCapture(owner: Long, capture: ((Long) -> ByteArray?)?) {
+        if (activityOwner == owner) snapshotCapture = capture
+    }
+
+    @Synchronized fun hasSnapshotCapture(): Boolean = snapshotCapture != null
+
+    /** Capture the live foreground dashboard window as PNG within [timeoutMs], or null. Off-main only. */
+    fun captureSnapshot(timeoutMs: Long): ByteArray? {
+        val capture = synchronized(this) { if (foreground) snapshotCapture else null } ?: return null
+        return capture(timeoutMs)
+    }
 
     /** Run [block] through [post] and wait up to [timeoutMs]; null when it did not start in time, and then it never
      *  runs, so a stalled main thread cannot report failure and act later. */

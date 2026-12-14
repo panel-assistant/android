@@ -371,9 +371,11 @@ enum class LedMechanism(val yamlName: String) {
  * The two `*_BLPOWER` routes blank the backlight through `/sys/class/backlight/<dev>/bl_power` while
  * Android stays interactive, so no keyguard is raised and a touch still reaches a window. [KEYEVENT]
  * is for panels that expose no backlight class at all: it injects `KEYCODE_SLEEP`, which puts Android
- * itself noninteractive. [SCREEN_TIMEOUT] and [DEVICE_ADMIN] reach the same noninteractive state
- * without any privilege: the first lets Android's own screen timeout expire (needs `WRITE_SETTINGS`),
- * the second asks the keyguard to lock (`DevicePolicyManager.lockNow`, needs an active device admin).
+ * itself noninteractive. [SCREEN_TIMEOUT], [DEVICE_ADMIN] and [ACCESSIBILITY_LOCK] reach the same
+ * noninteractive state without any privilege: the first lets Android's own screen timeout expire (needs
+ * `WRITE_SETTINGS`), the second asks the keyguard to lock (`DevicePolicyManager.lockNow`, needs an
+ * active device admin), and the third calls `AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN` (API 28+,
+ * needs the connected accessibility service).
  * [VENDOR_RPC] asks the vendor's own system app to blank the backlight over its local RPC (Shelly's
  * Stargate, at `platform.launcher.vendor_service.port`); Android stays interactive, as on the bl_power routes.
  * These are different states with different consequences, spelled out on
@@ -386,11 +388,13 @@ enum class ScreenOff(val yamlName: String) {
     KEYEVENT("keyevent"),
     SCREEN_TIMEOUT("screen-timeout"),
     DEVICE_ADMIN("device-admin"),
+    ACCESSIBILITY_LOCK("accessibility-lock"),
     VENDOR_RPC("vendor-rpc"),
     ;
 
     /** True for the routes that put Android itself noninteractive rather than blanking a backlight. */
-    val sleepsAndroid: Boolean get() = this == KEYEVENT || this == SCREEN_TIMEOUT || this == DEVICE_ADMIN
+    val sleepsAndroid: Boolean get() =
+        this == KEYEVENT || this == SCREEN_TIMEOUT || this == DEVICE_ADMIN || this == ACCESSIBILITY_LOCK
 
     companion object {
         /** The one list of accepted `hardware.screen_off` names; null for anything else. */

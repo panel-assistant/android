@@ -3,6 +3,7 @@ package io.panelassistant.android.control
 import io.panelassistant.android.platform.AccessibilityActions
 import io.panelassistant.android.platform.Daemon
 import io.panelassistant.android.platform.DaemonLongResult
+import io.panelassistant.android.platform.DashboardSnapshotCapture
 import io.panelassistant.android.platform.RootShell
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -55,9 +56,11 @@ class InteractiveControllerTest {
         private val calls: MutableList<String>,
         results: List<Boolean> = emptyList(),
         private val capture: ByteArray? = null,
+        private val isConnected: Boolean = false,
     ) : AccessibilityActions {
         private val remaining = results.toMutableList()
 
+        override fun connected() = isConnected
         override fun back() = result("a11y:back")
         override fun recents() = result("a11y:recents")
         override fun tap(x: Int, y: Int) = result("a11y:tap:$x:$y")
@@ -71,6 +74,21 @@ class InteractiveControllerTest {
             calls += call
             return if (remaining.isEmpty()) false else remaining.removeAt(0)
         }
+    }
+
+    private class Snapshot(
+        private val calls: MutableList<String>,
+        private var offered: Boolean = false,
+        private var ready: Boolean = false,
+        private val capture: ByteArray? = null,
+    ) : DashboardSnapshotCapture {
+        override fun canOffer() = offered || ready
+        override fun canCapture() = ready
+        override fun capturePng(timeoutMs: Long): ByteArray? {
+            calls += "app:pixelcopy"
+            return capture
+        }
+        fun setForeground(foreground: Boolean) { ready = foreground }
     }
 
     private fun controller(
@@ -384,5 +402,78 @@ class InteractiveControllerTest {
         val calls = mutableListOf<String>()
         assertTrue(controller(canSu = false, calls = calls, rootRuns = listOf(true)).back())
         assertEquals(listOf("a11y:back", "su:input keyevent 4"), calls)
+    }
+
+    @Test fun rootlessApi26To29AdvertisesViewWhileBackgroundedAndCapturesOnceForeground() {
+        val calls = mutableListOf<String>()
+        val png = byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 26)
+        val snapshot = Snapshot(calls, offered = true, ready = false, capture = png)
+        val ic = InteractiveController(
+            canSu = false,
+            root = Root(calls),
+            daemon = Helper(calls),
+            accessibility = Accessibility(calls, capture = null, isConnected = true),
+            dashboardSnapshot = snapshot,
+        )
+
+        // Background state: view/card is advertised from stable support, while capture stays gated.
+        assertTrue(ic.screenshotReady(rootReady = false))
+        assertTrue(ic.canView())
+        assertTrue(ic.canControl())
+        assertNull(ic.screenshotWithRoute())
+        assertFalse("backgrounded PixelCopy must not attempt capture", "app:pixelcopy" in calls)
+
+        // Same controller after dashboard resumes: PixelCopy serves live and post-tap captures.
+        calls.clear()
+        snapshot.setForeground(true)
+        val result = ic.screenshotWithRoute()
+        assertEquals(PrivilegeRoute.APP, result?.route)
+        assertArrayEquals(png, result?.value)
+        assertEquals(listOf("helper-bytes:SCREENCAP", "su-bytes:screencap -p", "a11y:screenshot", "app:pixelcopy"), calls)
+    }
+
+    @Test fun combinedScreenshotUsesInAppPixelCopyOnRootlessApi26To29WhenAccessibilityCannotCapture() {
+        val calls = mutableListOf<String>()
+        val png = byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 28)
+        val result = InteractiveController(
+            canSu = false,
+            root = Root(calls),
+            daemon = Helper(calls, answers = false),
+            accessibility = Accessibility(calls, capture = null, isConnected = true),
+            dashboardSnapshot = Snapshot(calls, ready = true, capture = png),
+        ).screenshotOnceWithRoute(0)
+
+        assertEquals(PrivilegeRoute.APP, result?.route)
+        assertArrayEquals(png, result?.value)
+        assertEquals(listOf("app:pixelcopy"), calls)
+    }
+
+    @Test fun fullDisplayAccessibilityAndRootCapturesAlwaysPrecedeInAppPixelCopy() {
+        val a11yCalls = mutableListOf<String>()
+        val a11yPng = byteArrayOf(30)
+        val a11yController = InteractiveController(
+            canSu = false,
+            root = Root(a11yCalls),
+            daemon = Helper(a11yCalls),
+            accessibility = Accessibility(a11yCalls, capture = a11yPng, isConnected = true),
+            dashboardSnapshot = Snapshot(a11yCalls, ready = true, capture = byteArrayOf(28)),
+        )
+        assertTrue(a11yController.canView())
+        assertTrue(a11yController.canControl())
+        assertEquals(PrivilegeRoute.ACCESSIBILITY, a11yController.screenshotWithRoute()?.route)
+        assertFalse("in-app PixelCopy must not run when accessibility takeScreenshot succeeded", "app:pixelcopy" in a11yCalls)
+        assertEquals(PrivilegeRoute.ACCESSIBILITY, a11yController.screenshotOnceWithRoute(0)?.route)
+        assertFalse("post-tap capture must prefer accessibility takeScreenshot over PixelCopy", "app:pixelcopy" in a11yCalls)
+
+        val rootCalls = mutableListOf<String>()
+        val rootController = InteractiveController(
+            canSu = true,
+            root = Root(rootCalls, byteResults = listOf(byteArrayOf(1))),
+            daemon = Helper(rootCalls),
+            accessibility = Accessibility(rootCalls),
+            dashboardSnapshot = Snapshot(rootCalls, ready = true, capture = byteArrayOf(28)),
+        )
+        assertEquals(PrivilegeRoute.SU, rootController.screenshotWithRoute()?.route)
+        assertEquals(listOf("su-bytes:screencap -p"), rootCalls)
     }
 }

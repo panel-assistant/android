@@ -110,6 +110,8 @@ object DiagReader {
                     stayOnDefeatsTimeout = android != null &&
                         android.stayOnWhilePluggedInMask() > 0 && !android.canWriteSecureSettings(),
                     localWake = profile.localWake,
+                    accessibilityLockReady = android != null &&
+                        io.panelassistant.android.input.PanelAccessibilityService.canLockScreen(),
                 )
             },
             if (showRgbLedCapability(profile)) rgbLedCapability(ledBackend) else null,
@@ -201,11 +203,12 @@ object DiagReader {
      * than blanking a backlight, and what a person standing at the panel can do to wake it is
      * genuinely different. That difference is the part worth stating on a panel's own diagnostics.
      *
-     * The two unprivileged Android-sleep routes report the route that a screen-off will take from the
-     * grants in hand (screen-timeout falls back to the device-admin lock), and add the PIN-on-wake
-     * consequence where a screen lock credential is set. That is a note, not a refusal. A stay-on-
-     * while-plugged-in setting the app cannot clear defeats the timeout, so the route reported is
-     * then the fallback the screen-off will actually take.
+     * The unprivileged Android-sleep routes report the route that a screen-off will take from the
+     * grants in hand (screen-timeout falls back to device-admin; accessibility-lock is opt-in and
+     * falls back to device-admin), and add the PIN-on-wake consequence where a screen lock credential
+     * is set. That is a note, not a refusal. A stay-on-while-plugged-in setting the app cannot clear
+     * defeats the timeout, so the route reported is then the fallback the screen-off will actually
+     * take.
      */
     internal fun screenOnOffCapability(
         route: ScreenOff,
@@ -218,6 +221,8 @@ object DiagReader {
         stayOnDefeatsTimeout: Boolean = false,
         /** The profile's `hardware.local_wake`; null keeps the generic wake wording. */
         localWake: Set<LocalWake>? = null,
+        /** Accessibility service is connected on API 28+, so `GLOBAL_ACTION_LOCK_SCREEN` can sleep the screen. */
+        accessibilityLockReady: Boolean = false,
     ): Cap {
         val sleepNote = { id: String -> localWake?.let { note("${id}_wake", "wake" to localWakeNote(it)) } ?: note(id) }
         val dimOnly = { why: String -> Cap("screen_power", "degraded", note("dim_only", "reason" to note(why))) }
@@ -241,6 +246,11 @@ object DiagReader {
             }
             ScreenOff.DEVICE_ADMIN ->
                 if (deviceAdminActive) androidSleep("device_admin_lock") else dimOnly("dim_android_sleep_grant")
+            ScreenOff.ACCESSIBILITY_LOCK -> when {
+                accessibilityLockReady -> androidSleep("accessibility_lock")
+                deviceAdminActive -> androidSleep("device_admin_lock")
+                else -> dimOnly("dim_accessibility_lock_grant")
+            }
             // Whether the vendor answers is known only at the next off, which falls back on its own.
             ScreenOff.VENDOR_RPC -> Cap("screen_power", "ok", note("backlight_off_vendor"))
         }
