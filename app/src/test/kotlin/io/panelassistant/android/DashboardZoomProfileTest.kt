@@ -50,7 +50,11 @@ class DashboardZoomProfileTest {
             // The main thread's queue: what the activity launches waits until the test runs it.
             val queued = ArrayDeque<Runnable>()
             fun runQueued() { while (queued.isNotEmpty()) queued.removeFirst().run() }
-            val main = CoroutineScope(java.util.concurrent.Executor { queued.addLast(it) }.asCoroutineDispatcher())
+            val escaped = mutableListOf<Throwable>()
+            val main = CoroutineScope(
+                java.util.concurrent.Executor { queued.addLast(it) }.asCoroutineDispatcher() +
+                    kotlinx.coroutines.CoroutineExceptionHandler { _, e -> escaped += e },
+            )
             DashboardRendererRig(prefs = prefs, activityScope = main).use { rig -> try {
                 // The service: its own Config over the same store, attaching the profile it resolved.
                 val service = Config(rig.store.instance)
@@ -62,6 +66,7 @@ class DashboardZoomProfileTest {
                 rig.call("watchProfileZoom")
                 val page = RecordingWebView("${DashboardRendererRig.HA}/lovelace")
                 rig.show(page)
+                rig.phase = RendererPhase.CONNECTED   // the first page connected
                 if (row.signIn) rig.set("signInShownForUrl", DashboardRendererRig.HA)
                 rig.activity.withDensity(2f)
                 rig.call("applyZoom")   // the first page finishing
@@ -82,6 +87,7 @@ class DashboardZoomProfileTest {
                 )
                 assertEquals(row.name, row.reloaded, page.calls.any { it == "reload" || it.startsWith("loadUrl") })
                 assertEquals(row.name, row.stored, rig.store.values["dashboard_zoom"])
+                assertEquals(row.name, emptyList<Throwable>(), escaped)
             } finally {
                 (rig.get("profileZoomChanges") as AutoCloseable?)?.close()
             } }
