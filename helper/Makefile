@@ -19,6 +19,11 @@ LDLIBS  ?= -lpthread
 
 SRC_DIR := src
 BUILD   := build
+VERIFIER_JAR := $(BUILD)/apk-verifier.jar
+CFLAGS += -DHAPANELD_VERIFIER_BLOB='"$(abspath $(VERIFIER_JAR))"'
+
+$(VERIFIER_JAR): verifier/build.py verifier/VerifyApk.java ../app/src/main/java/io/panelassistant/android/util/InstallPins.java | $(BUILD)
+	python3 verifier/build.py $@
 
 # Capability + transport modules — the SINGLE source list shared by the daemon, the fuzz harness, and
 # the unit tests, so coverage can never silently drop a module. main.c (accept loop) and sysexec.c
@@ -38,7 +43,7 @@ all: daemon
 
 # Host build of the real daemon — a compile sanity check (-Werror); the shipped binary is build.sh.
 daemon: $(BUILD)/hapaneld-helper
-$(BUILD)/hapaneld-helper: $(DAEMON_SRCS) | $(BUILD)
+$(BUILD)/hapaneld-helper: $(DAEMON_SRCS) $(VERIFIER_JAR) | $(BUILD)
 	$(CC) $(CFLAGS) -I$(SRC_DIR) $(DAEMON_SRCS) $(LDLIBS) -o $@
 
 # Unit tests: CORE modules + the sysexec stub (no real exec) + the test drivers. Every test is its own
@@ -119,9 +124,11 @@ test-units: $(FUZZ_RUNS) replacement-shard-check $(UNIT_RUNS)
 
 # A binary test: a fresh fixture root, then the binary.
 UNIT_BINARY_RUNS := $(filter-out $(REPLACEMENT_RUNS) run-pa-allowlist run-shared-cc run-adb-recovery run-adb-recovery-retirement run-replacement-lease run-replacement-identity run-version run-cdprelay-resource-test,$(UNIT_RUNS))
+$(TEST_BINS) $(patsubst run-%,$(BUILD)/%,$(UNIT_BINARY_RUNS)): $(VERIFIER_JAR)
 $(UNIT_BINARY_RUNS): run-%: $(BUILD)/%
 	@$(call fresh_root,$*)
 	$(BUILD)/$*
+	$(if $(filter actuator-exec,$*),bash verifier/test.sh '$(abspath $(BUILD)/actuator-exec)')
 run-replacement-lease: $(BUILD)/replacement-lease-old $(BUILD)/replacement-lease-new
 	@$(call fresh_root,replacement-lease)
 	$(BUILD)/replacement-lease-old $(BUILD)/replacement-lease-old $(BUILD)/replacement-lease-new
@@ -147,9 +154,10 @@ run-adb-recovery-retirement: $(BUILD)/adb-recovery-retirement
 REPLACEMENT_OBJ := $(BUILD)/replacement-obj
 REPLACEMENT_SHARED_SRCS := $(filter-out $(SRC_DIR)/adb_recovery.c $(SRC_DIR)/identity.c $(SRC_DIR)/version.c,$(CORE_SRCS)) $(SRC_DIR)/main.c $(SRC_DIR)/sysexec.c
 REPLACEMENT_OBJS := $(patsubst $(SRC_DIR)/%.c,$(REPLACEMENT_OBJ)/%.o,$(REPLACEMENT_SHARED_SRCS))
+$(REPLACEMENT_OBJS): $(VERIFIER_JAR)
 $(REPLACEMENT_OBJ)/%.o: $(SRC_DIR)/%.c $(wildcard $(SRC_DIR)/*.h) $(SRC_DIR)/commands.def
 	@mkdir -p $(REPLACEMENT_OBJ)
-	cc -O1 -g -Wall -Wextra -Werror -Wno-format-truncation -I$(SRC_DIR) -c $< -o $@
+	cc -O1 -g -Wall -Wextra -Werror -Wno-format-truncation -DHAPANELD_VERIFIER_BLOB='"$(abspath $(VERIFIER_JAR))"' -I$(SRC_DIR) -c $< -o $@
 define replacement_shard
 run-$(call shard_name,$(1)): $(BUILD)/adb-recovery-replacement $(REPLACEMENT_OBJS)
 	RECOVERY_REPLACEMENT_OBJECTS='$(abspath $(REPLACEMENT_OBJ))' RECOVERY_REPLACEMENT_LEGS=$(call shard_field,$(1),1) \
@@ -189,7 +197,7 @@ $(BUILD)/guard-maintenance-boundary: $(CORE_SRCS) $(STUB) test/guard_boundary_ha
 	$(SHARED_CC) $(TEST_CFLAGS) -DHAPANELD_TEST $(UNIT_TMP) -DHAPANELD_TEST_SKIP_SELF_BINDING -DSOCK_NAME='"hapaneld-guard-boundary-test"' -DGUARD_STALE_CONNECT_TIMEOUT_MS=250U -DHAPANELD_BUILD_ID='"$(TEST_BUILD_ID)"' -I$(SRC_DIR) -Itest $(CORE_SRCS) $(STUB) \
 		test/guard_maintenance_boundary.c $(LDLIBS) -o $@
 
-$(BUILD)/stale-replacement-boundary: $(CORE_SRCS) $(STUB) test/guard_boundary_harness.h test/guard_maintenance_boundary.c | $(BUILD)
+$(BUILD)/stale-replacement-boundary: $(CORE_SRCS) $(STUB) test/guard_boundary_harness.h test/guard_maintenance_boundary.c $(VERIFIER_JAR) | $(BUILD)
 	$(SHARED_CC) $(TEST_CFLAGS) -DHAPANELD_TEST $(UNIT_TMP) -DHAPANELD_TEST_SKIP_SELF_BINDING -DHAPANELD_TEST_STALE_ONLY -DSOCK_NAME='"hapaneld-stale-boundary-test"' -DGUARD_STALE_CONNECT_TIMEOUT_MS=250U -DHAPANELD_BUILD_ID='"$(TEST_BUILD_ID)"' -I$(SRC_DIR) -Itest $(CORE_SRCS) $(STUB) \
 		test/guard_maintenance_boundary.c $(LDLIBS) -o $@
 
@@ -271,7 +279,7 @@ $(BUILD)/cdprelay-test: cdprelay.c | $(BUILD)
 
 # Real UNIX-socket composition fixture: production server/dispatch core with the no-exec host stub.
 socket-test-server: $(BUILD)/socket-test-server $(BUILD)/adb-recovery
-$(BUILD)/socket-test-server: $(CORE_SRCS) $(STUB) test/socket_server.c $(SRC_DIR)/commands.def test/zigbee_paths.h | $(BUILD)
+$(BUILD)/socket-test-server: $(CORE_SRCS) $(STUB) test/socket_server.c $(SRC_DIR)/commands.def test/zigbee_paths.h $(VERIFIER_JAR) | $(BUILD)
 	$(CC) $(CFLAGS) -DHAPANELD_TEST -DHAPANELD_BUILD_ID='"$(TEST_BUILD_ID)"' -DCDP_PROC_ROOT='"$(abspath $(BUILD)/cdp-state-socket-fixture)"' -DSYSFS_READ_CLASS_ROOT='"$(abspath $(BUILD)/sysfs-read-socket-fixture)"' -DZIGBEE_TEST_ROOT='"$(abspath $(BUILD)/zigbee-socket-fixture)"' -include test/zigbee_paths.h -I$(SRC_DIR) -Itest $(CORE_SRCS) $(STUB) test/socket_server.c $(LDLIBS) -Wl,--wrap=open -Wl,--wrap=adb_recovery_ensure -o $@
 
 # App<->daemon verb-contract cross-check: every verb the app sends must exist in commands.def.
@@ -357,7 +365,7 @@ $(BUILD)/adb-ensure-%: $(BUILD)/adb-recovery-replacement Makefile
 	chmod +x $@
 
 # Real dispatch fixture; path substitution is compile-time and absent from shipped builds.
-$(BUILD)/zigbee-boundary: $(CORE_SRCS) $(STUB) test/zigbee_boundary.c test/zigbee_paths.h | $(BUILD)
+$(BUILD)/zigbee-boundary: $(CORE_SRCS) $(STUB) test/zigbee_boundary.c test/zigbee_paths.h $(VERIFIER_JAR) | $(BUILD)
 	$(SHARED_CC) $(TEST_CFLAGS) -DHAPANELD_TEST $(UNIT_TMP) -DZIGBEE_TEST_ROOT='"$(abspath $(BUILD)/zigbee-fixture)"' -include test/zigbee_paths.h -I$(SRC_DIR) -Itest $(CORE_SRCS) $(STUB) test/zigbee_boundary.c $(LDLIBS) -o $@
 
 $(BUILD)/zigbee-role-exec: $(SRC_DIR)/sysexec.c test/zigbee_role_exec.c | $(BUILD)

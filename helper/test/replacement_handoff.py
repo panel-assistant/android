@@ -98,6 +98,11 @@ for role, source, build in [('old', incumbent, 'b'*64), ('new', candidate, 'a'*6
                '-DSOCK_NAME="'+socket_name+'"', '-DAPP_DATA="'+str(root/'app')+'"',
                '-I'+str(helper/'src'), *map(str, sorted((helper/'src').glob('*.c'))),
                '-lpthread', '-o', str(root/role/'helper')]
+    if 'HAPANELD_VERIFIER_BLOB' in (helper/'src/sysctl.c').read_text():
+        verifier = candidate/'helper/build/apk-verifier.jar'
+        if not verifier.is_file():
+            subprocess.run(['make', '-C', str(candidate/'helper'), 'build/apk-verifier.jar'], check=True)
+        command.insert(1, f'-DHAPANELD_VERIFIER_BLOB="{verifier}"')
     subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
 shutil.copyfile(root/'old/helper', local/'hapaneld-helper')
 (local/'hapaneld-helper').chmod(0o700)

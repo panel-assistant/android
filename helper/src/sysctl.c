@@ -6,6 +6,9 @@
 #include "sysexec.h"
 #include "util.h"
 
+#ifdef __ANDROID__
+#include <android/api-level.h>
+#endif
 #include <errno.h>
 #include <dirent.h>
 #include <fcntl.h>
@@ -31,11 +34,15 @@
 #define HAPANELD_INSTALL_TIMEOUT_MS 150000U
 #endif
 
-static uint64_t framework_deadline(void) {
+static uint64_t deadline_after(unsigned timeout_ms) {
     struct timespec now;
     if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return 0;
     return (uint64_t)now.tv_sec * 1000U + (uint64_t)now.tv_nsec / 1000000U +
-        HAPANELD_FRAMEWORK_TIMEOUT_MS;
+        timeout_ms;
+}
+
+static uint64_t framework_deadline(void) {
+    return deadline_after(HAPANELD_FRAMEWORK_TIMEOUT_MS);
 }
 
 static unsigned framework_remaining(uint64_t deadline) {
@@ -795,6 +802,8 @@ static pthread_mutex_t install_lock = PTHREAD_MUTEX_INITIALIZER;
 #define INSTALL_STAGE_DIR INSTALL_STAGE_PARENT "/" INSTALL_STAGE_NAME
 #define INSTALL_APK_NAME "hapaneld-install.apk"
 #define INSTALL_STREAM_STAGE INSTALL_STAGE_DIR "/" INSTALL_APK_NAME
+#define INSTALL_VERIFIER_NAME "apk-verifier.jar"
+#define INSTALL_VERIFIER_PATH INSTALL_STAGE_DIR "/" INSTALL_VERIFIER_NAME
 #define MAX_INSTALL_STREAM_BYTES (256ULL * 1024ULL * 1024ULL)
 #define INSTALL_HEADROOM_BYTES   (32ULL * 1024ULL * 1024ULL)
 
@@ -849,6 +858,94 @@ static int open_install_stage(void) {
         return -1;
     }
     return fd;
+}
+
+// The verifier DEX travels inside the helper ELF, so an app process cannot replace its code or
+// policy. Materialize it only in the helper's existing root-owned staging compartment.
+#ifndef HAPANELD_VERIFIER_BLOB
+#error HAPANELD_VERIFIER_BLOB must name the built verifier DEX container
+#endif
+__asm__(".pushsection .rodata\n"
+        ".global hapaneld_verifier_start\n"
+        "hapaneld_verifier_start:\n"
+        ".incbin \"" HAPANELD_VERIFIER_BLOB "\"\n"
+        ".global hapaneld_verifier_end\n"
+        "hapaneld_verifier_end:\n"
+        ".popsection\n");
+extern const unsigned char hapaneld_verifier_start[], hapaneld_verifier_end[];
+
+static int stage_install_verifier(void) {
+    int dir = open_install_dir();
+    if (dir < 0) return -1;
+    if (unlinkat(dir, INSTALL_VERIFIER_NAME, 0) != 0 && errno != ENOENT) {
+        close(dir);
+        return -1;
+    }
+    int fd = openat(dir, INSTALL_VERIFIER_NAME,
+                    O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0) { close(dir); return -1; }
+    const unsigned char *cursor = hapaneld_verifier_start;
+    while (cursor < hapaneld_verifier_end) {
+        ssize_t n = write(fd, cursor, (size_t)(hapaneld_verifier_end - cursor));
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        cursor += n;
+    }
+    int ok = cursor == hapaneld_verifier_end;
+    if (ok && fsync(fd) != 0) ok = 0;
+    if (close(fd) != 0) ok = 0;
+    if (!ok) {
+        unlinkat(dir, INSTALL_VERIFIER_NAME, 0);
+    }
+    close(dir);
+    return ok ? 0 : -1;
+}
+
+static const char VERIFY_ALLOW_VERDICT[] = "HAPANELD_APK_VERIFIED ALLOW\n";
+static const char VERIFY_COMPANION_VERDICT[] = "HAPANELD_APK_VERIFIED COMPANION\n";
+
+static int verifier_verdict_matches(const char *output, size_t used, const char *expected) {
+    size_t expected_len = strlen(expected);
+    return used == expected_len && memcmp(output, expected, expected_len) == 0;
+}
+
+static const char *verify_install_stage(uint64_t install_deadline, int *companion_downgrade) {
+    char sdk[8] = "";
+#ifdef __ANDROID__
+    int value = android_get_device_api_level();
+    if (value < 26 || value > 99) return "ERR\n";
+    snprintf(sdk, sizeof sdk, "%d", value);
+#elif defined(HAPANELD_TEST)
+    strcpy(sdk, "26");
+#else
+    return "ERR\n";
+#endif
+    if (!framework_remaining(install_deadline) || stage_install_verifier() != 0)
+        return "ERR\n";
+    const char *const argv[] = {
+        "sh", "-c",
+        "CLASSPATH=" INSTALL_VERIFIER_PATH
+        " exec /system/bin/app_process /system/bin io.panelassistant.android.helper.VerifyApk \"$1\" \"$2\"",
+        "verify-apk", sdk, INSTALL_STREAM_STAGE, NULL,
+    };
+    char verdict[64];
+    size_t verdict_len = 0;
+    unsigned remaining = framework_remaining(install_deadline);
+    int status = remaining ? sysexec_capture_argv_io_len("/system/bin/sh", argv, verdict, sizeof verdict,
+                                                         remaining, NULL, -1, 0, &verdict_len) : -2;
+    unlink(INSTALL_VERIFIER_PATH);
+    if (framework_remaining(install_deadline)) {
+        if (status == 0 && verifier_verdict_matches(verdict, verdict_len, VERIFY_ALLOW_VERDICT)) {
+            *companion_downgrade = 0;
+            return NULL;
+        }
+        if (command_exited_with(status, 11) &&
+            verifier_verdict_matches(verdict, verdict_len, VERIFY_COMPANION_VERDICT)) {
+            *companion_downgrade = 1;
+            return NULL;
+        }
+    }
+    return "ERR\n";
 }
 
 void cmd_install(conn_ctx *ctx, const char *args) {
@@ -945,11 +1042,16 @@ static void install_stream(conn_ctx *ctx, const char *args, int upgrade_only) {
     int closed = close(output) == 0;
     int installed = 0;
     int uncertain = 0;
-    if (copied && synced && closed) {
+    const char *result = copied && synced && closed ? NULL : "ERR\n";
+    int companion_downgrade = 0;
+    uint64_t install_deadline = deadline_after(HAPANELD_INSTALL_TIMEOUT_MS);
+    if (!result) result = verify_install_stage(install_deadline, &companion_downgrade);
+    unsigned remaining = framework_remaining(install_deadline);
+    if (!result && remaining) {
         const char *const upgrade_argv[] = { "pm", "install", "-r", INSTALL_STREAM_STAGE, NULL };
         const char *const replace_argv[] = { "pm", "install", "-r", "-d", INSTALL_STREAM_STAGE, NULL };
         int status = sysexec_run_argv_timeout("/system/bin/pm",
-            upgrade_only ? upgrade_argv : replace_argv, 1, HAPANELD_INSTALL_TIMEOUT_MS, NULL);
+            !upgrade_only && companion_downgrade ? replace_argv : upgrade_argv, 1, remaining, NULL);
         installed = status == 0;
         // A lost wrapper cannot adjudicate PackageManager's work: Binder may already have committed.
         // Final EOF keeps the app's existing may-have-committed recovery rather than a false rejection.

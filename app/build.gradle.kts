@@ -64,10 +64,15 @@ check(panelAssistantProtocolMinimum in 1..panelAssistantProtocolMaximum) {
 val panelAssistantProtocolContract =
     "hapaneld-native:v1:$panelAssistantProtocolMinimum:$panelAssistantProtocolMaximum"
 
+val helperVerifierSources = listOf(
+    rootProject.file("helper/verifier/VerifyApk.java"),
+    rootProject.file("helper/verifier/build.py"),
+    rootProject.file("app/src/main/java/io/panelassistant/android/util/InstallPins.java"),
+)
 val helperIdentityFiles = rootProject.fileTree("helper/src") {
     include("*.c", "*.h", "*.def")
-}.files.sortedBy { it.relativeTo(rootProject.projectDir).invariantSeparatorsPath }
-val helperCompileContract = "contract:android-api=26;optimization=O2;strip=true"
+}.files.sortedBy { it.relativeTo(rootProject.projectDir).invariantSeparatorsPath } + helperVerifierSources
+val helperCompileContract = "contract:android-api=26;optimization=O2;strip=true;apk-verifier=apksigner-36.0.0-dex26"
 val helperBuildId = MessageDigest.getInstance("SHA-256").let { digest ->
     digest.update(helperCompileContract.toByteArray())
     digest.update(0)
@@ -398,12 +403,26 @@ val compileCdpRelay = tasks.register("compileCdpRelay") {
 val bundledRootHelperSources = rootProject.fileTree("helper/src") { include("*.c") }
 val bundledRootHelperArm64 = file("src/main/assets/hapaneld-helper-arm64")
 val bundledRootHelperArm32 = file("src/main/assets/hapaneld-helper-arm")
+val bundledApkVerifier = layout.buildDirectory.file("generated/helper-verifier/apk-verifier.jar").get().asFile
+val helperSdk = androidComponents.sdkComponents.sdkDirectory.get().asFile
+val buildBundledApkVerifier = tasks.register<Exec>("buildBundledApkVerifier") {
+    inputs.files(helperVerifierSources).withPropertyName("verifierSources").withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.file(helperSdk.resolve("build-tools/36.0.0/lib/apksigner.jar"))
+        .withPropertyName("pinnedApksig").withPathSensitivity(PathSensitivity.NONE)
+    inputs.property("javaVersion", System.getProperty("java.version"))
+    outputs.file(bundledApkVerifier)
+    environment("ANDROID_SDK_ROOT", helperSdk.absolutePath)
+    commandLine("python3", "helper/verifier/build.py", bundledApkVerifier.relativeTo(rootDir).invariantSeparatorsPath)
+    workingDir(rootDir)
+}
 
 val compileBundledRootHelperArm64 = tasks.register<Exec>("compileBundledRootHelperArm64") {
+    dependsOn(buildBundledApkVerifier)
     // Relative arguments and input paths keep the cache key free of the checkout's location, so a new
     // worktree reuses a compile from another one instead of rebuilding the helper.
     val sourcePaths = bundledRootHelperSources.files.sortedBy(File::getName).map { it.relativeTo(rootDir).invariantSeparatorsPath }
     inputs.files(helperIdentityFiles).withPropertyName("helperSources").withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.file(bundledApkVerifier).withPropertyName("verifierDex").withPathSensitivity(PathSensitivity.NONE)
     inputs.file(rootProject.file("helper/source-id.sh")).withPropertyName("sourceId").withPathSensitivity(PathSensitivity.RELATIVE)
     // The NDK version pins the compiler; fingerprinting its ~8,700 files on every fresh runner cost more
     // than the compile. The output is a pure function of the declared inputs, so it can come from the cache.
@@ -414,16 +433,19 @@ val compileBundledRootHelperArm64 = tasks.register<Exec>("compileBundledRootHelp
     commandLine(
         ndkToolchainBin.resolve("aarch64-linux-android26-clang"), "-O2", "-s", "-Ihelper/src",
         "-DHAPANELD_BUILD_ID=\"$helperBuildId\"",
+        "-DHAPANELD_VERIFIER_BLOB=\"${bundledApkVerifier.relativeTo(rootDir).invariantSeparatorsPath}\"",
         "-o", bundledRootHelperArm64.relativeTo(rootDir).invariantSeparatorsPath, *sourcePaths.toTypedArray(), "-llog",
     )
     workingDir(rootDir)
 }
 
 val compileBundledRootHelperArm32 = tasks.register<Exec>("compileBundledRootHelperArm32") {
+    dependsOn(buildBundledApkVerifier)
     // Relative arguments and input paths keep the cache key free of the checkout's location, so a new
     // worktree reuses a compile from another one instead of rebuilding the helper.
     val sourcePaths = bundledRootHelperSources.files.sortedBy(File::getName).map { it.relativeTo(rootDir).invariantSeparatorsPath }
     inputs.files(helperIdentityFiles).withPropertyName("helperSources").withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.file(bundledApkVerifier).withPropertyName("verifierDex").withPathSensitivity(PathSensitivity.NONE)
     inputs.file(rootProject.file("helper/source-id.sh")).withPropertyName("sourceId").withPathSensitivity(PathSensitivity.RELATIVE)
     // The NDK version pins the compiler; fingerprinting its ~8,700 files on every fresh runner cost more
     // than the compile. The output is a pure function of the declared inputs, so it can come from the cache.
@@ -434,6 +456,7 @@ val compileBundledRootHelperArm32 = tasks.register<Exec>("compileBundledRootHelp
     commandLine(
         ndkToolchainBin.resolve("armv7a-linux-androideabi26-clang"), "-O2", "-s", "-Ihelper/src",
         "-DHAPANELD_BUILD_ID=\"$helperBuildId\"",
+        "-DHAPANELD_VERIFIER_BLOB=\"${bundledApkVerifier.relativeTo(rootDir).invariantSeparatorsPath}\"",
         "-o", bundledRootHelperArm32.relativeTo(rootDir).invariantSeparatorsPath, *sourcePaths.toTypedArray(), "-llog",
     )
     workingDir(rootDir)

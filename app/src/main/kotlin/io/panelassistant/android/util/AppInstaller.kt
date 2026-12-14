@@ -44,13 +44,12 @@ object AppInstaller {
     internal enum class InstallRoute { SU, DAEMON, CONFIRMED, NONE }
 
     // Pinned signers (public certificate fingerprints — NOT secrets).
-    private const val RELEASE_SIGNER = "ac6193307fb0b70113aae205d7549406f96e063bc5491b67b1d5694a34b0e339"
     /** This app's own pin: what a self-update candidate must match. */
-    val HA_PANELD = Pin(AppIdentity.OWN, RELEASE_SIGNER)
-    val COMPANION_MINIMAL = Pin("io.homeassistant.companion.android.minimal", "11194ba809b42ddf0e1a7dec6842a59c7ff1119c5482e95febffd5c6014daa5a")
+    val HA_PANELD = Pin(InstallPins.APP_PACKAGE, InstallPins.APP_CERT_SHA256)
+    val COMPANION_MINIMAL = Pin(InstallPins.COMPANION_PACKAGE, InstallPins.COMPANION_CERT_SHA256)
 
     /** Android System WebView, which the uninstall route refuses and the removable-app list leaves out. */
-    const val WEBVIEW_PKG = "com.android.webview"
+    const val WEBVIEW_PKG = InstallPins.WEBVIEW_PACKAGE
 
     /** Files a build before 0.9.11 kept to roll back an in-app WebView update; nothing reads them now. */
     internal fun deleteRetiredWebViewRollback(filesDir: File) = listOf(

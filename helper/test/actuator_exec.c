@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
@@ -28,7 +29,10 @@ static int failures, checks;
 
 enum fixture { FAST, WEDGE_FIRST, WEDGE_SECOND, SHARED_RELOAD,
     SHARED_BOOTCHIME, SHARED_ACCESSIBILITY, BATTERY_FALLBACK, BATTERY_TIMEOUT,
-    SLOW_INSTALL, FAILED_INSTALL };
+    SLOW_INSTALL, FAILED_INSTALL, VERIFY_REJECTED, VERIFY_UNAVAILABLE,
+    VERIFY_MISSING_VERDICT, VERIFY_WRONG_VERDICT, VERIFY_COMPANION_MISSING_VERDICT };
+static char *verifier_java, *verifier_classpath;
+static int signed_companion;
 static enum fixture mode;
 static char directory[256];
 struct observations { unsigned calls, invalid; char commands[8][384]; };
@@ -42,6 +46,28 @@ static unsigned long now_ms(void) {
 
 int __real_execve(const char *path, char *const argv[], char *const envp[]);
 int __wrap_execve(const char *path, char *const argv[], char *const envp[]) {
+    if (!strcmp(path, "/system/bin/sh") && argv[1] && !strcmp(argv[1], "-c") &&
+        argv[2] && argv[3] && !strcmp(argv[3], "verify-apk") && argv[4] && argv[5] && !argv[6]) {
+        // Existing deadline and PackageManager cases select an admitted upload. Signed-fixture
+        // cases run the real verifier with the SDK and staged file passed by the dispatcher.
+        if (mode == VERIFY_REJECTED) _exit(10);
+        if (mode == VERIFY_UNAVAILABLE) _exit(20);
+        if (mode == VERIFY_MISSING_VERDICT) _exit(0);
+        if (mode == VERIFY_WRONG_VERDICT) {
+            static const char bogus[] = "OK\n";
+            if (write(STDOUT_FILENO, bogus, sizeof bogus - 1) != (ssize_t)(sizeof bogus - 1)) _exit(20);
+            _exit(0);
+        }
+        if (mode == VERIFY_COMPANION_MISSING_VERDICT) _exit(11);
+        if (!verifier_java) {
+            static const char allow[] = "HAPANELD_APK_VERIFIED ALLOW\n";
+            if (write(STDOUT_FILENO, allow, sizeof allow - 1) != (ssize_t)(sizeof allow - 1)) _exit(20);
+            _exit(0);
+        }
+        char *mapped[] = { "java", "-cp", verifier_classpath, "io.panelassistant.android.helper.VerifyApk",
+                           argv[4], argv[5], NULL };
+        return __real_execve(verifier_java, mapped, envp);
+    }
     static const char *const permitted[] = { "/system/bin/am", "/system/bin/monkey",
         "/system/bin/wm", "/system/bin/settings", "/system/bin/pm", "/system/bin/appops",
         "/system/bin/cmd", "/system/bin/dumpsys", "/system/bin/pidof", "/system/bin/screencap" };
@@ -105,8 +131,7 @@ static int start_request(int *server_fd, pthread_t *worker) {
     return pair[1];
 }
 
-static void send_all(int fd, const char *text) {
-    size_t remaining = strlen(text);
+static void send_bytes(int fd, const char *text, size_t remaining) {
     while (remaining) {
         ssize_t n = write(fd, text, remaining);
         if (n < 0 && errno == EINTR) continue;
@@ -114,6 +139,10 @@ static void send_all(int fd, const char *text) {
         text += n;
         remaining -= (size_t)n;
     }
+}
+
+static void send_all(int fd, const char *text) {
+    send_bytes(fd, text, strlen(text));
 }
 
 static void receive(int fd, char *output, size_t capacity) {
@@ -231,12 +260,13 @@ static void timed_case(enum fixture next, const char *command, const char *expec
     check_cleanup();
 }
 
-static unsigned long install(enum fixture next, const char *expected) {
+static unsigned long install_payload(enum fixture next, const char *command, const char *payload, size_t size,
+                                     const char *expected, unsigned calls, const char *label) {
     reset(next);
     int server_fd;
     pthread_t worker;
     int client = start_request(&server_fd, &worker);
-    send_all(client, "INSTALLSTREAM 4\n");
+    send_all(client, command);
     char ready[32] = "";
     size_t used = 0;
     while (used + 1 < sizeof ready) {
@@ -258,23 +288,56 @@ static unsigned long install(enum fixture next, const char *expected) {
         return 0;
     }
     unsigned long began = now_ms();
-    send_all(client, "APK!");
+    send_bytes(client, payload, size);
     shutdown(client, SHUT_WR);
     char out[128];
     receive(client, out, sizeof out);
     close(client);
     pthread_join(worker, NULL);
-    CHECK(!strcmp(out, expected) && observed->calls == 1 &&
-        strstr(observed->commands[0], "pm install -r -d ") == observed->commands[0],
-        "stream install reports only its adjudicated result after invoking PackageManager once");
+    if (verifier_java && (strcmp(out, expected) || observed->calls != calls))
+        fprintf(stderr, "signed upload got '%s' with %u pm calls; expected '%s' with %u\n",
+                out, observed->calls, expected, calls);
+    CHECK(!strcmp(out, expected) && observed->calls == calls, label);
+    if (calls == 1) {
+        const char *argv_start = signed_companion && strncmp(command, "INSTALLSTREAMUPGRADE", 20)
+            ? "pm install -r -d " HAPANELD_TEST_TMP "/.hapaneld-helper-test/hapaneld-install.apk"
+            : "pm install -r " HAPANELD_TEST_TMP "/.hapaneld-helper-test/hapaneld-install.apk";
+        CHECK(!strcmp(observed->commands[0], argv_start),
+            "stream install invokes PackageManager once with the selected upgrade policy");
+    }
     CHECK(conn_active() == MAX_CONN - 1, "stream install returns its reserved connection slot");
     CHECK(access(HAPANELD_TEST_TMP "/.hapaneld-helper-test/hapaneld-install.apk", F_OK) != 0 && errno == ENOENT,
         "stream install removes its staged APK after success or timeout");
+    CHECK(access(HAPANELD_TEST_TMP "/.hapaneld-helper-test/apk-verifier.jar", F_OK) != 0 && errno == ENOENT,
+        "stream install removes its staged verifier after completion");
     check_cleanup();
     return now_ms() - began;
 }
 
-int main(void) {
+// The signed APK is on stdin. The caller supplies the host JVM and compiled test-pinned verifier.
+static void signed_install(char **args) {
+    verifier_java = args[1];
+    verifier_classpath = args[2];
+    signed_companion = args[5] != NULL;
+    struct stat file;
+    if (fstat(STDIN_FILENO, &file) != 0 || !S_ISREG(file.st_mode) || file.st_size <= 0) exit(2);
+    size_t size = (size_t)file.st_size;
+    char *payload = mmap(NULL, size, PROT_READ, MAP_PRIVATE, STDIN_FILENO, 0);
+    if (payload == MAP_FAILED) exit(2);
+    char command[80];
+    snprintf(command, sizeof command, "%s %zu\n", args[3], size);
+    unsigned pm_calls = !strcmp(args[4], "OK\n") ? 1 : 0;
+    install_payload(FAST, command, payload, size, args[4], pm_calls,
+        "signed APK dispatcher returns the expected verdict and PackageManager call count");
+    munmap(payload, size);
+}
+
+static unsigned long install(enum fixture next, const char *expected) {
+    return install_payload(next, "INSTALLSTREAM 4\n", "APK!", 4, expected, 1,
+        "stream install reports only its adjudicated result after invoking PackageManager once");
+}
+
+int main(int argc, char **argv) {
     char parent[] = "/tmp/hapaneld-actuator-exec-XXXXXX";
     if (!mkdtemp(parent)) return 2;
     snprintf(directory, sizeof directory, "%s", parent);
@@ -287,6 +350,20 @@ int main(void) {
     signal(SIGPIPE, SIG_IGN);
     for (unsigned i = 0; i < MAX_CONN - 1; i++) if (!conn_admit()) return 2;
 
+    if (argc == 5 || argc == 6) {
+        signed_install(argv);
+        goto cleanup;
+    }
+    const char *verifier_checks[] = {
+        "helper refuses the staged upload without invoking PackageManager on verifier rejection",
+        "helper refuses the staged upload if verification is unavailable",
+        "helper refuses silent launcher exit without an explicit verifier verdict",
+        "helper refuses an unrelated launcher verdict",
+        "helper refuses Companion exit status without an explicit Companion verifier verdict",
+    };
+    for (int f = VERIFY_REJECTED; f <= VERIFY_COMPANION_MISSING_VERDICT; f++)
+        install_payload(f, "INSTALLSTREAM 4\n", "APK!", 4, "ERR\n", 0,
+            verifier_checks[f - VERIFY_REJECTED]);
     timed_case(WEDGE_FIRST, "RELOAD com.example.app\nPING\n", "ERR\nOK\n", 1,
         "RELOAD expires its wedged force-stop without launching a replacement");
     control("RELOAD com.example.app\nPING\n", "OK\nOK\n", 2);
@@ -424,6 +501,7 @@ int main(void) {
 
     control("PING\n", "OK\n", 0);
 
+cleanup:
     for (unsigned i = 0; i < MAX_CONN - 1; i++) conn_release();
     CHECK(conn_active() == 0, "actuator fixture leaves the connection admission gate empty");
     munmap(observed, sizeof *observed);
