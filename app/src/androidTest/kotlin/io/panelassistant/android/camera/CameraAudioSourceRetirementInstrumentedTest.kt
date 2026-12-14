@@ -31,9 +31,12 @@ class CameraAudioSourceRetirementInstrumentedTest {
     private class Microphone : MicrophoneSource {
         var consumer: PcmConsumer? = null
         val closes = AtomicInteger()
+        /** Runs inside lease(), before it returns: a capture thread whose first frame beats the acquisition. */
+        var duringLease: (() -> Unit)? = null
         override val state: StateFlow<MicState> = MutableStateFlow(MicState.Closed)
         override fun lease(purpose: MicPurpose, priority: Int, consumer: PcmConsumer, queueFrames: Int): MicLease {
             this.consumer = consumer
+            duringLease?.invoke()
             return object : MicLease {
                 override val purpose = purpose
                 override val priority = priority
@@ -108,6 +111,21 @@ class CameraAudioSourceRetirementInstrumentedTest {
         rig.microphone.frame()
         rig.microphone.frame()
         assertEquals(1, rig.retired.get())
+        assertEquals(0, rig.units.get())
+    }
+
+    @Test fun aStopDuringAcquisitionTellsTheOwnerOnceAndReleasesEverything() {
+        val rig = Rig()
+        rig.microphone.duringLease = {
+            rig.admitted = false
+            rig.microphone.frame()
+        }
+        val lease = rig.start()
+        assertEquals("the owner hears of the stop once", 1, rig.retired.get())
+        assertEquals("the handed-back microphone lease is closed", 1, rig.microphone.closes.get())
+        assertEquals("the foreground claim is released", listOf(true, false), rig.foreground.toList())
+        lease.close()
+        assertEquals("the owner's later close is not a second stop", 1, rig.retired.get())
         assertEquals(0, rig.units.get())
     }
 
