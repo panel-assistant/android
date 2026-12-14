@@ -12,7 +12,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
-import java.io.FileOutputStream
+import java.nio.file.Paths
+import java.util.concurrent.TimeUnit
 
 /**
  * A fresh maintenance-service startup after a reboot, through the production acknowledgement over real
@@ -96,7 +97,7 @@ class GuardDbEarlierBootIntentStartupTest {
             Row("earlier-boot INTENT, no proof, helper EMPTY", intent, Proof.NONE, thisBoot, empty, "ordinary", 1),
             Row("earlier-boot INTENT, proof written before the promotion, helper EMPTY",
                 intent, Proof.DURABLE, thisBoot, empty, "ordinary", 1),
-            Row("earlier-boot INTENT, proof write cut after a short write, helper EMPTY",
+            Row("earlier-boot INTENT, proof publisher killed after a short write, helper EMPTY",
                 intent, Proof.CUT_SHORT_WRITE, thisBoot, empty, "ordinary", 1),
             Row("earlier-boot INTENT, boot identity unreadable, helper EMPTY",
                 intent, Proof.NONE, null, empty, "ordinary", 1),
@@ -117,7 +118,7 @@ class GuardDbEarlierBootIntentStartupTest {
             when (row.proof) {
                 Proof.NONE -> Unit
                 Proof.DURABLE -> assertTrue(row.name, preparedStore.write(prepared.copy(bootNonce = row.sentinel.bootNonce)))
-                Proof.CUT_SHORT_WRITE -> writeFsynced(staging, encodeGuardDbPreparedArm(prepared).copyOf(64))
+                Proof.CUT_SHORT_WRITE -> cutProofPublisher(directory, row.sentinel.bootNonce, bytes = 64)
             }
             if (row.sentinel.state == GuardDbSentinelState.BASELINE_READY) {
                 assertTrue(row.name, sentinelStore.promoteBaselineReady(session))
@@ -171,7 +172,8 @@ class GuardDbEarlierBootIntentStartupTest {
         val directory = temporary.newFolder("rearm")
         val preparedStore = GuardDbPreparedArmStore(directory, syncDirectory = { true }, validateFile = { it.isFile })
         val staging = File(directory, ".guard-db-prepared-arm.v1.staging")
-        writeFsynced(staging, encodeGuardDbPreparedArm(prepared).copyOf(64))
+        cutProofPublisher(directory, earlierBoot, bytes = 64)
+        assertTrue(staging.exists())
 
         assertEquals(GuardDbPreparedArmLoad.Absent, preparedStore.load())
         assertEquals(false, preparedStore.write(prepared))
@@ -181,10 +183,105 @@ class GuardDbEarlierBootIntentStartupTest {
         assertEquals(false, staging.exists())
     }
 
-    private fun writeFsynced(file: File, bytes: ByteArray) {
-        FileOutputStream(file).use { output ->
-            output.write(bytes)
-            output.fd.sync()
-        }
+    /**
+     * Runs the real proof publisher in a child JVM whose libc write() is interposed: the first write into
+     * [directory] transfers only [bytes] bytes and the process then gets SIGKILL, so it never cleans up.
+     */
+    private fun cutProofPublisher(directory: File, bootNonce: String, bytes: Int) {
+        val java = Paths.get(System.getProperty("java.home"), "bin", "java").toString()
+        val process = ProcessBuilder(
+            java, "-cp", System.getProperty("java.class.path"),
+            GuardDbProofCutMain::class.java.name, directory.absolutePath, bootNonce,
+        ).apply {
+            environment()["LD_PRELOAD"] = shim.absolutePath
+            environment()["CUT_PATH"] = directory.absolutePath + "/"
+            environment()["CUT_BYTES"] = bytes.toString()
+            redirectErrorStream(true)
+        }.start()
+        assertTrue("publisher did not end", process.waitFor(60, TimeUnit.SECONDS))
+        val output = process.inputStream.bufferedReader().readText()
+        assertEquals("publisher was not cut: $output", 137, process.exitValue())
+    }
+
+    private val shim: File by lazy {
+        val source = temporary.newFile("write-cut.c").apply { writeText(WRITE_CUT_SHIM) }
+        val library = File(temporary.root, "write-cut.so")
+        val compile = ProcessBuilder("cc", "-shared", "-fPIC", "-o", library.absolutePath, source.absolutePath, "-ldl")
+            .redirectErrorStream(true).start()
+        val output = compile.inputStream.bufferedReader().readText()
+        assertEquals("cc failed: $output", 0, compile.waitFor())
+        library
+    }
+
+    private companion object {
+        val WRITE_CUT_SHIM = """
+            #define _GNU_SOURCE
+            #include <dlfcn.h>
+            #include <signal.h>
+            #include <stdio.h>
+            #include <stdlib.h>
+            #include <string.h>
+            #include <unistd.h>
+
+            static int under_cut_path(int fd) {
+                const char *want = getenv("CUT_PATH");
+                char link[64], path[4096];
+                if (!want) return 0;
+                snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
+                ssize_t n = readlink(link, path, sizeof path - 1);
+                if (n <= 0) return 0;
+                path[n] = 0;
+                return strncmp(path, want, strlen(want)) == 0;
+            }
+
+            ssize_t write(int fd, const void *buf, size_t count) {
+                static ssize_t (*real_write)(int, const void *, size_t);
+                if (!real_write) real_write = (ssize_t (*)(int, const void *, size_t)) dlsym(RTLD_NEXT, "write");
+                if (under_cut_path(fd)) {
+                    size_t keep = (size_t) atoi(getenv("CUT_BYTES"));
+                    if (keep > count) keep = count;
+                    if (keep > 0) real_write(fd, buf, keep);
+                    kill(getpid(), SIGKILL);
+                    pause();
+                }
+                return real_write(fd, buf, count);
+            }
+        """.trimIndent()
+    }
+}
+
+/** The child JVM: writes the real prepared proof into the fixture directory until the write shim kills it. */
+object GuardDbProofCutMain {
+    @JvmStatic fun main(args: Array<String>) {
+        val prepared = GuardDbPreparedArm(
+            session = "1".repeat(64),
+            bootNonce = args[1],
+            aBytes = 4L,
+            aSha256 = "a".repeat(64),
+            aVersionCode = 568L,
+            aContractMinimum = 11,
+            aContractMaximum = 14,
+            aSchema = 14,
+            bBytes = 4L,
+            bSha256 = "b".repeat(64),
+            bVersionCode = 569L,
+            bContractMinimum = 11,
+            bContractMaximum = 15,
+            bSchema = 15,
+            databaseBytes = 4096L,
+            databaseSha256 = "3".repeat(64),
+            databaseSchema = 14,
+            appStateRows = 37L,
+            orderedAppStateSha256 = "4".repeat(64),
+            settingsSemanticSha256 = "5".repeat(64),
+            overallBudgetMs = 1_800_000L,
+            settingsAuthorityVersion = GuardDbSettingsAuthority.VERSION,
+            settingsAuthorityBytes = 3L,
+            settingsAuthoritySha256 = "c".repeat(64),
+            securityAuthorityEpoch = 41L,
+        )
+        val written = GuardDbPreparedArmStore(File(args[0]), syncDirectory = { true }, validateFile = { it.isFile })
+            .write(prepared)
+        println("publisher returned $written without being cut")
     }
 }
