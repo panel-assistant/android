@@ -872,8 +872,16 @@ internal class OrderedStateWriteQueue(
     }.getOrNull()
 }
 
-private fun Future<Boolean>.awaitResult(): Boolean =
-    runCatching { get() }.getOrDefault(false)
+/** The write's definitive result, even across an interrupt (restored afterwards): the writer finishes it regardless,
+ *  so returning early would leave memory and the caller's answer behind what the next flush makes durable. */
+private fun Future<Boolean>.awaitResult(): Boolean {
+    var interrupted = false
+    try {
+        while (true) {
+            try { return get() } catch (_: InterruptedException) { interrupted = true } catch (_: Exception) { return false }
+        }
+    } finally { if (interrupted) Thread.currentThread().interrupt() }
+}
 
 private fun Future<Boolean>.awaitResult(timeoutMs: Long): Boolean =
     runCatching { get(timeoutMs, TimeUnit.MILLISECONDS) }.getOrDefault(false)

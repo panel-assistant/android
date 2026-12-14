@@ -5,6 +5,7 @@ import io.panelassistant.android.Config
 import io.panelassistant.android.control.FakeDaemon
 import io.panelassistant.android.control.FakeRootShell
 import io.panelassistant.android.control.FakeSystemEnv
+import io.panelassistant.android.completeHomeTakeover
 import io.panelassistant.android.control.SystemController
 import io.panelassistant.android.homeTakeoverPending
 import io.panelassistant.android.http.JdbcStatePersistence
@@ -153,6 +154,50 @@ class PendingHomeShutdownFlushTest {
         } finally {
             endProcess.countDown()
             gate.countDown()
+            writer.shutdownNow()
+        }
+    }
+
+    /**
+     * Service shutdown interrupts command workers that may be waiting on a durable Config write. The write still finishes
+     * on the writer, so the caller's answer and memory must follow it: after the frozen flush, a fresh store, memory and
+     * the answer agree, and the worker's interrupt is kept for it to stop on.
+     */
+    @Test fun anInterruptedDurableWriteAnswersWithTheResultTheFlushMakesDurable() {
+        val file = File(scratchDirectory("interrupted-durable").toFile(), "state.db")
+        val disk = HeldDisk(JdbcStatePersistence(file))
+        val writer = writer()
+        try {
+            val preferences = SqliteStatePreferences(disk, writer)
+            val config = Config(preferences).apply {
+                setupEverCompleted = true
+                check(preservePreviousHome(vendor, listOf(vendor), armTakeover = true))
+            }
+            disk.hold.set(true)
+            val answer = AtomicReference<Boolean?>()
+            val keptInterrupt = AtomicBoolean(false)
+            val worker = thread {
+                answer.set(config.completeHomeTakeover())
+                keptInterrupt.set(Thread.currentThread().isInterrupted)
+            }
+            assertTrue("the write reached the writer", disk.started.await(5, TimeUnit.SECONDS))
+            worker.interrupt()
+            disk.release.countDown()
+            worker.join(5_000)
+            assertTrue("the final frozen flush", preferences.flush(5_000))
+            writer.shutdown()
+            assertTrue(writer.awaitTermination(5, TimeUnit.SECONDS))
+
+            val fresh = Executors.newSingleThreadExecutor()
+            val reopened = try {
+                Config(SqliteStatePreferences(JdbcStatePersistence(file), fresh)).homeTakeoverPending
+            } finally { fresh.shutdownNow() }
+            val state = "answer=${answer.get()} memory pending=${config.homeTakeoverPending} disk pending=$reopened"
+            assertTrue("memory and disk disagree: $state", config.homeTakeoverPending == reopened)
+            assertTrue("the answer disagrees with what was kept: $state", answer.get() == !reopened)
+            assertTrue("the worker's interrupt was lost: $state", keptInterrupt.get())
+        } finally {
+            disk.release.countDown()
             writer.shutdownNow()
         }
     }
