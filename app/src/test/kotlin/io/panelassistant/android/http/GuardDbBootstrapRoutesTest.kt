@@ -163,6 +163,8 @@ class GuardDbBootstrapRoutesTest {
             val aKept: Boolean,
             val bKept: Boolean,
             val clockStepBackMs: Long = 0L,
+            /** Step the clock back this far while the sweep's delete re-reads the session record. */
+            val stepBackDuringVerdictMs: Long = 0L,
         )
         listOf(
             Row("A replaced by the installed APK mid-sweep", replace = "A", sessionRecordAppears = false, aKept = true, bKept = true),
@@ -173,6 +175,11 @@ class GuardDbBootstrapRoutesTest {
                 "B restaged under a clock stepped back while A still differs", replace = "B",
                 sessionRecordAppears = false, aKept = false, bKept = true, clockStepBackMs = 100L * 60_000L,
             ),
+            // The aged B is 180 minutes old; 200 minutes back puts it after the live process boundary.
+            Row(
+                "the clock steps back while the delete re-proves the pair", replace = null,
+                sessionRecordAppears = false, aKept = true, bKept = true, stepBackDuringVerdictMs = 200L * 60_000L,
+            ),
             Row("a session record appears mid-sweep", replace = null, sessionRecordAppears = true, aKept = true, bKept = true),
             Row("nothing changes mid-sweep", replace = null, sessionRecordAppears = false, aKept = false, bKept = false),
         ).forEach { row ->
@@ -182,12 +189,17 @@ class GuardDbBootstrapRoutesTest {
             val a = File(directory, "guard-db-candidate-a.apk").apply { writeBytes(byteArrayOf(9, 9, 9, 9)); setLastModified(aged) }
             val b = File(directory, "guard-db-candidate-b.apk").apply { writeBytes(byteArrayOf(5, 6, 7, 8)); setLastModified(aged) }
             var sessionRecord = false
+            var verdictStepBack = 0L
+            var stepBack = 0L
             // The sweep's own staging instance, as ServiceStorageHealth builds one apart from the routes'.
             val sweepStaging = GuardDbAppStaging(
                 directory,
                 inspect = { null },
                 validateFile = { it.isFile },
-                sessionRecordPresent = { sessionRecord },
+                sessionRecordPresent = {
+                    if (verdictStepBack > 0L) stepBack = verdictStepBack
+                    sessionRecord
+                },
             )
             val production = appOwnedDisposableFileRules(
                 temporary.newFolder("${System.nanoTime()}-cache"), directory, sweepStaging, installed,
@@ -211,7 +223,6 @@ class GuardDbBootstrapRoutesTest {
             )
             // The production boundary over a wall clock the row can step back; elapsed time keeps running.
             val processStart = System.currentTimeMillis()
-            var stepBack = 0L
             val wall = { System.currentTimeMillis() - stepBack }
             val boundary = ProcessStartBoundary(processStart, 0L)
             val sweeper = DisposableFileSweeper(
@@ -244,6 +255,7 @@ class GuardDbBootstrapRoutesTest {
                         }
                     }
                     if (row.sessionRecordAppears) sessionRecord = true
+                    verdictStepBack = row.stepBackDuringVerdictMs
                     resume.countDown()
                     sweep.join(30_000)
                 }

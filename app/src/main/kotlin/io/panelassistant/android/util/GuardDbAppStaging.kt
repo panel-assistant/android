@@ -179,8 +179,10 @@ internal class GuardDbAppStaging(
      * fails or [file] is not a pair member: the sweep keeps it.
      */
     fun deleteIfUnarmable(file: File, installedApk: File, stillEligible: () -> Boolean): Boolean? = synchronized(STAGING_LOCK) {
-        if (GuardDbMaintenanceProtocol.Role.values().none { candidateFile(it) == file } || !stillEligible() ||
-            !unarmable(installedApk)
+        // Eligibility last, right before the unlink: the verdict reads files and the session record, and the
+        // clock can step back while it does.
+        if (GuardDbMaintenanceProtocol.Role.values().none { candidateFile(it) == file } ||
+            !unarmable(installedApk) || !stillEligible()
         ) {
             null
         } else {
