@@ -9549,8 +9549,8 @@
    "state": "machine-cross-checked"
   },
   "settings.kiosk_lock.label": {
-   "text": "Zablokuj Android na pulpicie",
-   "sourceHash": "877477aa46c733a7f8b70c25b1fd6d5e9d2aa0fede3b55aa82fa4911492aeb8d",
+   "text": "Zablokuj Android na pulpicie (eksperymentalne)",
+   "sourceHash": "d8de0e2c0913e951dbe60ae09b03614c48b5b8a495c69ca0c45fa2798de27c63",
    "state": "machine-cross-checked"
   },
   "settings.kiosk_lock.summary": {
@@ -11479,8 +11479,8 @@
    "state": "machine-cross-checked"
   },
   "install.display.description": {
-   "text": "Dopasuj rozmiar pulpitu Home Assistant do przeglądarki na komputerze stacjonarnym. Gęstość skaluje cały układ (niższe dpi = więcej się mieści); rozmiar tekstu skaluje tekst WebView. Oprogramowanie układowe panelu często ma te wartości niedopasowane do fizycznego ekranu. Działa od razu i utrzymuje się po ponownym uruchomieniu; wymaga obsługiwanego uprzywilejowanego dostępu do panelu.",
-   "sourceHash": "fb8d1b6511f384a1c658fdca81d2aefbe95743ce50dfa3f007fc71827a76824f",
+   "text": "Eksperymentalne / badania i rozwój — właściwe wartości nie są jeszcze dopracowane; eksperymentuj we własnym tempie. Dopasuj rozmiar pulpitu Home Assistant do przeglądarki na komputerze stacjonarnym. Gęstość skaluje cały układ (niższe dpi = więcej się mieści); rozmiar tekstu skaluje tekst WebView. Oprogramowanie układowe panelu często ma te wartości niedopasowane do fizycznego ekranu. Działa od razu i utrzymuje się po ponownym uruchomieniu; wymaga obsługiwanego uprzywilejowanego dostępu do panelu.",
+   "sourceHash": "5e97348c3ea77a0f8b232346421555ca377c5c4fc7b4f5dd286e938d87462a9b",
    "state": "machine-cross-checked"
   },
   "install.display.firmware_default": {
@@ -11594,8 +11594,8 @@
    "state": "machine-cross-checked"
   },
   "install.radio.thread_planned": {
-   "text": "Wgrywanie Thread NCP jest planowane — jeszcze niedostępne.",
-   "sourceHash": "39d66ed5c156f317575df87a9511bc13f94065cb9d6be6fae81eab4c25768ce3",
+   "text": "Wgrywanie Thread NCP jest planowane (eksperymentalne) — jeszcze niedostępne.",
+   "sourceHash": "7891edb2cba374dfaf02489aff727159d6ab084079c75383abaccf4b0cad8192",
    "state": "machine-cross-checked"
   },
   "install.radio.title": {

@@ -7704,8 +7704,8 @@
       "state": "machine-cross-checked"
     },
     "install.display.description": {
-      "text": "Potrivește dimensiunea tabloului de bord Home Assistant cu cea din browserul de pe PC. Densitatea scalează tot aspectul (mai puțini dpi: încap mai multe), iar mărimea textului scalează textul din WebView. Valorile din firmware sunt adesea nepotrivite pentru ecran. Se aplică imediat, persistă după repornire și necesită acces privilegiat printr-o metodă acceptată.",
-      "sourceHash": "fb8d1b6511f384a1c658fdca81d2aefbe95743ce50dfa3f007fc71827a76824f",
+      "text": "Experimental (cercetare și dezvoltare). Încearcă în ritmul tău: valorile potrivite nu sunt încă stabilite. Potrivește dimensiunea tabloului de bord Home Assistant cu cea din browserul de pe PC. Densitatea scalează tot aspectul (mai puțini dpi: încap mai multe), iar mărimea textului scalează textul din WebView. Valorile din firmware sunt adesea nepotrivite pentru ecran. Se aplică imediat, persistă după repornire și necesită acces privilegiat printr-o metodă acceptată.",
+      "sourceHash": "5e97348c3ea77a0f8b232346421555ca377c5c4fc7b4f5dd286e938d87462a9b",
       "state": "machine-cross-checked"
     },
     "install.display.firmware_default": {
@@ -8439,8 +8439,8 @@
       "state": "machine-cross-checked"
     },
     "install.radio.thread_planned": {
-      "text": "Instalarea firmware-ului Thread NCP este planificată. Încă nu este disponibilă.",
-      "sourceHash": "39d66ed5c156f317575df87a9511bc13f94065cb9d6be6fae81eab4c25768ce3",
+      "text": "Instalarea firmware-ului Thread NCP este planificată ca funcție experimentală. Încă nu este disponibilă.",
+      "sourceHash": "7891edb2cba374dfaf02489aff727159d6ab084079c75383abaccf4b0cad8192",
       "state": "machine-cross-checked"
     },
     "install.radio.title": {
@@ -11584,8 +11584,8 @@
       "state": "machine-cross-checked"
     },
     "settings.kiosk_lock.label": {
-      "text": "Limitează Android la tabloul de bord",
-      "sourceHash": "877477aa46c733a7f8b70c25b1fd6d5e9d2aa0fede3b55aa82fa4911492aeb8d",
+      "text": "Limitează Android la tabloul de bord (experimental)",
+      "sourceHash": "d8de0e2c0913e951dbe60ae09b03614c48b5b8a495c69ca0c45fa2798de27c63",
       "state": "machine-cross-checked"
     },
     "settings.kiosk_lock.summary": {

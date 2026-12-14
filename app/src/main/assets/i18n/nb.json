@@ -7704,8 +7704,8 @@
       "state": "machine-cross-checked"
     },
     "install.display.description": {
-      "text": "Du kan tilpasse størrelsen på et Home Assistant-dashbord til en nettleser på datamaskinen. Tettheten skalerer hele oppsettet (lavere dpi gir plass til mer). Tekststørrelsen skalerer teksten i WebView. I panelets fastvare passer disse verdiene ofte dårlig til den fysiske skjermen. Endringene tas i bruk med en gang og beholdes etter omstart. Støttet paneltilgang med utvidede rettigheter kreves.",
-      "sourceHash": "fb8d1b6511f384a1c658fdca81d2aefbe95743ce50dfa3f007fc71827a76824f",
+      "text": "Eksperimentelt. Innstillingene er under utvikling, og du kan prøve deg frem i eget tempo. Du kan tilpasse størrelsen på et Home Assistant-dashbord til en nettleser på datamaskinen. Tettheten skalerer hele oppsettet (lavere dpi gir plass til mer). Tekststørrelsen skalerer teksten i WebView. I panelets fastvare passer disse verdiene ofte dårlig til den fysiske skjermen. Endringene tas i bruk med en gang og beholdes etter omstart. Støttet paneltilgang med utvidede rettigheter kreves.",
+      "sourceHash": "5e97348c3ea77a0f8b232346421555ca377c5c4fc7b4f5dd286e938d87462a9b",
       "state": "machine-cross-checked"
     },
     "install.display.firmware_default": {
@@ -8439,8 +8439,8 @@
       "state": "machine-cross-checked"
     },
     "install.radio.thread_planned": {
-      "text": "Installasjon av Thread NCP-fastvare er planlagt. Det er foreløpig ikke tilgjengelig.",
-      "sourceHash": "39d66ed5c156f317575df87a9511bc13f94065cb9d6be6fae81eab4c25768ce3",
+      "text": "Installasjon av Thread NCP-fastvare er planlagt (eksperimentelt). Det er foreløpig ikke tilgjengelig.",
+      "sourceHash": "7891edb2cba374dfaf02489aff727159d6ab084079c75383abaccf4b0cad8192",
       "state": "machine-cross-checked"
     },
     "install.radio.title": {
@@ -11584,8 +11584,8 @@
       "state": "machine-cross-checked"
     },
     "settings.kiosk_lock.label": {
-      "text": "Lås Android til dashbord",
-      "sourceHash": "877477aa46c733a7f8b70c25b1fd6d5e9d2aa0fede3b55aa82fa4911492aeb8d",
+      "text": "Lås Android til dashbord (eksperimentell)",
+      "sourceHash": "d8de0e2c0913e951dbe60ae09b03614c48b5b8a495c69ca0c45fa2798de27c63",
       "state": "machine-cross-checked"
     },
     "settings.kiosk_lock.summary": {

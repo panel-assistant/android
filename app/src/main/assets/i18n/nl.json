@@ -9549,8 +9549,8 @@
    "state": "machine-cross-checked"
   },
   "settings.kiosk_lock.label": {
-   "text": "Android vergrendelen op het dashboard",
-   "sourceHash": "877477aa46c733a7f8b70c25b1fd6d5e9d2aa0fede3b55aa82fa4911492aeb8d",
+   "text": "Android vergrendelen op het dashboard (experimenteel)",
+   "sourceHash": "d8de0e2c0913e951dbe60ae09b03614c48b5b8a495c69ca0c45fa2798de27c63",
    "state": "machine-cross-checked"
   },
   "settings.kiosk_lock.summary": {
@@ -11479,8 +11479,8 @@
    "state": "machine-cross-checked"
   },
   "install.display.description": {
-   "text": "Laat de grootte van een Home Assistant-dashboard overeenkomen met die in een desktopbrowser. Dichtheid schaalt de hele lay-out (lagere dpi = er past meer op); tekstgrootte schaalt de WebView-tekst. Paneelfirmware levert deze waarden vaak niet afgestemd op het fysieke scherm. Wordt direct toegepast en blijft behouden na herstart; vereist ondersteunde bevoorrechte toegang tot het paneel.",
-   "sourceHash": "fb8d1b6511f384a1c658fdca81d2aefbe95743ce50dfa3f007fc71827a76824f",
+   "text": "Experimenteel / R&D — de juiste waarden zijn nog niet vastgesteld; experimenteer in je eigen tempo. Laat de grootte van een Home Assistant-dashboard overeenkomen met die in een desktopbrowser. Dichtheid schaalt de hele lay-out (lagere dpi = er past meer op); tekstgrootte schaalt de WebView-tekst. Paneelfirmware levert deze waarden vaak niet afgestemd op het fysieke scherm. Wordt direct toegepast en blijft behouden na herstart; vereist ondersteunde bevoorrechte toegang tot het paneel.",
+   "sourceHash": "5e97348c3ea77a0f8b232346421555ca377c5c4fc7b4f5dd286e938d87462a9b",
    "state": "machine-cross-checked"
   },
   "install.display.firmware_default": {
@@ -11594,8 +11594,8 @@
    "state": "machine-cross-checked"
   },
   "install.radio.thread_planned": {
-   "text": "Het flashen van Thread NCP is gepland — nog niet beschikbaar.",
-   "sourceHash": "39d66ed5c156f317575df87a9511bc13f94065cb9d6be6fae81eab4c25768ce3",
+   "text": "Het flashen van Thread NCP is gepland (experimenteel) — nog niet beschikbaar.",
+   "sourceHash": "7891edb2cba374dfaf02489aff727159d6ab084079c75383abaccf4b0cad8192",
    "state": "machine-cross-checked"
   },
   "install.radio.title": {
