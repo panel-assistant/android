@@ -32,7 +32,8 @@ class ServiceRestartBarrierTest {
                 for (name in row.order) {
                     leases.getValue(name).completeTeardown()
                     val opened = thirdStarted.await(if (name == row.thirdOpensAfter) 1_000 else 150, TimeUnit.MILLISECONDS)
-                    assertTrue("${row.name}: the third generation opens only after $name finishes", opened == (name == row.thirdOpensAfter))
+                    val expected = name == row.thirdOpensAfter
+                    assertTrue("${row.name}: after $name finishes the third generation is ${if (opened) "open" else "waiting"}", opened == expected)
                 }
             } finally {
                 pool.shutdownNow()
