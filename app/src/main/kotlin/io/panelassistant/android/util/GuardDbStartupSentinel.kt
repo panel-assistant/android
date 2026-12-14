@@ -7,11 +7,12 @@ import android.system.Os
 import android.system.OsConstants
 import android.os.Process
 import java.io.File
-import java.io.FileOutputStream
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.StandardCopyOption
-import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicReference
 
@@ -149,6 +150,7 @@ internal class GuardDbSentinelStore(
 ) {
     private val marker = File(directory, "guard-db-maintenance.v1")
     private val temporary = File(directory, ".guard-db-maintenance.v1.pending")
+    private val staging = File(directory, ".guard-db-maintenance.v1.staging")
 
     /**
      * Whether the record or its pending write exists at all, read without reconciling either. The
@@ -157,17 +159,12 @@ internal class GuardDbSentinelStore(
     fun present(): Boolean = listOf(temporary, marker).any { !Files.notExists(it.toPath(), LinkOption.NOFOLLOW_LINKS) }
 
     /**
-     * Removes an empty pending file, the one residue a process cut or power loss leaves between
-     * [publish] creating the file and its fsync (one write of the whole record follows the create).
-     * It never held a record, so it means what no pending file means. Anything else stays for [load]
-     * to judge. Process birth only: another store instance may be mid-publication at any later point.
+     * Removes what a cut publication left at the staging name, which admission never reads. Process birth
+     * only: a later call could remove another store instance's publication in progress.
      */
     @Synchronized
-    fun discardUnwrittenPending() {
-        val attributes = runCatching {
-            Files.readAttributes(temporary.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
-        }.getOrNull() ?: return
-        if (attributes.isRegularFile && attributes.size() == 0L && temporary.delete()) syncDirectory(directory)
+    fun discardStaging() {
+        if (runCatching { Files.deleteIfExists(staging.toPath()) }.getOrDefault(false)) syncDirectory(directory)
     }
 
     @Synchronized
@@ -222,20 +219,27 @@ internal class GuardDbSentinelStore(
         // never fsynced into its parent.
         if (!directory.isDirectory || Files.isSymbolicLink(directory.toPath())) return false
         if (!Files.notExists(temporary.toPath(), LinkOption.NOFOLLOW_LINKS)) return false
+        // A cut can leave any prefix of the bytes. They are written under a name admission never reads,
+        // and only a complete, synced file is moved onto the record. CREATE_NEW keeps one publication at
+        // a time across store instances; startup removes a cut publication's residue.
+        val created = runCatching {
+            FileChannel.open(staging.toPath(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+        }.getOrNull() ?: return false
         return runCatching {
-            FileOutputStream(temporary).use { output ->
-                output.write(encodeGuardDbSentinel(sentinel))
-                Os.chmod(temporary.absolutePath, 0x180) // 0600, before file fsync
-                output.fd.sync()
+            created.use { channel ->
+                Os.chmod(staging.absolutePath, 0x180) // 0600, before file fsync
+                val bytes = ByteBuffer.wrap(encodeGuardDbSentinel(sentinel))
+                while (bytes.hasRemaining()) channel.write(bytes)
+                channel.force(true)
             }
             Files.move(
-                temporary.toPath(),
+                staging.toPath(),
                 marker.toPath(),
                 StandardCopyOption.ATOMIC_MOVE,
                 StandardCopyOption.REPLACE_EXISTING,
             )
             syncDirectory(directory)
-        }.getOrDefault(false).also { temporary.delete() }
+        }.getOrDefault(false).also { published -> if (!published) staging.delete() }
     }
 
     @Synchronized
@@ -304,7 +308,7 @@ internal object GuardDbProcessAdmission {
 
     fun prime(store: GuardDbSentinelStore, retirement: GuardDbTerminalRetirementStore): GuardDbSentinelLoad {
         terminalRetirement.set(retirement.load())
-        store.discardUnwrittenPending()
+        store.discardStaging()
         return store.load().also(sentinel::set)
     }
     fun current(): GuardDbSentinelLoad = sentinel.get()

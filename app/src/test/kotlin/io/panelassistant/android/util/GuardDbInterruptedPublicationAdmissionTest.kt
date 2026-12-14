@@ -9,12 +9,14 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.file.Files
+import java.nio.file.LinkOption
 
 /**
- * A process cut during the first startup-marker publication, reopened through the process admission that
- * Application.attachBaseContext primes. PaneldService redirects whenever maintenance is required, and the
- * maintenance service starts only on a Valid marker, so "maintenance required without a Valid marker" is
- * the panel with neither its dashboard nor its recovery listener.
+ * A process cut during a startup-marker publication, reopened through the process admission that
+ * Application.attachBaseContext primes. PaneldService redirects whenever maintenance is required and the
+ * maintenance service starts only on a Valid marker (it then runs its own startup decision, which may still
+ * resume ordinary startup), so "maintenance required without a Valid marker" is the panel with neither
+ * its dashboard nor the maintenance service.
  */
 class GuardDbInterruptedPublicationAdmissionTest {
     @get:Rule val temporary = TemporaryFolder()
@@ -36,7 +38,7 @@ class GuardDbInterruptedPublicationAdmissionTest {
         httpPort = 8888,
     )
 
-    private enum class Outcome { ORDINARY, MAINTENANCE, STRANDED }
+    private enum class Outcome { ORDINARY, MAINTENANCE_SERVICE, STRANDED }
 
     private class Row(
         val name: String,
@@ -51,20 +53,35 @@ class GuardDbInterruptedPublicationAdmissionTest {
     }
 
     @Test fun `a cut first marker publication reopens to a dashboard or a recovery listener`() {
+        val encoded = encodeGuardDbSentinel(intent)
         val rows = listOf(
-            Row("no residue: the cut came before the pending file was created", { _, _ -> }, Outcome.ORDINARY, false),
-            Row("cut after create, before any bytes", { _, pending -> pending.createNewFile() }, Outcome.ORDINARY, false),
-            Row("cut after the fsync: a complete pending INTENT resumes", { _, pending ->
-                writeFsynced(pending, encodeGuardDbSentinel(intent))
-            }, Outcome.MAINTENANCE, false),
-            Row("cut during a promotion before any bytes: the INTENT record stands", { directory, pending ->
+            Row("no residue", { _, _ -> }, Outcome.ORDINARY, false),
+            Row("cut after create, before any bytes", { directory, _ ->
+                File(directory, STAGING).createNewFile()
+            }, Outcome.ORDINARY, false),
+            Row("cut after a short write: a prefix of the record survives", { directory, _ ->
+                writeFsynced(File(directory, STAGING), encoded.copyOf(64))
+            }, Outcome.ORDINARY, false),
+            Row("cut after the fsync, before the move: publication never returned", { directory, _ ->
+                writeFsynced(File(directory, STAGING), encoded)
+            }, Outcome.ORDINARY, false),
+            Row("cut during a promotion after a short write: the INTENT record stands", { directory, _ ->
                 assertTrue(store(directory).write(intent))
-                pending.createNewFile()
-            }, Outcome.MAINTENANCE, false),
-            Row("non-empty unreadable pending is not a cut write and stays fail closed", { _, pending ->
+                writeFsynced(File(directory, STAGING), encodeGuardDbSentinel(
+                    intent.copy(state = GuardDbSentinelState.BASELINE_READY),
+                ).copyOf(64))
+            }, Outcome.MAINTENANCE_SERVICE, false),
+            Row("a link at the staging name is removed, never followed", { directory, _ ->
+                val target = File(directory, "target").apply { writeText("kept") }
+                Files.createSymbolicLink(File(directory, STAGING).toPath(), target.toPath())
+            }, Outcome.ORDINARY, false),
+            Row("complete fsynced pending record resumes", { _, pending ->
+                writeFsynced(pending, encoded)
+            }, Outcome.MAINTENANCE_SERVICE, false),
+            Row("unreadable pending record stays fail closed", { _, pending ->
                 writeFsynced(pending, "malformed\n".toByteArray())
             }, Outcome.STRANDED, true),
-            Row("foreign link at the pending path is neither followed nor deleted", { directory, pending ->
+            Row("link at the pending record is neither followed nor deleted", { directory, pending ->
                 Files.createSymbolicLink(pending.toPath(), File(directory, "missing").toPath())
             }, Outcome.STRANDED, true),
         )
@@ -79,17 +96,24 @@ class GuardDbInterruptedPublicationAdmissionTest {
 
             val outcome = when {
                 GuardDbProcessAdmission.ordinaryMutationsAllowed() -> Outcome.ORDINARY
-                GuardDbProcessAdmission.current() is GuardDbSentinelLoad.Valid -> Outcome.MAINTENANCE
+                GuardDbProcessAdmission.current() is GuardDbSentinelLoad.Valid -> Outcome.MAINTENANCE_SERVICE
                 else -> Outcome.STRANDED
             }
             assertEquals(row.name, row.expected, outcome)
-            assertEquals(row.name, row.pendingAfter, Files.exists(pending.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS))
+            assertEquals(row.name, row.pendingAfter, Files.exists(pending.toPath(), LinkOption.NOFOLLOW_LINKS))
+            assertEquals(row.name, false, Files.exists(File(directory, STAGING).toPath(), LinkOption.NOFOLLOW_LINKS))
+            File(directory, "target").takeIf { it.exists() }?.let { assertEquals(row.name, "kept", it.readText()) }
             if (row.expected == Outcome.ORDINARY) {
                 // The owner can arm again, and backup/staging no longer see a maintenance record.
                 assertEquals(row.name, false, reopened.present())
                 assertTrue(row.name, reopened.write(intent))
+                assertEquals(row.name, intent, (reopened.load() as GuardDbSentinelLoad.Valid).sentinel)
             }
         }
+    }
+
+    private companion object {
+        const val STAGING = ".guard-db-maintenance.v1.staging"
     }
 
     private fun store(directory: File) =
