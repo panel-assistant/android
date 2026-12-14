@@ -69,7 +69,7 @@ internal fun dashboardEntityTargetKey(instanceKey: String, dashboardPath: String
 }
 
 /**
- * Experimental built-in-renderer entity filter. The exact entity ids deliberately live outside the
+ * Built-in-renderer entity filter. The exact entity ids deliberately live outside the
  * settings registry: they are a potentially large, installation-specific API input rather than a
  * settled product setting or an HA entity. The dedicated `/api/v1/dashboard/entity-filter` endpoint
  * is the only management surface and reports count/hash rather than echoing the ids.
@@ -382,7 +382,7 @@ fun Config.setDashboardEntityOverrides(values: Map<String, String>): Boolean {
     } }
 }
 
-/** Persist the complete experimental filter atomically so enabled cannot reference a partial list. */
+/** Persist the complete filter atomically so enabled cannot reference a partial list. */
 fun Config.setDashboardEntityFilter(enabled: Boolean, entityIds: Collection<String>): Boolean {
     val normalized = entityIds.asSequence().map(String::trim).filter(String::isNotEmpty)
         .distinct().sorted().joinToString("\n")
