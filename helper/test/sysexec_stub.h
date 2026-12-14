@@ -22,6 +22,7 @@ void sysexec_stub_block_run(const char *needle);
 void sysexec_stub_wait_blocked(void);
 void sysexec_stub_release_run(void);
 void sysexec_stub_add_popen(const char *needle, const char *output, int close_status);
+void sysexec_stub_add_popen_bytes(const char *needle, const void *output, size_t len, int close_status);
 void sysexec_stub_clear_popen_rules(void);
 // A rule that answers [times] matching captures and then stops matching, so a later rule for the
 // same command can give a different answer (a value that changes between two reads).
@@ -34,6 +35,7 @@ int  sysexec_stub_count_merge_stderr_calls(void);
 long sysexec_stub_last_pclose_offset(void);
 void sysexec_stub_set_spawn_result(int status);
 void sysexec_stub_set_spawn_real(int enabled);
+void sysexec_stub_drain_spawns(void);
 int  sysexec_stub_count_sleep(void);
 unsigned long sysexec_stub_total_sleep_ms(void);
 // Deadline-form controls: how many bounded runs happened, the deadline each was given, and how much

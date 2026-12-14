@@ -481,6 +481,14 @@ static int run_lifecycle(int argc, char **argv, const char *replacement_nonce, i
      * incompatible main must not cause a recovery takeover or a restart loop. */
     int listener = open_main_listener(may_retire_replaced);
     if (listener < 0) return 1;
+    if (supervised && replacement_nonce) {
+        if (guard_maintenance_replacement_worker_commit_app(replacement_nonce) != 0) {
+            fprintf(stderr, "hapaneld-helper replacement commit is in fail-closed hold\n");
+            close(listener);
+            return 1;
+        }
+        replacement_nonce = NULL;
+    }
     /* Recovery custody is retried for the process's life: a refused incumbent, an
      * owner held elsewhere or a predecessor guardian's custody lock (-2) all clear without
      * a restart. Until then ARM is refused, so retrying weakens no custody check. */
@@ -540,13 +548,21 @@ static int run_lifecycle(int argc, char **argv, const char *replacement_nonce, i
                 worker_recovery_pending = recovery;
                 if (supervised && WIFEXITED(status) && WEXITSTATUS(status) == GUARD_REPLACEMENT_EXIT) {
                     char nonce[65];
-                    if (executor > 1 || pending_work != GUARD_WORK_NONE ||
-                        guard_maintenance_replacement_parent_grant(nonce) !=
-                            GUARD_REPLACEMENT_READY) {
-                        /* A bare exit code is only a worker crash. A valid durable request may not
-                         * preempt package work; remain fail-closed under the original lease. */
+                    if (executor > 1 || pending_work != GUARD_WORK_NONE) {
+                        /* A valid durable request may not preempt package work. */
                         worker_after_ms = now + 1000;
                         continue;
+                    }
+                    int granted = guard_maintenance_replacement_parent_grant(nonce);
+                    if (granted == GUARD_REPLACEMENT_NONE) {
+                        worker_after_ms = now + 1000;
+                        continue;
+                    }
+                    if (granted != GUARD_REPLACEMENT_READY) {
+                        /* An uncleaned replacement fence cannot be handed to a respawned worker;
+                         * exit so startup reconciliation or watchdog recovery handles it cleanly. */
+                        close(listener);
+                        return 1;
                     }
                     char *const replacement_argv[] = {
                         (char *)"hapaneld-helper", (char *)"--replace-app-lease", nonce, NULL,
@@ -555,12 +571,18 @@ static int run_lifecycle(int argc, char **argv, const char *replacement_nonce, i
                         (char *)"PATH=/system/bin:/system/xbin", NULL,
                     };
                     if (sysexec_reap_pending() || (recovery && adb_recovery_owner_drain())) {
-                        (void)guard_maintenance_replacement_parent_abort(nonce);
+                        if (guard_maintenance_replacement_parent_abort(nonce) != 0) {
+                            close(listener);
+                            return 1;
+                        }
                         worker_after_ms = now + 1000;
                         continue;
                     }
                     execve(APP_HELPER_STAGE, replacement_argv, replacement_env);
-                    (void)guard_maintenance_replacement_parent_abort(nonce);
+                    if (guard_maintenance_replacement_parent_abort(nonce) != 0) {
+                        close(listener);
+                        return 1;
+                    }
                     worker_after_ms = now + 1000;
                     continue;
                 }

@@ -3,6 +3,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <pthread.h>
 #include <poll.h>
 #include <signal.h>
@@ -10,6 +11,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/prctl.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -537,6 +540,13 @@ int sysexec_capture_argv_io(const char *path, const char *const argv[], char *ou
                            stdin_fd, merge_stderr);
 }
 
+int sysexec_capture_argv_io_len(const char *path, const char *const argv[], char *output,
+                                size_t capacity, unsigned timeout_ms, int *timed_out,
+                                int stdin_fd, int merge_stderr, size_t *used) {
+    return capture_argv_io(path, argv, output, capacity, timeout_ms, timed_out, clean_env, used,
+                           stdin_fd, merge_stderr);
+}
+
 static int capture_argv_io(const char *path, const char *const argv[], char *output,
                            size_t capacity, unsigned timeout_ms, int *timed_out,
                            char *const env[], size_t *output_size, int stdin_fd, int merge_stderr) {
@@ -597,18 +607,22 @@ static int capture_argv_io(const char *path, const char *const argv[], char *out
             else if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) failed = 1;
             break;
         }
-        if (!reaped) {
+        /* Keep the group leader unreaped until pipe EOF so its PID remains pinned in our child
+         * table and cannot be reused before timeout/error cancellation signals -pid. */
+        if (eof && !reaped) {
             pid_t waited = wait_owned_child(pid, &status, WNOHANG);
             if (waited == pid) reaped = 1;
-            else if (waited < 0 && errno != EINTR) failed = 1;
+            else if (waited < 0 && errno != EINTR) {
+                if (errno == ECHILD) reaped = 1;
+                failed = 1;
+            }
         }
         if (failed) break;
         if (reaped && eof) break;
         unsigned long long now;
         if (monotonic_millis(&now) != 0) { failed = 1; break; }
         if (now >= deadline) {
-            if (reaped) (void)signal_process_group(pid);
-            else (void)terminate_child_bounded(pid, NULL);
+            if (!reaped) (void)terminate_child_bounded(pid, NULL);
             close(pipefd[0]);
             output[used] = '\0';
             if (timed_out) *timed_out = 1;
@@ -622,8 +636,7 @@ static int capture_argv_io(const char *path, const char *const argv[], char *out
         if (polled < 0) { failed = 1; break; }
     }
     if (failed) {
-        if (reaped) (void)signal_process_group(pid);
-        else (void)terminate_child_bounded(pid, NULL);
+        if (!reaped) (void)terminate_child_bounded(pid, NULL);
         close(pipefd[0]);
         output[used] = '\0';
         return -1;
@@ -695,9 +708,182 @@ void sysexec_capture_adb_properties(struct adb_property_capture *capture) {
     }
 }
 
+#ifndef HAPANELD_STREAM_TIMEOUT_MS
+#define HAPANELD_STREAM_TIMEOUT_MS 15000U
+#endif
+
+static int write_stream_chunk(int output_fd, const char *buf, size_t n,
+                              int is_socket, int watch_output,
+                              unsigned long long deadline, int *timed_out) {
+    size_t offset = 0;
+    while (offset < n) {
+        if (watch_output) {
+            unsigned long long now;
+            if (monotonic_millis(&now) != 0) return -1;
+            if (now >= deadline) {
+                *timed_out = 1;
+                return -1;
+            }
+            unsigned long long remaining = deadline - now;
+            int wait_ms = remaining > (unsigned long long)INT_MAX ? INT_MAX : (int)remaining;
+            struct pollfd pfd = { .fd = output_fd, .events = POLLOUT };
+            int pr = poll(&pfd, 1, wait_ms);
+            if (pr < 0) {
+                if (errno == EINTR) continue;
+                return -1;
+            }
+            if (pr == 0) {
+                *timed_out = 1;
+                return -1;
+            }
+            if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) return -1;
+            if (!(pfd.revents & POLLOUT)) continue;
+        }
+        size_t step = n - offset;
+        ssize_t written = is_socket
+            ? send(output_fd, buf + offset, step, MSG_DONTWAIT | MSG_NOSIGNAL)
+            : write(output_fd, buf + offset, step);
+        if (written < 0) {
+            if (errno == EINTR) continue;
+            if (watch_output && (errno == EAGAIN || errno == EWOULDBLOCK)) continue;
+            return -1;
+        }
+        if (written == 0) return -1;
+        offset += (size_t)written;
+    }
+    return 0;
+}
+
+int sysexec_stream_argv_timeout(const char *path, const char *const argv[], int output_fd,
+                                unsigned timeout_ms) {
+    if (!path || path[0] != '/' || !argv || !argv[0] || output_fd < 0 || timeout_ms == 0)
+        return -1;
+    int pipefd[2];
+    if (pipe(pipefd) != 0) return -1;
+    (void)fcntl(pipefd[0], F_SETFD, FD_CLOEXEC);
+    (void)fcntl(pipefd[1], F_SETFD, FD_CLOEXEC);
+    int null_fd = open("/dev/null", O_RDWR | O_CLOEXEC);
+    if (null_fd < 0) { close(pipefd[0]); close(pipefd[1]); return -1; }
+    pid_t parent = getpid();
+    pid_t pid = fork_owned_child();
+    if (pid < 0) { close(null_fd); close(pipefd[0]); close(pipefd[1]); return -1; }
+    if (pid == 0) {
+        close(pipefd[0]);
+        if (prctl(PR_SET_PDEATHSIG, SIGKILL) != 0 || getppid() != parent ||
+            setpgid(0, 0) != 0) _exit(127);
+        child_exec(path, argv, null_fd, pipefd[1], null_fd);
+    }
+    (void)setpgid(pid, pid);
+    close(null_fd);
+    close(pipefd[1]);
+    int flags = fcntl(pipefd[0], F_GETFL, 0);
+    if (flags < 0 || fcntl(pipefd[0], F_SETFL, flags | O_NONBLOCK) != 0) {
+        (void)terminate_child_bounded(pid, NULL); close(pipefd[0]); return -1;
+    }
+    unsigned long long start;
+    if (monotonic_millis(&start) != 0 || start > (~0ULL) - timeout_ms) {
+        (void)terminate_child_bounded(pid, NULL); close(pipefd[0]); return -1;
+    }
+    unsigned long long deadline = start + timeout_ms;
+    struct stat out_st;
+    int have_stat = fstat(output_fd, &out_st) == 0;
+    int is_socket = have_stat && S_ISSOCK(out_st.st_mode);
+    int watch_output = have_stat && (is_socket || S_ISFIFO(out_st.st_mode));
+    int restore_out_flags = -1;
+    if (watch_output && !is_socket) {
+        int out_flags = fcntl(output_fd, F_GETFL, 0);
+        if (out_flags < 0) {
+            (void)terminate_child_bounded(pid, NULL); close(pipefd[0]); return -1;
+        }
+        if (!(out_flags & O_NONBLOCK)) {
+            if (fcntl(output_fd, F_SETFL, out_flags | O_NONBLOCK) != 0) {
+                (void)terminate_child_bounded(pid, NULL); close(pipefd[0]); return -1;
+            }
+            restore_out_flags = out_flags;
+        }
+    }
+    int status = 0, reaped = 0, eof = 0, failed = 0, timed_out = 0;
+    char buf[8192];
+    while (!reaped || !eof) {
+        if (watch_output) {
+            struct pollfd peer = { .fd = output_fd, .events = 0 };
+            int peer_rc = poll(&peer, 1, 0);
+            if ((peer_rc < 0 && errno != EINTR) ||
+                (peer_rc > 0 && (peer.revents & (POLLHUP | POLLERR)))) {
+                failed = 1;
+                break;
+            }
+        }
+        while (!eof) {
+            ssize_t n = read(pipefd[0], buf, sizeof buf);
+            if (n > 0) {
+                if (write_stream_chunk(output_fd, buf, (size_t)n, is_socket, watch_output,
+                        deadline, &timed_out) != 0) {
+                    if (!timed_out) failed = 1;
+                    break;
+                }
+                unsigned long long chunk_now;
+                if (monotonic_millis(&chunk_now) != 0) { failed = 1; break; }
+                if (chunk_now >= deadline) { timed_out = 1; break; }
+                continue;
+            }
+            if (n == 0) eof = 1;
+            else if (errno == EINTR) continue;
+            else if (errno != EAGAIN && errno != EWOULDBLOCK) failed = 1;
+            break;
+        }
+        /* Keep the group leader unreaped until the stream reaches EOF so its PID remains
+         * pinned in our child table and cannot be reused before cancellation signals -pid. */
+        if (eof && !reaped) {
+            pid_t waited = wait_owned_child(pid, &status, WNOHANG);
+            if (waited == pid) reaped = 1;
+            else if (waited < 0 && errno != EINTR) {
+                if (errno == ECHILD) reaped = 1;
+                failed = 1;
+            }
+        }
+        if (failed || timed_out) break;
+        if (reaped && eof) break;
+        unsigned long long now;
+        if (monotonic_millis(&now) != 0) { failed = 1; break; }
+        if (now >= deadline) { timed_out = 1; break; }
+        unsigned long long remaining = deadline - now;
+        int wait_ms = (int)(remaining < 20ULL ? remaining : 20ULL);
+        struct pollfd fds[2];
+        nfds_t nfds = 0;
+        int out_idx = -1;
+        if (!eof) {
+            fds[nfds].fd = pipefd[0];
+            fds[nfds].events = POLLIN | POLLHUP;
+            fds[nfds].revents = 0;
+            nfds++;
+        }
+        if (watch_output) {
+            out_idx = (int)nfds;
+            fds[nfds].fd = output_fd;
+            fds[nfds].events = 0;
+            fds[nfds].revents = 0;
+            nfds++;
+        }
+        int polled = poll(fds, nfds, wait_ms);
+        if (polled < 0 && errno != EINTR) { failed = 1; break; }
+        if (polled > 0 && out_idx >= 0 && (fds[out_idx].revents & (POLLHUP | POLLERR))) {
+            failed = 1;
+            break;
+        }
+    }
+    if (restore_out_flags >= 0) (void)fcntl(output_fd, F_SETFL, restore_out_flags);
+    if (failed || timed_out) {
+        if (!reaped) (void)terminate_child_bounded(pid, NULL);
+        close(pipefd[0]);
+        return timed_out ? -2 : -1;
+    }
+    close(pipefd[0]);
+    return status;
+}
+
 int sysexec_stream_argv(const char *path, const char *const argv[], int output_fd) {
-    if (output_fd < 0) return -1;
-    return pipe_argv(path, argv, output_fd, NULL, 0);
+    return sysexec_stream_argv_timeout(path, argv, output_fd, HAPANELD_STREAM_TIMEOUT_MS);
 }
 
 int sysexec_spawn(void *(*fn)(void *), void *arg) {

@@ -891,12 +891,34 @@ class LocalAdbRuntimeTest {
         }
     }
 
-    /** The helper answers PA_ADMIN within the budget the app waits on, so its diagnosis is read. */
-    @Test fun theHelperAnswersPaAdminWithinTheAppsBudget() {
+    /** The helper answers every typed PA verb within the budget the app waits on, leaving the 5 s read slack intact. */
+    @Test fun theHelperAnswersEveryPaVerbWithinTheAppsBudget() {
         val source = listOf(java.io.File("../helper/src/pa_commands.c"), java.io.File("helper/src/pa_commands.c"))
             .first { it.isFile }.readText()
-        val helper = Regex("""#define PA_ADMIN_TIMEOUT_MS (\d+)U""").find(source)?.groupValues?.get(1)?.toInt()
-        assertEquals(LocalAdbRuntime.TYPED_COMMAND_TIMEOUT_MS["PA_ADMIN"], helper)
-        assertTrue(Regex("""pa_begin\(ctx, PA_ADMIN_TIMEOUT_MS\)""").containsMatchIn(source.substringAfter("void cmd_pa_admin(")))
+        val macros = Regex("""#define (PA_[A-Z_]+_TIMEOUT_MS) (\d+)U""").findAll(source)
+            .associate { it.groupValues[1] to it.groupValues[2].toInt() }
+        val verbs = mapOf(
+            "PA_IDENTITY" to "cmd_pa_identity",
+            "PA_REPAIR" to "cmd_pa_repair",
+            "PA_HOME" to "cmd_pa_home",
+            "PA_ADMIN" to "cmd_pa_admin",
+            "PA_VENDOR" to "cmd_pa_vendor",
+            "PA_RESTORE" to "cmd_pa_restore",
+            "PA_OBSERVE" to "cmd_pa_observe",
+            "PA_HANDBACK" to "cmd_pa_handback",
+        )
+        assertEquals(LocalAdbRuntime.TYPED_COMMAND_TIMEOUT_MS.keys, verbs.keys)
+        for ((verb, handler) in verbs) {
+            val body = source.substringAfter("void $handler(").substringBefore("\n}")
+            val macro = Regex("""pa_begin\(ctx, (PA_[A-Z_]+_TIMEOUT_MS)\)""").find(body)?.groupValues?.get(1)
+            assertNotNull("$verb handler $handler must pass a PA_*_TIMEOUT_MS macro to pa_begin", macro)
+            val helperBudget = macros[macro]
+            assertNotNull("macro $macro must be defined in pa_commands.c", helperBudget)
+            val appBudget = LocalAdbRuntime.TYPED_COMMAND_TIMEOUT_MS.getValue(verb)
+            assertTrue(
+                "$verb helper budget ($macro=$helperBudget ms) must not exceed app budget ($appBudget ms)",
+                helperBudget!! <= appBudget,
+            )
+        }
     }
 }
