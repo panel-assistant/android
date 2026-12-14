@@ -637,7 +637,7 @@ internal class PanelStateCore(
     }
 
     /** Report fleet-normalized proximity. Null means the learner cannot currently make a trustworthy
-     * statement; the entity is taken unavailable and what was stated before is cleared. */
+     * statement; what was stated before is cleared and both channels report that they have no reading. */
     fun publishProximity(
         near: Boolean?,
         normalizedLevel: Int?,
@@ -651,10 +651,8 @@ internal class PanelStateCore(
                     return@proximity
                 }
                 val level = normalizedLevel?.coerceIn(0, 100)
-                val available = nextNear != null && level != null
+                // A loss admits both channels, so each reports its missing reading instead of the last one.
                 val admitted = admit(nextNear, level, reportMask)
-                val availabilityChanged = admitted and ProximityPublicationState.AVAILABILITY_CHANGED != 0
-                if (!available) return@proximity
                 if (admitted and ProximityReportGate.PRESENCE != 0) {
                     reconcile("proximity")
                 }
