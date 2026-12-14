@@ -29,22 +29,29 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class LiveSettingAcrossServiceReplacementInstrumentedTest {
     @Test fun aHomeAssistantCommandThatRetiredTheIntentWhileTheOldServiceDrainedIsNotReversed() =
-        replacement(expectedDimPrevented = false) { old, config ->
+        replacement(expected = { initial -> initial }) { old, config, initial ->
             // PanelCommandDispatcher.handlePreventIdleDim stores the command's value, then consume() retires the
             // queued Configure intent through onExternalSettingApplied, which is the old authority's discard.
-            assertTrue(config.commitRaw(config.specOf(KEY), "false"))
+            assertTrue(config.commitRaw(config.specOf(KEY), initial.toString()))
             assertTrue(old.discard(KEY))
         }
 
     @Test fun aNewerConfigureIntentJournalledWhileTheOldServiceDrainedReplaysAtItsNewestValue() =
-        replacement(expectedDimPrevented = false) { old, _ ->
-            old.applyOrQueue(KEY, "false") { _, _ -> LiveSettingApplyResult.DEFERRED }
+        replacement(expected = { initial -> initial }) { old, _, initial ->
+            old.applyOrQueue(KEY, initial.toString()) { _, _ -> LiveSettingApplyResult.DEFERRED }
         }
 
     @Test fun controlAnIntentNothingRetiredReplaysAfterTheReplacement() =
-        replacement(expectedDimPrevented = true) { _, _ -> }
+        replacement(expected = { initial -> !initial }) { _, _, _ -> }
 
-    private fun replacement(expectedDimPrevented: Boolean, whileOldServiceDrains: (LiveSettingAuthority, Config) -> Unit) {
+    /**
+     * The deferred Configure intent is the opposite of the setting's value on this cleared emulator ([initial]); the
+     * newer values the older generation writes while draining restore [initial], so a stale replay shows as a flip.
+     */
+    private fun replacement(
+        expected: (initial: Boolean) -> Boolean,
+        whileOldServiceDrains: (LiveSettingAuthority, Config, initial: Boolean) -> Unit,
+    ) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val device = UiDevice.getInstance(instrumentation)
         assertTrue(
@@ -53,7 +60,8 @@ class LiveSettingAcrossServiceReplacementInstrumentedTest {
         )
         val context = instrumentation.targetContext
         val config = Config(context)
-        assertFalse("Runner must clear app data before every method", config.preventIdleDim)
+        assertTrue("Runner must clear app data before every method", LiveSettingAuthority.persistent(context, PanelCommandDispatcher.APPLY_SETTING_KEYS).pendingSnapshot().isEmpty())
+        val initial = config.preventIdleDim
         val witness = !config.touchSound
 
         // The older generation: it holds the process restart barrier until its teardown is complete.
@@ -65,7 +73,7 @@ class LiveSettingAcrossServiceReplacementInstrumentedTest {
         assertTrue("No other service generation may be running in this fresh process", olderPredecessor.isDone)
         val old = LiveSettingAuthority.persistent(context, PanelCommandDispatcher.APPLY_SETTING_KEYS)
         // Configure's deferred request to prevent idle dimming, which the older generation never applied.
-        old.applyOrQueue(KEY, "true") { _, _ -> LiveSettingApplyResult.DEFERRED }
+        old.applyOrQueue(KEY, (!initial).toString()) { _, _ -> LiveSettingApplyResult.DEFERRED }
         old.applyOrQueue(WITNESS, witness.toString()) { _, _ -> LiveSettingApplyResult.DEFERRED }
 
         try {
@@ -73,7 +81,7 @@ class LiveSettingAcrossServiceReplacementInstrumentedTest {
             awaitTrue("the successor's startup lane must park at the restart barrier") {
                 threadsIn("ServiceRestartBarrier\$Lease.awaitPredecessor")
             }
-            whileOldServiceDrains(old, config)
+            whileOldServiceDrains(old, config, initial)
         } finally {
             older.completeTeardown()
         }
@@ -82,7 +90,7 @@ class LiveSettingAcrossServiceReplacementInstrumentedTest {
             config.touchSound == witness
         }
         awaitTrue("the successor's replay must finish") { !threadsIn("LiveSettingAuthority.replayKeysObserved") }
-        assertEquals("the stored dimming setting after the replacement", expectedDimPrevented, config.preventIdleDim)
+        assertEquals("the stored dimming setting after the replacement", expected(initial), config.preventIdleDim)
     }
 
     private fun threadsIn(frame: String): Boolean = Thread.getAllStackTraces().values.any { stack ->
