@@ -219,7 +219,10 @@ class RegisteredInstallLifetimeTest {
         override fun onStopped(action: () -> Unit) = this@managementDoor.onStopped(action)
     }
 
-    private fun probe(closeDuringInstall: Boolean) = testApplication {
+    @Test fun anAdmittedInstallCompletesWhenShutdownRacesWithCallbackRemoval() =
+        probe(closeDuringInstall = true, removeDuringStop = true)
+
+    private fun probe(closeDuringInstall: Boolean, removeDuringStop: Boolean = false) = testApplication {
         val table = ManageTable()
         val effects = AtomicInteger()
         val entered = CountDownLatch(1)
@@ -273,6 +276,7 @@ class RegisteredInstallLifetimeTest {
             } else frames.handle(request, null)
             if (closeDuringInstall) {
                 assertTrue("install began", entered.await(5, TimeUnit.SECONDS))
+                if (removeDuringStop) stopWithConcurrentCallbackRemoval(operations, requests::close)
                 requests.close()
                 release.countDown()
                 assertTrue("admitted install finished", finished.await(5, TimeUnit.SECONDS))

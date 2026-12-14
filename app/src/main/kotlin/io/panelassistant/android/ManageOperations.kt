@@ -351,7 +351,9 @@ internal class ManageOperations(
         }
         unanswered.forEach { runCatching { it(ManageReply.failed()) } }
         // Each door opened against this owner closes, so its page reconnects to the generation that replaces it.
-        stopActions.toList().forEach { action -> if (stopActions.remove(action)) runCatching(action) }
+        for (action in stopActions) {
+            if (stopActions.remove(action)) runCatching(action)
+        }
     }
 
     private suspend fun readFamily(definition: ManageFamily, origin: CommandOrigin, args: JSONObject): Any? {
