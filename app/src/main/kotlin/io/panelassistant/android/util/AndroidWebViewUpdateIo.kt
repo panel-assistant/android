@@ -52,7 +52,10 @@ internal class AndroidWebViewUpdateIo(private val context: Context, private val 
         val minSdk = archive.applicationInfo?.minSdkVersion ?: return null
         val abis = ZipFile(file).use { zip ->
             zip.entries().asSequence().map { it.name }.filter { it.startsWith("lib/") && it.endsWith(".so") }
-                .map { it.substringAfter("lib/").substringBefore('/') }.toSet()
+                .mapNotNull { name ->
+                    val relative = name.removePrefix("lib/")
+                    if ('/' in relative) relative.substringBefore('/') else null
+                }.toSet()
         }
         return WebViewApk(info.pkg, info.version, info.versionCode, info.signerSha256s.toSet(), minSdk, abis)
     }
@@ -83,7 +86,7 @@ internal class AndroidWebViewUpdateIo(private val context: Context, private val 
         fetch(spec, destination, directory.usableSpace)
 
     override fun installedReadback(spec: io.panelassistant.android.device.WebViewSpec): InstalledApkReadback = runCatching {
-        val installed = packageInfo(AppInstaller.WEBVIEW_PKG) ?: return@runCatching InstalledApkReadback.UNAVAILABLE
+        val installed = packageInfo(spec.packageName) ?: return@runCatching InstalledApkReadback.UNAVAILABLE
         val code = versionCode(installed)
         val version = installed.versionName
         if ((code > 0 && code != spec.versionCode) || (version != null && version != spec.version)) {

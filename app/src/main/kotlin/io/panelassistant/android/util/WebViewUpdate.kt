@@ -1,5 +1,6 @@
 package io.panelassistant.android.util
 
+import io.panelassistant.android.device.WebViewPolicy
 import io.panelassistant.android.device.WebViewSpec
 import io.panelassistant.android.panelassistant.PanelAssistantBlobs
 import kotlinx.coroutines.CancellationException
@@ -68,13 +69,14 @@ internal class WebViewUpdate(
     private val candidate: () -> Pair<String, WebViewSpec>?,
     private val io: WebViewUpdateIo,
     private val requestRebind: () -> Boolean = { false },
+    private val policy: () -> WebViewPolicy = { WebViewPolicy.EMPTY },
 ) {
     private data class VerifiedProvider(val spec: WebViewSpec, val updated: Long, val source: String)
     private var verifiedArchive: VerifiedProvider? = null
 
     private fun archiveMatches(spec: WebViewSpec, observed: WebViewObservation, requireReadback: Boolean): Boolean {
         // A replacement can keep its version and signer. PackageManager also identifies its install time and APK path.
-        val identity = if (observed.providerPackage == AppInstaller.WEBVIEW_PKG &&
+        val identity = if (observed.providerPackage == spec.packageName &&
             observed.versionCode == spec.versionCode && observed.versionName == spec.version &&
             observed.signers == setOf(spec.certSha256) && observed.providerLastUpdateMs != null && observed.providerSourcePath != null
         ) VerifiedProvider(spec, observed.providerLastUpdateMs, observed.providerSourcePath) else null
@@ -141,7 +143,8 @@ internal class WebViewUpdate(
             return@synchronized answer(409, false, "busy")
         }
         if (!scope.isActive) return@synchronized answer(503, false, "service_stopping")
-        val reason = refusal(observation, selected?.second, artifactSha256, pendingReadback)
+        val activePolicy = policy()
+        val reason = refusal(observation, selected?.second, artifactSha256, pendingReadback, activePolicy)
         if (reason != null) return@synchronized answer(200, false, reason)
         val spec = requireNotNull(selected).second
         if (artifactSha256 != spec.apkSha256) return@synchronized answer(409, false, "candidate_changed")
@@ -281,15 +284,17 @@ internal class WebViewUpdate(
         try {
             io.directory.mkdirs()
             partial.delete()
+            val initialObservation = io.observe()
+            val initialPolicy = policy()
             // A resumed complete stage is never trusted by presence, filename, or an old receipt.
-            if (!validStage(completed, spec)) {
+            if (!validStage(completed, spec, initialObservation, initialPolicy)) {
                 completed.delete()
                 // Home Assistant's copy goes first: its one-use reference expires minutes after the request.
                 supplied = blob?.let { offered ->
                     val fetched = offered.fetch?.takeIf { offered.size == spec.size }?.let { fetchBlob(it, partial) }
                     when {
                         fetched == null -> "mismatch"
-                        fetched == PanelAssistantBlobs.Fetched.WRITTEN && validStage(partial, spec) -> "fetched"
+                        fetched == PanelAssistantBlobs.Fetched.WRITTEN && validStage(partial, spec, initialObservation, initialPolicy) -> "fetched"
                         fetched == PanelAssistantBlobs.Fetched.UNAVAILABLE -> "unavailable"
                         else -> "mismatch"
                     }
@@ -299,7 +304,7 @@ internal class WebViewUpdate(
                     // download checks before it starts, and a disk with room for one copy reports no_space.
                     partial.delete()
                     io.download(spec, partial)?.let { reason = "download_failed"; cause = it; return }
-                    if (!validStage(partial, spec)) { result = "rejected"; reason = "artifact_mismatch"; return }
+                    if (!validStage(partial, spec, initialObservation, initialPolicy)) { result = "rejected"; reason = "artifact_mismatch"; return }
                 }
                 if (!partial.renameTo(completed)) { reason = "staging_failed"; return }
             }
@@ -309,9 +314,10 @@ internal class WebViewUpdate(
             val outcome = io.install(completed) {
                 synchronized(lock) {
                     val latest = io.observe()
+                    val latestPolicy = policy()
                     val refusal = if (candidate()?.second != spec) "candidate_changed"
-                    else refusal(latest, spec, pendingReadback = unresolved?.let { io.installedReadback(spec) })
-                    val blocked = refusal ?: "artifact_mismatch".takeUnless { validStage(completed, spec) }
+                    else refusal(latest, spec, pendingReadback = unresolved?.let { io.installedReadback(spec) }, activePolicy = latestPolicy)
+                    val blocked = refusal ?: "artifact_mismatch".takeUnless { validStage(completed, spec, latest, latestPolicy) }
                         ?: "rest_api_off".takeUnless { admit() }
                     admissionRefusal = blocked
                     if (blocked != null) InstallOutcome.Retryable(blocked)
@@ -401,26 +407,36 @@ internal class WebViewUpdate(
         val installed = transaction ?: return false
         return installed.optString("state") == "installed" && installed.optString("artifact_sha256") == spec.apkSha256 &&
             installed.optString("process_id") == observed.processId &&
-            observed.providerPackage == AppInstaller.WEBVIEW_PKG && observed.versionCode != null &&
+            observed.providerPackage == spec.packageName && observed.versionCode != null &&
             observed.versionCode >= spec.versionCode && boundOld(observed, spec)
     }
 
     /** The provider package is positively older than the candidate; an unread version never counts. */
     private fun providerOlder(observed: WebViewObservation, spec: WebViewSpec): Boolean =
-        observed.providerPackage == AppInstaller.WEBVIEW_PKG && observed.versionCode != null && observed.versionCode < spec.versionCode
+        observed.providerPackage == spec.packageName && observed.versionCode != null && observed.versionCode < spec.versionCode
 
     private fun boundOld(observed: WebViewObservation, spec: WebViewSpec): Boolean =
-        observed.boundPackage == AppInstaller.WEBVIEW_PKG &&
+        observed.boundPackage == spec.packageName &&
             ((observed.boundVersionCode != null && observed.boundVersionCode < spec.versionCode) ||
                 (observed.engineVersion?.let { compareEngine(it, spec.version) }?.let { it < 0 } == true))
 
     private fun stage(spec: WebViewSpec) = File(io.directory, "${spec.apkSha256}.apk")
 
-    private fun validStage(file: File, spec: WebViewSpec): Boolean = runCatching {
+    private fun validStage(
+        file: File,
+        spec: WebViewSpec,
+        observed: WebViewObservation,
+        activePolicy: WebViewPolicy,
+    ): Boolean = runCatching {
         if (!file.isFile || file.length() != spec.size || AppInstaller.sha256(file) != spec.apkSha256) return@runCatching false
         val apk = io.inspect(file) ?: return@runCatching false
-        apk.pkg == AppInstaller.WEBVIEW_PKG && apk.versionName == spec.version && apk.versionCode == spec.versionCode &&
-            apk.signers == setOf(spec.certSha256) && apk.minSdk == spec.minSdk && apk.abis == spec.abis
+        val apkMajor = apk.versionName.substringBefore('.').toIntOrNull() ?: 0
+        apk.pkg == spec.packageName && activePolicy.admitsPackage(apk.pkg) &&
+            apk.versionName == spec.version && activePolicy.admitsMajor(apkMajor) &&
+            apk.versionCode == spec.versionCode &&
+            apk.signers == setOf(spec.certSha256) &&
+            apk.minSdk == spec.minSdk && observed.sdk >= apk.minSdk &&
+            apk.abis == spec.abis && abisCompatible(observed.abis, apk.abis, activePolicy)
     }.getOrDefault(false)
 
     private fun save(value: JSONObject) { io.writeReceipt(value); receipt = value }
@@ -444,26 +460,33 @@ internal class WebViewUpdate(
     }
 
     private fun currentDespiteUnknown(observed: WebViewObservation, spec: WebViewSpec): Boolean =
-        observed.providerPackage == AppInstaller.WEBVIEW_PKG && observed.signers == setOf(spec.certSha256) &&
+        observed.providerPackage == spec.packageName && observed.signers == setOf(spec.certSha256) &&
             observed.boundPackage == observed.providerPackage &&
             observed.versionCode != null && observed.versionCode >= spec.versionCode &&
             observed.boundVersionCode != null && observed.boundVersionCode >= spec.versionCode &&
             observed.engineVersion?.let { compareEngine(it, spec.version) }?.let { it >= 0 } == true
+
+    private fun abisCompatible(observedAbis: Set<String>, apkAbis: Set<String>, activePolicy: WebViewPolicy): Boolean =
+        apkAbis.isNotEmpty() &&
+            observedAbis.intersect(apkAbis).isNotEmpty() &&
+            ("arm64-v8a" !in observedAbis || "arm64-v8a" in apkAbis) &&
+            activePolicy.admitsAbis(apkAbis)
 
     private fun refusal(
         observed: WebViewObservation,
         spec: WebViewSpec?,
         requestedSha256: String? = spec?.apkSha256,
         pendingReadback: InstalledApkReadback? = null,
+        activePolicy: WebViewPolicy = policy(),
     ): String? = when {
         unreadable -> "receipt_unreadable"
         spec == null -> "no_candidate"
         selectedLease?.let { it.optString("artifact_sha256") == spec.apkSha256 && needsReadback(it) } == true ->
             if (currentDespiteUnknown(observed, spec)) "current" else "submitted_unknown"
         spec.installClass != "same_package_same_signer" -> "unsupported_install_class"
-        observed.sdk < spec.minSdk || (spec.maxSdk != null && observed.sdk > spec.maxSdk) -> "unsupported_sdk"
-        observed.abis.intersect(spec.abis).isEmpty() -> "unsupported_abi"
-        observed.providerPackage != AppInstaller.WEBVIEW_PKG -> "different_provider"
+        observed.sdk < spec.minSdk || (spec.maxSdk != null && observed.sdk > spec.maxSdk) || !activePolicy.admitsMajor(spec.major) -> "unsupported_sdk"
+        !abisCompatible(observed.abis, spec.abis, activePolicy) -> "unsupported_abi"
+        !activePolicy.admitsPackage(spec.packageName) || observed.providerPackage != spec.packageName -> "different_provider"
         observed.playManaged == true -> "play_managed"
         observed.playManaged == null -> "installer_unknown"
         observed.signers != setOf(spec.certSha256) -> "signer_mismatch"
@@ -535,7 +558,7 @@ internal class WebViewUpdate(
                 .put("version_name", observed.boundVersionName ?: JSONObject.NULL).put("version_code", observed.boundVersionCode ?: JSONObject.NULL)
                 .put("source", "process_default_user_agent"))
             .put("candidate", if (spec == null) JSONObject.NULL else JSONObject()
-                .put("artifact_id", selected.first).put("package", AppInstaller.WEBVIEW_PKG).put("version_name", spec.version)
+                .put("artifact_id", selected.first).put("package", spec.packageName).put("version_name", spec.version)
                 .put("version_code", spec.versionCode).put("engine_version", spec.version).put("sha256", spec.apkSha256)
                 .put("signer_sha256", JSONArray(listOf(spec.certSha256))).put("abis", JSONArray(spec.abis.toList()))
                 .put("min_sdk", spec.minSdk).put("max_sdk", spec.maxSdk ?: JSONObject.NULL).put("size", spec.size).put("install_class", spec.installClass))

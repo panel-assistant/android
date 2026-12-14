@@ -103,7 +103,7 @@ dependencyLocking {
 val appVersion = Properties().apply { file("version.properties").inputStream().use { load(it) } }
 
 // Stable development identity: release numbering must not invalidate debug compilation or lint.
-val debugVersionName = "1.0.0"
+val debugVersionName = "1.1.0"
 val debugVersionCode = 1
 val debugAssetsDirectory = layout.buildDirectory.dir("debug-assets")
 

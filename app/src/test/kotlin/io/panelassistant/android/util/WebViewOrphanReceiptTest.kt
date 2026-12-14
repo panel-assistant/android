@@ -60,7 +60,7 @@ class WebViewOrphanReceiptTest {
             io.writeReceipt(JSONObject().put("schema", 1).put("request_id", "old-request")
                 .put("artifact_sha256", sha).put("process_id", "old-process").put("state", state))
         }
-        fun owner(scope: CoroutineScope) = WebViewUpdate(scope, { selected }, io) { rebinds++; true }
+        fun owner(scope: CoroutineScope) = WebViewUpdate(scope, { selected }, io, requestRebind = { rebinds++; true })
         fun durable() = requireNotNull(io.readReceipt())
         fun assertIdentity(transaction: JSONObject) {
             assertEquals("old-request", transaction.getString("request_id"))

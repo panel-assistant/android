@@ -1,6 +1,7 @@
 package io.panelassistant.android.device.profile
 
 import io.panelassistant.android.BuildConfig
+import io.panelassistant.android.device.WebViewPolicy
 import io.panelassistant.android.device.WebViewSpec
 import io.panelassistant.android.testsupport.scratchDirectory
 import io.panelassistant.android.util.InstallOutcome
@@ -117,6 +118,157 @@ class WebViewRecommendationTest {
         assertEquals("nspanel-pro-gen2", gen2.profile.id)
         assertNull("Gen 2 Android 11 must not recommend the Android 8.1 maxSdk=28 WebView pin", gen2.profile.recommendedWebView)
         assertFalse(gen2.profile.provisioning.webViewArtifactId != null)
+    }
+
+    @Test fun `profiles expose exact ABI, provider and Chromium ceiling policy`() {
+        val tpa10 = BundledProfileFixtures.profile("tpa10")
+        assertEquals(
+            WebViewPolicy(abis = setOf("armeabi-v7a"), providers = setOf("com.android.webview"), maxMajor = null),
+            tpa10.webViewPolicy,
+        )
+        assertEquals("lineageos-156-arm", tpa10.provisioning.webViewArtifactId)
+
+        val s9e = BundledProfileFixtures.profile("s9e")
+        assertEquals(
+            WebViewPolicy(abis = setOf("arm64-v8a", "armeabi-v7a"), providers = setOf("com.android.webview"), maxMajor = null),
+            s9e.webViewPolicy,
+        )
+        assertEquals("lineageos-150-arm64", s9e.provisioning.webViewArtifactId)
+
+        val gen1 = BundledProfileFixtures.profile("nspanel-pro")
+        assertEquals(
+            WebViewPolicy(abis = setOf("arm64-v8a", "armeabi-v7a"), providers = setOf("com.android.webview"), maxMajor = 138),
+            gen1.webViewPolicy,
+        )
+        assertEquals("lineageos-138-arm", gen1.provisioning.webViewArtifactId)
+
+        val thinkSmart = BundledProfileFixtures.unofficial
+            .single { it.document.id == "community.lenovo-thinksmart-view-lineageos" }
+            .profile()
+        assertEquals(
+            WebViewPolicy(abis = setOf("armeabi-v7a"), providers = setOf("com.android.webview"), maxMajor = 138),
+            thinkSmart.webViewPolicy,
+        )
+        assertNull(thinkSmart.recommendedWebView)
+    }
+
+    @Test fun `profile validator rejects mismatched WebView ABI, provider and Chromium ceiling declarations`() {
+        val base = BundledProfileFixtures.bundledById.getValue("tpa10").document
+        fun validate(webView: ProfileWebViewProvisioning): List<ProfileIssue> =
+            ProfileValidator.validate(
+                base.copy(
+                    provisioning = base.provisioning.copy(
+                        software = base.provisioning.software.copy(webView = webView),
+                    ),
+                ),
+                BuildConfig.VERSION_NAME,
+                bundled = false,
+            ).filter { it.severity == ProfileIssueSeverity.ERROR }
+
+        // Valid newest-known-good 32-bit TPA10 declaration passes.
+        assertTrue(
+            validate(ProfileWebViewProvisioning("lineageos-156-arm", listOf("armeabi-v7a"), listOf("com.android.webview"))).isEmpty(),
+        )
+        // Constraint-only WebView declaration (no pinned artifact, as on ThinkSmart View) is valid and adds no install risk.
+        val constraintOnly = base.copy(
+            provisioning = base.provisioning.copy(
+                software = base.provisioning.software.copy(
+                    webView = ProfileWebViewProvisioning(null, listOf("armeabi-v7a"), listOf("com.android.webview"), 138),
+                ),
+            ),
+        )
+        assertTrue(ProfileValidator.validate(constraintOnly, BuildConfig.VERSION_NAME, bundled = false).none { it.severity == ProfileIssueSeverity.ERROR })
+        assertFalse(ProfileRisk.WEBVIEW_INSTALL in ProfileValidator.risks(constraintOnly, overridesBundled = false))
+
+        // Empty webview block is refused.
+        assertTrue(validate(ProfileWebViewProvisioning()).any { it.path == "provisioning.software.webview" })
+        // Unknown or duplicate ABI is refused.
+        assertTrue(validate(ProfileWebViewProvisioning("lineageos-156-arm", listOf("mips"))).any { it.path == "provisioning.software.webview.abis[0]" })
+        assertTrue(validate(ProfileWebViewProvisioning("lineageos-156-arm", listOf("armeabi-v7a", "armeabi-v7a"))).any { it.path == "provisioning.software.webview.abis[1]" })
+        // Invalid or duplicate provider is refused.
+        assertTrue(validate(ProfileWebViewProvisioning("lineageos-156-arm", providers = listOf("not a pkg"))).any { it.path == "provisioning.software.webview.providers[0]" })
+        assertTrue(validate(ProfileWebViewProvisioning("lineageos-156-arm", providers = listOf("com.android.webview", "com.android.webview"))).any { it.path == "provisioning.software.webview.providers[1]" })
+        // Out-of-range max_major is refused.
+        assertTrue(validate(ProfileWebViewProvisioning(maxMajor = 0)).any { it.path == "provisioning.software.webview.max_major" })
+        // 32-bit-only artifact (lineageos-156-arm) is refused when the profile requires arm64-v8a.
+        assertTrue(
+            validate(ProfileWebViewProvisioning("lineageos-156-arm", listOf("arm64-v8a", "armeabi-v7a"), listOf("com.android.webview")))
+                .any { it.path == "provisioning.software.webview.artifact" && "arm64-v8a" in it.message },
+        )
+        // com.android.webview artifact is refused when the profile only allows com.google.android.webview.
+        assertTrue(
+            validate(ProfileWebViewProvisioning("lineageos-156-arm", listOf("armeabi-v7a"), listOf("com.google.android.webview")))
+                .any { it.path == "provisioning.software.webview.artifact" && "com.android.webview" in it.message },
+        )
+        // Chromium 150 artifact is refused when the profile caps Chromium at 138.
+        assertTrue(
+            validate(ProfileWebViewProvisioning("lineageos-150-arm64", listOf("arm64-v8a", "armeabi-v7a"), listOf("com.android.webview"), maxMajor = 138))
+                .any { it.path == "provisioning.software.webview.artifact" && "138" in it.message },
+        )
+
+        // Schema metadata advertises the new fields and effective configuration hashes them.
+        val schemaPaths = ProfileMetadata.schema.fields.map { it.path }.toSet()
+        assertTrue(
+            setOf(
+                "provisioning.software.webview.artifact",
+                "provisioning.software.webview.abis",
+                "provisioning.software.webview.providers",
+                "provisioning.software.webview.max_major",
+            ).all { it in schemaPaths },
+        )
+        val roundTripped = ProfileYaml.parse(ProfileYaml.serialize(base))
+        assertEquals(base.provisioning.software.webView, roundTripped.document?.provisioning?.software?.webView)
+        val uncappedHash = ProfileEffectiveConfiguration.of(base, ProfileOrigin.BUNDLED).sha256
+        val cappedHash = ProfileEffectiveConfiguration.of(
+            base.copy(
+                provisioning = base.provisioning.copy(
+                    software = base.provisioning.software.copy(
+                        webView = base.provisioning.software.webView!!.copy(maxMajor = 156),
+                    ),
+                ),
+            ),
+            ProfileOrigin.BUNDLED,
+        ).sha256
+        assertTrue("changing WebView policy must change effective configuration", uncappedHash != cappedHash)
+    }
+
+    @Test fun `profiles using WebView policy fields require 1_1_0-rc1 and are refused by 1_0_8 cores`() {
+        val updated = listOf(
+            BundledProfileFixtures.bundledById.getValue("tpa10"),
+            BundledProfileFixtures.bundledById.getValue("s9e"),
+            BundledProfileFixtures.bundledById.getValue("nspanel-pro"),
+            BundledProfileFixtures.unofficialById.getValue("community.lenovo-thinksmart-view-lineageos"),
+        )
+        updated.forEach { loaded ->
+            assertEquals(loaded.document.id, "1.1.0-rc1", loaded.document.requires.minCoreVersion)
+            for (olderCore in listOf("1.0.0", "1.0.8", "1.0.9")) {
+                val issues = ProfileValidator.validate(loaded.document, olderCore, bundled = false)
+                assertTrue(
+                    "${loaded.document.id} must be rejected on $olderCore before import",
+                    issues.any { it.path == "requires.min_core_version" && it.presentation?.code == "core-version-required" },
+                )
+            }
+            for (capableCore in listOf("1.1.0-rc1", "1.1.0")) {
+                val issues = ProfileValidator.validate(loaded.document, capableCore, bundled = false)
+                assertTrue(
+                    "${loaded.document.id} must import cleanly on $capableCore: $issues",
+                    issues.none { it.severity == ProfileIssueSeverity.ERROR },
+                )
+            }
+        }
+        // A legacy profile using only provisioning.software.webview.artifact keeps importing on 1.0.8.
+        val legacyBase = BundledProfileFixtures.bundledById.getValue("tpa10").document
+        val legacy = legacyBase.copy(
+            requires = legacyBase.requires.copy(minCoreVersion = "1.0.0"),
+            provisioning = legacyBase.provisioning.copy(
+                software = legacyBase.provisioning.software.copy(
+                    webView = ProfileWebViewProvisioning(artifact = "lineageos-156-arm"),
+                ),
+            ),
+        )
+        assertTrue(
+            ProfileValidator.validate(legacy, "1.0.8", bundled = false).none { it.severity == ProfileIssueSeverity.ERROR },
+        )
     }
 
     private fun resolve(facts: DeviceFacts): ResolvedProfile {

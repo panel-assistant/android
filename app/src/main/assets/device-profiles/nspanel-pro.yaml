@@ -1,6 +1,6 @@
 schema: 2
 id: nspanel-pro
-version: 2.0.7
+version: 2.0.8
 display_name: Sonoff NSPanel Pro
 soc_class: PX30 / rk3326
 logging:
@@ -25,8 +25,8 @@ metadata:
     - NSPanel 86P / 120P 4.0.12 (Android 8.1, px30_evb)
   limitations: []
 requires:
-  # logging.known_noise needs the 1.0.0 parser; older cores reject the field.
-  min_core_version: 1.0.0
+  # logging.known_noise requires 1.0.0+; provisioning.software.webview ABI/provider/max_major fields require 1.1.0-rc1+.
+  min_core_version: 1.1.0-rc1
   drivers:
     - access.toolbox-su
     - radio.siliconlabs-host
@@ -150,6 +150,13 @@ provisioning:
   software:
     webview:
       artifact: lineageos-138-arm
+      # 64-bit arm64-v8a + 32-bit armeabi-v7a Android 8.1 (API 27); config_webview_packages.xml whitelists com.android.webview only, capped at Chromium 138.
+      abis:
+        - arm64-v8a
+        - armeabi-v7a
+      providers:
+        - com.android.webview
+      max_major: 138
     companion:
       max_version: 2026.5.4
   display:

@@ -228,7 +228,7 @@ private class SchemaReader(private val issues: MutableList<ProfileIssue>) {
         val provisioningWebView = map(
             provisioningSoftware["webview"],
             "provisioning.software.webview",
-            setOf("artifact"),
+            setOf("artifact", "abis", "providers", "max_major"),
         )
         val provisioningCompanion = map(
             provisioningSoftware["companion"],
@@ -369,8 +369,20 @@ private class SchemaReader(private val issues: MutableList<ProfileIssue>) {
                                 it,
                                 "artifact",
                                 "provisioning.software.webview",
-                                required = true,
-                            ).orEmpty(),
+                            ),
+                            abis = stringList(
+                                it["abis"],
+                                "provisioning.software.webview.abis",
+                            ),
+                            providers = stringList(
+                                it["providers"],
+                                "provisioning.software.webview.providers",
+                            ),
+                            maxMajor = integer(
+                                it,
+                                "max_major",
+                                "provisioning.software.webview",
+                            ),
                         )
                     },
                     companion = provisioningCompanion?.let {
@@ -925,7 +937,12 @@ internal fun ProfileDocument.toYamlMap(): Map<String, Any?> = linkedMapOf(
     "provisioning" to linkedMapOf(
         "software" to linkedMapOf(
             "webview" to provisioning.software.webView?.let {
-                linkedMapOf("artifact" to it.artifact)
+                linkedMapOf<String, Any?>(
+                    "artifact" to it.artifact,
+                    "abis" to it.abis.takeIf { list -> list.isNotEmpty() },
+                    "providers" to it.providers.takeIf { list -> list.isNotEmpty() },
+                    "max_major" to it.maxMajor,
+                ).withoutNullValues()
             },
             "companion" to provisioning.software.companion?.let {
                 linkedMapOf("max_version" to it.maxVersion)

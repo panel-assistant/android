@@ -332,6 +332,7 @@ class PaneldServer internal constructor(
             } },
             io.panelassistant.android.util.AndroidWebViewUpdateIo(appContext, profile),
             requestRebind = { onWebViewRebind() },
+            policy = { profile.webViewPolicy },
         )
     }
 

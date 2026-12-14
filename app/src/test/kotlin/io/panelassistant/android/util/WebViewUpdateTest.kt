@@ -1,7 +1,9 @@
 package io.panelassistant.android.util
 
 import io.panelassistant.android.control.FakeDaemon
+import io.panelassistant.android.device.WebViewPolicy
 import io.panelassistant.android.device.WebViewSpec
+import io.panelassistant.android.device.profile.BundledProfileFixtures
 import io.panelassistant.android.platform.Daemon
 import io.panelassistant.android.platform.DaemonLongResult
 import io.panelassistant.android.platform.DaemonStreamResult
@@ -88,7 +90,9 @@ class WebViewUpdateTest {
             afterInstall()
             return reply
         }
-        fun owner(scope: CoroutineScope, rebind: () -> Boolean = { false }) = WebViewUpdate(scope, { "pin" to (candidate ?: spec) }, this, rebind)
+        var policy: WebViewPolicy = WebViewPolicy.EMPTY
+        fun owner(scope: CoroutineScope, rebind: () -> Boolean = { false }) =
+            WebViewUpdate(scope, { "pin" to (candidate ?: spec) }, this, rebind, policy = { policy })
 
         fun selectNextRelease(): WebViewSpec {
             val nextBytes = byteArrayOf(5, 6, 7, 8, 9, 10)
@@ -1411,5 +1415,148 @@ class WebViewUpdateTest {
         }
         assertEquals(0, rebinds)
         assertEquals("installed", fixture.durable?.getString("state"))
+    }
+
+    @Test fun `tpa10 policy admits 32-bit com_android_webview and refuses arm64-only or wrong provider through install`() = runBlocking {
+        val tpa10Policy = BundledProfileFixtures.profile("tpa10").webViewPolicy
+
+        // Admits 32-bit armeabi-v7a com.android.webview on Android 11 TPA10.
+        val ok = Fixture()
+        ok.policy = tpa10Policy
+        ok.spec = ok.spec.copy(version = "156.0.8078.47", versionCode = 807804700L, abis = setOf("armeabi-v7a"), minSdk = 29, maxSdk = null)
+        ok.observed = ok.observed.copy(profileId = "tpa10", sdk = 30, abis = setOf("armeabi-v7a", "armeabi"),
+            versionName = "150.0.7871.63", versionCode = 787106300L, engineVersion = "150.0.7871.63", route = "helper")
+        ok.identity = WebViewApk("com.android.webview", ok.spec.version, ok.spec.versionCode, setOf(signer), 29, setOf("armeabi-v7a"))
+        val okOwner = ok.owner(this)
+        assertEquals(202, okOwner.install("tpa10-ok", ok.spec.apkSha256).status)
+        finishWork()
+        assertEquals(1, ok.submissions)
+        assertEquals("installed", okOwner.observe().getJSONObject("transaction").getString("state"))
+
+        // Refuses an arm64-v8a-only candidate on TPA10 before download or submission.
+        val wrongAbi = Fixture()
+        wrongAbi.policy = tpa10Policy
+        wrongAbi.spec = ok.spec.copy(abis = setOf("arm64-v8a"))
+        wrongAbi.observed = ok.observed.copy(abis = setOf("arm64-v8a", "armeabi-v7a"))
+        val abiReply = wrongAbi.owner(this).install("tpa10-abi", wrongAbi.spec.apkSha256)
+        assertEquals(200, abiReply.status)
+        assertFalse(abiReply.body.getBoolean("accepted"))
+        assertEquals("unsupported_abi", abiReply.body.optString("reason"))
+        assertEquals(0, wrongAbi.downloads)
+        assertEquals(0, wrongAbi.submissions)
+
+        // Refuses a com.google.android.webview candidate even if the panel currently runs Google WebView.
+        val wrongPkg = Fixture()
+        wrongPkg.policy = tpa10Policy
+        wrongPkg.spec = ok.spec.copy(packageName = "com.google.android.webview")
+        wrongPkg.observed = ok.observed.copy(providerPackage = "com.google.android.webview")
+        val pkgReply = wrongPkg.owner(this).install("tpa10-pkg", wrongPkg.spec.apkSha256)
+        assertEquals(200, pkgReply.status)
+        assertFalse(pkgReply.body.getBoolean("accepted"))
+        assertEquals("different_provider", pkgReply.body.optString("reason"))
+        assertEquals(0, wrongPkg.downloads)
+        assertEquals(0, wrongPkg.submissions)
+
+        // Refuses a staged APK whose inspected ABI or package disagrees with TPA10's policy.
+        for (corrupt in listOf<(WebViewApk) -> WebViewApk>(
+            { it.copy(abis = setOf("arm64-v8a")) },
+            { it.copy(pkg = "com.google.android.webview") },
+        )) {
+            val badStage = Fixture()
+            badStage.policy = tpa10Policy
+            badStage.spec = ok.spec
+            badStage.observed = ok.observed
+            badStage.identity = corrupt(ok.identity)
+            val owner = badStage.owner(this)
+            assertEquals(202, owner.install("tpa10-stage", badStage.spec.apkSha256).status)
+            finishWork()
+            assertEquals(0, badStage.submissions)
+            val tx = owner.observe().getJSONObject("transaction")
+            assertEquals("rejected", tx.getString("state"))
+            assertEquals("artifact_mismatch", tx.getString("reason"))
+        }
+    }
+
+    @Test fun `s9e 64-bit policy refuses 32-bit-only webview apk even when device also supports armeabi-v7a`() = runBlocking {
+        val s9ePolicy = BundledProfileFixtures.profile("s9e").webViewPolicy
+        val fixture = Fixture()
+        fixture.policy = s9ePolicy
+        fixture.spec = fixture.spec.copy(version = "156.0.8078.47", versionCode = 807804700L, abis = setOf("armeabi-v7a"), minSdk = 29, maxSdk = null)
+        fixture.observed = fixture.observed.copy(
+            profileId = "s9e", sdk = 30, abis = setOf("arm64-v8a", "armeabi-v7a", "armeabi"),
+            versionName = "131.0.6778.200", versionCode = 677820001L, engineVersion = "131.0.6778.200",
+        )
+        val reply = fixture.owner(this).install("s9e-32bit", fixture.spec.apkSha256)
+        assertEquals(200, reply.status)
+        assertFalse(reply.body.getBoolean("accepted"))
+        assertEquals("unsupported_abi", reply.body.optString("reason"))
+        assertEquals(0, fixture.downloads)
+        assertEquals(0, fixture.submissions)
+
+        // Even without a profile policy, a 64-bit Android device refuses a 32-bit-only WebView APK.
+        fixture.policy = WebViewPolicy.EMPTY
+        val noPolicyReply = fixture.owner(this).install("s9e-32bit-nopolicy", fixture.spec.apkSha256)
+        assertEquals(200, noPolicyReply.status)
+        assertFalse(noPolicyReply.body.getBoolean("accepted"))
+        assertEquals("unsupported_abi", noPolicyReply.body.optString("reason"))
+        assertEquals(0, fixture.downloads)
+        assertEquals(0, fixture.submissions)
+    }
+
+    @Test fun `gen1 and thinksmart Chromium 138 ceiling refuses major above 138 and admits 138 on api 27`() = runBlocking {
+        val gen1Policy = BundledProfileFixtures.profile("nspanel-pro").webViewPolicy
+        val thinkSmartPolicy = BundledProfileFixtures.unofficial
+            .single { it.document.id == "community.lenovo-thinksmart-view-lineageos" }
+            .profile().webViewPolicy
+
+        for ((label, activePolicy, deviceAbis) in listOf(
+            Triple("nspanel-pro", gen1Policy, setOf("arm64-v8a", "armeabi-v7a")),
+            Triple("thinksmart-view", thinkSmartPolicy, setOf("armeabi-v7a")),
+        )) {
+            // Major 139+ is refused by policy.maxMajor even if the candidate declares minSdk=26 and maxSdk=null.
+            val overCap = Fixture()
+            overCap.policy = activePolicy
+            overCap.spec = overCap.spec.copy(
+                version = "139.0.7258.0", versionCode = 725800001L,
+                abis = setOf("arm64-v8a", "armeabi-v7a"), minSdk = 26, maxSdk = null,
+            )
+            overCap.observed = overCap.observed.copy(profileId = label, sdk = 27, abis = deviceAbis)
+            val refused = overCap.owner(this).install("cap-over-$label", overCap.spec.apkSha256)
+            assertEquals("$label must refuse >138", 200, refused.status)
+            assertFalse("$label must not accept >138", refused.body.getBoolean("accepted"))
+            assertEquals("$label must refuse >138", "unsupported_sdk", refused.body.optString("reason"))
+            assertEquals(0, overCap.downloads)
+            assertEquals(0, overCap.submissions)
+
+            // Chromium 138 universal ARM APK is admitted on both Gen 1 (arm64+v7a) and ThinkSmart View (v7a only).
+            val atCap = Fixture()
+            atCap.policy = activePolicy
+            atCap.spec = atCap.spec.copy(
+                version = "138.0.7204.63", versionCode = 720406301L,
+                abis = setOf("arm64-v8a", "armeabi-v7a"), minSdk = 26, maxSdk = 28,
+            )
+            atCap.observed = atCap.observed.copy(profileId = label, sdk = 27, abis = deviceAbis)
+            atCap.identity = WebViewApk("com.android.webview", atCap.spec.version, atCap.spec.versionCode, setOf(signer), 26, atCap.spec.abis)
+            val owner = atCap.owner(this)
+            assertEquals(202, owner.install("cap-ok-$label", atCap.spec.apkSha256).status)
+            finishWork()
+            assertEquals("$label must install Chromium 138", 1, atCap.submissions)
+            assertEquals("installed", owner.observe().getJSONObject("transaction").getString("state"))
+        }
+    }
+
+    @Test fun `policy tightened before submission blocks install inside beforeSubmit`() = runBlocking {
+        val fixture = Fixture()
+        fixture.spec = fixture.spec.copy(abis = setOf("arm64-v8a", "armeabi-v7a"))
+        fixture.observed = fixture.observed.copy(abis = setOf("arm64-v8a", "armeabi-v7a"))
+        fixture.identity = fixture.identity.copy(abis = fixture.spec.abis)
+        fixture.beforeInstall = {
+            fixture.policy = WebViewPolicy(providers = setOf("com.other.webview"))
+        }
+        val owner = fixture.owner(this)
+        assertEquals(202, owner.install("policy-race", fixture.spec.apkSha256).status)
+        finishWork()
+        assertEquals(0, fixture.submissions)
+        assertEquals("deferred", owner.observe().getJSONObject("transaction").getString("state"))
     }
 }

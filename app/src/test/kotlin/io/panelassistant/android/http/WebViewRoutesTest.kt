@@ -1,6 +1,7 @@
 package io.panelassistant.android.http
 
 import io.panelassistant.android.device.WebViewSpec
+import io.panelassistant.android.device.profile.BundledProfileFixtures
 import io.panelassistant.android.util.InstalledApkReadback
 import io.panelassistant.android.util.*
 import io.ktor.client.request.*
@@ -48,6 +49,27 @@ class WebViewRoutesTest {
             }
             assertEquals(HttpStatusCode.Conflict, changed.status)
             assertEquals("candidate_changed", JSONObject(changed.bodyAsText()).getString("reason"))
+            assertNull(io.receipt)
+            assertEquals(0, io.installs)
+        } finally { scope.cancel() }
+    }
+
+    @Test fun `HTTP route refuses an arm64-only candidate under the TPA10 32-bit profile policy`() = testApplication {
+        val scope = CoroutineScope(SupervisorJob())
+        val io = FakeIo(temporary.newFolder())
+        val tpa10 = BundledProfileFixtures.profile("tpa10")
+        val badArm64 = spec.copy(abis = setOf("arm64-v8a"))
+        val owner = WebViewUpdate(scope, { "pin" to badArm64 }, io, policy = { tpa10.webViewPolicy })
+        try {
+            application { routing { route("/api/v1") { webViewRoutes(owner) } } }
+            val reply = client.post("/api/v1/webview") {
+                contentType(ContentType.Application.Json)
+                setBody(JSONObject().put("request_id", "tpa10-http").put("artifact_sha256", badArm64.apkSha256).toString())
+            }
+            assertEquals(HttpStatusCode.OK, reply.status)
+            val body = JSONObject(reply.bodyAsText())
+            assertFalse(body.getBoolean("accepted"))
+            assertEquals("unsupported_abi", body.optString("reason"))
             assertNull(io.receipt)
             assertEquals(0, io.installs)
         } finally { scope.cancel() }
