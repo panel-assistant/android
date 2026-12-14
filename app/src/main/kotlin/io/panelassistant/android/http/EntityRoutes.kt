@@ -30,7 +30,7 @@ internal class EntityRoutes(
 ) {
     fun mount(route: Route) {
         route.ops {
-            // Experimental built-in-renderer entity filter. The exact ids are accepted at runtime
+            // Built-in-renderer entity filter. The exact ids are accepted at runtime
             // but never echoed, logged, or included in config exports; status is count+hash.
             get("/dashboard/entity-filter") {
                 val body = call.learner { entityFilterStatusJson() } ?: return@get
@@ -200,7 +200,7 @@ internal class EntityRoutes(
             "\"runtime\":${EntityFilterTelemetry.json()},\"learning\":${entityLearning.statusJson()}}"
     }
 
-    /** Replace/toggle the complete experimental allow-list. Existing state supplies omitted fields,
+    /** Replace/toggle the complete allow-list. Existing state supplies omitted fields,
      *  making `{\"enabled\":false}` a cheap A/B switch while the list remains stored on the panel. */
     private suspend fun handleEntityFilterPost(call: OpCall) {
         val body = when (val receipt = receiveBoundedBody(call, EntityFilterProtocol.MAX_API_BODY_BYTES.toLong())) {

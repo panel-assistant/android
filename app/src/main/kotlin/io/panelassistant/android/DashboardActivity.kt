@@ -77,7 +77,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Built-in dashboard renderer (experimental): a full-screen WebView onto the configured Home
+ * Built-in dashboard renderer: a full-screen WebView onto the configured Home
  * Assistant URL, signed in through the frontend's documented external-auth bridge — the same
  * `?external_auth=1` + `window.externalAppV2` contract the HA Companion app uses. Requires `ha_url`
  * and `ha_token` (a long-lived access token set at provisioning); with either blank this activity

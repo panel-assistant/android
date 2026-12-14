@@ -656,7 +656,7 @@ class Config private constructor(
     /** Exposure bias in stops; the owner clamps it to whatever range the sensor advertises. */
     val cameraExposureEv: Float get() = floatPref("camera_exposure")
 
-    // Experimental Android dashboard lock: hide system bars and return from other apps/Recents so a casual
+    // Android dashboard lock: hide system bars and return from other apps/Recents so a casual
     // user does not remain away from the dashboard. Persisted, off by default, with recovery routes and a
     // startup escape window before enforcement is reasserted (see KioskController and PaneldService).
     val kioskLock: Boolean get() = boolPref("kiosk_lock")

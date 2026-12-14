@@ -23,7 +23,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * **Experimental kiosk lock.** Stops a NON-admin from ACCIDENTALLY navigating away from the dashboard on
+ * **Kiosk lock.** Stops a NON-admin from ACCIDENTALLY navigating away from the dashboard on
  * an open/generic panel (no vendor lockdown). It is deliberately NOT an anti-adversary / jailbreak guard —
  * the design goal is "casual users can't wander off" with **no way to brick the panel and no way for an
  * admin to get locked out.**
@@ -249,7 +249,7 @@ class KioskController(
         private const val UNLOCK_TAPS = 7    // rapid taps in the corner to release (casual-proof)
         private const val TAP_GAP_MS = 1_500L // max gap between taps before the count resets
         private const val UNLOCK_DP = 48     // corner unlock-zone size (a small dead zone while locked)
-        internal const val RETURN_POLL_MS = 3_000L // experimental return loop; bounds steady privileged probes
+        internal const val RETURN_POLL_MS = 3_000L // return loop; bounds steady privileged probes
         internal const val RETURN_STOP_JOIN_MS = 6_000L
         private const val STATUS_BAR_RECOVERY_FILE = "kiosk-statusbar-recovery.pending"
         private const val IMMERSIVE_RECOVERY_FILE = "kiosk-immersive-recovery.pending"

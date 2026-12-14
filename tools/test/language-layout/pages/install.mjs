@@ -237,8 +237,7 @@ function handBackHome(){}</script></div>`;
 }
 
 function displayCard(s, b) {
-  const badge = `<span class="pill">${s.t('install.display.badge.experimental')}</span>`;
-  return `<div class="card" id="cfg-display" data-layout-key="display-sizing">${b.cardTitle(s.t('install.display.title'), badge)}
+  return `<div class="card" id="cfg-display" data-layout-key="display-sizing">${b.cardTitle(s.t('install.display.title'))}
 <p class="note">${s.t('install.display.description')}</p>
 <form method="post" action="${b.href('api/v1/display/density')}" class="" style="display:flex;flex-direction:column;gap:10px">
  <label style="display:flex;flex-direction:row;justify-content:space-between;align-items:center;gap:12px">

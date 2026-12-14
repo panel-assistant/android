@@ -149,7 +149,7 @@
             android:exported="false"
             android:label="@string/guard_db_activity_label" />
 
-        <!-- Built-in dashboard renderer (experimental). exported so the privileged am start path can
+        <!-- Built-in dashboard renderer. exported so the privileged am start path can
              open it; singleTask so a repeat launch reaches the running instance (onNewIntent = reload)
              instead of stacking a second WebView. Declares CATEGORY_HOME (like AdminLauncherActivity) so
              ensureDashboardHome can set it as the default home when dashboard_package=builtin — boots to

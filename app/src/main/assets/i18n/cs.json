@@ -763,11 +763,6 @@
       "sourceHash": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
       "state": "machine-cross-checked"
     },
-    "configure.badge.preview": {
-      "text": "Předběžná verze",
-      "sourceHash": "5975cf1bba432391c94667f5886225f69377c0aa8b9fa21fddfb21c89bcf9092",
-      "state": "machine-cross-checked"
-    },
     "configure.brightness.chart_label": {
       "text": "24hodinový graf okolního osvětlení: tři poslední dny jsou zobrazeny jednotlivě, zbytek týdne je znázorněn jako stínovaný rozsah od minima k maximu",
       "sourceHash": "de769cd44d5e548e3985585296f2a48b20eba114b6696b24fb84400fbb5b2579",
@@ -1581,11 +1576,6 @@
     "configure.proximity.evidence_level": {
       "text": "Zjištěný režim: {mode} · přijatá mávnutí {seen}/{required} · aktuální úroveň {level}%",
       "sourceHash": "bab0085f5995d31af3019e1a5546e1884ec41a8e3ed5b8a8707ea9e387fd9cfd",
-      "state": "machine-cross-checked"
-    },
-    "configure.proximity.experimental": {
-      "text": "experimentální",
-      "sourceHash": "748be63c87c9fad252fbd0a2e16d0bdd446d2f7acb456b820ed417e9b1f451df",
       "state": "machine-cross-checked"
     },
     "configure.proximity.health.clock_regression": {
@@ -5253,11 +5243,6 @@
       "sourceHash": "58769b33f63d08cf2a59046b70027dd48b6fcc7656e24eefa248d49dd5fb1553",
       "state": "machine-cross-checked"
     },
-    "entities.disabled.badge": {
-      "text": "experimentální",
-      "sourceHash": "748be63c87c9fad252fbd0a2e16d0bdd446d2f7acb456b820ed417e9b1f451df",
-      "state": "machine-cross-checked"
-    },
     "entities.disabled.body": {
       "text": "Povolte funkci „{setting}“ na stránce {configure} → {dashboard} při použití vestavěného rendereru.",
       "sourceHash": "8d35d3cde0d347fb97487543bfb8c0c20af1c59d78b670b8f92381860aacdb71",
@@ -6961,11 +6946,6 @@
     "install.display.apply": {
       "text": "Použít",
       "sourceHash": "31e392d1c0378beca611de66c0f4c71cba29159905cc54242d9bddee5b23d851",
-      "state": "machine-cross-checked"
-    },
-    "install.display.badge.experimental": {
-      "text": "experimentální",
-      "sourceHash": "748be63c87c9fad252fbd0a2e16d0bdd446d2f7acb456b820ed417e9b1f451df",
       "state": "machine-cross-checked"
     },
     "install.display.default_scale": {

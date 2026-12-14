@@ -10,7 +10,7 @@ internal fun shouldInstallDashboardTrafficObserver(
     filterLeasePresent: Boolean,
 ): Boolean = featureCostsEnabled && filterLeasePresent
 
-/** Pure protocol helpers for the experimental panel-side Home Assistant entity subscription filter. */
+/** Pure protocol helpers for the panel-side Home Assistant entity subscription filter. */
 object EntityFilterProtocol {
     const val PATH = "/api/websocket"
     const val MAX_ENTITY_IDS = 50_000
@@ -64,7 +64,7 @@ object EntityFilterProtocol {
         val observerMicros: Long get() = processingMicros
     }
 
-    /** Strict JSON body for the experimental runtime API; null fields mean "leave unchanged". */
+    /** Strict JSON body for the runtime API; null fields mean "leave unchanged". */
     fun parseUpdate(text: String): Update {
         require(text.toByteArray(Charsets.UTF_8).size <= MAX_API_BODY_BYTES) { "request too large" }
         val obj = JSONObject(text)
