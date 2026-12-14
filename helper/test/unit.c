@@ -1361,7 +1361,8 @@ static void test_sysctl_execution_results(void) {
     const char *const upgrade_argv[] = { "pm", "install", "-r", stream_stage, NULL };
     CHECK(sysexec_stub_count_argv("/system/bin/pm", upgrade_argv, 1) == 1,
           "INSTALLSTREAMUPGRADE submits exactly one ordinary replacement without downgrade override\n");
-    CHECK(sysexec_stub_count_argv_calls() == 1,
+    CHECK(sysexec_stub_count_argv_prefix((const char *const[]){ "pm", NULL }) == 1 &&
+          sysexec_stub_count_argv_calls() == 2,
           "INSTALLSTREAMUPGRADE never retries another installer or removes the provider\n");
     CHECK(access(stream_stage, F_OK) != 0, "INSTALLSTREAMUPGRADE removes root staging after success\n");
 
