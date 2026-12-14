@@ -102,7 +102,8 @@ internal class RestoreExecutor(
         // restore must leave a managed sign-in and its live token cache alone.
         val authKeys = HA_SIGN_IN_KEYS + "ha_url"
         val untouchedAuth = if (acceptedValues.keys.none(authKeys::contains)) authKeys else emptySet()
-        val rollbackValues = before - unavailableRestoreSettings(before, executionCapabilities).toSet() - untouchedAuth
+        // Restore never owns these choices, including when rolling back its other writes.
+        val rollbackValues = before - unavailableRestoreSettings(before, executionCapabilities).toSet() - untouchedAuth - SettingsRegistry.ownerOnlyKeys
         var appliedAuthOwner: HaAuthOwner? = null
         var configCommitted = false
         var configReceipt = ApplyAcceptedResult.Applied(emptyList(), emptyList())

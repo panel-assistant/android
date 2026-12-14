@@ -13,6 +13,16 @@ import io.panelassistant.android.sensors.ProximityCalibrationRuntime
 import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.HaAuthSnapshot
+import io.panelassistant.android.commitDashboardEntityLearningMode
+import io.panelassistant.android.commitServedEntityFilter
+import io.panelassistant.android.dashboardEntityLearningEnabled
+import io.panelassistant.android.dashboardEntityServerManaged
+import io.panelassistant.android.dashboardEntityTargetKey
+import io.panelassistant.android.dashboardEntityFilterIds
+import io.panelassistant.android.prepareDashboardEntityInstance
+import io.panelassistant.android.setDashboardEntityLearningEnabled
+import io.panelassistant.android.setupEverCompleted
+import io.panelassistant.android.setupEntityFilterAnswered
 import io.panelassistant.android.haRouteEpoch
 import io.panelassistant.android.LiveSettingRequestOutcome
 import io.panelassistant.android.OwnerChoicesPlan
@@ -46,6 +56,85 @@ import java.io.File
 import java.sql.DriverManager
 
 class AcceptedRestoreTransactionTest {
+    @Test fun restoredServerOwnedLearningDoesNotAttemptALocalTransition() = runBlocking {
+        if (io.panelassistant.android.BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) return@runBlocking
+        withRouteConfig { config, persistence, _, _ ->
+            PaneldServerHttpFixture().use { fixture ->
+                val url = "http://ha.example:8123"
+                assertTrue(config.setHaConnection(url, "archive-account"))
+                config.setHomeDashboard("/lovelace")
+                config.setDashboardEntityLearningEnabled(true)
+                val instance = requireNotNull(config.prepareDashboardEntityInstance(url, "/lovelace", "test-ha"))
+                val ids = listOf("sensor.restored")
+                assertTrue(config.commitServedEntityFilter(
+                    instance, ids, io.panelassistant.android.dashboard.EntityFilterProtocol.hash(ids),
+                    expectedFirstTarget = config.dashboardEntityTargetKey,
+                ).changed)
+                val archived = config.dashboardEntityBackupState()
+                // A new installation has neither a learning choice nor setup answers.
+                assertTrue(config.applyBatch { config.edit {
+                    putString("dashboard_entity_filter_authority", "")
+                    putBoolean("dashboard_entity_learning", false)
+                } })
+                assertFalse(config.setupEverCompleted)
+                assertFalse(config.setupEntityFilterAnswered)
+                var localTransitions = 0
+                val executor = restoreExecutor(
+                    fixture, { Capabilities() }, { true }, {}, config = config,
+                    setEntityLearningEnabled = {
+                        localTransitions++
+                        config.commitDashboardEntityLearningMode(it, clearApplied = true)
+                    },
+                )
+                val ticket = requireNotNull(InstallProgress.start("restore"))
+                try {
+                    runBlocking { executor.execute(
+                        RestoreConfigPlan(mapOf("friendly_name" to "Restored", "dashboard_entity_learning" to "true", "dashboard_zoom" to "120"), emptyList(), emptyList()),
+                        archived, null, null, null, emptyList(), false, emptyList(), null, ticket,
+                    ) }
+                    val result = JSONObject(InstallProgress.json()).getJSONObject("result")
+                    assertEquals(result.toString(), "succeeded", result.getString("status"))
+                    assertEquals(0, localTransitions)
+                    assertFalse(config.setupEverCompleted)
+                    assertFalse(config.setupEntityFilterAnswered)
+                    assertTrue(config.dashboardEntityLearningEnabled)
+                    assertTrue(config.dashboardEntityServerManaged)
+                    assertEquals(ids, config.dashboardEntityFilterIds)
+                    assertEquals(true, persistence.initialize()["dashboard_entity_learning"])
+                } finally { InstallProgress.finish(ticket, "test cleanup") }
+            }
+        }
+    }
+
+    @Test fun failedRestorePreservesANewerOwnerRestApiChoice() = runBlocking {
+        if (io.panelassistant.android.BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) return@runBlocking
+        withRouteConfig { config, persistence, _, _ ->
+            PaneldServerHttpFixture().use { fixture ->
+                var attempts = 0
+                val executor = restoreExecutor(fixture, { Capabilities() }, { true }, {
+                    if (++attempts == 1) {
+                        error("restore reconfigure failed")
+                    }
+                }, config = config, setEntityLearningEnabled = {
+                    if (it) config.setRaw(requireNotNull(SettingsRegistry.spec("rest_api")), "true")
+                    config.commitDashboardEntityLearningMode(it, clearApplied = true)
+                })
+                val ticket = requireNotNull(InstallProgress.start("restore"))
+                try {
+                    runBlocking { executor.execute(
+                        RestoreConfigPlan(mapOf("friendly_name" to "Restored", "dashboard_entity_learning" to "true", "dashboard_zoom" to "120"), emptyList(), emptyList()),
+                        null, null, null, null, emptyList(), false, emptyList(), null, ticket,
+                    ) }
+                    val result = JSONObject(InstallProgress.json()).getJSONObject("result")
+                    assertEquals(result.toString(), "rolled_back", result.getJSONObject("config").getString("status"))
+                    assertEquals(2, attempts)
+                    assertTrue(config.restApi)
+                    assertEquals(true, persistence.initialize()["rest_api"])
+                } finally { InstallProgress.finish(ticket, "test cleanup") }
+            }
+        }
+    }
+
     @Test fun retainedOwnerChoiceMakesAStaleCatalogRestorePartialAfterRealConfigRollback() = runBlocking {
         for (stale in listOf(false, true)) for (withState in listOf(false, true)) {
             withRouteConfig { config, persistence, _, _ ->
@@ -820,6 +909,7 @@ class AcceptedRestoreTransactionTest {
         calibrations: ProximityCalibrationCustody = io.panelassistant.android.persistence.CatalogProximityCalibrationCustody(fixture.context),
         onDurableStateRestored: () -> Unit = {},
         onWakeWordsChanged: () -> Unit = { error("No wake word payload") },
+        setEntityLearningEnabled: (Boolean) -> Boolean = { true },
         applySetting: (String, String) -> LiveSettingRequestOutcome = { _, _ -> LiveSettingRequestOutcome.APPLIED },
     ): RestoreExecutor {
         val values = ConfigValueProjection(
@@ -860,7 +950,7 @@ class AcceptedRestoreTransactionTest {
                     values = values,
                     applySetting = applySetting,
                     onEntityTargetChanged = {},
-                    setEntityLearningEnabled = { true },
+                    setEntityLearningEnabled = setEntityLearningEnabled,
                     effectiveDashboardIsBuiltin = { false },
                     requestTameReconcileAfterCommit = { true },
                     snapInvalidate = {},
