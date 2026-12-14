@@ -276,10 +276,10 @@ internal class SqliteStatePreferences(
         StateMutationAdmission(),
     )
 
-    private val writeQueue = OrderedStateWriteQueue(executor, persistence)
     private val listeners = CopyOnWriteArraySet<SharedPreferences.OnSharedPreferenceChangeListener>()
     private val stateLock = Any()
     private val values: MutableMap<String, Any> = persistence.initialize().toMutableMap()
+    private val writeQueue = OrderedStateWriteQueue(executor, persistence, values.toMap())
 
     override fun getAll(): Map<String, *> = synchronized(stateLock) { values.toMap() }
 
@@ -328,8 +328,7 @@ internal class SqliteStatePreferences(
     private fun value(key: String): Any? = synchronized(stateLock) { values[key] }
 
     internal fun flush(timeoutMs: Long): Boolean {
-        // Read when the writer reaches it: every durable-visibility write queued earlier has then published.
-        val future = writeQueue.flush { synchronized(stateLock) { values.toMap() } } ?: return false
+        val future = writeQueue.flush() ?: return false
         return future.awaitResult(timeoutMs)
     }
 
@@ -375,14 +374,10 @@ internal class SqliteStatePreferences(
                 }
                 val changed = (before.keys + candidate.keys)
                     .filterTo(linkedSetOf()) { before[it] != candidate[it] }
-                val published = candidate.toMap()
                 val future = writeQueue.enqueue(
                     StateMutation(clear, changes.toMap()),
-                    published,
-                    // Published on the writer, before any later queued flush reads memory for its snapshot.
-                    onDurable = if (deferPublication) {
-                        { synchronized(stateLock) { values.clear(); values.putAll(published) } }
-                    } else null,
+                    candidate.toMap(),
+                    publishedOnlyWhenDurable = deferPublication,
                 )
                 if (!deferPublication) {
                     values.clear()
@@ -391,10 +386,18 @@ internal class SqliteStatePreferences(
                 PendingStateWrite(
                     changedKeys = changed,
                     future = future,
+                    candidate = candidate,
                     deferredPublication = deferPublication,
                 )
             }
-            if (pending.deferredPublication && pending.future?.awaitResult() != true) return false
+            if (pending.deferredPublication) {
+                val durable = pending.future?.awaitResult() ?: false
+                if (!durable) return false
+                synchronized(stateLock) {
+                    values.clear()
+                    values.putAll(pending.candidate)
+                }
+            }
             pending.changedKeys.forEach { key ->
                 listeners.forEach { it.onSharedPreferenceChanged(this@SqliteStatePreferences, key) }
             }
@@ -764,6 +767,7 @@ internal data class StateMutation(
 private data class PendingStateWrite(
     val changedKeys: Set<String>,
     val future: Future<Boolean>?,
+    val candidate: Map<String, Any>,
     val deferredPublication: Boolean,
 )
 
@@ -828,35 +832,40 @@ private fun MutableMap<String, Any>.applyMutation(mutation: StateMutation): Map<
 internal class OrderedStateWriteQueue(
     private val executor: ExecutorService,
     private val persistence: StateNamespacePersistence,
+    initial: Map<String, Any>,
 ) {
     // Accessed only by the single ordered executor. A failed asynchronous write leaves memory ahead
     // of disk; the next queued write repairs the namespace from its complete post-mutation snapshot.
     private var reconcileRequired = false
 
+    // Accessed only by the ordered executor: the namespace as the writes run so far define it. An ordinary write
+    // is in memory whether or not its disk write succeeded; a durable-visibility write only once it is durable.
+    private var prefix: Map<String, Any> = initial
+
     fun enqueue(
         mutation: StateMutation,
         snapshot: Map<String, Any>,
-        onDurable: (() -> Unit)? = null,
+        publishedOnlyWhenDurable: Boolean = false,
     ): Future<Boolean>? = runCatching {
         executor.submit<Boolean> {
             val succeeded = runCatching {
                 if (reconcileRequired) persistence.replace(snapshot) else persistence.persist(mutation)
             }.getOrDefault(false)
             reconcileRequired = !succeeded
-            if (succeeded) onDurable?.invoke()
+            if (succeeded || !publishedOnlyWhenDurable) prefix = snapshot
             succeeded
         }
     }.getOrNull()
 
     /**
      * Queue a complete snapshot behind all admitted mutations. Replacing even after successful writes
-     * makes shutdown a durability operation rather than only an executor-idle observation. The snapshot is
-     * read when the writer reaches the flush, never at submission: a durable-visibility write queued ahead of
-     * it publishes only once durable, so an earlier read would write its prior state back over it.
+     * makes shutdown a durability operation rather than only an executor-idle observation. It writes the
+     * namespace after exactly the writes queued before it: not memory at submission, which lacks a
+     * durable-visibility write still in flight, and not memory when it runs, which holds later writes.
      */
-    fun flush(snapshot: () -> Map<String, Any>): Future<Boolean>? = runCatching {
+    fun flush(): Future<Boolean>? = runCatching {
         executor.submit<Boolean> {
-            val succeeded = runCatching { persistence.replace(snapshot()) }.getOrDefault(false)
+            val succeeded = runCatching { persistence.replace(prefix) }.getOrDefault(false)
             reconcileRequired = !succeeded
             succeeded
         }

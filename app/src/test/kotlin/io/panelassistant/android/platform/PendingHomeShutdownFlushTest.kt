@@ -17,6 +17,8 @@ import io.panelassistant.android.testsupport.scratchDirectory
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -62,7 +64,7 @@ class PendingHomeShutdownFlushTest {
     private fun runRow(row: Row): String? {
         val file = File(scratchDirectory("pending-home-flush").toFile(), "state.db")
         val disk = HeldDisk(JdbcStatePersistence(file))
-        val writer = Executors.newSingleThreadExecutor()
+        val writer = writer()
         try {
             val preferences = SqliteStatePreferences(disk, writer)
             val config = Config(preferences).apply {
@@ -87,10 +89,9 @@ class PendingHomeShutdownFlushTest {
             val early = if (row.earlyFlush) {
                 // The service's early, unfrozen flush: AppState.flush reaches each cached store's flush.
                 val flushed = AtomicBoolean(false)
-                thread { flushed.set(preferences.flush(5_000)) }.also { flush ->
-                    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-                    while (flush.state != Thread.State.TIMED_WAITING && flush.isAlive && System.nanoTime() < deadline) Thread.yield()
-                } to flushed
+                val flush = thread { flushed.set(preferences.flush(5_000)) }
+                if (!waitUntil { writer.queue.size == 1 }) return "the early flush was never queued behind the acknowledgement"
+                flush to flushed
             } else null
             disk.release.countDown()
             receiver.join(5_000)
@@ -112,5 +113,58 @@ class PendingHomeShutdownFlushTest {
             disk.release.countDown()
             writer.shutdownNow()
         }
+    }
+
+    /**
+     * The early flush is unfrozen, so ordinary writes keep arriving behind it. Whatever the process has written when it
+     * ends must be the namespace after some prefix of the queued writes, never a later write's values without the
+     * writes before them.
+     */
+    @Test fun anEarlyFlushWritesOnlyTheStateTheWritesQueuedBeforeItDefine() {
+        val file = File(scratchDirectory("ordered-flush").toFile(), "state.db")
+        val disk = JdbcStatePersistence(file)
+        val writer = writer()
+        val gate = CountDownLatch(1)
+        val lastStarted = CountDownLatch(1)
+        val endProcess = CountDownLatch(1)
+        val armed = AtomicBoolean(false)
+        val store = object : StateNamespacePersistence by disk {
+            override fun persist(mutation: StateMutation): Boolean {
+                // The process ends while the last queued write is on the writer.
+                if (armed.get() && "y" in mutation.changes) { lastStarted.countDown(); endProcess.await(5, TimeUnit.SECONDS); return false }
+                return disk.persist(mutation)
+            }
+        }
+        try {
+            val preferences = SqliteStatePreferences(store, writer)
+            check(preferences.edit().putInt("x", 0).putInt("y", 0).commit())
+            armed.set(true)
+            writer.submit { gate.await(5, TimeUnit.SECONDS) }
+            val flush = thread { preferences.flush(5_000) }
+            assertTrue("the flush was queued", waitUntil { writer.queue.size == 1 })
+            preferences.edit().putInt("x", 1).apply()
+            preferences.edit().putInt("x", 2).putInt("y", 2).apply()
+            gate.countDown()
+            assertTrue("the last write reached the writer", lastStarted.await(5, TimeUnit.SECONDS))
+            flush.join(5_000)
+
+            val onDisk = JdbcStatePersistence(file).initialize()
+            assertTrue("after the flush and the first write the store held $onDisk", onDisk == mapOf("x" to 1, "y" to 0))
+        } finally {
+            endProcess.countDown()
+            gate.countDown()
+            writer.shutdownNow()
+        }
+    }
+
+    private fun writer() = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, LinkedBlockingQueue())
+
+    private fun waitUntil(condition: () -> Boolean): Boolean {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (!condition()) {
+            if (System.nanoTime() > deadline) return false
+            Thread.sleep(1)
+        }
+        return true
     }
 }
