@@ -497,6 +497,69 @@ class BundledHelperFreshInstallTest {
         }
     }
 
+    @Test fun `a reclaim leaves anything but a real lock directory and a plain marker untouched`() {
+        // Each entry is old enough to reclaim if it were an abandoned lock directory with a plain marker.
+        val old = nowSeconds() - HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS - 10
+        data class Row(val name: String, val exit: Int, val prepare: (lock: File, marker: File, target: File) -> Unit)
+        listOf(
+            Row("a regular file at the lock name", 75) { lock, _, _ ->
+                lock.writeText("foreign\n")
+            },
+            Row("a dangling link at the lock name", 75) { lock, _, target ->
+                Files.createSymbolicLink(lock.toPath(), target.toPath())
+            },
+            Row("a link at the marker name", 75) { lock, marker, target ->
+                lock.mkdirs()
+                target.writeText("foreign\n")
+                Files.createSymbolicLink(marker.toPath(), target.toPath())
+            },
+            Row("a directory at the marker name", 75) { lock, marker, _ ->
+                lock.mkdirs()
+                marker.mkdirs()
+            },
+            Row("a plain marker another reclaim left", 0) { lock, marker, _ ->
+                lock.mkdirs()
+                marker.writeText("kept\n")
+            },
+        ).forEach { row ->
+            withFreshFiles { fixture ->
+                val lock = File(fixture.root, "dev/.hapaneld-helper-transaction.lock")
+                val marker = File(fixture.root, "dev/.hapaneld-helper-transaction.lock.reclaim")
+                val target = File(fixture.root, "outside-target")
+                row.prepare(lock, marker, target)
+                val touch = ProcessBuilder("touch", "-h", "-d", "@$old", lock.absolutePath).start()
+                assertEquals(row.name, 0, touch.waitFor())
+                val before = listOf(lock, marker, target).associateWith(::snapshot)
+
+                assertEquals(row.name, row.exit, runTakeoverCommand(bundledFreshHelperInstallCommand(
+                    sha256(fixture.stage), stagedBuild, filesystemRoot = fixture.root.absolutePath, polls = 1,
+                )))
+                if (row.exit == 0) {
+                    assertEquals(row.name, fixture.candidateBytes, fixture.live.readText())
+                    assertEquals(row.name, before.getValue(marker), snapshot(marker))
+                } else {
+                    assertFalse(row.name, fixture.live.exists())
+                    assertEquals(row.name, before.getValue(lock), snapshot(lock))
+                    assertEquals(row.name, before.getValue(target), snapshot(target))
+                    // Like the helper's O_CREAT open, an absent marker may be created empty; nothing else changes.
+                    val markerBefore = before.getValue(marker)
+                    assertEquals(row.name, if (markerBefore == "absent") "file:" else markerBefore, snapshot(marker))
+                }
+            }
+        }
+    }
+
+    /** Type and content of [file] without following a link at its name. */
+    private fun snapshot(file: File): String {
+        val path = file.toPath()
+        return when {
+            Files.isSymbolicLink(path) -> "link:" + Files.readSymbolicLink(path)
+            Files.isDirectory(path, java.nio.file.LinkOption.NOFOLLOW_LINKS) -> "dir:" + file.list()!!.sorted()
+            Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS) -> "file:" + file.readText()
+            else -> "absent"
+        }
+    }
+
     @Test fun `two reclaims of one abandoned lock never both own it`() {
         withFreshFiles { fixture ->
             val lock = File(fixture.root, "dev/.hapaneld-helper-transaction.lock").apply { mkdirs() }
@@ -571,7 +634,7 @@ class BundledHelperFreshInstallTest {
         assertEquals(HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS, native.toLong())
         // Both serialise reclaims on the same file next to the lock.
         assertTrue(header.contains("#define HELPER_TRANSACTION_LOCK_RECLAIM HELPER_TRANSACTION_LOCK_NAME \".reclaim\""))
-        assertTrue(helperTransactionLockAcquireShell().contains("9>\"\$lock.reclaim\""))
+        assertTrue(helperTransactionLockAcquireShell().contains("9>>\"\$lock.reclaim\""))
     }
 
     @Test fun `a writer killed between taking the lock and recording its pid blocks retries only until the bound`() {

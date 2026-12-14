@@ -1478,11 +1478,12 @@ internal const val HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS = LEGACY_TAKEOVER_T
 
 /**
  * Takes the helper transaction lock named by the shell variable `lock`, or exits 75 while another writer
- * may own it: a live numeric holder, a non-numeric pid, anything but a lone empty pid file, an empty lock
- * no older than the bound above, or another reclaim in progress. An abandoned empty lock is reclaimed, and
+ * may own it: anything but a real lock directory, a live numeric holder, a non-numeric pid, anything but a
+ * lone empty pid file, an empty lock no older than the bound above, or another reclaim in progress. An abandoned empty lock is reclaimed, and
  * so is a dead numeric holder's unless [reclaimDeadHolder] is false. A reclaim reads and replaces the lock
  * under `flock` on `<lock>.reclaim`, as the native helper does, so two reclaims never both remove it; the
- * kernel drops that flock with its holder. Whole seconds: only an age above the bound is certainly past it.
+ * kernel drops that flock with its holder. The marker is opened for append and never through a link, so a
+ * refused reclaim leaves any entry at that name unchanged. Whole seconds: only an age above the bound is certainly past it.
  */
 internal fun helperTransactionLockAcquireShell(reclaimDeadHolder: Boolean = true): String {
     val d = '$'
@@ -1491,8 +1492,10 @@ internal fun helperTransactionLockAcquireShell(reclaimDeadHolder: Boolean = true
         if mkdir "${d}lock" 2>/dev/null; then
           echo ${d}${d} > "${d}lock/pid" || { rm -rf "${d}lock"; exit 75; }
         else
+          if [ -L "${d}lock.reclaim" ] || { [ -e "${d}lock.reclaim" ] && [ ! -f "${d}lock.reclaim" ]; }; then exit 75; fi
           (
             flock -n -x 9 || exit 75
+            [ -d "${d}lock" ] && [ ! -L "${d}lock" ] || exit 75
             holder=${d}(cat "${d}lock/pid" 2>/dev/null || true)
             case "${d}holder" in
               *[!0-9]*) exit 75 ;;
@@ -1514,7 +1517,7 @@ internal fun helperTransactionLockAcquireShell(reclaimDeadHolder: Boolean = true
             rm -rf "${d}lock" 2>/dev/null || exit 75
             mkdir "${d}lock" 2>/dev/null || exit 75
             echo ${d}${d} > "${d}lock/pid" || { rm -rf "${d}lock"; exit 75; }
-          ) 9>"${d}lock.reclaim" || exit 75
+          ) 9>>"${d}lock.reclaim" || exit 75
         fi
     """.trimIndent().replace("\n", "\n        ") // keeps the enclosing script's common indent
 }
