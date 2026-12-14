@@ -8,6 +8,7 @@ import org.gradle.api.tasks.Exec
 import org.gradle.api.tasks.Sync
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.testing.Test
+import org.gradle.process.ExecOperations
 
 plugins {
     alias(libs.plugins.android.application)
@@ -103,6 +104,7 @@ val appVersion = Properties().apply { file("version.properties").inputStream().u
 
 // Stable development identity: release numbering must not invalidate debug compilation or lint.
 val debugVersionName = "1.0.0"
+val debugVersionCode = 1
 val debugAssetsDirectory = layout.buildDirectory.dir("debug-assets")
 
 android {
@@ -358,7 +360,7 @@ tasks.named<CyclonedxDirectTask>("cyclonedxDirectBom") {
 // not prebuilt binaries. Extracted + launched at runtime by control/CdpRelay.kt.
 androidComponents.onVariants(androidComponents.selector().withBuildType("debug")) { variant ->
     variant.outputs.forEach { output ->
-        output.versionCode.set(1)
+        output.versionCode.set(debugVersionCode)
         output.versionName.set(debugVersionName)
     }
 }
@@ -530,6 +532,37 @@ val prepareDebugAssets = tasks.register<Sync>("prepareDebugAssets") {
     }
 }
 tasks.matching { it.name == "preDebugBuild" }.configureEach { dependsOn(prepareDebugAssets) }
+
+// A self-update candidate the instrumented self-update test commits: the debug app's package, SDK levels and
+// version under another signer, so Android refuses it after deciding whether to ask the person at the panel.
+// See app/src/androidTest/fixtures/self-update-candidate.
+abstract class SelfUpdateCandidate : DefaultTask() {
+    @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) abstract val fixture: DirectoryProperty
+    /** Build-tools directory, android.jar, min SDK, target SDK, version code. */
+    @get:Input abstract val arguments: ListProperty<String>
+    @get:OutputDirectory abstract val outputDir: DirectoryProperty
+    @get:javax.inject.Inject abstract val execOperations: ExecOperations
+
+    @TaskAction fun build() {
+        execOperations.exec {
+            commandLine(
+                listOf("bash", fixture.get().file("build.sh").asFile.absolutePath) + arguments.get() +
+                    outputDir.get().file("self-update-candidate.apk").asFile.absolutePath,
+            )
+        }
+    }
+}
+val buildSelfUpdateCandidate = tasks.register<SelfUpdateCandidate>("buildSelfUpdateCandidate") {
+    fixture.set(layout.projectDirectory.dir("src/androidTest/fixtures/self-update-candidate"))
+    arguments.set(listOf(
+        helperSdk.resolve("build-tools/36.0.0").absolutePath,
+        androidComponents.sdkComponents.bootClasspath.get().first { it.asFile.name == "android.jar" }.asFile.absolutePath,
+        android.defaultConfig.minSdk.toString(), android.defaultConfig.targetSdk.toString(), debugVersionCode.toString(),
+    ))
+}
+androidComponents.onVariants(androidComponents.selector().withBuildType("debug")) { variant ->
+    variant.androidTest?.sources?.assets?.addGeneratedSourceDirectory(buildSelfUpdateCandidate, SelfUpdateCandidate::outputDir)
+}
 
 // Built outside helper/build, which the helper Makefile's clean deletes while a JVM run may be using it.
 val helperSocketTestServer = layout.buildDirectory.file("helper-socket-test/socket-test-server").get().asFile

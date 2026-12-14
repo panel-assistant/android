@@ -16,7 +16,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** Android's package installer for self-updates and for reviewed uploads on helper-only panels. */
+/** Android's package installer for self-updates (silent where Android allows) and for reviewed uploads on helper-only panels. */
 internal object ConfirmedSelfInstaller {
     private const val TAG = "ha-paneld/install"
     private const val ACTION_PREFIX = "io.panelassistant.android.CONFIRMED_INSTALL."
@@ -33,6 +33,21 @@ internal object ConfirmedSelfInstaller {
         !policy.isDeviceOwnerApp(context.packageName) && !policy.isProfileOwnerApp(context.packageName) &&
             context.checkSelfPermission(android.Manifest.permission.INSTALL_PACKAGES) != PackageManager.PERMISSION_GRANTED
     }.getOrDefault(false)
+
+    /**
+     * What this session asks of the person at the panel. From Android 12 an app that declares
+     * `UPDATE_PACKAGES_WITHOUT_USER_ACTION` may update itself with no prompt, whoever installed it. Android
+     * still asks when one of its other conditions fails (the install-unknown-apps permission is off,
+     * another installer owns the app's updates, the update targets an SDK Android now considers old, or
+     * the app updated itself silently moments before); the session then reports
+     * `STATUS_PENDING_USER_ACTION`, and [follow] shows the confirmation as before. Every other package is
+     * always confirmed. Null before Android 12, which has no such setting.
+     */
+    internal fun requestedUserAction(selfUpdate: Boolean, sdkInt: Int): Int? = when {
+        sdkInt < Build.VERSION_CODES.S -> null
+        selfUpdate -> PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED
+        else -> PackageInstaller.SessionParams.USER_ACTION_REQUIRED
+    }
 
     /** One report from the package installer: [status] is a `PackageInstaller.STATUS_*` value. */
     internal data class SessionReport(val status: Int, val message: String?, val confirmation: Intent? = null)
@@ -181,9 +196,8 @@ internal object ConfirmedSelfInstaller {
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(targetPackage)
-            if (!selfUpdate && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
-            }
+            val userAction = requestedUserAction(selfUpdate, Build.VERSION.SDK_INT)
+            if (userAction != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setRequireUserAction(userAction)
             setSize(apk.length())
         }
         val sessionId = runCatching { installer.createSession(params) }.getOrElse {

@@ -133,6 +133,19 @@ class ConfirmedSelfInstallerTest {
         }
     }
 
+    @Test fun onlyTheAppsOwnUpdateAsksAndroidToSkipThePrompt() {
+        val notRequired = PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED
+        val required = PackageInstaller.SessionParams.USER_ACTION_REQUIRED
+        assertEquals(notRequired, ConfirmedSelfInstaller.requestedUserAction(selfUpdate = true, sdkInt = 31))
+        assertEquals(notRequired, ConfirmedSelfInstaller.requestedUserAction(selfUpdate = true, sdkInt = 37))
+        // A reviewed upload of another package is always confirmed by the person at the panel.
+        assertEquals(required, ConfirmedSelfInstaller.requestedUserAction(selfUpdate = false, sdkInt = 31))
+        assertEquals(required, ConfirmedSelfInstaller.requestedUserAction(selfUpdate = false, sdkInt = 37))
+        // Android 11 and earlier have no such setting.
+        assertEquals(null, ConfirmedSelfInstaller.requestedUserAction(selfUpdate = true, sdkInt = 30))
+        assertEquals(null, ConfirmedSelfInstaller.requestedUserAction(selfUpdate = false, sdkInt = 30))
+    }
+
     @Test fun theInstalledVersionMustReachTheCandidate() {
         assertTrue(ConfirmedSelfInstaller.installedAtLeast(1251L, 1251L))
         assertEquals(false, ConfirmedSelfInstaller.installedAtLeast(1250L, 1251L))

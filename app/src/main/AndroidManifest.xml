@@ -29,6 +29,8 @@
          not a Play app, so the broad query permission is appropriate. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" tools:ignore="QueryAllPackagesPermission" />
+    <!-- Android 12 and later: install this app's own update without the confirmation prompt (ConfirmedSelfInstaller). -->
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
     <!-- The confirmed self-update registers its install-status receiver under this signature-level
          permission, so only this app's own PackageInstaller status broadcast is delivered to it. -->
     <permission
