@@ -1,0 +1,138 @@
+package io.panelassistant.android
+
+import android.content.ContextWrapper
+import android.content.SharedPreferences
+import io.panelassistant.android.MdnsResponderTestSupport.RUN
+import io.panelassistant.android.MdnsResponderTestSupport.hasAddress
+import io.panelassistant.android.MdnsResponderTestSupport.readOnlyPreferences
+import io.panelassistant.android.util.MonotonicDeadline
+import java.lang.reflect.Proxy
+import java.net.InetAddress
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import javax.jmdns.JmDNS
+import javax.jmdns.ServiceInfo
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * A default-network address change that arrives while the panel's own-adbd resolve outlives the rebind's drain budget
+ * still ends advertising on the new address, through the default-network callback's path into the advertiser and with no further network
+ * event. A newer address or a lost network while the resolve is held wins instead.
+ */
+class MdnsRebindDrainResponderTest {
+    private enum class Then { NOTHING, NEWER_ADDRESS, NETWORK_LOST }
+
+    private data class Row(val name: String, val resolveOutlivesDrain: Boolean, val then: Then, val expected: String?)
+
+    @Test fun anAddressChangeDuringAnUndrainedResolveStillReachesTheNewAddress() {
+        val rows = listOf(
+            Row("resolve outlives the drain", resolveOutlivesDrain = true, Then.NOTHING, NEW),
+            Row("control: resolve drains in time", resolveOutlivesDrain = false, Then.NOTHING, NEW),
+            Row("a newer address arrives while held", resolveOutlivesDrain = true, Then.NEWER_ADDRESS, NEWER),
+            Row("the network is lost while held", resolveOutlivesDrain = true, Then.NETWORK_LOST, null),
+        )
+        val failures = rows.mapIndexedNotNull { index, row -> runRow(index, row)?.let { "${row.name}: $it" } }
+        assertTrue(failures.joinToString("\n"), failures.isEmpty())
+    }
+
+    private fun runRow(index: Int, row: Row): String? {
+        val panel = "rebind-drain-$RUN-$index"
+        val resolving = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val advertiser = MdnsAdvertiser(
+            context = ContextWrapper(null),
+            config = config(panel),
+            runtimePanelId = panel,
+            runtimeFriendlyName = "Rebind Drain Test Panel",
+            runtimeHttpPort = 8888,
+            acquireMulticastLock = { {} },
+            discoveryId = { null },
+            createDns = { address, name ->
+                object : MdnsSendRetryDns(address, name) {
+                    // JmDNS's resolve wait ignores interrupts; hold this one as the real one holds a slow answer.
+                    override fun getServiceInfo(type: String, name: String, timeout: Long): ServiceInfo? {
+                        if (!type.startsWith(ADB)) return super.getServiceInfo(type, name, timeout)
+                        resolving.countDown()
+                        if (!row.resolveOutlivesDrain) return null
+                        val deadline = MonotonicDeadline(10_000)
+                        while (release.count > 0 && deadline.remainingMs() > 0) {
+                            try { release.await(deadline.remainingMs(), TimeUnit.MILLISECONDS) } catch (_: InterruptedException) {}
+                        }
+                        return null
+                    }
+                }
+            },
+        )
+        // The default-network callback's last hop: PaneldService's revalidation dispatcher passes the chosen
+        // addresses straight to start, or null when the network is lost. Its address choice skips loopback.
+        val topologyCallback = { address: String? -> advertiser.start(address, null) }
+        val adbd = JmDNS.create(InetAddress.getByName(OLD), "rebind-drain-adbd-$index")
+        try {
+            topologyCallback(OLD)
+            if (!hasAddress(OLD, panel, OLD)) return "the first advertisement never appeared"
+            adbd.registerService(ServiceInfo.create(ADB_TYPE, "adb-REBIND$RUN$index", 5555, ""))
+            // A query on the link makes the adbd answer, as another device's browse does on a panel's LAN.
+            val heard = JmDNS.create(InetAddress.getByName(OLD), "rebind-drain-query-$index").use { query ->
+                val deadline = MonotonicDeadline(10_000)
+                while (resolving.count > 0 && deadline.remainingMs() > 0) query.list(ADB_TYPE, 1_000)
+                resolving.count == 0L
+            }
+            if (!heard) return "the own-adbd resolve never started"
+
+            topologyCallback(NEW)
+            when (row.then) {
+                Then.NOTHING -> Unit
+                Then.NEWER_ADDRESS -> topologyCallback(NEWER)
+                Then.NETWORK_LOST -> topologyCallback(null)
+            }
+            // The resolve ends on its own budget after the topology callback has returned; no event follows.
+            release.countDown()
+
+            val bound = waitFor(8_000) { row.expected != null && advertiser.health().let { it.advertising && it.boundIp == row.expected } }
+            if (row.expected == null) {
+                Thread.sleep(3_000)
+                val health = advertiser.health()
+                // The undrained old socket may stay open until the next network event (there is no network to hear it
+                // on); what must not happen is the retry for the superseded address bringing the advertisement back.
+                return if (health.advertising || health.boundIp == NEW) "advertising on ${health.boundIp} after the network was lost" else null
+            }
+            if (!bound) return "still bound to ${advertiser.health().boundIp}, advertising=${advertiser.health().advertising}"
+            if (!hasAddress(row.expected, panel, row.expected)) return "bound to ${row.expected} but not heard there"
+            return null
+        } finally {
+            release.countDown()
+            advertiser.stop()
+            runCatching { adbd.close() }
+        }
+    }
+
+    private fun config(panel: String): Config {
+        val defaults = readOnlyPreferences()
+        return Config(Proxy.newProxyInstance(
+            SharedPreferences::class.java.classLoader, arrayOf(SharedPreferences::class.java),
+        ) { _, method, args ->
+            if (method.name == "getString" && args?.get(0) == "panel_id") panel else method.invoke(defaults, *args.orEmpty())
+        } as SharedPreferences).also {
+            Config::class.java.getDeclaredField("contentResolver").apply { isAccessible = true }
+                .set(it, object : android.content.ContentResolver(null) {})
+        }
+    }
+
+    private fun waitFor(timeoutMs: Long, condition: () -> Boolean): Boolean {
+        val deadline = MonotonicDeadline(timeoutMs)
+        while (deadline.remainingMs() > 0) {
+            if (condition()) return true
+            Thread.sleep(50)
+        }
+        return condition()
+    }
+
+    private companion object {
+        const val ADB = "_adb._tcp"
+        const val ADB_TYPE = "_adb._tcp.local."
+        val OLD = "127.${1 + RUN % 250}.${RUN / 250 % 250}.21"
+        val NEW = "127.${1 + RUN % 250}.${RUN / 250 % 250}.22"
+        val NEWER = "127.${1 + RUN % 250}.${RUN / 250 % 250}.23"
+    }
+}

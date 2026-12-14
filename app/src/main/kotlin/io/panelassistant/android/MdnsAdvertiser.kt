@@ -209,10 +209,15 @@ class MdnsAdvertiser(
                     return@start true
                 }
                 Log.i(TAG, "mDNS address changed or advertiser stopped (bound=$boundIp lan=$lanIp); rebinding")
-                if (!stopResources(MonotonicDeadline(OWNER_STOP_MS))) return@start false
-                // A teardown that could not drain still owns its socket. A later network event can retry;
-                // never stack a second responder on top of it.
-                if (jmdns != null) return@start false
+                if (!stopResources(MonotonicDeadline(OWNER_STOP_MS))) {
+                    // A teardown that could not drain still owns its socket: never stack a second responder on
+                    // top of it. No further network event may come, so this topology retries through the
+                    // bounded recovery circuit once the old work (a resolve, at most RESOLVE_MS) has drained.
+                    liveness.observeTerminalFailure(
+                        monotonicMs(), "responder teardown did not drain", MdnsReasonCode.TEARDOWN_FAILED,
+                    )?.let { submitRecovery(jmdns, "responder teardown did not drain", it, expectedEpoch, lanIp) }
+                    return@start false
+                }
             }
             if (resolver?.isShutdown != false) resolver = newResolver()
             try {
