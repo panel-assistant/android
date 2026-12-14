@@ -596,8 +596,8 @@ object AppInstaller {
 
     /**
      * Replacing the app holds the state fence until the process is replaced, so no admitted write is still
-     * queued when Android stops it. It ends early only when the install fails (state stays this app's) or,
-     * on the confirmed route, when Android asks for a tap first. Android's confirmed route commits its
+     * queued when Android stops it. It ends early only when the install fails and Android no longer holds
+     * the session (state stays this app's) or, on the confirmed route, when Android asks for a tap first. Android's confirmed route commits its
      * session before it knows whether it will ask, so that route takes the fence at submission.
      */
     internal suspend fun installWithStateQuiescence(

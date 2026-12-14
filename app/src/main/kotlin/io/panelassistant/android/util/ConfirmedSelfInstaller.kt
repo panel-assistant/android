@@ -10,10 +10,15 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
 import android.util.Log
 import java.io.File
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** Android's package installer for self-updates (silent where Android allows) and for reviewed uploads on helper-only panels. */
@@ -128,16 +133,59 @@ internal object ConfirmedSelfInstaller {
     } ?: InstallOutcome.Retryable("update not confirmed on the panel in time")
 
     /**
+     * [follow] a committed session; if it ends without success, abandon it and wait until Android no
+     * longer holds it. Android defers an abandon that arrives during the final install, and that install
+     * can still replace the app, so the caller's state fence must outlast the session. The wait cannot be
+     * cancelled, and it ends once [sessionExists] is false.
+     */
+    internal suspend fun followCommitted(
+        reports: ReceiveChannel<SessionReport>,
+        beforeConfirmation: () -> Unit,
+        showConfirmation: (Intent?) -> Boolean,
+        onAwaitingConfirmation: () -> Unit,
+        successConfirmed: () -> Boolean,
+        abandon: () -> Unit,
+        sessionExists: () -> Boolean,
+        timeoutMs: Long = CONFIRMATION_TIMEOUT_MS,
+    ): InstallOutcome {
+        var outcome: InstallOutcome? = null
+        try {
+            outcome = follow(reports, beforeConfirmation, showConfirmation, onAwaitingConfirmation, successConfirmed, timeoutMs)
+            return outcome
+        } finally {
+            if (outcome != InstallOutcome.Succeeded) abandonAndAwaitEnd(abandon, sessionExists)
+        }
+    }
+
+    internal suspend fun abandonAndAwaitEnd(
+        abandon: () -> Unit,
+        sessionExists: () -> Boolean,
+        pollMs: Long = SESSION_END_POLL_MS,
+    ) = withContext(NonCancellable) {
+        runCatching(abandon)
+        while (runCatching(sessionExists).getOrDefault(false)) delay(pollMs)
+    }
+
+    private const val SESSION_END_POLL_MS = 500L
+
+    /**
+     * Status reports are delivered on their own thread. While the state fence is held a dashboard write
+     * on the main thread waits for it, and the report that releases the fence must not wait behind it.
+     */
+    private val reportThread: HandlerThread by lazy { HandlerThread("ha-paneld-install-status").apply { start() } }
+
+    /**
      * Only the app's own status PendingIntent may report on a session. Android sends that broadcast with
      * this app's identity, which holds [STATUS_BROADCAST_PERMISSION]; another app (or the shell) does not,
      * so it cannot forge a success or a confirmation for a session id it can see. Android 13 and later
      * also refuse every outside sender to a non-exported receiver.
      */
     private fun registerStatusReceiver(context: Context, receiver: BroadcastReceiver, filter: IntentFilter) {
+        val scheduler = Handler(reportThread.looper)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            context.registerReceiver(receiver, filter, STATUS_BROADCAST_PERMISSION, null, Context.RECEIVER_NOT_EXPORTED)
+            context.registerReceiver(receiver, filter, STATUS_BROADCAST_PERMISSION, scheduler, Context.RECEIVER_NOT_EXPORTED)
         } else {
-            context.registerReceiver(receiver, filter, STATUS_BROADCAST_PERMISSION, null)
+            context.registerReceiver(receiver, filter, STATUS_BROADCAST_PERMISSION, scheduler)
         }
     }
 
@@ -244,7 +292,7 @@ internal object ConfirmedSelfInstaller {
                     return refusal
                 }
             }
-            val outcome = follow(
+            val outcome = followCommitted(
                 reports,
                 beforeConfirmation = submission::releaseBeforeConfirmation,
                 showConfirmation = { confirmation ->
@@ -265,12 +313,17 @@ internal object ConfirmedSelfInstaller {
                     }
                     if (selfUpdate) installedAtLeast(installed, expectedVersionCode) else installed == expectedVersionCode
                 },
+                abandon = { installer.abandonSession(sessionId) },
+                sessionExists = { installer.getSessionInfo(sessionId) != null },
             )
             if (outcome is InstallOutcome.Failure) Log.w(TAG, "confirmed install: ${outcome.message}")
-            if (outcome !is InstallOutcome.Succeeded) runCatching { installer.abandonSession(sessionId) }
             return outcome
         } catch (e: Exception) {
-            runCatching { installer.abandonSession(sessionId) }
+            if (committed) {
+                abandonAndAwaitEnd({ installer.abandonSession(sessionId) }, { installer.getSessionInfo(sessionId) != null })
+            } else {
+                runCatching { installer.abandonSession(sessionId) }
+            }
             return InstallOutcome.Retryable(
                 "install failed: ${e.message ?: e.javaClass.simpleName}",
                 mayHaveCommitted = committed,
