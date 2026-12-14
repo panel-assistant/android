@@ -19,8 +19,9 @@ import java.util.concurrent.atomic.AtomicLong
  *
  * - **foreign process died** — the dashboard crashed or was killed: relaunch it. Debounced over [DEAD_STREAK]
  *   consecutive dead checks so a momentary restart isn't mistaken for a crash. Relaunches are rate-limited
- *   by a [CrashLoopTracker]: if the app crashes on launch (e.g. an incompatible Companion update) and is
- *   relaunched too many times too fast, it backs off and publishes external recovery suppression rather
+ *   by a [CrashLoopTracker] that counts every dead relaunch since the dashboard was last seen foreground, however
+ *   long each poll or launch took: if the app crashes on launch (e.g. an incompatible Companion update) and is
+ *   relaunched [CrashLoopTracker.MAX_RELAUNCHES] times without coming back, it backs off and publishes external recovery suppression rather
  *   than storming the screen — cleared automatically when the dashboard comes back foreground.
  *   Built-in renderer DEAD is its own monotonic WebView latch; it bypasses this foreign-app budget.
  * - **backgrounded too long** — the dashboard is alive but hasn't been foreground for [BG_TIMEOUT_MS]
@@ -33,9 +34,12 @@ import java.util.concurrent.atomic.AtomicLong
 class WatchdogController(
     private val system: SystemController,
     private val config: Config,
+    // Seams for a test that drives the real poll loop on virtual time; production keeps the IO pool and
+    // the monotonic clock.
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val clock: () -> Long = SystemClock::elapsedRealtime,
     private val calibrationActive: () -> Boolean = { false },
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile
     private var job: Job? = null
     private val runGeneration = AtomicLong()
@@ -50,12 +54,12 @@ class WatchdogController(
         job = null
         if (!enabled) { Log.i(TAG, "watchdog off"); return }
         Log.i(TAG, "watchdog on (poll ${INTERVAL_MS / 1000}s, bg-return ${BG_TIMEOUT_MS / 1000}s)")
-        val policy = DashboardRecoveryPolicy(DEAD_STREAK, BG_TIMEOUT_MS)
+        val policy = DashboardRecoveryPolicy(DEAD_STREAK, BG_TIMEOUT_MS, CrashLoopTracker(windowMs = CrashLoopTracker.UNTIL_RESET))
         job = scope.periodic(INTERVAL_MS, initialDelayMs = INTERVAL_MS, tag = TAG, name = "watchdog") {
             val pkg = config.dashboardPackage
             val state = runCatching { system.dashboardState(pkg) }.getOrDefault(AppState.UNKNOWN)
             if (generation != runGeneration.get() || pkg != config.dashboardPackage) return@periodic
-            val now = SystemClock.elapsedRealtime()
+            val now = clock()
             val decision = evaluateDashboardRecovery(
                 policy = policy,
                 pkg = pkg,
