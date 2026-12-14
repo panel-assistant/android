@@ -28,6 +28,7 @@ import io.panelassistant.android.persistence.StateMutation
 import io.panelassistant.android.persistence.StateNamespacePersistence
 import io.panelassistant.android.platform.ActivityRef
 import io.panelassistant.android.platform.SystemEnv
+import io.panelassistant.android.haRouteEpoch
 import io.panelassistant.android.setHaConnection
 import io.panelassistant.android.state.StateConverger
 import io.panelassistant.android.sensors.SensorReporter
@@ -384,6 +385,43 @@ class ConfigPostProductionRouteTest {
                 assertEquals("signed-in-token", config.haToken)
             }
         }
+
+    @Test fun `another spelling of the Home Assistant address keeps the learned route and sign-in`() {
+        for ((posted, moves) in listOf("http://HA.Test" to false, "http://ha.test:80/" to false, "http://other.test" to true)) {
+            withRouteConfig { config, _, server, _ ->
+                assertTrue(config.setHaConnection("http://ha.test", "signed-in-token"))
+                config.setHaRefreshToken("signed-in-refresh")
+                assertTrue(io.panelassistant.android.HaConnectionRoutes.learn(
+                    config, io.panelassistant.android.HaConnectionRoutes.current(config),
+                    io.panelassistant.android.HaConnectionAdvertisement("a".repeat(32), "b".repeat(32), emptyList()),
+                ))
+                val epoch = config.haRouteEpoch()
+                testApplication {
+                    application {
+                        paneldRoot({ emptySet() }, { false }, { "/setup" }) {
+                            route("/api/v1") { with(server) { installDirectConfigPostRoute { Capabilities() } } }
+                        }
+                    }
+                    val saved = client.submitForm("/api/v1/config", Parameters.build {
+                        append("ha_url", posted)
+                        append("friendly_name", "Saved panel")
+                    }) { accept(ContentType.Application.Json) }
+                    assertTrue(saved.status != HttpStatusCode.Conflict, saved.bodyAsText())
+                    assertEquals("Saved panel", config.friendlyName)
+                }
+                if (moves) {
+                    assertEquals("http://other.test", config.haUrl)
+                    assertEquals("", config.haRefreshToken)
+                    assertFalse(io.panelassistant.android.HaConnectionRoutes.hasLearned(config), posted)
+                } else {
+                    assertEquals("http://ha.test", config.haUrl, posted)
+                    assertEquals("signed-in-refresh", config.haRefreshToken, posted)
+                    assertTrue(io.panelassistant.android.HaConnectionRoutes.hasLearned(config), posted)
+                    assertEquals(epoch, config.haRouteEpoch(), posted)
+                }
+            }
+        }
+    }
 
     @Test fun `a first Home Assistant address keeps a credential that arrived before it`() =
         withRouteConfig { config, _, server, _ ->

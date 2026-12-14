@@ -1,6 +1,7 @@
 package io.panelassistant.android
 
 import android.content.SharedPreferences
+import java.net.URI
 import io.panelassistant.android.Config.Companion.CONFIG_LOCK
 import io.panelassistant.android.config.SettingValue
 import io.panelassistant.android.config.Validation
@@ -222,6 +223,29 @@ internal fun Config.commitHaConnectionRecord(expected: HaConnectionRoute, value:
  * keeps it: Configure sends each field as it is committed, and a token can arrive first. */
 internal fun haOriginChanges(previousUrl: String, posted: String?): Boolean =
     posted != null && previousUrl.isNotBlank() && posted.trimEnd('/') != previousUrl.trimEnd('/')
+
+/** [incoming] as the panel stores it. Another spelling of [stored] keeps the stored one, so the learned route, its
+ * owner fingerprint, the route epoch and every raw comparison downstream see no move; a genuine move passes as
+ * written. Applied where a Configure save, an import or a restore admits `ha_url`. */
+internal fun storedHaUrlSpelling(stored: String, incoming: String): String =
+    if (stored.isNotBlank() && incoming.isNotBlank() && incoming != stored &&
+        haAddressKey(incoming) == haAddressKey(stored)
+    ) stored else incoming
+
+internal fun Map<String, String>.withStoredHaUrlSpelling(stored: String): Map<String, String> {
+    val posted = this["ha_url"] ?: return this
+    val kept = storedHaUrlSpelling(stored, posted)
+    return if (kept == posted) this else this + ("ha_url" to kept)
+}
+
+/** One spelling per Home Assistant address: scheme and host case, a trailing dot and a default port are not a
+ * move. The path still counts, and an address that does not parse is compared as typed. */
+private fun haAddressKey(raw: String): String {
+    val trimmed = raw.trim().trimEnd('/')
+    val origin = canonicalHaOrigin(trimmed) ?: return trimmed
+    val path = runCatching { URI(trimmed).rawPath }.getOrNull().orEmpty().trimEnd('/')
+    return origin + path
+}
 
 /** The sign-in left after [incoming] moves the panel from [previousUrl] to another Home Assistant: each
  * credential [incoming] carries, and a blank for every one it does not, so the previous account's tokens never

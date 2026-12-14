@@ -3,6 +3,9 @@ package io.panelassistant.android.http
 import android.content.Context
 import android.util.Log
 import io.panelassistant.android.Config
+import io.panelassistant.android.haAuthSnapshot
+import io.panelassistant.android.haOriginChanges
+import io.panelassistant.android.withStoredHaUrlSpelling
 import io.panelassistant.android.OwnerChoicesPlan
 import io.panelassistant.android.applyOwnerChoices
 import io.panelassistant.android.config.Capabilities
@@ -54,6 +57,20 @@ internal class RestoreExecutor(
     private val applyState: (List<ConfigVault.StateRow>) -> Int = { AppState.applyRestoredRows(appContext, it) },
     private val journal: RestoreJournal = RestoreJournal { appContext.filesDir },
 ) {
+    /** An expired archived sign-in must not replace the panel's own when the same server is spelled differently. */
+    private fun RestoreConfigPlan.keepCurrentSignIn(): RestoreConfigPlan {
+        val expiry = values["ha_token_expiry"]?.toLongOrNull() ?: return this
+        if (expiry <= 0L || expiry > System.currentTimeMillis() / 1_000L) return this
+        val current = config.haAuthSnapshot()
+        if (current.accessToken.isEmpty() && current.refreshToken.isEmpty()) return this
+        val restored = values.withStoredHaUrlSpelling(current.url)
+        if (haOriginChanges(current.url, restored["ha_url"])) return this
+        return copy(
+            values = restored - setOf("ha_token", "ha_refresh_token", "ha_token_expiry", "ha_client_id"),
+            warnings = warnings + "the backup's sign-in had expired; the panel's own sign-in was kept",
+        )
+    }
+
     suspend fun execute(
         configPlan: RestoreConfigPlan,
         entityState: DashboardEntityBackupState?,
@@ -75,6 +92,7 @@ internal class RestoreExecutor(
         val executionCapabilities = capabilities()
         val keepAdbOff = before["adb_keep_off"] == "true"
         val admittedPlan = configPlan.withAvailableLiveSettings(executionCapabilities, keepAdbOff)
+            .keepCurrentSignIn()
         // Initially unavailable live values were never touched. Do not turn a genuine rollback
         // into another refusal by trying them; previously supported keys remain in rollback even
         // if their privilege disappears after this snapshot.

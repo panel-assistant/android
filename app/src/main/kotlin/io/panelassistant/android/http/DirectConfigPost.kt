@@ -10,6 +10,7 @@ import io.panelassistant.android.presenceMode
 import io.panelassistant.android.dashboardEntityLearningEnabled
 import io.panelassistant.android.haAuthSnapshot
 import io.panelassistant.android.haOriginChanges
+import io.panelassistant.android.storedHaUrlSpelling
 import io.panelassistant.android.haRefreshToken
 import io.panelassistant.android.haToken
 import io.panelassistant.android.haUrl
@@ -96,7 +97,14 @@ internal class DirectConfigPost(
         // admission decision below reads the posted parameters, and a handover that verified is an
         // ordinary `ha_url` write from here on.
         val handoverPost = onboarding.augmentPostWithVerifiedHandover(normalizedPost)
-        val p = handoverPost.parameters
+        val parameters = handoverPost.parameters
+        val postedUrl = parameters["ha_url"]
+        val keptUrl = postedUrl?.let { storedHaUrlSpelling(config.haUrl, it) }
+        val p = if (keptUrl == null || keptUrl == postedUrl) parameters else io.ktor.http.Parameters.build {
+            for (name in parameters.names()) {
+                if (name == "ha_url") append(name, keptUrl) else appendAll(name, parameters.getAll(name).orEmpty())
+            }
+        }
         val postedValues = p.names().associateWith { p[it].orEmpty() }
         SettingsRegistry.automaticBrightnessBoundsError(
             postedValues, config.autoBrightnessMinimumPercent, config.autoBrightnessMaximumPercent,

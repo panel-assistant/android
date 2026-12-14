@@ -13,6 +13,7 @@ import io.panelassistant.android.isHaOAuthAttemptCurrent
 import io.panelassistant.android.normalizeDashboardEntityPath
 import io.panelassistant.android.setupQuestionHoldsRenderer
 import io.panelassistant.android.stableOwner
+import io.panelassistant.android.withStoredHaUrlSpelling
 import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.ConfigBundle
 import io.panelassistant.android.config.SettingValue
@@ -107,7 +108,7 @@ internal class AcceptedConfigTransaction(
      *  Returns false without starting side-effects when the preference commit fails. */
 
     suspend fun applyAccepted(
-        accepted: Map<String, String>,
+        requested: Map<String, String>,
         expectedConfig: String? = null,
         expectedRevision: String? = null,
         expectedHaAuthOwner: HaAuthOwner? = null,
@@ -135,6 +136,7 @@ internal class AcceptedConfigTransaction(
         val result = rendererPreparation.transaction {
             var earlyResult: ApplyAcceptedResult? = null
             var committed: AcceptedCommit? = null
+            var accepted = requested
             config.synchronizedTransaction {
                 if (!admit()) {
                     earlyResult = ApplyAcceptedResult.Stale
@@ -159,6 +161,10 @@ internal class AcceptedConfigTransaction(
                 if (expectedHaOAuthEpoch != null && !config.isHaOAuthAttemptCurrent(expectedHaOAuthEpoch)) {
                     earlyResult = ApplyAcceptedResult.Stale
                     return@synchronizedTransaction
+                }
+                // An OAuth completion owns its explicit address. Imports and restores keep an equivalent spelling.
+                if (expectedHaOAuthEpoch == null && "ha_url" in requested) {
+                    accepted = requested.withStoredHaUrlSpelling(config.haAuthSnapshot().url)
                 }
                 SettingsRegistry.automaticBrightnessBoundsError(
                     accepted, config.autoBrightnessMinimumPercent, config.autoBrightnessMaximumPercent,
