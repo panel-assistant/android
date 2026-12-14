@@ -106,6 +106,10 @@ class RelayController(
             for (candidate in candidateBases) {
                 DIRECT_ONLY_RELAY_NODES[candidate]?.let { nodes ->
                     val count = directOnlyRelayCount(candidate, nodes)
+                    if (count == null) {
+                        probeFailed = true
+                        continue
+                    }
                     if (count > 0) {
                         cost.work(units = adopt(candidate, count, directRead = true, directWrite = true).toLong())
                         return
@@ -179,13 +183,19 @@ class RelayController(
     }
 
     /** Leading named nodes the app opens for writing; their value format is not part of discovery. The
-     *  probe is the write open itself, without creating, truncating or writing the node. */
-    private fun directOnlyRelayCount(base: String, nodes: List<String>): Int = try {
-        nodes.takeWhile { name ->
+     *  probe is the write open itself, without creating, truncating or writing the node. Returns null on
+     *  an access or I/O failure so discovery stays retryable, and 0 only when the leading node is confirmed absent. */
+    private fun directOnlyRelayCount(base: String, nodes: List<String>): Int? = try {
+        var count = 0
+        for (name in nodes) {
             val node = relayFile("$base/$name")
-            node.isFile && node.canRead() && openSysfsRelayOutput(node).use { true }
-        }.size
-    } catch (_: Exception) { 0 }
+            if (Files.notExists(node.toPath())) break
+            if (!node.isFile || !node.canRead() || !node.canWrite()) return null
+            openSysfsRelayOutput(node).use { }
+            count++
+        }
+        count
+    } catch (_: Exception) { null }
 
     /** Open an existing sysfs attribute as the app UID without creating or truncating it. */
     private fun openSysfsRelayOutput(node: File) =
