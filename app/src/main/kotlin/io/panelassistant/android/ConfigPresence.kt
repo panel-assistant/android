@@ -49,5 +49,10 @@ fun Config.resolveLegacyPanelPresence(hasWizardModel: Boolean, ranged: Boolean):
  */
 fun Config.adoptHybridAfterSetup(): Boolean = synchronized(CONFIG_LOCK) {
     if (presenceMode != PresenceMode.AUTOMATIC) return@synchronized false
-    durableCommit { putString(PresenceMode.KEY, PresenceMode.HYBRID.wire) }
+    durableCommit {
+        putString(PresenceMode.KEY, PresenceMode.HYBRID.wire)
+        // The setup Save is the owner's choice: a migration still pending (its classification commit was
+        // refused, or a binary HAL has not yet had its forty readings) must not settle over it later.
+        remove(LEGACY_PANEL_PRESENCE_PENDING_PREF)
+    }
 }

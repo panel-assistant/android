@@ -1505,8 +1505,11 @@ class Config private constructor(
         if (spec.key in setOf("ha_url", "ha_token", "ha_refresh_token", "ha_client_id") && normalized != getRaw(spec)) {
             forgetHaRoutes(editor)
         }
-        if (spec.key == PresenceMode.KEY && normalized != presenceMode.wire)
+        if (spec.key == PresenceMode.KEY && normalized != presenceMode.wire) {
             editor.putLong(AUTO_SLEEP_GENERATION_PREF, nextAutoSleepGenerationLocked())
+            // A later sensor reading must not replace the mode the owner just chose.
+            editor.remove(LEGACY_PANEL_PRESENCE_PENDING_PREF)
+        }
         when (spec.type) {
             SettingType.BOOL -> editor.putBoolean(spec.key, normalized.toBoolean())
             SettingType.INT -> editor.putInt(spec.key, normalized.toIntOrNull() ?: 0)
