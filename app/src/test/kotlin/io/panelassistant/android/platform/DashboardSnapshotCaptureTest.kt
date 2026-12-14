@@ -23,7 +23,13 @@ class DashboardSnapshotCaptureTest {
         fun recycle() { recycles.incrementAndGet() }
     }
 
-    @Test fun pixelCopyEligibilityRequiresApi26ForegroundAndRegisteredCapture() {
+    @Test fun pixelCopyEligibilitySeparatesStableOfferFromForegroundCapture() {
+        assertFalse(pixelCopyWindowOffered(25, builtinDashboardConfigured = true))
+        assertFalse(pixelCopyWindowOffered(28, builtinDashboardConfigured = false))
+        assertTrue(pixelCopyWindowOffered(26, builtinDashboardConfigured = true))
+        assertTrue(pixelCopyWindowOffered(28, builtinDashboardConfigured = true))
+        assertTrue(pixelCopyWindowOffered(29, builtinDashboardConfigured = true))
+
         assertFalse(pixelCopyWindowSupported(25, foreground = true, registered = true))
         assertTrue(pixelCopyWindowSupported(26, foreground = true, registered = true))
         assertTrue(pixelCopyWindowSupported(28, foreground = true, registered = true))
@@ -31,6 +37,18 @@ class DashboardSnapshotCaptureTest {
         assertTrue(pixelCopyWindowSupported(30, foreground = true, registered = true))
         assertFalse(pixelCopyWindowSupported(28, foreground = false, registered = true))
         assertFalse(pixelCopyWindowSupported(28, foreground = true, registered = false))
+    }
+
+    @Test fun displayCoordinateAlignmentRefusesOffsetCroppedMultiWindowAndScaledWindows() {
+        assertTrue(windowMatchesDisplayCoordinates(0, 0, 1280, 800, 1280, 800))
+        assertFalse("top-left x offset would shift injected taps", windowMatchesDisplayCoordinates(12, 0, 1280, 800, 1280, 800))
+        assertFalse("top-left y offset would shift injected taps", windowMatchesDisplayCoordinates(0, 48, 1280, 800, 1280, 800))
+        assertFalse("cropped height mismatches display dimensions", windowMatchesDisplayCoordinates(0, 0, 1280, 752, 1280, 800))
+        assertFalse("cropped width mismatches display dimensions", windowMatchesDisplayCoordinates(0, 0, 1200, 800, 1280, 800))
+        assertFalse("multi-window mode is refused", windowMatchesDisplayCoordinates(0, 0, 1280, 800, 1280, 800, multiWindow = true))
+        assertFalse("scaled x window is refused", windowMatchesDisplayCoordinates(0, 0, 1280, 800, 1280, 800, scaleX = 0.9f))
+        assertFalse("scaled y window is refused", windowMatchesDisplayCoordinates(0, 0, 1280, 800, 1280, 800, scaleY = 1.1f))
+        assertFalse("zero size is refused", windowMatchesDisplayCoordinates(0, 0, 0, 800, 0, 800))
     }
 
     @Test fun successfulCopyReturnsPngAndRecyclesBitmapExactlyOnce() {
@@ -197,6 +215,33 @@ class DashboardSnapshotCaptureTest {
             assertNull(BuiltinDashboard.captureSnapshot(500))
         } finally {
             BuiltinDashboard.releaseActivityOwner(owner1)
+        }
+    }
+
+    @Test fun builtinDashboardSnapshotOffersWhileBackgroundedAndCapturesOnceResumed() {
+        val owner = BuiltinDashboard.acquireActivityOwner()
+        var builtin = true
+        val png = byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 28)
+        val snapshot = BuiltinDashboardSnapshot(
+            builtinDashboardConfigured = { builtin },
+            sdkInt = { 28 },
+        )
+        try {
+            BuiltinDashboard.setSnapshotCapture(owner) { png }
+            BuiltinDashboard.setActivityForeground(owner, false)
+            assertTrue("stable support is advertised while dashboard is backgrounded", snapshot.canOffer())
+            assertFalse("capture remains gated on foreground", snapshot.canCapture())
+            assertNull(snapshot.capturePng(500))
+
+            BuiltinDashboard.setActivityForeground(owner, true)
+            assertTrue(snapshot.canOffer())
+            assertTrue(snapshot.canCapture())
+            assertArrayEquals(png, snapshot.capturePng(500))
+
+            builtin = false
+            assertFalse("external dashboard must not advertise PixelCopy support", snapshot.canOffer())
+        } finally {
+            BuiltinDashboard.releaseActivityOwner(owner)
         }
     }
 }

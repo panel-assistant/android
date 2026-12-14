@@ -204,11 +204,11 @@ object DiagReader {
      * genuinely different. That difference is the part worth stating on a panel's own diagnostics.
      *
      * The unprivileged Android-sleep routes report the route that a screen-off will take from the
-     * grants in hand (screen-timeout falls back to device-admin and then accessibility lock;
-     * accessibility-lock falls back to device-admin), and add the PIN-on-wake consequence where a screen
-     * lock credential is set. That is a note, not a refusal. A stay-on-while-plugged-in setting the app
-     * cannot clear defeats the timeout, so the route reported is then the fallback the screen-off will
-     * actually take.
+     * grants in hand (screen-timeout falls back to device-admin; accessibility-lock is opt-in and
+     * falls back to device-admin), and add the PIN-on-wake consequence where a screen lock credential
+     * is set. That is a note, not a refusal. A stay-on-while-plugged-in setting the app cannot clear
+     * defeats the timeout, so the route reported is then the fallback the screen-off will actually
+     * take.
      */
     internal fun screenOnOffCapability(
         route: ScreenOff,
@@ -242,7 +242,6 @@ object DiagReader {
             ScreenOff.SCREEN_TIMEOUT -> when {
                 canWriteSettings && !stayOnDefeatsTimeout -> androidSleep("android_timeout")
                 deviceAdminActive -> androidSleep("device_admin_lock")
-                accessibilityLockReady -> androidSleep("accessibility_lock")
                 else -> dimOnly("dim_android_sleep_grant")
             }
             ScreenOff.DEVICE_ADMIN ->

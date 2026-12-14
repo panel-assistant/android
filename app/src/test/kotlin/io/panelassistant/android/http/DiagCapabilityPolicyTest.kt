@@ -113,13 +113,16 @@ class DiagCapabilityPolicyTest {
         assertEquals("ok", pin.status)
         assertTrue(pin.note(englishCatalogue), pin.note(englishCatalogue).endsWith("a screen lock PIN is set, so waking needs that PIN"))
 
-        // Screen-timeout also falls back to accessibility lock when timeout and admin are unavailable.
+        // Screen-timeout keeps accessibility lock opt-in: without WRITE_SETTINGS or device admin it stays degraded.
         val timeoutA11y = DiagReader.screenOnOffCapability(
             ScreenOff.SCREEN_TIMEOUT, false, false,
             canWriteSettings = true, stayOnDefeatsTimeout = true, accessibilityLockReady = true,
         )
-        assertEquals("ok", timeoutA11y.status)
-        assertTrue(timeoutA11y.note(englishCatalogue), timeoutA11y.note(englishCatalogue).contains("accessibility screen lock"))
+        assertEquals("degraded", timeoutA11y.status)
+        assertEquals(
+            "DIM ONLY — needs WRITE_SETTINGS or an active device admin to let Android sleep",
+            timeoutA11y.note(englishCatalogue),
+        )
 
         // Explicit accessibility-lock reports ready, device-admin fallback, PIN note, and its own actionable degraded grant note.
         val a11yReady = DiagReader.screenOnOffCapability(

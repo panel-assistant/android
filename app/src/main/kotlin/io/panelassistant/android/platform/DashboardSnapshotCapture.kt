@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.DisplayMetrics
 import android.util.Log
 import android.view.PixelCopy
 import io.panelassistant.android.control.BuiltinDashboard
@@ -17,24 +18,67 @@ import java.util.concurrent.atomic.AtomicReference
 /**
  * Optional in-app window snapshot boundary (`PixelCopy`, API 26+) for rootless panels that cannot
  * take a full-display screenshot through root, the helper daemon, or Android 11's accessibility
- * capture (`takeScreenshot`). Captures only this app's own foreground dashboard window.
+ * capture (`takeScreenshot`). Captures only this app's own display-aligned foreground dashboard
+ * window.
  */
 interface DashboardSnapshotCapture {
-    /** Whether the built-in dashboard window can be captured now (API 26+, foreground, registered). */
+    /** Stable capability advertisement for `screen_access.view` and the dashboard Screenshot card:
+     *  true on API 26+ when this panel is configured to use the built-in dashboard, even before
+     *  `DashboardActivity` resumes, so Panel Assistant does not cache `view=false` for the session. */
+    fun canOffer(): Boolean = canCapture()
+
+    /** Whether the built-in dashboard window can be captured right now (API 26+, foreground, registered). */
     fun canCapture(): Boolean = false
 
-    /** Capture the live dashboard window as PNG within [timeoutMs], or null. Never call on the main thread. */
+    /** Capture the live display-aligned dashboard window as PNG within [timeoutMs], or null. Off-main only. */
     fun capturePng(timeoutMs: Long): ByteArray? = null
 }
 
-/** `PixelCopy.request(Window, Bitmap, ...)` arrived in Android 8.0 (API 26) and needs a live foreground window. */
+/** Stable in-app PixelCopy support: API 26+ when this panel uses the built-in dashboard renderer. */
+internal fun pixelCopyWindowOffered(sdkInt: Int, builtinDashboardConfigured: Boolean): Boolean =
+    sdkInt >= 26 && builtinDashboardConfigured
+
+/** Live capture readiness: API 26+ with a foreground registered [io.panelassistant.android.DashboardActivity]. */
 internal fun pixelCopyWindowSupported(sdkInt: Int, foreground: Boolean, registered: Boolean): Boolean =
     sdkInt >= 26 && foreground && registered
 
-/** Production [DashboardSnapshotCapture] backed by the currently-foreground [io.panelassistant.android.DashboardActivity]. */
-internal object BuiltinDashboardSnapshot : DashboardSnapshotCapture {
+/**
+ * True only when the window covers the full display 1:1 from `(0, 0)` with unscaled pixels, so
+ * image coordinates forwarded by the dashboard preview or Panel Assistant Overview match the exact
+ * display coordinates that [io.panelassistant.android.input.PanelAccessibilityService.tap] injects.
+ * Offset, cropped, multi-window, or scaled windows are refused rather than misdirecting taps.
+ */
+internal fun windowMatchesDisplayCoordinates(
+    originX: Int,
+    originY: Int,
+    windowWidth: Int,
+    windowHeight: Int,
+    displayWidth: Int,
+    displayHeight: Int,
+    multiWindow: Boolean = false,
+    scaleX: Float = 1f,
+    scaleY: Float = 1f,
+): Boolean =
+    !multiWindow &&
+        originX == 0 && originY == 0 &&
+        windowWidth > 0 && windowHeight > 0 &&
+        windowWidth == displayWidth && windowHeight == displayHeight &&
+        scaleX == 1f && scaleY == 1f
+
+/**
+ * Production [DashboardSnapshotCapture] backed by the currently-foreground
+ * [io.panelassistant.android.DashboardActivity]. Advertises stable support via
+ * [builtinDashboardConfigured] while gating actual captures on live foreground state.
+ */
+internal class BuiltinDashboardSnapshot(
+    private val builtinDashboardConfigured: () -> Boolean = { false },
+    private val sdkInt: () -> Int = { Build.VERSION.SDK_INT },
+) : DashboardSnapshotCapture {
+    override fun canOffer(): Boolean =
+        pixelCopyWindowOffered(sdkInt(), builtinDashboardConfigured())
+
     override fun canCapture(): Boolean = pixelCopyWindowSupported(
-        sdkInt = Build.VERSION.SDK_INT,
+        sdkInt = sdkInt(),
         foreground = BuiltinDashboard.foreground,
         registered = BuiltinDashboard.hasSnapshotCapture(),
     )
@@ -106,10 +150,23 @@ internal fun <B : Any> runWindowSnapshotCopy(
     }
 }
 
+private fun realDisplaySize(activity: Activity): Pair<Int, Int>? = runCatching {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        val bounds = activity.windowManager.maximumWindowMetrics.bounds
+        bounds.width() to bounds.height()
+    } else {
+        val dm = DisplayMetrics()
+        @Suppress("DEPRECATION")
+        activity.windowManager.defaultDisplay.getRealMetrics(dm)
+        dm.widthPixels to dm.heightPixels
+    }
+}.getOrNull()
+
 /**
- * Capture [activity]'s live window as PNG via `PixelCopy` (API 26+). Must be called off the main
- * thread; returns null if the activity is not eligible on the UI thread, its window is detached or
- * empty, the copy fails, or [timeoutMs] expires.
+ * Capture [activity]'s live display-aligned window as PNG via `PixelCopy` (API 26+). Must be called
+ * off the main thread; returns null if the activity is not eligible on the UI thread, its window is
+ * detached, offset, scaled, multi-window, or does not match display dimensions, the copy fails, or
+ * [timeoutMs] expires.
  */
 internal fun captureActivityWindowPng(
     activity: Activity,
@@ -130,30 +187,54 @@ internal fun captureActivityWindowPng(
             } else {
                 val window = activity.window
                 val decor = window?.decorView
-                if (window == null || decor == null || !decor.isAttachedToWindow || decor.width <= 0 || decor.height <= 0) {
+                val displaySize = realDisplaySize(activity)
+                val loc = IntArray(2)
+                if (window == null || decor == null || !decor.isAttachedToWindow || displaySize == null) {
                     false
                 } else {
-                    val bitmap = try {
-                        Bitmap.createBitmap(decor.width, decor.height, Bitmap.Config.ARGB_8888)
-                    } catch (error: Throwable) {
-                        Log.w(TAG, "could not allocate dashboard snapshot bitmap", error)
-                        null
-                    }
-                    if (bitmap == null) {
+                    decor.getLocationOnScreen(loc)
+                    if (!windowMatchesDisplayCoordinates(
+                            originX = loc[0],
+                            originY = loc[1],
+                            windowWidth = decor.width,
+                            windowHeight = decor.height,
+                            displayWidth = displaySize.first,
+                            displayHeight = displaySize.second,
+                            multiWindow = activity.isInMultiWindowMode,
+                            scaleX = decor.scaleX,
+                            scaleY = decor.scaleY,
+                        )
+                    ) {
+                        Log.w(
+                            TAG,
+                            "skipping non-display-aligned PixelCopy window " +
+                                "origin=(${loc[0]},${loc[1]}) size=${decor.width}x${decor.height} " +
+                                "display=${displaySize.first}x${displaySize.second} multiWindow=${activity.isInMultiWindowMode}",
+                        )
                         false
                     } else {
-                        try {
-                            PixelCopy.request(window, bitmap, { copyResult ->
-                                if (copyResult != PixelCopy.SUCCESS) {
-                                    Log.w(TAG, "dashboard PixelCopy failed: $copyResult")
-                                }
-                                onFinished(bitmap, copyResult == PixelCopy.SUCCESS)
-                            }, main)
-                            true
+                        val bitmap = try {
+                            Bitmap.createBitmap(decor.width, decor.height, Bitmap.Config.ARGB_8888)
                         } catch (error: Throwable) {
-                            Log.w(TAG, "dashboard PixelCopy request threw", error)
-                            runCatching { bitmap.recycle() }
+                            Log.w(TAG, "could not allocate dashboard snapshot bitmap", error)
+                            null
+                        }
+                        if (bitmap == null) {
                             false
+                        } else {
+                            try {
+                                PixelCopy.request(window, bitmap, { copyResult ->
+                                    if (copyResult != PixelCopy.SUCCESS) {
+                                        Log.w(TAG, "dashboard PixelCopy failed: $copyResult")
+                                    }
+                                    onFinished(bitmap, copyResult == PixelCopy.SUCCESS)
+                                }, main)
+                                true
+                            } catch (error: Throwable) {
+                                Log.w(TAG, "dashboard PixelCopy request threw", error)
+                                runCatching { bitmap.recycle() }
+                                false
+                            }
                         }
                     }
                 }

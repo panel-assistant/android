@@ -78,14 +78,17 @@ class InteractiveControllerTest {
 
     private class Snapshot(
         private val calls: MutableList<String>,
-        private val ready: Boolean = false,
+        private var offered: Boolean = false,
+        private var ready: Boolean = false,
         private val capture: ByteArray? = null,
     ) : DashboardSnapshotCapture {
+        override fun canOffer() = offered || ready
         override fun canCapture() = ready
         override fun capturePng(timeoutMs: Long): ByteArray? {
             calls += "app:pixelcopy"
             return capture
         }
+        fun setForeground(foreground: Boolean) { ready = foreground }
     }
 
     private fun controller(
@@ -401,20 +404,28 @@ class InteractiveControllerTest {
         assertEquals(listOf("a11y:back", "su:input keyevent 4"), calls)
     }
 
-    @Test fun rootlessApi26To29ScreenshotFallsThroughToInAppPixelCopySnapshot() {
+    @Test fun rootlessApi26To29AdvertisesViewWhileBackgroundedAndCapturesOnceForeground() {
         val calls = mutableListOf<String>()
         val png = byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 26)
+        val snapshot = Snapshot(calls, offered = true, ready = false, capture = png)
         val ic = InteractiveController(
             canSu = false,
             root = Root(calls),
             daemon = Helper(calls),
             accessibility = Accessibility(calls, capture = null, isConnected = true),
-            dashboardSnapshot = Snapshot(calls, ready = true, capture = png),
+            dashboardSnapshot = snapshot,
         )
 
+        // Background state: view/card is advertised from stable support, while capture stays gated.
         assertTrue(ic.screenshotReady(rootReady = false))
         assertTrue(ic.canView())
         assertTrue(ic.canControl())
+        assertNull(ic.screenshotWithRoute())
+        assertFalse("backgrounded PixelCopy must not attempt capture", "app:pixelcopy" in calls)
+
+        // Same controller after dashboard resumes: PixelCopy serves live and post-tap captures.
+        calls.clear()
+        snapshot.setForeground(true)
         val result = ic.screenshotWithRoute()
         assertEquals(PrivilegeRoute.APP, result?.route)
         assertArrayEquals(png, result?.value)

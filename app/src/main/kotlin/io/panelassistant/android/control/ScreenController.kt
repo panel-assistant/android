@@ -84,8 +84,9 @@ class ConfigDisplacedScreenTimeout(private val config: io.panelassistant.android
  * accessibility-lock, vendor-rpc or brightness-zero as the preferred route. Both bl_power routes ask
  * the helper first and use `su` only when no helper answers at all (a helper refusal degrades to
  * brightness, never to `su`), and read `bl_power` from the helper only, so repeated observation never
- * starts a root shell; screen-timeout falls through to device-admin, then accessibility-lock, and then
- * the visible dim; an explicit brightness-zero profile never probes a privileged actuator.
+ * starts a root shell; screen-timeout falls through to device-admin and then the visible dim;
+ * accessibility-lock is opt-in per profile and falls through to device-admin and then the visible dim;
+ * an explicit brightness-zero profile never probes a privileged actuator.
  *
  * Whether a screen-off that goes through the keyguard (`DevicePolicyManager.lockNow()`, or any route
  * that leaves Android noninteractive) is acceptable depends on the panel, not on a fixed rule. On a
@@ -128,10 +129,12 @@ class ConfigDisplacedScreenTimeout(private val config: io.panelassistant.android
  *   `stay_on_while_plugged_in` would keep Android awake regardless, so with `WRITE_SECURE_SETTINGS` it
  *   is cleared for the sleep and restored with the timeout; without that grant the route does not wait
  *   at all. When `WRITE_SETTINGS` is missing, stay-on cannot be cleared, or the timeout does not take,
- *   it falls back to `lockNow()` if the app is an active device admin, then to
- *   `GLOBAL_ACTION_LOCK_SCREEN` (API 28+) through the connected accessibility service, else to the
- *   visible dim. These routes sleep a secured device too and record the PIN-on-wake consequence in the
- *   selection reason.
+ *   it falls back to `lockNow()` if the app is an active device admin, else to the visible dim (it does
+ *   not automatically enter `GLOBAL_ACTION_LOCK_SCREEN` so existing Portal/Shelly profiles keep their
+ *   visible-dim safety bound until live touch and proximity wake are proven). Explicit
+ *   [ScreenOff.ACCESSIBILITY_LOCK] calls `GLOBAL_ACTION_LOCK_SCREEN` (API 28+) through the connected
+ *   accessibility service, falling back to `lockNow()` then the visible dim. These routes sleep a
+ *   secured device too and record the PIN-on-wake consequence in the selection reason.
  * - [ScreenOff.VENDOR_RPC] asks the vendor's system app ([VendorScreen], Shelly's Stargate) to blank
  *   the backlight. Android stays interactive, so it belongs to the backlight family: the touch overlay
  *   is armed first, and the off counts once the backlight node reads dark, or once the vendor answered
@@ -662,7 +665,9 @@ class ScreenController(
         data object Touched : AndroidSleep
     }
 
-    /** The unprivileged Android-sleep chain: the short screen timeout, the device-admin lock, then accessibility lock. */
+    /** The unprivileged Android-sleep chain: the short screen timeout, then the device-admin lock.
+     *  Accessibility lock stays strictly opt-in via [ScreenOff.ACCESSIBILITY_LOCK] until live touch
+     *  and proximity wake are proven on Portal/Shelly panels, preserving their visible-dim bound. */
     private fun sleepAndroid(timeoutReason: String): AndroidSleep {
         val timeoutRefusal = sleepByTimeout() ?: return AndroidSleep.Slept(ScreenOff.SCREEN_TIMEOUT, withPinNote(timeoutReason))
         if (timeoutRefusal == REFUSAL_TOUCHED) return AndroidSleep.Touched
@@ -672,13 +677,7 @@ class ScreenController(
                 withPinNote("the screen timeout was unavailable ($timeoutRefusal); fell back to the device-admin lock"),
             )
         }
-        if (sleepByAccessibilityLock()) {
-            return AndroidSleep.Slept(
-                ScreenOff.ACCESSIBILITY_LOCK,
-                withPinNote("the screen timeout was unavailable ($timeoutRefusal) and no active device admin could lock the screen; fell back to the accessibility screen lock"),
-            )
-        }
-        return AndroidSleep.Refused("$timeoutRefusal, and no active device admin or accessibility lock could lock the screen")
+        return AndroidSleep.Refused("$timeoutRefusal, and no active device admin could lock the screen")
     }
 
     /**

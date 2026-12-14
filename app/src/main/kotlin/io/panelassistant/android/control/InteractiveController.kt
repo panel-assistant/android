@@ -29,7 +29,7 @@ internal class InteractiveController(
     private val root: RootShell = Su,
     private val daemon: Daemon = HelperClient,
     private val accessibility: AccessibilityActions = PanelAccessibilityService,
-    private val dashboardSnapshot: DashboardSnapshotCapture = BuiltinDashboardSnapshot,
+    private val dashboardSnapshot: DashboardSnapshotCapture = BuiltinDashboardSnapshot(),
 ) {
     private val screenshotLock = ReentrantLock(true)
 
@@ -58,9 +58,9 @@ internal class InteractiveController(
         }
     }
 
-    /** Whether any capture route can serve a screenshot now; root routes are [rootReady]'s to say. */
+    /** Whether any capture route can serve a screenshot on this panel; root routes are [rootReady]'s to say. */
     fun screenshotReady(rootReady: Boolean): Boolean =
-        rootReady || accessibility.canScreenshot() || dashboardSnapshot.canCapture()
+        rootReady || accessibility.canScreenshot() || dashboardSnapshot.canOffer()
 
     private fun accessibilityCapture() = ValueAttempt(PrivilegeRoute.ACCESSIBILITY) {
         accessibility.screenshot(ACCESSIBILITY_CAPTURE_TIMEOUT_MS)?.takeUnless { it.isEmpty() }
@@ -110,9 +110,10 @@ internal class InteractiveController(
         }
     }
 
-    /** Whether a screenshot route is there now: root, the helper, accessibility capture, or in-app dashboard snapshot. */
+    /** Whether a screenshot route is available on this panel: root, the helper, accessibility capture,
+     *  or stable in-app dashboard snapshot support (actual PixelCopy capture stays foreground-gated). */
     fun canView(): Boolean =
-        root.observedUsable() || accessibility.canScreenshot() || daemon.available() || dashboardSnapshot.canCapture()
+        root.observedUsable() || accessibility.canScreenshot() || daemon.available() || dashboardSnapshot.canOffer()
 
     /** Whether the one route [tapOnceWithRoute] uses is live: su on a su profile, otherwise the accessibility service. */
     fun canControl(): Boolean = if (canSu) root.observedUsable() else accessibility.connected()
