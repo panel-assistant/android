@@ -230,7 +230,7 @@ internal class GuardDbPreparedArmStore(
         val created = runCatching {
             FileChannel.open(staging.toPath(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
         }.getOrNull() ?: return false
-        return runCatching {
+        val moved = runCatching {
             created.use { channel ->
                 Os.chmod(staging.absolutePath, 0x180)
                 val bytes = ByteBuffer.wrap(encodeGuardDbPreparedArm(prepared))
@@ -241,8 +241,13 @@ internal class GuardDbPreparedArmStore(
                 staging.toPath(), record.toPath(),
                 StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING,
             )
-            syncDirectory(directory)
-        }.getOrDefault(false).also { published -> if (!published) staging.delete() }
+        }.isSuccess
+        // This writer owns the staging name only until the move; after it a successor may hold it.
+        if (!moved) {
+            staging.delete()
+            return false
+        }
+        return runCatching { syncDirectory(directory) }.getOrDefault(false)
     }
 
     @Synchronized
