@@ -2,11 +2,17 @@ package io.panelassistant.android.http
 
 import io.panelassistant.android.device.profile.ProfileMetadata
 import io.panelassistant.android.ManageTable
+import io.panelassistant.android.device.probe.PassiveProbeSnapshot
+import io.panelassistant.android.device.probe.PassiveProfileReportFactory
+import io.panelassistant.android.device.probe.readPassiveDeviceFacts
 import io.panelassistant.android.device.profile.DeviceFacts
 import io.panelassistant.android.device.profile.PassiveProfileConfidence
 import io.panelassistant.android.device.profile.PassiveProfileDraft
 import io.panelassistant.android.device.profile.PassiveProfileObservation
 import io.panelassistant.android.device.profile.PassiveProfileReport
+import io.panelassistant.android.device.profile.ProfileDraftFactory
+import io.panelassistant.android.device.profile.ProfileValidator
+import io.panelassistant.android.device.profile.matches
 import io.panelassistant.android.device.profile.ProfileActivationPhase
 import io.panelassistant.android.device.profile.ProfileActivationState
 import io.panelassistant.android.device.profile.ProfileAdmin
@@ -540,6 +546,8 @@ class ProfileRoutesTest {
         assertEquals("schema: 2\n", client.get("/api/v1/profiles/template").bodyAsText())
         assertEquals("schema: 2\n# TODO\n", client.get("/api/v1/profiles/device-draft").bodyAsText())
         val latest = JSONObject(client.get("/api/v1/profiles/report").bodyAsText())
+        assertEquals("", latest.getJSONObject("facts").getString("lineage_device"))
+        assertEquals("", latest.getJSONObject("facts").getString("system_device"))
         assertEquals("observed", latest.getJSONArray("items").getJSONObject(0).getString("status"))
         val probe = client.post("/api/v1/profiles/probe") {
             contentType(ContentType.parse("application/yaml")); setBody("schema: 2\n")
@@ -547,6 +555,173 @@ class ProfileRoutesTest {
         assertEquals(HttpStatusCode.OK, probe.status)
         assertNotNull(JSONObject(probe.bodyAsText()).getJSONObject("report"))
         assertEquals(1, probes)
+    }
+
+    @Test
+    fun passiveReportProbeAndDraftRoutesExposeControlledLineageAndSystemDeviceFacts() = testApplication {
+        val admin = FakeProfileAdmin()
+        val lineageFacts = readPassiveDeviceFacts(
+            model = "Lenovo StarView",
+            device = "starfire",
+            buildDisplay = "lineage_starfire-userdebug 8.1.0",
+            systemProp = { key ->
+                when (key) {
+                    "ro.lineage.device" -> "starfire"
+                    "ro.product.system.device" -> "cronos"
+                    else -> ""
+                }
+            },
+        )
+        val realReport = PassiveProfileReportFactory.create(
+            PassiveProbeSnapshot(
+                generatedAtEpochMs = 789L,
+                facts = lineageFacts,
+                androidSdk = 27,
+                abis = listOf("armeabi-v7a"),
+                board = "msm8953",
+                hardware = "qcom",
+                widthPx = 1280,
+                heightPx = 800,
+                densityDpi = 260,
+                sensors = emptySet(),
+                ledJniReadable = false,
+                ws2812PwmReadable = false,
+                sysfsRgbReadable = false,
+                cpuGovernors = emptyList(),
+            ),
+        )
+        application {
+            routing {
+                route("/api/v1") {
+                    profileRoutes(
+                        ProfileRouteDependencies(
+                            admin,
+                            readOnly = ProfileRouteReadOnlyProviders(
+                                template = { ProfileDraftFactory.create(realReport.facts, realReport).rawYaml },
+                                deviceDraft = { ProfileDraftFactory.fromReport(realReport) },
+                                latestReport = { realReport },
+                                probe = { realReport },
+                            ),
+                        ),
+                    )
+                }
+            }
+        }
+
+        val reportBody = JSONObject(client.get("/api/v1/profiles/report").bodyAsText())
+        val reportFacts = reportBody.getJSONObject("facts")
+        assertEquals("starfire", reportFacts.getString("lineage_device"))
+        assertEquals("cronos", reportFacts.getString("system_device"))
+        val items = (0 until reportBody.getJSONArray("items").length()).map { reportBody.getJSONArray("items").getJSONObject(it) }
+        assertEquals("starfire", items.single { it.getString("path") == "match.any[].all[].field = lineage_device" }.getString("value"))
+        assertEquals("cronos", items.single { it.getString("path") == "match.any[].all[].field = system_device" }.getString("value"))
+
+        val probeBody = JSONObject(
+            client.post("/api/v1/profiles/probe") {
+                contentType(ContentType.parse("application/yaml")); setBody("schema: 2\n")
+            }.bodyAsText(),
+        )
+        val probeFacts = probeBody.getJSONObject("report").getJSONObject("facts")
+        assertEquals("starfire", probeFacts.getString("lineage_device"))
+        assertEquals("cronos", probeFacts.getString("system_device"))
+
+        for (path in listOf("/api/v1/profiles/device-draft", "/api/v1/profiles/template")) {
+            val yaml = client.get(path).bodyAsText()
+            val parsed = ProfileYaml.parse(yaml).document!!
+            assertTrue("$path draft must be valid", ProfileValidator.validate(parsed, "1.0.0", bundled = false).isEmpty())
+            val predicates = parsed.match.any.single().all
+            assertTrue(ProfilePredicate(ProfileFact.LINEAGE_DEVICE, ProfileMatchOp.EQUALS, listOf("starfire")) in predicates)
+            assertTrue(ProfilePredicate(ProfileFact.SYSTEM_DEVICE, ProfileMatchOp.EQUALS, listOf("cronos")) in predicates)
+            assertTrue(parsed.matches(lineageFacts))
+            assertFalse(parsed.matches(lineageFacts.copy(lineageDevice = "")))
+            assertFalse(parsed.matches(lineageFacts.copy(systemDevice = "")))
+        }
+    }
+
+    @Test
+    fun draftAndTemplateRoutesDistinguishLineageOnlyFromSystemOnlyIds() = testApplication {
+        val admin = FakeProfileAdmin()
+        var currentFacts = readPassiveDeviceFacts(
+            model = "Panel X",
+            device = "board_x",
+            systemProp = { key -> if (key == "ro.lineage.device") "cronos" else "" },
+        )
+        fun currentReport() = PassiveProfileReportFactory.create(
+            PassiveProbeSnapshot(
+                generatedAtEpochMs = 800L,
+                facts = currentFacts,
+                androidSdk = 30,
+                abis = listOf("armeabi-v7a"),
+                board = "mt8163",
+                hardware = "mt8163",
+                widthPx = 960,
+                heightPx = 480,
+                densityDpi = 160,
+                sensors = emptySet(),
+                ledJniReadable = false,
+                ws2812PwmReadable = false,
+                sysfsRgbReadable = false,
+                cpuGovernors = emptyList(),
+            ),
+        )
+        application {
+            routing {
+                route("/api/v1") {
+                    profileRoutes(
+                        ProfileRouteDependencies(
+                            admin,
+                            readOnly = ProfileRouteReadOnlyProviders(
+                                template = {
+                                    val report = currentReport()
+                                    ProfileDraftFactory.create(report.facts, report).rawYaml
+                                },
+                                deviceDraft = { ProfileDraftFactory.fromReport(currentReport()) },
+                            ),
+                        ),
+                    )
+                }
+            }
+        }
+
+        val lineageOnlyDraftId = ProfileYaml.parse(client.get("/api/v1/profiles/device-draft").bodyAsText()).document!!.id
+        val lineageOnlyTemplateId = ProfileYaml.parse(client.get("/api/v1/profiles/template").bodyAsText()).document!!.id
+        assertEquals(lineageOnlyDraftId, lineageOnlyTemplateId)
+
+        currentFacts = readPassiveDeviceFacts(
+            model = "Panel X",
+            device = "board_x",
+            systemProp = { key -> if (key == "ro.product.system.device") "cronos" else "" },
+        )
+        val systemOnlyDraftId = ProfileYaml.parse(client.get("/api/v1/profiles/device-draft").bodyAsText()).document!!.id
+        val systemOnlyTemplateId = ProfileYaml.parse(client.get("/api/v1/profiles/template").bodyAsText()).document!!.id
+        assertEquals(systemOnlyDraftId, systemOnlyTemplateId)
+        assertTrue(
+            "HTTP device-draft must not emit the same ID for lineage-only and system-only facts",
+            lineageOnlyDraftId != systemOnlyDraftId,
+        )
+
+        currentFacts = readPassiveDeviceFacts(
+            model = "Panel X",
+            device = "board_x",
+            systemProp = { key -> if (key == "ro.lineage.device") "cronos|system_device=starfire" else "" },
+        )
+        val embeddedDelimiterDraftId = ProfileYaml.parse(client.get("/api/v1/profiles/device-draft").bodyAsText()).document!!.id
+        currentFacts = readPassiveDeviceFacts(
+            model = "Panel X",
+            device = "board_x",
+            systemProp = { key ->
+                when (key) {
+                    "ro.lineage.device" -> "cronos"
+                    "ro.product.system.device" -> "starfire"
+                    else -> ""
+                }
+            },
+        )
+        val separateFieldsDraftId = ProfileYaml.parse(client.get("/api/v1/profiles/device-draft").bodyAsText()).document!!.id
+        assertTrue(
+            "HTTP device-draft must not collide on delimiter-bearing lineage_device values",
+            embeddedDelimiterDraftId != separateFieldsDraftId,
+        )
     }
 
     @Test
