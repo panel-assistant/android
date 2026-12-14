@@ -178,8 +178,6 @@ class DashboardActivity private constructor(
     private var dashboardNativeAssist: Boolean? = null
     private var dashboardAssistChanges: AutoCloseable? = null
     private var profileZoomChanges: AutoCloseable? = null
-    /** The zoom the current page was built or last scaled with. */
-    private var appliedZoom: Int? = null
     // The credential the renderer last built or re-admitted a dashboard with. Kept across a teardown: a
     // refused login belongs to it, and changing it is the consent that lets the renderer ask again.
     private var builtAuthOwner: HaAuthOwner? = null
@@ -1711,23 +1709,25 @@ class DashboardActivity private constructor(
     /** Page zoom (%). Re-read + applied on resume so a live `dashboard_zoom` change lands; the POST
      *  path also reloads the page, since a fresh load is where the initial scale reliably takes effect. */
     private fun applyZoom() {
-        val zoom = activityConfig.dashboardZoom
-        appliedZoom = zoom
-        web?.setInitialScale((resources.displayMetrics.density * zoom).toInt())
+        web?.setInitialScale((resources.displayMetrics.density * activityConfig.dashboardZoom).toInt())
     }
 
     /**
-     * The dashboard can start before the service resolves the panel's profile, and build its first page at
-     * the product zoom. When the published profile zoom changes this page's effective zoom, reload at it:
-     * a fresh load is where the initial scale reliably takes effect.
+     * The dashboard can start before the service resolves the panel's profile, so any page it has when the
+     * profile's zoom default arrives was built at the old default. Watched from before the first page is
+     * built: a page built later reads the new default itself.
      */
     private fun watchProfileZoom() {
-        profileZoomChanges = ServiceProfileZoom.onPublish { activityScope.launch { onProfileZoomPublished() } }
-        onProfileZoomPublished()
+        profileZoomChanges = ServiceProfileZoom.onPublish { previous, next ->
+            if (previous != next) activityScope.launch { onProfileZoomDefaultChanged() }
+        }
     }
 
-    private fun onProfileZoomPublished() {
-        if (destroyed || web == null || activityConfig.dashboardZoom == appliedZoom) return
+    /** Reload at the new default, as a Configure zoom change does: a fresh load is where the scale takes effect. */
+    private fun onProfileZoomDefaultChanged() {
+        // The on-panel sign-in is no dashboard page: a reload would erase a partly typed password, and the
+        // dashboard it opens next is built at the new default. An owner's zoom ignores the default.
+        if (destroyed || web == null || signInShownForUrl != null || activityConfig.dashboardZoomStored) return
         applyZoom()
         pacer.reload("dashboard zoom default from the panel profile")
     }
@@ -2399,8 +2399,6 @@ class DashboardActivity private constructor(
         customViewCallback = null
         bridge.openDocumentForCreate(config, generation)
         val w = try {
-            // Before the WebView reads it: a profile zoom published in between then reloads, never goes unseen.
-            appliedZoom = config.dashboardZoom
             createWebView(config, generation)
         } catch (e: Throwable) {
             bridge.abandonCreate()

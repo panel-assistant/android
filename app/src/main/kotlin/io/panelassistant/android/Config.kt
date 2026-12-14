@@ -1127,6 +1127,8 @@ class Config private constructor(
     /** Built-in renderer: dashboard page zoom %. 100 matches the HA Companion's default sizing (which
      *  scales the page by device density), so a switched-over panel keeps its layout. */
     val dashboardZoom: Int get() = intPrefInRange("dashboard_zoom")
+    /** The owner set a zoom, which every default yields to. */
+    val dashboardZoomStored: Boolean get() = prefs.contains("dashboard_zoom")
     fun setDashboardZoom(pct: Int) { edit { putInt("dashboard_zoom", pct) } }
 
     /** Exact owner-scoped filter state for full backup and local config revisions. Derived SQLite

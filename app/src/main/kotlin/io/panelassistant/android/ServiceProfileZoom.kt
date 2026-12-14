@@ -11,15 +11,16 @@ internal object ServiceProfileZoom {
     @Volatile
     var declared: Int? = null
         private set
-    private val listeners = CopyOnWriteArraySet<() -> Unit>()
+    private val listeners = CopyOnWriteArraySet<(previous: Int?, next: Int?) -> Unit>()
 
     fun publish(value: Int?) {
+        val previous = declared
         declared = value
-        listeners.forEach { runCatching { it() } }
+        listeners.forEach { runCatching { it(previous, value) } }
     }
 
-    /** Hear [publish]; close the result to stop. */
-    fun onPublish(listener: () -> Unit): AutoCloseable {
+    /** Hear [publish] with the value it replaced; close the result to stop. */
+    fun onPublish(listener: (previous: Int?, next: Int?) -> Unit): AutoCloseable {
         listeners += listener
         return AutoCloseable { listeners -= listener }
     }

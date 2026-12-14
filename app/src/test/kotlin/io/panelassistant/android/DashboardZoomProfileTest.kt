@@ -6,7 +6,7 @@ import io.panelassistant.android.device.DeviceProfile
 import io.panelassistant.android.device.profile.BundledProfileFixtures
 import io.panelassistant.android.http.ConfigValueProjection
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -31,19 +31,27 @@ class DashboardZoomProfileTest {
             /** The scales the page is given, in order, and whether the publication reloads it. */
             val scales: List<Int>,
             val reloaded: Boolean,
+            /** The on-panel sign-in, not a dashboard page, is what the renderer shows. */
+            val signIn: Boolean = false,
         )
         listOf(
-            Row("dashboard first, no stored zoom: reloads at the profile's", null, portal, true, 85, listOf(100, 85), true),
-            Row("dashboard first, stored 96", 96, portal, true, 96, listOf(96), false),
-            Row("dashboard first, stored 100", 100, portal, true, 100, listOf(100), false),
-            Row("dashboard first, a profile with no zoom default", null, generic, true, 100, listOf(100), false),
-            Row("service first, no stored zoom: built at the profile's", null, portal, false, 85, listOf(85), false),
+            // The page loads at 100, the service publishes 85, and a resume rescales it before the queued
+            // publication callback runs: the page was still loaded at 100, so it reloads.
+            Row("dashboard first, no stored zoom: reloads at the profile's", null, portal, true, 85, listOf(100, 85, 85), true),
+            Row("dashboard first, stored 96", 96, portal, true, 96, listOf(96, 96), false),
+            Row("dashboard first, stored 100", 100, portal, true, 100, listOf(100, 100), false),
+            Row("dashboard first, a profile with no zoom default", null, generic, true, 100, listOf(100, 100), false),
+            Row("service first, no stored zoom: built at the profile's", null, portal, false, 85, listOf(85, 85), false),
+            Row("dashboard first, on-panel sign-in showing: never reloaded", null, portal, true, 85, listOf(100, 85), false, signIn = true),
         ).forEach { row ->
             ServiceProfileZoom.publish(null)
             val prefs = DashboardRendererRig.SIGNED_IN + ("friendly_name" to "Zoom test") +
                 listOfNotNull(row.stored?.let { "dashboard_zoom" to it })
-            // The activity's own scope runs what it launches at once, as Main.immediate does on the main thread.
-            DashboardRendererRig(prefs = prefs, activityScope = CoroutineScope(Dispatchers.Unconfined)).use { rig ->
+            // The main thread's queue: what the activity launches waits until the test runs it.
+            val queued = ArrayDeque<Runnable>()
+            fun runQueued() { while (queued.isNotEmpty()) queued.removeFirst().run() }
+            val main = CoroutineScope(java.util.concurrent.Executor { queued.addLast(it) }.asCoroutineDispatcher())
+            DashboardRendererRig(prefs = prefs, activityScope = main).use { rig -> try {
                 // The service: its own Config over the same store, attaching the profile it resolved.
                 val service = Config(rig.store.instance)
                 fun serviceStarts() = service.attachServiceProfile(row.profile)
@@ -54,10 +62,13 @@ class DashboardZoomProfileTest {
                 rig.call("watchProfileZoom")
                 val page = RecordingWebView("${DashboardRendererRig.HA}/lovelace")
                 rig.show(page)
+                if (row.signIn) rig.set("signInShownForUrl", DashboardRendererRig.HA)
                 rig.activity.withDensity(2f)
-                rig.call("applyZoom")
+                rig.call("applyZoom")   // the first page finishing
 
                 if (row.dashboardFirst) serviceStarts()
+                rig.call("applyZoom")   // a resume, ahead of the queued publication callback
+                runQueued()
 
                 val configure = JSONObject(ConfigValueProjection(
                     service, { emptyMap() }, { emptyMap() }, { emptyMap() }, { emptySet() }, { "{}" }, { "{}" }, { null },
@@ -71,7 +82,9 @@ class DashboardZoomProfileTest {
                 )
                 assertEquals(row.name, row.reloaded, page.calls.any { it == "reload" || it.startsWith("loadUrl") })
                 assertEquals(row.name, row.stored, rig.store.values["dashboard_zoom"])
-            }
+            } finally {
+                (rig.get("profileZoomChanges") as AutoCloseable?)?.close()
+            } }
         }
     }
 
