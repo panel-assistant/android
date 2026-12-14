@@ -488,6 +488,41 @@ class BundledHelperFreshInstallTest {
         }
     }
 
+    @Test fun `the helper reclaims an abandoned lock at the same age as the app`() {
+        val header = listOf(File("../helper/src/guard_maintenance_internal.h"), File("helper/src/guard_maintenance_internal.h"))
+            .first { it.isFile }.readText()
+        val native = Regex("""#define HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS (\d+)""").find(header)!!.groupValues[1]
+        assertEquals(HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS, native.toLong())
+    }
+
+    @Test fun `a writer killed between taking the lock and recording its pid blocks retries only until the bound`() {
+        withFreshFiles { fixture ->
+            val lock = File(fixture.root, "dev/.hapaneld-helper-transaction.lock")
+            // A mkdir stand-in that kills the calling shell the moment it has created the lock: the real cut.
+            val bin = File(fixture.root, "cut-bin").apply { mkdirs() }
+            writeExecutable(File(bin, "mkdir"), """
+                #!/bin/sh
+                ${'$'}(command -v -p mkdir) "${'$'}@" || exit ${'$'}?
+                for target; do [ "${'$'}target" = "${lock.absolutePath}" ] && kill -9 ${'$'}PPID; done
+                exit 0
+            """.trimIndent() + "\n", 700)
+            val command = bundledFreshHelperInstallCommand(
+                sha256(fixture.stage), stagedBuild, filesystemRoot = fixture.root.absolutePath, polls = 1,
+            )
+            assertEquals(137, runTakeoverCommand(command, mapOf("PATH" to "${bin.absolutePath}:${System.getenv("PATH")}")))
+            assertTrue(lock.isDirectory)
+            assertEquals(emptyList<String>(), lock.list()!!.toList())
+
+            assertEquals(75, runTakeoverCommand(command))
+            assertFalse(fixture.live.exists())
+
+            assertTrue(lock.setLastModified(System.currentTimeMillis() - (HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS + 10) * 1_000L))
+            assertEquals(0, runTakeoverCommand(command))
+            assertEquals(fixture.candidateBytes, fixture.live.readText())
+            assertFalse(lock.exists())
+        }
+    }
+
     @Test fun `fresh candidate that cannot prove its build or Guard surface fails`() {
         listOf(
             fakeHelper(incumbentBuild, candidate = true, starts = true),
