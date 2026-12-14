@@ -284,7 +284,7 @@ class OrphanedTemporarySweepTest {
             validateFile = { it.isFile },
             sessionRecordPresent = { sessionRecord },
         )
-        return appOwnedDisposableFileRules(cacheDir, filesDir, { staging.unarmable(installedApk) }, guardDbFileOwned = owned)
+        return appOwnedDisposableFileRules(cacheDir, filesDir, staging, installedApk, guardDbFileOwned = owned)
     }
 
     @Test fun anUnarmablePairIsRemovedAndReachesTheRemediationSummary() {

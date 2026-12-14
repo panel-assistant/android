@@ -5,6 +5,10 @@ import io.panelassistant.android.platform.DaemonStreamResult
 import io.panelassistant.android.control.RemoteDebugAuthorityResult
 import io.panelassistant.android.control.RemoteDebugSecurityTransitionGate
 import io.panelassistant.android.security.ApprovalBroker
+import io.panelassistant.android.storage.appOwnedDisposableFileRules
+import io.panelassistant.android.storage.DisposableSweepResult
+import io.panelassistant.android.storage.DisposableFileSweeper
+import io.panelassistant.android.storage.DISPOSABLE_ORPHAN_MINIMUM_AGE_MS
 import io.panelassistant.android.util.GuardDbAppStaging
 import io.panelassistant.android.util.AppInstaller
 import io.panelassistant.android.util.GuardDbCandidateInspection
@@ -30,6 +34,9 @@ import io.ktor.server.testing.testApplication
 import java.io.File
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -141,6 +148,85 @@ class GuardDbBootstrapRoutesTest {
         assertTrue(!InstallProgress.running)
         assertEquals(HttpStatusCode.Conflict, discard().status)
         assertTrue(fixture.broker.pending().isEmpty())
+    }
+
+    @Test fun `a storage sweep never removes half of a pair a claim made armable after it judged the pair`() {
+        // The panel's installed APK is the upload the owner stages as A; the staged A from before this
+        // process differs from it, so the sweep first judges the aged pair unarmable.
+        val installedBytes = byteArrayOf(1, 2, 3, 4)
+        data class Row(val name: String, val replaceA: Boolean, val sessionRecordAppears: Boolean, val pairKept: Boolean)
+        listOf(
+            Row("A replaced by the installed APK mid-sweep", replaceA = true, sessionRecordAppears = false, pairKept = true),
+            Row("a session record appears mid-sweep", replaceA = false, sessionRecordAppears = true, pairKept = true),
+            Row("nothing changes mid-sweep", replaceA = false, sessionRecordAppears = false, pairKept = false),
+        ).forEach { row ->
+            val directory = temporary.newFolder("${System.nanoTime()}-pair")
+            val installed = temporary.newFile("${System.nanoTime()}-base.apk").apply { writeBytes(installedBytes) }
+            val hourAgo = System.currentTimeMillis() - 2 * DISPOSABLE_ORPHAN_MINIMUM_AGE_MS
+            val a = File(directory, "guard-db-candidate-a.apk").apply { writeBytes(byteArrayOf(9, 9, 9, 9)); setLastModified(hourAgo) }
+            val b = File(directory, "guard-db-candidate-b.apk").apply { writeBytes(byteArrayOf(5, 6, 7, 8)); setLastModified(hourAgo) }
+            var sessionRecord = false
+            // The sweep's own staging instance, as ServiceStorageHealth builds one apart from the routes'.
+            val sweepStaging = GuardDbAppStaging(
+                directory,
+                inspect = { null },
+                validateFile = { it.isFile },
+                sessionRecordPresent = { sessionRecord },
+            )
+            val pairRule = appOwnedDisposableFileRules(
+                temporary.newFolder("${System.nanoTime()}-cache"), directory, sweepStaging, installed,
+                guardDbFileOwned = { it.isFile },
+            ).single { it.ownedName.matches(b.name) }
+            val judged = CountDownLatch(1)
+            val resume = CountDownLatch(1)
+            // nowMillis is read once, after the sweep has listed and judged its candidates.
+            val sweeper = DisposableFileSweeper(System.currentTimeMillis(), nowMillis = {
+                judged.countDown()
+                check(resume.await(30, TimeUnit.SECONDS)) { "the sweep was never resumed" }
+                System.currentTimeMillis()
+            })
+            var swept: DisposableSweepResult? = null
+            val sweep = thread(name = "pair-sweep") { swept = sweeper.sweep(pairRule) }
+            try {
+                assertTrue(row.name, judged.await(30, TimeUnit.SECONDS))
+                testApplication {
+                    val fixture = stageFixture(directory)
+                    installRoutes(fixture)
+                    if (row.replaceA) {
+                        suspend fun discardA() = client.post("/api/v1/guard-db/discard") {
+                            header(TEST_PEER_HEADER, DIRECT_PEER)
+                            contentType(ContentType.Application.Json)
+                            setBody("{\"role\":\"A\"}")
+                        }
+                        assertEquals(row.name, HttpStatusCode.Accepted, discardA().status)
+                        assertTrue(row.name, fixture.broker.approve(fixture.broker.pending().single().id))
+                        assertEquals(row.name, HttpStatusCode.OK, discardA().status)
+                        assertEquals(row.name, HttpStatusCode.Accepted, postStage(fixture.token, "A", DIRECT_PEER).status)
+                        assertTrue(row.name, fixture.broker.approve(fixture.broker.pending().single().id))
+                        assertEquals(row.name, HttpStatusCode.OK, postStage(fixture.token, "A", DIRECT_PEER).status)
+                        assertEquals(row.name, AppInstaller.sha256(installed), AppInstaller.sha256(a))
+                    }
+                    if (row.sessionRecordAppears) sessionRecord = true
+                    resume.countDown()
+                    sweep.join(30_000)
+                    assertNotNull(row.name, swept)
+
+                    if (row.pairKept) {
+                        assertTrue(row.name, b.exists())
+                        assertNotNull(row.name, fixture.staging.load(GuardDbMaintenanceProtocol.Role.A))
+                        assertNotNull(row.name, fixture.staging.load(GuardDbMaintenanceProtocol.Role.B))
+                        assertEquals(row.name, 0, swept!!.filesDeleted)
+                        assertEquals(row.name, 0, swept!!.deleteFailures)
+                    } else {
+                        assertTrue(row.name, !a.exists() && !b.exists())
+                        assertEquals(row.name, 2, swept!!.filesDeleted)
+                    }
+                }
+            } finally {
+                resume.countDown()
+                sweep.join(30_000)
+            }
+        }
     }
 
     @Test fun `Hardened stage consumes only the exact direct LAN replay once`() = testApplication {
@@ -523,7 +609,7 @@ class GuardDbBootstrapRoutesTest {
             setBody("{\"session\":\"$session\",\"overall_budget_ms\":$budget}")
         }
 
-    private fun stageFixture(): StageFixture {
+    private fun stageFixture(stagingDirectory: File = temporary.newFolder("${System.nanoTime()}-staging")): StageFixture {
         val token = "guard-upload-token"
         val pending = PendingUploadStore(newToken = { token }, newDiscardId = { "discard" })
         pending.open()
@@ -532,7 +618,6 @@ class GuardDbBootstrapRoutesTest {
             writeBytes(byteArrayOf(1, 2, 3, 4))
         }
         check(pending.stage(lease, source)?.token == token)
-        val stagingDirectory = temporary.newFolder("${System.nanoTime()}-staging")
         lateinit var fixture: StageFixture
         val staging = GuardDbAppStaging(
             directory = stagingDirectory,

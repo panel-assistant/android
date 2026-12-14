@@ -82,76 +82,80 @@ internal class GuardDbAppStaging(
     private val validateFile: (File) -> Boolean = ::validGuardDbAppFile,
     private val sessionRecordPresent: () -> Boolean = { true },
 ) {
-    @Synchronized
     fun claim(
         role: GuardDbMaintenanceProtocol.Role,
         pendingUploads: PendingUploadStore,
         token: String,
         expected: GuardDbCandidateInspection? = null,
     ): GuardDbMaintenanceProtocol.Candidate? {
-        val temporary = File(directory, guardDbCandidatePendingName(role))
-        val destination = candidateFile(role)
-        var candidate: GuardDbMaintenanceProtocol.Candidate? = null
-        val claimed = pendingUploads.claimAfter(token) { entry ->
-            val source = entry.file
-            try {
-                if (!directory.exists() && !directory.mkdirs()) return@claimAfter false
-                if (!directory.isDirectory || !validateFile(source) || source.length() <= 0L || destination.exists()) {
-                    return@claimAfter false
+        return synchronized(STAGING_LOCK) {
+            val temporary = File(directory, guardDbCandidatePendingName(role))
+            val destination = candidateFile(role)
+            var candidate: GuardDbMaintenanceProtocol.Candidate? = null
+            val claimed = pendingUploads.claimAfter(token) { entry ->
+                val source = entry.file
+                try {
+                    if (!directory.exists() && !directory.mkdirs()) return@claimAfter false
+                    if (!directory.isDirectory || !validateFile(source) || source.length() <= 0L || destination.exists()) {
+                        return@claimAfter false
+                    }
+                    temporary.delete()
+                    if (!copyAndSync(source, temporary)) return@claimAfter false
+                    val inspected = inspect(temporary) ?: return@claimAfter false
+                    if (expected != null && inspected != expected) return@claimAfter false
+                    if (inspected.bytes != temporary.length() || inspected.sha256 != AppInstaller.sha256(temporary)) {
+                        return@claimAfter false
+                    }
+                    if (!atomicMove(temporary, destination)) return@claimAfter false
+                    if (!syncDirectory(directory)) {
+                        destination.delete()
+                        syncDirectory(directory)
+                        return@claimAfter false
+                    }
+                    candidate = inspected.toCandidate(role, destination)
+                    // Destination and its parent entry are durable. From this point the final pending
+                    // claim is represented even if deleting the expendable upload-cache copy fails.
+                    source.delete()
+                    true
+                } catch (_: Exception) {
+                    false
+                } finally {
+                    temporary.delete()
                 }
-                temporary.delete()
-                if (!copyAndSync(source, temporary)) return@claimAfter false
-                val inspected = inspect(temporary) ?: return@claimAfter false
-                if (expected != null && inspected != expected) return@claimAfter false
-                if (inspected.bytes != temporary.length() || inspected.sha256 != AppInstaller.sha256(temporary)) {
-                    return@claimAfter false
-                }
-                if (!atomicMove(temporary, destination)) return@claimAfter false
-                if (!syncDirectory(directory)) {
-                    destination.delete()
-                    syncDirectory(directory)
-                    return@claimAfter false
-                }
-                candidate = inspected.toCandidate(role, destination)
-                // Destination and its parent entry are durable. From this point the final pending
-                // claim is represented even if deleting the expendable upload-cache copy fails.
-                source.delete()
-                true
-            } catch (_: Exception) {
-                false
-            } finally {
-                temporary.delete()
             }
+            return candidate?.takeIf { claimed != null }
         }
-        return candidate?.takeIf { claimed != null }
     }
 
-    @Synchronized
     fun load(role: GuardDbMaintenanceProtocol.Role): GuardDbMaintenanceProtocol.Candidate? {
-        val file = candidateFile(role)
-        if (!validateFile(file)) return null
-        return inspect(file)?.toCandidate(role, file)
+        return synchronized(STAGING_LOCK) {
+            val file = candidateFile(role)
+            if (!validateFile(file)) return null
+            return inspect(file)?.toCandidate(role, file)
+        }
     }
 
-    @Synchronized
     fun clear(role: GuardDbMaintenanceProtocol.Role): Boolean {
-        val candidate = candidateFile(role)
-        if (candidate.exists() && !candidate.delete()) return false
-        File(directory, guardDbCandidatePendingName(role)).delete()
-        return !directory.exists() || syncDirectory(directory)
+        return synchronized(STAGING_LOCK) {
+            val candidate = candidateFile(role)
+            if (candidate.exists() && !candidate.delete()) return false
+            File(directory, guardDbCandidatePendingName(role)).delete()
+            return !directory.exists() || syncDirectory(directory)
+        }
     }
 
     /** Removes the whole pair once its canary is over; refused while a session record references it. */
-    @Synchronized
     fun clear(): Boolean {
-        if (sessionRecordPresent()) return false
-        var cleared = true
-        GuardDbMaintenanceProtocol.Role.values().forEach { role ->
-            val file = candidateFile(role)
-            if (file.exists() && !file.delete()) cleared = false
-            File(directory, guardDbCandidatePendingName(role)).delete()
+        return synchronized(STAGING_LOCK) {
+            if (sessionRecordPresent()) return false
+            var cleared = true
+            GuardDbMaintenanceProtocol.Role.values().forEach { role ->
+                val file = candidateFile(role)
+                if (file.exists() && !file.delete()) cleared = false
+                File(directory, guardDbCandidatePendingName(role)).delete()
+            }
+            return cleared && (!directory.exists() || syncDirectory(directory))
         }
-        return cleared && (!directory.exists() || syncDirectory(directory))
     }
 
     /**
@@ -160,13 +164,33 @@ internal class GuardDbAppStaging(
      * it. No clock is involved. An A that is missing or cannot be hashed, or one equal to the installed
      * APK, proves nothing: a lone B may still be waiting for its A.
      */
-    @Synchronized
-    fun unarmable(installedApk: File): Boolean = runCatching {
-        val a = candidateFile(GuardDbMaintenanceProtocol.Role.A)
-        !sessionRecordPresent() && AppInstaller.sha256(a) != AppInstaller.sha256(installedApk)
-    }.getOrDefault(false)
+    fun unarmable(installedApk: File): Boolean = synchronized(STAGING_LOCK) {
+        runCatching {
+            val a = candidateFile(GuardDbMaintenanceProtocol.Role.A)
+            !sessionRecordPresent() && AppInstaller.sha256(a) != AppInstaller.sha256(installedApk)
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Deletes [file], a member of the staged pair, only while [unarmable] still holds. The verdict and
+     * the delete share the lock every claim and clear takes, in any instance, so a pair that a claim made
+     * armable after a storage sweep judged it is never cut in half. Null when the pair is no longer
+     * unarmable or [file] is not a pair member: the sweep keeps it.
+     */
+    fun deleteIfUnarmable(file: File, installedApk: File): Boolean? = synchronized(STAGING_LOCK) {
+        if (GuardDbMaintenanceProtocol.Role.values().none { candidateFile(it) == file } || !unarmable(installedApk)) {
+            null
+        } else {
+            Files.deleteIfExists(file.toPath())
+        }
+    }
 
     private fun candidateFile(role: GuardDbMaintenanceProtocol.Role): File = File(directory, guardDbCandidateName(role))
+
+    private companion object {
+        /** Process-wide: the routes, the maintenance service and the storage sweep each build an instance. */
+        val STAGING_LOCK = Any()
+    }
 
     private fun GuardDbCandidateInspection.toCandidate(
         role: GuardDbMaintenanceProtocol.Role,

@@ -2,6 +2,7 @@ package io.panelassistant.android.util
 
 import android.content.ContextWrapper
 import io.panelassistant.android.http.PendingUploadStore
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -10,6 +11,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import kotlin.concurrent.thread
 
 class GuardDbAppStagingTest {
     @get:Rule val temporary = TemporaryFolder()
@@ -55,6 +57,38 @@ class GuardDbAppStagingTest {
         assertTrue(source.exists())
         assertNotNull(store.peek("replacement-token"))
         assertTrue(File(directory, "guard-db-candidate-a.apk").readText() == "existing")
+    }
+
+    @Test fun `a sweep's re-check and delete hold off a discard through another staging instance`() {
+        val directory = temporary.newFolder("shared-lock")
+        val installed = temporary.newFile("installed.apk").apply { writeText("installed") }
+        File(directory, "guard-db-candidate-a.apk").writeText("earlier a")
+        val b = File(directory, "guard-db-candidate-b.apk").apply { writeText("b") }
+        // The routes and the storage sweep each build their own instance over the same directory.
+        val routes = GuardDbAppStaging(directory, ::inspection, syncDirectory = { true }, validateFile = { it.isFile })
+        var discard: Thread? = null
+        var discardFinishedDuringCheck: Boolean? = null
+        val sweep = GuardDbAppStaging(
+            directory,
+            inspect = { null },
+            syncDirectory = { true },
+            validateFile = { it.isFile },
+            sessionRecordPresent = {
+                discard = thread { routes.clear(GuardDbMaintenanceProtocol.Role.A) }
+                discard!!.join(500)
+                discardFinishedDuringCheck = !discard!!.isAlive
+                false
+            },
+        )
+
+        try {
+            assertEquals(true, sweep.deleteIfUnarmable(b, installed))
+            assertEquals("a discard ran inside the sweep's check and delete", false, discardFinishedDuringCheck)
+        } finally {
+            discard?.join(10_000)
+        }
+        assertFalse(b.exists())
+        assertFalse(File(directory, "guard-db-candidate-a.apk").exists())
     }
 
     @Test fun `the real staging never clears a pair a sentinel or prepared-arm record references`() {

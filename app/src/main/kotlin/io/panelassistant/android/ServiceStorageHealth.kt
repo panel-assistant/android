@@ -178,9 +178,8 @@ internal class ServiceStorageHealth(
                 android.os.SystemClock.elapsedRealtime(),
             ) ?: return emptyList()
             val sweeper = DisposableFileSweeper(processStart)
-            val pairUnarmable = { guardDbAppStaging(context).unarmable(File(context.applicationInfo.sourceDir)) }
             val files = appOwnedDisposableFileRules(
-                context.cacheDir, context.filesDir, pairUnarmable,
+                context.cacheDir, context.filesDir, guardDbAppStaging(context),
                 installedApk = File(context.applicationInfo.sourceDir),
                 guardDbFileOwned = ::validGuardDbAppFile,
             ).map(sweeper::sweep)
