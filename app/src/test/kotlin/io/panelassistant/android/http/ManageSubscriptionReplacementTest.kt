@@ -20,6 +20,7 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.concurrent.thread
 import org.json.JSONObject
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -108,8 +109,22 @@ class ManageSubscriptionReplacementTest {
         }
     }
 
-    /** Stopping the operations owner ends its subscriptions: an update still queued behind a send never leaves after it. */
-    @Test fun anUpdateQueuedWhenTheOwnerStopsIsNeverSent() {
+    private class EndRow(val name: String, val end: (ManageOperations, CommandOrigin) -> Unit)
+
+    /**
+     * Ending a subscription (the owner stops, or the socket's origin closes) ends what it sends: an update a send
+     * completion has already taken from the queue never leaves once the ending has returned.
+     */
+    @Test fun anUpdateTakenBeforeTheSubscriptionEndsNeverLeavesAfterIt() {
+        val rows = listOf(
+            EndRow("the owner stops") { operations, _ -> operations.stop() },
+            EndRow("the socket closes") { operations, origin -> operations.closeOrigin(origin) },
+        )
+        val failures = rows.mapNotNull { row -> runEndRow(row)?.let { "${row.name}: $it" } }
+        assertTrue(failures.joinToString("\n"), failures.isEmpty())
+    }
+
+    private fun runEndRow(row: EndRow): String? {
         val value = AtomicReference("one")
         val reads = java.util.concurrent.atomic.AtomicInteger()
         val table = ManageTable().apply {
@@ -119,23 +134,49 @@ class ManageSubscriptionReplacementTest {
             }
         }
         val operations = ManageOperations(table, families = mapOf("f" to ManageFamily("f", 10, listOf("f"))))
+        val door = object : ManageDoor {
+            override fun manage(commandId: String, op: String, args: JSONObject, origin: CommandOrigin, blobs: ManageBlobs?, done: (ManageReply) -> Unit) =
+                error("no named operation")
+            override fun submit(command: PanelAssistantCommand, origin: CommandOrigin, done: (PanelAssistantCommandResult) -> Unit) =
+                error("no channel command")
+            override fun subscribe(family: String, origin: CommandOrigin, args: JSONObject, sink: ManageSink) =
+                operations.subscribe(family, origin, args, sink)
+            override fun closeOrigin(origin: CommandOrigin) = operations.closeOrigin(origin)
+            override fun onStopped(action: () -> Unit) = operations.onStopped(action)
+        }
         val sent = CopyOnWriteArrayList<String>()
         val held = AtomicReference<(() -> Unit)?>()
+        val origin = CommandOrigin.peer("192.0.2.5").withConnection("socket-1")
+        val frames = UiFrames(
+            door, origin, CoroutineScope(Dispatchers.Default),
+            sendObservation = { frame, after, _ ->
+                sent += frame.getJSONArray("observations").getJSONObject(0).getJSONObject("value").getString("v")
+                if (!held.compareAndSet(null, after)) after()
+            },
+        ) { _, after -> after() }
         try {
-            operations.subscribe("f", CommandOrigin.peer("192.0.2.5"), JSONObject(), ManageSink { update, _, delivered ->
-                sent += (update as JSONObject).getString("v")
-                if (!held.compareAndSet(null, delivered)) delivered()
-            })
-            assertTrue("the first update was sent", waitFor { sent == listOf("one") })
+            frames.handle(
+                JSONObject().put("kind", "manage").put("command_id", "a").put("op", "subscribe").put("args", JSONObject().put("family", "f")),
+                null,
+            )
+            if (!waitFor { sent == listOf("one") && held.get() != null }) return "the first update never reached the socket: $sent"
             value.set("two")
             val after = reads.get()
             // Two more reads: the change has been read and queued behind the first send.
-            assertTrue("the change was read", waitFor { reads.get() >= after + 2 })
-            operations.stop()
-            held.get()!!.invoke()
+            if (!waitFor { reads.get() >= after + 2 }) return "the change was never read"
+            val lock = ManageOperations::class.java.getDeclaredField("lock").apply { isAccessible = true }.get(operations)
+            val completion = synchronized(lock) {
+                // The socket finishes the first send; its completion takes the queued change, then waits on the owner.
+                val completing = thread { held.get()!!.invoke() }
+                if (!waitFor { completing.state == Thread.State.BLOCKED }) return "the completion never reached delivery"
+                row.end(operations, origin)
+                completing
+            }
+            completion.join(5_000)
             Thread.sleep(200)
-            assertTrue("a stopped owner sent $sent", sent == listOf("one"))
+            return if (sent != listOf("one")) "after the subscription ended the socket sent $sent" else null
         } finally {
+            frames.close()
             operations.stop()
         }
     }

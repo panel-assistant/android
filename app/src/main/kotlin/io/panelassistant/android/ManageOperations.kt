@@ -496,32 +496,32 @@ internal class ManageOperations(
             if (send) deliver(update)
         }
 
-        /** Sends [update] to every live subscriber; the slot frees once each has sent it. A read that finishes after the last close sends nothing. */
+        /**
+         * Sends [update] to every live subscriber; the slot frees once each has sent it. Only a subscription still
+         * registered with a running owner sends: the last close, [closeOrigin] and [stop] unregister it under the same
+         * lock, so nothing leaves after they return, and an update kept back that way frees the slot.
+         */
         private fun deliver(update: Update) {
-            val sinks = synchronized(lock) { handles.map { it.handleSink } }
-            if (sinks.isEmpty()) {
-                synchronized(slot) { outstanding = false; unsent = null }
-                return
-            }
-            val remaining = java.util.concurrent.atomic.AtomicInteger(sinks.size)
-            sinks.forEach { target ->
-                val delivered = java.util.concurrent.atomic.AtomicBoolean(false)
-                target.update(update.value, update.known) {
-                    if (!delivered.compareAndSet(false, true) || remaining.decrementAndGet() > 0) return@update
-                    // Only an ended subscription drops what waits: a worker being replaced by a new subscriber's is
-                    // briefly inactive, and an update kept back then would hold the slot with nothing left to free it.
-                    val next = synchronized(slot) {
-                        unsent.takeIf { !stopped && job.isActive }.also { unsent = null; if (it == null) outstanding = false }
+            val sent = synchronized(lock) {
+                val registered = job.isActive && subscriptions[origin.subscriptionOwner]?.get(definition.name) === this
+                val sinks = if (registered) handles.map { it.handleSink } else emptyList()
+                val remaining = java.util.concurrent.atomic.AtomicInteger(sinks.size)
+                sinks.forEach { target ->
+                    val delivered = java.util.concurrent.atomic.AtomicBoolean(false)
+                    target.update(update.value, update.known) {
+                        if (!delivered.compareAndSet(false, true) || remaining.decrementAndGet() > 0) return@update
+                        // Delivered whatever the reader's state: one being replaced is briefly inactive, and an update
+                        // kept back then would hold the slot with nothing left to free it.
+                        val next = synchronized(slot) { unsent.also { unsent = null; if (it == null) outstanding = false } }
+                        if (next != null) deliver(next)
                     }
-                    if (next != null) deliver(next)
                 }
+                sinks.isNotEmpty()
             }
+            if (!sent) synchronized(slot) { outstanding = false; unsent = null }
         }
 
-        @Volatile private var stopped = false
-
         fun stop() {
-            stopped = true
             worker?.cancel()
         }
 
