@@ -1,6 +1,6 @@
 schema: 2
 id: smt1019
-version: 3.0.3
+version: 3.0.4
 display_name: ZHICAI SMT1019
 soc_class: rk3576
 soc:
@@ -23,6 +23,7 @@ metadata:
     - ZX-SMT1019-R157-V1.0A stock firmware (GitHub #8)
     - ZX-SMT1019-R157-V2.0 supplier userdebug firmware (GitHub #106)
   limitations:
+    - The two relay outputs on /dev/gpio_control are not supported by this profile.
     - Stock firmware has no su; RGB LED control needs a separately installed root helper.
 requires:
   min_core_version: 0.9.5-rc1

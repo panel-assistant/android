@@ -1,0 +1,84 @@
+schema: 2
+id: shelly-wall-display-x1
+version: 1.0.0
+display_name: Shelly Wall Display X1
+soc_class: Unconfirmed
+metadata:
+  author: ha-paneld maintainers
+  source: https://panel-assistant.io/go/docs?page=hardware/shelly-wall-display
+  license: Apache-2.0
+  maturity: experimental
+  limitations:
+    - Hardware facts are derived from Shelly Wall Display X1 (Stargate, SAWD-0A1XX10EU1) firmware analysis and still need live-hardware confirmation.
+    - One on-board relay is offered directly via /sys/devices/platform/leds/red_enable (falling back to /sys/class/strelay/relay1) only when the app can read and write the node without privilege; relay terminals are inert on USB power.
+    - The X1 carries no proximity sensor.
+    - Screen-off uses brightness-zero on the legacy Android 7.0 firmware line; Android 7.0 WebView updates cap at Chromium 119.
+requires:
+  min_core_version: 1.0.0
+  drivers:
+    - screen.brightness-zero
+    - relay.sysfs
+    - sensor.android
+match:
+  priority: 980
+  fallback: false
+  any:
+    - priority: 980
+      all:
+        - field: model
+          op: equals
+          values:
+            - stargate
+    - priority: 980
+      all:
+        - field: device
+          op: equals
+          values:
+            - stargate
+    - priority: 980
+      all:
+        - field: model
+          op: starts_with
+          values:
+            - sawd-0a1xx10eu1
+    - priority: 980
+      all:
+        - field: device
+          op: starts_with
+          values:
+            - sawd-0a1xx10eu1
+platform:
+  su_form: none
+  app_can_su: false
+  has_recents: true
+  has_native_navbar: false
+  launcher:
+    vendor_home_packages:
+      - cloud.shelly.stargate
+hardware:
+  led:
+    mechanism: none
+    transfer: identity
+  screen_off: brightness-zero
+  has_button_backlight: false
+  relay_base: /sys/devices/platform/leds
+  relay_base_fallbacks:
+    - /sys/class/strelay
+  relay_count: 1
+sensors:
+  light_technology: Ambient light
+  cht8305: false
+  room_temp_offset_c: 0.0
+identity:
+  manufacturer: Shelly
+  model: Wall Display X1
+  model_label_strategy: display-name
+input:
+  evdev_buttons: []
+cpu: {}
+display: {}
+provisioning:
+  software: {}
+  display: {}
+  packages: []
+  recipes: []

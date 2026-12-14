@@ -1,0 +1,93 @@
+schema: 2
+id: shelly-wall-display-u1
+version: 1.0.0
+display_name: Shelly Wall Display U1
+soc_class: Unconfirmed
+metadata:
+  author: ha-paneld maintainers
+  source: https://panel-assistant.io/go/docs?page=hardware/shelly-wall-display
+  license: Apache-2.0
+  maturity: experimental
+  limitations:
+    - Hardware facts are derived from Shelly Wall Display U1 (Maverick, SAWD-4A1XE10US0) firmware analysis and still need live-hardware confirmation.
+    - The two on-board relays at /sys/class/strelay (relay1 and relay2) are offered only when the app can read and write their nodes without privilege; relay terminals are inert on USB power.
+    - Proximity uses inverted Android HAL binary polarity (1 = near, 0 = clear); bypassed automatically if STK raw sysfs is readable.
+    - Screen and Stargate service routes follow the shared modern Shelly firmware behavior; runtime checks determine availability.
+requires:
+  min_core_version: 1.0.0
+  drivers:
+    - relay.sysfs
+    - screen.vendor-rpc
+    - sensor.android
+match:
+  priority: 980
+  fallback: false
+  any:
+    - priority: 980
+      all:
+        - field: model
+          op: equals
+          values:
+            - maverick
+    - priority: 980
+      all:
+        - field: device
+          op: equals
+          values:
+            - maverick
+    - priority: 980
+      all:
+        - field: model
+          op: starts_with
+          values:
+            - sawd-4a1xe10us0
+    - priority: 980
+      all:
+        - field: device
+          op: starts_with
+          values:
+            - sawd-4a1xe10us0
+platform:
+  su_form: none
+  app_can_su: false
+  has_recents: false
+  has_native_navbar: false
+  launcher:
+    vendor_home_packages:
+      - cloud.shelly.stargate
+    vendor_service:
+      activity: cloud.shelly.stargate/.activities.MainActivity
+      port: 8021
+hardware:
+  relay_base: /sys/class/strelay
+  relay_count: 2
+  led:
+    mechanism: none
+    transfer: identity
+  screen_off: vendor-rpc
+  has_button_backlight: false
+sensors:
+  proximity_technology: Infrared
+  proximity_calibration:
+    format_version: 2
+    revision: 1
+    mode: binary
+    clear_raw: 0.0
+    near_raw: 1.0
+    verification: Shelly Wall Display U1 (Maverick) inverted Android HAL binary proximity (1 = near, 0 = clear).
+  light_technology: Ambient light
+  cht8305: false
+  room_temp_offset_c: 0.0
+identity:
+  manufacturer: Shelly
+  model: Wall Display U1
+  model_label_strategy: display-name
+input:
+  evdev_buttons: []
+cpu: {}
+display: {}
+provisioning:
+  software: {}
+  display: {}
+  packages: []
+  recipes: []

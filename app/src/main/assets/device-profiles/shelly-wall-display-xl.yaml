@@ -1,6 +1,6 @@
 schema: 2
 id: shelly-wall-display-xl
-version: 1.0.0
+version: 1.0.1
 display_name: Shelly Wall Display XL
 soc_class: Unconfirmed
 metadata:
@@ -10,10 +10,11 @@ metadata:
   maturity: experimental
   limitations:
     - Named button and proximity inputs are based on XL Linux input captures. Android accessibility delivery on the XL still needs live-hardware confirmation.
-    - Proximity uses gpio_keys F5 near and F6 far pulses. The polarity is inferred from the reported captures; calibrate on the panel before using proximity actions.
+    - The on-board relay uses inverted polarity and is not offered by this profile.
+    - Proximity uses normal polarity via gpio_keys F5 near and F6 far pulses (mapped to 1 = near, 0 = clear by the Android key router); calibrate on the panel before using proximity wake.
     - Screen and Stargate service routes follow the shared modern Shelly firmware behavior; runtime checks determine availability.
 requires:
-  min_core_version: 0.9.5-rc1
+  min_core_version: 1.0.0
   drivers:
     - screen.vendor-rpc
     - sensor.android
@@ -32,6 +33,16 @@ match:
         - field: device
           op: equals
           values: [blake]
+    - priority: 980
+      all:
+        - field: model
+          op: starts_with
+          values: [sawd-3a1xe10eu2]
+    - priority: 980
+      all:
+        - field: device
+          op: starts_with
+          values: [sawd-3a1xe10eu2]
 platform:
   # The application UID is sandboxed; privileged operations use the helper route.
   su_form: none
@@ -59,6 +70,14 @@ hardware:
   screen_off: vendor-rpc
   has_button_backlight: false
 sensors:
+  proximity_technology: Infrared
+  proximity_calibration:
+    format_version: 2
+    revision: 1
+    mode: binary
+    clear_raw: 0.0
+    near_raw: 1.0
+    verification: Shelly Wall Display XL (Blake) normal proximity via gpio_keys (F5 near -> 1, F6 far -> 0).
   light_technology: Ambient light
   cht8305: false
   room_temp_offset_c: 0.0

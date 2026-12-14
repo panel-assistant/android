@@ -328,20 +328,58 @@ class BundledProfileParityTest {
         }
     }
 
+    @Test fun shellyRelayAndProximityDefaultsRespectThePhysicalModel() {
+        for ((sku, relays) in mapOf("x1" to 1, "x2" to 1, "x1i" to 2, "x2i" to 2, "u1" to 2, "xl" to null, "d1" to null)) {
+            val model = bundledById.getValue("shelly-wall-display-$sku")
+            assertEquals(sku, relays, model.profile().relayCount)
+            val calibration = model.document.sensors.proximityCalibration
+            when (sku) {
+                "x1" -> assertNull(calibration)
+                "x2" -> assertEquals(0f, requireNotNull(calibration).nearRaw, 0f)
+                else -> assertEquals(1f, requireNotNull(calibration).nearRaw, 0f)
+            }
+        }
+    }
+
+    @Test fun boardSpecificProfilesExposeOnlySupportedRoutes() {
+        val sunworld = bundledById.getValue("sunworld-p76s01")
+        assertEquals("daemon-blpower", sunworld.document.hardware.screenOff)
+        assertFalse(sunworld.profile().appCanSu)
+        assertEquals("Time-of-Flight (VI5300)", bundledById.getValue("tpa10").document.sensors.proximityTechnology)
+        for (id in listOf("smt1019", "zx-smt156", "sunworld-p76s01")) {
+            val profile = bundledById.getValue(id).profile()
+            assertNull(profile.relayBase)
+            assertTrue(profile.relayGpioControl.isEmpty())
+        }
+    }
+
     @Test fun bundledProfilesUsingNewSchemaFieldsRequireTheRc1Core() {
         val featureBearing = bundled.filter {
             it.document.soc != null || it.document.metadata.links.isNotEmpty()
         }
 
         assertEquals(
-            EXPECTED_BUNDLED_IDS - setOf("generic", "meta-portal", "meta-portal-10-gen2", "shelly-wall-display", "shelly-wall-display-v2", "shelly-wall-display-xl"),
+            EXPECTED_BUNDLED_IDS - setOf(
+                "generic",
+                "meta-portal",
+                "meta-portal-10-gen2",
+                "shelly-wall-display",
+                "shelly-wall-display-d1",
+                "shelly-wall-display-u1",
+                "shelly-wall-display-v2",
+                "shelly-wall-display-x1",
+                "shelly-wall-display-x1i",
+                "shelly-wall-display-x2",
+                "shelly-wall-display-xl",
+            ),
             featureBearing.map { it.document.id }.toSet(),
         )
         featureBearing.forEach { source ->
             assertEquals(
                 "${source.document.id} uses schema fields introduced in rc1",
                 when {
-                    source.document.logging.knownNoise.isNotEmpty() || source.document.hardware.relayCount != null -> "1.0.0"
+                    source.document.logging.knownNoise.isNotEmpty() || source.document.hardware.relayCount != null ||
+                        source.document.match.any.any { group -> group.all.any { it.field == ProfileFact.BUILD_DISPLAY } } -> "1.0.0"
                     source.document.platform.vendorMdns.isNotEmpty() -> "1.0.0-preview1"
                     source.document.display.geometry.isEmpty() -> "0.9.5-rc1"
                     else -> "0.9.8-rc2"
@@ -895,6 +933,17 @@ class BundledProfileParityTest {
      * SoC aliases without consulting a second compiled detector.
      */
     private fun resolutionMatrix(): List<ResolutionFixture> = listOf(
+        ResolutionFixture(
+            "Sunworld P76S01 V0.02 build display",
+            DeviceFacts("rk3576s_u", "rk3576s_u", "1.0.0", "P76S01-A14-55P-MIPI-720x1280-20260722-V0.02"),
+            "sunworld-p76s01",
+        ),
+        ResolutionFixture(
+            "generic RK3576S without P76S01 build display stays generic",
+            DeviceFacts("rk3576s_u", "rk3576s_u", "1.0.0", "rk3576s_u-userdebug 14 UQ1A.240205.004.B1"),
+            "generic",
+        ),
+        ResolutionFixture("S9 near miss", DeviceFacts("unknown", "unknown", "s90_android_1"), "generic"),
         ResolutionFixture("reference model", DeviceFacts("PX30_EVB", "px30", ""), "nspanel-pro"),
         ResolutionFixture("second-generation reference device", DeviceFacts("", "rk3326-s", ""), "nspanel-pro"),
         ResolutionFixture("firmware identity", DeviceFacts("unknown", "unknown", "NSPanel120P_3.7.1"), "nspanel-pro"),
@@ -902,23 +951,28 @@ class BundledProfileParityTest {
         ResolutionFixture("exact device", DeviceFacts("unrelated", "tpa10", ""), "tpa10"),
         ResolutionFixture("exact rk3566 device", DeviceFacts("unrelated", "rk3566_t", ""), "zx-smt156"),
         ResolutionFixture("XL display codename", DeviceFacts("blake", "", ""), "shelly-wall-display-xl"),
-        ResolutionFixture("modern display sku", DeviceFacts("rk3326", "SAWD-5A1XX10EU0", ""), "shelly-wall-display-v2"),
+        ResolutionFixture("modern display sku fallback", DeviceFacts("rk3326", "SAWD-5X00000000", ""), "shelly-wall-display-v2"),
+        ResolutionFixture("X2i display sku", DeviceFacts("rk3326", "SAWD-5A1XX10EU0", ""), "shelly-wall-display-x2i"),
         ResolutionFixture("X2i as the bench unit reports itself", DeviceFacts("Jenna", "Jenna", "shelly_x2_1.0.0"), "shelly-wall-display-x2i"),
-        ResolutionFixture("legacy display codename", DeviceFacts("stargate", "", ""), "shelly-wall-display"),
+        ResolutionFixture("X1 display codename", DeviceFacts("stargate", "", ""), "shelly-wall-display-x1"),
+        ResolutionFixture("X2 display codename", DeviceFacts("pegasus", "", ""), "shelly-wall-display-x2"),
+        ResolutionFixture("X1i display codename", DeviceFacts("cally", "", ""), "shelly-wall-display-x1i"),
+        ResolutionFixture("U1 display codename", DeviceFacts("maverick", "", ""), "shelly-wall-display-u1"),
+        ResolutionFixture("D1 display codename", DeviceFacts("dayna", "", ""), "shelly-wall-display-d1"),
         ResolutionFixture("legacy display chipset", DeviceFacts("", "k400_mt6580", ""), "shelly-wall-display"),
         ResolutionFixture("sandboxed ioctl device", DeviceFacts("rk3576_u", "wf2489t", ""), "smt1019"),
         ResolutionFixture("ioctl device", DeviceFacts("rk3576_u", "wf1589t", ""), "wf1589t"),
         ResolutionFixture("vendor firmware", DeviceFacts("foo", "bar", "s9_android_1.1.0"), "s9e"),
         ResolutionFixture("Portal 10 inch second generation", DeviceFacts("portal", "omni", ""), "meta-portal-10-gen2"),
         ResolutionFixture("Portal 1st gen", DeviceFacts("portal", "aloha", ""), "meta-portal"),
-        ResolutionFixture("Portal Go", DeviceFacts("portal go", "terry", ""), "meta-portal"),
-        ResolutionFixture("Portal+ 2nd gen", DeviceFacts("portal+", "cipher", ""), "meta-portal"),
         ResolutionFixture("Portal Mini", DeviceFacts("portal mini", "omni", ""), "meta-portal"),
         ResolutionFixture("Portal+ 1st gen", DeviceFacts("portal+", "aloha", ""), "meta-portal"),
         ResolutionFixture("Portal TV has no screen", DeviceFacts("portaltv", "ripley", ""), "generic"),
         ResolutionFixture("Portal codename under another model name stays in the family", DeviceFacts("unrelated", "omni", ""), "meta-portal"),
         ResolutionFixture("Portal model name on another device", DeviceFacts("portal", "unrelated", ""), "generic"),
         ResolutionFixture("unknown fallback", DeviceFacts("mysterypanel", "unknowndev", ""), "generic"),
+        ResolutionFixture("Portal Go", DeviceFacts("portal go", "terry", ""), "meta-portal"),
+        ResolutionFixture("Portal+ 2nd gen", DeviceFacts("portal+", "cipher", ""), "meta-portal"),
         ResolutionFixture("collision: exact codename over broad reference SoC", DeviceFacts("PX30_EVB", "Jenna", ""), "shelly-wall-display-x2i"),
         ResolutionFixture("collision: exact device over vendor firmware", DeviceFacts("tpa10", "tpa10", "s9_android_1.1.0"), "tpa10"),
         ResolutionFixture("collision: exact device over broad rk3576 model", DeviceFacts("rk3576_u", "wf2489t", "s9_android_1.1.0"), "smt1019"),
@@ -1074,11 +1128,17 @@ class BundledProfileParityTest {
             "nspanel-pro",
             "nspanel-pro-gen2",
             "s9e",
+            "shelly-wall-display-d1",
+            "shelly-wall-display-u1",
             "shelly-wall-display-v2",
+            "shelly-wall-display-x1",
+            "shelly-wall-display-x1i",
+            "shelly-wall-display-x2",
             "shelly-wall-display-xl",
             "shelly-wall-display-x2i",
             "shelly-wall-display",
             "smt1019",
+            "sunworld-p76s01",
             "tpa10",
             "wf1589t",
             "zx-smt156",
@@ -1088,17 +1148,23 @@ class BundledProfileParityTest {
             "generic.yaml" to "16088624128aa375bc28fb747e535f93aa43c65881b5041a6fedc3ce4de056d2",
             "meta-portal.yaml" to "f71937a12aa98e0dc16b06b4f758e5872b4bbb4cf3441787729bb09023f55fbe",
             "meta-portal-10-gen2.yaml" to "cbc958e3e545af6c395e3fe7f3539962fcb5e04acec7dc963947db62f601ad8d",
-            "nspanel-pro.yaml" to "5d0e85fd3ae5190f6ad1c570d42401d8858431fd0b23556cd28eee476e45b43b",
-            "nspanel-pro-gen2.yaml" to "f9017c593d6edbdb18e8444ace5defb0d6fb6a785f8b90e509b1b756b7db02d6",
-            "s9e.yaml" to "d3f82fdeb52e73bb891121d1589a31d2ff8b60ea35bbbd78b3799dd720cc6da2",
+            "nspanel-pro.yaml" to "08c2628c3a472a9b74039f5d4999d35e352a360bb24442dc69a08769a6a512bb",
+            "nspanel-pro-gen2.yaml" to "85499c5ca4cf82f0d4dcce037709447f7e64c3222ddc1e0feb7c7949a6b1d570",
+            "s9e.yaml" to "0d68efa10fcf69f5ba8c5acadee6de9f0316e5512d592628b44f520f79c86c19",
+            "shelly-wall-display-d1.yaml" to "6a730b3d7c5300843a79ecb7a02835075d9dea7cee5c7a79abd979afd882f74a",
+            "shelly-wall-display-u1.yaml" to "d4c5d55af210498db94c3629805489ea44154d0f154afb8959752b8ebd365bcc",
             "shelly-wall-display-v2.yaml" to "68520dc16295d169039c61f02df9aa38a39c28f47da6cefe7cb01b9d3caa117b",
-            "shelly-wall-display-xl.yaml" to "1474a50218cfde7715f0f41ddd2d294bf3f362a655b3e28ab13ba41ccf61e984",
-            "shelly-wall-display-x2i.yaml" to "ebc46cdc5ead1d359b18d76cd75a310410c3330edb9874fd1ece2390ec1872a8",
+            "shelly-wall-display-x1.yaml" to "60b6b91768673381227e132024cdf951aa8936ce86c1a8b5e169e9e4712bc796",
+            "shelly-wall-display-x1i.yaml" to "04755d2998c7e6812b7b9d0e6ee3f47ef2cdf06080d0c5c2d41800c4547375d4",
+            "shelly-wall-display-x2.yaml" to "5952ce1693cfc849345702d7a634349ec819496bdf561bb49a788a2a2a89acaa",
+            "shelly-wall-display-xl.yaml" to "c05bdc0c8f1e514c9d3f1cbb05cfcf913e5f502baa144795fe481e835dabbfab",
+            "shelly-wall-display-x2i.yaml" to "67170165bd4f0b649fac4d1077faebd0df06d5b8257cce384f535b48e307bb5b",
             "shelly-wall-display.yaml" to "4f62e60118998296bb82f3c723b5bd561f1ea3e957d508e2757c03bb9ff14963",
-            "smt1019.yaml" to "ccf23e819f3e5eea79a5f7efab3bfd38331cedfd40b6185f3ced915b4ac845a1",
-            "tpa10.yaml" to "0d7fabc9fff76e7949c4575aec7b75a6e73facf44ac98af928c2ff06280c4d75",
+            "sunworld-p76s01.yaml" to "b4f58aea9daf2632b6dfcd62a1722b3f15c02cc87e4b1ed1b5e6ec312af48829",
+            "smt1019.yaml" to "dc742c9e795fc210273967a3e9f33b2790738ca3579cf61d98b40b8e763c8ae6",
+            "tpa10.yaml" to "ac05496db58ebd4a69676060ad31b0788bd97d7514303c437ec16c11934cf1d6",
             "wf1589t.yaml" to "d899f9fce75bcd5dc55f10a546896a0164642ba3e4b93aec0300bbb217bfd0a2",
-            "zx-smt156.yaml" to "8c5fe65c26eaefb964899dfaf596adf6df485285a94ce0eeecd65b2d833a389e",
+            "zx-smt156.yaml" to "2615292793c990371f35f2a0138ef0f034368851b375abb5f563fe9b9696f419",
             "zx-smt97.yaml" to "376d9fcde08908daf0d7d7f52c4f0cf279ca08247e2fa619d6b69c4d02482eee",
         )
         val EXPECTED_UNOFFICIAL_IDS = setOf(
@@ -1130,8 +1196,18 @@ class BundledProfileParityTest {
 
         /** Branch-level collisions belong here; matrix-level cross-profile collisions are pinned above. */
         val BRANCH_WITNESS_COLLISIONS: Map<BranchWitnessKey, String> = mapOf(
+            BranchWitnessKey("shelly-wall-display", 0, 0, "stargate") to "shelly-wall-display-x1",
+            BranchWitnessKey("shelly-wall-display", 0, 0, "pegasus") to "shelly-wall-display-x2",
+            BranchWitnessKey("shelly-wall-display", 1, 0, "stargate") to "shelly-wall-display-x1",
+            BranchWitnessKey("shelly-wall-display", 1, 0, "pegasus") to "shelly-wall-display-x2",
             BranchWitnessKey("shelly-wall-display-v2", 0, 0, "blake") to "shelly-wall-display-xl",
+            BranchWitnessKey("shelly-wall-display-v2", 0, 0, "cally") to "shelly-wall-display-x1i",
+            BranchWitnessKey("shelly-wall-display-v2", 0, 0, "maverick") to "shelly-wall-display-u1",
+            BranchWitnessKey("shelly-wall-display-v2", 0, 0, "dayna") to "shelly-wall-display-d1",
             BranchWitnessKey("shelly-wall-display-v2", 1, 0, "blake") to "shelly-wall-display-xl",
+            BranchWitnessKey("shelly-wall-display-v2", 1, 0, "cally") to "shelly-wall-display-x1i",
+            BranchWitnessKey("shelly-wall-display-v2", 1, 0, "maverick") to "shelly-wall-display-u1",
+            BranchWitnessKey("shelly-wall-display-v2", 1, 0, "dayna") to "shelly-wall-display-d1",
         )
     }
 }

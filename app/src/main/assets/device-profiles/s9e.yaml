@@ -1,6 +1,6 @@
 schema: 2
 id: s9e
-version: 2.2.0
+version: 2.2.1
 display_name: Smatek S9E
 soc_class: rk3566
 soc:
@@ -64,7 +64,7 @@ match:
         - field: product_version
           op: starts_with
           values:
-            - s9
+            - s9_android_
 platform:
   # Normal-app su access is reported working by an owner on S9_Android_1.1.0.
   su_form: android

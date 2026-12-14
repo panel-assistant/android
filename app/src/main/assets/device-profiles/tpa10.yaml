@@ -1,6 +1,6 @@
 schema: 2
 id: tpa10
-version: 2.0.5
+version: 2.0.6
 display_name: Tuya TPA10
 soc_class: rk3566
 soc:
@@ -23,6 +23,7 @@ metadata:
     - TPA10 stock firmware (2026-06)
   limitations:
     - The CHT8305 baseline temperature offset is not yet characterised.
+    - Stock firmware sets /proc/sys/net/ipv4/icmp_echo_ignore_all=1 at boot, so the panel ignores ICMP ping by default even while reachable on the network.
 requires:
   min_core_version: 0.9.5-rc1
   drivers:
@@ -72,8 +73,12 @@ hardware:
   microphone: true
   has_button_backlight: true
   touch_click_gain: 0.12
+  # KC_CTL1/KC_CTL2 are exported as sysfs GPIOs on some builds, but no wired relay load is established
+  # on the base SKU (ro.tuya.rom.relayswitch is commented out), so they are intentionally omitted.
 sensors:
-  proximity_technology: Time-of-Flight
+  # Evisionics VI5300 ToF (VI5300_Firmware_R03_V5.9.bin), exposed by the kernel through Android
+  # SensorManager (TYPE_PROXIMITY); keep sensor.android rather than sensors.vi530x (/dev/vi530x).
+  proximity_technology: Time-of-Flight (VI5300)
   light_technology: Ambient light
   cht8305: true
   room_temp_offset_c: 0.0

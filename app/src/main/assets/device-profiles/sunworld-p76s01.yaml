@@ -1,0 +1,130 @@
+schema: 2
+id: sunworld-p76s01
+version: 1.0.0
+display_name: Sunworld P76S01
+soc_class: rk3576
+soc:
+  model: Rockchip RK3576S
+  introduced_year: 2024
+  cpu_cores:
+    - architecture: Arm Cortex-A72
+      count: 4
+    - architecture: Arm Cortex-A53
+      count: 4
+metadata:
+  author: ha-paneld maintainers
+  source: https://github.com/panel-assistant/android/issues/129
+  links:
+    - label: P76S01 board
+      url: https://www.aiportpi.com/yc-p76S01.html
+    - label: SoC details
+      url: https://www.rock-chips.com/a/en/products/RK35_Series/2024/1212/2033.html
+  license: Apache-2.0
+  maturity: experimental
+  tested_firmware: []
+  limitations:
+    - >-
+      Written from the V0.02 firmware image (P76S01-A14-55P-MIPI-720x1280-20260722-V0.02) and the
+      YC-P76S01 board manual. Live-panel confirmation of screen-off, sensors, audio and optional
+      peripherals is still owed.
+    - >-
+      Matches only on the board-specific ro.build.display.id prefix P76S01- (Build.DISPLAY). The
+      generic Rockchip ro.product.system.* properties are not matched because live ro.product.*
+      values remain unconfirmed across OEM enclosures and must not catch SMT1019 or generic RK3576
+      boards.
+    - >-
+      Stock V0.02 proves userdebug shell root (/system/xbin/su), not app-UID su. Screen-off uses
+      daemon-blpower so helper diagnostics remain active and Repair never promises inaccessible
+      app-su steps; ScreenController still falls through daemon -> su -> brightness-zero at runtime.
+    - >-
+      Relays, RS-485/RS-232/KNX expansion UARTs (/dev/ttyS1, /dev/ttyS6, /dev/ttyS9) and the
+      GPIO0_D3 motion input are optional daughterboards with no protocol or Linux GPIO/input probe
+      contract in the board spec; none is declared fixed, and daughterboard drivers await live
+      characterization.
+    - >-
+      EM3071x ambient light settles absent if Android SensorManager refuses activation. AHT20
+      temperature and humidity are exposed whenever SensorManager lists the sensors and publish once
+      readings arrive; an unpopulated DTS stub that refuses listener registration still appears
+      present with no value yet rather than settling absent.
+    - >-
+      The GC2145 camera is skipped in this profile (left undeclared so Android runtime enumeration
+      decides) because enclosures vary and no bezel lens offset is measured.
+    - >-
+      Pure 64-bit arm64-v8a userspace only (abilist32 is empty); 32-bit APKs cannot install.
+      System WebView is whitelisted to com.google.android.webview only.
+    - >-
+      The mainboard sysfs LED nodes (/sys/class/leds/{net-green,net-red,led_r,led_g,led_b}) are not
+      wired to the app LED controller yet; LED control stays disabled until verified on live
+      hardware.
+requires:
+  # build_display matching arrives in 1.0.5; an older core refuses the profile as an unknown field.
+  # (Debug builds report 1.0.0.)
+  min_core_version: 1.0.0
+  drivers:
+    - screen.daemon-blpower
+    - sensor.android
+match:
+  # ro.product.system.{device,model} use generic Rockchip RK3576S defaults and live ro.product.*
+  # overrides remain unconfirmed across OEM enclosures. Rest automatic matching solely on the
+  # board-specific ro.build.display.id prefix (P76S01-*) observed in V0.02, at priority 960 so it
+  # outranks broad RK3576 model fallbacks (900) without catching SMT1019 or generic RK3576 boards.
+  priority: 500
+  fallback: false
+  any:
+    - priority: 960
+      all:
+        - field: build_display
+          op: starts_with
+          values:
+            - p76s01-
+platform:
+  # Stock V0.02 proves userdebug shell root (/system/xbin/su), not app-UID su; follow the helper
+  # posture used by RK3576 profiles so helper diagnostics stay visible and Repair never promises
+  # inaccessible app-su steps. Runtime probes remain decisive.
+  su_form: none
+  app_can_su: false
+  has_recents: true
+hardware:
+  led:
+    mechanism: none
+    transfer: identity
+  # Kernel enables Linux pwm-backlight (bl_power=4 for true dark screen while Android stays
+  # interactive). The helper drives bl_power; ScreenController falls through daemon -> su ->
+  # brightness-zero at runtime, so helper-less rooted builds can still use direct su and unrooted
+  # builds degrade to brightness-zero.
+  screen_off: daemon-blpower
+  has_button_backlight: false
+sensors:
+  # EM3071x ambient light and proximity (i2c@2aca0000) and AHT20 temperature/humidity are probed
+  # through Android SensorManager where exposed (cht8305: false keeps SensorManager climate active
+  # and never assumes a CHT8305 helper layout). Optional GPIO0_D3 motion input is never declared
+  # fixed.
+  proximity_technology: Infrared
+  light_technology: Ambient light
+  cht8305: false
+  room_temp_offset_c: 0.0
+identity:
+  manufacturer: Sunworld
+  model: P76S01
+  model_label_strategy: display-name
+input:
+  evdev_buttons: []
+cpu:
+  governors:
+    Performance: performance
+    Efficiency: powersave
+    Auto: schedutil
+display:
+  geometry:
+    - variant: 55P
+      width_px: 720
+      height_px: 1280
+      active_diagonal_in: 5.5
+      factory_base_dpi: 240
+      evidence: specification
+      evidence_note: Sunworld P76S01 5.5-inch 720x1280 MIPI-DSI firmware specification (ro.sf.lcd_density=240).
+provisioning:
+  software: {}
+  display: {}
+  packages: []
+  recipes: []

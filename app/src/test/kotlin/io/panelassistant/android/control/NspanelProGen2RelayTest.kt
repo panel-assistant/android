@@ -15,8 +15,10 @@ import io.panelassistant.android.device.profile.ResolvedProfile
 import io.panelassistant.android.device.profile.RuntimeProfileRegistry
 import io.panelassistant.android.testsupport.scratchDirectory
 import io.panelassistant.android.util.ZigbeeReadFixture
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -69,6 +71,136 @@ class NspanelProGen2RelayTest {
             assertEquals(1, root.ran.size)
             assertTrue(root.ran.single(), root.ran.single().contains("/sys/class/st_relay/relay2"))
         }
+    }
+
+    @Test fun gen2DirectWritableStRelayWorksOfflineAndPreservesModeAndCap() {
+        val sysfs = scratchDirectory("gen2-direct-rw").toFile()
+        try {
+            val stRelay = File(sysfs, "st_relay").apply { mkdirs() }
+            val relay1 = File(stRelay, "relay1").apply { writeText("0\n") }
+            val relay2 = File(stRelay, "relay2").apply { writeText("1\n") }
+            // Sparse or non-binary nodes above relay_count and power-on mode must neither block nor be modified.
+            val relay4 = File(stRelay, "relay4").apply { writeText("invalid\n") }
+            val mode = File(stRelay, "mode").apply { writeText("2,0\n") }
+            val resolved = resolve(GEN2)
+            assertEquals("nspanel-pro-gen2", resolved.profile.id)
+            val root = FakeRootShell(available = false)
+            val helper = fourNodeHelper().apply { missing = true }
+            val relay = RelayController(
+                profile = resolved.profile,
+                root = root,
+                daemon = helper.client,
+                relayFile = { path -> File(sysfs, path.removePrefix("/sys/class/")) },
+            )
+            assertEquals(2, relay.count())
+            assertEquals(false, relay.read(1))
+            assertEquals(true, relay.read(2))
+            assertNull(relay.read(3))
+            assertTrue(relay.set(1, true))
+            assertEquals("1", relay1.readText())
+            assertFalse(relay.set(3, true))
+            assertFalse(relay.set(4, true))
+            assertEquals("invalid\n", relay4.readText())
+            assertEquals("2,0\n", mode.readText())
+            assertTrue(root.ran.isEmpty())
+            assertEquals(0, root.availabilityChecks)
+            assertTrue(helper.bytes.isEmpty())
+        } finally {
+            sysfs.deleteRecursively()
+        }
+    }
+
+    @Test fun gen2ReadableOnlyStRelayWithoutHelperReadsDirectlyAndWritesViaSu() {
+        val sysfs = scratchDirectory("gen2-read-su").toFile()
+        try {
+            val stRelay = File(sysfs, "st_relay").apply { mkdirs() }
+            File(stRelay, "relay1").writeText("1\n")
+            File(stRelay, "relay2").writeText("0\n")
+            // A sparse node strictly above relay_count (relay4 without relay3) must not suppress relay1..2.
+            val relay4 = File(stRelay, "relay4").apply { writeText("0\n") }
+            val mode = File(stRelay, "mode").apply { writeText("2,2\n") }
+            val resolved = resolve(GEN2)
+            assertEquals("nspanel-pro-gen2", resolved.profile.id)
+            assertTrue(resolved.profile.appCanSu)
+            val root = FakeRootShell()
+            val helper = fourNodeHelper().apply { missing = true }
+            val relay = RelayController(
+                profile = resolved.profile,
+                root = root,
+                daemon = helper.client,
+                relayFile = { path ->
+                    object : File(sysfs, path.removePrefix("/sys/class/")) {
+                        override fun canWrite() = false
+                    }
+                },
+            )
+            assertEquals(2, relay.count())
+            assertEquals(true, relay.read(1))
+            assertEquals(false, relay.read(2))
+            // Passive discovery and state reads must never spawn su.
+            assertTrue(root.ran.isEmpty())
+            assertTrue(root.outputRan.isEmpty())
+            assertEquals(0, root.availabilityChecks)
+            assertTrue(relay.set(2, true))
+            assertEquals(listOf("printf '%s' '1' > /sys/class/st_relay/relay2"), root.ran)
+            assertFalse(relay.set(3, true))
+            assertFalse(relay.set(4, true))
+            assertEquals(1, root.ran.size)
+            assertEquals("0\n", relay4.readText())
+            assertEquals("2,2\n", mode.readText())
+        } finally {
+            sysfs.deleteRecursively()
+        }
+    }
+
+    @Test fun gen2ExcessContiguousNodesAboveCapStillExposeBothRelaysForBothPermissionPaths() {
+        for (writable in listOf(true, false)) {
+            val sysfs = scratchDirectory("gen2-excess-$writable").toFile()
+            try {
+                val stRelay = File(sysfs, "st_relay").apply { mkdirs() }
+                (1..17).forEach { File(stRelay, "relay$it").writeText(if (it == 2) "1\n" else "0\n") }
+                val mode = File(stRelay, "mode").apply { writeText("2,0\n") }
+                val resolved = resolve(GEN2)
+                assertEquals("nspanel-pro-gen2", resolved.profile.id)
+                val root = FakeRootShell()
+                val helper = fourNodeHelper().apply { missing = true }
+                val relay = RelayController(
+                    profile = resolved.profile,
+                    root = root,
+                    daemon = helper.client,
+                    relayFile = { path ->
+                        object : File(sysfs, path.removePrefix("/sys/class/")) {
+                            override fun canWrite() = writable && super.canWrite()
+                        }
+                    },
+                )
+                assertEquals("writable=$writable", 2, relay.count())
+                assertEquals("writable=$writable", false, relay.read(1))
+                assertEquals("writable=$writable", true, relay.read(2))
+                assertNull("writable=$writable", relay.read(3))
+                assertTrue("writable=$writable", root.ran.isEmpty())
+                assertEquals("writable=$writable", 0, root.availabilityChecks)
+                assertTrue("writable=$writable", relay.set(1, true))
+                assertFalse("writable=$writable", relay.set(3, true))
+                if (writable) {
+                    assertEquals("1", File(stRelay, "relay1").readText())
+                    assertTrue(root.ran.isEmpty())
+                } else {
+                    assertEquals(listOf("printf '%s' '1' > /sys/class/st_relay/relay1"), root.ran)
+                }
+                assertEquals("2,0\n", mode.readText())
+            } finally {
+                sysfs.deleteRecursively()
+            }
+        }
+    }
+
+    @Test fun genericPx30EvbMatchesGen1WithoutOverridingExactS9eOrGen2Identity() {
+        assertEquals("s9e", resolve(DeviceFacts("unknown", "px30_evb", "s9_android_1.1.0")).profile.id)
+        assertEquals("nspanel-pro", resolve(DeviceFacts("unknown", "px30_evb", "")).profile.id)
+        assertEquals("nspanel-pro", resolve(DeviceFacts("px30_evb", "px30_evb", "NSPanel86P_4.0.12")).profile.id)
+        assertEquals("nspanel-pro", resolve(DeviceFacts("px30_evb", "px30_evb", "NSPanel120P_4.0.12")).profile.id)
+        assertEquals("nspanel-pro-gen2", resolve(DeviceFacts("px30_evb", "PX30_Android11", "NSPanel86P_4.9.0")).profile.id)
     }
 
     @Test fun nearMissDevicesStayOffTheGen2Profile() {

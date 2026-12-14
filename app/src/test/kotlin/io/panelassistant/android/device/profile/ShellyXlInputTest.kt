@@ -70,9 +70,14 @@ class ShellyXlInputTest {
     }
 
     @Test fun `other modern Shelly models do not inherit XL input declarations`() {
-        for (name in listOf("cally", "maverick", "dayna")) {
+        for ((name, expectedId) in listOf(
+            "cally" to "shelly-wall-display-x1i",
+            "maverick" to "shelly-wall-display-u1",
+            "dayna" to "shelly-wall-display-d1",
+            "sawd-6x00000000" to "shelly-wall-display-v2",
+        )) {
             val profile = selected(name)
-            assertEquals("shelly-wall-display-v2", profile.id)
+            assertEquals(expectedId, profile.id)
             assertTrue(profile.evdevButtons.isEmpty())
             assertNull(profile.proximityKeys)
         }
