@@ -128,7 +128,6 @@
         cfg.values.presence_mode !== "home_assistant") return false;
     return true;
   }
-  var PREVIEW_CARDS = { "Voice": true };
   var CARD_NOTES = {
     "Sensors": "Home Assistant reporting",
     "Diagnostics": "Home Assistant reporting"
@@ -372,10 +371,8 @@
         desiredCards.push(retainedAutoSleepCard);
         return;
       }
-      // Maturity badges on whole cards; Logging is intentionally no longer experimental.
       var h2kids = [cfg.el("span", { text: groupTitle(g) })];
       if (CARD_NOTES[g]) h2kids.push(cfg.el("small", { text: cfg.i18nText("configure.group.ha_reporting_note", " · Home Assistant reporting") }));
-      if (PREVIEW_CARDS[g]) h2kids.push(cfg.el("span", { class: "pill", text: cfg.i18nText("configure.badge.preview", "preview") }));
       var card = cfg.el("div", { class: "card" }, [cfg.el("h2", {}, h2kids)]);
       card.setAttribute("data-config-group", g);
       card.setAttribute("data-layout-key", configLayoutKey(g) + (revealed ? ".adv" : ""));

@@ -2,12 +2,13 @@
 
 ## Supported versions
 
-ha-paneld is pre-1.0. Only the **latest release** receives security fixes; please reproduce on it before reporting.
+Security fixes ship in the **latest 1.x release** of the Panel Assistant app, which the Panel Assistant integration delivers to every panel. Please reproduce on it before reporting.
 
 | Version | Supported |
 | --- | --- |
-| latest release | ✅ |
-| older | ❌ |
+| latest 1.x release | ✅ |
+| earlier 1.x releases | ❌ |
+| pre-1.0 releases | ❌ |
 
 ## Reporting a vulnerability
 
@@ -15,11 +16,11 @@ Please **report privately** — do not open a public issue for a suspected vulne
 
 Use GitHub **Private Vulnerability Reporting**: the repository's [**Security → Report a vulnerability**](https://github.com/panel-assistant/android/security/advisories/new) form. It's private to the maintainers and integrates with GitHub Security Advisories.
 
-Please include the panel hardware, the ha-paneld version, and the panel's `/diag` output (it contains no credentials) where relevant. You'll get an acknowledgement, and coordinated disclosure once a fix or mitigation is agreed.
+Please include the panel hardware, the Panel Assistant app version, and the panel's `/diag` output (it contains no credentials) where relevant. You'll get an acknowledgement, and coordinated disclosure once a fix or mitigation is agreed.
 
 ## Scope — know the trust model first
 
-ha-paneld is designed as a **LAN-trust appliance**: the panel and Home Assistant are assumed to share a trusted network. Some behaviour is therefore **by design, not a vulnerability**:
+The Panel Assistant app is designed as a **LAN-trust appliance**: the panel and Home Assistant are assumed to share a trusted network. Some behaviour is therefore **by design, not a vulnerability**:
 
 - The HTTP API on `:8888` is **unauthenticated** — restricting who can reach it is delegated to the network layer (VLAN / firewall). See the full threat model and decisions in [security reference](https://panel-assistant.io/go/docs?page=architecture/security).
 - A root/file-level attacker already on the panel is out of scope (they own the device).
@@ -28,7 +29,7 @@ Reports of genuine issues *within* that model are very welcome — e.g. an unaut
 
 ## Dependency and supply-chain policy
 
-ha-paneld treats every library, build plugin, GitHub Action and downloaded application as part of its attack surface. A new third-party component must have a clear project need, an active and identifiable upstream, a compatible licence, and a dependency footprint proportionate to the capability it adds. Official repositories and package registries are preferred. A copied binary or an untraceable package is not accepted as a shortcut.
+The Panel Assistant app treats every library, build plugin, GitHub Action and downloaded application as part of its attack surface. A new third-party component must have a clear project need, an active and identifiable upstream, a compatible licence, and a dependency footprint proportionate to the capability it adds. Official repositories and package registries are preferred. A copied binary or an untraceable package is not accepted as a shortcut.
 
 Project-controlled dependency inputs are reproducibly selected rather than fetched from floating release channels:
 
@@ -43,6 +44,6 @@ An accepted update must pass the same build, unit, lint, shell and UI checks as 
 
 Release APKs are signed with the project release key and published with a SHA-256 checksum. The release workflow also attempts to produce machine-verifiable provenance and publishes separately scoped CycloneDX inventories for the Android/Gradle runtime and the locked npm runtime graph used to build the embedded profile editor. Hosting-platform attestation failure is advisory and does not block an otherwise signed and verified APK, checksum and scoped inventories from being published. These inventories complement one another; neither is presented as a complete inventory of the Android platform or hosted build runner. These controls improve traceability; they do not guarantee that upstream software is free of vulnerabilities or malicious behavior.
 
-Hosted CI runner images and operating-system package repositories remain external moving inputs. ha-paneld pins the higher-authority build and publishing components and records release provenance, but it does not claim that the complete hosted runner is bit-for-bit reproducible.
+Hosted CI runner images and operating-system package repositories remain external moving inputs. The project pins the higher-authority build and publishing components and records release provenance, but it does not claim that the complete hosted runner is bit-for-bit reproducible.
 
 Please use the private vulnerability-reporting route above if a dependency, build service, signing path or published artifact may have been compromised.

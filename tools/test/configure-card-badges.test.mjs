@@ -1,4 +1,4 @@
-// Render Configure card maturity badges through production scripts, CSS and localized catalogues.
+// Configure cards carry no maturity badge; render through production scripts, CSS and localized catalogues.
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -56,7 +56,7 @@ const engines = [
 const LOCALES = ['en', 'de', 'es', 'fr', 'it', 'nl', 'pl', 'uk', 'cs', 'pt-BR', 'zh-Hans'];
 for (const engine of engines) {
   const engineTest = engine.available ? test : test.skip;
-  engineTest(`${engine.name} 390px: Display has no maturity badge; Voice has a translated, styled Preview badge without overflow`, async (t) => {
+  engineTest(`${engine.name} 390px: no Configure card carries a maturity badge`, async (t) => {
     const browser = await engine.type.launch(engine.launch);
     t.after(() => browser.close());
     for (const locale of LOCALES) {
@@ -65,32 +65,9 @@ for (const engine of engines) {
       try {
         await p.goto(h.url);
         await p.locator('#cfg-voice_enabled').waitFor();
-        assert.equal(await p.locator('[data-config-group="Display"] h2 .pill').count(), 0, `${locale}: Display has no badge`);
-        const badge = p.locator('[data-config-group="Voice"] h2 .pill');
-        assert.equal(await badge.count(), 1, `${locale}: Voice has one badge`);
-        const expected = h.projection.strings['configure.badge.preview']?.text;
-        assert.ok(expected, `${locale}: catalogue supplies Preview`);
-        if (locale === 'en') assert.equal(expected, 'preview');
-        assert.equal(await badge.textContent(), expected, `${locale}: Preview is translated`);
-        assert.equal(await badge.isVisible(), true);
-        // Configure may re-render the card while hydrating; read the styles from the settled badge.
-        await p.waitForFunction(() => getComputedStyle(document.querySelector('[data-config-group="Voice"] h2 .pill')).color !== '');
-        const rendered = await badge.evaluate((el) => {
-          const style = getComputedStyle(el), box = el.getBoundingClientRect(), heading = el.closest('h2').getBoundingClientRect();
-          return { surface: getComputedStyle(el.closest('h2')).backgroundColor, color: style.color, border: parseFloat(style.borderTopWidth), radius: parseFloat(style.borderTopLeftRadius), inside: box.left >= heading.left && box.right <= heading.right + 0.5, overflow: document.documentElement.scrollWidth > innerWidth };
-        });
-        // A pill is an outlined word: no fill of its own, so its text must stand out from the title bar it sits on.
-        assert.notEqual(rendered.color, rendered.surface, `${locale}: badge text contrasts with the title bar`);
-        assert.ok(rendered.border > 0 && rendered.radius > 0, `${locale}: badge has a border and rounded shape`);
-        assert.equal(rendered.inside, true, `${locale}: badge fits its heading`);
-        assert.equal(rendered.overflow, false, `${locale}: no horizontal page overflow`);
-        const heights = await badge.evaluate((el) => {
-          const card = el.closest('.card'), heading = el.closest('h2');
-          const before = { card: card.getBoundingClientRect().height, heading: heading.getBoundingClientRect().height };
-          el.remove();
-          return { before, after: { card: card.getBoundingClientRect().height, heading: heading.getBoundingClientRect().height } };
-        });
-        assert.deepEqual(heights.before, heights.after, `${locale}: the badge leaves card-height hints valid`);
+        assert.equal(await p.locator('[data-config-group="Display"] h2').count(), 1, `${locale}: Display card rendered`);
+        assert.equal(await p.locator('[data-config-group="Voice"] h2').count(), 1, `${locale}: Voice card rendered`);
+        assert.equal(await p.locator('[data-config-group] h2 .pill').count(), 0, `${locale}: no card heading has a badge`);
       } finally {
         await p.close();
         await new Promise((resolve) => h.server.close(resolve));
