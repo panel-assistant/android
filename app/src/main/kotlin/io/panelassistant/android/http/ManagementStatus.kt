@@ -90,6 +90,8 @@ internal fun managementStatusJson(
      *  the `backup` object rather than report a value that may be wrong. */
     backupFingerprint: () -> String? = { null },
     storageUsage: StorageUsageSample? = null,
+    haTime: () -> io.panelassistant.android.panelassistant.HaTimeSyncSnapshot =
+        io.panelassistant.android.panelassistant.HaTimeSyncStatus::snapshot,
 ): String {
     val vendorMetadata = if (includeVendorPackages) null else
         PublicVendorMetadata.from(vendorSoftware, config.profile?.vendorHomePackages.orEmpty())
@@ -114,6 +116,8 @@ internal fun managementStatusJson(
     }
     val recoveryState = health.recovery()
     addNotice(recoveryNotice(recoveryState, english), dashboardRecoveryPresentation(recoveryState))
+    val timeSnapshot = haTime()
+    addNotice(haTimeNotice(config.haTimeSyncEnabled, timeSnapshot, english), null)
     // Same companion internal-URL decision as the dashboard/Install banner (CompanionDb.warning); this
     // surface presents it as bare JSON strings (no Ignore/repair buttons), so the copy stays distinct.
     when (val w = CompanionDb.warning(config.dashboardPackage, companion, management.privilege.directSuReady)) {
@@ -234,6 +238,8 @@ internal fun managementStatusJson(
         // What holds ADB off and when the owner's own switch works; Panel Assistant words its texts from it.
         "\"network_adb\":${io.panelassistant.android.control.ManagedNetworkAdb.statusJson()}," +
             "\"ha_path_probe\":${PathProbeRuntime.statusJson()}," +
+        "\"ha_time_sync\":${if (config.haTimeSyncEnabled) timeSnapshot.statusJson() else
+            "{\"state\":\"disabled\",\"warning\":false}"}," +
         // Unconditional too, so a panel Panel Assistant refuses says why somewhere a reader can see.
         "\"panel_assistant_transport\":${
             (panelAssistantTransport ?: PanelAssistantTransportFacts(PanelAssistantTransportPhase.STOPPED, null)).statusJson()

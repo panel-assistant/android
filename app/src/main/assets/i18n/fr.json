@@ -13287,6 +13287,31 @@
       "text": "Transmet le niveau de bruit de la pièce à Home Assistant.",
       "sourceHash": "9e5c6111ac0af70e23e83f34e8f907a8a138207b67fb3432ee4d6cb878b67cc5",
       "state": "machine-cross-checked"
+    },
+    "runtime.ha_time.detail": {
+      "text": "Automatic correction could not resolve a clock or timezone mismatch. Clock difference: {minutes} min (panel minus Home Assistant). Panel timezone: {zone}; Home Assistant timezone: {ha_zone}. Check Android date and time settings. The existing NTP server and automatic time settings have been kept.",
+      "sourceHash": "7811ac0ebd59d870d309580a31367e577d9698a8fc7708ed3502299122dd74ee",
+      "state": "english-fallback"
+    },
+    "runtime.ha_time.title": {
+      "text": "Panel time differs from Home Assistant",
+      "sourceHash": "11c6cfbf5e02e3448acda3613fd95ded3c4450cd6d93139824295531203d28f6",
+      "state": "english-fallback"
+    },
+    "settings.ha_time_sync.help": {
+      "text": "Check Home Assistant's time over the existing connection every five minutes. Apply time and timezone changes where Android permissions or existing root access allow them. Failures are logged; a large remaining clock error or timezone mismatch shows a warning. Android's automatic time settings and any configured NTP server are kept. Turn this off to leave timekeeping to Android. A clock that prevents a secure connection may need manual correction.",
+      "sourceHash": "a2b18ee2281ecb2b01ac33f5a5e8303ea3020c3fa0f57c770734b5d870de69d6",
+      "state": "english-fallback"
+    },
+    "settings.ha_time_sync.label": {
+      "text": "Use Home Assistant time and timezone",
+      "sourceHash": "98a39fb530d2019ebb41c310d7111dfc54fbd897b132c534766e90a396d0dbe0",
+      "state": "english-fallback"
+    },
+    "settings.ha_time_sync.summary": {
+      "text": "Keep this panel's clock and timezone aligned with Home Assistant.",
+      "sourceHash": "b48c666d4078891283887e70ce96dc1cf1440968a555977e2bfcaa31422b905d",
+      "state": "english-fallback"
     }
   }
 }

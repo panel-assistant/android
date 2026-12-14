@@ -29,6 +29,7 @@ import io.panelassistant.android.metrics.FeatureCostOperation
 import io.panelassistant.android.metrics.FeatureCostOutcome
 import io.panelassistant.android.metrics.FeatureCosts
 import io.panelassistant.android.panelassistant.CommandValue
+import io.panelassistant.android.panelassistant.HaTimeSyncStatus
 import io.panelassistant.android.panelassistant.PanelAssistantCommand
 import io.panelassistant.android.panelassistant.PanelAssistantCommandProcessor
 import io.panelassistant.android.panelassistant.PanelAssistantCommandResult
@@ -907,6 +908,16 @@ internal class PanelCommandDispatcher(
             throw LiveSettingUnavailableException("screen_off_timeout")
         }
         core.reconcile("screen_off_timeout")
+    }
+
+    override fun handleHaTimeSync(on: Boolean) {
+        config.synchronizedTransaction {
+            val changed = config.haTimeSyncEnabled != on
+            check(config.commitRaw(requireNotNull(SettingsRegistry.spec(SettingsRegistry.HA_TIME_SYNC_KEY)), on.toString())) {
+                "Home Assistant time preference could not be persisted"
+            }
+            if (changed) HaTimeSyncStatus.preferenceChanged(on)
+        }
     }
 
     /** Nothing to actuate: the server owns HA registry write-back. */

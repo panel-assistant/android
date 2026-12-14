@@ -91,13 +91,15 @@ internal fun applyLiveSetting(
     // this generic path runs before dispatchSetting, so pre-persisting ON here would durably record
     // the setting even when the bridge refuses to act on it for lack of a microphone. handleVoiceEnabled
     // owns persistence itself (mirrors network_adb, whose actuator is also the sole writer).
+    // HA time preference changes retire measured status and pending samples in the dispatcher.
+    // Precommitting here would hide the change from that sole writer.
     // Kiosk ON is durable only once the lock engaged, so its handler persists it. An OFF is fail-safe and
     // stored before it queues, so an unlock asked for while the worker is busy survives a restart, and an ON
     // still locking cannot store over it. An OFF the store refuses still queues: its handler clears the lock
     // whether or not the write lands.
     val kioskOff = key == "kiosk_lock" && SettingValue.parseBool(value) == false
     val actuationOwnsPersistence = key == "navbar_mode" || key == "network_adb" || key == "voice_enabled" ||
-        key == "kiosk_lock"
+        key == "kiosk_lock" || key == SettingsRegistry.HA_TIME_SYNC_KEY
     if (kioskOff) {
         config.storeKioskOffAhead()
     } else if (!spec.transient && !actuationOwnsPersistence &&

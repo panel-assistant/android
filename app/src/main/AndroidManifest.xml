@@ -43,6 +43,9 @@
     <!-- Lets the screen-timeout screen-off clear and restore stay_on_while_plugged_in, which otherwise
          keeps Android awake whatever the timeout says (granted at provisioning: pm grant). -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="ProtectedPermissions" />
+    <!-- Best effort HA clock sync uses these only where firmware has already granted them. -->
+    <uses-permission android:name="android.permission.SET_TIME" tools:ignore="ProtectedPermissions" />
+    <uses-permission android:name="android.permission.SET_TIME_ZONE" tools:ignore="ProtectedPermissions" />
     <!-- Soft navigation-bar overlay (TYPE_APPLICATION_OVERLAY) for panels whose firmware hides the
          native navbar. Not granted by default on the panels; NavbarController grants it via root appops. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />

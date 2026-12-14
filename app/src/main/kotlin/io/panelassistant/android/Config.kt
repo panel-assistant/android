@@ -1092,6 +1092,9 @@ class Config private constructor(
      *  Swipe-from-edge still transiently reveals them, so an admin is never locked out. */
     val dashboardFullscreen: Boolean get() = boolPref("dashboard_fullscreen")
 
+    /** Best effort alignment with the authenticated Home Assistant, enabled until this panel opts out. */
+    val haTimeSyncEnabled: Boolean get() = boolPref(SettingsRegistry.HA_TIME_SYNC_KEY)
+
     /** Owner opt-in for dashboard notification alerts and the native audio offer. */
     val notificationsEnabled: Boolean get() = boolPref(SettingsRegistry.PANEL_NOTIFICATIONS_KEY)
     /** Visibility of the panel's dashboard network warning; diagnostic checks stay independent. */
