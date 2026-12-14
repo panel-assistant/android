@@ -7,6 +7,7 @@ import io.panelassistant.android.control.RemoteDebugSecurityTransitionGate
 import io.panelassistant.android.security.ApprovalBroker
 import io.panelassistant.android.storage.appOwnedDisposableFileRules
 import io.panelassistant.android.storage.DisposableSweepResult
+import io.panelassistant.android.storage.DisposableFileRule
 import io.panelassistant.android.storage.DisposableFileSweeper
 import io.panelassistant.android.storage.DISPOSABLE_ORPHAN_MINIMUM_AGE_MS
 import io.panelassistant.android.util.GuardDbAppStaging
@@ -180,18 +181,27 @@ class GuardDbBootstrapRoutesTest {
                 validateFile = { it.isFile },
                 sessionRecordPresent = { sessionRecord },
             )
-            val pairRule = appOwnedDisposableFileRules(
+            val production = appOwnedDisposableFileRules(
                 temporary.newFolder("${System.nanoTime()}-cache"), directory, sweepStaging, installed,
                 guardDbFileOwned = { it.isFile },
             ).single { it.ownedName.matches(b.name) }
             val judged = CountDownLatch(1)
             val resume = CountDownLatch(1)
-            // nowMillis is read once, after the sweep has listed and judged its candidates.
-            val sweeper = DisposableFileSweeper(System.currentTimeMillis(), nowMillis = {
-                judged.countDown()
-                check(resume.await(30, TimeUnit.SECONDS)) { "the sweep was never resumed" }
-                System.currentTimeMillis()
-            })
+            // The production pair rule, its sweep paused at its first delete: after the sweep listed the pair,
+            // judged it unarmable and found that member old enough, before the staging lock is taken.
+            val pairRule = DisposableFileRule(
+                production.dataClass, production.directory, production.ownedName,
+                ownedFile = production.ownedFile,
+                delete = { file, stillEligible ->
+                    if (judged.count > 0L) {
+                        judged.countDown()
+                        check(resume.await(30, TimeUnit.SECONDS)) { "the sweep was never resumed" }
+                    }
+                    production.delete(file, stillEligible)
+                },
+                deleteLast = production.deleteLast,
+            )
+            val sweeper = DisposableFileSweeper(System.currentTimeMillis())
             var swept: DisposableSweepResult? = null
             val sweep = thread(name = "pair-sweep") { swept = sweeper.sweep(pairRule) }
             try {
