@@ -150,21 +150,28 @@ class GuardDbBootstrapRoutesTest {
         assertTrue(fixture.broker.pending().isEmpty())
     }
 
-    @Test fun `a storage sweep never removes half of a pair a claim made armable after it judged the pair`() {
-        // The panel's installed APK is the upload the owner stages as A; the staged A from before this
-        // process differs from it, so the sweep first judges the aged pair unarmable.
+    @Test fun `a storage sweep never removes a pair member a discard and claim changed after it judged the pair`() {
+        // The panel's installed APK is the upload the owner stages; the staged A from before this process
+        // differs from it, so the sweep first judges the aged pair unarmable.
         val installedBytes = byteArrayOf(1, 2, 3, 4)
-        data class Row(val name: String, val replaceA: Boolean, val sessionRecordAppears: Boolean, val pairKept: Boolean)
+        data class Row(
+            val name: String,
+            val replace: String?,
+            val sessionRecordAppears: Boolean,
+            val aKept: Boolean,
+            val bKept: Boolean,
+        )
         listOf(
-            Row("A replaced by the installed APK mid-sweep", replaceA = true, sessionRecordAppears = false, pairKept = true),
-            Row("a session record appears mid-sweep", replaceA = false, sessionRecordAppears = true, pairKept = true),
-            Row("nothing changes mid-sweep", replaceA = false, sessionRecordAppears = false, pairKept = false),
+            Row("A replaced by the installed APK mid-sweep", replace = "A", sessionRecordAppears = false, aKept = true, bKept = true),
+            Row("B replaced mid-sweep while A still differs", replace = "B", sessionRecordAppears = false, aKept = false, bKept = true),
+            Row("a session record appears mid-sweep", replace = null, sessionRecordAppears = true, aKept = true, bKept = true),
+            Row("nothing changes mid-sweep", replace = null, sessionRecordAppears = false, aKept = false, bKept = false),
         ).forEach { row ->
             val directory = temporary.newFolder("${System.nanoTime()}-pair")
             val installed = temporary.newFile("${System.nanoTime()}-base.apk").apply { writeBytes(installedBytes) }
-            val hourAgo = System.currentTimeMillis() - 2 * DISPOSABLE_ORPHAN_MINIMUM_AGE_MS
-            val a = File(directory, "guard-db-candidate-a.apk").apply { writeBytes(byteArrayOf(9, 9, 9, 9)); setLastModified(hourAgo) }
-            val b = File(directory, "guard-db-candidate-b.apk").apply { writeBytes(byteArrayOf(5, 6, 7, 8)); setLastModified(hourAgo) }
+            val aged = System.currentTimeMillis() - 2 * DISPOSABLE_ORPHAN_MINIMUM_AGE_MS
+            val a = File(directory, "guard-db-candidate-a.apk").apply { writeBytes(byteArrayOf(9, 9, 9, 9)); setLastModified(aged) }
+            val b = File(directory, "guard-db-candidate-b.apk").apply { writeBytes(byteArrayOf(5, 6, 7, 8)); setLastModified(aged) }
             var sessionRecord = false
             // The sweep's own staging instance, as ServiceStorageHealth builds one apart from the routes'.
             val sweepStaging = GuardDbAppStaging(
@@ -192,35 +199,41 @@ class GuardDbBootstrapRoutesTest {
                 testApplication {
                     val fixture = stageFixture(directory)
                     installRoutes(fixture)
-                    if (row.replaceA) {
-                        suspend fun discardA() = client.post("/api/v1/guard-db/discard") {
+                    row.replace?.let { role ->
+                        suspend fun discard() = client.post("/api/v1/guard-db/discard") {
                             header(TEST_PEER_HEADER, DIRECT_PEER)
                             contentType(ContentType.Application.Json)
-                            setBody("{\"role\":\"A\"}")
+                            setBody("{\"role\":\"$role\"}")
                         }
-                        assertEquals(row.name, HttpStatusCode.Accepted, discardA().status)
+                        assertEquals(row.name, HttpStatusCode.Accepted, discard().status)
                         assertTrue(row.name, fixture.broker.approve(fixture.broker.pending().single().id))
-                        assertEquals(row.name, HttpStatusCode.OK, discardA().status)
-                        assertEquals(row.name, HttpStatusCode.Accepted, postStage(fixture.token, "A", DIRECT_PEER).status)
+                        assertEquals(row.name, HttpStatusCode.OK, discard().status)
+                        assertEquals(row.name, HttpStatusCode.Accepted, postStage(fixture.token, role, DIRECT_PEER).status)
                         assertTrue(row.name, fixture.broker.approve(fixture.broker.pending().single().id))
-                        assertEquals(row.name, HttpStatusCode.OK, postStage(fixture.token, "A", DIRECT_PEER).status)
-                        assertEquals(row.name, AppInstaller.sha256(installed), AppInstaller.sha256(a))
+                        assertEquals(row.name, HttpStatusCode.OK, postStage(fixture.token, role, DIRECT_PEER).status)
                     }
                     if (row.sessionRecordAppears) sessionRecord = true
                     resume.countDown()
                     sweep.join(30_000)
-                    assertNotNull(row.name, swept)
+                }
+                val result = requireNotNull(swept) { row.name }
+                assertEquals(row.name, row.aKept, a.exists())
+                assertEquals(row.name, row.bKept, b.exists())
+                if (row.replace == "A") assertEquals(row.name, AppInstaller.sha256(installed), AppInstaller.sha256(a))
+                if (row.replace == "B") assertEquals(row.name, AppInstaller.sha256(installed), AppInstaller.sha256(b))
+                assertEquals(row.name, listOf(row.aKept, row.bKept).count { !it }, result.filesDeleted)
+                assertEquals(row.name, 0, result.deleteFailures)
 
-                    if (row.pairKept) {
-                        assertTrue(row.name, b.exists())
-                        assertNotNull(row.name, fixture.staging.load(GuardDbMaintenanceProtocol.Role.A))
-                        assertNotNull(row.name, fixture.staging.load(GuardDbMaintenanceProtocol.Role.B))
-                        assertEquals(row.name, 0, swept!!.filesDeleted)
-                        assertEquals(row.name, 0, swept!!.deleteFailures)
-                    } else {
-                        assertTrue(row.name, !a.exists() && !b.exists())
-                        assertEquals(row.name, 2, swept!!.filesDeleted)
-                    }
+                // The mounted ARM preview over the same staging: a pair the sweep left whole still reaches
+                // the physical approval challenge; a pair it removed does not.
+                testApplication {
+                    val arm = armFixture(directory)
+                    installRoutes(arm.dependencies())
+                    val preview = postArm("1".repeat(64), MIN_OVERALL_BUDGET_MS, DIRECT_PEER)
+                    val challenged = preview.status == HttpStatusCode.Accepted &&
+                        preview.bodyAsText().contains("approval-required")
+                    assertEquals(row.name, row.aKept && row.bKept, challenged)
+                    assertEquals(row.name, if (challenged) 1 else 0, arm.broker.pending().size)
                 }
             } finally {
                 resume.countDown()
@@ -640,10 +653,12 @@ class GuardDbBootstrapRoutesTest {
         return fixture
     }
 
-    private fun armFixture(): ArmFixture {
-        val directory = temporary.newFolder("${System.nanoTime()}-arm-staging")
-        File(directory, "guard-db-candidate-a.apk").writeBytes(byteArrayOf(1, 2, 3, 4))
-        File(directory, "guard-db-candidate-b.apk").writeBytes(byteArrayOf(5, 6, 7, 8))
+    /** Over a fresh staged pair, or over [staged] exactly as it is (each staged role inspects as A or B). */
+    private fun armFixture(staged: File? = null): ArmFixture {
+        val directory = staged ?: temporary.newFolder("${System.nanoTime()}-arm-staging").also { directory ->
+            File(directory, "guard-db-candidate-a.apk").writeBytes(byteArrayOf(1, 2, 3, 4))
+            File(directory, "guard-db-candidate-b.apk").writeBytes(byteArrayOf(5, 6, 7, 8))
+        }
         lateinit var fixture: ArmFixture
         val staging = GuardDbAppStaging(
             directory = directory,

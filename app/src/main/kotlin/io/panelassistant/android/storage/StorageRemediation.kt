@@ -49,8 +49,12 @@ internal class DisposableFileRule(
     val retain: (List<File>) -> Set<String> = { emptySet() },
     val ownedFile: (File) -> Boolean = { true },
     val matchesInstalledUpload: (File) -> Boolean = { false },
-    /** Deletes a file the sweep chose; null when its owner, deciding again under its own lock, keeps it. */
-    val delete: (File) -> Boolean? = { file -> Files.deleteIfExists(file.toPath()) },
+    /**
+     * Deletes a file the sweep chose; null when its owner, deciding again under its own lock, keeps it.
+     * The second argument repeats the sweep's own age and process-start proof against the file as it is
+     * then, for an owner that can replace the file under that lock.
+     */
+    val delete: (File, stillEligible: () -> Boolean) -> Boolean? = { file, _ -> Files.deleteIfExists(file.toPath()) },
     /** Files whose presence the other deletions' re-checks rest on; the sweep deletes them last. */
     val deleteLast: (File) -> Boolean = { false },
 )
@@ -123,19 +127,21 @@ internal class DisposableFileSweeper(
         var freed = 0L
         var kept = 0
         var failures = 0
-        candidates.sortedBy(rule.deleteLast).forEach { file ->
+        // Read afresh each time: a rule whose owner can replace a file re-proves it at the unlink.
+        fun eligible(file: File): Boolean {
             val modified = file.lastModified()
             // Keep earlier-upload proof conservative when a filesystem rounds to seconds.
             val canVerifyEarlierUpload = modified / 1_000L < processStartMillis / 1_000L
-            if (file.name in retained ||
-                !disposableFileOrphaned(modified, processStartMillis, now, 0L) ||
-                (now - modified < minimumAgeMs && !(canVerifyEarlierUpload && rule.matchesInstalledUpload(file)))
-            ) {
+            return disposableFileOrphaned(modified, processStartMillis, now, 0L) &&
+                !(now - modified < minimumAgeMs && !(canVerifyEarlierUpload && rule.matchesInstalledUpload(file)))
+        }
+        candidates.sortedBy(rule.deleteLast).forEach { file ->
+            if (file.name in retained || !eligible(file)) {
                 kept++
                 return@forEach
             }
             val bytes = file.length().coerceAtLeast(0L)
-            val removed = runCatching { rule.delete(file) }.getOrDefault(false)
+            val removed = runCatching { rule.delete(file) { eligible(file) } }.getOrDefault(false)
             if (removed == null) {
                 kept++
                 return@forEach
@@ -291,7 +297,9 @@ internal fun appOwnedDisposableFileRules(
         exactNames(GuardDbMaintenanceProtocol.Role.values().map(::guardDbCandidateName)),
         ownedFile = lazy { guardDbPair != null && installedApk != null && guardDbPair.unarmable(installedApk) }
             .let { unarmable -> { file -> guardDbFileOwned(file) && unarmable.value } },
-        delete = { file -> if (guardDbPair == null || installedApk == null) null else guardDbPair.deleteIfUnarmable(file, installedApk) },
+        delete = { file, stillEligible ->
+            if (guardDbPair == null || installedApk == null) null else guardDbPair.deleteIfUnarmable(file, installedApk, stillEligible)
+        },
         // The verdict rests on A: once A is gone a lone B proves nothing, so B goes first.
         deleteLast = { file -> file.name == guardDbCandidateName(GuardDbMaintenanceProtocol.Role.A) },
     ),

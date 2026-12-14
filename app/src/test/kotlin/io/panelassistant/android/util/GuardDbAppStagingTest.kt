@@ -82,7 +82,7 @@ class GuardDbAppStagingTest {
         )
 
         try {
-            assertEquals(true, sweep.deleteIfUnarmable(b, installed))
+            assertEquals(true, sweep.deleteIfUnarmable(b, installed) { true })
             assertEquals("a discard ran inside the sweep's check and delete", false, discardFinishedDuringCheck)
         } finally {
             discard?.join(10_000)

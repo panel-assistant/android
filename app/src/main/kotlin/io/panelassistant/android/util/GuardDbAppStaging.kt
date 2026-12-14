@@ -172,13 +172,16 @@ internal class GuardDbAppStaging(
     }
 
     /**
-     * Deletes [file], a member of the staged pair, only while [unarmable] still holds. The verdict and
-     * the delete share the lock every claim and clear takes, in any instance, so a pair that a claim made
-     * armable after a storage sweep judged it is never cut in half. Null when the pair is no longer
-     * unarmable or [file] is not a pair member: the sweep keeps it.
+     * Deletes [file], a member of the staged pair, only while [unarmable] still holds and the file as it
+     * is now still passes the sweep's own proof ([stillEligible]). Both checks and the delete share the
+     * lock every claim and discard takes, in any instance, so neither a pair a claim made armable nor a
+     * member a discard and claim replaced after the sweep judged it is ever deleted. Null when either check
+     * fails or [file] is not a pair member: the sweep keeps it.
      */
-    fun deleteIfUnarmable(file: File, installedApk: File): Boolean? = synchronized(STAGING_LOCK) {
-        if (GuardDbMaintenanceProtocol.Role.values().none { candidateFile(it) == file } || !unarmable(installedApk)) {
+    fun deleteIfUnarmable(file: File, installedApk: File, stillEligible: () -> Boolean): Boolean? = synchronized(STAGING_LOCK) {
+        if (GuardDbMaintenanceProtocol.Role.values().none { candidateFile(it) == file } || !stillEligible() ||
+            !unarmable(installedApk)
+        ) {
             null
         } else {
             Files.deleteIfExists(file.toPath())
