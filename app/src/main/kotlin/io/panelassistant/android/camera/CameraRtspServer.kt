@@ -64,7 +64,7 @@ class CameraRtspServer(
     private var audioRetired: java.util.concurrent.atomic.AtomicBoolean? = null
 
     /** Foreign capture calls never run under the client lock. One STREAM lease serves all viewers. */
-    private fun refreshAudio() = synchronized(audioLock) {
+    private fun refreshAudio(): Unit = synchronized(audioLock) {
         val wanted = synchronized(lock) { !stopped && advertised.get() != null && clients.any { it.playing && it.session.audioRtpChannel != null } }
         if (!wanted) {
             synchronized(lock) { audioEpoch.incrementAndGet() }
@@ -73,19 +73,25 @@ class CameraRtspServer(
             audioRetired = null
             runCatching { retiring?.close() }
         } else if (audioLease == null || audioRetired?.get() == true) {
-            // A source that stopped by itself is replaced on the next demand change, never from its own
-            // capture callback, so an encoder that keeps failing cannot retry at the frame rate.
+            // A source that stopped by itself is replaced here. One that had delivered audio is replaced at
+            // once, off its capture thread, so a lone viewer gets sound back; one that stopped before any
+            // audio waits for the next demand change, so an encoder that cannot start never loops.
             val silent = audioLease
             audioLease = null
             runCatching { silent?.close() }
             val epoch = synchronized(lock) { audioEpoch.incrementAndGet() }
             val retired = java.util.concurrent.atomic.AtomicBoolean(false)
+            val delivered = java.util.concurrent.atomic.AtomicBoolean(false)
             val started = runCatching { audio?.start({ unit, ptsUs ->
+                delivered.set(true)
                 val targets = synchronized(lock) {
                     if (audioEpoch.get() == epoch) clients.filter { it.playing && it.session.audioRtpChannel != null } else emptyList()
                 }
                 targets.forEach { it.sendAudio(unit, ptsUs, epoch) }
-            }, { retired.set(true) }) }.onFailure { log("camera audio could not start: ${it.javaClass.simpleName}") }.getOrNull()
+            }, {
+                retired.set(true)
+                if (delivered.get()) Thread({ refreshAudio() }, "camera-rtsp-audio-replace").apply { isDaemon = true }.start()
+            }) }.onFailure { log("camera audio could not start: ${it.javaClass.simpleName}") }.getOrNull()
             if (audioEpoch.get() == epoch) {
                 audioLease = started
                 audioRetired = retired

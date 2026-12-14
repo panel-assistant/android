@@ -278,17 +278,22 @@ class CameraRtspServerTest {
         fun retire(index: Int) = retirements[index]()
     }
 
+    /** The next audio RTP payload, skipping audio RTCP sender reports (rate-limited, so not after every unit). */
     private fun Client.readAudio(): List<Byte> {
-        val (channel, packet) = readFrame()
-        assertEquals("audio RTP", 2, channel)
-        assertEquals("audio sender report follows on audio RTCP", 3, readFrame().first)
-        return packet.copyOfRange(16, packet.size).toList()
+        while (true) {
+            val (channel, packet) = readFrame()
+            if (channel == 3) continue
+            assertEquals("audio RTP", 2, channel)
+            return packet.copyOfRange(16, packet.size).toList()
+        }
     }
 
     /**
      * Invariant: while an audio viewer plays, a camera audio source that stopped by itself never stands in
      * for live capture. The next demand change (a viewer joining, or a viewer pausing and resuming while
      * another keeps demand, or a video-only viewer joining) opens a fresh source that reaches every audio viewer.
+     * A source that had delivered audio is replaced at once, so a lone viewer gets sound back; one that
+     * stopped before any audio waits for the next demand change, so a failing encoder cannot loop.
      * A late retirement from a source already closed changes nothing. A video-only viewer alone never opens
      * the microphone (audioUsesOneOnDemandEncode... above).
      */
@@ -309,7 +314,7 @@ class CameraRtspServerTest {
                     }
                 }
             },
-            Row("an audio viewer pauses and resumes while another keeps demand", 2) { audio, server, _, url ->
+            Row("an audio viewer pauses and resumes while another keeps demand", 2) { audio, server, source, url ->
                 Client(server.boundPort!!).use { first ->
                     val firstSession = first.playBoth(url)
                     Client(server.boundPort!!).use { second ->
@@ -318,6 +323,7 @@ class CameraRtspServerTest {
                         audio.retire(0)
                         assertEquals(200, first.request("PAUSE", url, "Session: $firstSession").status)
                         assertEquals(200, first.request("PLAY", url, "Session: $firstSession").status)
+                        await("the resumed PLAY") { source.keyFrames.get() == 3 }
                         await("a fresh source after the resume") { audio.starts.get() == 2 }
                         audio.outputs[1](byteArrayOf(8), 0L)
                         assertEquals(listOf<Byte>(8), first.readAudio())
@@ -356,6 +362,39 @@ class CameraRtspServerTest {
                         audio.outputs[1](byteArrayOf(9), 0L)
                         assertEquals(listOf<Byte>(9), second.readAudio())
                         assertEquals(listOf<Byte>(9), third.readAudio())
+                    }
+                }
+            },
+            Row("a lone viewer's source stops after delivering audio", 2) { audio, server, _, url ->
+                Client(server.boundPort!!).use { only ->
+                    only.playBoth(url)
+                    await("first audio encode") { audio.starts.get() == 1 }
+                    audio.outputs[0](byteArrayOf(1), 0L)
+                    assertEquals(listOf<Byte>(1), only.readAudio())
+                    audio.retire(0)
+                    await("a fresh source with no demand change") { audio.starts.get() == 2 }
+                    audio.outputs[1](byteArrayOf(2), 0L)
+                    assertEquals(listOf<Byte>(2), only.readAudio())
+                }
+            },
+            Row("a replacement that stops before delivering audio is not replaced again until demand changes", 3) { audio, server, _, url ->
+                Client(server.boundPort!!).use { only ->
+                    only.playBoth(url)
+                    await("first audio encode") { audio.starts.get() == 1 }
+                    audio.outputs[0](byteArrayOf(1), 0L)
+                    assertEquals(listOf<Byte>(1), only.readAudio())
+                    audio.retire(0)
+                    await("the automatic replacement") { audio.starts.get() == 2 }
+                    audio.retire(1)
+                    // The automatic replacement above took well under this; nothing may follow it.
+                    Thread.sleep(500)
+                    assertEquals("an encoder that fails before any audio does not loop", 2, audio.starts.get())
+                    Client(server.boundPort!!).use { joining ->
+                        joining.playBoth(url)
+                        await("the next demand change replaces it") { audio.starts.get() == 3 }
+                        audio.outputs[2](byteArrayOf(3), 0L)
+                        assertEquals(listOf<Byte>(3), only.readAudio())
+                        assertEquals(listOf<Byte>(3), joining.readAudio())
                     }
                 }
             },
