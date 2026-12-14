@@ -8,6 +8,38 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ServiceRestartBarrierTest {
+    /**
+     * Invariant: a generation starts only after every older same-process generation has finished its teardown.
+     * Rows over who finishes first: the middle generation stopped before it awaited the oldest (startup cancelled,
+     * PaneldService.onDestroy completes its lease from the startup job), the oldest finishing first, and the
+     * middle finishing after it.
+     */
+    @Test fun aGenerationStoppedBeforeAwaitingItsPredecessorCannotOpenItsSuccessorAheadOfIt() {
+        data class Row(val name: String, val order: List<String>, val thirdOpensAfter: String)
+        val rows = listOf(
+            Row("the middle generation is cancelled while the oldest is still closing", listOf("B", "A"), "A"),
+            Row("the oldest finishes, then the cancelled middle one", listOf("A", "B"), "B"),
+        )
+        for (row in rows) {
+            val barrier = ServiceRestartBarrier()
+            val leases = mapOf("A" to barrier.enter(), "B" to barrier.enter())
+            val third = barrier.enter()
+            val thirdStarted = CountDownLatch(1)
+            val pool = Executors.newSingleThreadExecutor()
+            try {
+                leases.getValue("A").awaitPredecessor()
+                pool.submit { third.awaitPredecessor(); thirdStarted.countDown() }
+                for (name in row.order) {
+                    leases.getValue(name).completeTeardown()
+                    val opened = thirdStarted.await(if (name == row.thirdOpensAfter) 1_000 else 150, TimeUnit.MILLISECONDS)
+                    assertTrue("${row.name}: the third generation opens only after $name finishes", opened == (name == row.thirdOpensAfter))
+                }
+            } finally {
+                pool.shutdownNow()
+            }
+        }
+    }
+
     @Test fun cleanTeardownOpensOnlyItsImmediateSuccessor() {
         val barrier = ServiceRestartBarrier()
         val first = barrier.enter()
