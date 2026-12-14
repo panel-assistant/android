@@ -75,6 +75,15 @@ class LogCaptureRecordsTest {
         assertEquals("[ 1790592713.123  123: 456 E/AndroidRuntime ]\n${records.single().message}", raw.single())
     }
 
+    @Test fun quotedCredentialSpanningDecodedLinesIsMaskedForBothConsumers() {
+        val header = "[ 1790592713.123  123: 456 E/AndroidRuntime ]"
+        val (records, raw) = capture(listOf(
+            header, "failed password=\"first\\nsecond\" retrying", "",
+        ), true, "2030-01-01T00:00:00Z", "UTC")
+        assertEquals("failed password=*** retrying", records.single().message)
+        assertEquals("$header\nfailed password=*** retrying", raw.single())
+    }
+
     @Test fun malformedRecordsAreIgnoredWithoutChangingViewerOutput() {
         val input = listOf(
             "plain line", "02-30 12:00:00.000  1  2 I BadDate: invalid",
