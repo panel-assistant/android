@@ -24,40 +24,12 @@ internal class AndroidWebViewUpdateIo(private val context: Context, private val 
     override val directory = File(context.filesDir, "webview-install")
     private val receipt = AtomicFile(File(directory, "receipt.json"))
 
-    @Suppress("DEPRECATION")
-    override fun observe(): WebViewObservation {
-        // This process's default UA binds the provider. Installed package facts are read separately below.
-        val engine = PanelInfo.engineVersion(context)
-        val bound = runCatching { WebView.getCurrentWebViewPackage() }.getOrNull()
-        val installed = bound?.packageName?.let { packageInfo(it) }
-        val installer = installed?.let { info -> runCatching {
-            if (Build.VERSION.SDK_INT >= 30) context.packageManager.getInstallSourceInfo(info.packageName).installingPackageName
-            else context.packageManager.getInstallerPackageName(info.packageName)
-        } }
-        val data = runCatching { StatFs(context.filesDir.path) }.getOrNull()
-        return WebViewObservation(
-            profile.id, Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS.toSet(), PROCESS_ID, Process.myPid(), Process.getStartElapsedRealtime(),
-            installed?.packageName, installed?.versionName, installed?.let(::versionCode), installed?.let(::signers).orEmpty(),
-            installer?.getOrNull(), installer?.takeIf { it.isSuccess }?.let { it.getOrNull() == "com.android.vending" },
-            engine, when { Su.observedUsable() -> "su"; HelperClient.available() -> "helper"; else -> "none" },
-            bound?.packageName, bound?.versionName, bound?.let(::versionCode),
-            data?.availableBytes, data?.totalBytes,
-            providerLastUpdateMs = installed?.lastUpdateTime, providerSourcePath = installed?.applicationInfo?.sourceDir,
-        )
-    }
+    override fun observe(): WebViewObservation = observe(context, profile.id)
 
     override fun inspect(file: File): WebViewApk? {
         val info = AppInstaller.inspect(context, file.path) ?: return null
-        val archive = context.packageManager.getPackageArchiveInfo(file.path, 0) ?: return null
-        val minSdk = archive.applicationInfo?.minSdkVersion ?: return null
-        val abis = ZipFile(file).use { zip ->
-            zip.entries().asSequence().map { it.name }.filter { it.startsWith("lib/") && it.endsWith(".so") }
-                .mapNotNull { name ->
-                    val relative = name.removePrefix("lib/")
-                    if ('/' in relative) relative.substringBefore('/') else null
-                }.toSet()
-        }
-        return WebViewApk(info.pkg, info.version, info.versionCode, info.signerSha256s.toSet(), minSdk, abis)
+        val minSdk = info.minSdk ?: return null
+        return WebViewApk(info.pkg, info.version, info.versionCode, info.signerSha256s.toSet(), minSdk, info.abis)
     }
 
     override fun readReceipt(): JSONObject? {
@@ -86,7 +58,7 @@ internal class AndroidWebViewUpdateIo(private val context: Context, private val 
         fetch(spec, destination, directory.usableSpace)
 
     override fun installedReadback(spec: io.panelassistant.android.device.WebViewSpec): InstalledApkReadback = runCatching {
-        val installed = packageInfo(spec.packageName) ?: return@runCatching InstalledApkReadback.UNAVAILABLE
+        val installed = packageInfo(context, spec.packageName) ?: return@runCatching InstalledApkReadback.UNAVAILABLE
         val code = versionCode(installed)
         val version = installed.versionName
         if ((code > 0 && code != spec.versionCode) || (version != null && version != spec.version)) {
@@ -105,24 +77,61 @@ internal class AndroidWebViewUpdateIo(private val context: Context, private val 
     override suspend fun install(file: File, beforeSubmit: () -> InstallOutcome.Failure?): InstallOutcome =
         AppInstaller.installStrictUpgrade(context, file, beforeSubmit)
 
-    @Suppress("DEPRECATION")
-    private fun packageInfo(pkg: String): PackageInfo? = runCatching {
-        context.packageManager.getPackageInfo(pkg, if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES)
-    }.getOrNull()
-
-    @Suppress("DEPRECATION")
-    private fun signers(info: PackageInfo): Set<String> {
-        val signatures = if (Build.VERSION.SDK_INT >= 28) info.signingInfo?.apkContentsSigners else info.signatures
-        return signatures.orEmpty().mapTo(linkedSetOf()) {
-            MessageDigest.getInstance("SHA-256").digest(it.toByteArray()).joinToString("") { b -> "%02x".format(b.toInt() and 255) }
-        }
-    }
-
-    @Suppress("DEPRECATION")
-    private fun versionCode(info: PackageInfo): Long = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
-
     companion object {
         private val PROCESS_ID = UUID.randomUUID().toString()
+
+        /** Cheap provider-package lookup that does not load the WebView engine into this process. */
+        internal fun currentWebViewPackage(): String? =
+            runCatching { WebView.getCurrentWebViewPackage()?.packageName }.getOrNull()
+
+        /** Observe the panel's active WebView provider without mutating state. */
+        @Suppress("DEPRECATION")
+        internal fun observe(context: Context, profileId: String = ""): WebViewObservation {
+            // This process's default UA binds the provider. Installed package facts are read separately below.
+            val engine = PanelInfo.engineVersion(context)
+            val bound = runCatching { WebView.getCurrentWebViewPackage() }.getOrNull()
+            val installed = bound?.packageName?.let { packageInfo(context, it) }
+            val installer = installed?.let { info -> runCatching {
+                if (Build.VERSION.SDK_INT >= 30) context.packageManager.getInstallSourceInfo(info.packageName).installingPackageName
+                else context.packageManager.getInstallerPackageName(info.packageName)
+            } }
+            val data = runCatching { StatFs(context.filesDir.path) }.getOrNull()
+            return WebViewObservation(
+                profileId, Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS.toSet(), PROCESS_ID, Process.myPid(), Process.getStartElapsedRealtime(),
+                installed?.packageName, installed?.versionName, installed?.let(::versionCode), installed?.let(::signers).orEmpty(),
+                installer?.getOrNull(), installer?.takeIf { it.isSuccess }?.let { it.getOrNull() == "com.android.vending" },
+                engine, when { Su.observedUsable() -> "su"; HelperClient.available() -> "helper"; else -> "none" },
+                bound?.packageName, bound?.versionName, bound?.let(::versionCode),
+                data?.availableBytes, data?.totalBytes,
+                providerLastUpdateMs = installed?.lastUpdateTime, providerSourcePath = installed?.applicationInfo?.sourceDir,
+            )
+        }
+
+        /** Native ABIs actually packaged under top-level lib/<abi> shared libraries inside an APK archive. */
+        internal fun readApkAbis(file: File): Set<String> = ZipFile(file).use { zip ->
+            zip.entries().asSequence().map { it.name }.filter { it.startsWith("lib/") && it.endsWith(".so") }
+                .mapNotNull { name ->
+                    val relative = name.removePrefix("lib/")
+                    val slash = relative.indexOf('/')
+                    if (slash > 0 && relative.indexOf('/', slash + 1) < 0) relative.substring(0, slash) else null
+                }.toSet()
+        }
+
+        @Suppress("DEPRECATION")
+        private fun packageInfo(context: Context, pkg: String): PackageInfo? = runCatching {
+            context.packageManager.getPackageInfo(pkg, if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES)
+        }.getOrNull()
+
+        @Suppress("DEPRECATION")
+        private fun signers(info: PackageInfo): Set<String> {
+            val signatures = if (Build.VERSION.SDK_INT >= 28) info.signingInfo?.apkContentsSigners else info.signatures
+            return signatures.orEmpty().mapTo(linkedSetOf()) {
+                MessageDigest.getInstance("SHA-256").digest(it.toByteArray()).joinToString("") { b -> "%02x".format(b.toInt() and 255) }
+            }
+        }
+
+        @Suppress("DEPRECATION")
+        private fun versionCode(info: PackageInfo): Long = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
 
         /** Null when [destination] holds the pinned response; otherwise the transaction's download cause. */
         internal fun fetch(

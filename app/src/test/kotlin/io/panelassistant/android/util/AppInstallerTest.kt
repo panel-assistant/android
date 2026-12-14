@@ -8,6 +8,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
+import io.panelassistant.android.device.WebViewPolicy
+import io.panelassistant.android.device.profile.BundledProfileFixtures
 import io.panelassistant.android.persistence.StateQuiescence
 import io.panelassistant.android.panelassistant.PanelAssistantUpdatePolicy
 import java.net.URL
@@ -561,6 +563,264 @@ AppInstaller.download("https://cdn.example/app.apk", destination, 1024L, abort) 
 
         assertTrue(failure is java.net.SocketTimeoutException)
         assertEquals(0, output.size())
+    }
+
+    @Test fun genericLocalInstallEnforcesManagedWebViewSafetyBoundsAndPreservesOrdinaryApks() {
+        val signer = InstallPins.WEBVIEW_CERT_SHA256_A
+        val s9ePolicy = BundledProfileFixtures.profile("s9e").webViewPolicy
+        val gen1Policy = BundledProfileFixtures.profile("nspanel-pro").webViewPolicy
+        val tpa10Policy = BundledProfileFixtures.profile("tpa10").webViewPolicy
+        val installed = WebViewObservation(
+            profileId = "s9e",
+            sdk = 30,
+            abis = setOf("arm64-v8a", "armeabi-v7a", "armeabi"),
+            processId = "p1",
+            pid = 1,
+            processStartedMs = 1L,
+            providerPackage = AppInstaller.WEBVIEW_PKG,
+            versionName = "138.0.7204.63",
+            versionCode = 720406301L,
+            signers = setOf(signer),
+            installerPackage = null,
+            playManaged = false,
+            engineVersion = "138.0.7204.63",
+            route = "su",
+            boundPackage = AppInstaller.WEBVIEW_PKG,
+        )
+        fun candidate(
+            pkg: String = AppInstaller.WEBVIEW_PKG,
+            version: String = "150.0.7871.63",
+            versionCode: Long = 787106301L,
+            signers: Set<String> = setOf(signer),
+            minSdk: Int? = 29,
+            abis: Set<String> = setOf("arm64-v8a", "armeabi-v7a"),
+        ) = AppInstaller.ApkInfo(
+            pkg = pkg,
+            version = version,
+            signerSha256 = signers.firstOrNull(),
+            databaseCompatibility = DatabaseCompatibilityApkContract.Parsed.Missing,
+            signerSha256s = signers,
+            versionCode = versionCode,
+            minSdk = minSdk,
+            abis = abis,
+        )
+
+        // Valid same-signer upgrade with complete ABIs is admitted.
+        assertNull(
+            AppInstaller.localInstallCandidateRefusal(
+                info = candidate(),
+                runningPackage = AppInstaller.HA_PANELD.pkg,
+                webViewPolicy = s9ePolicy,
+                currentWebViewPackage = { installed.providerPackage },
+                observeWebView = { installed },
+            ) { null },
+        )
+        // Unsafe WebView candidates are refused directly through localInstallCandidateRefusal.
+        assertEquals(
+            "WebView candidate ABIs do not cover the panel's required ABIs",
+            AppInstaller.localInstallCandidateRefusal(
+                info = candidate(abis = setOf("armeabi-v7a")),
+                runningPackage = AppInstaller.HA_PANELD.pkg,
+                webViewPolicy = s9ePolicy,
+                currentWebViewPackage = { installed.providerPackage },
+                observeWebView = { installed },
+            ) { null },
+        )
+        assertEquals(
+            "WebView candidate must be a strictly newer version than the installed provider",
+            AppInstaller.localInstallCandidateRefusal(
+                info = candidate(version = "107.0.5304.105", versionCode = 530410501L),
+                runningPackage = AppInstaller.HA_PANELD.pkg,
+                webViewPolicy = s9ePolicy,
+                currentWebViewPackage = { installed.providerPackage },
+                observeWebView = { installed },
+            ) { null },
+        )
+        assertEquals(
+            "WebView candidate must be a strictly newer version than the installed provider",
+            AppInstaller.localInstallCandidateRefusal(
+                info = candidate(version = "150.0.7871.63", versionCode = installed.versionCode!!),
+                runningPackage = AppInstaller.HA_PANELD.pkg,
+                webViewPolicy = s9ePolicy,
+                currentWebViewPackage = { installed.providerPackage },
+                observeWebView = { installed },
+            ) { null },
+        )
+        assertEquals(
+            "WebView candidate must be a strictly newer version than the installed provider",
+            AppInstaller.localInstallCandidateRefusal(
+                info = candidate(version = installed.engineVersion!!, versionCode = installed.versionCode + 1L),
+                runningPackage = AppInstaller.HA_PANELD.pkg,
+                webViewPolicy = s9ePolicy,
+                currentWebViewPackage = { installed.providerPackage },
+                observeWebView = { installed },
+            ) { null },
+        )
+
+        fun webViewDecision(
+            info: AppInstaller.ApkInfo,
+            policy: WebViewPolicy,
+            providerPackage: () -> String?,
+            observe: () -> WebViewObservation?,
+        ) = WebViewUpdate.evaluateGenericCandidate(
+            GenericWebViewCandidate(info.pkg, info.version, info.versionCode, info.signerSha256s, info.minSdk, info.abis),
+            policy, providerPackage, observe,
+        )
+        fun webViewRefusal(
+            info: AppInstaller.ApkInfo,
+            policy: WebViewPolicy,
+            providerPackage: () -> String?,
+            observe: () -> WebViewObservation?,
+        ) = (webViewDecision(info, policy, providerPackage, observe) as? GenericWebViewDecision.Refused)?.refusal
+
+        assertEquals(
+            GenericWebViewDecision.AdmittedUpgrade,
+            webViewDecision(candidate(), s9ePolicy, { installed.providerPackage }, { installed }),
+        )
+
+        // Same-signer candidate with incomplete ABIs (32-bit-only, 64-bit-only under dual-ABI policy, empty, or wrong arch) is refused.
+        for ((policy, obs, abis) in listOf(
+            Triple(s9ePolicy, installed, setOf("armeabi-v7a")),
+            Triple(s9ePolicy, installed, setOf("arm64-v8a")),
+            Triple(WebViewPolicy.EMPTY, installed, setOf("armeabi-v7a")),
+            Triple(WebViewPolicy.EMPTY, installed, emptySet()),
+            Triple(tpa10Policy, installed.copy(profileId = "tpa10", abis = setOf("armeabi-v7a", "armeabi")), setOf("arm64-v8a")),
+        )) {
+            val why = webViewRefusal(
+                candidate(abis = abis), policy, { obs.providerPackage }, { obs },
+            )
+            assertEquals("unsupported_abi", why?.reason)
+        }
+
+        // Same-signer candidate with lower OR equal versionCode, engineVersion, or installed versionName is refused independently.
+        assertEquals(
+            "downgrade",
+            webViewRefusal(
+                candidate(version = "138.0.7204.63", versionCode = 720406300L),
+                s9ePolicy, { installed.providerPackage }, { installed },
+            )?.reason,
+        )
+        assertEquals(
+            "downgrade",
+            webViewRefusal(
+                candidate(version = "131.0.6778.200", versionCode = 720406302L),
+                s9ePolicy, { installed.providerPackage }, { installed },
+            )?.reason,
+        )
+        assertEquals(
+            "downgrade",
+            webViewRefusal(
+                candidate(version = "150.0.7871.63", versionCode = 720406301L),
+                s9ePolicy, { installed.providerPackage }, { installed },
+            )?.reason,
+        )
+        assertEquals(
+            "downgrade",
+            webViewRefusal(
+                candidate(version = "138.0.7204.63", versionCode = 720406302L),
+                s9ePolicy, { installed.providerPackage }, { installed.copy(versionName = null) },
+            )?.reason,
+        )
+        assertEquals(
+            "downgrade",
+            webViewRefusal(
+                candidate(version = "150.0.7871.63", versionCode = 787106302L),
+                s9ePolicy, { installed.providerPackage },
+                { installed.copy(versionName = "150.0.7871.63", versionCode = 787106301L, engineVersion = "138.0.7204.63") },
+            )?.reason,
+        )
+
+        // Chromium ceiling, minSdk, Play ownership, unknown installer, signer mismatch, wrong provider, and missing observation refuse.
+        assertEquals(
+            "unsupported_sdk",
+            webViewRefusal(
+                candidate(version = "139.0.7258.0", versionCode = 725800001L, minSdk = 26),
+                gen1Policy, { installed.providerPackage },
+                { installed.copy(profileId = "nspanel-pro", sdk = 27, versionName = "107.0.5304.105", versionCode = 530410501L, engineVersion = "107.0.5304.105") },
+            )?.reason,
+        )
+        assertEquals(
+            "unsupported_sdk",
+            webViewRefusal(
+                candidate(minSdk = 31), s9ePolicy, { installed.providerPackage }, { installed },
+            )?.reason,
+        )
+        assertEquals(
+            "play_managed",
+            webViewRefusal(
+                candidate(), s9ePolicy, { installed.providerPackage }, { installed.copy(playManaged = true) },
+            )?.reason,
+        )
+        assertEquals(
+            "installer_unknown",
+            webViewRefusal(
+                candidate(), s9ePolicy, { installed.providerPackage }, { installed.copy(playManaged = null) },
+            )?.reason,
+        )
+        assertEquals(
+            "signer_mismatch",
+            webViewRefusal(
+                candidate(signers = setOf(InstallPins.WEBVIEW_CERT_SHA256_B)),
+                s9ePolicy, { installed.providerPackage }, { installed },
+            )?.reason,
+        )
+        assertEquals(
+            "different_provider",
+            webViewRefusal(
+                candidate(pkg = "com.google.android.webview"),
+                s9ePolicy, { "com.google.android.webview" },
+                { installed.copy(providerPackage = "com.google.android.webview", boundPackage = "com.google.android.webview") },
+            )?.reason,
+        )
+        assertEquals(
+            "provider_unknown",
+            webViewRefusal(
+                candidate(), s9ePolicy, { null }, { null },
+            )?.reason,
+        )
+        // Positive live-provider classification for a non-AOSP provider under EMPTY policy is retained
+        // when full observation is missing or disagrees with the live provider.
+        assertEquals(
+            "provider_unknown",
+            webViewRefusal(
+                candidate(pkg = "com.google.android.webview"),
+                WebViewPolicy.EMPTY, { "com.google.android.webview" }, { null },
+            )?.reason,
+        )
+        assertEquals(
+            "different_provider",
+            webViewRefusal(
+                candidate(pkg = "com.google.android.webview"),
+                WebViewPolicy.EMPTY, { "com.google.android.webview" },
+                { installed.copy(providerPackage = AppInstaller.WEBVIEW_PKG, boundPackage = AppInstaller.WEBVIEW_PKG) },
+            )?.reason,
+        )
+        assertEquals(
+            "version_unknown",
+            webViewRefusal(
+                candidate(version = "not-chromium"), s9ePolicy, { installed.providerPackage }, { installed },
+            )?.reason,
+        )
+
+        // Ordinary non-WebView APKs skip WebView observation and retain downgrade-capable pm install flags.
+        var observedCount = 0
+        val ordinaryInfo = candidate(pkg = "org.example.ordinary", version = "1.0", versionCode = 1L, signers = emptySet(), minSdk = null, abis = emptySet())
+        assertEquals(
+            GenericWebViewDecision.NotWebView,
+            webViewDecision(ordinaryInfo, s9ePolicy, { installed.providerPackage }, { observedCount++; installed }),
+        )
+        assertNull(
+            AppInstaller.localInstallCandidateRefusal(
+                info = ordinaryInfo,
+                runningPackage = AppInstaller.HA_PANELD.pkg,
+                webViewPolicy = s9ePolicy,
+                currentWebViewPackage = { installed.providerPackage },
+                observeWebView = { observedCount++; installed },
+            ) { null },
+        )
+        assertEquals(0, observedCount)
+        assertEquals("pm install -S 123 -r 2>&1", AppInstaller.pmInstallCommand(123L, upgradeOnly = true))
+        assertEquals("pm install -S 123 -r -d 2>&1", AppInstaller.pmInstallCommand(123L, upgradeOnly = false))
     }
 
     private companion object {

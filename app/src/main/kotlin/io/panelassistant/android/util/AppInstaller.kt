@@ -12,6 +12,7 @@ import io.panelassistant.android.dashboard.DatabaseCompatibilityBoundary
 import io.panelassistant.android.dashboard.DatabaseCompatibilityDecision
 import io.panelassistant.android.dashboard.DatabaseOwnerState
 import io.panelassistant.android.control.Su
+import io.panelassistant.android.device.WebViewPolicy
 import io.panelassistant.android.persistence.AppState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -134,6 +135,8 @@ object AppInstaller {
         internal val signerSha256s: Set<String> = setOfNotNull(signerSha256),
         val versionCode: Long = 0L,
         val nativeProtocolRange: IntRange? = null,
+        val minSdk: Int? = null,
+        val abis: Set<String> = emptySet(),
     )
 
     /** Parse an APK's package name, versionName and signer SHA-256 without installing it. Null if the file
@@ -173,6 +176,8 @@ object AppInstaller {
             signerHashes,
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode else info.versionCode.toLong(),
             parseNativeProtocolMetadata(metadata?.get(PROTOCOL_METADATA_NAME)),
+            minSdk = info.applicationInfo?.minSdkVersion,
+            abis = runCatching { AndroidWebViewUpdateIo.readApkAbis(File(apkPath)) }.getOrDefault(emptySet()),
         )
     }
 
@@ -282,6 +287,10 @@ object AppInstaller {
         updatePolicy: PanelAssistantUpdatePolicy? = null,
         currentVersion: String = BuildConfig.VERSION_NAME,
         currentCode: Long = BuildConfig.VERSION_CODE.toLong(),
+        webViewPolicy: WebViewPolicy = WebViewPolicy.EMPTY,
+        currentWebViewPackage: () -> String? = { null },
+        observeWebView: () -> WebViewObservation? = { null },
+        checkWebViewSafety: Boolean = true,
         decideCurrentCompatibility: (DatabaseCompatibilityApkContract.Boundary) -> String?,
     ): String? {
         if (info == null) return "unreadable candidate APK"
@@ -293,8 +302,15 @@ object AppInstaller {
             panelUpdateRefusal(updatePolicy, info.nativeProtocolRange, info.version, currentVersion,
                 info.versionCode, currentCode)?.let { return it }
         }
-        if (info.pkg != runningPackage) return null
-        return selfReplacementRefusal(info, decideCurrentCompatibility)
+        if (info.pkg == runningPackage) return selfReplacementRefusal(info, decideCurrentCompatibility)
+        if (checkWebViewSafety) {
+            val decision = WebViewUpdate.evaluateGenericCandidate(
+                GenericWebViewCandidate(info.pkg, info.version, info.versionCode, info.signerSha256s, info.minSdk, info.abis),
+                webViewPolicy, currentWebViewPackage, observeWebView,
+            )
+            if (decision is GenericWebViewDecision.Refused) return decision.refusal.detail
+        }
+        return null
     }
 
     private fun compatibilityRefusal(
@@ -337,14 +353,16 @@ object AppInstaller {
      * the peer-uid-locked daemon socket; an older daemon falls back to its path-based `INSTALL` verb.
      * Returns a typed [InstallOutcome].
      */
-    suspend fun installLocalApk(
+    internal suspend fun installLocalApk(
         context: Context,
         apk: File,
-    ): InstallOutcome = if (GuardDbProcessAdmission.ordinaryMutationsAllowed()) {
-        installLocalApkAdmitted(context, apk, component = "apk", reviewedUpload = true)
-    } else {
-        guardDbInstallBlocked("apk")
-    }
+        webViewPolicy: () -> WebViewPolicy,
+        observeWebView: () -> WebViewObservation? = { AndroidWebViewUpdateIo.observe(context) },
+        currentWebViewPackage: () -> String? = AndroidWebViewUpdateIo::currentWebViewPackage,
+    ): InstallOutcome = installLocalApkAdmitted(
+        context, apk, component = "apk", reviewedUpload = true,
+        webViewPolicy = webViewPolicy, observeWebView = observeWebView, currentWebViewPackage = currentWebViewPackage,
+    )
 
     /** The provider caller owns the pinned stage and fresh no-downgrade admission at submission. */
     internal suspend fun installStrictUpgrade(
@@ -355,7 +373,10 @@ object AppInstaller {
         context, apk, component = "webview", strictUpgrade = true, beforeStrictSubmit = beforeSubmit,
     )
 
-    private suspend fun installLocalApkAdmitted(
+    internal fun pmInstallCommand(apkBytes: Long, upgradeOnly: Boolean): String =
+        "pm install -S $apkBytes -r ${if (upgradeOnly) "" else "-d "}2>&1"
+
+    internal suspend fun installLocalApkAdmitted(
         context: Context,
         apk: File,
         component: String,
@@ -363,6 +384,25 @@ object AppInstaller {
         strictUpgrade: Boolean = false,
         reviewedUpload: Boolean = false,
         beforeStrictSubmit: (() -> InstallOutcome.Failure?)? = null,
+        webViewPolicy: () -> WebViewPolicy = { WebViewPolicy.EMPTY },
+        observeWebView: () -> WebViewObservation? = { AndroidWebViewUpdateIo.observe(context) },
+        currentWebViewPackage: () -> String? = AndroidWebViewUpdateIo::currentWebViewPackage,
+        hasSu: () -> Boolean = Su::available,
+        hasDaemon: () -> Boolean = HelperClient::available,
+        canConfirm: (otherPackage: Boolean) -> Boolean = { otherPackage ->
+            ConfirmedSelfInstaller.available(context, otherPackage = otherPackage)
+        },
+        runSuInstall: (command: String, file: File) -> String? = { command, file ->
+            Su.runWithStdinLong(command, file, HelperInstallTransaction.INSTALL_TIMEOUT_MS)?.trim()
+        },
+        runConfirmedInstall: suspend (File, String, Long, InstallSubmission) -> InstallOutcome = { file, pkg, versionCode, submission ->
+            ConfirmedSelfInstaller.install(context, file, pkg, versionCode, submission) {
+                InstallProgress.presentRunning(
+                    "Tap Install on the panel to finish installing $pkg",
+                    InstallPresentation("install-awaiting-confirmation", mapOf("component" to component)),
+                )
+            }
+        },
     ): InstallOutcome = withContext(Dispatchers.IO) {
         fun deleteInput() {
             if (!strictUpgrade) apk.delete()
@@ -377,6 +417,10 @@ object AppInstaller {
             info = info,
             runningPackage = context.packageName,
             updatePolicy = panelUpdatePolicy(),
+            webViewPolicy = webViewPolicy(),
+            currentWebViewPackage = currentWebViewPackage,
+            observeWebView = observeWebView,
+            checkWebViewSafety = !strictUpgrade,
         ) { exactBoundary ->
             // Database/recovery state can change while an APK is staged. Re-observe
             // before the first self-replacement mutation; matching APK bytes are not current DB proof.
@@ -389,14 +433,14 @@ object AppInstaller {
             return@withContext if (strictUpgrade) InstallOutcome.Retryable(message) else InstallOutcome.Rejected(message)
         }
         val replacingSelf = requireNotNull(info).pkg == context.packageName
-        val hasSu = Su.available()
-        val hasDaemon = HelperClient.available()
+        val suReady = hasSu()
+        val daemonReady = hasDaemon()
         val route = if (reviewedUpload) {
-            reviewedUploadRoute(info.pkg, info.signerSha256s, context.packageName, hasSu, hasDaemon) {
-                ConfirmedSelfInstaller.available(context, otherPackage = !replacingSelf)
+            reviewedUploadRoute(info.pkg, info.signerSha256s, context.packageName, suReady, daemonReady) {
+                canConfirm(!replacingSelf)
             }
         } else {
-            selectInstallRoute(hasSu, hasDaemon, replacingSelf && ConfirmedSelfInstaller.available(context))
+            selectInstallRoute(suReady, daemonReady, replacingSelf && canConfirm(false))
         }
         if (route == InstallRoute.NONE) {
             deleteInput()
@@ -415,11 +459,26 @@ object AppInstaller {
                 return@withContext policyFailure(why)
             }
         }
+        var admittedWebViewUpgrade = false
         val submissionRefusal: (() -> InstallOutcome.Failure?)? = if (strictUpgrade) {
             beforeStrictSubmit ?: { InstallOutcome.Retryable("upgrade admission unavailable") }
         } else if (info.pkg == AppIdentity.OWN) {
             { currentPanelUpdateRefusal(context, info)?.let(::policyFailure) }
-        } else null
+        } else {
+            {
+                when (val decision = WebViewUpdate.evaluateGenericCandidate(
+                    GenericWebViewCandidate(info.pkg, info.version, info.versionCode, info.signerSha256s, info.minSdk, info.abis),
+                    webViewPolicy(), currentWebViewPackage, observeWebView,
+                )) {
+                    GenericWebViewDecision.NotWebView -> { admittedWebViewUpgrade = false; null }
+                    GenericWebViewDecision.AdmittedUpgrade -> { admittedWebViewUpgrade = true; null }
+                    is GenericWebViewDecision.Refused -> {
+                        admittedWebViewUpgrade = false
+                        InstallOutcome.Rejected("refused (${decision.refusal.detail})")
+                    }
+                }
+            }
+        }
         // DB_COMPAT_MUTATION_ANCHOR: IN_APP_FIRST_MUTATION
         installWithStateQuiescence(
             route = route,
@@ -446,11 +505,10 @@ object AppInstaller {
                 val out = try {
                     // Stream the APK straight into `pm install -S <size>` — no intermediate /data/local/tmp copy
                     // (halves peak disk use). Long-timeout: staging a large stream far exceeds the 5s su bound.
-                    Su.runWithStdinLong(
-                        "pm install -S ${apk.length()} -r ${if (strictUpgrade || info.pkg == AppIdentity.OWN) "" else "-d "}2>&1",
+                    runSuInstall(
+                        pmInstallCommand(apk.length(), upgradeOnly = strictUpgrade || info.pkg == AppIdentity.OWN || admittedWebViewUpgrade),
                         apk,
-                        HelperInstallTransaction.INSTALL_TIMEOUT_MS,
-                    )?.trim()
+                    )
                 } finally {
                     deleteInput()
                 }
@@ -464,12 +522,7 @@ object AppInstaller {
 
             val outcome: InstallOutcome = if (route == InstallRoute.CONFIRMED) {
                 try {
-                    ConfirmedSelfInstaller.install(context, apk, info.pkg, info.versionCode, submission) {
-                        InstallProgress.presentRunning(
-                            "Tap Install on the panel to finish installing ${info.pkg}",
-                            InstallPresentation("install-awaiting-confirmation", mapOf("component" to component)),
-                        )
-                    }
+                    runConfirmedInstall(apk, info.pkg, info.versionCode, submission)
                 } finally {
                     deleteInput()
                 }
