@@ -8,7 +8,11 @@ import io.panelassistant.android.MdnsResponderTestSupport.readOnlyPreferences
 import io.panelassistant.android.util.MonotonicDeadline
 import java.lang.reflect.Proxy
 import java.net.InetAddress
+import io.panelassistant.android.util.RetirableMutationGate
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
 import java.util.concurrent.TimeUnit
 import javax.jmdns.JmDNS
 import javax.jmdns.ServiceInfo
@@ -21,7 +25,10 @@ import org.junit.Test
  * event. A newer address or a lost network while the resolve is held wins instead.
  */
 class MdnsRebindDrainResponderTest {
-    private enum class Then { NOTHING, NEWER_ADDRESS, NETWORK_LOST, DUPLICATE_DURING_BACKOFF, NEVER_DRAINS }
+    private enum class Then {
+        NOTHING, NEWER_ADDRESS, NETWORK_LOST, DUPLICATE_DURING_BACKOFF, NEVER_DRAINS,
+        OLD_FAILURE_BEFORE_REBIND, LOCK_RELEASE_FAILS_THEN_DUPLICATE,
+    }
 
     /** [expected] is the address it must end advertising on; null when it must end without the new one. */
     private data class Row(val name: String, val resolveOutlivesDrain: Boolean, val then: Then, val expected: String?)
@@ -35,6 +42,9 @@ class MdnsRebindDrainResponderTest {
             // Android delivers one address through both onAvailable and onLinkPropertiesChanged.
             Row("the same address again while the retry waits", resolveOutlivesDrain = true, Then.DUPLICATE_DURING_BACKOFF, NEW),
             Row("the resolve never ends", resolveOutlivesDrain = true, Then.NEVER_DRAINS, null),
+            // JmDNS's socket-failure delegate on the old responder, between the new address's topology and its rebind.
+            Row("the old responder fails just before the rebind", resolveOutlivesDrain = true, Then.OLD_FAILURE_BEFORE_REBIND, NEW),
+            Row("the lock release fails, then the same address again", resolveOutlivesDrain = false, Then.LOCK_RELEASE_FAILS_THEN_DUPLICATE, NEW),
         )
         // One adbd host and one querier for every row: each JmDNS costs seconds to open and close.
         val adbd = JmDNS.create(InetAddress.getByName(OLD), "rebind-drain-adbd")
@@ -52,17 +62,25 @@ class MdnsRebindDrainResponderTest {
         val panel = "rebind-drain-$RUN-$index"
         val resolving = CountDownLatch(1)
         val release = CountDownLatch(1)
+        // Multicast-lock releases that fail before one succeeds.
+        val failingReleases = AtomicInteger(0)
+        val delegates = ConcurrentHashMap<String, Pair<JmDNS, JmDNS.Delegate>>()
         val advertiser = MdnsAdvertiser(
             context = ContextWrapper(null),
             config = config(panel),
             runtimePanelId = panel,
             runtimeFriendlyName = "Rebind Drain Test Panel",
             runtimeHttpPort = 8888,
-            acquireMulticastLock = { {} },
+            acquireMulticastLock = { { check(failingReleases.getAndUpdate { maxOf(0, it - 1) } == 0) { "release failed" } } },
             discoveryId = { null },
             recoveryBackoffMs = longArrayOf(0L, BACKOFF_MS, BACKOFF_MS),
             createDns = { address, name ->
                 object : MdnsSendRetryDns(address, name) {
+                    override fun setDelegate(delegate: JmDNS.Delegate?): JmDNS.Delegate? {
+                        if (delegate != null) delegates[address.hostAddress] = this to delegate
+                        return super.setDelegate(delegate)
+                    }
+
                     // JmDNS's resolve wait ignores interrupts; hold this one as the real one holds a slow answer.
                     override fun getServiceInfo(type: String, name: String, timeout: Long): ServiceInfo? {
                         if (!type.startsWith(ADB)) return super.getServiceInfo(type, name, timeout)
@@ -92,11 +110,38 @@ class MdnsRebindDrainResponderTest {
             }
             if (!heard) return "the own-adbd resolve never started"
 
-            topologyCallback(NEW)
+            when (row.then) {
+                Then.OLD_FAILURE_BEFORE_REBIND -> {
+                    // Hold the advertiser's owner gate so the new address's topology lands and its rebind waits.
+                    val gate = MdnsAdvertiser::class.java.getDeclaredField("ownerGate").apply { isAccessible = true }
+                        .get(advertiser) as RetirableMutationGate
+                    val held = CountDownLatch(1)
+                    val releaseGate = CountDownLatch(1)
+                    val holder = thread { gate.runExclusive { held.countDown(); releaseGate.await(10, TimeUnit.SECONDS) } }
+                    if (!held.await(5, TimeUnit.SECONDS)) return "the gate was never held"
+                    val rebind = thread { topologyCallback(NEW) }
+                    val topology = MdnsAdvertiser::class.java.getDeclaredField("topology").apply { isAccessible = true }
+                        .get(advertiser) as MdnsTopology
+                    if (!waitFor(5_000) { topology.snapshot().lanIp == NEW }) return "the new topology never landed"
+                    val (oldDns, delegate) = delegates[OLD] ?: return "no failure delegate on the old responder"
+                    delegate.cannotRecoverFromIOError(oldDns, emptyList())
+                    releaseGate.countDown()
+                    holder.join(5_000)
+                    rebind.join(10_000)
+                }
+                Then.LOCK_RELEASE_FAILS_THEN_DUPLICATE -> failingReleases.set(3)
+                else -> Unit
+            }
+            if (row.then != Then.OLD_FAILURE_BEFORE_REBIND) topologyCallback(NEW)
             when (row.then) {
                 Then.NOTHING -> Unit
                 Then.NEWER_ADDRESS -> topologyCallback(NEWER)
                 Then.NETWORK_LOST -> topologyCallback(null)
+                Then.OLD_FAILURE_BEFORE_REBIND -> Unit
+                Then.LOCK_RELEASE_FAILS_THEN_DUPLICATE -> {
+                    if (!waitFor(10_000) { advertiser.health().liveness.recoveryAttempts >= 2 }) return "the first retry never failed"
+                    topologyCallback(NEW)
+                }
                 Then.DUPLICATE_DURING_BACKOFF -> {
                     // The immediate retry has failed too and the next one is scheduled.
                     if (!waitFor(10_000) { advertiser.health().liveness.recoveryAttempts >= 2 }) return "the first retry never failed"

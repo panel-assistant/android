@@ -210,9 +210,10 @@ class MdnsAdvertiser(
                     reconcileSecondary(secondaryIp)
                     return@start true
                 }
-                // A scheduled retry owns an undrained teardown for this topology (a changed one resets it). A
-                // duplicate callback must neither tear down early nor move the generation that retry is admitted on.
-                if (jmdns != null && !browsing && liveness.hasPendingRecovery()) return@start false
+                // A scheduled retry owns an undrained teardown for this topology (a changed one resets it), including
+                // one that closed the responder but could not release the multicast lock. A duplicate callback
+                // leaves the teardown to it rather than tearing down early.
+                if (!browsing && liveness.hasPendingRecovery()) return@start false
                 Log.i(TAG, "mDNS address changed or advertiser stopped (bound=$boundIp lan=$lanIp); rebinding")
                 if (!stopResources(MonotonicDeadline(OWNER_STOP_MS))) {
                     // A teardown that could not drain still owns its socket: never stack a second responder on
@@ -445,13 +446,12 @@ class MdnsAdvertiser(
                 val currentTopology = topology.snapshot()
                 liveness.isCurrent(request.reservation.token) && mdnsRecoveryStillCurrent(
                     request.epoch, currentTopology.epoch, request.boundIp, currentTopology.lanIp,
-                    request.generation, browseGeneration.get(), request.dns === jmdns,
+                    request.generation, browseGeneration.get(), request.dns === jmdns, responderStopped = !browsing,
                 )
             },
             onAdmitted = { Log.w(TAG, "mDNS liveness recovery: ${request.reason}") },
-            teardown = {
-                request.dns == null || stopResources(MonotonicDeadline(OWNER_STOP_MS))
-            },
+            // Also with no responder: a teardown that closed it but kept the multicast lock is retried here.
+            teardown = { stopResources(MonotonicDeadline(OWNER_STOP_MS)) },
             restart = {
                 start(request.boundIp, resetLivenessBudget = false, expectedEpoch = request.epoch)
             },
@@ -946,8 +946,11 @@ internal fun mdnsRecoveryStillCurrent(
     expectedGeneration: Long,
     currentGeneration: Long,
     ownsResponder: Boolean,
+    // A teardown that could not drain advances the generation but keeps the responder it stopped; a recovery
+    // for that same responder is still the way out, whoever requested it before the failed attempt.
+    responderStopped: Boolean = false,
 ): Boolean = expectedEpoch == currentEpoch && expectedIp == currentIp &&
-    expectedGeneration == currentGeneration && ownsResponder
+    (expectedGeneration == currentGeneration || responderStopped) && ownsResponder
 
 internal enum class MdnsRecoveryOutcome {
     NOT_ADMITTED, TEARDOWN_FAILED, READY_TO_RESTART, RESTARTED, RESTART_FAILED, SUPERSEDED,

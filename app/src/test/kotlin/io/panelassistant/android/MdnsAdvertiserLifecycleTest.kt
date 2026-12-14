@@ -110,6 +110,11 @@ class MdnsAdvertiserLifecycleTest {
         assertFalse(mdnsRecoveryStillCurrent(4, 4, "192.0.2.109", "192.0.2.109", 7, 8, true))
         assertFalse(mdnsRecoveryStillCurrent(4, 4, "192.0.2.109", "192.0.2.109", 7, 7, false))
         assertTrue(mdnsRecoveryStillCurrent(4, 4, "192.0.2.109", "192.0.2.109", 7, 7, true))
+        // A failed teardown advanced the generation but kept this stopped responder: its recovery still stands,
+        // never one for another topology or responder.
+        assertTrue(mdnsRecoveryStillCurrent(4, 4, "192.0.2.109", "192.0.2.109", 7, 8, true, responderStopped = true))
+        assertFalse(mdnsRecoveryStillCurrent(4, 5, "192.0.2.109", "192.0.2.109", 7, 8, true, responderStopped = true))
+        assertFalse(mdnsRecoveryStillCurrent(4, 4, "192.0.2.109", "192.0.2.109", 7, 8, false, responderStopped = true))
     }
 
     @Test fun topologyChangeInvalidatesOldInterfaceWithoutSpendingNewBudget() {
