@@ -1,5 +1,6 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.haRouteEpoch
 import io.panelassistant.android.dashboardEntityLearningApplied
 import io.panelassistant.android.dashboardEntityLearningEnabled
 import io.panelassistant.android.haClientId
@@ -131,7 +132,10 @@ internal class SetupState(
         val builtin = renderer is SetupJourney.RendererChoice.Builtin
         val fingerprint = setupProofFingerprint()
         val proof = when {
-            builtin && BuiltinDashboard.frontendEverConnected -> SetupJourney.RenderProof(
+            // Only a connection made under the configured route epoch: a page that connected before the address,
+            // account or client changed proves nothing about the new one.
+            builtin && BuiltinDashboard.frontendEverConnected &&
+                BuiltinDashboard.frontendConnectedRouteEpoch == config.haRouteEpoch() -> SetupJourney.RenderProof(
                 source = SetupJourney.ProofSource.BUILTIN_FRONTEND_CONNECTED,
                 certain = true,
                 observedAtMs = BuiltinDashboard.lastFrontendConnectedAtMs.takeIf { it >= 0 },

@@ -985,7 +985,7 @@ class DashboardActivity : AppCompatActivity() {
             on(RendererEvent.CONNECTED)
             embodiment.connected()
             publishPendingSettings()
-            BuiltinDashboard.recordConnected(SystemClock.elapsedRealtime()) // TTI: load-start → interactive
+            BuiltinDashboard.recordConnected(SystemClock.elapsedRealtime(), rendererRoute?.epoch ?: BuiltinDashboard.NO_ROUTE_EPOCH) // TTI: load-start → interactive
             // First-ever proven render: from here on, an unfinished setup journey is a REPAIR of a panel
             // that once worked, and the wizard words it that way instead of reading like a factory reset.
             if (::activityConfig.isInitialized && !activityConfig.setupEverCompleted) {

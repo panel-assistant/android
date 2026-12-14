@@ -24,6 +24,13 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.testApplication
 import io.panelassistant.android.setDashboardEntityLearningEnabled
 import io.panelassistant.android.setHaConnection
+import io.ktor.client.request.forms.submitForm
+import io.ktor.client.request.accept
+import io.ktor.http.ContentType
+import io.ktor.http.Parameters
+import io.panelassistant.android.HaConnectionRoutes
+import io.panelassistant.android.haAuthSnapshot
+import io.panelassistant.android.setHaRefreshedTokenIfOwned
 import io.panelassistant.android.setHaSetupHandover
 import io.panelassistant.android.setupEntityFilterAnswered
 import io.panelassistant.android.setupEverCompleted
@@ -93,6 +100,81 @@ class SetupRoutesHttpTest {
                 assertFalse(state.getBoolean("complete"))
                 assertEquals("render_proof", state.getString("next"))
                 assertFalse(state.getBoolean("needs_user"))
+            }
+        } finally {
+            BuiltinDashboard.resetRendererPerf()
+        }
+    }
+
+    /**
+     * Invariant: the render-proof step counts a built-in frontend connection only for the Home Assistant connection
+     * it was made on. After any committed change of address, account or client, it waits for a page of the new
+     * connection to connect; a token refresh or an unrelated save keeps it. Excludes a renderer change, whose proof
+     * is the built-in renderer's own (the step reads it only while the built-in renderer is chosen).
+     *
+     * Home Assistant A's page connects as DashboardActivity records it: with the route its page loaded, which the
+     * activity has just checked is current under the configuration lock. Configure saves B through the direct
+     * settings route, and the setup endpoint is read as the wizard polls it.
+     */
+    @Test fun `a Configure save of another Home Assistant waits for its own dashboard to connect`() =
+        renderProofAcrossConnectionChange { config, configure, setup ->
+            val pageA = HaConnectionRoutes.current(config).epoch
+            BuiltinDashboard.recordConnected(1_000, pageA)
+            assertEquals("control: A's connected page proves A", "satisfied", setup())
+            configure(mapOf("ha_url" to "http://b.example", "ha_token" to "b-token"))
+            assertEquals("B is not proved by A's page", "in_flight", setup())
+            // A's page reports again after the save, before the renderer has replaced it.
+            BuiltinDashboard.recordConnected(2_000, pageA)
+            assertEquals("A's page still does not prove B", "in_flight", setup())
+            BuiltinDashboard.recordConnected(3_000, HaConnectionRoutes.current(config).epoch)
+            assertEquals("B's own page proves B", "satisfied", setup())
+        }
+
+    @Test fun `a Configure save of another account on the same Home Assistant waits for its dashboard to connect`() =
+        renderProofAcrossConnectionChange { config, configure, setup ->
+            BuiltinDashboard.recordConnected(1_000, HaConnectionRoutes.current(config).epoch)
+            configure(mapOf("ha_token" to "other-account-token"))
+            assertEquals("the other account is not proved by the first account's page", "in_flight", setup())
+        }
+
+    @Test fun `control a token refresh or an unrelated save keeps the render proof`() =
+        renderProofAcrossConnectionChange { config, configure, setup ->
+            BuiltinDashboard.recordConnected(1_000, HaConnectionRoutes.current(config).epoch)
+            assertTrue(config.setHaRefreshedTokenIfOwned(config.haAuthSnapshot(), "refreshed-access", 4_000_000_000L))
+            assertEquals("a token refresh keeps the proof", "satisfied", setup())
+            configure(mapOf("friendly_name" to "Renamed panel"))
+            assertEquals("an unrelated save keeps the proof", "satisfied", setup())
+        }
+
+    /** A configured built-in panel on Home Assistant A, with its saves and the render-proof step's status. */
+    private fun renderProofAcrossConnectionChange(
+        check: suspend (Config, suspend (Map<String, String>) -> Unit, suspend () -> String) -> Unit,
+    ) = withFullReadServer { config, fixture ->
+        wireSetup(fixture, config)
+        config.setDashboardPackage(SystemController.BUILTIN_DASHBOARD)
+        config.setHaConnection("http://a.example", "a-token")
+        config.setupIdentityConfirmed = true
+        config.setupHomeDashboardChosen = true
+        config.setupEntityFilterAnswered = true
+        config.setupEverCompleted = true
+        BuiltinDashboard.resetRendererPerf()
+        try {
+            testApplication {
+                application { fixture.mount(this) }
+                val configure: suspend (Map<String, String>) -> Unit = { values ->
+                    val saved = client.submitForm("/api/v1/config", Parameters.build {
+                        values.forEach { (key, value) -> append(key, value) }
+                    }) { accept(ContentType.Application.Json) }
+                    // Committed; only the renderer reload after it has no renderer here.
+                    val applied = JSONObject(saved.bodyAsText()).getJSONArray("applied")
+                    assertEquals("Configure commits the save", values.keys, (0 until applied.length()).map(applied::getString).filter { it in values }.toSet())
+                }
+                val setup: suspend () -> String = {
+                    val steps = JSONObject(client.get("/api/v1/setup").bodyAsText()).getJSONArray("steps")
+                    (0 until steps.length()).map(steps::getJSONObject)
+                        .single { it.getString("stage") == "render_proof" }.getString("status")
+                }
+                check(config, configure, setup)
             }
         } finally {
             BuiltinDashboard.resetRendererPerf()
@@ -386,7 +468,19 @@ class SetupRoutesHttpTest {
         block: (PaneldServerHttpFixture) -> Unit,
     ) {
         PaneldServerHttpFixture().use { fixture ->
-            val config = configOverride ?: fixture.config
+            wireSetup(fixture, configOverride ?: fixture.config, webView, profileId)
+            block(fixture)
+        }
+    }
+
+    /** The setup collaborators these tests read through [PaneldServer]: renderer, learning, profile and setup state. */
+    private fun wireSetup(
+        fixture: PaneldServerHttpFixture,
+        config: Config,
+        webView: PanelInfo.WebViewStatus = PanelInfo.WebViewStatus("unknown", tooOld = false),
+        profileId: String = "tpa10",
+    ) {
+        run {
             config.setDashboardPackage("com.example.dashboard")
             config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Contract panel")
             val system = SystemController(object : SystemEnv {
@@ -412,6 +506,8 @@ class SetupRoutesHttpTest {
                     "getSoc", "getRecommendedWebView" -> null
                     "getId" -> profileId
                     "getDisplayName" -> if (profileId == "generic") "Unknown panel" else "Tuya TPA10"
+                    "getManufacturer" -> "Profile maker"
+                    "getModel" -> "Profile model"
                     else -> error("Unexpected profile read: ${method.name}")
                 }
             } as DeviceProfile
@@ -439,7 +535,6 @@ class SetupRoutesHttpTest {
                     persist = { error("Unexpected renderer persistence") },
                 ),
             ))
-            block(fixture)
         }
     }
 }

@@ -328,7 +328,7 @@ object BuiltinDashboard {
     /** Record the frontend reaching `connected`. The first connect since process start closes the cold
      *  window (diffed against the launch origin); later connects are warm (diffed against the pending
      *  load-start, consumed so a duplicate `connected` can't double-count). Out-of-range gaps are dropped. */
-    @Synchronized fun recordConnected(nowMs: Long) {
+    @Synchronized fun recordConnected(nowMs: Long, routeEpoch: Long = NO_ROUTE_EPOCH) {
         // Setup's proof that a dashboard actually rendered. Home Assistant's own frontend reporting
         // `connected` means the WebView was built, its bundle executed and its websocket authenticated —
         // the strongest evidence available without inspecting pixels. It is NOT proof that a Lovelace card
@@ -338,6 +338,7 @@ object BuiltinDashboard {
         // reconnects that have no pending load to diff against.
         frontendEverConnected = true
         lastFrontendConnectedAtMs = nowMs
+        frontendConnectedRouteEpoch = routeEpoch
         if (!coldCaptured && firstLoadStartAt >= 0) {
             coldCaptured = true
             lastLoadStartAt = -1                     // the cold load is consumed — a later bare reconnect (no
@@ -392,7 +393,7 @@ object BuiltinDashboard {
     @Synchronized fun resetRendererPerf() {
         firstLoadStartAt = -1L; lastLoadStartAt = -1L; coldTtiMs = -1L; coldCaptured = false
         warmTti.clear(); reloadStamps.clear(); reloadsTotal = 0L
-        frontendEverConnected = false; lastFrontendConnectedAtMs = -1L
+        frontendEverConnected = false; lastFrontendConnectedAtMs = -1L; frontendConnectedRouteEpoch = NO_ROUTE_EPOCH
     }
 
     /**
@@ -407,6 +408,18 @@ object BuiltinDashboard {
     /** When [frontendEverConnected] was last set, or -1. */
     @Volatile var lastFrontendConnectedAtMs = -1L
         private set
+
+    /**
+     * The Home Assistant route epoch of the page that last connected, or [NO_ROUTE_EPOCH]. Every committed
+     * change of address, account or client moves the epoch, so setup counts the connection as proof only while
+     * the epoch is still the configured one: a page that connected to the previous Home Assistant proves nothing
+     * about the new one.
+     */
+    @Volatile var frontendConnectedRouteEpoch = NO_ROUTE_EPOCH
+        private set
+
+    /** No route epoch: never equal to a configured one, which starts at 0. */
+    const val NO_ROUTE_EPOCH = -1L
 
     // Screen-state fan-out to the live renderer. A 24/7 dashboard WebView keeps churning CPU (websocket
     // state, animations, JS timers) behind a dark screen, so when the panel screen goes off/on we tell
