@@ -625,13 +625,7 @@ internal fun bundledLegacyTakeoverRecordCleanupCommand(
     return """
         root=$filesystemRoot
         lock=${'$'}root/dev/.hapaneld-helper-transaction.lock
-        if ! mkdir "${'$'}lock" 2>/dev/null; then
-          holder=${'$'}(cat "${'$'}lock/pid" 2>/dev/null || true)
-          case "${'$'}holder" in ''|*[!0-9]*) exit 75 ;; *) [ ! -d "/proc/${'$'}holder" ] || exit 75 ;; esac
-          rm -rf "${'$'}lock" 2>/dev/null || exit 75
-          mkdir "${'$'}lock" 2>/dev/null || exit 75
-        fi
-        echo ${'$'}${'$'} > "${'$'}lock/pid" || { rm -rf "${'$'}lock"; exit 75; }
+        ${helperTransactionLockAcquireShell()}
         cleanup_record_lock() { rm -rf "${'$'}lock"; }
         trap cleanup_record_lock 0
         trap 'cleanup_record_lock; trap - 0; exit 74' 1 2 3 15
@@ -798,13 +792,7 @@ internal fun bundledHelperStageCommand(
         stage=${dollar}data_local/.hapaneld-helper.new
         record=${dollar}data_local/.hapaneld-helper.legacy-takeover
         upload=${dollar}data_local/.hapaneld-helper.app-stage-$expectedSha256
-        if ! mkdir "${dollar}lock" 2>/dev/null; then
-          holder=${dollar}(cat "${dollar}lock/pid" 2>/dev/null || true)
-          case "${dollar}holder" in ''|*[!0-9]*) exit 75 ;; *) [ ! -d "/proc/${dollar}holder" ] || exit 75 ;; esac
-          rm -rf "${dollar}lock" 2>/dev/null || exit 75
-          mkdir "${dollar}lock" 2>/dev/null || exit 75
-        fi
-        echo ${dollar}${dollar} > "${dollar}lock/pid" || { rm -rf "${dollar}lock"; exit 75; }
+        ${helperTransactionLockAcquireShell()}
         cleanup_stage_lock() { rm -f "${dollar}upload"; rm -rf "${dollar}lock"; }
         trap cleanup_stage_lock 0
         trap 'cleanup_stage_lock; trap - 0; exit 74' 1 2 3 15
@@ -1338,16 +1326,7 @@ internal fun bundledLegacyHelperTakeoverCommand(
         root=$filesystemRoot
         data_local=${dollar}root/data/local
         lock=${dollar}root/dev/.hapaneld-helper-transaction.lock
-        if ! mkdir "${dollar}lock" 2>/dev/null; then
-          holder=${dollar}(cat "${dollar}lock/pid" 2>/dev/null || true)
-          case "${dollar}holder" in
-            ''|*[!0-9]*) exit 75 ;;
-            *) [ ! -d "/proc/${dollar}holder" ] || exit 75 ;;
-          esac
-          rm -rf "${dollar}lock" 2>/dev/null || exit 75
-          mkdir "${dollar}lock" 2>/dev/null || exit 75
-        fi
-        echo ${dollar}${dollar} > "${dollar}lock/pid" || { rm -rf "${dollar}lock"; exit 75; }
+        ${helperTransactionLockAcquireShell()}
         cleanup_helper_lock() { rm -rf "${dollar}lock"; }
         boot_service_stopped=0
         authority_written=0
@@ -1489,6 +1468,41 @@ internal fun bundledLegacyHelperResumeCommand(
 private const val MAX_STAGED_HELPER_BYTES = 16 * 1024 * 1024
 internal const val LEGACY_TAKEOVER_POLLS = 8
 internal const val LEGACY_TAKEOVER_TIMEOUT_MS = 120_000L
+
+/**
+ * An empty helper transaction lock (no pid, or an empty pid file) older than this was left by a writer
+ * killed between its mkdir and its pid write: no app caller lets a root transaction shell run longer.
+ * The native helper uses the same bound (HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS).
+ */
+internal const val HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS = LEGACY_TAKEOVER_TIMEOUT_MS / 1_000L
+
+/**
+ * Takes the helper transaction lock named by the shell variable `lock`, or exits 75 while another writer
+ * may own it: a live numeric holder, a non-numeric pid, or an empty lock younger than the bound above.
+ * A dead holder's lock and an abandoned empty one are reclaimed. One definition for every shell writer.
+ */
+internal fun helperTransactionLockAcquireShell(): String {
+    val d = '$'
+    return """
+        if ! mkdir "${d}lock" 2>/dev/null; then
+          holder=${d}(cat "${d}lock/pid" 2>/dev/null || true)
+          case "${d}holder" in
+            *[!0-9]*) exit 75 ;;
+            '')
+              made=${d}(stat -c %Y "${d}lock" 2>/dev/null || toybox stat -c %Y "${d}lock" 2>/dev/null)
+              now=${d}(date +%s)
+              case "${d}made:${d}now" in *[!0-9:]*|:*|*:) exit 75 ;; esac
+              [ ${d}((now - made)) -ge $HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS ] || exit 75
+              ;;
+            *) [ ! -d "/proc/${d}holder" ] || exit 75 ;;
+          esac
+          rm -rf "${d}lock" 2>/dev/null || exit 75
+          mkdir "${d}lock" 2>/dev/null || exit 75
+        fi
+        echo ${d}${d} > "${d}lock/pid" || { rm -rf "${d}lock"; exit 75; }
+    """.trimIndent().replace("\n", "\n        ") // keeps the enclosing script's common indent
+}
+
 private const val NO_RECORD_SHA256 = "0000000000000000000000000000000000000000000000000000000000000000"
 internal val SAFE_ABSOLUTE_PATH = Regex("/[A-Za-z0-9._/-]+")
 private val BUNDLED_HELPER_REPLACEMENT_RANDOM = SecureRandom()

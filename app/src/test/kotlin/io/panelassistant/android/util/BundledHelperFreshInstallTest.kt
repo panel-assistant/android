@@ -450,6 +450,44 @@ class BundledHelperFreshInstallTest {
         }
     }
 
+    @Test fun `fresh install reclaims only a lock no writer can still own`() {
+        // A writer killed between its mkdir and its pid write leaves an empty lock. It used to refuse every
+        // retry until a reboot cleared /dev; past the longest a transaction shell may run it is reclaimed.
+        val bound = HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS
+        val reaped = ProcessBuilder("sh", "-c", "echo \$\$").start().let { it.inputStream.bufferedReader().readText().trim().also { _ -> it.waitFor() } }
+        data class Row(val name: String, val pid: String?, val ageSeconds: Long, val exit: Int)
+        listOf(
+            Row("no lock", pid = null, ageSeconds = -1, exit = 0),
+            Row("young empty lock", pid = null, ageSeconds = 5, exit = 75),
+            Row("young empty pid file", pid = "", ageSeconds = 5, exit = 75),
+            Row("empty lock just inside the bound", pid = null, ageSeconds = bound - 10, exit = 75),
+            Row("abandoned empty lock", pid = null, ageSeconds = bound + 10, exit = 0),
+            Row("abandoned empty pid file", pid = "", ageSeconds = bound + 10, exit = 0),
+            Row("old lock with a live owner", pid = "${ProcessHandle.current().pid()}\n", ageSeconds = bound + 10, exit = 75),
+            Row("old lock with a dead owner", pid = "$reaped\n", ageSeconds = bound + 10, exit = 0),
+            Row("old lock with an unreadable owner", pid = "abc\n", ageSeconds = bound + 10, exit = 75),
+        ).forEach { row ->
+            withFreshFiles { fixture ->
+                val lock = File(fixture.root, "dev/.hapaneld-helper-transaction.lock")
+                if (row.ageSeconds >= 0) {
+                    lock.mkdirs()
+                    row.pid?.let { lock.resolve("pid").writeText(it) }
+                    assertTrue(row.name, lock.setLastModified(System.currentTimeMillis() - row.ageSeconds * 1_000L))
+                }
+                assertEquals(row.name, row.exit, runTakeoverCommand(bundledFreshHelperInstallCommand(
+                    sha256(fixture.stage), stagedBuild, filesystemRoot = fixture.root.absolutePath, polls = 1,
+                )))
+                if (row.exit == 0) {
+                    assertEquals(row.name, fixture.candidateBytes, fixture.live.readText())
+                    assertFalse(row.name, lock.exists())
+                } else {
+                    assertFalse(row.name, fixture.live.exists())
+                    assertTrue(row.name, lock.isDirectory)
+                }
+            }
+        }
+    }
+
     @Test fun `fresh candidate that cannot prove its build or Guard surface fails`() {
         listOf(
             fakeHelper(incumbentBuild, candidate = true, starts = true),

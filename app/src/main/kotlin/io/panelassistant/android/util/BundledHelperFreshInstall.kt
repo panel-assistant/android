@@ -137,13 +137,7 @@ internal fun bundledFreshHelperInstallCommand(
         lock=${dollar}root/dev/.hapaneld-helper-transaction.lock
         stage=${dollar}data_local/.hapaneld-helper.new
         live=${dollar}data_local/hapaneld-helper
-        if ! mkdir "${dollar}lock" 2>/dev/null; then
-          holder=${dollar}(cat "${dollar}lock/pid" 2>/dev/null || true)
-          case "${dollar}holder" in ''|*[!0-9]*) exit 75 ;; *) [ ! -d "/proc/${dollar}holder" ] || exit 75 ;; esac
-          rm -rf "${dollar}lock" 2>/dev/null || exit 75
-          mkdir "${dollar}lock" 2>/dev/null || exit 75
-        fi
-        echo ${dollar}${dollar} > "${dollar}lock/pid" || { rm -rf "${dollar}lock"; exit 75; }
+        ${helperTransactionLockAcquireShell()}
         trap 'rm -rf "${dollar}lock"' 0
         trap 'rm -rf "${dollar}lock"; trap - 0; exit 74' 1 2 3 15
         [ -d "${dollar}data_local" ] && [ ! -L "${dollar}data_local" ] || exit 1
