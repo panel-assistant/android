@@ -699,6 +699,29 @@ class ProfileRoutesTest {
             "HTTP device-draft must not emit the same ID for lineage-only and system-only facts",
             lineageOnlyDraftId != systemOnlyDraftId,
         )
+
+        currentFacts = readPassiveDeviceFacts(
+            model = "Panel X",
+            device = "board_x",
+            systemProp = { key -> if (key == "ro.lineage.device") "cronos|system_device=starfire" else "" },
+        )
+        val embeddedDelimiterDraftId = ProfileYaml.parse(client.get("/api/v1/profiles/device-draft").bodyAsText()).document!!.id
+        currentFacts = readPassiveDeviceFacts(
+            model = "Panel X",
+            device = "board_x",
+            systemProp = { key ->
+                when (key) {
+                    "ro.lineage.device" -> "cronos"
+                    "ro.product.system.device" -> "starfire"
+                    else -> ""
+                }
+            },
+        )
+        val separateFieldsDraftId = ProfileYaml.parse(client.get("/api/v1/profiles/device-draft").bodyAsText()).document!!.id
+        assertTrue(
+            "HTTP device-draft must not collide on delimiter-bearing lineage_device values",
+            embeddedDelimiterDraftId != separateFieldsDraftId,
+        )
     }
 
     @Test

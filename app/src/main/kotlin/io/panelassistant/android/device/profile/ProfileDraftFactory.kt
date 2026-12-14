@@ -19,13 +19,17 @@ object ProfileDraftFactory {
             if (normalized.systemDevice.isNotBlank()) add(exact(ProfileFact.SYSTEM_DEVICE, normalized.systemDevice))
             if (isEmpty()) add(exact(ProfileFact.MODEL, "unknown"))
         }
-        val seed = buildList {
-            add(normalized.model)
-            add(normalized.device)
-            add(normalized.productVersion)
-            if (normalized.lineageDevice.isNotBlank()) add("${ProfileFact.LINEAGE_DEVICE.yamlName}=${normalized.lineageDevice}")
-            if (normalized.systemDevice.isNotBlank()) add("${ProfileFact.SYSTEM_DEVICE.yamlName}=${normalized.systemDevice}")
-        }.joinToString("|")
+        val seed = if (normalized.lineageDevice.isBlank() && normalized.systemDevice.isBlank()) {
+            listOf(normalized.model, normalized.device, normalized.productVersion).joinToString("|")
+        } else {
+            listOf(
+                normalized.model,
+                normalized.device,
+                normalized.productVersion,
+                normalized.lineageDevice,
+                normalized.systemDevice,
+            ).joinToString(prefix = "v2:", separator = ":", transform = ProfileYaml::sha256)
+        }
         val hashSuffix = ProfileYaml.sha256(seed).take(10)
         val labelSeed = normalized.model.ifBlank { normalized.device.ifBlank { "unknown-panel" } }
         val slug = labelSeed.lowercase().map { if (it in 'a'..'z' || it in '0'..'9') it else '-' }

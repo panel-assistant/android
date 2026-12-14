@@ -92,12 +92,7 @@ internal fun readPassiveDeviceFacts(
  * Deliberately does not call su, the helper, Shizuku, Accessibility, a shell, or any write API.
  * Missing/unreadable evidence stays absent rather than triggering an active characterization probe.
  */
-class AndroidPassiveProfileProbe internal constructor(
-    private val context: Context,
-    private val readFacts: () -> DeviceFacts,
-) {
-    constructor(context: Context) : this(context, ::readPassiveDeviceFacts)
-
+class AndroidPassiveProfileProbe(private val context: Context) {
     fun report(nowEpochMs: Long = System.currentTimeMillis()): PassiveProfileReport =
         PassiveProfileReportFactory.create(snapshot(nowEpochMs))
 
@@ -119,7 +114,7 @@ class AndroidPassiveProfileProbe internal constructor(
         val rgbNodes = listOf("red", "green", "blue").map { File("/sys/class/leds/$it") }
         return PassiveProbeSnapshot(
             generatedAtEpochMs = nowEpochMs,
-            facts = readFacts(),
+            facts = readPassiveDeviceFacts(),
             androidSdk = Build.VERSION.SDK_INT,
             abis = Build.SUPPORTED_ABIS.orEmpty().map(::clean).filter(String::isNotBlank).take(MAX_ABIS),
             board = clean(Build.BOARD.orEmpty()),

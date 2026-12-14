@@ -78,6 +78,28 @@ class ProfileDraftFactoryTest {
         )
         assertTrue(lineageOnlyId != bothSameValueId)
         assertTrue(systemOnlyId != bothSameValueId)
+
+        val embeddedDelimiterId = ProfileYaml.parse(
+            ProfileDraftFactory.create(stockFacts.copy(lineageDevice = "cronos|system_device=starfire")).rawYaml,
+        ).document!!.id
+        val separateFieldsId = ProfileYaml.parse(
+            ProfileDraftFactory.create(stockFacts.copy(lineageDevice = "cronos", systemDevice = "starfire")).rawYaml,
+        ).document!!.id
+        assertTrue(
+            "delimiter-bearing lineage_device must not collide with separate lineage_device and system_device",
+            embeddedDelimiterId != separateFieldsId,
+        )
+
+        val legacyEmbeddedId = ProfileYaml.parse(
+            ProfileDraftFactory.create(DeviceFacts("Panel X", "board_x", "fw|lineage_device=cronos")).rawYaml,
+        ).document!!.id
+        val populatedLineageId = ProfileYaml.parse(
+            ProfileDraftFactory.create(DeviceFacts("Panel X", "board_x", "fw", lineageDevice = "cronos")).rawYaml,
+        ).document!!.id
+        assertTrue(
+            "legacy product_version containing a delimiter must not collide with a populated lineage_device draft",
+            legacyEmbeddedId != populatedLineageId,
+        )
     }
 
     @Test fun `non ascii model still produces valid ascii community id`() {
