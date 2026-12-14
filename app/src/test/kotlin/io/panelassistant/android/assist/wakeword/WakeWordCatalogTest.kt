@@ -130,6 +130,116 @@ class WakeWordCatalogTest {
         assertEquals(listOf(0, 1048576, 0), acceptedArenas)
     }
 
+    @Test fun `out of range feature step and sliding window are refused before native acceptance and preserve the held model`() {
+        val catalog = catalog()
+        val original = manifest("Porch", "porch.tflite")
+        catalog.import("porch", original.toByteArray(), byteArrayOf(1))
+        acceptedArenas.clear()
+        val badManifests = listOf(
+            original.replace("\"feature_step_size\":10", "\"feature_step_size\":31"),
+            original.replace("\"feature_step_size\":10", "\"feature_step_size\":0"),
+            original.replace("\"sliding_window_size\":5", "\"sliding_window_size\":1001"),
+            original.replace("\"sliding_window_size\":5", "\"sliding_window_size\":500000000"),
+        )
+        for (bad in badManifests) {
+            val result = catalog.import("porch", bad.toByteArray(), byteArrayOf(2))
+            assertTrue("expected refusal for $bad: $result", result is WakeWordCatalog.ImportResult.Refused)
+            assertTrue("native acceptance must not see $bad", acceptedArenas.isEmpty())
+            assertArrayEquals(byteArrayOf(1), File(folder.root, "porch/porch.tflite").readBytes())
+        }
+        val atBounds = original
+            .replace("\"feature_step_size\":10", "\"feature_step_size\":30")
+            .replace("\"sliding_window_size\":5", "\"sliding_window_size\":1000")
+        assertTrue(catalog.import("bounded", atBounds.toByteArray(), byteArrayOf(3)) is WakeWordCatalog.ImportResult.Imported)
+    }
+
+    @Test fun `legacy out of bounds on disk model preserves custody and backup without entering inference`() {
+        val legacyManifest = manifest("My Legacy", "porch.tflite")
+            .replace("\"feature_step_size\":10", "\"feature_step_size\":40")
+            .replace("\"sliding_window_size\":5", "\"sliding_window_size\":2000")
+        val legacyBytes = byteArrayOf(11, 22, 33)
+        val legacySha = WakeWordCatalog.sha256(legacyBytes)
+        val legacyDir = File(folder.root, "porch").apply { mkdirs() }
+        File(legacyDir, "porch.json").writeText(legacyManifest)
+        File(legacyDir, "porch.tflite").writeBytes(legacyBytes)
+
+        val downloadManifest = manifest("Porch Community", "porch.tflite")
+        val downloadBytes = byteArrayOf(44, 55)
+        val downloadsJson = """
+            {"models":[{"id":"porch","wake_word":"Porch Community","author":"Community","license":"Apache-2.0",
+              "license_url":"https://example.invalid/license","manifest_url":"https://example.invalid/porch.json",
+              "manifest_sha256":"${WakeWordCatalog.sha256(downloadManifest.toByteArray())}",
+              "model_sha256":"${WakeWordCatalog.sha256(downloadBytes)}","model_bytes":${downloadBytes.size}}]}
+        """.trimIndent()
+        val catalog = WakeWordCatalog(
+            bundled = object : WakeWordCatalog.BundledModels {
+                override fun ids() = listOf("okay_nabu")
+                override fun manifest(id: String) = manifest("Okay Nabu", "okay_nabu.tflite")
+                override fun model(file: String) = byteArrayOf(1)
+                override fun downloads() = downloadsJson
+            },
+            importDir = folder.root,
+            accepts = { _, config -> acceptedArenas += config.tensorArenaSize; engineAccepts },
+            fetch = { url, dest, _ ->
+                dest.writeBytes(if (url.endsWith(".json")) downloadManifest.toByteArray() else downloadBytes)
+                true
+            },
+        )
+
+        // Not usable for selection or inference.
+        assertEquals(listOf("okay_nabu"), catalog.available().map { it.id })
+        assertEquals(null, catalog.load("porch"))
+
+        // Custody, full backup, shared import protection, and pinned download protection all preserve it.
+        assertEquals(legacySha, catalog.importedSha256("porch"))
+        val exported = catalog.exportImported()
+        assertEquals(listOf("porch"), exported.map { it.id })
+        assertArrayEquals(legacyBytes, exported.single().model)
+
+        val sharedOverwrite = catalog.importShared("porch", downloadManifest.toByteArray(), downloadBytes, emptySet())
+        assertTrue("shared import must not overwrite owner's legacy model: $sharedOverwrite",
+            sharedOverwrite is WakeWordCatalog.ImportResult.Refused)
+        val downloadOverwrite = catalog.download("porch")
+        assertTrue("pinned download must not overwrite owner's legacy model: $downloadOverwrite",
+            downloadOverwrite is WakeWordCatalog.ImportResult.Refused)
+        assertArrayEquals(legacyBytes, File(legacyDir, "porch.tflite").readBytes())
+    }
+
+    @Test fun `retained legacy models count toward wake word capacity and keep backup archives within limit`() {
+        val legacyManifest = manifest("Legacy", "model.tflite")
+            .replace("\"feature_step_size\":10", "\"feature_step_size\":40")
+        for (i in 1..5) {
+            val id = "legacy_$i"
+            val dir = File(folder.root, id).apply { mkdirs() }
+            File(dir, "$id.json").writeText(legacyManifest)
+            File(dir, "model.tflite").writeBytes(byteArrayOf(i.toByte()))
+        }
+        val catalog = catalog() // 1 bundled ("okay_nabu") + 5 retained legacy = 6 slots used
+        val validManifest = manifest("Valid", "model.tflite").toByteArray()
+        assertEquals(listOf("okay_nabu"), catalog.available().map { it.id })
+        val room = WakeWordCatalog.MAX_WAKE_WORDS - 1 - 5
+        for (i in 1..room) {
+            val res = catalog.import("valid_$i", validManifest, byteArrayOf((10 + i).toByte()))
+            assertTrue("import valid_$i within cap should succeed: $res", res is WakeWordCatalog.ImportResult.Imported)
+        }
+        // Capacity is now full (1 bundled + 5 legacy + 26 valid = 32): a new id is refused.
+        val overCap = catalog.import("one_too_many", validManifest, byteArrayOf(99))
+        assertTrue("new id past cap including retained legacy models must be refused: $overCap",
+            overCap is WakeWordCatalog.ImportResult.Refused)
+        // Replacing an existing id (including a legacy id) is still allowed at capacity.
+        val replaceExisting = catalog.import("valid_1", validManifest, byteArrayOf(77))
+        assertTrue("replacing an existing id at cap must remain allowed: $replaceExisting",
+            replaceExisting is WakeWordCatalog.ImportResult.Imported)
+        val replaceLegacy = catalog.import("legacy_1", validManifest, byteArrayOf(88))
+        assertTrue("replacing a retained legacy id at cap must remain allowed: $replaceLegacy",
+            replaceLegacy is WakeWordCatalog.ImportResult.Imported)
+        // Exported backup payload stays within WakeWordBackup.decode's MAX_WAKE_WORDS limit.
+        val exported = catalog.exportImported()
+        assertEquals(WakeWordCatalog.MAX_WAKE_WORDS - 1, exported.size)
+        val encoded = requireNotNull(io.panelassistant.android.backup.WakeWordBackup.encode(exported))
+        assertEquals(exported.map { it.id }, io.panelassistant.android.backup.WakeWordBackup.decode(encoded).map { it.id })
+    }
+
     private fun manifest(phrase: String, model: String) = """
         {"type":"micro","wake_word":"$phrase","author":"me","model":"$model","trained_languages":["en"],"version":2,
          "micro":{"probability_cutoff":0.97,"feature_step_size":10,"sliding_window_size":5,"tensor_arena_size":26080}}

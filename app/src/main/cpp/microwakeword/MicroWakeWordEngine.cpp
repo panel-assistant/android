@@ -21,7 +21,7 @@ MicroWakeWordEngine::MicroWakeWordEngine(
     int featureStepSizeMs,
     size_t tensorArenaBytes
 )
-    : frontend_(sampleRate, static_cast<size_t>(std::max(1, featureStepSizeMs)))
+    : frontend_(sampleRate, featureStepSizeMs > 0 ? static_cast<size_t>(featureStepSizeMs) : 0)
     , tensorArena_(std::max(tensorArenaBytes, MIN_TENSOR_ARENA_SIZE), 0)
     , varArena_(VARIABLE_ARENA_SIZE, 0)
 {
