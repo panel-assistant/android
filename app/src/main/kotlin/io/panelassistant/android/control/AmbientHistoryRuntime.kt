@@ -11,6 +11,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 /** Single IO owner for the adaptive controller's bounded ambient evidence. */
@@ -33,7 +34,10 @@ internal class AmbientHistoryRuntime(
     private val generation = AtomicLong()
     @Volatile private var contextId = "unlocated"
     @Volatile private var sourceId = "local"
-    @Volatile private var cached = emptyList<AmbientHistoryMinute>()
+    /** The last read and the wall minute it was read at; [NOT_READ] before the partition's first read. */
+    private class Snapshot(val rows: List<AmbientHistoryMinute>, val readAtMinute: Long)
+    @Volatile private var cached = EMPTY
+    private val clockRefresh = AtomicBoolean()
     @Volatile private var closed = false
 
     fun configure(nextContextId: String, nextSourceId: String) {
@@ -44,7 +48,7 @@ internal class AmbientHistoryRuntime(
             pending += accumulator.drain()
             contextId = normalizedContext
             sourceId = normalizedSource
-            cached = emptyList()
+            cached = EMPTY
             generation.incrementAndGet()
         }
         flushAsync(reloadAfter = true)
@@ -67,7 +71,29 @@ internal class AmbientHistoryRuntime(
         }
     }
 
-    fun history(): List<AmbientHistoryMinute> = cached
+    /**
+     * The retained week up to the current minute. A clock that stepped back since the read hides the minutes
+     * now ahead of it at once; any step outside normal aging (back, or forward past [CLOCK_STEP_MINUTES])
+     * also reloads the partition, so rows an old boot date could not read return without waiting for a write.
+     */
+    fun history(): List<AmbientHistoryMinute> {
+        val snapshot = cached
+        val nowMinute = wallClockMs() / AMBIENT_MINUTE_MS
+        val readAt = snapshot.readAtMinute
+        if (readAt != NOT_READ && nowMinute !in readAt..readAt + CLOCK_STEP_MINUTES) refreshAfterClockStep()
+        val rows = snapshot.rows
+        return if (rows.isEmpty() || rows.last().key.minute <= nowMinute) rows else rows.filter { it.key.minute <= nowMinute }
+    }
+
+    private fun refreshAfterClockStep() {
+        if (closed || !clockRefresh.compareAndSet(false, true)) return
+        runCatching {
+            executor.execute {
+                try { reloadCacheFromStore("ambient history refresh after a clock step failed") }
+                finally { clockRefresh.set(false) }
+            }
+        }.onFailure { clockRefresh.set(false) }
+    }
     fun currentContextId(): String = contextId
     fun currentSourceId(): String = sourceId
 
@@ -77,7 +103,7 @@ internal class AmbientHistoryRuntime(
             flushFuture = null
             pending.clear()
             accumulator.drain()
-            cached = emptyList()
+            cached = EMPTY
             generation.incrementAndGet()
             contextId to sourceId
         }
@@ -116,8 +142,11 @@ internal class AmbientHistoryRuntime(
                     // the identity lock through it so configure() cannot make another partition
                     // current while this transaction still applies active-first retention.
                     store.seedAmbientHistory(samples, wallClockMs())
-                    val since = wallClockMs() / AMBIENT_MINUTE_MS - AMBIENT_RETENTION_MINUTES
-                    store.ambientHistory(expectedContextId, expectedSourceId, since)
+                    val nowMinute = wallClockMs() / AMBIENT_MINUTE_MS
+                    Snapshot(
+                        store.ambientHistory(expectedContextId, expectedSourceId, nowMinute - AMBIENT_RETENTION_MINUTES, nowMinute),
+                        nowMinute,
+                    )
                 }
             }.onSuccess {
                 if (run == generation.get() && contextId == expectedContextId && sourceId == expectedSourceId) {
@@ -142,10 +171,11 @@ internal class AmbientHistoryRuntime(
         val run = generation.get()
         val contextSnapshot = contextId
         val sourceSnapshot = sourceId
-        val since = wallClockMs() / AMBIENT_MINUTE_MS - AMBIENT_RETENTION_MINUTES
-        runCatching { store.ambientHistory(contextSnapshot, sourceSnapshot, since) }
+        val nowMinute = wallClockMs() / AMBIENT_MINUTE_MS
+        // Stop at the current minute: rows a fast clock wrote stay hidden until the clock reaches them.
+        runCatching { store.ambientHistory(contextSnapshot, sourceSnapshot, nowMinute - AMBIENT_RETENTION_MINUTES, nowMinute) }
             .onSuccess {
-                if (run == generation.get() && contextSnapshot == contextId && sourceSnapshot == sourceId) cached = it
+                if (run == generation.get() && contextSnapshot == contextId && sourceSnapshot == sourceId) cached = Snapshot(it, nowMinute)
             }
             .onFailure { Log.w(TAG, failMessage, it) }
     }
@@ -225,5 +255,9 @@ internal class AmbientHistoryRuntime(
         private const val FLUSH_MS = 5L * 60_000L
         private const val CLOSE_TIMEOUT_MS = 3_000L
         private const val MAX_PENDING = 24
+        private const val NOT_READ = Long.MIN_VALUE
+        private val EMPTY = Snapshot(emptyList(), NOT_READ)
+        /** Twice the flush interval: an active source re-reads at every flush, well inside it. */
+        private const val CLOCK_STEP_MINUTES = 2L * FLUSH_MS / AMBIENT_MINUTE_MS
     }
 }

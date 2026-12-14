@@ -1,6 +1,5 @@
 package io.panelassistant.android.dashboard
 
-import android.database.sqlite.SQLiteDatabase
 import io.panelassistant.android.control.AmbientHistoryMinute
 import io.panelassistant.android.control.AmbientMinuteAggregate
 import io.panelassistant.android.dashboard.EntityCatalogStore.Companion.MINUTE_MS
@@ -59,7 +58,7 @@ internal fun EntityCatalogStore.recordAmbientHistory(
                     statement.executeUpdateDelete()
                 }
         } finally { statement.close() }
-        pruneAmbientHistory(db, oldestMinute, nowMinute, activeContextId, activeSourceId)
+        pruneAmbientHistory(db::execSQL, nowMinute, activeContextId, activeSourceId)
         db.setTransactionSuccessful()
     } finally { db.endTransaction() }
 }
@@ -109,7 +108,7 @@ internal fun EntityCatalogStore.seedAmbientHistory(samples: List<AmbientMinuteAg
                 }
         } finally { statement.close() }
         val active = samples.last().key
-        pruneAmbientHistory(db, oldestMinute, nowMinute, active.contextId, active.sourceId)
+        pruneAmbientHistory(db::execSQL, nowMinute, active.contextId, active.sourceId)
         db.setTransactionSuccessful()
     } finally { db.endTransaction() }
 }
@@ -135,16 +134,16 @@ internal fun EntityCatalogStore.ambientHistory(
 } }
 
 /** Retain the complete active seven-day partition first and every irreplaceable panel-sensor
- * minute second, then spend the fixed remainder on recoverable inactive HA evidence. */
-private fun pruneAmbientHistory(
-    db: SQLiteDatabase,
-    oldestMinute: Long,
+ * minute second, then spend the fixed remainder on recoverable inactive HA evidence. A clock that moved back cannot distinguish real history
+ * from rows a fast clock wrote. Retain both and let readers stop at the current minute. */
+internal fun pruneAmbientHistory(
+    execute: (String, Array<Any>) -> Unit,
     nowMinute: Long,
     activeContextId: String,
     activeSourceId: String,
 ) {
-    db.execSQL("DELETE FROM ambient_lux_minute WHERE minute<? OR minute>?", arrayOf(oldestMinute, nowMinute))
-    db.execSQL(
+    execute("DELETE FROM ambient_lux_minute WHERE minute<?", arrayOf(ambientOldestMinute(nowMinute)))
+    execute(
         """DELETE FROM ambient_lux_minute WHERE rowid IN (
            SELECT rowid FROM ambient_lux_minute
            ORDER BY CASE
