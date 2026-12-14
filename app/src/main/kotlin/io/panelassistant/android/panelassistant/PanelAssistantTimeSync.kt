@@ -34,12 +34,23 @@ internal data class HaTimeSyncSnapshot(
 }
 
 internal object HaTimeSyncStatus {
-    private val latest = AtomicReference(HaTimeSyncSnapshot())
+    private data class Observation(val preferenceRevision: Long, val status: HaTimeSyncSnapshot)
 
-    fun snapshot(): HaTimeSyncSnapshot = latest.get()
+    private val latest = AtomicReference(Observation(0L, HaTimeSyncSnapshot()))
 
-    internal fun publish(status: HaTimeSyncSnapshot) {
-        latest.set(status)
+    fun snapshot(): HaTimeSyncSnapshot = latest.get().status
+
+    fun preferenceRevision(): Long = latest.get().preferenceRevision
+
+    fun preferenceChanged(enabled: Boolean) {
+        latest.updateAndGet { previous ->
+            Observation(previous.preferenceRevision + 1, HaTimeSyncSnapshot(if (enabled) "waiting" else "disabled"))
+        }
+    }
+
+    internal fun publish(preferenceRevision: Long, status: HaTimeSyncSnapshot): Boolean {
+        val previous = latest.get()
+        return previous.preferenceRevision == preferenceRevision && latest.compareAndSet(previous, previous.copy(status = status))
     }
 }
 
@@ -49,37 +60,40 @@ internal class PanelAssistantTimeSync(
     private val platform: HaTimePlatform,
     private val enabled: () -> Boolean,
     private val monotonicMs: () -> Long = SystemClock::elapsedRealtime,
-    private val onStatus: (HaTimeSyncSnapshot) -> Unit = HaTimeSyncStatus::publish,
+    private val onStatus: ((HaTimeSyncSnapshot) -> Unit)? = null,
     private val log: (String) -> Unit = { Log.w("ha-paneld/ha-time", it) },
 ) {
     private var lastClockAttempt: Long? = null
     private var lastZoneAttempt: Long? = null
     private var lastLoggedState: String? = null
     private var lastMeasured: HaTimeSyncSnapshot? = null
+    private var observationRevision = HaTimeSyncStatus.preferenceRevision()
 
     fun retire() {
-        report(HaTimeSyncSnapshot())
+        report(HaTimeSyncStatus.preferenceRevision(), HaTimeSyncSnapshot())
     }
 
     suspend fun run(sessionCurrent: () -> Boolean, publishCurrent: (() -> Unit) -> Unit) {
-        fun emit(status: HaTimeSyncSnapshot, message: String?) = publishCurrent { report(status, message) }
         val context = currentCoroutineContext()
         while (sessionCurrent()) {
             context.ensureActive()
+            val revision = HaTimeSyncStatus.preferenceRevision()
+            fun emit(status: HaTimeSyncSnapshot, message: String?) = publishCurrent { report(revision, status, message) }
+            fun admit() = context.isActive && sessionCurrent() && enabled() && HaTimeSyncStatus.preferenceRevision() == revision
             val active = enabled()
             if (active) {
                 try {
-                    synchronize(sessionCurrent, ::emit)
+                    synchronize(::admit, ::emit)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (refused: PanelAssistantReadException) {
                     context.ensureActive()
-                    if (sessionCurrent() && enabled()) emit(
+                    if (admit()) emit(
                         HaTimeSyncSnapshot("unavailable", failure = refused.code), "HA time read unavailable (${refused.code})",
                     )
                 } catch (_: Exception) {
                     context.ensureActive()
-                    if (sessionCurrent() && enabled()) emit(
+                    if (admit()) emit(
                         HaTimeSyncSnapshot("unavailable", failure = "platform_error"), "HA time sync could not measure or apply the sample",
                     )
                 }
@@ -91,11 +105,11 @@ internal class PanelAssistantTimeSync(
     }
 
     private suspend fun synchronize(
-        sessionCurrent: () -> Boolean,
+        admit: () -> Boolean,
         emit: (HaTimeSyncSnapshot, String?) -> Unit,
     ) {
         val context = currentCoroutineContext()
-        fun admit() = context.isActive && sessionCurrent() && enabled()
+        if (!admit()) return
 
         val sent = monotonicMs()
         val payload = reads.read(PanelAssistantHaReads.TIME, JSONObject(), SAMPLE_TIMEOUT_MS, waitForSession = false)
@@ -162,20 +176,28 @@ internal class PanelAssistantTimeSync(
         )
     }
 
-    private fun report(status: HaTimeSyncSnapshot, message: String? = null) {
+    private fun report(revision: Long, status: HaTimeSyncSnapshot, message: String? = null) {
+        if (HaTimeSyncStatus.preferenceRevision() != revision) return
+        if (observationRevision != revision) {
+            lastMeasured = null
+            lastLoggedState = null
+            observationRevision = revision
+        }
         when {
             status.state == "waiting" || status.state == "disabled" -> lastMeasured = null
             status.checkedAtMonotonicMs != null -> lastMeasured = status
         }
         val measured = lastMeasured
         // A read failure carries no evidence that a previously measured mismatch recovered.
-        onStatus(if (status.checkedAtMonotonicMs == null && measured != null) status.copy(
+        val observation = if (status.checkedAtMonotonicMs == null && measured != null) status.copy(
             offsetMs = measured.offsetMs,
             timeZone = measured.timeZone,
             haTimeZone = measured.haTimeZone,
             warning = measured.warning,
             checkedAtMonotonicMs = measured.checkedAtMonotonicMs,
-        ) else status)
+        ) else status
+        if (onStatus != null) onStatus.invoke(observation)
+        else if (!HaTimeSyncStatus.publish(revision, observation)) return
         if (message != null && lastLoggedState != status.state) log(message)
         lastLoggedState = status.state
     }

@@ -1,5 +1,6 @@
 package io.panelassistant.android.http
 
+import io.ktor.client.HttpClient
 import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.client.request.accept
 import io.ktor.client.request.forms.submitForm
@@ -13,13 +14,33 @@ import io.ktor.server.routing.route
 import io.ktor.server.testing.testApplication
 import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
+import io.panelassistant.android.Config
+import io.panelassistant.android.LiveSettingRequestOutcome
+import io.panelassistant.android.PanelCommandDispatcher
 import io.panelassistant.android.config.Capabilities
+import io.panelassistant.android.config.SettingsRegistry
+import io.panelassistant.android.dispatchLiveSetting
 import io.panelassistant.android.haToken
 import io.panelassistant.android.haUrl
+import io.panelassistant.android.liveSettingValue
+import io.panelassistant.android.panelassistant.HaTimeSyncStatus
+import io.panelassistant.android.panelassistant.PanelAssistantHaReads
+import io.panelassistant.android.panelassistant.PanelAssistantReadException
+import io.panelassistant.android.panelassistant.PanelAssistantTimeSync
+import io.panelassistant.android.platform.HaTimePlatform
+import io.panelassistant.android.platform.HaTimeWrite
 import io.panelassistant.android.setHaConnection
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import org.json.JSONObject
 import org.junit.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** Live settings: the Configure page follows the panel through the `config` family and sends each field as it is
@@ -72,21 +93,7 @@ class LiveSettingsRouteTest {
 
     @Test fun `time sync defaults on and Configure opt-out survives a durable reload without reconnect`() =
         withRouteConfig { config, persistence, _, live ->
-            val spec = requireNotNull(io.panelassistant.android.config.SettingsRegistry.spec("ha_time_sync"))
-            val unsafe = sun.misc.Unsafe::class.java.getDeclaredField("theUnsafe").run {
-                isAccessible = true
-                get(null) as sun.misc.Unsafe
-            }
-            val commands = unsafe.allocateInstance(io.panelassistant.android.PanelCommandDispatcher::class.java)
-                as io.panelassistant.android.PanelCommandDispatcher
-            fixtureSetField(commands, "config", config)
-            val server = routeServer(config) { key, value ->
-                io.panelassistant.android.dispatchLiveSetting(
-                    key, io.panelassistant.android.liveSettingValue(spec, value), config.getRaw(spec), commands,
-                )
-                live += key
-                io.panelassistant.android.LiveSettingRequestOutcome.APPLIED
-            }
+            val server = timePreferenceServer(config, live)
             fixtureSetField(server, "onReconfigure", { _: Set<String> -> live += "reconfigure" })
             assertTrue(config.haTimeSyncEnabled)
             testApplication {
@@ -95,10 +102,7 @@ class LiveSettingsRouteTest {
                         route("/api/v1") { with(server) { installDirectConfigPostRoute { Capabilities() } } }
                     }
                 }
-                val response = client.submitForm("/api/v1/config", Parameters.build { append("ha_time_sync", "false") }) {
-                    accept(ContentType.Application.Json)
-                }
-                assertEquals(HttpStatusCode.OK, response.status)
+                client.saveTimePreference(false)
                 assertEquals(false, config.haTimeSyncEnabled)
                 val reopenedWriter = java.util.concurrent.Executors.newSingleThreadExecutor()
                 try {
@@ -111,6 +115,43 @@ class LiveSettingsRouteTest {
                 }
                 assertEquals(listOf("ha_time_sync"), live, "opt-out is live and must not rebuild the HA connection")
             }
+        }
+
+    @Test fun `Configure off and on during the poll delay discards the previous warning even if the next read fails`() =
+        withTimeWorker { http, worker ->
+            worker.answerTime()
+            assertTrue(HaTimeSyncStatus.snapshot().warning)
+            http.saveTimePreference(false)
+            http.saveTimePreference(true)
+            assertFalse(HaTimeSyncStatus.snapshot().warning, "re-enabling must not revive the old warning")
+
+            worker.nextPoll()
+            worker.refuseTime()
+            val failure = HaTimeSyncStatus.snapshot()
+            assertEquals("invalid_format", failure.failure)
+            assertFalse(failure.warning, "the worker must discard the retained measurement too")
+            assertNull(failure.checkedAtMonotonicMs)
+            worker.nextPoll()
+            worker.answerTime()
+            assertTrue(HaTimeSyncStatus.snapshot().warning, "a new measured mismatch can warn again")
+        }
+
+    @Test fun `Configure off and on discards a time result requested under the old preference`() =
+        withTimeWorker { http, worker ->
+            worker.answerTime()
+            assertTrue(HaTimeSyncStatus.snapshot().warning)
+            worker.nextPoll()
+            assertEquals(2, worker.requests, "the old request must be in flight before toggling")
+            http.saveTimePreference(false)
+            http.saveTimePreference(true)
+            worker.answerTime()
+            assertEquals(1, worker.clockWrites, "a retired poll must not write after the toggle")
+            assertFalse(HaTimeSyncStatus.snapshot().warning, "a retired poll must not publish after the toggle")
+
+            worker.nextPoll()
+            worker.answerTime()
+            assertEquals(2, worker.clockWrites)
+            assertTrue(HaTimeSyncStatus.snapshot().warning)
         }
 
     @Test fun `time sync uses the ordinary per-panel Configure boolean row`() =
@@ -156,4 +197,100 @@ class LiveSettingsRouteTest {
                 assertEquals("", config.haToken, "a token never follows the panel to another Home Assistant")
             }
         }
+
+    private fun timePreferenceServer(config: Config, live: MutableList<String>): PaneldServer {
+        val spec = requireNotNull(SettingsRegistry.spec(SettingsRegistry.HA_TIME_SYNC_KEY))
+        val unsafe = sun.misc.Unsafe::class.java.getDeclaredField("theUnsafe").run {
+            isAccessible = true
+            get(null) as sun.misc.Unsafe
+        }
+        val commands = unsafe.allocateInstance(PanelCommandDispatcher::class.java) as PanelCommandDispatcher
+        fixtureSetField(commands, "config", config)
+        return routeServer(config) { key, value ->
+            dispatchLiveSetting(key, liveSettingValue(spec, value), config.getRaw(spec), commands)
+            live += key
+            LiveSettingRequestOutcome.APPLIED
+        }
+    }
+
+    private suspend fun HttpClient.saveTimePreference(enabled: Boolean) {
+        val response = submitForm("/api/v1/config", Parameters.build { append("ha_time_sync", enabled.toString()) }) {
+            accept(ContentType.Application.Json)
+        }
+        assertEquals(HttpStatusCode.OK, response.status)
+        val applied = JSONObject(response.bodyAsText()).getJSONArray("applied")
+        assertTrue((0 until applied.length()).any { applied.getString(it) == "ha_time_sync" })
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun withTimeWorker(block: suspend (HttpClient, TimeWorker) -> Unit) =
+        withRouteConfig { config, _, _, live ->
+            val server = timePreferenceServer(config, live)
+            testApplication {
+                application {
+                    paneldRoot({ emptySet() }, { false }, { "/setup" }) {
+                        route("/api/v1") { with(server) { installDirectConfigPostRoute { Capabilities() } } }
+                    }
+                }
+                val worker = TimeWorker()
+                val runtime = PanelAssistantTimeSync(worker, worker, { config.haTimeSyncEnabled }, worker::elapsed, log = {})
+                runtime.retire()
+                val job = worker.scope.backgroundScope.launch { runtime.run({ true }) { it() } }
+                worker.scope.runCurrent()
+                try {
+                    block(client, worker)
+                } finally {
+                    job.cancel()
+                    worker.scope.runCurrent()
+                    runtime.retire()
+                }
+            }
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private class TimeWorker : PanelAssistantHaReads, HaTimePlatform {
+        val scope = TestScope()
+        private val replies = Channel<Result<JSONObject>>(Channel.UNLIMITED)
+        var requests = 0
+            private set
+        var clockWrites = 0
+            private set
+
+        fun elapsed() = scope.testScheduler.currentTime
+
+        fun nextPoll() {
+            scope.advanceTimeBy(300_000)
+            scope.runCurrent()
+        }
+
+        fun answerTime() = reply(Result.success(JSONObject().put("epoch_ms", EPOCH + elapsed()).put("time_zone", "UTC")))
+
+        fun refuseTime() = reply(Result.failure(PanelAssistantReadException("invalid_format")))
+
+        private fun reply(result: Result<JSONObject>) {
+            assertTrue(replies.trySend(result).isSuccess)
+            scope.runCurrent()
+        }
+
+        override suspend fun read(kind: String, args: JSONObject, timeoutMs: Long, waitForSession: Boolean): JSONObject {
+            assertEquals("time", kind)
+            requests++
+            return replies.receive().getOrThrow()
+        }
+
+        override fun currentTimeMs(): Long = EPOCH + elapsed() - 600_000
+        override fun timeZone(): String = "UTC"
+        override fun supportsTimeZone(zone: String): Boolean = zone == "UTC"
+        override fun setTimeZone(zone: String, admit: () -> Boolean): HaTimeWrite = error("Timezone already matches")
+
+        override fun setTime(epochAtWrite: () -> Long?): HaTimeWrite {
+            if (epochAtWrite() == null) return HaTimeWrite.SKIPPED
+            clockWrites++
+            return HaTimeWrite.UNAVAILABLE
+        }
+
+        private companion object {
+            const val EPOCH = 1_800_000_000_000L
+        }
+    }
 }

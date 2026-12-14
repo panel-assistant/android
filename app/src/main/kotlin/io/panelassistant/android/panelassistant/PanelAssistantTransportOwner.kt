@@ -272,6 +272,8 @@ internal class PanelAssistantTransportOwner(
     /** Posts a renderer wake. The renderer re-reads the admitted grant when it handles the wake. */
     private val onFilterGrantChanged: () -> Unit = {},
     private val timeSync: PanelAssistantTimeSync? = null,
+    /** Durable binding authority, retired at commit even while this transport generation is still running. */
+    private val timeSyncCurrent: () -> Boolean = { true },
 ) : AutoCloseable {
     // Capability loss can return selection to the local analyzer only in builds that still have one.
     private val filterRecovery = if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) null else filterRecovery
@@ -941,8 +943,8 @@ internal class PanelAssistantTransportOwner(
         val clockSync = timeSync?.takeIf { requests != null }?.let { synchronizer ->
             launch {
                 synchronizer.run(
-                    sessionCurrent = { generation.get() == run },
-                    publishCurrent = { publish -> lifecycleCurrent(run, publish) },
+                    sessionCurrent = { generation.get() == run && timeSyncCurrent() },
+                    publishCurrent = { publish -> lifecycleCurrent(run) { if (timeSyncCurrent()) publish() } },
                 )
             }
         }

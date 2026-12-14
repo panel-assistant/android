@@ -16,12 +16,13 @@ import org.junit.Test
 class HaTimeWarningsHttpTest {
     @Test fun `unresolved time warning reaches mounted pages and status and clears on opt-out or recovery`() {
         val previous = HaTimeSyncStatus.snapshot()
+        val revision = HaTimeSyncStatus.preferenceRevision()
         try {
             PaneldServerHttpFixture().use { fixture ->
                 fixture.useManagementStatus {}
                 fixture.enablePages()
                 fixture.enableWarmDashboard()
-                HaTimeSyncStatus.publish(HaTimeSyncSnapshot(
+                HaTimeSyncStatus.publish(revision, HaTimeSyncSnapshot(
                     state = "correction_failed", offsetMs = -600_000L,
                     timeZone = "<panel-zone>", haTimeZone = "Pacific/Chatham", warning = true,
                     failure = "correction_failed", timeWrite = "unavailable", timeZoneWrite = "failed",
@@ -57,13 +58,13 @@ class HaTimeWarningsHttpTest {
                     assertEquals("disabled", disabled.getJSONObject("ha_time_sync").getString("state"))
 
                     fixture.values["ha_time_sync"] = true
-                    HaTimeSyncStatus.publish(HaTimeSyncSnapshot("in_sync", offsetMs = 100L))
+                    HaTimeSyncStatus.publish(revision, HaTimeSyncSnapshot("in_sync", offsetMs = 100L))
                     assertFalse(banners().contains(TITLE))
                     assertFalse(status().getJSONArray("warnings").toString().contains(TITLE))
                 }
             }
         } finally {
-            HaTimeSyncStatus.publish(previous)
+            HaTimeSyncStatus.publish(revision, previous)
         }
     }
 
