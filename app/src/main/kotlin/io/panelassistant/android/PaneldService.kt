@@ -289,6 +289,7 @@ internal fun configOwnerRefreshPlan(changedKeys: Set<String>): ConfigOwnerRefres
         // The bias is read only when a capture request is built, so a live session must rebuild its request.
         cameraExposure = "camera_exposure" in changedKeys,
         panelAssistantTransport = "http_port" in changedKeys || PANEL_NOTIFICATIONS_KEY in changedKeys ||
+            "dashboard_package" in changedKeys ||
             (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY && ("home_dashboard" in changedKeys || "dashboard_launch_path" in changedKeys)) ||
             changedKeys.any(ha::contains),
         // A rename from Home Assistant, the sidebar or the Configure page, or a restored name.

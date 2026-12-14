@@ -197,6 +197,7 @@ internal fun Config.panelAssistantTransportDemand(identity: PanelAssistantHelloI
     return panelAssistantTransportDemand(auth.stableOwner(), auth.accessToken.isNotBlank(), identity)?.copy(
         routeEpoch = haRouteEpoch(),
         notificationAudioEnabled = notificationsEnabled,
+        builtinDashboard = RendererResolver.resolveControlPackage(dashboardPackage) == RendererResolver.BUILTIN,
         filterDashboard = if (!BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) null else if (DashboardPath.followsAccountDefault(homeDashboard)) {
             // A changed launch hint requests a new hello. Admission always repeats the authenticated read.
             "auto:" + cachedHomeDashboardLaunchPath()?.let(DashboardPath::root).orEmpty()

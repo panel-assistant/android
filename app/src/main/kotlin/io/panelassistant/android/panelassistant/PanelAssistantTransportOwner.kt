@@ -115,6 +115,8 @@ internal data class PanelAssistantTransportDemand(
     val notificationAudioEnabled: Boolean = false,
     /** A newly selected dashboard needs an authenticated filter session scoped to it. */
     val filterDashboard: String? = null,
+    /** Only a switch into or out of the built-in renderer can change the dashboard snapshot offer in hello. */
+    val builtinDashboard: Boolean = false,
 )
 
 /**
