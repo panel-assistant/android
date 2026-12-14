@@ -61,7 +61,7 @@ class RtspFfmpegInteropTest {
         @Volatile private var audioSink: ((ByteArray, Long) -> Unit)? = null
         val audio = object : CameraAudioSource {
             override fun available() = audioUnits.isNotEmpty()
-            override fun start(output: (ByteArray, Long) -> Unit): AutoCloseable {
+            override fun start(output: (ByteArray, Long) -> Unit, retired: () -> Unit): AutoCloseable {
                 audioSink = output
                 return AutoCloseable { audioSink = null }
             }

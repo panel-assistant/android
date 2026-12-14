@@ -60,6 +60,8 @@ class CameraRtspServer(
     private val audioLock = Any()
     private val audioEpoch = java.util.concurrent.atomic.AtomicLong()
     private var audioLease: AutoCloseable? = null
+    /** Set by the current lease's source when it stopped by itself; such a lease serves no viewer. */
+    private var audioRetired: java.util.concurrent.atomic.AtomicBoolean? = null
 
     /** Foreign capture calls never run under the client lock. One STREAM lease serves all viewers. */
     private fun refreshAudio() = synchronized(audioLock) {
@@ -68,16 +70,26 @@ class CameraRtspServer(
             synchronized(lock) { audioEpoch.incrementAndGet() }
             val retiring = audioLease
             audioLease = null
+            audioRetired = null
             runCatching { retiring?.close() }
-        } else if (audioLease == null) {
+        } else if (audioLease == null || audioRetired?.get() == true) {
+            // A source that stopped by itself is replaced on the next demand change, never from its own
+            // capture callback, so an encoder that keeps failing cannot retry at the frame rate.
+            val silent = audioLease
+            audioLease = null
+            runCatching { silent?.close() }
             val epoch = synchronized(lock) { audioEpoch.incrementAndGet() }
-            val started = runCatching { audio?.start { unit, ptsUs ->
+            val retired = java.util.concurrent.atomic.AtomicBoolean(false)
+            val started = runCatching { audio?.start({ unit, ptsUs ->
                 val targets = synchronized(lock) {
                     if (audioEpoch.get() == epoch) clients.filter { it.playing && it.session.audioRtpChannel != null } else emptyList()
                 }
                 targets.forEach { it.sendAudio(unit, ptsUs, epoch) }
-            } }.onFailure { log("camera audio could not start: ${it.javaClass.simpleName}") }.getOrNull()
-            if (audioEpoch.get() == epoch) audioLease = started else runCatching { started?.close() }
+            }, { retired.set(true) }) }.onFailure { log("camera audio could not start: ${it.javaClass.simpleName}") }.getOrNull()
+            if (audioEpoch.get() == epoch) {
+                audioLease = started
+                audioRetired = retired
+            } else runCatching { started?.close() }
         }
     }
 
