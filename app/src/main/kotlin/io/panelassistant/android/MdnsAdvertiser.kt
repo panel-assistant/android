@@ -446,7 +446,10 @@ class MdnsAdvertiser(
                 val currentTopology = topology.snapshot()
                 liveness.isCurrent(request.reservation.token) && mdnsRecoveryStillCurrent(
                     request.epoch, currentTopology.epoch, request.boundIp, currentTopology.lanIp,
-                    request.generation, browseGeneration.get(), request.dns === jmdns, responderStopped = !browsing,
+                    // With no live responder (a teardown closed it but kept the multicast lock) there is no identity to
+                    // check: a current retry, from whichever responder reserved it, is the way out.
+                    request.generation, browseGeneration.get(), request.dns === jmdns || jmdns == null,
+                    responderStopped = !browsing,
                 )
             },
             onAdmitted = { Log.w(TAG, "mDNS liveness recovery: ${request.reason}") },

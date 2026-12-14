@@ -27,7 +27,7 @@ import org.junit.Test
 class MdnsRebindDrainResponderTest {
     private enum class Then {
         NOTHING, NEWER_ADDRESS, NETWORK_LOST, DUPLICATE_DURING_BACKOFF, NEVER_DRAINS,
-        OLD_FAILURE_BEFORE_REBIND, LOCK_RELEASE_FAILS_THEN_DUPLICATE,
+        OLD_FAILURE_BEFORE_REBIND, LOCK_RELEASE_FAILS_THEN_DUPLICATE, OLD_FAILURE_THEN_REBIND_KEEPS_LOCK,
     }
 
     /** [expected] is the address it must end advertising on; null when it must end without the new one. */
@@ -45,6 +45,8 @@ class MdnsRebindDrainResponderTest {
             // JmDNS's socket-failure delegate on the old responder, between the new address's topology and its rebind.
             Row("the old responder fails just before the rebind", resolveOutlivesDrain = true, Then.OLD_FAILURE_BEFORE_REBIND, NEW),
             Row("the lock release fails, then the same address again", resolveOutlivesDrain = false, Then.LOCK_RELEASE_FAILS_THEN_DUPLICATE, NEW),
+            // The old responder's retry is reserved; the rebind then closes that responder but cannot release the lock.
+            Row("the old responder fails, then the rebind keeps the lock", resolveOutlivesDrain = false, Then.OLD_FAILURE_THEN_REBIND_KEEPS_LOCK, NEW),
         )
         // One adbd host and one querier for every row: each JmDNS costs seconds to open and close.
         val adbd = JmDNS.create(InetAddress.getByName(OLD), "rebind-drain-adbd")
@@ -110,8 +112,10 @@ class MdnsRebindDrainResponderTest {
             }
             if (!heard) return "the own-adbd resolve never started"
 
-            when (row.then) {
-                Then.OLD_FAILURE_BEFORE_REBIND -> {
+            val oldFailureFirst = row.then == Then.OLD_FAILURE_BEFORE_REBIND || row.then == Then.OLD_FAILURE_THEN_REBIND_KEEPS_LOCK
+            if (row.then == Then.OLD_FAILURE_THEN_REBIND_KEEPS_LOCK) failingReleases.set(1)
+            when {
+                oldFailureFirst -> {
                     // Hold the advertiser's owner gate so the new address's topology lands and its rebind waits.
                     val gate = MdnsAdvertiser::class.java.getDeclaredField("ownerGate").apply { isAccessible = true }
                         .get(advertiser) as RetirableMutationGate
@@ -129,15 +133,14 @@ class MdnsRebindDrainResponderTest {
                     holder.join(5_000)
                     rebind.join(10_000)
                 }
-                Then.LOCK_RELEASE_FAILS_THEN_DUPLICATE -> failingReleases.set(3)
-                else -> Unit
+                row.then == Then.LOCK_RELEASE_FAILS_THEN_DUPLICATE -> failingReleases.set(3)
             }
-            if (row.then != Then.OLD_FAILURE_BEFORE_REBIND) topologyCallback(NEW)
+            if (!oldFailureFirst) topologyCallback(NEW)
             when (row.then) {
                 Then.NOTHING -> Unit
                 Then.NEWER_ADDRESS -> topologyCallback(NEWER)
                 Then.NETWORK_LOST -> topologyCallback(null)
-                Then.OLD_FAILURE_BEFORE_REBIND -> Unit
+                Then.OLD_FAILURE_BEFORE_REBIND, Then.OLD_FAILURE_THEN_REBIND_KEEPS_LOCK -> Unit
                 Then.LOCK_RELEASE_FAILS_THEN_DUPLICATE -> {
                     if (!waitFor(10_000) { advertiser.health().liveness.recoveryAttempts >= 2 }) return "the first retry never failed"
                     topologyCallback(NEW)
