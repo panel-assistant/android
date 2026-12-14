@@ -1434,10 +1434,10 @@ class Config private constructor(
         profile = p
     }
 
-    /** The service's attach: also publishes the profile, so this process's other Configs share its defaults. */
+    /** The service's attach: also publishes the profile's zoom default to the dashboard Activity's Config. */
     fun attachServiceProfile(p: DeviceProfile) {
         attachProfile(p)
-        ProcessDeviceProfile.current = p
+        ServiceProfileZoom.publish(p.settingDefaults["dashboard_zoom"]?.toIntOrNull())
     }
 
     private fun profileStateSuffix(profile: DeviceProfile): String =
@@ -1593,17 +1593,9 @@ class Config private constructor(
     internal fun specOf(key: String): SettingSpec =
         SettingsRegistry.spec(key) ?: error("no SettingSpec registered for '$key'")
 
-    /**
-     * A profile's declared setting defaults: this instance's own profile, else the one the service resolved
-     * for this process. The dashboard Activity reads a Config the service never attaches, and must apply the
-     * same effective value Configure shows.
-     */
-    private val declaredDefaults: Map<String, String>?
-        get() = (profile ?: ProcessDeviceProfile.current)?.settingDefaults
-
     /** Default for the active profile; reads never materialize it as a user preference. */
     fun effectiveDefault(spec: SettingSpec, caps: Capabilities? = null): String {
-        val declared = declaredDefaults?.get(spec.key)
+        val declared = profile?.settingDefaults?.get(spec.key)
         return when (spec.key) {
             "navbar_mode" -> resolveNavbarMode(declared, caps ?: navbarCapabilities())
             PresenceMode.KEY -> declared
@@ -1615,6 +1607,9 @@ class Config private constructor(
                 ?: profile?.microphoneCapture?.source?.takeIf { it in spec.options } ?: spec.default
             "auto_brightness_minimum_percent", "auto_brightness_maximum_percent" ->
                 profileBrightnessDefault(spec, declared)
+            // The dashboard Activity's own Config has no profile; it takes the one the service published.
+            "dashboard_zoom" -> declared ?: ServiceProfileZoom.declared?.takeIf { profile == null }?.toString()
+                ?: spec.default
             else -> declared ?: spec.default
         }
     }
@@ -1626,7 +1621,7 @@ class Config private constructor(
         val maximum = specOf("auto_brightness_maximum_percent")
         val bounds = listOf(minimum, maximum).associate { bound ->
             bound.key to prefs.getInt(
-                bound.key, declaredDefaults?.get(bound.key)?.toInt() ?: bound.default.toInt(),
+                bound.key, profile?.settingDefaults?.get(bound.key)?.toInt() ?: bound.default.toInt(),
             ).toString()
         }
         return if (SettingsRegistry.automaticBrightnessBoundsError(
@@ -2189,12 +2184,3 @@ internal fun sameOriginDashboardRoute(raw: String, configuredOrigin: String?): S
  */
 internal fun panelIdSuffix(androidId: String, deviceUid: String): String =
     deviceUid.takeLast(4).ifBlank { androidId.takeLast(4).ifBlank { "panel" } }
-
-/**
- * The device profile the service resolved for this process. Profile activations are restart-bound, so it
- * is set once, by the service, and a Config with no profile of its own takes its declared setting defaults
- * from it.
- */
-internal object ProcessDeviceProfile {
-    @Volatile var current: DeviceProfile? = null
-}

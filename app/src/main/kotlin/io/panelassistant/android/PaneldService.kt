@@ -721,7 +721,7 @@ class PaneldService internal constructor(
             },
             serviceStopping = { teardownBoundary.isStopping },
         )
-        config.attachServiceProfile(profile)   // per-panel defaults, shared with the dashboard Activity's Config
+        config.attachServiceProfile(profile)   // per-panel defaults; publishes the zoom the dashboard applies
         appliedNetworkConfiguration = currentNetworkConfigurationSnapshot()
         sensors = SensorReporter(this, config, profile)
         sensors.screenDark = { displayPower.screen.currentOffGeneration() != null }

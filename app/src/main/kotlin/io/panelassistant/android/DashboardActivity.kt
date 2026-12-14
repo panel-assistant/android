@@ -177,6 +177,9 @@ class DashboardActivity private constructor(
     // Whether the live page was told the panel hosts its Assist button: the frontend asks once per load.
     private var dashboardNativeAssist: Boolean? = null
     private var dashboardAssistChanges: AutoCloseable? = null
+    private var profileZoomChanges: AutoCloseable? = null
+    /** The zoom the current page was built or last scaled with. */
+    private var appliedZoom: Int? = null
     // The credential the renderer last built or re-admitted a dashboard with. Kept across a teardown: a
     // refused login belongs to it, and changing it is the consent that lets the renderer ask again.
     private var builtAuthOwner: HaAuthOwner? = null
@@ -563,6 +566,7 @@ class DashboardActivity private constructor(
         activityConfig.registerChangeListener(rendererPowerListener)
         // Whether the panel can take the Assist button is decided by the voice service; a page built on the
         // old answer is rebuilt, since the frontend asks only when it loads.
+        watchProfileZoom()
         dashboardAssistChanges = io.panelassistant.android.assist.DashboardAssist.onChange {
             runOnUiThread { if (!destroyed) reconcileConfiguration() }
         }
@@ -635,6 +639,7 @@ class DashboardActivity private constructor(
         statusScreens.stopSignInAddressWatch()
         if (::activityConfig.isInitialized) activityConfig.unregisterChangeListener(rendererPowerListener)
         dashboardAssistChanges?.close()
+        profileZoomChanges?.close()
         io.panelassistant.android.camera.CameraPermissionPrompt.setListener(null)
         pacer.wakeMediaRecovery.close()
         rendererGate.close()
@@ -1706,7 +1711,25 @@ class DashboardActivity private constructor(
     /** Page zoom (%). Re-read + applied on resume so a live `dashboard_zoom` change lands; the POST
      *  path also reloads the page, since a fresh load is where the initial scale reliably takes effect. */
     private fun applyZoom() {
-        web?.setInitialScale((resources.displayMetrics.density * activityConfig.dashboardZoom).toInt())
+        val zoom = activityConfig.dashboardZoom
+        appliedZoom = zoom
+        web?.setInitialScale((resources.displayMetrics.density * zoom).toInt())
+    }
+
+    /**
+     * The dashboard can start before the service resolves the panel's profile, and build its first page at
+     * the product zoom. When the published profile zoom changes this page's effective zoom, reload at it:
+     * a fresh load is where the initial scale reliably takes effect.
+     */
+    private fun watchProfileZoom() {
+        profileZoomChanges = ServiceProfileZoom.onPublish { activityScope.launch { onProfileZoomPublished() } }
+        onProfileZoomPublished()
+    }
+
+    private fun onProfileZoomPublished() {
+        if (destroyed || web == null || activityConfig.dashboardZoom == appliedZoom) return
+        applyZoom()
+        pacer.reload("dashboard zoom default from the panel profile")
     }
 
     /**
@@ -2376,6 +2399,8 @@ class DashboardActivity private constructor(
         customViewCallback = null
         bridge.openDocumentForCreate(config, generation)
         val w = try {
+            // Before the WebView reads it: a profile zoom published in between then reloads, never goes unseen.
+            appliedZoom = config.dashboardZoom
             createWebView(config, generation)
         } catch (e: Throwable) {
             bridge.abandonCreate()
