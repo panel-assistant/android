@@ -145,7 +145,7 @@ class GuardDbMaintenanceServerRoutesTest {
         } }
     }
 
-    @Test fun `a cancel without the proof still holds while the proof is unreadable or the helper has custody`() = testApplication {
+    @Test fun `a cancel without the proof still holds for an unreadable proof, another boot or a helper with custody`() = testApplication {
         val fixture = fixture(GuardDbSentinelState.BASELINE_READY).apply { readStoredProof = true }
         assertTrue(fixture.sentinelStore.write(fixture.sentinel.copy(state = GuardDbSentinelState.INTENT)))
         assertTrue(fixture.sentinelStore.promoteBaselineReady(fixture.session))
@@ -161,8 +161,17 @@ class GuardDbMaintenanceServerRoutesTest {
         val corrupt = cancel(0L)
         assertEquals(HttpStatusCode.Conflict, corrupt.status)
         assertTrue(corrupt.bodyAsText().contains("prepared-proof-unavailable"))
-        // With the proof absent, a helper that still has custody keeps the record.
+        // A record from an earlier boot, or when this boot cannot be read, stays bound to its boot.
         assertTrue(proof.delete())
+        for (running in listOf("9".repeat(64), null)) {
+            fixture.currentBoot = running
+            val other = cancel(0L)
+            assertEquals("boot=$running", HttpStatusCode.Conflict, other.status)
+            assertTrue("boot=$running", other.bodyAsText().contains("prepared-proof-unavailable"))
+            assertTrue("boot=$running", fixture.broker.pending().isEmpty())
+        }
+        fixture.currentBoot = fixture.boot
+        // With the proof absent, a helper that still has custody keeps the record.
         fixture.transport.currentStatus = fixture.staging().replace(" 1 STAGING ", " 7 STAGING ")
         assertEquals(HttpStatusCode.Conflict, cancel(7L).status)
         assertTrue(fixture.broker.pending().isEmpty())
@@ -688,6 +697,8 @@ class GuardDbMaintenanceServerRoutesTest {
             syncDirectory = { true },
             validateFile = { it.isFile },
         )
+        /** The boot the panel is running now; the record was written in [boot]. */
+        var currentBoot: String? = boot
         /** Reads the proof from [preparedStore] instead of the fixed [loadedPrepared]. */
         var readStoredProof = false
         /** While set, the record reads as unreadable, so clearing it fails and leaves it in place. */
@@ -707,6 +718,7 @@ class GuardDbMaintenanceServerRoutesTest {
             security = security,
             broker = broker,
             onFinalized = { restartCalls++ },
+            currentBootNonce = { currentBoot },
             loadPrepared = { if (readStoredProof) preparedStore.load() else GuardDbPreparedArmLoad.Valid(loadedPrepared) },
             exactManifest = {
                 exactManifestCalls++

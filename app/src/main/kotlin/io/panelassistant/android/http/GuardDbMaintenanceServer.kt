@@ -20,6 +20,7 @@ import io.panelassistant.android.util.GuardDbExactARefusalProof
 import io.panelassistant.android.util.proveExactARefusalUnderB
 import io.panelassistant.android.util.canonicalizeGuardDbMainForRefusal
 import io.panelassistant.android.util.exactGuardDbFinalStatus
+import io.panelassistant.android.util.guardDbBootNonce
 import io.panelassistant.android.util.guardDbRetirementInterrupted
 import io.panelassistant.android.util.GuardDbStartupSentinel
 import io.panelassistant.android.util.Json
@@ -70,6 +71,7 @@ internal class GuardDbMaintenanceServer(
         exactGuardDbFinalStatus(requireNotNull(context), status, sentinel)
     },
     private val bootstrapExport: GuardDbBootstrapExportDependencies? = null,
+    private val currentBootNonce: () -> String? = { guardDbBootNonce() },
     private val onFinalized: () -> Unit,
 ) {
     private val mutation = Mutex()
@@ -564,7 +566,7 @@ internal class GuardDbMaintenanceServer(
         val proof = loadPrepared()
         val prepared = (proof as? GuardDbPreparedArmLoad.Valid)?.prepared?.takeIf { it.matches(sentinel) }
         // A Cancel cut after removing the proof leaves only the record; a repeat finishes that clear.
-        if (prepared == null && !guardDbRetirementInterrupted(sentinel, status, proof)) {
+        if (prepared == null && !guardDbRetirementInterrupted(sentinel, status, proof, currentBootNonce())) {
             return call.respondJsonError(HttpStatusCode.Conflict, "prepared-proof-unavailable")
         }
         val securityEpoch = security.readyEpoch()

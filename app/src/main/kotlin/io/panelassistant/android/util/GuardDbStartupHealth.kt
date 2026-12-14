@@ -79,15 +79,18 @@ internal enum class GuardDbFreshProcessRoute {
 }
 
 /**
- * A same-boot BASELINE_READY record whose proof is gone while the helper holds no custody. BASELINE_READY
+ * A BASELINE_READY record of this boot whose proof is gone while the helper holds no custody. BASELINE_READY
  * is promoted only after the proof is retained, and only a retirement clears the proof before the record:
- * a Cancel cut between the two. Commit needs the proof, so only the record is left to clear.
+ * a Cancel cut between the two. Commit needs the proof, so only the record is left to clear. A record of an
+ * earlier or unknown boot stays bound to that boot.
  */
 internal fun guardDbRetirementInterrupted(
     sentinel: GuardDbStartupSentinel,
     status: GuardDbMaintenanceProtocol.Status,
     prepared: GuardDbPreparedArmLoad,
-): Boolean = sentinel.state == GuardDbSentinelState.BASELINE_READY &&
+    currentBootNonce: String?,
+): Boolean = currentBootNonce != null && currentBootNonce == sentinel.bootNonce &&
+    sentinel.state == GuardDbSentinelState.BASELINE_READY &&
     status.phase == GuardDbMaintenanceProtocol.Phase.EMPTY && prepared is GuardDbPreparedArmLoad.Absent
 
 internal fun guardDbFreshProcessRoute(
@@ -182,7 +185,7 @@ internal object GuardDbStartupAcknowledger {
             if (sentinel.state != GuardDbSentinelState.BASELINE_READY) return false
             when (val prepared = preparedStore.load()) {
                 GuardDbPreparedArmLoad.Absent ->
-                    return guardDbRetirementInterrupted(sentinel, status, prepared) &&
+                    return guardDbRetirementInterrupted(sentinel, status, prepared, currentBootNonce) &&
                         sentinelStore.clear(sentinel.session)
                 GuardDbPreparedArmLoad.Corrupt -> return false
                 is GuardDbPreparedArmLoad.Valid -> {
