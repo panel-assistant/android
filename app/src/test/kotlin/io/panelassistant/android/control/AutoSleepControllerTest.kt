@@ -186,6 +186,72 @@ class AutoSleepControllerTest {
         }
     }
 
+    /**
+     * Invariant: opening Auto sleep under a wrong wall date never deletes a learned day only because it is ahead
+     * of that date, the lease counts only the retained week up to today, and a day added under the wrong date
+     * cannot push a learned day out of storage. Seven-day retention still applies.
+     *
+     * Each row opens the real controller with panel presence over the real learning store, as a service start
+     * does, at the given wall dates in turn; only the store's wall clock is injected. The lease is the one the
+     * controller reports and sleeps by.
+     */
+    @Test fun `a wrong wall date at panel presence startup keeps the learned sleep lease`() {
+        val learned = 22L * MINUTE
+        data class Row(val name: String, val seed: (AutoSleepLearningStore, AtomicLong) -> Unit, val opens: List<Long>, val expected: Long)
+        fun twentyMinuteGaps(days: List<Long>) = { store: AutoSleepLearningStore, wall: AtomicLong ->
+            days.forEach { day -> wall.set(TODAY + day * DAY); repeat(3) { store.recordGap(PANEL_PARTITION, AutoSleepLocalEvidence.PROXIMITY, 20L * MINUTE) } }
+        }
+        val rows = listOf(
+            Row("starts on an old date", twentyMinuteGaps(listOf(-1L, 0L)), listOf(TODAY - 30L * DAY, TODAY), learned),
+            Row("steps back two days", twentyMinuteGaps(listOf(-1L, 0L)), listOf(TODAY - 2L * DAY, TODAY), learned),
+            Row("starts on an old date and learns a gap there", { store, wall ->
+                (-6L..-1L).forEach { day -> wall.set(TODAY + day * DAY); store.recordGap(PANEL_PARTITION, AutoSleepLocalEvidence.PROXIMITY, MINUTE) }
+                twentyMinuteGaps(listOf(0L))(store, wall)
+                wall.set(TODAY - 30L * DAY)
+                store.recordGap(PANEL_PARTITION, AutoSleepLocalEvidence.PROXIMITY, MINUTE)
+            }, listOf(TODAY), learned),
+            Row("a fast clock learned longer gaps, then is corrected", { store, wall ->
+                twentyMinuteGaps(listOf(-1L, 0L))(store, wall)
+                wall.set(TODAY + 3L * DAY)
+                repeat(3) { store.recordGap(PANEL_PARTITION, AutoSleepLocalEvidence.PROXIMITY, 28L * MINUTE) }
+            }, listOf(TODAY), learned),
+            Row("two learned weeks are stored, then a gap is learned 30 days behind", { store, wall ->
+                // Written from the newest down, each write's clock is behind the days already kept.
+                wall.set(TODAY)
+                repeat(3) { store.recordGap(PANEL_PARTITION, AutoSleepLocalEvidence.PROXIMITY, 20L * MINUTE) }
+                (-1L downTo -13L).forEach { day -> wall.set(TODAY + day * DAY); store.recordGap(PANEL_PARTITION, AutoSleepLocalEvidence.PROXIMITY, MINUTE) }
+                wall.set(TODAY - 30L * DAY)
+                store.recordGap(PANEL_PARTITION, AutoSleepLocalEvidence.PROXIMITY, MINUTE)
+            }, listOf(TODAY), learned),
+            Row("storage is full of days ahead of the clock, then a gap is learned today", { store, wall ->
+                // Written from the farthest down, each write's clock is behind the days already kept.
+                (22L downTo 1L).forEach { day -> wall.set(TODAY + day * DAY); store.recordGap(PANEL_PARTITION, AutoSleepLocalEvidence.PROXIMITY, MINUTE) }
+                wall.set(TODAY - 6L * DAY)
+                repeat(3) { store.recordGap(PANEL_PARTITION, AutoSleepLocalEvidence.PROXIMITY, 20L * MINUTE) }
+                (-5L..-1L).forEach { day -> wall.set(TODAY + day * DAY); store.recordGap(PANEL_PARTITION, AutoSleepLocalEvidence.PROXIMITY, MINUTE) }
+                wall.set(TODAY)
+                store.recordGap(PANEL_PARTITION, AutoSleepLocalEvidence.PROXIMITY, MINUTE)
+            }, listOf(TODAY), learned),
+            Row("control: a week-old schedule expires", twentyMinuteGaps(listOf(-10L)), listOf(TODAY), MIN_AUTO_SLEEP_LEASE_MS),
+        )
+        val leases = rows.map { row ->
+            val preferences = io.panelassistant.android.fakePreferences().instance
+            val wall = AtomicLong()
+            row.seed(AutoSleepLearningStore(preferences, wall::get, Unit, minimumWriteIntervalMs = 0L), wall)
+            row.name to row.opens.map { at ->
+                // A fresh store per opening: a new process reads only what the previous one persisted.
+                val store = AutoSleepLearningStore(preferences, { at }, Unit, minimumWriteIntervalMs = 0L)
+                Harness(source = "panel", learning = FakeLearning(store = store)).use { h ->
+                    h.start()
+                    h.controller.noteProximityState(false)
+                    h.await { h.status().getBoolean("available") }
+                    h.status().getLong("learned_lease_ms")
+                }
+            }.last()
+        }
+        assertEquals(rows.map { it.name to it.expected }, leases)
+    }
+
     @Test fun `twenty count panel presence holds occupied and powers off at reported clear lease`() = runTest {
         val h = Harness(this, StandardTestDispatcher(testScheduler), source = "panel",
             drive = { runCurrent() }, trackBacklightPower = true)
@@ -1566,21 +1632,28 @@ class AutoSleepControllerTest {
         }
     }
 
-    private class FakeLearning(private val persistCorrections: Boolean = false) : AutoSleepLearning {
+    /** With a [store], the controller's lease, gaps and flushes go to the real learning store. */
+    private class FakeLearning(
+        private val persistCorrections: Boolean = false,
+        private val store: AutoSleepLearningStore? = null,
+    ) : AutoSleepLearning {
         private var savedLeaseMs = MIN_AUTO_SLEEP_LEASE_MS
         var restoredLeaseMs: Long? = null
         val corrections = CopyOnWriteArrayList<Long>()
         val events = CopyOnWriteArrayList<String>()
         val flushed = AtomicBoolean()
-        override fun learnedLease(partition: String, baseLeaseMs: Long) =
-            AutoSleepLearnedLease(baseLeaseMs.coerceAtLeast(savedLeaseMs), 0, 0, savedLeaseMs)
-        override fun recordGap(partition: String, evidence: AutoSleepLocalEvidence, gapMs: Long) { events += "gap" }
+        override fun learnedLease(partition: String, baseLeaseMs: Long) = store?.learnedLease(partition, baseLeaseMs)
+            ?: AutoSleepLearnedLease(baseLeaseMs.coerceAtLeast(savedLeaseMs), 0, 0, savedLeaseMs)
+        override fun recordGap(partition: String, evidence: AutoSleepLocalEvidence, gapMs: Long) {
+            events += "gap"
+            store?.recordGap(partition, evidence, gapMs)
+        }
         override fun recordCorrection(partition: String, floorMs: Long) {
             corrections += floorMs
             if (persistCorrections) savedLeaseMs = floorMs
             events += "correction"
         }
-        override fun flush() { events += "flush"; flushed.set(true) }
+        override fun flush() { events += "flush"; flushed.set(true); store?.flush() }
         override fun adoptRestoredRecord() {
             restoredLeaseMs?.let { savedLeaseMs = it }
         }
@@ -1588,6 +1661,8 @@ class AutoSleepControllerTest {
 
     companion object {
         private const val SOURCE = "binary_sensor.presence"
+        private const val PANEL_PARTITION = "panel_proximity|v1"
+        private const val TODAY = 20_000L * 24L * 60L * 60_000L
         private const val OTHER_SOURCE = "binary_sensor.kitchen_motion"
         private const val MINUTE = 60_000L
         private const val DAY = 24L * 60L * MINUTE
