@@ -152,12 +152,17 @@ rowsMoving = 0;
 twoPages = false;
 await previous.fire('click');
 await polls(20);
-// A hidden page stops reading, as its subscriptions do.
+// A hidden page stops reading, as its subscriptions do. It is hidden while a slow list read is pending and
+// moving rows have queued a refresh behind it: that read landing must not start the refresh while hidden.
+rowsMoving = 1;
+listDelay = POLL_MS * 3;
+await polls(1);
 document.hidden = true;
-await polls(2);
 const loadsWhenHidden = listLoads;
-await polls(4);
-assert.equal(listLoads, loadsWhenHidden, 'a hidden page kept reading the failing lists');
+await polls(6);
+assert.equal(listLoads, loadsWhenHidden, 'a hidden page kept reading the lists');
+rowsMoving = 0;
+listDelay = 0;
 document.hidden = false;
 listFails = false;
 await polls(4);
