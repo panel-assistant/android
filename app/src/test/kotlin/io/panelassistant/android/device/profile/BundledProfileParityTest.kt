@@ -343,7 +343,9 @@ class BundledProfileParityTest {
                 when {
                     source.document.logging.knownNoise.isNotEmpty() ||
                         source.document.hardware.relayCount != null ||
-                        source.document.match.any.any { group -> group.all.any { it.field == ProfileFact.SMATEK_SHOW_NAVIGATIONBAR } } -> "1.0.0"
+                        source.document.match.any.any { group ->
+                            group.all.any { it.field in setOf(ProfileFact.SMATEK_SHOW_NAVIGATIONBAR, ProfileFact.BUILD_DISPLAY) }
+                        } -> "1.0.0"
                     source.document.platform.vendorMdns.isNotEmpty() -> "1.0.0-preview1"
                     source.document.display.geometry.isEmpty() -> "0.9.5-rc1"
                     else -> "0.9.8-rc2"
@@ -937,6 +939,16 @@ class BundledProfileParityTest {
         ResolutionFixture("legacy display chipset", DeviceFacts("", "k400_mt6580", ""), "shelly-wall-display"),
         ResolutionFixture("sandboxed ioctl device", DeviceFacts("rk3576_u", "wf2489t", ""), "smt1019"),
         ResolutionFixture("ioctl device", DeviceFacts("rk3576_u", "wf1589t", ""), "wf1589t"),
+        ResolutionFixture(
+            "Sunworld P76S01 V0.02 build display",
+            DeviceFacts("rk3576s_u", "rk3576s_u", "1.0.0", "P76S01-A14-55P-MIPI-720x1280-20260722-V0.02"),
+            "sunworld-p76s01",
+        ),
+        ResolutionFixture(
+            "generic RK3576S without P76S01 build display stays generic",
+            DeviceFacts("rk3576s_u", "rk3576s_u", "1.0.0", "rk3576s_u-userdebug 14 UQ1A.240205.004.B1"),
+            "generic",
+        ),
         ResolutionFixture("vendor firmware", DeviceFacts("foo", "bar", "s9_android_1.1.0"), "s9e"),
         ResolutionFixture("s9e rk3566_r with S9_Android firmware", DeviceFacts("rk3566_r", "rk3566_r", "S9_Android_1.0.2"), "s9e"),
         ResolutionFixture("s9e rk3566_r with S9_Android firmware and smatek navbar true", DeviceFacts("rk3566_r", "rk3566_r", "S9_Android_1.1.0", smatekShowNavigationBar = "true"), "s9e"),
@@ -956,6 +968,11 @@ class BundledProfileParityTest {
         ResolutionFixture("collision: exact codename over broad reference SoC", DeviceFacts("PX30_EVB", "Jenna", ""), "shelly-wall-display-x2i"),
         ResolutionFixture("collision: exact device over vendor firmware", DeviceFacts("tpa10", "tpa10", "s9_android_1.1.0"), "tpa10"),
         ResolutionFixture("collision: exact device over broad rk3576 model", DeviceFacts("rk3576_u", "wf2489t", "s9_android_1.1.0"), "smt1019"),
+        ResolutionFixture(
+            "collision: P76S01 build display over broad rk3576 model",
+            DeviceFacts("rk3576_u", "rk3576s_u", "1.0.0", "P76S01-A14-55P-MIPI-720x1280-20260722-V0.02"),
+            "sunworld-p76s01",
+        ),
         ResolutionFixture("collision: exact rk3566 device over broad rk3576 model", DeviceFacts("rk3576_u", "rk3566_t", ""), "zx-smt156"),
         ResolutionFixture("collision: firmware identity over broad rk3576 model", DeviceFacts("rk3576_u", "unrelated", "NSPanel120P_3.7.1"), "nspanel-pro"),
         ResolutionFixture("case-insensitive identity", DeviceFacts("RK3576_U", "WF2489T", ""), "smt1019"),
@@ -1122,6 +1139,7 @@ class BundledProfileParityTest {
             "shelly-wall-display-x2i",
             "shelly-wall-display",
             "smt1019",
+            "sunworld-p76s01",
             "tpa10",
             "wf1589t",
             "zx-smt156",
@@ -1139,6 +1157,7 @@ class BundledProfileParityTest {
             "shelly-wall-display-x2i.yaml" to "58e710e95a795f8e967d5450c3afbb4cf0cdf779b19ee38eaa3c516ac39d09b5",
             "shelly-wall-display.yaml" to "4f62e60118998296bb82f3c723b5bd561f1ea3e957d508e2757c03bb9ff14963",
             "smt1019.yaml" to "6aa6a3322178a2a94aa059f69cf03f93fb6989958863fab9bcbfd9dc7688b6e2",
+            "sunworld-p76s01.yaml" to "b4f58aea9daf2632b6dfcd62a1722b3f15c02cc87e4b1ed1b5e6ec312af48829",
             "tpa10.yaml" to "8ab6bfce4aa5156595f2fcc4decfdbd60394bb3170abab98e2a52f10ed372615",
             "wf1589t.yaml" to "d899f9fce75bcd5dc55f10a546896a0164642ba3e4b93aec0300bbb217bfd0a2",
             "zx-smt156.yaml" to "c1124468a7a0e04735c81a04697648d54df5795a646a6209f4e3a99112af7184",
