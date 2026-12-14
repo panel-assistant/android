@@ -214,6 +214,7 @@ internal abstract class PanelRuntimeRig {
         touchSoundHardware: io.panelassistant.android.control.TouchSoundHardware? = null,
         /** Whether the panel has a proximity source; false is a profile with none. */
         hasProximity: Boolean = true,
+        haAreaAssigned: () -> Boolean = { true },
         /** Whether a durable (commit) write reaches storage; apply still publishes at once, as the SQLite store does. */
         commitsSucceed: () -> Boolean = { true },
         /** The SCREEN_OFF_TIMEOUT setting prevent_idle_dim writes; null keeps Android's, which is an inert stub here. */
@@ -461,6 +462,7 @@ internal abstract class PanelRuntimeRig {
             kioskApply = kioskApply,
             goBack = navigation::back,
             kioskRecover = kioskRecover,
+            haAreaAssigned = haAreaAssigned,
             onAutoSleepConfigChanged = { autoSleepConfigChanges.incrementAndGet() },
             applyUsbAdbPersist = applyUsbAdbPersist,
             onZigbeeExplicitRetry = onZigbeeExplicitRetry,

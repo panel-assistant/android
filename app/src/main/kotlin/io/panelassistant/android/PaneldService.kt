@@ -1007,6 +1007,11 @@ class PaneldService : Service() {
         onAutoSleepConfigChanged = {
             acceptCommittedAutoSleepSetting(liveSettingAuthority) { displayPower.refreshAutoSleepPresence() }
         },
+        haAreaAssigned = {
+            kotlinx.coroutines.runBlocking {
+                kotlinx.coroutines.withTimeoutOrNull(20_000L) { displayPower.autoSleepHttpApi().prerequisite() }
+            }?.eligible == true
+        },
         applyUsbAdbPersist = controls::applyUsbAdbPersist,
         manageTable = manageTable,
     )

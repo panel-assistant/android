@@ -1,6 +1,7 @@
 package io.panelassistant.android
 
 import android.util.Log
+import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.ChannelOption
 import io.panelassistant.android.config.SettingSpec
 import io.panelassistant.android.config.SettingType
@@ -108,6 +109,7 @@ internal class PanelCommandDispatcher(
     private val onZigbeeExplicitRetry: () -> Unit = {},
     // The root helper's command line, for the button backlight.
     private val helperSend: (String) -> String? = HelperClient::send,
+    private val haAreaAssigned: () -> Boolean = { false },
     private val onAutoSleepConfigChanged: (Boolean) -> Unit = {},
     private val applyUsbAdbPersist: (Boolean) -> io.panelassistant.android.control.ControlApplyOutcome = {
         io.panelassistant.android.control.ControlApplyOutcome.UNAVAILABLE
@@ -453,14 +455,34 @@ internal class PanelCommandDispatcher(
     }
 
     override fun handleAutoSleep(on: Boolean) {
+        requireHaPresenceAdmission(on, config.presenceMode.wire)
         applyAutoSleepSetting(on, config::setAutoSleep, onAutoSleepConfigChanged)
         core.reconcile("auto_sleep")
     }
 
     override fun handlePresenceMode(option: ChannelOption) {
-        config.setRaw(requireNotNull(SettingsRegistry.spec(PresenceMode.KEY)), option.code)
+        val spec = requireNotNull(SettingsRegistry.spec(PresenceMode.KEY))
+        // The registry's own option gate, as Configure applies it: the sensor modes need a proximity sensor.
+        if (spec.optionRequires[option.code]?.invoke(Capabilities(hasProximity = hasProximity)) == false) {
+            core.reconcile("presence")
+            throw LiveSettingUnavailableException("presence")
+        }
+        requireHaPresenceAdmission(config.autoSleep, option.code)
+        check(config.commitRaw(spec, option.code)) { "presence mode could not be persisted" }
         onAutoSleepConfigChanged(config.autoSleep)
         core.reconcile("auto_sleep")
+    }
+
+    /** Configure's admission, for the same transition from Home Assistant: auto-sleep may start following
+     *  Home Assistant presence only on a panel with an Area (`autoSleepRequiresHaAdmission`). */
+    private fun requireHaPresenceAdmission(enabled: Boolean, source: String) {
+        if (io.panelassistant.android.http.autoSleepRequiresHaAdmission(config.autoSleep, config.presenceMode.wire, enabled, source) &&
+            !haAreaAssigned()
+        ) {
+            core.reconcile("auto_sleep")
+            core.reconcile("presence")
+            throw LiveSettingUnavailableException(if (source != config.presenceMode.wire) "presence" else "auto_sleep")
+        }
     }
 
     override fun handlePreventIdleDim(on: Boolean, approvalRequired: Boolean) {
