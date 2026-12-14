@@ -27,6 +27,7 @@ import io.panelassistant.android.device.profile.testProfileDocument
 import io.panelassistant.android.hardware.GpioControl
 import io.panelassistant.android.input.AccessibilityKeyRouter
 import io.panelassistant.android.panelassistant.CommandValue
+import io.panelassistant.android.panelassistant.PanelAssistantCommandProcessor
 import io.panelassistant.android.panelassistant.PanelAssistantCommandResult
 import io.panelassistant.android.panelassistant.PanelAssistantReportResult
 import io.panelassistant.android.panelassistant.PanelAssistantStateReporter
@@ -385,6 +386,271 @@ internal class ShellySevenSkuMatrixTest : PanelRuntimeRig() {
             assertTrue(x1Strelay.set(1, true))
             assertEquals("1", r1.readText())
             assertEquals(true, x1Strelay.read(1))
+        } finally {
+            sysfs.deleteRecursively()
+        }
+    }
+
+    private class ShellyRedEnableFixture(
+        private val sysfs: File,
+        createRedEnable: Boolean = true,
+        initialRed: String = "1\n",
+        initialGreen: String = "0\n",
+    ) {
+        val leds: File = File(sysfs, "leds").apply { mkdirs() }
+        val redEnable: File = File(leds, "red_enable").apply { if (createRedEnable) writeText(initialRed) }
+        val greenEnable: File = File(leds, "green_enable").apply { writeText(initialGreen) }
+        var openDenied: Boolean = false
+        var readable: Boolean = true
+        var writable: Boolean = true
+        var redEnableLookups: Int = 0
+            private set
+
+        fun createStrelay(initial: String = "0\n"): File =
+            File(File(sysfs, "strelay").apply { mkdirs() }, "relay1").apply { writeText(initial) }
+
+        fun relayFile(path: String): File {
+            val mapped = File(sysfs, path.removePrefix("/sys/devices/platform/").removePrefix("/sys/class/"))
+            if (path != "/sys/devices/platform/leds/red_enable") return mapped
+            redEnableLookups++
+            return object : File(mapped.path) {
+                override fun canRead(): Boolean = readable && super.canRead()
+                override fun canWrite(): Boolean = writable && super.canWrite()
+                // Redirect toPath() to a directory so Files.newOutputStream(WRITE) fails even as root
+                // while keeping POSIX mode checks intact (SELinux/kernfs open denial).
+                override fun toPath(): java.nio.file.Path = if (openDenied) sysfs.toPath() else super.toPath()
+            }
+        }
+    }
+
+    @Test fun x2RedEnableRetriesDiscoveryAfterAccessFailureThroughCountAndCommandCallers() {
+        val sysfs = scratchDirectory("shelly-x2-red-enable-retry").toFile()
+        try {
+            val fixture = ShellyRedEnableFixture(sysfs, initialRed = "1\n", initialGreen = "0\n").apply {
+                openDenied = true
+            }
+            val x2 = resolveProfile(DeviceFacts("Pegasus", "Pegasus", ""))
+            assertEquals("shelly-wall-display-x2", x2.id)
+
+            val root = FakeRootShell(available = true)
+            val helper = wire().apply {
+                replies["RELAYREAD STRELAY COUNT"] = "RELAYREAD STRELAY COUNT=2\n".toByteArray()
+                replies["RELAYREAD STRELAY 1"] = "RELAYREAD STRELAY RELAY=1 VALUE=0\n".toByteArray()
+            }
+            val controller = RelayController(
+                profile = x2,
+                root = root,
+                daemon = helper.client,
+                relayFile = fixture::relayFile,
+            )
+            val rig = rig(relayController = controller, adbRoot = FakeRootShell(available = false))
+            try {
+                val native = PanelAssistantStateReporter(log = {}).also { rep ->
+                    rig.core.addStateSink(rep.bindShape(rig.core::nativeChannelShape))
+                }
+                rig.start()
+
+                // Phase 1: red_enable write-open denied while green_enable is fully accessible.
+                assertTrue("POSIX mode allows read/write under SELinux-denial simulation", fixture.redEnable.canRead() && fixture.redEnable.canWrite())
+                assertTrue(fixture.greenEnable.canRead() && fixture.greenEnable.canWrite())
+                assertTrue(runBlocking { rig.core.observeForNativeHello { true } })
+                assertTrue("no relay channel should be offered while red_enable is denied", native.offer().descriptors.none { it.channel.startsWith("relay") })
+                assertEquals(0, controller.count())
+                assertFalse(controller.available())
+                assertNull(controller.read(1))
+                assertEquals(
+                    PanelAssistantCommandResult.Failed(PanelAssistantCommandProcessor.CODE_HARDWARE_UNAVAILABLE),
+                    submitNative(rig, "relay1", CommandValue.Switch(false)),
+                )
+                val lookupsWhileDenied = fixture.redEnableLookups
+                assertTrue("failed probes should have exercised red_enable more than once", lookupsWhileDenied >= 2)
+                assertEquals("failed discovery must leave red_enable unchanged", "1\n", fixture.redEnable.readText())
+                assertEquals("green_enable must remain untouched", "0\n", fixture.greenEnable.readText())
+                assertTrue(root.ran.isEmpty())
+                assertEquals(0, root.availabilityChecks)
+                assertTrue(helper.bytes.isEmpty())
+
+                // Phase 2: access recovers on the same RelayController instance; normal count caller discovers relay1.
+                fixture.openDenied = false
+                val recovered = rig.core.ensureCapabilityChannels(null)
+                assertEquals(1, recovered.live.relays)
+                assertEquals(1, recovered.possible.relays)
+                assertTrue("relay1" in recovered.changedKeys())
+                recovered.changedKeys().forEach(rig.core::reconcile)
+                assertEquals(listOf("relay1"), native.offer().descriptors.map { it.channel }.filter { it.startsWith("relay") })
+                assertEquals(1, controller.count())
+                assertTrue(controller.available())
+                assertEquals("recovery discovery must not alter or truncate red_enable", "1\n", fixture.redEnable.readText())
+                assertEquals("green_enable must stay excluded and untouched", "0\n", fixture.greenEnable.readText())
+                assertEquals(true, controller.read(1))
+                assertNull(controller.read(2))
+
+                val sync = fullSync(native)
+                assertEquals("known", observation(sync, "relay1").getString("state"))
+                assertEquals(true, observation(sync, "relay1").getBoolean("value"))
+                assertEquals("1\n", fixture.redEnable.readText())
+
+                // Normal command caller drives red_enable without truncating or touching green_enable.
+                assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "relay1", CommandValue.Switch(false)))
+                barrier(rig, "relay1")
+                assertEquals("0\n", fixture.redEnable.readText())
+                assertEquals(false, controller.read(1))
+                assertEquals("0\n", fixture.greenEnable.readText())
+
+                assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "relay1", CommandValue.Switch(true)))
+                barrier(rig, "relay1")
+                assertEquals("1\n", fixture.redEnable.readText())
+                assertEquals(true, controller.read(1))
+                assertEquals("0\n", fixture.greenEnable.readText())
+
+                assertEquals(
+                    PanelAssistantCommandResult.Failed(PanelAssistantCommandProcessor.CODE_HARDWARE_UNAVAILABLE),
+                    submitNative(rig, "relay2", CommandValue.Switch(true)),
+                )
+                assertEquals("0\n", fixture.greenEnable.readText())
+                assertTrue(root.ran.isEmpty())
+                assertEquals(0, root.availabilityChecks)
+                assertTrue(helper.bytes.isEmpty())
+            } finally {
+                rig.close()
+            }
+
+            // Phase 3: recovery triggered directly through the command caller without an intervening count() call.
+            val cmdDir = File(sysfs, "cmd-first").apply { mkdirs() }
+            val cmdFixture = ShellyRedEnableFixture(cmdDir, initialRed = "1\n", initialGreen = "0\n").apply {
+                openDenied = true
+            }
+            val cmdRoot = FakeRootShell(available = true)
+            val cmdHelper = wire()
+            val cmdController = RelayController(x2, cmdRoot, cmdHelper.client, relayFile = cmdFixture::relayFile)
+            val cmdRig = rig(relayController = cmdController, adbRoot = FakeRootShell(available = false))
+            try {
+                cmdRig.start()
+                assertEquals(0, cmdRig.core.ensureCapabilityChannels(null).live.relays)
+                assertEquals(
+                    PanelAssistantCommandResult.Failed(PanelAssistantCommandProcessor.CODE_HARDWARE_UNAVAILABLE),
+                    submitNative(cmdRig, "relay1", CommandValue.Switch(false)),
+                )
+                assertEquals("1\n", cmdFixture.redEnable.readText())
+
+                cmdFixture.openDenied = false
+                assertEquals(PanelAssistantCommandResult.Applied, submitNative(cmdRig, "relay1", CommandValue.Switch(false)))
+                barrier(cmdRig, "relay1")
+                assertEquals("0\n", cmdFixture.redEnable.readText())
+                assertEquals("0\n", cmdFixture.greenEnable.readText())
+                assertEquals(1, cmdController.count())
+                assertEquals(false, cmdController.read(1))
+                assertTrue(cmdRoot.ran.isEmpty())
+                assertTrue(cmdHelper.bytes.isEmpty())
+            } finally {
+                cmdRig.close()
+            }
+
+            // Phase 4: POSIX readability / writability denial also retries cleanly on the same instance.
+            for (denyRead in listOf(true, false)) {
+                val permDir = File(sysfs, if (denyRead) "deny-read" else "deny-write").apply { mkdirs() }
+                val permFixture = ShellyRedEnableFixture(permDir, initialRed = "1\n", initialGreen = "0\n").apply {
+                    if (denyRead) readable = false else writable = false
+                }
+                val permRoot = FakeRootShell(available = true)
+                val permHelper = wire()
+                val permController = RelayController(x2, permRoot, permHelper.client, relayFile = permFixture::relayFile)
+                assertEquals(0, permController.count())
+                assertFalse(permController.set(1, false))
+                assertEquals("1\n", permFixture.redEnable.readText())
+
+                permFixture.readable = true
+                permFixture.writable = true
+                assertEquals(1, permController.count())
+                assertEquals("1\n", permFixture.redEnable.readText())
+                assertEquals(true, permController.read(1))
+                assertTrue(permController.set(1, false))
+                assertEquals("0\n", permFixture.redEnable.readText())
+                assertEquals("0\n", permFixture.greenEnable.readText())
+                assertTrue(permRoot.ran.isEmpty())
+                assertTrue(permHelper.bytes.isEmpty())
+            }
+        } finally {
+            sysfs.deleteRecursively()
+        }
+    }
+
+    @Test fun x2NonCreatingAbsenceAndX1FallbackOrderingWithRedEnableAccessFailure() {
+        val sysfs = scratchDirectory("shelly-x2-absence-x1-order").toFile()
+        try {
+            // Absent red_enable on X2: probe never creates it, excludes green_enable, caches confirmed absence.
+            val absentDir = File(sysfs, "x2-absent").apply { mkdirs() }
+            val absentFixture = ShellyRedEnableFixture(absentDir, createRedEnable = false, initialGreen = "0\n")
+            val x2 = resolveProfile(DeviceFacts("Pegasus", "Pegasus", ""))
+            val absentRoot = FakeRootShell(available = true)
+            val absentHelper = wire()
+            val absentController = RelayController(x2, absentRoot, absentHelper.client, relayFile = absentFixture::relayFile)
+            repeat(3) { assertEquals(0, absentController.count()) }
+            assertFalse(absentController.set(1, true))
+            assertFalse("probe must never create absent red_enable", absentFixture.redEnable.exists())
+            assertEquals("0\n", absentFixture.greenEnable.readText())
+            assertEquals("confirmed ENOENT should cache 0 without re-probing", 1, absentFixture.redEnableLookups)
+            assertTrue(absentRoot.ran.isEmpty())
+            assertTrue(absentHelper.bytes.isEmpty())
+
+            val x1 = resolveProfile(DeviceFacts("Stargate", "Stargate", ""))
+            assertEquals("shelly-wall-display-x1", x1.id)
+
+            // X1 Case 1: both red_enable and strelay/relay1 accessible -> red_enable wins first, state unchanged on discovery.
+            val bothDir = File(sysfs, "x1-both").apply { mkdirs() }
+            val bothFixture = ShellyRedEnableFixture(bothDir, initialRed = "1\n", initialGreen = "0\n")
+            val bothStrelay = bothFixture.createStrelay("0\n")
+            val bothRoot = FakeRootShell(available = true)
+            val bothHelper = wire()
+            val bothController = RelayController(x1, bothRoot, bothHelper.client, relayFile = bothFixture::relayFile)
+            assertEquals(1, bothController.count())
+            assertEquals("1\n", bothFixture.redEnable.readText())
+            assertEquals("0\n", bothStrelay.readText())
+            assertEquals(true, bothController.read(1))
+            assertTrue(bothController.set(1, false))
+            assertEquals("0\n", bothFixture.redEnable.readText())
+            assertEquals("0\n", bothStrelay.readText())
+            assertTrue(bothRoot.ran.isEmpty())
+            assertTrue(bothHelper.bytes.isEmpty())
+
+            // X1 Case 2: red_enable access fails while strelay/relay1 is accessible -> falls back to strelay/relay1.
+            val fallbackDir = File(sysfs, "x1-fallback").apply { mkdirs() }
+            val fallbackFixture = ShellyRedEnableFixture(fallbackDir, initialRed = "1\n", initialGreen = "0\n").apply {
+                openDenied = true
+            }
+            val fallbackStrelay = fallbackFixture.createStrelay("0\n")
+            val fallbackRoot = FakeRootShell(available = true)
+            val fallbackHelper = wire()
+            val fallbackController = RelayController(x1, fallbackRoot, fallbackHelper.client, relayFile = fallbackFixture::relayFile)
+            assertEquals(1, fallbackController.count())
+            assertEquals("1\n", fallbackFixture.redEnable.readText())
+            assertEquals("0\n", fallbackStrelay.readText())
+            assertTrue(fallbackController.set(1, true))
+            assertEquals("1", fallbackStrelay.readText())
+            assertEquals("1\n", fallbackFixture.redEnable.readText())
+            assertTrue(fallbackRoot.ran.isEmpty())
+            assertTrue(fallbackHelper.bytes.isEmpty())
+
+            // X1 Case 3: red_enable access fails and strelay is absent -> stays retryable and recovers on red_enable.
+            val retryDir = File(sysfs, "x1-retry").apply { mkdirs() }
+            val retryFixture = ShellyRedEnableFixture(retryDir, initialRed = "1\n", initialGreen = "0\n").apply {
+                openDenied = true
+            }
+            val retryRoot = FakeRootShell(available = true)
+            val retryHelper = wire()
+            val retryController = RelayController(x1, retryRoot, retryHelper.client, relayFile = retryFixture::relayFile)
+            assertEquals(0, retryController.count())
+            assertFalse(retryController.set(1, false))
+            assertEquals("1\n", retryFixture.redEnable.readText())
+
+            retryFixture.openDenied = false
+            assertEquals(1, retryController.count())
+            assertEquals("1\n", retryFixture.redEnable.readText())
+            assertEquals(true, retryController.read(1))
+            assertTrue(retryController.set(1, false))
+            assertEquals("0\n", retryFixture.redEnable.readText())
+            assertTrue(retryRoot.ran.isEmpty())
+            assertTrue(retryHelper.bytes.isEmpty())
         } finally {
             sysfs.deleteRecursively()
         }
