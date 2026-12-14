@@ -272,6 +272,7 @@ internal data class ConfigOwnerRefreshPlan(
     val camera: Boolean,
     val panelAssistantTransport: Boolean,
     val androidDeviceName: Boolean,
+    val cameraExposure: Boolean = false,
 )
 
 internal fun configOwnerRefreshPlan(changedKeys: Set<String>): ConfigOwnerRefreshPlan {
@@ -287,6 +288,7 @@ internal fun configOwnerRefreshPlan(changedKeys: Set<String>): ConfigOwnerRefres
         rendererTarget = changedKeys.any((ha + setOf("dashboard_package", "home_dashboard"))::contains),
         // The master switch closes a live session on this lane too, not only on the watchdog tick.
         camera = "camera_enabled" in changedKeys,
+        cameraExposure = "camera_exposure" in changedKeys,
         // Credentials only; the owner itself ignores a change that leaves the credential identity equal.
         panelAssistantTransport = "http_port" in changedKeys || changedKeys.any(ha::contains),
         // A rename from Home Assistant, the sidebar or the Configure page, or a restored name.
@@ -1281,6 +1283,7 @@ class PaneldService : Service() {
             io.panelassistant.android.http.PerfReader.updateRendererTarget(rendererTargetSnapshot())
         }
         if (ownerRefresh.camera && ::camera.isInitialized) runCatching { camera.onEnabledChanged() }
+        if (ownerRefresh.cameraExposure && ::camera.isInitialized) runCatching { camera.onExposureChanged() }
         // A camera switch moved on the Configure page, by a bundle import or by provisioning must reach
         // Home Assistant too; otherwise its switch keeps a position the panel has already left.
         if (ownerRefresh.camera) runCatching { core.publishCameraState() }

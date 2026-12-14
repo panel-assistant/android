@@ -178,6 +178,20 @@ class PaneldServiceStartupTest {
         )
     }
 
+    /**
+     * A saved exposure must reach the camera owner's request rebuild on its own lane: the master switch's lane
+     * republishes the permission prompt and the switch state, which an exposure save must not.
+     */
+    @Test fun anExposureSaveRefreshesTheLiveCameraRequestAndNothingElse() {
+        val none = ConfigOwnerRefreshPlan(false, false, false, false, false, false, false, false, false)
+        assertEquals(none.copy(cameraExposure = true), configOwnerRefreshPlan(setOf("camera_exposure")))
+        assertEquals(none.copy(camera = true), configOwnerRefreshPlan(setOf("camera_enabled")))
+        assertEquals(none.copy(camera = true, cameraExposure = true), configOwnerRefreshPlan(setOf("camera_enabled", "camera_exposure")))
+        listOf("camera_fps", "camera_kbps", "camera_resolution", "ha_expose_camera_exposure").forEach {
+            assertEquals(it, none, configOwnerRefreshPlan(setOf(it)))
+        }
+    }
+
     @Test fun liveSettingRetryBudgetIsBounded() {
         assertEquals(1, nextLiveSettingRetryAttempt(0))
         assertEquals(2, nextLiveSettingRetryAttempt(1))
