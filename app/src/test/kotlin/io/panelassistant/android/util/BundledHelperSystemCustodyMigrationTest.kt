@@ -301,6 +301,18 @@ class BundledHelperSystemCustodyMigrationTest {
             assertFalse(lock.exists())
         }
         withCustodyFiles { fixture ->
+            // A writer killed before recording its pid: the lock waits out the bound, then is reclaimed.
+            val tmp = File(fixture.dataLocal, "$record.tmp").apply { writeText("partial") }.also { setMode(it, 600) }
+            val lock = File(fixture.root, "dev/.hapaneld-helper-transaction.lock").apply { mkdirs() }
+            assertEquals(1, runCommand(systemCustodyMigrationRecordReadCommand(fixture.root.absolutePath)).exitCode)
+            assertTrue(tmp.isFile)
+            assertTrue(lock.isDirectory)
+            assertTrue(lock.setLastModified(System.currentTimeMillis() - (HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS + 10) * 1_000L))
+            assertEquals(1, runCommand(systemCustodyMigrationRecordReadCommand(fixture.root.absolutePath)).exitCode)
+            assertFalse(tmp.exists())
+            assertFalse(lock.exists())
+        }
+        withCustodyFiles { fixture ->
             val line = "OK CUSTODYMIGRATION 1 ARCHIVED ${"1".repeat(64)} 10 ${"2".repeat(64)} 119 NONE 0 " +
                 "$incumbentBuild $stagedBuild ${"3".repeat(64)} 20\n"
             fixture.record.writeText(line); setMode(fixture.record, 600)

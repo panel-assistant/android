@@ -455,7 +455,7 @@ class BundledHelperFreshInstallTest {
         // retry until a reboot cleared /dev; past the longest a transaction shell may run it is reclaimed.
         val bound = HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS
         val reaped = ProcessBuilder("sh", "-c", "echo \$\$").start().let { it.inputStream.bufferedReader().readText().trim().also { _ -> it.waitFor() } }
-        data class Row(val name: String, val pid: String?, val ageSeconds: Long, val exit: Int)
+        data class Row(val name: String, val pid: String?, val ageSeconds: Long, val exit: Int, val shape: String? = null)
         listOf(
             Row("no lock", pid = null, ageSeconds = -1, exit = 0),
             Row("young empty lock", pid = null, ageSeconds = 5, exit = 75),
@@ -466,12 +466,20 @@ class BundledHelperFreshInstallTest {
             Row("old lock with a live owner", pid = "${ProcessHandle.current().pid()}\n", ageSeconds = bound + 10, exit = 75),
             Row("old lock with a dead owner", pid = "$reaped\n", ageSeconds = bound + 10, exit = 0),
             Row("old lock with an unreadable owner", pid = "abc\n", ageSeconds = bound + 10, exit = 75),
+            Row("old lock whose pid is a directory", pid = null, ageSeconds = bound + 10, exit = 75, shape = "pid-directory"),
+            Row("old empty lock beside another entry", pid = null, ageSeconds = bound + 10, exit = 75, shape = "sibling"),
+            Row("old empty pid file beside a hidden entry", pid = "", ageSeconds = bound + 10, exit = 75, shape = "hidden"),
         ).forEach { row ->
             withFreshFiles { fixture ->
                 val lock = File(fixture.root, "dev/.hapaneld-helper-transaction.lock")
                 if (row.ageSeconds >= 0) {
                     lock.mkdirs()
                     row.pid?.let { lock.resolve("pid").writeText(it) }
+                    when (row.shape) {
+                        "pid-directory" -> lock.resolve("pid").mkdir()
+                        "sibling" -> lock.resolve("foreign").writeText("foreign custody")
+                        "hidden" -> lock.resolve(".foreign").writeText("foreign custody")
+                    }
                     assertTrue(row.name, lock.setLastModified(System.currentTimeMillis() - row.ageSeconds * 1_000L))
                 }
                 assertEquals(row.name, row.exit, runTakeoverCommand(bundledFreshHelperInstallCommand(

@@ -221,6 +221,49 @@ class BundledHelperInstallerTest {
         }
     }
 
+    @Test fun `stage, record cleanup and takeover reclaim an abandoned empty lock and wait on a young one`() {
+        fun emptyLock(root: File, abandoned: Boolean) = File(root, "dev/.hapaneld-helper-transaction.lock").apply {
+            deleteRecursively()
+            mkdirs()
+            if (abandoned) {
+                assertTrue(setLastModified(System.currentTimeMillis() - (HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS + 10) * 1_000L))
+            }
+        }
+        val root = scratchDirectory("bundled-helper-abandoned-lock-").toFile()
+        try {
+            File(root, "data/local").mkdirs()
+            val candidate = "new candidate\n"
+            val stage = bundledHelperStageCommand(sha256(candidate), root.absolutePath)
+            val record = bundledLegacyTakeoverRecordCleanupCommand("0".repeat(64), 0, root.absolutePath)
+            for ((name, run) in listOf<Pair<String, () -> Int>>(
+                "stage" to { runCommandWithInput(stage, candidate).exitCode },
+                "record cleanup" to { runTakeoverCommand(record) },
+            )) {
+                val lock = emptyLock(root, abandoned = false)
+                assertEquals(name, 75, run())
+                assertTrue(name, lock.isDirectory)
+                emptyLock(root, abandoned = true)
+                assertEquals(name, 0, run())
+                assertFalse(name, lock.exists())
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+        withTakeoverFiles(TakeoverTopology.SYSTEM, candidateStarts = true) { fixture ->
+            val command = bundledLegacyHelperTakeoverCommand(
+                sha256(fixture.stage), stagedBuild, incumbentBuild,
+                filesystemRoot = fixture.root.absolutePath, polls = 1,
+            )
+            val lock = emptyLock(fixture.root, abandoned = false)
+            assertEquals(75, runTakeoverCommand(command))
+            assertFalse(fixture.live.exists())
+            emptyLock(fixture.root, abandoned = true)
+            assertEquals(0, runTakeoverCommand(command))
+            assertEquals(fixture.candidateBytes, fixture.live.readText())
+            assertFalse(lock.exists())
+        }
+    }
+
     @Test fun `every foreign journal blocks staging without changing retained custody`() {
         foreignHelperJournals.forEach { path ->
             val root = scratchDirectory("bundled-helper-foreign-stage-").toFile()

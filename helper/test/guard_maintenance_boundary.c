@@ -502,13 +502,15 @@ static void test_replacement_shared_lock_admission(void) {
 
     /* A writer killed between its mkdir and its pid write leaves an empty lock. Past the longest a
      * transaction may run it is reclaimed; anything younger, or with an unreadable owner, still holds. */
-    static const struct { const char *name; const char *pid; long age; int reclaimed; } rows[] = {
-        { "young empty lock", NULL, 5, 0 },
-        { "young empty pid record", "", 5, 0 },
-        { "empty lock just inside the bound", NULL, HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS - 10, 0 },
-        { "abandoned empty lock", NULL, HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS + 10, 1 },
-        { "abandoned empty pid record", "", HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS + 10, 1 },
-        { "old lock with an unreadable owner", "abc\n", HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS + 10, 0 },
+    static const struct { const char *name; const char *pid; long age; int reclaimed; const char *shape; } rows[] = {
+        { "young empty lock", NULL, 5, 0, NULL },
+        { "young empty pid record", "", 5, 0, NULL },
+        { "empty lock just inside the bound", NULL, HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS - 10, 0, NULL },
+        { "abandoned empty lock", NULL, HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS + 10, 1, NULL },
+        { "abandoned empty pid record", "", HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS + 10, 1, NULL },
+        { "old lock with an unreadable owner", "abc\n", HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS + 10, 0, NULL },
+        { "old lock whose pid is a directory", NULL, HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS + 10, 0, "pid-directory" },
+        { "old empty lock beside another entry", NULL, HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS + 10, 0, "sibling" },
     };
     for (size_t i = 0; i < sizeof rows / sizeof rows[0]; i++) {
         setup();
@@ -517,6 +519,10 @@ static void test_replacement_shared_lock_admission(void) {
         CHECK(mkdir(SHARED_LOCK, 0700) == 0, "create %s fixture\n", rows[i].name);
         if (rows[i].pid)
             write_file_mode(SHARED_LOCK_PID, rows[i].pid, strlen(rows[i].pid), 0600);
+        if (rows[i].shape && strcmp(rows[i].shape, "pid-directory") == 0)
+            CHECK(mkdir(SHARED_LOCK_PID, 0700) == 0, "create %s fixture pid\n", rows[i].name);
+        if (rows[i].shape && strcmp(rows[i].shape, "sibling") == 0)
+            write_file_mode(SHARED_LOCK "/foreign", "foreign", 7, 0600);
         struct timespec times[2];
         CHECK(clock_gettime(CLOCK_REALTIME, &times[0]) == 0, "read the clock\n");
         times[0].tv_sec -= rows[i].age;
@@ -530,6 +536,11 @@ static void test_replacement_shared_lock_admission(void) {
               file_equals(HELPER_STAGE, new_helper, sizeof new_helper - 1),
             "%s is %s (got %s)\n", rows[i].name,
             rows[i].reclaimed ? "reclaimed and released on validation failure" : "kept", reply);
+        if (rows[i].shape) {
+            (void)rmdir(SHARED_LOCK_PID);
+            (void)unlink(SHARED_LOCK "/foreign");
+            (void)rmdir(SHARED_LOCK);
+        }
     }
 }
 
