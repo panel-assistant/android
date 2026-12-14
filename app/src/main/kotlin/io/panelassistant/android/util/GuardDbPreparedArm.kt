@@ -256,7 +256,8 @@ internal class GuardDbPreparedArmStore(
         if (current is GuardDbPreparedArmLoad.Valid && current.prepared.session != expectedSession) return false
         if (current is GuardDbPreparedArmLoad.Corrupt) return false
         if (current is GuardDbPreparedArmLoad.Valid && !record.delete()) return false
-        // A publication still in flight would only fail its move; load never reads this name.
+        // A cut publication's residue; load never reads this name. Callers never overlap publication with
+        // settlement: maintenance state and the process boundary order them.
         runCatching { Files.deleteIfExists(staging.toPath()) }
         return syncDirectory(directory)
     }
