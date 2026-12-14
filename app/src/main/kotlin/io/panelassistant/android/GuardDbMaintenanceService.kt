@@ -63,6 +63,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/**
+ * A settled startup hands over to an ordinary fresh process only once its receipt is durably gone and
+ * this process still holds the admission fence it was born under.
+ */
+internal fun guardDbOrdinaryHandoffDue(durable: GuardDbSentinelLoad, cached: GuardDbSentinelLoad): Boolean =
+    cached is GuardDbSentinelLoad.Valid && durable is GuardDbSentinelLoad.Absent
+
 /** Foreground Guard DB successor; its writer-free HTTP listener starts after startup proof closes. */
 class GuardDbMaintenanceService : Service() {
     private var server: GuardDbMaintenanceServer? = null
@@ -105,12 +112,9 @@ class GuardDbMaintenanceService : Service() {
                 }
             },
             resumeOrdinary = {
-                val durableAbsent = guardDbSentinelStore(applicationContext).load() is GuardDbSentinelLoad.Absent
+                val durable = guardDbSentinelStore(applicationContext).load()
                 withContext(Dispatchers.Main.immediate) {
-                    if (!destroyed &&
-                        GuardDbProcessAdmission.current() is GuardDbSentinelLoad.Valid &&
-                        durableAbsent
-                    ) {
+                    if (!destroyed && guardDbOrdinaryHandoffDue(durable, GuardDbProcessAdmission.current())) {
                         requestFreshProcessBoundary()
                     }
                 }
