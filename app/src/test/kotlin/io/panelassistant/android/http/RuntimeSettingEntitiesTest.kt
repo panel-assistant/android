@@ -268,7 +268,7 @@ internal class RuntimeSettingEntitiesTest : PanelRuntimeRig() {
         val session = Session(rig)
         val before = rig.config.presenceMode
         for (mode in listOf("automatic", "manual", "hybrid")) {
-            assertTrue(mode, submitNative(rig, "presence", mode) !is PanelAssistantCommandResult.Applied)
+            assertTrue(mode, submitNative(rig, "presence", mode) is PanelAssistantCommandResult.Failed)
             assertEquals(before, rig.config.presenceMode)
         }
         assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "presence", "off"))
@@ -286,14 +286,14 @@ internal class RuntimeSettingEntitiesTest : PanelRuntimeRig() {
             it.setRaw(requireNotNull(SettingsRegistry.spec("auto_sleep")), "true")
         }
         val session = Session(rig)
-        assertTrue(submitNative(rig, "presence", "home_assistant") !is PanelAssistantCommandResult.Applied)
+        assertTrue(submitNative(rig, "presence", "home_assistant") is PanelAssistantCommandResult.Failed)
         assertEquals(io.panelassistant.android.PresenceMode.OFF, rig.config.presenceMode)
         session.value("presence", "off")
 
         // Auto-sleep off, then on with Home Assistant presence chosen: the switch makes the same check.
         assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "auto_sleep", "OFF"))
         assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "presence", "home_assistant"))
-        assertTrue(submitNative(rig, "auto_sleep", "ON") !is PanelAssistantCommandResult.Applied)
+        assertTrue(submitNative(rig, "auto_sleep", "ON") is PanelAssistantCommandResult.Failed)
         assertEquals(false, rig.config.autoSleep)
 
         area.set(true)
@@ -307,6 +307,6 @@ internal class RuntimeSettingEntitiesTest : PanelRuntimeRig() {
         val rig = started(commitsSucceed = commits::get)
         Session(rig)
         commits.set(false)
-        assertTrue(submitNative(rig, "presence", "off") !is PanelAssistantCommandResult.Applied)
+        assertTrue(submitNative(rig, "presence", "off") is PanelAssistantCommandResult.Failed)
     }
 }

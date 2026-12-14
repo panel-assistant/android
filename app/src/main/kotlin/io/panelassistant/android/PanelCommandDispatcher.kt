@@ -471,6 +471,7 @@ internal class PanelCommandDispatcher(
         check(config.commitRaw(spec, option.code)) { "presence mode could not be persisted" }
         onAutoSleepConfigChanged(config.autoSleep)
         core.reconcile("auto_sleep")
+        core.reconcile("presence")
     }
 
     /** Configure's admission, for the same transition from Home Assistant: auto-sleep may start following
@@ -1145,7 +1146,7 @@ internal class PanelCommandDispatcher(
         /** Channels whose commands conflate: the newest value for a channel is the one that runs. */
         private val STATE_CHANNELS = setOf(
             "cpu_governor", "network_adb", "screen", "led", "navigate", "volume", "home_dashboard",
-            "buttons", "navbar", "wake_on_wave", "auto_sleep", "touch_sound", "watchdog", "kiosk_lock",
+            "buttons", "navbar", "presence", "wake_on_wave", "auto_sleep", "touch_sound", "watchdog", "kiosk_lock",
             "silence_boot_chime", "prevent_idle_dim", "zigbee_router", "auto_brightness",
             "camera_enabled", "dashboard_theme", "dashboard_idle_return", "screen_off_timeout",
         )
