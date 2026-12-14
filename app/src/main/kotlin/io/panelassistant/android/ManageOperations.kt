@@ -508,15 +508,20 @@ internal class ManageOperations(
                 val delivered = java.util.concurrent.atomic.AtomicBoolean(false)
                 target.update(update.value, update.known) {
                     if (!delivered.compareAndSet(false, true) || remaining.decrementAndGet() > 0) return@update
+                    // Only an ended subscription drops what waits: a worker being replaced by a new subscriber's is
+                    // briefly inactive, and an update kept back then would hold the slot with nothing left to free it.
                     val next = synchronized(slot) {
-                        unsent.also { if (it == null) outstanding = false else unsent = null }
+                        unsent.takeIf { !stopped && job.isActive }.also { unsent = null; if (it == null) outstanding = false }
                     }
-                    if (next != null && worker?.isActive == true) deliver(next)
+                    if (next != null) deliver(next)
                 }
             }
         }
 
+        @Volatile private var stopped = false
+
         fun stop() {
+            stopped = true
             worker?.cancel()
         }
 
