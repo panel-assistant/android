@@ -105,6 +105,13 @@ class GuardDbEarlierBootIntentStartupTest {
                 intent, Proof.OTHER_SESSION, thisBoot, empty, "maintenance", 1),
             Row("same-boot BASELINE_READY, earlier release's cut proof write, helper EMPTY",
                 baseline.copy(bootNonce = thisBoot), Proof.LEGACY_SHORT_WRITE, thisBoot, empty, "maintenance", 1),
+            // A Cancel removed the proof and was cut before it removed the record.
+            Row("same-boot BASELINE_READY, proof already cleared, helper EMPTY",
+                baseline.copy(bootNonce = thisBoot), Proof.NONE, thisBoot, empty, "ordinary", 1),
+            Row("same-boot BASELINE_READY, proof already cleared, helper unreachable",
+                baseline.copy(bootNonce = thisBoot), Proof.NONE, thisBoot, unreachable, "maintenance", 1),
+            Row("earlier-boot BASELINE_READY, proof already cleared, helper EMPTY",
+                baseline, Proof.NONE, thisBoot, empty, "maintenance", 0),
             Row("earlier-boot INTENT, proof written before the promotion, helper EMPTY",
                 intent, Proof.DURABLE, thisBoot, empty, "ordinary", 1),
             Row("earlier-boot INTENT, boot identity unreadable, helper EMPTY",

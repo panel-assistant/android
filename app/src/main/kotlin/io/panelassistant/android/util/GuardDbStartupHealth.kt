@@ -78,6 +78,18 @@ internal enum class GuardDbFreshProcessRoute {
     WRITER_FREE_MAINTENANCE,
 }
 
+/**
+ * A same-boot BASELINE_READY record whose proof is gone while the helper holds no custody. BASELINE_READY
+ * is promoted only after the proof is retained, and only a retirement clears the proof before the record:
+ * a Cancel cut between the two. Commit needs the proof, so only the record is left to clear.
+ */
+internal fun guardDbRetirementInterrupted(
+    sentinel: GuardDbStartupSentinel,
+    status: GuardDbMaintenanceProtocol.Status,
+    prepared: GuardDbPreparedArmLoad,
+): Boolean = sentinel.state == GuardDbSentinelState.BASELINE_READY &&
+    status.phase == GuardDbMaintenanceProtocol.Phase.EMPTY && prepared is GuardDbPreparedArmLoad.Absent
+
 internal fun guardDbFreshProcessRoute(
     sentinelState: GuardDbSentinelState,
     helperPhase: GuardDbMaintenanceProtocol.Phase,
@@ -169,7 +181,9 @@ internal object GuardDbStartupAcknowledger {
         if (status.phase == GuardDbMaintenanceProtocol.Phase.EMPTY) {
             if (sentinel.state != GuardDbSentinelState.BASELINE_READY) return false
             when (val prepared = preparedStore.load()) {
-                GuardDbPreparedArmLoad.Absent -> return false
+                GuardDbPreparedArmLoad.Absent ->
+                    return guardDbRetirementInterrupted(sentinel, status, prepared) &&
+                        sentinelStore.clear(sentinel.session)
                 GuardDbPreparedArmLoad.Corrupt -> return false
                 is GuardDbPreparedArmLoad.Valid -> {
                     // Clean proof exists and writers are closed, but helper custody has not started.

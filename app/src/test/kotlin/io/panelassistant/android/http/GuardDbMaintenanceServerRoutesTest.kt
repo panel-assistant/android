@@ -93,6 +93,83 @@ class GuardDbMaintenanceServerRoutesTest {
         )
     }
 
+    @Test fun `a repeated cancel finishes one that removed the proof but not the record`() {
+        // Each row: the helper status the first Cancel starts from and its GUARDCANCEL reply. Either way
+        // the helper then reports EMPTY, which is what the repeat sees.
+        data class Row(val name: String, val start: (Fixture) -> String, val reply: String?)
+        listOf(
+            Row("EMPTY before custody", { it.empty() }, null),
+            Row("cancelled STAGING", { it.staging().replace(" 1 STAGING ", " 7 STAGING ") }, "OK GUARDCANCEL 8 EMPTY"),
+        ).forEach { row -> testApplication {
+            val fixture = fixture(GuardDbSentinelState.BASELINE_READY).apply { readStoredProof = true }
+            assertTrue(fixture.sentinelStore.write(fixture.sentinel.copy(state = GuardDbSentinelState.INTENT)))
+            assertTrue(fixture.sentinelStore.promoteBaselineReady(fixture.session))
+            assertTrue(fixture.preparedStore.write(fixture.prepared))
+            install(fixture)
+            suspend fun cancel(generation: Long) = client.post("/api/v1/guard-db/cancel") {
+                header(TEST_PEER_HEADER, DIRECT_PEER)
+                contentType(ContentType.Application.Json)
+                setBody(generationBody(fixture.session, generation))
+            }
+            val first = row.start(fixture)
+            val firstGeneration = first.split(' ')[2].toLong()
+            fixture.transport.currentStatus = first
+            assertEquals(row.name, HttpStatusCode.Accepted, cancel(firstGeneration).status)
+            assertTrue(row.name, fixture.broker.approve(fixture.broker.pending().single().id))
+            if (row.reply != null) {
+                fixture.transport.statusReplies.add(first)
+                fixture.transport.statusReplies.add(first)
+                fixture.transport.statusReplies.add(fixture.empty())
+                fixture.transport.longResult = DaemonLongResult.Reply(row.reply)
+            }
+            fixture.sentinelUnreadable = true
+            val held = cancel(firstGeneration)
+            fixture.sentinelUnreadable = false
+            assertEquals(row.name + " " + held.bodyAsText(), HttpStatusCode.Locked, held.status)
+            assertTrue(row.name, held.bodyAsText().contains("cancelled-helper-empty-local-hold"))
+            assertTrue(row.name, fixture.preparedStore.load() is GuardDbPreparedArmLoad.Absent)
+            assertTrue(row.name, fixture.sentinelStore.load() is io.panelassistant.android.util.GuardDbSentinelLoad.Valid)
+            assertEquals(row.name, 0, fixture.restartCalls)
+
+            // The repeat still needs its own physical approval, and never reaches the helper again.
+            fixture.transport.currentStatus = fixture.empty()
+            val commandsBefore = fixture.transport.commands.count { it.startsWith("GUARDCANCEL ") }
+            assertEquals(row.name, HttpStatusCode.Accepted, cancel(0L).status)
+            assertTrue(row.name, fixture.broker.approve(fixture.broker.pending().single().id))
+            val settled = cancel(0L)
+            assertEquals(row.name + " " + settled.bodyAsText(), HttpStatusCode.OK, settled.status)
+            assertEquals(row.name, "CANCELLED_NO_MUTATION", org.json.JSONObject(settled.bodyAsText()).getString("outcome"))
+            assertTrue(row.name, fixture.sentinelStore.load() is io.panelassistant.android.util.GuardDbSentinelLoad.Absent)
+            assertEquals(row.name, 1, fixture.restartCalls)
+            assertEquals(row.name, commandsBefore, fixture.transport.commands.count { it.startsWith("GUARDCANCEL ") })
+        } }
+    }
+
+    @Test fun `a cancel without the proof still holds while the proof is unreadable or the helper has custody`() = testApplication {
+        val fixture = fixture(GuardDbSentinelState.BASELINE_READY).apply { readStoredProof = true }
+        assertTrue(fixture.sentinelStore.write(fixture.sentinel.copy(state = GuardDbSentinelState.INTENT)))
+        assertTrue(fixture.sentinelStore.promoteBaselineReady(fixture.session))
+        install(fixture)
+        suspend fun cancel(generation: Long) = client.post("/api/v1/guard-db/cancel") {
+            header(TEST_PEER_HEADER, DIRECT_PEER)
+            contentType(ContentType.Application.Json)
+            setBody(generationBody(fixture.session, generation))
+        }
+        // An unreadable proof is not an absent one.
+        val proof = File(fixture.directory, "guard-db-prepared-arm.v1").apply { writeText("partial") }
+        fixture.transport.currentStatus = fixture.empty()
+        val corrupt = cancel(0L)
+        assertEquals(HttpStatusCode.Conflict, corrupt.status)
+        assertTrue(corrupt.bodyAsText().contains("prepared-proof-unavailable"))
+        // With the proof absent, a helper that still has custody keeps the record.
+        assertTrue(proof.delete())
+        fixture.transport.currentStatus = fixture.staging().replace(" 1 STAGING ", " 7 STAGING ")
+        assertEquals(HttpStatusCode.Conflict, cancel(7L).status)
+        assertTrue(fixture.broker.pending().isEmpty())
+        assertTrue(fixture.sentinelStore.load() is io.panelassistant.android.util.GuardDbSentinelLoad.Valid)
+        assertEquals(0, fixture.restartCalls)
+    }
+
     @Test fun `mounted commit and cancel never settle an INTENT receipt`() = testApplication {
         // Startup settles an INTENT with an EMPTY helper (GuardDbEarlierBootIntentStartupTest); these
         // actions are not a way out for one, with or without a retained proof.
@@ -510,7 +587,7 @@ class GuardDbMaintenanceServerRoutesTest {
     private fun fixture(state: GuardDbSentinelState = GuardDbSentinelState.ARMED): Fixture =
         Fixture(temporary.newFolder("fixture-${System.nanoTime()}"), state)
 
-    private class Fixture(directory: File, sentinelState: GuardDbSentinelState) {
+    private class Fixture(val directory: File, sentinelState: GuardDbSentinelState) {
         val session = "1".repeat(64)
         val boot = "2".repeat(64)
         val aSha = "a".repeat(64)
@@ -611,10 +688,14 @@ class GuardDbMaintenanceServerRoutesTest {
             syncDirectory = { true },
             validateFile = { it.isFile },
         )
+        /** Reads the proof from [preparedStore] instead of the fixed [loadedPrepared]. */
+        var readStoredProof = false
+        /** While set, the record reads as unreadable, so clearing it fails and leaves it in place. */
+        var sentinelUnreadable = false
         val sentinelStore = GuardDbSentinelStore(
             directory,
             syncDirectory = { true },
-            validateMarker = { it.isFile },
+            validateMarker = { !sentinelUnreadable && it.isFile },
         )
         val server = GuardDbMaintenanceServer(
             context = null,
@@ -626,7 +707,7 @@ class GuardDbMaintenanceServerRoutesTest {
             security = security,
             broker = broker,
             onFinalized = { restartCalls++ },
-            loadPrepared = { GuardDbPreparedArmLoad.Valid(loadedPrepared) },
+            loadPrepared = { if (readStoredProof) preparedStore.load() else GuardDbPreparedArmLoad.Valid(loadedPrepared) },
             exactManifest = {
                 exactManifestCalls++
                 val after = afterExactManifest

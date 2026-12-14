@@ -20,6 +20,7 @@ import io.panelassistant.android.util.GuardDbExactARefusalProof
 import io.panelassistant.android.util.proveExactARefusalUnderB
 import io.panelassistant.android.util.canonicalizeGuardDbMainForRefusal
 import io.panelassistant.android.util.exactGuardDbFinalStatus
+import io.panelassistant.android.util.guardDbRetirementInterrupted
 import io.panelassistant.android.util.GuardDbStartupSentinel
 import io.panelassistant.android.util.Json
 import io.panelassistant.android.util.isLocalSource
@@ -560,16 +561,19 @@ internal class GuardDbMaintenanceServer(
         if (!guardDbCancellationAllowed(status, request, sentinel)) {
             return call.respondJsonError(HttpStatusCode.Conflict, "custody-cannot-be-cancelled")
         }
-        val prepared = (loadPrepared() as? GuardDbPreparedArmLoad.Valid)?.prepared
-            ?.takeIf { it.matches(sentinel) }
-            ?: return call.respondJsonError(HttpStatusCode.Conflict, "prepared-proof-unavailable")
+        val proof = loadPrepared()
+        val prepared = (proof as? GuardDbPreparedArmLoad.Valid)?.prepared?.takeIf { it.matches(sentinel) }
+        // A Cancel cut after removing the proof leaves only the record; a repeat finishes that clear.
+        if (prepared == null && !guardDbRetirementInterrupted(sentinel, status, proof)) {
+            return call.respondJsonError(HttpStatusCode.Conflict, "prepared-proof-unavailable")
+        }
         val securityEpoch = security.readyEpoch()
             ?: return call.respondJsonError(
                 HttpStatusCode.PreconditionFailed,
                 "hardened-debug-off-proof-required",
             )
         val payload = exactHttpApprovalPayload(call, sha256Hex(
-            (body + "\u0000" + prepared.canonical() + "\u0000STATUS\u0000${status.generation}\u0000${status.phase}")
+            (body + "\u0000" + (prepared?.canonical() ?: "PREPARED_ABSENT") + "\u0000STATUS\u0000${status.generation}\u0000${status.phase}")
                 .plus("\u0000SECURITY_EPOCH\u0000$securityEpoch")
                 .toByteArray(Charsets.UTF_8),
         ))
@@ -577,9 +581,11 @@ internal class GuardDbMaintenanceServer(
         mutation.withLock {
             val secured = security.commit(securityEpoch) {
                 val current = (client.statusProbe() as? GuardDbMaintenanceClient.StatusProbe.Valid)?.status
-                if (current == null || current != status ||
-                    (loadPrepared() as? GuardDbPreparedArmLoad.Valid)?.prepared != prepared
-                ) return@commit null
+                val proofUnchanged = loadPrepared().let { load ->
+                    if (prepared == null) load is GuardDbPreparedArmLoad.Absent
+                    else (load as? GuardDbPreparedArmLoad.Valid)?.prepared == prepared
+                }
+                if (current == null || current != status || !proofUnchanged) return@commit null
                 if (current.phase != GuardDbMaintenanceProtocol.Phase.EMPTY) {
                     when (val result = client.cancel(sentinel.session, current.generation)) {
                         is GuardDbMaintenanceProtocol.Result.Rejected ->
