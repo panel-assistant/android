@@ -328,9 +328,8 @@ internal class SqliteStatePreferences(
     private fun value(key: String): Any? = synchronized(stateLock) { values[key] }
 
     internal fun flush(timeoutMs: Long): Boolean {
-        val future = synchronized(stateLock) {
-            writeQueue.flush(values.toMap())
-        } ?: return false
+        // Read when the writer reaches it: every durable-visibility write queued earlier has then published.
+        val future = writeQueue.flush { synchronized(stateLock) { values.toMap() } } ?: return false
         return future.awaitResult(timeoutMs)
     }
 
@@ -376,9 +375,14 @@ internal class SqliteStatePreferences(
                 }
                 val changed = (before.keys + candidate.keys)
                     .filterTo(linkedSetOf()) { before[it] != candidate[it] }
+                val published = candidate.toMap()
                 val future = writeQueue.enqueue(
                     StateMutation(clear, changes.toMap()),
-                    candidate.toMap(),
+                    published,
+                    // Published on the writer, before any later queued flush reads memory for its snapshot.
+                    onDurable = if (deferPublication) {
+                        { synchronized(stateLock) { values.clear(); values.putAll(published) } }
+                    } else null,
                 )
                 if (!deferPublication) {
                     values.clear()
@@ -387,18 +391,10 @@ internal class SqliteStatePreferences(
                 PendingStateWrite(
                     changedKeys = changed,
                     future = future,
-                    candidate = candidate,
                     deferredPublication = deferPublication,
                 )
             }
-            if (pending.deferredPublication) {
-                val durable = pending.future?.awaitResult() ?: false
-                if (!durable) return false
-                synchronized(stateLock) {
-                    values.clear()
-                    values.putAll(pending.candidate)
-                }
-            }
+            if (pending.deferredPublication && pending.future?.awaitResult() != true) return false
             pending.changedKeys.forEach { key ->
                 listeners.forEach { it.onSharedPreferenceChanged(this@SqliteStatePreferences, key) }
             }
@@ -768,7 +764,6 @@ internal data class StateMutation(
 private data class PendingStateWrite(
     val changedKeys: Set<String>,
     val future: Future<Boolean>?,
-    val candidate: Map<String, Any>,
     val deferredPublication: Boolean,
 )
 
@@ -838,23 +833,30 @@ internal class OrderedStateWriteQueue(
     // of disk; the next queued write repairs the namespace from its complete post-mutation snapshot.
     private var reconcileRequired = false
 
-    fun enqueue(mutation: StateMutation, snapshot: Map<String, Any>): Future<Boolean>? = runCatching {
+    fun enqueue(
+        mutation: StateMutation,
+        snapshot: Map<String, Any>,
+        onDurable: (() -> Unit)? = null,
+    ): Future<Boolean>? = runCatching {
         executor.submit<Boolean> {
             val succeeded = runCatching {
                 if (reconcileRequired) persistence.replace(snapshot) else persistence.persist(mutation)
             }.getOrDefault(false)
             reconcileRequired = !succeeded
+            if (succeeded) onDurable?.invoke()
             succeeded
         }
     }.getOrNull()
 
     /**
      * Queue a complete snapshot behind all admitted mutations. Replacing even after successful writes
-     * makes shutdown a durability operation rather than only an executor-idle observation.
+     * makes shutdown a durability operation rather than only an executor-idle observation. The snapshot is
+     * read when the writer reaches the flush, never at submission: a durable-visibility write queued ahead of
+     * it publishes only once durable, so an earlier read would write its prior state back over it.
      */
-    fun flush(snapshot: Map<String, Any>): Future<Boolean>? = runCatching {
+    fun flush(snapshot: () -> Map<String, Any>): Future<Boolean>? = runCatching {
         executor.submit<Boolean> {
-            val succeeded = runCatching { persistence.replace(snapshot) }.getOrDefault(false)
+            val succeeded = runCatching { persistence.replace(snapshot()) }.getOrDefault(false)
             reconcileRequired = !succeeded
             succeeded
         }
