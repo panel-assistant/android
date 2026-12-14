@@ -136,7 +136,8 @@ internal object ConfirmedSelfInstaller {
      * [follow] a committed session; if it ends without success, abandon it and wait until Android no
      * longer holds it. Android defers an abandon that arrives during the final install, and that install
      * can still replace the app, so the caller's state fence must outlast the session. The wait cannot be
-     * cancelled, and it ends once [sessionExists] is false.
+     * cancelled, and it ends only once [sessionExists] answers false: a lookup that fails proves nothing
+     * about the session, so it counts as still present and is asked again.
      */
     internal suspend fun followCommitted(
         reports: ReceiveChannel<SessionReport>,
@@ -163,7 +164,7 @@ internal object ConfirmedSelfInstaller {
         pollMs: Long = SESSION_END_POLL_MS,
     ) = withContext(NonCancellable) {
         runCatching(abandon)
-        while (runCatching(sessionExists).getOrDefault(false)) delay(pollMs)
+        while (runCatching(sessionExists).getOrDefault(true)) delay(pollMs)
     }
 
     private const val SESSION_END_POLL_MS = 500L

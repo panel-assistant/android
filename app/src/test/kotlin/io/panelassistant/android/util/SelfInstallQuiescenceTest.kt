@@ -108,6 +108,8 @@ class SelfInstallQuiescenceTest {
             val successConfirmed: Boolean = true,
             val sessionLingers: Boolean = false,
             val cancelAfterMs: Long? = null,
+            /** The session lookup fails once before it answers. */
+            val lookupFailsOnce: Boolean = false,
             val end: (Channel<SessionReport>) -> Unit = {},
         )
         val endings = listOf(
@@ -126,6 +128,12 @@ class SelfInstallQuiescenceTest {
                 it.trySend(SessionReport(PackageInstaller.STATUS_PENDING_USER_ACTION, null))
             },
             Ending("cancelled while following, abandon deferred", cancelAfterMs = 300, sessionLingers = true),
+            Ending(
+                "no report in time, abandon deferred, session lookup fails once",
+                timeoutMs = 1_000,
+                sessionLingers = true,
+                lookupFailsOnce = true,
+            ),
             Ending("failed while following", showConfirmation = { throw IllegalStateException("installer gone") }) {
                 it.trySend(SessionReport(PackageInstaller.STATUS_PENDING_USER_ACTION, null))
             },
@@ -135,6 +143,7 @@ class SelfInstallQuiescenceTest {
                 val reports = Channel<SessionReport>(Channel.UNLIMITED)
                 val abandoned = CountDownLatch(1)
                 val sessionGone = AtomicBoolean(!ending.sessionLingers)
+                val lookupFailed = AtomicBoolean(!ending.lookupFailsOnce)
                 val installing = fixture.install(AppInstaller.InstallRoute.CONFIRMED) { submission ->
                     submission.submit { fixture.installEntered.countDown() }?.let { return@install it }
                     val following: suspend () -> InstallOutcome = {
@@ -145,7 +154,10 @@ class SelfInstallQuiescenceTest {
                             onAwaitingConfirmation = {},
                             successConfirmed = { ending.successConfirmed },
                             abandon = { abandoned.countDown() },
-                            sessionExists = { !sessionGone.get() },
+                            sessionExists = {
+                                if (lookupFailed.compareAndSet(false, true)) throw IllegalStateException("system server busy")
+                                !sessionGone.get()
+                            },
                             timeoutMs = ending.timeoutMs,
                         )
                     }
