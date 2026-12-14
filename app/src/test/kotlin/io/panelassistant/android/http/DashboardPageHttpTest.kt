@@ -200,7 +200,7 @@ class DashboardPageHttpTest {
                 assertEquals(true, shot())
                 val html = client.get("/?lang=en") { header(HttpHeaders.Cookie, "wiz_escape=1") }.bodyAsText()
                 assertTrue(html.contains("id=\"shotcard\" data-layout-key=\"screenshot\" data-capture-ok=\"1\""))
-                val a11yAccess = fixture.server.screenAccess()
+                val a11yAccess = fixture.server.screenAccess(builtinDashboard = false)
                 assertEquals(true, a11yAccess.getBoolean("view"))
             }
         }
@@ -216,22 +216,7 @@ class DashboardPageHttpTest {
             PaneldServerHttpFixture().use { fixture ->
                 fixture.enablePages()
                 fixture.enableWarmDashboard()
-                fixture.useInteractive(io.panelassistant.android.control.InteractiveController(
-                    canSu = false,
-                    root = io.panelassistant.android.control.FakeRootShell(available = false, runResult = false),
-                    daemon = io.panelassistant.android.control.FakeDaemon(available = false),
-                    accessibility = object : io.panelassistant.android.platform.AccessibilityActions {
-                        override fun connected() = true
-                        override fun back() = false
-                        override fun recents() = false
-                        override fun tap(x: Int, y: Int) = false
-                        override fun canScreenshot() = false
-                    },
-                    dashboardSnapshot = io.panelassistant.android.platform.BuiltinDashboardSnapshot(
-                        builtinDashboardConfigured = { builtinConfigured },
-                        sdkInt = { 28 },
-                    ),
-                ))
+                fixture.useRootlessDashboard { builtinConfigured }
                 testApplication {
                     application { fixture.mount(this) }
                     suspend fun shot() = org.json.JSONObject(client.get("/api/v1/info?lang=en").bodyAsText()).getBoolean("shot")
@@ -247,7 +232,7 @@ class DashboardPageHttpTest {
                                 appVersionCode = 3084,
                             ),
                             capabilities = listOf("management"),
-                            screenAccess = fixture.server.screenAccess(),
+                            screenAccess = fixture.server.screenAccess(builtinConfigured),
                         ),
                     )
                     assertEquals(true, helloFrame.getJSONObject("screen_access").getBoolean("view"))
@@ -265,7 +250,7 @@ class DashboardPageHttpTest {
 
                     // Step 3: External dashboard configuration does not advertise PixelCopy support.
                     builtinConfigured = false
-                    assertEquals(false, fixture.server.screenAccess().getBoolean("view"))
+                    assertEquals(false, fixture.server.screenAccess(builtinConfigured).getBoolean("view"))
                     assertEquals(false, shot())
                 }
             }
@@ -273,4 +258,23 @@ class DashboardPageHttpTest {
             io.panelassistant.android.control.BuiltinDashboard.releaseActivityOwner(owner)
         }
     }
+}
+
+internal fun PaneldServerHttpFixture.useRootlessDashboard(builtinConfigured: () -> Boolean) {
+    useInteractive(io.panelassistant.android.control.InteractiveController(
+        canSu = false,
+        root = io.panelassistant.android.control.FakeRootShell(available = false, runResult = false),
+        daemon = io.panelassistant.android.control.FakeDaemon(available = false),
+        accessibility = object : io.panelassistant.android.platform.AccessibilityActions {
+            override fun connected() = true
+            override fun back() = false
+            override fun recents() = false
+            override fun tap(x: Int, y: Int) = false
+            override fun canScreenshot() = false
+        },
+        dashboardSnapshot = io.panelassistant.android.platform.BuiltinDashboardSnapshot(
+            builtinDashboardConfigured = builtinConfigured,
+            sdkInt = { 28 },
+        ),
+    ))
 }

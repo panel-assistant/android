@@ -499,7 +499,7 @@ class PanelAssistantPresenceTest {
     private fun TestScope.owner(
         connection: FakeConnection,
         requests: PanelAssistantSessionRequests,
-        screenAccess: () -> JSONObject? = { null },
+        screenAccess: (Boolean) -> JSONObject? = { null },
         onConnection: (HaApiSession, PanelAssistantSession) -> Boolean = { _, _ -> true },
     ) = PanelAssistantTransportOwner(
         scope = backgroundScope,

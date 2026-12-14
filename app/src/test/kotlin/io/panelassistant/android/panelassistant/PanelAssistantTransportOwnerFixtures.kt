@@ -146,7 +146,7 @@ abstract class PanelAssistantTransportOwnerFixtures {
         voiceStream: PanelAssistantVoiceStream? = null,
         clock: (() -> Long)? = null,
         addresses: () -> List<String> = { emptyList() },
-        screenAccess: () -> JSONObject? = { null },
+        screenAccess: (Boolean) -> JSONObject? = { null },
         onConnection: (HaApiSession, PanelAssistantSession) -> Boolean = { _, _ -> true },
         checkPreferred: suspend () -> Boolean = { false },
         onTransportFailure: (HaConnectionRoute) -> Unit = {},

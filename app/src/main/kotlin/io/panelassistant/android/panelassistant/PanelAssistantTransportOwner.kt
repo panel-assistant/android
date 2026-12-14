@@ -115,6 +115,8 @@ internal data class PanelAssistantTransportDemand(
     val notificationAudioEnabled: Boolean = false,
     /** A newly selected dashboard needs an authenticated filter session scoped to it. */
     val filterDashboard: String? = null,
+    /** Only a switch into or out of the built-in renderer can change the dashboard snapshot offer in hello. */
+    val builtinDashboard: Boolean = false,
 )
 
 /**
@@ -233,8 +235,8 @@ internal class PanelAssistantTransportOwner(
     private val voiceStream: PanelAssistantVoiceStream? = null,
     /** Fresh interface addresses for each hello; independent of demand identity. */
     private val addresses: () -> List<String> = { emptyList() },
-    /** Fresh screen view and control readiness for each hello; null states nothing. */
-    private val screenAccess: () -> JSONObject? = { null },
+    /** Probe live routes for each hello using this demand's renderer selection; null states nothing. */
+    private val screenAccess: (builtinDashboard: Boolean) -> JSONObject? = { null },
     private val onConnection: suspend (HaApiSession, PanelAssistantSession, (() -> Unit) -> Unit) -> Boolean =
         { _, _, _ -> true },
     private val checkPreferred: suspend () -> Boolean = { false },
@@ -783,8 +785,8 @@ internal class PanelAssistantTransportOwner(
     }
 
     /** Screen view readiness as of this wire hello, so a retried hello states it afresh; a failing probe states nothing. */
-    private fun screenAccessNow(): JSONObject? = try {
-        screenAccess()
+    private fun screenAccessNow(builtinDashboard: Boolean): JSONObject? = try {
+        screenAccess(builtinDashboard)
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Exception) {
@@ -832,7 +834,7 @@ internal class PanelAssistantTransportOwner(
             helloId, demand.identity, helloOffered, described, unsupported, currentAddresses, voiceStreamClientId, logOffer,
             sharedSettingsOffer, bluetoothOffer, presenceOffer,
             restApiFallback = offerRestFallback, notificationAudio = notificationAudioOffered,
-            readdSetupProof = offeredReaddProof, screenAccess = screenAccessNow(),
+            readdSetupProof = offeredReaddProof, screenAccess = screenAccessNow(demand.builtinDashboard),
             wakeClips = wakeClips?.offered() == true,
             lights = lightsOffer,
         )

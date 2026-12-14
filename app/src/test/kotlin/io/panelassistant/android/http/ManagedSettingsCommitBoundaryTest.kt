@@ -1,26 +1,37 @@
 package io.panelassistant.android.http
 
-import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.LiveSettingRequestOutcome
+import io.panelassistant.android.config.SettingsRegistry
+import io.panelassistant.android.configOwnerRefreshPlan
+import io.panelassistant.android.control.FakeDaemon
+import io.panelassistant.android.control.FakeRootShell
+import io.panelassistant.android.control.FakeSystemEnv
 import io.panelassistant.android.control.SystemController
 import io.panelassistant.android.panelassistant.PanelAssistantManagedSettings
+import io.panelassistant.android.panelassistant.PanelAssistantTransportOwnerFixtures
+import io.panelassistant.android.panelassistant.PanelAssistantTransportPhase
 import io.panelassistant.android.platform.ActivityRef
 import io.panelassistant.android.platform.SystemEnv
+import io.panelassistant.android.transportDemandRefresh
 import io.panelassistant.android.util.BorrowedRendererSettings
 import io.panelassistant.android.util.RendererPreparationCoordinator
 import io.panelassistant.android.util.RendererPreparationState
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.advanceTimeBy
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 /** A settings write that queued behind another settings commit is admitted again at the commit itself. */
-class ManagedSettingsCommitBoundaryTest {
+class ManagedSettingsCommitBoundaryTest : PanelAssistantTransportOwnerFixtures() {
     private val OWN = io.panelassistant.android.gesture.PanelGestures.OVERRIDES_KEY
 
     @Test fun aWriteWhoseSessionEndedWhileQueuedCommitsNothing() = runBlocking {
@@ -264,6 +275,92 @@ class ManagedSettingsCommitBoundaryTest {
         ownGestures = { fixture.config.gestureOverrides },
     )
 
+    @Test fun selectingBuiltinAddsPreviewToAConnectedPanel() = checkPreviewSwitch("com.example.dashboard", "builtin", true)
+
+    @Test fun selectingExternalClearsPreviewFromAConnectedPanel() = checkPreviewSwitch("builtin", "com.example.dashboard", false)
+
+    @Test fun retryDuringCoalescedBuiltinSelectionKeepsTheExternalOffer() =
+        checkPreviewSwitch("com.example.dashboard", "builtin", true, coalescedRetry = true)
+
+    @Test fun retryDuringCoalescedExternalSelectionKeepsTheBuiltinOffer() =
+        checkPreviewSwitch("builtin", "com.example.dashboard", false, coalescedRetry = true)
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private fun checkPreviewSwitch(initial: String, selected: String, expectedView: Boolean, coalescedRetry: Boolean = false) = runTest {
+        PaneldServerHttpFixture().use { fixture ->
+            fixture.enablePages()
+            fixture.values["ha_url"] = OWNER.url
+            fixture.values["ha_refresh_token"] = OWNER.refreshToken
+            fixture.config.setDashboardPackage(initial)
+            val system = SystemController(
+                FakeSystemEnv(), FakeRootShell(available = false, runResult = false), FakeDaemon(available = false), sdkInt = 28,
+            )
+            fixture.useRootlessDashboard {
+                system.resolveDashboard(fixture.config.dashboardPackage) == SystemController.BUILTIN_DASHBOARD
+            }
+            val peer = Ha.accepting(capabilities = listOf("management", "ui_bundle"))
+            val sockets = List(if (coalescedRetry) 4 else 3) { FakeConnection(peer) }
+            val harness = harness(
+                *sockets.toTypedArray(), management = FakeManagement(), screenAccess = fixture.server::screenAccess,
+            )
+            val demand = fixture.config.transportDemandRefresh({ IDENTITY }) { publish ->
+                publish()
+                true
+            }
+            val preparation = renderer { RendererPreparationState(fixture.config.dashboardPackage, OWNER.url) }
+            var deferRefresh = false
+            val commit = transaction(fixture, preparation, system = system, onReconfigure = { keys ->
+                if (!deferRefresh && configOwnerRefreshPlan(keys).panelAssistantTransport) demand.refresh(harness.owner::replaceDemand)
+            }) { _, _ -> LiveSettingRequestOutcome.APPLIED }
+
+            fun advertisedView(): Boolean {
+                runCurrent()
+                assertEquals(PanelAssistantTransportPhase.CONNECTED, harness.owner.status.phase)
+                val active = sockets.single { !it.closed && it.sent.isNotEmpty() }
+                val hello = active.sent.map(::JSONObject).single { it.opt("type") == "panel_assistant/hello" }
+                val access = hello.getJSONObject("screen_access")
+                assertTrue(access.getBoolean("control"))
+                return access.getBoolean("view")
+            }
+            suspend fun select(pkg: String) {
+                val result = commit.applyAccepted(mapOf("dashboard_package" to pkg), admit = { true })
+                assertTrue(result is ApplyAcceptedResult.Applied)
+                assertEquals(pkg, fixture.config.dashboardPackage)
+            }
+            try {
+                demand.refresh(harness.owner::replaceDemand)
+                assertEquals(!expectedView, advertisedView())
+                if (coalescedRetry) {
+                    // Service reconfigure callbacks can coalesce. Retry the old demand while the
+                    // other renderer is committed, then commit back before the refresh reads it.
+                    deferRefresh = true
+                    select(selected)
+                    sockets.first().inbound.close()
+                    runCurrent()
+                    advanceTimeBy(1_000)
+                    runCurrent()
+                    assertEquals(2, harness.connector.connects.size)
+                    select(initial)
+                    deferRefresh = false
+                    demand.refresh(harness.owner::replaceDemand)
+                    assertEquals("equal final demand must retain a correct hello", !expectedView, advertisedView())
+                    assertEquals(2, harness.connector.connects.size)
+                }
+                select(selected)
+                assertEquals(expectedView, advertisedView())
+                // Auto is also built-in. Choosing another external app leaves the same offer too.
+                select(if (expectedView) "" else "com.example.other")
+                assertEquals(expectedView, advertisedView())
+                assertEquals(if (coalescedRetry) 3 else 2, harness.connector.connects.size)
+                select(initial)
+                assertEquals(!expectedView, advertisedView())
+            } finally {
+                harness.owner.close()
+                runCurrent()
+            }
+        }
+    }
+
     private fun realCommit(fixture: PaneldServerHttpFixture): suspend (Map<String, String>, () -> Boolean) -> Boolean {
         val transaction = transaction(fixture, renderer()) { _, _ -> LiveSettingRequestOutcome.APPLIED }
         return { accepted, admit -> transaction.applyAccepted(accepted, admit = admit) is ApplyAcceptedResult.Applied }
@@ -275,9 +372,11 @@ class ManagedSettingsCommitBoundaryTest {
             ?.values?.let { ok -> ok.names().associateWith { ok[it].orEmpty() } }
     }
 
-    private fun renderer() = RendererPreparationCoordinator(
+    private fun renderer(
+        state: () -> RendererPreparationState = { RendererPreparationState("builtin", "") },
+    ) = RendererPreparationCoordinator(
         builtinPackage = "builtin",
-        state = { RendererPreparationState("builtin", "") },
+        state = state,
         borrow = { BorrowedRendererSettings("http://ha.test", "", "", 0, "", null) },
         persist = { true },
     )
@@ -285,13 +384,14 @@ class ManagedSettingsCommitBoundaryTest {
     private fun transaction(
         fixture: PaneldServerHttpFixture,
         renderer: RendererPreparationCoordinator,
+        system: SystemController? = null,
         onReconfigure: (Set<String>) -> Unit = {},
         applySetting: (String, String) -> LiveSettingRequestOutcome,
     ) = AcceptedConfigTransaction(
         config = fixture.config,
         revisions = RevisionStore(fixture.directory),
         rendererPreparation = renderer,
-        system = SystemController(object : SystemEnv {
+        system = system ?: SystemController(object : SystemEnv {
             override val ownPackage = "io.panelassistant.android"
             override fun isInstalled(pkg: String) = false
             override fun launchComponent(pkg: String): String? = null

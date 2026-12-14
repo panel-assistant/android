@@ -886,8 +886,8 @@ class PaneldServer internal constructor(
     }
 
     /** What Panel Assistant's screen view can do on this panel, stated in each hello. */
-    internal fun screenAccess(): JSONObject =
-        JSONObject().put("view", interactive.canView()).put("control", interactive.canControl())
+    internal fun screenAccess(builtinDashboard: Boolean): JSONObject =
+        JSONObject().put("view", interactive.canView(builtinDashboard)).put("control", interactive.canControl())
 
     /** Health and status for the authenticated Panel Assistant session. */
     internal suspend fun managementSnapshot() = withContext(Dispatchers.IO) {

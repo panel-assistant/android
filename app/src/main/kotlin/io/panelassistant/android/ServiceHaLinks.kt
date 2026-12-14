@@ -200,6 +200,7 @@ internal fun Config.panelAssistantTransportDemand(identity: PanelAssistantHelloI
     return panelAssistantTransportDemand(auth.stableOwner(), auth.accessToken.isNotBlank(), identity)?.copy(
         routeEpoch = haRouteEpoch(),
         notificationAudioEnabled = notificationsEnabled,
+        builtinDashboard = RendererResolver.resolveControlPackage(dashboardPackage) == RendererResolver.BUILTIN,
         filterDashboard = if (!BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) null else if (DashboardPath.followsAccountDefault(homeDashboard)) {
             // A changed launch hint requests a new hello. Admission always repeats the authenticated read.
             "auto:" + cachedHomeDashboardLaunchPath()?.let(DashboardPath::root).orEmpty()
@@ -425,7 +426,7 @@ internal class ServiceHaLinks(
                 }.getOrDefault(emptyList())
                 io.panelassistant.android.util.localPanelAddresses(primary)
             },
-            screenAccess = { server().screenAccess() },
+            screenAccess = { builtin -> server().screenAccess(builtin) },
             reporter = panelAssistantReporter,
             observeForHello = {
                 val observed = runtime().observe() ?: return@PanelAssistantTransportOwner false
