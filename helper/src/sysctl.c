@@ -860,6 +860,14 @@ static int open_install_stage(void) {
     return fd;
 }
 
+#if !defined(__ANDROID__) && !defined(HAPANELD_TEST)
+// The host compile check has no Android runtime and must refuse every installation.
+static const char *verify_install_stage(uint64_t install_deadline, int *companion_downgrade) {
+    (void)install_deadline;
+    (void)companion_downgrade;
+    return "ERR\n";
+}
+#else
 // The verifier DEX travels inside the helper ELF, so an app process cannot replace its code or
 // policy. Materialize it only in the helper's existing root-owned staging compartment.
 #ifndef HAPANELD_VERIFIER_BLOB
@@ -915,10 +923,8 @@ static const char *verify_install_stage(uint64_t install_deadline, int *companio
     int value = android_get_device_api_level();
     if (value < 26 || value > 99) return "ERR\n";
     snprintf(sdk, sizeof sdk, "%d", value);
-#elif defined(HAPANELD_TEST)
-    strcpy(sdk, "26");
 #else
-    return "ERR\n";
+    strcpy(sdk, "26");
 #endif
     if (!framework_remaining(install_deadline) || stage_install_verifier() != 0)
         return "ERR\n";
@@ -947,6 +953,8 @@ static const char *verify_install_stage(uint64_t install_deadline, int *companio
     }
     return "ERR\n";
 }
+
+#endif
 
 void cmd_install(conn_ctx *ctx, const char *args) {
     (void)args;

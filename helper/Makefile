@@ -3,7 +3,7 @@
 # The shipped Android binary is cross-compiled by build.sh (Docker NDK) — it compiles the same
 # src/*.c set. This Makefile is the host-side dev/CI surface: a -Werror compile check, the unit
 # tests, and the source list the fuzz harness reuses (so neither test nor fuzz can silently drop a
-# module). Only a host C compiler is needed.
+# module). The default compile needs only a host C compiler. Verifier tests also need the Android SDK.
 #
 #   make            # -Werror host build of the daemon (compile sanity check)
 #   make test       # build + run the unit tests
@@ -22,9 +22,6 @@ BUILD   := build
 VERIFIER_JAR := $(BUILD)/apk-verifier.jar
 CFLAGS += -DHAPANELD_VERIFIER_BLOB='"$(abspath $(VERIFIER_JAR))"'
 
-$(VERIFIER_JAR): verifier/build.py verifier/VerifyApk.java ../app/src/main/java/io/panelassistant/android/util/InstallPins.java | $(BUILD)
-	python3 verifier/build.py $@
-
 # Capability + transport modules — the SINGLE source list shared by the daemon, the fuzz harness, and
 # the unit tests, so coverage can never silently drop a module. main.c (accept loop) and sysexec.c
 # (real exec/pipe/thread/reboot) are deliberately NOT here: the fuzz and test builds swap in a stub
@@ -41,9 +38,12 @@ REPLACEMENT_NEW_BUILD_ID := dddddddddddddddddddddddddddddddddddddddddddddddddddd
 .PHONY: pa-allowlist-test actuator-exec-test adb-recovery-test all daemon test test-units peer-auth-test request-timeout-test replacement-identity-test cdprelay-resource-test socket-test-server fuzz contract clean print-core
 all: daemon
 
+$(VERIFIER_JAR): verifier/build.py verifier/VerifyApk.java ../app/src/main/java/io/panelassistant/android/util/InstallPins.java | $(BUILD)
+	python3 verifier/build.py $@
+
 # Host build of the real daemon — a compile sanity check (-Werror); the shipped binary is build.sh.
 daemon: $(BUILD)/hapaneld-helper
-$(BUILD)/hapaneld-helper: $(DAEMON_SRCS) $(VERIFIER_JAR) | $(BUILD)
+$(BUILD)/hapaneld-helper: $(DAEMON_SRCS) | $(BUILD)
 	$(CC) $(CFLAGS) -I$(SRC_DIR) $(DAEMON_SRCS) $(LDLIBS) -o $@
 
 # Unit tests: CORE modules + the sysexec stub (no real exec) + the test drivers. Every test is its own
@@ -69,7 +69,7 @@ fresh_root = rm -rf -- '$(UNITS_TMP)/$(1)' && install -d -m 0755 '$(UNITS_TMP)' 
 # They build at -O1, as the replacement shards' objects do; the daemon and the CI compile check keep -O2.
 SHARED_CC = bash test/shared_cc.sh $(BUILD)/shared-obj $(CC)
 TEST_CFLAGS ?= $(patsubst -O2,-O1,$(CFLAGS))
-TEST_BINS := $(BUILD)/actuator-exec $(BUILD)/adb-recovery $(BUILD)/uninstall-supervisor $(BUILD)/unit $(BUILD)/hapaneld-helper $(BUILD)/companion-boundary $(BUILD)/guard-maintenance-boundary $(BUILD)/guard-maintenance-gates $(BUILD)/replacement-lease-old $(BUILD)/replacement-lease-new $(BUILD)/sysexec-fd-boundary $(BUILD)/sysexec-platform-wrapper $(BUILD)/peer-auth $(BUILD)/request-timeout $(BUILD)/bounded-exec $(BUILD)/lifecycle-reap $(BUILD)/hapaneld-helper-old $(BUILD)/hapaneld-helper-new $(BUILD)/cdprelay-resource-test $(BUILD)/cdprelay-test $(BUILD)/logcat-fixture $(BUILD)/logcat-boundary
+TEST_BINS := $(BUILD)/actuator-exec $(BUILD)/adb-recovery $(BUILD)/uninstall-supervisor $(BUILD)/unit $(BUILD)/companion-boundary $(BUILD)/guard-maintenance-boundary $(BUILD)/guard-maintenance-gates $(BUILD)/replacement-lease-old $(BUILD)/replacement-lease-new $(BUILD)/sysexec-fd-boundary $(BUILD)/sysexec-platform-wrapper $(BUILD)/peer-auth $(BUILD)/request-timeout $(BUILD)/bounded-exec $(BUILD)/lifecycle-reap $(BUILD)/hapaneld-helper-old $(BUILD)/hapaneld-helper-new $(BUILD)/cdprelay-resource-test $(BUILD)/cdprelay-test $(BUILD)/logcat-fixture $(BUILD)/logcat-boundary
 
 # Recovery replacement driver shards, <leg>:<case>+<case>...:<variant>+<variant>... Each is one invocation of
 # test/adb_recovery_replacement.py with its own temporary directory, socket name and linked binaries.
@@ -132,8 +132,8 @@ $(UNIT_BINARY_RUNS): run-%: $(BUILD)/%
 run-replacement-lease: $(BUILD)/replacement-lease-old $(BUILD)/replacement-lease-new
 	@$(call fresh_root,replacement-lease)
 	$(BUILD)/replacement-lease-old $(BUILD)/replacement-lease-old $(BUILD)/replacement-lease-new
-run-version: $(BUILD)/hapaneld-helper
-	test "$$($(BUILD)/hapaneld-helper --version)" = "HELPER version=1.17.0 proto=1.17"
+run-version:
+	+ bash test/host_build_test.sh
 run-replacement-identity: $(BUILD)/hapaneld-helper-old $(BUILD)/hapaneld-helper-new
 	bash ./test/replacement_identity_test.sh $(BUILD)/hapaneld-helper-old $(BUILD)/hapaneld-helper-new
 run-shared-cc:
