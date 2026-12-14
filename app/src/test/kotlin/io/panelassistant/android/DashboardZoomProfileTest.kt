@@ -18,11 +18,12 @@ class DashboardZoomProfileTest {
 
     @Test fun `the built-in dashboard scales to the zoom Configure shows on a Portal`() {
         val portal = BundledProfileFixtures.profile("meta-portal-10-gen2")
-        data class Row(val name: String, val stored: Int?, val expected: Int)
+        data class Row(val name: String, val stored: Int?, val expected: Int, val profiled: Boolean = true)
         listOf(
             Row("no stored zoom: the profile's default", stored = null, expected = 85),
             Row("an explicit zoom the owner set", stored = 96, expected = 96),
             Row("an explicit zoom equal to the old product default", stored = 100, expected = 100),
+            Row("no profile resolved: the product default", stored = null, expected = 100, profiled = false),
         ).forEach { row ->
             ProcessDeviceProfile.current = null
             val prefs = DashboardRendererRig.SIGNED_IN + ("friendly_name" to "Zoom test") +
@@ -30,8 +31,7 @@ class DashboardZoomProfileTest {
             DashboardRendererRig(prefs = prefs).use { rig ->
                 // The service: its own Config over the same store, with the profile it resolved.
                 val service = Config(rig.store.instance)
-                service.attachProfile(portal)
-                ProcessDeviceProfile.current = portal
+                if (row.profiled) service.attachServiceProfile(portal)
                 val configure = JSONObject(ConfigValueProjection(
                     service, { emptyMap() }, { emptyMap() }, { emptyMap() }, { emptySet() }, { "{}" }, { "{}" }, { null },
                 ).settingsValuesJson()).getInt("dashboard_zoom")
