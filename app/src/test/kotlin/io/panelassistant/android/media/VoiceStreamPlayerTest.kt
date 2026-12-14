@@ -294,9 +294,14 @@ class VoiceStreamPlayerTest {
         }
         override fun pause() { paused = true }
         override fun flush() {}
-        override fun stop() {}
+        var stopped = false
+        var checkedWhilePlaying = false
+        override fun stop() { stopped = true }
         override fun release() = released.countDown()
-        override fun playedFrames() = Long.MAX_VALUE
+        override fun playedFrames(): Long {
+            if (!stopped) checkedWhilePlaying = true
+            return Long.MAX_VALUE
+        }
         override fun finishNs(written: Long, rate: Int) = System.nanoTime()
 
         fun written(): ByteArray = synchronized(bytes) { bytes.toByteArray() }
@@ -468,6 +473,20 @@ class VoiceStreamPlayerTest {
         )
         player.close()
         assertTrue(library.destroyedLatch.await(10, TimeUnit.SECONDS))
+    }
+
+    @Test fun theSpeakerDrainsBeforeStopResetsItsPlaybackHead() {
+        val library = Library()
+        val speakers = Speakers()
+        val player = player(library, speakers)
+        try {
+            library.stream(listOf(chunk(1)))
+            speakers.awaitReleased(1)
+            assertTrue(speakers.only().checkedWhilePlaying)
+            assertTrue(speakers.only().stopped)
+        } finally {
+            player.close()
+        }
     }
 
     @Test fun whateverTheLibraryRendersPlaysAndTheSpeakerOpensOnlyWithAudio() {
