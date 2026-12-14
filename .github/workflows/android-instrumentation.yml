@@ -310,7 +310,14 @@ jobs:
             clear_app_data io.panelassistant.android;
             clear_app_data io.panelassistant.android.test;
             run_one "io.panelassistant.android.PinsAcrossAddressChangeInstrumentedTest#$method" "pins-address-$method" 120;
-            done'
+            done;
+            if [ "${{ matrix.api-level }}" -ge 31 ]; then
+            adb shell am force-stop io.panelassistant.android;
+            adb shell am force-stop io.panelassistant.android.test;
+            adb shell appops set io.panelassistant.android REQUEST_INSTALL_PACKAGES allow;
+            run_one io.panelassistant.android.util.ConfirmedSelfInstallerInstrumentedTest self-update 180;
+            adb shell appops set io.panelassistant.android REQUEST_INSTALL_PACKAGES default;
+            fi'
 
       - name: Run all status surface cases on the smallest supported panel
         if: matrix.api-level == 27
