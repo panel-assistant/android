@@ -11593,6 +11593,11 @@
    "sourceHash": "9826954ce0ab47870f4e5026c43631c629d449185c859ca06e12bdab31d2b929",
    "state": "machine-cross-checked"
   },
+  "install.radio.thread_planned": {
+   "text": "Прошивання Thread NCP заплановано — поки що недоступне.",
+   "sourceHash": "39d66ed5c156f317575df87a9511bc13f94065cb9d6be6fae81eab4c25768ce3",
+   "state": "machine-cross-checked"
+  },
   "install.radio.title": {
    "text": "Прошивка радіомодуля",
    "sourceHash": "6117cf43d34093b4f6a3d4a7a6f1a085790200d929b26deb6da34afc5060b20a",
