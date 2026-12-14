@@ -1478,8 +1478,9 @@ internal const val HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS = LEGACY_TAKEOVER_T
 
 /**
  * Takes the helper transaction lock named by the shell variable `lock`, or exits 75 while another writer
- * may own it: anything but a real lock directory, a live numeric holder, a non-numeric pid, anything but a
- * lone empty pid file, an empty lock no older than the bound above, or another reclaim in progress. An abandoned empty lock is reclaimed, and
+ * may own it: anything but a real lock directory holding at most a plain pid file (the helper's own shape
+ * checks), a live numeric holder, a non-numeric pid, an empty lock no older than the bound above, or another
+ * reclaim in progress. Ownership and link counts are not checked: only root can create entries in /dev. An abandoned empty lock is reclaimed, and
  * so is a dead numeric holder's unless [reclaimDeadHolder] is false. A reclaim reads and replaces the lock
  * under `flock` on `<lock>.reclaim`, as the native helper does, so two reclaims never both remove it; the
  * kernel drops that flock with its holder. The marker is opened for append and never through a link, so a
@@ -1496,17 +1497,18 @@ internal fun helperTransactionLockAcquireShell(reclaimDeadHolder: Boolean = true
           (
             flock -n -x 9 || exit 75
             [ -d "${d}lock" ] && [ ! -L "${d}lock" ] || exit 75
+            for entry in "${d}lock"/* "${d}lock"/.[!.]* "${d}lock"/..?*; do
+              [ "${d}entry" = "${d}lock/pid" ] && continue
+              if [ -e "${d}entry" ] || [ -L "${d}entry" ]; then exit 75; fi
+            done
+            if [ -e "${d}lock/pid" ] || [ -L "${d}lock/pid" ]; then
+              [ -f "${d}lock/pid" ] && [ ! -L "${d}lock/pid" ] || exit 75
+            fi
             holder=${d}(cat "${d}lock/pid" 2>/dev/null || true)
             case "${d}holder" in
               *[!0-9]*) exit 75 ;;
               '')
-                if [ -e "${d}lock/pid" ] || [ -L "${d}lock/pid" ]; then
-                  [ -f "${d}lock/pid" ] && [ ! -L "${d}lock/pid" ] && [ ! -s "${d}lock/pid" ] || exit 75
-                fi
-                for entry in "${d}lock"/* "${d}lock"/.[!.]* "${d}lock"/..?*; do
-                  [ "${d}entry" = "${d}lock/pid" ] && continue
-                  if [ -e "${d}entry" ] || [ -L "${d}entry" ]; then exit 75; fi
-                done
+                [ ! -s "${d}lock/pid" ] || exit 75
                 made=${d}(stat -c %Y "${d}lock" 2>/dev/null || toybox stat -c %Y "${d}lock" 2>/dev/null)
                 now=${d}(date +%s)
                 case "${d}made:${d}now" in *[!0-9:]*|:*|*:) exit 75 ;; esac

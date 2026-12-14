@@ -500,6 +500,7 @@ class BundledHelperFreshInstallTest {
     @Test fun `a reclaim leaves anything but a real lock directory and a plain marker untouched`() {
         // Each entry is old enough to reclaim if it were an abandoned lock directory with a plain marker.
         val old = nowSeconds() - HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS - 10
+        val reaped = ProcessBuilder("sh", "-c", "echo \$\$").start().let { it.inputStream.bufferedReader().readText().trim().also { _ -> it.waitFor() } }
         data class Row(val name: String, val exit: Int, val prepare: (lock: File, marker: File, target: File) -> Unit)
         listOf(
             Row("a regular file at the lock name", 75) { lock, _, _ ->
@@ -507,6 +508,21 @@ class BundledHelperFreshInstallTest {
             },
             Row("a dangling link at the lock name", 75) { lock, _, target ->
                 Files.createSymbolicLink(lock.toPath(), target.toPath())
+            },
+            Row("a link to an old empty directory at the lock name", 75) { lock, _, target ->
+                target.mkdirs()
+                assertTrue(target.setLastModified(old * 1_000L))
+                Files.createSymbolicLink(lock.toPath(), target.toPath())
+            },
+            Row("a dead holder's pid recorded through a link", 75) { lock, _, target ->
+                lock.mkdirs()
+                target.writeText("$reaped\n")
+                Files.createSymbolicLink(lock.resolve("pid").toPath(), target.toPath())
+            },
+            Row("a dead holder beside another entry", 75) { lock, _, _ ->
+                lock.mkdirs()
+                lock.resolve("pid").writeText("$reaped\n")
+                lock.resolve("foreign").writeText("foreign custody")
             },
             Row("a link at the marker name", 75) { lock, marker, target ->
                 lock.mkdirs()
