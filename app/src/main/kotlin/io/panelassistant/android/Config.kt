@@ -1587,18 +1587,25 @@ class Config private constructor(
     internal fun specOf(key: String): SettingSpec =
         SettingsRegistry.spec(key) ?: error("no SettingSpec registered for '$key'")
 
+    /**
+     * The profile setting defaults come from: this instance's own, else the one the service resolved for
+     * this process. The dashboard Activity reads a Config the service never attaches, and must show the
+     * same effective value Configure does.
+     */
+    private val defaultsProfile: DeviceProfile? get() = profile ?: ProcessDeviceProfile.current
+
     /** Default for the active profile; reads never materialize it as a user preference. */
     fun effectiveDefault(spec: SettingSpec, caps: Capabilities? = null): String {
-        val declared = profile?.settingDefaults?.get(spec.key)
+        val declared = defaultsProfile?.settingDefaults?.get(spec.key)
         return when (spec.key) {
             "navbar_mode" -> resolveNavbarMode(declared, caps ?: navbarCapabilities())
             PresenceMode.KEY -> declared
                 ?: (caps ?: PresenceCapabilityHint.capabilities)?.let(spec::defaultFor) ?: spec.default
             // A panel whose profile declares a microphone is a voice satellite out of the box.
-            "voice_enabled" -> declared ?: if (profile?.microphoneDeclared == true) "true" else spec.default
+            "voice_enabled" -> declared ?: if (defaultsProfile?.microphoneDeclared == true) "true" else spec.default
             // A profile's capture route names its source; an owner's stored choice still wins.
             "voice_audio_source" -> declared
-                ?: profile?.microphoneCapture?.source?.takeIf { it in spec.options } ?: spec.default
+                ?: defaultsProfile?.microphoneCapture?.source?.takeIf { it in spec.options } ?: spec.default
             "auto_brightness_minimum_percent", "auto_brightness_maximum_percent" ->
                 profileBrightnessDefault(spec, declared)
             else -> declared ?: spec.default
@@ -1612,7 +1619,7 @@ class Config private constructor(
         val maximum = specOf("auto_brightness_maximum_percent")
         val bounds = listOf(minimum, maximum).associate { bound ->
             bound.key to prefs.getInt(
-                bound.key, profile?.settingDefaults?.get(bound.key)?.toInt() ?: bound.default.toInt(),
+                bound.key, defaultsProfile?.settingDefaults?.get(bound.key)?.toInt() ?: bound.default.toInt(),
             ).toString()
         }
         return if (SettingsRegistry.automaticBrightnessBoundsError(
@@ -2175,3 +2182,11 @@ internal fun sameOriginDashboardRoute(raw: String, configuredOrigin: String?): S
  */
 internal fun panelIdSuffix(androidId: String, deviceUid: String): String =
     deviceUid.takeLast(4).ifBlank { androidId.takeLast(4).ifBlank { "panel" } }
+
+/**
+ * The device profile the service resolved for this process. Profile activations are restart-bound, so it
+ * is set once, by the service, and a Config with no profile of its own takes its setting defaults from it.
+ */
+internal object ProcessDeviceProfile {
+    @Volatile var current: DeviceProfile? = null
+}

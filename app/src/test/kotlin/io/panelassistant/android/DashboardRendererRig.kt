@@ -213,6 +213,7 @@ internal class RecordingWebView(
     override fun getUrl(): String? = pageUrl
     override fun loadUrl(url: String) { calls += "loadUrl $url" }
     override fun reload() { calls += "reload" }
+    override fun setInitialScale(scaleInPercent: Int) { calls += "setInitialScale $scaleInPercent" }
     override fun onPause() { calls += "onPause" }
     override fun onResume() { calls += "onResume" }
     override fun pauseTimers() { calls += "pauseTimers" }

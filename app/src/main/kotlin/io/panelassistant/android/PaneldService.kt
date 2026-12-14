@@ -722,6 +722,7 @@ class PaneldService internal constructor(
             serviceStopping = { teardownBoundary.isStopping },
         )
         config.attachProfile(profile)   // supplies per-panel manufacturer/model defaults
+        ProcessDeviceProfile.current = profile   // the dashboard Activity's own Config reads its defaults
         appliedNetworkConfiguration = currentNetworkConfigurationSnapshot()
         sensors = SensorReporter(this, config, profile)
         sensors.screenDark = { displayPower.screen.currentOffGeneration() != null }
