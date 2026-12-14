@@ -5,6 +5,7 @@ import io.panelassistant.android.platform.DaemonStreamResult
 import io.panelassistant.android.control.RemoteDebugAuthorityResult
 import io.panelassistant.android.control.RemoteDebugSecurityTransitionGate
 import io.panelassistant.android.security.ApprovalBroker
+import io.panelassistant.android.storage.ProcessStartBoundary
 import io.panelassistant.android.storage.appOwnedDisposableFileRules
 import io.panelassistant.android.storage.DisposableSweepResult
 import io.panelassistant.android.storage.DisposableFileRule
@@ -161,16 +162,23 @@ class GuardDbBootstrapRoutesTest {
             val sessionRecordAppears: Boolean,
             val aKept: Boolean,
             val bKept: Boolean,
+            val clockStepBackMs: Long = 0L,
         )
         listOf(
             Row("A replaced by the installed APK mid-sweep", replace = "A", sessionRecordAppears = false, aKept = true, bKept = true),
             Row("B replaced mid-sweep while A still differs", replace = "B", sessionRecordAppears = false, aKept = false, bKept = true),
+            // A 10:20 sweep of a 10:00 process: the clock steps back 100 minutes and B is restaged at 08:40,
+            // which the sweep's starting view would call 100 minutes old and older than the process.
+            Row(
+                "B restaged under a clock stepped back while A still differs", replace = "B",
+                sessionRecordAppears = false, aKept = false, bKept = true, clockStepBackMs = 100L * 60_000L,
+            ),
             Row("a session record appears mid-sweep", replace = null, sessionRecordAppears = true, aKept = true, bKept = true),
             Row("nothing changes mid-sweep", replace = null, sessionRecordAppears = false, aKept = false, bKept = false),
         ).forEach { row ->
             val directory = temporary.newFolder("${System.nanoTime()}-pair")
             val installed = temporary.newFile("${System.nanoTime()}-base.apk").apply { writeBytes(installedBytes) }
-            val aged = System.currentTimeMillis() - 2 * DISPOSABLE_ORPHAN_MINIMUM_AGE_MS
+            val aged = System.currentTimeMillis() - 3 * DISPOSABLE_ORPHAN_MINIMUM_AGE_MS
             val a = File(directory, "guard-db-candidate-a.apk").apply { writeBytes(byteArrayOf(9, 9, 9, 9)); setLastModified(aged) }
             val b = File(directory, "guard-db-candidate-b.apk").apply { writeBytes(byteArrayOf(5, 6, 7, 8)); setLastModified(aged) }
             var sessionRecord = false
@@ -201,7 +209,16 @@ class GuardDbBootstrapRoutesTest {
                 },
                 deleteLast = production.deleteLast,
             )
-            val sweeper = DisposableFileSweeper(System.currentTimeMillis())
+            // The production boundary over a wall clock the row can step back; elapsed time keeps running.
+            val processStart = System.currentTimeMillis()
+            var stepBack = 0L
+            val wall = { System.currentTimeMillis() - stepBack }
+            val boundary = ProcessStartBoundary(processStart, 0L)
+            val sweeper = DisposableFileSweeper(
+                processStart,
+                nowMillis = wall,
+                liveProcessStart = { boundary.observe(wall(), System.currentTimeMillis() - processStart) },
+            )
             var swept: DisposableSweepResult? = null
             val sweep = thread(name = "pair-sweep") { swept = sweeper.sweep(pairRule) }
             try {
@@ -221,6 +238,10 @@ class GuardDbBootstrapRoutesTest {
                         assertEquals(row.name, HttpStatusCode.Accepted, postStage(fixture.token, role, DIRECT_PEER).status)
                         assertTrue(row.name, fixture.broker.approve(fixture.broker.pending().single().id))
                         assertEquals(row.name, HttpStatusCode.OK, postStage(fixture.token, role, DIRECT_PEER).status)
+                        if (row.clockStepBackMs > 0L) {
+                            stepBack = row.clockStepBackMs
+                            File(directory, "guard-db-candidate-${role.lowercase()}.apk").setLastModified(wall())
+                        }
                     }
                     if (row.sessionRecordAppears) sessionRecord = true
                     resume.countDown()
@@ -234,15 +255,16 @@ class GuardDbBootstrapRoutesTest {
                 assertEquals(row.name, listOf(row.aKept, row.bKept).count { !it }, result.filesDeleted)
                 assertEquals(row.name, 0, result.deleteFailures)
 
-                // The mounted ARM preview over the same staging: a pair the sweep left whole still reaches
-                // the physical approval challenge; a pair it removed does not.
+                // The mounted ARM preview over the same staging, each file and the installed APK inspected by
+                // its own size and digest: only a whole pair whose A is the installed APK reaches the
+                // physical approval challenge.
                 testApplication {
-                    val arm = armFixture(directory)
+                    val arm = armFixture(directory, installed)
                     installRoutes(arm.dependencies())
                     val preview = postArm("1".repeat(64), MIN_OVERALL_BUDGET_MS, DIRECT_PEER)
                     val challenged = preview.status == HttpStatusCode.Accepted &&
                         preview.bodyAsText().contains("approval-required")
-                    assertEquals(row.name, row.aKept && row.bKept, challenged)
+                    assertEquals(row.name, row.aKept && row.bKept && row.replace == "A", challenged)
                     assertEquals(row.name, if (challenged) 1 else 0, arm.broker.pending().size)
                 }
             } finally {
@@ -663,8 +685,11 @@ class GuardDbBootstrapRoutesTest {
         return fixture
     }
 
-    /** Over a fresh staged pair, or over [staged] exactly as it is (each staged role inspects as A or B). */
-    private fun armFixture(staged: File? = null): ArmFixture {
+    /**
+     * Over a fresh staged pair, or over [staged] exactly as it is (each staged role inspects as A or B). Given
+     * [installed], every file inspects by its own size and digest, so A matches only the installed bytes.
+     */
+    private fun armFixture(staged: File? = null, installed: File? = null): ArmFixture {
         val directory = staged ?: temporary.newFolder("${System.nanoTime()}-arm-staging").also { directory ->
             File(directory, "guard-db-candidate-a.apk").writeBytes(byteArrayOf(1, 2, 3, 4))
             File(directory, "guard-db-candidate-b.apk").writeBytes(byteArrayOf(5, 6, 7, 8))
@@ -677,7 +702,7 @@ class GuardDbBootstrapRoutesTest {
                     "guard-db-candidate-a.apk" -> fixture.a
                     "guard-db-candidate-b.apk" -> fixture.b
                     else -> null
-                }
+                }?.let { canned -> if (installed == null) canned else canned.ownedBy(file) }
             },
             syncDirectory = { true },
             copyAndSync = { _, _ -> false },
@@ -700,8 +725,12 @@ class GuardDbBootstrapRoutesTest {
                 )
             },
         )
+        installed?.let { fixture.installed = fixture.a.ownedBy(it) }
         return fixture
     }
+
+    private fun GuardDbCandidateInspection.ownedBy(file: File) =
+        copy(bytes = file.length(), sha256 = AppInstaller.sha256(file))
 
     private class StageFixture(
         val token: String,
@@ -767,6 +796,7 @@ class GuardDbBootstrapRoutesTest {
         var now = 1_000L
         var afterApproved: () -> Unit = {}
         var sentinelCommitCalls = 0
+        var installed: GuardDbCandidateInspection? = null
         var a = GuardDbCandidateInspection(
             bytes = 4,
             sha256 = "a".repeat(64),
@@ -796,7 +826,7 @@ class GuardDbBootstrapRoutesTest {
             pendingUploads = PendingUploadStore().apply { open() },
             staging = staging,
             inspectPending = { null },
-            inspectInstalled = { a },
+            inspectInstalled = { installed ?: a },
             settingsAuthority = { settingsAuthority },
             client = GuardDbMaintenanceClient(ReadyHelperTransport),
             sentinelStore = sentinel,

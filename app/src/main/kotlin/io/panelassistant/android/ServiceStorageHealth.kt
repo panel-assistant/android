@@ -173,11 +173,11 @@ internal class ServiceStorageHealth(
             // Only files written before this process existed can be orphans, judged against its start
             // in the oldest clock epoch it has run in. With no captured start nothing is provably
             // orphaned, so nothing is swept.
-            val processStart = ProcessStartWallClock.orphanBoundary(
+            fun boundary() = ProcessStartWallClock.orphanBoundary(
                 System.currentTimeMillis(),
                 android.os.SystemClock.elapsedRealtime(),
-            ) ?: return emptyList()
-            val sweeper = DisposableFileSweeper(processStart)
+            )
+            val sweeper = DisposableFileSweeper(boundary() ?: return emptyList(), liveProcessStart = ::boundary)
             val files = appOwnedDisposableFileRules(
                 context.cacheDir, context.filesDir, guardDbAppStaging(context),
                 installedApk = File(context.applicationInfo.sourceDir),

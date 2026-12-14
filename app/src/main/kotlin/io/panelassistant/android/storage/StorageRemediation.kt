@@ -108,6 +108,8 @@ internal class DisposableFileSweeper(
     private val processStartMillis: Long,
     private val nowMillis: () -> Long = System::currentTimeMillis,
     private val minimumAgeMs: Long = DISPOSABLE_ORPHAN_MINIMUM_AGE_MS,
+    /** The boundary as it is at each file check; a clock stepped back since the sweep began lowers it. */
+    private val liveProcessStart: () -> Long? = { processStartMillis },
 ) {
     fun sweep(rule: DisposableFileRule): DisposableSweepResult {
         val empty = DisposableSweepResult(rule.dataClass, 0, 0L, 0, 0)
@@ -122,17 +124,19 @@ internal class DisposableFileSweeper(
         val retained = runCatching { rule.retain(candidates) }.getOrNull()
             // A retention rule that cannot decide keeps everything rather than guessing.
             ?: return empty.copy(filesRetained = candidates.size)
-        val now = nowMillis()
         var deleted = 0
         var freed = 0L
         var kept = 0
         var failures = 0
-        // Read afresh each time: a rule whose owner can replace a file re-proves it at the unlink.
+        // File, clock and boundary all read afresh each time: a rule whose owner can replace a file re-proves
+        // it at the unlink, and a replacement written under a clock stepped back must not look old.
         fun eligible(file: File): Boolean {
             val modified = file.lastModified()
+            val processStart = liveProcessStart() ?: return false
+            val now = nowMillis()
             // Keep earlier-upload proof conservative when a filesystem rounds to seconds.
-            val canVerifyEarlierUpload = modified / 1_000L < processStartMillis / 1_000L
-            return disposableFileOrphaned(modified, processStartMillis, now, 0L) &&
+            val canVerifyEarlierUpload = modified / 1_000L < processStart / 1_000L
+            return disposableFileOrphaned(modified, processStart, now, 0L) &&
                 !(now - modified < minimumAgeMs && !(canVerifyEarlierUpload && rule.matchesInstalledUpload(file)))
         }
         candidates.sortedBy(rule.deleteLast).forEach { file ->
