@@ -108,6 +108,38 @@ class ManageSubscriptionReplacementTest {
         }
     }
 
+    /** Stopping the operations owner ends its subscriptions: an update still queued behind a send never leaves after it. */
+    @Test fun anUpdateQueuedWhenTheOwnerStopsIsNeverSent() {
+        val value = AtomicReference("one")
+        val reads = java.util.concurrent.atomic.AtomicInteger()
+        val table = ManageTable().apply {
+            register("f", ManageKind.READ) {
+                reads.incrementAndGet()
+                ManageReply(PanelAssistantTransportProtocol.OUTCOME_APPLIED, null, JSONObject().put("v", value.get()))
+            }
+        }
+        val operations = ManageOperations(table, families = mapOf("f" to ManageFamily("f", 10, listOf("f"))))
+        val sent = CopyOnWriteArrayList<String>()
+        val held = AtomicReference<(() -> Unit)?>()
+        try {
+            operations.subscribe("f", CommandOrigin.peer("192.0.2.5"), JSONObject(), ManageSink { update, _, delivered ->
+                sent += (update as JSONObject).getString("v")
+                if (!held.compareAndSet(null, delivered)) delivered()
+            })
+            assertTrue("the first update was sent", waitFor { sent == listOf("one") })
+            value.set("two")
+            val after = reads.get()
+            // Two more reads: the change has been read and queued behind the first send.
+            assertTrue("the change was read", waitFor { reads.get() >= after + 2 })
+            operations.stop()
+            held.get()!!.invoke()
+            Thread.sleep(200)
+            assertTrue("a stopped owner sent $sent", sent == listOf("one"))
+        } finally {
+            operations.stop()
+        }
+    }
+
     /** Place [value] in the family subscription's queue, as the old reader's offer does while an update is outstanding. */
     private fun queue(operations: ManageOperations, origin: CommandOrigin, family: String, value: JSONObject) {
         val subscriptions = ManageOperations::class.java.getDeclaredField("subscriptions").apply { isAccessible = true }
