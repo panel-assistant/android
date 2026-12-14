@@ -232,6 +232,45 @@ class WebViewRecommendationTest {
         assertTrue("changing WebView policy must change effective configuration", uncappedHash != cappedHash)
     }
 
+    @Test fun `profiles using WebView policy fields require 1_1_0-rc1 and are refused by 1_0_8 cores`() {
+        val updated = listOf(
+            BundledProfileFixtures.bundledById.getValue("tpa10"),
+            BundledProfileFixtures.bundledById.getValue("s9e"),
+            BundledProfileFixtures.bundledById.getValue("nspanel-pro"),
+            BundledProfileFixtures.unofficialById.getValue("community.lenovo-thinksmart-view-lineageos"),
+        )
+        updated.forEach { loaded ->
+            assertEquals(loaded.document.id, "1.1.0-rc1", loaded.document.requires.minCoreVersion)
+            for (olderCore in listOf("1.0.0", "1.0.8", "1.0.9")) {
+                val issues = ProfileValidator.validate(loaded.document, olderCore, bundled = false)
+                assertTrue(
+                    "${loaded.document.id} must be rejected on $olderCore before import",
+                    issues.any { it.path == "requires.min_core_version" && it.presentation?.code == "core-version-required" },
+                )
+            }
+            for (capableCore in listOf("1.1.0-rc1", "1.1.0")) {
+                val issues = ProfileValidator.validate(loaded.document, capableCore, bundled = false)
+                assertTrue(
+                    "${loaded.document.id} must import cleanly on $capableCore: $issues",
+                    issues.none { it.severity == ProfileIssueSeverity.ERROR },
+                )
+            }
+        }
+        // A legacy profile using only provisioning.software.webview.artifact keeps importing on 1.0.8.
+        val legacyBase = BundledProfileFixtures.bundledById.getValue("tpa10").document
+        val legacy = legacyBase.copy(
+            requires = legacyBase.requires.copy(minCoreVersion = "1.0.0"),
+            provisioning = legacyBase.provisioning.copy(
+                software = legacyBase.provisioning.software.copy(
+                    webView = ProfileWebViewProvisioning(artifact = "lineageos-156-arm"),
+                ),
+            ),
+        )
+        assertTrue(
+            ProfileValidator.validate(legacy, "1.0.8", bundled = false).none { it.severity == ProfileIssueSeverity.ERROR },
+        )
+    }
+
     private fun resolve(facts: DeviceFacts): ResolvedProfile {
         val dir = scratchDirectory("webview-profile").toFile()
         return try {

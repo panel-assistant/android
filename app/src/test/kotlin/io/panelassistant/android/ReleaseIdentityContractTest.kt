@@ -14,7 +14,7 @@ class ReleaseIdentityContractTest {
         val versionName = requireNotNull(System.getProperty("hapaneld.test.declaredVersionName"))
         assertTrue("versionName $versionName is not a release version", Regex("""\d+\.\d+\.\d+(-(rc|preview)\d+)?""").matches(versionName))
         if (BuildConfig.DEBUG) {
-            assertEquals("1.0.0", BuildConfig.VERSION_NAME)
+            assertEquals("1.1.0", BuildConfig.VERSION_NAME)
             assertEquals(1, BuildConfig.VERSION_CODE)
         } else {
             val versionCode = requireNotNull(System.getProperty("hapaneld.test.declaredVersionCode")).toInt()

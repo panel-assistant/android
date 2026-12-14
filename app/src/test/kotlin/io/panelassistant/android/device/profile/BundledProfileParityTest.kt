@@ -731,7 +731,15 @@ class BundledProfileParityTest {
         assertEquals("Qualcomm Snapdragon 624", soc.model)
         assertNull("the product source does not establish an introduction year", soc.introducedYear)
         assertEquals(listOf(ProfileCpuCoreCluster("Arm Cortex-A53", 8)), soc.cpuCores)
-        assertNull("WebView ABI and provider fields stay with the WebView delivery row", candidate.provisioning.software.webView)
+        assertEquals(
+            ProfileWebViewProvisioning(
+                artifact = null,
+                abis = listOf("armeabi-v7a"),
+                providers = listOf("com.android.webview"),
+                maxMajor = 138,
+            ),
+            candidate.provisioning.software.webView,
+        )
         assertTrue("unverified vendor package changes must stay empty", candidate.provisioning.packages.isEmpty())
         assertTrue("unverified provisioning recipes must stay empty", candidate.provisioning.recipes.isEmpty())
     }

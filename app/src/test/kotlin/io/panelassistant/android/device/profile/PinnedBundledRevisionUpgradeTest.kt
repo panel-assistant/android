@@ -1,5 +1,6 @@
 package io.panelassistant.android.device.profile
 
+import io.panelassistant.android.BuildConfig
 import io.panelassistant.android.testsupport.scratchDirectory
 
 import java.io.File
@@ -913,7 +914,7 @@ class PinnedBundledRevisionUpgradeTest {
         preferences = preferences,
         bundledLoader = { bundled },
         facts = facts,
-        coreVersion = "1.0.0",
+        coreVersion = BuildConfig.VERSION_NAME,
         clock = { 1000L },
         evdevInspector = inspector,
     )
