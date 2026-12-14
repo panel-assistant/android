@@ -5,6 +5,10 @@ import org.json.JSONException
 import org.json.JSONObject
 import org.json.JSONTokener
 
+/** Local settings history carries no HA login. Replaying even the URL alone can clear the active login. */
+internal fun Map<String, String>.withoutRevisionHaConnection(): Map<String, String> =
+    this - setOf("ha_url", "ha_token", "ha_refresh_token", "ha_client_id", "ha_token_expiry")
+
 /**
  * A versioned, self-describing config document for export / import / revision snapshots.
  * [serialize] hand-builds compact JSON with sorted `values` keys and a fixed top-level field order

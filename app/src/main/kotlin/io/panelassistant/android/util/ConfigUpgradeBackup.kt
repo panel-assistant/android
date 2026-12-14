@@ -4,6 +4,7 @@ import android.content.Context
 import io.panelassistant.android.Config
 import io.panelassistant.android.config.ConfigBundle
 import io.panelassistant.android.config.SettingsRegistry
+import io.panelassistant.android.config.withoutRevisionHaConnection
 import java.io.File
 import java.util.LinkedHashMap
 
@@ -12,13 +13,17 @@ internal object ConfigUpgradeBackup {
     private const val MAX_REVISIONS = 20
 
     fun snapshot(context: Context): Boolean = runCatching {
-        val config = Config(context)
+        writeSnapshot(Config(context), context.filesDir)
+        true
+    }.getOrDefault(false)
+
+    fun writeSnapshot(config: Config, filesDir: File) {
         val values = LinkedHashMap<String, String>()
         SettingsRegistry.settable().forEach { spec -> values[spec.key] = config.getRaw(spec) }
         SettingsRegistry.persistedExposureDefaults().forEach { (key, default) ->
             values[key] = config.haExposed(key.removePrefix(SettingsRegistry.HA_EXPOSE_PREFIX), default).toString()
         }
-        val directory = File(context.filesDir, "config-revisions")
+        val directory = File(filesDir, "config-revisions")
         check(directory.isDirectory || directory.mkdirs())
         val existing = directory.listFiles { file -> file.isFile && file.name.removeSuffix(".json").toLongOrNull() != null }
             ?.mapNotNull { it.name.removeSuffix(".json").toLongOrNull() }
@@ -30,7 +35,7 @@ internal object ConfigUpgradeBackup {
         try {
             temporary.writeText(
                 ConfigBundle.fromValues(
-                    values,
+                    values.withoutRevisionHaConnection(),
                     kind = ConfigBundle.KIND_REVISION,
                     exportedAt = id.toString(),
                     exportedBy = config.panelId,
@@ -43,6 +48,5 @@ internal object ConfigUpgradeBackup {
         existing.take((existing.size + 1 - MAX_REVISIONS).coerceAtLeast(0)).forEach { old ->
             File(directory, "$old.json").delete()
         }
-        true
-    }.getOrDefault(false)
+    }
 }

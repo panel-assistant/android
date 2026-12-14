@@ -2,6 +2,7 @@ package io.panelassistant.android.http
 
 import io.panelassistant.android.config.ConfigBundle
 import io.panelassistant.android.config.RevisionRing
+import io.panelassistant.android.config.withoutRevisionHaConnection
 import java.io.File
 
 /**
@@ -25,7 +26,8 @@ class RevisionStore(filesDir: File) {
         val existing = ids()
         val id = maxOf(System.currentTimeMillis(), (existing.maxOrNull() ?: 0L) + 1)
         runCatching {
-            File(dir, "$id.json").writeText(bundle.serialize())
+            val snapshot = bundle.copy(values = bundle.values.withoutRevisionHaConnection())
+            File(dir, "$id.json").writeText(snapshot.serialize())
             RevisionRing.toEvict(existing).forEach { File(dir, "$it.json").delete() }
         }
         return id

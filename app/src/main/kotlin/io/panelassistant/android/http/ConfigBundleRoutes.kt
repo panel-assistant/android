@@ -5,6 +5,7 @@ import io.panelassistant.android.Config
 import io.panelassistant.android.DashboardEntityBackupState
 import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.ConfigBundle
+import io.panelassistant.android.config.withoutRevisionHaConnection
 import io.panelassistant.android.config.Migrations
 import io.panelassistant.android.config.Scope
 import io.panelassistant.android.config.SettingValue
@@ -279,7 +280,7 @@ internal class ConfigBundleRoutes(
         val ordinaryValues = bundle.values.filterKeys { !it.startsWith("$ENTITY_REVISION_PREFIX.") }
         val (migrated, _) = Migrations.migrate(bundle.schema, ordinaryValues)
         val accepted = LinkedHashMap<String, String>()
-        for ((key, raw) in migrated) {
+        for ((key, raw) in migrated.withoutRevisionHaConnection()) {
             if (SettingsRegistry.isPersistedExposure(key)) {
                 SettingValue.parseBool(raw)?.let { accepted[key] = it.toString() }
                 continue
