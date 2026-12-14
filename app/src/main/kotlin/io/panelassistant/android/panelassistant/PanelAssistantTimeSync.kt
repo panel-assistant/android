@@ -78,8 +78,11 @@ internal class PanelAssistantTimeSync(
         while (sessionCurrent()) {
             context.ensureActive()
             val revision = HaTimeSyncStatus.preferenceRevision()
-            fun emit(status: HaTimeSyncSnapshot, message: String?) = publishCurrent { report(revision, status, message) }
-            fun admit() = context.isActive && sessionCurrent() && enabled() && HaTimeSyncStatus.preferenceRevision() == revision
+            fun emit(status: HaTimeSyncSnapshot, message: String?) = publishCurrent {
+                if (context.isActive) report(revision, status, message)
+            }
+            // Preference and binding reads may wait for Config. Check cancellation after both waits.
+            fun admit() = enabled() && sessionCurrent() && context.isActive && HaTimeSyncStatus.preferenceRevision() == revision
             val active = enabled()
             if (active) {
                 try {
@@ -141,8 +144,11 @@ internal class PanelAssistantTimeSync(
                 lastClockAttempt = monotonicMs()
                 attemptWrite {
                     platform.setTime {
-                        val now = monotonicMs()
-                        if (admit() && now - received in 0..MAX_APPLICATION_AGE_MS) expectedTime(now) else null
+                        if (!admit()) null else {
+                            // Admission may wait for Config: timestamp and age must include that wait.
+                            val now = monotonicMs()
+                            if (now - received in 0..MAX_APPLICATION_AGE_MS) expectedTime(now) else null
+                        }
                     }
                 }
             }

@@ -349,10 +349,9 @@ internal class PanelAssistantTransportOwner(
             // its restart notice: the successor's hello reports the current phase. Only another Home
             // Assistant, or none, retires it.
             val previous = demand
-            if (previous?.credential != next?.credential) {
-                certificateLeaseOwner = null
-                timeSync?.retire()
-            }
+            val credentialChanged = previous?.credential != next?.credential
+            if (credentialChanged) certificateLeaseOwner = null
+            if (credentialChanged || previous?.routeEpoch != next?.routeEpoch) timeSync?.retire()
             val sameHomeAssistant = previous != null && next != null &&
                 !haOriginChanges(previous.credential.url, next.credential.url)
             logs?.authority(next?.credential)
@@ -943,7 +942,7 @@ internal class PanelAssistantTransportOwner(
         val clockSync = timeSync?.takeIf { requests != null }?.let { synchronizer ->
             launch {
                 synchronizer.run(
-                    sessionCurrent = { generation.get() == run && timeSyncCurrent() },
+                    sessionCurrent = { timeSyncCurrent() && generation.get() == run },
                     publishCurrent = { publish -> lifecycleCurrent(run) { if (timeSyncCurrent()) publish() } },
                 )
             }

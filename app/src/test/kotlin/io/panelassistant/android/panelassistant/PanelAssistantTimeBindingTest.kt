@@ -4,6 +4,7 @@ import io.panelassistant.android.CommandOrigin
 import io.panelassistant.android.Config
 import io.panelassistant.android.HaConnectionRoute
 import io.panelassistant.android.HaConnectionRoutes
+import io.panelassistant.android.ServiceTeardownBoundary
 import io.panelassistant.android.bindAcceptedHello
 import io.panelassistant.android.control.SystemController
 import io.panelassistant.android.http.AcceptedConfigTransaction
@@ -23,8 +24,10 @@ import io.panelassistant.android.sensors.HaApiSessionProvider
 import io.panelassistant.android.testsupport.scratchDirectory
 import io.panelassistant.android.util.RendererPreparationCoordinator
 import io.panelassistant.android.util.RendererPreparationState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -42,6 +45,8 @@ import java.io.Closeable
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PanelAssistantTimeBindingTest : PanelAssistantTransportOwnerFixtures() {
@@ -93,6 +98,77 @@ class PanelAssistantTimeBindingTest : PanelAssistantTransportOwnerFixtures() {
 
             assertEquals(INITIAL_EPOCH, device.clock)
             assertEquals("UTC", device.zone)
+        }
+    }
+
+    @Test fun `clock correction includes the time spent waiting for the binding lock`() = runTest {
+        checkAdmissionWait(elapsedMs = 4_000, expectedClock = HA_EPOCH + 4_000, expectedZone = HA_ZONE)
+    }
+
+    @Test fun `a clock sample can expire while waiting for the binding lock`() = runTest {
+        checkAdmissionWait(elapsedMs = 16_000, expectedClock = INITIAL_EPOCH, expectedZone = "UTC")
+    }
+
+    @Test fun `a timezone sample can expire while waiting for the binding lock`() = runTest {
+        checkAdmissionWait(atZone = true, elapsedMs = 16_000, expectedClock = HA_EPOCH, expectedZone = "UTC")
+    }
+
+    @Test fun `session retirement during the binding lock wait prevents a clock write`() = runTest {
+        checkAdmissionWait(disconnect = true, expectedClock = INITIAL_EPOCH, expectedZone = "UTC")
+    }
+
+    @Test fun `session retirement during the binding lock wait prevents a timezone write`() = runTest {
+        checkAdmissionWait(atZone = true, disconnect = true, expectedClock = HA_EPOCH, expectedZone = "UTC")
+    }
+
+    @Test fun `starting service teardown during the binding lock wait prevents a clock write`() = runTest {
+        checkAdmissionWait(stopService = true, expectedClock = INITIAL_EPOCH, expectedZone = "UTC")
+    }
+
+    private suspend fun TestScope.checkAdmissionWait(
+        atZone: Boolean = false,
+        elapsedMs: Long = 0,
+        disconnect: Boolean = false,
+        stopService: Boolean = false,
+        expectedClock: Long,
+        expectedZone: String,
+    ) {
+        AdmissionWait(atZone).use { wait ->
+            open(wait.device, admissionWait = wait).use { connection ->
+                val originalBinding = HaConnectionRoutes.current(connection.config)
+                val holder = async(Dispatchers.IO) {
+                    wait.atSetter.awaitOrFail("The reply must reach the device setter")
+                    connection.config.synchronizedTransaction {
+                        wait.lockHeld.countDown()
+                        wait.releaseLock.awaitOrFail("The test must release the Config lock")
+                    }
+                }
+                try {
+                    connection.replyWithTime()
+                    wait.atBindingCheck.awaitOrFail("The device setter must recheck the binding under the held lock")
+                    wait.elapsed.set(elapsedMs)
+                    if (stopService) wait.teardownBoundary.markStopping()
+                    if (disconnect) {
+                        assertTrue(connection.socket.inbound.trySend(Ha.sessionClosed("superseded")).isSuccess)
+                        // Owner cancels the clock child before it cancels this socket reader.
+                        wait.readerCancelled.awaitOrFail("The old session must retire while the Config lock is held")
+                    }
+                } finally {
+                    wait.releaseLock.countDown()
+                }
+                holder.await()
+                when {
+                    disconnect -> wait.socketClosed.awaitOrFail("The cancelled session must finish its in-flight clock child")
+                    stopService -> {
+                        wait.clockAttemptFinished.awaitOrFail("The stopping service must settle the deferred clock write")
+                        assertEquals(PanelAssistantTransportPhase.CONNECTED, connection.owner.status.phase)
+                    }
+                    else -> wait.sampleMeasured.awaitOrFail("The open session must finish measuring the reply")
+                }
+                assertEquals(originalBinding, HaConnectionRoutes.current(connection.config))
+                assertEquals(expectedClock, wait.device.clock)
+                assertEquals(expectedZone, wait.device.zone)
+            }
         }
     }
 
@@ -150,7 +226,11 @@ class PanelAssistantTimeBindingTest : PanelAssistantTransportOwnerFixtures() {
         }
     }
 
-    private fun TestScope.open(device: DeviceTime, selectedPeer: String? = null): OpenConnection {
+    private fun TestScope.open(
+        device: DeviceTime,
+        selectedPeer: String? = null,
+        admissionWait: AdmissionWait? = null,
+    ): OpenConnection {
         val files = scratchDirectory("ha-time-binding").toFile()
         val writer = Executors.newSingleThreadExecutor()
         val persistence = JdbcStatePersistence(files.resolve("app.db"))
@@ -186,27 +266,41 @@ class PanelAssistantTimeBindingTest : PanelAssistantTransportOwnerFixtures() {
                 acceptOtherRequests(frame, connection)
             }
         }
+        val deviceSocket = admissionWait?.watch(socket) ?: socket
+        val teardownBoundary = admissionWait?.teardownBoundary ?: ServiceTeardownBoundary()
         val requests = PanelAssistantSessionRequests(offer = { null })
         var learnedBinding: HaConnectionRoute? = null
         val owner = PanelAssistantTransportOwner(
             scope = backgroundScope,
             auth = HaApiSessionProvider { HaApiSession(initialRoute.url, "original-access", owner = initialRoute.owner, route = initialRoute) },
             connector = object : PanelAssistantTransportConnector {
-                override suspend fun connect(baseUrl: String, accessToken: String) = socket
+                override suspend fun connect(baseUrl: String, accessToken: String) = deviceSocket
             },
-            workerDispatcher = StandardTestDispatcher(testScheduler),
+            workerDispatcher = admissionWait?.dispatcher ?: StandardTestDispatcher(testScheduler),
             monotonicMillis = { testScheduler.currentTime },
             observeForHello = { true },
             requests = requests,
-            timeSync = PanelAssistantTimeSync(requests, device, { config.haTimeSyncEnabled }, { testScheduler.currentTime }),
-            timeSyncCurrent = { config.synchronizedTransaction { config.isHaTimeBindingCurrent(learnedBinding) } },
+            timeSync = PanelAssistantTimeSync(
+                reads = requests,
+                platform = device,
+                enabled = { config.haTimeSyncEnabled && !teardownBoundary.isStopping },
+                monotonicMs = { admissionWait?.elapsed?.get() ?: testScheduler.currentTime },
+                onStatus = admissionWait?.let { wait -> { sample ->
+                    if (sample.checkedAtMonotonicMs != null) wait.sampleMeasured.countDown()
+                } },
+            ),
+            timeSyncCurrent = {
+                admissionWait?.bindingCheckStarted()
+                config.synchronizedTransaction { config.isHaTimeBindingCurrent(learnedBinding) } && !teardownBoundary.isStopping
+            },
             onConnection = { auth, hello, _ ->
                 bindAcceptedHello(config, auth.route, hello, onBinding = { learnedBinding = it }) { emptyList() }
             },
             log = {},
         )
         owner.replaceDemand(PanelAssistantTransportDemand(initialRoute.owner, DEMAND.identity, routeEpoch = initialRoute.epoch))
-        runCurrent()
+        if (admissionWait == null) runCurrent()
+        else admissionWait.readSent.awaitOrFail("The authenticated session must request a time sample")
         return OpenConnection(config, initialRoute, persistence, socket, owner, RevisionStore(files)) {
             writer.shutdownNow()
             files.deleteRecursively()
@@ -270,7 +364,59 @@ class PanelAssistantTimeBindingTest : PanelAssistantTransportOwnerFixtures() {
         }
     }
 
-    private class DeviceTime(private val beforeWrite: (zone: Boolean) -> Unit = {}) : HaTimePlatform {
+    private class AdmissionWait(atZone: Boolean) : Closeable {
+        // A Config waiter and the socket reader must be able to run independently.
+        val dispatcher = Executors.newFixedThreadPool(2).asCoroutineDispatcher()
+        val elapsed = AtomicLong()
+        val teardownBoundary = ServiceTeardownBoundary()
+        val readSent = CountDownLatch(1)
+        val atSetter = CountDownLatch(1)
+        val lockHeld = CountDownLatch(1)
+        val atBindingCheck = CountDownLatch(1)
+        val releaseLock = CountDownLatch(1)
+        val readerCancelled = CountDownLatch(1)
+        val socketClosed = CountDownLatch(1)
+        val sampleMeasured = CountDownLatch(1)
+        val clockAttemptFinished = CountDownLatch(1)
+        private val awaitingSetterBindingCheck = AtomicBoolean()
+        val device = DeviceTime(afterClockWrite = clockAttemptFinished::countDown) { zone ->
+            if (zone == atZone) {
+                atSetter.countDown()
+                lockHeld.awaitOrFail("The Config lock must be held before deferred admission")
+                awaitingSetterBindingCheck.set(true)
+            }
+        }
+
+        fun bindingCheckStarted() {
+            if (awaitingSetterBindingCheck.getAndSet(false)) atBindingCheck.countDown()
+        }
+
+        fun watch(socket: FakeConnection): PanelAssistantTransportConnection {
+            socket.onSend = { frame ->
+                if (frame.getString("type") == "panel_assistant/ha_read") readSent.countDown()
+            }
+            return object : PanelAssistantTransportConnection by socket {
+                override suspend fun receive(timeoutMs: Long): String? = try {
+                    socket.receive(timeoutMs)
+                } catch (cancelled: CancellationException) {
+                    readerCancelled.countDown()
+                    throw cancelled
+                }
+
+                override suspend fun close() {
+                    socket.close()
+                    socketClosed.countDown()
+                }
+            }
+        }
+
+        override fun close() = dispatcher.close()
+    }
+
+    private class DeviceTime(
+        private val afterClockWrite: () -> Unit = {},
+        private val beforeWrite: (zone: Boolean) -> Unit = {},
+    ) : HaTimePlatform {
         var clock = INITIAL_EPOCH
             private set
         var zone = "UTC"
@@ -282,8 +428,10 @@ class PanelAssistantTimeBindingTest : PanelAssistantTransportOwnerFixtures() {
 
         override fun setTime(epochAtWrite: () -> Long?): HaTimeWrite {
             beforeWrite(false)
-            clock = epochAtWrite() ?: return HaTimeWrite.SKIPPED
-            return HaTimeWrite.DIRECT
+            val epoch = epochAtWrite()
+            if (epoch != null) clock = epoch
+            afterClockWrite()
+            return if (epoch == null) HaTimeWrite.SKIPPED else HaTimeWrite.DIRECT
         }
 
         override fun setTimeZone(zone: String, admit: () -> Boolean): HaTimeWrite {
@@ -300,6 +448,10 @@ class PanelAssistantTimeBindingTest : PanelAssistantTransportOwnerFixtures() {
         const val HA_EPOCH = 1_800_000_000_000L
         const val INITIAL_EPOCH = HA_EPOCH - 600_000
         const val HA_ZONE = "Europe/London"
+
+        fun CountDownLatch.awaitOrFail(message: String) {
+            assertTrue(message, await(10, TimeUnit.SECONDS))
+        }
 
         fun routeAdvertisement(url: String) = JSONObject()
             .put("instance_id", "a".repeat(32))

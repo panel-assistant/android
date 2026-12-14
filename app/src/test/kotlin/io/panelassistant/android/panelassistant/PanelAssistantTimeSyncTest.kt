@@ -1,9 +1,18 @@
 package io.panelassistant.android.panelassistant
 
+import io.panelassistant.android.Config
+import io.panelassistant.android.HaConnectionRoutes
+import io.panelassistant.android.haToken
+import io.panelassistant.android.http.JdbcStatePersistence
+import io.panelassistant.android.panelAssistantTransportDemand
+import io.panelassistant.android.persistence.SqliteStatePreferences
 import io.panelassistant.android.platform.HaTimePlatform
 import io.panelassistant.android.platform.HaTimeWrite
 import io.panelassistant.android.sensors.HaApiSession
 import io.panelassistant.android.sensors.HaApiSessionProvider
+import io.panelassistant.android.setHaConnection
+import io.panelassistant.android.setHaRefreshToken
+import io.panelassistant.android.testsupport.scratchDirectory
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -16,6 +25,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.Executors
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PanelAssistantTimeSyncTest : PanelAssistantTransportOwnerFixtures() {
@@ -204,6 +214,51 @@ class PanelAssistantTimeSyncTest : PanelAssistantTransportOwnerFixtures() {
         harness.owner.close()
     }
 
+    @Test fun `a new credential epoch for the same HA account retires a measured warning`() = runTest {
+        val files = scratchDirectory("ha-time-warning-epoch").toFile()
+        val writer = Executors.newSingleThreadExecutor()
+        try {
+            val persistence = JdbcStatePersistence(files.resolve("panel.db"))
+            val config = Config(SqliteStatePreferences(persistence, writer))
+            assertTrue(config.applyBatch {
+                check(config.setHaConnection(OWNER.url, "first-token"))
+                config.setHaRefreshToken(OWNER.refreshToken)
+            })
+            val first = requireNotNull(config.panelAssistantTransportDemand(IDENTITY))
+            val successor = FakeConnection(Ha.accepting())
+            val harness = connect(config = config, successor = successor)
+            harness.owner.use { owner ->
+                harness.device.clockWrite = { HaTimeWrite.UNAVAILABLE }
+                harness.answer(harness.reads().single(), time())
+                runCurrent()
+                assertTrue(harness.status.last().warning)
+
+                assertTrue(config.applyBatch { check(config.setHaConnection(OWNER.url, "replacement-token")) })
+                assertEquals("replacement-token", persistence.initialize()["ha_token"])
+                val next = requireNotNull(config.panelAssistantTransportDemand(IDENTITY))
+                assertEquals(first.credential, next.credential)
+                assertEquals(first.routeEpoch + 1, next.routeEpoch)
+                owner.replaceDemand(next)
+                val retired = harness.status.last()
+
+                runCurrent()
+                assertTrue(harness.connection.closed)
+                assertEquals(PanelAssistantTransportPhase.CONNECTED, owner.status.phase)
+                harness.refuse(harness.reads(successor).single(), successor)
+                runCurrent()
+                val refused = harness.status.last()
+                assertEquals("invalid_format", refused.failure)
+                assertFalse("a failed successor read must not reuse the old demand's warning", refused.warning)
+                assertNull(refused.checkedAtMonotonicMs)
+                assertFalse("warning must clear when the old demand retires", retired.warning)
+                assertNull(retired.offsetMs)
+            }
+        } finally {
+            writer.shutdownNow()
+            files.deleteRecursively()
+        }
+    }
+
     @Test fun `the clock sample is advanced at the write boundary and expires if delayed further`() = runTest {
         var launchDelay = 4_000L
         val harness = connect()
@@ -225,7 +280,11 @@ class PanelAssistantTimeSyncTest : PanelAssistantTransportOwnerFixtures() {
         harness.owner.close()
     }
 
-    private fun TestScope.connect(enabled: () -> Boolean = { true }): TimeHarness {
+    private fun TestScope.connect(
+        config: Config? = null,
+        successor: FakeConnection? = null,
+        enabled: () -> Boolean = { true },
+    ): TimeHarness {
         val requests = PanelAssistantSessionRequests(offer = { null })
         val connection = FakeConnection(Ha.accepting())
         val device = DeviceTime { testScheduler.currentTime }
@@ -234,10 +293,14 @@ class PanelAssistantTimeSyncTest : PanelAssistantTransportOwnerFixtures() {
         val sync = PanelAssistantTimeSync(requests, device, enabled, { testScheduler.currentTime }, status::add, logs::add)
         val owner = PanelAssistantTransportOwner(
             scope = backgroundScope,
-            auth = HaApiSessionProvider { HaApiSession("https://ha.example", "token", owner = OWNER) },
-            connector = object : PanelAssistantTransportConnector {
-                override suspend fun connect(baseUrl: String, accessToken: String) = connection
+            auth = HaApiSessionProvider {
+                if (config == null) HaApiSession(OWNER.url, "token", owner = OWNER)
+                else {
+                    val route = HaConnectionRoutes.current(config)
+                    HaApiSession(route.url, config.haToken, owner = route.owner, route = route)
+                }
             },
+            connector = FakeConnector(this, listOfNotNull<Any>(connection, successor).toMutableList(), null, null),
             workerDispatcher = StandardTestDispatcher(testScheduler),
             monotonicMillis = { testScheduler.currentTime },
             jitter = { 0 },
@@ -246,7 +309,7 @@ class PanelAssistantTimeSyncTest : PanelAssistantTransportOwnerFixtures() {
             timeSync = sync,
             log = {},
         )
-        owner.replaceDemand(DEMAND)
+        owner.replaceDemand(config?.let { requireNotNull(it.panelAssistantTransportDemand(IDENTITY)) } ?: DEMAND)
         runCurrent()
         return TimeHarness(owner, connection, device, status, logs)
     }
@@ -258,15 +321,16 @@ class PanelAssistantTimeSyncTest : PanelAssistantTransportOwnerFixtures() {
         val status: List<HaTimeSyncSnapshot>,
         val logs: List<String>,
     ) {
-        fun reads() = connection.sent.map(::JSONObject).filter { it.getString("type") == "panel_assistant/ha_read" }
+        fun reads(socket: FakeConnection = connection) =
+            socket.sent.map(::JSONObject).filter { it.getString("type") == "panel_assistant/ha_read" }
 
         fun answer(read: JSONObject, result: JSONObject) {
             connection.inbound.trySend(JSONObject().put("id", read.getLong("id")).put("type", "result")
                 .put("success", true).put("result", result).toString())
         }
 
-        fun refuse(read: JSONObject) {
-            connection.inbound.trySend(JSONObject().put("id", read.getLong("id")).put("type", "result")
+        fun refuse(read: JSONObject, socket: FakeConnection = connection) {
+            socket.inbound.trySend(JSONObject().put("id", read.getLong("id")).put("type", "result")
                 .put("success", false).put("error", JSONObject().put("code", "invalid_format")).toString())
         }
     }

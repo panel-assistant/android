@@ -474,7 +474,9 @@ internal class ServiceHaLinks(
                 platform = io.panelassistant.android.platform.AndroidHaTime(context),
                 enabled = { config.haTimeSyncEnabled && !teardownBoundary.isStopping },
             ),
-            timeSyncCurrent = { config.synchronizedTransaction { config.isHaTimeBindingCurrent(timeBinding) } },
+            timeSyncCurrent = {
+                config.synchronizedTransaction { config.isHaTimeBindingCurrent(timeBinding) } && !teardownBoundary.isStopping
+            },
             notifications = PanelNotificationRuntime,
             notificationAudio = PanelNotificationAudioSink { owner, url, critical, fresh, eligible ->
                 if (config.notificationsEnabled) {
