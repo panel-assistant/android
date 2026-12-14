@@ -121,15 +121,17 @@ class ConfigBundleRoutesTest {
         }
     }
 
-    @Test fun `replaying a revision clears credentials that were explicitly empty`() {
+    @Test fun `replaying a revision from before sign-in restores settings and keeps the current credentials`() {
         PaneldServerHttpFixture().use { fixture ->
             val config = fixture.config
             val url = "http://ha.test:8123"
             assertTrue(config.setHaConnection(url, ""))
+            val originalName = config.friendlyName
             testApplication {
                 application { mountConfigBundleRoutes(fixture) }
                 val imported = client.post("/api/v1/config/import") {
                     setBody(ConfigBundle.fromValues(mapOf(
+                        "friendly_name" to "Imported panel",
                         "ha_url" to url,
                         "ha_token" to "access",
                         "ha_refresh_token" to "refresh",
@@ -139,14 +141,19 @@ class ConfigBundleRoutesTest {
                 }
                 assertEquals(imported.bodyAsText(), HttpStatusCode.OK, imported.status)
                 assertEquals(HaAuthSnapshot(url, "access", "refresh", 2_345_678_901L, "oauth-client"), config.haAuthSnapshot())
+                assertEquals("Imported panel", config.friendlyName)
                 val revisions = JSONArray(client.get("/api/v1/config/revisions").bodyAsText())
                 val revision = revisions.getJSONObject(0).getLong("id")
                 val restored = client.post("/api/v1/config/revisions/$revision/restore")
                 val text = restored.bodyAsText()
                 assertEquals(text, HttpStatusCode.OK, restored.status)
-                assertEquals(HaAuthSnapshot(url, "", "", 0L, ""), config.haAuthSnapshot())
+                assertEquals(originalName, config.friendlyName)
+                assertEquals(HaAuthSnapshot(url, "access", "refresh", 2_345_678_901L, "oauth-client"), config.haAuthSnapshot())
                 val applied = JSONObject(text).getJSONArray("applied")
-                assertTrue(text, (0 until applied.length()).any { applied.getString(it) == "ha_client_id" })
+                val keys = (0 until applied.length()).map { applied.getString(it) }
+                assertTrue(text, "friendly_name" in keys)
+                val connection = setOf("ha_url", "ha_token", "ha_refresh_token", "ha_token_expiry", "ha_client_id")
+                assertTrue(text, keys.none { it in connection })
             }
         }
     }

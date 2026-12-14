@@ -70,7 +70,10 @@ class ShellyX2iHardwareProfileTest {
     @Test fun x2iProfileDeclares285RelaysSensorsAndKeepsVendorRpcDefault() {
         val bundled = BundledProfileFixtures.bundledById.getValue("shelly-wall-display-x2i")
         val profile = bundled.profile()
-        assertEquals("2.8.0", bundled.document.version)
+        assertEquals("2.8.1", bundled.document.version)
+        val calibration = requireNotNull(profile.proximityCalibration)
+        assertEquals(0f, calibration.clearRaw, 0f)
+        assertEquals(1f, calibration.nearRaw, 0f)
         assertTrue(bundled.document.metadata.testedFirmware.any { it.contains("2.8.5") })
         // Native screen-off stays behind profile driver selection until live X2i proximity wake is confirmed.
         assertEquals(ScreenOff.VENDOR_RPC, profile.screenOff)
