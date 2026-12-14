@@ -319,7 +319,7 @@ internal class ServiceSystemControls(
     fun startPolicies(kioskRecoveredAtStartup: Boolean) {
         // Start the app watchdog if enabled (off by default; self-heals a dead/abandoned dashboard).
         watchdog.apply(config().watchdogEnabled)
-        // Experimental kiosk lock: a reboot CLEARS the runtime lock (by design — the anti-brick net), so
+        // Kiosk lock: a reboot CLEARS the runtime lock (by design — the anti-brick net), so
         // re-assert it after a delay if it was enabled. The delay leaves an unlocked window each boot so
         // an admin is never stranded; skipped if it was turned off (corner gesture / :8888 / HA) meanwhile.
         if (config().kioskLock || !kioskRecoveredAtStartup) scheduleKioskReassert()
