@@ -206,13 +206,15 @@ for role, source, build in [('old', incumbent, 'b'*64), ('new', candidate, 'a'*6
         # can instead name an untouched released source tree, with no behavioral substitutions.
         if role == 'old' and not adb_choice and 'HAPANELD_INCUMBENT_SOURCE' not in os.environ:
             if path.name == 'guard_replacement.c':
-                text = replace_once(text, '!guard_maintenance_supervisor_authoritative() || !nonce ||\n        guard_maintenance_replacement_export_lease() != 0',
-                                    '!guard_maintenance_supervisor_authoritative() || !nonce')
+                # Historical parent grants published GRANTED before main exported the lease.
+                text = replace_once(text, '    if (guard_maintenance_replacement_export_lease() != 0) {\n        char abort_nonce[65] = "";',
+                                    '    if (0) {\n        char abort_nonce[65] = "";')
                 text = replace_once(text, '    /* FD3 can be /dev/null inherited from su.',
                                     '    if (guard_owner_fd != 3 && fcntl(3, F_GETFD) >= 0) return -1;\n    /* FD3 can be /dev/null inherited from su.')
             if path.name == 'main.c':
-                text = replace_once(text, 'GUARD_REPLACEMENT_READY) {',
-                                    'GUARD_REPLACEMENT_READY || guard_maintenance_replacement_export_lease() != 0) {')
+                # Historical supervisors kept serving after any grant that did not export the lease.
+                text = replace_once(text, 'if (granted == GUARD_REPLACEMENT_NONE) {',
+                                    'if (granted != GUARD_REPLACEMENT_READY || guard_maintenance_replacement_export_lease() != 0) {')
                 # Historical SO_PEERCRED identifies the accepting worker, whose parent owns
                 # the Guard lease. The merged parent-owned listener is not that topology.
                 text = replace_once(text,
