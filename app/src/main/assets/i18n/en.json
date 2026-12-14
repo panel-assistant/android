@@ -22310,6 +22310,20 @@
       "softMaxChars": 158,
       "hardMaxChars": 316
     },
+    "install.radio.thread_planned": {
+      "text": "Thread NCP flashing is planned — not yet available.",
+      "sourceHash": "39d66ed5c156f317575df87a9511bc13f94065cb9d6be6fae81eab4c25768ce3",
+      "surface": "install",
+      "context": "Static panel administration interface copy.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [
+        "Thread NCP"
+      ],
+      "softMaxChars": 132,
+      "hardMaxChars": 264
+    },
     "install.radio.title": {
       "text": "Radio firmware",
       "sourceHash": "6117cf43d34093b4f6a3d4a7a6f1a085790200d929b26deb6da34afc5060b20a",

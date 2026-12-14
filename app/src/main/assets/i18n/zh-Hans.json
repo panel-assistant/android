@@ -7578,6 +7578,11 @@
       "state": "machine-cross-checked",
       "text": "此面板的 Silicon Labs EFR32 上运行着 Zigbee 网关。若要启用入网或重试，请前往"
     },
+    "install.radio.thread_planned": {
+      "sourceHash": "39d66ed5c156f317575df87a9511bc13f94065cb9d6be6fae81eab4c25768ce3",
+      "state": "machine-cross-checked",
+      "text": "Thread NCP 刷写已列入计划——目前尚不可用。"
+    },
     "install.radio.title": {
       "sourceHash": "6117cf43d34093b4f6a3d4a7a6f1a085790200d929b26deb6da34afc5060b20a",
       "state": "machine-cross-checked",
