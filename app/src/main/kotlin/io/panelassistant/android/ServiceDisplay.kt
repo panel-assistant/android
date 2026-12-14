@@ -251,7 +251,7 @@ internal class ServiceDisplay(
             screenOffMechanism = profile().screenOff.name.lowercase(),
             screenRouteSelection = screen::routeSelection,
             directRootExpected = profile().appCanSu,
-            heldSleep = screen::heldSleepRecord,
+            sleepSettings = screen::configuredSleepSettings,
         )
 
         autoSleep = AutoSleepController(

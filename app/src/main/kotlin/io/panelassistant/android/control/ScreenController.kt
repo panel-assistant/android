@@ -285,6 +285,16 @@ class ScreenController(
         }
     }
 
+    /** The configured timeout and stay-on mask as Power Safety judges them: one coherent read with the held record. */
+    fun configuredSleepSettings(): ConfiguredSleepSettings = readWithHeldSleepRecord { held ->
+        ConfiguredSleepSettings(
+            screenOffTimeoutMs = configuredDuringSleep(held?.displacedMs ?: -1, power.screenOffTimeoutMs().takeIf { it >= 0 }),
+            stayOnWhilePluggedIn = configuredDuringSleep(
+                held?.displacedStayOnMask ?: -1, power.stayOnWhilePluggedInMask().takeIf { it >= 0 },
+            ),
+        )
+    }
+
     @Volatile private var timeoutDisplaced = false
     @Volatile private var displacementChanges = 0L
 

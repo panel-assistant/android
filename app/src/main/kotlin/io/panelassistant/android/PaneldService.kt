@@ -898,10 +898,7 @@ class PaneldService internal constructor(
             effectiveBrightness = { displayPower.brightness.getBrightness() },
             onRepairCompanionUrl = componentOperations::repairCompanionUrl,
             onInstallComponent = { name, action, version -> componentOperations.installComponent(name, action, version) },
-            // One observation across a screen-timeout displacement, as the Home Assistant timeout channel reads it.
-            powerSafety = {
-                displayPower.screen.readWithHeldSleepRecord { displayPower.powerSafety.assess(config.keepAwake, config.preventIdleDim) }
-            },
+            powerSafety = { displayPower.powerSafety.assess(config.keepAwake, config.preventIdleDim) },
             freshPowerSafetyRepairCapability = displayPower.powerSafety::repairCapabilityFresh,
             onRepairPowerSafety = displayPower::repairPowerSafety,
             // One-line EFR32 radio status for the Install-tab Radio card; null when this panel has no radio.

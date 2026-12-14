@@ -25,13 +25,13 @@ class PowerSafetyScreenTimeoutSleepTest {
         ScreenOff.SCREEN_TIMEOUT, nap = {}, displacedTimeout = displaced, touchCount = { 0L },
     )
 
-    /** PowerSafetyController.observe needs a real Context; its inputs and substitution rule are shared here. */
+    /** PowerSafetyController.observe needs a real Context; the screen's configured sleep settings are its timeout inputs. */
     private fun observed() = PowerSafetyObservation(
         keepAwakeConfigured = true, wakeLockHeld = true, wifiLockRequired = false, wifiLockHeld = true,
         preventIdleDimConfigured = true,
-        screenOffTimeoutMs = configuredDuringSleep(screen.heldSleepRecord()?.displacedMs ?: -1, power.screenOffTimeoutMs()),
+        screenOffTimeoutMs = screen.configuredSleepSettings().screenOffTimeoutMs,
         interactive = power.isInteractive(), pluggedMask = 1,
-        stayOnWhilePluggedIn = configuredDuringSleep(screen.heldSleepRecord()?.displacedStayOnMask ?: -1, power.stayOnWhilePluggedInMask()),
+        stayOnWhilePluggedIn = screen.configuredSleepSettings().stayOnWhilePluggedIn,
         deviceIdleMode = false, ignoringBatteryOptimizations = false,
         screenOffMechanism = "screen_timeout",
         screenOffSelected = screen.routeSelection().selected?.name?.lowercase(),
