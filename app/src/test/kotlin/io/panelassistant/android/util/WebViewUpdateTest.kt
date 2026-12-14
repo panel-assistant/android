@@ -1441,7 +1441,7 @@ class WebViewUpdateTest {
         val abiReply = wrongAbi.owner(this).install("tpa10-abi", wrongAbi.spec.apkSha256)
         assertEquals(200, abiReply.status)
         assertFalse(abiReply.body.getBoolean("accepted"))
-        assertEquals("unsupported_abi", abiReply.body.getString("reason"))
+        assertEquals("unsupported_abi", abiReply.body.optString("reason"))
         assertEquals(0, wrongAbi.downloads)
         assertEquals(0, wrongAbi.submissions)
 
@@ -1453,7 +1453,7 @@ class WebViewUpdateTest {
         val pkgReply = wrongPkg.owner(this).install("tpa10-pkg", wrongPkg.spec.apkSha256)
         assertEquals(200, pkgReply.status)
         assertFalse(pkgReply.body.getBoolean("accepted"))
-        assertEquals("different_provider", pkgReply.body.getString("reason"))
+        assertEquals("different_provider", pkgReply.body.optString("reason"))
         assertEquals(0, wrongPkg.downloads)
         assertEquals(0, wrongPkg.submissions)
 
@@ -1489,14 +1489,16 @@ class WebViewUpdateTest {
         val reply = fixture.owner(this).install("s9e-32bit", fixture.spec.apkSha256)
         assertEquals(200, reply.status)
         assertFalse(reply.body.getBoolean("accepted"))
-        assertEquals("unsupported_abi", reply.body.getString("reason"))
+        assertEquals("unsupported_abi", reply.body.optString("reason"))
         assertEquals(0, fixture.downloads)
         assertEquals(0, fixture.submissions)
 
         // Even without a profile policy, a 64-bit Android device refuses a 32-bit-only WebView APK.
         fixture.policy = WebViewPolicy.EMPTY
         val noPolicyReply = fixture.owner(this).install("s9e-32bit-nopolicy", fixture.spec.apkSha256)
-        assertEquals("unsupported_abi", noPolicyReply.body.getString("reason"))
+        assertEquals(200, noPolicyReply.status)
+        assertFalse(noPolicyReply.body.getBoolean("accepted"))
+        assertEquals("unsupported_abi", noPolicyReply.body.optString("reason"))
         assertEquals(0, fixture.downloads)
         assertEquals(0, fixture.submissions)
     }
@@ -1520,7 +1522,9 @@ class WebViewUpdateTest {
             )
             overCap.observed = overCap.observed.copy(profileId = label, sdk = 27, abis = deviceAbis)
             val refused = overCap.owner(this).install("cap-over-$label", overCap.spec.apkSha256)
-            assertEquals("$label must refuse >138", "unsupported_sdk", refused.body.getString("reason"))
+            assertEquals("$label must refuse >138", 200, refused.status)
+            assertFalse("$label must not accept >138", refused.body.getBoolean("accepted"))
+            assertEquals("$label must refuse >138", "unsupported_sdk", refused.body.optString("reason"))
             assertEquals(0, overCap.downloads)
             assertEquals(0, overCap.submissions)
 

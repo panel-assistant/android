@@ -69,7 +69,7 @@ class WebViewRoutesTest {
             assertEquals(HttpStatusCode.OK, reply.status)
             val body = JSONObject(reply.bodyAsText())
             assertFalse(body.getBoolean("accepted"))
-            assertEquals("unsupported_abi", body.getString("reason"))
+            assertEquals("unsupported_abi", body.optString("reason"))
             assertNull(io.receipt)
             assertEquals(0, io.installs)
         } finally { scope.cancel() }
