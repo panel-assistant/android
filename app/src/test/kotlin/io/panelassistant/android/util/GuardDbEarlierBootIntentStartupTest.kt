@@ -111,6 +111,12 @@ class GuardDbEarlierBootIntentStartupTest {
                 intent, Proof.NONE, null, empty, "ordinary", 1),
             Row("same-boot INTENT, helper EMPTY (control)",
                 intent.copy(bootNonce = thisBoot), Proof.DURABLE, thisBoot, empty, "ordinary", 1),
+            Row("same-boot INTENT, earlier release's proof write cut after 64 bytes, helper EMPTY",
+                intent.copy(bootNonce = thisBoot), Proof.LEGACY_SHORT_WRITE, thisBoot, empty, "ordinary", 1),
+            Row("same-boot INTENT, earlier release's proof write cut before any bytes, helper EMPTY",
+                intent.copy(bootNonce = thisBoot), Proof.LEGACY_EMPTY, thisBoot, empty, "ordinary", 1),
+            Row("same-boot INTENT, readable proof for another session, helper EMPTY",
+                intent.copy(bootNonce = thisBoot), Proof.OTHER_SESSION, thisBoot, empty, "maintenance", 1),
             Row("earlier-boot INTENT, helper unreachable", intent, Proof.DURABLE, thisBoot, unreachable, "maintenance", 1),
             Row("earlier-boot BASELINE_READY stays bound to its boot",
                 baseline, Proof.DURABLE, thisBoot, empty, "maintenance", 0),
@@ -120,7 +126,7 @@ class GuardDbEarlierBootIntentStartupTest {
         rows.forEachIndexed { index, row -> runRow(temporary.newFolder("row-$index"), row) }
     }
 
-    @Test fun `an earlier-boot INTENT whose proof write was killed mid-write hands over to an ordinary process`() {
+    @Test fun `an INTENT whose proof write was killed mid-write hands over to an ordinary process`() {
         val empty = GuardDbMaintenanceClient.StatusProbe.Valid(
             GuardDbMaintenanceProtocol.parseStatus("OK GUARDSTATUS 0 EMPTY NONE NONE NONE NONE 0 0 0 NONE NONE 0 0")!!,
         )
@@ -128,6 +134,11 @@ class GuardDbEarlierBootIntentStartupTest {
             temporary.newFolder("cut-proof"),
             Row("earlier-boot INTENT, proof publisher killed after a short write, helper EMPTY",
                 intent, Proof.CUT_SHORT_WRITE, thisBoot, empty, "ordinary", 1),
+        )
+        runRow(
+            temporary.newFolder("cut-proof-same-boot"),
+            Row("same-boot INTENT, proof publisher killed after a short write, helper EMPTY",
+                intent.copy(bootNonce = thisBoot), Proof.CUT_SHORT_WRITE, thisBoot, empty, "ordinary", 1),
         )
     }
 
