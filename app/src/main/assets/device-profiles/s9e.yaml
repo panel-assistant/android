@@ -1,6 +1,6 @@
 schema: 2
 id: s9e
-version: 2.2.0
+version: 2.3.0
 display_name: Smatek S9E
 soc_class: rk3566
 soc:
@@ -26,7 +26,8 @@ metadata:
     - Relays, button LEDs and normal-app su access are reported working by an owner on S9_Android_1.1.0; the 1.0.2 st_relay path is unverified on live hardware.
     - The WebView replacement is unverified on live hardware.
 requires:
-  min_core_version: 0.9.5-rc1
+  # smatek_show_navigationbar match fact requires 1.0.0+ (debug reports 1.0.0).
+  min_core_version: 1.0.0
   drivers:
     - access.android-su
     - input.evdev
@@ -59,12 +60,25 @@ match:
           op: equals
           values:
             - s9
+    # S9E images report generic Rockchip board identifiers; match on S9_Android_* firmware and
+    # Smatek's persist.smatek.show.navigationbar property rather than the generic board name.
+    - priority: 935
+      all:
+        - field: product_version
+          op: starts_with
+          values:
+            - s9_android_
+        - field: smatek_show_navigationbar
+          op: equals
+          values:
+            - "true"
+            - "false"
     - priority: 930
       all:
         - field: product_version
           op: starts_with
           values:
-            - s9
+            - s9_android_
 platform:
   # Normal-app su access is reported working by an owner on S9_Android_1.1.0.
   su_form: android
@@ -83,6 +97,8 @@ hardware:
   relay_base: /sys/class/strelay
   relay_base_fallbacks:
     - /sys/class/st_relay
+  # Four physical F1-F4 button LEDs at /sys/class/gpio/gpio147..150. The Rockchip init.rk30board.rc
+  # /sys/class/leds/{net-green,net-red,led_r,led_g} status nodes are unverified on physical hardware.
   button_led_gpio_base: 147
 sensors:
   proximity_gpio: 18

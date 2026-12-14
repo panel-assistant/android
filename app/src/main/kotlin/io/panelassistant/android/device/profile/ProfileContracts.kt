@@ -740,6 +740,8 @@ data class DeviceFacts(
     val lineageDevice: String = "",
     /** `ro.product.system.device`: Android 10+ system-partition device codename. */
     val systemDevice: String = "",
+    /** `persist.smatek.show.navigationbar`: separates Smatek panels from generic Rockchip boards. */
+    val smatekShowNavigationBar: String = "",
 ) {
     fun normalized(): DeviceFacts = DeviceFacts(
         model = model.lowercase(),
@@ -748,6 +750,7 @@ data class DeviceFacts(
         buildDisplay = buildDisplay.lowercase(),
         lineageDevice = lineageDevice.lowercase(),
         systemDevice = systemDevice.lowercase(),
+        smatekShowNavigationBar = smatekShowNavigationBar.lowercase(),
     )
 }
 
