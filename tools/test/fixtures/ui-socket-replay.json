@@ -394,7 +394,7 @@
      "group": "Behaviour",
      "labelKey": "settings.kiosk_lock.label",
      "helpKey": "settings.kiosk_lock.help",
-     "label": "Lock Android to dashboard (experimental)",
+     "label": "Lock Android to dashboard",
      "labelLanguage": "en",
      "help": "Root-only casual-use lock. Hides Android system bars and returns to the selected dashboard within about 3 seconds when another app or Recents opens. It does not hide Home Assistant navigation.\n\nRelease it:\n\n- here, or from Home Assistant\n- through adb\n- with 7 rapid top-left taps\n- during the 60-second unlocked window after reboot",
      "helpLanguage": "en",

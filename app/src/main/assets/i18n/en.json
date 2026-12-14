@@ -1802,18 +1802,6 @@
       "softMaxChars": 24,
       "hardMaxChars": 40
     },
-    "configure.badge.preview": {
-      "text": "preview",
-      "sourceHash": "5975cf1bba432391c94667f5886225f69377c0aa8b9fa21fddfb21c89bcf9092",
-      "surface": "configure",
-      "context": "Voice card maturity badge: an early preview of the feature.",
-      "risk": "ordinary",
-      "siblings": [],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 24,
-      "hardMaxChars": 40
-    },
     "configure.brightness.chart_label": {
       "text": "24-hour ambient-light pattern: the three most recent days drawn individually, with the rest of the week shown as a shaded minimum-to-maximum range",
       "sourceHash": "de769cd44d5e548e3985585296f2a48b20eba114b6696b24fb84400fbb5b2579",
@@ -4370,18 +4358,6 @@
       "frozen": [],
       "softMaxChars": 162,
       "hardMaxChars": 243
-    },
-    "configure.proximity.experimental": {
-      "text": "experimental",
-      "sourceHash": "748be63c87c9fad252fbd0a2e16d0bdd446d2f7acb456b820ed417e9b1f451df",
-      "surface": "configure",
-      "context": "Configure proximity-learning card; preserve safety meaning, gesture state, and named placeholders; render as text, not HTML.",
-      "risk": "ordinary",
-      "siblings": [],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 24,
-      "hardMaxChars": 36
     },
     "configure.proximity.health.clock_regression": {
       "text": "clock error",
@@ -15026,21 +15002,6 @@
       "surface": "entities",
       "text": "Update in progress…"
     },
-    "entities.disabled.badge": {
-      "context": "PaneldServer.entitiesBody: visible Entities page copy.",
-      "frozen": [],
-      "hardMaxChars": 48,
-      "placeholders": [],
-      "risk": "ordinary",
-      "siblings": [
-        "entities.disabled.body",
-        "entities.disabled.title"
-      ],
-      "softMaxChars": 24,
-      "sourceHash": "748be63c87c9fad252fbd0a2e16d0bdd446d2f7acb456b820ed417e9b1f451df",
-      "surface": "entities",
-      "text": "experimental"
-    },
     "entities.disabled.body": {
       "context": "PaneldServer.entitiesBody: visible Entities page copy.",
       "frozen": [],
@@ -15052,7 +15013,6 @@
       ],
       "risk": "ordinary",
       "siblings": [
-        "entities.disabled.badge",
         "entities.disabled.title"
       ],
       "softMaxChars": 120,
@@ -15067,7 +15027,6 @@
       "placeholders": [],
       "risk": "ordinary",
       "siblings": [
-        "entities.disabled.badge",
         "entities.disabled.body"
       ],
       "softMaxChars": 27,
@@ -20346,18 +20305,6 @@
       "softMaxChars": 92,
       "hardMaxChars": 184
     },
-    "install.display.badge.experimental": {
-      "text": "experimental",
-      "sourceHash": "748be63c87c9fad252fbd0a2e16d0bdd446d2f7acb456b820ed417e9b1f451df",
-      "surface": "install",
-      "context": "Static panel administration interface copy.",
-      "risk": "ordinary",
-      "siblings": [],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 24,
-      "hardMaxChars": 48
-    },
     "install.display.default_scale": {
       "text": "default 1.0",
       "sourceHash": "0c38c1867edacb328ec3f26ead7251ce282076b4533f6f4ae5dc503b88bd2d11",
@@ -20371,8 +20318,8 @@
       "hardMaxChars": 44
     },
     "install.display.description": {
-      "text": "Experimental / R&D — the right values aren't dialled in yet; experiment at your own pace. Match a Home Assistant dashboard's size to a desktop browser. Density scales the whole layout (lower dpi = more fits); text size scales WebView text. Panel firmware often ships these mismatched to the physical screen. Applies live, persists across reboot; needs supported privileged panel access.",
-      "sourceHash": "5e97348c3ea77a0f8b232346421555ca377c5c4fc7b4f5dd286e938d87462a9b",
+      "text": "Match a Home Assistant dashboard's size to a desktop browser. Density scales the whole layout (lower dpi = more fits); text size scales WebView text. Panel firmware often ships these mismatched to the physical screen. Applies live, persists across reboot; needs supported privileged panel access.",
+      "sourceHash": "fb8d1b6511f384a1c658fdca81d2aefbe95743ce50dfa3f007fc71827a76824f",
       "surface": "install",
       "context": "Static panel administration interface copy.",
       "risk": "ordinary",
@@ -22362,20 +22309,6 @@
       ],
       "softMaxChars": 158,
       "hardMaxChars": 316
-    },
-    "install.radio.thread_planned": {
-      "text": "Thread NCP flashing is planned (experimental) — not yet available.",
-      "sourceHash": "7891edb2cba374dfaf02489aff727159d6ab084079c75383abaccf4b0cad8192",
-      "surface": "install",
-      "context": "Static panel administration interface copy.",
-      "risk": "ordinary",
-      "siblings": [],
-      "placeholders": [],
-      "frozen": [
-        "Thread NCP"
-      ],
-      "softMaxChars": 132,
-      "hardMaxChars": 264
     },
     "install.radio.title": {
       "text": "Radio firmware",
@@ -33523,7 +33456,7 @@
       "text": "Root-only casual-use lock. Hides Android system bars and returns to the selected dashboard within about 3 seconds when another app or Recents opens. It does not hide Home Assistant navigation.\n\nRelease it:\n\n- here, or from Home Assistant\n- through adb\n- with 7 rapid top-left taps\n- during the 60-second unlocked window after reboot",
       "sourceHash": "a5aea4a70feac20a926a91470d535b063611aec3d0053a9ffeb139dacab4e8f7",
       "surface": "settings",
-      "context": "Configure > Behaviour > Lock Android to dashboard (experimental): supporting help for the kiosk_lock setting.",
+      "context": "Configure > Behaviour > Lock Android to dashboard: supporting help for the kiosk_lock setting.",
       "risk": "ordinary",
       "siblings": [
         "settings.kiosk_lock.label"
@@ -33541,8 +33474,8 @@
       "hardMaxChars": 585
     },
     "settings.kiosk_lock.label": {
-      "text": "Lock Android to dashboard (experimental)",
-      "sourceHash": "d8de0e2c0913e951dbe60ae09b03614c48b5b8a495c69ca0c45fa2798de27c63",
+      "text": "Lock Android to dashboard",
+      "sourceHash": "877477aa46c733a7f8b70c25b1fd6d5e9d2aa0fede3b55aa82fa4911492aeb8d",
       "surface": "settings",
       "context": "Configure > Behaviour: label for the kiosk_lock setting.",
       "risk": "ordinary",

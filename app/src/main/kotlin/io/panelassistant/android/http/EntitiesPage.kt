@@ -11,7 +11,7 @@ internal fun entitiesBody(strings: AppStrings, enabled: Boolean): String = if (!
             "{dashboard}" to "<b>${esc(strings.get("configure.group.dashboard"))}</b>",
         ),
     )
-    """<div class="cards"><div class="card"><h2>${esc(strings.get("entities.disabled.title"))} <small>· ${esc(strings.get("entities.disabled.badge"))}</small></h2>
+    """<div class="cards"><div class="card"><h2>${esc(strings.get("entities.disabled.title"))}</h2>
         <p>$disabled</p></div></div>"""
 } else """
         <div class="cards entity-cards">

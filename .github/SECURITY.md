@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Security fixes ship in the **latest 1.x release** of the Panel Assistant app. Please reproduce on it before reporting.
+Security fixes ship in the **latest 1.x release** of the Panel Assistant app, which the Panel Assistant integration delivers to every panel. Please reproduce on it before reporting.
 
 | Version | Supported |
 | --- | --- |

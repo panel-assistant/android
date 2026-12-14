@@ -174,7 +174,7 @@ function radioAndAudit(s, b) {
   return `<div class="card" id="radiocard" data-layout-key="radio-firmware" style="display:none"><h2>${s.t('install.radio.title')}</h2>
 <table><tr><th>${s.t('install.radio.efr32')}</th><td id="radio-status">…</td></tr>
 <tr><th>${s.t('install.radio.gateway_health')}</th><td id="radio-health">…</td></tr></table>
-<p class="note">${s.t('install.radio.note_prefix')} <a href="${b.href('configure#cfg-zigbee_join')}">${s.t('install.radio.configure_join')}</a>. <span class="muted">${s.t('install.radio.thread_planned')}</span></p></div>
+<p class="note">${s.t('install.radio.note_prefix')} <a href="${b.href('configure#cfg-zigbee_join')}">${s.t('install.radio.configure_join')}</a>.</p></div>
 <div class="card" data-layout-key="health-audit"><h2>${s.t('install.audit.title')}</h2>
 <p class="note">${s.t('install.audit.description')}</p>
 <button class="pbtn" onclick="healthAudit(this)">${s.t('install.audit.run')}</button>
@@ -239,8 +239,7 @@ function handBackHome(){}</script></div>`;
 }
 
 function displayCard(s, b) {
-  const badge = `<span class="pill">${s.t('install.display.badge.experimental')}</span>`;
-  return `<div class="card" id="cfg-display" data-layout-key="display-sizing">${b.cardTitle(s.t('install.display.title'), badge)}
+  return `<div class="card" id="cfg-display" data-layout-key="display-sizing">${b.cardTitle(s.t('install.display.title'))}
 <p class="note">${s.t('install.display.description')}</p>
 <form method="post" action="${b.href('api/v1/display/density')}" class="" style="display:flex;flex-direction:column;gap:10px">
  <label style="display:flex;flex-direction:row;justify-content:space-between;align-items:center;gap:12px">

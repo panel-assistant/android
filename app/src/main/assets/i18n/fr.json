@@ -653,11 +653,6 @@
       "sourceHash": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
       "state": "machine-cross-checked"
     },
-    "configure.badge.preview": {
-      "text": "Version préliminaire",
-      "sourceHash": "5975cf1bba432391c94667f5886225f69377c0aa8b9fa21fddfb21c89bcf9092",
-      "state": "machine-cross-checked"
-    },
     "configure.brightness.chart_label": {
       "text": "Profil de lumière ambiante sur 24 heures : les trois derniers jours sont tracés séparément, le reste de la semaine apparaît sous forme de plage minimale-maximale ombrée",
       "sourceHash": "de769cd44d5e548e3985585296f2a48b20eba114b6696b24fb84400fbb5b2579",
@@ -1491,11 +1486,6 @@
     "configure.proximity.evidence_level": {
       "text": "Mode observé : {mode} · gestes acceptés {seen}/{required} · niveau actuel {level}%",
       "sourceHash": "bab0085f5995d31af3019e1a5546e1884ec41a8e3ed5b8a8707ea9e387fd9cfd",
-      "state": "machine-cross-checked"
-    },
-    "configure.proximity.experimental": {
-      "text": "expérimental",
-      "sourceHash": "748be63c87c9fad252fbd0a2e16d0bdd446d2f7acb456b820ed417e9b1f451df",
       "state": "machine-cross-checked"
     },
     "configure.proximity.health.clock_regression": {
@@ -5168,11 +5158,6 @@
       "sourceHash": "58769b33f63d08cf2a59046b70027dd48b6fcc7656e24eefa248d49dd5fb1553",
       "state": "machine-cross-checked"
     },
-    "entities.disabled.badge": {
-      "text": "expérimental",
-      "sourceHash": "748be63c87c9fad252fbd0a2e16d0bdd446d2f7acb456b820ed417e9b1f451df",
-      "state": "machine-cross-checked"
-    },
     "entities.disabled.body": {
       "text": "Activez {setting} dans {configure} → {dashboard} lorsque vous utilisez le moteur de rendu intégré.",
       "sourceHash": "8d35d3cde0d347fb97487543bfb8c0c20af1c59d78b670b8f92381860aacdb71",
@@ -6873,19 +6858,14 @@
       "state": "machine-cross-checked",
       "text": "Modifier durablement la densité d’affichage ou la taille du texte"
     },
-    "install.display.badge.experimental": {
-      "sourceHash": "748be63c87c9fad252fbd0a2e16d0bdd446d2f7acb456b820ed417e9b1f451df",
-      "state": "machine-cross-checked",
-      "text": "expérimental"
-    },
     "install.display.default_scale": {
       "sourceHash": "0c38c1867edacb328ec3f26ead7251ce282076b4533f6f4ae5dc503b88bd2d11",
       "state": "machine-cross-checked",
       "text": "valeur par défaut : 1,0"
     },
     "install.display.description": {
-      "text": "Expérimental / R&D — les valeurs idéales ne sont pas encore établies ; expérimentez à votre rythme. Adaptez la taille d’un tableau de bord Home Assistant à celle d’un navigateur de bureau. La densité redimensionne toute la mise en page (moins de dpi = davantage de contenu) ; la taille du texte redimensionne le texte de WebView. Les micrologiciels des panneaux fournissent souvent des réglages inadaptés à l’écran physique. Les changements s’appliquent immédiatement et persistent après le redémarrage ; un accès privilégié pris en charge au panneau est nécessaire.",
-      "sourceHash": "5e97348c3ea77a0f8b232346421555ca377c5c4fc7b4f5dd286e938d87462a9b",
+      "text": "Adaptez la taille d’un tableau de bord Home Assistant à celle d’un navigateur de bureau. La densité redimensionne toute la mise en page (moins de dpi = davantage de contenu) ; la taille du texte redimensionne le texte de WebView. Les micrologiciels des panneaux fournissent souvent des réglages inadaptés à l’écran physique. Les changements s’appliquent immédiatement et persistent après le redémarrage ; un accès privilégié pris en charge au panneau est nécessaire.",
+      "sourceHash": "fb8d1b6511f384a1c658fdca81d2aefbe95743ce50dfa3f007fc71827a76824f",
       "state": "machine-cross-checked"
     },
     "install.display.firmware_default": {
@@ -7622,11 +7602,6 @@
       "sourceHash": "9826954ce0ab47870f4e5026c43631c629d449185c859ca06e12bdab31d2b929",
       "state": "machine-cross-checked",
       "text": "Passerelle Zigbee sur la puce Silicon Labs EFR32 de ce panneau. Activez ou retentez l’association depuis"
-    },
-    "install.radio.thread_planned": {
-      "sourceHash": "7891edb2cba374dfaf02489aff727159d6ab084079c75383abaccf4b0cad8192",
-      "state": "machine-cross-checked",
-      "text": "Le flashage de Thread NCP est prévu (fonction expérimentale), mais n’est pas encore disponible."
     },
     "install.radio.title": {
       "sourceHash": "6117cf43d34093b4f6a3d4a7a6f1a085790200d929b26deb6da34afc5060b20a",
@@ -10964,9 +10939,9 @@
       "state": "machine-cross-checked"
     },
     "settings.kiosk_lock.label": {
-      "sourceHash": "d8de0e2c0913e951dbe60ae09b03614c48b5b8a495c69ca0c45fa2798de27c63",
+      "sourceHash": "877477aa46c733a7f8b70c25b1fd6d5e9d2aa0fede3b55aa82fa4911492aeb8d",
       "state": "machine-cross-checked",
-      "text": "Verrouiller Android sur le tableau de bord (expérimental)"
+      "text": "Verrouiller Android sur le tableau de bord"
     },
     "settings.kiosk_lock.summary": {
       "text": "Root uniquement. Ramène le tableau de bord si une autre appli s’ouvre.",

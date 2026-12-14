@@ -633,11 +633,6 @@
    "sourceHash": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
    "state": "machine-cross-checked"
   },
-  "configure.badge.preview": {
-   "text": "Wersja zapoznawcza",
-   "sourceHash": "5975cf1bba432391c94667f5886225f69377c0aa8b9fa21fddfb21c89bcf9092",
-   "state": "machine-cross-checked"
-  },
   "configure.brightness.chart_label": {
    "text": "24-godzinny wykres oświetlenia otoczenia: trzy ostatnie dni przedstawione osobno, a reszta tygodnia pokazana jako zacieniony zakres od minimum do maksimum",
    "sourceHash": "de769cd44d5e548e3985585296f2a48b20eba114b6696b24fb84400fbb5b2579",
@@ -1291,11 +1286,6 @@
   "configure.proximity.evidence_level": {
    "text": "Zaobserwowany tryb: {mode} · zaakceptowane machnięcia {seen}/{required} · bieżący poziom {level}%",
    "sourceHash": "bab0085f5995d31af3019e1a5546e1884ec41a8e3ed5b8a8707ea9e387fd9cfd",
-   "state": "machine-cross-checked"
-  },
-  "configure.proximity.experimental": {
-   "text": "eksperymentalne",
-   "sourceHash": "748be63c87c9fad252fbd0a2e16d0bdd446d2f7acb456b820ed417e9b1f451df",
    "state": "machine-cross-checked"
   },
   "configure.proximity.health.clock_regression": {
@@ -4746,11 +4736,6 @@
   "entities.control.update_in_progress": {
    "text": "Trwa aktualizacja…",
    "sourceHash": "58769b33f63d08cf2a59046b70027dd48b6fcc7656e24eefa248d49dd5fb1553",
-   "state": "machine-cross-checked"
-  },
-  "entities.disabled.badge": {
-   "text": "eksperymentalne",
-   "sourceHash": "748be63c87c9fad252fbd0a2e16d0bdd446d2f7acb456b820ed417e9b1f451df",
    "state": "machine-cross-checked"
   },
   "entities.disabled.body": {
@@ -9739,8 +9724,8 @@
    "state": "machine-cross-checked"
   },
   "settings.kiosk_lock.label": {
-   "text": "Zablokuj Android na pulpicie (eksperymentalne)",
-   "sourceHash": "d8de0e2c0913e951dbe60ae09b03614c48b5b8a495c69ca0c45fa2798de27c63",
+   "text": "Zablokuj Android na pulpicie",
+   "sourceHash": "877477aa46c733a7f8b70c25b1fd6d5e9d2aa0fede3b55aa82fa4911492aeb8d",
    "state": "machine-cross-checked"
   },
   "settings.kiosk_lock.summary": {
@@ -11718,19 +11703,14 @@
    "sourceHash": "815c1f48a68f28f90917791a55c702e08b9b4acf37701d75caaa925a6a29ae73",
    "state": "machine-cross-checked"
   },
-  "install.display.badge.experimental": {
-   "text": "eksperymentalne",
-   "sourceHash": "748be63c87c9fad252fbd0a2e16d0bdd446d2f7acb456b820ed417e9b1f451df",
-   "state": "machine-cross-checked"
-  },
   "install.display.default_scale": {
    "text": "domyślnie 1.0",
    "sourceHash": "0c38c1867edacb328ec3f26ead7251ce282076b4533f6f4ae5dc503b88bd2d11",
    "state": "machine-cross-checked"
   },
   "install.display.description": {
-   "text": "Eksperymentalne / badania i rozwój — właściwe wartości nie są jeszcze dopracowane; eksperymentuj we własnym tempie. Dopasuj rozmiar pulpitu Home Assistant do przeglądarki na komputerze stacjonarnym. Gęstość skaluje cały układ (niższe dpi = więcej się mieści); rozmiar tekstu skaluje tekst WebView. Oprogramowanie układowe panelu często ma te wartości niedopasowane do fizycznego ekranu. Działa od razu i utrzymuje się po ponownym uruchomieniu; wymaga obsługiwanego uprzywilejowanego dostępu do panelu.",
-   "sourceHash": "5e97348c3ea77a0f8b232346421555ca377c5c4fc7b4f5dd286e938d87462a9b",
+   "text": "Dopasuj rozmiar pulpitu Home Assistant do przeglądarki na komputerze stacjonarnym. Gęstość skaluje cały układ (niższe dpi = więcej się mieści); rozmiar tekstu skaluje tekst WebView. Oprogramowanie układowe panelu często ma te wartości niedopasowane do fizycznego ekranu. Działa od razu i utrzymuje się po ponownym uruchomieniu; wymaga obsługiwanego uprzywilejowanego dostępu do panelu.",
+   "sourceHash": "fb8d1b6511f384a1c658fdca81d2aefbe95743ce50dfa3f007fc71827a76824f",
    "state": "machine-cross-checked"
   },
   "install.display.firmware_default": {
@@ -11841,11 +11821,6 @@
   "install.radio.note_prefix": {
    "text": "Brama Zigbee na układzie Silicon Labs EFR32 tego panelu. Włącz dołączanie lub ponów je w",
    "sourceHash": "9826954ce0ab47870f4e5026c43631c629d449185c859ca06e12bdab31d2b929",
-   "state": "machine-cross-checked"
-  },
-  "install.radio.thread_planned": {
-   "text": "Wgrywanie Thread NCP jest planowane (eksperymentalne) — jeszcze niedostępne.",
-   "sourceHash": "7891edb2cba374dfaf02489aff727159d6ab084079c75383abaccf4b0cad8192",
    "state": "machine-cross-checked"
   },
   "install.radio.title": {
