@@ -13,6 +13,7 @@ import io.panelassistant.android.util.BundledHelperShellFixtures.withFreshFiles
 import io.panelassistant.android.util.BundledHelperShellFixtures.writeExecutable
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -496,11 +497,81 @@ class BundledHelperFreshInstallTest {
         }
     }
 
-    @Test fun `the helper reclaims an abandoned lock at the same age as the app`() {
+    @Test fun `two reclaims of one abandoned lock never both own it`() {
+        withFreshFiles { fixture ->
+            val lock = File(fixture.root, "dev/.hapaneld-helper-transaction.lock").apply { mkdirs() }
+            assertTrue(lock.setLastModified(System.currentTimeMillis() - (HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS + 10) * 1_000L))
+            // The install pauses inside its reclaim, after it has judged the lock abandoned (date is read last).
+            val bin = File(fixture.root, "pause-bin").apply { mkdirs() }
+            val waiting = File(fixture.root, "install-waiting")
+            val go = File(fixture.root, "install-go")
+            writeExecutable(File(bin, "date"), """
+                #!/bin/sh
+                : > '${waiting.absolutePath}'
+                while [ ! -e '${go.absolutePath}' ]; do sleep 0.05; done
+                exec ${'$'}(command -v -p date) "${'$'}@"
+            """.trimIndent() + "\n", 700)
+            val install = ProcessBuilder("bash", "-c", bundledFreshHelperInstallCommand(
+                sha256(fixture.stage), stagedBuild, filesystemRoot = fixture.root.absolutePath, polls = 1,
+            )).redirectErrorStream(true).apply {
+                environment()["PATH"] = "${bin.absolutePath}:${System.getenv("PATH")}"
+            }.start()
+            // A second writer reclaims the same lock and keeps it while the install is paused.
+            val acquired = File(fixture.root, "other-acquired")
+            val other = ProcessBuilder("bash", "-c", "lock='${lock.absolutePath}'\n" +
+                helperTransactionLockAcquireShell() + "\n: > '${acquired.absolutePath}'\nsleep 30")
+                .redirectErrorStream(true).start()
+            try {
+                val deadline = System.currentTimeMillis() + 20_000
+                while (!waiting.exists() && System.currentTimeMillis() < deadline) Thread.sleep(20)
+                assertTrue("the install never reached its reclaim", waiting.exists())
+                while (!acquired.exists() && other.isAlive && System.currentTimeMillis() < deadline) Thread.sleep(20)
+                assertTrue(go.createNewFile())
+                assertTrue("the install did not end", install.waitFor(30, TimeUnit.SECONDS))
+                val otherOwns = acquired.exists()
+                // Exactly one owner: the other writer was refused while the install's reclaim was in progress.
+                assertFalse("both writers took the lock", otherOwns && install.exitValue() == 0)
+                assertFalse(otherOwns)
+                assertEquals(0, install.exitValue())
+                assertEquals(fixture.candidateBytes, fixture.live.readText())
+            } finally {
+                install.destroyForcibly().waitFor(10, TimeUnit.SECONDS)
+                other.destroyForcibly().waitFor(10, TimeUnit.SECONDS)
+            }
+        }
+    }
+
+    @Test fun `an empty lock is reclaimed only once whole seconds prove the bound has passed`() {
+        val bound = HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS
+        listOf(
+            // stat reads whole seconds: a lock 119.1 s old reads 120 s, so 120 must still refuse.
+            Triple("120 whole seconds (119.1 s real)", bound, 75),
+            Triple("121 whole seconds (120.1 s real)", bound + 1, 0),
+        ).forEach { (name, wholeSeconds, exit) ->
+            withFreshFiles { fixture ->
+                val now = 2_000_000_000L
+                val lock = File(fixture.root, "dev/.hapaneld-helper-transaction.lock").apply { mkdirs() }
+                assertTrue(name, lock.setLastModified((now - wholeSeconds) * 1_000L + 900))
+                val bin = File(fixture.root, "clock-bin").apply { mkdirs() }
+                writeExecutable(File(bin, "date"), "#!/bin/sh\necho $now\n", 700)
+                assertEquals(name, exit, runTakeoverCommand(
+                    bundledFreshHelperInstallCommand(
+                        sha256(fixture.stage), stagedBuild, filesystemRoot = fixture.root.absolutePath, polls = 1,
+                    ),
+                    mapOf("PATH" to "${bin.absolutePath}:${System.getenv("PATH")}"),
+                ))
+            }
+        }
+    }
+
+    @Test fun `the helper reclaims an abandoned lock at the same age and under the same reclaim lock as the app`() {
         val header = listOf(File("../helper/src/guard_maintenance_internal.h"), File("helper/src/guard_maintenance_internal.h"))
             .first { it.isFile }.readText()
         val native = Regex("""#define HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS (\d+)""").find(header)!!.groupValues[1]
         assertEquals(HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS, native.toLong())
+        // Both serialise reclaims on the same file next to the lock.
+        assertTrue(header.contains("#define HELPER_TRANSACTION_LOCK_RECLAIM HELPER_TRANSACTION_LOCK_NAME \".reclaim\""))
+        assertTrue(helperTransactionLockAcquireShell().contains("9>\"\$lock.reclaim\""))
     }
 
     @Test fun `a writer killed between taking the lock and recording its pid blocks retries only until the bound`() {
