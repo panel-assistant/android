@@ -45,8 +45,9 @@ args = {
     'ARM': h, 'BEAT': h, 'RECOVER': h, 'RENEW': h, 'SHELL': '100 3',
     'PA_REPAIR': '1 0', 'PA_HOME': '1 repair', 'PA_VENDOR': 'setup', 'PA_RESTORE': 'vendor',
     'PA_OBSERVE': 'move', 'PA_HANDBACK': 'component com.example.home/.Home',
+    'EZSPPROBE': '115200_XON', 'EZSPSTART': '115200_XON',
 }
-noargs = set('COMPANIONSTATUS ZIGBEECONTAIN OFF LEDPROBE BLPOWER BLREAD SCREENCAP LOGCATCAPS LOGCAT COMPANIONCAPS BUILDID GUARDCAPS GUARDSELF GUARDSTATUS INPUTV2 INPUTV3 WATCHRESET SUBSCRIBE GPIOV1 GPIORESET GPIOSUBSCRIBE REBOOT ZIGBEESTATE ZIGBEEHEALTH ZIGBEEROLE WIFISTATUS ADBSTATE PERFDUMP CHT8305 VI530X VERSION PING CDPSTATE ADBRECOVERYENSURE STATUS PA_IDENTITY PA_ADMIN'.split())
+noargs = set('COMPANIONSTATUS ZIGBEECONTAIN OFF LEDPROBE BLPOWER BLREAD SCREENCAP LOGCATCAPS LOGCAT COMPANIONCAPS BUILDID GUARDCAPS GUARDSELF GUARDSTATUS INPUTV2 INPUTV3 WATCHRESET SUBSCRIBE GPIOV1 GPIORESET GPIOSUBSCRIBE REBOOT ZIGBEESTATE ZIGBEEHEALTH ZIGBEEROLE WIFISTATUS ADBSTATE PERFDUMP CHT8305 VI530X VERSION PING CDPSTATE ADBRECOVERYENSURE STATUS PA_IDENTITY PA_ADMIN EZSPJOIN EZSPSTOP EZSPSTATUS'.split())
 assert set(verbs) == set(args) | noargs, 'Add a reviewed argument seed/no-argument declaration for new verbs'
 
 def put(name, value):
@@ -72,6 +73,8 @@ variants = {
     'PA_HANDBACK': ['vendor', 'component com.example.' + 'a' * 140 + '/.Home', 'component com.example/a/b',
                     'component com.example.home/.Home extra', 'component android/.Resolver',
                     'component com.android.systemui/.Home', 'other com.example.home/.Home'],
+    'EZSPPROBE': ['115200_RTS', '57600_XON', 'AUTO', '/dev/ttyS5', '115200_XON extra'],
+    'EZSPSTART': ['115200_RTS', '57600_XON', 'AUTO', '/dev/ttyS5', 'AUTO extra'],
 }
 summary = ['verb\tseed_count\tclasses']
 for verb in verbs:

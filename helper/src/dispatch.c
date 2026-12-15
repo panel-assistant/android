@@ -19,6 +19,7 @@
 #include "version.h"
 #include "logcat.h"
 #include "zigbee.h"
+#include "ezsp.h"
 #include "wifi.h"
 #include "adb_state.h"
 #include "adb_recovery.h"
