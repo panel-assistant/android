@@ -60,19 +60,53 @@ internal class UnknownEntityReadRefresh(
     private val debounceMs: Long,
     private val capacity: Int,
 ) {
+    // All calls run under the learner's mutation lock, including the handoff to syncNow.
     private val lookedFor = LinkedHashMap<String, Long>()
+    private val pending = mutableSetOf<String>()
+    private var target: EntityTelemetryTarget? = null
+    private var scheduled = false
     private var lastSyncAt: Long? = null
 
-    /** The wait before the sync these reads need, or null when each id was looked for within [recheckMs]. */
-    @Synchronized fun admit(ids: Collection<String>, now: Long): Long? {
-        val fresh = ids.filter { id -> lookedFor[id]?.let { now - it >= recheckMs } ?: true }
-        if (fresh.isEmpty()) return null
-        for (id in fresh) { lookedFor.remove(id); lookedFor[id] = now }
-        while (lookedFor.size > capacity) lookedFor.remove(lookedFor.keys.first())
+    fun admit(read: EntityTelemetryTarget, current: EntityTelemetryTarget?, ids: Set<String>, now: Long): Long? {
+        if (read != current) return null
+        if (target != read) {
+            target = read
+            lookedFor.clear()
+            pending.clear()
+            scheduled = false
+        }
+        var fresh = false
+        for (id in ids) {
+            if (lookedFor[id]?.let { now - it < recheckMs } == true) continue
+            fresh = true
+            lookedFor.remove(id)
+            lookedFor[id] = now
+            pending.add(id)
+            if (lookedFor.size > capacity) {
+                val oldest = lookedFor.keys.first()
+                lookedFor.remove(oldest)
+                pending.remove(oldest)
+            }
+        }
+        if (!fresh || scheduled) return null
+        scheduled = true
         return maxOf(debounceMs, (lastSyncAt ?: Long.MIN_VALUE / 2) + spacingMs - now)
     }
 
-    @Synchronized fun started(now: Long) { lastSyncAt = now }
+    fun start(read: EntityTelemetryTarget, current: EntityTelemetryTarget?, now: Long): Boolean {
+        if (!scheduled || read != target || read != current) return false
+        scheduled = false
+        lastSyncAt = now
+        return true
+    }
+
+    fun confirmed(scan: EntityTelemetryTarget, catalog: Set<String>, scanStartedAt: Long): Map<String, Long> {
+        if (scan != target) return emptyMap()
+        val votes = pending.filter { it in catalog }.associateWith { 1L }
+        // A scan that fetched states before the read cannot disprove it. Keep it for the queued rerun.
+        pending.removeAll { it in votes || lookedFor.getValue(it) < scanStartedAt }
+        return votes
+    }
 }
 
 /** Why the renderer is held, for the status surface and the person reading it off-panel. */

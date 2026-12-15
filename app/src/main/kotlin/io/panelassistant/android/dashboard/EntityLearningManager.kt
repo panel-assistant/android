@@ -419,10 +419,10 @@ class EntityLearningManager(
         // Lifecycle forensics: this sync has died silently twice on hardware (no scan, no commit, no
         // log). Every launch and outcome names itself, at INFO, so the next death is attributable.
         Log.i(TAG, "entity catalog sync launched ($reason)")
-        syncJob = scope.launch {
+        val job = scope.launch {
             syncMutex.withLock {
                 val fallbackInstance = instance(); val fallbackPath = dashboardPath()
-                runCatching { withEntityLearningDeadline(SYNC_TIMEOUT_MS) { synchronize() } }
+                runCatching { withEntityLearningDeadline(SYNC_TIMEOUT_MS) { synchronize(requestGeneration) } }
                     .onSuccess { Log.i(TAG, "entity catalog sync completed ($reason)") }
                     .onFailure {
                         if (it is CancellationException && it !is TimeoutCancellationException) return@onFailure
@@ -430,7 +430,9 @@ class EntityLearningManager(
                         val rerun = entityLearningRerunAfterFailure(it, reason)
                         if (rerun != null) {
                             // Picked up by the completion latch below, like a request that arrived mid-scan.
-                            synchronized(this@EntityLearningManager) { if (syncRerunReason == null) syncRerunReason = rerun }
+                            synchronized(this@EntityLearningManager) {
+                                if (requestGeneration == effectGeneration.get() && syncRerunReason == null) syncRerunReason = rerun
+                            }
                         } else if (shouldPersistEntityLearningFailure(
                                 // A superseded request must not stamp its failure onto the newly-selected target.
                                 requestGeneration,
@@ -444,15 +446,18 @@ class EntityLearningManager(
                         }
                     }
             }
-        }.also { job ->
-            job.invokeOnCompletion { cause ->
-                // Normal completion only: a CANCELLED sync (shutdown, target swap) must not resurrect
-                // itself. Runs after the job is no longer active, so the recursive call proceeds.
-                if (cause == null) {
-                    val rerun = synchronized(this@EntityLearningManager) {
-                        syncRerunReason.also { syncRerunReason = null }
+        }
+        syncJob = job
+        job.invokeOnCompletion { cause ->
+            // Normal completion only: a CANCELLED sync (shutdown, target swap) must not resurrect
+            // itself. Runs after the job is no longer active, so the recursive call proceeds.
+            if (cause == null) {
+                synchronized(this@EntityLearningManager) {
+                    if (syncJob === job && !closed && requestGeneration == effectGeneration.get()) {
+                        val rerun = syncRerunReason
+                        syncRerunReason = null
+                        if (rerun != null) syncNow(rerun)
                     }
-                    if (rerun != null) syncNow(rerun)
                 }
             }
         }
@@ -596,11 +601,12 @@ class EntityLearningManager(
         return true
     }
 
-    private suspend fun synchronize() = withContext(Dispatchers.IO) {
+    private suspend fun synchronize(requestGeneration: Long) = withContext(Dispatchers.IO) {
         val syncCost = FeatureCosts.registry.span(FeatureCostOperation.ENTITY_SYNC)
         var syncWork = 0L
         try {
-        val target = captureAuthenticatedTarget()
+        val target = captureAuthenticatedTarget(requestGeneration)
+        val scanStartedAt = System.currentTimeMillis()
         val fetched = fetchStates(target.baseUrl, target.authToken, target.route)
         val states = fetched.rows
         syncWork += states.size
@@ -735,6 +741,11 @@ class EntityLearningManager(
                     issues = effectiveIssues,
                     defaultIgnoredFingerprints = defaultIgnoredFingerprints,
                 )
+                if (snapshot.autoRuntime) {
+                    val scope = EntityTelemetryTarget(snapshot.generation, snapshot.instanceKey, snapshot.dashboardPath)
+                    val votes = unknownReadRefresh.confirmed(scope, catalogIds, scanStartedAt)
+                    if (votes.isNotEmpty()) store.recordAccess(scope.instance, scope.path, votes, now)
+                }
             },
             applyStoredOverrides = {
                 applyStoredOverrides(snapshot.instanceKey, snapshot.dashboardPath, snapshot.overrides)
@@ -931,7 +942,7 @@ class EntityLearningManager(
                 if (unknownMissing.isNotEmpty() && config.dashboardEntityLearningApplied &&
                     (config.dashboardEntityAutoRuntime || config.dashboardEntityAutoStatic)
                 ) {
-                    queueUnknownReadRefresh(unknownMissing)
+                    queueUnknownReadRefresh(batch.target, unknownMissing)
                 }
             },
         )
@@ -941,15 +952,17 @@ class EntityLearningManager(
     }
 
     /** A card read ids the catalogue lacks: sync once so an entity created since the last sync can join. */
-    private fun queueUnknownReadRefresh(ids: Set<String>) {
+    private fun queueUnknownReadRefresh(read: EntityTelemetryTarget, ids: Set<String>) {
+        fun current() = if (closed) null else EntityTelemetryTarget(effectGeneration.get(), instance(), dashboardPath())
         synchronized(this) {
-            if (closed) return
-            val wait = unknownReadRefresh.admit(ids, System.currentTimeMillis()) ?: return
-            unknownReadRefreshJob?.cancel()
+            val wait = unknownReadRefresh.admit(read, current(), ids, System.currentTimeMillis()) ?: return
             unknownReadRefreshJob = scope.launch {
                 delay(wait)
-                unknownReadRefresh.started(System.currentTimeMillis())
-                syncNow("unknown-entity-read")
+                synchronized(this@EntityLearningManager) {
+                    if (unknownReadRefresh.start(read, current(), System.currentTimeMillis())) {
+                        syncNow("unknown-entity-read")
+                    }
+                }
             }
         }
     }
@@ -1567,8 +1580,8 @@ class EntityLearningManager(
         upgradeRebootstrapPending = config.dashboardEntityDefaultResolverRebootstrapPending,
     )
 
-    private suspend fun captureAuthenticatedTarget(): AuthenticatedTarget {
-        val generation = effectGeneration.get()
+    private suspend fun captureAuthenticatedTarget(generation: Long = effectGeneration.get()): AuthenticatedTarget {
+        check(generation == effectGeneration.get()) { "entity-learning target changed before discovery" }
         val base = config.haUrl.trim().trimEnd('/')
         require(base.isNotBlank()) { "Home Assistant URL is not configured" }
         val origin = EntityFilterProtocol.origin(base)
