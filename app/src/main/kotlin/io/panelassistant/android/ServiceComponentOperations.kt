@@ -115,7 +115,13 @@ internal class ServiceComponentOperations(
         InstallProgress.observer = softwareProgressObserver
         UpdateChecker.onChecked = softwareCatalogObserver
         // Likewise a restore an earlier process left unfinished: report it, never resume it.
-        io.panelassistant.android.http.RestoreJournal { context.filesDir }.reportInterrupted()
+        if (io.panelassistant.android.http.RestoreJournal { context.filesDir }.reportInterrupted()) {
+            // A permission change can end the restore process before its terminal recovery runs.
+            val recovered = runCatching {
+                config().commitRaw(requireNotNull(io.panelassistant.android.config.SettingsRegistry.spec("rest_api")), "true")
+            }.getOrDefault(false)
+            if (!recovered) Log.w(TAG, "interrupted restore REST recovery could not be saved")
+        }
     }
 
     fun detachSoftwareUpdateObservers() {

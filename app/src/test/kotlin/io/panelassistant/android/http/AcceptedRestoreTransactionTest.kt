@@ -106,7 +106,7 @@ class AcceptedRestoreTransactionTest {
         }
     }
 
-    @Test fun failedRestorePreservesANewerOwnerRestApiChoice() = runBlocking {
+    @Test fun failedRestorePreservesANewerOwnerChoice() = runBlocking {
         if (io.panelassistant.android.BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) return@runBlocking
         withRouteConfig { config, persistence, _, _ ->
             PaneldServerHttpFixture().use { fixture ->
@@ -116,7 +116,7 @@ class AcceptedRestoreTransactionTest {
                         error("restore reconfigure failed")
                     }
                 }, config = config, setEntityLearningEnabled = {
-                    if (it) config.setRaw(requireNotNull(SettingsRegistry.spec("rest_api")), "true")
+                    if (it) config.setRaw(requireNotNull(SettingsRegistry.spec("voice_wake_clips_until")), "123456789")
                     config.commitDashboardEntityLearningMode(it, clearApplied = true)
                 })
                 val ticket = requireNotNull(InstallProgress.start("restore"))
@@ -128,9 +128,88 @@ class AcceptedRestoreTransactionTest {
                     val result = JSONObject(InstallProgress.json()).getJSONObject("result")
                     assertEquals(result.toString(), "rolled_back", result.getJSONObject("config").getString("status"))
                     assertEquals(2, attempts)
-                    assertTrue(config.restApi)
-                    assertEquals(true, persistence.initialize()["rest_api"])
+                    assertEquals("123456789", config.getRaw(requireNotNull(SettingsRegistry.spec("voice_wake_clips_until"))))
+                    assertEquals(123456789L, persistence.initialize()["voice_wake_clips_until"])
                 } finally { InstallProgress.finish(ticket, "test cleanup") }
+            }
+        }
+    }
+
+    @Test fun restoreKeepsRestReachableAfterFirstManagedGrantUnlessItFullySucceeds() = runBlocking {
+        for (outcome in listOf("failed", "partial", "succeeded", "storage-failed")) {
+            withRouteConfig { config, persistence, _, _ ->
+                PaneldServerHttpFixture().use { fixture ->
+                    assertFalse(config.restApi)
+                    assertFalse(config.restApiAuthorization().off)
+                    var attempts = 0
+                    val executor = restoreExecutor(fixture, { Capabilities() }, { true }, {
+                        if (++attempts == 1) {
+                            // A real verified hello can first activate policy after restored sign-in.
+                            activateManagedRestPolicy(config)
+                            assertTrue(InstallProgress.running)
+                            if (outcome == "failed" || outcome == "storage-failed") error("restore reconfigure failed")
+                        } else if (outcome == "storage-failed") persistence.failWrites = true
+                    }, config = config)
+                    val ticket = requireNotNull(InstallProgress.start("restore"))
+                    try {
+                        runBlocking { executor.execute(
+                            RestoreConfigPlan(mapOf("friendly_name" to "Restored", "dashboard_zoom" to "120"), emptyList(), emptyList()),
+                            null, null, null, null, emptyList(), false, emptyList(), null, ticket,
+                            stateSkipped = if (outcome == "partial") 1 else 0,
+                        ) }
+                        val result = JSONObject(InstallProgress.json()).getJSONObject("result")
+                        assertEquals(if (outcome == "storage-failed") "failed" else outcome, result.getString("status"))
+                        assertFalse(InstallProgress.running)
+                        assertEquals(if (outcome == "failed" || outcome == "storage-failed") 2 else 1, attempts)
+                        val recovered = outcome == "failed" || outcome == "partial"
+                        assertEquals(outcome, recovered, config.restApi)
+                        assertEquals(outcome, !recovered, config.restApiAuthorization().off)
+                        assertEquals(outcome, recovered, persistence.initialize()["rest_api"] == true)
+                        if (outcome == "storage-failed") {
+                            assertTrue(result.getJSONObject("config").getString("detail").contains("REST API recovery could not be saved"))
+                            assertTrue(File(fixture.directory, "restore-in-progress").isFile)
+                        }
+                    } finally {
+                        persistence.failWrites = false
+                        InstallProgress.finish(ticket, "test cleanup")
+                    }
+                }
+            }
+        }
+    }
+
+    @Test fun serviceStartupReopensRestOnlyForAnInterruptedRestoreAndRetriesARefusedWrite() {
+        for (interrupted in listOf(false, true)) {
+            withRouteConfig { config, persistence, _, _ ->
+                PaneldServerHttpFixture().use { fixture ->
+                    activateManagedRestPolicy(config)
+                    val journal = RestoreJournal { fixture.directory }
+                    if (interrupted) { journal.begin(); journal.configSaved() }
+                    val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Job().apply { cancel() })
+                    val service = io.panelassistant.android.ServiceComponentOperations(
+                        fixture.context, scope, { config }, { error("No running core") }, { error("No profile") },
+                    )
+                    try {
+                        persistence.failWrites = true
+                        service.attachSoftwareUpdateObservers()
+                        assertFalse(config.restApi)
+                        assertTrue(config.restApiAuthorization().off)
+                        assertEquals(interrupted, File(fixture.directory, "restore-in-progress").isFile)
+                        persistence.failWrites = false
+                        service.attachSoftwareUpdateObservers()
+                        assertEquals(interrupted, config.restApi)
+                        assertEquals(!interrupted, config.restApiAuthorization().off)
+                        assertEquals(interrupted, persistence.initialize()["rest_api"] == true)
+                        if (interrupted) {
+                            assertTrue(JSONObject(InstallProgress.json()).getJSONObject("result").getBoolean("interrupted"))
+                        }
+                    } finally {
+                        persistence.failWrites = false
+                        service.detachSoftwareUpdateObservers()
+                        journal.end()
+                        InstallProgress.finish(requireNotNull(InstallProgress.start("test cleanup")), "idle", clearsInterruptedRestore = true)
+                    }
+                }
             }
         }
     }
