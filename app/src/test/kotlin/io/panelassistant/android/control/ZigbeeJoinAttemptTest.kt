@@ -534,6 +534,30 @@ class ZigbeeJoinAttemptTest {
         }
     }
 
+    @Test fun aSilentRadioLinePrintedDuringTheSendIsNotLost() {
+        val controller = controller(ScriptedRoot())
+        val out = kotlin.io.path.createTempFile("zgateway", ".out").toFile().canonicalFile
+        val shim = kotlin.io.path.createTempDirectory("shim").toFile()
+        try {
+            out.writeText("Reset info: 11\n")
+            // The gateway prints its start-up failure just after the search for it ran.
+            val grep = sh("command -v grep").second.trim()
+            java.io.File(shim, "grep").apply {
+                writeText("#!/bin/sh\n$grep \"\$@\"; s=\$?; for a; do f=\$a; done; echo '$deadStart' >> \"\$f\"; exit \$s\n")
+                setExecutable(true)
+            }
+            withGateway(out) { gateway ->
+                val now = capture(out, gateway, path = shim)!!
+                val (status, window) = sh(controller.outputSince(now, out.path, gateway))
+                assertEquals(0, status)
+                assertEquals(ZigbeeJoinRadio.NOT_ANSWERING, ZigbeeGatewayOutput.read(window, now.silentAtStart).radio)
+            }
+        } finally {
+            out.delete()
+            shim.deleteRecursively()
+        }
+    }
+
     @Test fun cuttingALongOutputKeepsWhatItsStartUpShowed() {
         val out = kotlin.io.path.createTempFile("zgateway", ".out").toFile().canonicalFile
         try {

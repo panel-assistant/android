@@ -442,10 +442,11 @@ class ZigbeeController(
         internal const val GATEWAY_OUTPUT = "$GATEWAY_OUTPUT_DIR/$OUTPUT_NAME"
         private const val OUTPUT_MAX_BYTES = 1_048_576L
         /**
-         * The log's size, then the output's [Capture] (whether it shows a silent radio is read before a too-large
-         * output is emptied, and written back after it, since the gateway prints it only at start-up; a grep that
-         * fails prints -1, which [Capture.parse] refuses), or `-` unless every
-         * running [process] writes its console output to that file: an output left from an earlier gateway proves nothing.
+         * The log's size, then the output's [Capture], or `-` unless every running [process] writes its console
+         * output to that file: an output left from an earlier gateway proves nothing. The size is taken before the
+         * search for the silent-radio line, so a line printed in between is in the window if the search missed it.
+         * A too-large output is emptied and that line written back, since the gateway prints it only at start-up;
+         * a grep that fails prints -1, which [Capture.parse] refuses.
          */
         internal fun offsetsCommand(
             output: String = GATEWAY_OUTPUT,
@@ -453,8 +454,9 @@ class ZigbeeController(
             maxBytes: Long = OUTPUT_MAX_BYTES,
         ): String =
             "{ wc -c < $GATEWAY_LOG; } 2>/dev/null || echo -; f=$output; ${ours(process)} " +
-                "if [ -n \"\$ours\" ]; then grep -q -F '${ZigbeeGatewayOutput.DEAD}' \$f; d=\$?; " +
-                "[ \$(wc -c < \$f) -gt $maxBytes ] && { : > \$f; [ \$d -ne 0 ] || echo '${ZigbeeGatewayOutput.DEAD}' >> \$f; }; echo \"\$(wc -c < \$f) \$ids \$((1 - d))\"; else echo -; fi; true"
+                "if [ -n \"\$ours\" ]; then o=\$(wc -c < \$f); grep -q -F '${ZigbeeGatewayOutput.DEAD}' \$f; d=\$?; " +
+                "if [ \$o -gt $maxBytes ]; then : > \$f; [ \$d -ne 0 ] || echo '${ZigbeeGatewayOutput.DEAD}' >> \$f; o=\$(wc -c < \$f); fi; " +
+                "echo \"\$o \$ids \$((1 - d))\"; else echo -; fi; true"
 
         /** Sets `ours` when [process] runs and every instance writes its console output to `$f`, and `ids` to their pids. */
         private fun ours(process: String) = "ours=; ids=; for p in \$(pidof $process); do " +
