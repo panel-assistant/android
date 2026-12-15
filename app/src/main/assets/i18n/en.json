@@ -31263,7 +31263,9 @@
         "{minutes}",
         "{zone}",
         "{ha_zone}",
-        "Home Assistant"
+        "Home Assistant",
+        "Android",
+        "NTP"
       ],
       "softMaxChars": 306,
       "hardMaxChars": 592
@@ -33913,7 +33915,9 @@
       "siblings": [],
       "placeholders": [],
       "frozen": [
-        "Home Assistant"
+        "Home Assistant",
+        "Android",
+        "NTP"
       ],
       "softMaxChars": 460,
       "hardMaxChars": 900

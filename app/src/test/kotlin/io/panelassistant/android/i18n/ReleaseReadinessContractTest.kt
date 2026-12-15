@@ -19,17 +19,8 @@ internal fun approvedClassCSourceHold(locale: String, key: String, translated: T
 internal fun releaseReady(locale: String, key: String, translated: TargetString): Boolean = when (translated.state) {
     TranslationState.MACHINE_CROSS_CHECKED, TranslationState.COMMUNITY_CORRECTED -> true
     TranslationState.MACHINE_DRAFT -> locale in AppLocale.EARLY_ACCESS_LOCALES
-    TranslationState.ENGLISH_FALLBACK -> if (key in HA_TIME_PENDING_TRANSLATION) {
-        // This feature is explicitly English only until its translation pass.
-        true
-    } else if (key in setOf("install.apk.panel_confirmation", "install.apk.awaiting_panel_tap")) {
+    TranslationState.ENGLISH_FALLBACK -> if (key in setOf("install.apk.panel_confirmation", "install.apk.awaiting_panel_tap")) {
         // Attended APK upload copy awaits the next planned translation pass.
-        true
-    } else if (key in ZIGBEE_JOIN_PENDING_TRANSLATION) {
-        // The Install radio card's Zigbee join outcome row awaits its translation pass.
-        true
-    } else if (key in ACCESSIBILITY_LOCK_PENDING_TRANSLATION) {
-        // The accessibility lock-screen screen-off diagnostics notes await their translation pass.
         true
     } else if (locale in AppLocale.REVIEWED_EARLY_ACCESS_LOCALES) {
         approvedClassCSourceHold(locale, key, translated)
@@ -165,12 +156,6 @@ private val CLASS_C_SOURCE_HOLDS = mapOf(
 internal fun gesturesPendingTranslation(key: String): Boolean =
     key.startsWith("configure.gestures.") || key == "configure.group.gestures" || key.startsWith("settings.gesture_overrides.")
 
-/** English records the REST API setting added; the translation pass that reviews them removes this set. */
-internal val HA_TIME_PENDING_TRANSLATION = setOf(
-    "settings.ha_time_sync.label", "settings.ha_time_sync.summary", "settings.ha_time_sync.help",
-    "runtime.ha_time.title", "runtime.ha_time.detail",
-)
-
 internal val REST_API_PENDING_TRANSLATION = setOf(
     "settings.rest_api.label",
     "settings.rest_api.help",
@@ -183,18 +168,6 @@ private val WAKE_CLIPS_PENDING_TRANSLATION = listOf("configure.voice.wake_clips.
 private const val RENDERER_CENTRAL_PENDING_TRANSLATION = "configure.renderer.central."
 /** English records the System card's All panels lines added; the translation pass removes this. */
 private const val SYSTEM_CENTRAL_PENDING_TRANSLATION = "configure.system.central."
-
-/** English the Zigbee join outcome row added to the Install radio card; the translation pass that reviews them removes this set. */
-private val ZIGBEE_JOIN_PENDING_TRANSLATION = setOf("install.radio.last_join") +
-    listOf("cancelled", "send_failed", "waiting", "not_received", "no_reply", "searching", "search_ended", "joined", "unobserved")
-        .map { "install.radio_join.$it" }
-
-/** English the accessibility lock-screen off driver added to diagnostics capabilities; the translation pass that reviews them removes this set. */
-private val ACCESSIBILITY_LOCK_PENDING_TRANSLATION = setOf(
-    "dashboard.capability.note.accessibility_lock",
-    "dashboard.capability.note.accessibility_lock_wake",
-    "dashboard.capability.note.dim_accessibility_lock_grant",
-)
 
 class ReleaseReadinessContractTest {
     // Source-text reason: loads the shipped i18n catalogues as input data.
