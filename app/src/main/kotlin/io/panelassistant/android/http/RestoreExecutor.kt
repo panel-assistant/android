@@ -140,6 +140,15 @@ internal class RestoreExecutor(
         var appliedRevisionHash: String? = null
         // Before the first durable write below: if the process ends part way, the next start reports it.
         val alreadyInterrupted = journal.begin()
+        if (alreadyInterrupted == null) {
+            InstallProgress.finish(
+                progress,
+                "Restore failed: could not save the recovery marker",
+                InstallProgress.OperationResult(InstallProgress.Outcome.FAILED),
+                InstallPresentation("restore-failed"),
+            )
+            return
+        }
         // Before the configuration, so a restored `voice_wake_words` selecting an imported id finds
         // its model when the listener rearms. Additive and never fatal: a model the engine refuses is
         // reported in the result, and a later configuration rollback leaves these imports in place,

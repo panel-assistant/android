@@ -677,6 +677,50 @@ class AcceptedRestoreTransactionTest {
         }
     }
 
+    @Test fun journalCreationFailureRefusesWritesAndAllowsRetry() =
+        verifyJournalRefusal("restore-in-progress.tmp")
+
+    @Test fun journalRenameFailureRefusesWritesAndAllowsRetry() =
+        verifyJournalRefusal("restore-in-progress")
+
+    private fun verifyJournalRefusal(blockedName: String) {
+        withRouteConfig { config, persistence, _, _ ->
+            PaneldServerHttpFixture().use { fixture ->
+                val obstruction = File(fixture.directory, blockedName)
+                check(obstruction.mkdir())
+                val models = File(fixture.directory, "models")
+                val executor = restoreExecutor(
+                    fixture, capabilities = { Capabilities() }, persist = { true },
+                    onReconfigure = {}, config = config, onWakeWordsChanged = {},
+                )
+                fun restore(): JSONObject {
+                    val ticket = requireNotNull(InstallProgress.start("Restore"))
+                    runBlocking { executor.execute(
+                        RestoreConfigPlan(mapOf("panel_id" to "restored", "dashboard_zoom" to "120"), emptyList(), emptyList()),
+                        null, null, null, null, emptyList(), false,
+                        listOf(importedWakeWord("porch")), wakeWordCatalog(models), ticket,
+                    ) }
+                    return JSONObject(InstallProgress.json())
+                }
+
+                val before = config.panelId
+                val failed = restore()
+                assertEquals(emptyList<String>(), wakeWordCatalog(models).exportImported().map { it.id })
+                assertEquals(before, persistence.initialize()["panel_id"])
+                assertEquals("failed", failed.getJSONObject("result").getString("status"))
+                assertEquals("restore-failed", failed.getJSONObject("presentation").getString("code"))
+                assertFalse(failed.getBoolean("running"))
+
+                check(obstruction.delete())
+                val retry = restore()
+                assertEquals(retry.toString(), "succeeded", retry.getJSONObject("result").getString("status"))
+                assertEquals(listOf("porch"), wakeWordCatalog(models).exportImported().map { it.id })
+                assertEquals("restored", persistence.initialize()["panel_id"])
+                assertFalse(RestoreJournal { fixture.directory }.reportInterrupted())
+            }
+        }
+    }
+
     @Test fun anInterruptedRestoreSurvivesAFailedRetryUntilOneCompletes() = runBlocking {
         PaneldServerHttpFixture().use { fixture ->
             fixture.config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Restore contract panel")
