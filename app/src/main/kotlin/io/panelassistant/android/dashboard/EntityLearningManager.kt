@@ -108,7 +108,7 @@ class EntityLearningManager(
     // Entity access/metric telemetry has one bounded owner and drain worker.
     private val telemetryPipeline = EntityTelemetryPipeline(
         scope = scope,
-        accumulator = EntityTelemetryAccumulator(MAX_TELEMETRY_IDS),
+        accumulator = EntityTelemetryAccumulator(MAX_TELEMETRY_IDS, unknownReadRefresh::canonical),
         hasPending = { it.size() > 0 },
         drain = ::drainTelemetry,
     )
@@ -1630,14 +1630,20 @@ class EntityLearningManager(
         }
         check(credentialFingerprint(config) == target.credentialFingerprint) { "Home Assistant credential changed during discovery" }
         val stableKey = EntityLearningProtocol.hash("ha-instance:${uuid.lowercase()}")
-        check(config.adoptDashboardEntityInstance(
-            target.origin, target.dashboardPath, uuid, target.legacyKey, stableKey,
-        )) { "Home Assistant identity changed during discovery" }
-        if (target.instanceKey == target.legacyKey) {
-            unknownReadRefresh.adopt(
-                EntityTelemetryTarget(target.generation, target.legacyKey, target.dashboardPath), stableKey,
-            )
+        fun commitIdentity() {
+            check(config.adoptDashboardEntityInstance(
+                target.origin, target.dashboardPath, uuid, target.legacyKey, stableKey,
+            )) { "Home Assistant identity changed during discovery" }
         }
+        if (target.instanceKey == target.legacyKey) {
+            // The first UUID-key admission must see the mapping as soon as it sees the new preference.
+            synchronized(telemetryPending) {
+                commitIdentity()
+                unknownReadRefresh.adopt(
+                    EntityTelemetryTarget(target.generation, target.legacyKey, target.dashboardPath), stableKey,
+                )
+            }
+        } else commitIdentity()
         target.copy(
             instanceKey = config.dashboardEntityInstanceKey,
             targetKey = config.dashboardEntityTargetKey,

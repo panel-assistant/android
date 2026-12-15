@@ -21,7 +21,10 @@ internal class EntityTelemetryStoreGate {
 }
 
 /** Fixed-size accumulator used by the renderer bridge. It merges repeated batches without queuing jobs. */
-internal class EntityTelemetryAccumulator(private val maxIds: Int) {
+internal class EntityTelemetryAccumulator(
+    private val maxIds: Int,
+    private val canonical: (EntityTelemetryTarget) -> EntityTelemetryTarget = { it },
+) {
     init { require(maxIds > 0) }
 
     private var target: EntityTelemetryTarget? = null
@@ -38,11 +41,14 @@ internal class EntityTelemetryAccumulator(private val maxIds: Int) {
         newMetrics: Map<String, Pair<Long, Long>>,
     ): EntityTelemetryAdmission {
         var dropped = 0L
-        if (target != null && target != admittedTarget) {
+        // Either producer may have captured its key before the same dashboard acquired a UUID.
+        val incoming = canonical(admittedTarget)
+        val buffered = target?.let(canonical)
+        if (buffered != null && buffered != incoming) {
             dropped += ids.size
             clear()
         }
-        target = admittedTarget
+        target = incoming
         val coalesced = if (ids.isNotEmpty() &&
             (newAccessed.isNotEmpty() || newMissing.isNotEmpty() || newMetrics.isNotEmpty())) 1L else 0L
 
@@ -76,7 +82,7 @@ internal class EntityTelemetryAccumulator(private val maxIds: Int) {
             return null
         }
         return EntityTelemetryBatch(
-            admittedTarget,
+            canonical(admittedTarget),
             LinkedHashMap(accessed),
             LinkedHashSet(missing),
             LinkedHashMap(metrics),

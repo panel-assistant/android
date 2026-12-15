@@ -61,7 +61,8 @@ internal class UnknownEntityReadRefresh(
     private val capacity: Int,
     val elapsedMs: () -> Long = android.os.SystemClock::elapsedRealtime,
 ) {
-    // All calls run under the learner's mutation lock, including the handoff to syncNow.
+    // The learner owns mutations. Adoption also holds the accumulator lock so its reads of
+    // canonical() see the same mapping without taking the learner lock.
     private val lookedFor = LinkedHashMap<String, Long>()
     private val pending = mutableSetOf<String>()
     private var target: EntityTelemetryTarget? = null
@@ -77,7 +78,7 @@ internal class UnknownEntityReadRefresh(
         if (target == legacy) target = stable
     }
 
-    private fun canonical(read: EntityTelemetryTarget) = adoption?.takeIf { it.first == read }?.second ?: read
+    fun canonical(read: EntityTelemetryTarget) = adoption?.takeIf { it.first == read }?.second ?: read
 
     fun admit(read: EntityTelemetryTarget, current: EntityTelemetryTarget?, ids: Set<String>, now: Long = elapsedMs()): Long? {
         if (canonical(read) != current) return null
