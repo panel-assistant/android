@@ -97,7 +97,7 @@ internal object ExternalBusProtocol {
     }
 
     /** [hasAssist]: the panel's voice assistant takes the dashboard's Assist button (`assist/show`). */
-    fun configResult(id: Int, appVersion: String, hasAssist: Boolean = false): String {
+    fun configResult(id: Int, appVersion: String, hasAssist: Boolean = false, hasSplashscreen: Boolean = false): String {
         val result = JSONObject()
             .put("hasSettingsScreen", true)
             .put("canWriteTag", false)
@@ -111,6 +111,7 @@ internal object ExternalBusProtocol {
             .put("hasEntityAddTo", false)
             .put("hasAssistSettings", false)
             .put("appVersion", appVersion)
+        if (hasSplashscreen) result.put("hasSplashscreen", true)
         return script(
             JSONObject()
                 .put("id", id)

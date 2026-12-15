@@ -94,6 +94,8 @@ internal class DashboardFrontendBridge(
         fun routeCurrent(): Boolean
         fun currentWeb(): WebView?
         fun frontendConnected(): Boolean
+        val hasSplashscreen: Boolean
+        fun onFrontendLoaded(generation: Long, session: ExternalBusController.Session)
         /** Read at document start, never captured: the activity replaces its lease as the filter changes. */
         fun entityFilterLease(): EntityFilterTelemetry.Lease?
         /** Only before an explicit navigation, on the WebView whose filter is already registered. */
@@ -742,14 +744,21 @@ internal class DashboardFrontendBridge(
         when (incoming) {
             is ExternalBusProtocol.Incoming.ConfigGet ->
                 host.currentWeb()?.evaluateJavascript(
-                    ExternalBusProtocol.configResult(incoming.id, appVersion(), host.nativeAssist()),
+                    ExternalBusProtocol.configResult(
+                        incoming.id,
+                        appVersion(),
+                        hasAssist = host.nativeAssist(),
+                        hasSplashscreen = host.hasSplashscreen,
+                    ),
                     null,
                 )
             ExternalBusProtocol.Incoming.ConfigScreenShow -> runCatching { host.openConfigScreen() }
             is ExternalBusProtocol.Incoming.ConnectionStatus ->
                 host.onConnectionStatus(incoming.event, generation, session)
-            ExternalBusProtocol.Incoming.FrontendLoaded ->
+            ExternalBusProtocol.Incoming.FrontendLoaded -> {
                 dispatch(externalBus.onFrontendLoaded(session))
+                host.onFrontendLoaded(generation, session)
+            }
             ExternalBusProtocol.Incoming.ThemeUpdate -> host.onThemeUpdate(generation, session)
             // Only a page told the panel takes the button may hand it a press.
             is ExternalBusProtocol.Incoming.AssistShow -> if (host.nativeAssist()) host.showAssist(incoming)

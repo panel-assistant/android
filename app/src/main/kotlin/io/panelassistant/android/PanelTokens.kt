@@ -83,6 +83,32 @@ internal object PanelTokens {
         )
     }
 
+    /** The dashboard launch flower. Each layer shades from its root to its tip. */
+    object Bloom {
+        val DARK = BloomColours(
+            track = 0xFF344253.toInt(),
+            violetRoot = 0xFF998CFF.toInt(),
+            violetTip = 0xFF3FB5FF.toInt(),
+            blueRoot = 0xFF3677FB.toInt(),
+            blueTip = 0xFF22DCFA.toInt(),
+            cyanRoot = 0xFF16A0FF.toInt(),
+            cyanTip = 0xFF43EFD1.toInt(),
+            mintRoot = 0xFF00AED6.toInt(),
+            mintTip = 0xFFAEFFEB.toInt(),
+        )
+        val LIGHT = BloomColours(
+            track = 0xFFDFE8F2.toInt(),
+            violetRoot = 0xFF8979FA.toInt(),
+            violetTip = 0xFF43BAFA.toInt(),
+            blueRoot = 0xFF365CE4.toInt(),
+            blueTip = 0xFF18CFF3.toInt(),
+            cyanRoot = 0xFF0074D4.toInt(),
+            cyanTip = 0xFF0AD5C1.toInt(),
+            mintRoot = 0xFF0085B5.toInt(),
+            mintTip = 0xFF81F3D3.toInt(),
+        )
+    }
+
     /**
      * The migration notice's amber, opaque because the surface behind is an arbitrary dashboard.
      * The chips themselves are compact Notices.
@@ -188,6 +214,19 @@ internal data class NoticeColours(
     val secondary: Int,
     val muted: Int,
     val accent: Int,
+)
+
+/** The dashboard launch flower. Each layer shades from its root to its tip. */
+internal data class BloomColours(
+    val track: Int,
+    val violetRoot: Int,
+    val violetTip: Int,
+    val blueRoot: Int,
+    val blueTip: Int,
+    val cyanRoot: Int,
+    val cyanTip: Int,
+    val mintRoot: Int,
+    val mintTip: Int,
 )
 
 /**
