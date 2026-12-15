@@ -505,7 +505,8 @@ internal class ManageOperations(
         /**
          * Sends [update] to every live subscriber; the slot frees once each has sent it. Only a subscription still
          * registered with a running owner sends: the last close, [closeOrigin] and [stop] unregister it under the same
-         * lock, so nothing leaves after they return, and an update kept back that way frees the slot.
+         * lock, so no sink is called after they return, and an update kept back that way frees the slot. An update a
+         * sink already queued is the door's to drop: it checks [ManageSubscription.live] as the update leaves.
          */
         private fun deliver(update: Update) {
             val sent = synchronized(lock) {
