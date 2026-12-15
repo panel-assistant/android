@@ -39,7 +39,7 @@ internal class RestoreJournal(private val directory: () -> File) {
     }.onFailure { Log.w(TAG, "restore journal not removed", it) }.getOrDefault(false)
 
     /** Report a restore an earlier process left unfinished. Only a readable directory can prove absence. */
-    fun reportInterrupted(): Boolean {
+    fun reportInterrupted(recoverRestApi: () -> Boolean = { true }): Boolean {
         val target = runCatching { file().takeIf(::containsMarker) }.getOrElse {
             Log.w(TAG, "restore journal directory unreadable", it)
             InstallProgress.reportRestoreJournalAvailability(available = false)
@@ -57,11 +57,16 @@ internal class RestoreJournal(private val directory: () -> File) {
             STAGE_CONFIG_SAVED -> "interrupted after the configuration was saved"
             else -> "interrupted at an unknown stage"
         }
+        val recovered = recoverRestApi()
+        val recoveryDetail = if (recovered) detail else "REST API recovery could not be saved; $detail"
         val reported = InstallProgress.reportRestoreInterrupted(
-            result = "Restore $detail; restore the backup again",
+            result = "Restore $recoveryDetail; restore the backup again",
             structured = InstallProgress.OperationResult(
                 status = outcome,
-                config = InstallProgress.ComponentResult(outcome, detail = detail),
+                config = InstallProgress.ComponentResult(
+                    if (recovered) outcome else InstallProgress.Outcome.FAILED,
+                    detail = recoveryDetail,
+                ),
                 interrupted = true,
             ),
             presentation = InstallPresentation(if (outcome == InstallProgress.Outcome.PARTIAL) "restore-partial" else "restore-failed"),

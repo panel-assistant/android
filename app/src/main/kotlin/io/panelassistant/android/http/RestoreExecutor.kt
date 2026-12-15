@@ -315,9 +315,9 @@ internal class RestoreExecutor(
             runCatching { config.commitRaw(requireNotNull(SettingsRegistry.spec("rest_api")), "true") }
                 .onFailure { Log.w(TAG, "restore REST recovery failed", it) }.getOrDefault(false)
         val finalOperation = if (restApiRecovered) operation else operation.copy(
-            message = operation.message + "; REST API recovery could not be saved",
+            message = "REST API recovery could not be saved; " + operation.message,
             structured = operation.structured.copy(config = operation.structured.config?.let {
-                it.copy(detail = listOf(it.detail, "REST API recovery could not be saved")
+                it.copy(detail = listOf("REST API recovery could not be saved", it.detail)
                     .filter(String::isNotEmpty).joinToString("; "))
             }),
         )

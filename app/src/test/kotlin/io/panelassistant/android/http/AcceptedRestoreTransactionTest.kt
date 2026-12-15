@@ -153,7 +153,8 @@ class AcceptedRestoreTransactionTest {
                     val ticket = requireNotNull(InstallProgress.start("restore"))
                     try {
                         runBlocking { executor.execute(
-                            RestoreConfigPlan(mapOf("friendly_name" to "Restored", "dashboard_zoom" to "120"), emptyList(), emptyList()),
+                            RestoreConfigPlan(mapOf("friendly_name" to "Restored", "dashboard_zoom" to "120"),
+                                if (outcome == "storage-failed") listOf("Archive warning ".repeat(40)) else emptyList(), emptyList()),
                             null, null, null, null, emptyList(), false, emptyList(), null, ticket,
                             stateSkipped = if (outcome == "partial") 1 else 0,
                         ) }
@@ -166,7 +167,7 @@ class AcceptedRestoreTransactionTest {
                         assertEquals(outcome, !recovered, config.restApiAuthorization().off)
                         assertEquals(outcome, recovered, persistence.initialize()["rest_api"] == true)
                         if (outcome == "storage-failed") {
-                            assertTrue(result.getJSONObject("config").getString("detail").contains("REST API recovery could not be saved"))
+                            assertTrue(result.getJSONObject("config").getString("detail").startsWith("REST API recovery could not be saved"))
                             assertTrue(File(fixture.directory, "restore-in-progress").isFile)
                         }
                     } finally {
@@ -195,13 +196,25 @@ class AcceptedRestoreTransactionTest {
                         assertFalse(config.restApi)
                         assertTrue(config.restApiAuthorization().off)
                         assertEquals(interrupted, File(fixture.directory, "restore-in-progress").isFile)
+                        assertFalse(InstallProgress.running)
+                        if (interrupted) {
+                            val result = JSONObject(InstallProgress.json()).getJSONObject("result")
+                            assertTrue(result.getBoolean("interrupted"))
+                            assertEquals("partial", result.getString("status"))
+                            assertEquals("failed", result.getJSONObject("config").getString("status"))
+                            assertTrue(result.getJSONObject("config").getString("detail")
+                                .startsWith("REST API recovery could not be saved"))
+                        }
                         persistence.failWrites = false
                         service.attachSoftwareUpdateObservers()
                         assertEquals(interrupted, config.restApi)
                         assertEquals(!interrupted, config.restApiAuthorization().off)
                         assertEquals(interrupted, persistence.initialize()["rest_api"] == true)
                         if (interrupted) {
-                            assertTrue(JSONObject(InstallProgress.json()).getJSONObject("result").getBoolean("interrupted"))
+                            val result = JSONObject(InstallProgress.json()).getJSONObject("result")
+                            assertTrue(result.getBoolean("interrupted"))
+                            assertEquals("partial", result.getJSONObject("config").getString("status"))
+                            assertEquals("interrupted after the configuration was saved", result.getJSONObject("config").getString("detail"))
                         }
                     } finally {
                         persistence.failWrites = false
