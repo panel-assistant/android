@@ -1144,7 +1144,7 @@ static int custody_android_group(const char *path, int hierarchy) {
     /* /dev/memcg/apps is only the parent of init's per-app groups; init never kills it.
      * Magisk's daemon joins it on purpose, so every su child it forks starts there. */
     if (memory && !strcmp(path, "/apps")) return 1;
-    if (hierarchy != CUSTODY_CPUACCT && !strncmp(path, "/apps/", 6)) path += 5;
+    if ((memory || hierarchy == CUSTODY_UNIFIED) && !strncmp(path, "/apps/", 6)) path += 5;
     else if (hierarchy == CUSTODY_UNIFIED && !strncmp(path, "/system/", 8)) path += 7;
     if (strncmp(path, "/uid_", 5)) return 0;
     path += 5;
