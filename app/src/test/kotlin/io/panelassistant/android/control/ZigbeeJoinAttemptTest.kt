@@ -483,14 +483,16 @@ class ZigbeeJoinAttemptTest {
         val dir = kotlin.io.path.createTempDirectory("gw").toFile()
         try {
             java.io.File(dir, "run.sh").writeText("echo started > ${dir.path}/ran; echo 'Reset info: 11'\n")
-            sh(controller.startCommand(dir.path, "${dir.path}/missing/output.txt"))
+            sh(controller.startCommand(dir.path, "${dir.path}/missing/out"))
             assertTrue(java.io.File(dir, "ran").exists(), "run.sh must run without its output file")
             java.io.File(dir, "ran").delete()
-            // A writable file is made fresh and keeps the output.
-            val out = java.io.File(dir, "output.txt").apply { writeText("an earlier gateway's lines\n") }
-            sh(controller.startCommand(dir.path, out.path))
+            // The directory is made fresh, closed to everyone but its owner, and keeps only this start's output.
+            val outDir = java.io.File(dir, "out").apply { mkdirs(); java.io.File(this, "output.txt").writeText("an earlier gateway's lines\n") }
+            sh(controller.startCommand(dir.path, outDir.path))
             assertTrue(java.io.File(dir, "ran").exists())
-            assertEquals("Reset info: 11\n", out.readText())
+            assertEquals("Reset info: 11\n", java.io.File(outDir, "output.txt").readText())
+            assertEquals("rwx------", java.nio.file.attribute.PosixFilePermissions.toString(
+                java.nio.file.Files.getPosixFilePermissions(outDir.toPath())))
         } finally {
             dir.deleteRecursively()
         }
