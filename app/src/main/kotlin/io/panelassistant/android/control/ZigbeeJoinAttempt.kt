@@ -133,7 +133,7 @@ internal object ZigbeeJoinLog {
 /**
  * The gateway's console output for one search, as [ZigbeeController.outputSince] prints it: `#none` when the
  * running gateway's output is not kept, else `#start` and the start-up lines that show a radio that never answered, then
- * `#window` and the stack's radio lines printed since the search was sent.
+ * `#window` and the stack's radio lines printed since the search was sent, then `#end` when that read worked.
  *
  * The line shapes are the Silicon Labs network-steering plugin's: with no network it scans channel by channel
  * and examines beacons; on a network it only opens permit join for its commissioning time (`pJoin for 180 sec`).
@@ -155,10 +155,12 @@ internal object ZigbeeGatewayOutput {
     fun read(text: String): Reading {
         val all = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
         val windowAt = all.indexOf("#window")
-        // `#none`, or a read cut short before its markers: nothing here is this gateway's whole answer.
-        if (all.firstOrNull() != "#start" || windowAt < 0) return Reading(ZigbeeJoinRadio.NOT_CAPTURED, emptyList())
+        // `#none`, or a read that failed or was cut short before its markers: not this gateway's whole answer.
+        if (all.firstOrNull() != "#start" || windowAt < 0 || all.last() != "#end") {
+            return Reading(ZigbeeJoinRadio.NOT_CAPTURED, emptyList())
+        }
         val startUp = all.subList(1, windowAt)
-        val window = all.subList(windowAt + 1, all.size)
+        val window = all.subList(windowAt + 1, all.size - 1)
         fun status(prefix: String) = window.firstNotNullOfOrNull { line ->
             STATUS.find(line)?.takeIf { it.groupValues[1].startsWith(prefix) }?.groupValues?.get(2)?.toIntOrNull(16)
         }
