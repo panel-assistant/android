@@ -117,6 +117,7 @@ internal class AcceptedConfigTransaction(
         expectedHaAuthOwner: HaAuthOwner? = null,
         expectedHaOAuthEpoch: Long? = null,
         entityState: DashboardEntityBackupState? = null,
+        rollbackEntityState: Boolean = false,
         existingOperationTicket: InstallProgress.Ticket? = null,
         haBindingOwnerAuthorized: Boolean = false,
         importCertificateOrigin: CommandOrigin? = null,
@@ -179,7 +180,7 @@ internal class AcceptedConfigTransaction(
                     }
                     HaTrustedCertificatesAdmission.withOriginChange(respelled, current)
                 } else respelled
-                val centralEntityLearning = if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) {
+                val restoredEntityLearning = if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY || entityState?.servedAuthority == "server" || rollbackEntityState) {
                     accepted["dashboard_entity_learning"]?.let { raw ->
                         SettingValue.parseBool(raw) ?: error("validated automatic entity-filter value became invalid")
                     }
@@ -189,7 +190,7 @@ internal class AcceptedConfigTransaction(
                 } else emptySet()
                 val conflictingLocalKey = localKeysWithoutCustody.firstOrNull { key ->
                     if (key == "dashboard_entity_learning") {
-                        centralEntityLearning != config.dashboardEntityLearningEnabled
+                        restoredEntityLearning != config.dashboardEntityLearningEnabled
                     } else {
                         val spec = SettingsRegistry.spec(key)
                         spec == null || config.getRaw(spec) != accepted[key]
@@ -219,11 +220,11 @@ internal class AcceptedConfigTransaction(
                         SettingsRegistry.isPersistedExposure(key) -> editor.putBoolean(key, SettingValue.parseBool(value) == true)
                         // A legacy snapshot may repeat retired settings alongside ordinary settings.
                         key in localKeysWithoutCustody -> Unit
-                        // A full central-only restore carries the preference with its owner-scoped state.
-                        // Ordinary builds still delegate live enable/disable to the learner after commit.
+                        // Server custody blocks local changes. Rollback also needs the exact snapshot:
+                        // asking the learner to turn off would disable a restored manual filter.
                         key == "dashboard_entity_learning" -> {
-                            if (entityState != null && centralEntityLearning != null) {
-                                editor.putBoolean(key, centralEntityLearning)
+                            if (entityState != null && restoredEntityLearning != null) {
+                                editor.putBoolean(key, restoredEntityLearning)
                             }
                         }
                         key in liveKeys -> {
@@ -447,6 +448,7 @@ internal class AcceptedConfigTransaction(
                     before,
                     expectedRevision = expectedRevision,
                     entityState = entityState,
+                    rollbackEntityState = true,
                     existingOperationTicket = ticket,
                     expectedHaAuthOwner = expectedHaAuthOwner,
                     admit = { true },

@@ -102,7 +102,8 @@ internal class RestoreExecutor(
         // restore must leave a managed sign-in and its live token cache alone.
         val authKeys = HA_SIGN_IN_KEYS + "ha_url"
         val untouchedAuth = if (acceptedValues.keys.none(authKeys::contains)) authKeys else emptySet()
-        val rollbackValues = before - unavailableRestoreSettings(before, executionCapabilities).toSet() - untouchedAuth
+        // Restore never owns these choices, including when rolling back its other writes.
+        val rollbackValues = before - unavailableRestoreSettings(before, executionCapabilities).toSet() - untouchedAuth - SettingsRegistry.ownerOnlyKeys
         var appliedAuthOwner: HaAuthOwner? = null
         var configCommitted = false
         var configReceipt = ApplyAcceptedResult.Applied(emptyList(), emptyList())
@@ -308,19 +309,31 @@ internal class RestoreExecutor(
                 presentation = InstallPresentation(if (partial) "restore-partial" else "restore-failed"),
             )
         }
-        Log.i(TAG, "restore: ${operation.message}")
+        // A partial restore can activate managed REST policy before a later step fails. Keep
+        // recovery reachable, including after rollback, while this ticket still excludes owner writes.
+        val restApiRecovered = operation.structured.status == InstallProgress.Outcome.SUCCEEDED ||
+            runCatching { config.commitRaw(requireNotNull(SettingsRegistry.spec("rest_api")), "true") }
+                .onFailure { Log.w(TAG, "restore REST recovery failed", it) }.getOrDefault(false)
+        val finalOperation = if (restApiRecovered) operation else operation.copy(
+            message = "REST API recovery could not be saved; " + operation.message,
+            structured = operation.structured.copy(config = operation.structured.config?.let {
+                it.copy(detail = listOf("REST API recovery could not be saved", it.detail)
+                    .filter(String::isNotEmpty).joinToString("; "))
+            }),
+        )
+        Log.i(TAG, "restore: ${finalOperation.message}")
         // Policy skips can leave a partial result even after all admitted work completed.
         val completed = execution.isSuccess && configReceipt.pendingKeys.isEmpty() &&
             operation.structured.wakeWords?.status != InstallProgress.Outcome.PARTIAL &&
             operation.structured.state?.status != InstallProgress.Outcome.PARTIAL
         // Update custody while this restore still holds the lane. Failed or pending work on a
         // retry keeps the interruption reported alongside the retry's terminal result.
-        val removed = (completed || !alreadyInterrupted) && journal.end()
+        val removed = restApiRecovered && (completed || !alreadyInterrupted) && journal.end()
         InstallProgress.finish(
             progress,
-            operation.message,
-            operation.structured,
-            operation.presentation,
+            finalOperation.message,
+            finalOperation.structured,
+            finalOperation.presentation,
             clearsInterruptedRestore = removed && completed,
         )
     }
