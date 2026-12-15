@@ -189,22 +189,22 @@ internal class GuardDbPreparedArmStore(
     @Synchronized
     fun load(): GuardDbPreparedArmLoad {
         if (!reconcilePending()) return GuardDbPreparedArmLoad.Corrupt
-        return loadRecord()
+        return loadProof(record)
     }
 
-    private fun loadRecord(): GuardDbPreparedArmLoad {
-        if (Files.notExists(record.toPath(), LinkOption.NOFOLLOW_LINKS)) return GuardDbPreparedArmLoad.Absent
-        if (!validateFile(record) || record.length() !in 1..4096) return GuardDbPreparedArmLoad.Corrupt
-        val bytes = runCatching { record.readBytes() }.getOrNull() ?: return GuardDbPreparedArmLoad.Corrupt
+    private fun loadProof(file: File): GuardDbPreparedArmLoad {
+        if (Files.notExists(file.toPath(), LinkOption.NOFOLLOW_LINKS)) return GuardDbPreparedArmLoad.Absent
+        if (!validateFile(file) || file.length() !in 1..4096) return GuardDbPreparedArmLoad.Corrupt
+        val bytes = runCatching { file.readBytes() }.getOrNull() ?: return GuardDbPreparedArmLoad.Corrupt
         return parseGuardDbPreparedArm(bytes)?.let(GuardDbPreparedArmLoad::Valid) ?: GuardDbPreparedArmLoad.Corrupt
     }
 
     private fun reconcilePending(): Boolean {
-        if (Files.notExists(temporary.toPath(), LinkOption.NOFOLLOW_LINKS)) return true
-        if (!validateFile(temporary) || temporary.length() !in 1..4096) return false
-        val pending = runCatching { temporary.readBytes() }.getOrNull()
-            ?.let(::parseGuardDbPreparedArm) ?: return false
-        if (loadRecord() !is GuardDbPreparedArmLoad.Absent) return false
+        when (loadProof(temporary)) {
+            GuardDbPreparedArmLoad.Absent -> return true
+            GuardDbPreparedArmLoad.Corrupt -> return false
+            is GuardDbPreparedArmLoad.Valid -> if (loadProof(record) !is GuardDbPreparedArmLoad.Absent) return false
+        }
         return runCatching {
             Files.move(
                 temporary.toPath(), record.toPath(),
@@ -270,12 +270,14 @@ internal class GuardDbPreparedArmStore(
      */
     @Synchronized
     fun clearUnpromoted(expectedSession: String): Boolean {
-        val current = load()
-        val recorded = loadRecord()
-        if (recorded is GuardDbPreparedArmLoad.Valid && recorded.prepared.session != expectedSession) return false
+        // Check both names before unlinking either. Reconciliation can fail even for a valid pending proof.
+        for (file in listOf(record, temporary)) {
+            val proof = loadProof(file)
+            if (proof is GuardDbPreparedArmLoad.Valid && proof.prepared.session != expectedSession) return false
+        }
         val removed = runCatching {
-            if (current is GuardDbPreparedArmLoad.Corrupt) Files.deleteIfExists(temporary.toPath())
-            if (current !is GuardDbPreparedArmLoad.Absent) Files.deleteIfExists(record.toPath())
+            Files.deleteIfExists(temporary.toPath())
+            Files.deleteIfExists(record.toPath())
             Files.deleteIfExists(staging.toPath())
         }.isSuccess
         return removed && syncDirectory(directory)

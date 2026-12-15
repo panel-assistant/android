@@ -133,6 +133,33 @@ class GuardDbEarlierBootIntentStartupTest {
         rows.forEachIndexed { index, row -> runRow(temporary.newFolder("row-$index"), row) }
     }
 
+    @Test fun `a foreign pending proof keeps the INTENT even when another record prevents reconciliation`() {
+        val foreign = encodeGuardDbPreparedArm(prepared.copy(session = "9".repeat(64)))
+        val local = encodeGuardDbPreparedArm(prepared)
+        val empty = GuardDbMaintenanceClient.StatusProbe.Valid(
+            GuardDbMaintenanceProtocol.parseStatus("OK GUARDSTATUS 0 EMPTY NONE NONE NONE NONE 0 0 0 NONE NONE 0 0")!!,
+        )
+        for (bytes in listOf(local, local.copyOf(64))) {
+            val directory = temporary.newFolder()
+            val receipts = GuardDbSentinelStore(directory, syncDirectory = { true }, validateMarker = { it.isFile })
+            val proofs = GuardDbPreparedArmStore(directory, syncDirectory = { true }, validateFile = { it.isFile })
+            assertTrue(receipts.write(intent))
+            val record = File(directory, "guard-db-prepared-arm.v1").apply { writeBytes(bytes) }
+            val pending = File(directory, ".guard-db-prepared-arm.v1.pending").apply { writeBytes(foreign) }
+            GuardDbProcessAdmission.update(receipts.load())
+
+            var probes = 0
+            val ordinary = GuardDbStartupAcknowledger.reconcileBeforeMaintenanceServer(
+                ContextWrapper(null), receipts, proofs, thisBoot, reacquireStatus = { probes++; empty },
+            )
+            assertEquals(1, probes)
+            assertEquals(false, ordinary)
+            assertEquals(GuardDbSentinelLoad.Valid(intent), receipts.load())
+            assertTrue(record.readBytes().contentEquals(bytes))
+            assertTrue(pending.readBytes().contentEquals(foreign))
+        }
+    }
+
     @Test fun `an INTENT whose proof write was killed mid-write hands over to an ordinary process`() {
         val empty = GuardDbMaintenanceClient.StatusProbe.Valid(
             GuardDbMaintenanceProtocol.parseStatus("OK GUARDSTATUS 0 EMPTY NONE NONE NONE NONE 0 0 0 NONE NONE 0 0")!!,
