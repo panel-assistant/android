@@ -183,6 +183,11 @@ class ScreenController(
     // level rather than taking that floor as one. Cleared once the off ends. Guarded by this monitor.
     private var heldAtFloor = false
 
+    // This process started over a replaced process's recorded off and has not yet seen the panel lit. Only then
+    // do vendor-up and the vendor hold take a dark node for that off; a record left by a failed clear never does.
+    // Vendor-rpc only: a profile may name a vendor service beside another off route, whose dark is its own.
+    @Volatile private var inheritedOff = route == ScreenOff.VENDOR_RPC && rememberedLevel != null
+
     /** The level an off starting at [reading] should restore: the reading, unless it is this app's own floor
      *  still standing. A newer positive setting, made while the panel was held there, is the owner's level.
      *  The hold itself lasts until the off ends, so a second refused off cannot take its own floor. */
@@ -769,12 +774,14 @@ class ScreenController(
     }
 
     /**
-     * A node not reading lit while a replaced process's on level is on record is that process's off, inherited:
+     * A node not reading lit, in a process that started with a replaced process's on level on record and has seen
+     * no wake or lit node since, is that process's off, inherited:
      * relight it as the never-blank guard does, at the recorded level, and end the record, rather than reassert the
      * commanded setting that off left behind. True when handled, including leaving Android's own sleep alone.
      */
     private fun relightedInheritedOff(): Boolean {
-        if (displacedTimeout.displacedOnLevel !in 1..255 || vendor.lit() == true) return false
+        if (!inheritedOff) return false
+        if (vendor.lit() == true) { inheritedOff = false; return false }
         if (power.isInteractive()) wake()
         return true
     }
@@ -1252,6 +1259,7 @@ class ScreenController(
         brightnessZeroOff = false
         appliedOffRoute = null
         clearOnLevelRecord()
+        inheritedOff = false
         wakeTap.disarm()
         rendererAsleep = false
         BuiltinDashboard.onScreenAwake(true)

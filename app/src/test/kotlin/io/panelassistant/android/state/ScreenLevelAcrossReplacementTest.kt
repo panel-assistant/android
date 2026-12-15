@@ -186,8 +186,9 @@ internal class ScreenLevelAcrossReplacementTest : PanelRuntimeRig() {
         setting: BrightnessSetting,
         node: io.panelassistant.android.control.FakeVendorScreen,
         tap: FakeWakeTap,
+        screenOff: io.panelassistant.android.device.ScreenOff = io.panelassistant.android.device.ScreenOff.VENDOR_RPC,
     ): Rig {
-        val rig = rig(sharedPrefs = store, brightnessSetting = setting, screenOff = io.panelassistant.android.device.ScreenOff.VENDOR_RPC, screenWakeTap = tap)
+        val rig = rig(sharedPrefs = store, brightnessSetting = setting, screenOff = screenOff, screenWakeTap = tap)
         io.panelassistant.android.control.ScreenController::class.java.getDeclaredField("vendor")
             .apply { isAccessible = true }.set(rig.screen, node)
         val replies = object : HashMap<String, String>() {
@@ -412,6 +413,10 @@ internal class ScreenLevelAcrossReplacementTest : PanelRuntimeRig() {
             val interactive: Boolean = true,
             /** The owner's brightness while lit, after the order; every trigger then runs again and must keep it. */
             val ownerAfter: Int? = null,
+            /** The screen-off route; a profile may name a vendor service beside another route. */
+            val route: io.panelassistant.android.device.ScreenOff = io.panelassistant.android.device.ScreenOff.VENDOR_RPC,
+            /** The first process's wake fails to clear its record, then the owner sets this level while lit. */
+            val staleRecordOwner: Int? = null,
             /** A lit panel: no trigger asks the vendor to switch the screen on. */
             val noVendorWake: Boolean = false,
             /** The node after the first trigger and after the last; null for "the same as after the first". */
@@ -425,6 +430,9 @@ internal class ScreenLevelAcrossReplacementTest : PanelRuntimeRig() {
             Row("inherited dark, vendor hold refused, the guard relights", all, holdAllowed = false, afterFirst = 0, atEnd = 130),
             Row("inherited dark, Android asleep, nothing relights it at the setting", all, interactive = false, afterFirst = 0),
             Row("inherited dark, the store refuses the clear, then the owner's level", all, clearCommits = false, afterFirst = 130, ownerAfter = 200),
+            Row("lit over a stale record at the owner's level", all, staleRecordOwner = 200, afterFirst = 200),
+            Row("brightness-zero route beside a vendor service, vendor-up and hold leave it as before",
+                listOf(StartupTrigger.VENDOR_UP, StartupTrigger.VENDOR_HOLD), route = io.panelassistant.android.device.ScreenOff.BRIGHTNESS_ZERO, afterFirst = 0),
             Row("own off, vendor-up and hold leave it dark", listOf(StartupTrigger.VENDOR_UP, StartupTrigger.VENDOR_HOLD), replaced = false, afterFirst = 0),
             Row("dark without a record, vendor-up", all, recorded = false, afterFirst = 90),
             Row("dark without a record, guard", all.reversed(), recorded = false, afterFirst = 90),
@@ -443,19 +451,29 @@ internal class ScreenLevelAcrossReplacementTest : PanelRuntimeRig() {
             }
             val commits = AtomicBoolean(true)
             val store = MemoryPreferences { commits.get() }
-            val first = vendorBlreadRig(store, setting, node, FakeWakeTap())
+            val first = vendorBlreadRig(store, setting, node, FakeWakeTap(), row.route)
             var second: Rig? = null
             try {
                 refreshEffectiveRead(first)
+                val vendorRoute = row.route == io.panelassistant.android.device.ScreenOff.VENDOR_RPC
                 if (!row.lit) {
                     if (row.recorded) {
                         assertEquals(row.name, PanelAssistantCommandResult.Applied, submitNative(first, "screen", CommandValue.Light(false)))
-                        assertEquals("${row.name}: recorded", 130, first.config.displacedScreenOnLevel)
+                        if (vendorRoute) assertEquals("${row.name}: recorded", 130, first.config.displacedScreenOnLevel)
+                        else assertTrue("${row.name}: recorded", first.config.displacedScreenOnLevel in 1..255)
                     } else node.node = 0  // an older build's vendor off, which kept no record
                     assertEquals("${row.name}: dark", 0, node.node)
-                    assertEquals("${row.name}: the setting kept the owner's", 90, backlight.getCommanded())
+                    if (vendorRoute) assertEquals("${row.name}: the setting kept the owner's", 90, backlight.getCommanded())
                 }
-                val waking = if (row.replaced) vendorBlreadRig(store, setting, node, FakeWakeTap()).also { second = it } else first
+                row.staleRecordOwner?.let { owner ->
+                    commits.set(false)
+                    assertTrue(row.name, first.screen.wake())
+                    commits.set(true)
+                    assertEquals("${row.name}: the record outlived the wake", 130, first.config.displacedScreenOnLevel)
+                    backlight.setBrightness(owner)
+                    node.readable = false  // and the node cannot be read: only the process's own state can tell
+                }
+                val waking = if (row.replaced) vendorBlreadRig(store, setting, node, FakeWakeTap(), row.route).also { second = it } else first
                 node.holdAllowed = row.holdAllowed
                 node.readable = row.readable
                 commits.set(row.clearCommits)
@@ -474,10 +492,11 @@ internal class ScreenLevelAcrossReplacementTest : PanelRuntimeRig() {
                 if (row.noVendorWake) assertFalse("${row.name}: no vendor wake on a lit panel", true in node.calls)
                 row.ownerAfter?.let { owner ->
                     backlight.setBrightness(owner)
+                    node.readable = false  // a lit, unreadable node over the record the failed clear left
                     all.forEach { it.run(display) }
                     assertEquals("${row.name}: the owner's later level", owner, node.node)
                 }
-                if (row.replaced && row.recorded && row.clearCommits && row.interactive) {
+                if (vendorRoute && row.replaced && row.recorded && row.clearCommits && row.interactive && row.staleRecordOwner == null) {
                     assertEquals("${row.name}: the relight ended the record", -1, waking.config.displacedScreenOnLevel)
                 }
             } finally {
