@@ -87,6 +87,10 @@ static int stk_sysfs_exists(const char *path) {
     return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
 }
 
+static int stk_rdwr_succeeded(int ioctl_rc, unsigned int nmsgs) {
+    return ioctl_rc == (int)nmsgs;
+}
+
 static int stk_read_atomic_locked(int fd, uint16_t addr, uint8_t rx[STK_I2C_READ_LEN]) {
     if (!stk_addr_allowed(addr)) return 0;
     // Use I2C_SLAVE_FORCE so the kernel adapter mutex serialises access against the active kernel
@@ -96,7 +100,7 @@ static int stk_read_atomic_locked(int fd, uint16_t addr, uint8_t rx[STK_I2C_READ
     struct i2c_msg msgs[2];
     struct i2c_rdwr_ioctl_data rdwr;
     if (!stk_build_rdwr(addr, &reg, rx, msgs, &rdwr)) return 0;
-    return ioctl(fd, I2C_RDWR, &rdwr) >= 0;
+    return stk_rdwr_succeeded(ioctl(fd, I2C_RDWR, &rdwr), rdwr.nmsgs);
 }
 
 static int stk_read_sample_locked(uint16_t *out_addr, int *out_ready, uint16_t *out_raw) {
@@ -205,5 +209,9 @@ int stk_i2c_test_open_count(void) {
     int n = stk_open_attempts;
     pthread_mutex_unlock(&stk_lock);
     return n;
+}
+
+int stk_i2c_test_rdwr_succeeded(int ioctl_rc, unsigned int nmsgs) {
+    return stk_rdwr_succeeded(ioctl_rc, nmsgs);
 }
 #endif

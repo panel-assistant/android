@@ -16,7 +16,9 @@ internal enum class ProximityAcquisitionTier(val wire: String, val isScalar: Boo
     I2C_STK_RO("i2c_stk_ro", isScalar = true, fullScale = 65_535f),
     TOF_VI530X("tof_vi530x", isScalar = true, fullScale = 2_000f),
     ANDROID_SCALAR("android_scalar", isScalar = true, fullScale = 0f),
-    ANDROID_BINARY("android_binary", isScalar = false, fullScale = 1f),
+    ANDROID_BINARY("android_binary", isScalar = false, fullScale = 1f);
+
+    fun requiresKernelSensorManager(): Boolean = this == SYSFS_ST_PSENSOR || this == I2C_STK_RO
 }
 
 internal enum class ProximitySensorHealth(val wire: String) {
@@ -29,7 +31,6 @@ internal enum class ProximitySensorHealth(val wire: String) {
 internal enum class ScalarCalibrationSource(val wire: String) {
     MANUAL("manual"),
     PRE_TOUCH_AUTO("pre_touch_auto"),
-    ROOM_CORRELATED("room_correlated"),
     UNCALIBRATED_HEURISTIC("uncalibrated_heuristic"),
 }
 
@@ -81,7 +82,7 @@ internal fun scalarProximityPollIntervalMs(displayOn: Boolean, approachActive: B
  * clean tier demotion. Pure and clock-free so callers and tests drive it deterministically.
  */
 internal class ProximityTierSupervisor(
-    private val availableTiers: Set<ProximityAcquisitionTier>,
+    availableTiers: Set<ProximityAcquisitionTier>,
     private val verifySensorManagerRegistered: () -> Boolean = { true },
     private val startupVerifyMs: Long = 500L,
     private val maxConsecutiveReadErrors: Int = 3,
@@ -102,7 +103,6 @@ internal class ProximityTierSupervisor(
     private var lastChangedAt: Long? = null
     private var consecutiveErrors = 0
     private var verifiedLive = false
-    private var frozenAcrossInteraction = false
     private var valueAtInteraction: Float? = null
     private var demotionCount = 0
     private var health = if (orderedTiers.isEmpty()) ProximitySensorHealth.UNAVAILABLE else ProximitySensorHealth.HEALTHY
@@ -117,14 +117,25 @@ internal class ProximityTierSupervisor(
     /** Record a deliberate wake or screen touch; a sysfs tier that stays frozen across it is suspect. */
     fun onDeliberateInteraction() {
         valueAtInteraction = lastValue
-        frozenAcrossInteraction = false
+    }
+
+    /**
+     * Record a READY=0 (PSDR clear) observation on Tier 2 I2C: the chip responded on the bus so it
+     * is not an I/O error, but no fresh sample arrived, so freshness lease is NOT renewed.
+     */
+    fun onNotReady(now: Long): PollOutcome {
+        val current = activeTier()
+        if (tierStartedAt == null) tierStartedAt = now
+        val startupExpired = !verifiedLive && (now - (tierStartedAt ?: now) >= startupVerifyMs)
+        if (startupExpired) return handleUnhealthy(now)
+        return PollOutcome(current, health, demoted = false, reVerifiedSensorManager = false, admittedSample = null)
     }
 
     /**
      * Record one poll result for the current tier. Returns null [admittedSample] on error/demotion.
      * For Tier 1 (`SYSFS_ST_PSENSOR`), 3 consecutive read failures, startup timeout (>500 ms without
      * valid reading), or a frozen value across a deliberate wake/touch triggers SensorManager
-     * re-verification and, if still unhealthy, clean demotion to the next available tier.
+     * re-verification and, if still unhealthy, clean demotion to the next eligible tier.
      */
     fun onPoll(raw: Float?, now: Long): PollOutcome {
         val current = activeTier()
@@ -151,12 +162,10 @@ internal class ProximityTierSupervisor(
             lastChangedAt = now
             verifiedLive = true
             valueAtInteraction = null
-            frozenAcrossInteraction = false
         } else if (current == ProximityAcquisitionTier.SYSFS_ST_PSENSOR) {
             val interactionFrozen = valueAtInteraction != null && valueAtInteraction == raw
             val leaseExpired = lastChangedAt?.let { now - it >= frozenLeaseMs } == true
             if (interactionFrozen && leaseExpired) {
-                frozenAcrossInteraction = true
                 return handleUnhealthy(now)
             }
         }
@@ -167,8 +176,14 @@ internal class ProximityTierSupervisor(
 
     private fun handleUnhealthy(now: Long): PollOutcome {
         val reVerified = verifySensorManagerRegistered()
-        if (tierIndex + 1 < orderedTiers.size) {
-            tierIndex++
+        var nextIdx = tierIndex + 1
+        // Never enter a kernel-SensorManager-dependent tier (I2C_STK_RO / SYSFS_ST_PSENSOR)
+        // when SensorManager re-registration failed.
+        while (nextIdx < orderedTiers.size && !reVerified && orderedTiers[nextIdx].requiresKernelSensorManager()) {
+            nextIdx++
+        }
+        if (nextIdx < orderedTiers.size) {
+            tierIndex = nextIdx
             demotionCount++
             tierStartedAt = now
             lastValue = null
@@ -176,7 +191,6 @@ internal class ProximityTierSupervisor(
             consecutiveErrors = 0
             verifiedLive = false
             valueAtInteraction = null
-            frozenAcrossInteraction = false
             health = ProximitySensorHealth.DEGRADED
             return PollOutcome(activeTier(), health, demoted = true, reVerifiedSensorManager = reVerified, admittedSample = null)
         }
@@ -186,21 +200,22 @@ internal class ProximityTierSupervisor(
 }
 
 /**
- * Pure, clock-free unified scalar proximity processor:
+ * Pure, clock-free unified scalar proximity processor scoped to ONE immutable `(tier, sensorAddress)`
+ * identity (demotion constructs a fresh processor with its own storage key so state never crosses
+ * sensor identities):
  * - Fixed-capacity 2.0 s sample ring buffer
  * - Rolling ambient baseline (hourly P15 buckets across 24 h, slow-blended over 7 d) + MAD noise_sigma,
- *   frozen whenever near, approach, within 10 s of a touch, or saturated
- * - Sunlight / IR saturation guard (baseline > 85% full scale or continuous s >= 65500)
- * - Three-tier calibration precedence:
- *   Tier A: Manual calibration (highest precedence, overrides automatic until cleared)
- *   Tier B: Pre-touch self-calibration from [t_touch - 1000 ms, t_touch - 100 ms] (N >= 10 clean touches)
- *   Tier C: Optional HA room-presence correlation (60 s unoccupied settle delay)
+ *   frozen whenever near, within 10 s of a touch, or saturated
+ * - Sunlight / IR saturation guard (baseline > 85% full scale or continuous s >= 65500) with clean
+ *   recovery once normal counts return
+ * - Tier A manual calibration (highest precedence, overrides automatic until cleared)
+ * - Tier B pre-touch self-calibration from [t_touch - 1000 ms, t_touch - 100 ms] (N >= 10 clean touches)
  * - Wave vs. inbound-touch discrimination (150..1500 ms excursion, suppressed if ACTION_DOWN lands
  *   in [t_start - 200 ms, t_end + 400 ms], 1000 ms cooldown)
  */
 internal class ScalarProximityProcessor(
-    private var tier: ProximityAcquisitionTier = ProximityAcquisitionTier.SYSFS_ST_PSENSOR,
-    private var sensorAddress: String = "default",
+    val tier: ProximityAcquisitionTier = ProximityAcquisitionTier.SYSFS_ST_PSENSOR,
+    val sensorAddress: String = "default",
     private val minValidDelta: Float = DEFAULT_MIN_VALID_DELTA,
     private val maxRange: Float = tier.fullScale,
 ) {
@@ -227,7 +242,6 @@ internal class ScalarProximityProcessor(
         val sensorHealth: ProximitySensorHealth,
         val strengthPct: Int?,
         val near: Boolean,
-        val approach: Boolean,
         val wave: Boolean,
         val needsPersist: Boolean,
     )
@@ -262,14 +276,8 @@ internal class ScalarProximityProcessor(
     private var lastPersistedMedian: Float? = null
     private var persistDirty: Boolean = false
 
-    // Tier C optional HA room-presence correlation
-    private var roomOccupancyConfigured: Boolean = false
-    private var roomOccupied: Boolean = true
-    private var roomUnoccupiedSinceMs: Long = Long.MIN_VALUE
-
-    // Presence / approach / wave state
+    // Presence / wave state
     private var nearState: Boolean = false
-    private var approachState: Boolean = false
     private var waveExcursionStartMs: Long? = null
     private var waveExcursionContaminated: Boolean = false
     private var pendingWave: PendingWave? = null
@@ -279,13 +287,9 @@ internal class ScalarProximityProcessor(
     private var continuousHighCount: Int = 0
     private var continuousHighSinceMs: Long? = null
     private var saturated: Boolean = false
+    private val saturationRecoverySamples = ArrayList<Float>(SATURATION_RECOVERY_SAMPLES)
     private var baseHealth: ProximitySensorHealth = ProximitySensorHealth.HEALTHY
     private var lastStrength: Float? = null
-
-    fun setTier(newTier: ProximityAcquisitionTier, newAddress: String = sensorAddress) {
-        tier = newTier
-        sensorAddress = newAddress
-    }
 
     fun setBaseHealth(health: ProximitySensorHealth) {
         baseHealth = health
@@ -303,16 +307,10 @@ internal class ScalarProximityProcessor(
         excludedTouchUntilMs = maxOf(excludedTouchUntilMs, untilMs)
     }
 
-    fun onRoomOccupancy(occupied: Boolean, now: Long) {
-        roomOccupancyConfigured = true
-        if (occupied) {
-            roomOccupied = true
-            roomUnoccupiedSinceMs = Long.MIN_VALUE
-        } else if (roomOccupied) {
-            roomOccupied = false
-            roomUnoccupiedSinceMs = now
-        }
-    }
+    fun hasPendingWave(): Boolean = pendingWave != null
+
+    fun isTouchGuarded(now: Long): Boolean =
+        lastTouchMs != Long.MIN_VALUE && now >= lastTouchMs && (now - lastTouchMs) <= WAVE_POST_TOUCH_GUARD_MS
 
     fun effectiveBaseline(): Float? = manualCalibration?.baseline ?: rollingBaseline
 
@@ -334,17 +332,9 @@ internal class ScalarProximityProcessor(
         return null
     }
 
-    fun effectiveApproachTriggerDelta(): Float? {
-        if (roomOccupancyConfigured && !roomOccupied && rollingBaseline != null) {
-            return max(minValidDelta, 4.0f * noiseSigma)
-        }
-        return null
-    }
-
     fun calibrationSource(): ScalarCalibrationSource = when {
         manualCalibration != null -> ScalarCalibrationSource.MANUAL
         touchPeaks.size >= MIN_PRE_TOUCH_SAMPLES && touchPeakMedian != null -> ScalarCalibrationSource.PRE_TOUCH_AUTO
-        roomOccupancyConfigured && !roomOccupied && rollingBaseline != null -> ScalarCalibrationSource.ROOM_CORRELATED
         else -> ScalarCalibrationSource.UNCALIBRATED_HEURISTIC
     }
 
@@ -352,8 +342,6 @@ internal class ScalarProximityProcessor(
         saturated -> ProximitySensorHealth.SATURATED
         else -> baseHealth
     }
-
-    fun ringSamples(): List<Sample> = ring.toList()
 
     /**
      * Ingest one fresh scalar sample at [now] ms.
@@ -370,29 +358,19 @@ internal class ScalarProximityProcessor(
             ring.removeFirst()
         }
 
-        // Evaluate sunlight / IR saturation guard (16-bit IR tiers)
+        // Evaluate sunlight / IR saturation guard (with recovery when normal counts return)
         updateSaturation(strength, now)
 
         // Update rolling ambient baseline unless frozen
         val touchFreezeActive = lastTouchMs != Long.MIN_VALUE && now >= lastTouchMs && (now - lastTouchMs) <= POST_TOUCH_FREEZE_MS
-        val roomUnoccupiedSettled = roomOccupancyConfigured && !roomOccupied &&
-            roomUnoccupiedSinceMs != Long.MIN_VALUE && (now - roomUnoccupiedSinceMs) >= ROOM_UNOCCUPIED_SETTLE_MS
-
-        if (!saturated && !nearState && !approachState && !touchFreezeActive) {
-            updateBaseline(strength, now, directRoomUpdate = roomUnoccupiedSettled)
+        if (!saturated && !nearState && !touchFreezeActive) {
+            updateBaseline(strength, now)
         }
 
         val baseline = effectiveBaseline()
         var waveEmitted = false
         if (baseline != null && !saturated) {
             val delta = strength - baseline
-            // Approach (Tier C room-correlated)
-            val approachTrig = effectiveApproachTriggerDelta()
-            if (approachTrig != null) {
-                approachState = if (!approachState) delta >= approachTrig else delta >= approachTrig * HYSTERESIS_RELEASE_RATIO
-            } else {
-                approachState = false
-            }
 
             // Near (hysteretic, release = 0.75 * trigger)
             val nearTrig = effectiveNearTriggerDelta()
@@ -436,8 +414,8 @@ internal class ScalarProximityProcessor(
         if (tTouch < 0L) return
         lastTouchMs = tTouch
 
-        // Wave-vs-inbound-touch discrimination: suppress active excursion; pending waves are checked
-        // against lastTouchMs in checkPendingWave() over [t_start - 200 ms, t_end + 400 ms].
+        // Suppress active excursion; pending waves are checked against lastTouchMs in checkPendingWave()
+        // over [t_start - 200 ms, t_end + 400 ms].
         if (waveExcursionStartMs != null) {
             waveExcursionContaminated = true
         }
@@ -474,7 +452,7 @@ internal class ScalarProximityProcessor(
             abs(newMedian - prev) / max(1f, prev) > PERSIST_MEDIAN_SHIFT_RATIO
         } ?: (touchPeaks.size == MIN_PRE_TOUCH_SAMPLES)
         val intervalElapsed = lastPersistMs == Long.MIN_VALUE || (tTouch - lastPersistMs) >= PERSIST_DEBOUNCE_MS
-        if (medianShifted || (previousMedian != null && intervalElapsed)) {
+        if (touchPeaks.size >= MIN_PRE_TOUCH_SAMPLES && (medianShifted || (previousMedian != null && intervalElapsed))) {
             persistDirty = true
         }
     }
@@ -533,8 +511,10 @@ internal class ScalarProximityProcessor(
             saturated = false
             continuousHighCount = 0
             continuousHighSinceMs = null
+            saturationRecoverySamples.clear()
             return
         }
+        val baselineLimit = SATURATION_BASELINE_RATIO * tier.fullScale
         if (strength >= SATURATION_CONTINUOUS_COUNT) {
             continuousHighCount++
             if (continuousHighSinceMs == null) continuousHighSinceMs = now
@@ -542,13 +522,41 @@ internal class ScalarProximityProcessor(
             continuousHighCount = 0
             continuousHighSinceMs = null
         }
+
+        if (saturated) {
+            // Preserve the baseline freeze while readings remain saturated; recover cleanly once
+            // consecutive normal readings below both thresholds confirm sunlight has cleared.
+            if (strength < SATURATION_CONTINUOUS_COUNT && strength <= baselineLimit) {
+                saturationRecoverySamples.add(strength)
+                if (saturationRecoverySamples.size >= SATURATION_RECOVERY_SAMPLES) {
+                    val recovered = computeQuantile(saturationRecoverySamples, 0.15f)
+                    if ((rollingBaseline ?: 0f) > baselineLimit) {
+                        currentBucketSamples.clear()
+                        currentBucketSamples.addAll(saturationRecoverySamples)
+                        hourlyBuckets.clear()
+                        rollingBaseline = recovered
+                        slowBlendedBaseline = recovered
+                        noiseSigma = computeMadSigma(saturationRecoverySamples, recovered)
+                    }
+                    saturationRecoverySamples.clear()
+                    saturated = false
+                }
+            } else {
+                saturationRecoverySamples.clear()
+            }
+            return
+        }
+
         val continuousHigh = continuousHighCount >= SATURATION_CONTINUOUS_SAMPLES ||
             (continuousHighSinceMs?.let { now - it >= SATURATION_CONTINUOUS_MS } == true)
-        val baselineHigh = (rollingBaseline ?: 0f) > SATURATION_BASELINE_RATIO * tier.fullScale
-        saturated = continuousHigh || baselineHigh
+        val baselineHigh = (rollingBaseline ?: 0f) > baselineLimit
+        if (continuousHigh || baselineHigh) {
+            saturated = true
+            saturationRecoverySamples.clear()
+        }
     }
 
-    private fun updateBaseline(strength: Float, now: Long, directRoomUpdate: Boolean) {
+    private fun updateBaseline(strength: Float, now: Long) {
         val hourIdx = now / HOUR_MS
         if (currentHourIndex == -1L) {
             currentHourIndex = hourIdx
@@ -558,7 +566,6 @@ internal class ScalarProximityProcessor(
         }
 
         if (currentBucketSamples.size >= MAX_BUCKET_SAMPLES) {
-            // Keep bounded memory by downsampling half when full
             val compacted = ArrayList<Float>(MAX_BUCKET_SAMPLES / 2 + 1)
             for (i in currentBucketSamples.indices step 2) compacted.add(currentBucketSamples[i])
             currentBucketSamples.clear()
@@ -568,14 +575,6 @@ internal class ScalarProximityProcessor(
 
         val currentP15 = computeQuantile(currentBucketSamples, 0.15f)
         val currentSigma = computeMadSigma(currentBucketSamples, currentP15)
-
-        if (directRoomUpdate) {
-            // Tier C: unoccupied room directly updates baseline & noise_sigma without waiting 24 h
-            rollingBaseline = currentP15
-            noiseSigma = currentSigma
-            slowBlendedBaseline = slowBlendedBaseline?.let { it * 0.85f + currentP15 * 0.15f } ?: currentP15
-            return
-        }
 
         if (hourlyBuckets.isEmpty()) {
             rollingBaseline = currentP15
@@ -668,7 +667,6 @@ internal class ScalarProximityProcessor(
             sensorHealth = sensorHealth(),
             strengthPct = strengthPct,
             near = nearState,
-            approach = approachState,
             wave = wave,
             needsPersist = persistDirty && (lastPersistMs == Long.MIN_VALUE || (now - lastPersistMs) >= PERSIST_DEBOUNCE_MS ||
                 (lastPersistedMedian == null && touchPeaks.size >= MIN_PRE_TOUCH_SAMPLES) ||
@@ -686,7 +684,6 @@ internal class ScalarProximityProcessor(
         const val MIN_PRE_TOUCH_SAMPLES = 10
         const val MAX_TOUCH_PEAKS = 50
         const val POST_TOUCH_FREEZE_MS = 10_000L
-        const val ROOM_UNOCCUPIED_SETTLE_MS = 60_000L
         const val WAVE_MIN_DURATION_MS = 150L
         const val WAVE_MAX_DURATION_MS = 1_500L
         const val WAVE_PRE_TOUCH_GUARD_MS = 200L
@@ -698,6 +695,7 @@ internal class ScalarProximityProcessor(
         const val SATURATION_CONTINUOUS_COUNT = 65_500f
         const val SATURATION_CONTINUOUS_SAMPLES = 3
         const val SATURATION_CONTINUOUS_MS = 500L
+        const val SATURATION_RECOVERY_SAMPLES = 5
         const val PERSIST_DEBOUNCE_MS = 15 * 60_000L
         const val PERSIST_MEDIAN_SHIFT_RATIO = 0.10f
         private const val HOUR_MS = 3_600_000L

@@ -24,12 +24,12 @@ class FleetScalarProximityTest {
 
         val replies = ArrayDeque(listOf("ADDR=0x46 READY=1 RAW=420\n", "ADDR=0x46 READY=0\n", "ERR\n"))
         val reader = StkI2cProximityReader { replies.removeFirstOrNull() }
-        assertEquals(420, reader.read())
+        assertEquals(StkI2cSession.Reading.Ready(0x46, 420), reader.readStatus())
         assertEquals(0x46, reader.lastAddress)
-        // READY=0 retains previous valid sample without error.
-        assertEquals(420, reader.read())
-        // Transport error returns null so tier supervisor can demote.
-        assertNull(reader.read())
+        // READY=0 stays distinct from Ready and Error so cached counts never renew freshness leases.
+        assertEquals(StkI2cSession.Reading.NotReady(0x46), reader.readStatus())
+        // Transport error returns Error so tier supervisor can demote.
+        assertEquals(StkI2cSession.Reading.Error, reader.readStatus())
     }
 
     @Test
@@ -93,6 +93,23 @@ class FleetScalarProximityTest {
         assertEquals(ProximityAcquisitionTier.I2C_STK_RO, frozenDemote.tier)
         assertEquals(ProximitySensorHealth.DEGRADED, frozenDemote.health)
         assertEquals(1, frozenReVerify)
+
+        // Failed SensorManager re-registration MUST skip kernel-dependent I2C_STK_RO!
+        val failedRegSup = ProximityTierSupervisor(
+            availableTiers = setOf(
+                ProximityAcquisitionTier.SYSFS_ST_PSENSOR,
+                ProximityAcquisitionTier.I2C_STK_RO,
+                ProximityAcquisitionTier.TOF_VI530X,
+                ProximityAcquisitionTier.ANDROID_BINARY,
+            ),
+            verifySensorManagerRegistered = { false },
+        )
+        failedRegSup.onPoll(null, 100L)
+        failedRegSup.onPoll(null, 200L)
+        val skippedI2c = failedRegSup.onPoll(null, 300L)
+        assertTrue(skippedI2c.demoted)
+        assertFalse(skippedI2c.reVerifiedSensorManager)
+        assertEquals(ProximityAcquisitionTier.TOF_VI530X, skippedI2c.tier)
     }
 
     @Test
@@ -304,10 +321,28 @@ class FleetScalarProximityTest {
         proc.onTouchDown(t + 100L)
         assertEquals(0, proc.tick(t + 100L).touchSampleCount)
 
-        // Recovery below 65500 clears saturation
-        t += 500L
-        proc.observe(120f, t)
+        // Recovery below 65500 clears saturation after consecutive normal readings
+        repeat(ScalarProximityProcessor.SATURATION_RECOVERY_SAMPLES) {
+            t += 200L
+            proc.observe(120f, t)
+        }
         assertEquals(ProximitySensorHealth.HEALTHY, proc.sensorHealth())
+
+        // Baseline-triggered saturation (> 85% full scale) also freezes during saturation and recovers cleanly
+        val highBaseProc = ScalarProximityProcessor(ProximityAcquisitionTier.SYSFS_ST_PSENSOR, "0x46")
+        var tb = 1_000L
+        repeat(5) { highBaseProc.observe(60_000f, tb); tb += 100L }
+        assertEquals(ProximitySensorHealth.SATURATED, highBaseProc.sensorHealth())
+        // While still high, baseline stays frozen and touches are ignored
+        highBaseProc.onTouchDown(tb + 50L)
+        assertEquals(0, highBaseProc.tick(tb + 50L).touchSampleCount)
+        // Normal readings recover saturation and re-anchor rollingBaseline
+        repeat(ScalarProximityProcessor.SATURATION_RECOVERY_SAMPLES) {
+            tb += 200L
+            highBaseProc.observe(150f, tb)
+        }
+        assertEquals(ProximitySensorHealth.HEALTHY, highBaseProc.sensorHealth())
+        assertEquals(150f, highBaseProc.effectiveBaseline()!!, 5f)
     }
 
     @Test
@@ -383,13 +418,77 @@ class FleetScalarProximityTest {
         assertFalse(diagJson.isNull("noise_sigma"))
         assertFalse(diagJson.isNull("proximity_strength"))
 
-        // Tier demotion reflected immediately in runtime diagnostics
+        // Production Decision path: 10-touch scalar thresholds authoritatively drive near & level
+        now += 15_000L
+        val nearDecision = runtime.observe(500f, now, sparseReporting = false)
+        assertEquals(true, nearDecision.near)
+        assertTrue((nearDecision.normalizedLevel ?: 0) >= 70)
+        now += 200L
+        val clearDecision = runtime.observe(100f, now, sparseReporting = false)
+        assertEquals(false, clearDecision.near)
+        assertEquals(0, clearDecision.normalizedLevel)
+
+        // Production Decision path: inbound touch within 400 ms suppresses deliberateGesture
+        now += 2_000L
+        runtime.observe(350f, now, sparseReporting = false)
+        now += 250L
+        runtime.observe(100f, now, sparseReporting = false)
+        assertTrue(runtime.needsTick())
+        now += 200L
+        runtime.touch(now, woke = false) // within 400 ms -> suppresses wave!
+        now += 300L
+        assertFalse(runtime.tick(now).deliberateGesture)
+
+        // Production Decision path: clean non-touch wave emits deliberateGesture after 400 ms guard
+        now += 2_000L
+        runtime.observe(350f, now, sparseReporting = false)
+        now += 250L
+        runtime.observe(100f, now, sparseReporting = false)
+        assertTrue(runtime.needsTick())
+        now += 400L
+        assertTrue(runtime.tick(now).deliberateGesture)
+
+        // Tier demotion switches BOTH source state and storage identity cleanly without clobbering
+        // the original sysfs calibration, and recovers from sourceUnavailable to DEGRADED on valid data.
         runtime.setAcquisitionTier(ProximityAcquisitionTier.I2C_STK_RO, ProximitySensorHealth.DEGRADED, "0x47")
-        val demotedJson = JSONObject(runtime.json(raw = 100f, ageSeconds = 0L))
+        runtime.sourceUnavailable(now + 100L)
+        assertEquals("unavailable", JSONObject(runtime.json(raw = Float.NaN)).getString("sensor_health"))
+        now += 200L
+        runtime.observe(150f, now, sparseReporting = false)
+        val demotedJson = JSONObject(runtime.json(raw = 150f, ageSeconds = 0L))
         assertEquals("i2c_stk_ro", demotedJson.getString("acquisition_tier"))
         assertEquals("degraded", demotedJson.getString("sensor_health"))
+        assertEquals(0, demotedJson.getInt("touch_sample_count"))
+
+        // Demoting to ANDROID_BINARY does not mislabel binary HAL as scalar; non-binary cm upgrades with halMaximumRange
+        val halRuntime = ProximityCalibrationRuntime(
+            sourceIdentity = "android-hal-test",
+            profileId = "generic",
+            profileBaseline = null,
+            store = modelStore,
+            elapsed = { now },
+            wall = { now },
+            observedSourceMode = ProximityCalibrationEngine.Mode.RANGED,
+            presenceMode = { PresenceMode.AUTOMATIC },
+            touchStore = touchStore,
+            acquisitionTier = ProximityAcquisitionTier.ANDROID_BINARY,
+            sensorAddress = "android-hal",
+            halMaximumRange = 5f,
+        )
+        now += 100L
+        halRuntime.observe(5f, now, sparseReporting = false) // binary far (== maxRange)
+        assertEquals("android_binary", JSONObject(halRuntime.json(5f, 0L)).getString("acquisition_tier"))
+        now += 100L
+        halRuntime.observe(2.5f, now, sparseReporting = false) // genuinely scalar cm
+        assertEquals("android_scalar", JSONObject(halRuntime.json(2.5f, 0L)).getString("acquisition_tier"))
+        assertEquals(2.5f, halRuntime.scalarDiagnostics().baseline!!, 0.01f)
+        halRuntime.close()
 
         runtime.close()
-        assertNotNull(touchStore.map.keys.firstOrNull { it.startsWith("scalar:") })
+        val sysfsKey = touchStore.map.keys.firstOrNull { it.startsWith("scalar:sysfs_st_psensor:") }
+        assertNotNull(sysfsKey)
+        // Original sysfs_st_psensor persisted calibration was preserved and NOT overwritten by i2c_stk_ro demotion.
+        assertEquals(10, JSONObject(touchStore.map[sysfsKey]!!).getInt("sample_count"))
+        assertNull(touchStore.map.keys.firstOrNull { it.startsWith("scalar:i2c_stk_ro:") })
     }
 }

@@ -42,6 +42,7 @@ int stk_i2c_test_build_rdwr(uint16_t addr, uint8_t *reg_buf, uint8_t rx_buf[STK_
                             uint16_t *out_m1_addr, uint16_t *out_m1_flags, uint16_t *out_m1_len);
 void stk_i2c_test_reset(void);
 int stk_i2c_test_open_count(void);
+int stk_i2c_test_rdwr_succeeded(int ioctl_rc, unsigned int nmsgs);
 #endif
 
 #endif

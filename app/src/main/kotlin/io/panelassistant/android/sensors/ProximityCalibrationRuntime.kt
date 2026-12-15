@@ -39,8 +39,8 @@ internal class ProximityCalibrationRuntime(
     /** Active 5-tier acquisition tier for scalar normalization and diagnostics. */
     private var acquisitionTier: ProximityAcquisitionTier = if (observedSourceMode == ProximityCalibrationEngine.Mode.RANGED)
         ProximityAcquisitionTier.SYSFS_ST_PSENSOR else ProximityAcquisitionTier.ANDROID_BINARY,
-    private val sensorAddress: String = sourceIdentity,
-    private val scalarMaxRange: Float = acquisitionTier.fullScale,
+    private var sensorAddress: String = sourceIdentity,
+    private val halMaximumRange: Float = 0f,
 ) : AutoCloseable {
     data class Decision(val reportMask: Int, val near: Boolean?, val normalizedLevel: Int?, val deliberateGesture: Boolean, val presenceApproach: Boolean = false)
 
@@ -77,12 +77,11 @@ internal class ProximityCalibrationRuntime(
     private val touchKey = touchKey(profileId, sourceIdentity)
     /** The key the touch-learned state was read from, and the one learning saves to. */
     private var touchStateKey = touchKey
+    private val initialAcquisitionTier = acquisitionTier
+    private var scalarHealth: ProximitySensorHealth = ProximitySensorHealth.HEALTHY
     private var appliedMode = presenceMode()
     private var learner = newLearner(readCalibration(), appliedMode).also(::restoreTouchState)
-    private val scalarProcessor = ScalarProximityProcessor(acquisitionTier, sensorAddress, maxRange = scalarMaxRange).also { proc ->
-        restoreScalarState(proc)
-        syncManualToScalar(proc, wizard)
-    }
+    private var scalarProcessor = newScalarProcessor(acquisitionTier, sensorAddress, scalarHealth, syncWizard = true)
     @Volatile private var lastScalarDiag = scalarProcessor.tick(0L)
     private var adopted: ProximityCalibrationEngine.Calibration? = null
     private val engine = ProximityCalibrationEngine(effective(appliedMode).also { adopted = it }, commit = { candidate ->
@@ -150,7 +149,7 @@ internal class ProximityCalibrationRuntime(
         acquisitionTier: ProximityAcquisitionTier = if (observedSourceMode == ProximityCalibrationEngine.Mode.RANGED)
             ProximityAcquisitionTier.SYSFS_ST_PSENSOR else ProximityAcquisitionTier.ANDROID_BINARY,
         sensorAddress: String = sourceIdentity,
-        scalarMaxRange: Float = acquisitionTier.fullScale,
+        halMaximumRange: Float = 0f,
     ) : this(
         sourceIdentity, profileId, profile?.let(::fromProfile),
         store,
@@ -166,7 +165,7 @@ internal class ProximityCalibrationRuntime(
         formerProfileIds = formerProfileIds,
         acquisitionTier = acquisitionTier,
         sensorAddress = sensorAddress,
-        scalarMaxRange = scalarMaxRange,
+        halMaximumRange = halMaximumRange,
     )
 
     @Synchronized
@@ -178,9 +177,11 @@ internal class ProximityCalibrationRuntime(
         else if (calibrationLive) sourceProven = true
         view = engine.observe(raw, now, live, calibrationLive)
         if (calibrationLive && raw.isFinite()) {
-            if (acquisitionTier == ProximityAcquisitionTier.ANDROID_BINARY && engine.observedRanged()) {
-                acquisitionTier = ProximityAcquisitionTier.ANDROID_SCALAR
-                scalarProcessor.setTier(acquisitionTier, sensorAddress)
+            // Upgrade direct/demoted ANDROID_BINARY to ANDROID_SCALAR only when the current reading
+            // itself is genuinely non-binary (never merely because an earlier STK tier was ranged).
+            val isNonBinaryHalSample = raw != 0f && raw != 1f && (halMaximumRange <= 0f || raw != halMaximumRange)
+            if (acquisitionTier == ProximityAcquisitionTier.ANDROID_BINARY && isNonBinaryHalSample) {
+                switchScalarProcessor(ProximityAcquisitionTier.ANDROID_SCALAR, sensorAddress, scalarHealth, now)
             }
             if (acquisitionTier.isScalar) {
                 scalarProcessor.setSuspended(view.active)
@@ -209,13 +210,13 @@ internal class ProximityCalibrationRuntime(
     fun sourceUnavailable(receivedAt: Long = elapsed()): Decision {
         val now = processingTime(receivedAt)
         sourceProven = false
-        scalarProcessor.setBaseHealth(ProximitySensorHealth.UNAVAILABLE)
         lastScalarDiag = scalarProcessor.tick(now)
         if (!closed) view = engine.sourceUnavailable(now)
         return decision(now, false)
     }
 
-    fun needsTick(heldEvidence: Boolean = false): Boolean = !closed && (view.active || engine.needsTick(heldEvidence))
+    fun needsTick(heldEvidence: Boolean = false): Boolean =
+        !closed && (view.active || engine.needsTick(heldEvidence) || (acquisitionTier.isScalar && scalarProcessor.hasPendingWave()))
     fun isReady(): Boolean = isPresenceReady()
     fun isPresenceReady(): Boolean = !closed && sourceProven && !saving && !view.active && view.presenceReady
     fun isPresenceNear(): Boolean = isPresenceReady() && view.near == true
@@ -269,10 +270,14 @@ internal class ProximityCalibrationRuntime(
     /** Update active acquisition tier and health after a tier probe or demotion. */
     @Synchronized
     fun setAcquisitionTier(tier: ProximityAcquisitionTier, health: ProximitySensorHealth = ProximitySensorHealth.HEALTHY, address: String = sensorAddress) {
-        acquisitionTier = tier
-        scalarProcessor.setTier(tier, address)
-        scalarProcessor.setBaseHealth(health)
-        lastScalarDiag = scalarProcessor.tick(processingTime(elapsed()))
+        val now = processingTime(elapsed())
+        if (tier != acquisitionTier || address != sensorAddress) {
+            switchScalarProcessor(tier, address, health, now)
+        } else {
+            scalarHealth = health
+            scalarProcessor.setBaseHealth(health)
+            lastScalarDiag = scalarProcessor.tick(now)
+        }
     }
 
     /** Latest scalar processor diagnostics snapshot. */
@@ -585,8 +590,11 @@ internal class ProximityCalibrationRuntime(
             put("touch_peak_median", scalar.touchPeakMedian?.toDouble() ?: JSONObject.NULL)
             put("touch_sample_count", scalar.touchSampleCount)
             put("noise_sigma", scalar.noiseSigma?.toDouble() ?: JSONObject.NULL)
-            put("sensor_health", if (!sourceProven && scalar.sensorHealth == ProximitySensorHealth.HEALTHY)
-                ProximitySensorHealth.UNAVAILABLE.wire else scalar.sensorHealth.wire)
+            put("sensor_health", when {
+                scalar.sensorHealth == ProximitySensorHealth.SATURATED -> ProximitySensorHealth.SATURATED.wire
+                !sourceProven -> ProximitySensorHealth.UNAVAILABLE.wire
+                else -> scalar.sensorHealth.wire
+            })
             put("proximity_strength", scalar.strengthPct ?: JSONObject.NULL)
         }.toString()
     }
@@ -614,9 +622,26 @@ internal class ProximityCalibrationRuntime(
 
     private fun decision(now: Long, sparseReporting: Boolean): Decision {
         val state = view
-        val near = state.near.takeIf { sourceProven && state.available && state.presenceSupported && !state.active }
-        val level = state.level.takeIf { near != null }?.let { if (near == false) 0 else it }
-        val gesture = state.gesture && sourceProven && !saving
+        val scalar = lastScalarDiag
+        val scalarActive = acquisitionTier.isScalar && sourceProven && !saving && !state.active
+        val scalarPreTouchAuthoritative = scalarActive &&
+            scalar.calibrationSource == ScalarCalibrationSource.PRE_TOUCH_AUTO &&
+            wizard == null &&
+            appliedMode != PresenceMode.MANUAL
+        val near = when {
+            scalarPreTouchAuthoritative -> scalar.near
+            else -> state.near.takeIf { sourceProven && state.available && state.presenceSupported && !state.active }
+        }
+        val level = when {
+            scalarPreTouchAuthoritative -> scalar.strengthPct?.let { if (!scalar.near) 0 else it }
+            else -> state.level.takeIf { near != null }?.let { if (near == false) 0 else it }
+        }
+        val touchGuarded = scalarActive && scalarProcessor.isTouchGuarded(now)
+        val saturated = scalarActive && scalar.sensorHealth == ProximitySensorHealth.SATURATED
+        val legacyGesture = state.gesture && sourceProven && !saving && !touchGuarded && !saturated
+        val scalarWave = scalarActive && !saturated && scalar.wave &&
+            (scalarPreTouchAuthoritative || (wizard != null && state.waveSupported))
+        val gesture = if (scalarPreTouchAuthoritative) scalarWave else (legacyGesture || scalarWave)
         if (gesture) gestureToken++
         val approach = state.presenceApproach && sourceProven && !saving && !state.active
         return Decision(reportGate.project(near, level, now, sparseReporting), near, level, gesture, approach)
@@ -696,16 +721,50 @@ internal class ProximityCalibrationRuntime(
     override fun close() {
         if (closed) return
         val now = processingTime(elapsed())
-        if (acquisitionTier.isScalar) persistScalarState(now)
+        if (acquisitionTier.isScalar && lastScalarDiag.touchSampleCount >= ScalarProximityProcessor.MIN_PRE_TOUCH_SAMPLES) {
+            persistScalarState(now)
+        }
         view = engine.action("cancel", now)
         closed = true
         store.close()
     }
 
-    private fun scalarStoreKey(): String = "scalar:$touchStateKey"
+    private fun maxRangeFor(tier: ProximityAcquisitionTier): Float = when (tier) {
+        ProximityAcquisitionTier.TOF_VI530X -> DEFAULT_TOF_MAX_RANGE_MM
+        ProximityAcquisitionTier.ANDROID_SCALAR -> halMaximumRange
+        else -> tier.fullScale
+    }
 
-    private fun restoreScalarState(proc: ScalarProximityProcessor) {
-        runCatching { touchStore.read(scalarStoreKey())?.let(::JSONObject) }
+    private fun scalarStoreKey(tier: ProximityAcquisitionTier = acquisitionTier, address: String = sensorAddress): String =
+        "scalar:${tier.wire}:$address:$touchStateKey"
+
+    private fun newScalarProcessor(
+        tier: ProximityAcquisitionTier,
+        address: String,
+        health: ProximitySensorHealth,
+        syncWizard: Boolean,
+    ): ScalarProximityProcessor = ScalarProximityProcessor(tier, address, maxRange = maxRangeFor(tier)).also { proc ->
+        proc.setBaseHealth(health)
+        restoreScalarState(proc, tier, address)
+        if (syncWizard) syncManualToScalar(proc, wizard)
+    }
+
+    private fun switchScalarProcessor(
+        newTier: ProximityAcquisitionTier,
+        newAddress: String,
+        health: ProximitySensorHealth,
+        now: Long,
+    ) {
+        if (acquisitionTier.isScalar && lastScalarDiag.needsPersist) persistScalarState(now)
+        acquisitionTier = newTier
+        sensorAddress = newAddress
+        scalarHealth = health
+        scalarProcessor = newScalarProcessor(newTier, newAddress, health, syncWizard = newTier == initialAcquisitionTier)
+        lastScalarDiag = scalarProcessor.tick(now)
+    }
+
+    private fun restoreScalarState(proc: ScalarProximityProcessor, tier: ProximityAcquisitionTier, address: String) {
+        runCatching { touchStore.read(scalarStoreKey(tier, address))?.let(::JSONObject) }
             .getOrNull()
             ?.let { proc.restore(it) }
     }
@@ -722,16 +781,17 @@ internal class ProximityCalibrationRuntime(
             proc.setManualCalibration(null)
             return
         }
-        val clearS = normalizeProximityStrength(calibration.clearRaw, acquisitionTier, scalarMaxRange)
-        val nearS = normalizeProximityStrength(calibration.nearRaw, acquisitionTier, scalarMaxRange)
+        val range = maxRangeFor(proc.tier)
+        val clearS = normalizeProximityStrength(calibration.clearRaw, proc.tier, range)
+        val nearS = normalizeProximityStrength(calibration.nearRaw, proc.tier, range)
         val nearDelta = kotlin.math.abs(nearS - clearS)
         if (!clearS.isFinite() || !nearDelta.isFinite() || nearDelta <= 0f) {
             proc.setManualCalibration(null)
             return
         }
         val waveDelta = calibration.wave?.let { w ->
-            val wClear = normalizeProximityStrength(w.clearRaw, acquisitionTier, scalarMaxRange)
-            val wNear = normalizeProximityStrength(w.nearRaw, acquisitionTier, scalarMaxRange)
+            val wClear = normalizeProximityStrength(w.clearRaw, proc.tier, range)
+            val wNear = normalizeProximityStrength(w.nearRaw, proc.tier, range)
             kotlin.math.abs(wNear - wClear).takeIf { it.isFinite() && it > 0f }
         }
         proc.setManualCalibration(ScalarProximityProcessor.ManualCalibration(clearS, nearDelta, waveDelta))

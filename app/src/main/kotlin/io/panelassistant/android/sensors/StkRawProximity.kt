@@ -132,8 +132,8 @@ internal object StkI2cSession {
 
 /**
  * Tier 2 read-only I2C acquisition client backed by the root helper's `STKI2C` verb.
- * Retains the previous valid sample when the chip reports `READY=0` (FLG_PSDR clear) and
- * reports `null` only on transport/bus error so the tier supervisor can demote cleanly.
+ * Keeps `NotReady` (FLG_PSDR clear) distinct from `Ready` and `Error` so cached counts never
+ * renew freshness leases or masquerade as live bus samples.
  */
 internal class StkI2cProximityReader(
     private val sendCommand: (String) -> String? = { cmd ->
@@ -142,35 +142,16 @@ internal class StkI2cProximityReader(
 ) {
     @Volatile var lastAddress: Int? = null
         private set
-    @Volatile private var previousRaw: Int? = null
-
-    fun isAvailable(): Boolean = when (val r = readStatus()) {
-        is StkI2cSession.Reading.Ready -> true
-        is StkI2cSession.Reading.NotReady -> true
-        StkI2cSession.Reading.Error -> false
-    }
 
     fun readStatus(): StkI2cSession.Reading {
         val reply = runCatching { sendCommand("STKI2C") }.getOrNull()
         val parsed = StkI2cSession.parse(reply)
         when (parsed) {
-            is StkI2cSession.Reading.Ready -> {
-                lastAddress = parsed.address
-                previousRaw = parsed.raw
-            }
-            is StkI2cSession.Reading.NotReady -> {
-                lastAddress = parsed.address
-            }
+            is StkI2cSession.Reading.Ready -> lastAddress = parsed.address
+            is StkI2cSession.Reading.NotReady -> lastAddress = parsed.address
             StkI2cSession.Reading.Error -> Unit
         }
         return parsed
-    }
-
-    /** Returns the latest uint16 raw count, retaining the previous count on READY=0, or null on ERR. */
-    fun read(): Int? = when (val r = readStatus()) {
-        is StkI2cSession.Reading.Ready -> r.raw
-        is StkI2cSession.Reading.NotReady -> previousRaw
-        StkI2cSession.Reading.Error -> null
     }
 
     companion object {
@@ -183,9 +164,9 @@ internal class StkI2cProximityReader(
  * supervision for Tiers 1 (sysfs_st_psensor) and 2 (i2c_stk_ro), keeping SensorReporter flat.
  */
 internal class StkScalarPoller(
-    private val availableTiers: Set<ProximityAcquisitionTier>,
+    availableTiers: Set<ProximityAcquisitionTier>,
     private val readSysfs: () -> Int?,
-    private val readI2c: () -> Int?,
+    private val readI2cStatus: () -> StkI2cSession.Reading,
     private val verifySensorManager: () -> Boolean,
     private val pollIntervalMs: () -> Long,
     private val isOpen: () -> Boolean,
@@ -218,8 +199,7 @@ internal class StkScalarPoller(
         val wd = object : Runnable {
             override fun run() {
                 if (!isOpen()) return
-                if (activeTier == ProximityAcquisitionTier.SYSFS_ST_PSENSOR ||
-                    activeTier == ProximityAcquisitionTier.I2C_STK_RO) {
+                if (activeTier.requiresKernelSensorManager()) {
                     if (gate.expire(SystemClock.elapsedRealtime())) onUnavailable()
                     targetHandler.postDelayed(this, 100L)
                 }
@@ -235,28 +215,45 @@ internal class StkScalarPoller(
         val targetHandler = handler ?: return
         if (!isOpen() || exec.isShutdown) return
         val tier = activeTier
-        if (tier != ProximityAcquisitionTier.SYSFS_ST_PSENSOR && tier != ProximityAcquisitionTier.I2C_STK_RO) return
+        if (!tier.requiresKernelSensorManager()) return
         runCatching {
             exec.schedule({
                 val readStartedAt = SystemClock.elapsedRealtime()
-                val raw = when (tier) {
-                    ProximityAcquisitionTier.SYSFS_ST_PSENSOR -> runCatching(readSysfs).getOrNull()
-                    ProximityAcquisitionTier.I2C_STK_RO -> runCatching(readI2c).getOrNull()
-                    else -> null
-                }
+                val sysfsRaw: Int? = if (tier == ProximityAcquisitionTier.SYSFS_ST_PSENSOR) {
+                    runCatching(readSysfs).getOrNull()
+                } else null
+                val i2cStatus: StkI2cSession.Reading? = if (tier == ProximityAcquisitionTier.I2C_STK_RO) {
+                    runCatching(readI2cStatus).getOrElse { StkI2cSession.Reading.Error }
+                } else null
                 targetHandler.post {
                     if (!isOpen()) return@post
                     val now = SystemClock.elapsedRealtime()
+                    if (i2cStatus is StkI2cSession.Reading.NotReady) {
+                        // Chip is alive on the bus but PSDR is clear: do not renew freshness lease.
+                        val outcome = supervisor.onNotReady(now)
+                        if (outcome.demoted) {
+                            activeTier = outcome.tier
+                            onDemote(outcome.tier, outcome.health)
+                            onUnavailable()
+                            if (outcome.tier.requiresKernelSensorManager()) scheduleRead()
+                            return@post
+                        }
+                        if (gate.expire(now)) onUnavailable()
+                        scheduleRead()
+                        return@post
+                    }
+                    val raw = when (tier) {
+                        ProximityAcquisitionTier.SYSFS_ST_PSENSOR -> sysfsRaw
+                        ProximityAcquisitionTier.I2C_STK_RO -> (i2cStatus as? StkI2cSession.Reading.Ready)?.raw
+                        else -> null
+                    }
                     val admitted = stkRawReadWithinDeadline(raw, readStartedAt, now)
                     val poll = supervisor.onPoll(admitted?.toFloat(), now)
                     if (poll.demoted) {
                         activeTier = poll.tier
                         onDemote(poll.tier, poll.health)
                         onUnavailable()
-                        if (poll.tier == ProximityAcquisitionTier.SYSFS_ST_PSENSOR ||
-                            poll.tier == ProximityAcquisitionTier.I2C_STK_RO) {
-                            scheduleRead()
-                        }
+                        if (poll.tier.requiresKernelSensorManager()) scheduleRead()
                         return@post
                     }
                     val sample = gate.observe(admitted, now) ?: return@post

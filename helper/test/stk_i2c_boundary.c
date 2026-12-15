@@ -65,6 +65,12 @@ int main(void) {
                                    &m1_addr, &m1_flags, &m1_len),
           "stki2c refuses to build I2C_RDWR for disallowed slave address\n");
 
+    // I2C_RDWR returns the count of executed messages; require both messages (partial transfer fails closed).
+    CHECK(stk_i2c_test_rdwr_succeeded(2, 2), "stki2c accepts complete 2-message I2C_RDWR transfer\n");
+    CHECK(!stk_i2c_test_rdwr_succeeded(1, 2), "stki2c rejects partial 1-of-2 I2C_RDWR transfer\n");
+    CHECK(!stk_i2c_test_rdwr_succeeded(0, 2), "stki2c rejects 0-of-2 I2C_RDWR transfer\n");
+    CHECK(!stk_i2c_test_rdwr_succeeded(-1, 2), "stki2c rejects negative I2C_RDWR error\n");
+
     // Wire decoding: ready bit 0x40 clear -> NOT_READY; set -> big-endian uint16 (msb << 8 | lsb).
     uint16_t raw = 0xbeef;
     const uint8_t not_ready[3] = { 0x3f, 0x12, 0x34 };
