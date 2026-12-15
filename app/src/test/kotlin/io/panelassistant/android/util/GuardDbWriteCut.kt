@@ -10,47 +10,44 @@ import java.util.concurrent.TimeUnit
 /** Kills a real Guard record writer part-way through its first write into a directory. */
 internal object GuardDbWriteCut {
     /**
-     * Runs [GuardDbPublishCutMain] in a child JVM whose libc write() is interposed: the first write into
+     * Runs [publisher] in a child JVM whose libc write() is interposed: the first write into
      * [directory] transfers exactly [bytes] bytes and the process then gets SIGKILL, so the writer never
      * returns or cleans up. [scratch] holds the compiled shim.
      */
-    fun run(scratch: File, directory: File, mode: String, bytes: Int) {
+    fun run(scratch: File, directory: File, publisher: Class<*>, argument: String, bytes: Int) {
         assumeTrue("the write cut interposes libc and reads /proc: Linux hosts only", File("/proc/self/fd").isDirectory)
         val shim = compileShim(scratch)
         val java = Paths.get(System.getProperty("java.home"), "bin", "java").toString()
-        val process = ProcessBuilder(
+        val command = ProcessBuilder(
             java, "-cp", System.getProperty("java.class.path"),
-            GuardDbPublishCutMain::class.java.name, directory.absolutePath, mode,
+            publisher.name, directory.absolutePath, argument,
         ).apply {
             environment()["LD_PRELOAD"] = shim.absolutePath
             environment()["CUT_PATH"] = directory.absolutePath + "/"
             environment()["CUT_BYTES"] = bytes.toString()
-            redirectErrorStream(true)
-        }.start()
-        try {
-            assertTrue("publisher did not end within 60 s", process.waitFor(60, TimeUnit.SECONDS))
-            val output = process.inputStream.bufferedReader().readText()
-            // 128 + SIGKILL: the cut happened inside the publisher, before it could return or clean up.
-            assertEquals("publisher was not cut: $output", 137, process.exitValue())
-        } finally {
-            process.destroyForcibly().waitFor(10, TimeUnit.SECONDS)
         }
+        // 128 + SIGKILL: the cut happened inside the publisher, before it could return or clean up.
+        expectExit(command, "publisher", 137)
     }
 
     private fun compileShim(scratch: File): File {
         val library = File(scratch, "write-cut.so")
         if (library.isFile) return library
         val source = File(scratch, "write-cut.c").apply { writeText(SHIM) }
-        val compile = ProcessBuilder("cc", "-shared", "-fPIC", "-o", library.absolutePath, source.absolutePath, "-ldl")
-            .redirectErrorStream(true).start()
-        try {
-            assertTrue("cc did not end within 60 s", compile.waitFor(60, TimeUnit.SECONDS))
-            val output = compile.inputStream.bufferedReader().readText()
-            assertEquals("cc failed: $output", 0, compile.exitValue())
-        } finally {
-            compile.destroyForcibly().waitFor(10, TimeUnit.SECONDS)
-        }
+        val command = ProcessBuilder("cc", "-shared", "-fPIC", "-o", library.absolutePath, source.absolutePath, "-ldl")
+        expectExit(command, "cc", 0)
         return library
+    }
+
+    private fun expectExit(command: ProcessBuilder, name: String, expectedExit: Int) {
+        val process = command.redirectErrorStream(true).start()
+        try {
+            assertTrue("$name did not end within 60 s", process.waitFor(60, TimeUnit.SECONDS))
+            val output = process.inputStream.bufferedReader().use { it.readText() }
+            assertEquals("$name exited unexpectedly: $output", expectedExit, process.exitValue())
+        } finally {
+            process.destroyForcibly().waitFor(10, TimeUnit.SECONDS)
+        }
     }
 
     private val SHIM = """
