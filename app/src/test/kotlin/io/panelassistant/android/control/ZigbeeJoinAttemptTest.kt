@@ -541,8 +541,10 @@ class ZigbeeJoinAttemptTest {
             withGateway(out) { gateway ->
                 val cut = capture(out, gateway, maxBytes = 100)!!
                 assertTrue(cut.silentAtStart)
-                assertEquals(0L, out.length())
-                assertEquals(0L, cut.offset)
+                assertEquals("${ZigbeeGatewayOutput.DEAD}\n", out.readText())
+                assertEquals(out.length(), cut.offset)
+                // The gateway does not print it again: the next search still knows the radio never answered.
+                assertTrue(capture(out, gateway)!!.silentAtStart)
             }
         } finally {
             out.delete()

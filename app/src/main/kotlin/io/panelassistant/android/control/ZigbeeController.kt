@@ -443,7 +443,8 @@ class ZigbeeController(
         private const val OUTPUT_MAX_BYTES = 1_048_576L
         /**
          * The log's size, then the output's [Capture] (whether it shows a silent radio is read before a too-large
-         * output is emptied; a grep that fails prints -1, which [Capture.parse] refuses), or `-` unless every
+         * output is emptied, and written back after it, since the gateway prints it only at start-up; a grep that
+         * fails prints -1, which [Capture.parse] refuses), or `-` unless every
          * running [process] writes its console output to that file: an output left from an earlier gateway proves nothing.
          */
         internal fun offsetsCommand(
@@ -453,7 +454,7 @@ class ZigbeeController(
         ): String =
             "{ wc -c < $GATEWAY_LOG; } 2>/dev/null || echo -; f=$output; ${ours(process)} " +
                 "if [ -n \"\$ours\" ]; then grep -q -F '${ZigbeeGatewayOutput.DEAD}' \$f; d=\$?; " +
-                "[ \$(wc -c < \$f) -gt $maxBytes ] && : > \$f; echo \"\$(wc -c < \$f) \$ids \$((1 - d))\"; else echo -; fi; true"
+                "[ \$(wc -c < \$f) -gt $maxBytes ] && { : > \$f; [ \$d -ne 0 ] || echo '${ZigbeeGatewayOutput.DEAD}' >> \$f; }; echo \"\$(wc -c < \$f) \$ids \$((1 - d))\"; else echo -; fi; true"
 
         /** Sets `ours` when [process] runs and every instance writes its console output to `$f`, and `ids` to their pids. */
         private fun ours(process: String) = "ours=; ids=; for p in \$(pidof $process); do " +
