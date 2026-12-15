@@ -1,6 +1,6 @@
 schema: 2
 id: s9e
-version: 2.3.1
+version: 2.3.2
 display_name: Smatek S9E
 soc_class: rk3566
 soc:
@@ -24,6 +24,10 @@ metadata:
     - S9_Android_1.1.0 firmware image
   limitations:
     - Relays, button LEDs and normal-app su access are reported working by an owner on S9_Android_1.1.0; the 1.0.2 st_relay path is unverified on live hardware.
+    - Optical proximity nodes (psensor@46, proximity@47) are disabled in DTS and a live panel also exposed a registered but eventless Android SensorManager TYPE_PROXIMITY stub; presence uses /sys/class/gpio/gpio18/value (0666, powered by gpio153=1 in inspected rootcmd.sh). One owner panel reported 0 far / 1 near, while other units remain unverified, so adaptive calibration measures endpoints per panel.
+    - Keep rootcmdservice (/system/bin/rootcmd.sh) active at boot; in inspected 1.0.2/1.1.0 scripts it initializes the Awinic Smart-PA speaker amplifiers and exports gpio18, gpio153, and status LEDs gpio147..150 as 0666. An earlier live boot exported only gpio113, so lazy root fallback for button LEDs is preserved.
+    - On S9_Android_1.1.0, storage_detection.sh polls /data before boot completes and sets persist.storage.reset=1 if free space falls below 100 MB; if boot is still incomplete at 180 s with that flag set, it triggers a recovery /data wipe. Keep /data well above 100 MB free alongside the upgraded 242.5 MB system WebView.
+    - Bundled APKs safe to disable if present include s9_Android_24052217, RKUpdateService, RKDeviceAgingTest, StressTest, and (1.0.2 only) com.DeviceTest.
     - The WebView replacement is unverified on live hardware.
 requires:
   # provisioning.software.webview ABI/provider fields require the 1.1.0-rc1+ parser (v1.0.8/v1.0.9 reject them).
@@ -34,6 +38,7 @@ requires:
     - relay.gpio-button-led
     - relay.sysfs
     - screen.su-blpower
+    - sensor.android
     - sensor.cht8305-daemon
     - sensor.gpio-proximity
     - update.webview
@@ -94,13 +99,28 @@ hardware:
   # hardware; the panel already writes sysfs via su for its relays (app_can_su: true).
   screen_off: su-blpower
   has_button_backlight: false
+  # Two AC zero-crossing relays driven by st-relay-timer (px30-timer-ch2): standard board uses
+  # GPIO4_C0 (gpio144, R1), GPIO4_C1 (gpio145, R2), GPIO4_B7 (zero-crossing detect); v1.3 board uses
+  # GPIO1_D5 (R1), GPIO1_D6 (R2), GPIO0_C6 (clk).
   relay_base: /sys/class/strelay
   relay_base_fallbacks:
     - /sys/class/st_relay
-  # Four physical F1-F4 button LEDs at /sys/class/gpio/gpio147..150. The Rockchip init.rk30board.rc
-  # /sys/class/leds/{net-green,net-red,led_r,led_g} status nodes are unverified on physical hardware.
+  # Four physical F1-F4 status/button LEDs at /sys/class/gpio/gpio147..150/value (GPIO4_C3..C6, out,
+  # default 0). Inspected 1.0.2/1.1.0 rootcmd.sh scripts export these as 0666 (ordinary-app writable)
+  # at boot, while an earlier live boot exported only gpio113, so RelayController keeps its lazy root
+  # export/direction fallback. Standard /sys/class/leds/{net-green,net-red,led_r,led_g,led_b}/brightness
+  # (0664 system:system) nodes are unverified on physical hardware.
   button_led_gpio_base: 147
 sensors:
+  # Ambient light uses Sensortek STK3A5X (ls_stk3a5x at i2c@fe5e0000/lsensor@46) via Android
+  # SensorManager (TYPE_LIGHT-only); optical proximity DTS nodes (psensor@46, proximity@47),
+  # light@47, and mxc6655xa@15 are disabled in DTS.
+  light_technology: Ambient light
+  # Presence uses the radar input /sys/class/gpio/gpio18/value (0666, powered by gpio153=1 in
+  # inspected rootcmd.sh), bypassing the registered-but-eventless Android TYPE_PROXIMITY stub seen
+  # on live hardware (distinct from the disabled optical DTS nodes). One owner panel reported 0 far /
+  # 1 near; other units are unverified, so adaptive calibration measures endpoints per panel.
+  proximity_technology: Radar (GPIO18)
   proximity_gpio: 18
   # Read from the fixed i2c 1-0040 device-tree path (/sys/devices/platform/twi.1/i2c-1/1-0040/
   # {temp1_input,humidity1_input}, milli-units). This driver registers no hwmon humidity node (the only
@@ -148,12 +168,25 @@ provisioning:
   software:
     webview:
       artifact: lineageos-150-arm64
-      # 64-bit arm64-v8a + 32-bit armeabi-v7a userspace; config_webview_packages.xml whitelists com.android.webview only.
+      # 64-bit arm64-v8a + 32-bit armeabi-v7a userspace; config_webview_packages.xml whitelists
+      # com.android.webview only (no signature pin). 1.1.0 upgrades system WebView to 242.5 MB.
       abis:
         - arm64-v8a
         - armeabi-v7a
       providers:
         - com.android.webview
   display: {}
-  packages: []
+  # Safe to disable if present: odm/bundled_persist-app/s9_Android_24052217, RKUpdateService,
+  # RKDeviceAgingTest, StressTest (exact package names to be confirmed on live hardware), and
+  # 1.0.2-only com.DeviceTest below. Keep rootcmdservice (/system/bin/rootcmd.sh) active for
+  # Awinic Smart-PA initialization and radar/LED GPIO exports.
+  packages:
+    - package: com.DeviceTest
+      desired_state: disabled
+      importance: optional
+      tags:
+        - chipset
+        - test
+        - clutter
+      note: Factory device-test app (present on S9_Android_1.0.2; removed in 1.1.0). Diagnostic only.
   recipes: []

@@ -251,12 +251,58 @@ class HardwareProfileRefreshTest {
             val profile = resolve(facts).profile
             assertEquals("$facts", "s9e", profile.id)
             assertTrue("$facts", profile.hasCht8305)
+            assertEquals("$facts", "Ambient light", profile.lightTech)
+            assertEquals("$facts", "Radar (GPIO18)", profile.proximityTech)
+            assertEquals("$facts", 18, profile.proximityGpio)
+            assertEquals(
+                "$facts",
+                ProximityAcquisition.GPIO,
+                proximityAcquisition(
+                    hasVi530x = profile.hasVi530x,
+                    proximityGpio = profile.proximityGpio,
+                    hasHal = true,
+                    hasStkRaw = true,
+                ),
+            )
             assertEquals("$facts", 147, profile.buttonLedGpioBase)
             assertEquals("$facts", "/sys/class/strelay", profile.relayBase)
             assertEquals("$facts", listOf("/sys/class/st_relay"), profile.relayBaseFallbacks)
             assertEquals("$facts", ScreenOff.SU_BLPOWER, profile.screenOff)
             assertEquals("$facts", 4, profile.evdevButtons.size)
+            assertTrue(
+                "$facts",
+                profile.tameVendorCandidates.any { it.pkg == "com.DeviceTest" && !it.defaultTame },
+            )
         }
+
+        assertTrue("sensor.android" in s9eDoc.requires.drivers)
+        assertTrue("sensor.gpio-proximity" in s9eDoc.requires.drivers)
+        assertTrue("relay.gpio-button-led" in s9eDoc.requires.drivers)
+        val limitations = s9eDoc.metadata.limitations
+        assertTrue(
+            limitations.any {
+                "psensor@46" in it && "eventless" in it && "TYPE_PROXIMITY" in it &&
+                    "gpio18" in it && "gpio153=1" in it && "0 far / 1 near" in it && "adaptive calibration" in it
+            },
+        )
+        assertTrue(
+            limitations.any {
+                "rootcmdservice" in it && "Awinic Smart-PA" in it &&
+                    "gpio147..150" in it && "gpio113" in it && "lazy root fallback" in it
+            },
+        )
+        assertTrue(
+            limitations.any {
+                "storage_detection.sh" in it && "persist.storage.reset=1" in it &&
+                    "100 MB" in it && "180 s" in it && "242.5 MB" in it
+            },
+        )
+        assertTrue(
+            limitations.any {
+                "s9_Android_24052217" in it && "RKUpdateService" in it &&
+                    "RKDeviceAgingTest" in it && "StressTest" in it
+            },
+        )
     }
 
     @Test fun tpa10PreservesHalVi5300ProximityStreamsBothSwitchesAndRecordsIcmpLimitation() {
