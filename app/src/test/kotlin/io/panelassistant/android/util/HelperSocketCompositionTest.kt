@@ -199,7 +199,7 @@ class HelperSocketCompositionTest {
             ).redirectErrorStream(true).start()
             assertEquals("READY", second.inputStream.bufferedReader().readLine())
             assertTrue(Files.isDirectory(root.resolve(".hapaneld-guard-db-test")))
-            assertEquals("HELPER version=1.20.0 proto=1.20", SocketDaemon(socket).send("VERSION"))
+            assertEquals("HELPER version=1.21.0 proto=1.21", SocketDaemon(socket).send("VERSION"))
         } finally {
             second?.let {
                 it.destroy()
@@ -215,7 +215,7 @@ class HelperSocketCompositionTest {
         val daemon = SocketDaemon(socketPath)
 
         assertTrue(daemon.available())
-        assertEquals("HELPER version=1.20.0 proto=1.20", daemon.send("VERSION"))
+        assertEquals("HELPER version=1.21.0 proto=1.21", daemon.send("VERSION"))
         assertEquals("ERR", daemon.send("PINGEXTRA"))
         assertEquals("OK", daemon.sendLong("RELOAD io.example.dashboard", 5_000).replyValue())
     }
@@ -231,7 +231,7 @@ class HelperSocketCompositionTest {
         val daemon = SocketDaemon(socketPath)
         // The host fixture redirects fixed governor reads and refuses governor writes.
         listOf(
-            WireTranscript("VERSION", "HELPER version=1.20.0 proto=1.20"),
+            WireTranscript("VERSION", "HELPER version=1.21.0 proto=1.21"),
             WireTranscript("PING", "OK"),
             WireTranscript("BUILDID", "BUILDID ${FIXTURE_BUILD_ID}"),
             WireTranscript("COMPANIONCAPS", "COMPANIONCAPS 1 BACKUP RESTORE STATUS JOURNAL"),

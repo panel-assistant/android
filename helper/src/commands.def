@@ -110,3 +110,6 @@ COMMAND(EZSPSTART,  cmd_ezspstart)
 COMMAND(EZSPJOIN,   cmd_ezspjoin)
 COMMAND(EZSPSTOP,   cmd_ezspstop)
 COMMAND(EZSPSTATUS, cmd_ezspstatus)
+
+// Bounded read-only Sensortek STK3a5x/STK3x3x proximity I2C_RDWR read on /dev/i2c-2 (protocol 1.21).
+COMMAND(STKI2C,     cmd_stki2c)

@@ -17,7 +17,7 @@ Newline-terminated ASCII on the abstract UNIX socket `@hapaneld-helper`. Ordinar
 
 | Command | Effect | Reply |
 | --- | --- | --- |
-| `VERSION` | read the helper identity without touching hardware | `HELPER version=1.20.0 proto=1.20` / `ERR` when arguments are supplied |
+| `VERSION` | read the helper identity without touching hardware | `HELPER version=1.21.0 proto=1.21` / `ERR` when arguments are supplied |
 | `RGB <r> <g> <b>` | set LED colour (each 0..255) | `OK` / `ERR` |
 | `OFF` | LED off | `OK` / `ERR` |
 | `BTN <0..255>` | button-backlight brightness | `OK` / `ERR` |
@@ -72,6 +72,7 @@ Newline-terminated ASCII on the abstract UNIX socket `@hapaneld-helper`. Ordinar
 | `EZSPJOIN` | trigger an asynchronous Zigbee 3.0 `EMBER_ROUTER` scan and join on the running native EZSP session using the standard link key; reports `state=unsupported_ncp` and releases `/dev/ttyS5` if stock radio firmware refuses router mode (protocol 1.20) | `EZSPJOIN state=searching` / `EZSPJOIN state=stopped` / `ERR` |
 | `EZSPSTOP` | stop the native EZSP worker thread and release `/dev/ttyS5` idempotently (protocol 1.20) | `OK` / `ERR` |
 | `EZSPSTATUS` | non-blocking snapshot of the native EZSP router state, network parameters (`pan`/`epan`), join outcome, and ASH frame counters (protocol 1.20) | single-line `EZSPSTATUS state=… … pan=… epan=… join=… rx=… tx=… errors=…` / `ERR` |
+| `STKI2C` | bounded read-only atomic 3-byte `I2C_RDWR` read of Sensortek `STK3a5x` (`0x46`) or `STK3x3x` (`0x47`) regs `0x10..0x12` on `/dev/i2c-2` via `I2C_SLAVE_FORCE`; never writes config registers or unbinds kernel drivers (protocol 1.21) | `ADDR=0x46 READY=1 RAW=<uint16>` / `ADDR=0x46 READY=0` / `ERR` |
 | `PERFDUMP` | CPU/load/temp/gpu/process snapshot (for sandbox-walled apps) | marker-delimited stream, then EOF |
 | `CHT8305` | room temp/humidity from exact allowlisted input layouts (`temperature`/`humidity` or ZX-SMT156 `sun-ths`/`sun-hum`) | `T=<centi> H=<centi>` / `ERR` |
 | `REBOOT` / `REBOOT AWAIT` | reboot the panel through every mechanism in turn rather than trusting a zero exit status. Each mechanism gets a fixed window: it runs in its own process group under that window as a hard deadline, the whole group is killed and reaped if it has not returned by then (so a wrapper's forked worker dies with it), and any unused remainder is waited out, so a wedged actuator costs the same as a fast one and never blocks the mechanisms behind it. `REBOOT` accepts first and then goes down; `REBOOT AWAIT` answers only when the reboot demonstrably did not happen, so the client's EOF is the success signal | `OK` (then down) · `ERR` when every mechanism ran and the panel is still up, or the argument is not `AWAIT` |

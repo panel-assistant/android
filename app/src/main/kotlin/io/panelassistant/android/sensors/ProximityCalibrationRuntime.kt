@@ -36,6 +36,11 @@ internal class ProximityCalibrationRuntime(
     private val onExplicitSave: () -> Unit = {},
     /** Profile ids this panel may have run under before; a calibration of this same source saved under one is carried over. */
     formerProfileIds: Collection<String> = emptyList(),
+    /** Active 5-tier acquisition tier for scalar normalization and diagnostics. */
+    private var acquisitionTier: ProximityAcquisitionTier = if (observedSourceMode == ProximityCalibrationEngine.Mode.RANGED)
+        ProximityAcquisitionTier.SYSFS_ST_PSENSOR else ProximityAcquisitionTier.ANDROID_BINARY,
+    private val sensorAddress: String = sourceIdentity,
+    private val scalarMaxRange: Float = acquisitionTier.fullScale,
 ) : AutoCloseable {
     data class Decision(val reportMask: Int, val near: Boolean?, val normalizedLevel: Int?, val deliberateGesture: Boolean, val presenceApproach: Boolean = false)
 
@@ -74,6 +79,11 @@ internal class ProximityCalibrationRuntime(
     private var touchStateKey = touchKey
     private var appliedMode = presenceMode()
     private var learner = newLearner(readCalibration(), appliedMode).also(::restoreTouchState)
+    private val scalarProcessor = ScalarProximityProcessor(acquisitionTier, sensorAddress, maxRange = scalarMaxRange).also { proc ->
+        restoreScalarState(proc)
+        syncManualToScalar(proc, wizard)
+    }
+    @Volatile private var lastScalarDiag = scalarProcessor.tick(0L)
     private var adopted: ProximityCalibrationEngine.Calibration? = null
     private val engine = ProximityCalibrationEngine(effective(appliedMode).also { adopted = it }, commit = { candidate ->
         val now = wall()
@@ -91,6 +101,7 @@ internal class ProximityCalibrationRuntime(
             if (it) {
                 userOverride = true; readFailed = false; driftUnsafe = false
                 wizard = candidate; adopted = candidate
+                syncManualToScalar(scalarProcessor, candidate)
                 runCatching(onExplicitSave).onFailure { Log.w(TAG, "presence mode could not follow setup", it) }
                 if (appliedMode == PresenceMode.HYBRID) learner = reseed(learner, candidate, appliedMode)
             }
@@ -136,6 +147,10 @@ internal class ProximityCalibrationRuntime(
         onExplicitSave: () -> Unit = {},
         store: ProximityModelStore = SqliteProximityModelStore(EntityCatalogStore(context.applicationContext)),
         formerProfileIds: Collection<String> = emptyList(),
+        acquisitionTier: ProximityAcquisitionTier = if (observedSourceMode == ProximityCalibrationEngine.Mode.RANGED)
+            ProximityAcquisitionTier.SYSFS_ST_PSENSOR else ProximityAcquisitionTier.ANDROID_BINARY,
+        sensorAddress: String = sourceIdentity,
+        scalarMaxRange: Float = acquisitionTier.fullScale,
     ) : this(
         sourceIdentity, profileId, profile?.let(::fromProfile),
         store,
@@ -149,6 +164,9 @@ internal class ProximityCalibrationRuntime(
         touchStore = ProximityTouchStore.preferences(context.applicationContext),
         onExplicitSave = onExplicitSave,
         formerProfileIds = formerProfileIds,
+        acquisitionTier = acquisitionTier,
+        sensorAddress = sensorAddress,
+        scalarMaxRange = scalarMaxRange,
     )
 
     @Synchronized
@@ -159,6 +177,18 @@ internal class ProximityCalibrationRuntime(
         if (!raw.isFinite()) sourceProven = false
         else if (calibrationLive) sourceProven = true
         view = engine.observe(raw, now, live, calibrationLive)
+        if (calibrationLive && raw.isFinite()) {
+            if (acquisitionTier == ProximityAcquisitionTier.ANDROID_BINARY && engine.observedRanged()) {
+                acquisitionTier = ProximityAcquisitionTier.ANDROID_SCALAR
+                scalarProcessor.setTier(acquisitionTier, sensorAddress)
+            }
+            if (acquisitionTier.isScalar) {
+                scalarProcessor.setSuspended(view.active)
+                val diag = scalarProcessor.observe(raw, now)
+                lastScalarDiag = diag
+                if (diag.needsPersist) persistScalarState(now)
+            }
+        }
         if (calibrationLive && raw.isFinite() && !view.active && engine.observedRanged() && learner.observe(raw, now)) learned(now)
         applyMode(now)
         return decision(now, sparseReporting)
@@ -170,6 +200,7 @@ internal class ProximityCalibrationRuntime(
         if (closed) return Decision(ProximityReportGate.NONE, null, null, false)
         expireOwner(now)
         view = engine.tick(now, heldEvidence && sourceProven)
+        if (acquisitionTier.isScalar) lastScalarDiag = scalarProcessor.tick(now)
         applyMode(now)
         return decision(now, sparseReporting)
     }
@@ -178,6 +209,8 @@ internal class ProximityCalibrationRuntime(
     fun sourceUnavailable(receivedAt: Long = elapsed()): Decision {
         val now = processingTime(receivedAt)
         sourceProven = false
+        scalarProcessor.setBaseHealth(ProximitySensorHealth.UNAVAILABLE)
+        lastScalarDiag = scalarProcessor.tick(now)
         if (!closed) view = engine.sourceUnavailable(now)
         return decision(now, false)
     }
@@ -210,6 +243,7 @@ internal class ProximityCalibrationRuntime(
             // The sensor woke the screen: the touches that follow would label its own trigger.
             val now = processingTime(elapsed())
             learner.exclude(now, now + ProximityTouchLearner.WAVE_WAKE_EXCLUSION_MS)
+            scalarProcessor.excludeTouchesUntil(now + ProximityTouchLearner.WAVE_WAKE_EXCLUSION_MS)
         }
     }
 
@@ -222,8 +256,27 @@ internal class ProximityCalibrationRuntime(
         if (closed) return
         val now = processingTime(receivedAt)
         learner.suspend(view.active)
+        scalarProcessor.setSuspended(view.active)
+        if (!view.active && acquisitionTier.isScalar) {
+            scalarProcessor.onTouchDown(now)
+            val diag = scalarProcessor.tick(now)
+            lastScalarDiag = diag
+            if (diag.needsPersist) persistScalarState(now)
+        }
         if (!view.active && engine.observedRanged()) learner.touch(now, woke)
     }
+
+    /** Update active acquisition tier and health after a tier probe or demotion. */
+    @Synchronized
+    fun setAcquisitionTier(tier: ProximityAcquisitionTier, health: ProximitySensorHealth = ProximitySensorHealth.HEALTHY, address: String = sensorAddress) {
+        acquisitionTier = tier
+        scalarProcessor.setTier(tier, address)
+        scalarProcessor.setBaseHealth(health)
+        lastScalarDiag = scalarProcessor.tick(processingTime(elapsed()))
+    }
+
+    /** Latest scalar processor diagnostics snapshot. */
+    fun scalarDiagnostics(): ScalarProximityProcessor.Diagnostics = lastScalarDiag
 
     /** Touch learning's progress for status: null until a ranged source has been seen. */
     fun touchLearning(): ProximityTouchLearner.Model? = learner.model()
@@ -395,6 +448,7 @@ internal class ProximityCalibrationRuntime(
         sessionId = ""
         failureMessage = ""
         wizard = null
+        syncManualToScalar(scalarProcessor, null)
         adopted = baseline
         view = engine.reset(baseline, processingTime(elapsed()))
         reportGate.reset()
@@ -427,6 +481,7 @@ internal class ProximityCalibrationRuntime(
         readFailed = false
         driftUnsafe = false
         wizard = margined
+        syncManualToScalar(scalarProcessor, margined)
         adopted = margined
         view = engine.reset(margined, processingTime(elapsed()))
         reportGate.reset()
@@ -523,6 +578,16 @@ internal class ProximityCalibrationRuntime(
                     .put("seenTouches", model?.seenTouches ?: 0)
                     .put("unseenTouches", model?.unseenTouches ?: 0)
             })
+            val scalar = lastScalarDiag
+            put("acquisition_tier", scalar.acquisitionTier.wire)
+            put("calibration_source", scalar.calibrationSource.wire)
+            put("baseline", scalar.baseline?.toDouble() ?: JSONObject.NULL)
+            put("touch_peak_median", scalar.touchPeakMedian?.toDouble() ?: JSONObject.NULL)
+            put("touch_sample_count", scalar.touchSampleCount)
+            put("noise_sigma", scalar.noiseSigma?.toDouble() ?: JSONObject.NULL)
+            put("sensor_health", if (!sourceProven && scalar.sensorHealth == ProximitySensorHealth.HEALTHY)
+                ProximitySensorHealth.UNAVAILABLE.wire else scalar.sensorHealth.wire)
+            put("proximity_strength", scalar.strengthPct ?: JSONObject.NULL)
         }.toString()
     }
 
@@ -630,9 +695,46 @@ internal class ProximityCalibrationRuntime(
     @Synchronized
     override fun close() {
         if (closed) return
-        view = engine.action("cancel", processingTime(elapsed()))
+        val now = processingTime(elapsed())
+        if (acquisitionTier.isScalar) persistScalarState(now)
+        view = engine.action("cancel", now)
         closed = true
         store.close()
+    }
+
+    private fun scalarStoreKey(): String = "scalar:$touchStateKey"
+
+    private fun restoreScalarState(proc: ScalarProximityProcessor) {
+        runCatching { touchStore.read(scalarStoreKey())?.let(::JSONObject) }
+            .getOrNull()
+            ?.let { proc.restore(it) }
+    }
+
+    private fun persistScalarState(now: Long) {
+        runCatching {
+            touchStore.write(scalarStoreKey(), scalarProcessor.toJson().toString())
+            scalarProcessor.markPersisted(now)
+        }.onFailure { Log.w(TAG, "scalar proximity state could not be saved", it) }
+    }
+
+    private fun syncManualToScalar(proc: ScalarProximityProcessor, calibration: ProximityCalibrationEngine.Calibration?) {
+        if (calibration == null || calibration.mode != ProximityCalibrationEngine.Mode.RANGED) {
+            proc.setManualCalibration(null)
+            return
+        }
+        val clearS = normalizeProximityStrength(calibration.clearRaw, acquisitionTier, scalarMaxRange)
+        val nearS = normalizeProximityStrength(calibration.nearRaw, acquisitionTier, scalarMaxRange)
+        val nearDelta = kotlin.math.abs(nearS - clearS)
+        if (!clearS.isFinite() || !nearDelta.isFinite() || nearDelta <= 0f) {
+            proc.setManualCalibration(null)
+            return
+        }
+        val waveDelta = calibration.wave?.let { w ->
+            val wClear = normalizeProximityStrength(w.clearRaw, acquisitionTier, scalarMaxRange)
+            val wNear = normalizeProximityStrength(w.nearRaw, acquisitionTier, scalarMaxRange)
+            kotlin.math.abs(wNear - wClear).takeIf { it.isFinite() && it > 0f }
+        }
+        proc.setManualCalibration(ScalarProximityProcessor.ManualCalibration(clearS, nearDelta, waveDelta))
     }
 
     fun closeAsync(): CompletableFuture<Unit> = runCatching { close(); CompletableFuture.completedFuture(Unit) }

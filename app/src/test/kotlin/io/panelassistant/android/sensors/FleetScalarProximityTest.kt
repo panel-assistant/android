@@ -1,0 +1,395 @@
+package io.panelassistant.android.sensors
+
+import io.panelassistant.android.PresenceMode
+import io.panelassistant.android.dashboard.EntityCatalogStore
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class FleetScalarProximityTest {
+
+    @Test
+    fun stkI2cSessionDecodesReadyNotReadyAndRejectsMalformedOrDisallowedAddresses() {
+        assertEquals(StkI2cSession.Reading.Ready(0x46, 258), StkI2cSession.parse("ADDR=0x46 READY=1 RAW=258\n"))
+        assertEquals(StkI2cSession.Reading.Ready(0x47, 65535), StkI2cSession.parse("ADDR=0x47 READY=1 RAW=65535"))
+        assertEquals(StkI2cSession.Reading.NotReady(0x46), StkI2cSession.parse("ADDR=0x46 READY=0\n"))
+        assertEquals(StkI2cSession.Reading.Error, StkI2cSession.parse("ADDR=0x39 READY=1 RAW=100"))
+        assertEquals(StkI2cSession.Reading.Error, StkI2cSession.parse("ADDR=0x46 READY=1 RAW=65536"))
+        assertEquals(StkI2cSession.Reading.Error, StkI2cSession.parse("ERR\n"))
+        assertEquals(StkI2cSession.Reading.Error, StkI2cSession.parse(null))
+
+        val replies = ArrayDeque(listOf("ADDR=0x46 READY=1 RAW=420\n", "ADDR=0x46 READY=0\n", "ERR\n"))
+        val reader = StkI2cProximityReader { replies.removeFirstOrNull() }
+        assertEquals(420, reader.read())
+        assertEquals(0x46, reader.lastAddress)
+        // READY=0 retains previous valid sample without error.
+        assertEquals(420, reader.read())
+        // Transport error returns null so tier supervisor can demote.
+        assertNull(reader.read())
+    }
+
+    @Test
+    fun tierFallbackFollowsStrictPriorityAndDemotesOnConsecutiveErrorsOrFrozenSysfs() {
+        // Strict acquisition selection priority: Tier 1 (STK_RAW) -> Tier 2 (STK_I2C) -> HAL
+        assertEquals(
+            ProximityAcquisition.STK_RAW,
+            proximityAcquisition(hasVi530x = false, proximityGpio = null, hasHal = true, hasStkRaw = true, hasStkI2c = true),
+        )
+        assertEquals(
+            ProximityAcquisition.STK_I2C,
+            proximityAcquisition(hasVi530x = false, proximityGpio = null, hasHal = true, hasStkRaw = false, hasStkI2c = true),
+        )
+        assertEquals(
+            ProximityAcquisition.ANDROID_HAL,
+            proximityAcquisition(hasVi530x = false, proximityGpio = null, hasHal = true, hasStkRaw = false, hasStkI2c = false),
+        )
+
+        // Adaptive polling cadence: 100 ms active, 250 ms idle, never < 50 ms
+        assertEquals(100L, scalarProximityPollIntervalMs(displayOn = true, approachActive = false))
+        assertEquals(100L, scalarProximityPollIntervalMs(displayOn = false, approachActive = true))
+        assertEquals(250L, scalarProximityPollIntervalMs(displayOn = false, approachActive = false))
+
+        // 3 consecutive read failures on Tier 1 -> SensorManager re-verify + demotion to Tier 2 -> Tier 3 -> Tier 4 -> Tier 5
+        var reVerifyCount = 0
+        val supervisor = ProximityTierSupervisor(
+            availableTiers = setOf(
+                ProximityAcquisitionTier.SYSFS_ST_PSENSOR,
+                ProximityAcquisitionTier.I2C_STK_RO,
+                ProximityAcquisitionTier.TOF_VI530X,
+                ProximityAcquisitionTier.ANDROID_SCALAR,
+                ProximityAcquisitionTier.ANDROID_BINARY,
+            ),
+            verifySensorManagerRegistered = { reVerifyCount++; true },
+        )
+        assertEquals(ProximityAcquisitionTier.SYSFS_ST_PSENSOR, supervisor.activeTier())
+        assertFalse(supervisor.onPoll(null, 100L).demoted)
+        assertFalse(supervisor.onPoll(null, 200L).demoted)
+        val demote1 = supervisor.onPoll(null, 300L)
+        assertTrue(demote1.demoted)
+        assertTrue(demote1.reVerifiedSensorManager)
+        assertEquals(ProximityAcquisitionTier.I2C_STK_RO, demote1.tier)
+        assertEquals(ProximitySensorHealth.DEGRADED, demote1.health)
+        assertEquals(1, reVerifyCount)
+
+        // Frozen sysfs across deliberate wake/touch triggers SensorManager re-verify and clean demotion
+        var frozenReVerify = 0
+        val frozenSup = ProximityTierSupervisor(
+            availableTiers = setOf(
+                ProximityAcquisitionTier.SYSFS_ST_PSENSOR,
+                ProximityAcquisitionTier.I2C_STK_RO,
+            ),
+            verifySensorManagerRegistered = { frozenReVerify++; true },
+            frozenLeaseMs = 2_000L,
+        )
+        assertEquals(100f, frozenSup.onPoll(100f, 0L).admittedSample)
+        frozenSup.onDeliberateInteraction()
+        assertFalse(frozenSup.onPoll(100f, 1_500L).demoted)
+        val frozenDemote = frozenSup.onPoll(100f, 2_100L)
+        assertTrue(frozenDemote.demoted)
+        assertEquals(ProximityAcquisitionTier.I2C_STK_RO, frozenDemote.tier)
+        assertEquals(ProximitySensorHealth.DEGRADED, frozenDemote.health)
+        assertEquals(1, frozenReVerify)
+    }
+
+    @Test
+    fun monotonicStrengthNormalizationMakesHigherAlwaysCloserAcrossAllScalarTiers() {
+        // IR counts: higher count = closer = higher strength
+        val irFar = normalizeProximityStrength(50f, ProximityAcquisitionTier.SYSFS_ST_PSENSOR)
+        val irNear = normalizeProximityStrength(600f, ProximityAcquisitionTier.I2C_STK_RO)
+        assertTrue(irNear > irFar)
+
+        // VI530x ToF millimetres: lower mm = closer = higher strength, clamped at 2000 mm
+        val tofNoTarget = normalizeProximityStrength(3500f, ProximityAcquisitionTier.TOF_VI530X)
+        val tofFar = normalizeProximityStrength(1500f, ProximityAcquisitionTier.TOF_VI530X)
+        val tofNear = normalizeProximityStrength(200f, ProximityAcquisitionTier.TOF_VI530X)
+        assertEquals(0f, tofNoTarget, 0.01f)
+        assertEquals(500f, tofFar, 0.01f)
+        assertEquals(1800f, tofNear, 0.01f)
+        assertTrue(tofNear > tofFar && tofFar > tofNoTarget)
+
+        // Android scalar cm: lower cm = closer = higher strength
+        val halFar = normalizeProximityStrength(8f, ProximityAcquisitionTier.ANDROID_SCALAR, maxRange = 10f)
+        val halNear = normalizeProximityStrength(1f, ProximityAcquisitionTier.ANDROID_SCALAR, maxRange = 10f)
+        assertEquals(2f, halFar, 0.01f)
+        assertEquals(9f, halNear, 0.01f)
+        assertTrue(halNear > halFar)
+    }
+
+    @Test
+    fun preTouchSelfCalibrationConvergesAtTenCleanTouchesAndRejectsOutliers() {
+        val proc = ScalarProximityProcessor(ProximityAcquisitionTier.SYSFS_ST_PSENSOR, "0x46")
+
+        // Establish empty-room baseline around 100 with low noise (~2)
+        var t = 1_000L
+        repeat(20) { i ->
+            proc.observe(100f + (i % 3), t)
+            t += 100L
+        }
+        val baseline = proc.effectiveBaseline()!!
+        assertEquals(100f, baseline, 2f)
+        assertEquals(ScalarCalibrationSource.UNCALIBRATED_HEURISTIC, proc.calibrationSource())
+
+        // Outlier touch (tiny delta <= 15) must be rejected and not count toward N
+        t += 15_000L
+        proc.observe(105f, t - 400L)
+        proc.onTouchDown(t)
+        assertEquals(0, proc.tick(t).touchSampleCount)
+
+        // 9 valid touches: still below N >= 10 threshold
+        repeat(9) { idx ->
+            t += 15_000L
+            proc.observe(100f, t - 1_500L)
+            proc.observe(500f, t - 400L) // peak_delta ~ 400 in [t-1000, t-100]
+            proc.observe(100f, t - 50L)
+            proc.onTouchDown(t)
+            assertEquals(idx + 1, proc.tick(t).touchSampleCount)
+            assertEquals(ScalarCalibrationSource.UNCALIBRATED_HEURISTIC, proc.calibrationSource())
+        }
+
+        // 10th valid touch activates Tier B pre-touch auto calibration
+        t += 15_000L
+        proc.observe(100f, t - 1_500L)
+        proc.observe(500f, t - 400L)
+        proc.onTouchDown(t)
+        val diag = proc.tick(t)
+        assertEquals(10, diag.touchSampleCount)
+        assertEquals(ScalarCalibrationSource.PRE_TOUCH_AUTO, diag.calibrationSource)
+        assertEquals(400f, diag.touchPeakMedian!!, 5f)
+        assertEquals(0.45f * diag.touchPeakMedian, proc.effectiveWaveTriggerDelta()!!, 1f)
+        assertEquals(0.70f * diag.touchPeakMedian, proc.effectiveNearTriggerDelta()!!, 1f)
+        assertTrue(diag.needsPersist)
+
+        // Persistence round-trip preserves learned state for matching tier/address, rejects mismatched tier
+        val saved = proc.toJson()
+        val restored = ScalarProximityProcessor(ProximityAcquisitionTier.SYSFS_ST_PSENSOR, "0x46")
+        assertTrue(restored.restore(saved))
+        assertEquals(ScalarCalibrationSource.PRE_TOUCH_AUTO, restored.calibrationSource())
+        assertEquals(10, restored.tick(0L).touchSampleCount)
+
+        val wrongTier = ScalarProximityProcessor(ProximityAcquisitionTier.I2C_STK_RO, "0x46")
+        assertFalse(wrongTier.restore(saved))
+    }
+
+    @Test
+    fun manualCalibrationTakesStrictTierAPrecedenceOverPreTouchAuto() {
+        val proc = ScalarProximityProcessor(ProximityAcquisitionTier.SYSFS_ST_PSENSOR, "0x46")
+        var t = 1_000L
+        repeat(15) { proc.observe(100f, t); t += 100L }
+        repeat(10) {
+            t += 15_000L
+            proc.observe(500f, t - 400L)
+            proc.onTouchDown(t)
+        }
+        assertEquals(ScalarCalibrationSource.PRE_TOUCH_AUTO, proc.calibrationSource())
+        assertEquals(280f, proc.effectiveNearTriggerDelta()!!, 5f)
+
+        // Apply Tier A manual calibration: overrides baseline, near, and wave thresholds
+        proc.setManualCalibration(
+            ScalarProximityProcessor.ManualCalibration(baseline = 120f, nearTriggerDelta = 150f, waveTriggerDelta = 90f),
+        )
+        assertEquals(ScalarCalibrationSource.MANUAL, proc.calibrationSource())
+        assertEquals(120f, proc.effectiveBaseline()!!, 0.01f)
+        assertEquals(150f, proc.effectiveNearTriggerDelta()!!, 0.01f)
+        assertEquals(90f, proc.effectiveWaveTriggerDelta()!!, 0.01f)
+
+        // Clearing manual calibration returns to Tier B automatic calibration
+        proc.setManualCalibration(null)
+        assertEquals(ScalarCalibrationSource.PRE_TOUCH_AUTO, proc.calibrationSource())
+        assertEquals(280f, proc.effectiveNearTriggerDelta()!!, 5f)
+    }
+
+    @Test
+    fun waveVsInboundTouchDiscriminationSuppressesWaveWhenTouchLandsWithin400Ms() {
+        val proc = ScalarProximityProcessor(ProximityAcquisitionTier.SYSFS_ST_PSENSOR, "0x46")
+        proc.setManualCalibration(
+            ScalarProximityProcessor.ManualCalibration(baseline = 100f, nearTriggerDelta = 300f, waveTriggerDelta = 150f),
+        )
+
+        // 1. Inbound touch: excursion 1000..1300 ms (300 ms), ACTION_DOWN at 1550 ms (250 ms after end <= 400 ms)
+        // Must NEVER emit wave.
+        proc.observe(100f, 900L)
+        proc.observe(300f, 1_000L) // delta 200 >= 150 -> t_start = 1000
+        proc.observe(300f, 1_200L)
+        proc.observe(100f, 1_300L) // delta 0 < 112.5 -> t_end = 1300, pending emitAt = 1700
+        assertFalse(proc.tick(1_500L).wave)
+        proc.onTouchDown(1_550L) // within 400 ms of t_end -> suppresses pending wave!
+        assertFalse(proc.tick(1_700L).wave)
+        assertFalse(proc.tick(2_000L).wave)
+
+        // 2. Clean non-touch wave: excursion 5000..5350 ms (350 ms), NO touch -> emits wave at 5750 ms
+        proc.observe(100f, 4_900L)
+        proc.observe(300f, 5_000L)
+        proc.observe(300f, 5_200L)
+        proc.observe(100f, 5_350L) // pending emitAt = 5750
+        assertFalse(proc.tick(5_700L).wave)
+        assertTrue(proc.tick(5_750L).wave)
+
+        // 3. Cooldown (< 1000 ms after previous emit at 5750 ms): excursion 6000..6200 -> emitAt 6600 (< 6750) suppressed
+        proc.observe(300f, 6_000L)
+        proc.observe(100f, 6_200L)
+        assertFalse(proc.tick(6_600L).wave)
+        assertFalse(proc.tick(7_000L).wave)
+    }
+
+    @Test
+    fun rollingAmbientBaselineTracksGradualRiseButFreezesDuringSustainedPresenceAndPostTouch() {
+        val proc = ScalarProximityProcessor(ProximityAcquisitionTier.SYSFS_ST_PSENSOR, "0x46")
+        proc.setManualCalibration(null)
+
+        // Seed baseline at 100 across hour 0
+        var t = 0L
+        repeat(20) { proc.observe(100f, t); t += 10_000L }
+        val initialBaseline = proc.effectiveBaseline()!!
+        assertEquals(100f, initialBaseline, 1f)
+
+        // Train 10 clean touches so nearTriggerDelta is active (~280)
+        repeat(10) {
+            t += 20_000L
+            proc.observe(500f, t - 400L)
+            proc.onTouchDown(t)
+        }
+        assertEquals(ScalarCalibrationSource.PRE_TOUCH_AUTO, proc.calibrationSource())
+
+        // Wait past 10 s post-touch freeze, then simulate sustained presence (raw = 600) for 3 hours
+        t += 15_000L
+        val baselineBeforePresence = proc.effectiveBaseline()!!
+        repeat(60) {
+            val d = proc.observe(600f, t)
+            assertTrue("Expected near=true during sustained presence", d.near)
+            t += 180_000L // 3 minutes per step -> 3 hours total
+        }
+        val baselineAfterPresence = proc.effectiveBaseline()!!
+        assertEquals(
+            "Sustained presence must never drag baseline upward",
+            baselineBeforePresence,
+            baselineAfterPresence,
+            0.01f,
+        )
+
+        // Leave empty and gradually drift ambient from 100 -> 148 over 30 hours (beyond 24 h bucket window)
+        repeat(30) { hour ->
+            val ambient = 100f + minOf(hour + 1, 24) * 2f // 102..148, well below nearTriggerDelta (~280)
+            repeat(6) {
+                t += 600_000L // 10 minutes per sample -> 1 hour per outer step
+                val d = proc.observe(ambient, t)
+                assertFalse(d.near)
+            }
+        }
+        val baselineAfterDrift = proc.effectiveBaseline()!!
+        assertTrue(
+            "Gradual ambient rise must be tracked when empty (before=$baselineAfterPresence, after=$baselineAfterDrift)",
+            baselineAfterDrift > baselineAfterPresence + 10f,
+        )
+    }
+
+    @Test
+    fun sunlightSaturationFlagsSaturatedAndSuspendsPreTouchCalibrationUntilRecovery() {
+        val proc = ScalarProximityProcessor(ProximityAcquisitionTier.SYSFS_ST_PSENSOR, "0x46")
+        var t = 1_000L
+        repeat(10) { proc.observe(100f, t); t += 100L }
+        assertEquals(ProximitySensorHealth.HEALTHY, proc.sensorHealth())
+
+        // Continuous readings >= 65500 trigger saturation guard
+        repeat(4) {
+            t += 200L
+            proc.observe(65_530f, t)
+        }
+        assertEquals(ProximitySensorHealth.SATURATED, proc.sensorHealth())
+
+        // Touch during saturation must be ignored (not counted toward pre-touch calibration)
+        proc.onTouchDown(t + 100L)
+        assertEquals(0, proc.tick(t + 100L).touchSampleCount)
+
+        // Recovery below 65500 clears saturation
+        t += 500L
+        proc.observe(120f, t)
+        assertEquals(ProximitySensorHealth.HEALTHY, proc.sensorHealth())
+    }
+
+    @Test
+    fun proximityCalibrationRuntimeExposesScalarDiagnosticsAndEnforcesManualPrecedence() {
+        var now = 1_000L
+        val modelStore = object : ProximityModelStore {
+            var row: EntityCatalogStore.ProximityModelRow? = null
+            override fun readProximityModel(fingerprint: String) = row?.takeIf { it.fingerprint == fingerprint }
+            override fun insertProximityModelIfAbsent(model: EntityCatalogStore.ProximityModelRow): Boolean {
+                if (row != null) return false
+                row = model
+                return true
+            }
+            override fun replaceProximityModel(
+                model: EntityCatalogStore.ProximityModelRow,
+                replacing: List<String>,
+                now: Long,
+            ) {
+                row = model
+            }
+            override fun writeProximityBatch(
+                model: EntityCatalogStore.ProximityModelRow,
+                rollups: List<EntityCatalogStore.ProximityRollupRow>,
+                episodes: List<EntityCatalogStore.ProximityEpisodeRow>,
+                now: Long,
+            ) {
+                row = model
+            }
+            override fun clearProximityLearning(fingerprint: String) {
+                if (row?.fingerprint == fingerprint) row = null
+            }
+            override fun close() = Unit
+        }
+        val touchStore = object : ProximityTouchStore {
+            val map = mutableMapOf<String, String>()
+            override fun read(key: String) = map[key]
+            override fun write(key: String, json: String) { map[key] = json }
+        }
+
+        val runtime = ProximityCalibrationRuntime(
+            sourceIdentity = StkRawProximityReader.SOURCE_IDENTITY,
+            profileId = "nspanel-pro",
+            profileBaseline = null,
+            store = modelStore,
+            elapsed = { now },
+            wall = { now },
+            observedSourceMode = ProximityCalibrationEngine.Mode.RANGED,
+            presenceMode = { PresenceMode.AUTOMATIC },
+            touchStore = touchStore,
+            acquisitionTier = ProximityAcquisitionTier.SYSFS_ST_PSENSOR,
+            sensorAddress = "0x46",
+        )
+
+        // Feed empty baseline + 10 touches through the real runtime caller
+        repeat(10) {
+            runtime.observe(100f, now, sparseReporting = false)
+            now += 100L
+        }
+        repeat(10) {
+            now += 14_600L
+            runtime.observe(500f, now, sparseReporting = false)
+            now += 400L
+            runtime.touch(now, woke = false)
+        }
+
+        val diagJson = JSONObject(runtime.json(raw = 100f, ageSeconds = 0L))
+        assertEquals("sysfs_st_psensor", diagJson.getString("acquisition_tier"))
+        assertEquals("pre_touch_auto", diagJson.getString("calibration_source"))
+        assertEquals(10, diagJson.getInt("touch_sample_count"))
+        assertEquals("healthy", diagJson.getString("sensor_health"))
+        assertFalse(diagJson.isNull("baseline"))
+        assertFalse(diagJson.isNull("touch_peak_median"))
+        assertFalse(diagJson.isNull("noise_sigma"))
+        assertFalse(diagJson.isNull("proximity_strength"))
+
+        // Tier demotion reflected immediately in runtime diagnostics
+        runtime.setAcquisitionTier(ProximityAcquisitionTier.I2C_STK_RO, ProximitySensorHealth.DEGRADED, "0x47")
+        val demotedJson = JSONObject(runtime.json(raw = 100f, ageSeconds = 0L))
+        assertEquals("i2c_stk_ro", demotedJson.getString("acquisition_tier"))
+        assertEquals("degraded", demotedJson.getString("sensor_health"))
+
+        runtime.close()
+        assertNotNull(touchStore.map.keys.firstOrNull { it.startsWith("scalar:") })
+    }
+}

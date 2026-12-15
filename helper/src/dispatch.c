@@ -11,6 +11,7 @@
 #include "perf.h"
 #include "cht8305.h"
 #include "vi530x.h"
+#include "stk_i2c.h"
 #include "companion.h"
 #include "guard_maintenance.h"
 #include "identity.h"
