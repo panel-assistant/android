@@ -181,8 +181,9 @@ internal class GuardDbPreparedArmStore(
     private val staging = File(directory, ".guard-db-prepared-arm.v1.staging")
 
     /**
-     * Whether the record or its pending write exists at all, read without reconciling either. The
-     * pending write is looked at first: a publish moves it onto the record, never the other way.
+     * Whether the record or a legacy `.pending` file exists at all, read without reconciling either.
+     * The legacy `.pending` file is checked first because [reconcilePending] moves it onto the record,
+     * never the other way; [publish] writes a synced `.staging` file and moves that onto the record.
      */
     fun present(): Boolean = listOf(temporary, record).any { !Files.notExists(it.toPath(), LinkOption.NOFOLLOW_LINKS) }
 
