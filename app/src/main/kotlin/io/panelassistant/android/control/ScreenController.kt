@@ -212,6 +212,7 @@ class ScreenController(
     /** The off this record belonged to ended: a later process starting lit takes the commanded level. */
     private fun clearOnLevelRecord() {
         heldAtFloor = false
+        inheritedOff = false  // any wake, app or physical, ends what this process inherited
         if (displacedTimeout.displacedOnLevel != -1) runCatching { displacedTimeout.recordDisplacedOnLevel(-1) }
     }
 
@@ -520,6 +521,7 @@ class ScreenController(
         observedDarkGeneration = 0L
         brightnessZeroOff = false
         intendedOff = true
+        inheritedOff = false  // this process's own off: whatever follows is its own, not the replaced one's
         // Never go dark without a guaranteed way back. Which guarantee applies is a property of the
         // route (see the class KDoc): the backlight families need a touch overlay, because they leave
         // Android interactive and cannot see the wake tap themselves, and a real off without one would
@@ -1259,7 +1261,6 @@ class ScreenController(
         brightnessZeroOff = false
         appliedOffRoute = null
         clearOnLevelRecord()
-        inheritedOff = false
         wakeTap.disarm()
         rendererAsleep = false
         BuiltinDashboard.onScreenAwake(true)
