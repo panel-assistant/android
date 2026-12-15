@@ -351,5 +351,23 @@ static void contain_layouts_ordering_and_idempotence(void) {
     CHECK(run_contain_script(script, NULL, kills, sizeof kills, renice, sizeof renice, cpuset, sizeof cpuset) == 0 &&
           !strcmp(kills, "-TERM 101\n") && !renice[0] && !cpuset[0],
           "Zigbee native quiesce without live guard_process.sh stops zgateway");
+    // 8. Short argv[0]=="zgateway" with verified exe is detected, and a respawned zgateway after
+    //    stop $rest is caught by the final /proc scan (demoted + exit 2, never falsely OK).
+    setup(); unlink(ZIGBEE_PROC "/stat");
+    text(ZIGBEE_DIR "/run.sh", "run", 0600); text(ZIGBEE_DIR "/zgateway", "bin", 0700);
+    text(ZIGBEE_DIR "/mosquitto", "broker", 0700);
+    contain_proc("201", ZIGBEE_DIR "/zgateway", "zgateway", NULL, NULL);
+    {
+        char hook[1024];
+        snprintf(hook, sizeof hook,
+                 "if [ \"$zpid\" = 201 ]; then "
+                 "mkdir -p '%s/209'; ln -s '%s/zgateway' '%s/209/exe'; "
+                 "printf 'zgateway\\000' > '%s/209/cmdline'; fi; ",
+                 ZIGBEE_PROC, ZIGBEE_DIR, ZIGBEE_PROC, ZIGBEE_PROC);
+        CHECK(run_contain_script(script, hook, kills, sizeof kills, renice, sizeof renice, cpuset, sizeof cpuset) == 2 &&
+              !strcmp(kills, "-TERM 201\n") &&
+              !strcmp(renice, "19 -p 209\n") && !strcmp(cpuset, "209\n"),
+              "Zigbee contain detects argv0=zgateway and demotes a respawned gateway caught by final scan");
+    }
 }
 int main(void) { admission_and_absence();identities();failures_remain_unknown();process_bounds();bounds_and_network();zygote_padding();roles();contain_layouts_ordering_and_idempotence();clean();if(failures)return 1;puts("ZIGBEE BOUNDARY OK");return 0; }

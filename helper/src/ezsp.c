@@ -175,13 +175,23 @@ static unsigned cfg_keepalive_ms = 15000u;
 
 #ifdef HAPANELD_TEST
 static char test_uart_override[PATH_MAX];
+static char test_proc_override[PATH_MAX];
 static const char *ezsp_uart_path(void) {
     return test_uart_override[0] ? test_uart_override : EZSP_DEFAULT_UART_PATH;
+}
+static const char *ezsp_proc_root(void) {
+    return test_proc_override[0] ? test_proc_override : "/proc";
 }
 void ezsp_test_set_uart_path(const char *path) {
     pthread_mutex_lock(&ezsp_op_mu);
     if (!path || !*path) test_uart_override[0] = '\0';
     else snprintf(test_uart_override, sizeof test_uart_override, "%s", path);
+    pthread_mutex_unlock(&ezsp_op_mu);
+}
+void ezsp_test_set_proc_root(const char *path) {
+    pthread_mutex_lock(&ezsp_op_mu);
+    if (!path || !*path) test_proc_override[0] = '\0';
+    else snprintf(test_proc_override, sizeof test_proc_override, "%s", path);
     pthread_mutex_unlock(&ezsp_op_mu);
 }
 void ezsp_test_set_timeouts(unsigned ash_ms, unsigned cmd_ms, unsigned join_ms, unsigned keepalive_ms) {
@@ -194,6 +204,7 @@ void ezsp_test_set_timeouts(unsigned ash_ms, unsigned cmd_ms, unsigned join_ms, 
 }
 #else
 static const char *ezsp_uart_path(void) { return EZSP_DEFAULT_UART_PATH; }
+static const char *ezsp_proc_root(void) { return "/proc"; }
 #endif
 
 static uint64_t monotonic_ms(void) {
@@ -405,31 +416,41 @@ static int ezsp_configure_tty(int fd, ezsp_mode_t mode) {
     return 0;
 }
 
-// Scan /proc/<pid>/fd/* for any other process holding the same character device (including an
-// ordinary open() without flock or TIOCEXCL). Returns 1 if another process holds it, 0 if none
-// observed, or -1 if /proc cannot be opened (fail closed so external holders stay undisturbed).
+// Scan <proc>/<pid>/fd/* for any other process holding the same character device (including an
+// ordinary open() without flock or TIOCEXCL). Returns 1 if another process holds it, 0 only if
+// the full scan completed with zero live holders, or -1 if /proc or any live process's fd table
+// or fd stat could not be read (fail closed so a live holder is never disturbed).
 static int ezsp_has_external_holder(dev_t target_rdev) {
-    DIR *proc = opendir("/proc");
+    const char *proc_root = ezsp_proc_root();
+    DIR *proc = opendir(proc_root);
     if (!proc) return -1;
     pid_t self = getpid();
-    int found = 0;
+    int found = 0, incomplete = 0;
     struct dirent *de;
     while (!found && (de = readdir(proc)) != NULL) {
         if (de->d_name[0] < '0' || de->d_name[0] > '9') continue;
         char *end = NULL;
         unsigned long pid_ul = strtoul(de->d_name, &end, 10);
         if (!end || *end != '\0' || pid_ul == 0 || (pid_t)pid_ul == self) continue;
-        char fd_dir_path[64];
-        snprintf(fd_dir_path, sizeof fd_dir_path, "/proc/%lu/fd", pid_ul);
+        char fd_dir_path[PATH_MAX];
+        int n = snprintf(fd_dir_path, sizeof fd_dir_path, "%s/%lu/fd", proc_root, pid_ul);
+        if (n < 0 || (size_t)n >= sizeof fd_dir_path) { incomplete = 1; continue; }
         DIR *fdd = opendir(fd_dir_path);
-        if (!fdd) continue;
+        if (!fdd) {
+            if (errno != ENOENT && errno != ESRCH) incomplete = 1;
+            continue;
+        }
         int dfd = dirfd(fdd);
+        if (dfd < 0) { incomplete = 1; closedir(fdd); continue; }
         struct dirent *fe;
-        while (dfd >= 0 && (fe = readdir(fdd)) != NULL) {
+        while ((fe = readdir(fdd)) != NULL) {
             if (fe->d_name[0] < '0' || fe->d_name[0] > '9') continue;
             struct stat fst;
-            if (fstatat(dfd, fe->d_name, &fst, 0) == 0 &&
-                S_ISCHR(fst.st_mode) && fst.st_rdev == target_rdev) {
+            if (fstatat(dfd, fe->d_name, &fst, 0) != 0) {
+                if (errno != ENOENT && errno != EBADF && errno != ESRCH) incomplete = 1;
+                continue;
+            }
+            if (S_ISCHR(fst.st_mode) && fst.st_rdev == target_rdev) {
                 found = 1;
                 break;
             }
@@ -437,11 +458,13 @@ static int ezsp_has_external_holder(dev_t target_rdev) {
         closedir(fdd);
     }
     closedir(proc);
-    return found;
+    if (found) return 1;
+    return incomplete ? -1 : 0;
 }
 
-// Strict exclusivity: fixed node with O_NOFOLLOW, verified S_ISCHR, /proc external-holder guard
-// before open() and re-checked after TIOCEXCL before tcsetattr/tcflush, plus non-blocking flock.
+// Strict exclusivity: fixed node with O_NOFOLLOW, verified S_ISCHR, fail-closed /proc
+// external-holder guard before open() and re-checked after TIOCEXCL before tcsetattr/tcflush,
+// plus non-blocking flock.
 static int ezsp_open_uart(ezsp_mode_t mode, ezsp_state_t *err_state) {
     const char *path = ezsp_uart_path();
     struct stat pre;
@@ -449,8 +472,9 @@ static int ezsp_open_uart(ezsp_mode_t mode, ezsp_state_t *err_state) {
         *err_state = EZSP_STATE_UNAVAILABLE;
         return -1;
     }
-    if (ezsp_has_external_holder(pre.st_rdev) != 0) {
-        *err_state = EZSP_STATE_BUSY;
+    int holder = ezsp_has_external_holder(pre.st_rdev);
+    if (holder != 0) {
+        *err_state = (holder > 0) ? EZSP_STATE_BUSY : EZSP_STATE_ERROR;
         return -1;
     }
     int fd = open(path, O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
@@ -477,9 +501,10 @@ static int ezsp_open_uart(ezsp_mode_t mode, ezsp_state_t *err_state) {
         return -1;
     }
     // Re-check after TIOCEXCL (which blocks any future open) and before tcsetattr/tcflush.
-    if (ezsp_has_external_holder(st.st_rdev) != 0) {
+    holder = ezsp_has_external_holder(st.st_rdev);
+    if (holder != 0) {
         ezsp_close_uart(&fd);
-        *err_state = EZSP_STATE_BUSY;
+        *err_state = (holder > 0) ? EZSP_STATE_BUSY : EZSP_STATE_ERROR;
         return -1;
     }
     if (ezsp_configure_tty(fd, mode) != 0) {
@@ -1586,12 +1611,16 @@ void cmd_ezspstatus(conn_ctx *ctx, const char *args) {
     ezsp_snapshot_t snap = ezsp_snap;
     pthread_mutex_unlock(&ezsp_state_mu);
     const char *override_state = NULL;
-    if (snap.state == EZSP_STATE_STOPPED) {
+    if (snap.state == EZSP_STATE_STOPPED || snap.state == EZSP_STATE_BUSY ||
+        snap.state == EZSP_STATE_UNAVAILABLE) {
         struct stat st;
         if (lstat(ezsp_uart_path(), &st) != 0 || !S_ISCHR(st.st_mode)) {
             override_state = "unavailable";
-        } else if (ezsp_has_external_holder(st.st_rdev) > 0) {
-            override_state = "busy";
+        } else {
+            int holder = ezsp_has_external_holder(st.st_rdev);
+            if (holder > 0) override_state = "busy";
+            else if (holder < 0) override_state = "error";
+            else override_state = "stopped";
         }
     }
     char out[512];

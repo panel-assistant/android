@@ -591,7 +591,8 @@ void cmd_zigbeecontain(conn_ctx *ctx, const char *args) {
             "pid=${p#/proc/}; exe=$(readlink \"$p/exe\" 2>/dev/null || true); "
             "args=$(tr '\\000' ' ' < \"$p/cmdline\" 2>/dev/null | sed 's/ $//'); "
             "case \"$exe|$args\" in "
-              "\"$d/zgateway|$d/zgateway\"|\"$d/zgateway|$d/zgateway \"*) "
+              "\"$d/zgateway|$d/zgateway\"|\"$d/zgateway|$d/zgateway \"*|"
+              "\"$d/zgateway|zgateway\"|\"$d/zgateway|zgateway \"*) "
                 "rest=\"$rest $pid\"; gateways=\"$gateways $pid\" ;; "
               "\"/system/bin/sh|sh $d/guard_process.sh\"|"
               "\"/system/bin/sh|/system/bin/sh $d/guard_process.sh\") "
@@ -623,7 +624,8 @@ void cmd_zigbeecontain(conn_ctx *ctx, const char *args) {
         "fi; "
         "[ -n \"$rest\" ] || exit 0; "
         "stop $rest; "
-        "[ -z \"$alive\" ] && exit 0; "
+        "scan; "
+        "[ -z \"$guards$rest\" ] && exit 0; "
         "demote";
     int status = sysexec_run_constant(cmd);
     if (command_ok(status)) reply(ctx->fd, "OK\n");

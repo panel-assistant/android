@@ -223,7 +223,12 @@ internal class ZigbeeReadFixture : HelperCommandTransport {
                 return synchronized(replies) { replies[cmd] }
             }
             override fun send(cmd: String): String? { rawCommands += cmd; onSend(cmd); return synchronized(replies) { replies[cmd]?.let { String(it).trimEnd('\n') } } }
-            override fun sendLong(cmd: String, timeoutMs: Long) = DaemonLongResult.NotSubmitted
+            override fun sendLong(cmd: String, timeoutMs: Long): DaemonLongResult {
+                rawCommands += cmd
+                onSend(cmd)
+                return synchronized(replies) { replies[cmd]?.let { DaemonLongResult.Reply(String(it).trimEnd('\n')) } }
+                    ?: DaemonLongResult.NotSubmitted
+            }
             override fun sendFile(cmd: String, source: File, timeoutMs: Long) = DaemonStreamResult.NotSubmitted
             override fun readLogcatLine(): String? = null
             override fun backupCompanion(packageName: String, cacheDir: File, timeoutMs: Long, hold: Boolean): CompanionHelperProtocol.BackupResult = error("unexpected backup")

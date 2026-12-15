@@ -124,6 +124,22 @@ sealed interface HelperEzspStatusRead {
 /** Always dispatches to [Daemon.ezspStatusRead], even across Kotlin interface delegation (`by`). */
 fun Daemon.ezspStatus(): HelperEzspStatus? = (ezspStatusRead() as? HelperEzspStatusRead.Read)?.status
 
+/**
+ * Bounded socket timeout for `ZIGBEECONTAIN`: the helper script sleeps 1 s after `SIGTERM` and up
+ * to 1 s after `SIGKILL` before re-scanning `/proc`, exceeding `Daemon.send()`'s 500 ms timeout.
+ */
+internal const val ZIGBEE_CONTAIN_TIMEOUT_MS = 10_000L
+
+/** Invoke `ZIGBEECONTAIN` via [Daemon.sendLong] so real containment sleeps do not trip the 500 ms short timeout. */
+fun Daemon.zigbeeContain(): String? {
+    val daemon = this
+    return when (val result = daemon.sendLong("ZIGBEECONTAIN", ZIGBEE_CONTAIN_TIMEOUT_MS)) {
+        is DaemonLongResult.Reply -> result.value
+        DaemonLongResult.NotSubmitted,
+        DaemonLongResult.Indeterminate -> null
+    }
+}
+
 data class HelperZigbeeState(
     val files: Set<String>,
     val running: Boolean,

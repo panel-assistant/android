@@ -189,8 +189,14 @@ class ZigbeeHelperProtocolTest {
             tx = 41,
             errors = 0,
         )
-        // Helpers older than 1.20 are refused before any EZSP verb is sent on the socket.
-        for (oldVer in listOf("HELPER version=1.19.0 proto=1.19", "HELPER version=2.0.0 proto=2.20", "ERR")) {
+        // Helpers older than 1.21 (including retained 1.20.0 without join_seq/seq/passive status)
+        // are refused before any 1.21 EZSP verb is sent on the socket.
+        for (oldVer in listOf(
+            "HELPER version=1.19.0 proto=1.19",
+            "HELPER version=1.20.0 proto=1.20",
+            "HELPER version=2.0.0 proto=2.21",
+            "ERR",
+        )) {
             val wire = ZigbeeReadFixture().apply {
                 version = oldVer
                 replies["EZSPSTATUS"] = goodStatus
@@ -203,12 +209,16 @@ class ZigbeeHelperProtocolTest {
             assertNull(wire.client.ezspProbe(io.panelassistant.android.platform.EzspSerialMode.AUTO))
             assertNull(wire.client.ezspStart(io.panelassistant.android.platform.EzspSerialMode.AUTO))
             assertNull(wire.client.ezspJoin())
-            assertFalse(wire.client.ezspStop())
-            assertTrue(wire.bytes.isEmpty(), "old helper $oldVer must not receive EZSP verbs")
+            assertTrue(wire.bytes.isEmpty(), "old helper $oldVer must not receive 1.21 EZSP verbs")
+            if (oldVer == "HELPER version=1.20.0 proto=1.20") {
+                assertTrue(wire.client.ezspStop(), "retained 1.20.0 helper still accepts compatible EZSPSTOP")
+            } else {
+                assertFalse(wire.client.ezspStop(), "pre-1.20 helper $oldVer must not receive EZSPSTOP")
+            }
         }
 
-        // Valid 1.20 replies parse completely including join_seq and EZSPJOIN seq ownership.
-        val wire = ZigbeeReadFixture().apply { version = "HELPER version=1.20.0 proto=1.20" }
+        // Valid 1.21 replies parse completely including join_seq and EZSPJOIN seq ownership.
+        val wire = ZigbeeReadFixture().apply { version = "HELPER version=1.21.0 proto=1.21" }
         wire.replies["EZSPSTATUS"] = goodStatus
         val parsed = wire.client.ezspStatus()
         assertNotNull(parsed)

@@ -101,8 +101,10 @@ private fun classifyHelperIdentity(reply: String): HelperIdentityStatus {
 private const val GOVREAD_PROTOCOL_MINOR = 5
 // ZIGBEESTATE, ZIGBEEHEALTH and ZIGBEEROLE arrived together in protocol 1.8; no helper reported 1.6 or 1.7.
 private const val ZIGBEE_PROTOCOL_MINOR = 8
-// EZSPPROBE, EZSPSTART, EZSPJOIN, EZSPSTOP and EZSPSTATUS arrived together in protocol 1.20.
-private const val EZSP_PROTOCOL_MINOR = 20
+// Protocol 1.21 adds passive EZSPSTATUS + join_seq, EZSPJOIN seq, and fail-closed /proc holder guards.
+// EZSPSTOP wire format ("OK\n") is unchanged since protocol 1.20 so a retained 1.20 helper can still be stopped.
+private const val EZSP_PROTOCOL_MINOR = 21
+private const val EZSP_STOP_PROTOCOL_MINOR = 20
 private const val MAX_EZSP_REPLY_BYTES = 512L
 private val EZSP_BASE_FIELDS = listOf(
     "state", "mode", "ezsp", "stack", "eui64", "joined", "role", "pan", "epan", "channel", "node",
@@ -556,7 +558,7 @@ internal class IdentityAdmittingHelperClient(
     }
 
     override fun ezspStop(): Boolean {
-        val bytes = readVersioned("EZSPSTOP", EZSP_PROTOCOL_MINOR, 32L, 3_000L) ?: return false
+        val bytes = readVersioned("EZSPSTOP", EZSP_STOP_PROTOCOL_MINOR, 32L, 3_000L) ?: return false
         return bytes.contentEquals("OK\n".toByteArray(StandardCharsets.US_ASCII))
     }
 

@@ -720,6 +720,55 @@ static void test_admission_and_file_guards(void) {
     check_diag(strstr(out, "EZSPSTART state=busy ") != NULL,
                "EZSPSTART fails closed as busy when another holder owns flock", out);
     close(holder);
+
+    // Incomplete /proc scan (unreadable PID fd table or failed fd stat) must fail closed without
+    // opening, configuring, flushing, or sending ASH RST to the UART.
+    {
+        char fake_proc[256], pid_dir[300], fd_path[320];
+        snprintf(fake_proc, sizeof fake_proc, "%s/proc-incomplete", HAPANELD_TEST_TMP);
+        mkdir(fake_proc, 0700);
+        snprintf(pid_dir, sizeof pid_dir, "%s/99991", fake_proc);
+        mkdir(pid_dir, 0700);
+        snprintf(fd_path, sizeof fd_path, "%s/fd", pid_dir);
+        unlink(fd_path);
+        // A regular file at <proc>/99991/fd makes opendir() fail with ENOTDIR even under uid=0.
+        int f = open(fd_path, O_CREAT | O_TRUNC | O_WRONLY, 0600);
+        CHECK(f >= 0, "incomplete-proc ENOTDIR fixture created");
+        if (f >= 0) close(f);
+
+        int rx_before = atomic_load(&ncp.saw_any_rx_byte);
+        ezsp_test_set_proc_root(fake_proc);
+        command("EZSPSTATUS", out, sizeof out);
+        check_diag(strstr(out, "EZSPSTATUS state=error ") != NULL,
+                   "incomplete /proc fd-dir scan preserves error rather than reporting stopped", out);
+        command("EZSPPROBE 115200_XON", out, sizeof out);
+        check_diag(strstr(out, "EZSPPROBE state=error ") != NULL,
+                   "incomplete /proc fd-dir scan fails closed on EZSPPROBE", out);
+        command("EZSPSTART 115200_XON", out, sizeof out);
+        check_diag(strstr(out, "EZSPSTART state=error ") != NULL,
+                   "incomplete /proc fd-dir scan fails closed on EZSPSTART", out);
+        CHECK(atomic_load(&ncp.saw_any_rx_byte) == rx_before,
+              "incomplete /proc fd-dir scan transmits zero UART bytes");
+
+        // Now test a readable fd directory containing an unstatable ELOOP fd entry.
+        unlink(fd_path);
+        mkdir(fd_path, 0700);
+        char loop_a[340], loop_b[340];
+        snprintf(loop_a, sizeof loop_a, "%s/3", fd_path);
+        snprintf(loop_b, sizeof loop_b, "%s/loop-target", pid_dir);
+        unlink(loop_a); unlink(loop_b);
+        CHECK(symlink(loop_b, loop_a) == 0 && symlink(loop_a, loop_b) == 0,
+              "incomplete-proc ELOOP fd fixture created");
+        command("EZSPSTATUS", out, sizeof out);
+        check_diag(strstr(out, "EZSPSTATUS state=error ") != NULL,
+                   "incomplete /proc fd fstatat failure preserves error rather than reporting stopped", out);
+        command("EZSPSTART 115200_XON", out, sizeof out);
+        check_diag(strstr(out, "EZSPSTART state=error ") != NULL,
+                   "incomplete /proc fd fstatat failure fails closed on EZSPSTART", out);
+        CHECK(atomic_load(&ncp.saw_any_rx_byte) == rx_before,
+              "incomplete /proc fd fstatat failure transmits zero UART bytes");
+        ezsp_test_set_proc_root(NULL);
+    }
     mock_ncp_stop(&ncp);
 
     CHECK(sysexec_stub_count_run("") == 0 && sysexec_stub_count_argv_calls() == 0,

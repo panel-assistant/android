@@ -380,4 +380,51 @@ class ZigbeeControllerTest {
             assertTrue(daemon.ezspCalls.isEmpty(), "transient fault observation never invokes EZSPPROBE")
         }
     }
+
+    @Test fun retainedPre121HelperPreservesStoppedAndRunningVendorFallbackAcrossControllerAndHealth() {
+        val wire = io.panelassistant.android.util.ZigbeeReadFixture().apply {
+            version = "HELPER version=1.20.0 proto=1.20"
+            replies["ZIGBEESTATE"] = io.panelassistant.android.util.zigbeeStateWire(files = fourXFiles, running = false)
+            replies["ZIGBEEHEALTH"] = io.panelassistant.android.util.zigbeeHealthWire(files = fourXFiles, pid = null)
+            replies["EZSPSTOP"] = "OK\n".toByteArray()
+            replies["ZIGBEECONTAIN"] = "OK\n".toByteArray()
+        }
+        val profile = fakeProfile(zigbeeGatewayDir = dir, ezspMode = EzspSerialMode.MODE_115200_XON)
+        val controller = ZigbeeController(profile, FakeRootShell(), wire.client)
+        val healthSource = AndroidZigbeeGatewayHealthSource(
+            dir = dir,
+            controller = controller,
+            daemon = wire.client,
+            ezspMode = EzspSerialMode.MODE_115200_XON,
+            productVersion = { null },
+        )
+
+        // Stopped vendor gateway on retained 1.20 helper: both controller and health report present + stopped.
+        val stoppedObs = controller.observe(includeRole = false)
+        assertTrue(stoppedObs.probeSucceeded && stoppedObs.present)
+        assertEquals(ZigbeeGatewayLayout.VENDOR_4X, stoppedObs.layout)
+        assertFalse(stoppedObs.running)
+        assertEquals(false, controller.running())
+        assertTrue(healthSource.observe().present)
+        val stoppedMatch = requireNotNull(controller.readDesiredMatcher())
+        assertTrue(stoppedMatch(false))
+        assertFalse(stoppedMatch(true))
+
+        // Running vendor gateway on retained 1.20 helper: enable fails closed without touching UART or ZIGBEECONTAIN;
+        // disable stops any 1.20 worker (EZSPSTOP) and contains vendor via ZIGBEECONTAIN.
+        wire.replies["ZIGBEESTATE"] = io.panelassistant.android.util.zigbeeStateWire(files = fourXFiles, running = true)
+        wire.replies["ZIGBEEHEALTH"] = io.panelassistant.android.util.zigbeeHealthWire(files = fourXFiles, pid = 42)
+        val runningObs = controller.observe(includeRole = false)
+        assertTrue(runningObs.probeSucceeded && runningObs.present && runningObs.running)
+        assertEquals(true, controller.running())
+        assertTrue(healthSource.observe().present)
+        val runningMatch = requireNotNull(controller.readDesiredMatcher())
+        assertFalse(runningMatch(false))
+        assertFalse(controller.enable(), "retained 1.20 helper must not launch 1.21 EZSPSTART")
+        assertTrue(wire.rawCommands.none { it == "ZIGBEECONTAIN" }, "failed enable on retained helper leaves vendor untouched")
+        assertTrue(controller.disable())
+        assertTrue("ZIGBEECONTAIN" in wire.rawCommands)
+        assertTrue(wire.bytes.any { it.second == "EZSPSTOP" })
+        assertTrue(wire.bytes.none { it.second.startsWith("EZSPSTART") || it.second.startsWith("EZSPSTATUS") })
+    }
 }

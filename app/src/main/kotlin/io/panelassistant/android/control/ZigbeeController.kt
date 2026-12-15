@@ -10,6 +10,7 @@ import io.panelassistant.android.platform.HelperEzspState
 import io.panelassistant.android.platform.HelperEzspStatus
 import io.panelassistant.android.platform.HelperEzspStatusRead
 import io.panelassistant.android.platform.ezspStatus
+import io.panelassistant.android.platform.zigbeeContain
 import io.panelassistant.android.platform.HelperZigbeeState
 import io.panelassistant.android.platform.HelperZigbeeStateRead
 import io.panelassistant.android.platform.RootShell
@@ -107,11 +108,12 @@ class ZigbeeController(
             return when (val read = daemon.ezspStatusRead()) {
                 is HelperEzspStatusRead.Read -> observeNative(read.status, includeRole)
                 is HelperEzspStatusRead.Unavailable -> {
-                    // If the helper predates 1.20 on a dual-capable panel, still surface a running vendor gateway.
+                    // On a retained/older helper (e.g. 1.20.0 before protocol 1.21) on a dual-capable panel,
+                    // preserve full passive vendor observation (stopped or running) to match ZigbeeHealthMonitor.
                     if (dir == HELPER_ZIGBEE_DIRECTORY) {
                         val vendor = legacyStateRead()
-                        if (vendor is HelperZigbeeStateRead.Read && vendor.state.running) {
-                            return observation(vendor.state, if (includeRole) daemon.zigbeeRole() else null)
+                        if (vendor is HelperZigbeeStateRead.Read) {
+                            return observation(vendor.state, if (includeRole && vendor.state.running) daemon.zigbeeRole() else null)
                         }
                     }
                     UNKNOWN_OBSERVATION.copy(unavailableReason = read.reason)
@@ -172,7 +174,10 @@ class ZigbeeController(
     /** Null is unavailable, and must never be reported or reconciled as a stopped router. */
     fun running(): Boolean? {
         if (ezspMode != null) {
-            val status = daemon.ezspStatus() ?: return null
+            val status = daemon.ezspStatus()
+            if (status == null) {
+                return if (dir == HELPER_ZIGBEE_DIRECTORY) state()?.running else null
+            }
             if (status.running) return true
             if (dir == HELPER_ZIGBEE_DIRECTORY) {
                 val vendor = (legacyStateRead() as? HelperZigbeeStateRead.Read)?.state ?: return null
@@ -186,12 +191,19 @@ class ZigbeeController(
     /**
      * Read current native + vendor state off-lock and return a matcher against a desired ON/OFF.
      * Ensures a rebooted dual-capable panel whose stock `zgateway` boot-started still cuts over to
-     * native EZSP when desired ON, and still contains the vendor gateway/guard when desired OFF.
-     * Returns null when the helper cannot be read (never mistaken for OFF).
+     * native EZSP when desired ON, and still contains the vendor gateway/guard when desired OFF
+     * (including when a retained pre-1.21 helper is active). Returns null when neither native nor
+     * legacy state can be read (never mistaken for OFF).
      */
     internal fun readDesiredMatcher(): ((Boolean) -> Boolean)? {
         if (ezspMode != null) {
-            val status = daemon.ezspStatus() ?: return null
+            val status = daemon.ezspStatus()
+            if (status == null) {
+                if (dir != HELPER_ZIGBEE_DIRECTORY) return null
+                val vendor = (legacyStateRead() as? HelperZigbeeStateRead.Read)?.state ?: return null
+                val vendorActive = vendor.running || vendor.guardRunning
+                return { want -> if (want) false else !vendorActive }
+            }
             val vendorActive = if (!status.running && dir == HELPER_ZIGBEE_DIRECTORY) {
                 val vendor = (legacyStateRead() as? HelperZigbeeStateRead.Read)?.state ?: return null
                 vendor.running || vendor.guardRunning
@@ -329,7 +341,14 @@ class ZigbeeController(
         endJoinLook()
         var ok = true
         if (ezspMode != null) {
-            ok = daemon.ezspStop()
+            val nativeRead = daemon.ezspStatusRead()
+            val predatesEzsp = nativeRead is HelperEzspStatusRead.Unavailable &&
+                (nativeRead.reason as? HelperZigbeeStateRead.Reason.HelperTooOld)?.let {
+                    isPreEzspHelperVersion(it.helperVersion)
+                } == true
+            if (!predatesEzsp) {
+                ok = daemon.ezspStop()
+            }
         }
         if (dir == HELPER_ZIGBEE_DIRECTORY) {
             val vendor = (legacyStateRead() as? HelperZigbeeStateRead.Read)?.state ?: return false
@@ -347,7 +366,7 @@ class ZigbeeController(
         return when (ZigbeeGatewayLayout.fromFiles(state.files)) {
             ZigbeeGatewayLayout.MANAGED,
             ZigbeeGatewayLayout.VENDOR_NATIVE,
-            ZigbeeGatewayLayout.VENDOR_4X -> daemon.send("ZIGBEECONTAIN") == "OK"
+            ZigbeeGatewayLayout.VENDOR_4X -> daemon.zigbeeContain() == "OK"
             ZigbeeGatewayLayout.NATIVE_EZSP,
             ZigbeeGatewayLayout.UNKNOWN -> false
         }
@@ -418,6 +437,13 @@ class ZigbeeController(
                     .sorted().joinToString(", ")
             }
             return ZigbeeObservation(true, state.present, layout, state.running, driver, role)
+        }
+
+        private fun isPreEzspHelperVersion(version: String): Boolean {
+            val parts = version.split('.')
+            val major = parts.getOrNull(0)?.toIntOrNull() ?: return false
+            val minor = parts.getOrNull(1)?.toIntOrNull() ?: return false
+            return major == 1 && minor < 20
         }
 
         private fun driverLabel(version: String): String {

@@ -13,6 +13,7 @@ import io.panelassistant.android.platform.HELPER_ZIGBEE_DIRECTORY
 import io.panelassistant.android.platform.HelperEzspState
 import io.panelassistant.android.platform.HelperEzspStatus
 import io.panelassistant.android.platform.ezspStatus
+import io.panelassistant.android.platform.zigbeeContain
 import io.panelassistant.android.platform.HelperZigbeeHealth
 import io.panelassistant.android.util.HelperClient
 import io.panelassistant.android.util.InstallPresentation
@@ -470,7 +471,7 @@ class AndroidZigbeeGatewayHealthSource(
             layout == ZigbeeGatewayLayout.VENDOR_4X
         ) {
             controller.endJoinLook()
-            return when (daemon.send("ZIGBEECONTAIN")) {
+            return when (daemon.zigbeeContain()) {
                 "OK" -> ZigbeeContainmentResult.COMPLETE
                 "PARTIAL" -> ZigbeeContainmentResult.PARTIAL
                 else -> ZigbeeContainmentResult.FAILED

@@ -45,7 +45,7 @@ internal class ZigbeeJoinRequestTest : PanelRuntimeRig() {
 
         val joinSeq = AtomicInteger(1)
         val wire = ZigbeeReadFixture().apply {
-            version = "HELPER version=1.20.0 proto=1.20"
+            version = "HELPER version=1.21.0 proto=1.21"
             replies["ZIGBEESTATE"] = zigbeeStateWire(files = setOf("run.sh", "zgateway", "mosquitto"), running = false)
             replies["EZSPSTATUS"] = if (initiallyRunning) runningWire else stoppedWire
             replies["EZSPSTART 115200_XON"] = ezspWire(
@@ -119,7 +119,7 @@ internal class ZigbeeJoinRequestTest : PanelRuntimeRig() {
         val looked = CountDownLatch(1)
         val heldEntered = CountDownLatch(1)
         val releaseHeld = CountDownLatch(1)
-        val starts = AtomicInteger()
+        val holdNextWorkerStatus = AtomicBoolean(false)
         val firstJoinPoll = AtomicBoolean(true)
         val lookThread = AtomicReference<Thread?>()
         val panel = NativeEzspPanel(
@@ -133,13 +133,14 @@ internal class ZigbeeJoinRequestTest : PanelRuntimeRig() {
             },
         )
         panel.userOnRead = { cmd ->
-            if (cmd == "EZSPSTART 115200_XON" && starts.incrementAndGet() == 2) {
-                heldEntered.countDown()
-                releaseHeld.await(20, TimeUnit.SECONDS)
-            }
             if (cmd == "EZSPSTATUS" && Thread.currentThread() === lookThread.get() && firstJoinPoll.getAndSet(false)) {
                 readEntered.countDown()
                 releaseRead.await(20, TimeUnit.SECONDS)
+            } else if (cmd == "EZSPSTATUS" && Thread.currentThread() !== lookThread.get() &&
+                holdNextWorkerStatus.getAndSet(false)
+            ) {
+                heldEntered.countDown()
+                releaseHeld.await(20, TimeUnit.SECONDS)
             }
         }
         rig.install(panel)
@@ -152,7 +153,7 @@ internal class ZigbeeJoinRequestTest : PanelRuntimeRig() {
             )
             assertTrue(rig.commands.requestZigbeeJoin())
             assertTrue(readEntered.await(20, TimeUnit.SECONDS), "the look is blocked in its status read")
-            panel.wire.replies["EZSPSTATUS"] = panel.stoppedWire
+            holdNextWorkerStatus.set(true)
             assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "zigbee_router", "ON"))
             assertTrue(heldEntered.await(20, TimeUnit.SECONDS), "second ON holds the actuator")
             // OFF then ON while busy: OFF is coalesced away in the worker slot, yet must end the open join look.
@@ -517,7 +518,9 @@ internal class ZigbeeJoinRequestTest : PanelRuntimeRig() {
             rig2.install(panel2)
             try {
                 rig2.start()
+                rig2.core.ensureCapabilityChannels(Capabilities(zigbeePresent = panel2.controller.present()))
                 rig2.commands.reconcileZigbeeBoot()
+                assertTrue(panel2.commands().contains("EZSPSTATUS"), "replacement checked live helper status")
                 assertEquals(0, panel2.starts(), "replacement re-attaches without restarting running helper")
                 assertEquals(0, panel2.stops(), "replacement never stops running helper when desired ON")
             } finally {
@@ -526,6 +529,33 @@ internal class ZigbeeJoinRequestTest : PanelRuntimeRig() {
         } finally {
             releaseRead.countDown()
             rig1.close()
+        }
+    }
+
+    @Test fun bootAndEnableWithRetained120HelperPreserveVendorFallbackAndFailClosedOnNativeStart() {
+        val rig = rig()
+        val panel = NativeEzspPanel(initiallyRunning = false)
+        panel.wire.version = "HELPER version=1.20.0 proto=1.20"
+        panel.wire.replies["ZIGBEESTATE"] = zigbeeStateWire(files = setOf("run.sh", "zgateway", "mosquitto"), running = true)
+        panel.wire.replies["ZIGBEECONTAIN"] = "OK\n".toByteArray()
+        rig.install(panel)
+        try {
+            rig.start()
+            assertTrue(panel.controller.present(), "retained 1.20 helper still establishes vendor Zigbee capability")
+            rig.core.ensureCapabilityChannels(Capabilities(zigbeePresent = panel.controller.present()))
+            // Desired OFF on boot with retained 1.20 helper still contains boot-started vendor gateway + EZSPSTOP.
+            rig.config.setZigbeeRouterEnabled(false)
+            rig.commands.reconcileZigbeeBoot()
+            assertTrue(awaitCondition { panel.wire.rawCommands.contains("ZIGBEECONTAIN") }, "boot OFF contained vendor on retained 1.20 helper")
+            assertTrue(panel.stops() >= 1, "boot OFF sent compatible EZSPSTOP to retained 1.20 helper")
+            assertEquals(0, panel.starts(), "retained 1.20 helper never receives 1.21 EZSPSTART")
+
+            // Subsequent explicit ON fails closed without sending 1.21 EZSPSTART on the retained 1.20 wire.
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "zigbee_router", "ON"))
+            assertFalse(panel.controller.enable())
+            assertEquals(0, panel.starts(), "explicit ON fails closed on retained 1.20 helper")
+        } finally {
+            rig.close()
         }
     }
 }

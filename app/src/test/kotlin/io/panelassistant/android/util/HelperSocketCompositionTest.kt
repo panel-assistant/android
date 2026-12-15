@@ -27,6 +27,8 @@ import kotlin.test.assertTrue
 import org.junit.Assume.assumeTrue
 import io.panelassistant.android.platform.HelperRelayClass
 import io.panelassistant.android.platform.ezspStatus
+import io.panelassistant.android.platform.zigbeeContain
+import io.panelassistant.android.platform.ZIGBEE_CONTAIN_TIMEOUT_MS
 import io.panelassistant.android.platform.HelperCdpState
 import io.panelassistant.android.platform.HelperGpioState
 import org.junit.AfterClass
@@ -243,7 +245,7 @@ class HelperSocketCompositionTest {
             ).redirectErrorStream(true).start()
             assertEquals("READY", second.inputStream.bufferedReader().readLine())
             assertTrue(Files.isDirectory(root.resolve(".hapaneld-guard-db-test")))
-            assertEquals("HELPER version=1.20.0 proto=1.20", SocketDaemon(socket).send("VERSION"))
+            assertEquals("HELPER version=1.21.0 proto=1.21", SocketDaemon(socket).send("VERSION"))
         } finally {
             second?.let {
                 it.destroy()
@@ -259,7 +261,7 @@ class HelperSocketCompositionTest {
         val daemon = SocketDaemon(socketPath)
 
         assertTrue(daemon.available())
-        assertEquals("HELPER version=1.20.0 proto=1.20", daemon.send("VERSION"))
+        assertEquals("HELPER version=1.21.0 proto=1.21", daemon.send("VERSION"))
         assertEquals("ERR", daemon.send("PINGEXTRA"))
         assertEquals("OK", daemon.sendLong("RELOAD io.example.dashboard", 5_000).replyValue())
     }
@@ -275,7 +277,7 @@ class HelperSocketCompositionTest {
         val daemon = SocketDaemon(socketPath)
         // The host fixture redirects fixed governor reads and refuses governor writes.
         listOf(
-            WireTranscript("VERSION", "HELPER version=1.20.0 proto=1.20"),
+            WireTranscript("VERSION", "HELPER version=1.21.0 proto=1.21"),
             WireTranscript("PING", "OK"),
             WireTranscript("BUILDID", "BUILDID ${FIXTURE_BUILD_ID}"),
             WireTranscript("COMPANIONCAPS", "COMPANIONCAPS 1 BACKUP RESTORE STATUS JOURNAL"),
@@ -377,12 +379,40 @@ class HelperSocketCompositionTest {
         )
         assertEquals(io.panelassistant.android.platform.HelperEzspJoinReply("stopped", 0L), daemon.ezspJoin())
         assertTrue(daemon.ezspStop())
+        assertEquals("OK", daemon.zigbeeContain())
         assertEquals(true, daemon.relayRead(HelperRelayClass.STRELAY, 1))
         assertEquals(false, daemon.relayRead(HelperRelayClass.STRELAY, 2))
         assertEquals(HelperGpioState(true, true), daemon.gpioRead(147))
         assertEquals(HelperGpioState(null, true), daemon.gpioRead(148))
         assertEquals(HelperGpioState(false, false), daemon.gpioRead(149))
         assertEquals(before, sysfsReadRoot.toFile().walkTopDown().filter { it.isFile }.associate { it.relativeTo(sysfsReadRoot.toFile()).path to it.readText() })
+    }
+
+    @Test(timeout = 10_000)
+    fun zigbeeContainUsesLongSocketTimeoutBeyondShortSendLimit() {
+        val longCalls = mutableListOf<Pair<String, Long>>()
+        val shortCalls = mutableListOf<String>()
+        val transport = object : HelperCommandTransport {
+            private val delegate = ChannelSessionTransport(socketPath)
+            override fun open(): HelperCommandSession? {
+                val base = delegate.open() ?: return null
+                return object : HelperCommandSession by base {
+                    override fun send(cmd: String): String? {
+                        shortCalls += cmd
+                        return base.send(cmd)
+                    }
+                    override fun sendLong(cmd: String, timeoutMs: Long): DaemonLongResult {
+                        longCalls += cmd to timeoutMs
+                        return base.sendLong(cmd, timeoutMs)
+                    }
+                }
+            }
+        }
+        val daemon = IdentityAdmittingHelperClient(transport)
+        assertEquals("OK", daemon.zigbeeContain())
+        assertEquals(listOf("ZIGBEECONTAIN" to ZIGBEE_CONTAIN_TIMEOUT_MS), longCalls)
+        assertTrue(ZIGBEE_CONTAIN_TIMEOUT_MS >= 5_000L, "ZIGBEECONTAIN timeout must cover TERM+sleep+KILL+sleep+rescan")
+        assertTrue(shortCalls.isEmpty(), "ZIGBEECONTAIN must never use the 500 ms short send() path")
     }
 
     @Test(timeout = 10_000)
