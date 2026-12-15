@@ -20,10 +20,12 @@ metadata:
     - Meta's volume slider does not change media volume, which is what spoken replies use.
     - "Hardware reset: hold both volume keys while plugging in power, with no computer connected by USB. With a computer connected, the same keys start Qualcomm's emergency download mode instead; unplug power to leave it."
 requires:
-  min_core_version: 0.9.5-rc1
+  # provisioning.software.webview ABI/provider fields require the 1.1.0-rc1+ parser (v1.0.8/v1.0.9 reject them).
+  min_core_version: 1.1.0-rc1
   drivers:
     - screen.screen-timeout
     - sensor.android
+    - update.webview
 match:
   # Lower-case identity reported by the 10" (2nd gen) itself.
   priority: 500
@@ -72,7 +74,14 @@ cpu: {}
 display:
   physical_ppi: 149
 provisioning:
-  software: {}
+  software:
+    webview:
+      # 64-bit arm64-v8a + 32-bit armeabi-v7a userspace; config_webview_packages.xml locks to signature-pinned com.facebook.portal.webview only.
+      abis:
+        - arm64-v8a
+        - armeabi-v7a
+      providers:
+        - com.facebook.portal.webview
   # Native density 160 is kept: 140 matched the dashboard but made Android's own screens
   # (the admin launcher) blurry. Dashboard scale is set with the app's dashboard zoom instead.
   display: {}

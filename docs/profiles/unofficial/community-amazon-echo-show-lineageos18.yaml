@@ -27,12 +27,13 @@ metadata:
     - Userspace is 32-bit armeabi-v7a only; 64-bit arm64-v8a binaries cannot run.
     - Camera and microphone paths remain undeclared until proven on live hardware; standard Android sensors (ambient light and proximity) remain uncharacterised on these builds.
 requires:
-  # system_device and lineage_device matching arrive in 1.1.0; an older core refuses the profile as unknown fields. (Debug builds report 1.0.0.)
-  min_core_version: 1.0.0
+  # system_device, lineage_device, and provisioning.software.webview ABI/provider fields require 1.1.0-rc1+.
+  min_core_version: 1.1.0-rc1
   drivers:
     - access.android-su
     - screen.keyevent
     - sensor.android
+    - update.webview
 match:
   priority: 500
   fallback: false
@@ -159,7 +160,14 @@ display:
       evidence: specification
       evidence_note: Amazon Echo Spot (1st Generation) circular display specification, 2.5-inch 480x480.
 provisioning:
-  software: {}
+  software:
+    webview:
+      # 32-bit armeabi-v7a userspace only (abilist64 is empty); LineageOS 18.1 allows com.android.webview and com.google.android.webview.
+      abis:
+        - armeabi-v7a
+      providers:
+        - com.android.webview
+        - com.google.android.webview
   display: {}
   packages: []
   recipes: []

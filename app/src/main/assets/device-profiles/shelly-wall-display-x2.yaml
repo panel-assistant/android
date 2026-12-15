@@ -13,9 +13,11 @@ metadata:
     - One on-board relay is offered directly via /sys/devices/platform/leds/red_enable only when the app can open that node for writing; green_enable switches the same relay and is intentionally omitted. Relay terminals are inert on USB power.
     - Proximity uses normal binary polarity (0 = near, 1 = clear) as reported by the X2 Android HAL; calibrate on the panel if firmware reports a ranged scale.
 requires:
-  min_core_version: 1.0.0
+  # provisioning.software.webview ABI/provider/max_major fields require the 1.1.0-rc1+ parser (v1.0.8/v1.0.9 reject them).
+  min_core_version: 1.1.0-rc1
   drivers:
     - screen.brightness-zero
+    - update.webview
     - relay.sysfs
     - sensor.android
 match:
@@ -84,7 +86,14 @@ input:
 cpu: {}
 display: {}
 provisioning:
-  software: {}
+  software:
+    webview:
+      # 32-bit armeabi-v7a userspace only; Android 7.0 vendor WebView updates cap at Chromium 119.
+      abis:
+        - armeabi-v7a
+      providers:
+        - com.android.webview
+      max_major: 119
   display: {}
   packages: []
   recipes: []

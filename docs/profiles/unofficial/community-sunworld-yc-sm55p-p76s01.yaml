@@ -32,10 +32,12 @@ metadata:
     - Root on the reported panel was added with Magisk. The declaration records that known environment but does not grant root or promise it on stock firmware.
     - The larger 15.6-inch product is not covered, even if it uses the same P76S01 board family.
 requires:
-  min_core_version: 0.9.7-rc3
+  # provisioning.software.webview ABI/provider fields require the 1.1.0-rc1+ parser (v1.0.8/v1.0.9 reject them).
+  min_core_version: 1.1.0-rc1
   drivers:
     - access.android-su
     - screen.brightness-zero
+    - update.webview
 match:
   priority: 500
   fallback: false
@@ -80,7 +82,13 @@ cpu:
     Auto: schedutil
 display: {}
 provisioning:
-  software: {}
+  software:
+    webview:
+      # Pure 64-bit arm64-v8a userspace only (abilist32 is empty); config_webview_packages.xml whitelists com.google.android.webview only.
+      abis:
+        - arm64-v8a
+      providers:
+        - com.google.android.webview
   display: {}
   packages: []
   recipes: []

@@ -11,6 +11,10 @@ internal fun webViewUpdateSteps(profileId: String): String = when (profileId) {
     "shelly-wall-display-x1",
     "shelly-wall-display-x2",
     -> "https://panel-assistant.io/go/docs?page=hardware/shelly-wall-display#webview"
+    "meta-portal",
+    "meta-portal-10-gen2",
+    -> "https://panel-assistant.io/go/update-webview#vendor-locked-panels"
+    "sunworld-p76s01" -> "https://panel-assistant.io/go/update-webview#provider-regimes"
     else -> "https://panel-assistant.io/go/update-webview"
 }
 
