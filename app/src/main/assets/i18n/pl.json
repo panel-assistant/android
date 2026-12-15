@@ -11648,6 +11648,31 @@
    "sourceHash": "0d1e97057eb96c60b78c7c3f2db97b6a936564f5a778cf128111c34a604abdc1",
    "state": "machine-cross-checked"
   },
+  "install.radio_join_radio.not_answering": {
+   "text": "the Zigbee radio did not answer the gateway",
+   "sourceHash": "4b846b71d19f9ed4392fc9c0b34f49917b60c07a4565ae67417b6dddb99d4b68",
+   "state": "english-fallback"
+  },
+  "install.radio_join_radio.not_captured": {
+   "text": "radio output not kept: turn the Zigbee router off and on, then try again",
+   "sourceHash": "797a6bdeeb0f7334545e536168efdb7fa6d344e53518d1a0ec451825ccee71de",
+   "state": "english-fallback"
+  },
+  "install.radio_join_radio.on_a_network": {
+   "text": "the radio is still on a network, so it did not search",
+   "sourceHash": "bd9d36d288b1998ca2f8cccaaaa746845fbcc7c7dedd261fc9c61375701ecdb4",
+   "state": "english-fallback"
+  },
+  "install.radio_join_radio.quiet": {
+   "text": "the radio reported nothing during the search",
+   "sourceHash": "2024ac7964dcb2d67b2ab8d3a33737b451792ef1295a1988fe7f57e16de6e702",
+   "state": "english-fallback"
+  },
+  "install.radio_join_radio.scanned": {
+   "text": "the radio scanned for networks",
+   "sourceHash": "eb9f8a367091613f23806e57846c74f8ae1655d202db0586848512eab597475e",
+   "state": "english-fallback"
+  },
   "install.ready": {
    "text": "Nie wykryto żadnych problemów z konfiguracją — ten panel wygląda na gotowy.",
    "sourceHash": "dc58e98e6af15e943f469a0545cdc4eebe7a6d6e3a38ab96d11f60ffccbf1eac",

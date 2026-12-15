@@ -55,6 +55,7 @@ class ZigbeeJoinAttemptTest {
         private val logSize: String? = "52473",
         var publishes: Boolean = true,
         private val onAvailability: () -> Unit = {},
+        private val output: String? = null,
     ) : RootShell {
         val commands = mutableListOf<String>()
         var logReads = 0
@@ -68,6 +69,7 @@ class ZigbeeJoinAttemptTest {
             return when {
                 "zigbee/system/availability" in cmd -> availability.also { onAvailability() }
                 cmd.startsWith("wc -c") -> logSize
+                cmd.startsWith("f=${ZigbeeController.GATEWAY_OUTPUT}") -> output
                 "tail -c" in cmd -> log(logReads++)
                 else -> null
             }
@@ -298,7 +300,7 @@ class ZigbeeJoinAttemptTest {
         assertTrue(
             none.copy(lastJoin = attempt).diagnosticLine().endsWith(
                 " join=search_ended join_at=2026-12-13T15:16:56Z join_gateway_started=false " +
-                    "join_received=true join_countdown=180 join_network=-",
+                    "join_received=true join_countdown=180 join_network=- join_radio=-",
             ),
         )
     }
@@ -364,5 +366,76 @@ class ZigbeeJoinAttemptTest {
         assertEquals(ZigbeeJoinOutcome.NO_REPLY, monitor.snapshot().lastJoin?.outcome)
         // Entity attributes never carry it.
         assertTrue("requested_at_ms" !in monitor.snapshot().attributesJson())
+    }
+
+    // zgateway 2.9.0 console output captured from a stock 4.0.12 panel whose radio is silent, 2026-12-15.
+    private val deadStart = "ERROR: NCP EZSP protocol version of 0xFF does not match Host version 0x08"
+    private val deadSteering = "pJoin for 180 sec: 0x28\nNWK Steering: Start: 0x28"
+
+    @Test fun theGatewayOutputSaysWhatTheRadioDid() {
+        fun radio(text: String) = ZigbeeGatewayOutput.read(text).radio
+        assertEquals(ZigbeeJoinRadio.NOT_CAPTURED, radio("#none"))
+        assertEquals(ZigbeeJoinRadio.NOT_ANSWERING, radio("#start\n$deadStart\n#window\n$deadSteering"))
+        // A failed steering start alone, after a start-up whose lines were cut, is still a radio that did not answer.
+        assertEquals(ZigbeeJoinRadio.NOT_ANSWERING, radio("#start\n#window\n$deadSteering"))
+        // The network-steering plugin on a node that already has a network only opens permit join.
+        assertEquals(ZigbeeJoinRadio.ON_A_NETWORK, radio("#start\n#window\npJoin for 180 sec: 0x0\nNWK Steering: Start: 0x0"))
+        assertEquals(
+            ZigbeeJoinRadio.SCANNED,
+            radio("#start\n#window\nNWK Steering: Start: 0x0\nExamining beacon on channel 15 with panId 0x573F"),
+        )
+        assertEquals(ZigbeeJoinRadio.QUIET, radio("#start\n#window\n"))
+    }
+
+    @Test fun theLastJoinCarriesWhatTheRadioDidDuringTheSearch() {
+        val root = ScriptedRoot(
+            log = { "$received\n$answered" },
+            logSize = "52473\n1000",
+            output = "#start\n#window\npJoin for 180 sec: 0x0\nNWK Steering: Start: 0x0",
+        )
+        val controller = controller(root)
+        assertTrue(controller.join())
+        assertEquals(ZigbeeJoinRadio.ON_A_NETWORK, controller.lastJoin!!.radio)
+        assertTrue(controller.lastJoin!!.diagnosticFields().endsWith(" join_radio=on_a_network"))
+        assertEquals("on_a_network", controller.lastJoin!!.json().getString("radio"))
+        // The output is read from where it stood when the search was sent.
+        val outputRead = root.commands.single { it.startsWith("f=${ZigbeeController.GATEWAY_OUTPUT}") }
+        assertTrue("tail -c +1001" in outputRead, outputRead)
+    }
+
+    @Test fun aGatewayStartedWithoutItsOutputKeptIsNotCaptured() {
+        val root = ScriptedRoot(log = { "$received\n$answered" }, logSize = "52473\n-")
+        val controller = controller(root)
+        assertTrue(controller.join())
+        assertEquals(ZigbeeJoinRadio.NOT_CAPTURED, controller.lastJoin!!.radio)
+        assertTrue(root.commands.none { it.startsWith("f=${ZigbeeController.GATEWAY_OUTPUT}") })
+    }
+
+    @Test fun theOutputReadKeepsOnlyRadioLinesFromTheSearchAndTheStartUpFailure() {
+        val controller = controller(ScriptedRoot())
+        fun sh(cmd: String): String {
+            val process = ProcessBuilder("sh", "-c", cmd).redirectErrorStream(true).start()
+            return process.inputStream.bufferedReader().readText().also { process.waitFor() }
+        }
+        assertEquals("#none\n", sh(controller.outputSince(0, "/nonexistent/zgateway-output.txt")))
+        val out = kotlin.io.path.createTempFile("zgateway", ".out").toFile()
+        try {
+            val before = "Reset info: 11 (SOFTWARE)\n$deadStart\nNWK Steering: Start: 0x0\n"
+            out.writeText(before + "{\"topic\":\"zigbee/system/pair\",\"payload\":\"{}\"}\n$deadSteering\n")
+            val read = sh(controller.outputSince(before.length.toLong(), out.path))
+            assertEquals("#start\n$deadStart\n#window\n$deadSteering\n", read)
+            assertEquals(ZigbeeJoinRadio.NOT_ANSWERING, ZigbeeGatewayOutput.read(read).radio)
+        } finally {
+            out.delete()
+        }
+    }
+
+    @Test fun theStockGatewayIsStartedWithItsOutputKept() {
+        val root = ScriptedRoot(log = { "$received\n$answered" })
+        val gateway = Gateway().apply { running = false }
+        val controller = ZigbeeController(fakeProfile(zigbeeGatewayDir = dir), root, gateway, JoinTestClock(), { it.run() })
+        controller.enable()
+        val start = root.commands.single { "run.sh" in it }
+        assertTrue(start.startsWith("f=${ZigbeeController.GATEWAY_OUTPUT}; : > \$f; sh $dir/run.sh >> \$f 2>&1"), start)
     }
 }

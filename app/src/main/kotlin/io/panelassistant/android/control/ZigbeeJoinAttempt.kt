@@ -29,6 +29,23 @@ enum class ZigbeeJoinOutcome(val wireValue: String) {
 }
 
 /**
+ * What the radio did during the search, read from the gateway's console output (stdout), which carries the
+ * Silicon Labs stack's own lines; its log file says nothing about the radio at any log level.
+ */
+enum class ZigbeeJoinRadio(val wireValue: String) {
+    /** The gateway was not started by this app with its output kept (an older build, or before a restart). */
+    NOT_CAPTURED("not_captured"),
+    /** The radio chip does not answer the gateway (`NCP EZSP protocol version of 0xFF does not match`, or a failed steering start). */
+    NOT_ANSWERING("not_answering"),
+    /** The radio still holds a network, so the stack opened joining on it (`pJoin for 180 sec`) instead of searching. */
+    ON_A_NETWORK("on_a_network"),
+    /** The stack scanned channels for a network to join. */
+    SCANNED("scanned"),
+    /** The output holds no radio line for this search. */
+    QUIET("quiet"),
+}
+
+/**
  * The last explicit Request join: when it was sent, whether the gateway had finished starting, and what
  * the gateway logged about it. [gatewayReady] and [received] are null when they could not be read.
  */
@@ -39,12 +56,13 @@ data class ZigbeeJoinAttempt(
     val received: Boolean? = null,
     val countdown: Int? = null,
     val network: String? = null,
+    val radio: ZigbeeJoinRadio? = null,
 ) {
     /** Space-separated `key=value` fields for the `[zigbee-health]` diagnostics line. */
     fun diagnosticFields(): String =
         "join=${outcome.wireValue} join_at=${utc(requestedAtMs)} join_gateway_started=${gatewayReady ?: "unknown"} " +
             "join_received=${received ?: "unknown"} " +
-            "join_countdown=${countdown ?: "-"} join_network=${network ?: "-"}"
+            "join_countdown=${countdown ?: "-"} join_network=${network ?: "-"} join_radio=${radio?.wireValue ?: "-"}"
 
     fun json(): JSONObject = JSONObject()
         .put("requested_at_ms", requestedAtMs)
@@ -53,6 +71,7 @@ data class ZigbeeJoinAttempt(
         .put("received", received ?: JSONObject.NULL)
         .put("countdown", countdown ?: JSONObject.NULL)
         .put("network", network ?: JSONObject.NULL)
+        .put("radio", radio?.wireValue ?: JSONObject.NULL)
 
     companion object {
         private fun utc(ms: Long): String = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.ROOT)
@@ -106,5 +125,46 @@ internal object ZigbeeJoinLog {
             }
         }
         return Reading(received, pairing, countdown, network)
+    }
+}
+
+/**
+ * The gateway's console output for one search, as [ZigbeeController.outputSince] prints it: `#none` when no
+ * output file exists, else `#start` and the start-up lines that show a radio that never answered, then
+ * `#window` and the stack's radio lines printed since the search was sent.
+ *
+ * The line shapes are the Silicon Labs network-steering plugin's: with no network it scans channel by channel
+ * and examines beacons; on a network it only opens permit join for its commissioning time (`pJoin for 180 sec`).
+ */
+internal object ZigbeeGatewayOutput {
+    /** A radio that never answered the host at start-up. */
+    const val DEAD = "does not match Host version"
+    /** The stack's radio and steering lines, and nothing else (no payloads, no keys). */
+    const val RADIO_LINES = "NWK Steering|pJoin for|Examining beacon|Beacons heard|Join Success|Join [Aa]ttempts|" +
+        "Network Steering Completed|Error: Scan complete|Starting scan|Changing to channel|No beacons left|" +
+        "does not match Host version"
+
+    private val FAILED_STATUS = Regex("""(NWK Steering: Start|pJoin for \d+ sec): 0x(\p{XDigit}+)""")
+    private val SCAN = Regex("Examining beacon|Beacons heard|Starting scan|Changing to channel|No beacons left|" +
+        "Join [Aa]ttempts|Join Success|Network Steering Completed|Error: Scan complete")
+
+    data class Reading(val radio: ZigbeeJoinRadio, val lines: List<String>)
+
+    fun read(text: String): Reading {
+        val all = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        if (all.firstOrNull() == "#none") return Reading(ZigbeeJoinRadio.NOT_CAPTURED, emptyList())
+        val windowAt = all.indexOf("#window")
+        val start = if (windowAt < 0) emptyList() else all.subList(0, windowAt).filter { it != "#start" }
+        val window = if (windowAt < 0) all.filter { it != "#start" } else all.subList(windowAt + 1, all.size)
+        val failed = window.any { line ->
+            FAILED_STATUS.find(line)?.groupValues?.get(2)?.toIntOrNull(16)?.let { it != 0 } == true
+        }
+        val radio = when {
+            failed || start.any { DEAD in it } || window.any { DEAD in it } -> ZigbeeJoinRadio.NOT_ANSWERING
+            window.any { it.startsWith("pJoin for") } -> ZigbeeJoinRadio.ON_A_NETWORK
+            window.any { SCAN.containsMatchIn(it) } -> ZigbeeJoinRadio.SCANNED
+            else -> ZigbeeJoinRadio.QUIET
+        }
+        return Reading(radio, start + window)
     }
 }
