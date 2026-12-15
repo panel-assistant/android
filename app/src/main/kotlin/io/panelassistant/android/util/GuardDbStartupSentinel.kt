@@ -153,8 +153,8 @@ internal class GuardDbSentinelStore(
     private val staging = File(directory, ".guard-db-maintenance.v1.staging")
 
     /**
-     * Whether the record or its pending write exists at all, read without reconciling either. The
-     * pending write is looked at first: a publish moves it onto the record, never the other way.
+     * Checks for the legacy `.pending` marker first, then the record, without reconciling either.
+     * [reconcilePending] can move that marker onto the record. [publish] moves the synced `.staging` file.
      */
     fun present(): Boolean = listOf(temporary, marker).any { !Files.notExists(it.toPath(), LinkOption.NOFOLLOW_LINKS) }
 
