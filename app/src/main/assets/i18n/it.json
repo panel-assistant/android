@@ -7783,6 +7783,11 @@
       "sourceHash": "2024ac7964dcb2d67b2ab8d3a33737b451792ef1295a1988fe7f57e16de6e702",
       "state": "english-fallback"
     },
+    "install.radio_join_radio.refused": {
+      "text": "the radio did not start the search",
+      "sourceHash": "18df324e047b8323197e7394ba1196f4d8b90930d151f926bbf702c86ed3e979",
+      "state": "english-fallback"
+    },
     "install.radio_join_radio.scanned": {
       "text": "the radio scanned for networks",
       "sourceHash": "eb9f8a367091613f23806e57846c74f8ae1655d202db0586848512eab597475e",

@@ -172,7 +172,7 @@ private const val RENDERER_CENTRAL_PENDING_TRANSLATION = "configure.renderer.cen
 private const val SYSTEM_CENTRAL_PENDING_TRANSLATION = "configure.system.central."
 /** English the Zigbee join row's radio verdict added to the Install radio card; the translation pass that reviews them removes this set. */
 private val ZIGBEE_JOIN_RADIO_PENDING_TRANSLATION =
-    listOf("not_captured", "not_answering", "on_a_network", "scanned", "quiet").map { "install.radio_join_radio.$it" }.toSet()
+    listOf("not_captured", "not_answering", "refused", "on_a_network", "scanned", "quiet").map { "install.radio_join_radio.$it" }.toSet()
 
 class ReleaseReadinessContractTest {
     // Source-text reason: loads the shipped i18n catalogues as input data.

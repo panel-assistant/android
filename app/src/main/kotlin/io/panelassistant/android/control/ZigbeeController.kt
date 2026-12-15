@@ -150,9 +150,9 @@ class ZigbeeController(
             ZigbeeGatewayLayout.MANAGED -> root.run("sh $dir/run_guard_process.sh")
             ZigbeeGatewayLayout.VENDOR_NATIVE -> root.run("nohup sh $dir/guard_process.sh >/dev/null 2>&1 &")
             // run.sh sleeps while it starts the broker and gateway; wait for it once before role control.
-            // Its console output is the only record of what the radio does; keep it, appended so it can be cut.
-            ZigbeeGatewayLayout.VENDOR_4X ->
-                root.runSingleAttempt("f=$GATEWAY_OUTPUT; : > \$f; sh $dir/run.sh >> \$f 2>&1", 12_000L)
+            // Its console output is the only record of what the radio does: keep it in a fresh root-owned file,
+            // appended so it can be cut, and start the gateway without it when that file cannot be made.
+            ZigbeeGatewayLayout.VENDOR_4X -> root.runSingleAttempt(startCommand(dir), 12_000L)
             ZigbeeGatewayLayout.UNKNOWN -> false
         }
         if (!ok) {
@@ -188,7 +188,7 @@ class ZigbeeController(
         // Whether the gateway had started: its retained availability on the broker run.sh restarts.
         val ready = root.runOutputIsolatedBounded(retainedRead(dir, TOPIC_AVAILABILITY), READ_MAX_BYTES, READ_TIMEOUT_MS)
             ?.contains(AVAILABILITY_ONLINE)
-        val offsets = root.runOutputIsolatedBounded(OFFSETS, READ_MAX_BYTES, READ_TIMEOUT_MS)?.lines()
+        val offsets = root.runOutputIsolatedBounded(offsetsCommand(), READ_MAX_BYTES, READ_TIMEOUT_MS)?.lines()
         val offset = offsets?.getOrNull(0)?.trim()?.toLongOrNull()
         val outputOffset = offsets?.getOrNull(1)?.trim()?.toLongOrNull()
         // Both reads block; an OFF, a stop or a newer runtime during them still cancels the search.
@@ -211,8 +211,30 @@ class ZigbeeController(
             ready,
         )
         if (!record(generation, attempt)) return true
-        if (offset != null) observeLater(Runnable { observe(attempt, generation, offset, outputOffset, stillWanted) })
+        // Without the gateway's log the answer stays unobserved, but what the radio did can still be read.
+        observeLater(
+            if (offset != null) Runnable { observe(attempt, generation, offset, outputOffset, stillWanted) }
+            else Runnable { observeRadioOnly(attempt, generation, outputOffset, stillWanted) },
+        )
         return true
+    }
+
+    /** The radio's lines for a search whose log could not be read: after the reply wait, unless ended or replaced. */
+    private fun observeRadioOnly(
+        attempt: ZigbeeJoinAttempt,
+        generation: Long,
+        outputOffset: Long?,
+        stillWanted: () -> Boolean,
+    ) {
+        val deadline = clock.nowMs() + REPLY_WAIT_MS
+        while (clock.nowMs() < deadline) {
+            if (!isNewest(generation) || !stillWanted()) return
+            clock.sleep(REPLY_POLL_MS)
+        }
+        val radio = radioDuring(outputOffset)
+        if (!record(generation, attempt.copy(radio = radio?.radio))) return
+        radio?.lines?.forEach { Log.i(TAG, "zigbee join: gateway output: $it") }
+        Log.i(TAG, "zigbee join: unobserved, gateway log unreadable radio=${radio?.radio?.wireValue ?: "-"}")
     }
 
     /**
@@ -384,12 +406,17 @@ class ZigbeeController(
         "f=$log; [ -r \$f ] || exit 1; if [ \$(wc -c < \$f) -lt $offset ]; then cat \$f; else tail -c +${offset + 1} \$f; fi | " +
             "grep -E 'mqtt_(sub|pub) : topic: zigbee/system/(pair|pairing|paired|pair-information),' | tail -n 40; true"
 
+    /** run.sh with its output kept in a fresh root-owned file, or without it when the file cannot be made. */
+    internal fun startCommand(dir: String, output: String = GATEWAY_OUTPUT): String =
+        "f=$output; rm -f \$f; if (umask 077; : > \$f) 2>/dev/null; then sh $dir/run.sh >> \$f 2>&1; " +
+            "else rm -f \$f; sh $dir/run.sh >/dev/null 2>&1; fi"
+
     /**
      * The gateway's start-up lines that show a radio that never answered, then its radio lines since [offset]
-     * (all of them when the output was cut meanwhile); `#none` when there is no output file.
+     * (all of them when the output was cut meanwhile); `#none` unless the running gateway writes to that file.
      */
-    internal fun outputSince(offset: Long, output: String = GATEWAY_OUTPUT): String =
-        "f=$output; [ -r \$f ] || { echo '#none'; exit 0; }; echo '#start'; " +
+    internal fun outputSince(offset: Long, output: String = GATEWAY_OUTPUT, process: String = GATEWAY_PROCESS): String =
+        "f=$output; ${ours(process)} [ -n \"\$ours\" ] && [ -r \$f ] || { echo '#none'; exit 0; }; echo '#start'; " +
             "grep -m 3 -F '${ZigbeeGatewayOutput.DEAD}' \$f; echo '#window'; " +
             "if [ \$(wc -c < \$f) -lt $offset ]; then cat \$f; else tail -c +${offset + 1} \$f; fi | " +
             "grep -E '${ZigbeeGatewayOutput.RADIO_LINES}' | tail -n 30; true"
@@ -420,9 +447,18 @@ class ZigbeeController(
          */
         internal const val GATEWAY_OUTPUT = "/data/local/tmp/hapaneld-zgateway-output.txt"
         private const val OUTPUT_MAX_BYTES = 1_048_576L
-        /** The log's size, then the output's (cut first when too large), or `-` for an output that does not exist. */
-        private const val OFFSETS = "wc -c < $GATEWAY_LOG || echo -; f=$GATEWAY_OUTPUT; if [ -f \$f ]; then " +
-            "[ \$(wc -c < \$f) -gt $OUTPUT_MAX_BYTES ] && : > \$f; wc -c < \$f; else echo -; fi; true"
+        /**
+         * The log's size, then the output's (cut first when too large), or `-` unless every running [process]
+         * writes its console output to that file: an output left from an earlier gateway proves nothing.
+         */
+        internal fun offsetsCommand(output: String = GATEWAY_OUTPUT, process: String = GATEWAY_PROCESS): String =
+            "{ wc -c < $GATEWAY_LOG; } 2>/dev/null || echo -; f=$output; ${ours(process)} " +
+                "if [ -n \"\$ours\" ]; then [ \$(wc -c < \$f) -gt $OUTPUT_MAX_BYTES ] && : > \$f; wc -c < \$f; else echo -; fi; true"
+
+        /** Sets `ours` when [process] runs and every instance writes its console output to `$f`. */
+        private fun ours(process: String) = "ours=; for p in \$(pidof $process); do " +
+            "[ \"\$(readlink /proc/\$p/fd/1)\" = \"\$f\" ] && ours=1 || { ours=; break; }; done;"
+        private const val GATEWAY_PROCESS = "zgateway"
         /** A started gateway answered in the same second; a starting one answers when it starts, which took
          *  5 to 9 s after zgateway's launch on working radios (19 starts on two 2.8.0 gateways). */
         internal const val REPLY_WAIT_MS = 15_000L
