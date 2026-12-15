@@ -350,28 +350,45 @@ internal class SidebarRelayTest : io.panelassistant.android.testsupport.PanelRun
             },
         )
         val failures = rows.mapNotNull { row ->
-            val release = java.util.concurrent.CountDownLatch(1)
+            // Suspends, never blocks a worker; completed on every exit path.
+            val release = kotlinx.coroutines.CompletableDeferred<Unit>()
             val table = ManageTable().apply {
                 register("probe", ManageKind.READ) { release.await(); ManageReply("applied", null, JSONObject().put("v", 1)) }
             }
             val operations = io.panelassistant.android.ManageOperations(table, mapOf("probe" to ManageFamily("probe", 60_000, listOf("probe"))))
-            val door = tableDoor(table, operations = operations)
-            Session({ door }).use { session ->
-                session.deliver(manage("s1", "subscribe", JSONObject().put("family", "probe")))
-                session.answer("s1")
-                while (session.requests.wake.tryReceive().isSuccess) Unit
-                // The family's first read completes now; its update is the only thing queued next.
-                release.countDown()
-                val until = System.nanoTime() + 5_000_000_000L
-                while (!session.requests.wake.tryReceive().isSuccess) {
-                    if (System.nanoTime() > until) return@mapNotNull "${row.name}: no update queued"
-                    Thread.sleep(1)
+            // The family's delivery slot is freed only by the door's delivered callback: count it, sent or dropped.
+            val freed = AtomicInteger()
+            val base = tableDoor(table, operations = operations)
+            val door = object : io.panelassistant.android.ManageDoor by base {
+                override fun subscribe(family: String, origin: CommandOrigin, args: JSONObject, sink: io.panelassistant.android.ManageSink) =
+                    base.subscribe(family, origin, args) { value, known, delivered ->
+                        sink.update(value, known) { freed.incrementAndGet(); delivered() }
+                    }
+            }
+            try {
+                Session({ door }).use { session ->
+                    session.deliver(manage("s1", "subscribe", JSONObject().put("family", "probe")))
+                    session.answer("s1")
+                    while (session.requests.wake.tryReceive().isSuccess) Unit
+                    // The family's first read completes now; its update is the only thing queued next.
+                    release.complete(Unit)
+                    val until = System.nanoTime() + 5_000_000_000L
+                    while (!session.requests.wake.tryReceive().isSuccess) {
+                        if (System.nanoTime() > until) return@mapNotNull "${row.name}: no update queued"
+                        Thread.sleep(1)
+                    }
+                    row.end(operations, session)
+                    session.drain()
+                    val left = session.sent.any { it.optString("type") == PanelAssistantTransportProtocol.COMMAND_UI_UPDATE }
+                    when {
+                        left != row.leaves -> "${row.name}: update left=$left, expected ${row.leaves}"
+                        freed.get() != 1 -> "${row.name}: delivery slot freed ${freed.get()} times, expected once"
+                        else -> null
+                    }
                 }
-                row.end(operations, session)
-                session.drain()
-                val left = session.sent.any { it.optString("type") == PanelAssistantTransportProtocol.COMMAND_UI_UPDATE }
+            } finally {
+                release.complete(Unit)
                 operations.stop()
-                if (left == row.leaves) null else "${row.name}: update left=$left, expected ${row.leaves}"
             }
         }
         assertEquals(failures.joinToString("\n"), emptyList<String>(), failures)
