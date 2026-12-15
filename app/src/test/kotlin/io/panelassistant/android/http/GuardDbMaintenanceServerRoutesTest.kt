@@ -26,9 +26,11 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.plugins.mutableOriginConnectionPoint
+import io.ktor.server.response.ApplicationSendPipeline
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import java.io.File
+import java.io.IOException
 import java.security.SecureRandom
 import java.util.ArrayDeque
 import kotlinx.coroutines.CompletableDeferred
@@ -91,6 +93,34 @@ class GuardDbMaintenanceServerRoutesTest {
             listOf("GUARDCANCEL ${fixture.session} 7", "GUARDCANCEL ${fixture.session} 7"),
             fixture.transport.commands.filter { it.startsWith("GUARDCANCEL ") },
         )
+    }
+
+    @Test fun `cancel restarts once even when the settled reply fails`() = testApplication {
+        val fixture = fixture(GuardDbSentinelState.BASELINE_READY).apply { readStoredProof = true }
+        assertTrue(fixture.sentinelStore.write(fixture.sentinel.copy(state = GuardDbSentinelState.INTENT)))
+        assertTrue(fixture.sentinelStore.promoteBaselineReady(fixture.session))
+        assertTrue(fixture.preparedStore.write(fixture.prepared))
+        fixture.transport.currentStatus = fixture.empty()
+        var interrupted = false
+        application {
+            sendPipeline.intercept(ApplicationSendPipeline.Before) {
+                if (!interrupted && !fixture.sentinelStore.present() && !fixture.preparedStore.present()) {
+                    interrupted = true
+                    throw IOException("Cancel reply interrupted")
+                }
+            }
+        }
+        install(fixture)
+        suspend fun cancel() = client.post("/api/v1/guard-db/cancel") {
+            header(TEST_PEER_HEADER, DIRECT_PEER)
+            contentType(ContentType.Application.Json)
+            setBody(generationBody(fixture.session, 0L))
+        }
+        assertEquals(HttpStatusCode.Accepted, cancel().status)
+        assertTrue(fixture.broker.approve(fixture.broker.pending().single().id))
+        assertEquals(HttpStatusCode.InternalServerError, cancel().status)
+        assertTrue(interrupted)
+        assertEquals(1, fixture.restartCalls)
     }
 
     @Test fun `a repeated cancel finishes one that removed the proof but not the record`() {
