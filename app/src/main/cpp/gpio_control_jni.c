@@ -1,4 +1,4 @@
-// Relays on the Electron SMT97T, switched through the vendor kernel's /dev/gpio_control.
+// Relays on the Electron SMT97T and the ZX-SMT156, switched through the vendor kernel's /dev/gpio_control.
 // The argument is a pointer to an int holding the GPIO number. Write: cmd 0x40000000 | value (0 or 1).
 // Read: cmd 0x80000000, and the ioctl return value is the state. The node is world read-write on the
 // panels that have it, so no root or helper is needed. Written from the protocol an owner documented;

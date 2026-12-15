@@ -317,10 +317,10 @@ internal object ProfileValidator {
             // supplies its own identity match, so it must not be able to point the ioctl at other pins.
             // A shipped profile only: an imported copy, even of the reviewed mapping, never drives these relays.
             if (!bundled) {
-                reject("hardware.relay_gpio_control", "gpio_control relays are available only in the shipped SMT97T profile.", "relay-gpio-bundled-only")
+                reject("hardware.relay_gpio_control", "gpio_control relays are available only in the shipped SMT97T and ZX-SMT156 profiles.", "relay-gpio-bundled-only")
             }
-            if (gpios != GpioControlRelays.SMT97_GPIOS) {
-                reject("hardware.relay_gpio_control", "Only the reviewed Electron SMT97T relay mapping [4, 5] is supported.", "relay-gpio-unreviewed")
+            if (gpios !in GpioControlRelays.REVIEWED_GPIOS) {
+                reject("hardware.relay_gpio_control", "Only the reviewed relay mappings are supported: Electron SMT97T [4, 5] and ZX-SMT156 [3, 2].", "relay-gpio-unreviewed")
             }
             if (document.hardware.relayBase != null || document.hardware.relayBaseFallbacks.isNotEmpty()) {
                 reject("hardware.relay_gpio_control", "Declare either a relay class or gpio_control relays, not both.", "relay-mechanism-exclusive")

@@ -65,7 +65,7 @@ class RelayController(
     // Profiles without su (`su_form: none`, `app_can_su: false`) have no privileged write route, so
     // sysfs relays on them are direct-only and never fall back to helper discovery or root writes.
     private val directOnlySysfs: Boolean = !profile.appCanSu && profile.suForm == SuForm.NONE
-    // Relays on the vendor /dev/gpio_control ioctl (SMT97T), relay 1 first. Exclusive with relay classes.
+    // Relays on the vendor /dev/gpio_control ioctl (SMT97T, ZX-SMT156), relay 1 first. Exclusive with relay classes.
     // Driven only on the reviewed board whose live build string names it, whatever profile declares them.
     private val gpioRelays: List<Int> = profile.relayGpioControl.takeIf { GpioControlRelays.boardMatches(it, buildDevice(), buildDisplay()) }.orEmpty()
 

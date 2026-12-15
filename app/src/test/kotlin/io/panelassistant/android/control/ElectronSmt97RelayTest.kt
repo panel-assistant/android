@@ -38,7 +38,9 @@ class ElectronSmt97RelayTest {
         assertEquals(true, relay.read(2))
     }
 
-    @Test fun smt156AndOtherRk3566BuildsKeepTheirProfileAndGetNoRelay() {
+    // The ZX-SMT156 profile now declares its own relays ([3, 2]); on an SMT97 live build string they stay off,
+    // so the SMT97's pins are never driven through it (ZxSmt156RelayTest covers the SMT156's own build).
+    @Test fun smt156AndOtherRk3566BuildsKeepTheirProfileAndNeverGetTheSmt97Relays() {
         for (facts in listOf(SMT156, DeviceFacts("rk3566_t", "rk3566_t", "", "ZX-SMT156-R128V1.2B"), DeviceFacts("rk3566_t", "rk3566_t", "", "zx-smt9"))) {
             val resolved = resolve(facts)
             assertEquals("$facts", "zx-smt156", resolved.profile.id)
