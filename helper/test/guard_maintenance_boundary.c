@@ -563,6 +563,16 @@ static void test_replacement_shared_lock_admission(void) {
     dispatch_once(command, reply, sizeof reply);
     CHECK(strcmp(reply, "ERR HOLD replacement\n") == 0 && access(SHARED_LOCK, F_OK) != 0,
         "abandoned lock is reclaimed once the reclaim flock is free (got %s)\n", reply);
+
+    CHECK(mkdir(SHARED_LOCK, 0700) == 0 &&
+          utimensat(AT_FDCWD, SHARED_LOCK, old_times, AT_SYMLINK_NOFOLLOW) == 0,
+        "create abandoned lock beside FIFO marker\n");
+    CHECK(unlink(SHARED_LOCK ".reclaim") == 0, "remove regular reclaim marker\n");
+    CHECK(mkfifo(SHARED_LOCK ".reclaim", 0600) == 0, "create FIFO reclaim marker\n");
+    dispatch_once(command, reply, sizeof reply);
+    CHECK(strcmp(reply, "ERR HOLD replacement\n") == 0 && access(SHARED_LOCK, F_OK) == 0,
+        "FIFO reclaim marker preserves abandoned lock (got %s)\n", reply);
+    CHECK(unlink(SHARED_LOCK ".reclaim") == 0, "remove FIFO reclaim marker\n");
 }
 
 static void test_replacement_respects_installstream_package_gate(void) {
