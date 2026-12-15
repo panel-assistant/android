@@ -221,6 +221,8 @@ class SensorReporter internal constructor(
     private val proximityGpio: Int? = profile.proximityGpio
     private var stkScalarPoller: StkScalarPoller? = null
     @Volatile private var activeScalarTier: ProximityAcquisitionTier = ProximityAcquisitionTier.ANDROID_BINARY
+    @Volatile private var activeScalarHealth: ProximitySensorHealth = ProximitySensorHealth.HEALTHY
+    @Volatile private var resolvedI2cAddress: String? = null
     private var vi530xUnavailableCount = 0
     // Never probe sysfs or I2C on proximity-absent profiles; never run blocking helper I/O on startup.
     private val stkRawPresent = profile.proximityDeclared != false && proximitySensor != null && stkRawReader.isPresent()
@@ -641,8 +643,8 @@ class SensorReporter internal constructor(
                         lightAvailability.reading()
                         run.light(lux, now)
                     }
-                    Sensor.TYPE_PROXIMITY -> if (activeScalarTier != ProximityAcquisitionTier.SYSFS_ST_PSENSOR &&
-                        activeScalarTier != ProximityAcquisitionTier.I2C_STK_RO) {
+                    Sensor.TYPE_PROXIMITY -> if (activeScalarTier == ProximityAcquisitionTier.ANDROID_SCALAR ||
+                        activeScalarTier == ProximityAcquisitionTier.ANDROID_BINARY) {
                         handleProximity(event.values[0], run, event.timestamp)
                     }
                     Sensor.TYPE_AMBIENT_TEMPERATURE -> {
@@ -762,6 +764,9 @@ class SensorReporter internal constructor(
 
     private fun startVi530x(run: SensorRunCallbacks, handler: Handler) {
         vi530xUnavailableCount = 0
+        // VI530x owns readings now; release any HAL listener left from a prior STK tier so HAL
+        // centimetres/binary values cannot mix with ToF millimetres.
+        listener?.let { l -> proximitySensor?.let { s -> sm.unregisterListener(l, s) } }
         val client = Vi530xProximityClient(
             onValue = { raw ->
                 handler.post {
@@ -806,8 +811,14 @@ class SensorReporter internal constructor(
             verifySensorManager = {
                 val activeListener = listener
                 val sensor = proximitySensor
-                activeListener != null && sensor != null &&
+                if (activeListener == null || sensor == null) false
+                else {
+                    // AOSP Android 8.1 SystemSensorManager returns false when registerListener is
+                    // called for an already-registered listener/sensor pair; unregister first so
+                    // genuine re-registration succeeds and genuine failure still returns false.
+                    sm.unregisterListener(activeListener, sensor)
                     sm.registerListener(activeListener, sensor, SensorManager.SENSOR_DELAY_NORMAL, handler)
+                }
             },
             pollIntervalMs = {
                 scalarProximityPollIntervalMs(
@@ -818,8 +829,10 @@ class SensorReporter internal constructor(
             isOpen = { run.isOpen() && activeRun === run },
             onDemote = { tier, health ->
                 activeScalarTier = tier
+                activeScalarHealth = health
+                resolvedI2cAddress = null
                 val nextAddress = when (tier) {
-                    ProximityAcquisitionTier.I2C_STK_RO -> stkI2cReader.lastAddress?.let { "0x${it.toString(16)}" } ?: "i2c-2"
+                    ProximityAcquisitionTier.I2C_STK_RO -> "i2c-2-pending"
                     ProximityAcquisitionTier.TOF_VI530X -> "vi530x"
                     ProximityAcquisitionTier.ANDROID_SCALAR, ProximityAcquisitionTier.ANDROID_BINARY -> "android-hal"
                     ProximityAcquisitionTier.SYSFS_ST_PSENSOR -> proximitySourceIdentity()
@@ -828,7 +841,11 @@ class SensorReporter internal constructor(
                 if (tier == ProximityAcquisitionTier.TOF_VI530X) startVi530x(run, handler)
             },
             onUnavailable = { deliverUnavailable(run) },
-            onSample = { value, now, fresh, wakeEligible ->
+            onSample = { value, now, fresh, wakeEligible, address ->
+                if (address != null && activeScalarTier == ProximityAcquisitionTier.I2C_STK_RO && resolvedI2cAddress != address) {
+                    resolvedI2cAddress = address
+                    proximityRuntime?.setAcquisitionTier(ProximityAcquisitionTier.I2C_STK_RO, activeScalarHealth, address)
+                }
                 lastRaw = value.toFloat()
                 if (fresh && lastStkRaw != value) liveProximityAt = now
                 lastStkRaw = value
@@ -844,7 +861,9 @@ class SensorReporter internal constructor(
         )
         stkScalarPoller = poller
         activeScalarTier = poller.activeTier
-        proximityRuntime?.setAcquisitionTier(activeScalarTier, poller.initialHealth())
+        activeScalarHealth = poller.initialHealth()
+        resolvedI2cAddress = null
+        proximityRuntime?.setAcquisitionTier(activeScalarTier, activeScalarHealth)
         lastStkRaw = null
         poller.start(handler)
     }

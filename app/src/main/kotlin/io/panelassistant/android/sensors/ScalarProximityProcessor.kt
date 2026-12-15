@@ -66,6 +66,16 @@ internal fun normalizeProximityStrength(
 
 internal const val DEFAULT_TOF_MAX_RANGE_MM = 2_000f
 
+internal fun defaultMinValidDelta(tier: ProximityAcquisitionTier, maxRange: Float): Float = when (tier) {
+    ProximityAcquisitionTier.SYSFS_ST_PSENSOR,
+    ProximityAcquisitionTier.I2C_STK_RO -> ScalarProximityProcessor.DEFAULT_MIN_VALID_DELTA
+    ProximityAcquisitionTier.TOF_VI530X -> 25f
+    ProximityAcquisitionTier.ANDROID_SCALAR -> if (maxRange > 0f && maxRange.isFinite()) {
+        (maxRange * 0.05f).coerceIn(0.1f, ScalarProximityProcessor.DEFAULT_MIN_VALID_DELTA)
+    } else 0.25f
+    ProximityAcquisitionTier.ANDROID_BINARY -> 0.5f
+}
+
 /**
  * Adaptive polling cadence for Tiers 1 and 2:
  * - 100 ms while display is on or an approach is active
@@ -101,6 +111,7 @@ internal class ProximityTierSupervisor(
     private var tierStartedAt: Long? = null
     private var lastValue: Float? = null
     private var lastChangedAt: Long? = null
+    private var lastReadyAt: Long? = null
     private var consecutiveErrors = 0
     private var verifiedLive = false
     private var valueAtInteraction: Float? = null
@@ -121,13 +132,15 @@ internal class ProximityTierSupervisor(
 
     /**
      * Record a READY=0 (PSDR clear) observation on Tier 2 I2C: the chip responded on the bus so it
-     * is not an I/O error, but no fresh sample arrived, so freshness lease is NOT renewed.
+     * is not an I/O error, but no fresh sample arrived, so freshness lease is NOT renewed. Demotes
+     * boundedly if startup verification expires OR if a previously live stream stalls past [frozenLeaseMs].
      */
     fun onNotReady(now: Long): PollOutcome {
         val current = activeTier()
         if (tierStartedAt == null) tierStartedAt = now
         val startupExpired = !verifiedLive && (now - (tierStartedAt ?: now) >= startupVerifyMs)
-        if (startupExpired) return handleUnhealthy(now)
+        val liveStalled = verifiedLive && lastReadyAt?.let { now - it >= frozenLeaseMs } == true
+        if (startupExpired || liveStalled) return handleUnhealthy(now)
         return PollOutcome(current, health, demoted = false, reVerifiedSensorManager = false, admittedSample = null)
     }
 
@@ -152,6 +165,7 @@ internal class ProximityTierSupervisor(
         }
 
         consecutiveErrors = 0
+        lastReadyAt = now
         val changed = lastValue != null && lastValue != raw
         if (lastValue == null) {
             lastValue = raw
@@ -188,6 +202,7 @@ internal class ProximityTierSupervisor(
             tierStartedAt = now
             lastValue = null
             lastChangedAt = null
+            lastReadyAt = null
             consecutiveErrors = 0
             verifiedLive = false
             valueAtInteraction = null
@@ -216,8 +231,8 @@ internal class ProximityTierSupervisor(
 internal class ScalarProximityProcessor(
     val tier: ProximityAcquisitionTier = ProximityAcquisitionTier.SYSFS_ST_PSENSOR,
     val sensorAddress: String = "default",
-    private val minValidDelta: Float = DEFAULT_MIN_VALID_DELTA,
     private val maxRange: Float = tier.fullScale,
+    private val minValidDelta: Float = defaultMinValidDelta(tier, maxRange),
 ) {
     data class Sample(val monotonicMs: Long, val rawValue: Float, val strength: Float)
 

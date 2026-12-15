@@ -110,6 +110,47 @@ class FleetScalarProximityTest {
         assertTrue(skippedI2c.demoted)
         assertFalse(skippedI2c.reVerifiedSensorManager)
         assertEquals(ProximityAcquisitionTier.TOF_VI530X, skippedI2c.tier)
+
+        // AOSP 8.1 SystemSensorManager returns false on duplicate registerListener without unregister first:
+        // unregister-then-reregister succeeds and enters I2C_STK_RO.
+        var listenerRegistered = true
+        val aosp81Reverify = {
+            listenerRegistered = false // unregisterListener
+            listenerRegistered = true  // registerListener on freshly unregistered pair succeeds
+            listenerRegistered
+        }
+        val aospSup = ProximityTierSupervisor(
+            availableTiers = setOf(
+                ProximityAcquisitionTier.SYSFS_ST_PSENSOR,
+                ProximityAcquisitionTier.I2C_STK_RO,
+                ProximityAcquisitionTier.ANDROID_BINARY,
+            ),
+            verifySensorManagerRegistered = aosp81Reverify,
+            frozenLeaseMs = 2_000L,
+        )
+        aospSup.onPoll(null, 100L)
+        aospSup.onPoll(null, 200L)
+        val enteredI2c = aospSup.onPoll(null, 300L)
+        assertTrue(enteredI2c.demoted)
+        assertTrue(enteredI2c.reVerifiedSensorManager)
+        assertEquals(ProximityAcquisitionTier.I2C_STK_RO, enteredI2c.tier)
+
+        // Previously live I2C stream that stalls in READY=0 demotes boundedly after frozenLeaseMs.
+        assertEquals(250f, aospSup.onPoll(250f, 400L).admittedSample)
+        assertFalse(aospSup.onNotReady(1_500L).demoted)
+        val stalledDemote = aospSup.onNotReady(2_500L)
+        assertTrue(stalledDemote.demoted)
+        assertEquals(ProximityAcquisitionTier.ANDROID_BINARY, stalledDemote.tier)
+
+        // StkRawProximityGate.reset() on demotion ensures the first I2C reading is never wakeEligible.
+        val gate = StkRawProximityGate()
+        gate.observe(100, 0L)
+        gate.observe(101, 100L)
+        assertTrue(gate.observe(102, 200L)!!.wakeEligible)
+        gate.reset()
+        val firstAfterDemote = gate.observe(250, 300L)!!
+        assertFalse(firstAfterDemote.fresh)
+        assertFalse(firstAfterDemote.wakeEligible)
     }
 
     @Test
@@ -418,14 +459,21 @@ class FleetScalarProximityTest {
         assertFalse(diagJson.isNull("noise_sigma"))
         assertFalse(diagJson.isNull("proximity_strength"))
 
-        // Production Decision path: 10-touch scalar thresholds authoritatively drive near & level
+        // Production Decision path & PaneldService readiness/near/approach/wave authority
+        assertTrue(runtime.isPresenceReady())
+        assertTrue(runtime.isWaveReady())
+        assertTrue(runtime.isLearnedSignal())
         now += 15_000L
         val nearDecision = runtime.observe(500f, now, sparseReporting = false)
         assertEquals(true, nearDecision.near)
+        assertTrue(nearDecision.presenceApproach)
+        assertTrue(runtime.isPresenceNear())
         assertTrue((nearDecision.normalizedLevel ?: 0) >= 70)
         now += 200L
         val clearDecision = runtime.observe(100f, now, sparseReporting = false)
         assertEquals(false, clearDecision.near)
+        assertFalse(clearDecision.presenceApproach)
+        assertFalse(runtime.isPresenceNear())
         assertEquals(0, clearDecision.normalizedLevel)
 
         // Production Decision path: inbound touch within 400 ms suppresses deliberateGesture
@@ -460,7 +508,9 @@ class FleetScalarProximityTest {
         assertEquals("degraded", demotedJson.getString("sensor_health"))
         assertEquals(0, demotedJson.getInt("touch_sample_count"))
 
-        // Demoting to ANDROID_BINARY does not mislabel binary HAL as scalar; non-binary cm upgrades with halMaximumRange
+        // Demoting to ANDROID_BINARY does not mislabel binary HAL as scalar; non-binary 5 cm HAL upgrades
+        // with halMaximumRange, admits 10 clean touches at cm scale (minValidDelta = 0.25 cm, not 15),
+        // and drives production near, approach, and 400 ms touch-guarded wave decisions.
         val halRuntime = ProximityCalibrationRuntime(
             sourceIdentity = "android-hal-test",
             profileId = "generic",
@@ -479,10 +529,93 @@ class FleetScalarProximityTest {
         halRuntime.observe(5f, now, sparseReporting = false) // binary far (== maxRange)
         assertEquals("android_binary", JSONObject(halRuntime.json(5f, 0L)).getString("acquisition_tier"))
         now += 100L
-        halRuntime.observe(2.5f, now, sparseReporting = false) // genuinely scalar cm
-        assertEquals("android_scalar", JSONObject(halRuntime.json(2.5f, 0L)).getString("acquisition_tier"))
-        assertEquals(2.5f, halRuntime.scalarDiagnostics().baseline!!, 0.01f)
+        halRuntime.observe(4.8f, now, sparseReporting = false) // genuinely scalar cm (strength 0.2)
+        assertEquals("android_scalar", JSONObject(halRuntime.json(4.8f, 0L)).getString("acquisition_tier"))
+        repeat(10) {
+            now += 100L
+            halRuntime.observe(4.8f, now, sparseReporting = false)
+        }
+        repeat(10) {
+            now += 14_600L
+            halRuntime.observe(1.0f, now, sparseReporting = false) // hand at 1 cm -> strength 4.0, delta 3.8
+            now += 400L
+            halRuntime.touch(now, woke = false)
+        }
+        assertEquals("pre_touch_auto", JSONObject(halRuntime.json(4.8f, 0L)).getString("calibration_source"))
+        assertTrue(halRuntime.isPresenceReady())
+        assertTrue(halRuntime.isWaveReady())
+        now += 15_000L
+        val halNear = halRuntime.observe(1.0f, now, sparseReporting = false)
+        assertEquals(true, halNear.near)
+        assertTrue(halNear.presenceApproach)
+        now += 250L
+        halRuntime.observe(4.8f, now, sparseReporting = false)
+        now += 400L
+        assertTrue(halRuntime.tick(now).deliberateGesture)
         halRuntime.close()
+
+        // Tier A manual wizard calibration also routes scalar wake through the 400 ms pending touch guard
+        val manualModel = ProximityCalibrationEngine.Calibration(
+            version = 2,
+            mode = ProximityCalibrationEngine.Mode.RANGED,
+            clearRaw = 100f,
+            nearRaw = 400f,
+            presenceSupported = true,
+            wave = ProximityCalibrationEngine.WaveCalibration(clearRaw = 100f, nearRaw = 300f),
+        )
+        val manualRow = EntityCatalogStore.ProximityModelRow(
+            ProximityCalibrationRuntime.calibrationKey("nspanel-pro", StkRawProximityReader.SOURCE_IDENTITY),
+            ProximityCalibrationRuntime.STORAGE_VERSION,
+            "explicit-calibration-v2",
+            ProximityCalibrationRuntime.encode(manualModel),
+            true,
+            now,
+        )
+        val manualStore = object : ProximityModelStore {
+            override fun readProximityModel(fingerprint: String) = manualRow.takeIf { it.fingerprint == fingerprint }
+            override fun insertProximityModelIfAbsent(model: EntityCatalogStore.ProximityModelRow) = false
+            override fun replaceProximityModel(model: EntityCatalogStore.ProximityModelRow, replacing: List<String>, now: Long) = Unit
+            override fun writeProximityBatch(
+                model: EntityCatalogStore.ProximityModelRow,
+                rollups: List<EntityCatalogStore.ProximityRollupRow>,
+                episodes: List<EntityCatalogStore.ProximityEpisodeRow>,
+                now: Long,
+            ) = Unit
+            override fun clearProximityLearning(fingerprint: String) = Unit
+            override fun close() = Unit
+        }
+        val manualRuntime = ProximityCalibrationRuntime(
+            sourceIdentity = StkRawProximityReader.SOURCE_IDENTITY,
+            profileId = "nspanel-pro",
+            profileBaseline = null,
+            store = manualStore,
+            elapsed = { now },
+            wall = { now },
+            observedSourceMode = ProximityCalibrationEngine.Mode.RANGED,
+            presenceMode = { PresenceMode.MANUAL },
+            touchStore = ProximityTouchStore.NONE,
+            acquisitionTier = ProximityAcquisitionTier.SYSFS_ST_PSENSOR,
+            sensorAddress = "0x46",
+        )
+        now += 1_000L
+        manualRuntime.observe(100f, now, sparseReporting = false)
+        now += 1_000L
+        // Inbound touch arriving 200 ms after release must suppress even a Tier A manual wave
+        assertFalse(manualRuntime.observe(350f, now, sparseReporting = false).deliberateGesture)
+        now += 250L
+        assertFalse(manualRuntime.observe(100f, now, sparseReporting = false).deliberateGesture)
+        now += 200L
+        manualRuntime.touch(now, woke = false)
+        now += 300L
+        assertFalse(manualRuntime.tick(now).deliberateGesture)
+        // Clean Tier A manual wave with no touch emits after 400 ms guard
+        now += 2_000L
+        assertFalse(manualRuntime.observe(350f, now, sparseReporting = false).deliberateGesture)
+        now += 250L
+        assertFalse(manualRuntime.observe(100f, now, sparseReporting = false).deliberateGesture)
+        now += 400L
+        assertTrue(manualRuntime.tick(now).deliberateGesture)
+        manualRuntime.close()
 
         runtime.close()
         val sysfsKey = touchStore.map.keys.firstOrNull { it.startsWith("scalar:sysfs_st_psensor:") }

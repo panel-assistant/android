@@ -83,6 +83,7 @@ internal class ProximityCalibrationRuntime(
     private var learner = newLearner(readCalibration(), appliedMode).also(::restoreTouchState)
     private var scalarProcessor = newScalarProcessor(acquisitionTier, sensorAddress, scalarHealth, syncWizard = true)
     @Volatile private var lastScalarDiag = scalarProcessor.tick(0L)
+    private var lastScalarNear = false
     private var adopted: ProximityCalibrationEngine.Calibration? = null
     private val engine = ProximityCalibrationEngine(effective(appliedMode).also { adopted = it }, commit = { candidate ->
         val now = wall()
@@ -215,16 +216,23 @@ internal class ProximityCalibrationRuntime(
         return decision(now, false)
     }
 
+    private fun isScalarPreTouchAuthoritative(): Boolean =
+        acquisitionTier.isScalar && !closed && !saving && !view.active &&
+            wizard == null && appliedMode != PresenceMode.MANUAL &&
+            lastScalarDiag.calibrationSource == ScalarCalibrationSource.PRE_TOUCH_AUTO
+
     fun needsTick(heldEvidence: Boolean = false): Boolean =
         !closed && (view.active || engine.needsTick(heldEvidence) || (acquisitionTier.isScalar && scalarProcessor.hasPendingWave()))
     fun isReady(): Boolean = isPresenceReady()
-    fun isPresenceReady(): Boolean = !closed && sourceProven && !saving && !view.active && view.presenceReady
-    fun isPresenceNear(): Boolean = isPresenceReady() && view.near == true
-    fun isWaveReady(): Boolean = !closed && sourceProven && !saving && view.wakeReady
+    fun isPresenceReady(): Boolean = !closed && sourceProven && !saving && !view.active && (view.presenceReady || isScalarPreTouchAuthoritative())
+    fun isPresenceNear(): Boolean = isPresenceReady() && (if (isScalarPreTouchAuthoritative()) lastScalarDiag.near else view.near == true)
+    fun isWaveReady(): Boolean = !closed && sourceProven && !saving && !view.active &&
+        lastScalarDiag.sensorHealth != ProximitySensorHealth.SATURATED &&
+        (view.wakeReady || isScalarPreTouchAuthoritative())
     fun observedRanged(): Boolean = !closed && engine.observedRanged()
     /** The saved setup model's signal mode, or null when setup has saved nothing. */
     fun wizardMode(): ProximityCalibrationEngine.Mode? = wizard?.mode
-    fun isLearnedSignal(): Boolean = !closed && view.calibration?.presenceSupported == true
+    fun isLearnedSignal(): Boolean = !closed && (view.calibration?.presenceSupported == true || isScalarPreTouchAuthoritative())
 
     /**
      * [isLearnedSignal] only when it is known: null once closed, and after the stored calibration could not
@@ -624,10 +632,7 @@ internal class ProximityCalibrationRuntime(
         val state = view
         val scalar = lastScalarDiag
         val scalarActive = acquisitionTier.isScalar && sourceProven && !saving && !state.active
-        val scalarPreTouchAuthoritative = scalarActive &&
-            scalar.calibrationSource == ScalarCalibrationSource.PRE_TOUCH_AUTO &&
-            wizard == null &&
-            appliedMode != PresenceMode.MANUAL
+        val scalarPreTouchAuthoritative = isScalarPreTouchAuthoritative() && sourceProven
         val near = when {
             scalarPreTouchAuthoritative -> scalar.near
             else -> state.near.takeIf { sourceProven && state.available && state.presenceSupported && !state.active }
@@ -636,14 +641,22 @@ internal class ProximityCalibrationRuntime(
             scalarPreTouchAuthoritative -> scalar.strengthPct?.let { if (!scalar.near) 0 else it }
             else -> state.level.takeIf { near != null }?.let { if (near == false) 0 else it }
         }
-        val touchGuarded = scalarActive && scalarProcessor.isTouchGuarded(now)
         val saturated = scalarActive && scalar.sensorHealth == ProximitySensorHealth.SATURATED
-        val legacyGesture = state.gesture && sourceProven && !saving && !touchGuarded && !saturated
-        val scalarWave = scalarActive && !saturated && scalar.wave &&
+        // Route scalar wake eligibility through ONE pending 400 ms decision (Tier A manual and
+        // Tier B pre-touch auto alike) so an ACTION_DOWN landing within 400 ms always suppresses it.
+        // Binary tiers keep their existing edge contract intact.
+        val scalarOwnsWave = scalarActive && scalarProcessor.effectiveWaveTriggerDelta() != null &&
             (scalarPreTouchAuthoritative || (wizard != null && state.waveSupported))
-        val gesture = if (scalarPreTouchAuthoritative) scalarWave else (legacyGesture || scalarWave)
+        val gesture = when {
+            saturated -> false
+            scalarOwnsWave -> scalar.wave
+            else -> state.gesture && sourceProven && !saving && !(scalarActive && scalarProcessor.isTouchGuarded(now))
+        }
         if (gesture) gestureToken++
-        val approach = state.presenceApproach && sourceProven && !saving && !state.active
+        val scalarApproach = scalarPreTouchAuthoritative && scalar.near && !lastScalarNear
+        lastScalarNear = scalarPreTouchAuthoritative && scalar.near
+        val approach = if (scalarPreTouchAuthoritative) scalarApproach
+            else (state.presenceApproach && sourceProven && !saving && !state.active)
         return Decision(reportGate.project(near, level, now, sparseReporting), near, level, gesture, approach)
     }
 
@@ -759,6 +772,7 @@ internal class ProximityCalibrationRuntime(
         acquisitionTier = newTier
         sensorAddress = newAddress
         scalarHealth = health
+        lastScalarNear = false
         scalarProcessor = newScalarProcessor(newTier, newAddress, health, syncWizard = newTier == initialAcquisitionTier)
         lastScalarDiag = scalarProcessor.tick(now)
     }

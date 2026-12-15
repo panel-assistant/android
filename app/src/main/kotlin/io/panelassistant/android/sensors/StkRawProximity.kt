@@ -93,6 +93,14 @@ internal class StkRawProximityGate(private val leaseMs: Long = 2_000L) {
     }
 
     @Synchronized
+    fun reset() {
+        seed = null
+        changedAt = null
+        lastAt = null
+        available = false
+    }
+
+    @Synchronized
     fun close() { closed = true }
 }
 
@@ -172,7 +180,7 @@ internal class StkScalarPoller(
     private val isOpen: () -> Boolean,
     private val onDemote: (ProximityAcquisitionTier, ProximitySensorHealth) -> Unit,
     private val onUnavailable: () -> Unit,
-    private val onSample: (value: Int, now: Long, fresh: Boolean, wakeEligible: Boolean) -> Unit,
+    private val onSample: (value: Int, now: Long, fresh: Boolean, wakeEligible: Boolean, address: String?) -> Unit,
 ) {
     private val gate = StkRawProximityGate()
     private val supervisor = ProximityTierSupervisor(availableTiers, verifySensorManager)
@@ -232,6 +240,7 @@ internal class StkScalarPoller(
                         // Chip is alive on the bus but PSDR is clear: do not renew freshness lease.
                         val outcome = supervisor.onNotReady(now)
                         if (outcome.demoted) {
+                            gate.reset()
                             activeTier = outcome.tier
                             onDemote(outcome.tier, outcome.health)
                             onUnavailable()
@@ -242,14 +251,17 @@ internal class StkScalarPoller(
                         scheduleRead()
                         return@post
                     }
+                    val readyI2c = i2cStatus as? StkI2cSession.Reading.Ready
                     val raw = when (tier) {
                         ProximityAcquisitionTier.SYSFS_ST_PSENSOR -> sysfsRaw
-                        ProximityAcquisitionTier.I2C_STK_RO -> (i2cStatus as? StkI2cSession.Reading.Ready)?.raw
+                        ProximityAcquisitionTier.I2C_STK_RO -> readyI2c?.raw
                         else -> null
                     }
+                    val resolvedAddr = readyI2c?.let { "0x${it.address.toString(16)}" }
                     val admitted = stkRawReadWithinDeadline(raw, readStartedAt, now)
                     val poll = supervisor.onPoll(admitted?.toFloat(), now)
                     if (poll.demoted) {
+                        gate.reset()
                         activeTier = poll.tier
                         onDemote(poll.tier, poll.health)
                         onUnavailable()
@@ -258,7 +270,7 @@ internal class StkScalarPoller(
                     }
                     val sample = gate.observe(admitted, now) ?: return@post
                     if (sample.becameUnavailable || sample.raw == null) onUnavailable()
-                    sample.raw?.let { value -> onSample(value, now, sample.fresh, sample.wakeEligible) }
+                    sample.raw?.let { value -> onSample(value, now, sample.fresh, sample.wakeEligible, resolvedAddr) }
                     scheduleRead()
                 }
             }, pollIntervalMs(), TimeUnit.MILLISECONDS)
