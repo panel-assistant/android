@@ -20,6 +20,13 @@ interface Daemon {
     fun zigbeeHealth(): HelperZigbeeHealth? = null
     fun zigbeeRole(): String? = null
 
+    /** Native zero-flash ASHv2/EZSP router verbs (helper protocol 1.20+). */
+    fun ezspProbe(mode: EzspSerialMode): HelperEzspStatus? = null
+    fun ezspStart(mode: EzspSerialMode): HelperEzspStatus? = null
+    fun ezspJoin(): String? = null
+    fun ezspStop(): Boolean = false
+    fun ezspStatusRead(): HelperEzspStatusRead = HelperEzspStatusRead.Unavailable()
+
     /** Fixed current Wi-Fi status; null means unavailable or an unverified helper protocol. */
     fun wifiStatus(): HelperWifiStatus? = null
 

@@ -3,16 +3,22 @@ package io.panelassistant.android.control
 import android.util.Log
 import io.panelassistant.android.device.DeviceProfile
 import io.panelassistant.android.platform.Daemon
-import io.panelassistant.android.platform.RootShell
-import io.panelassistant.android.util.HelperClient
+import io.panelassistant.android.platform.EzspSerialMode
 import io.panelassistant.android.platform.HELPER_ZIGBEE_DIRECTORY
+import io.panelassistant.android.platform.HelperEzspJoinState
+import io.panelassistant.android.platform.HelperEzspState
+import io.panelassistant.android.platform.HelperEzspStatus
+import io.panelassistant.android.platform.HelperEzspStatusRead
+import io.panelassistant.android.platform.ezspStatus
 import io.panelassistant.android.platform.HelperZigbeeState
 import io.panelassistant.android.platform.HelperZigbeeStateRead
+import io.panelassistant.android.platform.RootShell
+import io.panelassistant.android.util.HelperClient
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
-/** One self-consistent, request-scoped view of the Zigbee gateway. */
+/** One self-consistent, request-scoped view of the Zigbee radio. */
 internal data class ZigbeeObservation(
     val probeSucceeded: Boolean,
     val present: Boolean,
@@ -39,41 +45,32 @@ internal data class ZigbeeObservation(
 }
 
 /**
- * Zigbee gateway control for panels that ship a Sonoff-style gateway (currently the NSPanel Pro — a
- * Silicon Labs EFR32 EZSP NCP on `/dev/ttyS5`). The gateway dir comes from [DeviceProfile.zigbeeGatewayDir]
- * (`/vendor/bin/siliconlabs_host` on NSPanel Pro); a profile with no dir makes this controller inert.
+ * Vendor-independent, zero-flash native ASHv2/EZSP Zigbee router controller for Silicon Labs EFR32
+ * panels (`/dev/ttyS5` via helper protocol 1.20+ `EZSP*` verbs).
  *
- * Three gateway layouts were captured on NSPanel Pro panels:
- *   - **NSPanelTools-managed** — NSPPT side-loaded a Sonoff package: `run_guard_process.sh` launchers +
- *     a `package_version` marker (e.g. `sonoff-v3.5.4:sonoff-3.5.0`). The footprint PERSISTS after NSPPT
- *     is uninstalled. Start/stop via `run_guard_process.sh [stop]`.
- *   - **vendor-native** — stock firmware ships `guard_process.sh` (a while-true supervisor), no
- *     managed launcher or `package_version`. Boot-started by a vendor hook (reparented to init). It has
- *     **no stop argument**, so disable = kill the guard (so it can't respawn) then `zgateway`.
- *     (Note: on 120P/3.7.1 the vendor guard has a CPU-spin defect — disabling it is a real win.)
- *   - **vendor-native 4.x** — `run.sh` starts a broker and gateway without a persistent guard. The
- *     script has no stop argument. Stop uses the helper's exact-path process containment.
- *
- * zgateway is controlled over a LOCAL anonymous mosquitto broker on `127.0.0.1:1883`:
- *   - role status:  `zigbee/system/network-role/information`  →  `{"role":"Repeater"|"Coordinator"}`
- *   - role switch:  `zigbee/system/network-role/switch`        ←  `{"role":"Repeater"}`
- *   - network search: `zigbee/system/pair`                       ←  `{"pair":true}` (vendor-native 4.x; the role
- *     switch alone never makes that gateway look for a network, so a join request sends this as well)
- *   - started:      `zigbee/system/availability` (retained)      →  `{"online":true,"reason":"zigbee app start",…}`
- * Process control needs root through [Su] or the bundled helper.
+ * Replaces stock Sonoff `zgateway` and local `mosquitto` control directly:
+ *   - Never launches vendor `zgateway`, `guard_process.sh`, `run.sh`, `mosquitto`, or scrapes logs.
+ *   - Never touches an unconfigured vendor gateway or a third-party Termux bridge holding `/dev/ttyS5`.
+ *   - On dual-capable panels ([DeviceProfile.zigbeeGatewayDir] != null, e.g. NSPanel Pro Gen 1), an
+ *     explicit ON contains any boot-started vendor `zgateway` first so `/dev/ttyS5` is free before
+ *     calling `EZSPSTART`; an explicit OFF calls `EZSPSTOP` and contains any running vendor gateway.
  */
 class ZigbeeController(
     profile: DeviceProfile,
     private val root: RootShell = Su,
     private val daemon: Daemon = HelperClient,
     private val clock: ZigbeeJoinClock = ZigbeeJoinClock.SYSTEM,
-    /** Runs the bounded wait for the gateway's answer, off the Zigbee worker so an OFF never queues behind it. */
+    /** Runs the bounded wait for the native join result off the Zigbee worker so an OFF never queues behind it. */
     private val observeLater: (Runnable) -> Unit = ::observeOnBackground,
 ) {
 
     private val dir: String? = profile.zigbeeGatewayDir
+    private val ezspMode: EzspSerialMode? = profile.ezspMode
 
-    /** The last explicit Request join on a stock 4.x gateway, for the diagnostics line and the Radio page. */
+    /** Cached read-only `EZSPPROBE` result while stopped; cleared on start/stop. */
+    @Volatile private var cachedProbe: HelperEzspStatus? = null
+
+    /** The last explicit Request join, for the diagnostics line and the Radio page. */
     @Volatile var lastJoin: ZigbeeJoinAttempt? = null
         private set
 
@@ -86,7 +83,7 @@ class ZigbeeController(
     private fun isNewest(generation: Long): Boolean = synchronized(joinLock) { generation == joinGeneration }
 
     /**
-     * An OFF or a containment stops the gateway, so it ends any open look for good: the generation moves on,
+     * An OFF or a containment stops the router, so it ends any open look for good: the generation moves on,
      * a later ON cannot revive that look, and a search or wait still open is closed here.
      */
     internal fun endJoinLook() = synchronized(joinLock) {
@@ -107,311 +104,298 @@ class ZigbeeController(
     }
 
     /** One bounded, complete helper observation. Direct su readiness does not gate the helper. */
-    internal fun observe(includeRole: Boolean): ZigbeeObservation = when (val read = stateRead()) {
-        is HelperZigbeeStateRead.Unavailable -> UNKNOWN_OBSERVATION.copy(unavailableReason = read.reason)
-        is HelperZigbeeStateRead.Read ->
-            observation(read.state, if (includeRole && read.state.running) role() else null)
+    internal fun observe(includeRole: Boolean): ZigbeeObservation {
+        val mode = ezspMode
+        if (mode != null) {
+            return when (val read = daemon.ezspStatusRead()) {
+                is HelperEzspStatusRead.Read -> observeNative(mode, read.status, includeRole)
+                is HelperEzspStatusRead.Unavailable -> {
+                    // If the helper predates 1.20 on a dual-capable panel, still surface a running vendor gateway.
+                    if (dir == HELPER_ZIGBEE_DIRECTORY) {
+                        val vendor = legacyStateRead()
+                        if (vendor is HelperZigbeeStateRead.Read && vendor.state.running) {
+                            return observation(vendor.state, if (includeRole) daemon.zigbeeRole() else null)
+                        }
+                    }
+                    UNKNOWN_OBSERVATION.copy(unavailableReason = read.reason)
+                }
+            }
+        }
+        return when (val read = legacyStateRead()) {
+            is HelperZigbeeStateRead.Unavailable -> UNKNOWN_OBSERVATION.copy(unavailableReason = read.reason)
+            is HelperZigbeeStateRead.Read ->
+                observation(read.state, if (includeRole && read.state.running) role() else null)
+        }
     }
 
-    internal fun state(): HelperZigbeeState? = (stateRead() as? HelperZigbeeStateRead.Read)?.state
+    private fun observeNative(mode: EzspSerialMode, status: HelperEzspStatus, includeRole: Boolean): ZigbeeObservation {
+        if (status.running) {
+            return ZigbeeObservation(
+                probeSucceeded = true,
+                present = true,
+                layout = ZigbeeGatewayLayout.NATIVE_EZSP,
+                running = true,
+                driver = nativeDriverLabel(status),
+                role = if (includeRole) status.displayRole else null,
+            )
+        }
+        // Unconfigured dual-capable panel: if stock vendor zgateway is running, report it without probing /dev/ttyS5.
+        if (status.state == HelperEzspState.STOPPED && dir == HELPER_ZIGBEE_DIRECTORY) {
+            val vendor = (legacyStateRead() as? HelperZigbeeStateRead.Read)?.state
+            if (vendor != null && vendor.running) {
+                return observation(vendor, if (includeRole) daemon.zigbeeRole() else null)
+            }
+        }
+        val effective = if (status.state == HelperEzspState.STOPPED) {
+            cachedProbe ?: daemon.ezspProbe(mode)?.also { probed ->
+                if (probed.state == HelperEzspState.OK ||
+                    probed.state == HelperEzspState.UNAVAILABLE ||
+                    probed.state == HelperEzspState.UNSUPPORTED_NCP
+                ) {
+                    cachedProbe = probed
+                }
+            } ?: status
+        } else {
+            status
+        }
+        val present = when (effective.state) {
+            HelperEzspState.UNAVAILABLE -> false
+            HelperEzspState.OK,
+            HelperEzspState.RUNNING,
+            HelperEzspState.BUSY,
+            HelperEzspState.UNSUPPORTED_NCP -> true
+            HelperEzspState.STOPPED,
+            HelperEzspState.STARTING,
+            HelperEzspState.RADIO_UNRESPONSIVE,
+            HelperEzspState.ERROR -> dir != null
+        }
+        return ZigbeeObservation(
+            probeSucceeded = true,
+            present = present,
+            layout = ZigbeeGatewayLayout.NATIVE_EZSP,
+            running = false,
+            driver = if (present) nativeDriverLabel(effective) else null,
+            role = null,
+        )
+    }
 
-    private fun stateRead(): HelperZigbeeStateRead = when (dir) {
+    internal fun state(): HelperZigbeeState? = (legacyStateRead() as? HelperZigbeeStateRead.Read)?.state
+
+    private fun legacyStateRead(): HelperZigbeeStateRead = when (dir) {
         null -> HelperZigbeeStateRead.Read(HelperZigbeeState(emptySet(), false, false, null))
         HELPER_ZIGBEE_DIRECTORY -> daemon.zigbeeStateRead()
         else -> HelperZigbeeStateRead.Unavailable()
     }
 
     /** Unreachable metadata cannot establish capability; a declared profile remains separately known. */
-    fun present(): Boolean = state()?.present == true
+    fun present(): Boolean = observe(includeRole = false).let { it.probeSucceeded && it.present }
 
-    /** Null is unavailable, and must never be reported or reconciled as a stopped gateway. */
-    fun running(): Boolean? = state()?.running
-
-    fun role(): String? = if (dir == HELPER_ZIGBEE_DIRECTORY) daemon.zigbeeRole() else null
-
-    /**
-     * Start the gateway. **Idempotent** — if the radio or a guard is ALREADY running (e.g. the vendor
-     * boot-started it), do nothing: starting a second guard makes both fight over the gateway's fixed MQTT
-     * client-id (`rkguardsh_zigbee`), thrashing the connection into a CPU spin (root cause of the 120P hog).
-     * NSPPT-managed: `run_guard_process.sh`. Vendor-native: launch `guard_process.sh` DETACHED (it's a
-     * while-true watchdog — must not block the su call). Then best-effort nudge the role to Repeater.
-     */
-    fun enable(): Boolean = state()?.let { enable(it, join = null) { true } } ?: false
-
-    private fun enable(state: HelperZigbeeState, join: JoinRun?, joinStillWanted: () -> Boolean): Boolean {
-        val dir = dir ?: return false
-        val layout = ZigbeeGatewayLayout.fromFiles(state.files)
-        if (layout == ZigbeeGatewayLayout.UNKNOWN) return false
-        val alreadyRunning = state.running
-        if (!alreadyRunning && layout != ZigbeeGatewayLayout.VENDOR_4X && state.guardRunning) {
-            return true // startup already in flight — never duplicate it
-        }
-        val ok = alreadyRunning || when (layout) {
-            ZigbeeGatewayLayout.MANAGED -> root.run("sh $dir/run_guard_process.sh")
-            ZigbeeGatewayLayout.VENDOR_NATIVE -> root.run("nohup sh $dir/guard_process.sh >/dev/null 2>&1 &")
-            // run.sh sleeps while it starts the broker and gateway; wait for it once before role control.
-            // Its console output is the only record of what the radio does: keep it in a fresh root-owned file,
-            // appended so it can be cut, and start the gateway without it when that file cannot be made.
-            ZigbeeGatewayLayout.VENDOR_4X -> root.runSingleAttempt(startCommand(dir), 12_000L)
-            ZigbeeGatewayLayout.UNKNOWN -> false
-        }
-        if (!ok) {
-            if (join != null && layout == ZigbeeGatewayLayout.VENDOR_4X) joinNotSent(join, "the gateway did not start")
+    /** Null is unavailable, and must never be reported or reconciled as a stopped router. */
+    fun running(): Boolean? {
+        if (ezspMode != null) {
+            val status = daemon.ezspStatus() ?: return null
+            if (status.running) return true
+            if (dir == HELPER_ZIGBEE_DIRECTORY) {
+                val vendor = (legacyStateRead() as? HelperZigbeeStateRead.Read)?.state ?: return null
+                if (vendor.running) return true
+            }
             return false
         }
-        runCatching {
-            val r = role()
-            if (!r.equals(ROLE_REPEATER, ignoreCase = true)) setRole(ROLE_REPEATER)
-        }
-        // Stock 4.x firmware only searches for a coordinator's network when asked to; the owner has
-        // opened permit join for this request, so ask once, and only for an explicit join.
-        if (join != null && layout == ZigbeeGatewayLayout.VENDOR_4X) return search(dir, join, joinStillWanted)
-        return ok
+        return state()?.running
     }
 
     /**
-     * Ask a stock 4.x gateway to search, in the vendor app's MQTT v5 envelope, and record what it logs.
-     *
-     * zgateway 2.9.0 logs every `pair` it receives but answers only one that carries the vendor app's
-     * `reqClientId`/`reqSequence` user properties (stock 4.0.12, 2026-12-13): the property-less form
-     * 1.0.8 sent was ignored before and after the gateway started, while the v5 form was answered `pairing`
-     * with a 180 s countdown, and one sent while the gateway was still starting was answered when it
-     * started. So no wait and no repeat: one search, then a bounded look at the gateway's own log.
+     * Read current native + vendor state off-lock and return a matcher against a desired ON/OFF.
+     * Ensures a rebooted dual-capable panel whose stock `zgateway` boot-started still cuts over to
+     * native EZSP when desired ON, and still contains the vendor gateway/guard when desired OFF.
+     * Returns null when the helper cannot be read (never mistaken for OFF).
      */
-    private fun search(dir: String, join: JoinRun, stillWanted: () -> Boolean): Boolean {
-        val (generation, requestedAt) = join
-        if (!stillWanted()) {
-            Log.i(TAG, "zigbee join: cancelled before the search (router off or app stopping)")
-            record(generation, ZigbeeJoinAttempt(requestedAt, ZigbeeJoinOutcome.CANCELLED))
-            return true
+    internal fun readDesiredMatcher(): ((Boolean) -> Boolean)? {
+        if (ezspMode != null) {
+            val status = daemon.ezspStatus() ?: return null
+            val vendorActive = if (!status.running && dir == HELPER_ZIGBEE_DIRECTORY) {
+                val vendor = (legacyStateRead() as? HelperZigbeeStateRead.Read)?.state ?: return null
+                vendor.running || vendor.guardRunning
+            } else {
+                false
+            }
+            return { want -> if (want) status.running else (!status.running && !vendorActive) }
         }
-        // Whether the gateway had started: its retained availability on the broker run.sh restarts.
-        val ready = root.runOutputIsolatedBounded(retainedRead(dir, TOPIC_AVAILABILITY), READ_MAX_BYTES, READ_TIMEOUT_MS)
-            ?.contains(AVAILABILITY_ONLINE)
-        val offsets = root.runOutputIsolatedBounded(offsetsCommand(), READ_MAX_BYTES, READ_TIMEOUT_MS)?.lines()
-        val offset = offsets?.getOrNull(0)?.trim()?.toLongOrNull()
-        val capture = Capture.parse(offsets?.getOrNull(1))
-        // Both reads block; an OFF, a stop or a newer runtime during them still cancels the search.
-        if (!stillWanted()) {
-            Log.i(TAG, "zigbee join: cancelled before the search (router off or app stopping)")
-            record(generation, ZigbeeJoinAttempt(requestedAt, ZigbeeJoinOutcome.CANCELLED, ready))
-            return true
+        val running = state()?.running ?: return null
+        return { want -> want == running }
+    }
+
+    fun role(): String? {
+        if (ezspMode != null) {
+            val status = daemon.ezspStatus()
+            if (status != null && status.running) return status.displayRole
         }
-        // The single attempt never replays the publish after an ambiguous completion, as run() may.
-        val sent = root.runSingleAttempt(searchCommand(dir, requestedAt))
-        if (!sent) {
-            Log.w(TAG, "zigbee join: search publish failed")
-            record(generation, ZigbeeJoinAttempt(requestedAt, ZigbeeJoinOutcome.SEND_FAILED, ready))
+        return if (dir == HELPER_ZIGBEE_DIRECTORY) daemon.zigbeeRole() else null
+    }
+
+    /** Start the native zero-flash EZSP router (containing any running stock vendor gateway first). */
+    fun enable(): Boolean = enable(join = null) { true }
+
+    private fun enable(join: JoinRun?, joinStillWanted: () -> Boolean): Boolean {
+        val mode = ezspMode ?: return false.also { join?.let { joinNotSent(it, "native EZSP mode is not declared") } }
+        cachedProbe = null
+        val current = daemon.ezspStatus()
+        if (current == null) {
+            join?.let { joinNotSent(it, "the helper did not answer EZSPSTATUS") }
             return false
         }
-        Log.i(TAG, "zigbee join: search sent reqSequence=$requestedAt gateway_started=${ready ?: "unknown"}")
-        val attempt = ZigbeeJoinAttempt(requestedAt, ZigbeeJoinOutcome.WAITING, ready)
-        if (!record(generation, attempt)) return true
-        observeLater(Runnable { observe(attempt, generation, offset, capture, stillWanted) })
+        if (!current.running) {
+            if (dir == HELPER_ZIGBEE_DIRECTORY) {
+                val vendorRead = legacyStateRead()
+                if (vendorRead !is HelperZigbeeStateRead.Read) {
+                    join?.let { joinNotSent(it, "the legacy gateway state could not be read") }
+                    return false
+                }
+                if (vendorRead.state.running || vendorRead.state.guardRunning) {
+                    if (!stopVendorGateway(vendorRead.state)) {
+                        join?.let { joinNotSent(it, "the legacy vendor gateway could not be stopped") }
+                        return false
+                    }
+                }
+            }
+            val started = daemon.ezspStart(mode)
+            if (started == null || !started.running) {
+                val reason = started?.state?.wireValue ?: "the helper did not start the radio"
+                join?.let { joinNotSent(it, reason) }
+                return false
+            }
+            cachedProbe = started
+        }
+        if (join != null) return nativeJoin(join, joinStillWanted)
         return true
     }
 
-    /**
-     * Follow the gateway's log for [attempt]: its receipt and `pairing` answer within [REPLY_WAIT_MS], then
-     * a joined network until the gateway's countdown ends. The gateway announces no end to a search, so a
-     * countdown that runs out without a network is the search ending. An OFF or an app stop ends the look.
-     * A log unreadable at the send ([offset] null) is read as failing throughout: the answer ends unobserved,
-     * but only after the reply wait, with what the radio did.
-     */
-    private fun observe(
-        attempt: ZigbeeJoinAttempt,
-        generation: Long,
-        offset: Long?,
-        capture: Capture?,
-        stillWanted: () -> Boolean,
-    ) {
-        // A newer Request join replaces this one's record; this look then ends without writing.
+    private fun nativeJoin(join: JoinRun, stillWanted: () -> Boolean): Boolean {
+        val (generation, requestedAt) = join
+        if (!stillWanted()) {
+            Log.i(TAG, "zigbee join: cancelled before EZSPJOIN (router off or app stopping)")
+            record(generation, ZigbeeJoinAttempt(requestedAt, ZigbeeJoinOutcome.CANCELLED))
+            return true
+        }
+        val reply = daemon.ezspJoin()
+        if (reply != "searching") {
+            Log.w(TAG, "zigbee join: EZSPJOIN rejected (${reply ?: "no helper reply"})")
+            record(generation, ZigbeeJoinAttempt(requestedAt, ZigbeeJoinOutcome.SEND_FAILED, gatewayReady = false))
+            return false
+        }
+        Log.i(TAG, "zigbee join: native EZSP search started")
+        val attempt = ZigbeeJoinAttempt(
+            requestedAtMs = requestedAt,
+            outcome = ZigbeeJoinOutcome.SEARCHING,
+            gatewayReady = true,
+            received = true,
+        )
+        if (!record(generation, attempt)) return true
+        observeLater(Runnable { observeNativeJoin(attempt, generation, stillWanted) })
+        return true
+    }
+
+    private fun observeNativeJoin(attempt: ZigbeeJoinAttempt, generation: Long, stillWanted: () -> Boolean) {
         val start = clock.nowMs()
-        var reading = ZigbeeJoinLog.Reading(false, null, null, null)
-        var deadline = start + REPLY_WAIT_MS
-        var searching = false
-        var expired = false
-        // A failed log read proves nothing: only a read that succeeded can say the gateway did not answer.
+        val deadline = start + NATIVE_JOIN_WAIT_MS
+        var lastStatus: HelperEzspStatus? = null
         var anyRead = false
-        var lastReadOk = false
+        var expired = false
         while (isNewest(generation) && stillWanted()) {
-            val text = offset?.let { root.runOutputIsolatedBounded(logSince(it), LOG_MAX_BYTES, READ_TIMEOUT_MS) }
-            // The read blocks: an OFF, a stop or a newer request during it ends the look, and what it saw is dropped.
+            val st = daemon.ezspStatus()
             if (!isNewest(generation) || !stillWanted()) break
-            lastReadOk = text != null
-            if (text != null) {
+            if (st != null) {
                 anyRead = true
-                reading = ZigbeeJoinLog.read(text, attempt.requestedAtMs)
-            }
-            if (reading.network != null || reading.pairing == false) break
-            if (reading.pairing == true && !searching) {
-                searching = true
-                val window = (reading.countdown?.toLong()?.times(1000L) ?: SEARCH_WAIT_MS).coerceAtMost(SEARCH_WAIT_MS)
-                deadline = clock.nowMs() + window
-                val answered = attempt.copy(outcome = ZigbeeJoinOutcome.SEARCHING, received = true, countdown = reading.countdown)
-                if (!record(generation, answered)) return
-                Log.i(TAG, "zigbee join: gateway searching countdown=${reading.countdown ?: "-"}")
+                lastStatus = st
+                val terminal = st.joinState in TERMINAL_JOIN_STATES ||
+                    st.state == HelperEzspState.UNSUPPORTED_NCP ||
+                    st.state == HelperEzspState.RADIO_UNRESPONSIVE ||
+                    st.state == HelperEzspState.STOPPED ||
+                    st.state == HelperEzspState.ERROR
+                if (terminal) break
             }
             if (clock.nowMs() >= deadline) { expired = true; break }
-            clock.sleep(if (searching) SEARCH_POLL_MS else REPLY_POLL_MS)
+            clock.sleep(NATIVE_JOIN_POLL_MS)
         }
+        val st = lastStatus
         val outcome = when {
-            reading.network != null -> ZigbeeJoinOutcome.JOINED
-            // Answered false, its countdown ran out, or the router was turned off while it searched.
-            reading.pairing != null -> ZigbeeJoinOutcome.SEARCH_ENDED
-            !expired -> ZigbeeJoinOutcome.UNOBSERVED // the look stopped early: router off or app stopping
-            !lastReadOk -> ZigbeeJoinOutcome.UNOBSERVED // the log could not be read at the end of the wait
-            reading.received -> ZigbeeJoinOutcome.NO_REPLY
-            else -> ZigbeeJoinOutcome.NOT_RECEIVED
+            st == null -> if (expired) ZigbeeJoinOutcome.UNOBSERVED else ZigbeeJoinOutcome.SEARCH_ENDED
+            st.joinState == HelperEzspJoinState.JOINED -> ZigbeeJoinOutcome.JOINED
+            st.joinState == HelperEzspJoinState.NO_NETWORK ||
+                st.joinState == HelperEzspJoinState.UNSUPPORTED_NCP ||
+                st.joinState == HelperEzspJoinState.FAILED ||
+                st.state == HelperEzspState.UNSUPPORTED_NCP ||
+                st.state == HelperEzspState.RADIO_UNRESPONSIVE ||
+                st.state == HelperEzspState.STOPPED ||
+                st.state == HelperEzspState.ERROR -> ZigbeeJoinOutcome.SEARCH_ENDED
+            !anyRead -> ZigbeeJoinOutcome.UNOBSERVED
+            else -> ZigbeeJoinOutcome.SEARCH_ENDED
         }
-        val received = if (anyRead) reading.received || reading.pairing != null else null
-        val radio = radioDuring(capture)
-        val closed = attempt.copy(
-            outcome = outcome, received = received, countdown = reading.countdown, network = reading.network,
-            radio = radio.radio,
-        )
+        val network = if (outcome == ZigbeeJoinOutcome.JOINED) st?.networkLabel else null
+        val closed = attempt.copy(outcome = outcome, network = network)
         if (!record(generation, closed)) return
-        radio.lines.forEach { Log.i(TAG, "zigbee join: gateway output: $it") }
-        Log.i(TAG, "zigbee join: ${outcome.wireValue} after ${clock.nowMs() - start}ms " +
-            "received=${received ?: "unknown"} countdown=${reading.countdown ?: "-"} network=${reading.network ?: "-"} " +
-            "radio=${radio.radio.wireValue}")
+        Log.i(
+            TAG,
+            "zigbee join: ${outcome.wireValue} after ${clock.nowMs() - start}ms " +
+                "ezsp_state=${st?.state?.wireValue ?: "-"} ezsp_join=${st?.joinState?.wireValue ?: "-"} " +
+                "network=${network ?: "-"}",
+        )
     }
 
-    /**
-     * What the radio did since the search was sent: the raw console output of the gateways that were writing
-     * it then, read once and whole. No kept output at the send, or a read that fails, overflows or finds
-     * another gateway, is [ZigbeeJoinRadio.NOT_CAPTURED].
-     */
-    private fun radioDuring(capture: Capture?): ZigbeeGatewayOutput.Reading {
-        val window = capture?.let { root.runOutputIsolatedBounded(outputSince(it), WINDOW_MAX_BYTES, READ_TIMEOUT_MS) }
-            ?: return ZigbeeGatewayOutput.Reading(ZigbeeJoinRadio.NOT_CAPTURED, emptyList())
-        return ZigbeeGatewayOutput.read(window, capture.silentAtStart)
-    }
-
-    /**
-     * The output at the send, as offsetsCommand prints it: its size, the gateways writing it (`pid,` each),
-     * and whether it already showed a radio that never answered (1) or not (0).
-     */
-    internal data class Capture(val offset: Long, val gateways: String, val silentAtStart: Boolean) {
-        companion object {
-            private val LINE = Regex("""(\d+) ((?:\d+,)+) ([01])""")
-            fun parse(line: String?): Capture? {
-                val (size, gateways, silent) = line?.trim()?.let(LINE::matchEntire)?.destructured ?: return null
-                return Capture(size.toLongOrNull() ?: return null, gateways, silent == "1")
+    /** Stop the native EZSP router and any boot-started vendor gateway, freeing `/dev/ttyS5`. */
+    fun disable(): Boolean {
+        if (ezspMode == null && dir != HELPER_ZIGBEE_DIRECTORY) return false
+        endJoinLook()
+        cachedProbe = null
+        var ok = true
+        if (ezspMode != null) {
+            ok = daemon.ezspStop()
+        }
+        if (dir == HELPER_ZIGBEE_DIRECTORY) {
+            val vendor = (legacyStateRead() as? HelperZigbeeStateRead.Read)?.state
+            if (vendor == null) {
+                if (ezspMode == null) return false
+            } else if (vendor.running || vendor.guardRunning) {
+                ok = stopVendorGateway(vendor) && ok
+            } else if (ezspMode == null && ZigbeeGatewayLayout.fromFiles(vendor.files) == ZigbeeGatewayLayout.UNKNOWN) {
+                return false
             }
         }
+        return ok
     }
 
-    /**
-     * Stop the gateway, freeing the radio (and, on the buggy vendor guard, the CPU). NSPPT-managed:
-     * `run_guard_process.sh stop`. Vendor-native has no stop arg → kill the guard first (so it can't
-     * respawn zgateway) then zgateway itself.
-     */
-    fun disable(): Boolean = state()?.let(::disable) ?: false
-
-    private fun disable(state: HelperZigbeeState): Boolean {
+    private fun stopVendorGateway(state: HelperZigbeeState): Boolean {
         val dir = dir ?: return false
-        val layout = ZigbeeGatewayLayout.fromFiles(state.files)
-        if (layout == ZigbeeGatewayLayout.UNKNOWN) return false
-        endJoinLook()
-        // NSPPT-managed: the clean stop script. Vendor-native (no stop arg): kill the guard — it's the
-        // supervisor + CPU hog + respawner, and it's killable (shell domain). Match it by full cmdline via
-        // ps, EXCLUDING our own su/sh shells (`-c`) and grep, so we don't kill the shell running this (the
-        // bug pkill -f had: its cmdline contains "guard_process.sh"). Then best-effort SIGKILL the radio —
-        // but on stock firmware zgateway runs in the init domain and the vendor `su` returns EPERM, so this
-        // is a no-op there and the radio persists until reboot (a firmware limit surfaced in status).
-        return when (layout) {
+        return when (ZigbeeGatewayLayout.fromFiles(state.files)) {
             ZigbeeGatewayLayout.MANAGED -> root.run("sh $dir/run_guard_process.sh stop")
-            ZigbeeGatewayLayout.VENDOR_NATIVE -> root.run(
-                "for p in \$(ps -A -o PID=,ARGS= 2>/dev/null | grep guard_process.sh | grep -v ' -c ' | " +
-                    "grep -v grep | awk '{print \$1}'); do kill -9 \$p 2>/dev/null; done; " +
-                    "killall -9 zgateway 2>/dev/null; true",
-            )
+            ZigbeeGatewayLayout.VENDOR_NATIVE,
             ZigbeeGatewayLayout.VENDOR_4X -> daemon.send("ZIGBEECONTAIN") == "OK"
+            ZigbeeGatewayLayout.NATIVE_EZSP,
             ZigbeeGatewayLayout.UNKNOWN -> false
         }
     }
 
     /**
-     * Drive the gateway to [desiredOn], whoever started it. Vendor firmware boot-starts the gateway
-     * independently, so persisting an explicit "off" means actively stopping it; "on" starts it if down.
-     * Caller gates this on the user having EXPLICITLY configured the switch — we must never disable a
-     * vendor-started gateway a user relies on just because our default is off. [requestJoin] is the
-     * owner's explicit Request join; it never comes from a boot or switch reconcile.
+     * Drive the Zigbee router to [desiredOn]. Caller gates this on the user having EXPLICITLY
+     * configured the switch — we never stop a vendor-started gateway by default. [requestJoin] is
+     * the owner's explicit Request join; it never comes from a boot or switch reconcile.
      */
     fun reconcile(desiredOn: Boolean, requestJoin: Boolean = false, joinStillWanted: () -> Boolean = { true }): Boolean {
-        // An accepted join starts its record here, so a run that fails before the search never leaves the
-        // previous attempt standing as if it were this one.
         val join = if (requestJoin && desiredOn) JoinRun(newJoin(), clock.wallMs()) else null
-        val state = state() ?: return false.also { join?.let { joinNotSent(it, "the gateway state could not be read") } }
-        val layout = ZigbeeGatewayLayout.fromFiles(state.files)
-        if (layout == ZigbeeGatewayLayout.UNKNOWN) return false.also { join?.let { joinNotSent(it, "no gateway layout") } }
-        return when {
-            desiredOn -> enable(state, join, joinStillWanted)
-            state.running || state.guardRunning -> disable(state)
-            else -> true
+        return if (desiredOn) {
+            enable(join, joinStillWanted)
+        } else {
+            disable()
         }
     }
 
-    /** One accepted Request join: its generation and the wall time that is also its reqSequence. */
+    /** One accepted Request join: its generation and wall timestamp. */
     private data class JoinRun(val generation: Long, val requestedAtMs: Long)
 
     private fun joinNotSent(join: JoinRun, why: String) {
         Log.w(TAG, "zigbee join: not sent, $why")
         record(join.generation, ZigbeeJoinAttempt(join.requestedAtMs, ZigbeeJoinOutcome.SEND_FAILED))
     }
-
-    /** Publish a role switch to the local broker. Allowlist the role so an arbitrary string can never
-     *  be interpolated into the shell command. */
-    private fun setRole(role: String) {
-        val r = when (role.lowercase()) {
-            "coordinator" -> "Coordinator"
-            "repeater" -> "Repeater"
-            else -> return
-        }
-        val dir = dir ?: return
-        root.run(publishCommand(dir, TOPIC_ROLE_SWITCH, "{\"role\":\"$r\"}"))
-    }
-
-    /** One message to the gateway's local broker. Topics and payloads are this file's constants only. */
-    private fun publishCommand(dir: String, topic: String, payload: String): String =
-        "export LD_LIBRARY_PATH=$dir; $dir/mosquitto_pub -h 127.0.0.1 -p 1883 -i hapaneld_zp " +
-            "-t $topic -m '$payload'"
-
-    /** The search in the vendor app's envelope; [sequence] is a number, so nothing else reaches the shell. */
-    private fun searchCommand(dir: String, sequence: Long): String =
-        "export LD_LIBRARY_PATH=$dir; $dir/mosquitto_pub -h 127.0.0.1 -p 1883 -i $CLIENT_PUBLISH -V 5 " +
-            "-D publish user-property reqClientId $CLIENT_PUBLISH -D publish user-property reqSequence $sequence " +
-            "-t $TOPIC_PAIR -m '$PAIR_START'"
-
-    /** A retained message on [topic], or nothing; a timed-out read still exits 0 so its empty answer counts. */
-    private fun retainedRead(dir: String, topic: String): String =
-        "export LD_LIBRARY_PATH=$dir; $dir/mosquitto_sub -h 127.0.0.1 -p 1883 -i hapaneld_zw -t $topic -C 1 -W 1 " +
-            "2>/dev/null; true"
-
-    /**
-     * The gateway's search lines logged since [offset]; a log that was rotated meanwhile is read whole. A
-     * missing or unreadable log fails the read, so it can never pass for a log that holds no answer.
-     */
-    internal fun logSince(offset: Long, log: String = GATEWAY_LOG): String =
-        "f=$log; [ -r \$f ] || exit 1; if [ \$(wc -c < \$f) -lt $offset ]; then cat \$f; else tail -c +${offset + 1} \$f; fi | " +
-            "grep -E 'mqtt_(sub|pub) : topic: zigbee/system/(pair|pairing|paired|pair-information),' | tail -n 40; true"
-
-    /**
-     * run.sh with its output kept in a fresh directory only root can enter (`/data/local/tmp` is the shell
-     * user's, so a file there could be swapped), or without it when that directory cannot be made.
-     */
-    internal fun startCommand(dir: String, outputDir: String = GATEWAY_OUTPUT_DIR): String =
-        "d=$outputDir; f=\$d/$OUTPUT_NAME; rm -rf \$d; if (umask 077; mkdir \$d && : > \$f) 2>/dev/null; " +
-            "then sh $dir/run.sh >> \$f 2>&1; else rm -rf \$d; sh $dir/run.sh >/dev/null 2>&1; fi"
-
-    /**
-     * The raw output since the capture's offset, only while the gateways writing the file are still the ones
-     * that wrote it at the send and it has not been cut below that offset; the exit status is tail's.
-     */
-    internal fun outputSince(capture: Capture, output: String = GATEWAY_OUTPUT, process: String = GATEWAY_PROCESS): String =
-        "f=$output; ${ours(process)} [ -n \"\$ours\" ] && [ \"\$ids\" = '${capture.gateways}' ] && " +
-            "[ \$(wc -c < \$f) -ge ${capture.offset} ] || exit 3; tail -c +${capture.offset + 1} \$f"
 
     companion object {
         private val ABSENT_OBSERVATION = ZigbeeObservation(
@@ -423,58 +407,26 @@ class ZigbeeController(
             role = null,
         )
         private val UNKNOWN_OBSERVATION = ABSENT_OBSERVATION.copy(probeSucceeded = false)
-        private const val ROLE_REPEATER = "Repeater"
-        private const val TOPIC_ROLE_SWITCH = "zigbee/system/network-role/switch"
-        private const val TOPIC_PAIR = "zigbee/system/pair"
-        private const val PAIR_START = "{\"pair\":true}"
-        private const val TOPIC_AVAILABILITY = "zigbee/system/availability"
-        private const val AVAILABILITY_ONLINE = "\"online\":true"
-        internal const val CLIENT_PUBLISH = "hapaneld_zp"
+        private val TERMINAL_JOIN_STATES = setOf(
+            HelperEzspJoinState.JOINED,
+            HelperEzspJoinState.NO_NETWORK,
+            HelperEzspJoinState.UNSUPPORTED_NCP,
+            HelperEzspJoinState.FAILED,
+        )
         private const val TAG = "ha-paneld/zigbee"
-        /** The 4.x gateway's own log (its retained `log/information` names this path). */
-        internal const val GATEWAY_LOG = "/data/vendor/siliconlabs_host/zgateway.log"
-        /**
-         * The 4.x gateway's console output, kept from the start this app makes. A joined 2.8.0 gateway wrote
-         * 14 KB in its first 30 minutes (2026-12-15); a search cuts it back once it passes 1 MiB.
-         */
-        internal const val GATEWAY_OUTPUT_DIR = "/data/local/hapaneld-zgateway"
-        private const val OUTPUT_NAME = "output.txt"
-        internal const val GATEWAY_OUTPUT = "$GATEWAY_OUTPUT_DIR/$OUTPUT_NAME"
-        private const val OUTPUT_MAX_BYTES = 1_048_576L
-        /**
-         * The log's size, then the output's [Capture], or `-` unless every running [process] writes its console
-         * output to that file: an output left from an earlier gateway proves nothing. The size is taken before the
-         * search for the silent-radio line, so a line printed in between is in the window if the search missed it.
-         * A too-large output is emptied and that line written back, since the gateway prints it only at start-up;
-         * a grep that fails prints -1, which [Capture.parse] refuses.
-         */
-        internal fun offsetsCommand(
-            output: String = GATEWAY_OUTPUT,
-            process: String = GATEWAY_PROCESS,
-            maxBytes: Long = OUTPUT_MAX_BYTES,
-        ): String =
-            "{ wc -c < $GATEWAY_LOG; } 2>/dev/null || echo -; f=$output; ${ours(process)} " +
-                "if [ -n \"\$ours\" ]; then o=\$(wc -c < \$f); grep -q -F '${ZigbeeGatewayOutput.DEAD}' \$f; d=\$?; " +
-                "if [ \$o -gt $maxBytes ]; then : > \$f; [ \$d -ne 0 ] || echo '${ZigbeeGatewayOutput.DEAD}' >> \$f; o=\$(wc -c < \$f); fi; " +
-                "echo \"\$o \$ids \$((1 - d))\"; else echo -; fi; true"
+        internal const val NATIVE_JOIN_WAIT_MS = 30_000L
+        internal const val NATIVE_JOIN_POLL_MS = 500L
 
-        /** Sets `ours` when [process] runs and every instance writes its console output to `$f`, and `ids` to their pids. */
-        private fun ours(process: String) = "ours=; ids=; for p in \$(pidof $process); do " +
-            "[ \"\$(readlink /proc/\$p/fd/1)\" = \"\$f\" ] && { ours=1; ids=\"\$ids\$p,\"; } || { ours=; break; }; done;"
-        private const val GATEWAY_PROCESS = "zgateway"
-        /** A started gateway answered in the same second; a starting one answers when it starts, which took
-         *  5 to 9 s after zgateway's launch on working radios (19 starts on two 2.8.0 gateways). */
-        internal const val REPLY_WAIT_MS = 15_000L
-        internal const val REPLY_POLL_MS = 2_000L
-        /** Without a countdown, Zigbee2MQTT's own permit join window (254 s) bounds the wait for `paired`. */
-        internal const val SEARCH_WAIT_MS = 254_000L
-        internal const val SEARCH_POLL_MS = 5_000L
-        private const val READ_MAX_BYTES = 4_096L
-        private const val LOG_MAX_BYTES = 16_384L
-        /** The search window's raw output: a stock 4.x gateway and its broker wrote 921 bytes in a search's
-         *  first 30 s (2026-12-15); past this cap the read fails and the search is not captured, never read in part. */
-        private const val WINDOW_MAX_BYTES = 262_144L
-        private const val READ_TIMEOUT_MS = 5_000L
+        internal fun nativeDriverLabel(status: HelperEzspStatus): String {
+            val base = if (status.ezspVersion > 0) "native-ezsp v${status.ezspVersion}" else "native-ezsp"
+            return when (status.state) {
+                HelperEzspState.BUSY,
+                HelperEzspState.UNSUPPORTED_NCP,
+                HelperEzspState.RADIO_UNRESPONSIVE,
+                HelperEzspState.ERROR -> "$base (${status.state.wireValue})"
+                else -> base
+            }
+        }
 
         internal fun observation(state: HelperZigbeeState, role: String? = null): ZigbeeObservation {
             val layout = ZigbeeGatewayLayout.fromFiles(state.files)
@@ -482,6 +434,7 @@ class ZigbeeController(
                 ZigbeeGatewayLayout.MANAGED -> state.packageVersion?.let(::driverLabel) ?: "nspaneltools-managed"
                 ZigbeeGatewayLayout.VENDOR_NATIVE -> "vendor-native"
                 ZigbeeGatewayLayout.VENDOR_4X -> "vendor-native 4.x"
+                ZigbeeGatewayLayout.NATIVE_EZSP -> "native-ezsp"
                 ZigbeeGatewayLayout.UNKNOWN -> (state.files + if (state.running) setOf("running zgateway") else emptySet())
                     .sorted().joinToString(", ")
             }

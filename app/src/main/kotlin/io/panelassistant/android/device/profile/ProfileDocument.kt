@@ -154,6 +154,8 @@ data class ProfileHardware(
      */
     val localWake: List<String>? = null,
     val zigbeeGatewayDir: String? = null,
+    /** Allowlisted serial mode for the helper-backed zero-flash EZSP Zigbee router (`hardware.ezsp_mode`). */
+    val ezspMode: String? = null,
     val relayBase: String? = null,
     val relayBaseFallbacks: List<String> = emptyList(),
     /**

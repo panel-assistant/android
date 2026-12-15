@@ -166,6 +166,30 @@ internal fun zigbeeHealthWire(
     appendLine("END")
 }.toByteArray()
 
+internal fun ezspWire(
+    verb: String = "EZSPSTATUS",
+    state: String = "stopped",
+    mode: String = "-",
+    ezsp: Int = 0,
+    stack: String = "-",
+    eui64: String = "-",
+    joined: String = "unknown",
+    role: String = "none",
+    pan: String = "-",
+    epan: String = "-",
+    channel: Int = 0,
+    node: String = "-",
+    join: String? = if (verb == "EZSPSTATUS") "idle" else null,
+    rx: Long = 0L,
+    tx: Long = 0L,
+    errors: Long = 0L,
+): ByteArray = buildString {
+    append("$verb state=$state mode=$mode ezsp=$ezsp stack=$stack eui64=$eui64 ")
+    append("joined=$joined role=$role pan=$pan epan=$epan channel=$channel node=$node")
+    if (join != null) append(" join=$join rx=$rx tx=$tx errors=$errors")
+    append('\n')
+}.toByteArray()
+
 internal class ZigbeeReadFixture : HelperCommandTransport {
     var version = "HELPER version=1.8.0 proto=1.8"
     var missing = false
@@ -186,7 +210,6 @@ internal class ZigbeeReadFixture : HelperCommandTransport {
         if (missing) return null
         val session = ++opened
         val identity = version
-        val snapshot = synchronized(replies) { replies.toMap() }
         return object : HelperCommandSession {
             override fun bootstrap(command: String, deadline: MonotonicDeadline): HelperBootstrapReply {
                 bootstraps += session to command
@@ -196,9 +219,9 @@ internal class ZigbeeReadFixture : HelperCommandTransport {
             override fun sendBytes(cmd: String, maxBytes: Long): ByteArray? {
                 bytes += Triple(session, cmd, maxBytes)
                 onRead(cmd)
-                return snapshot[cmd]
+                return synchronized(replies) { replies[cmd] }
             }
-            override fun send(cmd: String): String? { rawCommands += cmd; onSend(cmd); return null }
+            override fun send(cmd: String): String? { rawCommands += cmd; onSend(cmd); return synchronized(replies) { replies[cmd]?.let { String(it).trimEnd('\n') } } }
             override fun sendLong(cmd: String, timeoutMs: Long) = DaemonLongResult.NotSubmitted
             override fun sendFile(cmd: String, source: File, timeoutMs: Long) = DaemonStreamResult.NotSubmitted
             override fun readLogcatLine(): String? = null

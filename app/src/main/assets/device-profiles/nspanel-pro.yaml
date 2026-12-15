@@ -1,6 +1,6 @@
 schema: 2
 id: nspanel-pro
-version: 2.0.8
+version: 2.0.9
 display_name: Sonoff NSPanel Pro
 soc_class: PX30 / rk3326
 logging:
@@ -29,6 +29,7 @@ requires:
   min_core_version: 1.1.0-rc1
   drivers:
     - access.toolbox-su
+    - radio.ezsp-daemon
     - radio.siliconlabs-host
     - screen.su-blpower
     - sensor.android
@@ -105,6 +106,7 @@ hardware:
   has_button_backlight: false
   touch_click_gain: 0.45
   zigbee_gateway_dir: /vendor/bin/siliconlabs_host
+  ezsp_mode: 115200_XON
 sensors:
   # Android SensorManager TYPE_LIGHT and TYPE_PROXIMITY (APDS-993x on 86P/120P; 120P kernel also
   # carries a CHSC proximity driver). SoC temperature reads /sys/class/thermal/thermal_zone0/temp.

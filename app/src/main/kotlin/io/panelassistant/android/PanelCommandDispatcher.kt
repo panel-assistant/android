@@ -632,13 +632,14 @@ internal class PanelCommandDispatcher(
         if (!applied) throw LiveSettingUnavailableException("buttons")
     }
 
-    // Zigbee router toggle (Sonoff NSPanel Pro). ON starts the guard supervisor (→ mosquitto +
-    // zgateway, ensures Repeater role); OFF stops the guard + zstack, freeing the radio.
+    // Zigbee router toggle (EFR32 panels such as NSPanel Pro and TPA10). ON drives the helper's
+    // native zero-flash ASHv2/EZSP router (containing any boot-started vendor zgateway first);
+    // OFF calls EZSPSTOP and contains any vendor gateway, freeing /dev/ttyS5.
     //
-    // The vendor lifecycle is slow — OFF blocks ~8s in the stop script, and ON's gateway spawns on the
-    // guard's ~30s timer (tens of seconds before it answers) — so it must NOT run on the command worker
-    // thread. We publish the commanded state optimistically, then reconcile to the real running state
-    // on a background thread (polling for the slow ON) so HA ends up correct without stalling the command worker.
+    // Start/stop can still take several seconds (serial open, vendor stop/contain, network join),
+    // so it must NOT run on the command worker thread. We publish the commanded state optimistically,
+    // then reconcile to the real running state on a background thread so HA ends up correct without
+    // stalling the command worker.
     override fun handleZigbee(on: Boolean) {
         if (on) onZigbeeExplicitRetry()
         synchronized(zigbeeIntentLock) {
@@ -674,11 +675,11 @@ internal class PanelCommandDispatcher(
     // been CONFIGURED — we never disable a stock vendor gateway by our default. Slow lifecycle off-thread.
     fun reconcileZigbeeBoot() {
         if (!core.capabilityShape.current().live.zigbee || !config.zigbeeRouterConfigured) return
-        val running = zigbee.running() ?: return // An unreadable gateway is never proof of OFF.
+        val alreadyDesired = zigbee.readDesiredMatcher() ?: return // An unreadable gateway is never proof of OFF.
         // Read the intent after the slow read, beside its writers, so a stale snapshot never queues.
         synchronized(zigbeeIntentLock) {
             val want = config.zigbeeRouterEnabled
-            if (want == running) return // already in the desired state
+            if (alreadyDesired(want)) return // already in the desired state
             admitZigbee(ZigbeeWant(want))
         }
     }

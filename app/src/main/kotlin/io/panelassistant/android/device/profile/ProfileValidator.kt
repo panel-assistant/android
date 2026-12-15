@@ -10,6 +10,7 @@ import io.panelassistant.android.device.LocalWake
 import io.panelassistant.android.device.RelayPolarity
 import io.panelassistant.android.device.ScreenOff
 import io.panelassistant.android.device.SuForm
+import io.panelassistant.android.platform.EzspSerialMode
 import io.panelassistant.android.audio.CaptureDownmix
 import io.panelassistant.android.audio.CaptureRoute
 import io.panelassistant.android.audio.PlatformAecMode
@@ -307,6 +308,16 @@ internal object ProfileValidator {
             setOf("/vendor/bin/siliconlabs_host"),
             issues,
         )
+        document.hardware.ezspMode?.let { mode ->
+            if (EzspSerialMode.ofYaml(mode) == null) {
+                reject(
+                    "hardware.ezsp_mode",
+                    "Unknown EZSP serial mode '$mode'; expected ${EzspSerialMode.entries.joinToString(", ") { it.wireValue }}.",
+                    "unknown-ezsp-mode",
+                    mapOf("value" to mode),
+                )
+            }
+        }
         val relayClasses = setOf("/sys/class/relay", "/sys/class/st_relay", "/sys/class/strelay", "/sys/devices/platform/leds")
         validateAllowedPath(document.hardware.relayBase, "hardware.relay_base", relayClasses, issues)
         document.hardware.relayBaseFallbacks.forEachIndexed { index, path ->
@@ -616,6 +627,7 @@ internal object ProfileValidator {
         }
         if (document.hardware.led.mechanism != "none") add("led.${document.hardware.led.mechanism}")
         add("screen.${document.hardware.screenOff}")
+        if (document.hardware.ezspMode != null) add("radio.ezsp-daemon")
         if (document.hardware.zigbeeGatewayDir != null) add("radio.siliconlabs-host")
         if (document.hardware.relayBase != null || document.hardware.relayBaseFallbacks.isNotEmpty()) add("relay.sysfs")
         if (document.hardware.relayGpioControl.isNotEmpty()) add("relay.gpio-control")

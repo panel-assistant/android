@@ -26,6 +26,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import org.junit.Assume.assumeTrue
 import io.panelassistant.android.platform.HelperRelayClass
+import io.panelassistant.android.platform.ezspStatus
 import io.panelassistant.android.platform.HelperCdpState
 import io.panelassistant.android.platform.HelperGpioState
 import org.junit.AfterClass
@@ -335,6 +336,13 @@ class HelperSocketCompositionTest {
             WireTranscript("ZIGBEEHEALTH /path", "ERR"),
             WireTranscript("ZIGBEEROLE extra", "ERR"),
             WireTranscript("ZIGBEECONTAIN", "OK"),
+            WireTranscript("EZSPPROBE /dev/ttyS5", "ERR"),
+            WireTranscript("EZSPSTART BAD", "ERR"),
+            WireTranscript("EZSPJOIN extra", "ERR"),
+            WireTranscript("EZSPSTOP extra", "ERR"),
+            WireTranscript("EZSPSTATUS extra", "ERR"),
+            WireTranscript("EZSPJOIN", "EZSPJOIN state=stopped"),
+            WireTranscript("EZSPSTOP", "OK"),
             WireTranscript("VERSION unexpected", "ERR"),
             WireTranscript("PINGEXTRA", "ERR"),
             WireTranscript("RGB 1 2", "ERR"),
@@ -361,6 +369,10 @@ class HelperSocketCompositionTest {
         assertEquals(2, daemon.relayCount(HelperRelayClass.STRELAY))
         assertEquals(1, daemon.relayCount(HelperRelayClass.ST_RELAY))
         assertEquals(0, daemon.relayCount(HelperRelayClass.RELAY))
+        val ezsp = daemon.ezspStatus()
+        assertEquals(io.panelassistant.android.platform.HelperEzspState.STOPPED, ezsp?.state)
+        assertEquals("stopped", daemon.ezspJoin())
+        assertTrue(daemon.ezspStop())
         assertEquals(true, daemon.relayRead(HelperRelayClass.STRELAY, 1))
         assertEquals(false, daemon.relayRead(HelperRelayClass.STRELAY, 2))
         assertEquals(HelperGpioState(true, true), daemon.gpioRead(147))

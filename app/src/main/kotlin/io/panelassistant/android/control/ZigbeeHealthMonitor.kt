@@ -7,8 +7,12 @@ import io.panelassistant.android.metrics.FeatureCostOperation
 import io.panelassistant.android.metrics.FeatureCostOutcome
 import io.panelassistant.android.metrics.FeatureCosts
 import io.panelassistant.android.platform.Daemon
+import io.panelassistant.android.platform.EzspSerialMode
 import io.panelassistant.android.platform.RootShell
 import io.panelassistant.android.platform.HELPER_ZIGBEE_DIRECTORY
+import io.panelassistant.android.platform.HelperEzspState
+import io.panelassistant.android.platform.HelperEzspStatus
+import io.panelassistant.android.platform.ezspStatus
 import io.panelassistant.android.platform.HelperZigbeeHealth
 import io.panelassistant.android.util.HelperClient
 import io.panelassistant.android.util.InstallPresentation
@@ -35,6 +39,7 @@ enum class ZigbeeHealthState(val wireValue: String) {
 }
 
 enum class ZigbeeGatewayLayout(val wireValue: String) {
+    NATIVE_EZSP("native-ezsp"),
     MANAGED("nspaneltools-managed"),
     VENDOR_NATIVE("vendor-native"),
     VENDOR_4X("vendor-native-4.x"),
@@ -286,7 +291,7 @@ class ZigbeeHealthPolicy(
                 false,
             )
         }
-        if (inGrace) {
+        if (inGrace && !(observation.layout == ZigbeeGatewayLayout.NATIVE_EZSP && joined == true)) {
             highCpuSamples = 0
             return Decision(ZigbeeHealthState.STARTING, joined, 0, false)
         }
@@ -373,15 +378,43 @@ class AndroidZigbeeGatewayHealthSource(
     private val controller: ZigbeeController,
     private val root: RootShell = Su,
     private val daemon: Daemon = HelperClient,
+    private val ezspMode: EzspSerialMode? = null,
     private val productVersion: () -> String? = { SystemProps.get("ro.product.version").ifBlank { null } },
 ) : ZigbeeGatewayHealthSource {
     private var previousTotalJiffies: Long? = null
     private var previousProcessJiffies = emptyMap<Pair<Int, Long>, Long>()
 
     override fun observe(): ZigbeeGatewayObservation {
+        if (ezspMode != null) {
+            val ezsp = daemon.ezspStatus()
+            if (ezsp != null) {
+                if (ezsp.running) {
+                    clearCpuBaseline()
+                    return nativeObservation(ezsp, present = true)
+                }
+                if (ezsp.state == HelperEzspState.STOPPED && dir == HELPER_ZIGBEE_DIRECTORY) {
+                    val vendor = daemon.zigbeeHealth()
+                    if (vendor != null && (vendor.state.running || vendor.state.guardRunning)) {
+                        return vendorObservation(vendor)
+                    }
+                }
+                clearCpuBaseline()
+                val present = if (ezsp.state == HelperEzspState.STOPPED) {
+                    controller.present()
+                } else {
+                    ezsp.state != HelperEzspState.UNAVAILABLE
+                }
+                return nativeObservation(ezsp, present = present)
+            }
+            if (dir == null) { clearCpuBaseline(); return absent(probeSucceeded = false) }
+        }
         if (dir == null) { clearCpuBaseline(); return absent() }
         val sample = if (dir == HELPER_ZIGBEE_DIRECTORY) daemon.zigbeeHealth() else null
         if (sample == null) { clearCpuBaseline(); return absent(probeSucceeded = false) }
+        return vendorObservation(sample)
+    }
+
+    private fun vendorObservation(sample: HelperZigbeeHealth): ZigbeeGatewayObservation {
         val cpu = sampleCpu(sample)
         return ZigbeeGatewayObservation(
             present = sample.state.present,
@@ -398,9 +431,43 @@ class AndroidZigbeeGatewayHealthSource(
         )
     }
 
+    private fun nativeObservation(ezsp: HelperEzspStatus, present: Boolean): ZigbeeGatewayObservation {
+        val pkg = when {
+            ezsp.ezspVersion > 0 -> "ezsp-v${ezsp.ezspVersion}${ezsp.stackVersion?.let { ":$it" }.orEmpty()}"
+            ezsp.state != HelperEzspState.STOPPED -> ezsp.state.wireValue
+            else -> null
+        }
+        val netInfo = when (ezsp.joined) {
+            true -> ZigbeeNetInfo(
+                roleType = if (ezsp.role == "coordinator") 1 else 2,
+                nodeId = ezsp.nodeIdLong ?: 1L,
+                panId = ezsp.panIdLong ?: 1L,
+            )
+            false -> ZigbeeNetInfo(0, 0L, 0xffffL)
+            null -> null
+        }
+        return ZigbeeGatewayObservation(
+            present = present,
+            layout = ZigbeeGatewayLayout.NATIVE_EZSP,
+            packageVersion = pkg,
+            productVersion = productVersion(),
+            gatewayPid = if (ezsp.running) 1 else null,
+            gatewayCpu = null,
+            guardPid = null,
+            guardCpu = null,
+            role = ezsp.displayRole,
+            netInfo = netInfo,
+            recursiveWatchdogAssignment = false,
+        )
+    }
+
     override fun lastJoin(): ZigbeeJoinAttempt? = controller.lastJoin
 
     override fun contain(layout: ZigbeeGatewayLayout): ZigbeeContainmentResult {
+        if (layout == ZigbeeGatewayLayout.NATIVE_EZSP) {
+            controller.endJoinLook()
+            return if (daemon.ezspStop()) ZigbeeContainmentResult.COMPLETE else ZigbeeContainmentResult.FAILED
+        }
         if (layout == ZigbeeGatewayLayout.VENDOR_NATIVE || layout == ZigbeeGatewayLayout.VENDOR_4X) {
             controller.endJoinLook()
             return when (daemon.send("ZIGBEECONTAIN")) {

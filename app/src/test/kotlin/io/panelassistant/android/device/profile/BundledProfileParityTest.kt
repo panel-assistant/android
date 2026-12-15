@@ -281,6 +281,39 @@ class BundledProfileParityTest {
         assertEquals(shelly, reparsed)
     }
 
+    @Test fun ezspModeIsAllowlistedDescribedRoundTrippedAndDeclaredOnVerifiedEfr32Panels() {
+        val descriptor = ProfileMetadata.schema.fields.singleOrNull { it.path == "hardware.ezsp_mode" }
+        assertNotNull("hardware.ezsp_mode must be described to the profile editor", descriptor)
+        assertEquals("enum", descriptor!!.type)
+        assertFalse(descriptor.required)
+        assertEquals(listOf("115200_XON", "115200_RTS", "57600_XON", "AUTO"), descriptor.enumValues)
+
+        val nspanel = bundledById.getValue("nspanel-pro").profile()
+        assertEquals(io.panelassistant.android.platform.EzspSerialMode.MODE_115200_XON, nspanel.ezspMode)
+        assertTrue(nspanel.hasZigbeeRadio)
+        assertTrue(nspanel.usesDaemon)
+
+        val tpa10 = bundledById.getValue("tpa10").profile()
+        assertEquals(io.panelassistant.android.platform.EzspSerialMode.AUTO, tpa10.ezspMode)
+        assertTrue(tpa10.hasZigbeeRadio)
+        assertNull(tpa10.zigbeeGatewayDir)
+
+        assertNull(bundledById.getValue("nspanel-pro-gen2").profile().ezspMode)
+        assertNull(bundledById.getValue("generic").profile().ezspMode)
+
+        val reparsed = requireNotNull(ProfileYaml.parse(ProfileYaml.serialize(bundledById.getValue("tpa10").document)).document)
+        assertEquals("AUTO", reparsed.hardware.ezspMode)
+        assertEquals(bundledById.getValue("tpa10").document, reparsed)
+
+        val bad = bundledById.getValue("tpa10").document.let {
+            it.copy(hardware = it.hardware.copy(ezspMode = "9600_NONE"))
+        }
+        assertTrue(
+            ProfileValidator.validate(bad, CORE_VERSION, bundled = false)
+                .any { it.path == "hardware.ezsp_mode" && it.severity == ProfileIssueSeverity.ERROR },
+        )
+    }
+
     @Test fun bundledCatalogHasUniqueIdsRawHashesAndExactlyOneGenericFallback() {
         assertTrue("no bundled profiles found", bundled.isNotEmpty())
 
@@ -1182,7 +1215,7 @@ class BundledProfileParityTest {
             "generic.yaml" to "16088624128aa375bc28fb747e535f93aa43c65881b5041a6fedc3ce4de056d2",
             "meta-portal.yaml" to "2817983e13d4e7d327149caecebf400276afdba02b330d46422bcb8b74ddd5de",
             "meta-portal-10-gen2.yaml" to "9c2f19ef4bb776e585c17a8bbab9245e5a3ce474aa7e2c3d70758474023da130",
-            "nspanel-pro.yaml" to "a56bd48b2a6a87aabaf8db8c833381299f6d0d55388e90e3b40efb6a0e5253c5",
+            "nspanel-pro.yaml" to "e914babd5d705e07b9bacf1a9cab7ce6f47cf2258d7e8b56508e5ce70a8d6e38",
             "nspanel-pro-gen2.yaml" to "85499c5ca4cf82f0d4dcce037709447f7e64c3222ddc1e0feb7c7949a6b1d570",
             "s9e.yaml" to "6a5e61bd7cdc2a0e949d9e275e8ac5be328c2355495bbc29971e15a7288d6787",
             "shelly-wall-display-d1.yaml" to "9e51002c02a2d77ad9972087aa7cb92a194eaf15873be3d897fef1fec04d6cdc",
@@ -1196,7 +1229,7 @@ class BundledProfileParityTest {
             "shelly-wall-display.yaml" to "4f62e60118998296bb82f3c723b5bd561f1ea3e957d508e2757c03bb9ff14963",
             "smt1019.yaml" to "86e6d760f7c449b24a23cbcb4e9f7c8b6772733e14ba54415d7cedcbb8769593",
             "sunworld-p76s01.yaml" to "b4f58aea9daf2632b6dfcd62a1722b3f15c02cc87e4b1ed1b5e6ec312af48829",
-            "tpa10.yaml" to "7bfafb2621f0e4d89ba4f474dc2dfd5db3bdc28fa95ec7ba247bb565d7c1505d",
+            "tpa10.yaml" to "280dcb0b9847b20e5f52eaae0f319a9b7e114c2b4e533a91912a78bf2e38cb84",
             "wf1589t.yaml" to "d899f9fce75bcd5dc55f10a546896a0164642ba3e4b93aec0300bbb217bfd0a2",
             "zx-smt156.yaml" to "c1124468a7a0e04735c81a04697648d54df5795a646a6209f4e3a99112af7184",
             "zx-smt97.yaml" to "376d9fcde08908daf0d7d7f52c4f0cf279ca08247e2fa619d6b69c4d02482eee",

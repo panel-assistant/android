@@ -246,7 +246,11 @@ internal class ServiceSystemControls(
         zigbee = ZigbeeController(profile())
         zigbeeHealth = ZigbeeHealthMonitor(
             configuredOn = { config().zigbeeRouterConfigured && config().zigbeeRouterEnabled },
-            source = AndroidZigbeeGatewayHealthSource(profile().zigbeeGatewayDir, zigbee),
+            source = AndroidZigbeeGatewayHealthSource(
+                dir = profile().zigbeeGatewayDir,
+                controller = zigbee,
+                ezspMode = profile().ezspMode,
+            ),
             onContain = {
                 config().setZigbeeRouterEnabled(false)
                 runCatching { core.publishZigbeeRouterState() }
@@ -313,7 +317,7 @@ internal class ServiceSystemControls(
     }
 
     fun startZigbeeHealth() {
-        if (profile().zigbeeGatewayDir != null) zigbeeHealth.start()
+        if (profile().hasZigbeeRadio) zigbeeHealth.start()
     }
 
     fun startPolicies(kioskRecoveredAtStartup: Boolean) {

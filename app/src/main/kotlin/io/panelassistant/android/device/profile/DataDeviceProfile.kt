@@ -13,6 +13,7 @@ import io.panelassistant.android.device.ProvisioningIntent
 import io.panelassistant.android.device.RelayPolarity
 import io.panelassistant.android.device.ScreenOff
 import io.panelassistant.android.device.VendorService
+import io.panelassistant.android.platform.EzspSerialMode
 import io.panelassistant.android.device.SuForm
 import io.panelassistant.android.device.WebViewPolicy
 import io.panelassistant.android.hardware.LedTransfer
@@ -72,6 +73,9 @@ class DataDeviceProfile internal constructor(
     override val cameraLensOffsetPx = document.hardware.cameraLensOffsetPx
     override val touchClickGain = document.hardware.touchClickGain ?: 0.2f
     override val zigbeeGatewayDir = document.hardware.zigbeeGatewayDir
+    override val ezspMode = document.hardware.ezspMode?.let {
+        EzspSerialMode.ofYaml(it) ?: error("Unknown EZSP serial mode '$it' in an unvalidated profile.")
+    }
     override val relayBase = document.hardware.relayBase
     override val relayBaseFallbacks = document.hardware.relayBaseFallbacks
     override val relayCount = document.hardware.relayCount

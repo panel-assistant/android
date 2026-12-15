@@ -904,7 +904,7 @@ class PaneldService internal constructor(
             freshPowerSafetyRepairCapability = displayPower.powerSafety::repairCapabilityFresh,
             onRepairPowerSafety = displayPower::repairPowerSafety,
             // One-line EFR32 radio status for the Install-tab Radio card; null when this panel has no radio.
-            radioStatus = { if (profile.zigbeeGatewayDir != null) controls.zigbeeHealth.snapshot() else null },
+            radioStatus = { if (profile.hasZigbeeRadio) controls.zigbeeHealth.snapshot() else null },
             camera = camera,
             permissionStatus = { PanelPermissionRepair.observe(this, voiceAudio.microphonePresence().offered, cameraReason()) },
             panelAssistantTransport = haLinks.panelAssistantTransport,
@@ -1634,10 +1634,10 @@ class PaneldService internal constructor(
                 networkAdb = directSuReady,
                 zigbeePresent = controllers?.let {
                     zigbeeCapabilityPresent(
-                        declaredGateway = profile.zigbeeGatewayDir != null,
+                        declaredGateway = profile.hasZigbeeRadio,
                         observation = it.zigbee,
                     )
-                } ?: (profile.zigbeeGatewayDir != null && zigbeePresence.get() == true),
+                } ?: (profile.hasZigbeeRadio && zigbeePresence.get() == true),
                 relays = controllers?.relayCount ?: controls.relay.count(),
                 buttonLeds = controllers?.buttonLedCount ?: controls.relay.ledCount(),
                 hasSystemDarkMode = Build.VERSION.SDK_INT >= 29,   // Android 10+ has the system dark/light setting

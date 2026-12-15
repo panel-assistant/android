@@ -6,6 +6,7 @@ import io.panelassistant.android.control.ZigbeeController
 import io.panelassistant.android.control.ZigbeeHealthPolicy
 import io.panelassistant.android.control.ZigbeeHealthState
 import io.panelassistant.android.control.fakeProfile
+import io.panelassistant.android.platform.ezspStatus
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -166,6 +167,75 @@ class ZigbeeHelperProtocolTest {
         assertFalse(observed.toString().contains("secret"))
         assertFalse(observed.toString().contains("private"))
         assertNoZigbeeRootReads(root)
+    }
+
+    @Test fun ezspVerbsRequireProtocol120AndRejectMalformedReplies() {
+        val goodStatus = ezspWire(
+            verb = "EZSPSTATUS",
+            state = "running",
+            mode = "115200_XON",
+            ezsp = 14,
+            stack = "8020",
+            eui64 = "8877665544332211",
+            joined = "1",
+            role = "router",
+            pan = "0x1a2b",
+            epan = "a80706050403f801",
+            channel = 15,
+            node = "0x1234",
+            join = "joined",
+            rx = 42,
+            tx = 41,
+            errors = 0,
+        )
+        // Helpers older than 1.20 are refused before any EZSP verb is sent on the socket.
+        for (oldVer in listOf("HELPER version=1.19.0 proto=1.19", "HELPER version=2.0.0 proto=2.20", "ERR")) {
+            val wire = ZigbeeReadFixture().apply {
+                version = oldVer
+                replies["EZSPSTATUS"] = goodStatus
+                replies["EZSPPROBE AUTO"] = ezspWire(verb = "EZSPPROBE", state = "ok")
+                replies["EZSPSTART AUTO"] = ezspWire(verb = "EZSPSTART", state = "running")
+                replies["EZSPJOIN"] = "EZSPJOIN state=searching\n".toByteArray()
+                replies["EZSPSTOP"] = "OK\n".toByteArray()
+            }
+            assertNull(wire.client.ezspStatus())
+            assertNull(wire.client.ezspProbe(io.panelassistant.android.platform.EzspSerialMode.AUTO))
+            assertNull(wire.client.ezspStart(io.panelassistant.android.platform.EzspSerialMode.AUTO))
+            assertNull(wire.client.ezspJoin())
+            assertFalse(wire.client.ezspStop())
+            assertTrue(wire.bytes.isEmpty(), "old helper $oldVer must not receive EZSP verbs")
+        }
+
+        // Valid 1.20 replies parse completely and keep internal eui64/epan out of attributesJson().
+        val wire = ZigbeeReadFixture().apply { version = "HELPER version=1.20.0 proto=1.20" }
+        wire.replies["EZSPSTATUS"] = goodStatus
+        val parsed = wire.client.ezspStatus()
+        assertNotNull(parsed)
+        assertEquals(io.panelassistant.android.platform.HelperEzspState.RUNNING, parsed.state)
+        assertEquals(14, parsed.ezspVersion)
+        assertEquals("8020", parsed.stackVersion)
+        assertEquals("8877665544332211", parsed.eui64)
+        assertEquals(true, parsed.joined)
+        assertEquals("Repeater", parsed.displayRole)
+        assertEquals("1a2b/15", parsed.networkLabel)
+        assertEquals(io.panelassistant.android.platform.HelperEzspJoinState.JOINED, parsed.joinState)
+
+        // Malformed replies (wrong verb, unknown state, bad hex, out-of-range channel, missing LF) fail closed.
+        val goodStr = String(goodStatus)
+        for (bad in listOf(
+            "ERR\n",
+            goodStr.removeSuffix("\n"),
+            goodStr.replace("EZSPSTATUS ", "EZSPPROBE "),
+            goodStr.replace("state=running", "state=bogus"),
+            goodStr.replace("eui64=8877665544332211", "eui64=8877"),
+            goodStr.replace("pan=0x1a2b", "pan=1a2b"),
+            goodStr.replace("channel=15", "channel=99"),
+            goodStr.replace("errors=0", "errors=-1"),
+            goodStr.trimEnd('\n') + " extra=1\n",
+        )) {
+            wire.replies["EZSPSTATUS"] = bad.toByteArray()
+            assertNull(wire.client.ezspStatus(), bad)
+        }
     }
 
     private fun read(wire: ZigbeeReadFixture, command: String): Any? = when (command) {

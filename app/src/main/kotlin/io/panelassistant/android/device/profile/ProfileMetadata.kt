@@ -10,6 +10,7 @@ import io.panelassistant.android.device.SuForm
 import io.panelassistant.android.device.LocalWake
 import io.panelassistant.android.device.RelayPolarity
 import io.panelassistant.android.device.ScreenOff
+import io.panelassistant.android.platform.EzspSerialMode
 
 /** Core-owned vocabulary available to untrusted profile files. */
 object ProfileMetadata {
@@ -43,6 +44,7 @@ object ProfileMetadata {
         ProfileDriverDescriptor("led.rk3576-ioctl-daemon", ProfileDriverKind.LED, "Helper-backed /dev/ledjni ioctl protocol", true, ProfileHelperAuthorityDemand.REQUIRED),
         ProfileDriverDescriptor("led.sysfs-daemon", ProfileDriverKind.LED, "Helper-backed supported RGB sysfs protocol", true, ProfileHelperAuthorityDemand.REQUIRED),
         ProfileDriverDescriptor("led.ws2812-pwm", ProfileDriverKind.LED, "App-direct /dev/ws2812_pwm RGB strip, probed by autodetect and rk3576-ioctl", false, ProfileHelperAuthorityDemand.NONE),
+        ProfileDriverDescriptor("radio.ezsp-daemon", ProfileDriverKind.RADIO, "Helper-backed zero-flash ASHv2/EZSP Zigbee router on /dev/ttyS5", true, ProfileHelperAuthorityDemand.REQUIRED),
         ProfileDriverDescriptor("radio.siliconlabs-host", ProfileDriverKind.RADIO, "Sonoff Silicon Labs gateway directory", true, ProfileHelperAuthorityDemand.NONE),
         ProfileDriverDescriptor("relay.gpio-control", ProfileDriverKind.RELAY, "Vendor /dev/gpio_control relay ioctl", false, ProfileHelperAuthorityDemand.NONE),
         ProfileDriverDescriptor("relay.sysfs", ProfileDriverKind.RELAY, "Supported relay sysfs class", true, ProfileHelperAuthorityDemand.NONE),
@@ -147,6 +149,7 @@ object ProfileMetadata {
             field("hardware.speaker", "boolean", false, "Board carries a loudspeaker, offered as a media player; defaults to true, so only a board without one declares false."),
             field("hardware.camera_lens_offset_px", "integer", false, "Screen pixels from the top of the active area up to the camera lens centre; centres the camera-in-use light on the lens."),
             field("hardware.zigbee_gateway_dir", "path", false, "Supported Sonoff gateway directory."),
+            field("hardware.ezsp_mode", "enum", false, "Allowlisted serial mode for the helper-backed zero-flash EZSP Zigbee router on /dev/ttyS5.", EzspSerialMode.entries.map { it.wireValue }),
             field("hardware.relay_base", "path", false, "Preferred supported relay sysfs class."),
             field("hardware.relay_base_fallbacks", "path[]", false, "Alternative relay sysfs classes."),
             field("hardware.relay_gpio_control", "integer[]", false, "GPIOs of relays on the vendor /dev/gpio_control ioctl, relay 1 first."),

@@ -11,6 +11,7 @@ import io.panelassistant.android.platform.AccessibilityActions
 import io.panelassistant.android.platform.ActivityRef
 import io.panelassistant.android.platform.Daemon
 import io.panelassistant.android.platform.DaemonLongResult
+import io.panelassistant.android.platform.EzspSerialMode
 import io.panelassistant.android.platform.RootRunOutcome
 import io.panelassistant.android.platform.RootShell
 import io.panelassistant.android.platform.ScreenPower
@@ -28,6 +29,7 @@ fun fakeProfile(
     proximityDeclared: Boolean? = null,
     buttonLedGpioBase: Int? = null,
     zigbeeGatewayDir: String? = null,
+    ezspMode: EzspSerialMode? = null,
     evdevButtons: List<EvdevButton> = emptyList(),
     id: String = "test",
     revision: String = "test-revision",
@@ -45,6 +47,7 @@ fun fakeProfile(
     override val ledMechanism = LedMechanism.NONE
     override val screenOff = ScreenOff.BRIGHTNESS_ZERO
     override val zigbeeGatewayDir = zigbeeGatewayDir
+    override val ezspMode = ezspMode
     override val relayBase = relayBase
     override val relayBaseFallbacks = relayBaseFallbacks
     override val relayCount = relayCount

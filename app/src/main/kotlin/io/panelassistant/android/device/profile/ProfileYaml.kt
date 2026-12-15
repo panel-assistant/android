@@ -195,7 +195,7 @@ private class SchemaReader(private val issues: MutableList<ProfileIssue>) {
         val launcher = map(platform["launcher"], "platform.launcher", setOf("vendor_home_packages", "vendor_service")).orEmpty()
         val vendorService = map(launcher["vendor_service"], "platform.launcher.vendor_service", setOf("activity", "port"))
         val hardware = map(root["hardware"], "hardware", setOf(
-            "led", "screen_off", "has_button_backlight", "local_wake", "zigbee_gateway_dir", "relay_base",
+            "led", "screen_off", "has_button_backlight", "local_wake", "zigbee_gateway_dir", "ezsp_mode", "relay_base",
             "relay_base_fallbacks", "relay_count", "relay_polarity", "relay_gpio_control", "button_led_gpio_base", "touch_click_gain", "camera", "microphone", "speaker",
             "camera_lens_offset_px", "backlight", "min_brightness", "button_backlight", "microphone_capture",
         ), required = true).orEmpty()
@@ -323,6 +323,7 @@ private class SchemaReader(private val issues: MutableList<ProfileIssue>) {
                 // Absent stays null (undeclared); an explicit empty list is a declaration of its own.
                 localWake = if (hardware.containsKey("local_wake")) stringList(hardware["local_wake"], "hardware.local_wake") else null,
                 zigbeeGatewayDir = string(hardware, "zigbee_gateway_dir", "hardware"),
+                ezspMode = string(hardware, "ezsp_mode", "hardware"),
                 relayBase = string(hardware, "relay_base", "hardware"),
                 relayBaseFallbacks = stringList(hardware["relay_base_fallbacks"], "hardware.relay_base_fallbacks"),
                 relayCount = integer(hardware, "relay_count", "hardware"),
@@ -844,6 +845,7 @@ internal fun ProfileDocument.toYamlMap(): Map<String, Any?> = linkedMapOf(
         // Null is dropped and an empty list is written, so undeclared and "Home Assistant only" both survive.
         "local_wake" to hardware.localWake,
         "zigbee_gateway_dir" to hardware.zigbeeGatewayDir,
+        "ezsp_mode" to hardware.ezspMode,
         "relay_base" to hardware.relayBase,
         "relay_base_fallbacks" to hardware.relayBaseFallbacks.takeIf { it.isNotEmpty() },
         "relay_count" to hardware.relayCount,

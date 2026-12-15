@@ -5,6 +5,7 @@ import io.panelassistant.android.device.profile.ProfileProximityCalibration
 import io.panelassistant.android.device.profile.ProfileLink
 import io.panelassistant.android.device.profile.ProfiledDisplayGeometry
 import io.panelassistant.android.device.profile.ProfileSoc
+import io.panelassistant.android.platform.EzspSerialMode
 
 /**
  * Runtime view of one validated declarative device profile. Everything device/platform-specific that
@@ -66,6 +67,7 @@ interface DeviceProfile {
             ledMechanism == LedMechanism.RK3576_IOCTL_DAEMON ||
             screenOff == ScreenOff.DAEMON_BLPOWER ||
             hasButtonBacklight ||
+            ezspMode != null ||
             proximityGpio != null ||
             evdevButtons.any { it.deviceName == null }
 
@@ -187,8 +189,14 @@ interface DeviceProfile {
      *  Null is undeclared (unknown); empty means only Home Assistant wakes it. */
     val localWake: Set<LocalWake>? get() = null
 
-    /** Sonoff Zigbee gateway dir, or null if the panel has no managed Zigbee gateway. */
+    /** Sonoff Zigbee gateway dir, or null if the panel has no legacy Sonoff gateway directory. */
     val zigbeeGatewayDir: String?
+
+    /** Allowlisted serial mode for the helper-backed zero-flash EZSP Zigbee router on `/dev/ttyS5`, or null. */
+    val ezspMode: EzspSerialMode? get() = null
+
+    /** True when this profile declares a Zigbee radio (native EZSP and/or legacy vendor gateway dir). */
+    val hasZigbeeRadio: Boolean get() = ezspMode != null || zigbeeGatewayDir != null
 
     /** Base of the relay sysfs class for on-board relays, or null if none. */
     val relayBase: String?
