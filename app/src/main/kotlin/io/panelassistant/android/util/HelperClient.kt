@@ -16,6 +16,7 @@ import io.panelassistant.android.platform.HelperRelayClass
 import io.panelassistant.android.platform.HelperAdbState
 import io.panelassistant.android.platform.HelperWifiStatus
 import io.panelassistant.android.platform.EzspSerialMode
+import io.panelassistant.android.platform.HelperEzspJoinReply
 import io.panelassistant.android.platform.HelperEzspJoinState
 import io.panelassistant.android.platform.HelperEzspState
 import io.panelassistant.android.platform.HelperEzspStatus
@@ -106,7 +107,7 @@ private const val MAX_EZSP_REPLY_BYTES = 512L
 private val EZSP_BASE_FIELDS = listOf(
     "state", "mode", "ezsp", "stack", "eui64", "joined", "role", "pan", "epan", "channel", "node",
 )
-private val EZSP_STATUS_FIELDS = EZSP_BASE_FIELDS + listOf("join", "rx", "tx", "errors")
+private val EZSP_STATUS_FIELDS = EZSP_BASE_FIELDS + listOf("join", "join_seq", "rx", "tx", "errors")
 private val EZSP_HEX4 = Regex("[0-9a-f]{4}")
 private val EZSP_HEX16 = Regex("[0-9a-f]{16}")
 private val EZSP_ADDR16 = Regex("0x[0-9a-f]{4}")
@@ -240,13 +241,14 @@ internal fun parseEzspStatusReply(bytes: ByteArray?, verb: String, expectCounter
         )
     }
     val joinState = HelperEzspJoinState.ofWire(fields.getValue("join")) ?: return null
+    val joinSeq = zigbeeNumber(fields.getValue("join_seq")) ?: return null
     val rx = zigbeeNumber(fields.getValue("rx")) ?: return null
     val tx = zigbeeNumber(fields.getValue("tx")) ?: return null
     val errors = zigbeeNumber(fields.getValue("errors")) ?: return null
     return HelperEzspStatus(
         state = state, mode = mode, ezspVersion = ezspVer, stackVersion = stack, eui64 = eui64,
         joined = joined, role = role, panId = pan, extendedPanId = epan, channel = channel, nodeId = node,
-        joinState = joinState, rxFrames = rx, txFrames = tx, errors = errors,
+        joinState = joinState, joinSeq = joinSeq, rxFrames = rx, txFrames = tx, errors = errors,
     )
 }
 
@@ -534,14 +536,21 @@ internal class IdentityAdmittingHelperClient(
         expectCounters = false,
     )
 
-    override fun ezspJoin(): String? {
+    override fun ezspJoin(): HelperEzspJoinReply? {
         val bytes = readVersioned("EZSPJOIN", EZSP_PROTOCOL_MINOR, 64L, 2_000L) ?: return null
         if (bytes.isEmpty() || bytes.size > 64 || bytes.last() != 10.toByte() ||
             bytes.dropLast(1).any { (it.toInt() and 255) !in 32..126 }
         ) return null
-        return when (String(bytes, 0, bytes.size - 1, StandardCharsets.US_ASCII)) {
-            "EZSPJOIN state=searching" -> "searching"
-            "EZSPJOIN state=stopped" -> "stopped"
+        val line = String(bytes, 0, bytes.size - 1, StandardCharsets.US_ASCII)
+        val tokens = line.split(' ')
+        if (tokens.size != 3 || tokens[0] != "EZSPJOIN" ||
+            !tokens[1].startsWith("state=") || !tokens[2].startsWith("seq=")
+        ) return null
+        val state = tokens[1].removePrefix("state=")
+        val seq = zigbeeNumber(tokens[2].removePrefix("seq=")) ?: return null
+        return when {
+            state == "searching" && seq > 0L -> HelperEzspJoinReply(state, seq)
+            state == "stopped" && seq == 0L -> HelperEzspJoinReply(state, seq)
             else -> null
         }
     }

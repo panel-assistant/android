@@ -184,6 +184,7 @@ class ZigbeeHelperProtocolTest {
             channel = 15,
             node = "0x1234",
             join = "joined",
+            joinSeq = 7L,
             rx = 42,
             tx = 41,
             errors = 0,
@@ -195,7 +196,7 @@ class ZigbeeHelperProtocolTest {
                 replies["EZSPSTATUS"] = goodStatus
                 replies["EZSPPROBE AUTO"] = ezspWire(verb = "EZSPPROBE", state = "ok")
                 replies["EZSPSTART AUTO"] = ezspWire(verb = "EZSPSTART", state = "running")
-                replies["EZSPJOIN"] = "EZSPJOIN state=searching\n".toByteArray()
+                replies["EZSPJOIN"] = "EZSPJOIN state=searching seq=1\n".toByteArray()
                 replies["EZSPSTOP"] = "OK\n".toByteArray()
             }
             assertNull(wire.client.ezspStatus())
@@ -206,7 +207,7 @@ class ZigbeeHelperProtocolTest {
             assertTrue(wire.bytes.isEmpty(), "old helper $oldVer must not receive EZSP verbs")
         }
 
-        // Valid 1.20 replies parse completely and keep internal eui64/epan out of attributesJson().
+        // Valid 1.20 replies parse completely including join_seq and EZSPJOIN seq ownership.
         val wire = ZigbeeReadFixture().apply { version = "HELPER version=1.20.0 proto=1.20" }
         wire.replies["EZSPSTATUS"] = goodStatus
         val parsed = wire.client.ezspStatus()
@@ -219,6 +220,16 @@ class ZigbeeHelperProtocolTest {
         assertEquals("Repeater", parsed.displayRole)
         assertEquals("1a2b/15", parsed.networkLabel)
         assertEquals(io.panelassistant.android.platform.HelperEzspJoinState.JOINED, parsed.joinState)
+        assertEquals(7L, parsed.joinSeq)
+
+        wire.replies["EZSPJOIN"] = "EZSPJOIN state=searching seq=7\n".toByteArray()
+        assertEquals(io.panelassistant.android.platform.HelperEzspJoinReply("searching", 7L), wire.client.ezspJoin())
+        wire.replies["EZSPJOIN"] = "EZSPJOIN state=stopped seq=0\n".toByteArray()
+        assertEquals(io.panelassistant.android.platform.HelperEzspJoinReply("stopped", 0L), wire.client.ezspJoin())
+        for (badJoin in listOf("EZSPJOIN state=searching\n", "EZSPJOIN state=searching seq=0\n", "EZSPJOIN state=stopped seq=1\n", "ERR\n")) {
+            wire.replies["EZSPJOIN"] = badJoin.toByteArray()
+            assertNull(wire.client.ezspJoin(), badJoin)
+        }
 
         // Malformed replies (wrong verb, unknown state, bad hex, out-of-range channel, missing LF) fail closed.
         val goodStr = String(goodStatus)
@@ -230,6 +241,7 @@ class ZigbeeHelperProtocolTest {
             goodStr.replace("eui64=8877665544332211", "eui64=8877"),
             goodStr.replace("pan=0x1a2b", "pan=1a2b"),
             goodStr.replace("channel=15", "channel=99"),
+            goodStr.replace("join_seq=7", "join_seq=-1"),
             goodStr.replace("errors=0", "errors=-1"),
             goodStr.trimEnd('\n') + " extra=1\n",
         )) {

@@ -1138,7 +1138,12 @@ internal class PanelCommandDispatcher(
         return outcome.get()
     }
 
-    /** Close admission, cancel queued commands, then drain the running handler and Zigbee worker. */
+    /**
+     * Close admission, cancel queued commands, then drain the running handler and Zigbee worker.
+     * Intentionally leaves any running helper-side native EZSP router alive so app service restarts
+     * or upgrades do not drop the Zigbee mesh router; explicit OFF, containment, or helper shutdown
+     * releases `/dev/ttyS5`.
+     */
     fun stop(deadline: MonotonicDeadline): Boolean {
         lifecycle.closeAdmission()
         operations.stop()

@@ -341,7 +341,7 @@ class HelperSocketCompositionTest {
             WireTranscript("EZSPJOIN extra", "ERR"),
             WireTranscript("EZSPSTOP extra", "ERR"),
             WireTranscript("EZSPSTATUS extra", "ERR"),
-            WireTranscript("EZSPJOIN", "EZSPJOIN state=stopped"),
+            WireTranscript("EZSPJOIN", "EZSPJOIN state=stopped seq=0"),
             WireTranscript("EZSPSTOP", "OK"),
             WireTranscript("VERSION unexpected", "ERR"),
             WireTranscript("PINGEXTRA", "ERR"),
@@ -370,8 +370,12 @@ class HelperSocketCompositionTest {
         assertEquals(1, daemon.relayCount(HelperRelayClass.ST_RELAY))
         assertEquals(0, daemon.relayCount(HelperRelayClass.RELAY))
         val ezsp = daemon.ezspStatus()
-        assertEquals(io.panelassistant.android.platform.HelperEzspState.STOPPED, ezsp?.state)
-        assertEquals("stopped", daemon.ezspJoin())
+        assertTrue(
+            ezsp?.state == io.panelassistant.android.platform.HelperEzspState.UNAVAILABLE ||
+                ezsp?.state == io.panelassistant.android.platform.HelperEzspState.STOPPED,
+            "passive EZSPSTATUS without /dev/ttyS5 reports unavailable (or stopped if host has ttyS5), got ${ezsp?.state}",
+        )
+        assertEquals(io.panelassistant.android.platform.HelperEzspJoinReply("stopped", 0L), daemon.ezspJoin())
         assertTrue(daemon.ezspStop())
         assertEquals(true, daemon.relayRead(HelperRelayClass.STRELAY, 1))
         assertEquals(false, daemon.relayRead(HelperRelayClass.STRELAY, 2))

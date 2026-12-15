@@ -43,6 +43,7 @@ internal class ZigbeeJoinRequestTest : PanelRuntimeRig() {
         val stoppedWire = ezspWire(verb = "EZSPSTATUS", state = "stopped", join = "idle")
         var userOnRead: (String) -> Unit = {}
 
+        val joinSeq = AtomicInteger(1)
         val wire = ZigbeeReadFixture().apply {
             version = "HELPER version=1.20.0 proto=1.20"
             replies["ZIGBEESTATE"] = zigbeeStateWire(files = setOf("run.sh", "zgateway", "mosquitto"), running = false)
@@ -50,13 +51,14 @@ internal class ZigbeeJoinRequestTest : PanelRuntimeRig() {
             replies["EZSPSTART 115200_XON"] = ezspWire(
                 verb = "EZSPSTART", state = "running", mode = "115200_XON", ezsp = 14, joined = "1", role = "router",
             )
-            replies["EZSPJOIN"] = "EZSPJOIN state=searching\n".toByteArray()
+            replies["EZSPJOIN"] = "EZSPJOIN state=searching seq=1\n".toByteArray()
             replies["EZSPSTOP"] = "OK\n".toByteArray()
             onRead = { cmd ->
                 userOnRead(cmd)
                 when (cmd) {
                     "EZSPSTART 115200_XON" -> replies["EZSPSTATUS"] = runningWire
                     "EZSPSTOP" -> replies["EZSPSTATUS"] = stoppedWire
+                    "EZSPJOIN" -> replies["EZSPJOIN"] = "EZSPJOIN state=searching seq=${joinSeq.incrementAndGet()}\n".toByteArray()
                 }
             }
         }
@@ -146,7 +148,7 @@ internal class ZigbeeJoinRequestTest : PanelRuntimeRig() {
             assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "zigbee_router", "ON"))
             assertTrue(awaitCondition { panel.starts() >= 1 }, "first ON ran")
             panel.wire.replies["EZSPSTATUS"] = ezspWire(
-                verb = "EZSPSTATUS", state = "running", mode = "115200_XON", ezsp = 14, joined = "1", role = "router", pan = "0x573f", channel = 15, join = "joined",
+                verb = "EZSPSTATUS", state = "running", mode = "115200_XON", ezsp = 14, joined = "1", role = "router", pan = "0x573f", channel = 15, join = "joined", joinSeq = 1L,
             )
             assertTrue(rig.commands.requestZigbeeJoin())
             assertTrue(readEntered.await(20, TimeUnit.SECONDS), "the look is blocked in its status read")
@@ -464,6 +466,66 @@ internal class ZigbeeJoinRequestTest : PanelRuntimeRig() {
         } finally {
             held.release.countDown()
             rig.close()
+        }
+    }
+
+    @Test fun serviceStopPreservesHelperEzspRouterAndReplacementReattachesWithoutRestart() {
+        val readEntered = CountDownLatch(1)
+        val releaseRead = CountDownLatch(1)
+        val looked = CountDownLatch(1)
+        val firstJoinPoll = AtomicBoolean(true)
+        val lookThread = AtomicReference<Thread?>()
+        val panel = NativeEzspPanel(
+            initiallyRunning = false,
+            observeLater = { look ->
+                Thread {
+                    lookThread.set(Thread.currentThread())
+                    look.run()
+                    looked.countDown()
+                }.start()
+            },
+        )
+        panel.userOnRead = { cmd ->
+            if (cmd == "EZSPSTATUS" && Thread.currentThread() === lookThread.get() && firstJoinPoll.getAndSet(false)) {
+                readEntered.countDown()
+                releaseRead.await(20, TimeUnit.SECONDS)
+            }
+        }
+
+        val rig1 = rig()
+        rig1.install(panel)
+        try {
+            rig1.start()
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig1, "zigbee_router", "ON"))
+            assertTrue(awaitCondition { panel.starts() == 1 }, "first service started helper EZSP router")
+            panel.wire.replies["EZSPSTATUS"] = ezspWire(
+                verb = "EZSPSTATUS", state = "running", mode = "115200_XON", ezsp = 14, joined = "0", role = "none", join = "searching", joinSeq = 1L,
+            )
+            assertTrue(rig1.commands.requestZigbeeJoin())
+            assertTrue(readEntered.await(20, TimeUnit.SECONDS), "join look is polling")
+            // Service shutdown retires app worker and ends join poll without sending EZSPSTOP.
+            rig1.close()
+            releaseRead.countDown()
+            assertTrue(looked.await(20, TimeUnit.SECONDS), "join poll exited after service stop")
+            assertEquals(0, panel.stops(), "service shutdown intentionally keeps helper EZSP router alive on /dev/ttyS5")
+            assertEquals(ZigbeeJoinOutcome.UNOBSERVED, panel.controller.lastJoin?.outcome)
+
+            // Replacement service re-attaches via reconcileZigbeeBoot() with zero EZSPSTOP/EZSPSTART churn.
+            val rig2 = rig()
+            rig2.config.setZigbeeRouterEnabled(true)
+            val panel2 = NativeEzspPanel(initiallyRunning = true)
+            rig2.install(panel2)
+            try {
+                rig2.start()
+                rig2.commands.reconcileZigbeeBoot()
+                assertEquals(0, panel2.starts(), "replacement re-attaches without restarting running helper")
+                assertEquals(0, panel2.stops(), "replacement never stops running helper when desired ON")
+            } finally {
+                rig2.close()
+            }
+        } finally {
+            releaseRead.countDown()
+            rig1.close()
         }
     }
 }

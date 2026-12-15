@@ -392,19 +392,16 @@ class AndroidZigbeeGatewayHealthSource(
                     clearCpuBaseline()
                     return nativeObservation(ezsp, present = true)
                 }
-                if (ezsp.state == HelperEzspState.STOPPED && dir == HELPER_ZIGBEE_DIRECTORY) {
+                if ((ezsp.state == HelperEzspState.STOPPED || ezsp.state == HelperEzspState.BUSY) &&
+                    dir == HELPER_ZIGBEE_DIRECTORY
+                ) {
                     val vendor = daemon.zigbeeHealth()
                     if (vendor != null && (vendor.state.running || vendor.state.guardRunning)) {
                         return vendorObservation(vendor)
                     }
                 }
                 clearCpuBaseline()
-                val present = if (ezsp.state == HelperEzspState.STOPPED) {
-                    controller.present()
-                } else {
-                    ezsp.state != HelperEzspState.UNAVAILABLE
-                }
-                return nativeObservation(ezsp, present = present)
+                return nativeObservation(ezsp, present = ezsp.isHardwarePresent)
             }
             if (dir == null) { clearCpuBaseline(); return absent(probeSucceeded = false) }
         }
@@ -468,17 +465,16 @@ class AndroidZigbeeGatewayHealthSource(
             controller.endJoinLook()
             return if (daemon.ezspStop()) ZigbeeContainmentResult.COMPLETE else ZigbeeContainmentResult.FAILED
         }
-        if (layout == ZigbeeGatewayLayout.VENDOR_NATIVE || layout == ZigbeeGatewayLayout.VENDOR_4X) {
+        if (layout == ZigbeeGatewayLayout.MANAGED ||
+            layout == ZigbeeGatewayLayout.VENDOR_NATIVE ||
+            layout == ZigbeeGatewayLayout.VENDOR_4X
+        ) {
             controller.endJoinLook()
             return when (daemon.send("ZIGBEECONTAIN")) {
                 "OK" -> ZigbeeContainmentResult.COMPLETE
                 "PARTIAL" -> ZigbeeContainmentResult.PARTIAL
                 else -> ZigbeeContainmentResult.FAILED
             }
-        }
-        if (layout == ZigbeeGatewayLayout.MANAGED) {
-            val stopped = controller.disable() && controller.running() == false
-            return if (stopped) ZigbeeContainmentResult.COMPLETE else ZigbeeContainmentResult.FAILED
         }
         return ZigbeeContainmentResult.FAILED
     }

@@ -1,7 +1,8 @@
 // Zero-flash native ASHv2/EZSP Zigbee router driver for Silicon Labs EFR32 NCP radios.
 //
 // Security and hardware invariants:
-//   * Production builds open ONLY "/dev/ttyS5" with O_NOFOLLOW, verify S_ISCHR, and require both
+//   * Production builds open ONLY "/dev/ttyS5" with O_NOFOLLOW, verify S_ISCHR, check /proc for
+//     any noncooperating external fd holder before touching the UART, and require both
 //     non-blocking LOCK_EX flock and TIOCEXCL; caller bytes select an allowlisted mode only.
 //   * Strictly zero-flash: never opens GPIO sysfs, never toggles reset/bootloader pins, and never
 //     emits ezspLaunchStandaloneBootloader (0x008F).
@@ -11,6 +12,7 @@
 #include "ezsp.h"
 #include "util.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -125,6 +127,7 @@ typedef struct {
     int has_eui64, has_pan, has_epid, has_node, joined; // joined: -1 unknown, 0 no, 1 yes
     uint8_t eui64[8], extended_pan_id[8];
     ezsp_join_t join_state;
+    uint64_t join_seq;
     uint64_t rx_frames, tx_frames, errors;
 } ezsp_snapshot_t;
 
@@ -160,7 +163,8 @@ typedef enum {
 static pthread_mutex_t ezsp_op_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t ezsp_state_mu = PTHREAD_MUTEX_INITIALIZER;
 static ezsp_snapshot_t ezsp_snap = { .state = EZSP_STATE_STOPPED, .joined = -1 };
-static int ezsp_worker_active, ezsp_want_stop, ezsp_want_join;
+static int ezsp_worker_active, ezsp_want_stop;
+static uint64_t ezsp_join_req_seq, ezsp_want_join_seq;
 static pthread_t ezsp_worker_tid;
 static int ezsp_wake_pipe[2] = { -1, -1 };
 
@@ -401,15 +405,61 @@ static int ezsp_configure_tty(int fd, ezsp_mode_t mode) {
     return 0;
 }
 
-// Strict exclusivity: fixed node with O_NOFOLLOW, verified S_ISCHR, non-blocking flock, TIOCEXCL.
+// Scan /proc/<pid>/fd/* for any other process holding the same character device (including an
+// ordinary open() without flock or TIOCEXCL). Returns 1 if another process holds it, 0 if none
+// observed, or -1 if /proc cannot be opened (fail closed so external holders stay undisturbed).
+static int ezsp_has_external_holder(dev_t target_rdev) {
+    DIR *proc = opendir("/proc");
+    if (!proc) return -1;
+    pid_t self = getpid();
+    int found = 0;
+    struct dirent *de;
+    while (!found && (de = readdir(proc)) != NULL) {
+        if (de->d_name[0] < '0' || de->d_name[0] > '9') continue;
+        char *end = NULL;
+        unsigned long pid_ul = strtoul(de->d_name, &end, 10);
+        if (!end || *end != '\0' || pid_ul == 0 || (pid_t)pid_ul == self) continue;
+        char fd_dir_path[64];
+        snprintf(fd_dir_path, sizeof fd_dir_path, "/proc/%lu/fd", pid_ul);
+        DIR *fdd = opendir(fd_dir_path);
+        if (!fdd) continue;
+        int dfd = dirfd(fdd);
+        struct dirent *fe;
+        while (dfd >= 0 && (fe = readdir(fdd)) != NULL) {
+            if (fe->d_name[0] < '0' || fe->d_name[0] > '9') continue;
+            struct stat fst;
+            if (fstatat(dfd, fe->d_name, &fst, 0) == 0 &&
+                S_ISCHR(fst.st_mode) && fst.st_rdev == target_rdev) {
+                found = 1;
+                break;
+            }
+        }
+        closedir(fdd);
+    }
+    closedir(proc);
+    return found;
+}
+
+// Strict exclusivity: fixed node with O_NOFOLLOW, verified S_ISCHR, /proc external-holder guard
+// before open() and re-checked after TIOCEXCL before tcsetattr/tcflush, plus non-blocking flock.
 static int ezsp_open_uart(ezsp_mode_t mode, ezsp_state_t *err_state) {
-    int fd = open(ezsp_uart_path(), O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+    const char *path = ezsp_uart_path();
+    struct stat pre;
+    if (lstat(path, &pre) != 0 || !S_ISCHR(pre.st_mode)) {
+        *err_state = EZSP_STATE_UNAVAILABLE;
+        return -1;
+    }
+    if (ezsp_has_external_holder(pre.st_rdev) != 0) {
+        *err_state = EZSP_STATE_BUSY;
+        return -1;
+    }
+    int fd = open(path, O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) {
         *err_state = (errno == EBUSY) ? EZSP_STATE_BUSY : EZSP_STATE_UNAVAILABLE;
         return -1;
     }
     struct stat st;
-    if (fstat(fd, &st) != 0 || !S_ISCHR(st.st_mode)) {
+    if (fstat(fd, &st) != 0 || !S_ISCHR(st.st_mode) || st.st_rdev != pre.st_rdev) {
         close(fd);
         *err_state = EZSP_STATE_UNAVAILABLE;
         return -1;
@@ -424,6 +474,12 @@ static int ezsp_open_uart(ezsp_mode_t mode, ezsp_state_t *err_state) {
         int e = errno;
         close(fd);
         *err_state = (e == EBUSY) ? EZSP_STATE_BUSY : EZSP_STATE_UNAVAILABLE;
+        return -1;
+    }
+    // Re-check after TIOCEXCL (which blocks any future open) and before tcsetattr/tcflush.
+    if (ezsp_has_external_holder(st.st_rdev) != 0) {
+        ezsp_close_uart(&fd);
+        *err_state = EZSP_STATE_BUSY;
         return -1;
     }
     if (ezsp_configure_tty(fd, mode) != 0) {
@@ -954,7 +1010,12 @@ static int ezsp_connect_link(ezsp_mode_t req_mode, ezsp_link_t *link,
 
 static void ezsp_publish_snapshot(const ezsp_snapshot_t *snap) {
     pthread_mutex_lock(&ezsp_state_mu);
-    ezsp_snap = *snap;
+    ezsp_snapshot_t next = *snap;
+    if (next.state == EZSP_STATE_RUNNING && ezsp_want_join_seq > next.join_seq) {
+        next.join_state = EZSP_JOIN_SEARCHING;
+        next.join_seq = ezsp_join_req_seq;
+    }
+    ezsp_snap = next;
     pthread_mutex_unlock(&ezsp_state_mu);
 }
 
@@ -1146,18 +1207,29 @@ static void *ezsp_worker_main(void *raw_arg) {
     uint8_t rx_frame[ASH_MAX_RAW], resp[64];
 
     for (;;) {
-        int do_stop = 0, do_join = 0;
+        int do_stop = 0;
+        uint64_t join_seq = 0;
         pthread_mutex_lock(&ezsp_state_mu);
         do_stop = ezsp_want_stop;
-        if (!do_stop && ezsp_want_join) { do_join = 1; ezsp_want_join = 0; }
+        if (!do_stop && ezsp_want_join_seq) {
+            join_seq = ezsp_want_join_seq;
+            ezsp_want_join_seq = 0;
+        }
         snap.rx_frames = link.rx_frames;
         snap.tx_frames = link.tx_frames;
         snap.errors = link.errors;
+        // If a newer EZSPJOIN arrived while the previous join ran, never publish the superseded
+        // request's terminal join_state; advertise the newer seq as searching and run it next.
+        if (snap.state == EZSP_STATE_RUNNING && join_seq > snap.join_seq) {
+            snap.join_state = EZSP_JOIN_SEARCHING;
+            snap.join_seq = join_seq;
+        }
         ezsp_snap = snap;
         pthread_mutex_unlock(&ezsp_state_mu);
 
         if (do_stop || snap.state != EZSP_STATE_RUNNING) break;
-        if (do_join) {
+        if (join_seq) {
+            snap.join_seq = join_seq;
             if (ezsp_run_join(&link, &snap) != 0) {
                 ezsp_mark_radio_unresponsive(&snap);
                 break;
@@ -1284,7 +1356,7 @@ static void ezsp_stop_locked(void) {
     if (ezsp_wake_pipe[1] >= 0) { close(ezsp_wake_pipe[1]); ezsp_wake_pipe[1] = -1; }
     pthread_mutex_lock(&ezsp_state_mu);
     ezsp_want_stop = 0;
-    ezsp_want_join = 0;
+    ezsp_want_join_seq = 0;
     memset(&ezsp_snap, 0, sizeof ezsp_snap);
     ezsp_snap.state = EZSP_STATE_STOPPED;
     ezsp_snap.joined = -1;
@@ -1320,10 +1392,11 @@ static void format_snapshot(const char *verb, const ezsp_snapshot_t *snap,
     if (include_counters) {
         snprintf(out, cap,
                  "%s state=%s mode=%s ezsp=%u stack=%s eui64=%s joined=%s role=%s "
-                 "pan=%s epan=%s channel=%u node=%s join=%s rx=%llu tx=%llu errors=%llu\n",
+                 "pan=%s epan=%s channel=%u node=%s join=%s join_seq=%llu rx=%llu tx=%llu errors=%llu\n",
                  verb, st, mode_name(snap->mode), (unsigned)snap->protocol_version,
                  stack_str, eui, joined_str, role_name(snap->node_type, snap->joined),
                  pan_str, epan, (unsigned)snap->channel, node_str, join_name(snap->join_state),
+                 (unsigned long long)snap->join_seq,
                  (unsigned long long)snap->rx_frames, (unsigned long long)snap->tx_frames,
                  (unsigned long long)snap->errors);
     } else {
@@ -1453,7 +1526,7 @@ void cmd_ezspstart(conn_ctx *ctx, const char *args) {
 
     pthread_mutex_lock(&ezsp_state_mu);
     ezsp_want_stop = 0;
-    ezsp_want_join = 0;
+    ezsp_want_join_seq = 0;
     ezsp_snap = snap;
     pthread_mutex_unlock(&ezsp_state_mu);
 
@@ -1477,12 +1550,15 @@ void cmd_ezspstart(conn_ctx *ctx, const char *args) {
 
 void cmd_ezspjoin(conn_ctx *ctx, const char *args) {
     if (*args) { reply(ctx->fd, "ERR\n"); return; }
+    uint64_t seq = 0;
     pthread_mutex_lock(&ezsp_op_mu);
     pthread_mutex_lock(&ezsp_state_mu);
     int running = ezsp_worker_active && ezsp_snap.state == EZSP_STATE_RUNNING;
     if (running) {
-        ezsp_want_join = 1;
+        seq = ++ezsp_join_req_seq;
+        ezsp_want_join_seq = seq;
         ezsp_snap.join_state = EZSP_JOIN_SEARCHING;
+        ezsp_snap.join_seq = seq;
     }
     pthread_mutex_unlock(&ezsp_state_mu);
 
@@ -1492,7 +1568,10 @@ void cmd_ezspjoin(conn_ctx *ctx, const char *args) {
         (void)ignored;
     }
     pthread_mutex_unlock(&ezsp_op_mu);
-    reply(ctx->fd, running ? "EZSPJOIN state=searching\n" : "EZSPJOIN state=stopped\n");
+    char out[64];
+    snprintf(out, sizeof out, "EZSPJOIN state=%s seq=%llu\n",
+             running ? "searching" : "stopped", (unsigned long long)seq);
+    reply(ctx->fd, out);
 }
 
 void cmd_ezspstop(conn_ctx *ctx, const char *args) {
@@ -1506,7 +1585,16 @@ void cmd_ezspstatus(conn_ctx *ctx, const char *args) {
     pthread_mutex_lock(&ezsp_state_mu);
     ezsp_snapshot_t snap = ezsp_snap;
     pthread_mutex_unlock(&ezsp_state_mu);
+    const char *override_state = NULL;
+    if (snap.state == EZSP_STATE_STOPPED) {
+        struct stat st;
+        if (lstat(ezsp_uart_path(), &st) != 0 || !S_ISCHR(st.st_mode)) {
+            override_state = "unavailable";
+        } else if (ezsp_has_external_holder(st.st_rdev) > 0) {
+            override_state = "busy";
+        }
+    }
     char out[512];
-    format_snapshot("EZSPSTATUS", &snap, NULL, 1, out, sizeof out);
+    format_snapshot("EZSPSTATUS", &snap, override_state, 1, out, sizeof out);
     reply(ctx->fd, out);
 }

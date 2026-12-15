@@ -2,6 +2,7 @@ package io.panelassistant.android.control
 
 import io.panelassistant.android.platform.Daemon
 import io.panelassistant.android.platform.EzspSerialMode
+import io.panelassistant.android.platform.HelperEzspJoinReply
 import io.panelassistant.android.platform.HelperEzspJoinState
 import io.panelassistant.android.platform.HelperEzspState
 import io.panelassistant.android.platform.HelperEzspStatus
@@ -32,10 +33,10 @@ class ZigbeeJoinAttemptTest {
 
     private class NativeEzspDaemon(
         private val pollStatus: (Int) -> HelperEzspStatus? = {
-            HelperEzspStatus(HelperEzspState.RUNNING, ezspVersion = 14, joinState = HelperEzspJoinState.NO_NETWORK)
+            HelperEzspStatus(HelperEzspState.RUNNING, ezspVersion = 14, joinState = HelperEzspJoinState.NO_NETWORK, joinSeq = 1L)
         },
         var startOk: Boolean = true,
-        var joinReply: String? = "searching",
+        var joinStateReply: String? = "searching",
         var initiallyRunning: Boolean = true,
     ) : Daemon by FakeDaemon() {
         var joinCalls = 0
@@ -59,9 +60,11 @@ class ZigbeeJoinAttemptTest {
             if (startOk) HelperEzspStatus(HelperEzspState.RUNNING, mode = mode.wireValue, ezspVersion = 14, joinState = HelperEzspJoinState.IDLE)
             else HelperEzspStatus(HelperEzspState.RADIO_UNRESPONSIVE)
 
-        override fun ezspJoin(): String? {
+        override fun ezspJoin(): HelperEzspJoinReply? {
             joinCalls++
-            return joinReply
+            val state = joinStateReply ?: return null
+            return if (state == "searching") HelperEzspJoinReply("searching", joinCalls.toLong())
+            else HelperEzspJoinReply(state, 0L)
         }
 
         override fun ezspStop(): Boolean {
@@ -92,7 +95,7 @@ class ZigbeeJoinAttemptTest {
         val daemon = NativeEzspDaemon(pollStatus = { n ->
             if (n == 0) {
                 seenSearching = ctrl.lastJoin
-                HelperEzspStatus(HelperEzspState.RUNNING, ezspVersion = 14, joined = false, joinState = HelperEzspJoinState.SEARCHING)
+                HelperEzspStatus(HelperEzspState.RUNNING, ezspVersion = 14, joined = false, joinState = HelperEzspJoinState.SEARCHING, joinSeq = 1L)
             } else {
                 HelperEzspStatus(
                     HelperEzspState.RUNNING,
@@ -104,6 +107,7 @@ class ZigbeeJoinAttemptTest {
                     channel = 20,
                     nodeId = "0x4567",
                     joinState = HelperEzspJoinState.JOINED,
+                    joinSeq = 1L,
                 )
             }
         })
@@ -119,9 +123,9 @@ class ZigbeeJoinAttemptTest {
 
     @Test fun noNetworkUnsupportedNcpAndRadioLossEndSearchWithoutNetwork() {
         for (terminal in listOf(
-            HelperEzspStatus(HelperEzspState.RUNNING, ezspVersion = 14, joinState = HelperEzspJoinState.NO_NETWORK),
-            HelperEzspStatus(HelperEzspState.UNSUPPORTED_NCP, ezspVersion = 14, joinState = HelperEzspJoinState.UNSUPPORTED_NCP),
-            HelperEzspStatus(HelperEzspState.RADIO_UNRESPONSIVE, joinState = HelperEzspJoinState.FAILED),
+            HelperEzspStatus(HelperEzspState.RUNNING, ezspVersion = 14, joinState = HelperEzspJoinState.NO_NETWORK, joinSeq = 1L),
+            HelperEzspStatus(HelperEzspState.UNSUPPORTED_NCP, ezspVersion = 14, joinState = HelperEzspJoinState.UNSUPPORTED_NCP, joinSeq = 1L),
+            HelperEzspStatus(HelperEzspState.RADIO_UNRESPONSIVE, joinState = HelperEzspJoinState.FAILED, joinSeq = 1L),
         )) {
             val ctrl = controller(NativeEzspDaemon(pollStatus = { terminal }))
             assertTrue(ctrl.join())
@@ -140,17 +144,17 @@ class ZigbeeJoinAttemptTest {
 
     @Test fun aFailedStartOrRefusedEzspJoinReplacesPreviousAttemptWithSendFailed() {
         val daemon = NativeEzspDaemon(pollStatus = {
-            HelperEzspStatus(HelperEzspState.RUNNING, ezspVersion = 14, joined = true, panId = "0x1234", channel = 15, joinState = HelperEzspJoinState.JOINED)
+            HelperEzspStatus(HelperEzspState.RUNNING, ezspVersion = 14, joined = true, panId = "0x1234", channel = 15, joinState = HelperEzspJoinState.JOINED, joinSeq = 1L)
         })
         val ctrl = controller(daemon)
         assertTrue(ctrl.join())
         assertEquals(ZigbeeJoinOutcome.JOINED, ctrl.lastJoin?.outcome)
 
-        daemon.joinReply = "stopped"
+        daemon.joinStateReply = "stopped"
         assertFalse(ctrl.join())
         assertEquals(ZigbeeJoinOutcome.SEND_FAILED, ctrl.lastJoin?.outcome)
 
-        daemon.joinReply = "searching"
+        daemon.joinStateReply = "searching"
         daemon.initiallyRunning = false
         daemon.startOk = false
         daemon.joinCalls = 0
@@ -163,14 +167,15 @@ class ZigbeeJoinAttemptTest {
         val daemon = NativeEzspDaemon(pollStatus = { n ->
             if (n == 1) {
                 wanted = false
-                HelperEzspStatus(HelperEzspState.RUNNING, joined = true, panId = "0x573f", channel = 15, joinState = HelperEzspJoinState.JOINED)
+                HelperEzspStatus(HelperEzspState.RUNNING, joined = true, panId = "0x573f", channel = 15, joinState = HelperEzspJoinState.JOINED, joinSeq = 1L)
             } else {
-                HelperEzspStatus(HelperEzspState.RUNNING, joinState = HelperEzspJoinState.SEARCHING)
+                HelperEzspStatus(HelperEzspState.RUNNING, joinState = HelperEzspJoinState.SEARCHING, joinSeq = 1L)
             }
         })
         val ctrl = controller(daemon)
         assertTrue(ctrl.join { wanted })
-        assertEquals(ZigbeeJoinOutcome.SEARCH_ENDED, ctrl.lastJoin?.outcome)
+        // App stop / stillWanted() returning false ends the look without falsely asserting the radio stopped searching.
+        assertEquals(ZigbeeJoinOutcome.UNOBSERVED, ctrl.lastJoin?.outcome)
         assertNull(ctrl.lastJoin?.network)
         assertEquals(2, daemon.statusPolls)
 
@@ -178,9 +183,9 @@ class ZigbeeJoinAttemptTest {
         val daemon2 = NativeEzspDaemon(pollStatus = { n ->
             if (n == 1) {
                 ctrl2.disable()
-                HelperEzspStatus(HelperEzspState.RUNNING, joined = true, panId = "0x573f", channel = 15, joinState = HelperEzspJoinState.JOINED)
+                HelperEzspStatus(HelperEzspState.RUNNING, joined = true, panId = "0x573f", channel = 15, joinState = HelperEzspJoinState.JOINED, joinSeq = 1L)
             } else {
-                HelperEzspStatus(HelperEzspState.RUNNING, joinState = HelperEzspJoinState.SEARCHING)
+                HelperEzspStatus(HelperEzspState.RUNNING, joinState = HelperEzspJoinState.SEARCHING, joinSeq = 1L)
             }
         })
         ctrl2 = controller(daemon2)
@@ -195,9 +200,9 @@ class ZigbeeJoinAttemptTest {
             if (n == 1) {
                 AndroidZigbeeGatewayHealthSource(null, ctrl, daemon = FakeDaemon(), ezspMode = EzspSerialMode.MODE_115200_XON)
                     .contain(ZigbeeGatewayLayout.NATIVE_EZSP)
-                HelperEzspStatus(HelperEzspState.RUNNING, joined = true, panId = "0x573f", channel = 15, joinState = HelperEzspJoinState.JOINED)
+                HelperEzspStatus(HelperEzspState.RUNNING, joined = true, panId = "0x573f", channel = 15, joinState = HelperEzspJoinState.JOINED, joinSeq = 1L)
             } else {
-                HelperEzspStatus(HelperEzspState.RUNNING, joinState = HelperEzspJoinState.SEARCHING)
+                HelperEzspStatus(HelperEzspState.RUNNING, joinState = HelperEzspJoinState.SEARCHING, joinSeq = 1L)
             }
         })
         ctrl = controller(daemon)
@@ -210,12 +215,14 @@ class ZigbeeJoinAttemptTest {
         val queued = mutableListOf<Runnable>()
         lateinit var ctrl: ZigbeeController
         var triggeredSecond = false
-        val daemon = NativeEzspDaemon(pollStatus = {
+        val daemon = NativeEzspDaemon(pollStatus = { n ->
             if (!triggeredSecond) {
                 triggeredSecond = true
                 ctrl.join()
+                HelperEzspStatus(HelperEzspState.RUNNING, joined = true, panId = "0x1111", channel = 15, joinState = HelperEzspJoinState.JOINED, joinSeq = 1L)
+            } else {
+                HelperEzspStatus(HelperEzspState.RUNNING, joined = true, panId = "0x2222", channel = 20, joinState = HelperEzspJoinState.JOINED, joinSeq = 2L)
             }
-            HelperEzspStatus(HelperEzspState.RUNNING, joined = true, panId = "0x1111", channel = 15, joinState = HelperEzspJoinState.JOINED)
         })
         ctrl = controller(daemon, observeLater = { queued += it })
         assertTrue(ctrl.join())
@@ -224,6 +231,47 @@ class ZigbeeJoinAttemptTest {
         assertEquals(ZigbeeJoinOutcome.SEARCHING, ctrl.lastJoin?.outcome)
         queued.single().run()
         assertEquals(ZigbeeJoinOutcome.JOINED, ctrl.lastJoin?.outcome)
+        assertEquals("2222/20", ctrl.lastJoin?.network)
+    }
+
+    @Test fun joinObserverIgnoresStaleJoinSeqFromEarlierRequestAndClaimsOnlyOwnSeq() {
+        val queued = mutableListOf<Runnable>()
+        var observing = false
+        var observerPolls = 0
+        val daemon = NativeEzspDaemon(pollStatus = {
+            if (!observing) {
+                HelperEzspStatus(HelperEzspState.RUNNING, ezspVersion = 14, joinState = HelperEzspJoinState.IDLE, joinSeq = 1L)
+            } else {
+                when (observerPolls++) {
+                    // Stale terminal result from superseded request #1 must NOT be claimed by request #2.
+                    0 -> HelperEzspStatus(HelperEzspState.RUNNING, joined = true, panId = "0x1111", channel = 15, joinState = HelperEzspJoinState.JOINED, joinSeq = 1L)
+                    1 -> HelperEzspStatus(HelperEzspState.RUNNING, joined = false, joinState = HelperEzspJoinState.SEARCHING, joinSeq = 2L)
+                    else -> HelperEzspStatus(HelperEzspState.RUNNING, joined = true, panId = "0x2222", channel = 25, joinState = HelperEzspJoinState.JOINED, joinSeq = 2L)
+                }
+            }
+        })
+        val ctrl = controller(daemon, JoinTestClock(), observeLater = { queued += it })
+        assertTrue(ctrl.join()) // seq=1
+        assertTrue(ctrl.join()) // seq=2 supersedes seq=1
+        observing = true
+        queued.last().run()
+        assertEquals(ZigbeeJoinOutcome.JOINED, ctrl.lastJoin?.outcome)
+        assertEquals("2222/25", ctrl.lastJoin?.network)
+        assertEquals(3, observerPolls)
+    }
+
+    @Test fun deadlineExpiryWhileHelperStillSearchingEndsUnobservedNotSearchEnded() {
+        val clock = JoinTestClock()
+        val ctrl = controller(
+            NativeEzspDaemon(pollStatus = {
+                HelperEzspStatus(HelperEzspState.RUNNING, joined = false, joinState = HelperEzspJoinState.SEARCHING, joinSeq = 1L)
+            }),
+            clock,
+        )
+        assertTrue(ctrl.join())
+        assertEquals(ZigbeeJoinOutcome.UNOBSERVED, ctrl.lastJoin?.outcome)
+        assertNull(ctrl.lastJoin?.network)
+        assertTrue(clock.now >= ZigbeeController.NATIVE_JOIN_WAIT_MS)
     }
 
     @Test fun unreadableStatusThroughoutWaitEndsUnobserved() {
@@ -251,7 +299,7 @@ class ZigbeeJoinAttemptTest {
         assertEquals(cached, withLiveZigbeeHealthLine(cached, null))
 
         val ctrl = controller(NativeEzspDaemon(pollStatus = {
-            HelperEzspStatus(HelperEzspState.RUNNING, joined = true, panId = "0x2345", channel = 20, joinState = HelperEzspJoinState.JOINED)
+            HelperEzspStatus(HelperEzspState.RUNNING, joined = true, panId = "0x2345", channel = 20, joinState = HelperEzspJoinState.JOINED, joinSeq = 1L)
         }))
         val monitor = ZigbeeHealthMonitor(
             configuredOn = { true },

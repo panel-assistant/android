@@ -66,17 +66,20 @@ data class HelperEzspStatus(
     val channel: Int = 0,
     val nodeId: String? = null,
     val joinState: HelperEzspJoinState? = null,
+    val joinSeq: Long = 0L,
     val rxFrames: Long = 0L,
     val txFrames: Long = 0L,
     val errors: Long = 0L,
 ) {
     val running: Boolean get() = state == HelperEzspState.RUNNING
 
-    val radioPresent: Boolean
-        get() = state == HelperEzspState.OK ||
-            state == HelperEzspState.RUNNING ||
-            state == HelperEzspState.BUSY ||
-            state == HelperEzspState.UNSUPPORTED_NCP
+    /**
+     * Single passive capability decision shared by [io.panelassistant.android.control.ZigbeeController]
+     * and [io.panelassistant.android.control.ZigbeeHealthMonitor]: only `UNAVAILABLE` (missing or
+     * non-character `/dev/ttyS5`) removes capability; transient faults (`RADIO_UNRESPONSIVE`, `ERROR`,
+     * `BUSY`) keep capability alive so boot/connect and manual recovery remain reachable.
+     */
+    val isHardwarePresent: Boolean get() = state != HelperEzspState.UNAVAILABLE
 
     /** Standardized role label matching the existing HA/UI surface ("Repeater" / "Coordinator"). */
     val displayRole: String?
@@ -102,6 +105,11 @@ data class HelperEzspStatus(
     /** Parsed 16-bit short node ID, or null when unjoined/unknown. */
     val nodeIdLong: Long?
         get() = nodeId?.removePrefix("0x")?.removePrefix("0X")?.toLongOrNull(16)
+}
+
+/** Typed reply from `EZSPJOIN` (helper protocol 1.20+), carrying monotonic request ownership [seq]. */
+data class HelperEzspJoinReply(val state: String, val seq: Long) {
+    val searching: Boolean get() = state == "searching" && seq > 0L
 }
 
 /**

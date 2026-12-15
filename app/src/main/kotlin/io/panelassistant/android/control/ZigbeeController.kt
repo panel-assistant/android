@@ -67,9 +67,6 @@ class ZigbeeController(
     private val dir: String? = profile.zigbeeGatewayDir
     private val ezspMode: EzspSerialMode? = profile.ezspMode
 
-    /** Cached read-only `EZSPPROBE` result while stopped; cleared on start/stop. */
-    @Volatile private var cachedProbe: HelperEzspStatus? = null
-
     /** The last explicit Request join, for the diagnostics line and the Radio page. */
     @Volatile var lastJoin: ZigbeeJoinAttempt? = null
         private set
@@ -108,7 +105,7 @@ class ZigbeeController(
         val mode = ezspMode
         if (mode != null) {
             return when (val read = daemon.ezspStatusRead()) {
-                is HelperEzspStatusRead.Read -> observeNative(mode, read.status, includeRole)
+                is HelperEzspStatusRead.Read -> observeNative(read.status, includeRole)
                 is HelperEzspStatusRead.Unavailable -> {
                     // If the helper predates 1.20 on a dual-capable panel, still surface a running vendor gateway.
                     if (dir == HELPER_ZIGBEE_DIRECTORY) {
@@ -128,7 +125,8 @@ class ZigbeeController(
         }
     }
 
-    private fun observeNative(mode: EzspSerialMode, status: HelperEzspStatus, includeRole: Boolean): ZigbeeObservation {
+    /** Passive observation only: derives state and capability from `EZSPSTATUS` without opening `/dev/ttyS5`. */
+    private fun observeNative(status: HelperEzspStatus, includeRole: Boolean): ZigbeeObservation {
         if (status.running) {
             return ZigbeeObservation(
                 probeSucceeded = true,
@@ -139,42 +137,23 @@ class ZigbeeController(
                 role = if (includeRole) status.displayRole else null,
             )
         }
-        // Unconfigured dual-capable panel: if stock vendor zgateway is running, report it without probing /dev/ttyS5.
-        if (status.state == HelperEzspState.STOPPED && dir == HELPER_ZIGBEE_DIRECTORY) {
+        // Unconfigured dual-capable panel: if stock vendor zgateway is running (passive EZSPSTATUS
+        // may report stopped or busy while zgateway holds /dev/ttyS5), report it read-only.
+        if ((status.state == HelperEzspState.STOPPED || status.state == HelperEzspState.BUSY) &&
+            dir == HELPER_ZIGBEE_DIRECTORY
+        ) {
             val vendor = (legacyStateRead() as? HelperZigbeeStateRead.Read)?.state
             if (vendor != null && vendor.running) {
                 return observation(vendor, if (includeRole) daemon.zigbeeRole() else null)
             }
         }
-        val effective = if (status.state == HelperEzspState.STOPPED) {
-            cachedProbe ?: daemon.ezspProbe(mode)?.also { probed ->
-                if (probed.state == HelperEzspState.OK ||
-                    probed.state == HelperEzspState.UNAVAILABLE ||
-                    probed.state == HelperEzspState.UNSUPPORTED_NCP
-                ) {
-                    cachedProbe = probed
-                }
-            } ?: status
-        } else {
-            status
-        }
-        val present = when (effective.state) {
-            HelperEzspState.UNAVAILABLE -> false
-            HelperEzspState.OK,
-            HelperEzspState.RUNNING,
-            HelperEzspState.BUSY,
-            HelperEzspState.UNSUPPORTED_NCP -> true
-            HelperEzspState.STOPPED,
-            HelperEzspState.STARTING,
-            HelperEzspState.RADIO_UNRESPONSIVE,
-            HelperEzspState.ERROR -> dir != null
-        }
+        val present = status.isHardwarePresent
         return ZigbeeObservation(
             probeSucceeded = true,
             present = present,
             layout = ZigbeeGatewayLayout.NATIVE_EZSP,
             running = false,
-            driver = if (present) nativeDriverLabel(effective) else null,
+            driver = if (present) nativeDriverLabel(status) else null,
             role = null,
         )
     }
@@ -238,7 +217,6 @@ class ZigbeeController(
 
     private fun enable(join: JoinRun?, joinStillWanted: () -> Boolean): Boolean {
         val mode = ezspMode ?: return false.also { join?.let { joinNotSent(it, "native EZSP mode is not declared") } }
-        cachedProbe = null
         val current = daemon.ezspStatus()
         if (current == null) {
             join?.let { joinNotSent(it, "the helper did not answer EZSPSTATUS") }
@@ -264,7 +242,6 @@ class ZigbeeController(
                 join?.let { joinNotSent(it, reason) }
                 return false
             }
-            cachedProbe = started
         }
         if (join != null) return nativeJoin(join, joinStillWanted)
         return true
@@ -278,12 +255,12 @@ class ZigbeeController(
             return true
         }
         val reply = daemon.ezspJoin()
-        if (reply != "searching") {
-            Log.w(TAG, "zigbee join: EZSPJOIN rejected (${reply ?: "no helper reply"})")
+        if (reply == null || !reply.searching) {
+            Log.w(TAG, "zigbee join: EZSPJOIN rejected (${reply?.state ?: "no helper reply"})")
             record(generation, ZigbeeJoinAttempt(requestedAt, ZigbeeJoinOutcome.SEND_FAILED, gatewayReady = false))
             return false
         }
-        Log.i(TAG, "zigbee join: native EZSP search started")
+        Log.i(TAG, "zigbee join: native EZSP search started (seq=${reply.seq})")
         val attempt = ZigbeeJoinAttempt(
             requestedAtMs = requestedAt,
             outcome = ZigbeeJoinOutcome.SEARCHING,
@@ -291,45 +268,48 @@ class ZigbeeController(
             received = true,
         )
         if (!record(generation, attempt)) return true
-        observeLater(Runnable { observeNativeJoin(attempt, generation, stillWanted) })
+        observeLater(Runnable { observeNativeJoin(attempt, generation, reply.seq, stillWanted) })
         return true
     }
 
-    private fun observeNativeJoin(attempt: ZigbeeJoinAttempt, generation: Long, stillWanted: () -> Boolean) {
+    private fun observeNativeJoin(
+        attempt: ZigbeeJoinAttempt,
+        generation: Long,
+        expectedSeq: Long,
+        stillWanted: () -> Boolean,
+    ) {
         val start = clock.nowMs()
         val deadline = start + NATIVE_JOIN_WAIT_MS
         var lastStatus: HelperEzspStatus? = null
-        var anyRead = false
-        var expired = false
         while (isNewest(generation) && stillWanted()) {
             val st = daemon.ezspStatus()
             if (!isNewest(generation) || !stillWanted()) break
             if (st != null) {
-                anyRead = true
                 lastStatus = st
-                val terminal = st.joinState in TERMINAL_JOIN_STATES ||
-                    st.state == HelperEzspState.UNSUPPORTED_NCP ||
+                val driverExited = st.state == HelperEzspState.UNSUPPORTED_NCP ||
                     st.state == HelperEzspState.RADIO_UNRESPONSIVE ||
                     st.state == HelperEzspState.STOPPED ||
                     st.state == HelperEzspState.ERROR
-                if (terminal) break
+                if (driverExited || st.joinSeq > expectedSeq) break
+                if (st.joinSeq == expectedSeq && st.joinState in TERMINAL_JOIN_STATES) break
             }
-            if (clock.nowMs() >= deadline) { expired = true; break }
+            if (clock.nowMs() >= deadline) break
             clock.sleep(NATIVE_JOIN_POLL_MS)
         }
         val st = lastStatus
         val outcome = when {
-            st == null -> if (expired) ZigbeeJoinOutcome.UNOBSERVED else ZigbeeJoinOutcome.SEARCH_ENDED
-            st.joinState == HelperEzspJoinState.JOINED -> ZigbeeJoinOutcome.JOINED
-            st.joinState == HelperEzspJoinState.NO_NETWORK ||
-                st.joinState == HelperEzspJoinState.UNSUPPORTED_NCP ||
-                st.joinState == HelperEzspJoinState.FAILED ||
+            st == null -> ZigbeeJoinOutcome.UNOBSERVED
+            st.joinSeq == expectedSeq && st.joinState == HelperEzspJoinState.JOINED -> ZigbeeJoinOutcome.JOINED
+            (st.joinSeq == expectedSeq && (
+                st.joinState == HelperEzspJoinState.NO_NETWORK ||
+                    st.joinState == HelperEzspJoinState.UNSUPPORTED_NCP ||
+                    st.joinState == HelperEzspJoinState.FAILED
+                )) ||
                 st.state == HelperEzspState.UNSUPPORTED_NCP ||
                 st.state == HelperEzspState.RADIO_UNRESPONSIVE ||
                 st.state == HelperEzspState.STOPPED ||
                 st.state == HelperEzspState.ERROR -> ZigbeeJoinOutcome.SEARCH_ENDED
-            !anyRead -> ZigbeeJoinOutcome.UNOBSERVED
-            else -> ZigbeeJoinOutcome.SEARCH_ENDED
+            else -> ZigbeeJoinOutcome.UNOBSERVED
         }
         val network = if (outcome == ZigbeeJoinOutcome.JOINED) st?.networkLabel else null
         val closed = attempt.copy(outcome = outcome, network = network)
@@ -337,7 +317,8 @@ class ZigbeeController(
         Log.i(
             TAG,
             "zigbee join: ${outcome.wireValue} after ${clock.nowMs() - start}ms " +
-                "ezsp_state=${st?.state?.wireValue ?: "-"} ezsp_join=${st?.joinState?.wireValue ?: "-"} " +
+                "seq=$expectedSeq ezsp_state=${st?.state?.wireValue ?: "-"} " +
+                "ezsp_join=${st?.joinState?.wireValue ?: "-"}(seq=${st?.joinSeq ?: 0L}) " +
                 "network=${network ?: "-"}",
         )
     }
@@ -346,16 +327,13 @@ class ZigbeeController(
     fun disable(): Boolean {
         if (ezspMode == null && dir != HELPER_ZIGBEE_DIRECTORY) return false
         endJoinLook()
-        cachedProbe = null
         var ok = true
         if (ezspMode != null) {
             ok = daemon.ezspStop()
         }
         if (dir == HELPER_ZIGBEE_DIRECTORY) {
-            val vendor = (legacyStateRead() as? HelperZigbeeStateRead.Read)?.state
-            if (vendor == null) {
-                if (ezspMode == null) return false
-            } else if (vendor.running || vendor.guardRunning) {
+            val vendor = (legacyStateRead() as? HelperZigbeeStateRead.Read)?.state ?: return false
+            if (vendor.running || vendor.guardRunning) {
                 ok = stopVendorGateway(vendor) && ok
             } else if (ezspMode == null && ZigbeeGatewayLayout.fromFiles(vendor.files) == ZigbeeGatewayLayout.UNKNOWN) {
                 return false
@@ -365,9 +343,9 @@ class ZigbeeController(
     }
 
     private fun stopVendorGateway(state: HelperZigbeeState): Boolean {
-        val dir = dir ?: return false
+        if (dir != HELPER_ZIGBEE_DIRECTORY) return false
         return when (ZigbeeGatewayLayout.fromFiles(state.files)) {
-            ZigbeeGatewayLayout.MANAGED -> root.run("sh $dir/run_guard_process.sh stop")
+            ZigbeeGatewayLayout.MANAGED,
             ZigbeeGatewayLayout.VENDOR_NATIVE,
             ZigbeeGatewayLayout.VENDOR_4X -> daemon.send("ZIGBEECONTAIN") == "OK"
             ZigbeeGatewayLayout.NATIVE_EZSP,
@@ -414,7 +392,8 @@ class ZigbeeController(
             HelperEzspJoinState.FAILED,
         )
         private const val TAG = "ha-paneld/zigbee"
-        internal const val NATIVE_JOIN_WAIT_MS = 30_000L
+        /** Bounded wait covering one helper scan + up to eight per-candidate join attempts. */
+        internal const val NATIVE_JOIN_WAIT_MS = 120_000L
         internal const val NATIVE_JOIN_POLL_MS = 500L
 
         internal fun nativeDriverLabel(status: HelperEzspStatus): String {

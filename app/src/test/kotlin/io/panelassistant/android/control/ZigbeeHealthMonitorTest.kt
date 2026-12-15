@@ -502,4 +502,34 @@ class ZigbeeHealthMonitorTest {
         assertEquals(ZigbeeContainmentResult.COMPLETE, source.contain(ZigbeeGatewayLayout.NATIVE_EZSP))
         assertTrue(stopped)
     }
+
+    @Test fun nativeEzspStoppedHealthObservationIsPassiveAndSharesCapabilityDecision() {
+        var probed = false
+        var current = io.panelassistant.android.platform.HelperEzspStatus(
+            state = io.panelassistant.android.platform.HelperEzspState.STOPPED,
+            joinState = io.panelassistant.android.platform.HelperEzspJoinState.IDLE,
+        )
+        val daemon = object : io.panelassistant.android.platform.Daemon by FakeDaemon() {
+            override fun ezspStatusRead() = io.panelassistant.android.platform.HelperEzspStatusRead.Read(current)
+            override fun ezspProbe(mode: io.panelassistant.android.platform.EzspSerialMode): io.panelassistant.android.platform.HelperEzspStatus? {
+                probed = true
+                return null
+            }
+        }
+        val profile = fakeProfile(ezspMode = io.panelassistant.android.platform.EzspSerialMode.AUTO)
+        val controller = ZigbeeController(profile, FakeRootShell(), daemon)
+        val source = AndroidZigbeeGatewayHealthSource(
+            dir = null,
+            controller = controller,
+            daemon = daemon,
+            ezspMode = io.panelassistant.android.platform.EzspSerialMode.AUTO,
+            productVersion = { null },
+        )
+        assertTrue(source.observe().present)
+        current = io.panelassistant.android.platform.HelperEzspStatus(io.panelassistant.android.platform.HelperEzspState.RADIO_UNRESPONSIVE)
+        assertTrue(source.observe().present)
+        current = io.panelassistant.android.platform.HelperEzspStatus(io.panelassistant.android.platform.HelperEzspState.UNAVAILABLE)
+        assertFalse(source.observe().present)
+        assertFalse("routine health observations must never call EZSPPROBE", probed)
+    }
 }

@@ -23,7 +23,7 @@ interface Daemon {
     /** Native zero-flash ASHv2/EZSP router verbs (helper protocol 1.20+). */
     fun ezspProbe(mode: EzspSerialMode): HelperEzspStatus? = null
     fun ezspStart(mode: EzspSerialMode): HelperEzspStatus? = null
-    fun ezspJoin(): String? = null
+    fun ezspJoin(): HelperEzspJoinReply? = null
     fun ezspStop(): Boolean = false
     fun ezspStatusRead(): HelperEzspStatusRead = HelperEzspStatusRead.Unavailable()
 

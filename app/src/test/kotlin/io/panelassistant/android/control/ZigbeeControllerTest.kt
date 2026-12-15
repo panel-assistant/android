@@ -2,6 +2,7 @@ package io.panelassistant.android.control
 
 import io.panelassistant.android.platform.Daemon
 import io.panelassistant.android.platform.EzspSerialMode
+import io.panelassistant.android.platform.HelperEzspJoinReply
 import io.panelassistant.android.platform.HelperEzspJoinState
 import io.panelassistant.android.platform.HelperEzspState
 import io.panelassistant.android.platform.HelperEzspStatus
@@ -43,7 +44,7 @@ class ZigbeeControllerTest {
             nodeId = "0x1234",
             joinState = HelperEzspJoinState.IDLE,
         ),
-        var joinReply: String? = "searching",
+        var joinReply: HelperEzspJoinReply? = HelperEzspJoinReply("searching", 1L),
         var stopResult: Boolean = true,
         var vendorState: HelperZigbeeState? = null,
         var vendorRole: String? = null,
@@ -65,7 +66,7 @@ class ZigbeeControllerTest {
             return startReply?.also { if (it.running) ezspStatus = it }
         }
 
-        override fun ezspJoin(): String? {
+        override fun ezspJoin(): HelperEzspJoinReply? {
             ezspCalls += "EZSPJOIN"
             return joinReply
         }
@@ -92,9 +93,8 @@ class ZigbeeControllerTest {
         version: String? = null,
     ) = HelperZigbeeState(files, running, guard, version)
 
-    @Test fun tpa10PureNativeEzspProbesStartsJoinsAndStopsWithZeroRootShellCalls() {
+    @Test fun tpa10PureNativeEzspObservesPassivelyAndStartsStopsWithZeroRootShellCalls() {
         val daemon = EzspTestDaemon(
-            probeReply = HelperEzspStatus(HelperEzspState.OK, mode = "57600_XON", ezspVersion = 8, stackVersion = "6a10"),
             startReply = HelperEzspStatus(
                 HelperEzspState.RUNNING,
                 mode = "57600_XON",
@@ -114,45 +114,47 @@ class ZigbeeControllerTest {
             { it.run() },
         )
 
+        // Routine stopped observation and presence checks are strictly passive (never call EZSPPROBE).
         val stoppedObs = controller.observe(includeRole = true)
         assertTrue(stoppedObs.probeSucceeded && stoppedObs.present)
         assertEquals(ZigbeeGatewayLayout.NATIVE_EZSP, stoppedObs.layout)
-        assertEquals("native-ezsp v8 · stopped", stoppedObs.status)
-        assertEquals(listOf("EZSPPROBE AUTO"), daemon.ezspCalls)
-        // Cached probe avoids re-opening UART on repeated status renders while stopped.
+        assertEquals("native-ezsp · stopped", stoppedObs.status)
         assertTrue(controller.present())
-        assertEquals(listOf("EZSPPROBE AUTO"), daemon.ezspCalls)
+        assertTrue(daemon.ezspCalls.isEmpty(), "routine reads must never open UART via EZSPPROBE")
 
         assertTrue(controller.enable())
         assertEquals(true, controller.running())
-        assertEquals(listOf("EZSPPROBE AUTO", "EZSPSTART AUTO"), daemon.ezspCalls)
+        assertEquals(listOf("EZSPSTART AUTO"), daemon.ezspCalls)
 
         assertTrue(controller.disable())
         assertEquals(false, controller.running())
-        assertEquals(listOf("EZSPPROBE AUTO", "EZSPSTART AUTO", "EZSPSTOP"), daemon.ezspCalls)
+        assertEquals(listOf("EZSPSTART AUTO", "EZSPSTOP"), daemon.ezspCalls)
         assertTrue(root.ran.isEmpty(), "TPA10 native EZSP never calls root shell")
         assertNoZigbeeRootReads(root)
     }
 
     @Test fun unconfiguredDualCapablePanelObservesRunningVendorGatewayWithoutProbingUart() {
-        val daemon = EzspTestDaemon(
-            vendorState = vendorState(fourXFiles, running = true),
-            vendorRole = "Repeater",
-        )
-        val root = FakeRootShell()
-        val controller = ZigbeeController(
-            fakeProfile(zigbeeGatewayDir = dir, ezspMode = EzspSerialMode.MODE_115200_XON),
-            root,
-            daemon,
-        )
+        for (passiveState in listOf(HelperEzspState.STOPPED, HelperEzspState.BUSY)) {
+            val daemon = EzspTestDaemon(
+                ezspStatus = HelperEzspStatus(passiveState, joinState = HelperEzspJoinState.IDLE),
+                vendorState = vendorState(fourXFiles, running = true),
+                vendorRole = "Repeater",
+            )
+            val root = FakeRootShell()
+            val controller = ZigbeeController(
+                fakeProfile(zigbeeGatewayDir = dir, ezspMode = EzspSerialMode.MODE_115200_XON),
+                root,
+                daemon,
+            )
 
-        val obs = controller.observe(includeRole = true)
-        assertEquals(ZigbeeGatewayLayout.VENDOR_4X, obs.layout)
-        assertEquals("vendor-native 4.x · running · Repeater", obs.status)
-        assertEquals(true, controller.running())
-        assertTrue(daemon.ezspCalls.isEmpty(), "must not run EZSPPROBE while unconfigured vendor zgateway holds UART")
-        assertTrue(root.ran.isEmpty())
-        assertNoZigbeeRootReads(root)
+            val obs = controller.observe(includeRole = true)
+            assertEquals(ZigbeeGatewayLayout.VENDOR_4X, obs.layout)
+            assertEquals("vendor-native 4.x · running · Repeater", obs.status)
+            assertEquals(true, controller.running())
+            assertTrue(daemon.ezspCalls.isEmpty(), "must not run EZSPPROBE while unconfigured vendor zgateway holds UART")
+            assertTrue(root.ran.isEmpty())
+            assertNoZigbeeRootReads(root)
+        }
     }
 
     @Test fun explicitEnableContainsRunningVendorGatewayBeforeStartingNativeEzspAndNeverRunsMosquitto() {
@@ -167,13 +169,8 @@ class ZigbeeControllerTest {
 
             assertTrue(controller.reconcile(true))
             assertEquals(listOf("EZSPSTART 115200_XON"), daemon.ezspCalls)
-            if (files == managedZigbeeFiles) {
-                assertEquals(listOf("sh $dir/run_guard_process.sh stop"), root.ran)
-            } else {
-                assertEquals(listOf("ZIGBEECONTAIN"), daemon.effects.sent)
-                assertTrue(root.ran.isEmpty())
-            }
-            assertTrue(root.ran.none { "mosquitto" in it || "run.sh" in it || "guard_process.sh &" in it })
+            assertEquals(listOf("ZIGBEECONTAIN"), daemon.effects.sent, "all vendor layouts including managed use verified ZIGBEECONTAIN")
+            assertTrue(root.ran.isEmpty(), "never invokes root stop scripts or mosquitto")
             assertNoZigbeeRootReads(root)
         }
     }
@@ -244,15 +241,30 @@ class ZigbeeControllerTest {
     }
 
     @Test fun absentHardwareOnTpa10ReportsNoneAndUnknownHelperReportsUnavailable() {
-        val absent = EzspTestDaemon(probeReply = HelperEzspStatus(HelperEzspState.UNAVAILABLE))
+        val absent = EzspTestDaemon(ezspStatus = HelperEzspStatus(HelperEzspState.UNAVAILABLE))
         val ctrlAbsent = ZigbeeController(fakeProfile(ezspMode = EzspSerialMode.AUTO), FakeRootShell(), absent)
         assertEquals("none", ctrlAbsent.observe(includeRole = false).status)
         assertFalse(ctrlAbsent.present())
+        assertTrue(absent.ezspCalls.isEmpty(), "absent check is passive via EZSPSTATUS")
 
         val offline = EzspTestDaemon(ezspStatus = null)
         val ctrlOffline = ZigbeeController(fakeProfile(ezspMode = EzspSerialMode.AUTO), FakeRootShell(), offline)
         assertEquals("gateway · status unavailable", ctrlOffline.observe(includeRole = false).status)
         assertNull(ctrlOffline.running())
+    }
+
+    @Test fun explicitOffFailsClosedWhenDualCapableVendorStateIsUnreadable() {
+        val daemon = EzspTestDaemon(
+            ezspStatus = HelperEzspStatus(HelperEzspState.RUNNING, ezspVersion = 14, joined = true, role = "router"),
+            vendorState = null,
+        )
+        val controller = ZigbeeController(
+            fakeProfile(zigbeeGatewayDir = dir, ezspMode = EzspSerialMode.MODE_115200_XON),
+            FakeRootShell(),
+            daemon,
+        )
+        assertFalse(controller.disable(), "EZSPSTOP OK alone cannot prove vendor gateway/guard stopped when ZIGBEESTATE is unreadable")
+        assertEquals(listOf("EZSPSTOP"), daemon.ezspCalls)
     }
 
     @Test fun legacyDirOnlyProfileStillObservesAndContainsWithoutLaunchingVendorGateway() {
@@ -301,13 +313,30 @@ class ZigbeeControllerTest {
         assertTrue(root.ran.isEmpty())
     }
 
-    @Test fun unknownReadBackCannotProveManagedContainmentComplete() {
-        val daemon = EzspTestDaemon(vendorState = vendorState(managedZigbeeFiles, running = true))
-        val root = FakeRootShell(onRun = { daemon.vendorState = null })
-        val controller = ZigbeeController(fakeProfile(zigbeeGatewayDir = dir), root, daemon)
-        val source = AndroidZigbeeGatewayHealthSource(dir, controller, root, daemon) { null }
+    @Test fun managedContainmentUsesVerifiedZigbeeContainAndMapsPartialAndFailure() {
+        val failedDaemon = EzspTestDaemon(
+            vendorState = vendorState(managedZigbeeFiles, running = true),
+            effects = FakeDaemon(mapOf("ZIGBEECONTAIN" to "ERR")),
+        )
+        val root = FakeRootShell()
+        val controller = ZigbeeController(fakeProfile(zigbeeGatewayDir = dir), root, failedDaemon)
+        val source = AndroidZigbeeGatewayHealthSource(dir, controller, root, failedDaemon) { null }
         assertEquals(ZigbeeContainmentResult.FAILED, source.contain(ZigbeeGatewayLayout.MANAGED))
+        assertEquals(listOf("ZIGBEECONTAIN"), failedDaemon.effects.sent)
+        assertTrue(root.ran.isEmpty())
         assertNoZigbeeRootReads(root)
+
+        val partialDaemon = EzspTestDaemon(
+            vendorState = vendorState(managedZigbeeFiles, running = true),
+            effects = FakeDaemon(mapOf("ZIGBEECONTAIN" to "PARTIAL")),
+        )
+        val partialSource = AndroidZigbeeGatewayHealthSource(
+            dir,
+            ZigbeeController(fakeProfile(zigbeeGatewayDir = dir), root, partialDaemon),
+            root,
+            partialDaemon,
+        ) { null }
+        assertEquals(ZigbeeContainmentResult.PARTIAL, partialSource.contain(ZigbeeGatewayLayout.MANAGED))
     }
 
     @Test fun bootDesiredMatcherForcesCutoverWhenVendorBootStarted() {
@@ -336,20 +365,19 @@ class ZigbeeControllerTest {
         assertTrue(bothStopped(false))
     }
 
-    @Test fun transientBusyProbeIsNotPinnedInCache() {
-        val daemon = EzspTestDaemon(
-            ezspStatus = HelperEzspStatus(HelperEzspState.STOPPED, joinState = HelperEzspJoinState.IDLE),
-            probeReply = HelperEzspStatus(HelperEzspState.BUSY),
-        )
-        val controller = ZigbeeController(
-            fakeProfile(ezspMode = EzspSerialMode.AUTO),
-            FakeRootShell(),
-            daemon,
-        )
-        assertEquals("native-ezsp (busy) · stopped", controller.observe(includeRole = false).status)
-        daemon.probeReply = HelperEzspStatus(HelperEzspState.OK, mode = "115200_XON", ezspVersion = 8)
-        assertEquals("native-ezsp v8 · stopped", controller.observe(includeRole = false).status)
-        assertEquals("native-ezsp v8 · stopped", controller.observe(includeRole = false).status)
-        assertEquals(listOf("EZSPPROBE AUTO", "EZSPPROBE AUTO"), daemon.ezspCalls, "BUSY re-probes; OK caches while stopped")
+    @Test fun nativeOnlyTransientFaultsRemainPresentInBothControllerAndHealthMonitor() {
+        for (fault in listOf(HelperEzspState.RADIO_UNRESPONSIVE, HelperEzspState.ERROR, HelperEzspState.BUSY)) {
+            val daemon = EzspTestDaemon(ezspStatus = HelperEzspStatus(fault, joinState = HelperEzspJoinState.IDLE))
+            val controller = ZigbeeController(fakeProfile(ezspMode = EzspSerialMode.AUTO), FakeRootShell(), daemon)
+            val healthSource = AndroidZigbeeGatewayHealthSource(
+                dir = null,
+                controller = controller,
+                daemon = daemon,
+                ezspMode = EzspSerialMode.AUTO,
+            ) { null }
+            assertTrue(controller.present(), "controller must keep capability alive across transient $fault")
+            assertTrue(healthSource.observe().present, "health monitor must agree on capability across transient $fault")
+            assertTrue(daemon.ezspCalls.isEmpty(), "transient fault observation never invokes EZSPPROBE")
+        }
     }
 }
