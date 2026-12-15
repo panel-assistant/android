@@ -86,6 +86,51 @@ class UnknownEntityReadRefreshTest {
         assertEquals(ids, policy.confirmed(target, ids, DEBOUNCE + 11).keys)
     }
 
+    @Test fun firstVerifiedUuidKeepsTheReadThatStartedDiscovery() {
+        val policy = refresh()
+        val ids = setOf("calendar.mealie")
+        val stable = target.copy(instance = "verified")
+        policy.admit(target, target, ids, 0)
+        assertTrue(policy.start(target, target, DEBOUNCE))
+        assertTrue(policy.confirmed(stable, ids, DEBOUNCE).isEmpty())
+        policy.adopt(target, stable.instance)
+        assertTrue(policy.confirmed(stable.copy(generation = 6), ids, DEBOUNCE).isEmpty())
+        assertTrue(policy.confirmed(stable.copy(instance = "another"), ids, DEBOUNCE).isEmpty())
+        assertEquals(mapOf("calendar.mealie" to 1L), policy.confirmed(stable, ids, DEBOUNCE))
+    }
+
+    @Test fun verificationDuringDebounceKeepsTheTimerAndBothKindsOfRead() {
+        val policy = refresh()
+        val stable = target.copy(instance = "verified")
+        assertEquals(DEBOUNCE, policy.admit(target, target, setOf("calendar.first"), 0))
+        policy.adopt(target, stable.instance)
+        assertNull(policy.admit(stable, stable, setOf("calendar.second"), 1))
+        assertNull(policy.admit(target, stable, setOf("calendar.delayed"), 2))
+        assertFalse(policy.start(target, stable.copy(path = "/other"), DEBOUNCE))
+        assertTrue(policy.start(target, stable, DEBOUNCE))
+        val ids = setOf("calendar.first", "calendar.second", "calendar.delayed")
+        assertEquals(ids, policy.confirmed(stable, ids, DEBOUNCE).keys)
+    }
+
+    @Test fun discoveryUsesOneElapsedClockForSpacingRechecksAndScanOrder() {
+        var elapsed = 100L
+        val policy = UnknownEntityReadRefresh(HOUR, SPACING, DEBOUNCE, 8) { elapsed }
+        val first = setOf("calendar.first")
+        val second = setOf("calendar.second")
+        policy.admit(target, target, first)
+        elapsed += DEBOUNCE
+        assertTrue(policy.start(target, target))
+        val beforeSecond = policy.elapsedMs()
+        elapsed += 1_000
+        assertEquals(SPACING - 1_000, policy.admit(target, target, second))
+        policy.confirmed(target, emptySet(), beforeSecond)
+        elapsed += SPACING - 1_000
+        assertTrue(policy.start(target, target))
+        assertEquals(second, policy.confirmed(target, second, policy.elapsedMs()).keys)
+        elapsed = 100 + HOUR
+        assertEquals(DEBOUNCE, policy.admit(target, target, first))
+    }
+
     private companion object {
         const val HOUR = 3_600_000L
         const val SPACING = 300_000L

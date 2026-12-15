@@ -606,7 +606,7 @@ class EntityLearningManager(
         var syncWork = 0L
         try {
         val target = captureAuthenticatedTarget(requestGeneration)
-        val scanStartedAt = System.currentTimeMillis()
+        val scanStartedAt = unknownReadRefresh.elapsedMs()
         val fetched = fetchStates(target.baseUrl, target.authToken, target.route)
         val states = fetched.rows
         syncWork += states.size
@@ -955,11 +955,11 @@ class EntityLearningManager(
     private fun queueUnknownReadRefresh(read: EntityTelemetryTarget, ids: Set<String>) {
         fun current() = if (closed) null else EntityTelemetryTarget(effectGeneration.get(), instance(), dashboardPath())
         synchronized(this) {
-            val wait = unknownReadRefresh.admit(read, current(), ids, System.currentTimeMillis()) ?: return
+            val wait = unknownReadRefresh.admit(read, current(), ids) ?: return
             unknownReadRefreshJob = scope.launch {
                 delay(wait)
                 synchronized(this@EntityLearningManager) {
-                    if (unknownReadRefresh.start(read, current(), System.currentTimeMillis())) {
+                    if (unknownReadRefresh.start(read, current())) {
                         syncNow("unknown-entity-read")
                     }
                 }
@@ -1622,7 +1622,7 @@ class EntityLearningManager(
         )
     }
 
-    private fun adoptStableTarget(target: AuthenticatedTarget, uuid: String): AuthenticatedTarget {
+    private fun adoptStableTarget(target: AuthenticatedTarget, uuid: String): AuthenticatedTarget = synchronized(this) {
         if (!HaConnectionRoutes.isCurrent(config, target.route)) throw EntityLearningRouteChanged()
         check(target.generation == effectGeneration.get()) { "entity-learning target changed during discovery" }
         check(EntityFilterProtocol.origin(config.haUrl) == target.origin && dashboardPath() == target.dashboardPath) {
@@ -1633,7 +1633,12 @@ class EntityLearningManager(
         check(config.adoptDashboardEntityInstance(
             target.origin, target.dashboardPath, uuid, target.legacyKey, stableKey,
         )) { "Home Assistant identity changed during discovery" }
-        return target.copy(
+        if (target.instanceKey == target.legacyKey) {
+            unknownReadRefresh.adopt(
+                EntityTelemetryTarget(target.generation, target.legacyKey, target.dashboardPath), stableKey,
+            )
+        }
+        target.copy(
             instanceKey = config.dashboardEntityInstanceKey,
             targetKey = config.dashboardEntityTargetKey,
         )

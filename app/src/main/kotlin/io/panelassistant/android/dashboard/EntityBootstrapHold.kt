@@ -59,6 +59,7 @@ internal class UnknownEntityReadRefresh(
     private val spacingMs: Long,
     private val debounceMs: Long,
     private val capacity: Int,
+    val elapsedMs: () -> Long = android.os.SystemClock::elapsedRealtime,
 ) {
     // All calls run under the learner's mutation lock, including the handoff to syncNow.
     private val lookedFor = LinkedHashMap<String, Long>()
@@ -67,10 +68,21 @@ internal class UnknownEntityReadRefresh(
     private var scheduled = false
     private var lastSyncAt: Long? = null
 
-    fun admit(read: EntityTelemetryTarget, current: EntityTelemetryTarget?, ids: Set<String>, now: Long): Long? {
-        if (read != current) return null
-        if (target != read) {
-            target = read
+    private var adoption: Pair<EntityTelemetryTarget, EntityTelemetryTarget>? = null
+
+    // A flush or timer can still carry the URL key after the authenticated scan verified its UUID.
+    fun adopt(legacy: EntityTelemetryTarget, stableKey: String) {
+        val stable = legacy.copy(instance = stableKey)
+        adoption = legacy to stable
+        if (target == legacy) target = stable
+    }
+
+    private fun canonical(read: EntityTelemetryTarget) = adoption?.takeIf { it.first == read }?.second ?: read
+
+    fun admit(read: EntityTelemetryTarget, current: EntityTelemetryTarget?, ids: Set<String>, now: Long = elapsedMs()): Long? {
+        if (canonical(read) != current) return null
+        if (target != current) {
+            target = current
             lookedFor.clear()
             pending.clear()
             scheduled = false
@@ -93,8 +105,8 @@ internal class UnknownEntityReadRefresh(
         return maxOf(debounceMs, (lastSyncAt ?: Long.MIN_VALUE / 2) + spacingMs - now)
     }
 
-    fun start(read: EntityTelemetryTarget, current: EntityTelemetryTarget?, now: Long): Boolean {
-        if (!scheduled || read != target || read != current) return false
+    fun start(read: EntityTelemetryTarget, current: EntityTelemetryTarget?, now: Long = elapsedMs()): Boolean {
+        if (!scheduled || current != target || canonical(read) != current) return false
         scheduled = false
         lastSyncAt = now
         return true
