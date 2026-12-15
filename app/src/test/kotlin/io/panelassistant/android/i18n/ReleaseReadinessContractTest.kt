@@ -16,13 +16,8 @@ internal fun releaseReady(locale: String, key: String, translated: TargetString)
     TranslationState.MACHINE_DRAFT -> locale in AppLocale.EARLY_ACCESS_LOCALES
     TranslationState.ENGLISH_FALLBACK ->
         (locale to key) in APPROVED_PROFILES_ENGLISH_FALLBACKS ||
-            key in ZIGBEE_JOIN_RADIO_PENDING_TRANSLATION ||
             EarlyAccessReviewHold.holds(locale, key, translated)
 }
-
-/** English the Zigbee join row's radio verdict added to the Install radio card; the translation pass that reviews them removes this set. */
-private val ZIGBEE_JOIN_RADIO_PENDING_TRANSLATION =
-    listOf("not_captured", "not_answering", "refused", "on_a_network", "scanned", "quiet").map { "install.radio_join_radio.$it" }.toSet()
 
 class ReleaseReadinessContractTest {
     // Source-text reason: loads the shipped i18n catalogues as input data.
