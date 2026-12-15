@@ -190,6 +190,7 @@ static void contain_proc(const char *pid, const char *exe, const char *a0, const
     if (fd >= 0) close(fd);
 }
 static void read_log(const char *path, char *out, size_t cap) {
+    if (!out || cap == 0) return;
     out[0] = 0;
     FILE *f = fopen(path, "r");
     if (f) { size_t n = fread(out, 1, cap - 1, f); out[n] = 0; fclose(f); }
@@ -200,29 +201,46 @@ static int run_contain_script(const char *script, const char *kill_hook,
                               char *cpuset_out, size_t cpuset_cap) {
     char a[8192], b[8192], c[8192], assign[600], proc_pfx[600], cmd[12000];
     char log[600], renice_log[600], cpuset[600];
+    if (kills_out && kills_cap) kills_out[0] = 0;
+    if (renice_out && renice_cap) renice_out[0] = 0;
+    if (cpuset_out && cpuset_cap) cpuset_out[0] = 0;
     snprintf(assign, sizeof assign, "d=%s", ZIGBEE_DIR);
     snprintf(proc_pfx, sizeof proc_pfx, "%s/", ZIGBEE_PROC);
     snprintf(log, sizeof log, "%s/kills", ZIGBEE_TEST_ROOT);
     snprintf(renice_log, sizeof renice_log, "%s/renice", ZIGBEE_TEST_ROOT);
     snprintf(cpuset, sizeof cpuset, "%s/cpuset-tasks", ZIGBEE_TEST_ROOT);
     text(log, "", 0600); text(renice_log, "", 0600); text(cpuset, "", 0600);
-    int ok = replace_all(script, "d=/vendor/bin/siliconlabs_host", assign, a, sizeof a) == 1 &&
-             replace_all(a, "/proc/", proc_pfx, b, sizeof b) >= 4 &&
-             replace_all(b, "/dev/cpuset/background/tasks", cpuset, c, sizeof c) == 2;
-    CHECK(ok, "Zigbee contain rewrites fixed paths");
-    if (!ok) return -1;
-    snprintf(cmd, sizeof cmd,
+    int dir_n = replace_all(script, "d=/vendor/bin/siliconlabs_host", assign, a, sizeof a);
+    int proc_n = (dir_n == 1) ? replace_all(a, "/proc/", proc_pfx, b, sizeof b) : -1;
+    int cpuset_n = (proc_n >= 4) ? replace_all(b, "/dev/cpuset/background/tasks", cpuset, c, sizeof c) : -1;
+    if (dir_n != 1 || proc_n < 4 || cpuset_n != 2) {
+        char diag[160];
+        snprintf(diag, sizeof diag,
+                 "Zigbee contain fixture substitution failed (dir=%d want=1 proc=%d want>=4 cpuset=%d want=2)",
+                 dir_n, proc_n, cpuset_n);
+        CHECK(0, diag);
+        return -1;
+    }
+    int cmd_n = snprintf(cmd, sizeof cmd,
              "kill() { printf '%%s\\n' \"$*\" >> '%s'; sig=\"$1\"; shift; "
              "for zpid in \"$@\"; do %srm -f '%s'/\"$zpid\"/exe '%s'/\"$zpid\"/cmdline; "
              "rmdir '%s'/\"$zpid\"; done; }; "
              "renice() { printf '%%s\\n' \"$*\" >> '%s'; }; "
              "killall() { return 99; }; pkill() { return 99; }; sleep() { :; }; %s",
              log, kill_hook ? kill_hook : "", ZIGBEE_PROC, ZIGBEE_PROC, ZIGBEE_PROC, renice_log, c);
+    if (cmd_n < 0 || (size_t)cmd_n >= sizeof cmd) {
+        CHECK(0, "Zigbee contain fixture command fits buffer");
+        return -1;
+    }
     int st = system(cmd);
+    if (!WIFEXITED(st)) {
+        CHECK(0, "Zigbee contain fixture shell exited normally");
+        return -1;
+    }
     read_log(log, kills_out, kills_cap);
     if (renice_out) read_log(renice_log, renice_out, renice_cap);
     if (cpuset_out) read_log(cpuset, cpuset_out, cpuset_cap);
-    return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+    return WEXITSTATUS(st);
 }
 static void contain_layouts_ordering_and_idempotence(void) {
     char out[64], script[4096], kills[128], renice[128], cpuset[128], msg[160];
@@ -262,10 +280,13 @@ static void contain_layouts_ordering_and_idempotence(void) {
         contain_proc("105", ZIGBEE_DIR "/zgateway", "/tmp/zgateway", NULL, NULL);
         contain_proc("106", ZIGBEE_DIR "/mosquitto", ZIGBEE_DIR "/mosquitto", "-c", "/tmp/mosquitto.conf");
         int expected = cases[i].targets[0] ? 0 : 3;
+        int rc = run_contain_script(script, NULL, kills, sizeof kills, renice, sizeof renice, cpuset, sizeof cpuset);
         snprintf(msg, sizeof msg, "Zigbee %s admission returns %d", cases[i].name, expected);
-        CHECK(run_contain_script(script, NULL, kills, sizeof kills, renice, sizeof renice, cpuset, sizeof cpuset) == expected, msg);
-        snprintf(msg, sizeof msg, "Zigbee %s signals only exact allowed processes", cases[i].name);
-        CHECK(!strcmp(kills, cases[i].targets) && !renice[0] && !cpuset[0], msg);
+        CHECK(rc == expected, msg);
+        if (rc >= 0) {
+            snprintf(msg, sizeof msg, "Zigbee %s signals only exact allowed processes", cases[i].name);
+            CHECK(!strcmp(kills, cases[i].targets) && !renice[0] && !cpuset[0], msg);
+        }
     }
     // 2. Sonoff 1.5.0-3.0.0 native: SIGTERM-resistant guard_process.sh (103) is killed through
     //    SIGKILL before lower-PID zgateway (101) receives its first signal; repeat is idempotent.
@@ -273,11 +294,15 @@ static void contain_layouts_ordering_and_idempotence(void) {
     text(ZIGBEE_DIR "/zgateway", "bin", 0700); text(ZIGBEE_DIR "/guard_process.sh", "guard", 0600);
     contain_proc("101", ZIGBEE_DIR "/zgateway", ZIGBEE_DIR "/zgateway", NULL, NULL);
     contain_proc("103", "/system/bin/sh", "sh", ZIGBEE_DIR "/guard_process.sh", NULL);
-    CHECK(run_contain_script(script, "if [ \"$zpid\" = 103 ] && [ \"$sig\" = -TERM ]; then continue; fi; ",
-                             kills, sizeof kills, renice, sizeof renice, cpuset, sizeof cpuset) == 0,
-          "Zigbee guard-before-zgateway ordering exits 0");
-    CHECK(!strcmp(kills, "-TERM 103\n-KILL 103\n-TERM 101\n") && !renice[0] && !cpuset[0],
-          "Zigbee quiesce terminates guard_process.sh through SIGKILL before signalling zgateway");
+    {
+        int rc = run_contain_script(script, "if [ \"$zpid\" = 103 ] && [ \"$sig\" = -TERM ]; then continue; fi; ",
+                                    kills, sizeof kills, renice, sizeof renice, cpuset, sizeof cpuset);
+        CHECK(rc == 0, "Zigbee guard-before-zgateway ordering exits 0");
+        if (rc >= 0) {
+            CHECK(!strcmp(kills, "-TERM 103\n-KILL 103\n-TERM 101\n") && !renice[0] && !cpuset[0],
+                  "Zigbee quiesce terminates guard_process.sh through SIGKILL before signalling zgateway");
+        }
+    }
     CHECK(run_contain_script(script, NULL, kills, sizeof kills, renice, sizeof renice, cpuset, sizeof cpuset) == 0 && !kills[0],
           "Zigbee native second quiesce is idempotent");
     // 3. Guard survives SIGKILL: must NOT signal zgateway or mosquitto; demotes 101 and exits 2.
@@ -287,13 +312,17 @@ static void contain_layouts_ordering_and_idempotence(void) {
     contain_proc("101", ZIGBEE_DIR "/zgateway", ZIGBEE_DIR "/zgateway", NULL, NULL);
     contain_proc("102", ZIGBEE_DIR "/mosquitto", ZIGBEE_DIR "/mosquitto", "-c", ZIGBEE_DIR "/mosquitto.conf");
     contain_proc("103", "/system/bin/sh", "sh", ZIGBEE_DIR "/guard_process.sh", NULL);
-    CHECK(run_contain_script(script, "if [ \"$zpid\" = 103 ]; then continue; fi; ",
-                             kills, sizeof kills, renice, sizeof renice, cpuset, sizeof cpuset) == 2,
-          "Zigbee surviving guard exits 2 without signalling gateway or broker");
-    CHECK(!strcmp(kills, "-TERM 103\n-KILL 103\n"),
-          "Zigbee surviving guard never signals zgateway or mosquitto");
-    CHECK(!strcmp(renice, "19 -p 101\n") && !strcmp(cpuset, "101\n"),
-          "Zigbee surviving guard demotes live gateway via renice and cpuset");
+    {
+        int rc = run_contain_script(script, "if [ \"$zpid\" = 103 ]; then continue; fi; ",
+                                    kills, sizeof kills, renice, sizeof renice, cpuset, sizeof cpuset);
+        CHECK(rc == 2, "Zigbee surviving guard exits 2 without signalling gateway or broker");
+        if (rc >= 0) {
+            CHECK(!strcmp(kills, "-TERM 103\n-KILL 103\n"),
+                  "Zigbee surviving guard never signals zgateway or mosquitto");
+            CHECK(!strcmp(renice, "19 -p 101\n") && !strcmp(cpuset, "101\n"),
+                  "Zigbee surviving guard demotes live gateway via renice and cpuset");
+        }
+    }
     // 4. Replacement guard (107) appears as guard 103 exits: fresh scan withholds gateway/broker
     //    signals, demotes 101 via renice and cpuset, and exits 2.
     setup(); unlink(ZIGBEE_PROC "/stat");
@@ -303,7 +332,7 @@ static void contain_layouts_ordering_and_idempotence(void) {
     contain_proc("102", ZIGBEE_DIR "/mosquitto", ZIGBEE_DIR "/mosquitto", "-c", ZIGBEE_DIR "/mosquitto.conf");
     contain_proc("103", "/system/bin/sh", "sh", ZIGBEE_DIR "/guard_process.sh", NULL);
     {
-        char hook[1024];
+        char hook[2048];
         snprintf(hook, sizeof hook,
                  "if [ \"$zpid\" = 103 ]; then "
                  "mkdir -p '%s/107'; ln -s '/system/bin/sh' '%s/107/exe'; "
@@ -321,7 +350,7 @@ static void contain_layouts_ordering_and_idempotence(void) {
     contain_proc("101", ZIGBEE_DIR "/zgateway", ZIGBEE_DIR "/zgateway", NULL, NULL);
     contain_proc("103", "/system/bin/sh", "sh", ZIGBEE_DIR "/guard_process.sh", NULL);
     {
-        char hook[1024];
+        char hook[2048];
         snprintf(hook, sizeof hook,
                  "if [ \"$zpid\" = 103 ]; then "
                  "rm -f '%s/101/exe' '%s/101/cmdline'; rmdir '%s/101'; "
@@ -358,7 +387,7 @@ static void contain_layouts_ordering_and_idempotence(void) {
     text(ZIGBEE_DIR "/mosquitto", "broker", 0700);
     contain_proc("201", ZIGBEE_DIR "/zgateway", "zgateway", NULL, NULL);
     {
-        char hook[1024];
+        char hook[2048];
         snprintf(hook, sizeof hook,
                  "if [ \"$zpid\" = 201 ]; then "
                  "mkdir -p '%s/209'; ln -s '%s/zgateway' '%s/209/exe'; "
