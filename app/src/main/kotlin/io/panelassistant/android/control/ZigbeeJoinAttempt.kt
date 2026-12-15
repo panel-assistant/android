@@ -154,10 +154,11 @@ internal object ZigbeeGatewayOutput {
 
     fun read(text: String): Reading {
         val all = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
-        if (all.firstOrNull() == "#none") return Reading(ZigbeeJoinRadio.NOT_CAPTURED, emptyList())
         val windowAt = all.indexOf("#window")
-        val startUp = if (windowAt < 0) emptyList() else all.subList(0, windowAt).filter { it != "#start" }
-        val window = if (windowAt < 0) all.filter { it != "#start" } else all.subList(windowAt + 1, all.size)
+        // `#none`, or a read cut short before its markers: nothing here is this gateway's whole answer.
+        if (all.firstOrNull() != "#start" || windowAt < 0) return Reading(ZigbeeJoinRadio.NOT_CAPTURED, emptyList())
+        val startUp = all.subList(1, windowAt)
+        val window = all.subList(windowAt + 1, all.size)
         fun status(prefix: String) = window.firstNotNullOfOrNull { line ->
             STATUS.find(line)?.takeIf { it.groupValues[1].startsWith(prefix) }?.groupValues?.get(2)?.toIntOrNull(16)
         }

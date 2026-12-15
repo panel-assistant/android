@@ -179,7 +179,7 @@ class ZigbeeController(
             ?.contains(AVAILABILITY_ONLINE)
         val offsets = root.runOutputIsolatedBounded(offsetsCommand(), READ_MAX_BYTES, READ_TIMEOUT_MS)?.lines()
         val offset = offsets?.getOrNull(0)?.trim()?.toLongOrNull()
-        val outputOffset = offsets?.getOrNull(1)?.trim()?.toLongOrNull()
+        val capture = Capture.parse(offsets?.getOrNull(1))
         // Both reads block; an OFF, a stop or a newer runtime during them still cancels the search.
         if (!stillWanted()) {
             Log.i(TAG, "zigbee join: cancelled before the search (router off or app stopping)")
@@ -194,48 +194,24 @@ class ZigbeeController(
             return false
         }
         Log.i(TAG, "zigbee join: search sent reqSequence=$requestedAt gateway_started=${ready ?: "unknown"}")
-        val attempt = ZigbeeJoinAttempt(
-            requestedAt,
-            if (offset == null) ZigbeeJoinOutcome.UNOBSERVED else ZigbeeJoinOutcome.WAITING,
-            ready,
-        )
+        val attempt = ZigbeeJoinAttempt(requestedAt, ZigbeeJoinOutcome.WAITING, ready)
         if (!record(generation, attempt)) return true
-        // Without the gateway's log the answer stays unobserved, but what the radio did can still be read.
-        observeLater(
-            if (offset != null) Runnable { observe(attempt, generation, offset, outputOffset, stillWanted) }
-            else Runnable { observeRadioOnly(attempt, generation, outputOffset, stillWanted) },
-        )
+        observeLater(Runnable { observe(attempt, generation, offset, capture, stillWanted) })
         return true
-    }
-
-    /** The radio's lines for a search whose log could not be read: after the reply wait, unless ended or replaced. */
-    private fun observeRadioOnly(
-        attempt: ZigbeeJoinAttempt,
-        generation: Long,
-        outputOffset: Long?,
-        stillWanted: () -> Boolean,
-    ) {
-        val deadline = clock.nowMs() + REPLY_WAIT_MS
-        while (clock.nowMs() < deadline) {
-            if (!isNewest(generation) || !stillWanted()) return
-            clock.sleep(REPLY_POLL_MS)
-        }
-        val radio = radioDuring(outputOffset)
-        if (!record(generation, attempt.copy(radio = radio?.radio))) return
-        radio?.lines?.forEach { Log.i(TAG, "zigbee join: gateway output: $it") }
-        Log.i(TAG, "zigbee join: unobserved, gateway log unreadable radio=${radio?.radio?.wireValue ?: "-"}")
     }
 
     /**
      * Follow the gateway's log for [attempt]: its receipt and `pairing` answer within [REPLY_WAIT_MS], then
      * a joined network until the gateway's countdown ends. The gateway announces no end to a search, so a
      * countdown that runs out without a network is the search ending. An OFF or an app stop ends the look.
+     * A log unreadable at the send ([offset] null) is read as failing throughout: the answer ends unobserved,
+     * but only after the reply wait, with what the radio did.
      */
     private fun observe(
         attempt: ZigbeeJoinAttempt,
         generation: Long,
-        offset: Long,
-        outputOffset: Long?,
+        offset: Long?,
+        capture: Capture?,
         stillWanted: () -> Boolean,
     ) {
         // A newer Request join replaces this one's record; this look then ends without writing.
@@ -248,7 +224,7 @@ class ZigbeeController(
         var anyRead = false
         var lastReadOk = false
         while (isNewest(generation) && stillWanted()) {
-            val text = root.runOutputIsolatedBounded(logSince(offset), LOG_MAX_BYTES, READ_TIMEOUT_MS)
+            val text = offset?.let { root.runOutputIsolatedBounded(logSince(it), LOG_MAX_BYTES, READ_TIMEOUT_MS) }
             // The read blocks: an OFF, a stop or a newer request during it ends the look, and what it saw is dropped.
             if (!isNewest(generation) || !stillWanted()) break
             lastReadOk = text != null
@@ -278,26 +254,36 @@ class ZigbeeController(
             else -> ZigbeeJoinOutcome.NOT_RECEIVED
         }
         val received = if (anyRead) reading.received || reading.pairing != null else null
-        val radio = radioDuring(outputOffset)
+        val radio = radioDuring(capture)
         val closed = attempt.copy(
             outcome = outcome, received = received, countdown = reading.countdown, network = reading.network,
-            radio = radio?.radio,
+            radio = radio.radio,
         )
         if (!record(generation, closed)) return
-        radio?.lines?.forEach { Log.i(TAG, "zigbee join: gateway output: $it") }
+        radio.lines.forEach { Log.i(TAG, "zigbee join: gateway output: $it") }
         Log.i(TAG, "zigbee join: ${outcome.wireValue} after ${clock.nowMs() - start}ms " +
             "received=${received ?: "unknown"} countdown=${reading.countdown ?: "-"} network=${reading.network ?: "-"} " +
-            "radio=${radio?.radio?.wireValue ?: "-"}")
+            "radio=${radio.radio.wireValue}")
     }
 
     /**
-     * What the radio did since the search was sent, from the gateway's console output; null when it could not
-     * be read. No output file at the send (the gateway was started without it) is [ZigbeeJoinRadio.NOT_CAPTURED].
+     * What the radio did since the search was sent, from the console output of the gateway that was running
+     * then. No kept output at the send, a read that fails or another gateway since is [ZigbeeJoinRadio.NOT_CAPTURED].
      */
-    private fun radioDuring(outputOffset: Long?): ZigbeeGatewayOutput.Reading? {
-        val text = if (outputOffset == null) "#none"
-        else root.runOutputIsolatedBounded(outputSince(outputOffset), LOG_MAX_BYTES, READ_TIMEOUT_MS) ?: return null
-        return ZigbeeGatewayOutput.read(text)
+    private fun radioDuring(capture: Capture?): ZigbeeGatewayOutput.Reading {
+        val text = capture?.let { root.runOutputIsolatedBounded(outputSince(it), LOG_MAX_BYTES, READ_TIMEOUT_MS) }
+        return ZigbeeGatewayOutput.read(text ?: "#none")
+    }
+
+    /** The output's size at the send and the gateways writing it then (`pid,` each), as offsetsCommand prints them. */
+    internal data class Capture(val offset: Long, val gateways: String) {
+        companion object {
+            private val GATEWAYS = Regex("""(\d+,)+""")
+            fun parse(line: String?): Capture? {
+                val (size, gateways) = line?.trim()?.split(' ', limit = 2)?.takeIf { it.size == 2 } ?: return null
+                return Capture(size.toLongOrNull() ?: return null, gateways.takeIf(GATEWAYS::matches) ?: return null)
+            }
+        }
     }
 
     /**
@@ -404,14 +390,18 @@ class ZigbeeController(
             "then sh $dir/run.sh >> \$f 2>&1; else rm -rf \$d; sh $dir/run.sh >/dev/null 2>&1; fi"
 
     /**
-     * The gateway's start-up lines that show a radio that never answered, then its radio lines since [offset]
-     * (all of them when the output was cut meanwhile); `#none` unless the running gateway writes to that file.
+     * The gateway's start-up lines that show a radio that never answered, then its radio lines since the
+     * capture's offset (all of them when the output was cut meanwhile); `#none` unless the gateways writing
+     * the file are still the ones that wrote it at the send.
      */
-    internal fun outputSince(offset: Long, output: String = GATEWAY_OUTPUT, process: String = GATEWAY_PROCESS): String =
-        "f=$output; ${ours(process)} [ -n \"\$ours\" ] && [ -r \$f ] || { echo '#none'; exit 0; }; echo '#start'; " +
+    internal fun outputSince(capture: Capture, output: String = GATEWAY_OUTPUT, process: String = GATEWAY_PROCESS): String {
+        val offset = capture.offset
+        return "f=$output; ${ours(process)} [ -n \"\$ours\" ] && [ \"\$ids\" = '${capture.gateways}' ] && [ -r \$f ] || " +
+            "{ echo '#none'; exit 0; }; echo '#start'; " +
             "grep -m 3 -F '${ZigbeeGatewayOutput.DEAD}' \$f; echo '#window'; " +
             "if [ \$(wc -c < \$f) -lt $offset ]; then cat \$f; else tail -c +${offset + 1} \$f; fi | " +
             "grep -E '${ZigbeeGatewayOutput.RADIO_LINES}' | tail -n 30; true"
+    }
 
     companion object {
         private val ABSENT_OBSERVATION = ZigbeeObservation(
@@ -442,16 +432,23 @@ class ZigbeeController(
         internal const val GATEWAY_OUTPUT = "$GATEWAY_OUTPUT_DIR/$OUTPUT_NAME"
         private const val OUTPUT_MAX_BYTES = 1_048_576L
         /**
-         * The log's size, then the output's (cut first when too large), or `-` unless every running [process]
-         * writes its console output to that file: an output left from an earlier gateway proves nothing.
+         * The log's size, then the output's (cut first when too large, keeping its start-up failure lines) and
+         * the gateways writing it, or `-` unless every running [process] writes its console output to that
+         * file: an output left from an earlier gateway proves nothing.
          */
-        internal fun offsetsCommand(output: String = GATEWAY_OUTPUT, process: String = GATEWAY_PROCESS): String =
+        internal fun offsetsCommand(
+            output: String = GATEWAY_OUTPUT,
+            process: String = GATEWAY_PROCESS,
+            maxBytes: Long = OUTPUT_MAX_BYTES,
+        ): String =
             "{ wc -c < $GATEWAY_LOG; } 2>/dev/null || echo -; f=$output; ${ours(process)} " +
-                "if [ -n \"\$ours\" ]; then [ \$(wc -c < \$f) -gt $OUTPUT_MAX_BYTES ] && : > \$f; wc -c < \$f; else echo -; fi; true"
+                "if [ -n \"\$ours\" ]; then if [ \$(wc -c < \$f) -gt $maxBytes ]; then " +
+                "k=\$(grep -m 3 -F '${ZigbeeGatewayOutput.DEAD}' \$f); : > \$f; [ -n \"\$k\" ] && echo \"\$k\" >> \$f; fi; " +
+                "echo \"\$(wc -c < \$f) \$ids\"; else echo -; fi; true"
 
-        /** Sets `ours` when [process] runs and every instance writes its console output to `$f`. */
-        private fun ours(process: String) = "ours=; for p in \$(pidof $process); do " +
-            "[ \"\$(readlink /proc/\$p/fd/1)\" = \"\$f\" ] && ours=1 || { ours=; break; }; done;"
+        /** Sets `ours` when [process] runs and every instance writes its console output to `$f`, and `ids` to their pids. */
+        private fun ours(process: String) = "ours=; ids=; for p in \$(pidof $process); do " +
+            "[ \"\$(readlink /proc/\$p/fd/1)\" = \"\$f\" ] && { ours=1; ids=\"\$ids\$p,\"; } || { ours=; break; }; done;"
         private const val GATEWAY_PROCESS = "zgateway"
         /** A started gateway answered in the same second; a starting one answers when it starts, which took
          *  5 to 9 s after zgateway's launch on working radios (19 starts on two 2.8.0 gateways). */
