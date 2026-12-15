@@ -1,12 +1,11 @@
 // Zero-flash native ASHv2/EZSP Zigbee router driver for Silicon Labs EFR32 NCP radios.
 //
 // Security and hardware invariants:
-//   * Production builds open ONLY the fixed literal device node "/dev/ttyS5" with O_NOFOLLOW and
-//     verify S_ISCHR; caller bytes select an allowlisted serial mode only, never a filesystem path.
-//   * Exclusive UART ownership is enforced with TIOCEXCL and non-blocking LOCK_EX flock.
+//   * Production builds open ONLY "/dev/ttyS5" with O_NOFOLLOW, verify S_ISCHR, and require both
+//     non-blocking LOCK_EX flock and TIOCEXCL; caller bytes select an allowlisted mode only.
 //   * Strictly zero-flash: never opens GPIO sysfs, never toggles reset/bootloader pins, and never
 //     emits ezspLaunchStandaloneBootloader (0x008F).
-//   * Single-owner concurrency: one background worker thread owns the open UART fd while running;
+//   * Single-owner concurrency: one background worker thread owns the UART fd while running;
 //     status reads copy an in-memory snapshot under a short mutex without blocking on UART I/O.
 #define _GNU_SOURCE
 #include "ezsp.h"
@@ -30,39 +29,42 @@
 
 #define EZSP_DEFAULT_UART_PATH "/dev/ttyS5"
 
-// ASHv2 wire constants (Silicon Labs UG101).
+// ASHv2 wire constants (Silicon Labs UG101 §4.2). Only the six control bytes below are stuffed;
+// 0xFF is an inter-frame wake byte ignored only when idle between frames.
 #define ASH_FLAG   0x7Eu
 #define ASH_ESC    0x7Du
 #define ASH_XON    0x11u
 #define ASH_XOFF   0x13u
 #define ASH_SUBST  0x18u
 #define ASH_CANCEL 0x1Au
-#define ASH_WAKE   0xF8u
+#define ASH_WAKE   0xFFu
 
 #define ASH_CTRL_RST    0xC0u
 #define ASH_CTRL_RSTACK 0xC1u
 #define ASH_CTRL_ERROR  0xC2u
 
-#define ASH_MAX_RAW     256u
-#define ASH_MAX_STUFFED 520u
-#define ASH_MAX_RETRIES 3u
+#define ASH_MAX_RAW       256u
+#define ASH_MAX_STUFFED   520u
+#define ASH_MAX_RETRIES   3u
+#define ASH_RX_DRAIN_CAP  256u
 
-// EZSP frame IDs (Silicon Labs UG100, shared across EZSP v8..v14+).
-#define EZSP_CMD_VERSION                  0x0000u
-#define EZSP_CMD_NOP                      0x0005u
-#define EZSP_CMD_CALLBACK                 0x0006u
-#define EZSP_CMD_NETWORK_INIT             0x0017u
-#define EZSP_CMD_NETWORK_STATE            0x0018u
-#define EZSP_CB_STACK_STATUS              0x0019u
-#define EZSP_CMD_START_SCAN               0x001Au
-#define EZSP_CB_NETWORK_FOUND             0x001Bu
-#define EZSP_CB_SCAN_COMPLETE             0x001Cu
-#define EZSP_CMD_JOIN_NETWORK             0x001Fu
-#define EZSP_CMD_LEAVE_NETWORK            0x0020u
-#define EZSP_CMD_GET_EUI64                0x0026u
-#define EZSP_CMD_GET_NODE_ID              0x0027u
-#define EZSP_CMD_GET_NETWORK_PARAMETERS   0x0028u
-#define EZSP_CMD_SET_INITIAL_SECURITY     0x0068u
+// EZSP frame IDs (Silicon Labs UG100, EZSP v8..v14+).
+#define EZSP_CMD_VERSION                0x0000u
+#define EZSP_CMD_NOP                    0x0005u
+#define EZSP_CMD_CALLBACK               0x0006u
+#define EZSP_CB_NO_CALLBACKS            0x0007u
+#define EZSP_CMD_NETWORK_INIT           0x0017u
+#define EZSP_CMD_NETWORK_STATE          0x0018u
+#define EZSP_CB_STACK_STATUS            0x0019u
+#define EZSP_CMD_START_SCAN             0x001Au
+#define EZSP_CB_NETWORK_FOUND           0x001Bu
+#define EZSP_CB_SCAN_COMPLETE           0x001Cu
+#define EZSP_CMD_JOIN_NETWORK           0x001Fu
+#define EZSP_CMD_LEAVE_NETWORK          0x0020u
+#define EZSP_CMD_GET_EUI64              0x0026u
+#define EZSP_CMD_GET_NODE_ID            0x0027u
+#define EZSP_CMD_GET_NETWORK_PARAMETERS 0x0028u
+#define EZSP_CMD_SET_INITIAL_SECURITY   0x0068u
 
 #define EZSP_NODE_TYPE_UNKNOWN     0u
 #define EZSP_NODE_TYPE_COORDINATOR 1u
@@ -70,23 +72,20 @@
 #define EZSP_NODE_TYPE_END_DEVICE  3u
 #define EZSP_NODE_TYPE_SLEEPY_END  4u
 
-#define EZSP_ACTIVE_SCAN           0x01u
-#define EZSP_ALL_24GHZ_CHANNELS    0x07FFF800u // Channels 11..26
-#define EZSP_SCAN_DURATION         3u
-#define EZSP_MAX_CANDIDATES        8u
+#define EZSP_ACTIVE_SCAN        0x01u
+#define EZSP_ALL_24GHZ_CHANNELS 0x07FFF800u
+#define EZSP_SCAN_DURATION      3u
+#define EZSP_MAX_CANDIDATES     8u
 
-// Legacy 1-byte EmberStatus values (EZSP v4..v13).
-#define EMBER_SUCCESS              0x00u
-#define EMBER_INVALID_CALL         0x70u
-#define EMBER_NETWORK_UP           0x90u
-#define EMBER_NETWORK_DOWN         0x91u
-#define EMBER_NOT_JOINED           0x93u
-#define EMBER_JOIN_FAILED          0x94u
-#define EMBER_LIBRARY_NOT_PRESENT  0xB5u
+// Legacy 1-byte EmberStatus (EZSP v4..v13) and Simplicity SDK 4-byte sl_status_t (EZSP v14+).
+#define EMBER_SUCCESS             0x00u
+#define EMBER_INVALID_CALL        0x70u
+#define EMBER_NETWORK_UP          0x90u
+#define EMBER_NETWORK_DOWN        0x91u
+#define EMBER_NOT_JOINED          0x93u
+#define EMBER_LIBRARY_NOT_PRESENT 0xB5u
 
-// Simplicity SDK 4-byte sl_status_t values (EZSP v14+).
 #define SL_STATUS_OK                0x00000000u
-#define SL_STATUS_INVALID_STATE     0x00000002u
 #define SL_STATUS_NOT_SUPPORTED     0x0000000Fu
 #define SL_STATUS_NETWORK_UP        0x00000015u
 #define SL_STATUS_NETWORK_DOWN      0x00000016u
@@ -99,101 +98,71 @@
 #define EZSP_Z3_JOIN_SECURITY_BITMASK 0x0904u
 
 static const uint8_t ZIGBEE_ALLIANCE_09_KEY[16] = {
-    'Z', 'i', 'g', 'B', 'e', 'e', 'A', 'l',
-    'l', 'i', 'a', 'n', 'c', 'e', '0', '9',
+    'Z','i','g','B','e','e','A','l','l','i','a','n','c','e','0','9',
 };
 
 typedef enum {
-    EZSP_MODE_INVALID = 0,
-    EZSP_MODE_115200_XON,
-    EZSP_MODE_115200_RTS,
-    EZSP_MODE_57600_XON,
-    EZSP_MODE_AUTO,
+    EZSP_MODE_INVALID = 0, EZSP_MODE_115200_XON, EZSP_MODE_115200_RTS,
+    EZSP_MODE_57600_XON, EZSP_MODE_AUTO,
 } ezsp_mode_t;
 
 typedef enum {
-    EZSP_STATE_STOPPED = 0,
-    EZSP_STATE_STARTING,
-    EZSP_STATE_RUNNING,
-    EZSP_STATE_BUSY,
-    EZSP_STATE_UNAVAILABLE,
-    EZSP_STATE_RADIO_UNRESPONSIVE,
-    EZSP_STATE_UNSUPPORTED_NCP,
+    EZSP_STATE_STOPPED = 0, EZSP_STATE_STARTING, EZSP_STATE_RUNNING, EZSP_STATE_BUSY,
+    EZSP_STATE_UNAVAILABLE, EZSP_STATE_RADIO_UNRESPONSIVE, EZSP_STATE_UNSUPPORTED_NCP,
     EZSP_STATE_ERROR,
 } ezsp_state_t;
 
 typedef enum {
-    EZSP_JOIN_IDLE = 0,
-    EZSP_JOIN_SEARCHING,
-    EZSP_JOIN_JOINED,
-    EZSP_JOIN_NO_NETWORK,
-    EZSP_JOIN_UNSUPPORTED_NCP,
-    EZSP_JOIN_FAILED,
+    EZSP_JOIN_IDLE = 0, EZSP_JOIN_SEARCHING, EZSP_JOIN_JOINED,
+    EZSP_JOIN_NO_NETWORK, EZSP_JOIN_UNSUPPORTED_NCP, EZSP_JOIN_FAILED,
 } ezsp_join_t;
 
 typedef struct {
     ezsp_state_t state;
     ezsp_mode_t mode;
-    uint8_t protocol_version;
-    uint8_t stack_type;
-    uint16_t stack_version;
-    int has_eui64;
-    uint8_t eui64[8];
-    int joined; // -1 unknown, 0 unjoined, 1 joined
-    uint8_t node_type;
-    int has_pan;
-    uint16_t pan_id;
-    uint8_t channel;
-    int has_node;
-    uint16_t node_id;
+    uint8_t protocol_version, stack_type, node_type, channel;
+    uint16_t stack_version, pan_id, node_id;
+    int has_eui64, has_pan, has_epid, has_node, joined; // joined: -1 unknown, 0 no, 1 yes
+    uint8_t eui64[8], extended_pan_id[8];
     ezsp_join_t join_state;
-    uint64_t rx_frames;
-    uint64_t tx_frames;
-    uint64_t errors;
+    uint64_t rx_frames, tx_frames, errors;
 } ezsp_snapshot_t;
 
 typedef struct {
-    uint8_t channel;
+    uint8_t channel, extended_pan_id[8], nwk_update_id, lqi;
     uint16_t pan_id;
-    uint8_t extended_pan_id[8];
-    uint8_t nwk_update_id;
-    uint8_t lqi;
 } ezsp_candidate_t;
 
 typedef struct {
-    int fd;
-    int wake_fd;
+    int fd, wake_fd;
     ezsp_mode_t active_mode;
-    uint8_t ash_tx_seq;
-    uint8_t ash_rx_seq;
-    uint8_t ezsp_seq;
-    uint8_t protocol_version;
-    int use_legacy_header;
+    uint8_t ash_tx_seq, ash_rx_seq, ezsp_seq, protocol_version;
+    int use_legacy_header, rx_escaped, rx_discard, need_nak, callback_pending;
     uint8_t rx_buf[ASH_MAX_RAW];
     size_t rx_len;
-    int rx_escaped;
-    int rx_discard;
-    int callback_pending;
-    // Asynchronous callback observations updated while receiving frames.
-    int saw_network_up;
-    int saw_network_down;
-    int saw_scan_complete;
-    int collecting_scan;
+    int saw_network_up, saw_network_down, saw_scan_complete, scan_status_ok, collecting_scan;
     ezsp_candidate_t candidates[EZSP_MAX_CANDIDATES];
     size_t candidate_count;
-    uint64_t rx_frames;
-    uint64_t tx_frames;
-    uint64_t errors;
+    uint64_t rx_frames, tx_frames, errors;
 } ezsp_link_t;
+
+// Frame disposition returned by the single ASH receiver ash_handle_rx_frame().
+typedef enum {
+    ASH_RX_NONE = 0,       // async callback handled or ignored control frame
+    ASH_RX_ACK,            // matching ACK received
+    ASH_RX_NAK,            // NAK received -> retransmit
+    ASH_RX_RESPONSE,       // matching synchronous EZSP response copied to caller
+    ASH_RX_CALLBACK_DONE,  // EZSP_CMD_CALLBACK serviced one callback
+    ASH_RX_NO_CALLBACKS,   // EZSP_CMD_CALLBACK returned EZSP_CB_NO_CALLBACKS
+    ASH_RX_ERROR,          // ASH ERROR or transport write error on ACK/NAK
+} ash_rx_result_t;
 
 static pthread_mutex_t ezsp_op_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t ezsp_state_mu = PTHREAD_MUTEX_INITIALIZER;
 static ezsp_snapshot_t ezsp_snap = { .state = EZSP_STATE_STOPPED, .joined = -1 };
-static int ezsp_worker_active = 0;
+static int ezsp_worker_active, ezsp_want_stop, ezsp_want_join;
 static pthread_t ezsp_worker_tid;
 static int ezsp_wake_pipe[2] = { -1, -1 };
-static int ezsp_want_stop = 0;
-static int ezsp_want_join = 0;
 
 static unsigned cfg_ash_timeout_ms = 250u;
 static unsigned cfg_cmd_timeout_ms = 1000u;
@@ -238,8 +207,8 @@ static ezsp_mode_t parse_mode(const char *args) {
     return EZSP_MODE_INVALID;
 }
 
-static const char *mode_name(ezsp_mode_t mode) {
-    switch (mode) {
+static const char *mode_name(ezsp_mode_t m) {
+    switch (m) {
         case EZSP_MODE_115200_XON: return "115200_XON";
         case EZSP_MODE_115200_RTS: return "115200_RTS";
         case EZSP_MODE_57600_XON:  return "57600_XON";
@@ -248,8 +217,8 @@ static const char *mode_name(ezsp_mode_t mode) {
     }
 }
 
-static const char *state_name(ezsp_state_t state) {
-    switch (state) {
+static const char *state_name(ezsp_state_t s) {
+    switch (s) {
         case EZSP_STATE_STOPPED:            return "stopped";
         case EZSP_STATE_STARTING:           return "starting";
         case EZSP_STATE_RUNNING:            return "running";
@@ -261,8 +230,8 @@ static const char *state_name(ezsp_state_t state) {
     }
 }
 
-static const char *join_name(ezsp_join_t join) {
-    switch (join) {
+static const char *join_name(ezsp_join_t j) {
+    switch (j) {
         case EZSP_JOIN_IDLE:            return "idle";
         case EZSP_JOIN_SEARCHING:       return "searching";
         case EZSP_JOIN_JOINED:          return "joined";
@@ -283,6 +252,18 @@ static const char *role_name(uint8_t node_type, int joined) {
     }
 }
 
+static void ezsp_clear_network(ezsp_snapshot_t *snap) {
+    snap->joined = 0;
+    snap->node_type = EZSP_NODE_TYPE_UNKNOWN;
+    snap->has_pan = 0;
+    snap->pan_id = 0;
+    snap->has_epid = 0;
+    memset(snap->extended_pan_id, 0, sizeof snap->extended_pan_id);
+    snap->channel = 0;
+    snap->has_node = 0;
+    snap->node_id = 0;
+}
+
 static uint16_t ash_crc16(const uint8_t *data, size_t len) {
     uint16_t crc = 0xFFFFu;
     for (size_t i = 0; i < len; i++) {
@@ -294,8 +275,8 @@ static uint16_t ash_crc16(const uint8_t *data, size_t len) {
 }
 
 static int ash_is_reserved(uint8_t b) {
-    return b == ASH_FLAG || b == ASH_ESC || b == ASH_XON || b == ASH_XOFF ||
-           b == ASH_SUBST || b == ASH_CANCEL || b == ASH_WAKE;
+    return b == ASH_FLAG || b == ASH_ESC || b == ASH_XON ||
+           b == ASH_XOFF || b == ASH_SUBST || b == ASH_CANCEL;
 }
 
 static size_t ash_stuff_frame(const uint8_t *raw, size_t raw_len, int lead_cancel,
@@ -336,13 +317,21 @@ static void ash_randomize(uint8_t *buf, size_t len) {
     }
 }
 
-#ifdef HAPANELD_TEST
-uint16_t ezsp_test_ash_crc16(const uint8_t *data, size_t len) { return ash_crc16(data, len); }
-size_t ezsp_test_ash_stuff(const uint8_t *in, size_t in_len, uint8_t *out, size_t out_cap) {
-    return ash_stuff_frame(in, in_len, 0, out, out_cap);
+static int ezsp_should_stop(void) {
+    pthread_mutex_lock(&ezsp_state_mu);
+    int stop = ezsp_want_stop;
+    pthread_mutex_unlock(&ezsp_state_mu);
+    return stop;
 }
-void ezsp_test_ash_randomize(uint8_t *buf, size_t len) { ash_randomize(buf, len); }
-#endif
+
+static void ezsp_drain_wake_pipe(int wake_fd) {
+    if (wake_fd < 0) return;
+    uint8_t drain[64];
+    for (int i = 0; i < 4; i++) {
+        ssize_t n = read(wake_fd, drain, sizeof drain);
+        if (n <= 0) break;
+    }
+}
 
 static int write_all_bounded(int fd, const uint8_t *data, size_t len, uint64_t deadline_ms) {
     size_t sent = 0;
@@ -363,12 +352,12 @@ static int write_all_bounded(int fd, const uint8_t *data, size_t len, uint64_t d
     return 0;
 }
 
-static int ezsp_should_stop(void) {
-    int stop;
-    pthread_mutex_lock(&ezsp_state_mu);
-    stop = ezsp_want_stop;
-    pthread_mutex_unlock(&ezsp_state_mu);
-    return stop;
+static void ezsp_close_uart(int *fd) {
+    if (fd && *fd >= 0) {
+        (void)ioctl(*fd, TIOCNXCL);
+        close(*fd);
+        *fd = -1;
+    }
 }
 
 static int ezsp_configure_tty(int fd, ezsp_mode_t mode) {
@@ -376,10 +365,9 @@ static int ezsp_configure_tty(int fd, ezsp_mode_t mode) {
     if (tcgetattr(fd, &tio) != 0) return -1;
     cfmakeraw(&tio);
     tio.c_cflag |= (CLOCAL | CREAD);
-    tio.c_cflag &= ~(PARENB | CSTOPB | CSIZE);
+    tio.c_cflag &= ~(PARENB | CSTOPB | CSIZE | CRTSCTS);
     tio.c_cflag |= CS8;
     tio.c_iflag &= ~(IXON | IXOFF | IXANY);
-    tio.c_cflag &= ~CRTSCTS;
 
     speed_t baud = B115200;
     if (mode == EZSP_MODE_115200_XON) {
@@ -399,25 +387,17 @@ static int ezsp_configure_tty(int fd, ezsp_mode_t mode) {
         return -1;
     }
     if (cfsetispeed(&tio, baud) != 0 || cfsetospeed(&tio, baud) != 0) return -1;
-    tio.c_cc[VMIN]  = 0;
+    // With O_NONBLOCK, VMIN=1/VTIME=0 guarantees empty reads return EAGAIN rather than 0.
+    tio.c_cc[VMIN]  = 1;
     tio.c_cc[VTIME] = 0;
     if (tcsetattr(fd, TCSANOW, &tio) != 0) return -1;
     (void)tcflush(fd, TCIOFLUSH);
     return 0;
 }
 
-static void ezsp_close_uart(int *fd) {
-    if (fd && *fd >= 0) {
-        (void)ioctl(*fd, TIOCNXCL);
-        close(*fd);
-        *fd = -1;
-    }
-}
-
-// Returns fd >= 0 on success, -1 with *err_state set (BUSY or UNAVAILABLE) on failure.
+// Strict exclusivity: fixed node with O_NOFOLLOW, verified S_ISCHR, non-blocking flock, TIOCEXCL.
 static int ezsp_open_uart(ezsp_mode_t mode, ezsp_state_t *err_state) {
-    const char *path = ezsp_uart_path();
-    int fd = open(path, O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+    int fd = open(ezsp_uart_path(), O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) {
         *err_state = (errno == EBUSY) ? EZSP_STATE_BUSY : EZSP_STATE_UNAVAILABLE;
         return -1;
@@ -434,7 +414,7 @@ static int ezsp_open_uart(ezsp_mode_t mode, ezsp_state_t *err_state) {
         *err_state = (e == EWOULDBLOCK || e == EAGAIN || e == EBUSY) ? EZSP_STATE_BUSY : EZSP_STATE_UNAVAILABLE;
         return -1;
     }
-    if (ioctl(fd, TIOCEXCL) != 0 && errno != ENOTTY) {
+    if (ioctl(fd, TIOCEXCL) != 0) {
         int e = errno;
         close(fd);
         *err_state = (e == EBUSY) ? EZSP_STATE_BUSY : EZSP_STATE_UNAVAILABLE;
@@ -452,8 +432,7 @@ static int ash_send_raw(ezsp_link_t *link, const uint8_t *raw, size_t raw_len, i
     uint8_t wire[ASH_MAX_STUFFED];
     size_t wire_len = ash_stuff_frame(raw, raw_len, lead_cancel, wire, sizeof wire);
     if (!wire_len) return -1;
-    uint64_t deadline = monotonic_ms() + cfg_ash_timeout_ms;
-    if (write_all_bounded(link->fd, wire, wire_len, deadline) != 0) {
+    if (write_all_bounded(link->fd, wire, wire_len, monotonic_ms() + cfg_ash_timeout_ms) != 0) {
         link->errors++;
         return -1;
     }
@@ -466,32 +445,36 @@ static int ash_send_ack(ezsp_link_t *link) {
     return ash_send_raw(link, &ack, 1u, 0);
 }
 
+static int ash_send_nak(ezsp_link_t *link) {
+    uint8_t nak = (uint8_t)(0xA0u | (link->ash_rx_seq & 7u));
+    return ash_send_raw(link, &nak, 1u, 0);
+}
+
 // Feed one byte into the ASHv2 RX unstuffing/CRC state machine.
-// Returns >0 (raw frame length without CRC, stored in out_frame) when a valid frame completes,
-// 0 while accumulating or on discarded/bad-CRC frame.
+// Sets link->need_nak when a DATA frame fails CRC so the caller requests retransmission.
 static size_t ash_rx_byte(ezsp_link_t *link, uint8_t b, uint8_t *out_frame, size_t out_cap) {
-    if (b == ASH_XON || b == ASH_XOFF || b == ASH_WAKE) return 0;
+    if (b == ASH_XON || b == ASH_XOFF) return 0;
+    if (b == ASH_WAKE && link->rx_len == 0 && !link->rx_escaped && !link->rx_discard) return 0;
     if (b == ASH_CANCEL) {
-        link->rx_len = 0;
-        link->rx_escaped = 0;
-        link->rx_discard = 0;
+        link->rx_len = 0; link->rx_escaped = 0; link->rx_discard = 0;
         return 0;
     }
     if (b == ASH_SUBST) {
-        link->rx_discard = 1;
-        link->rx_escaped = 0;
+        link->rx_discard = 1; link->rx_escaped = 0;
         return 0;
     }
     if (b == ASH_FLAG) {
         size_t n = link->rx_len;
         int bad = link->rx_discard || link->rx_escaped;
-        link->rx_len = 0;
-        link->rx_escaped = 0;
-        link->rx_discard = 0;
-        if (bad || n < 3u) return 0;
+        link->rx_len = 0; link->rx_escaped = 0; link->rx_discard = 0;
+        if (bad || n < 3u) {
+            if (bad && n > 0 && (link->rx_buf[0] & 0x80u) == 0u) link->need_nak = 1;
+            return 0;
+        }
         uint16_t got_crc = (uint16_t)(((uint16_t)link->rx_buf[n - 2u] << 8) | link->rx_buf[n - 1u]);
         if (ash_crc16(link->rx_buf, n - 2u) != got_crc) {
             link->errors++;
+            if ((link->rx_buf[0] & 0x80u) == 0u) link->need_nak = 1;
             return 0;
         }
         size_t body = n - 2u;
@@ -501,28 +484,20 @@ static size_t ash_rx_byte(ezsp_link_t *link, uint8_t b, uint8_t *out_frame, size
         return body;
     }
     if (link->rx_discard) return 0;
-    if (b == ASH_ESC) {
-        link->rx_escaped = 1;
-        return 0;
-    }
-    if (link->rx_escaped) {
-        b ^= 0x20u;
-        link->rx_escaped = 0;
-    }
+    if (b == ASH_ESC) { link->rx_escaped = 1; return 0; }
+    if (link->rx_escaped) { b ^= 0x20u; link->rx_escaped = 0; }
     if (link->rx_len >= ASH_MAX_RAW) {
-        link->rx_discard = 1;
-        link->errors++;
+        link->rx_discard = 1; link->errors++;
         return 0;
     }
     link->rx_buf[link->rx_len++] = b;
     return 0;
 }
 
-// Read next valid ASH frame until deadline_ms.
-// Returns >0 frame len, 0 on timeout/stop-requested, -1 on UART I/O error/EOF.
+// Read next valid ASH frame until deadline_ms with bounded per-wake RX draining.
+// Returns >0 frame len, 0 on timeout or stop/wake interruption, -1 on UART hangup/I/O error.
 static ssize_t ash_read_frame(ezsp_link_t *link, uint8_t *out_frame, size_t out_cap,
                               uint64_t deadline_ms, int check_stop) {
-    uint8_t chunk[64];
     for (;;) {
         if (check_stop && ezsp_should_stop()) return 0;
         uint64_t now = monotonic_ms();
@@ -540,36 +515,43 @@ static ssize_t ash_read_frame(ezsp_link_t *link, uint8_t *out_frame, size_t out_
             nfds = 2;
         }
         uint64_t rem = deadline_ms - now;
-        int wait_ms = (int)(rem > 250u ? 250u : rem);
+        int wait_ms = (int)(rem > 200u ? 200u : rem);
         int pr = poll(pfds, nfds, wait_ms);
         if (pr < 0) {
             if (errno == EINTR) continue;
             return -1;
         }
         if (pr == 0) continue;
-        if (nfds == 2 && (pfds[1].revents & POLLIN) && check_stop && ezsp_should_stop()) return 0;
+        if (nfds == 2 && (pfds[1].revents & POLLIN)) {
+            // Drain wake pipe immediately so a pending join wake never spins poll().
+            ezsp_drain_wake_pipe(link->wake_fd);
+            if (check_stop && ezsp_should_stop()) return 0;
+        }
         if (pfds[0].revents & (POLLERR | POLLHUP | POLLNVAL)) return -1;
         if (pfds[0].revents & POLLIN) {
-            for (;;) {
+            for (size_t budget = 0; budget < ASH_RX_DRAIN_CAP; budget++) {
+                if (check_stop && ezsp_should_stop()) return 0;
+                if (monotonic_ms() >= deadline_ms) return 0;
                 uint8_t byte;
                 ssize_t n = read(link->fd, &byte, 1u);
                 if (n == 1) {
                     size_t flen = ash_rx_byte(link, byte, out_frame, out_cap);
+                    if (link->need_nak) {
+                        link->need_nak = 0;
+                        if (ash_send_nak(link) != 0) return -1;
+                    }
                     if (flen > 0) return (ssize_t)flen;
                     continue;
                 }
-                if (n == 0) return -1;
+                if (n == 0) break; // Healthy non-blocking empty read; POLLHUP handles hangup.
                 if (errno == EINTR) continue;
                 if (errno == EAGAIN || errno == EWOULDBLOCK) break;
                 return -1;
             }
         }
     }
-    (void)chunk;
 }
 
-// Read status value at offset according to negotiated EZSP protocol version.
-// v14+: 4-byte uint32_t LE sl_status_t; v4..v13: 1-byte uint8_t EmberStatus.
 static int ezsp_read_status(const ezsp_link_t *link, const uint8_t *payload, size_t len,
                             size_t *offset, uint32_t *out_status) {
     if (link->protocol_version >= 14u) {
@@ -586,32 +568,25 @@ static int ezsp_read_status(const ezsp_link_t *link, const uint8_t *payload, siz
     return 0;
 }
 
-static int ezsp_status_is_ok(const ezsp_link_t *link, uint32_t st) {
-    return (link->protocol_version >= 14u) ? (st == SL_STATUS_OK) : (st == EMBER_SUCCESS);
+static int ezsp_status_is_ok(const ezsp_link_t *l, uint32_t s) {
+    return (l->protocol_version >= 14u) ? (s == SL_STATUS_OK) : (s == EMBER_SUCCESS);
 }
-
-static int ezsp_status_is_network_up(const ezsp_link_t *link, uint32_t st) {
-    return (link->protocol_version >= 14u) ? (st == SL_STATUS_NETWORK_UP) : (st == EMBER_NETWORK_UP);
+static int ezsp_status_is_network_up(const ezsp_link_t *l, uint32_t s) {
+    return (l->protocol_version >= 14u) ? (s == SL_STATUS_NETWORK_UP) : (s == EMBER_NETWORK_UP);
 }
-
-static int ezsp_status_is_network_down(const ezsp_link_t *link, uint32_t st) {
-    return (link->protocol_version >= 14u) ? (st == SL_STATUS_NETWORK_DOWN) : (st == EMBER_NETWORK_DOWN);
+static int ezsp_status_is_network_down(const ezsp_link_t *l, uint32_t s) {
+    return (l->protocol_version >= 14u) ? (s == SL_STATUS_NETWORK_DOWN) : (s == EMBER_NETWORK_DOWN);
 }
-
-static int ezsp_status_is_not_joined(const ezsp_link_t *link, uint32_t st) {
-    return (link->protocol_version >= 14u) ? (st == SL_STATUS_NOT_JOINED) : (st == EMBER_NOT_JOINED);
+static int ezsp_status_is_not_joined(const ezsp_link_t *l, uint32_t s) {
+    return (l->protocol_version >= 14u) ? (s == SL_STATUS_NOT_JOINED) : (s == EMBER_NOT_JOINED);
 }
-
-static int ezsp_status_is_unsupported_router(const ezsp_link_t *link, uint32_t st) {
-    if (link->protocol_version >= 14u) {
-        return st == SL_STATUS_NOT_SUPPORTED || st == SL_STATUS_INVALID_PARAMETER;
-    }
-    return st == EMBER_INVALID_CALL || st == EMBER_LIBRARY_NOT_PRESENT;
+static int ezsp_status_is_unsupported_router(const ezsp_link_t *l, uint32_t s) {
+    if (l->protocol_version >= 14u) return s == SL_STATUS_NOT_SUPPORTED || s == SL_STATUS_INVALID_PARAMETER;
+    return s == EMBER_INVALID_CALL || s == EMBER_LIBRARY_NOT_PRESENT;
 }
 
 static void ezsp_record_candidate(ezsp_link_t *link, const ezsp_candidate_t *cand) {
     if (cand->channel < 11u || cand->channel > 26u) return;
-    // Deduplicate by (channel, pan_id, extended_pan_id), keeping the stronger LQI.
     for (size_t i = 0; i < link->candidate_count; i++) {
         ezsp_candidate_t *cur = &link->candidates[i];
         if (cur->channel == cand->channel && cur->pan_id == cand->pan_id &&
@@ -624,26 +599,21 @@ static void ezsp_record_candidate(ezsp_link_t *link, const ezsp_candidate_t *can
         link->candidates[link->candidate_count++] = *cand;
         return;
     }
-    // Replace weakest LQI if the new candidate is stronger.
     size_t worst = 0;
-    for (size_t i = 1; i < EZSP_MAX_CANDIDATES; i++) {
+    for (size_t i = 1; i < EZSP_MAX_CANDIDATES; i++)
         if (link->candidates[i].lqi < link->candidates[worst].lqi) worst = i;
-    }
     if (cand->lqi > link->candidates[worst].lqi) link->candidates[worst] = *cand;
 }
 
 static void ezsp_handle_callback(ezsp_link_t *link, uint16_t frame_id,
                                  const uint8_t *params, size_t plen) {
     if (frame_id == EZSP_CB_STACK_STATUS) {
-        size_t off = 0;
-        uint32_t st = 0;
+        size_t off = 0; uint32_t st = 0;
         if (ezsp_read_status(link, params, plen, &off, &st) == 0) {
             if (ezsp_status_is_network_up(link, st)) link->saw_network_up = 1;
             else if (ezsp_status_is_network_down(link, st)) link->saw_network_down = 1;
         }
     } else if (frame_id == EZSP_CB_NETWORK_FOUND && link->collecting_scan) {
-        // EmberZigbeeNetwork: channel(1), panId(2), extendedPanId(8), allowingJoin(1),
-        // stackProfile(1), nwkUpdateId(1) = 14 bytes, followed by lastHopLqi(1), lastHopRssi(1).
         if (plen >= 15u) {
             uint8_t allowing_join = params[11];
             if (allowing_join) {
@@ -658,6 +628,13 @@ static void ezsp_handle_callback(ezsp_link_t *link, uint16_t frame_id,
             }
         }
     } else if (frame_id == EZSP_CB_SCAN_COMPLETE) {
+        // scanCompleteHandler: channel(1) + status(1 or 4).
+        size_t off = 1u; uint32_t st = 0;
+        if (plen >= 2u && ezsp_read_status(link, params, plen, &off, &st) == 0) {
+            link->scan_status_ok = ezsp_status_is_ok(link, st);
+        } else {
+            link->scan_status_ok = 0;
+        }
         link->saw_scan_complete = 1;
     }
 }
@@ -667,26 +644,98 @@ static int ezsp_parse_frame(const ezsp_link_t *link, const uint8_t *data, size_t
                             const uint8_t **params, size_t *plen) {
     if (link->use_legacy_header) {
         if (len < 3u) return -1;
-        *seq = data[0];
-        *fc_lo = data[1];
-        *frame_id = data[2];
-        *params = data + 3u;
-        *plen = len - 3u;
+        *seq = data[0]; *fc_lo = data[1]; *frame_id = data[2];
+        *params = data + 3u; *plen = len - 3u;
         return 0;
     }
     if (len < 5u) return -1;
-    *seq = data[0];
-    *fc_lo = data[1];
+    *seq = data[0]; *fc_lo = data[1];
     *frame_id = (uint16_t)data[3] | ((uint16_t)data[4] << 8);
-    *params = data + 5u;
-    *plen = len - 5u;
+    *params = data + 5u; *plen = len - 5u;
     return 0;
 }
 
+// Single authoritative ASH frame receiver shared by synchronous transactions, async waits, and
+// the background worker loop. Owns sequence checks, duplicate ACK, out-of-sequence NAK,
+// de-randomization, callbackPending tracking, EZSP_CMD_CALLBACK responses, and async callbacks.
+static ash_rx_result_t ash_handle_rx_frame(ezsp_link_t *link, uint8_t *rx_frame, size_t flen,
+                                           int expecting_resp, uint8_t expected_ack,
+                                           uint8_t match_seq, uint16_t match_cmd_id,
+                                           int *acked_io, uint8_t *resp_out, size_t resp_cap,
+                                           size_t *resp_len_out) {
+    uint8_t rctrl = rx_frame[0];
+    if (rctrl == ASH_CTRL_ERROR) {
+        link->errors++;
+        return ASH_RX_ERROR;
+    }
+    if ((rctrl & 0xE0u) == 0x80u) {
+        if (expecting_resp && acked_io && (rctrl & 7u) == expected_ack && !*acked_io) {
+            *acked_io = 1;
+            link->ash_tx_seq = expected_ack;
+            return ASH_RX_ACK;
+        }
+        return ASH_RX_NONE;
+    }
+    if ((rctrl & 0xE0u) == 0xA0u) {
+        link->errors++;
+        return ASH_RX_NAK;
+    }
+    if ((rctrl & 0x80u) != 0x00u || flen < 2u) return ASH_RX_NONE;
+
+    uint8_t frm_num = (uint8_t)((rctrl >> 4) & 7u);
+    uint8_t re_tx   = (uint8_t)((rctrl >> 3) & 1u);
+    uint8_t ack_num = (uint8_t)(rctrl & 7u);
+    if (expecting_resp && acked_io && ack_num == expected_ack && !*acked_io) {
+        *acked_io = 1;
+        link->ash_tx_seq = expected_ack;
+    }
+    if (re_tx && frm_num == ((link->ash_rx_seq - 1u) & 7u)) {
+        return ash_send_ack(link) == 0 ? ASH_RX_NONE : ASH_RX_ERROR;
+    }
+    if (frm_num != link->ash_rx_seq) {
+        link->errors++;
+        return ash_send_nak(link) == 0 ? ASH_RX_NONE : ASH_RX_ERROR;
+    }
+    link->ash_rx_seq = (uint8_t)((link->ash_rx_seq + 1u) & 7u);
+    if (ash_send_ack(link) != 0) return ASH_RX_ERROR;
+
+    size_t pay_len = flen - 1u;
+    ash_randomize(rx_frame + 1u, pay_len);
+
+    uint8_t rseq = 0, rfc = 0;
+    uint16_t rid = 0;
+    const uint8_t *rparams = NULL;
+    size_t rplen = 0;
+    if (ezsp_parse_frame(link, rx_frame + 1u, pay_len, &rseq, &rfc, &rid, &rparams, &rplen) != 0) {
+        link->errors++;
+        return ASH_RX_NONE;
+    }
+    if (rfc & 0x04u) link->callback_pending = 1;
+
+    if (expecting_resp && (rfc & 0x80u) && rseq == match_seq) {
+        if (match_cmd_id == EZSP_CMD_CALLBACK) {
+            // UG100: response to callback (0x0006) carries either noCallbacks (0x0007) or the
+            // queued callback's own frame ID (e.g. stackStatusHandler 0x0019).
+            if (acked_io && !*acked_io) { *acked_io = 1; link->ash_tx_seq = expected_ack; }
+            if (rid == EZSP_CB_NO_CALLBACKS) return ASH_RX_NO_CALLBACKS;
+            ezsp_handle_callback(link, rid, rparams, rplen);
+            return ASH_RX_CALLBACK_DONE;
+        }
+        if (((rfc & 0x18u) == 0) && rid == match_cmd_id) {
+            if (acked_io && !*acked_io) { *acked_io = 1; link->ash_tx_seq = expected_ack; }
+            if (rplen > resp_cap) return ASH_RX_ERROR;
+            if (rplen > 0 && resp_out) memcpy(resp_out, rparams, rplen);
+            if (resp_len_out) *resp_len_out = rplen;
+            return ASH_RX_RESPONSE;
+        }
+    }
+
+    ezsp_handle_callback(link, rid, rparams, rplen);
+    return ASH_RX_NONE;
+}
+
 static int ash_reset_link(ezsp_link_t *link) {
-    link->rx_len = 0;
-    link->rx_escaped = 0;
-    link->rx_discard = 0;
+    link->rx_len = 0; link->rx_escaped = 0; link->rx_discard = 0; link->need_nak = 0;
     uint8_t rst = ASH_CTRL_RST;
     uint8_t frame[ASH_MAX_RAW];
     for (unsigned attempt = 0; attempt < 2u; attempt++) {
@@ -695,13 +744,10 @@ static int ash_reset_link(ezsp_link_t *link) {
         for (;;) {
             ssize_t n = ash_read_frame(link, frame, sizeof frame, deadline, 0);
             if (n < 0) return -1;
-            if (n == 0) break; // timeout -> retry RST once
+            if (n == 0) break;
             if (n >= 3 && frame[0] == ASH_CTRL_RSTACK && frame[1] == 0x02u) {
-                link->ash_tx_seq = 0;
-                link->ash_rx_seq = 0;
-                link->ezsp_seq = 0;
-                link->protocol_version = 4u;
-                link->use_legacy_header = 1;
+                link->ash_tx_seq = 0; link->ash_rx_seq = 0; link->ezsp_seq = 0;
+                link->protocol_version = 4u; link->use_legacy_header = 1;
                 return 0;
             }
         }
@@ -709,12 +755,12 @@ static int ash_reset_link(ezsp_link_t *link) {
     return -1;
 }
 
-// Send one EZSP command over ASH DATA and wait for its matching response while servicing
-// any interleaved asynchronous callbacks. Returns >=0 response param length, or -1 on error/timeout.
+// Send one EZSP command over ASH DATA and wait for its matching response.
+// For EZSP_CMD_CALLBACK, returns 1 if a callback was serviced, 0 on noCallbacks, -1 on error.
 static ssize_t ezsp_transact(ezsp_link_t *link, uint16_t cmd_id,
                              const uint8_t *req_params, size_t req_len,
                              uint8_t *resp_params, size_t resp_cap) {
-    // Hard guard: ezspLaunchStandaloneBootloader (0x008F) is never permitted in this zero-flash driver.
+    // Hard guard: ezspLaunchStandaloneBootloader (0x008F) is never permitted in zero-flash mode.
     if (cmd_id == 0x008Fu) return -1;
 
     uint8_t ezsp_pkt[ASH_MAX_RAW];
@@ -722,13 +768,11 @@ static ssize_t ezsp_transact(ezsp_link_t *link, uint16_t cmd_id,
     if (hdr_len + req_len > ASH_MAX_RAW - 4u) return -1;
 
     uint8_t seq = link->ezsp_seq++;
+    ezsp_pkt[0] = seq;
+    ezsp_pkt[1] = 0x00u;
     if (link->use_legacy_header) {
-        ezsp_pkt[0] = seq;
-        ezsp_pkt[1] = 0x00u;
         ezsp_pkt[2] = (uint8_t)(cmd_id & 0xFFu);
     } else {
-        ezsp_pkt[0] = seq;
-        ezsp_pkt[1] = 0x00u;
         ezsp_pkt[2] = 0x01u; // EZSP_EXTENDED_FRAME_FORMAT_VERSION
         ezsp_pkt[3] = (uint8_t)(cmd_id & 0xFFu);
         ezsp_pkt[4] = (uint8_t)(cmd_id >> 8);
@@ -736,8 +780,7 @@ static ssize_t ezsp_transact(ezsp_link_t *link, uint16_t cmd_id,
     if (req_len > 0) memcpy(ezsp_pkt + hdr_len, req_params, req_len);
     size_t ezsp_len = hdr_len + req_len;
 
-    uint8_t data_frame[ASH_MAX_RAW];
-    uint8_t rx_frame[ASH_MAX_RAW];
+    uint8_t data_frame[ASH_MAX_RAW], rx_frame[ASH_MAX_RAW];
     uint8_t expected_ack = (uint8_t)((link->ash_tx_seq + 1u) & 7u);
 
     for (unsigned attempt = 0; attempt < ASH_MAX_RETRIES; attempt++) {
@@ -750,9 +793,8 @@ static ssize_t ezsp_transact(ezsp_link_t *link, uint16_t cmd_id,
         if (ash_send_raw(link, data_frame, 1u + ezsp_len, 0) != 0) return -1;
 
         uint64_t deadline = monotonic_ms() + cfg_cmd_timeout_ms;
-        int got_nak = 0;
         int acked = 0;
-        while (!got_nak) {
+        for (;;) {
             ssize_t n = ash_read_frame(link, rx_frame, sizeof rx_frame, deadline, link->wake_fd >= 0);
             if (n < 0) return -1;
             if (n == 0) {
@@ -760,173 +802,109 @@ static ssize_t ezsp_transact(ezsp_link_t *link, uint16_t cmd_id,
                 if (acked) { link->errors++; return -1; }
                 break; // unacked timeout -> retry DATA frame
             }
-
-            uint8_t rctrl = rx_frame[0];
-            if (rctrl == ASH_CTRL_ERROR) {
-                link->errors++;
-                return -1;
-            }
-            if ((rctrl & 0xE0u) == 0x80u) {
-                // ACK frame
-                if ((rctrl & 7u) == expected_ack && !acked) {
-                    acked = 1;
-                    link->ash_tx_seq = expected_ack;
-                }
-                continue;
-            }
-            if ((rctrl & 0xE0u) == 0xA0u) {
-                // NAK frame -> retransmit
-                link->errors++;
-                got_nak = 1;
-                break;
-            }
-            if ((rctrl & 0x80u) == 0x00u && n >= 2) {
-                // DATA frame (may also piggyback ACK for our command)
-                uint8_t frm_num = (uint8_t)((rctrl >> 4) & 7u);
-                uint8_t re_tx   = (uint8_t)((rctrl >> 3) & 1u);
-                uint8_t ack_num = (uint8_t)(rctrl & 7u);
-                if (ack_num == expected_ack && !acked) {
-                    acked = 1;
-                    link->ash_tx_seq = expected_ack;
-                }
-                if (re_tx && frm_num == ((link->ash_rx_seq - 1u) & 7u)) {
-                    (void)ash_send_ack(link);
-                    continue;
-                }
-                if (frm_num != link->ash_rx_seq) {
-                    link->errors++;
-                    continue;
-                }
-                link->ash_rx_seq = (uint8_t)((link->ash_rx_seq + 1u) & 7u);
-                if (ash_send_ack(link) != 0) return -1;
-
-                size_t pay_len = (size_t)n - 1u;
-                ash_randomize(rx_frame + 1u, pay_len);
-
-                uint8_t rseq = 0, rfc = 0;
-                uint16_t rid = 0;
-                const uint8_t *rparams = NULL;
-                size_t rplen = 0;
-                if (ezsp_parse_frame(link, rx_frame + 1u, pay_len, &rseq, &rfc, &rid, &rparams, &rplen) != 0) {
-                    link->errors++;
-                    continue;
-                }
-                if (rfc & 0x04u) link->callback_pending = 1;
-                // Asynchronous callbacks carry callbackType bits [4:3] != 0 or a different frame id/seq.
-                int is_response = (rfc & 0x80u) && ((rfc & 0x18u) == 0) && rseq == seq && rid == cmd_id;
-                if (!is_response) {
-                    ezsp_handle_callback(link, rid, rparams, rplen);
-                    continue;
-                }
-                if (!acked) link->ash_tx_seq = expected_ack;
-                if (rplen > resp_cap) return -1;
-                if (rplen > 0) memcpy(resp_params, rparams, rplen);
-                return (ssize_t)rplen;
-            }
+            size_t rlen = 0;
+            ash_rx_result_t res = ash_handle_rx_frame(link, rx_frame, (size_t)n, 1, expected_ack,
+                                                      seq, cmd_id, &acked, resp_params, resp_cap, &rlen);
+            if (res == ASH_RX_RESPONSE) return (ssize_t)rlen;
+            if (res == ASH_RX_CALLBACK_DONE) return 1;
+            if (res == ASH_RX_NO_CALLBACKS) return 0;
+            if (res == ASH_RX_ERROR) return -1;
+            if (res == ASH_RX_NAK) break; // retransmit
         }
     }
     link->errors++;
     return -1;
 }
 
+static int ezsp_drain_callbacks(ezsp_link_t *link) {
+    for (int i = 0; i < 16 && link->callback_pending; i++) {
+        link->callback_pending = 0;
+        ssize_t r = ezsp_transact(link, EZSP_CMD_CALLBACK, NULL, 0u, NULL, 0u);
+        if (r < 0) return -1;
+        if (r == 0) break; // EZSP_CB_NO_CALLBACKS
+    }
+    return 0;
+}
+
 static int ezsp_negotiate_version(ezsp_link_t *link, ezsp_snapshot_t *snap) {
-    // First version query uses legacy 3-byte header per UG100 §3 (works across EZSP v4..v14+).
-    uint8_t desired = 4u;
-    uint8_t resp[16];
+    uint8_t desired = 4u, resp[16];
     ssize_t n = ezsp_transact(link, EZSP_CMD_VERSION, &desired, 1u, resp, sizeof resp);
     if (n < 4) return -1;
-    uint8_t proto = resp[0];
-    uint8_t stype = resp[1];
+    uint8_t proto = resp[0], stype = resp[1];
     uint16_t sver = (uint16_t)resp[2] | ((uint16_t)resp[3] << 8);
     if (proto < 4u || proto > 20u) return -1;
 
     link->protocol_version = proto;
     link->use_legacy_header = (proto < 8u) ? 1 : 0;
-
     if (proto != desired) {
         n = ezsp_transact(link, EZSP_CMD_VERSION, &proto, 1u, resp, sizeof resp);
         if (n < 4 || resp[0] != proto) return -1;
         stype = resp[1];
         sver = (uint16_t)resp[2] | ((uint16_t)resp[3] << 8);
     }
-
     snap->protocol_version = proto;
     snap->stack_type = stype;
     snap->stack_version = sver;
     return 0;
 }
 
-static void ezsp_query_identity_and_network(ezsp_link_t *link, ezsp_snapshot_t *snap) {
+// Query EUI-64 and active network parameters. Returns 0 on transport success, -1 on I/O failure.
+static int ezsp_query_identity_and_network(ezsp_link_t *link, ezsp_snapshot_t *snap) {
     uint8_t resp[64];
     ssize_t n = ezsp_transact(link, EZSP_CMD_GET_EUI64, NULL, 0u, resp, sizeof resp);
-    if (n >= 8) {
-        memcpy(snap->eui64, resp, 8u);
-        snap->has_eui64 = 1;
-    }
+    if (n < 8) return -1;
+    memcpy(snap->eui64, resp, 8u);
+    snap->has_eui64 = 1;
 
     n = ezsp_transact(link, EZSP_CMD_NETWORK_STATE, NULL, 0u, resp, sizeof resp);
-    if (n >= 1) {
-        uint8_t nstate = resp[0];
-        if (nstate == 2u || nstate == 3u) snap->joined = 1;
-        else if (nstate == 0u) snap->joined = 0;
-    }
+    if (n < 1) return -1;
+    uint8_t nstate = resp[0];
+    if (nstate == 2u || nstate == 3u) snap->joined = 1;
+    else if (nstate == 0u) ezsp_clear_network(snap);
 
     n = ezsp_transact(link, EZSP_CMD_GET_NETWORK_PARAMETERS, NULL, 0u, resp, sizeof resp);
-    if (n >= 1) {
-        size_t off = 0;
-        uint32_t st = 0;
-        if (ezsp_read_status(link, resp, (size_t)n, &off, &st) == 0) {
-            if (ezsp_status_is_ok(link, st) && off + 21u <= (size_t)n) {
-                uint8_t node_type = resp[off];
-                const uint8_t *params = resp + off + 1u;
-                uint16_t pan = (uint16_t)params[8] | ((uint16_t)params[9] << 8);
-                uint8_t ch = params[11];
-                snap->node_type = node_type;
-                if (node_type != EZSP_NODE_TYPE_UNKNOWN && pan != 0xFFFFu && ch >= 11u && ch <= 26u) {
-                    snap->joined = 1;
-                    snap->has_pan = 1;
-                    snap->pan_id = pan;
-                    snap->channel = ch;
-                } else {
-                    snap->joined = 0;
-                    snap->has_pan = 0;
-                    snap->pan_id = 0;
-                    snap->channel = 0;
-                }
-            } else if (ezsp_status_is_not_joined(link, st)) {
-                snap->joined = 0;
-                snap->node_type = EZSP_NODE_TYPE_UNKNOWN;
-                snap->has_pan = 0;
-                snap->channel = 0;
-            }
+    if (n < 1) return -1;
+    size_t off = 0; uint32_t st = 0;
+    if (ezsp_read_status(link, resp, (size_t)n, &off, &st) != 0) return -1;
+
+    if (ezsp_status_is_ok(link, st) && off + 21u <= (size_t)n) {
+        uint8_t node_type = resp[off];
+        const uint8_t *params = resp + off + 1u;
+        uint16_t pan = (uint16_t)params[8] | ((uint16_t)params[9] << 8);
+        uint8_t ch = params[11];
+        if (node_type != EZSP_NODE_TYPE_UNKNOWN && pan != 0xFFFFu && ch >= 11u && ch <= 26u) {
+            snap->joined = 1;
+            snap->node_type = node_type;
+            snap->has_pan = 1;
+            snap->pan_id = pan;
+            snap->has_epid = 1;
+            memcpy(snap->extended_pan_id, params, 8u);
+            snap->channel = ch;
+        } else {
+            ezsp_clear_network(snap);
         }
+    } else if (ezsp_status_is_not_joined(link, st)) {
+        ezsp_clear_network(snap);
     }
 
     if (snap->joined == 1) {
         n = ezsp_transact(link, EZSP_CMD_GET_NODE_ID, NULL, 0u, resp, sizeof resp);
-        if (n >= 2) {
-            uint16_t nid = (uint16_t)resp[0] | ((uint16_t)resp[1] << 8);
-            if (nid != 0xFFFEu && nid != 0xFFFFu) {
-                snap->has_node = 1;
-                snap->node_id = nid;
-            }
+        if (n < 2) return -1;
+        uint16_t nid = (uint16_t)resp[0] | ((uint16_t)resp[1] << 8);
+        if (nid != 0xFFFEu && nid != 0xFFFFu) {
+            snap->has_node = 1;
+            snap->node_id = nid;
+        } else {
+            snap->has_node = 0;
+            snap->node_id = 0;
         }
     } else {
         snap->has_node = 0;
         snap->node_id = 0;
     }
+    return 0;
 }
 
-static void ezsp_drain_callbacks(ezsp_link_t *link) {
-    uint8_t resp[64];
-    for (int i = 0; i < 8 && link->callback_pending; i++) {
-        link->callback_pending = 0;
-        if (ezsp_transact(link, EZSP_CMD_CALLBACK, NULL, 0u, resp, sizeof resp) < 0) break;
-    }
-}
-
-// Open UART and run ASH RST + EZSP version negotiation for either a single mode or AUTO.
-// Returns 0 on success (link->fd open and negotiated), -1 on failure (*err_state populated).
 static int ezsp_connect_link(ezsp_mode_t req_mode, ezsp_link_t *link,
                              ezsp_snapshot_t *snap, ezsp_state_t *err_state) {
     static const ezsp_mode_t auto_order[] = {
@@ -945,7 +923,6 @@ static int ezsp_connect_link(ezsp_mode_t req_mode, ezsp_link_t *link,
         ezsp_state_t open_err = EZSP_STATE_UNAVAILABLE;
         int fd = ezsp_open_uart(modes[i], &open_err);
         if (fd < 0) {
-            // Do not loop across baud rates when the device cannot be opened or is busy.
             *err_state = open_err;
             return -1;
         }
@@ -970,57 +947,43 @@ static int ezsp_wait_async(ezsp_link_t *link, const int *flag, uint64_t deadline
     uint8_t rx_frame[ASH_MAX_RAW];
     while (!*flag) {
         if (ezsp_should_stop()) return -1;
+        if (link->callback_pending) {
+            if (ezsp_drain_callbacks(link) != 0) return -1;
+            if (*flag) break;
+        }
         uint64_t now = monotonic_ms();
         if (now >= deadline_ms) return -1;
         ssize_t n = ash_read_frame(link, rx_frame, sizeof rx_frame, deadline_ms, 1);
-        if (n < 0) return -1;
-        if (n == 0) return -1;
-
-        uint8_t rctrl = rx_frame[0];
-        if (rctrl == ASH_CTRL_ERROR) { link->errors++; return -1; }
-        if ((rctrl & 0x80u) == 0x00u && n >= 2) {
-            uint8_t frm_num = (uint8_t)((rctrl >> 4) & 7u);
-            uint8_t re_tx   = (uint8_t)((rctrl >> 3) & 1u);
-            if (re_tx && frm_num == ((link->ash_rx_seq - 1u) & 7u)) {
-                (void)ash_send_ack(link);
-                continue;
-            }
-            if (frm_num != link->ash_rx_seq) { link->errors++; continue; }
-            link->ash_rx_seq = (uint8_t)((link->ash_rx_seq + 1u) & 7u);
-            if (ash_send_ack(link) != 0) return -1;
-            size_t pay_len = (size_t)n - 1u;
-            ash_randomize(rx_frame + 1u, pay_len);
-            uint8_t rseq = 0, rfc = 0;
-            uint16_t rid = 0;
-            const uint8_t *rparams = NULL;
-            size_t rplen = 0;
-            if (ezsp_parse_frame(link, rx_frame + 1u, pay_len, &rseq, &rfc, &rid, &rparams, &rplen) == 0) {
-                ezsp_handle_callback(link, rid, rparams, rplen);
-            }
-        }
+        if (n <= 0) return -1;
+        if (ash_handle_rx_frame(link, rx_frame, (size_t)n, 0, 0, 0, 0, NULL, NULL, 0, NULL) == ASH_RX_ERROR)
+            return -1;
     }
     return 0;
 }
 
-static void ezsp_run_join(ezsp_link_t *link, ezsp_snapshot_t *snap) {
+// Execute Zigbee 3.0 EMBER_ROUTER join on the worker thread.
+// Sets snap->state = EZSP_STATE_UNSUPPORTED_NCP when stock NCP refuses router mode so the
+// worker stops and releases /dev/ttyS5 immediately.
+static int ezsp_run_join(ezsp_link_t *link, ezsp_snapshot_t *snap) {
     uint8_t resp[64];
     snap->join_state = EZSP_JOIN_SEARCHING;
     ezsp_publish_snapshot(snap);
 
-    // 1. Leave any existing or stale network first.
+    // 1. Leave any existing or stale network and clear old network parameters immediately.
     ssize_t n = ezsp_transact(link, EZSP_CMD_NETWORK_STATE, NULL, 0u, resp, sizeof resp);
-    if (n >= 1 && resp[0] != 0u) {
+    if (n < 1) { snap->join_state = EZSP_JOIN_FAILED; return -1; }
+    if (resp[0] != 0u) {
         link->saw_network_down = 0;
         n = ezsp_transact(link, EZSP_CMD_LEAVE_NETWORK, NULL, 0u, resp, sizeof resp);
-        if (n >= 1) {
-            uint32_t st = 0;
-            size_t off = 0;
-            if (ezsp_read_status(link, resp, (size_t)n, &off, &st) == 0 && ezsp_status_is_ok(link, st)) {
-                (void)ezsp_wait_async(link, &link->saw_network_down, monotonic_ms() + cfg_cmd_timeout_ms);
-            }
+        if (n < 1) { snap->join_state = EZSP_JOIN_FAILED; return -1; }
+        size_t off = 0; uint32_t st = 0;
+        if (ezsp_read_status(link, resp, (size_t)n, &off, &st) == 0 && ezsp_status_is_ok(link, st)) {
+            ezsp_clear_network(snap);
+            ezsp_publish_snapshot(snap);
+            (void)ezsp_wait_async(link, &link->saw_network_down, monotonic_ms() + cfg_cmd_timeout_ms);
         }
     }
-    if (ezsp_should_stop()) return;
+    if (ezsp_should_stop()) return 0;
 
     // 2. Configure standard Zigbee 3.0 Trust Center Link Key ("ZigBeeAlliance09").
     uint8_t sec[43];
@@ -1029,64 +992,57 @@ static void ezsp_run_join(ezsp_link_t *link, ezsp_snapshot_t *snap) {
     sec[1] = (uint8_t)(EZSP_Z3_JOIN_SECURITY_BITMASK >> 8);
     memcpy(sec + 2, ZIGBEE_ALLIANCE_09_KEY, 16u);
     n = ezsp_transact(link, EZSP_CMD_SET_INITIAL_SECURITY, sec, sizeof sec, resp, sizeof resp);
-    if (n < 1) {
-        snap->join_state = EZSP_JOIN_FAILED;
-        return;
-    }
+    if (n < 1) { snap->join_state = EZSP_JOIN_FAILED; return -1; }
     {
-        uint32_t st = 0;
-        size_t off = 0;
+        size_t off = 0; uint32_t st = 0;
         if (ezsp_read_status(link, resp, (size_t)n, &off, &st) != 0) {
             snap->join_state = EZSP_JOIN_FAILED;
-            return;
+            return 0;
         }
         if (ezsp_status_is_unsupported_router(link, st)) {
+            ezsp_clear_network(snap);
             snap->join_state = EZSP_JOIN_UNSUPPORTED_NCP;
-            return;
+            snap->state = EZSP_STATE_UNSUPPORTED_NCP;
+            return 0;
         }
-        if (!ezsp_status_is_ok(link, st)) {
-            snap->join_state = EZSP_JOIN_FAILED;
-            return;
-        }
+        if (!ezsp_status_is_ok(link, st)) { snap->join_state = EZSP_JOIN_FAILED; return 0; }
     }
 
-    // 3. Active scan across channels 11..26 for networks with permit-join open.
+    // 3. Active scan across 2.4 GHz channels 11..26. Require clean scanCompleteHandler(OK).
     link->collecting_scan = 1;
     link->saw_scan_complete = 0;
+    link->scan_status_ok = 0;
     link->candidate_count = 0;
-    uint8_t scan_req[6];
-    scan_req[0] = EZSP_ACTIVE_SCAN;
-    scan_req[1] = (uint8_t)(EZSP_ALL_24GHZ_CHANNELS & 0xFFu);
-    scan_req[2] = (uint8_t)((EZSP_ALL_24GHZ_CHANNELS >> 8) & 0xFFu);
-    scan_req[3] = (uint8_t)((EZSP_ALL_24GHZ_CHANNELS >> 16) & 0xFFu);
-    scan_req[4] = (uint8_t)((EZSP_ALL_24GHZ_CHANNELS >> 24) & 0xFFu);
-    scan_req[5] = EZSP_SCAN_DURATION;
-
+    uint8_t scan_req[6] = {
+        EZSP_ACTIVE_SCAN,
+        (uint8_t)(EZSP_ALL_24GHZ_CHANNELS & 0xFFu),
+        (uint8_t)((EZSP_ALL_24GHZ_CHANNELS >> 8) & 0xFFu),
+        (uint8_t)((EZSP_ALL_24GHZ_CHANNELS >> 16) & 0xFFu),
+        (uint8_t)((EZSP_ALL_24GHZ_CHANNELS >> 24) & 0xFFu),
+        EZSP_SCAN_DURATION,
+    };
     n = ezsp_transact(link, EZSP_CMD_START_SCAN, scan_req, sizeof scan_req, resp, sizeof resp);
-    if (n < 1) {
-        link->collecting_scan = 0;
-        snap->join_state = EZSP_JOIN_FAILED;
-        return;
-    }
+    if (n < 1) { link->collecting_scan = 0; snap->join_state = EZSP_JOIN_FAILED; return -1; }
     {
-        uint32_t st = 0;
-        size_t off = 0;
+        size_t off = 0; uint32_t st = 0;
         if (ezsp_read_status(link, resp, (size_t)n, &off, &st) != 0 || !ezsp_status_is_ok(link, st)) {
             link->collecting_scan = 0;
             snap->join_state = EZSP_JOIN_FAILED;
-            return;
+            return 0;
         }
     }
-    (void)ezsp_wait_async(link, &link->saw_scan_complete, monotonic_ms() + cfg_join_timeout_ms);
+    int scan_waited = ezsp_wait_async(link, &link->saw_scan_complete, monotonic_ms() + cfg_join_timeout_ms);
     link->collecting_scan = 0;
-    if (ezsp_should_stop()) return;
-
+    if (ezsp_should_stop()) return 0;
+    if (scan_waited != 0 || !link->scan_status_ok) {
+        snap->join_state = EZSP_JOIN_FAILED;
+        return 0;
+    }
     if (link->candidate_count == 0) {
         snap->join_state = EZSP_JOIN_NO_NETWORK;
-        return;
+        return 0;
     }
 
-    // Sort candidates by descending LQI (small fixed array <= 8).
     for (size_t i = 0; i < link->candidate_count; i++) {
         for (size_t j = i + 1; j < link->candidate_count; j++) {
             if (link->candidates[j].lqi > link->candidates[i].lqi) {
@@ -1097,9 +1053,9 @@ static void ezsp_run_join(ezsp_link_t *link, ezsp_snapshot_t *snap) {
         }
     }
 
-    // 4. Attempt EMBER_ROUTER join on open candidate networks.
+    // 4. Attempt EMBER_ROUTER join on open candidates (best LQI first).
     for (size_t i = 0; i < link->candidate_count; i++) {
-        if (ezsp_should_stop()) return;
+        if (ezsp_should_stop()) return 0;
         const ezsp_candidate_t *c = &link->candidates[i];
         uint8_t jreq[21];
         memset(jreq, 0, sizeof jreq);
@@ -1107,11 +1063,8 @@ static void ezsp_run_join(ezsp_link_t *link, ezsp_snapshot_t *snap) {
         memcpy(jreq + 1, c->extended_pan_id, 8u);
         jreq[9]  = (uint8_t)(c->pan_id & 0xFFu);
         jreq[10] = (uint8_t)(c->pan_id >> 8);
-        jreq[11] = 8u; // radioTxPower = +8 dBm
+        jreq[11] = 8u;
         jreq[12] = c->channel;
-        jreq[13] = 0u; // EMBER_USE_MAC_ASSOCIATION
-        jreq[14] = 0u; // nwkManagerId lo
-        jreq[15] = 0u; // nwkManagerId hi
         jreq[16] = c->nwk_update_id;
         jreq[17] = (uint8_t)(EZSP_ALL_24GHZ_CHANNELS & 0xFFu);
         jreq[18] = (uint8_t)((EZSP_ALL_24GHZ_CHANNELS >> 8) & 0xFFu);
@@ -1120,29 +1073,31 @@ static void ezsp_run_join(ezsp_link_t *link, ezsp_snapshot_t *snap) {
 
         link->saw_network_up = 0;
         n = ezsp_transact(link, EZSP_CMD_JOIN_NETWORK, jreq, sizeof jreq, resp, sizeof resp);
-        if (n < 1) continue;
-        uint32_t st = 0;
-        size_t off = 0;
+        if (n < 1) { snap->join_state = EZSP_JOIN_FAILED; return -1; }
+        size_t off = 0; uint32_t st = 0;
         if (ezsp_read_status(link, resp, (size_t)n, &off, &st) != 0) continue;
         if (ezsp_status_is_unsupported_router(link, st)) {
+            ezsp_clear_network(snap);
             snap->join_state = EZSP_JOIN_UNSUPPORTED_NCP;
-            return;
+            snap->state = EZSP_STATE_UNSUPPORTED_NCP;
+            return 0;
         }
         if (!ezsp_status_is_ok(link, st)) continue;
 
         if (ezsp_wait_async(link, &link->saw_network_up, monotonic_ms() + cfg_join_timeout_ms) == 0) {
-            ezsp_query_identity_and_network(link, snap);
+            if (ezsp_query_identity_and_network(link, snap) != 0) {
+                snap->join_state = EZSP_JOIN_FAILED;
+                return -1;
+            }
             snap->join_state = (snap->joined == 1) ? EZSP_JOIN_JOINED : EZSP_JOIN_FAILED;
-            return;
+            return 0;
         }
     }
     snap->join_state = EZSP_JOIN_FAILED;
+    return 0;
 }
 
-typedef struct {
-    ezsp_link_t link;
-    ezsp_snapshot_t snap;
-} ezsp_worker_arg_t;
+typedef struct { ezsp_link_t link; ezsp_snapshot_t snap; } ezsp_worker_arg_t;
 
 static void *ezsp_worker_main(void *raw_arg) {
     ezsp_worker_arg_t *arg = (ezsp_worker_arg_t *)raw_arg;
@@ -1150,39 +1105,51 @@ static void *ezsp_worker_main(void *raw_arg) {
     ezsp_snapshot_t snap = arg->snap;
     free(arg);
 
-    unsigned consecutive_keepalive_failures = 0;
-    uint8_t rx_frame[ASH_MAX_RAW];
-    uint8_t resp[64];
+    unsigned keepalive_failures = 0;
+    uint8_t rx_frame[ASH_MAX_RAW], resp[64];
 
     for (;;) {
         int do_stop = 0, do_join = 0;
         pthread_mutex_lock(&ezsp_state_mu);
         do_stop = ezsp_want_stop;
-        if (!do_stop && ezsp_want_join) {
-            do_join = 1;
-            ezsp_want_join = 0;
-        }
+        if (!do_stop && ezsp_want_join) { do_join = 1; ezsp_want_join = 0; }
         snap.rx_frames = link.rx_frames;
         snap.tx_frames = link.tx_frames;
         snap.errors = link.errors;
         ezsp_snap = snap;
         pthread_mutex_unlock(&ezsp_state_mu);
 
-        if (do_stop) break;
+        if (do_stop || snap.state != EZSP_STATE_RUNNING) break;
         if (do_join) {
-            ezsp_run_join(&link, &snap);
-            consecutive_keepalive_failures = 0;
+            if (ezsp_run_join(&link, &snap) != 0) {
+                snap.state = EZSP_STATE_RADIO_UNRESPONSIVE;
+                snap.joined = -1;
+                break;
+            }
+            if (snap.state != EZSP_STATE_RUNNING) break;
+            keepalive_failures = 0;
+            continue;
+        }
+        if (link.callback_pending) {
+            link.saw_network_up = 0; link.saw_network_down = 0;
+            if (ezsp_drain_callbacks(&link) != 0) {
+                snap.state = EZSP_STATE_RADIO_UNRESPONSIVE;
+                snap.joined = -1;
+                break;
+            }
+            if ((link.saw_network_up || link.saw_network_down) &&
+                ezsp_query_identity_and_network(&link, &snap) != 0) {
+                snap.state = EZSP_STATE_RADIO_UNRESPONSIVE;
+                snap.joined = -1;
+                break;
+            }
             continue;
         }
 
-        struct pollfd pfds[2];
-        pfds[0].fd = link.fd;
-        pfds[0].events = POLLIN;
-        pfds[0].revents = 0;
-        pfds[1].fd = link.wake_fd;
-        pfds[1].events = POLLIN;
-        pfds[1].revents = 0;
-
+        struct pollfd pfds[2] = {
+            { .fd = link.fd,      .events = POLLIN },
+            { .fd = link.wake_fd, .events = POLLIN },
+        };
         int wait_ms = (int)(cfg_keepalive_ms > (unsigned)INT_MAX ? (unsigned)INT_MAX : cfg_keepalive_ms);
         int pr = poll(pfds, 2, wait_ms);
         if (pr < 0) {
@@ -1191,8 +1158,7 @@ static void *ezsp_worker_main(void *raw_arg) {
             break;
         }
         if (pfds[1].revents & POLLIN) {
-            uint8_t drain[32];
-            while (read(link.wake_fd, drain, sizeof drain) > 0) {}
+            ezsp_drain_wake_pipe(link.wake_fd);
             continue;
         }
         if (pfds[0].revents & (POLLERR | POLLHUP | POLLNVAL)) {
@@ -1202,43 +1168,31 @@ static void *ezsp_worker_main(void *raw_arg) {
         }
         if (pfds[0].revents & POLLIN) {
             int io_err = 0;
-            for (;;) {
+            for (size_t budget = 0; budget < ASH_RX_DRAIN_CAP; budget++) {
+                if (ezsp_should_stop()) break;
                 uint8_t byte;
                 ssize_t n = read(link.fd, &byte, 1u);
                 if (n == 1) {
                     size_t flen = ash_rx_byte(&link, byte, rx_frame, sizeof rx_frame);
+                    if (link.need_nak) {
+                        link.need_nak = 0;
+                        if (ash_send_nak(&link) != 0) { io_err = 1; break; }
+                    }
                     if (flen > 0) {
-                        uint8_t rctrl = rx_frame[0];
-                        if (rctrl == ASH_CTRL_ERROR) {
-                            link.errors++;
-                        } else if ((rctrl & 0x80u) == 0x00u && flen >= 2u) {
-                            uint8_t frm_num = (uint8_t)((rctrl >> 4) & 7u);
-                            uint8_t re_tx   = (uint8_t)((rctrl >> 3) & 1u);
-                            if (re_tx && frm_num == ((link.ash_rx_seq - 1u) & 7u)) {
-                                (void)ash_send_ack(&link);
-                            } else if (frm_num == link.ash_rx_seq) {
-                                link.ash_rx_seq = (uint8_t)((link.ash_rx_seq + 1u) & 7u);
-                                if (ash_send_ack(&link) != 0) { io_err = 1; break; }
-                                size_t pay_len = flen - 1u;
-                                ash_randomize(rx_frame + 1u, pay_len);
-                                uint8_t rseq = 0, rfc = 0;
-                                uint16_t rid = 0;
-                                const uint8_t *rparams = NULL;
-                                size_t rplen = 0;
-                                if (ezsp_parse_frame(&link, rx_frame + 1u, pay_len, &rseq, &rfc, &rid, &rparams, &rplen) == 0) {
-                                    link.saw_network_up = 0;
-                                    link.saw_network_down = 0;
-                                    ezsp_handle_callback(&link, rid, rparams, rplen);
-                                    if (link.saw_network_up || link.saw_network_down) {
-                                        ezsp_query_identity_and_network(&link, &snap);
-                                    }
-                                }
-                            }
+                        link.saw_network_up = 0; link.saw_network_down = 0;
+                        if (ash_handle_rx_frame(&link, rx_frame, flen, 0, 0, 0, 0, NULL, NULL, 0, NULL) == ASH_RX_ERROR) {
+                            io_err = 1;
+                            break;
+                        }
+                        if ((link.saw_network_up || link.saw_network_down) &&
+                            ezsp_query_identity_and_network(&link, &snap) != 0) {
+                            io_err = 1;
+                            break;
                         }
                     }
                     continue;
                 }
-                if (n == 0) { io_err = 1; break; }
+                if (n == 0) break;
                 if (errno == EINTR) continue;
                 if (errno == EAGAIN || errno == EWOULDBLOCK) break;
                 io_err = 1;
@@ -1254,11 +1208,9 @@ static void *ezsp_worker_main(void *raw_arg) {
 
         // Keepalive tick: send EZSP NOP and drain any pending callbacks.
         if (ezsp_transact(&link, EZSP_CMD_NOP, NULL, 0u, resp, sizeof resp) >= 0) {
-            consecutive_keepalive_failures = 0;
-            ezsp_drain_callbacks(&link);
+            keepalive_failures = 0;
         } else {
-            consecutive_keepalive_failures++;
-            if (consecutive_keepalive_failures >= 3u) {
+            if (++keepalive_failures >= 3u) {
                 snap.state = EZSP_STATE_RADIO_UNRESPONSIVE;
                 snap.joined = -1;
                 break;
@@ -1312,22 +1264,17 @@ void ezsp_shutdown(void) {
     pthread_mutex_unlock(&ezsp_op_mu);
 }
 
-static void format_eui64(const ezsp_snapshot_t *snap, char out[17]) {
-    if (!snap->has_eui64) { strcpy(out, "-"); return; }
-    // Display big-endian canonical IEEE order (MSB byte 7 down to byte 0).
-    for (int i = 0; i < 8; i++) {
-        snprintf(out + i * 2, 3u, "%02x", snap->eui64[7 - i]);
-    }
+static void format_hex8_be(int present, const uint8_t bytes[8], char out[17]) {
+    if (!present) { strcpy(out, "-"); return; }
+    for (int i = 0; i < 8; i++) snprintf(out + i * 2, 3u, "%02x", bytes[7 - i]);
 }
 
 static void format_snapshot(const char *verb, const ezsp_snapshot_t *snap,
                             const char *override_state, int include_counters,
                             char *out, size_t cap) {
-    char eui[17];
-    char stack_str[16];
-    char pan_str[12];
-    char node_str[12];
-    format_eui64(snap, eui);
+    char eui[17], epan[17], stack_str[16], pan_str[12], node_str[12];
+    format_hex8_be(snap->has_eui64, snap->eui64, eui);
+    format_hex8_be(snap->has_epid, snap->extended_pan_id, epan);
     if (snap->protocol_version) snprintf(stack_str, sizeof stack_str, "%04x", snap->stack_version);
     else strcpy(stack_str, "-");
     if (snap->has_pan) snprintf(pan_str, sizeof pan_str, "0x%04x", snap->pan_id);
@@ -1340,19 +1287,19 @@ static void format_snapshot(const char *verb, const ezsp_snapshot_t *snap,
     if (include_counters) {
         snprintf(out, cap,
                  "%s state=%s mode=%s ezsp=%u stack=%s eui64=%s joined=%s role=%s "
-                 "pan=%s channel=%u node=%s join=%s rx=%llu tx=%llu errors=%llu\n",
+                 "pan=%s epan=%s channel=%u node=%s join=%s rx=%llu tx=%llu errors=%llu\n",
                  verb, st, mode_name(snap->mode), (unsigned)snap->protocol_version,
                  stack_str, eui, joined_str, role_name(snap->node_type, snap->joined),
-                 pan_str, (unsigned)snap->channel, node_str, join_name(snap->join_state),
+                 pan_str, epan, (unsigned)snap->channel, node_str, join_name(snap->join_state),
                  (unsigned long long)snap->rx_frames, (unsigned long long)snap->tx_frames,
                  (unsigned long long)snap->errors);
     } else {
         snprintf(out, cap,
                  "%s state=%s mode=%s ezsp=%u stack=%s eui64=%s joined=%s role=%s "
-                 "pan=%s channel=%u node=%s\n",
+                 "pan=%s epan=%s channel=%u node=%s\n",
                  verb, st, mode_name(snap->mode), (unsigned)snap->protocol_version,
                  stack_str, eui, joined_str, role_name(snap->node_type, snap->joined),
-                 pan_str, (unsigned)snap->channel, node_str);
+                 pan_str, epan, (unsigned)snap->channel, node_str);
     }
 }
 
@@ -1362,12 +1309,10 @@ void cmd_ezspprobe(conn_ctx *ctx, const char *args) {
 
     char out[512];
     pthread_mutex_lock(&ezsp_op_mu);
-    // If our worker already owns the UART, return its live snapshot without touching the port.
     pthread_mutex_lock(&ezsp_state_mu);
     ezsp_snapshot_t cur = ezsp_snap;
     int running = ezsp_worker_active && cur.state == EZSP_STATE_RUNNING;
     pthread_mutex_unlock(&ezsp_state_mu);
-
     if (running) {
         format_snapshot("EZSPPROBE", &cur, "ok", 0, out, sizeof out);
         pthread_mutex_unlock(&ezsp_op_mu);
@@ -1387,11 +1332,17 @@ void cmd_ezspprobe(conn_ctx *ctx, const char *args) {
         reply(ctx->fd, out);
         return;
     }
-    ezsp_query_identity_and_network(&link, &snap);
+    int qok = ezsp_query_identity_and_network(&link, &snap);
     ezsp_close_uart(&link.fd);
     pthread_mutex_unlock(&ezsp_op_mu);
 
-    format_snapshot("EZSPPROBE", &snap, "ok", 0, out, sizeof out);
+    if (qok != 0) {
+        snap.state = EZSP_STATE_RADIO_UNRESPONSIVE;
+        snap.joined = -1;
+        format_snapshot("EZSPPROBE", &snap, NULL, 0, out, sizeof out);
+    } else {
+        format_snapshot("EZSPPROBE", &snap, "ok", 0, out, sizeof out);
+    }
     reply(ctx->fd, out);
 }
 
@@ -1430,16 +1381,15 @@ void cmd_ezspstart(conn_ctx *ctx, const char *args) {
         return;
     }
 
-    // Resume any network persisted in the EFR32's NVM3 flash (zero-flash).
-    uint8_t init_req[2] = { 0x00u, 0x00u }; // EMBER_NETWORK_INIT_NO_OPTIONS
+    uint8_t init_req[2] = { 0x00u, 0x00u };
     uint8_t resp[64];
-    (void)ezsp_transact(&link, EZSP_CMD_NETWORK_INIT, init_req, sizeof init_req, resp, sizeof resp);
-    ezsp_drain_callbacks(&link);
-    ezsp_query_identity_and_network(&link, &snap);
-
-    if (pipe2(ezsp_wake_pipe, O_CLOEXEC | O_NONBLOCK) != 0) {
+    int init_ok = (ezsp_transact(&link, EZSP_CMD_NETWORK_INIT, init_req, sizeof init_req, resp, sizeof resp) >= 0) &&
+                  (ezsp_drain_callbacks(&link) == 0) &&
+                  (ezsp_query_identity_and_network(&link, &snap) == 0);
+    if (!init_ok) {
         ezsp_close_uart(&link.fd);
-        snap.state = EZSP_STATE_ERROR;
+        snap.state = EZSP_STATE_RADIO_UNRESPONSIVE;
+        snap.joined = -1;
         ezsp_publish_snapshot(&snap);
         format_snapshot("EZSPSTART", &snap, NULL, 0, out, sizeof out);
         pthread_mutex_unlock(&ezsp_op_mu);
@@ -1447,11 +1397,13 @@ void cmd_ezspstart(conn_ctx *ctx, const char *args) {
         return;
     }
 
-    ezsp_worker_arg_t *warg = (ezsp_worker_arg_t *)malloc(sizeof *warg);
-    if (!warg) {
+    ezsp_worker_arg_t *warg = NULL;
+    if (pipe2(ezsp_wake_pipe, O_CLOEXEC | O_NONBLOCK) != 0 ||
+        (warg = (ezsp_worker_arg_t *)malloc(sizeof *warg)) == NULL) {
+        free(warg);
         ezsp_close_uart(&link.fd);
-        close(ezsp_wake_pipe[0]); ezsp_wake_pipe[0] = -1;
-        close(ezsp_wake_pipe[1]); ezsp_wake_pipe[1] = -1;
+        if (ezsp_wake_pipe[0] >= 0) { close(ezsp_wake_pipe[0]); ezsp_wake_pipe[0] = -1; }
+        if (ezsp_wake_pipe[1] >= 0) { close(ezsp_wake_pipe[1]); ezsp_wake_pipe[1] = -1; }
         snap.state = EZSP_STATE_ERROR;
         ezsp_publish_snapshot(&snap);
         format_snapshot("EZSPSTART", &snap, NULL, 0, out, sizeof out);
