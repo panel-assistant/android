@@ -403,15 +403,16 @@ class ZigbeeController(
     /**
      * The gateway's start-up lines that show a radio that never answered, then its radio lines since the
      * capture's offset (all of them when the output was cut meanwhile); `#none` unless the gateways writing
-     * the file are still the ones that wrote it at the send.
+     * the file are still the ones that wrote it at the send. Each part's marker follows only a read that
+     * worked (`#window` after the start-up lines, `#end` after the window), so a failed read never looks whole.
      */
     internal fun outputSince(capture: Capture, output: String = GATEWAY_OUTPUT, process: String = GATEWAY_PROCESS): String {
         val offset = capture.offset
         return "f=$output; ${ours(process)} [ -n \"\$ours\" ] && [ \"\$ids\" = '${capture.gateways}' ] && [ -r \$f ] || " +
             "{ echo '#none'; exit 0; }; echo '#start'; " +
-            "grep -m 3 -F '${ZigbeeGatewayOutput.DEAD}' \$f; echo '#window'; " +
-            "if [ \$(wc -c < \$f) -lt $offset ]; then cat \$f; else tail -c +${offset + 1} \$f; fi | " +
-            "grep -E '${ZigbeeGatewayOutput.RADIO_LINES}' | tail -n 30; true"
+            "{ grep -m 3 -F '${ZigbeeGatewayOutput.DEAD}' \$f; [ \$? -le 1 ]; } && echo '#window'; " +
+            "{ if [ \$(wc -c < \$f) -lt $offset ]; then cat \$f; else tail -c +${offset + 1} \$f; fi && echo '#end'; } | " +
+            "grep -E '${ZigbeeGatewayOutput.RADIO_LINES}|^#end\$' | tail -n 30; true"
     }
 
     companion object {
