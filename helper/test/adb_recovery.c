@@ -1239,10 +1239,14 @@ static void bootstrap_retires_stale_launch_test(void) {
         int acquiring = !strcmp(cases[i].mode, "acquiring");
         if (acquiring) CHECK(main_answers("STATUS\n", "UNAVAILABLE", 1000) && custody_lock_held(),
                              "the stale supervisor holds custody while its worker answers UNAVAILABLE");
+        long long began = now_ms();
         pid_t launch = fork(); if (!launch) _exit(adb_recovery_bootstrap());
         int status = -1; waitpid(launch, &status, 0);
         int code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
         int alive = waitpid(incumbent, NULL, WNOHANG) == 0;
+        /* READY is refused on its answer, not after the 6 s custody-lock wait. */
+        if (!strcmp(cases[i].mode, "ready"))
+            CHECK(now_ms() - began < 3000, "a setup launch refuses a build that says READY at once, without waiting on its custody lock");
         if (cases[i].retired) {
             int free_socket = connect_owner(); if (free_socket >= 0) close(free_socket);
             CHECK(code == 2 && !alive && free_socket < 0 && !custody_lock_held(), cases[i].message);
