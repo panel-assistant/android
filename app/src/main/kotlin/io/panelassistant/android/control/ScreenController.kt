@@ -269,14 +269,14 @@ class ScreenController(
     fun isIntendedOff(): Boolean = intendedOff
 
     /** What the screen-timeout sleep this controller currently holds displaced, or null while it holds
-     *  none: from just before the short timeout is written until the attempt to restore it has ended, whatever
+     *  none: from before the first temporary settings write through the last restore attempt, whatever
      *  the screen intent and route say meanwhile. A record left by a failed restore is not configured state,
      *  whether the panel is awake or a later off fell back to another route: the live values are then what
      *  the panel runs. */
     fun heldSleepRecord(): DisplacedScreenTimeout? = displacedTimeout.takeIf { timeoutDisplaced }
 
     /** [read] the held record and the live settings as one observation: retried when a displacement began or
-     *  ended during it, so a record read before the short write never pairs with the short value after it. */
+     *  ended during it, so a read starting before sleep cannot report either temporary setting. */
     fun <T> readWithHeldSleepRecord(read: (DisplacedScreenTimeout?) -> T): T {
         while (true) {
             val changes = displacementChanges
@@ -984,17 +984,17 @@ class ScreenController(
             if (current <= 0) return "the current screen timeout could not be read"
             displacedTimeout.displacedMs = current
         }
-        if (stayOn > 0) {
-            // Recorded before the write, like the timeout, so a process that dies asleep restores it.
-            if (displacedTimeout.displacedStayOnMask <= 0) displacedTimeout.displacedStayOnMask = stayOn
-            if (!power.setStayOnWhilePluggedInMask(0)) {
-                restoreDisplacedTimeout()
-                return "$STAY_ON_SETTING could not be cleared"
-            }
+        if (stayOn > 0 && displacedTimeout.displacedStayOnMask <= 0) {
+            displacedTimeout.displacedStayOnMask = stayOn
+        }
+        // Publish both originals before either temporary write can notify a settings observer.
+        setTimeoutDisplaced(true)
+        if (stayOn > 0 && !power.setStayOnWhilePluggedInMask(0)) {
+            restoreDisplacedTimeout()
+            return "$STAY_ON_SETTING could not be cleared"
         }
         val touchesBefore = touchCount()
         BuiltinDashboard.releaseKeepScreenOn(true)
-        setTimeoutDisplaced(true)
         val outcome = if (!power.setScreenOffTimeoutMs(SLEEP_TIMEOUT_MS)) {
             "the short screen timeout could not be written"
         } else {
