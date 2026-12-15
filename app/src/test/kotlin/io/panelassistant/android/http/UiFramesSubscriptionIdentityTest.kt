@@ -34,6 +34,7 @@ class UiFramesSubscriptionIdentityTest {
             sinks[family] = sink
             return object : ManageSubscription {
                 override val family = family
+                override val live get() = family !in closed
                 override fun close() { closed += family }
             }
         }

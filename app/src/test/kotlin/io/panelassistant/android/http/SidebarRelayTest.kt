@@ -337,6 +337,46 @@ internal class SidebarRelayTest : io.panelassistant.android.testsupport.PanelRun
         }
     }
 
+    // Invariant: no update from a subscription its owner has ended leaves the relay after the ending returns. A stopped
+    // dispatcher closes the relay connection, but an update already in the session's outbox used to leave anyway.
+    @Test fun aRelayedUpdateQueuedBeforeItsSubscriptionEndsDoesNotLeaveAfterTheEnding() {
+        class Row(val name: String, val leaves: Boolean, val end: (io.panelassistant.android.ManageOperations, Session) -> Unit)
+        val rows = listOf(
+            Row("control: nothing ended", leaves = true) { _, _ -> },
+            Row("the dispatcher stopped (runtime replaced)", leaves = false) { operations, _ -> operations.stop() },
+            Row("the page unsubscribed", leaves = false) { _, session ->
+                session.deliver(manage("u1", "unsubscribe", JSONObject().put("subscription", "s1")))
+                session.answer("u1")
+            },
+        )
+        val failures = rows.mapNotNull { row ->
+            val release = java.util.concurrent.CountDownLatch(1)
+            val table = ManageTable().apply {
+                register("probe", ManageKind.READ) { release.await(); ManageReply("applied", null, JSONObject().put("v", 1)) }
+            }
+            val operations = io.panelassistant.android.ManageOperations(table, mapOf("probe" to ManageFamily("probe", 60_000, listOf("probe"))))
+            val door = tableDoor(table, operations = operations)
+            Session({ door }).use { session ->
+                session.deliver(manage("s1", "subscribe", JSONObject().put("family", "probe")))
+                session.answer("s1")
+                while (session.requests.wake.tryReceive().isSuccess) Unit
+                // The family's first read completes now; its update is the only thing queued next.
+                release.countDown()
+                val until = System.nanoTime() + 5_000_000_000L
+                while (!session.requests.wake.tryReceive().isSuccess) {
+                    if (System.nanoTime() > until) return@mapNotNull "${row.name}: no update queued"
+                    Thread.sleep(1)
+                }
+                row.end(operations, session)
+                session.drain()
+                val left = session.sent.any { it.optString("type") == PanelAssistantTransportProtocol.COMMAND_UI_UPDATE }
+                operations.stop()
+                if (left == row.leaves) null else "${row.name}: update left=$left, expected ${row.leaves}"
+            }
+        }
+        assertEquals(failures.joinToString("\n"), emptyList<String>(), failures)
+    }
+
     // A page the sidebar opens subscribes before the page it replaced has unsubscribed, so its subscription joins
     // the live one; its first value must not wait for the family's next read (a floor of up to five seconds).
     @Test fun aSubscriptionJoiningALiveOneGetsTheCurrentValueAtOnce() {
