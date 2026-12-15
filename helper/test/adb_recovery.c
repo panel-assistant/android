@@ -1188,49 +1188,70 @@ static void bootstrap_reuses_unready_test(void) {
     kill_lifecycle(&lifecycle); clear_custody_receipts();
     fixture_custody = 0; fixture_magic = 0x63677270;
 }
-/* Writes this fixture to [path] under another build identity: the same code, as a different
- * release of it (1.0.9 on an owner's panel when 1.0.10 arrives) identifies itself. */
-static void other_build_copy(const char *path) {
+/* Writes this fixture to [path], under another build identity when [other]: the same code, as a
+ * different release of it (1.0.9 on an owner's panel when 1.0.10 arrives) identifies itself. */
+static void image_copy(const char *path, int other) {
     FILE *in = fopen("/proc/self/exe", "rb"); static char image[16 << 20]; size_t size;
     if (!in || !(size = fread(image, 1, sizeof image, in)) || size == sizeof image) abort();
     fclose(in);
     const char *id = HAPANELD_BUILD_ID; size_t length = strlen(id), replaced = 0;
-    for (char *at = image; (at = memmem(at, size - (size_t)(at - image), id, length)); at += length, replaced++) memset(at, 'b', length);
+    for (char *at = image; other && (at = memmem(at, size - (size_t)(at - image), id, length)); at += length, replaced++) memset(at, 'b', length);
     FILE *out = fopen(path, "wb");
-    if (!replaced || !out || fwrite(image, 1, size, out) != size || fclose(out) || chmod(path, 0700)) abort();
+    if ((other && !replaced) || !out || fwrite(image, 1, size, out) != size || fclose(out) || chmod(path, 0700)) abort();
+}
+/* Publishes [other] or this build as the canonical launch image by rename-over, as an update does. */
+static void publish_image(int other) {
+    char stage[700]; snprintf(stage, sizeof stage, "%s", fixture_path("helper/.stage-image"));
+    image_copy(stage, other);
+    if (rename(stage, fixture_path("helper/helper"))) abort();
+}
+static int custody_lock_held(void) {
+    int fd = open(fixture_path("helper/.lease-owner.lock"), O_RDWR | O_CLOEXEC);
+    int held = fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) && errno == EWOULDBLOCK;
+    if (fd >= 0) close(fd);
+    return held;
 }
 /* A retried setup launch meets a launch of another build (the 1.0.9 one left running). It retires
- * it only when that launch holds no custody and runs from the launch directory. */
+ * it only when that launch runs the displaced launch image and holds no custody, including the
+ * moment its supervisor has just taken custody while its worker still answers UNAVAILABLE. */
 static void bootstrap_retires_stale_launch_test(void) {
     prepare();
-    char stale[700], installed[700];
-    snprintf(stale, sizeof stale, "%s", fixture_path("helper/stale-helper"));
+    char installed[700];
     snprintf(installed, sizeof installed, "%s", fixture_path("installed-helper"));
-    other_build_copy(stale); other_build_copy(installed);
+    image_copy(installed, 1);
     if (setenv("HAPANELD_FIXTURE_SOCKET", fixture_socket, 1) || setenv("HAPANELD_FIXTURE_MAIN_SOCKET", fixture_main_socket, 1)) abort();
-    const struct { const char *path, *mode; int retired; const char *message; } cases[] = {
-        {installed, "refused", 0, "a setup launch never ends another build's helper outside its launch directory"},
-        {stale, "ready", 0, "a setup launch never ends another build that holds recovery custody"},
-        {stale, "refused", 1, "a setup launch retires a stale launch of another build without custody"},
+    const struct { int launch_image; const char *mode; int retired; const char *message; } cases[] = {
+        {0, "refused", 0, "a setup launch never ends another build's helper outside its launch image"},
+        {1, "ready", 0, "a setup launch never ends another build that holds recovery custody"},
+        {1, "acquiring", 0, "a setup launch never ends another build whose supervisor has taken custody while its worker says UNAVAILABLE"},
+        {1, "refused", 1, "a setup launch retires a stale launch of another build without custody"},
     };
     for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
+        if (cases[i].launch_image) publish_image(1);
         pid_t incumbent = fork();
         if (!incumbent) {
             char *arguments[] = {"helper", "--stale-launch", (char *)cases[i].mode, NULL};
-            extern char **environ; execve(cases[i].path, arguments, environ); _exit(98);
+            extern char **environ; execve(cases[i].launch_image ? fixture_path("helper/helper") : installed, arguments, environ); _exit(98);
         }
         CHECK(main_answers("BUILDID\n", "BUILDID bbbb", 3000), "another build's launch serves the main socket");
+        /* The update that brings the retry displaces the image the stale launch runs. */
+        if (cases[i].launch_image) publish_image(0);
+        int acquiring = !strcmp(cases[i].mode, "acquiring");
+        if (acquiring) CHECK(main_answers("STATUS\n", "UNAVAILABLE", 1000) && custody_lock_held(),
+                             "the stale supervisor holds custody while its worker answers UNAVAILABLE");
         pid_t launch = fork(); if (!launch) _exit(adb_recovery_bootstrap());
         int status = -1; waitpid(launch, &status, 0);
         int code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
         int alive = waitpid(incumbent, NULL, WNOHANG) == 0;
         if (cases[i].retired) {
             int free_socket = connect_owner(); if (free_socket >= 0) close(free_socket);
-            CHECK(code == 2 && !alive && free_socket < 0, cases[i].message);
-        } else CHECK(code == 1 && alive && main_answers("BUILDID\n", "BUILDID bbbb", 1000), cases[i].message);
+            CHECK(code == 2 && !alive && free_socket < 0 && !custody_lock_held(), cases[i].message);
+        } else CHECK(code == 1 && alive && main_answers("BUILDID\n", "BUILDID bbbb", 1000) &&
+                     (!acquiring || custody_lock_held()), cases[i].message);
         kill_lifecycle(&incumbent); clear_custody_receipts();
+        for (int wait = 0; wait < 200 && custody_lock_held(); wait++) usleep(10000);
     }
-    unlink(stale); unlink(installed);
+    unlink(installed); prepare();
     fixture_custody = 0; fixture_magic = 0x63677270;
 }
 /* A stale launch takes a moment to stop, so a launch that does not wait for it would bind too soon. */
@@ -1248,6 +1269,17 @@ int main(int argc,char **argv) {
         fixture_lease_region = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
         if (fixture_lease_region == MAP_FAILED) return 91;
         int ready = !strcmp(argv[2], "ready");
+        /* "acquiring": the supervisor has just taken custody (the lease-owner lock, which its
+         * guardian inherits) on retry while the worker, which predates the channel, still answers
+         * UNAVAILABLE. The guardian stand-in runs this image and holds the lock. */
+        if (!strcmp(argv[2], "acquiring")) {
+            char lock[700]; snprintf(lock, sizeof lock, "%s/helper/.lease-owner.lock", directory);
+            int fd = open(lock, O_RDWR | O_CREAT | O_NOFOLLOW, 0600);
+            if (fd < 0 || flock(fd, LOCK_EX)) return 92;
+            pid_t guardian = fork();
+            if (guardian < 0) return 93;
+            if (!guardian) { (void)prctl(PR_SET_PDEATHSIG, SIGKILL); for (;;) pause(); }
+        }
         fixture_custody = ready ? 1 : 11; fixture_migrated = ready ? FIXTURE_ALL : 0; fixture_magic = ready ? 0 : FIXTURE_MAGIC_REAL;
         char *arguments[] = {"hapaneld-helper", NULL};
         return lifecycle_fixture_main(1, arguments);
