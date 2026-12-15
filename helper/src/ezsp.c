@@ -264,6 +264,12 @@ static void ezsp_clear_network(ezsp_snapshot_t *snap) {
     snap->node_id = 0;
 }
 
+static void ezsp_mark_radio_unresponsive(ezsp_snapshot_t *snap) {
+    ezsp_clear_network(snap);
+    snap->joined = -1;
+    snap->state = EZSP_STATE_RADIO_UNRESPONSIVE;
+}
+
 static uint16_t ash_crc16(const uint8_t *data, size_t len) {
     uint16_t crc = 0xFFFFu;
     for (size_t i = 0; i < len; i++) {
@@ -713,15 +719,21 @@ static ash_rx_result_t ash_handle_rx_frame(ezsp_link_t *link, uint8_t *rx_frame,
     if (rfc & 0x04u) link->callback_pending = 1;
 
     if (expecting_resp && (rfc & 0x80u) && rseq == match_seq) {
+        uint8_t cb_type = (uint8_t)(rfc & 0x18u);
         if (match_cmd_id == EZSP_CMD_CALLBACK) {
-            // UG100: response to callback (0x0006) carries either noCallbacks (0x0007) or the
-            // queued callback's own frame ID (e.g. stackStatusHandler 0x0019).
-            if (acked_io && !*acked_io) { *acked_io = 1; link->ash_tx_seq = expected_ack; }
-            if (rid == EZSP_CB_NO_CALLBACKS) return ASH_RX_NO_CALLBACKS;
-            ezsp_handle_callback(link, rid, rparams, rplen);
-            return ASH_RX_CALLBACK_DONE;
-        }
-        if (((rfc & 0x18u) == 0) && rid == match_cmd_id) {
+            // UG100: response to callback (0x0006) is either noCallbacks (cb_type=0x00, 0x0007)
+            // or a synchronous callback (cb_type=0x08). Asynchronous callbacks (cb_type=0x10) must
+            // not complete the pending CALLBACK transaction even when sequences coincide.
+            if (cb_type == 0x00u && rid == EZSP_CB_NO_CALLBACKS) {
+                if (acked_io && !*acked_io) { *acked_io = 1; link->ash_tx_seq = expected_ack; }
+                return ASH_RX_NO_CALLBACKS;
+            }
+            if (cb_type == 0x08u) {
+                if (acked_io && !*acked_io) { *acked_io = 1; link->ash_tx_seq = expected_ack; }
+                ezsp_handle_callback(link, rid, rparams, rplen);
+                return ASH_RX_CALLBACK_DONE;
+            }
+        } else if (cb_type == 0x00u && rid == match_cmd_id) {
             if (acked_io && !*acked_io) { *acked_io = 1; link->ash_tx_seq = expected_ack; }
             if (rplen > resp_cap) return ASH_RX_ERROR;
             if (rplen > 0 && resp_out) memcpy(resp_out, rparams, rplen);
@@ -943,27 +955,35 @@ static void ezsp_publish_snapshot(const ezsp_snapshot_t *snap) {
     pthread_mutex_unlock(&ezsp_state_mu);
 }
 
+// Wait until *flag becomes non-zero. Distinguishes transport/ASH failure from timeout or stop:
+// returns EZSP_WAIT_OK (0), EZSP_WAIT_TIMEOUT (1 on deadline or stop), or EZSP_WAIT_IO_ERROR (-1).
+enum { EZSP_WAIT_IO_ERROR = -1, EZSP_WAIT_OK = 0, EZSP_WAIT_TIMEOUT = 1 };
+
 static int ezsp_wait_async(ezsp_link_t *link, const int *flag, uint64_t deadline_ms) {
     uint8_t rx_frame[ASH_MAX_RAW];
     while (!*flag) {
-        if (ezsp_should_stop()) return -1;
+        if (ezsp_should_stop()) return EZSP_WAIT_TIMEOUT;
         if (link->callback_pending) {
-            if (ezsp_drain_callbacks(link) != 0) return -1;
+            if (ezsp_drain_callbacks(link) != 0) return EZSP_WAIT_IO_ERROR;
             if (*flag) break;
         }
         uint64_t now = monotonic_ms();
-        if (now >= deadline_ms) return -1;
+        if (now >= deadline_ms) return EZSP_WAIT_TIMEOUT;
         ssize_t n = ash_read_frame(link, rx_frame, sizeof rx_frame, deadline_ms, 1);
-        if (n <= 0) return -1;
+        if (n < 0) return EZSP_WAIT_IO_ERROR;
+        if (n == 0) {
+            if (ezsp_should_stop() || monotonic_ms() >= deadline_ms) return EZSP_WAIT_TIMEOUT;
+            continue;
+        }
         if (ash_handle_rx_frame(link, rx_frame, (size_t)n, 0, 0, 0, 0, NULL, NULL, 0, NULL) == ASH_RX_ERROR)
-            return -1;
+            return EZSP_WAIT_IO_ERROR;
     }
-    return 0;
+    return EZSP_WAIT_OK;
 }
 
 // Execute Zigbee 3.0 EMBER_ROUTER join on the worker thread.
-// Sets snap->state = EZSP_STATE_UNSUPPORTED_NCP when stock NCP refuses router mode so the
-// worker stops and releases /dev/ttyS5 immediately.
+// Returns -1 on any UART/ASH transport failure so the worker closes/releases the UART through
+// its single terminal path. Sets snap->state = EZSP_STATE_UNSUPPORTED_NCP on router refusal.
 static int ezsp_run_join(ezsp_link_t *link, ezsp_snapshot_t *snap) {
     uint8_t resp[64];
     snap->join_state = EZSP_JOIN_SEARCHING;
@@ -980,7 +1000,11 @@ static int ezsp_run_join(ezsp_link_t *link, ezsp_snapshot_t *snap) {
         if (ezsp_read_status(link, resp, (size_t)n, &off, &st) == 0 && ezsp_status_is_ok(link, st)) {
             ezsp_clear_network(snap);
             ezsp_publish_snapshot(snap);
-            (void)ezsp_wait_async(link, &link->saw_network_down, monotonic_ms() + cfg_cmd_timeout_ms);
+            if (ezsp_wait_async(link, &link->saw_network_down,
+                                monotonic_ms() + cfg_cmd_timeout_ms) == EZSP_WAIT_IO_ERROR) {
+                snap->join_state = EZSP_JOIN_FAILED;
+                return -1;
+            }
         }
     }
     if (ezsp_should_stop()) return 0;
@@ -1033,8 +1057,12 @@ static int ezsp_run_join(ezsp_link_t *link, ezsp_snapshot_t *snap) {
     }
     int scan_waited = ezsp_wait_async(link, &link->saw_scan_complete, monotonic_ms() + cfg_join_timeout_ms);
     link->collecting_scan = 0;
+    if (scan_waited == EZSP_WAIT_IO_ERROR) {
+        snap->join_state = EZSP_JOIN_FAILED;
+        return -1;
+    }
     if (ezsp_should_stop()) return 0;
-    if (scan_waited != 0 || !link->scan_status_ok) {
+    if (scan_waited != EZSP_WAIT_OK || !link->scan_status_ok) {
         snap->join_state = EZSP_JOIN_FAILED;
         return 0;
     }
@@ -1084,7 +1112,13 @@ static int ezsp_run_join(ezsp_link_t *link, ezsp_snapshot_t *snap) {
         }
         if (!ezsp_status_is_ok(link, st)) continue;
 
-        if (ezsp_wait_async(link, &link->saw_network_up, monotonic_ms() + cfg_join_timeout_ms) == 0) {
+        int join_waited = ezsp_wait_async(link, &link->saw_network_up, monotonic_ms() + cfg_join_timeout_ms);
+        if (join_waited == EZSP_WAIT_IO_ERROR) {
+            snap->join_state = EZSP_JOIN_FAILED;
+            return -1;
+        }
+        if (ezsp_should_stop()) return 0;
+        if (join_waited == EZSP_WAIT_OK) {
             if (ezsp_query_identity_and_network(link, snap) != 0) {
                 snap->join_state = EZSP_JOIN_FAILED;
                 return -1;
@@ -1122,8 +1156,7 @@ static void *ezsp_worker_main(void *raw_arg) {
         if (do_stop || snap.state != EZSP_STATE_RUNNING) break;
         if (do_join) {
             if (ezsp_run_join(&link, &snap) != 0) {
-                snap.state = EZSP_STATE_RADIO_UNRESPONSIVE;
-                snap.joined = -1;
+                ezsp_mark_radio_unresponsive(&snap);
                 break;
             }
             if (snap.state != EZSP_STATE_RUNNING) break;
@@ -1133,14 +1166,12 @@ static void *ezsp_worker_main(void *raw_arg) {
         if (link.callback_pending) {
             link.saw_network_up = 0; link.saw_network_down = 0;
             if (ezsp_drain_callbacks(&link) != 0) {
-                snap.state = EZSP_STATE_RADIO_UNRESPONSIVE;
-                snap.joined = -1;
+                ezsp_mark_radio_unresponsive(&snap);
                 break;
             }
             if ((link.saw_network_up || link.saw_network_down) &&
                 ezsp_query_identity_and_network(&link, &snap) != 0) {
-                snap.state = EZSP_STATE_RADIO_UNRESPONSIVE;
-                snap.joined = -1;
+                ezsp_mark_radio_unresponsive(&snap);
                 break;
             }
             continue;
@@ -1154,6 +1185,8 @@ static void *ezsp_worker_main(void *raw_arg) {
         int pr = poll(pfds, 2, wait_ms);
         if (pr < 0) {
             if (errno == EINTR) continue;
+            ezsp_clear_network(&snap);
+            snap.joined = -1;
             snap.state = EZSP_STATE_ERROR;
             break;
         }
@@ -1162,8 +1195,7 @@ static void *ezsp_worker_main(void *raw_arg) {
             continue;
         }
         if (pfds[0].revents & (POLLERR | POLLHUP | POLLNVAL)) {
-            snap.state = EZSP_STATE_RADIO_UNRESPONSIVE;
-            snap.joined = -1;
+            ezsp_mark_radio_unresponsive(&snap);
             break;
         }
         if (pfds[0].revents & POLLIN) {
@@ -1199,8 +1231,7 @@ static void *ezsp_worker_main(void *raw_arg) {
                 break;
             }
             if (io_err) {
-                snap.state = EZSP_STATE_RADIO_UNRESPONSIVE;
-                snap.joined = -1;
+                ezsp_mark_radio_unresponsive(&snap);
                 break;
             }
             continue;
@@ -1211,8 +1242,7 @@ static void *ezsp_worker_main(void *raw_arg) {
             keepalive_failures = 0;
         } else {
             if (++keepalive_failures >= 3u) {
-                snap.state = EZSP_STATE_RADIO_UNRESPONSIVE;
-                snap.joined = -1;
+                ezsp_mark_radio_unresponsive(&snap);
                 break;
             }
         }
@@ -1337,8 +1367,7 @@ void cmd_ezspprobe(conn_ctx *ctx, const char *args) {
     pthread_mutex_unlock(&ezsp_op_mu);
 
     if (qok != 0) {
-        snap.state = EZSP_STATE_RADIO_UNRESPONSIVE;
-        snap.joined = -1;
+        ezsp_mark_radio_unresponsive(&snap);
         format_snapshot("EZSPPROBE", &snap, NULL, 0, out, sizeof out);
     } else {
         format_snapshot("EZSPPROBE", &snap, "ok", 0, out, sizeof out);
@@ -1388,8 +1417,7 @@ void cmd_ezspstart(conn_ctx *ctx, const char *args) {
                   (ezsp_query_identity_and_network(&link, &snap) == 0);
     if (!init_ok) {
         ezsp_close_uart(&link.fd);
-        snap.state = EZSP_STATE_RADIO_UNRESPONSIVE;
-        snap.joined = -1;
+        ezsp_mark_radio_unresponsive(&snap);
         ezsp_publish_snapshot(&snap);
         format_snapshot("EZSPSTART", &snap, NULL, 0, out, sizeof out);
         pthread_mutex_unlock(&ezsp_op_mu);

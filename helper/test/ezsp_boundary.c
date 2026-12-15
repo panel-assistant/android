@@ -130,6 +130,9 @@ typedef struct {
     _Atomic int silent;
     _Atomic int continuous_noise;
     _Atomic int queue_callback_on_nop;
+    _Atomic int inject_ash_error_on_leave;
+    _Atomic int inject_ash_error_on_scan;
+    _Atomic int inject_ash_error_on_join;
 
     // Recorded host observations (cross-thread atomic):
     _Atomic int saw_rst;
@@ -138,6 +141,7 @@ typedef struct {
     _Atomic int saw_security_valid;
     _Atomic int saw_start_scan;
     _Atomic int saw_join_router;
+    _Atomic int saw_join_attempts;
     _Atomic uint16_t join_pan_seen;
     _Atomic uint8_t join_channel_seen;
     _Atomic int saw_leave;
@@ -365,9 +369,14 @@ static void *mock_ncp_thread(void *arg) {
                 atomic_fetch_add(&m->saw_callback_cmd, 1);
                 if (queued_down_cb) {
                     queued_down_cb = 0;
+                    // First emit an unsolicited asynchronous callback (cb_type=0x10 -> fc_lo=0x90)
+                    // with the SAME ezsp_seq; host must NOT let it complete EZSP_CMD_CALLBACK.
+                    uint8_t dummy[2] = { 0x00u, 0x00u };
+                    mock_send_ezsp(m, &last_tx, &ncp_tx_seq, ncp_rx_seq,
+                                   negotiated_legacy, seq, 0x90u, 0x0099u, dummy, sizeof dummy);
                     uint8_t cb[8];
                     size_t cl = mock_put_status(m->protocol_version, cb, 0x00000016u, 0x91u);
-                    // Reply with queued stackStatusHandler (0x0019) and callbackPending=1 so host drains to noCallbacks.
+                    // Synchronous callback reply (cb_type=0x08 | callbackPending=0x04 -> 0x8C).
                     mock_send_ezsp(m, &last_tx, &ncp_tx_seq, ncp_rx_seq,
                                    negotiated_legacy, seq, 0x8Cu, 0x0019u, cb, cl);
                 } else {
@@ -417,10 +426,15 @@ static void *mock_ncp_thread(void *arg) {
                 size_t sl = mock_put_status(m->protocol_version, resp, 0x00000000u, 0x00u);
                 mock_send_ezsp(m, &last_tx, &ncp_tx_seq, ncp_rx_seq,
                                negotiated_legacy, seq, 0x80u, cid, resp, sl);
-                uint8_t cb[8];
-                size_t cl = mock_put_status(m->protocol_version, cb, 0x00000016u, 0x91u);
-                mock_send_ezsp(m, &last_tx, &ncp_tx_seq, ncp_rx_seq,
-                               negotiated_legacy, async_seq++, 0x88u, 0x0019u, cb, cl);
+                if (atomic_load(&m->inject_ash_error_on_leave)) {
+                    uint8_t err[3] = { 0xC2u, 0x02u, 0x0Bu };
+                    mock_send_ash(m, err, sizeof err, 0);
+                } else {
+                    uint8_t cb[8];
+                    size_t cl = mock_put_status(m->protocol_version, cb, 0x00000016u, 0x91u);
+                    mock_send_ezsp(m, &last_tx, &ncp_tx_seq, ncp_rx_seq,
+                                   negotiated_legacy, async_seq++, 0x90u, 0x0019u, cb, cl);
+                }
             } else if (cid == 0x0068u) {
                 if (plen == 43u && params[0] == 0x04u && params[1] == 0x09u &&
                     memcmp(params + 2, "ZigBeeAlliance09", 16u) == 0) {
@@ -434,26 +448,32 @@ static void *mock_ncp_thread(void *arg) {
                 size_t sl = mock_put_status(m->protocol_version, resp, 0x00000000u, 0x00u);
                 mock_send_ezsp(m, &last_tx, &ncp_tx_seq, ncp_rx_seq,
                                negotiated_legacy, seq, 0x80u, cid, resp, sl);
-                if (atomic_load(&m->emit_open_beacons)) {
-                    uint8_t b1[16] = { 15u, 0x99u, 0x99u, 1,2,3,4,5,6,7,8, 0u, 2u, 1u, 255u, (uint8_t)-30 };
+                if (atomic_load(&m->inject_ash_error_on_scan)) {
+                    uint8_t err[3] = { 0xC2u, 0x02u, 0x0Bu };
+                    mock_send_ash(m, err, sizeof err, 0);
+                } else {
+                    if (atomic_load(&m->emit_open_beacons)) {
+                        uint8_t b1[16] = { 15u, 0x99u, 0x99u, 1,2,3,4,5,6,7,8, 0u, 2u, 1u, 255u, (uint8_t)-30 };
+                        mock_send_ezsp(m, &last_tx, &ncp_tx_seq, ncp_rx_seq,
+                                       negotiated_legacy, async_seq++, 0x90u, 0x001Bu, b1, sizeof b1);
+                        uint8_t b2[16] = { 11u, 0x11u, 0x11u, 2,2,3,4,5,6,7,8, 1u, 2u, 2u, 110u, (uint8_t)-70 };
+                        mock_send_ezsp(m, &last_tx, &ncp_tx_seq, ncp_rx_seq,
+                                       negotiated_legacy, async_seq++, 0x90u, 0x001Bu, b2, sizeof b2);
+                        uint8_t b3[16] = { 20u, 0x45u, 0x23u, 3,2,3,4,5,6,7,8, 1u, 2u, 3u, 240u, (uint8_t)-40 };
+                        mock_send_ezsp(m, &last_tx, &ncp_tx_seq, ncp_rx_seq,
+                                       negotiated_legacy, async_seq++, 0x90u, 0x001Bu, b3, sizeof b3);
+                    }
+                    uint8_t sc[8];
+                    sc[0] = 26u;
+                    int bad_scan = atomic_load(&m->fail_scan_complete);
+                    size_t scl = 1u + mock_put_status(m->protocol_version, sc + 1u,
+                                                      bad_scan ? 0x00000001u : 0x00000000u,
+                                                      bad_scan ? 0x01u : 0x00u);
                     mock_send_ezsp(m, &last_tx, &ncp_tx_seq, ncp_rx_seq,
-                                   negotiated_legacy, async_seq++, 0x88u, 0x001Bu, b1, sizeof b1);
-                    uint8_t b2[16] = { 11u, 0x11u, 0x11u, 2,2,3,4,5,6,7,8, 1u, 2u, 2u, 110u, (uint8_t)-70 };
-                    mock_send_ezsp(m, &last_tx, &ncp_tx_seq, ncp_rx_seq,
-                                   negotiated_legacy, async_seq++, 0x88u, 0x001Bu, b2, sizeof b2);
-                    uint8_t b3[16] = { 20u, 0x45u, 0x23u, 3,2,3,4,5,6,7,8, 1u, 2u, 3u, 240u, (uint8_t)-40 };
-                    mock_send_ezsp(m, &last_tx, &ncp_tx_seq, ncp_rx_seq,
-                                   negotiated_legacy, async_seq++, 0x88u, 0x001Bu, b3, sizeof b3);
+                                   negotiated_legacy, async_seq++, 0x90u, 0x001Cu, sc, scl);
                 }
-                uint8_t sc[8];
-                sc[0] = 26u;
-                int bad_scan = atomic_load(&m->fail_scan_complete);
-                size_t scl = 1u + mock_put_status(m->protocol_version, sc + 1u,
-                                                  bad_scan ? 0x00000001u : 0x00000000u,
-                                                  bad_scan ? 0x01u : 0x00u);
-                mock_send_ezsp(m, &last_tx, &ncp_tx_seq, ncp_rx_seq,
-                               negotiated_legacy, async_seq++, 0x88u, 0x001Cu, sc, scl);
             } else if (cid == 0x001Fu && plen >= 21u) {
+                atomic_fetch_add(&m->saw_join_attempts, 1);
                 if (params[0] == 2u) atomic_store(&m->saw_join_router, 1);
                 uint16_t jpan = (uint16_t)params[9] | ((uint16_t)params[10] << 8);
                 atomic_store(&m->join_pan_seen, jpan);
@@ -466,15 +486,20 @@ static void *mock_ncp_thread(void *arg) {
                     size_t sl = mock_put_status(m->protocol_version, resp, 0x00000000u, 0x00u);
                     mock_send_ezsp(m, &last_tx, &ncp_tx_seq, ncp_rx_seq,
                                    negotiated_legacy, seq, 0x80u, cid, resp, sl);
-                    joined = 1;
-                    memcpy(cur_epan, params + 1, 8u);
-                    cur_pan = jpan;
-                    cur_ch = params[12];
-                    cur_node = 0x4567u;
-                    uint8_t cb[8];
-                    size_t cl = mock_put_status(m->protocol_version, cb, 0x00000015u, 0x90u);
-                    mock_send_ezsp(m, &last_tx, &ncp_tx_seq, ncp_rx_seq,
-                                   negotiated_legacy, async_seq++, 0x88u, 0x0019u, cb, cl);
+                    if (atomic_load(&m->inject_ash_error_on_join)) {
+                        uint8_t err[3] = { 0xC2u, 0x02u, 0x0Bu };
+                        mock_send_ash(m, err, sizeof err, 0);
+                    } else {
+                        joined = 1;
+                        memcpy(cur_epan, params + 1, 8u);
+                        cur_pan = jpan;
+                        cur_ch = params[12];
+                        cur_node = 0x4567u;
+                        uint8_t cb[8];
+                        size_t cl = mock_put_status(m->protocol_version, cb, 0x00000015u, 0x90u);
+                        mock_send_ezsp(m, &last_tx, &ncp_tx_seq, ncp_rx_seq,
+                                       negotiated_legacy, async_seq++, 0x90u, 0x0019u, cb, cl);
+                    }
                 }
             }
             continue;
@@ -782,9 +807,10 @@ static void test_post_negotiation_drops_noise_stop_and_hangup(void) {
     CHECK(verify_uart_free(noisy.slave_path), "EZSPSTOP under RX noise releases UART");
     mock_ncp_stop(&noisy);
 
-    // 4. Keepalive drop transitions running worker cleanly to radio_unresponsive and releases UART.
+    // 4. Keepalive drop transitions running worker cleanly to radio_unresponsive, clears network fields, and releases UART.
     mock_ncp_t drop = {
         .protocol_version = 14u, .stack_version = 0x8020u,
+        .epan = { 0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x80 },
         .initially_joined = 1, .pan_id = 0x3333u, .channel = 25u, .node_id = 0x0010u,
         .drop_nops = 1,
     };
@@ -793,13 +819,15 @@ static void test_post_negotiation_drops_noise_stop_and_hangup(void) {
     command("EZSPSTART 115200_XON", out, sizeof out);
     CHECK(strstr(out, "EZSPSTART state=running ") != NULL, "worker starts before keepalive drop");
     wait_status_contains("state=radio_unresponsive", 2500, out, sizeof out);
-    check_diag(strstr(out, "state=radio_unresponsive ") != NULL && atomic_load(&drop.saw_nop) >= 3,
-               "worker exits cleanly to radio_unresponsive after consecutive keepalive failures", out);
+    check_diag(strstr(out, "state=radio_unresponsive ") != NULL &&
+               strstr(out, "joined=unknown role=none pan=- epan=- channel=0 node=-") != NULL &&
+               atomic_load(&drop.saw_nop) >= 3,
+               "worker exits to radio_unresponsive with cleared network fields after keepalive failures", out);
     CHECK(verify_uart_free(drop.slave_path), "worker releases UART on keepalive failure");
     command("EZSPSTOP", out, sizeof out);
     mock_ncp_stop(&drop);
 
-    // 5. EZSP v14 join (4-byte sl_status_t) + mid-run UART hangup while running.
+    // 5. EZSP v14 join (4-byte sl_status_t) + mid-run UART hangup while running clears network fields.
     mock_ncp_t v14j = {
         .protocol_version = 14u, .stack_version = 0x8020u,
         .eui64 = { 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08 },
@@ -818,8 +846,9 @@ static void test_post_negotiation_drops_noise_stop_and_hangup(void) {
     // Close PTY master while worker is running -> simulates UART hangup.
     mock_ncp_stop(&v14j);
     wait_status_contains("state=radio_unresponsive", 2000, out, sizeof out);
-    check_diag(strstr(out, "state=radio_unresponsive ") != NULL,
-               "running worker transitions cleanly to radio_unresponsive on UART hangup", out);
+    check_diag(strstr(out, "state=radio_unresponsive ") != NULL &&
+               strstr(out, "joined=unknown role=none pan=- epan=- channel=0 node=-") != NULL,
+               "running worker clears stale network fields and goes radio_unresponsive on UART hangup", out);
     command("EZSPSTOP", out, sizeof out);
 
     // 6. EZSP v14 SL_STATUS_NOT_SUPPORTED -> state=unsupported_ncp and UART release.
@@ -840,12 +869,74 @@ static void test_post_negotiation_drops_noise_stop_and_hangup(void) {
     mock_ncp_stop(&v14u);
 }
 
+static void test_async_wait_ash_error_releases_uart(void) {
+    char out[512];
+
+    // 1. ASH ERROR while waiting for scanCompleteHandler must exit worker and release UART.
+    mock_ncp_t err_scan = {
+        .protocol_version = 14u, .stack_version = 0x8020u,
+        .initially_joined = 0, .inject_ash_error_on_scan = 1,
+    };
+    CHECK(mock_ncp_start(&err_scan) == 0, "ASH-error-on-scan PTY starts");
+    ezsp_test_set_uart_path(err_scan.slave_path);
+    command("EZSPSTART 115200_XON", out, sizeof out);
+    CHECK(strstr(out, "EZSPSTART state=running ") != NULL, "scan-error worker starts");
+    command("EZSPJOIN", out, sizeof out);
+    wait_status_contains("state=radio_unresponsive", 2000, out, sizeof out);
+    check_diag(strstr(out, "state=radio_unresponsive ") != NULL &&
+               strstr(out, "joined=unknown role=none pan=- epan=- channel=0 node=-") != NULL,
+               "ASH ERROR during scan exits worker to radio_unresponsive with cleared network fields", out);
+    CHECK(verify_uart_free(err_scan.slave_path), "ASH ERROR during scan releases UART before EZSPSTOP");
+    command("EZSPSTOP", out, sizeof out);
+    mock_ncp_stop(&err_scan);
+
+    // 2. ASH ERROR while waiting for leave NETWORK_DOWN must exit worker and release UART.
+    mock_ncp_t err_leave = {
+        .protocol_version = 14u, .stack_version = 0x8020u,
+        .epan = { 1,2,3,4,5,6,7,8 }, .initially_joined = 1, .pan_id = 0x5555u, .channel = 15u, .node_id = 0x1111u,
+        .inject_ash_error_on_leave = 1,
+    };
+    CHECK(mock_ncp_start(&err_leave) == 0, "ASH-error-on-leave PTY starts");
+    ezsp_test_set_uart_path(err_leave.slave_path);
+    command("EZSPSTART 115200_XON", out, sizeof out);
+    CHECK(strstr(out, "EZSPSTART state=running ") != NULL, "leave-error worker starts");
+    command("EZSPJOIN", out, sizeof out);
+    wait_status_contains("state=radio_unresponsive", 2000, out, sizeof out);
+    check_diag(strstr(out, "state=radio_unresponsive ") != NULL &&
+               strstr(out, "joined=unknown role=none pan=- epan=- channel=0 node=-") != NULL &&
+               atomic_load(&err_leave.saw_start_scan) == 0,
+               "ASH ERROR during leave exits worker to radio_unresponsive without continuing to scan", out);
+    CHECK(verify_uart_free(err_leave.slave_path), "ASH ERROR during leave releases UART before EZSPSTOP");
+    command("EZSPSTOP", out, sizeof out);
+    mock_ncp_stop(&err_leave);
+
+    // 3. ASH ERROR while waiting for join NETWORK_UP must abort immediately without trying next candidate.
+    mock_ncp_t err_join = {
+        .protocol_version = 14u, .stack_version = 0x8020u,
+        .initially_joined = 0, .emit_open_beacons = 1, .inject_ash_error_on_join = 1,
+    };
+    CHECK(mock_ncp_start(&err_join) == 0, "ASH-error-on-join PTY starts");
+    ezsp_test_set_uart_path(err_join.slave_path);
+    command("EZSPSTART 115200_XON", out, sizeof out);
+    CHECK(strstr(out, "EZSPSTART state=running ") != NULL, "join-error worker starts");
+    command("EZSPJOIN", out, sizeof out);
+    wait_status_contains("state=radio_unresponsive", 2000, out, sizeof out);
+    check_diag(strstr(out, "state=radio_unresponsive ") != NULL &&
+               strstr(out, "joined=unknown role=none pan=- epan=- channel=0 node=-") != NULL &&
+               atomic_load(&err_join.saw_join_attempts) == 1,
+               "ASH ERROR during join aborts candidate loop and releases UART cleanly", out);
+    CHECK(verify_uart_free(err_join.slave_path), "ASH ERROR during join releases UART before EZSPSTOP");
+    command("EZSPSTOP", out, sizeof out);
+    mock_ncp_stop(&err_join);
+}
+
 int main(void) {
     ezsp_test_set_timeouts(40u, 150u, 900u, 50u);
     test_admission_and_file_guards();
     test_ezsp_v14_fragmented_probe_start_callbacks_stop();
     test_ezsp_v8_router_join_scan_errors_and_unsupported_release();
     test_post_negotiation_drops_noise_stop_and_hangup();
+    test_async_wait_ash_error_releases_uart();
     ezsp_shutdown();
     if (failures) return 1;
     puts("EZSP BOUNDARY OK");
