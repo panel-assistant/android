@@ -79,7 +79,8 @@ static int fixture_render(int init, char *text, size_t size) {
         const char *end = strchr(line, '\n'), *group = strchr(strchr(line, ':') + 1, ':') + 1;
         int kind = fixture_kind(line);
         int root = init || (kind && (fixture_migrated & kind));
-        if (!root && kind && strncmp(group, "/\n", 2)) outside = 1;
+        /* Android kills through cpuacct only its uid_U/pid_P groups; any other v1 or v2 group counts. */
+        if (!root && kind && strncmp(group, "/\n", 2) && (kind != FIXTURE_CPUACCT || strstr(group, "/uid_"))) outside = 1;
         int n = root ? snprintf(text + used, size - used, "%.*s/\n", (int)(group - line), line)
                      : snprintf(text + used, size - used, "%.*s\n", (int)(end - line), line);
         if (n < 0 || (size_t)n >= size - used) abort();
