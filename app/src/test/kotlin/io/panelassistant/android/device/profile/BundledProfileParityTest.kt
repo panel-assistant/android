@@ -1184,7 +1184,7 @@ class BundledProfileParityTest {
             "meta-portal-10-gen2.yaml" to "9c2f19ef4bb776e585c17a8bbab9245e5a3ce474aa7e2c3d70758474023da130",
             "nspanel-pro.yaml" to "a56bd48b2a6a87aabaf8db8c833381299f6d0d55388e90e3b40efb6a0e5253c5",
             "nspanel-pro-gen2.yaml" to "85499c5ca4cf82f0d4dcce037709447f7e64c3222ddc1e0feb7c7949a6b1d570",
-            "s9e.yaml" to "2d44c9e6c2346c41ff90a401099818ab722e4e19cdc4b3b5fa27e32e65e94768",
+            "s9e.yaml" to "1245cde726db84bd4c36ab6d4ac41fb75aff3f26c435d8c662b0b9a90c1c807f",
             "shelly-wall-display-d1.yaml" to "9e51002c02a2d77ad9972087aa7cb92a194eaf15873be3d897fef1fec04d6cdc",
             "shelly-wall-display-u1.yaml" to "bcff583289861e810f4700f28177c6f22b8835d9c14908b06686f747e7c6d792",
             "shelly-wall-display-v2.yaml" to "68520dc16295d169039c61f02df9aa38a39c28f47da6cefe7cb01b9d3caa117b",

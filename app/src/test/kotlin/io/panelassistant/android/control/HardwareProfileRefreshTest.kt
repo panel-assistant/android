@@ -239,7 +239,12 @@ class HardwareProfileRefreshTest {
                     "gpio147..150" in it && "gpio113" in it && "lazy root fallback" in it
             },
         )
-        assertTrue(limitations.any { "storage_detection.sh" in it && "100 MB" in it && "242.5 MB" in it })
+        assertTrue(
+            limitations.any {
+                "storage_detection.sh" in it && "persist.storage.reset=1" in it &&
+                    "100 MB" in it && "180 s" in it && "242.5 MB" in it
+            },
+        )
         assertTrue(
             limitations.any {
                 "s9_Android_24052217" in it && "RKUpdateService" in it &&

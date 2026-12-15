@@ -26,7 +26,7 @@ metadata:
     - Relays, button LEDs and normal-app su access are reported working by an owner on S9_Android_1.1.0; the 1.0.2 st_relay path is unverified on live hardware.
     - Optical proximity nodes (psensor@46, proximity@47) are disabled in DTS and a live panel also exposed a registered but eventless Android SensorManager TYPE_PROXIMITY stub; presence uses /sys/class/gpio/gpio18/value (0666, powered by gpio153=1 in inspected rootcmd.sh). One owner panel reported 0 far / 1 near, while other units remain unverified, so adaptive calibration measures endpoints per panel.
     - Keep rootcmdservice (/system/bin/rootcmd.sh) active at boot; in inspected 1.0.2/1.1.0 scripts it initializes the Awinic Smart-PA speaker amplifiers and exports gpio18, gpio153, and status LEDs gpio147..150 as 0666. An earlier live boot exported only gpio113, so lazy root fallback for button LEDs is preserved.
-    - On S9_Android_1.1.0, storage_detection.sh polls /data before boot completes and writes a recovery /data wipe if free space stays below 100 MB for 180 s; keep /data well above 100 MB free alongside the upgraded 242.5 MB system WebView.
+    - On S9_Android_1.1.0, storage_detection.sh polls /data before boot completes and sets persist.storage.reset=1 if free space falls below 100 MB; if boot is still incomplete at 180 s with that flag set, it triggers a recovery /data wipe. Keep /data well above 100 MB free alongside the upgraded 242.5 MB system WebView.
     - Bundled APKs safe to disable if present include s9_Android_24052217, RKUpdateService, RKDeviceAgingTest, StressTest, and (1.0.2 only) com.DeviceTest.
     - The WebView replacement is unverified on live hardware.
 requires:
