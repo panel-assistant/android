@@ -186,8 +186,9 @@ internal class ScreenLevelAcrossReplacementTest : PanelRuntimeRig() {
         setting: BrightnessSetting,
         node: io.panelassistant.android.control.FakeVendorScreen,
         tap: FakeWakeTap,
+        screenOff: io.panelassistant.android.device.ScreenOff = io.panelassistant.android.device.ScreenOff.VENDOR_RPC,
     ): Rig {
-        val rig = rig(sharedPrefs = store, brightnessSetting = setting, screenOff = io.panelassistant.android.device.ScreenOff.VENDOR_RPC, screenWakeTap = tap)
+        val rig = rig(sharedPrefs = store, brightnessSetting = setting, screenOff = screenOff, screenWakeTap = tap)
         io.panelassistant.android.control.ScreenController::class.java.getDeclaredField("vendor")
             .apply { isAccessible = true }.set(rig.screen, node)
         val replies = object : HashMap<String, String>() {
@@ -380,8 +381,149 @@ internal class ScreenLevelAcrossReplacementTest : PanelRuntimeRig() {
         }
     }
 
+    /** The service entries that can find a vendor panel dark when a process starts. */
+    private enum class StartupTrigger(val run: (ServiceDisplay) -> Unit) {
+        VENDOR_UP(ServiceDisplay::restoreLevelOverVendor),
+        VENDOR_HOLD(ServiceDisplay::holdLevelAgainstVendor),
+        NEVER_BLANK_GUARD(ServiceDisplay::relightIfUnexpectedlyDark),
+    }
+
+    private fun <T> permutations(items: List<T>): List<List<T>> =
+        if (items.size <= 1) listOf(items) else items.flatMap { first -> permutations(items - first).map { listOf(first) + it } }
+
+    /**
+     * Invariant: a replacement process relights a vendor panel its predecessor darkened at the on level that off
+     * recorded, whichever of vendor-up, the periodic vendor hold or the never-blank guard runs first, and the relight
+     * ends the record. The setting (90) and the node (130) differ, so the record is the only source of 130.
+     * Controls: a process's own off stays dark, a dark with no record relights at the retained setting, a lit node
+     * at the vendor's own level still takes the commanded one, and with the hold refused the guard alone relights.
+     * Each row runs the three triggers through the service's display owner, in one order.
+     */
+    @Test fun aReplacementRelightsAnInheritedVendorDarkAtTheRecordedLevelWhicheverStartupTriggerRunsFirst() {
+        data class Row(
+            val name: String,
+            val order: List<StartupTrigger>,
+            val replaced: Boolean = true,
+            val recorded: Boolean = true,
+            val lit: Boolean = false,
+            val holdAllowed: Boolean = true,
+            val readable: Boolean = true,
+            val clearCommits: Boolean = true,
+            /** Android's interactivity in the replacement; false is Android's own sleep, which nothing here wakes. */
+            val interactive: Boolean = true,
+            /** The owner's brightness while lit, after the order; every trigger then runs again and must keep it. */
+            val ownerAfter: Int? = null,
+            /** The screen-off route; a profile may name a vendor service beside another route. */
+            val route: io.panelassistant.android.device.ScreenOff = io.panelassistant.android.device.ScreenOff.VENDOR_RPC,
+            /** The first process's wake fails to clear its record, then the owner sets this level while lit. */
+            val staleRecordOwner: Int? = null,
+            /** The replacement turns the panel off itself, a person wakes it at the vendor, then the owner sets this. */
+            val offThenPhysicalWakeOwner: Int? = null,
+            /** A lit panel: no trigger asks the vendor to switch the screen on. */
+            val noVendorWake: Boolean = false,
+            /** The node after the first trigger and after the last; null for "the same as after the first". */
+            val afterFirst: Int,
+            val atEnd: Int? = null,
+        )
+        val all = StartupTrigger.values().toList()
+        val rows = permutations(all).map { Row("inherited dark, ${it.joinToString(" then ")}", it, afterFirst = 130) } + listOf(
+            Row("inherited dark, the store refuses the clear", all, clearCommits = false, afterFirst = 130),
+            Row("inherited dark, node unreadable, vendor-up first", all, readable = false, afterFirst = 130),
+            Row("inherited dark, vendor hold refused, the guard relights", all, holdAllowed = false, afterFirst = 0, atEnd = 130),
+            Row("inherited dark, Android asleep, nothing relights it at the setting", all, interactive = false, afterFirst = 0),
+            Row("inherited dark, the store refuses the clear, then the owner's level", all, clearCommits = false, afterFirst = 130, ownerAfter = 200),
+            Row("lit over a stale record at the owner's level", all, staleRecordOwner = 200, afterFirst = 200),
+            // Named exclusion: a stale record (failed clear) and an unreadable node at startup look like an inherited
+            // dark; the record wins, visibly lit at its level rather than the owner's later one. Two faults at once.
+            Row("lit over a stale record, node unreadable: the record wins", all, staleRecordOwner = 200, readable = false, afterFirst = 130),
+            Row("own off in the replacement, then a physical wake, then the owner's level", listOf(StartupTrigger.VENDOR_UP),
+                offThenPhysicalWakeOwner = 200, readable = false, afterFirst = 200),
+            Row("brightness-zero route beside a vendor service, vendor-up and hold leave it as before",
+                listOf(StartupTrigger.VENDOR_UP, StartupTrigger.VENDOR_HOLD), route = io.panelassistant.android.device.ScreenOff.BRIGHTNESS_ZERO, afterFirst = 0),
+            Row("own off, vendor-up and hold leave it dark", listOf(StartupTrigger.VENDOR_UP, StartupTrigger.VENDOR_HOLD), replaced = false, afterFirst = 0),
+            Row("dark without a record, vendor-up", all, recorded = false, afterFirst = 90),
+            Row("dark without a record, guard", all.reversed(), recorded = false, afterFirst = 90),
+            Row("lit at the vendor's own level, vendor-up", all, lit = true, afterFirst = 90),
+            Row("lit at the vendor's own level, hold", listOf(StartupTrigger.VENDOR_HOLD), lit = true, afterFirst = 90),
+            Row("lit, node unreadable, vendor-up", listOf(StartupTrigger.VENDOR_UP), lit = true, readable = false, afterFirst = 90, noVendorWake = true),
+        )
+        // Every row runs, so a failure names each order it breaks rather than only the first.
+        val failures = mutableListOf<String>()
+        for (row in rows) try {
+            val node = io.panelassistant.android.control.FakeVendorScreen(130, true, true, true, 128)
+            val backlight = io.panelassistant.android.control.SettingBacklight(node, setting = 90)
+            val setting = object : BrightnessSetting {
+                override fun read() = backlight.getCommanded()
+                override fun write(value: Int): Boolean { backlight.setBrightness(value); return true }
+            }
+            val commits = AtomicBoolean(true)
+            val store = MemoryPreferences { commits.get() }
+            val first = vendorBlreadRig(store, setting, node, FakeWakeTap(), row.route)
+            var second: Rig? = null
+            try {
+                refreshEffectiveRead(first)
+                val vendorRoute = row.route == io.panelassistant.android.device.ScreenOff.VENDOR_RPC
+                if (!row.lit) {
+                    if (row.recorded) {
+                        assertEquals(row.name, PanelAssistantCommandResult.Applied, submitNative(first, "screen", CommandValue.Light(false)))
+                        if (vendorRoute) assertEquals("${row.name}: recorded", 130, first.config.displacedScreenOnLevel)
+                        else assertTrue("${row.name}: recorded", first.config.displacedScreenOnLevel in 1..255)
+                    } else node.node = 0  // an older build's vendor off, which kept no record
+                    assertEquals("${row.name}: dark", 0, node.node)
+                    if (vendorRoute) assertEquals("${row.name}: the setting kept the owner's", 90, backlight.getCommanded())
+                }
+                row.staleRecordOwner?.let { owner ->
+                    commits.set(false)
+                    assertTrue(row.name, first.screen.wake())
+                    commits.set(true)
+                    assertEquals("${row.name}: the record outlived the wake", 130, first.config.displacedScreenOnLevel)
+                    backlight.setBrightness(owner)
+                }
+                val waking = if (row.replaced) vendorBlreadRig(store, setting, node, FakeWakeTap(), row.route).also { second = it } else first
+                node.holdAllowed = row.holdAllowed
+                row.offThenPhysicalWakeOwner?.let { owner ->
+                    refreshEffectiveRead(waking)
+                    assertEquals(row.name, PanelAssistantCommandResult.Applied, submitNative(waking, "screen", CommandValue.Light(false)))
+                    node.node = 128  // woken at the vendor's own control
+                    assertTrue("${row.name}: the physical wake is adopted", waking.screen.reconcilePhysicalWake())
+                    backlight.setBrightness(owner)
+                }
+                node.readable = row.readable
+                commits.set(row.clearCommits)
+                (io.panelassistant.android.control.ScreenController::class.java.getDeclaredField("power")
+                    .apply { isAccessible = true }.get(waking.screen) as io.panelassistant.android.control.FakeScreenPower)
+                    .interactive = row.interactive
+                val display = guard(waking, node)
+                row.order.forEachIndexed { index, trigger ->
+                    trigger.run(display)
+                    if (index == 0) {
+                        node.readable = true
+                        assertEquals("${row.name}: after ${trigger.name}", row.afterFirst, node.node)
+                    }
+                }
+                assertEquals("${row.name}: at the end", row.atEnd ?: row.afterFirst, node.node)
+                if (row.noVendorWake) assertFalse("${row.name}: no vendor wake on a lit panel", true in node.calls)
+                row.ownerAfter?.let { owner ->
+                    backlight.setBrightness(owner)
+                    node.readable = false  // a lit, unreadable node over the record the failed clear left
+                    all.forEach { it.run(display) }
+                    assertEquals("${row.name}: the owner's later level", owner, node.node)
+                }
+                if (vendorRoute && row.replaced && row.recorded && row.clearCommits && row.interactive && row.staleRecordOwner == null && row.offThenPhysicalWakeOwner == null) {
+                    assertEquals("${row.name}: the relight ended the record", -1, waking.config.displacedScreenOnLevel)
+                }
+            } finally {
+                second?.close()
+                first.close()
+            }
+        } catch (failure: AssertionError) {
+            failures += failure.message.orEmpty()
+        }
+        assertTrue(failures.joinToString("\n"), failures.isEmpty())
+    }
+
     /** The service's display owner over [rig]'s screen, as PaneldService runs its periodic guard. */
-    private fun guard(rig: Rig): ServiceDisplay {
+    private fun guard(rig: Rig, vendor: io.panelassistant.android.platform.VendorScreen? = null): ServiceDisplay {
         val runtime = ServiceRuntimeOwner(
             PaneldService.NetworkRuntime(rig.core, rig.commands, allocate(MdnsAdvertiser::class.java)),
             "screen-level-guard-test",
@@ -401,6 +543,7 @@ internal class ScreenLevelAcrossReplacementTest : PanelRuntimeRig() {
             controls = { error("the guard uses no system control") },
         )
         ServiceDisplay::class.java.getDeclaredField("screen").apply { isAccessible = true }.set(display, rig.screen)
+        vendor?.let { ServiceDisplay::class.java.getDeclaredField("vendorScreen").apply { isAccessible = true }.set(display, it) }
         return display
     }
 
