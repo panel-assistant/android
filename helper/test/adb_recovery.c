@@ -949,8 +949,9 @@ static void custody_tests(void) {
     for (size_t shape = 0; shape < sizeof stationary / sizeof *stationary; shape++) {
         fixture_custody = stationary[shape]; fixture_migrated = 0; fixture_magic = 0; fixture_group_leader = shape == 1;
         start();
-        char name[80]; snprintf(name, sizeof name, "custody-%ld", (long)owner);
-        CHECK(!strcmp(get(name), "root"), "an owner already outside every killable group takes custody where it is");
+        char name[80], reply[160] = ""; snprintf(name, sizeof name, "custody-%ld", (long)owner);
+        CHECK(!strcmp(get(name), "root") && !request("STATUS\n", reply, sizeof reply) && !strncmp(reply, "READY 1 ", 8),
+              "an owner already outside every killable group takes custody where it is");
         stop(); clear_custody_receipts(); fixture_group_leader = 0;
     }
     fixture_custody = 1; fixture_migrated = FIXTURE_ALL; fixture_magic = 0;
