@@ -62,6 +62,8 @@ static const char *const fixture_shapes[] = {
     [12] = "4:memory:/\n0::/docker/4242\n",
     [13] = "3:cpuset:/\n2:cpu:/\n",
     [14] = "0::/\n",
+    /* A cpuacct parent that is no uid_/pid_ group stays where it is, as 1.0.9 left it. */
+    [15] = "4:memory:/\n2:cpuacct:/system\n0::/\n",
 };
 static int fixture_kind(const char *line) {
     if (!strncmp(line, "0::", 3)) return FIXTURE_UNIFIED;
@@ -831,7 +833,7 @@ static void custody_tests(void) {
     /* Already independent custody needs no filesystem mutation; magic 0 refuses any attempt. The
      * ThinkSmart View (6) and an Android 17 owner leading its own process group in the root
      * cgroup (14) are this case: libprocessgroup has no group of theirs to kill. */
-    static const int stationary[] = {6, 14};
+    static const int stationary[] = {6, 14, 15};
     for (size_t shape = 0; shape < sizeof stationary / sizeof *stationary; shape++) {
         fixture_custody = stationary[shape]; fixture_migrated = 0; fixture_magic = 0; fixture_group_leader = shape == 1;
         start();
