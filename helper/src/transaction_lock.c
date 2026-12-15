@@ -224,7 +224,9 @@ int acquire_helper_transaction_lock(helper_transaction_lock *lock) {
     /* Another reclaim holding this flock is about to own the lock: busy, as a live holder is. */
     int reclaim = openat(parent, HELPER_TRANSACTION_LOCK_RECLAIM,
         O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
-    int result = reclaim < 0 ? HELPER_TRANSACTION_LOCK_HOLD :
+    struct stat marker;
+    int result = reclaim < 0 || fstat(reclaim, &marker) != 0 || !S_ISREG(marker.st_mode) ?
+        HELPER_TRANSACTION_LOCK_HOLD :
         flock(reclaim, LOCK_EX | LOCK_NB) != 0 ? HELPER_TRANSACTION_LOCK_BUSY :
         reclaim_helper_transaction_lock(parent, lock);
     if (reclaim >= 0) close(reclaim);
