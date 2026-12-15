@@ -954,12 +954,13 @@ static void custody_tests(void) {
     start();
     CHECK(!kill(owner, 0) && !kill(fixture_guardian, 0), "existing root custody is reused without migration");
     pid_t incumbent = owner;
-    for (int fault = 0; fault < 7; fault++) {
-        fixture_migrated = 0; fixture_magic = fault == 0 ? 0 : 0x63677270;
-        fixture_custody = fault == 4 ? 3 : fault == 5 ? 11 : fault == 6 ? 13 : 1;
+    /* Fault 7: a cpuacct (/acct) move the kernel did not apply is refused like a cgroup v2 one. */
+    for (int fault = 0; fault < 8; fault++) {
+        fixture_migrated = 0; fixture_magic = fault == 0 ? 0 : fault == 7 ? FIXTURE_MAGIC_REAL : 0x63677270;
+        fixture_custody = fault == 4 ? 3 : fault == 5 ? 11 : fault == 6 ? 13 : fault == 7 ? 7 : 1;
         if (fault == 1) put("cgroup/cgroup.procs", "42\n");
         if (fault == 2) put("custody-write-fails", "yes");
-        if (fault == 3) put("custody-no-effect", "yes");
+        if (fault == 3 || fault == 7) put("custody-no-effect", "yes");
         pid_t refused = fork(); if (!refused) _exit(adb_recovery_main());
         int status; waitpid(refused, &status, 0);
         CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 1, "unproved recovery custody refuses startup");
