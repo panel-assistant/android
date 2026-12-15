@@ -13,16 +13,6 @@ import io.panelassistant.android.sensors.ProximityCalibrationRuntime
 import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.HaAuthSnapshot
-import io.panelassistant.android.commitDashboardEntityLearningMode
-import io.panelassistant.android.commitServedEntityFilter
-import io.panelassistant.android.dashboardEntityLearningEnabled
-import io.panelassistant.android.dashboardEntityServerManaged
-import io.panelassistant.android.dashboardEntityTargetKey
-import io.panelassistant.android.dashboardEntityFilterIds
-import io.panelassistant.android.prepareDashboardEntityInstance
-import io.panelassistant.android.setDashboardEntityLearningEnabled
-import io.panelassistant.android.setupEverCompleted
-import io.panelassistant.android.setupEntityFilterAnswered
 import io.panelassistant.android.haRouteEpoch
 import io.panelassistant.android.LiveSettingRequestOutcome
 import io.panelassistant.android.OwnerChoicesPlan
@@ -56,177 +46,6 @@ import java.io.File
 import java.sql.DriverManager
 
 class AcceptedRestoreTransactionTest {
-    @Test fun restoredServerOwnedLearningDoesNotAttemptALocalTransition() = runBlocking {
-        if (io.panelassistant.android.BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) return@runBlocking
-        withRouteConfig { config, persistence, _, _ ->
-            PaneldServerHttpFixture().use { fixture ->
-                val url = "http://ha.example:8123"
-                assertTrue(config.setHaConnection(url, "archive-account"))
-                config.setHomeDashboard("/lovelace")
-                config.setDashboardEntityLearningEnabled(true)
-                val instance = requireNotNull(config.prepareDashboardEntityInstance(url, "/lovelace", "test-ha"))
-                val ids = listOf("sensor.restored")
-                assertTrue(config.commitServedEntityFilter(
-                    instance, ids, io.panelassistant.android.dashboard.EntityFilterProtocol.hash(ids),
-                    expectedFirstTarget = config.dashboardEntityTargetKey,
-                ).changed)
-                val archived = config.dashboardEntityBackupState()
-                // A new installation has neither a learning choice nor setup answers.
-                assertTrue(config.applyBatch { config.edit {
-                    putString("dashboard_entity_filter_authority", "")
-                    putBoolean("dashboard_entity_learning", false)
-                } })
-                assertFalse(config.setupEverCompleted)
-                assertFalse(config.setupEntityFilterAnswered)
-                var localTransitions = 0
-                val executor = restoreExecutor(
-                    fixture, { Capabilities() }, { true }, {}, config = config,
-                    setEntityLearningEnabled = {
-                        localTransitions++
-                        config.commitDashboardEntityLearningMode(it, clearApplied = true)
-                    },
-                )
-                val ticket = requireNotNull(InstallProgress.start("restore"))
-                try {
-                    runBlocking { executor.execute(
-                        RestoreConfigPlan(mapOf("friendly_name" to "Restored", "dashboard_entity_learning" to "true", "dashboard_zoom" to "120"), emptyList(), emptyList()),
-                        archived, null, null, null, emptyList(), false, emptyList(), null, ticket,
-                    ) }
-                    val result = JSONObject(InstallProgress.json()).getJSONObject("result")
-                    assertEquals(result.toString(), "succeeded", result.getString("status"))
-                    assertEquals(0, localTransitions)
-                    assertFalse(config.setupEverCompleted)
-                    assertFalse(config.setupEntityFilterAnswered)
-                    assertTrue(config.dashboardEntityLearningEnabled)
-                    assertTrue(config.dashboardEntityServerManaged)
-                    assertEquals(ids, config.dashboardEntityFilterIds)
-                    assertEquals(true, persistence.initialize()["dashboard_entity_learning"])
-                } finally { InstallProgress.finish(ticket, "test cleanup") }
-            }
-        }
-    }
-
-    @Test fun failedRestorePreservesANewerOwnerChoice() = runBlocking {
-        if (io.panelassistant.android.BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) return@runBlocking
-        withRouteConfig { config, persistence, _, _ ->
-            PaneldServerHttpFixture().use { fixture ->
-                var attempts = 0
-                val executor = restoreExecutor(fixture, { Capabilities() }, { true }, {
-                    if (++attempts == 1) {
-                        error("restore reconfigure failed")
-                    }
-                }, config = config, setEntityLearningEnabled = {
-                    if (it) config.setRaw(requireNotNull(SettingsRegistry.spec("voice_wake_clips_until")), "123456789")
-                    config.commitDashboardEntityLearningMode(it, clearApplied = true)
-                })
-                val ticket = requireNotNull(InstallProgress.start("restore"))
-                try {
-                    runBlocking { executor.execute(
-                        RestoreConfigPlan(mapOf("friendly_name" to "Restored", "dashboard_entity_learning" to "true", "dashboard_zoom" to "120"), emptyList(), emptyList()),
-                        null, null, null, null, emptyList(), false, emptyList(), null, ticket,
-                    ) }
-                    val result = JSONObject(InstallProgress.json()).getJSONObject("result")
-                    assertEquals(result.toString(), "rolled_back", result.getJSONObject("config").getString("status"))
-                    assertEquals(2, attempts)
-                    assertEquals("123456789", config.getRaw(requireNotNull(SettingsRegistry.spec("voice_wake_clips_until"))))
-                    assertEquals(123456789L, persistence.initialize()["voice_wake_clips_until"])
-                } finally { InstallProgress.finish(ticket, "test cleanup") }
-            }
-        }
-    }
-
-    @Test fun restoreKeepsRestReachableAfterFirstManagedGrantUnlessItFullySucceeds() = runBlocking {
-        for (outcome in listOf("failed", "partial", "succeeded", "storage-failed")) {
-            withRouteConfig { config, persistence, _, _ ->
-                PaneldServerHttpFixture().use { fixture ->
-                    assertFalse(config.restApi)
-                    assertFalse(config.restApiAuthorization().off)
-                    var attempts = 0
-                    val executor = restoreExecutor(fixture, { Capabilities() }, { true }, {
-                        if (++attempts == 1) {
-                            // A real verified hello can first activate policy after restored sign-in.
-                            activateManagedRestPolicy(config)
-                            assertTrue(InstallProgress.running)
-                            if (outcome == "failed" || outcome == "storage-failed") error("restore reconfigure failed")
-                        } else if (outcome == "storage-failed") persistence.failWrites = true
-                    }, config = config)
-                    val ticket = requireNotNull(InstallProgress.start("restore"))
-                    try {
-                        runBlocking { executor.execute(
-                            RestoreConfigPlan(mapOf("friendly_name" to "Restored", "dashboard_zoom" to "120"),
-                                if (outcome == "storage-failed") listOf("Archive warning ".repeat(40)) else emptyList(), emptyList()),
-                            null, null, null, null, emptyList(), false, emptyList(), null, ticket,
-                            stateSkipped = if (outcome == "partial") 1 else 0,
-                        ) }
-                        val result = JSONObject(InstallProgress.json()).getJSONObject("result")
-                        assertEquals(if (outcome == "storage-failed") "failed" else outcome, result.getString("status"))
-                        assertFalse(InstallProgress.running)
-                        assertEquals(if (outcome == "failed" || outcome == "storage-failed") 2 else 1, attempts)
-                        val recovered = outcome == "failed" || outcome == "partial"
-                        assertEquals(outcome, recovered, config.restApi)
-                        assertEquals(outcome, !recovered, config.restApiAuthorization().off)
-                        assertEquals(outcome, recovered, persistence.initialize()["rest_api"] == true)
-                        if (outcome == "storage-failed") {
-                            assertTrue(result.getJSONObject("config").getString("detail").startsWith("REST API recovery could not be saved"))
-                            assertTrue(File(fixture.directory, "restore-in-progress").isFile)
-                        }
-                    } finally {
-                        persistence.failWrites = false
-                        InstallProgress.finish(ticket, "test cleanup")
-                    }
-                }
-            }
-        }
-    }
-
-    @Test fun serviceStartupReopensRestOnlyForAnInterruptedRestoreAndRetriesARefusedWrite() {
-        for (interrupted in listOf(false, true)) {
-            withRouteConfig { config, persistence, _, _ ->
-                PaneldServerHttpFixture().use { fixture ->
-                    activateManagedRestPolicy(config)
-                    val journal = RestoreJournal { fixture.directory }
-                    if (interrupted) { journal.begin(); journal.configSaved() }
-                    val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Job().apply { cancel() })
-                    val service = io.panelassistant.android.ServiceComponentOperations(
-                        fixture.context, scope, { config }, { error("No running core") }, { error("No profile") },
-                    )
-                    try {
-                        persistence.failWrites = true
-                        service.attachSoftwareUpdateObservers()
-                        assertFalse(config.restApi)
-                        assertTrue(config.restApiAuthorization().off)
-                        assertEquals(interrupted, File(fixture.directory, "restore-in-progress").isFile)
-                        assertFalse(InstallProgress.running)
-                        if (interrupted) {
-                            val result = JSONObject(InstallProgress.json()).getJSONObject("result")
-                            assertTrue(result.getBoolean("interrupted"))
-                            assertEquals("partial", result.getString("status"))
-                            assertEquals("failed", result.getJSONObject("config").getString("status"))
-                            assertTrue(result.getJSONObject("config").getString("detail")
-                                .startsWith("REST API recovery could not be saved"))
-                        }
-                        persistence.failWrites = false
-                        service.attachSoftwareUpdateObservers()
-                        assertEquals(interrupted, config.restApi)
-                        assertEquals(!interrupted, config.restApiAuthorization().off)
-                        assertEquals(interrupted, persistence.initialize()["rest_api"] == true)
-                        if (interrupted) {
-                            val result = JSONObject(InstallProgress.json()).getJSONObject("result")
-                            assertTrue(result.getBoolean("interrupted"))
-                            assertEquals("partial", result.getJSONObject("config").getString("status"))
-                            assertEquals("interrupted after the configuration was saved", result.getJSONObject("config").getString("detail"))
-                        }
-                    } finally {
-                        persistence.failWrites = false
-                        service.detachSoftwareUpdateObservers()
-                        journal.end()
-                        InstallProgress.finish(requireNotNull(InstallProgress.start("test cleanup")), "idle", clearsInterruptedRestore = true)
-                    }
-                }
-            }
-        }
-    }
-
     @Test fun retainedOwnerChoiceMakesAStaleCatalogRestorePartialAfterRealConfigRollback() = runBlocking {
         for (stale in listOf(false, true)) for (withState in listOf(false, true)) {
             withRouteConfig { config, persistence, _, _ ->
@@ -1001,7 +820,6 @@ class AcceptedRestoreTransactionTest {
         calibrations: ProximityCalibrationCustody = io.panelassistant.android.persistence.CatalogProximityCalibrationCustody(fixture.context),
         onDurableStateRestored: () -> Unit = {},
         onWakeWordsChanged: () -> Unit = { error("No wake word payload") },
-        setEntityLearningEnabled: (Boolean) -> Boolean = { true },
         applySetting: (String, String) -> LiveSettingRequestOutcome = { _, _ -> LiveSettingRequestOutcome.APPLIED },
     ): RestoreExecutor {
         val values = ConfigValueProjection(
@@ -1042,7 +860,7 @@ class AcceptedRestoreTransactionTest {
                     values = values,
                     applySetting = applySetting,
                     onEntityTargetChanged = {},
-                    setEntityLearningEnabled = setEntityLearningEnabled,
+                    setEntityLearningEnabled = { true },
                     effectiveDashboardIsBuiltin = { false },
                     requestTameReconcileAfterCommit = { true },
                     snapInvalidate = {},

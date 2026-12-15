@@ -179,7 +179,7 @@ internal class AcceptedConfigTransaction(
                     }
                     HaTrustedCertificatesAdmission.withOriginChange(respelled, current)
                 } else respelled
-                val restoredEntityLearning = if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY || entityState?.servedAuthority == "server") {
+                val centralEntityLearning = if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) {
                     accepted["dashboard_entity_learning"]?.let { raw ->
                         SettingValue.parseBool(raw) ?: error("validated automatic entity-filter value became invalid")
                     }
@@ -189,7 +189,7 @@ internal class AcceptedConfigTransaction(
                 } else emptySet()
                 val conflictingLocalKey = localKeysWithoutCustody.firstOrNull { key ->
                     if (key == "dashboard_entity_learning") {
-                        restoredEntityLearning != config.dashboardEntityLearningEnabled
+                        centralEntityLearning != config.dashboardEntityLearningEnabled
                     } else {
                         val spec = SettingsRegistry.spec(key)
                         spec == null || config.getRaw(spec) != accepted[key]
@@ -219,12 +219,11 @@ internal class AcceptedConfigTransaction(
                         SettingsRegistry.isPersistedExposure(key) -> editor.putBoolean(key, SettingValue.parseBool(value) == true)
                         // A legacy snapshot may repeat retired settings alongside ordinary settings.
                         key in localKeysWithoutCustody -> Unit
-                        // Restore the preference atomically with server-owned state: once custody
-                        // is restored, the local learner cannot change it. Local snapshots still
-                        // delegate enable/disable to the learner after commit.
+                        // A full central-only restore carries the preference with its owner-scoped state.
+                        // Ordinary builds still delegate live enable/disable to the learner after commit.
                         key == "dashboard_entity_learning" -> {
-                            if (entityState != null && restoredEntityLearning != null) {
-                                editor.putBoolean(key, restoredEntityLearning)
+                            if (entityState != null && centralEntityLearning != null) {
+                                editor.putBoolean(key, centralEntityLearning)
                             }
                         }
                         key in liveKeys -> {

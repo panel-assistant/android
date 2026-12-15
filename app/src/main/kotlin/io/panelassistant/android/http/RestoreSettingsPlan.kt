@@ -80,7 +80,7 @@ internal fun planRestoreSettings(
     for ((key, value) in migrated) {
         val spec = SettingsRegistry.spec(key)
         when {
-            // Archives cannot set owner-only choices; restore recovery controls REST separately.
+            // The owner's REST API switch is left as it is: a restore never turns it on.
             key in SettingsRegistry.ownerOnlyKeys -> Unit
             SettingsRegistry.isPersistedExposure(key) -> {
                 val normalized = SettingValue.parseBool(value)?.toString()
