@@ -135,6 +135,49 @@ class HelperSocketCompositionTest {
         }
     }
 
+    /** Panel Assistant's `adb.ready` answers ready, with this build and custody, for a helper started in [custody]'s shape. */
+    private fun assertCustodyReady(custody: String) {
+        assumeTrue("the native lifecycle owner needs root", com.sun.security.auth.module.UnixSystem().uid == 0L)
+        val executable = File(requireNotNull(System.getProperty("hapaneld.helper.socketTestServer"))).absoluteFile.parentFile.resolve("adb-recovery")
+        assertTrue(executable.isFile, "native lifecycle fixture was not built")
+        withLifecycleFixture(executable, custody = custody) { mainPath ->
+            val diagnostics = io.panelassistant.android.panelassistant.LocalAdbLeaseDiagnostics(observer = {})
+            val ready = adbReady(mainPath, diagnostics)
+            assertEquals(true, ready.getBoolean("ready"), "$custody: $ready")
+            assertEquals(FIXTURE_BUILD_ID, ready.getString("build_id"))
+            assertNull(diagnostics.custodyUnavailable(), custody)
+            assertTrue(diagnostics.summary().contains(" recovery_custody=ready "), diagnostics.summary())
+        }
+    }
+
+    @Test(timeout = 60_000)
+    fun aThinkSmartViewWithoutAMemoryHierarchyTakesRecoveryCustody() {
+        // PA-916572: Android 8.1 without CONFIG_MEMCG lists only cpuacct, so 1.0.9 refused it as cgroup_absent.
+        // The helper sat at the /acct root, where libprocessgroup has no group of its to kill.
+        assertCustodyReady("thinksmart")
+    }
+
+    @Test(timeout = 60_000)
+    fun anAndroid11HelperInAdbdsCpuacctGroupTakesRecoveryCustody() {
+        // PA-117117: on Android 11 boards that are not low-RAM, adbd's group, which every su child inherits, is
+        // /acct/uid_0/pid_N; 1.0.9 refused it as cgroup_unknown_domain. It now moves to the /acct root.
+        assertCustodyReady("android11")
+    }
+
+    @Test(timeout = 60_000)
+    fun anAndroid17HelperInAdbdsSystemGroupTakesRecoveryCustody() {
+        // PA-699014 and ha-integration #51: Android 17 puts adbd in /system/uid_0/pid_N, which 1.0.9 refused as
+        // unified_group_foreign. It now moves to the cgroup v2 root.
+        assertCustodyReady("android17")
+    }
+
+    @Test(timeout = 60_000)
+    fun anAndroid17HelperLeadingItsOwnProcessGroupInTheRootCgroupTakesRecoveryCustody() {
+        // ha-integration #51: started from the root cgroup as its own process group, setsid() refused and 1.0.9
+        // answered session_refused. No other process's group kill reaches a process-group leader.
+        assertCustodyReady("android17_root")
+    }
+
     @Test(timeout = 60_000)
     fun aRefusedCgroupShapeStaysRefusedAndTheAppReportsTheHelpersReason() {
         assumeTrue("the native lifecycle owner needs root", com.sun.security.auth.module.UnixSystem().uid == 0L)
