@@ -1497,6 +1497,8 @@ internal fun helperTransactionLockAcquireShell(reclaimDeadHolder: Boolean = true
           (
             flock -n -x 9 || exit 75
             [ -d "${d}lock" ] && [ ! -L "${d}lock" ] || exit 75
+            # A normal release and fresh mkdir can race a reclaim. Pin this directory until removal.
+            cd "${d}lock" || exit 75
             for entry in "${d}lock"/* "${d}lock"/.[!.]* "${d}lock"/..?*; do
               [ "${d}entry" = "${d}lock/pid" ] && continue
               if [ -e "${d}entry" ] || [ -L "${d}entry" ]; then exit 75; fi
@@ -1516,6 +1518,7 @@ internal fun helperTransactionLockAcquireShell(reclaimDeadHolder: Boolean = true
                 ;;
               *) $numericHolder ;;
             esac
+            [ . -ef "${d}lock" ] || exit 75
             rm -rf "${d}lock" 2>/dev/null || exit 75
             mkdir "${d}lock" 2>/dev/null || exit 75
             echo ${d}${d} > "${d}lock/pid" || { rm -rf "${d}lock"; exit 75; }
