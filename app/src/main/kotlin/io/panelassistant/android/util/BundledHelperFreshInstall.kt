@@ -117,6 +117,7 @@ internal fun bundledFreshHelperInstallCommand(
     filesystemRoot: String = "",
     polls: Int = LEGACY_TAKEOVER_POLLS,
     appInstalledAtEpochSeconds: Long = 0,
+    resumeOnly: Boolean = false,
 ): String {
     require(GuardDbMaintenanceProtocol.validSha256(expectedSha256))
     require(GuardDbMaintenanceProtocol.validSha256(stagedBuildId))
@@ -223,6 +224,11 @@ internal fun bundledFreshHelperInstallCommand(
           provisioner_custody_inert || return 1
           guard_empty
         }
+        # Guard startup can only restart the exact idle copy. Never consume a stage or stop an owner.
+        resume_only=$resumeOnly
+        if "${dollar}resume_only"; then
+          absent "${dollar}stage" && exact_candidate "${dollar}live" && ! runs "${dollar}live" || exit 1
+        fi
         no_other_authority || refuse
         if ! absent "${dollar}live"; then
           [ -f "${dollar}live" ] && [ ! -L "${dollar}live" ] || refuse
@@ -248,11 +254,13 @@ internal fun bundledFreshHelperInstallCommand(
           [ -z "${dollar}(live_processes)" ]
         }
 
-        stop_live || exit 1
-        # A copy stopped just now may have been writing custody; nothing runs it from here on.
-        no_other_authority || refuse
-        if exact_candidate "${dollar}stage"; then mv -f "${dollar}stage" "${dollar}live" || exit 1; fi
-        sync || exit 1
+        if ! "${dollar}resume_only"; then
+          stop_live || exit 1
+          # A copy stopped just now may have been writing custody; nothing runs it from here on.
+          no_other_authority || refuse
+          if exact_candidate "${dollar}stage"; then mv -f "${dollar}stage" "${dollar}live" || exit 1; fi
+          sync || exit 1
+        fi
         exact_candidate "${dollar}live" && absent "${dollar}stage" || exit 1
         candidate_bytes=${dollar}(file_meta "${dollar}live") || exit 1
         candidate_bytes=${dollar}{candidate_bytes##*:}
@@ -270,12 +278,12 @@ internal fun bundledFreshHelperInstallCommand(
           # init cannot exec the provisioner's rc (the nosuid /data mount refuses its su transition), so it
           # retries that service every 5 s for the whole boot, one fork each time. The helper runs now: stop
           # the service until the next boot. A failed stop only leaves those forks, so it fails nothing.
-          if ! absent "${dollar}root/system/etc/init/hapaneld-helper.rc"; then
+          if ! "${dollar}resume_only" && ! absent "${dollar}root/system/etc/init/hapaneld-helper.rc"; then
             "${dollar}root/system/bin/stop" hapaneld_helper >/dev/null 2>&1 || :
           fi
           exit 0
         fi
-        stop_live || true
+        "${dollar}resume_only" || stop_live || true
         exit 1
     """.trimIndent()
 }

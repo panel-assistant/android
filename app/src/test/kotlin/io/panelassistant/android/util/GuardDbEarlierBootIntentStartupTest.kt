@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -147,6 +148,74 @@ class GuardDbEarlierBootIntentStartupTest {
             Row("same-boot INTENT, proof publisher killed after a short write, helper EMPTY",
                 intent.copy(bootNonce = thisBoot), Proof.CUT_SHORT_WRITE, thisBoot, empty, "ordinary", 1),
         )
+    }
+
+    @Test fun `earlier INTENT reacquires the exact fresh helper before leaving maintenance`() {
+        val ready = File(temporary.root, "serving")
+        val build = BundledHelperShellFixtures.stagedBuild
+        val helper = BundledHelperShellFixtures.fakeHelper(build, candidate = true, starts = true)
+            .replace("#!/bin/sh\n", """#!/bin/sh
+                if [ "${'$'}1" = --supervise ]; then : > '${ready.absolutePath}'; fi
+                [ -f '${ready.absolutePath}' ] || exit 1
+            """.trimIndent() + "\n")
+        BundledHelperShellFixtures.withFreshFiles(helper) { fixture ->
+            val root = fixture.root.absolutePath
+            val hash = BundledHelperShellFixtures.sha256(fixture.stage)
+            val identity = GuardDbMaintenanceProtocol.SelfIdentity(fixture.stage.length(), hash, build)
+            fun run(command: String) = BundledHelperShellFixtures.runTakeoverCommand(command) == 0
+            assertTrue(run(bundledFreshHelperInstallCommand(hash, build, root, polls = 3)))
+            val receipt = GuardDbSentinelStore(temporary.root, syncDirectory = { true }, validateMarker = { it.isFile })
+            val proof = GuardDbPreparedArmStore(temporary.root, syncDirectory = { true }, validateFile = { it.isFile })
+            assertTrue(receipt.write(intent))
+            // A reboot loses the socket. No takeover record or staged download accompanies this install.
+            assertTrue(ready.delete())
+            assertFalse(fixture.stage.exists())
+            GuardDbProcessAdmission.update(receipt.load())
+            val probe = {
+                val reply = BundledHelperShellFixtures.runCommand("'${fixture.live}' --request GUARDSTATUS")
+                GuardDbMaintenanceProtocol.parseStatus(reply.output.trim())?.let {
+                    GuardDbMaintenanceClient.StatusProbe.Valid(it)
+                } ?: GuardDbMaintenanceClient.StatusProbe.Unreachable
+            }
+            fun acknowledge() = GuardDbStartupAcknowledger.reconcileBeforeMaintenanceServer(
+                ContextWrapper(null), receipt, proof, thisBoot,
+            ) {
+                reacquireGuardDbStartupStatus(
+                    statusProbe = probe,
+                    resumeRetainedCurrent = {
+                        val record = File(fixture.live.parentFile, ".hapaneld-helper.legacy-takeover")
+                        resumeBundledHelper(
+                            probe(), if (record.exists()) parseBundledLegacyTakeoverRecord(record.readText()) else null,
+                            build, bundledIdentity = { identity }, rebind = { _, _ -> error("no record") },
+                            resume = { error("no legacy takeover") },
+                            resumeFresh = {
+                                assertFalse(GuardDbProcessAdmission.ordinaryMutationsAllowed())
+                                run(bundledFreshHelperInstallCommand(it.sha256, it.buildId, root, polls = 3, resumeOnly = true))
+                            },
+                        ) == true
+                    },
+                    pause = {},
+                )
+            }
+            val custody = fixture.root.resolve("data/local").resolve(".hapaneld-guard-db").apply { mkdir() }
+            val journal = custody.resolve("manifest.v1").apply { writeText("retained") }
+            assertFalse(acknowledge())
+            assertFalse(ready.exists())
+            assertTrue(journal.delete())
+            fixture.stage.writeText(helper)
+            BundledHelperShellFixtures.setMode(fixture.stage, 700)
+            assertFalse(acknowledge())
+            assertEquals(helper, fixture.stage.readText())
+            assertTrue(fixture.stage.delete())
+            fixture.live.appendText("# different build\n")
+            assertFalse(acknowledge())
+            assertFalse(ready.exists())
+            assertEquals(GuardDbSentinelLoad.Valid(intent), receipt.load())
+            fixture.live.writeText(helper)
+            assertTrue(acknowledge())
+            assertTrue(ready.exists())
+            assertTrue(guardDbOrdinaryHandoffDue(receipt.load(), GuardDbProcessAdmission.current()))
+        }
     }
 
     private fun runRow(directory: File, row: Row) {

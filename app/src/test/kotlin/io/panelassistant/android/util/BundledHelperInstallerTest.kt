@@ -888,7 +888,7 @@ class BundledHelperInstallerTest {
                 val status = reacquireGuardDbStartupStatus(
                     statusProbe = probe,
                     resumeRetainedCurrent = {
-                        resumeBundledLegacyHelper(
+                        resumeBundledHelper(
                             probe(), parseBundledLegacyTakeoverRecord(recordFile.readText()), yBuild,
                             bundledIdentity = { identity },
                             rebind = { record, target -> rebinds++; rebind(record, target) },
