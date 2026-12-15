@@ -406,10 +406,13 @@ class ZigbeeController(
         "f=$log; [ -r \$f ] || exit 1; if [ \$(wc -c < \$f) -lt $offset ]; then cat \$f; else tail -c +${offset + 1} \$f; fi | " +
             "grep -E 'mqtt_(sub|pub) : topic: zigbee/system/(pair|pairing|paired|pair-information),' | tail -n 40; true"
 
-    /** run.sh with its output kept in a fresh root-owned file, or without it when the file cannot be made. */
-    internal fun startCommand(dir: String, output: String = GATEWAY_OUTPUT): String =
-        "f=$output; rm -f \$f; if (umask 077; : > \$f) 2>/dev/null; then sh $dir/run.sh >> \$f 2>&1; " +
-            "else rm -f \$f; sh $dir/run.sh >/dev/null 2>&1; fi"
+    /**
+     * run.sh with its output kept in a fresh directory only root can enter (`/data/local/tmp` is the shell
+     * user's, so a file there could be swapped), or without it when that directory cannot be made.
+     */
+    internal fun startCommand(dir: String, outputDir: String = GATEWAY_OUTPUT_DIR): String =
+        "d=$outputDir; f=\$d/$OUTPUT_NAME; rm -rf \$d; if (umask 077; mkdir \$d && : > \$f) 2>/dev/null; " +
+            "then sh $dir/run.sh >> \$f 2>&1; else rm -rf \$d; sh $dir/run.sh >/dev/null 2>&1; fi"
 
     /**
      * The gateway's start-up lines that show a radio that never answered, then its radio lines since [offset]
@@ -445,7 +448,9 @@ class ZigbeeController(
          * The 4.x gateway's console output, kept from the start this app makes. A joined 2.8.0 gateway wrote
          * 14 KB in its first 30 minutes (2026-12-15); a search cuts it back once it passes 1 MiB.
          */
-        internal const val GATEWAY_OUTPUT = "/data/local/tmp/hapaneld-zgateway-output.txt"
+        internal const val GATEWAY_OUTPUT_DIR = "/data/local/hapaneld-zgateway"
+        private const val OUTPUT_NAME = "output.txt"
+        internal const val GATEWAY_OUTPUT = "$GATEWAY_OUTPUT_DIR/$OUTPUT_NAME"
         private const val OUTPUT_MAX_BYTES = 1_048_576L
         /**
          * The log's size, then the output's (cut first when too large), or `-` unless every running [process]
