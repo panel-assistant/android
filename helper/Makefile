@@ -28,7 +28,7 @@ CFLAGS += -DHAPANELD_VERIFIER_BLOB='"$(abspath $(VERIFIER_JAR))"'
 # sysexec and never run main, so a valid REBOOT/RELOAD/WATCH/GPIOWATCH can't exec or spawn on the build host.
 # The dispatch-only ENSURE fixture and socket/fuzz fixtures additionally wrap its publisher; the
 # real replacement driver separately exercises publication and detached recovery processes.
-CORE_SRCS := $(addprefix $(SRC_DIR)/, identity.c adb_recovery.c props.c util.c sha256.c led.c screen.c input.c gpio.c sysctl.c zigbee.c wifi.c adb_state.c sysfs_read.c perf.c cht8305.c vi530x.c version.c companion.c guard_maintenance.c guard_replacement.c transaction_lock.c logcat.c pa_commands.c server.c dispatch.c)
+CORE_SRCS := $(addprefix $(SRC_DIR)/, identity.c adb_recovery.c props.c util.c sha256.c led.c screen.c input.c gpio.c sysctl.c zigbee.c ezsp.c wifi.c adb_state.c sysfs_read.c perf.c cht8305.c vi530x.c version.c companion.c guard_maintenance.c guard_replacement.c transaction_lock.c logcat.c pa_commands.c server.c dispatch.c)
 DAEMON_SRCS := $(CORE_SRCS) $(SRC_DIR)/main.c $(SRC_DIR)/sysexec.c
 STUB := test/sysexec_stub.c
 TEST_BUILD_ID := aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
@@ -100,7 +100,7 @@ UNIT_RUNS := $(foreach s,$(REPLACEMENT_LONG_SHARDS),run-$(call shard_name,$(s)))
 	run-adb-recovery-retirement $(foreach s,$(REPLACEMENT_SHORT_SHARDS),run-$(call shard_name,$(s))) \
 	run-unit run-lifecycle-reap run-adb-exec run-wifi-exec run-zigbee-role-exec run-actuator-exec \
 	run-logcat-boundary run-bounded-exec run-gfxinfo-exec run-socket-framing run-guard-maintenance-boundary \
-	run-zigbee-boundary run-sysexec-platform-wrapper run-cdprelay-resource-test run-guard-maintenance-gates \
+	run-zigbee-boundary run-ezsp-boundary run-sysexec-platform-wrapper run-cdprelay-resource-test run-guard-maintenance-gates \
 	run-replacement-lease run-replacement-adb-choice run-request-timeout run-replacement-identity run-companion-boundary run-version \
 	run-sysfs-read-boundary run-stale-replacement-cli run-post-replacement-supervisor run-cdp-state-boundary run-peer-auth \
 	run-sysexec-fd-boundary run-wifi-boundary run-gfxinfo-boundary run-adb-ensure-boundary run-adb-state-boundary \
@@ -133,7 +133,7 @@ run-replacement-lease: $(BUILD)/replacement-lease-old $(BUILD)/replacement-lease
 	@$(call fresh_root,replacement-lease)
 	$(BUILD)/replacement-lease-old $(BUILD)/replacement-lease-old $(BUILD)/replacement-lease-new
 run-version: $(BUILD)/hapaneld-helper
-	test "$$($(BUILD)/hapaneld-helper --version)" = "HELPER version=1.19.0 proto=1.19"
+	test "$$($(BUILD)/hapaneld-helper --version)" = "HELPER version=1.20.0 proto=1.20"
 run-replacement-identity: $(BUILD)/hapaneld-helper-old $(BUILD)/hapaneld-helper-new
 	bash ./test/replacement_identity_test.sh $(BUILD)/hapaneld-helper-old $(BUILD)/hapaneld-helper-new
 $(BUILD)/replacement-adb-choice: test/replacement_handoff.py Makefile $(VERIFIER_JAR) | $(BUILD)
@@ -370,6 +370,10 @@ $(BUILD)/adb-ensure-%: $(BUILD)/adb-recovery-replacement Makefile
 # Real dispatch fixture; path substitution is compile-time and absent from shipped builds.
 $(BUILD)/zigbee-boundary: $(CORE_SRCS) $(STUB) test/zigbee_boundary.c test/zigbee_paths.h | $(BUILD)
 	$(SHARED_CC) $(TEST_CFLAGS) -DHAPANELD_TEST $(UNIT_TMP) -DZIGBEE_TEST_ROOT='"$(abspath $(BUILD)/zigbee-fixture)"' -include test/zigbee_paths.h -I$(SRC_DIR) -Itest $(CORE_SRCS) $(STUB) test/zigbee_boundary.c $(LDLIBS) -o $@
+
+# Real dispatch + real Linux POSIX PTY fixture for the zero-flash ASHv2/EZSP router driver.
+$(BUILD)/ezsp-boundary: $(CORE_SRCS) $(STUB) test/ezsp_boundary.c | $(BUILD)
+	$(SHARED_CC) $(TEST_CFLAGS) -DHAPANELD_TEST $(UNIT_TMP) -I$(SRC_DIR) -Itest $(CORE_SRCS) $(STUB) test/ezsp_boundary.c $(LDLIBS) -o $@
 
 $(BUILD)/zigbee-role-exec: $(SRC_DIR)/sysexec.c test/zigbee_role_exec.c | $(BUILD)
 	$(CC) $(CFLAGS) -I$(SRC_DIR) test/zigbee_role_exec.c $(SRC_DIR)/sysexec.c $(LDLIBS) -Wl,--wrap=execve -o $@

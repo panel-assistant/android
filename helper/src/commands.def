@@ -103,3 +103,10 @@ COMMAND(STATUS, cmd_adb_recovery)
 COMMAND(SHELL, cmd_adb_recovery)
 // An exact-build client can extend a lease without reasserting adbd settings.
 COMMAND(RENEW, cmd_adb_recovery)
+
+// Native zero-flash ASHv2/EZSP Zigbee router (protocol 1.20).
+COMMAND(EZSPPROBE,  cmd_ezspprobe)
+COMMAND(EZSPSTART,  cmd_ezspstart)
+COMMAND(EZSPJOIN,   cmd_ezspjoin)
+COMMAND(EZSPSTOP,   cmd_ezspstop)
+COMMAND(EZSPSTATUS, cmd_ezspstatus)
