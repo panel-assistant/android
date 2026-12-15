@@ -536,15 +536,15 @@ import sys
 
 path = Path(sys.argv[1])
 source = path.read_text(encoding="utf-8")
-policy = re.search(r'^LOCALES = (\{.+\})$', source, re.MULTILINE)
+# The set may sit on one line or be wrapped over several, with or without a trailing comma.
+pattern = re.compile(r'^LOCALES = \{(?P<values>[^{}]+?),?\s*\}$', re.MULTILINE)
+policy = pattern.search(source)
 assert policy is not None
-assert "test-Latn" not in ast.literal_eval(policy.group(1))
-source, replacements = re.subn(
-    r'^LOCALES = \{(?P<values>.+)\}$',
+assert "test-Latn" not in ast.literal_eval("{" + policy.group("values") + "}")
+source, replacements = pattern.subn(
     lambda match: f'LOCALES = {{{match.group("values")}, "test-Latn"}}',
     source,
     count=1,
-    flags=re.MULTILINE,
 )
 assert replacements == 1
 path.write_text(source, encoding="utf-8")
