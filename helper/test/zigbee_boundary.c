@@ -10,6 +10,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #include "dispatch.h"
 #include "sysexec_stub.h"
@@ -161,4 +162,85 @@ static void roles(void) {
     sysexec_stub_clear_popen_rules();command("ZIGBEEROLE",out,sizeof out);CHECK(!strcmp(out,"ERR\n"),"Zigbee role rejects empty broker output");
     sysexec_stub_timeout_run("mosquitto_sub");command("ZIGBEEROLE",out,sizeof out);CHECK(!strcmp(out,"ERR\n"),"Zigbee role rejects deadline expiry");
 }
-int main(void) { admission_and_absence();identities();failures_remain_unknown();process_bounds();bounds_and_network();zygote_padding();roles();clean();if(failures)return 1;puts("ZIGBEE BOUNDARY OK");return 0; }
+static int replace_all(const char *src, const char *from, const char *to, char *out, size_t cap) {
+    size_t flen = strlen(from), tlen = strlen(to), used = 0; int count = 0;
+    while (*src) {
+        if (!strncmp(src, from, flen)) {
+            if (used + tlen >= cap) return -1;
+            memcpy(out + used, to, tlen); used += tlen; src += flen; count++;
+        } else {
+            if (used + 1 >= cap) return -1;
+            out[used++] = *src++;
+        }
+    }
+    out[used] = 0; return count;
+}
+static void contain_proc(const char *pid, const char *exe, const char *a0, const char *a1, const char *a2) {
+    char dir[512], path[600]; snprintf(dir, sizeof dir, "%s/%s", ZIGBEE_PROC, pid);
+    CHECK(mkdir(dir, 0700) == 0, "Zigbee contain proc dir created");
+    snprintf(path, sizeof path, "%s/exe", dir); CHECK(symlink(exe, path) == 0, "Zigbee contain exe linked");
+    snprintf(path, sizeof path, "%s/cmdline", dir);
+    int fd = open(path, O_CREAT | O_TRUNC | O_WRONLY, 0600);
+    CHECK(fd >= 0, "Zigbee contain cmdline opened");
+    const char *args[] = { a0, a1, a2 };
+    for (size_t i = 0; fd >= 0 && i < 3 && args[i]; i++) {
+        size_t n = strlen(args[i]) + 1;
+        CHECK(write(fd, args[i], n) == (ssize_t)n, "Zigbee contain cmdline written");
+    }
+    if (fd >= 0) close(fd);
+}
+static int run_contain_script(const char *script, int guard_ignores_term, char *kills_out, size_t cap) {
+    char a[8192], b[8192], assign[600], proc_pfx[600], cmd[12000], log[600];
+    snprintf(assign, sizeof assign, "d=%s", ZIGBEE_DIR);
+    snprintf(proc_pfx, sizeof proc_pfx, "%s/", ZIGBEE_PROC);
+    snprintf(log, sizeof log, "%s/kills", ZIGBEE_TEST_ROOT);
+    text(log, "", 0600);
+    CHECK(replace_all(script, "d=/vendor/bin/siliconlabs_host", assign, a, sizeof a) == 1 &&
+          replace_all(a, "/proc/", proc_pfx, b, sizeof b) >= 4, "Zigbee contain rewrites fixed paths");
+    snprintf(cmd, sizeof cmd,
+             "kill() { printf '%%s\\n' \"$*\" >> '%s'; sig=\"$1\"; shift; "
+             "for zpid in \"$@\"; do %srm -f '%s'/\"$zpid\"/exe '%s'/\"$zpid\"/cmdline; "
+             "rmdir '%s'/\"$zpid\"; done; }; "
+             "killall() { return 99; }; pkill() { return 99; }; sleep() { :; }; %s",
+             log, guard_ignores_term ? "if [ \"$zpid\" = 103 ] && [ \"$sig\" = -TERM ]; then continue; fi; " : "",
+             ZIGBEE_PROC, ZIGBEE_PROC, ZIGBEE_PROC, b);
+    int st = system(cmd);
+    kills_out[0] = 0;
+    FILE *f = fopen(log, "r");
+    if (f) { size_t n = fread(kills_out, 1, cap - 1, f); kills_out[n] = 0; fclose(f); }
+    return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+}
+static void contain_guard_ordering_and_idempotence(void) {
+    char out[64], script[4096], kills[128];
+    setup(); command("ZIGBEECONTAIN", out, sizeof out);
+    CHECK(sysexec_stub_last_run(script, sizeof script), "ZIGBEECONTAIN produces containment script");
+    // 1. Sonoff 1.5.0-3.0.0 native: SIGTERM-resistant guard_process.sh (103) is killed through
+    //    SIGKILL before lower-PID zgateway (101) receives its first signal; repeat is idempotent.
+    setup(); unlink(ZIGBEE_PROC "/stat");
+    text(ZIGBEE_DIR "/zgateway", "bin", 0700); text(ZIGBEE_DIR "/guard_process.sh", "guard", 0600);
+    contain_proc("101", ZIGBEE_DIR "/zgateway", ZIGBEE_DIR "/zgateway", NULL, NULL);
+    contain_proc("103", "/system/bin/sh", "sh", ZIGBEE_DIR "/guard_process.sh", NULL);
+    CHECK(run_contain_script(script, 1, kills, sizeof kills) == 0,
+          "Zigbee guard-before-zgateway ordering exits 0");
+    CHECK(!strcmp(kills, "-TERM 103\n-KILL 103\n-TERM 101\n"),
+          "Zigbee quiesce terminates guard_process.sh through SIGKILL before signalling zgateway");
+    CHECK(run_contain_script(script, 1, kills, sizeof kills) == 0 && !kills[0],
+          "Zigbee native second quiesce is idempotent");
+    // 2. Sonoff 4.0.12+ (guard_process.sh absent): preserves guardless stop and repeats idempotently.
+    setup(); unlink(ZIGBEE_PROC "/stat");
+    text(ZIGBEE_DIR "/run.sh", "run", 0600); text(ZIGBEE_DIR "/zgateway", "bin", 0700);
+    text(ZIGBEE_DIR "/mosquitto", "broker", 0700);
+    contain_proc("101", ZIGBEE_DIR "/zgateway", ZIGBEE_DIR "/zgateway", NULL, NULL);
+    contain_proc("102", ZIGBEE_DIR "/mosquitto", ZIGBEE_DIR "/mosquitto", "-c", ZIGBEE_DIR "/mosquitto.conf");
+    CHECK(run_contain_script(script, 0, kills, sizeof kills) == 0 && !strcmp(kills, "-TERM 101 102\n"),
+          "Zigbee 4.x first quiesce preserves guardless behaviour");
+    CHECK(run_contain_script(script, 0, kills, sizeof kills) == 0 && !kills[0],
+          "Zigbee 4.x second quiesce without guard_process.sh is idempotent");
+    // 3. Sonoff 1.5.0-3.0.0 native when guard_process.sh is not running: stops zgateway cleanly.
+    setup(); unlink(ZIGBEE_PROC "/stat");
+    text(ZIGBEE_DIR "/zgateway", "bin", 0700); text(ZIGBEE_DIR "/guard_process.sh", "guard", 0600);
+    contain_proc("101", ZIGBEE_DIR "/zgateway", ZIGBEE_DIR "/zgateway", NULL, NULL);
+    CHECK(run_contain_script(script, 0, kills, sizeof kills) == 0 && !strcmp(kills, "-TERM 101\n"),
+          "Zigbee native quiesce without live guard_process.sh stops zgateway");
+}
+int main(void) { admission_and_absence();identities();failures_remain_unknown();process_bounds();bounds_and_network();zygote_padding();roles();contain_guard_ordering_and_idempotence();clean();if(failures)return 1;puts("ZIGBEE BOUNDARY OK");return 0; }

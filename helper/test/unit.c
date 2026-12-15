@@ -783,13 +783,13 @@ static void test_zigbeecontain_layouts(void) {
         const char *targets;
     } cases[] = {
         {"4.x", 1, 1, 1, 0, 0, 0, "-TERM 101 102\n"},
-        {"older native", 1, 1, 0, 1, 0, 0, "-TERM 101 102 103\n"},
-        {"NSPPT managed", 1, 1, 0, 1, 1, 1, "-TERM 101 102 103\n"},
+        {"older native", 1, 1, 0, 1, 0, 0, "-TERM 103\n-TERM 101 102\n"},
+        {"NSPPT managed", 1, 1, 0, 1, 1, 1, "-TERM 103\n-TERM 101 102\n"},
         {"4.x without broker", 1, 1, 0, 0, 0, 0, ""},
         {"4.x nonexecutable broker", 1, 1, -1, 0, 0, 0, ""},
         {"4.x without launcher", 0, 1, 1, 0, 0, 0, ""},
         {"4.x without gateway", 1, 0, 1, 0, 0, 0, ""},
-        {"native without launcher", 0, 1, 0, 1, 0, 0, "-TERM 101 102 103\n"},
+        {"native without launcher", 0, 1, 0, 1, 0, 0, "-TERM 103\n-TERM 101 102\n"},
         {"mixed managed launcher", 1, 1, 1, 1, 1, 0, ""},
         {"mixed package version", 1, 1, 1, 1, 0, 1, ""},
         {"guardless managed marker", 1, 1, 1, 0, 1, 0, ""},

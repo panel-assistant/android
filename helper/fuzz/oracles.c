@@ -115,7 +115,7 @@ int __wrap_sysexec_run_constant(const char *program) {
     hapaneld_sha256_init(&state); hapaneld_sha256_update(&state, program, strlen(program));
     hapaneld_sha256_final(&state, digest); hapaneld_sha256_hex(digest, hex);
     if (strcmp(verb, "ZIGBEECONTAIN") ||
-        strcmp(hex, "256f813116a2b1a4b35f2d60741787b66e8a0c2eb63700cf019f4ed00231f391"))
+        strcmp(hex, "7d667577a297195c7576d2d2a4b039004de867e48e61826e7bc243badac74fc2"))
         violation("caller-shell");
     return __real_sysexec_run_constant(program);
 }
