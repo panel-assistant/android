@@ -227,8 +227,18 @@ class HardwareProfileRefreshTest {
         assertTrue("sensor.gpio-proximity" in s9eDoc.requires.drivers)
         assertTrue("relay.gpio-button-led" in s9eDoc.requires.drivers)
         val limitations = s9eDoc.metadata.limitations
-        assertTrue(limitations.any { "gpio18" in it && "gpio153=1" in it && "TYPE_PROXIMITY" in it })
-        assertTrue(limitations.any { "rootcmdservice" in it && "Awinic Smart-PA" in it && "gpio147..150" in it })
+        assertTrue(
+            limitations.any {
+                "psensor@46" in it && "eventless" in it && "TYPE_PROXIMITY" in it &&
+                    "gpio18" in it && "gpio153=1" in it && "0 far / 1 near" in it && "adaptive calibration" in it
+            },
+        )
+        assertTrue(
+            limitations.any {
+                "rootcmdservice" in it && "Awinic Smart-PA" in it &&
+                    "gpio147..150" in it && "gpio113" in it && "lazy root fallback" in it
+            },
+        )
         assertTrue(limitations.any { "storage_detection.sh" in it && "100 MB" in it && "242.5 MB" in it })
         assertTrue(
             limitations.any {

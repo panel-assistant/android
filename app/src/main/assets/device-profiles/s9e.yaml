@@ -24,8 +24,8 @@ metadata:
     - S9_Android_1.1.0 firmware image
   limitations:
     - Relays, button LEDs and normal-app su access are reported working by an owner on S9_Android_1.1.0; the 1.0.2 st_relay path is unverified on live hardware.
-    - Presence uses the /sys/class/gpio/gpio18/value radar input (mode 0666, powered by gpio153=1) rather than SensorManager TYPE_PROXIMITY (disabled in DTS); active-high versus active-low polarity is unconfirmed on live hardware.
-    - Keep rootcmdservice (/system/bin/rootcmd.sh) active at boot; it initializes the Awinic Smart-PA speaker amplifiers and exports the radar (gpio18, gpio153) and status LED (gpio147..150) GPIOs.
+    - Optical proximity nodes (psensor@46, proximity@47) are disabled in DTS and a live panel also exposed a registered but eventless Android SensorManager TYPE_PROXIMITY stub; presence uses /sys/class/gpio/gpio18/value (0666, powered by gpio153=1 in inspected rootcmd.sh). One owner panel reported 0 far / 1 near, while other units remain unverified, so adaptive calibration measures endpoints per panel.
+    - Keep rootcmdservice (/system/bin/rootcmd.sh) active at boot; in inspected 1.0.2/1.1.0 scripts it initializes the Awinic Smart-PA speaker amplifiers and exports gpio18, gpio153, and status LEDs gpio147..150 as 0666. An earlier live boot exported only gpio113, so lazy root fallback for button LEDs is preserved.
     - On S9_Android_1.1.0, storage_detection.sh polls /data before boot completes and writes a recovery /data wipe if free space stays below 100 MB for 180 s; keep /data well above 100 MB free alongside the upgraded 242.5 MB system WebView.
     - Bundled APKs safe to disable if present include s9_Android_24052217, RKUpdateService, RKDeviceAgingTest, StressTest, and (1.0.2 only) com.DeviceTest.
     - The WebView replacement is unverified on live hardware.
@@ -106,18 +106,20 @@ hardware:
   relay_base_fallbacks:
     - /sys/class/st_relay
   # Four physical F1-F4 status/button LEDs at /sys/class/gpio/gpio147..150/value (GPIO4_C3..C6, out,
-  # default 0), exported with mode 0666 (ordinary-app writable) at boot by rootcmdservice
-  # (/system/bin/rootcmd.sh). Standard /sys/class/leds/{net-green,net-red,led_r,led_g,led_b}/brightness
+  # default 0). Inspected 1.0.2/1.1.0 rootcmd.sh scripts export these as 0666 (ordinary-app writable)
+  # at boot, while an earlier live boot exported only gpio113, so RelayController keeps its lazy root
+  # export/direction fallback. Standard /sys/class/leds/{net-green,net-red,led_r,led_g,led_b}/brightness
   # (0664 system:system) nodes are unverified on physical hardware.
   button_led_gpio_base: 147
 sensors:
   # Ambient light uses Sensortek STK3A5X (ls_stk3a5x at i2c@fe5e0000/lsensor@46) via Android
-  # SensorManager (TYPE_LIGHT-only); psensor@46, light@47, proximity@47, and mxc6655xa@15 are
-  # disabled in DTS.
+  # SensorManager (TYPE_LIGHT-only); optical proximity DTS nodes (psensor@46, proximity@47),
+  # light@47, and mxc6655xa@15 are disabled in DTS.
   light_technology: Ambient light
-  # Presence uses the radar input /sys/class/gpio/gpio18/value (mode 0666, powered by
-  # /sys/class/gpio/gpio153/value=1, both exported at boot by rootcmdservice), not disabled
-  # SensorManager TYPE_PROXIMITY. Confirm active-high versus active-low polarity on live hardware.
+  # Presence uses the radar input /sys/class/gpio/gpio18/value (0666, powered by gpio153=1 in
+  # inspected rootcmd.sh), bypassing the registered-but-eventless Android TYPE_PROXIMITY stub seen
+  # on live hardware (distinct from the disabled optical DTS nodes). One owner panel reported 0 far /
+  # 1 near; other units are unverified, so adaptive calibration measures endpoints per panel.
   proximity_technology: Radar (GPIO18)
   proximity_gpio: 18
   # Read from the fixed i2c 1-0040 device-tree path (/sys/devices/platform/twi.1/i2c-1/1-0040/
