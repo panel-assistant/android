@@ -763,9 +763,20 @@ class ScreenController(
      */
     @Synchronized
     fun restoreLevelOverVendor() {
-        if (intendedOff || admissionClosed.get()) return
+        if (intendedOff || admissionClosed.get() || relightedInheritedOff()) return
         val level = backlight.getCommanded()
         if (level > 0 && vendor.level() != level) settleAtAppLevel(level)
+    }
+
+    /**
+     * A node not reading lit while a replaced process's on level is on record is that process's off, inherited:
+     * relight it as the never-blank guard does, at the recorded level, and end the record, rather than reassert the
+     * commanded setting that off left behind. True when handled, including leaving Android's own sleep alone.
+     */
+    private fun relightedInheritedOff(): Boolean {
+        if (displacedTimeout.displacedOnLevel !in 1..255 || vendor.lit() == true) return false
+        if (power.isInteractive()) wake()
+        return true
     }
 
     /**
@@ -798,7 +809,7 @@ class ScreenController(
      */
     @Synchronized
     private fun stepToAppLevelOverVendor() {
-        if (intendedOff || admissionClosed.get()) return
+        if (intendedOff || admissionClosed.get() || relightedInheritedOff()) return
         val node = vendor.level()
         backlight.reassertCommandedIf { level -> level > 0 && node != level }
     }
