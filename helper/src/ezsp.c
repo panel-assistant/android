@@ -833,7 +833,7 @@ static int ezsp_drain_callbacks(ezsp_link_t *link) {
         link->callback_pending = 0;
         ssize_t r = ezsp_transact(link, EZSP_CMD_CALLBACK, NULL, 0u, NULL, 0u);
         if (r < 0) return -1;
-        if (r == 0) break; // EZSP_CB_NO_CALLBACKS
+        if (r == 0) { link->callback_pending = 0; break; } // EZSP_CB_NO_CALLBACKS
     }
     return 0;
 }

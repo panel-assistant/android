@@ -366,20 +366,23 @@ static void *mock_ncp_thread(void *arg) {
                                    negotiated_legacy, seq, fc, cid, NULL, 0u);
                 }
             } else if (cid == 0x0006u) {
-                atomic_fetch_add(&m->saw_callback_cmd, 1);
+                int cb_num = atomic_fetch_add(&m->saw_callback_cmd, 1) + 1;
                 if (queued_down_cb) {
                     queued_down_cb = 0;
-                    // First emit an unsolicited asynchronous callback (cb_type=0x10 -> fc_lo=0x90)
-                    // with the SAME ezsp_seq; host must NOT let it complete EZSP_CMD_CALLBACK.
-                    uint8_t dummy[2] = { 0x00u, 0x00u };
-                    mock_send_ezsp(m, &last_tx, &ncp_tx_seq, ncp_rx_seq,
-                                   negotiated_legacy, seq, 0x90u, 0x0099u, dummy, sizeof dummy);
                     uint8_t cb[8];
                     size_t cl = mock_put_status(m->protocol_version, cb, 0x00000016u, 0x91u);
                     // Synchronous callback reply (cb_type=0x08 | callbackPending=0x04 -> 0x8C).
                     mock_send_ezsp(m, &last_tx, &ncp_tx_seq, ncp_rx_seq,
                                    negotiated_legacy, seq, 0x8Cu, 0x0019u, cb, cl);
                 } else {
+                    if (cb_num == 2) {
+                        // Emit an unsolicited asynchronous callback (cb_type=0x10 | callbackPending=0x04
+                        // -> fc_lo=0x94) with the SAME ezsp_seq right before noCallbacks; host must not
+                        // let it complete EZSP_CMD_CALLBACK and trigger a spurious 3rd CALLBACK poll.
+                        uint8_t dummy[2] = { 0x00u, 0x00u };
+                        mock_send_ezsp(m, &last_tx, &ncp_tx_seq, ncp_rx_seq,
+                                       negotiated_legacy, seq, 0x94u, 0x0099u, dummy, sizeof dummy);
+                    }
                     mock_send_ezsp(m, &last_tx, &ncp_tx_seq, ncp_rx_seq,
                                    negotiated_legacy, seq, 0x80u, 0x0007u, NULL, 0u);
                 }
@@ -676,12 +679,14 @@ static void test_ezsp_v14_fragmented_probe_start_callbacks_stop(void) {
     CHECK(strstr(out, "EZSPSTART state=running ") != NULL && atomic_load(&ncp.saw_rst) == rst_before,
           "repeated EZSPSTART for active mode is idempotent");
 
-    // Exercise queued EZSP_CMD_CALLBACK (0x0006) -> stackStatusHandler(NETWORK_DOWN) -> noCallbacks (0x0007).
+    // Exercise queued EZSP_CMD_CALLBACK (0x0006) -> sync 0x8C stackStatusHandler(NETWORK_DOWN) ->
+    // coinciding-seq async 0x94 ignored -> 0x80 noCallbacks (0x0007) in exactly 2 CALLBACK polls.
     atomic_store(&ncp.fragment_delay_us, 0);
     atomic_store(&ncp.queue_callback_on_nop, 1);
     wait_status_contains("joined=0 role=none pan=- epan=- channel=0 node=-", 2000, out, sizeof out);
+    usleep(80000); // allow any spurious extra CALLBACK poll to fire if type-10 completed CALLBACK
     check_diag(strstr(out, "joined=0 role=none pan=- epan=- channel=0 node=-") != NULL &&
-               atomic_load(&ncp.saw_callback_cmd) >= 2,
+               atomic_load(&ncp.saw_callback_cmd) == 2,
                "worker drains queued callbacks via EZSP_CMD_CALLBACK until noCallbacks and refreshes state", out);
 
     command("EZSPSTOP", out, sizeof out);
