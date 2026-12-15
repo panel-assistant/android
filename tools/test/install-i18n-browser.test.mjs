@@ -512,6 +512,10 @@ browserTest('Install APK and uninstall results localize their controlled summary
 });
 
 browserTest('A helper-only upload without Android confirmation shows the refusal before offering Install', async (t) => {
+  // The refusal in whatever language the German catalogue holds for it: a translation, or English until one lands.
+  const projection = await realCatalogueProjection('de', ['install.']);
+  const refusal = projection.strings['install.apk.panel_confirmation'];
+  assert.ok(refusal, 'the catalogue names the confirmation refusal');
   for (const engine of ['Chromium', 'WebKit']) {
     const { page } = await rig(t, {
       engine,
@@ -521,11 +525,11 @@ browserTest('A helper-only upload without Android confirmation shows the refusal
         response.end(JSON.stringify({ ok: false, error: 'panel-confirmation-unavailable' }));
         return true;
       },
-      projection: await realCatalogueProjection('de', ['install.']),
+      projection,
       html: '<input id="apk-url" value="https://example.org/app.apk"><button id="fetch" onclick="apkFetchUrl()">Fetch</button><div id="apk-preview"></div>',
     });
     await page.click('#fetch');
-    await page.locator('#apk-preview').filter({ hasText: 'Some managed panels cannot show the required confirmation even with permission.' }).waitFor();
+    await page.locator('#apk-preview').filter({ hasText: refusal }).waitFor();
     assert.equal(await page.locator('#apk-preview [data-token]').count(), 0);
   }
 });
