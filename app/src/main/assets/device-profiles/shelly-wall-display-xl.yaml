@@ -1,6 +1,6 @@
 schema: 2
 id: shelly-wall-display-xl
-version: 1.1.0
+version: 1.2.0
 display_name: Shelly Wall Display XL
 soc_class: Unconfirmed
 metadata:
@@ -12,12 +12,12 @@ metadata:
     - Named button and proximity inputs are based on XL Linux input captures. Android accessibility delivery on the XL still needs live-hardware confirmation.
     - One on-board relay is offered directly via /sys/class/strelay/relay1 with inverted polarity (0 = on, 1 = off) only when the app can read and write the node without privilege; relay terminals are inert on USB power.
     - Proximity uses normal polarity via gpio_keys F5 near and F6 far pulses (mapped to 1 = near, 0 = clear by the Android key router); calibrate on the panel before using proximity wake.
-    - Screen and Stargate service routes follow the shared modern Shelly firmware behavior; runtime checks determine availability.
+    - Screen-off uses native AccessibilityService GLOBAL_ACTION_LOCK_SCREEN without launching Stargate MainActivity (avoiding Shelly 2.8.6+ HOME lockdown); runtime checks determine availability.
 requires:
   min_core_version: 1.0.0
   drivers:
     - relay.sysfs
-    - screen.vendor-rpc
+    - screen.accessibility-lock
     - sensor.android
     - input.android-keys
 match:
@@ -57,11 +57,6 @@ platform:
     # The Launcher button skips it and opens the admin launcher, which lists it as an app.
     vendor_home_packages:
       - cloud.shelly.stargate
-    # Projected from the X2i: the same Stargate serves Home Assistant's Shelly RPC on TCP 8021 only
-    # once its MainActivity exists. The app checks the port first, so a model that already listens is left alone.
-    vendor_service:
-      activity: cloud.shelly.stargate/.activities.MainActivity
-      port: 8021
 hardware:
   relay_base: /sys/class/strelay
   relay_count: 1
@@ -69,9 +64,9 @@ hardware:
   led:
     mechanism: none
     transfer: identity
-  # Projected from the X2i: Stargate's Ui.Screen.Set, confirmed on the backlight node. Falls back to
-  # the screen timeout, then to dimming when Android does not sleep or the secure-settings grant is missing.
-  screen_off: vendor-rpc
+  # Native AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN (API 28+) sleeps the display directly
+  # without launching Stargate MainActivity or calling port 8021.
+  screen_off: accessibility-lock
   min_brightness: 1
   has_button_backlight: false
 sensors:

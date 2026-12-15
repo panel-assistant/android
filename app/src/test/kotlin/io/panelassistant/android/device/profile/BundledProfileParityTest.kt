@@ -424,8 +424,9 @@ class BundledProfileParityTest {
     /** The modern aggregate shares the X2i's Stargate firmware line, so it carries the firmware-level findings. */
     @Test fun modernShellyProfileCarriesTheStargateFirmwareFindings() {
         val modern = bundledById.getValue("shelly-wall-display-v2").profile()
-        assertEquals(io.panelassistant.android.device.ScreenOff.VENDOR_RPC, modern.screenOff)
-        assertTrue("vendor-rpc needs its driver", "screen.vendor-rpc" in modern.document.requires.drivers)
+        assertEquals(io.panelassistant.android.device.ScreenOff.ACCESSIBILITY_LOCK, modern.screenOff)
+        assertTrue("accessibility-lock needs its driver", "screen.accessibility-lock" in modern.document.requires.drivers)
+        assertNull("modern Shelly profiles must not launch Stargate MainActivity", modern.vendorService)
         assertFalse("the firmware ignores the Recents key", modern.hasRecents)
         assertEquals(setOf("cloud.shelly.stargate"), modern.vendorHomePackages)
     }
@@ -497,9 +498,14 @@ class BundledProfileParityTest {
     /** The vendor-rpc route reaches the vendor only at the declared service port, so it cannot be declared without one. */
     @Test fun vendorRpcScreenOffNeedsAVendorServicePort() {
         val x2i = bundledById.getValue("shelly-wall-display-x2i").document
-        assertEquals(io.panelassistant.android.device.ScreenOff.VENDOR_RPC, bundledById.getValue("shelly-wall-display-x2i").profile().screenOff)
-        assertTrue(ProfileValidator.validate(x2i, CORE_VERSION, bundled = false).none { it.path == "hardware.screen_off" })
-        val portless = x2i.copy(platform = x2i.platform.copy(launcher = x2i.platform.launcher.copy(vendorService = null)))
+        assertEquals(io.panelassistant.android.device.ScreenOff.ACCESSIBILITY_LOCK, bundledById.getValue("shelly-wall-display-x2i").profile().screenOff)
+        assertNull(bundledById.getValue("shelly-wall-display-x2i").profile().vendorService)
+        val withRpc = x2i.copy(
+            platform = x2i.platform.copy(launcher = x2i.platform.launcher.copy(vendorService = ProfileVendorService("a.b/.Main", 8021))),
+            hardware = x2i.hardware.copy(screenOff = "vendor-rpc"),
+        )
+        assertTrue(ProfileValidator.validate(withRpc, CORE_VERSION, bundled = false).none { it.path == "hardware.screen_off" })
+        val portless = withRpc.copy(platform = withRpc.platform.copy(launcher = withRpc.platform.launcher.copy(vendorService = null)))
         assertTrue(
             ProfileValidator.validate(portless, CORE_VERSION, bundled = false)
                 .any { it.path == "hardware.screen_off" && it.severity == ProfileIssueSeverity.ERROR },
@@ -519,14 +525,13 @@ class BundledProfileParityTest {
         }
     }
 
-    @Test fun vendorServiceRoundTripsValidatesAndIsDeclaredForStargate() {
+    @Test fun vendorServiceRoundTripsValidatesAndIsAbsentOnModernShellyProfiles() {
         for (path in listOf("platform.launcher.vendor_service", "platform.launcher.vendor_service.activity", "platform.launcher.vendor_service.port")) {
             assertNotNull("$path must be described to the profile editor", ProfileMetadata.schema.fields.singleOrNull { it.path == path })
         }
         assertNull(bundledById.getValue("generic").profile().vendorService)
-        val stargate = io.panelassistant.android.device.VendorService("cloud.shelly.stargate", "cloud.shelly.stargate.activities.MainActivity", 8021)
-        for (id in listOf("shelly-wall-display-x2i", "shelly-wall-display-v2")) {
-            assertEquals(id, stargate, bundledById.getValue(id).profile().vendorService)
+        for (id in listOf("shelly-wall-display-x2i", "shelly-wall-display-v2", "shelly-wall-display-xl", "shelly-wall-display-x1i", "shelly-wall-display-u1", "shelly-wall-display-d1")) {
+            assertNull("$id must not declare vendor_service for Stargate", bundledById.getValue(id).profile().vendorService)
         }
 
         val generic = bundledById.getValue("generic").document
@@ -1218,14 +1223,14 @@ class BundledProfileParityTest {
             "nspanel-pro.yaml" to "e914babd5d705e07b9bacf1a9cab7ce6f47cf2258d7e8b56508e5ce70a8d6e38",
             "nspanel-pro-gen2.yaml" to "85499c5ca4cf82f0d4dcce037709447f7e64c3222ddc1e0feb7c7949a6b1d570",
             "s9e.yaml" to "6a5e61bd7cdc2a0e949d9e275e8ac5be328c2355495bbc29971e15a7288d6787",
-            "shelly-wall-display-d1.yaml" to "9e51002c02a2d77ad9972087aa7cb92a194eaf15873be3d897fef1fec04d6cdc",
-            "shelly-wall-display-u1.yaml" to "bcff583289861e810f4700f28177c6f22b8835d9c14908b06686f747e7c6d792",
-            "shelly-wall-display-v2.yaml" to "68520dc16295d169039c61f02df9aa38a39c28f47da6cefe7cb01b9d3caa117b",
+            "shelly-wall-display-d1.yaml" to "16eee6f7e347588c9b694fce2a67d0bceaf4605ce21544e1c7e35f3d458cbf07",
+            "shelly-wall-display-u1.yaml" to "0df40702bb6ff8030c720c81b56ab3ece9a2d523e2b34e80e9d92009fb415c18",
+            "shelly-wall-display-v2.yaml" to "28857aba1e187d7cb6c9899bbf0bbeef3619f300447b526e46834eab6ee28e70",
             "shelly-wall-display-x1.yaml" to "f2e8e635c2cbd3229be5145cb8e6e0eb8b7f09a4cce6343bb9edc9a392832fbd",
-            "shelly-wall-display-x1i.yaml" to "4928a5cc0b475110aed7f0f31e9972102b5392332dfc4d0181ffa18d9ffc4bec",
+            "shelly-wall-display-x1i.yaml" to "ff81ff2668dc088d90073863d83741a499df7970da34ccb5c318c34098538a38",
             "shelly-wall-display-x2.yaml" to "bc2dc72cd1f68e4babdab69277d1e02330b17e95b93184d333c152defc7807ba",
-            "shelly-wall-display-xl.yaml" to "62519e789f738c91b51e43bce8291d69074f7bdc47aabd36f0b4d651da0ed980",
-            "shelly-wall-display-x2i.yaml" to "b8ac5400afbe5454225930faba951a061316254af3f3794b11f5230daeeafb27",
+            "shelly-wall-display-xl.yaml" to "a6f12fe999bb3122aafbb6d172b990f8b6482fad2bc565b74d5ca379da1d91f3",
+            "shelly-wall-display-x2i.yaml" to "5ce6af6463227df29c5fa0950fcb3c988f1fda8b7b49a969ea6975b23569bb7d",
             "shelly-wall-display.yaml" to "4f62e60118998296bb82f3c723b5bd561f1ea3e957d508e2757c03bb9ff14963",
             "smt1019.yaml" to "86e6d760f7c449b24a23cbcb4e9f7c8b6772733e14ba54415d7cedcbb8769593",
             "sunworld-p76s01.yaml" to "b4f58aea9daf2632b6dfcd62a1722b3f15c02cc87e4b1ed1b5e6ec312af48829",

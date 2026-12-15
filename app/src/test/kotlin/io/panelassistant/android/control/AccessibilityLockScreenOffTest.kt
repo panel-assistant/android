@@ -270,10 +270,62 @@ class AccessibilityLockScreenOffTest {
         assertTrue(diag, diag.contains("screen_off_selected=accessibility_lock"))
     }
 
-    @Test fun bundledProfileDefaultsStayOnVendorRpcScreenTimeoutAndBlPowerUntilLiveHardwareChecksPass() {
-        listOf("shelly-wall-display-x2i", "shelly-wall-display-v2", "shelly-wall-display-xl").forEach { id ->
-            assertEquals(id, ScreenOff.VENDOR_RPC, BundledProfileFixtures.profile(id).screenOff)
+    @Test fun modernShellyProfilesUseAccessibilityLockAndNeverStartStargateMainActivity() {
+        val modernShellyIds = listOf(
+            "shelly-wall-display-x2i",
+            "shelly-wall-display-v2",
+            "shelly-wall-display-xl",
+            "shelly-wall-display-x1i",
+            "shelly-wall-display-u1",
+            "shelly-wall-display-d1",
+        )
+        modernShellyIds.forEach { id ->
+            val profile = BundledProfileFixtures.profile(id)
+            assertEquals(id, ScreenOff.ACCESSIBILITY_LOCK, profile.screenOff)
+            assertEquals("$id must not declare vendor_service so Stargate MainActivity is never launched", null, profile.vendorService)
         }
+        val x2i = BundledProfileFixtures.profile("shelly-wall-display-x2i")
+        var vendorStarts = 0
+        val starter = VendorServiceStarter(
+            service = x2i.vendorService,
+            seams = object : VendorServiceStarter.Seams {
+                override fun listening(port: Int) = false
+                override fun canDrawOverlays() = true
+                override fun interactive() = true
+                override fun addCover() = true
+                override fun removeCover() {}
+                override fun startVendor(service: io.panelassistant.android.device.VendorService) { vendorStarts++ }
+                override fun bringDashboardBack() {}
+                override fun dashboardInFront() = true
+                override fun now() = 0L
+                override fun sleep(ms: Long) {}
+                override fun stopping() = false
+            },
+            executor = { it.run() },
+        )
+        starter.request()
+        assertEquals(VendorServiceStarter.State.NONE, starter.state)
+        assertEquals("X2i must never launch Stargate MainActivity", 0, vendorStarts)
+
+        val power = FakeScreenPower()
+        val vendor = FakeVendorScreen(readable = true, answers = true)
+        val a11y = FakeLockAccessibility(power)
+        val sc = ScreenController(
+            backlight = FakeBacklight(level = 128),
+            power = power,
+            root = FakeRootShell(runResult = false),
+            daemon = FakeDaemon(),
+            wakeTap = FakeWakeTap(),
+            route = x2i.screenOff,
+            nap = {},
+            vendor = vendor,
+            accessibility = a11y,
+        )
+        assertEquals(SleepOutcome.APPLIED, sc.sleep())
+        assertEquals(1, a11y.lockCalls)
+        assertEquals("X2i screen-off must not call vendor RPC", 0, vendor.calls.size)
+        assertEquals(ScreenOff.ACCESSIBILITY_LOCK, sc.routeSelection().selected)
+
         listOf("meta-portal", "meta-portal-10-gen2").forEach { id ->
             assertEquals(id, ScreenOff.SCREEN_TIMEOUT, BundledProfileFixtures.profile(id).screenOff)
         }

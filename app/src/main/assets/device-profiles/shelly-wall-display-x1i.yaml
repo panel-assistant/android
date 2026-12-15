@@ -1,6 +1,6 @@
 schema: 2
 id: shelly-wall-display-x1i
-version: 1.0.0
+version: 1.1.0
 display_name: Shelly Wall Display X1i
 soc_class: Unconfirmed
 metadata:
@@ -12,12 +12,12 @@ metadata:
     - Hardware facts are derived from Shelly Wall Display X1i (Cally, SAWD-6A1XX10EU0) firmware analysis and still need live-hardware confirmation.
     - The two on-board relays at /sys/class/strelay (relay1 and relay2) are offered only when the app can read and write their nodes without privilege; relay terminals are inert on USB power.
     - Proximity uses inverted Android HAL binary polarity (1 = near, 0 = clear); bypassed automatically if STK raw sysfs is readable.
-    - Screen and Stargate service routes follow the shared modern Shelly firmware behavior; runtime checks determine availability.
+    - Screen-off uses native AccessibilityService GLOBAL_ACTION_LOCK_SCREEN without launching Stargate MainActivity (avoiding Shelly 2.8.6+ HOME lockdown); runtime checks determine availability.
 requires:
   min_core_version: 1.0.0
   drivers:
     - relay.sysfs
-    - screen.vendor-rpc
+    - screen.accessibility-lock
     - sensor.android
 match:
   priority: 980
@@ -55,16 +55,13 @@ platform:
   launcher:
     vendor_home_packages:
       - cloud.shelly.stargate
-    vendor_service:
-      activity: cloud.shelly.stargate/.activities.MainActivity
-      port: 8021
 hardware:
   relay_base: /sys/class/strelay
   relay_count: 2
   led:
     mechanism: none
     transfer: identity
-  screen_off: vendor-rpc
+  screen_off: accessibility-lock
   min_brightness: 3
   has_button_backlight: false
 sensors:
