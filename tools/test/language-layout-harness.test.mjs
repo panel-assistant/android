@@ -232,8 +232,37 @@ test('the CI layout jobs cover exactly the gate pages and browsers', async () =>
     .map((match) => ({ browser: match[1], pages: match[2].trim().split(/\s+/) }));
   assert.deepEqual([...new Set(groups.map((group) => group.browser))].sort(), [...BROWSERS].sort());
   for (const browser of BROWSERS) {
-    const pages = groups.filter((group) => group.browser === browser).flatMap((group) => group.pages).sort();
-    assert.deepEqual(pages, PAGES.map((page) => page.name).sort(), `${browser} runs every page exactly once`);
+    // An item is a page, or page@K/N for one of N parts of its languages: a split page needs all N parts.
+    const items = groups.filter((group) => group.browser === browser).flatMap((group) => group.pages);
+    const whole = [];
+    for (const name of new Set(items.map((item) => item.split('@')[0]))) {
+      const parts = items.filter((item) => item.split('@')[0] === name).map((item) => item.split('@')[1]);
+      if (parts.length === 1 && parts[0] === undefined) { whole.push(name); continue; }
+      const count = Number(String(parts[0]).split('/')[1]);
+      assert.deepEqual([...parts].sort(), Array.from({ length: count }, (_, index) => `${index + 1}/${count}`), `${browser} runs every part of ${name} exactly once`);
+      whole.push(name);
+    }
+    assert.deepEqual(whole.sort(), PAGES.map((page) => page.name).sort(), `${browser} runs every page exactly once`);
+  }
+});
+
+test('language parts share every translated language between them, each beside English', () => {
+  const saved = process.env.LAYOUT_LOCALE_PART;
+  try {
+    const seen = [];
+    for (const part of ['1/3', '2/3', '3/3']) {
+      process.env.LAYOUT_LOCALE_PART = part;
+      const chosen = selection(PAGES, locales).locales;
+      assert.equal(chosen[0], 'en', `${part} measures English as its baseline`);
+      seen.push(...chosen.slice(1));
+    }
+    assert.deepEqual(seen.sort(), locales.filter((locale) => locale !== 'en').sort(), 'each translated language is in exactly one part');
+    for (const bad of ['0/2', '3/2', 'half']) {
+      process.env.LAYOUT_LOCALE_PART = bad;
+      assert.throws(() => selection(PAGES, locales), /LAYOUT_LOCALE_PART/, bad);
+    }
+  } finally {
+    if (saved === undefined) delete process.env.LAYOUT_LOCALE_PART; else process.env.LAYOUT_LOCALE_PART = saved;
   }
 });
 

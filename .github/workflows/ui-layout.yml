@@ -49,16 +49,18 @@ jobs:
       fail-fast: false
       matrix:
         # A browser group runs its pages in two processes, each page starting when a process is free, so
-        # the pages are grouped by measured gate time for both processes to finish together: WebKit's
-        # Configure (about 4 min privately) runs beside Install then Setup instead of beside nothing.
+        # the pages are grouped by measured gate time for both processes to finish together. `page@K/N`
+        # is one of N parts of a page's languages: WebKit's Configure over eighteen languages took longer
+        # than this job's ten minutes on its own, so it and Install are each split over two legs, with a
+        # short page filling in behind each Install half.
         # Keep the browser groups in step with tools/test/language-layout/pages/index.mjs and the shards
         # with the count passed to suite-shard.mjs below (tests in tools/test enforce both).
         include:
           - { shard: 1 }
           - { shard: 2 }
           - { shard: 3 }
-          - { browser: webkit, pages: configure install setup }
-          - { browser: webkit, pages: api }
+          - { browser: webkit, pages: configure@1/2 install@1/2 api }
+          - { browser: webkit, pages: configure@2/2 install@2/2 setup }
           - { browser: chromium, pages: configure install }
           - { browser: chromium, pages: api entities setup dashboard }
           - { browser: webkit, pages: dashboard entities }
@@ -103,12 +105,15 @@ jobs:
           export CHROME="$(node -e "console.log(require('playwright-core').chromium.executablePath())")"
           test -x "$CHROME"
           mkdir -p layout-out
-          printf '%s\n' $LAYOUT_PAGE_LIST | xargs -P 2 -I{} sh -c \
-            'LAYOUT_PAGES={} node --test language-layout-gate.mjs > layout-out/{}.log 2>&1; echo $? > layout-out/{}.rc'
+          # A leg item is a page, or page@K/N for one part of its languages.
+          printf '%s\n' $LAYOUT_PAGE_LIST | xargs -P 2 -n 1 sh -c \
+            'item="$1"; page="${item%@*}"; part=""; [ "$page" = "$item" ] || part="${item#*@}"; out="layout-out/$(printf %s "$item" | tr "@/" "--")"
+             LAYOUT_PAGES="$page" LAYOUT_LOCALE_PART="$part" node --test language-layout-gate.mjs > "$out.log" 2>&1; echo $? > "$out.rc"' sh
           status=0
           for page in $LAYOUT_PAGE_LIST; do
-            echo "::group::$page · $LAYOUT_BROWSERS"; cat "layout-out/$page.log"; echo "::endgroup::"
-            if [ "$(cat "layout-out/$page.rc" 2>/dev/null)" != 0 ]; then
+            out="layout-out/$(printf %s "$page" | tr "@/" "--")"
+            echo "::group::$page · $LAYOUT_BROWSERS"; cat "$out.log"; echo "::endgroup::"
+            if [ "$(cat "$out.rc" 2>/dev/null)" != 0 ]; then
               echo "::error::layout gate failed for $page in $LAYOUT_BROWSERS"; status=1
             fi
           done

@@ -72,7 +72,8 @@ LAYOUT_PAGES=configure,install LAYOUT_BROWSERS=webkit node --test language-layou
 
 Selectors (comma lists): `LAYOUT_PAGES` (dashboard, configure, setup, entities, install, api),
 `LAYOUT_BROWSERS` (chromium, webkit), `LAYOUT_VIEWS`, `LAYOUT_THEMES`, `LAYOUT_LOCALES` (English is always
-added as the baseline). `LAYOUT_REPORT_LIMIT` caps the printed non-blocking report lines. Each page × browser
+added as the baseline). `LAYOUT_LOCALE_PART=K/N` keeps every Nth translated language, so N CI jobs can share
+one page (written `page@K/N` in the workflow's layout groups). `LAYOUT_REPORT_LIMIT` caps the printed non-blocking report lines. Each page × browser
 is one test and prints `language-layout {page, browser, cells, failures, reports, ms}`.
 
 Measured locally (2026-09-27, arm64 dev container, 9 locales × 2 themes × 7 views = 126 cells per shard,

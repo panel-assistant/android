@@ -314,7 +314,13 @@ export function selection(pages, locales) {
     if (unknown.length) throw new Error(`${name} names unknown values: ${unknown.join(', ')} (known: ${all.join(', ')})`);
     return all.filter((item) => raw.includes(item));
   };
-  const selectedLocales = pick('LAYOUT_LOCALES', locales);
+  // LAYOUT_LOCALE_PART=K/N keeps every Nth translated language, so N jobs share one page's languages.
+  const part = /^(\d+)\/(\d+)$/.exec(process.env.LAYOUT_LOCALE_PART || '');
+  if (process.env.LAYOUT_LOCALE_PART && !(part && +part[1] >= 1 && +part[1] <= +part[2])) {
+    throw new Error(`LAYOUT_LOCALE_PART must be K/N with 1 <= K <= N, got ${process.env.LAYOUT_LOCALE_PART}`);
+  }
+  const translated = pick('LAYOUT_LOCALES', locales).filter((locale) => locale !== 'en');
+  const selectedLocales = part ? translated.filter((_, index) => index % +part[2] === +part[1] - 1) : pick('LAYOUT_LOCALES', locales);
   return {
     pages: pick('LAYOUT_PAGES', pages.map((page) => page.name)),
     browsers: pick('LAYOUT_BROWSERS', BROWSERS),
