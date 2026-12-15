@@ -8,13 +8,10 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
-import java.nio.file.Paths
-import java.util.concurrent.TimeUnit
 
 /**
  * A fresh maintenance-service startup after a reboot, through the production acknowledgement over real
@@ -162,7 +159,7 @@ class GuardDbEarlierBootIntentStartupTest {
             Proof.LEGACY_EMPTY -> File(directory, ".guard-db-prepared-arm.v1.pending").createNewFile()
             Proof.OTHER_SESSION -> assertTrue(row.name, preparedStore.write(prepared.copy(session = "9".repeat(64))))
             Proof.CUT_SHORT_WRITE -> {
-                cutProofPublisher(directory, row.sentinel.bootNonce, bytes = 64)
+                GuardDbWriteCut.run(temporary.root, directory, GuardDbProofCutMain::class.java, row.sentinel.bootNonce, bytes = 64)
                 assertEquals(row.name, listOf(64L), proofResidueSizes(directory))
             }
         }
@@ -221,7 +218,7 @@ class GuardDbEarlierBootIntentStartupTest {
         val directory = temporary.newFolder("rearm")
         val preparedStore = GuardDbPreparedArmStore(directory, syncDirectory = { true }, validateFile = { it.isFile })
         val staging = File(directory, ".guard-db-prepared-arm.v1.staging")
-        cutProofPublisher(directory, earlierBoot, bytes = 64)
+        GuardDbWriteCut.run(temporary.root, directory, GuardDbProofCutMain::class.java, earlierBoot, bytes = 64)
         assertEquals(listOf(64L), proofResidueSizes(directory))
 
         assertEquals(GuardDbPreparedArmLoad.Absent, preparedStore.load())
@@ -250,88 +247,6 @@ class GuardDbEarlierBootIntentStartupTest {
     private fun proofResidueSizes(directory: File): List<Long> = directory.listFiles()!!
         .filter { it.name.startsWith(".guard-db-prepared-arm.v1.") }
         .map { it.length() }
-
-    /**
-     * Runs the real proof publisher in a child JVM whose libc write() is interposed: the first write into
-     * [directory] transfers only [bytes] bytes and the process then gets SIGKILL, so it never cleans up.
-     */
-    private fun cutProofPublisher(directory: File, bootNonce: String, bytes: Int) {
-        assumeTrue("the write cut interposes libc and reads /proc: Linux hosts only", File("/proc/self/fd").isDirectory)
-        val java = Paths.get(System.getProperty("java.home"), "bin", "java").toString()
-        val process = ProcessBuilder(
-            java, "-cp", System.getProperty("java.class.path"),
-            GuardDbProofCutMain::class.java.name, directory.absolutePath, bootNonce,
-        ).apply {
-            environment()["LD_PRELOAD"] = shim.absolutePath
-            environment()["CUT_PATH"] = directory.absolutePath + "/"
-            environment()["CUT_BYTES"] = bytes.toString()
-            redirectErrorStream(true)
-        }.start()
-        try {
-            assertTrue("publisher did not end within 60 s", process.waitFor(60, TimeUnit.SECONDS))
-            val output = process.inputStream.bufferedReader().readText()
-            // 128 + SIGKILL: the cut happened inside the publisher, before it could return or clean up.
-            assertEquals("publisher was not cut: $output", 137, process.exitValue())
-        } finally {
-            process.destroyForcibly().waitFor(10, TimeUnit.SECONDS)
-        }
-    }
-
-    private val shim: File by lazy {
-        val source = temporary.newFile("write-cut.c").apply { writeText(WRITE_CUT_SHIM) }
-        val library = File(temporary.root, "write-cut.so")
-        val compile = ProcessBuilder("cc", "-shared", "-fPIC", "-o", library.absolutePath, source.absolutePath, "-ldl")
-            .redirectErrorStream(true).start()
-        try {
-            assertTrue("cc did not end within 60 s", compile.waitFor(60, TimeUnit.SECONDS))
-            val output = compile.inputStream.bufferedReader().readText()
-            assertEquals("cc failed: $output", 0, compile.exitValue())
-        } finally {
-            compile.destroyForcibly().waitFor(10, TimeUnit.SECONDS)
-        }
-        library
-    }
-
-    private companion object {
-        val WRITE_CUT_SHIM = """
-            #define _GNU_SOURCE
-            #include <dlfcn.h>
-            #include <signal.h>
-            #include <stdio.h>
-            #include <stdlib.h>
-            #include <string.h>
-            #include <unistd.h>
-
-            static int under_cut_path(int fd) {
-                const char *want = getenv("CUT_PATH");
-                char link[64], path[4096];
-                if (!want) return 0;
-                snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
-                ssize_t n = readlink(link, path, sizeof path - 1);
-                if (n <= 0) return 0;
-                path[n] = 0;
-                return strncmp(path, want, strlen(want)) == 0;
-            }
-
-            ssize_t write(int fd, const void *buf, size_t count) {
-                static ssize_t (*real_write)(int, const void *, size_t);
-                if (!real_write) real_write = (ssize_t (*)(int, const void *, size_t)) dlsym(RTLD_NEXT, "write");
-                if (under_cut_path(fd)) {
-                    size_t keep = (size_t) atoi(getenv("CUT_BYTES"));
-                    size_t done = 0;
-                    if (keep > count) _exit(3); /* the record is shorter than the requested cut */
-                    while (done < keep) {
-                        ssize_t n = real_write(fd, (const char *) buf + done, keep - done);
-                        if (n <= 0) _exit(4);
-                        done += (size_t) n;
-                    }
-                    kill(getpid(), SIGKILL);
-                    pause();
-                }
-                return real_write(fd, buf, count);
-            }
-        """.trimIndent()
-    }
 }
 
 /** The child JVM: writes the real prepared proof into the fixture directory until the write shim kills it. */

@@ -9,6 +9,7 @@ import io.panelassistant.android.util.GuardDbMaintenanceClient
 import io.panelassistant.android.util.GuardDbMaintenanceProtocol
 import io.panelassistant.android.util.GuardDbMaintenanceTransport
 import io.panelassistant.android.util.GuardDbProcessAdmission
+import io.panelassistant.android.util.GuardDbPublishCutMain
 import io.panelassistant.android.util.GuardDbSentinelLoad
 import io.panelassistant.android.util.GuardDbSentinelStore
 import io.panelassistant.android.util.GuardDbTerminalRetirement
@@ -523,14 +524,14 @@ class GuardDbTerminalRetirementRoutesTest {
         data class Row(val name: String, val fenced: Boolean, val helperEmpty: Boolean, val interrupt: (File, Fixture) -> Unit)
         val rows = listOf(
             Row("first intent, killed before any bytes", fenced = false, helperEmpty = false) { directory, _ ->
-                GuardDbWriteCut.run(temporary.root, directory, "retirement-intent", 0)
+                GuardDbWriteCut.run(temporary.root, directory, GuardDbPublishCutMain::class.java, "retirement-intent", 0)
             },
             Row("first intent, killed after a short write", fenced = false, helperEmpty = false) { directory, _ ->
-                GuardDbWriteCut.run(temporary.root, directory, "retirement-intent", 64)
+                GuardDbWriteCut.run(temporary.root, directory, GuardDbPublishCutMain::class.java, "retirement-intent", 64)
             },
             Row("completion, killed after a short write", fenced = true, helperEmpty = true) { directory, fixture ->
                 assertTrue(fixture.store.writeIntent(fixture.intent))
-                GuardDbWriteCut.run(temporary.root, directory, "retirement-complete", 64)
+                GuardDbWriteCut.run(temporary.root, directory, GuardDbPublishCutMain::class.java, "retirement-complete", 64)
             },
             // The control: a first intent whose bytes were fsynced before the kill, so it was written whole.
             Row("first intent, killed after its fsync before the move", fenced = true, helperEmpty = false) { directory, fixture ->

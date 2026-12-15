@@ -33,7 +33,7 @@ class GuardDbInterruptedPublicationAdmissionTest {
 
     @Test fun `publisher killed before any bytes reach the file reopens to the dashboard`() {
         val directory = temporary.newFolder("cut-empty")
-        GuardDbWriteCut.run(temporary.root, directory, "intent", bytes = 0)
+        GuardDbWriteCut.run(temporary.root, directory, GuardDbPublishCutMain::class.java, "intent", bytes = 0)
         assertEquals(listOf(0L), residueSizes(directory))
 
         assertEquals(Outcome.ORDINARY, reopen(directory))
@@ -42,7 +42,7 @@ class GuardDbInterruptedPublicationAdmissionTest {
 
     @Test fun `publisher killed after a short write reopens to the dashboard`() {
         val directory = temporary.newFolder("cut-short")
-        GuardDbWriteCut.run(temporary.root, directory, "intent", bytes = 64)
+        GuardDbWriteCut.run(temporary.root, directory, GuardDbPublishCutMain::class.java, "intent", bytes = 64)
         assertEquals(listOf(64L), residueSizes(directory))
 
         assertEquals(Outcome.ORDINARY, reopen(directory))
@@ -52,7 +52,7 @@ class GuardDbInterruptedPublicationAdmissionTest {
     @Test fun `promotion killed after a short write keeps the INTENT record`() {
         val directory = temporary.newFolder("cut-promotion")
         assertTrue(store(directory).write(GuardDbPublishCutMain.intent))
-        GuardDbWriteCut.run(temporary.root, directory, "promote", bytes = 64)
+        GuardDbWriteCut.run(temporary.root, directory, GuardDbPublishCutMain::class.java, "promote", bytes = 64)
         assertEquals(listOf(64L), residueSizes(directory))
 
         assertEquals(Outcome.MAINTENANCE_SERVICE, reopen(directory))
