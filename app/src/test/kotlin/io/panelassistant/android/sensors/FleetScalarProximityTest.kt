@@ -1,7 +1,23 @@
 package io.panelassistant.android.sensors
 
+import android.content.ContentResolver
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
+import android.content.res.Resources
+import android.hardware.ProximitySensorManager
+import android.hardware.Sensor
+import android.os.Build
+import android.os.Handler
+import android.os.SystemClock
+import io.panelassistant.android.Config
 import io.panelassistant.android.PresenceMode
+import io.panelassistant.android.control.fakeProfile
 import io.panelassistant.android.dashboard.EntityCatalogStore
+import io.panelassistant.android.testsupport.scratchDirectory
+import java.io.File
+import java.lang.reflect.Proxy
+import java.util.concurrent.atomic.AtomicInteger
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -615,6 +631,29 @@ class FleetScalarProximityTest {
         assertFalse(manualRuntime.observe(100f, now, sparseReporting = false).deliberateGesture)
         now += 400L
         assertTrue(manualRuntime.tick(now).deliberateGesture)
+
+        // Demoting a calibrated sysfs_st_psensor source to uncalibrated i2c_stk_ro MUST reset
+        // operational engine/wizard/learner/keys so fresh uncalibrated I2C readings never fire the
+        // prior sysfs wave detector before touch.
+        now += 2_000L
+        manualRuntime.setAcquisitionTier(ProximityAcquisitionTier.I2C_STK_RO, ProximitySensorHealth.DEGRADED, "0x46")
+        assertFalse(manualRuntime.isWaveReady())
+        assertFalse(manualRuntime.isPresenceReady())
+        assertFalse(manualRuntime.observe(100f, now, sparseReporting = false).deliberateGesture)
+        now += 200L
+        assertFalse(manualRuntime.observe(400f, now, sparseReporting = false).deliberateGesture)
+        now += 210L
+        assertFalse(manualRuntime.observe(400f, now, sparseReporting = false).deliberateGesture)
+        now += 10L
+        assertFalse(manualRuntime.observe(100f, now, sparseReporting = false).deliberateGesture)
+        now += 200L
+        manualRuntime.touch(now, woke = false)
+        now += 400L
+        assertFalse(manualRuntime.tick(now).deliberateGesture)
+        val i2cAfterManualDemote = JSONObject(manualRuntime.json(100f, 0L))
+        assertEquals("i2c_stk_ro", i2cAfterManualDemote.getString("acquisition_tier"))
+        assertEquals("uncalibrated_heuristic", i2cAfterManualDemote.getString("calibration_source"))
+        assertEquals(1, i2cAfterManualDemote.getInt("touch_sample_count"))
         manualRuntime.close()
 
         runtime.close()
@@ -623,5 +662,168 @@ class FleetScalarProximityTest {
         // Original sysfs_st_psensor persisted calibration was preserved and NOT overwritten by i2c_stk_ro demotion.
         assertEquals(10, JSONObject(touchStore.map[sysfsKey]!!).getInt("sample_count"))
         assertNull(touchStore.map.keys.firstOrNull { it.startsWith("scalar:i2c_stk_ro:") })
+    }
+
+    @Test
+    fun sensorReporterSysfsToI2cDemotionIsolatesPriorSavedWaveModel() {
+        val root = scratchDirectory("reporter-sysfs-i2c-isolation").toFile()
+        val valueFile = File(root, "st_psensor/psensor_value").apply { parentFile!!.mkdirs(); writeText("100\n") }
+        val devicesDir = File(root, "devices")
+        File(devicesDir, "2-0046-1/driver").mkdirs()
+        File(devicesDir, "2-0046-1/name").writeText("ps_stk3a5x\n")
+
+        val sensors = ProximitySensorManager(Sensor.REPORTING_MODE_ON_CHANGE)
+        val prefs = mapPreferences(mapOf("presence_mode" to "automatic"))
+        val context = object : ContextWrapper(null) {
+            private val resolver = object : ContentResolver(null) {}
+            override fun getApplicationContext(): Context = this
+            override fun getSystemService(name: String): Any? = if (name == Context.SENSOR_SERVICE) sensors else null
+            override fun getContentResolver(): ContentResolver = resolver
+            override fun getFilesDir(): File = root
+            override fun getNoBackupFilesDir(): File = root
+            override fun getDatabasePath(name: String): File = File(root, name)
+            override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences = prefs
+            override fun getPackageName(): String = "io.github.maxlyth.hapaneld"
+        }
+        val configCtor = Config::class.java.declaredConstructors.single {
+            it.parameterTypes.contentEquals(arrayOf(
+                SharedPreferences::class.java, ContentResolver::class.java,
+                SharedPreferences::class.java, SharedPreferences::class.java, Resources::class.java,
+            ))
+        }.apply { isAccessible = true }
+        val config = configCtor.newInstance(prefs, context.contentResolver, prefs, prefs, null) as Config
+
+        // Pre-populate a saved sysfs_st_psensor manual wave model under the exact fingerprint SensorReporter reads.
+        val sysfsIdentity = "${StkRawProximityReader.SOURCE_IDENTITY}|build=${Build.FINGERPRINT}|display=${Build.DISPLAY}"
+        val sysfsFingerprint = ProximityCalibrationRuntime.calibrationKey("nspanel-pro", sysfsIdentity)
+        val savedSysfsModel = ProximityCalibrationEngine.Calibration(
+            version = 2,
+            mode = ProximityCalibrationEngine.Mode.RANGED,
+            clearRaw = 100f,
+            nearRaw = 400f,
+            presenceSupported = true,
+            wave = ProximityCalibrationEngine.WaveCalibration(clearRaw = 100f, nearRaw = 300f),
+        )
+        val storedModels = mutableMapOf(
+            sysfsFingerprint to EntityCatalogStore.ProximityModelRow(
+                sysfsFingerprint,
+                ProximityCalibrationRuntime.STORAGE_VERSION,
+                "explicit-calibration-v2",
+                ProximityCalibrationRuntime.encode(savedSysfsModel),
+                true,
+                1_000L,
+            ),
+        )
+        val modelStore = object : ProximityModelStore {
+            override fun readProximityModel(fingerprint: String) = storedModels[fingerprint]
+            override fun insertProximityModelIfAbsent(model: EntityCatalogStore.ProximityModelRow): Boolean {
+                if (storedModels.containsKey(model.fingerprint)) return false
+                storedModels[model.fingerprint] = model
+                return true
+            }
+            override fun replaceProximityModel(model: EntityCatalogStore.ProximityModelRow, replacing: List<String>, now: Long) {
+                replacing.forEach { storedModels.remove(it) }
+                storedModels[model.fingerprint] = model
+            }
+            override fun writeProximityBatch(
+                model: EntityCatalogStore.ProximityModelRow,
+                rollups: List<EntityCatalogStore.ProximityRollupRow>,
+                episodes: List<EntityCatalogStore.ProximityEpisodeRow>,
+                now: Long,
+            ) {
+                storedModels[model.fingerprint] = model
+            }
+            override fun clearProximityLearning(fingerprint: String) {
+                storedModels.remove(fingerprint)
+            }
+            override fun close() = Unit
+        }
+
+        // I2C stream delivers an excursion (100 -> 400 -> 100) that would fire the saved sysfs wave model if leaked.
+        val i2cFrames = ArrayDeque(listOf(
+            "ADDR=0x46 READY=1 RAW=100\n",
+            "ADDR=0x46 READY=1 RAW=101\n",
+            "ADDR=0x46 READY=1 RAW=400\n",
+            "ADDR=0x46 READY=1 RAW=401\n",
+            "ADDR=0x46 READY=1 RAW=100\n",
+            "ADDR=0x46 READY=1 RAW=99\n",
+        ))
+        val i2cReads = AtomicInteger(0)
+        val gestures = AtomicInteger(0)
+
+        val reporter = SensorReporter(
+            context = context,
+            config = config,
+            profile = fakeProfile(id = "nspanel-pro"),
+            subscribeToTouches = { AutoCloseable {} },
+            proximityModels = { modelStore },
+            profileIds = { listOf("nspanel-pro") },
+            stkRawReader = StkRawProximityReader(valueFile, devicesDir),
+            stkI2cReader = StkI2cProximityReader {
+                i2cReads.incrementAndGet()
+                i2cFrames.removeFirstOrNull() ?: "ADDR=0x46 READY=1 RAW=100\n"
+            },
+            stkI2cNodePresent = { true },
+            stkReadDispatcher = { delayMs, block -> Handler().postDelayed(block, delayMs) },
+        )
+        SystemClock.beginSensorTest()
+        try {
+            reporter.prepare()
+            // Remove sysfs value file after startup selection so 3 reads fail and SensorReporter demotes to I2C.
+            assertTrue(valueFile.delete())
+            reporter.start(
+                onLux = {},
+                onProximity = { _, _, _ -> },
+                onGesture = { gestures.incrementAndGet() },
+            )
+            // Drive 3 sysfs failures + 6 I2C frames + 500 ms settle deterministically on the sensor timeline.
+            repeat(20) { SystemClock.advanceSensorTest(100L) }
+            assertTrue("Expected I2C fallback frames after sysfs failure (got ${i2cReads.get()})", i2cReads.get() >= 6)
+
+            val status = JSONObject(reporter.proximityJson())
+            assertEquals("i2c_stk_ro", status.getString("acquisition_tier"))
+            assertEquals("degraded", status.getString("sensor_health"))
+            assertEquals("uncalibrated_heuristic", status.getString("calibration_source"))
+            assertEquals(0, status.getInt("touch_sample_count"))
+            assertFalse(reporter.proximityReady())
+            assertEquals("Uncalibrated I2C must never fire the prior sysfs wave model", 0, gestures.get())
+            assertNotNull("Prior sysfs saved model must remain intact", storedModels[sysfsFingerprint])
+        } finally {
+            reporter.stop().get()
+            SystemClock.endSensorTest()
+            root.deleteRecursively()
+        }
+    }
+
+    private fun mapPreferences(initial: Map<String, String>): SharedPreferences {
+        val values = initial.toMutableMap<String, Any>()
+        val editor = Proxy.newProxyInstance(
+            SharedPreferences.Editor::class.java.classLoader,
+            arrayOf(SharedPreferences.Editor::class.java),
+        ) { proxy, method, args ->
+            when (method.name) {
+                "putString", "putInt", "putLong", "putFloat", "putBoolean", "putStringSet" -> {
+                    val key = args!![0] as String
+                    args[1]?.let { values[key] = it } ?: values.remove(key)
+                    proxy
+                }
+                "remove" -> { values.remove(args!![0] as String); proxy }
+                "clear" -> { values.clear(); proxy }
+                "commit" -> true
+                else -> null
+            }
+        } as SharedPreferences.Editor
+        return Proxy.newProxyInstance(
+            SharedPreferences::class.java.classLoader,
+            arrayOf(SharedPreferences::class.java),
+        ) { _, method, args ->
+            when (method.name) {
+                "getAll" -> values.toMap()
+                "getString", "getInt", "getLong", "getFloat", "getBoolean", "getStringSet" -> values[args!![0]] ?: args[1]
+                "contains" -> values.containsKey(args!![0])
+                "edit" -> editor
+                else -> null
+            }
+        } as SharedPreferences
     }
 }

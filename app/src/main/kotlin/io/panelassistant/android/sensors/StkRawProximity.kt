@@ -181,6 +181,7 @@ internal class StkScalarPoller(
     private val onDemote: (ProximityAcquisitionTier, ProximitySensorHealth) -> Unit,
     private val onUnavailable: () -> Unit,
     private val onSample: (value: Int, now: Long, fresh: Boolean, wakeEligible: Boolean, address: String?) -> Unit,
+    private val readDispatcher: ((Long, () -> Unit) -> Unit)? = null,
 ) {
     private val gate = StkRawProximityGate()
     private val supervisor = ProximityTierSupervisor(availableTiers, verifySensorManager)
@@ -200,10 +201,11 @@ internal class StkScalarPoller(
 
     fun start(targetHandler: Handler) {
         handler = targetHandler
-        val exec = Executors.newSingleThreadScheduledExecutor { task ->
-            Thread(task, "ha-paneld-stk-raw").apply { isDaemon = true }
+        if (readDispatcher == null) {
+            executor = Executors.newSingleThreadScheduledExecutor { task ->
+                Thread(task, "ha-paneld-stk-raw").apply { isDaemon = true }
+            }
         }
-        executor = exec
         val wd = object : Runnable {
             override fun run() {
                 if (!isOpen()) return
@@ -219,61 +221,63 @@ internal class StkScalarPoller(
     }
 
     private fun scheduleRead() {
-        val exec = executor ?: return
         val targetHandler = handler ?: return
-        if (!isOpen() || exec.isShutdown) return
+        val exec = executor
+        if (!isOpen() || (readDispatcher == null && (exec == null || exec.isShutdown))) return
         val tier = activeTier
         if (!tier.requiresKernelSensorManager()) return
-        runCatching {
-            exec.schedule({
-                val readStartedAt = SystemClock.elapsedRealtime()
-                val sysfsRaw: Int? = if (tier == ProximityAcquisitionTier.SYSFS_ST_PSENSOR) {
-                    runCatching(readSysfs).getOrNull()
-                } else null
-                val i2cStatus: StkI2cSession.Reading? = if (tier == ProximityAcquisitionTier.I2C_STK_RO) {
-                    runCatching(readI2cStatus).getOrElse { StkI2cSession.Reading.Error }
-                } else null
-                targetHandler.post {
-                    if (!isOpen()) return@post
-                    val now = SystemClock.elapsedRealtime()
-                    if (i2cStatus is StkI2cSession.Reading.NotReady) {
-                        // Chip is alive on the bus but PSDR is clear: do not renew freshness lease.
-                        val outcome = supervisor.onNotReady(now)
-                        if (outcome.demoted) {
-                            gate.reset()
-                            activeTier = outcome.tier
-                            onDemote(outcome.tier, outcome.health)
-                            onUnavailable()
-                            if (outcome.tier.requiresKernelSensorManager()) scheduleRead()
-                            return@post
-                        }
-                        if (gate.expire(now)) onUnavailable()
-                        scheduleRead()
-                        return@post
-                    }
-                    val readyI2c = i2cStatus as? StkI2cSession.Reading.Ready
-                    val raw = when (tier) {
-                        ProximityAcquisitionTier.SYSFS_ST_PSENSOR -> sysfsRaw
-                        ProximityAcquisitionTier.I2C_STK_RO -> readyI2c?.raw
-                        else -> null
-                    }
-                    val resolvedAddr = readyI2c?.let { "0x${it.address.toString(16)}" }
-                    val admitted = stkRawReadWithinDeadline(raw, readStartedAt, now)
-                    val poll = supervisor.onPoll(admitted?.toFloat(), now)
-                    if (poll.demoted) {
+        val task: () -> Unit = {
+            val readStartedAt = SystemClock.elapsedRealtime()
+            val sysfsRaw: Int? = if (tier == ProximityAcquisitionTier.SYSFS_ST_PSENSOR) {
+                runCatching(readSysfs).getOrNull()
+            } else null
+            val i2cStatus: StkI2cSession.Reading? = if (tier == ProximityAcquisitionTier.I2C_STK_RO) {
+                runCatching(readI2cStatus).getOrElse { StkI2cSession.Reading.Error }
+            } else null
+            targetHandler.post {
+                if (!isOpen()) return@post
+                val now = SystemClock.elapsedRealtime()
+                if (i2cStatus is StkI2cSession.Reading.NotReady) {
+                    // Chip is alive on the bus but PSDR is clear: do not renew freshness lease.
+                    val outcome = supervisor.onNotReady(now)
+                    if (outcome.demoted) {
                         gate.reset()
-                        activeTier = poll.tier
-                        onDemote(poll.tier, poll.health)
+                        activeTier = outcome.tier
+                        onDemote(outcome.tier, outcome.health)
                         onUnavailable()
-                        if (poll.tier.requiresKernelSensorManager()) scheduleRead()
+                        if (outcome.tier.requiresKernelSensorManager()) scheduleRead()
                         return@post
                     }
-                    val sample = gate.observe(admitted, now) ?: return@post
-                    if (sample.becameUnavailable || sample.raw == null) onUnavailable()
-                    sample.raw?.let { value -> onSample(value, now, sample.fresh, sample.wakeEligible, resolvedAddr) }
+                    if (gate.expire(now)) onUnavailable()
                     scheduleRead()
+                    return@post
                 }
-            }, pollIntervalMs(), TimeUnit.MILLISECONDS)
+                val readyI2c = i2cStatus as? StkI2cSession.Reading.Ready
+                val raw = when (tier) {
+                    ProximityAcquisitionTier.SYSFS_ST_PSENSOR -> sysfsRaw
+                    ProximityAcquisitionTier.I2C_STK_RO -> readyI2c?.raw
+                    else -> null
+                }
+                val resolvedAddr = readyI2c?.let { "0x${it.address.toString(16)}" }
+                val admitted = stkRawReadWithinDeadline(raw, readStartedAt, now)
+                val poll = supervisor.onPoll(admitted?.toFloat(), now)
+                if (poll.demoted) {
+                    gate.reset()
+                    activeTier = poll.tier
+                    onDemote(poll.tier, poll.health)
+                    onUnavailable()
+                    if (poll.tier.requiresKernelSensorManager()) scheduleRead()
+                    return@post
+                }
+                val sample = gate.observe(admitted, now) ?: return@post
+                if (sample.becameUnavailable || sample.raw == null) onUnavailable()
+                sample.raw?.let { value -> onSample(value, now, sample.fresh, sample.wakeEligible, resolvedAddr) }
+                scheduleRead()
+            }
+        }
+        runCatching {
+            if (readDispatcher != null) readDispatcher.invoke(pollIntervalMs(), task)
+            else exec!!.schedule(task, pollIntervalMs(), TimeUnit.MILLISECONDS)
         }
     }
 

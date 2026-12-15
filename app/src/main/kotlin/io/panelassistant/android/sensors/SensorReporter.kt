@@ -180,6 +180,7 @@ class SensorReporter internal constructor(
     private val stkRawReader: StkRawProximityReader = StkRawProximityReader(),
     private val stkI2cReader: StkI2cProximityReader = StkI2cProximityReader(),
     private val stkI2cNodePresent: () -> Boolean = { java.io.File("/dev/i2c-2").exists() },
+    private val stkReadDispatcher: ((Long, () -> Unit) -> Unit)? = null,
 ) {
     /** True while the screen is intended off, so a touch is the tap that wakes it. Set by the service. */
     @Volatile var screenDark: () -> Boolean = { false }
@@ -858,6 +859,7 @@ class SensorReporter internal constructor(
                 updateLearnedEligibility()
                 scheduleCalibrationTick()
             },
+            readDispatcher = stkReadDispatcher,
         )
         stkScalarPoller = poller
         activeScalarTier = poller.activeTier

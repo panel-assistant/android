@@ -44,19 +44,18 @@ internal class ProximityCalibrationRuntime(
 ) : AutoCloseable {
     data class Decision(val reportMask: Int, val near: Boolean?, val normalizedLevel: Int?, val deliberateGesture: Boolean, val presenceApproach: Boolean = false)
 
-    // Keyed by what the readings mean: the profile and the route, sensor and firmware in sourceIdentity.
-    // Not the profile's revision: an edit to its brightness or buttons, or a release that revises the
-    // bundled file, leaves every reading as it was and must not hide the saved calibration.
-    private val fingerprint = calibrationKey(profileId, sourceIdentity)
+    private val profileIdForKey = profileId
+    private val initialSourceIdentity = sourceIdentity
+    private var fingerprint = calibrationKey(profileId, sourceIdentity)
     // The key before that change, which also hashed the revision. Read once, when the new key misses.
-    private val legacyFingerprint = profileRevision?.let { fingerprint("$profileId|$it|$sourceIdentity") }
+    private var legacyFingerprint = profileRevision?.let { fingerprint("$profileId|$it|$sourceIdentity") }
     // A panel whose profile changed under it (an NSPanel Pro Gen2 moved from nspanel-pro to its own profile in
     // 1.0.5) keeps the same sensor, so a calibration and touch learning saved for this source under another
     // profile id still describe its readings. They are read only when this profile's own key misses, and used
     // where they are: never copied, so one sensor keeps one row and the table's two rows still hold two sensors.
     private val formerIds = formerProfileIds.filter { it != profileId }.distinct()
-    private val formerFingerprints = formerIds.map { calibrationKey(it, sourceIdentity) }
-    private val formerTouchKeys = formerIds.map { touchKey(it, sourceIdentity) }
+    private var formerFingerprints = formerIds.map { calibrationKey(it, sourceIdentity) }
+    private var formerTouchKeys = formerIds.map { touchKey(it, sourceIdentity) }
     /** The row the running calibration was read from, and the one setup saves to. */
     private var modelKey = fingerprint
     private val reportGate = ProximityReportGate(densePresenceStabilityMs = 0)
@@ -67,14 +66,14 @@ internal class ProximityCalibrationRuntime(
     private var driftUnsafe = false
 
     /** Profile and stored calibrations use the same presence and wave admission policy. */
-    private val baseline = profileBaseline?.let { profile ->
+    private var baseline = profileBaseline?.let { profile ->
         admitStored(profile).also {
             if (it == null) Log.w(TAG, "profile proximity calibration cannot hold this source's drift band; not used")
         }
     }
     /** The calibration saved by the on-panel setup, after admission; null when there is none. */
     private var wizard: ProximityCalibrationEngine.Calibration? = null
-    private val touchKey = touchKey(profileId, sourceIdentity)
+    private var touchKey = touchKey(profileId, sourceIdentity)
     /** The key the touch-learned state was read from, and the one learning saves to. */
     private var touchStateKey = touchKey
     private val initialAcquisitionTier = acquisitionTier
@@ -768,12 +767,45 @@ internal class ProximityCalibrationRuntime(
         health: ProximitySensorHealth,
         now: Long,
     ) {
-        if (acquisitionTier.isScalar && lastScalarDiag.needsPersist) persistScalarState(now)
+        if (acquisitionTier.isScalar && lastScalarDiag.touchSampleCount >= ScalarProximityProcessor.MIN_PRE_TOUCH_SAMPLES && lastScalarDiag.needsPersist) {
+            persistScalarState(now)
+        }
+        val samePhysicalHalUpgrade = acquisitionTier == ProximityAcquisitionTier.ANDROID_BINARY &&
+            newTier == ProximityAcquisitionTier.ANDROID_SCALAR &&
+            newAddress == sensorAddress
         acquisitionTier = newTier
         sensorAddress = newAddress
         scalarHealth = health
         lastScalarNear = false
-        scalarProcessor = newScalarProcessor(newTier, newAddress, health, syncWizard = newTier == initialAcquisitionTier)
+        if (!samePhysicalHalUpgrade) {
+            // Demotion or I2C address change switches operational calibration, learner, engine, and
+            // storage identity together so a prior source's saved model can never fire on or be
+            // overwritten by the new source.
+            val nextSourceIdentity = if (newTier == initialAcquisitionTier && newAddress == initialSourceIdentity) {
+                initialSourceIdentity
+            } else {
+                "${newTier.wire}:$newAddress"
+            }
+            fingerprint = calibrationKey(profileIdForKey, nextSourceIdentity)
+            legacyFingerprint = null
+            formerFingerprints = emptyList()
+            formerTouchKeys = emptyList()
+            modelKey = fingerprint
+            touchKey = touchKey(profileIdForKey, nextSourceIdentity)
+            touchStateKey = touchKey
+            baseline = null
+            userOverride = false
+            readFailed = false
+            driftUnsafe = false
+            wizard = null
+            val nextStored = readCalibration()
+            learner = newLearner(nextStored, appliedMode).also(::restoreTouchState)
+            val nextEffective = effective(appliedMode)
+            adopted = nextEffective
+            view = engine.reset(nextEffective, now)
+            reportGate.reset()
+        }
+        scalarProcessor = newScalarProcessor(newTier, newAddress, health, syncWizard = wizard != null)
         lastScalarDiag = scalarProcessor.tick(now)
     }
 
@@ -798,7 +830,7 @@ internal class ProximityCalibrationRuntime(
         val range = maxRangeFor(proc.tier)
         val clearS = normalizeProximityStrength(calibration.clearRaw, proc.tier, range)
         val nearS = normalizeProximityStrength(calibration.nearRaw, proc.tier, range)
-        val nearDelta = kotlin.math.abs(nearS - clearS)
+        val nearDelta = nearS - clearS
         if (!clearS.isFinite() || !nearDelta.isFinite() || nearDelta <= 0f) {
             proc.setManualCalibration(null)
             return
@@ -806,7 +838,7 @@ internal class ProximityCalibrationRuntime(
         val waveDelta = calibration.wave?.let { w ->
             val wClear = normalizeProximityStrength(w.clearRaw, proc.tier, range)
             val wNear = normalizeProximityStrength(w.nearRaw, proc.tier, range)
-            kotlin.math.abs(wNear - wClear).takeIf { it.isFinite() && it > 0f }
+            (wNear - wClear).takeIf { it.isFinite() && it > 0f }
         }
         proc.setManualCalibration(ScalarProximityProcessor.ManualCalibration(clearS, nearDelta, waveDelta))
     }
