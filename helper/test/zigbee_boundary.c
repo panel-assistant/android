@@ -189,7 +189,7 @@ static void contain_proc(const char *pid, const char *exe, const char *a0, const
     }
     if (fd >= 0) close(fd);
 }
-static int run_contain_script(const char *script, int guard_ignores_term, char *kills_out, size_t cap) {
+static int run_contain_script(const char *script, const char *kill_hook, char *kills_out, size_t cap) {
     char a[8192], b[8192], assign[600], proc_pfx[600], cmd[12000], log[600];
     snprintf(assign, sizeof assign, "d=%s", ZIGBEE_DIR);
     snprintf(proc_pfx, sizeof proc_pfx, "%s/", ZIGBEE_PROC);
@@ -202,45 +202,112 @@ static int run_contain_script(const char *script, int guard_ignores_term, char *
              "for zpid in \"$@\"; do %srm -f '%s'/\"$zpid\"/exe '%s'/\"$zpid\"/cmdline; "
              "rmdir '%s'/\"$zpid\"; done; }; "
              "killall() { return 99; }; pkill() { return 99; }; sleep() { :; }; %s",
-             log, guard_ignores_term ? "if [ \"$zpid\" = 103 ] && [ \"$sig\" = -TERM ]; then continue; fi; " : "",
-             ZIGBEE_PROC, ZIGBEE_PROC, ZIGBEE_PROC, b);
+             log, kill_hook ? kill_hook : "", ZIGBEE_PROC, ZIGBEE_PROC, ZIGBEE_PROC, b);
     int st = system(cmd);
     kills_out[0] = 0;
     FILE *f = fopen(log, "r");
     if (f) { size_t n = fread(kills_out, 1, cap - 1, f); kills_out[n] = 0; fclose(f); }
     return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
 }
-static void contain_guard_ordering_and_idempotence(void) {
-    char out[64], script[4096], kills[128];
+static void contain_layouts_ordering_and_idempotence(void) {
+    char out[64], script[4096], kills[128], msg[160];
     setup(); command("ZIGBEECONTAIN", out, sizeof out);
     CHECK(sysexec_stub_last_run(script, sizeof script), "ZIGBEECONTAIN produces containment script");
-    // 1. Sonoff 1.5.0-3.0.0 native: SIGTERM-resistant guard_process.sh (103) is killed through
+    // 1. Layout admission matrix (single unified fixture for all Sonoff layouts).
+    struct { const char *name; int run, gw, broker, guard, managed, ver; const char *targets; } cases[] = {
+        {"4.x", 1, 1, 1, 0, 0, 0, "-TERM 101 102\n"},
+        {"older native", 1, 1, 0, 1, 0, 0, "-TERM 103\n-TERM 101 102\n"},
+        {"NSPPT managed", 1, 1, 0, 1, 1, 1, "-TERM 103\n-TERM 101 102\n"},
+        {"4.x without broker", 1, 1, 0, 0, 0, 0, ""},
+        {"4.x nonexecutable broker", 1, 1, -1, 0, 0, 0, ""},
+        {"4.x without launcher", 0, 1, 1, 0, 0, 0, ""},
+        {"4.x without gateway", 1, 0, 1, 0, 0, 0, ""},
+        {"native without launcher", 0, 1, 0, 1, 0, 0, "-TERM 103\n-TERM 101 102\n"},
+        {"mixed managed launcher", 1, 1, 1, 1, 1, 0, ""},
+        {"mixed package version", 1, 1, 1, 1, 0, 1, ""},
+        {"guardless managed marker", 1, 1, 1, 0, 1, 0, ""},
+        {"guardless package marker", 1, 1, 1, 0, 0, 1, ""},
+        {"guard symlink", 1, 1, 1, -1, 0, 0, ""},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        setup(); unlink(ZIGBEE_PROC "/stat");
+        if (cases[i].run) text(ZIGBEE_DIR "/run.sh", "run", 0600);
+        if (cases[i].gw) text(ZIGBEE_DIR "/zgateway", "bin", 0700);
+        if (cases[i].broker) text(ZIGBEE_DIR "/mosquitto", "broker", cases[i].broker > 0 ? 0700 : 0600);
+        if (cases[i].guard > 0) text(ZIGBEE_DIR "/guard_process.sh", "guard", 0600);
+        else if (cases[i].guard < 0) CHECK(symlink("run.sh", ZIGBEE_DIR "/guard_process.sh") == 0, "guard symlink");
+        if (cases[i].managed) text(ZIGBEE_DIR "/run_guard_process.sh", "m", 0600);
+        if (cases[i].ver) text(ZIGBEE_DIR "/package_version", "v", 0600);
+        contain_proc("101", ZIGBEE_DIR "/zgateway", ZIGBEE_DIR "/zgateway", NULL, NULL);
+        contain_proc("102", ZIGBEE_DIR "/mosquitto", ZIGBEE_DIR "/mosquitto", "-c", ZIGBEE_DIR "/mosquitto.conf");
+        contain_proc("103", "/system/bin/sh", "sh", ZIGBEE_DIR "/guard_process.sh", NULL);
+        contain_proc("104", "/tmp/zgateway", ZIGBEE_DIR "/guard_process.sh", NULL, NULL);
+        contain_proc("105", ZIGBEE_DIR "/zgateway", "/tmp/zgateway", NULL, NULL);
+        contain_proc("106", ZIGBEE_DIR "/mosquitto", ZIGBEE_DIR "/mosquitto", "-c", "/tmp/mosquitto.conf");
+        int expected = cases[i].targets[0] ? 0 : 3;
+        snprintf(msg, sizeof msg, "Zigbee %s admission returns %d", cases[i].name, expected);
+        CHECK(run_contain_script(script, NULL, kills, sizeof kills) == expected, msg);
+        snprintf(msg, sizeof msg, "Zigbee %s signals only exact allowed processes", cases[i].name);
+        CHECK(!strcmp(kills, cases[i].targets), msg);
+    }
+    // 2. Sonoff 1.5.0-3.0.0 native: SIGTERM-resistant guard_process.sh (103) is killed through
     //    SIGKILL before lower-PID zgateway (101) receives its first signal; repeat is idempotent.
     setup(); unlink(ZIGBEE_PROC "/stat");
     text(ZIGBEE_DIR "/zgateway", "bin", 0700); text(ZIGBEE_DIR "/guard_process.sh", "guard", 0600);
     contain_proc("101", ZIGBEE_DIR "/zgateway", ZIGBEE_DIR "/zgateway", NULL, NULL);
     contain_proc("103", "/system/bin/sh", "sh", ZIGBEE_DIR "/guard_process.sh", NULL);
-    CHECK(run_contain_script(script, 1, kills, sizeof kills) == 0,
+    CHECK(run_contain_script(script, "if [ \"$zpid\" = 103 ] && [ \"$sig\" = -TERM ]; then continue; fi; ",
+                             kills, sizeof kills) == 0,
           "Zigbee guard-before-zgateway ordering exits 0");
     CHECK(!strcmp(kills, "-TERM 103\n-KILL 103\n-TERM 101\n"),
           "Zigbee quiesce terminates guard_process.sh through SIGKILL before signalling zgateway");
-    CHECK(run_contain_script(script, 1, kills, sizeof kills) == 0 && !kills[0],
+    CHECK(run_contain_script(script, NULL, kills, sizeof kills) == 0 && !kills[0],
           "Zigbee native second quiesce is idempotent");
-    // 2. Sonoff 4.0.12+ (guard_process.sh absent): preserves guardless stop and repeats idempotently.
+    // 3. Guard survives SIGKILL: must NOT signal zgateway or mosquitto; exits 2 (PARTIAL).
+    setup(); unlink(ZIGBEE_PROC "/stat");
+    text(ZIGBEE_DIR "/zgateway", "bin", 0700); text(ZIGBEE_DIR "/guard_process.sh", "guard", 0600);
+    text(ZIGBEE_DIR "/mosquitto", "broker", 0700);
+    contain_proc("101", ZIGBEE_DIR "/zgateway", ZIGBEE_DIR "/zgateway", NULL, NULL);
+    contain_proc("102", ZIGBEE_DIR "/mosquitto", ZIGBEE_DIR "/mosquitto", "-c", ZIGBEE_DIR "/mosquitto.conf");
+    contain_proc("103", "/system/bin/sh", "sh", ZIGBEE_DIR "/guard_process.sh", NULL);
+    CHECK(run_contain_script(script, "if [ \"$zpid\" = 103 ]; then continue; fi; ", kills, sizeof kills) == 2,
+          "Zigbee surviving guard exits 2 without signalling gateway or broker");
+    CHECK(!strcmp(kills, "-TERM 103\n-KILL 103\n"),
+          "Zigbee surviving guard never signals zgateway or mosquitto");
+    // 4. Gateway respawns as PID 104 (old PID 101 exits) during guard shutdown: post-guard scan
+    //    discovers and stops 104 without signalling stale 101.
+    setup(); unlink(ZIGBEE_PROC "/stat");
+    text(ZIGBEE_DIR "/zgateway", "bin", 0700); text(ZIGBEE_DIR "/guard_process.sh", "guard", 0600);
+    contain_proc("101", ZIGBEE_DIR "/zgateway", ZIGBEE_DIR "/zgateway", NULL, NULL);
+    contain_proc("103", "/system/bin/sh", "sh", ZIGBEE_DIR "/guard_process.sh", NULL);
+    {
+        char hook[1024];
+        snprintf(hook, sizeof hook,
+                 "if [ \"$zpid\" = 103 ]; then "
+                 "rm -f '%s/101/exe' '%s/101/cmdline'; rmdir '%s/101'; "
+                 "mkdir -p '%s/104'; ln -s '%s/zgateway' '%s/104/exe'; "
+                 "printf '%%s\\000' '%s/zgateway' > '%s/104/cmdline'; fi; ",
+                 ZIGBEE_PROC, ZIGBEE_PROC, ZIGBEE_PROC,
+                 ZIGBEE_PROC, ZIGBEE_DIR, ZIGBEE_PROC, ZIGBEE_DIR, ZIGBEE_PROC);
+        CHECK(run_contain_script(script, hook, kills, sizeof kills) == 0 &&
+              !strcmp(kills, "-TERM 103\n-TERM 104\n"),
+              "Zigbee post-guard discovery stops respawned zgateway without signalling stale PID");
+    }
+    // 5. Sonoff 4.0.12+ (guard_process.sh absent): preserves guardless stop and repeats idempotently.
     setup(); unlink(ZIGBEE_PROC "/stat");
     text(ZIGBEE_DIR "/run.sh", "run", 0600); text(ZIGBEE_DIR "/zgateway", "bin", 0700);
     text(ZIGBEE_DIR "/mosquitto", "broker", 0700);
     contain_proc("101", ZIGBEE_DIR "/zgateway", ZIGBEE_DIR "/zgateway", NULL, NULL);
     contain_proc("102", ZIGBEE_DIR "/mosquitto", ZIGBEE_DIR "/mosquitto", "-c", ZIGBEE_DIR "/mosquitto.conf");
-    CHECK(run_contain_script(script, 0, kills, sizeof kills) == 0 && !strcmp(kills, "-TERM 101 102\n"),
+    CHECK(run_contain_script(script, NULL, kills, sizeof kills) == 0 && !strcmp(kills, "-TERM 101 102\n"),
           "Zigbee 4.x first quiesce preserves guardless behaviour");
-    CHECK(run_contain_script(script, 0, kills, sizeof kills) == 0 && !kills[0],
+    CHECK(run_contain_script(script, NULL, kills, sizeof kills) == 0 && !kills[0],
           "Zigbee 4.x second quiesce without guard_process.sh is idempotent");
-    // 3. Sonoff 1.5.0-3.0.0 native when guard_process.sh is not running: stops zgateway cleanly.
+    // 6. Sonoff 1.5.0-3.0.0 native when guard_process.sh is not running: stops zgateway cleanly.
     setup(); unlink(ZIGBEE_PROC "/stat");
     text(ZIGBEE_DIR "/zgateway", "bin", 0700); text(ZIGBEE_DIR "/guard_process.sh", "guard", 0600);
     contain_proc("101", ZIGBEE_DIR "/zgateway", ZIGBEE_DIR "/zgateway", NULL, NULL);
-    CHECK(run_contain_script(script, 0, kills, sizeof kills) == 0 && !strcmp(kills, "-TERM 101\n"),
+    CHECK(run_contain_script(script, NULL, kills, sizeof kills) == 0 && !strcmp(kills, "-TERM 101\n"),
           "Zigbee native quiesce without live guard_process.sh stops zgateway");
 }
-int main(void) { admission_and_absence();identities();failures_remain_unknown();process_bounds();bounds_and_network();zygote_padding();roles();contain_guard_ordering_and_idempotence();clean();if(failures)return 1;puts("ZIGBEE BOUNDARY OK");return 0; }
+int main(void) { admission_and_absence();identities();failures_remain_unknown();process_bounds();bounds_and_network();zygote_padding();roles();contain_layouts_ordering_and_idempotence();clean();if(failures)return 1;puts("ZIGBEE BOUNDARY OK");return 0; }
