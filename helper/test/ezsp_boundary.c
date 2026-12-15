@@ -606,6 +606,56 @@ static int verify_uart_tiocexcl_held(const char *path) {
     return rc == 0 && excl == 1;
 }
 
+typedef struct {
+    const char *slave_path;
+    int ready_wr;
+    int release_rd;
+} exited_leader_arg_t;
+
+static void *exited_leader_worker(void *raw) {
+    exited_leader_arg_t *a = (exited_leader_arg_t *)raw;
+    int cfd = open(a->slave_path, O_RDWR | O_NOCTTY);
+    if (cfd < 0) _exit(20);
+    struct termios tio;
+    if (tcgetattr(cfd, &tio) != 0) _exit(21);
+    cfsetispeed(&tio, B9600);
+    cfsetospeed(&tio, B9600);
+    if (tcsetattr(cfd, TCSANOW, &tio) != 0) _exit(22);
+
+    // Wait until the thread-group leader has exited (zombie 'Z' in /proc/<pid>/stat), so
+    // /proc/<pid>/fd is empty while this live worker thread still holds the UART fd.
+    char stat_path[64], stat_buf[256];
+    snprintf(stat_path, sizeof stat_path, "/proc/%lu/stat", (unsigned long)getpid());
+    for (int i = 0; i < 200; i++) {
+        int sfd = open(stat_path, O_RDONLY);
+        if (sfd >= 0) {
+            ssize_t n = read(sfd, stat_buf, sizeof stat_buf - 1);
+            close(sfd);
+            if (n > 0) {
+                stat_buf[n] = '\0';
+                char *rp = strrchr(stat_buf, ')');
+                if (rp && rp[1] == ' ' && rp[2] == 'Z') break;
+            }
+        }
+        usleep(5000);
+    }
+
+    uint8_t ok = 1;
+    if (write(a->ready_wr, &ok, 1u) != 1) _exit(23);
+    close(a->ready_wr);
+    uint8_t go = 0;
+    ssize_t rn = read(a->release_rd, &go, 1u);
+    (void)rn;
+    close(a->release_rd);
+    struct termios after;
+    if (tcgetattr(cfd, &after) != 0) _exit(24);
+    int same = (cfgetispeed(&after) == B9600 && cfgetospeed(&after) == B9600);
+    close(cfd);
+    _exit(same ? 0 : 25);
+}
+
+static char clean_proc_root[256];
+
 static void test_admission_and_file_guards(void) {
     char out[512];
     sysexec_stub_reset();
@@ -663,7 +713,9 @@ static void test_admission_and_file_guards(void) {
 
     // Noncooperating external process holding an ordinary open() (NO flock, NO TIOCEXCL) must
     // remain completely undisturbed (busy reported, termios preserved, zero UART bytes transmitted).
+    // Uses real /proc (NULL override) to verify live kernel /proc/<pid>/fd and /proc/<pid>/task/<tid>/fd.
     ezsp_test_set_uart_path(ncp.slave_path);
+    ezsp_test_set_proc_root(NULL);
     int ready_pipe[2], release_pipe[2];
     CHECK(pipe(ready_pipe) == 0 && pipe(release_pipe) == 0, "holder sync pipes open");
     pid_t child = fork();
@@ -712,6 +764,51 @@ static void test_admission_and_file_guards(void) {
     int wstatus = 0;
     CHECK(waitpid(child, &wstatus, 0) == child && WIFEXITED(wstatus) && WEXITSTATUS(wstatus) == 0,
           "noncooperating external holder termios remains undisturbed");
+
+    // Live worker thread holding UART after its thread-group leader exits (/proc/<pid>/fd empty,
+    // /proc/<pid>/task/<tid>/fd still holds the PTY) must also be detected with zero UART I/O.
+    {
+        int rdy[2], rel[2];
+        CHECK(pipe(rdy) == 0 && pipe(rel) == 0, "exited-leader sync pipes open");
+        int rx_before = atomic_load(&ncp.saw_any_rx_byte);
+        pid_t lchild = fork();
+        if (lchild == 0) {
+            close(rdy[0]);
+            close(rel[1]);
+            static exited_leader_arg_t arg;
+            arg.slave_path = ncp.slave_path;
+            arg.ready_wr = rdy[1];
+            arg.release_rd = rel[0];
+            pthread_t wt;
+            if (pthread_create(&wt, NULL, exited_leader_worker, &arg) != 0) _exit(19);
+            pthread_exit(NULL);
+        }
+        CHECK(lchild > 0, "exited-leader holder child forks");
+        close(rdy[1]);
+        close(rel[0]);
+        uint8_t r = 0;
+        CHECK(read(rdy[0], &r, 1u) == 1 && r == 1, "exited-leader worker holds UART after leader exit");
+        close(rdy[0]);
+        command("EZSPSTATUS", out, sizeof out);
+        check_diag(strstr(out, "EZSPSTATUS state=busy ") != NULL,
+                   "passive EZSPSTATUS detects live thread holder after thread-group leader exits", out);
+        command("EZSPPROBE 115200_XON", out, sizeof out);
+        check_diag(strstr(out, "EZSPPROBE state=busy ") != NULL,
+                   "EZSPPROBE fails closed as busy when live thread holds UART after leader exit", out);
+        command("EZSPSTART 115200_XON", out, sizeof out);
+        check_diag(strstr(out, "EZSPSTART state=busy ") != NULL,
+                   "EZSPSTART fails closed as busy when live thread holds UART after leader exit", out);
+        CHECK(atomic_load(&ncp.saw_any_rx_byte) == rx_before,
+              "exited-leader live thread holder sees zero UART bytes from EZSPSTATUS/PROBE/START");
+        uint8_t g = 1;
+        ssize_t w = write(rel[1], &g, 1u);
+        (void)w;
+        close(rel[1]);
+        int ls = 0;
+        CHECK(waitpid(lchild, &ls, 0) == lchild && WIFEXITED(ls) && WEXITSTATUS(ls) == 0,
+              "exited-leader live thread holder termios remains undisturbed");
+    }
+    ezsp_test_set_proc_root(clean_proc_root);
 
     // Busy lock held by another descriptor in the same process must also fail closed as busy.
     int holder = open(ncp.slave_path, O_RDWR | O_NOCTTY | O_NONBLOCK);
@@ -767,7 +864,7 @@ static void test_admission_and_file_guards(void) {
                    "incomplete /proc fd fstatat failure fails closed on EZSPSTART", out);
         CHECK(atomic_load(&ncp.saw_any_rx_byte) == rx_before,
               "incomplete /proc fd fstatat failure transmits zero UART bytes");
-        ezsp_test_set_proc_root(NULL);
+        ezsp_test_set_proc_root(clean_proc_root);
     }
     mock_ncp_stop(&ncp);
 
@@ -1166,6 +1263,9 @@ static void test_superseded_join_request_ownership(void) {
 }
 
 int main(void) {
+    snprintf(clean_proc_root, sizeof clean_proc_root, "%s/proc-clean", HAPANELD_TEST_TMP);
+    mkdir(clean_proc_root, 0700);
+    ezsp_test_set_proc_root(clean_proc_root);
     ezsp_test_set_timeouts(40u, 150u, 900u, 50u);
     test_admission_and_file_guards();
     test_ezsp_v14_fragmented_probe_start_callbacks_stop();

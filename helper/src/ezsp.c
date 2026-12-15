@@ -416,10 +416,40 @@ static int ezsp_configure_tty(int fd, ezsp_mode_t mode) {
     return 0;
 }
 
-// Scan <proc>/<pid>/fd/* for any other process holding the same character device (including an
-// ordinary open() without flock or TIOCEXCL). Returns 1 if another process holds it, 0 only if
-// the full scan completed with zero live holders, or -1 if /proc or any live process's fd table
-// or fd stat could not be read (fail closed so a live holder is never disturbed).
+static void ezsp_scan_fd_dir(const char *fd_dir_path, dev_t target_rdev,
+                             int *found, int *incomplete) {
+    DIR *fdd = opendir(fd_dir_path);
+    if (!fdd) {
+        if (errno != ENOENT && errno != ESRCH) *incomplete = 1;
+        return;
+    }
+    int dfd = dirfd(fdd);
+    if (dfd < 0) {
+        *incomplete = 1;
+        closedir(fdd);
+        return;
+    }
+    struct dirent *fe;
+    while (!*found && (fe = readdir(fdd)) != NULL) {
+        if (fe->d_name[0] < '0' || fe->d_name[0] > '9') continue;
+        struct stat fst;
+        if (fstatat(dfd, fe->d_name, &fst, 0) != 0) {
+            if (errno != ENOENT && errno != EBADF && errno != ESRCH) *incomplete = 1;
+            continue;
+        }
+        if (S_ISCHR(fst.st_mode) && fst.st_rdev == target_rdev) {
+            *found = 1;
+            break;
+        }
+    }
+    closedir(fdd);
+}
+
+// Scan <proc>/<pid>/fd/* and <proc>/<pid>/task/<tid>/fd/* for any other process or thread holding
+// the same character device (including an ordinary open() without flock or TIOCEXCL, and a live
+// thread whose thread-group leader has exited leaving <proc>/<pid>/fd empty). Returns 1 if another
+// process/thread holds it, 0 only if the full scan completed with zero live holders, or -1 if
+// /proc or any live process/thread's fd table or fd stat could not be read.
 static int ezsp_has_external_holder(dev_t target_rdev) {
     const char *proc_root = ezsp_proc_root();
     DIR *proc = opendir(proc_root);
@@ -432,30 +462,30 @@ static int ezsp_has_external_holder(dev_t target_rdev) {
         char *end = NULL;
         unsigned long pid_ul = strtoul(de->d_name, &end, 10);
         if (!end || *end != '\0' || pid_ul == 0 || (pid_t)pid_ul == self) continue;
-        char fd_dir_path[PATH_MAX];
-        int n = snprintf(fd_dir_path, sizeof fd_dir_path, "%s/%lu/fd", proc_root, pid_ul);
-        if (n < 0 || (size_t)n >= sizeof fd_dir_path) { incomplete = 1; continue; }
-        DIR *fdd = opendir(fd_dir_path);
-        if (!fdd) {
+        char path[PATH_MAX];
+        int n = snprintf(path, sizeof path, "%s/%lu/fd", proc_root, pid_ul);
+        if (n < 0 || (size_t)n >= sizeof path) { incomplete = 1; continue; }
+        ezsp_scan_fd_dir(path, target_rdev, &found, &incomplete);
+        if (found) break;
+
+        n = snprintf(path, sizeof path, "%s/%lu/task", proc_root, pid_ul);
+        if (n < 0 || (size_t)n >= sizeof path) { incomplete = 1; continue; }
+        DIR *tasks = opendir(path);
+        if (!tasks) {
             if (errno != ENOENT && errno != ESRCH) incomplete = 1;
             continue;
         }
-        int dfd = dirfd(fdd);
-        if (dfd < 0) { incomplete = 1; closedir(fdd); continue; }
-        struct dirent *fe;
-        while ((fe = readdir(fdd)) != NULL) {
-            if (fe->d_name[0] < '0' || fe->d_name[0] > '9') continue;
-            struct stat fst;
-            if (fstatat(dfd, fe->d_name, &fst, 0) != 0) {
-                if (errno != ENOENT && errno != EBADF && errno != ESRCH) incomplete = 1;
-                continue;
-            }
-            if (S_ISCHR(fst.st_mode) && fst.st_rdev == target_rdev) {
-                found = 1;
-                break;
-            }
+        struct dirent *te;
+        while (!found && (te = readdir(tasks)) != NULL) {
+            if (te->d_name[0] < '0' || te->d_name[0] > '9') continue;
+            char *tend = NULL;
+            unsigned long tid_ul = strtoul(te->d_name, &tend, 10);
+            if (!tend || *tend != '\0' || tid_ul == 0 || tid_ul == pid_ul) continue;
+            n = snprintf(path, sizeof path, "%s/%lu/task/%lu/fd", proc_root, pid_ul, tid_ul);
+            if (n < 0 || (size_t)n >= sizeof path) { incomplete = 1; continue; }
+            ezsp_scan_fd_dir(path, target_rdev, &found, &incomplete);
         }
-        closedir(fdd);
+        closedir(tasks);
     }
     closedir(proc);
     if (found) return 1;
