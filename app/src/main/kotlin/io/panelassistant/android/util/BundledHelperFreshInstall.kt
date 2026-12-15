@@ -138,8 +138,8 @@ internal fun bundledFreshHelperInstallCommand(
         stage=${dollar}data_local/.hapaneld-helper.new
         live=${dollar}data_local/hapaneld-helper
         ${helperTransactionLockAcquireShell()}
-        trap 'rm -rf "${dollar}lock"' 0
-        trap 'rm -rf "${dollar}lock"; trap - 0; exit 74' 1 2 3 15
+        trap release_helper_lock 0
+        trap 'exit 74' 1 2 3 15
         [ -d "${dollar}data_local" ] && [ ! -L "${dollar}data_local" ] || exit 1
 
         file_hash() {

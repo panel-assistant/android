@@ -82,8 +82,7 @@ internal fun bundledHelperRecoveryCommand(
         upload_owned=0
         release_upload() {
           if [ "${d}upload_owned" = 1 ]; then rm -f "${d}upload" || return 1; fi
-          [ "${d}(cat "${d}lock/pid" 2>/dev/null)" = "${d}${d}" ] || return 1
-          rm -f "${d}lock/pid" && rmdir "${d}lock"
+          release_helper_lock
         }
         trap release_upload 0
         trap 'release_upload; trap - 0; exit 74' 1 2 3 15

@@ -629,6 +629,53 @@ class BundledHelperFreshInstallTest {
         }
     }
 
+    @Test fun `a release still running after installer exit keeps the retry out`() {
+        withFreshFiles { fixture ->
+            val lock = File(fixture.root, "dev/.hapaneld-helper-transaction.lock")
+            val bin = File(fixture.root, "release-bin").apply { mkdir() }
+            val waiting = File(fixture.root, "releasing")
+            val go = File(fixture.root, "finish")
+            val done = File(fixture.root, "released")
+            // Pause the release child, then let its parent die before the child removes anything.
+            writeExecutable(File(bin, "rm"), """
+                #!/bin/sh
+                for path; do
+                  if [ "${'$'}path" = "${lock.absolutePath}" ] || [ "${'$'}path" = "${lock.absolutePath}/pid" ]; then
+                    : > '${waiting.absolutePath}'
+                    while [ ! -e '${go.absolutePath}' ]; do sleep 0.02; done
+                  fi
+                done
+                /bin/rm "${'$'}@" && : > '${done.absolutePath}'
+            """.trimIndent() + "\n")
+            val command = bundledFreshHelperInstallCommand(
+                sha256(fixture.stage), stagedBuild, fixture.root.absolutePath, polls = 1,
+            )
+            val owner = ProcessBuilder("bash", "-c", command).apply {
+                environment()["PATH"] = "${bin.absolutePath}:${System.getenv("PATH")}"
+            }.start()
+            fun await(file: File) {
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15)
+                while (!file.exists() && System.nanoTime() < deadline) Thread.sleep(20)
+                assertTrue(file.name, file.exists())
+            }
+            try {
+                await(waiting)
+                owner.destroyForcibly().waitFor()
+                val pid = lock.resolve("pid").readText()
+                assertEquals(75, runTakeoverCommand(command))
+                assertEquals(pid, lock.resolve("pid").readText())
+            } finally {
+                go.createNewFile()
+                owner.destroyForcibly().waitFor()
+                if (waiting.exists()) await(done)
+            }
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+            while (lock.exists() && System.nanoTime() < deadline) Thread.sleep(20)
+            assertFalse(lock.exists())
+            assertEquals(0, runTakeoverCommand(command))
+        }
+    }
+
     @Test fun `two reclaims of one abandoned lock never both own it`() {
         withFreshFiles { fixture ->
             val lock = File(fixture.root, "dev/.hapaneld-helper-transaction.lock").apply { mkdirs() }
