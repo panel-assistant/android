@@ -628,11 +628,14 @@ internal class GuardDbMaintenanceServer(
                 )
                 is GuardDbCancelResult.Mutation -> return@withLock respondMutation(call, result.settlement)
             }
-            call.respondText(
-                "{\"ok\":true,\"phase\":\"EMPTY\",\"outcome\":\"CANCELLED_NO_MUTATION\"}",
-                ContentType.Application.Json,
-            )
-            onFinalized()
+            try {
+                call.respondText(
+                    "{\"ok\":true,\"phase\":\"EMPTY\",\"outcome\":\"CANCELLED_NO_MUTATION\"}",
+                    ContentType.Application.Json,
+                )
+            } finally {
+                onFinalized()
+            }
         }
     }
 
