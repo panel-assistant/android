@@ -1230,14 +1230,16 @@ static int recovery_custody(void) {
         if (!custody_android_group(before.memory, CUSTODY_MEMORY)) return refuse("memory_group_foreign");
         if (custody_root("/dev/memcg", 0x27e0eb)) return refuse("memory_root_refused");
     }
-    if (*before.cpuacct && strcmp(before.cpuacct, "/")) {
+    /* As in 1.0.9, a cpuacct group without uid_/pid_ is no process group libprocessgroup kills. */
+    int cpuacct_domain = strstr(before.cpuacct, "/uid_") || strstr(before.cpuacct, "/pid_");
+    if (cpuacct_domain) {
         if (strcmp(init.cpuacct, "/")) return refuse("init_cpuacct_not_root");
         if (!custody_android_group(before.cpuacct, CUSTODY_CPUACCT)) return refuse("cpuacct_group_foreign");
         if (custody_root("/acct", 0x27e0eb)) return refuse("cpuacct_root_refused");
     }
     if ((read = custody_groups("/proc/self/cgroup", &after))) return custody_groups_refused(read);
     if ((*before.unified && strcmp(after.unified, "/")) || (*before.memory && strcmp(after.memory, "/")) ||
-        (*before.cpuacct && strcmp(after.cpuacct, "/")))
+        (cpuacct_domain && strcmp(after.cpuacct, "/")))
         return refuse("cgroup_move_ineffective");
     /* Session separation also removes init's service process-group kill target. setsid()
      * fails only for a process-group leader, which no other process's group kill reaches
