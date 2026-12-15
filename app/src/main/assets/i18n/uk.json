@@ -2744,14 +2744,14 @@
    "state": "machine-cross-checked"
   },
   "dashboard.capability.note.accessibility_lock": {
-   "text": "Android sleep via the accessibility screen lock; Home Assistant always wakes it, a local touch only where this panel's touchscreen is a platform wake source",
+   "text": "Android переходить у сон через блокування екрана службою спеціальних можливостей; Home Assistant завжди його пробуджує, дотик до панелі — лише якщо її сенсорний екран є системним джерелом пробудження",
    "sourceHash": "79356e077b32c6dbe70149a3d577210fe353527a62587cceec5d327b96d60fb2",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "dashboard.capability.note.accessibility_lock_wake": {
-   "text": "Android sleep via the accessibility screen lock; {wake}",
+   "text": "Android переходить у сон через блокування екрана службою спеціальних можливостей; {wake}",
    "sourceHash": "827a7c3a80bb01ca5316d101d9fffaceb9ff4a90e2b39048c21bba1c9c812b39",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "dashboard.capability.note.android_sleep": {
    "text": "Сон Android через KEYCODE_SLEEP; Home Assistant завжди пробуджує панель, а локальний дотик — лише там, де сенсорний екран цієї панелі є джерелом пробудження платформи",
@@ -10054,19 +10054,19 @@
    "state": "machine-cross-checked"
   },
   "settings.usb_adb_persist.help": {
-   "text": "**Optional:** off by default. On Meta Portal devices, vendor services can turn USB debugging off at startup or during background sync.\n\n**What it does:** while enabled, Panel Assistant restores Android's USB debugging setting (`adb_enabled`) at startup and when it is turned off, using the `WRITE_SECURE_SETTINGS` permission granted at install.\n\n**USB only:** network (TCP) ADB cannot be persisted across restarts by an ordinary app; only USB debugging is restored.\n\n**Turning it off:** stops restoring USB debugging and leaves its current Android state as it is.",
+   "text": "**Необов’язково:** цей параметр вимкнено за замовчуванням. На пристроях Meta Portal служби виробника можуть вимикати налагодження через USB під час запуску або фонової синхронізації.\n\n**Як це працює:** поки цей параметр увімкнено, Panel Assistant відновлює налаштування налагодження через USB в Android (`adb_enabled`) під час запуску й після вимкнення налагодження. Для цього застосунок використовує дозвіл `WRITE_SECURE_SETTINGS`, наданий під час встановлення.\n\n**Лише USB:** звичайний застосунок не може зберегти мережеве ADB (TCP) увімкненим після перезапуску. Відновлюється лише налагодження через USB.\n\n**Вимкнення параметра:** налагодження через USB більше не відновлюватиметься, а його поточний стан в Android не зміниться.",
    "sourceHash": "077a36d0c82f684ac8b58ccdd47c557fa36581ec1bc9f923c9ec9fcdc4edc235",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "settings.usb_adb_persist.label": {
-   "text": "Keep USB ADB on",
+   "text": "Лишати ADB через USB увімкненим",
    "sourceHash": "0948506e8e487beda82e2abc69ed890532737a1b582fdcfb95e877b482f9ac29",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "settings.usb_adb_persist.summary": {
-   "text": "Restore USB debugging after restart or vendor resets on Meta Portal.",
+   "text": "Відновлює налагодження USB після перезапуску Meta Portal або скидання службами виробника.",
    "sourceHash": "0f5883d719d5c9faa6ce27a818814ab39fc7a4b01a4243a75c8a9c0005e02e58",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "settings.voice_audio_source.label": {
    "text": "Джерело звуку",
@@ -11814,9 +11814,9 @@
    "state": "machine-cross-checked"
   },
   "install.radio.last_join": {
-   "text": "Last join request",
+   "text": "Останній запит на приєднання",
    "sourceHash": "aefa0ceba044fd29b4d68512e3d2153e93c89361e22f52c77b18faf333c27014",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "install.radio.note_prefix": {
    "text": "Шлюз Zigbee на модулі Silicon Labs EFR32 цієї панелі. Увімкніть приєднання або повторіть спробу з",
@@ -11834,49 +11834,49 @@
    "state": "machine-cross-checked"
   },
   "install.radio_join.cancelled": {
-   "text": "cancelled before it was sent",
+   "text": "скасовано до надсилання",
    "sourceHash": "491d2aed5212555d630e345d0e6e41c9d56b9e0ebb8ea101ab21aab42da61c89",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "install.radio_join.joined": {
-   "text": "joined a network",
+   "text": "приєднано до мережі",
    "sourceHash": "83b4ba41857342ccb9b04774e4947867cd67480804434ab7d8c23b8ce99405fa",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "install.radio_join.no_reply": {
-   "text": "received, but the gateway did not answer",
+   "text": "отримано, але шлюз не відповів",
    "sourceHash": "cc7fa15fd7ecb67887d0da89aafc4cd7ba6c11b623e2148923a463b8119bec2c",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "install.radio_join.not_received": {
-   "text": "sent, but the gateway did not receive it",
+   "text": "надіслано, але шлюз не отримав запит",
    "sourceHash": "e80add8c34091f4fde6f8ad3809d93c2521e578b1a9258e934efe9af339b0e35",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "install.radio_join.search_ended": {
-   "text": "search ended without joining",
+   "text": "пошук завершився без приєднання",
    "sourceHash": "93bfc119ddad09b280bf5c4e560792cff06d3b0059bba8084f7aed9b415eeb19",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "install.radio_join.searching": {
-   "text": "the gateway is searching for a network",
+   "text": "шлюз шукає мережу",
    "sourceHash": "e64d0c4697ca47dbf8b48b379a27f993e90937173f472174d5b8467c627fc3f2",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "install.radio_join.send_failed": {
-   "text": "could not be sent to the gateway",
+   "text": "не вдалося надіслати шлюзу",
    "sourceHash": "b55ed7fdc9df35fa4765b12a1d2a4edfafcfce04a453604100eafe5416f66e9f",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "install.radio_join.unobserved": {
-   "text": "sent, the gateway's answer could not be read",
+   "text": "надіслано, не вдалося прочитати відповідь шлюзу",
    "sourceHash": "c5967267c5d26c04f5fb1014b66cc56bce427f9f1eb6e23d38aad2a787e76086",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "install.radio_join.waiting": {
-   "text": "sent, waiting for the gateway",
+   "text": "надіслано, очікується відповідь шлюзу",
    "sourceHash": "0d1e97057eb96c60b78c7c3f2db97b6a936564f5a778cf128111c34a604abdc1",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "install.ready": {
    "text": "Проблем із налаштуванням не виявлено — ця панель виглядає готовою.",

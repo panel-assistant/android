@@ -3094,14 +3094,14 @@
       "text": "辅助守护进程"
     },
     "dashboard.capability.note.accessibility_lock": {
-      "text": "Android sleep via the accessibility screen lock; Home Assistant always wakes it, a local touch only where this panel's touchscreen is a platform wake source",
+      "text": "通过无障碍屏幕锁定使 Android 休眠；Home Assistant 始终可将其唤醒，只有此面板的触摸屏属于系统唤醒源时，才可通过本地触摸唤醒",
       "sourceHash": "79356e077b32c6dbe70149a3d577210fe353527a62587cceec5d327b96d60fb2",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.capability.note.accessibility_lock_wake": {
-      "text": "Android sleep via the accessibility screen lock; {wake}",
+      "text": "通过无障碍屏幕锁定使 Android 休眠；{wake}",
       "sourceHash": "827a7c3a80bb01ca5316d101d9fffaceb9ff4a90e2b39048c21bba1c9c812b39",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.capability.note.android_sleep": {
       "sourceHash": "e1923775e4c2c360f03fd9f4a5fa04cc2eb3fd63f044804acd8b4ec60250669a",
@@ -7569,9 +7569,9 @@
       "text": "网关运行状况"
     },
     "install.radio.last_join": {
-      "text": "Last join request",
+      "text": "上次加入请求",
       "sourceHash": "aefa0ceba044fd29b4d68512e3d2153e93c89361e22f52c77b18faf333c27014",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.radio.note_prefix": {
       "sourceHash": "9826954ce0ab47870f4e5026c43631c629d449185c859ca06e12bdab31d2b929",
@@ -7589,49 +7589,49 @@
       "text": "无线电固件"
     },
     "install.radio_join.cancelled": {
-      "text": "cancelled before it was sent",
+      "text": "发送前已取消",
       "sourceHash": "491d2aed5212555d630e345d0e6e41c9d56b9e0ebb8ea101ab21aab42da61c89",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.radio_join.joined": {
-      "text": "joined a network",
+      "text": "已加入网络",
       "sourceHash": "83b4ba41857342ccb9b04774e4947867cd67480804434ab7d8c23b8ce99405fa",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.radio_join.no_reply": {
-      "text": "received, but the gateway did not answer",
+      "text": "已收到，但网关未响应",
       "sourceHash": "cc7fa15fd7ecb67887d0da89aafc4cd7ba6c11b623e2148923a463b8119bec2c",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.radio_join.not_received": {
-      "text": "sent, but the gateway did not receive it",
+      "text": "已发送，但网关未收到",
       "sourceHash": "e80add8c34091f4fde6f8ad3809d93c2521e578b1a9258e934efe9af339b0e35",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.radio_join.search_ended": {
-      "text": "search ended without joining",
+      "text": "搜索已结束，未加入网络",
       "sourceHash": "93bfc119ddad09b280bf5c4e560792cff06d3b0059bba8084f7aed9b415eeb19",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.radio_join.searching": {
-      "text": "the gateway is searching for a network",
+      "text": "网关正在搜索网络",
       "sourceHash": "e64d0c4697ca47dbf8b48b379a27f993e90937173f472174d5b8467c627fc3f2",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.radio_join.send_failed": {
-      "text": "could not be sent to the gateway",
+      "text": "无法发送至网关",
       "sourceHash": "b55ed7fdc9df35fa4765b12a1d2a4edfafcfce04a453604100eafe5416f66e9f",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.radio_join.unobserved": {
-      "text": "sent, the gateway's answer could not be read",
+      "text": "已发送，但无法读取网关的响应",
       "sourceHash": "c5967267c5d26c04f5fb1014b66cc56bce427f9f1eb6e23d38aad2a787e76086",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.radio_join.waiting": {
-      "text": "sent, waiting for the gateway",
+      "text": "已发送，正在等待网关",
       "sourceHash": "0d1e97057eb96c60b78c7c3f2db97b6a936564f5a778cf128111c34a604abdc1",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.radio_state.contained": {
       "sourceHash": "8a935a27dcc2a56a25459a31cdeb129213c65465ec2391afef3d5f9e763d3a25",
@@ -11274,19 +11274,19 @@
       "state": "machine-cross-checked"
     },
     "settings.usb_adb_persist.help": {
-      "text": "**Optional:** off by default. On Meta Portal devices, vendor services can turn USB debugging off at startup or during background sync.\n\n**What it does:** while enabled, Panel Assistant restores Android's USB debugging setting (`adb_enabled`) at startup and when it is turned off, using the `WRITE_SECURE_SETTINGS` permission granted at install.\n\n**USB only:** network (TCP) ADB cannot be persisted across restarts by an ordinary app; only USB debugging is restored.\n\n**Turning it off:** stops restoring USB debugging and leaves its current Android state as it is.",
+      "text": "**可选：** 此选项默认关闭。在 Meta Portal 设备上，厂商服务可能会在启动或后台同步时关闭 USB 调试。\n\n**工作方式：** 启用此选项后，Panel Assistant 会在启动时以及 该调试功能被关闭后恢复 Android 的 USB 调试设置（`adb_enabled`）。应用会使用安装时授予的 `WRITE_SECURE_SETTINGS` 权限。\n\n**仅限 USB：** 普通应用无法让网络 ADB（TCP）在重启后保持开启。此选项只会恢复 USB 调试。\n\n**关闭此选项：** 此后将不再恢复 USB 调试，其在 Android 中的当前状态保持不变。",
       "sourceHash": "077a36d0c82f684ac8b58ccdd47c557fa36581ec1bc9f923c9ec9fcdc4edc235",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.usb_adb_persist.label": {
-      "text": "Keep USB ADB on",
+      "text": "保持 USB ADB 开启",
       "sourceHash": "0948506e8e487beda82e2abc69ed890532737a1b582fdcfb95e877b482f9ac29",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.usb_adb_persist.summary": {
-      "text": "Restore USB debugging after restart or vendor resets on Meta Portal.",
+      "text": "在 Meta Portal 重启或厂商服务重置设置后恢复 USB 调试。",
       "sourceHash": "0f5883d719d5c9faa6ce27a818814ab39fc7a4b01a4243a75c8a9c0005e02e58",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.voice_audio_source.label": {
       "sourceHash": "f6479eb15e423313ae0db8583d077b47191a41c16bc97a9d85dec35f16ad5431",

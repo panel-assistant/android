@@ -16,29 +16,8 @@ internal fun releaseReady(locale: String, key: String, translated: TargetString)
     TranslationState.MACHINE_DRAFT -> locale in AppLocale.EARLY_ACCESS_LOCALES
     TranslationState.ENGLISH_FALLBACK ->
         (locale to key) in APPROVED_PROFILES_ENGLISH_FALLBACKS ||
-            key in ZIGBEE_JOIN_PENDING_TRANSLATION ||
-            key in ACCESSIBILITY_LOCK_PENDING_TRANSLATION ||
-            key in PORTAL_USB_ADB_PENDING_TRANSLATION ||
             EarlyAccessReviewHold.holds(locale, key, translated)
 }
-
-/** English the Zigbee join outcome row added to the Install radio card; the translation pass that reviews them removes this set. */
-private val ZIGBEE_JOIN_PENDING_TRANSLATION = setOf("install.radio.last_join") +
-    listOf("cancelled", "send_failed", "waiting", "not_received", "no_reply", "searching", "search_ended", "joined", "unobserved")
-        .map { "install.radio_join.$it" }
-
-/** English the accessibility lock-screen off driver added to diagnostics capabilities; the translation pass that reviews them removes this set. */
-private val ACCESSIBILITY_LOCK_PENDING_TRANSLATION = setOf(
-    "dashboard.capability.note.accessibility_lock",
-    "dashboard.capability.note.accessibility_lock_wake",
-)
-
-/** English for the Meta Portal opt-in USB ADB persistence setting; the translation pass that reviews them removes this set. */
-private val PORTAL_USB_ADB_PENDING_TRANSLATION = setOf(
-    "settings.usb_adb_persist.label",
-    "settings.usb_adb_persist.summary",
-    "settings.usb_adb_persist.help",
-)
 
 class ReleaseReadinessContractTest {
     // Source-text reason: loads the shipped i18n catalogues as input data.

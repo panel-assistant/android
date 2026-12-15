@@ -17,7 +17,7 @@
     <string name="admin_launcher_activity_label">Paneellauncher</string>
     <string name="settings">Instellingen</string>
     <string name="webview_provider">WebView</string>
-    <string name="developer_options">Developer options</string>
+    <string name="developer_options">Opties voor ontwikkelaars</string>
     <string name="back_to_dashboard">Terug naar het dashboard</string>
     <string name="security_mode">Beveiligingsmodus</string>
     <string name="security_mode_hardened_summary">De Hardened-modus staat aan. Verzoeken met grote impact vanuit het netwerk moeten op dit paneel worden goedgekeurd. In behandeling: %1$d.</string>

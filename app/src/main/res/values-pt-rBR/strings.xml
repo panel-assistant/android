@@ -17,7 +17,7 @@
     <string name="admin_launcher_activity_label">Iniciador do painel</string>
     <string name="settings">Configurações</string>
     <string name="webview_provider">WebView</string>
-    <string name="developer_options">Developer options</string>
+    <string name="developer_options">Opções do desenvolvedor</string>
     <string name="back_to_dashboard">Voltar ao dashboard</string>
     <string name="security_mode">Modo de segurança</string>
     <string name="security_mode_hardened_summary">O modo reforçado está ativado. Solicitações de alto impacto pela rede precisam de aprovação neste painel. Pendentes: %1$d.</string>

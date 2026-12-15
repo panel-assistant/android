@@ -3119,14 +3119,14 @@
       "text": "Demonio auxiliar"
     },
     "dashboard.capability.note.accessibility_lock": {
-      "text": "Android sleep via the accessibility screen lock; Home Assistant always wakes it, a local touch only where this panel's touchscreen is a platform wake source",
+      "text": "Suspensión de Android mediante el bloqueo de pantalla de accesibilidad; Home Assistant siempre lo activa, un toque local solo si la pantalla táctil de este panel es una fuente de activación de la plataforma",
       "sourceHash": "79356e077b32c6dbe70149a3d577210fe353527a62587cceec5d327b96d60fb2",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.capability.note.accessibility_lock_wake": {
-      "text": "Android sleep via the accessibility screen lock; {wake}",
+      "text": "Suspensión de Android mediante el bloqueo de pantalla de accesibilidad; {wake}",
       "sourceHash": "827a7c3a80bb01ca5316d101d9fffaceb9ff4a90e2b39048c21bba1c9c812b39",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.capability.note.android_sleep": {
       "sourceHash": "e1923775e4c2c360f03fd9f4a5fa04cc2eb3fd63f044804acd8b4ec60250669a",
@@ -7594,9 +7594,9 @@
       "text": "Estado de la puerta de enlace"
     },
     "install.radio.last_join": {
-      "text": "Last join request",
+      "text": "Última solicitud de unión",
       "sourceHash": "aefa0ceba044fd29b4d68512e3d2153e93c89361e22f52c77b18faf333c27014",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.radio.note_prefix": {
       "text": "Puerta de enlace Zigbee en el chip Silicon Labs EFR32 de este panel. Habilita o vuelve a intentar la unión desde",
@@ -7614,49 +7614,49 @@
       "text": "Firmware de radio"
     },
     "install.radio_join.cancelled": {
-      "text": "cancelled before it was sent",
+      "text": "cancelada antes del envío",
       "sourceHash": "491d2aed5212555d630e345d0e6e41c9d56b9e0ebb8ea101ab21aab42da61c89",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.radio_join.joined": {
-      "text": "joined a network",
+      "text": "se ha unido a una red",
       "sourceHash": "83b4ba41857342ccb9b04774e4947867cd67480804434ab7d8c23b8ce99405fa",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.radio_join.no_reply": {
-      "text": "received, but the gateway did not answer",
+      "text": "recibida, pero la puerta de enlace no respondió",
       "sourceHash": "cc7fa15fd7ecb67887d0da89aafc4cd7ba6c11b623e2148923a463b8119bec2c",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.radio_join.not_received": {
-      "text": "sent, but the gateway did not receive it",
+      "text": "enviada, pero la puerta de enlace no la recibió",
       "sourceHash": "e80add8c34091f4fde6f8ad3809d93c2521e578b1a9258e934efe9af339b0e35",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.radio_join.search_ended": {
-      "text": "search ended without joining",
+      "text": "búsqueda finalizada sin unirse",
       "sourceHash": "93bfc119ddad09b280bf5c4e560792cff06d3b0059bba8084f7aed9b415eeb19",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.radio_join.searching": {
-      "text": "the gateway is searching for a network",
+      "text": "la puerta de enlace está buscando una red",
       "sourceHash": "e64d0c4697ca47dbf8b48b379a27f993e90937173f472174d5b8467c627fc3f2",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.radio_join.send_failed": {
-      "text": "could not be sent to the gateway",
+      "text": "no se pudo enviar a la puerta de enlace",
       "sourceHash": "b55ed7fdc9df35fa4765b12a1d2a4edfafcfce04a453604100eafe5416f66e9f",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.radio_join.unobserved": {
-      "text": "sent, the gateway's answer could not be read",
+      "text": "enviada, no se pudo leer la respuesta de la puerta de enlace",
       "sourceHash": "c5967267c5d26c04f5fb1014b66cc56bce427f9f1eb6e23d38aad2a787e76086",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.radio_join.waiting": {
-      "text": "sent, waiting for the gateway",
+      "text": "enviada, esperando a la puerta de enlace",
       "sourceHash": "0d1e97057eb96c60b78c7c3f2db97b6a936564f5a778cf128111c34a604abdc1",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.radio_state.contained": {
       "sourceHash": "8a935a27dcc2a56a25459a31cdeb129213c65465ec2391afef3d5f9e763d3a25",
@@ -11274,19 +11274,19 @@
       "state": "machine-cross-checked"
     },
     "settings.usb_adb_persist.help": {
-      "text": "**Optional:** off by default. On Meta Portal devices, vendor services can turn USB debugging off at startup or during background sync.\n\n**What it does:** while enabled, Panel Assistant restores Android's USB debugging setting (`adb_enabled`) at startup and when it is turned off, using the `WRITE_SECURE_SETTINGS` permission granted at install.\n\n**USB only:** network (TCP) ADB cannot be persisted across restarts by an ordinary app; only USB debugging is restored.\n\n**Turning it off:** stops restoring USB debugging and leaves its current Android state as it is.",
+      "text": "**Opcional:** esta opción está desactivada de forma predeterminada. En los dispositivos Meta Portal, los servicios del fabricante pueden desactivar la depuración USB al iniciar el dispositivo o durante la sincronización en segundo plano.\n\n**Qué hace:** mientras la opción está activada, Panel Assistant restaura el ajuste de depuración USB de Android (`adb_enabled`) al iniciar el dispositivo y cuando se desactiva dicha depuración. Para ello usa el permiso `WRITE_SECURE_SETTINGS` concedido durante la instalación.\n\n**Solo USB:** una aplicación normal no puede mantener activo ADB por red (TCP) tras un reinicio. Solo se restaura la depuración USB.\n\n**Al desactivar la opción:** se deja de restaurar la depuración USB y su estado actual en Android se mantiene.",
       "sourceHash": "077a36d0c82f684ac8b58ccdd47c557fa36581ec1bc9f923c9ec9fcdc4edc235",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.usb_adb_persist.label": {
-      "text": "Keep USB ADB on",
+      "text": "Mantener ADB por USB activo",
       "sourceHash": "0948506e8e487beda82e2abc69ed890532737a1b582fdcfb95e877b482f9ac29",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.usb_adb_persist.summary": {
-      "text": "Restore USB debugging after restart or vendor resets on Meta Portal.",
+      "text": "Restaura la depuración USB al reiniciar o si el fabricante la desactiva en Meta Portal.",
       "sourceHash": "0f5883d719d5c9faa6ce27a818814ab39fc7a4b01a4243a75c8a9c0005e02e58",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.voice_audio_source.label": {
       "sourceHash": "f6479eb15e423313ae0db8583d077b47191a41c16bc97a9d85dec35f16ad5431",

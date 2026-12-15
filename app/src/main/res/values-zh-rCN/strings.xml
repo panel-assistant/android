@@ -19,7 +19,7 @@
 
     <string name="settings">设置</string>
     <string name="webview_provider">WebView</string>
-    <string name="developer_options">Developer options</string>
+    <string name="developer_options">开发者选项</string>
     <string name="back_to_dashboard">返回仪表盘</string>
     <string name="security_mode">安全模式</string>
     <string name="security_mode_hardened_summary">强化模式已开启。来自网络的高影响请求需要在此面板上批准。待处理：%1$d。</string>

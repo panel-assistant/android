@@ -3119,14 +3119,14 @@
       "state": "machine-cross-checked"
     },
     "dashboard.capability.note.accessibility_lock": {
-      "text": "Android sleep via the accessibility screen lock; Home Assistant always wakes it, a local touch only where this panel's touchscreen is a platform wake source",
+      "text": "Android-Ruhezustand über die Bildschirmsperre der Bedienungshilfen; Home Assistant weckt es immer, eine Berührung vor Ort nur, wenn der Touchscreen dieses Panels eine Aufweckquelle der Plattform ist",
       "sourceHash": "79356e077b32c6dbe70149a3d577210fe353527a62587cceec5d327b96d60fb2",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.capability.note.accessibility_lock_wake": {
-      "text": "Android sleep via the accessibility screen lock; {wake}",
+      "text": "Android-Ruhezustand über die Bildschirmsperre der Bedienungshilfen; {wake}",
       "sourceHash": "827a7c3a80bb01ca5316d101d9fffaceb9ff4a90e2b39048c21bba1c9c812b39",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.capability.note.android_sleep": {
       "text": "Android-Ruhezustand per KEYCODE_SLEEP; Home Assistant weckt das Panel immer, lokale Berührung nur, wenn der Touchscreen dieses Panels das Aufwecken unterstützt",
@@ -7594,9 +7594,9 @@
       "text": "Gateway-Status"
     },
     "install.radio.last_join": {
-      "text": "Last join request",
+      "text": "Letzte Beitrittsanfrage",
       "sourceHash": "aefa0ceba044fd29b4d68512e3d2153e93c89361e22f52c77b18faf333c27014",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.radio.note_prefix": {
       "sourceHash": "9826954ce0ab47870f4e5026c43631c629d449185c859ca06e12bdab31d2b929",
@@ -7614,49 +7614,49 @@
       "text": "Funkmodul-Firmware"
     },
     "install.radio_join.cancelled": {
-      "text": "cancelled before it was sent",
+      "text": "vor dem Senden abgebrochen",
       "sourceHash": "491d2aed5212555d630e345d0e6e41c9d56b9e0ebb8ea101ab21aab42da61c89",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.radio_join.joined": {
-      "text": "joined a network",
+      "text": "einem Netzwerk beigetreten",
       "sourceHash": "83b4ba41857342ccb9b04774e4947867cd67480804434ab7d8c23b8ce99405fa",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.radio_join.no_reply": {
-      "text": "received, but the gateway did not answer",
+      "text": "empfangen, aber das Gateway hat nicht geantwortet",
       "sourceHash": "cc7fa15fd7ecb67887d0da89aafc4cd7ba6c11b623e2148923a463b8119bec2c",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.radio_join.not_received": {
-      "text": "sent, but the gateway did not receive it",
+      "text": "gesendet, aber vom Gateway nicht empfangen",
       "sourceHash": "e80add8c34091f4fde6f8ad3809d93c2521e578b1a9258e934efe9af339b0e35",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.radio_join.search_ended": {
-      "text": "search ended without joining",
+      "text": "Suche ohne Beitritt beendet",
       "sourceHash": "93bfc119ddad09b280bf5c4e560792cff06d3b0059bba8084f7aed9b415eeb19",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.radio_join.searching": {
-      "text": "the gateway is searching for a network",
+      "text": "das Gateway sucht nach einem Netzwerk",
       "sourceHash": "e64d0c4697ca47dbf8b48b379a27f993e90937173f472174d5b8467c627fc3f2",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.radio_join.send_failed": {
-      "text": "could not be sent to the gateway",
+      "text": "konnte nicht an das Gateway gesendet werden",
       "sourceHash": "b55ed7fdc9df35fa4765b12a1d2a4edfafcfce04a453604100eafe5416f66e9f",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.radio_join.unobserved": {
-      "text": "sent, the gateway's answer could not be read",
+      "text": "gesendet, die Antwort des Gateways konnte nicht gelesen werden",
       "sourceHash": "c5967267c5d26c04f5fb1014b66cc56bce427f9f1eb6e23d38aad2a787e76086",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.radio_join.waiting": {
-      "text": "sent, waiting for the gateway",
+      "text": "gesendet, wartet auf das Gateway",
       "sourceHash": "0d1e97057eb96c60b78c7c3f2db97b6a936564f5a778cf128111c34a604abdc1",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.radio_state.contained": {
       "text": "eingedämmt",
@@ -11274,19 +11274,19 @@
       "state": "machine-cross-checked"
     },
     "settings.usb_adb_persist.help": {
-      "text": "**Optional:** off by default. On Meta Portal devices, vendor services can turn USB debugging off at startup or during background sync.\n\n**What it does:** while enabled, Panel Assistant restores Android's USB debugging setting (`adb_enabled`) at startup and when it is turned off, using the `WRITE_SECURE_SETTINGS` permission granted at install.\n\n**USB only:** network (TCP) ADB cannot be persisted across restarts by an ordinary app; only USB debugging is restored.\n\n**Turning it off:** stops restoring USB debugging and leaves its current Android state as it is.",
+      "text": "**Optional:** Diese Option ist standardmäßig aus. Auf Meta Portal können Herstellerdienste das USB-Debugging beim Start oder bei der Hintergrundsynchronisierung ausschalten.\n\n**Funktionsweise:** Solange die Option aktiv ist, stellt Panel Assistant die Android-Einstellung für USB-Debugging (`adb_enabled`) beim Start und nachdem es ausgeschaltet wurde wieder her. Dazu nutzt die App die bei der Installation erteilte Berechtigung `WRITE_SECURE_SETTINGS`.\n\n**Nur USB:** Eine gewöhnliche App kann ADB über das Netzwerk (TCP) nicht über Neustarts hinweg aktiv halten. Wiederhergestellt wird nur das USB-Debugging.\n\n**Option ausschalten:** Das USB-Debugging wird nicht mehr wiederhergestellt. Sein aktueller Zustand in Android bleibt dabei unverändert.",
       "sourceHash": "077a36d0c82f684ac8b58ccdd47c557fa36581ec1bc9f923c9ec9fcdc4edc235",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.usb_adb_persist.label": {
-      "text": "Keep USB ADB on",
+      "text": "USB-ADB eingeschaltet lassen",
       "sourceHash": "0948506e8e487beda82e2abc69ed890532737a1b582fdcfb95e877b482f9ac29",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.usb_adb_persist.summary": {
-      "text": "Restore USB debugging after restart or vendor resets on Meta Portal.",
+      "text": "USB-Debugging auf Meta Portal nach Neustart oder Reset durch den Hersteller reaktivieren.",
       "sourceHash": "0f5883d719d5c9faa6ce27a818814ab39fc7a4b01a4243a75c8a9c0005e02e58",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.voice_audio_source.label": {
       "sourceHash": "f6479eb15e423313ae0db8583d077b47191a41c16bc97a9d85dec35f16ad5431",

@@ -19,7 +19,7 @@
 
     <string name="settings">Paramètres</string>
     <string name="webview_provider">WebView</string>
-    <string name="developer_options">Developer options</string>
+    <string name="developer_options">Options pour les développeurs</string>
     <string name="back_to_dashboard">Retour au tableau de bord</string>
     <string name="security_mode">Mode de sécurité</string>
     <string name="security_mode_hardened_summary">Le mode renforcé est activé. Les requêtes réseau à fort impact doivent être approuvées sur ce panneau. En attente : %1$d.</string>
