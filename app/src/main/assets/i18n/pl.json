@@ -2859,19 +2859,19 @@
    "state": "machine-cross-checked"
   },
   "dashboard.capability.note.accessibility_lock": {
-    "text": "Android sleep via the accessibility screen lock; Home Assistant always wakes it, a local touch only where this panel's touchscreen is a platform wake source",
+    "text": "Android usypiany przez blokadę ekranu w usłudze ułatwień dostępu; Home Assistant zawsze go wybudza, dotyk na panelu tylko wtedy, gdy jego ekran dotykowy jest systemowym źródłem wybudzania",
     "sourceHash": "79356e077b32c6dbe70149a3d577210fe353527a62587cceec5d327b96d60fb2",
-    "state": "english-fallback"
+    "state": "machine-cross-checked"
   },
   "dashboard.capability.note.accessibility_lock_wake": {
-    "text": "Android sleep via the accessibility screen lock; {wake}",
+    "text": "Android usypiany przez blokadę ekranu w usłudze ułatwień dostępu; {wake}",
     "sourceHash": "827a7c3a80bb01ca5316d101d9fffaceb9ff4a90e2b39048c21bba1c9c812b39",
-    "state": "english-fallback"
+    "state": "machine-cross-checked"
   },
   "dashboard.capability.note.dim_accessibility_lock_grant": {
-    "text": "needs the Panel Assistant accessibility service (Android 9+) or an active device admin to let Android sleep",
+    "text": "wymaga usługi ułatwień dostępu Panel Assistant (Android 9+) lub aktywnego administratora urządzenia, aby uśpić system Android",
     "sourceHash": "afc4bbb05f7df0f77d08a982da617ebbb7579d21451ce41f6b1723c5aae4b685",
-    "state": "english-fallback"
+    "state": "machine-cross-checked"
   },
   "dashboard.capability.note.android_sleep": {
    "text": "Usypianie w systemie Android przez KEYCODE_SLEEP; Home Assistant zawsze go wybudza, a lokalny dotyk tylko tam, gdzie ekran dotykowy tego panelu jest źródłem wybudzania platformy",
@@ -11584,9 +11584,9 @@
    "state": "machine-cross-checked"
   },
   "install.radio.last_join": {
-   "text": "Last join request",
+   "text": "Ostatnia prośba o dołączenie",
    "sourceHash": "aefa0ceba044fd29b4d68512e3d2153e93c89361e22f52c77b18faf333c27014",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "install.radio.note_prefix": {
    "text": "Brama Zigbee na układzie Silicon Labs EFR32 tego panelu. Włącz dołączanie lub ponów je w",
@@ -11604,49 +11604,49 @@
    "state": "machine-cross-checked"
   },
   "install.radio_join.cancelled": {
-   "text": "cancelled before it was sent",
+   "text": "anulowano przed wysłaniem",
    "sourceHash": "491d2aed5212555d630e345d0e6e41c9d56b9e0ebb8ea101ab21aab42da61c89",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "install.radio_join.joined": {
-   "text": "joined a network",
+   "text": "dołączono do sieci",
    "sourceHash": "83b4ba41857342ccb9b04774e4947867cd67480804434ab7d8c23b8ce99405fa",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "install.radio_join.no_reply": {
-   "text": "received, but the gateway did not answer",
+   "text": "odebrano, ale brama nie odpowiedziała",
    "sourceHash": "cc7fa15fd7ecb67887d0da89aafc4cd7ba6c11b623e2148923a463b8119bec2c",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "install.radio_join.not_received": {
-   "text": "sent, but the gateway did not receive it",
+   "text": "wysłano, ale brama nie odebrała prośby",
    "sourceHash": "e80add8c34091f4fde6f8ad3809d93c2521e578b1a9258e934efe9af339b0e35",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "install.radio_join.search_ended": {
-   "text": "search ended without joining",
+   "text": "wyszukiwanie zakończone bez dołączenia",
    "sourceHash": "93bfc119ddad09b280bf5c4e560792cff06d3b0059bba8084f7aed9b415eeb19",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "install.radio_join.searching": {
-   "text": "the gateway is searching for a network",
+   "text": "brama szuka sieci",
    "sourceHash": "e64d0c4697ca47dbf8b48b379a27f993e90937173f472174d5b8467c627fc3f2",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "install.radio_join.send_failed": {
-   "text": "could not be sent to the gateway",
+   "text": "nie udało się wysłać do bramy",
    "sourceHash": "b55ed7fdc9df35fa4765b12a1d2a4edfafcfce04a453604100eafe5416f66e9f",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "install.radio_join.unobserved": {
-   "text": "sent, the gateway's answer could not be read",
+   "text": "wysłano, nie udało się odczytać odpowiedzi bramy",
    "sourceHash": "c5967267c5d26c04f5fb1014b66cc56bce427f9f1eb6e23d38aad2a787e76086",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "install.radio_join.waiting": {
-   "text": "sent, waiting for the gateway",
+   "text": "wysłano, oczekiwanie na bramę",
    "sourceHash": "0d1e97057eb96c60b78c7c3f2db97b6a936564f5a778cf128111c34a604abdc1",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "install.ready": {
    "text": "Nie wykryto żadnych problemów z konfiguracją — ten panel wygląda na gotowy.",
@@ -13269,29 +13269,29 @@
    "state": "machine-cross-checked"
   },
   "runtime.ha_time.detail": {
-   "text": "Automatic correction could not resolve a clock or timezone mismatch. Clock difference: {minutes} min (panel minus Home Assistant). Panel timezone: {zone}; Home Assistant timezone: {ha_zone}. Check Android date and time settings. The existing NTP server and automatic time settings have been kept.",
+   "text": "Automatyczna korekta nie usunęła rozbieżności czasu lub strefy czasowej. Różnica czasu: {minutes} min (panel minus Home Assistant). Strefa czasowa panelu: {zone}; strefa czasowa Home Assistant: {ha_zone}. Sprawdź ustawienia daty i czasu systemu Android. Zachowano dotychczasowy serwer NTP i ustawienia automatycznego czasu.",
    "sourceHash": "7811ac0ebd59d870d309580a31367e577d9698a8fc7708ed3502299122dd74ee",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "runtime.ha_time.title": {
-   "text": "Panel time differs from Home Assistant",
+   "text": "Czas panelu różni się od Home Assistant",
    "sourceHash": "11c6cfbf5e02e3448acda3613fd95ded3c4450cd6d93139824295531203d28f6",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "settings.ha_time_sync.help": {
-   "text": "Check Home Assistant's time over the existing connection every five minutes. Apply time and timezone changes where Android permissions or existing root access allow them. Failures are logged; a large remaining clock error or timezone mismatch shows a warning. Android's automatic time settings and any configured NTP server are kept. Turn this off to leave timekeeping to Android. A clock that prevents a secure connection may need manual correction.",
+   "text": "Co pięć minut sprawdza czas Home Assistant przez istniejące połączenie. Stosuje zmiany czasu i strefy czasowej, gdy pozwalają na to uprawnienia systemu Android lub istniejący dostęp root. Błędy są zapisywane w dzienniku; duża pozostała różnica czasu lub rozbieżność strefy czasowej powoduje wyświetlenie ostrzeżenia. Ustawienia automatycznego czasu systemu Android i skonfigurowany serwer NTP zostają zachowane. Wyłącz tę opcję, aby pozostawić zarządzanie czasem systemowi Android. Zegar uniemożliwiający bezpieczne połączenie może wymagać ręcznej korekty.",
    "sourceHash": "a2b18ee2281ecb2b01ac33f5a5e8303ea3020c3fa0f57c770734b5d870de69d6",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "settings.ha_time_sync.label": {
-   "text": "Use Home Assistant time and timezone",
+   "text": "Używaj czasu i strefy czasowej Home Assistant",
    "sourceHash": "98a39fb530d2019ebb41c310d7111dfc54fbd897b132c534766e90a396d0dbe0",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "settings.ha_time_sync.summary": {
-   "text": "Keep this panel's clock and timezone aligned with Home Assistant.",
+   "text": "Utrzymuje zegar i strefę czasową tego panelu zgodne z Home Assistant.",
    "sourceHash": "b48c666d4078891283887e70ce96dc1cf1440968a555977e2bfcaa31422b905d",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   }
  }
 }

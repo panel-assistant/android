@@ -3194,19 +3194,19 @@
       "text": "辅助守护进程"
     },
     "dashboard.capability.note.accessibility_lock": {
-      "text": "Android sleep via the accessibility screen lock; Home Assistant always wakes it, a local touch only where this panel's touchscreen is a platform wake source",
+      "text": "通过无障碍屏幕锁定使 Android 休眠；Home Assistant 始终可将其唤醒，只有此面板的触摸屏属于系统唤醒源时，才可通过本地触摸唤醒",
       "sourceHash": "79356e077b32c6dbe70149a3d577210fe353527a62587cceec5d327b96d60fb2",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.capability.note.accessibility_lock_wake": {
-      "text": "Android sleep via the accessibility screen lock; {wake}",
+      "text": "通过无障碍屏幕锁定使 Android 休眠；{wake}",
       "sourceHash": "827a7c3a80bb01ca5316d101d9fffaceb9ff4a90e2b39048c21bba1c9c812b39",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.capability.note.dim_accessibility_lock_grant": {
-      "text": "needs the Panel Assistant accessibility service (Android 9+) or an active device admin to let Android sleep",
+      "text": "需要 Panel Assistant 无障碍服务（Android 9+）或已启用的设备管理员才能让 Android 休眠",
       "sourceHash": "afc4bbb05f7df0f77d08a982da617ebbb7579d21451ce41f6b1723c5aae4b685",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "dashboard.capability.note.android_sleep": {
       "sourceHash": "e1923775e4c2c360f03fd9f4a5fa04cc2eb3fd63f044804acd8b4ec60250669a",
@@ -7674,9 +7674,9 @@
       "text": "网关运行状况"
     },
     "install.radio.last_join": {
-      "text": "Last join request",
+      "text": "上次加入请求",
       "sourceHash": "aefa0ceba044fd29b4d68512e3d2153e93c89361e22f52c77b18faf333c27014",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.radio.note_prefix": {
       "sourceHash": "9826954ce0ab47870f4e5026c43631c629d449185c859ca06e12bdab31d2b929",
@@ -7694,49 +7694,49 @@
       "text": "无线电固件"
     },
     "install.radio_join.cancelled": {
-      "text": "cancelled before it was sent",
+      "text": "发送前已取消",
       "sourceHash": "491d2aed5212555d630e345d0e6e41c9d56b9e0ebb8ea101ab21aab42da61c89",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.radio_join.joined": {
-      "text": "joined a network",
+      "text": "已加入网络",
       "sourceHash": "83b4ba41857342ccb9b04774e4947867cd67480804434ab7d8c23b8ce99405fa",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.radio_join.no_reply": {
-      "text": "received, but the gateway did not answer",
+      "text": "已收到，但网关未响应",
       "sourceHash": "cc7fa15fd7ecb67887d0da89aafc4cd7ba6c11b623e2148923a463b8119bec2c",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.radio_join.not_received": {
-      "text": "sent, but the gateway did not receive it",
+      "text": "已发送，但网关未收到",
       "sourceHash": "e80add8c34091f4fde6f8ad3809d93c2521e578b1a9258e934efe9af339b0e35",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.radio_join.search_ended": {
-      "text": "search ended without joining",
+      "text": "搜索已结束，未加入网络",
       "sourceHash": "93bfc119ddad09b280bf5c4e560792cff06d3b0059bba8084f7aed9b415eeb19",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.radio_join.searching": {
-      "text": "the gateway is searching for a network",
+      "text": "网关正在搜索网络",
       "sourceHash": "e64d0c4697ca47dbf8b48b379a27f993e90937173f472174d5b8467c627fc3f2",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.radio_join.send_failed": {
-      "text": "could not be sent to the gateway",
+      "text": "无法发送至网关",
       "sourceHash": "b55ed7fdc9df35fa4765b12a1d2a4edfafcfce04a453604100eafe5416f66e9f",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.radio_join.unobserved": {
-      "text": "sent, the gateway's answer could not be read",
+      "text": "已发送，但无法读取网关的响应",
       "sourceHash": "c5967267c5d26c04f5fb1014b66cc56bce427f9f1eb6e23d38aad2a787e76086",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.radio_join.waiting": {
-      "text": "sent, waiting for the gateway",
+      "text": "已发送，正在等待网关",
       "sourceHash": "0d1e97057eb96c60b78c7c3f2db97b6a936564f5a778cf128111c34a604abdc1",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "install.radio_state.contained": {
       "sourceHash": "8a935a27dcc2a56a25459a31cdeb129213c65465ec2391afef3d5f9e763d3a25",
@@ -13269,29 +13269,29 @@
       "state": "machine-cross-checked"
     },
     "runtime.ha_time.detail": {
-      "text": "Automatic correction could not resolve a clock or timezone mismatch. Clock difference: {minutes} min (panel minus Home Assistant). Panel timezone: {zone}; Home Assistant timezone: {ha_zone}. Check Android date and time settings. The existing NTP server and automatic time settings have been kept.",
+      "text": "自动校正未能消除时钟或时区差异。时钟差值：{minutes} 分钟（面板时间减去 Home Assistant 时间）。面板时区：{zone}；Home Assistant 时区：{ha_zone}。请检查 Android 的日期和时间设置。现有 NTP 服务器和自动时间设置均已保留。",
       "sourceHash": "7811ac0ebd59d870d309580a31367e577d9698a8fc7708ed3502299122dd74ee",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "runtime.ha_time.title": {
-      "text": "Panel time differs from Home Assistant",
+      "text": "面板时间与 Home Assistant 不同",
       "sourceHash": "11c6cfbf5e02e3448acda3613fd95ded3c4450cd6d93139824295531203d28f6",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.ha_time_sync.help": {
-      "text": "Check Home Assistant's time over the existing connection every five minutes. Apply time and timezone changes where Android permissions or existing root access allow them. Failures are logged; a large remaining clock error or timezone mismatch shows a warning. Android's automatic time settings and any configured NTP server are kept. Turn this off to leave timekeeping to Android. A clock that prevents a secure connection may need manual correction.",
+      "text": "每五分钟通过现有连接检查 Home Assistant 的时间。在 Android 权限或已有超级用户权限允许的情况下，更改时间和时区。失败会记入日志；若仍有较大时钟误差或时区差异，则显示警告。保留 Android 的自动时间设置及已配置的 NTP 服务器。关闭此项可将计时交由 Android 管理。如果时钟错误导致无法建立安全连接，可能需要手动校正。",
       "sourceHash": "a2b18ee2281ecb2b01ac33f5a5e8303ea3020c3fa0f57c770734b5d870de69d6",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.ha_time_sync.label": {
-      "text": "Use Home Assistant time and timezone",
+      "text": "使用 Home Assistant 的时间和时区",
       "sourceHash": "98a39fb530d2019ebb41c310d7111dfc54fbd897b132c534766e90a396d0dbe0",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.ha_time_sync.summary": {
-      "text": "Keep this panel's clock and timezone aligned with Home Assistant.",
+      "text": "使此面板的时钟和时区与 Home Assistant 保持一致。",
       "sourceHash": "b48c666d4078891283887e70ce96dc1cf1440968a555977e2bfcaa31422b905d",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     }
   }
 }
