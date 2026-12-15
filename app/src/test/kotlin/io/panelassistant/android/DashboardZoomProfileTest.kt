@@ -2,6 +2,7 @@ package io.panelassistant.android
 
 import android.content.res.Resources
 import android.util.DisplayMetrics
+import io.panelassistant.android.control.BuiltinDashboard
 import io.panelassistant.android.device.DeviceProfile
 import io.panelassistant.android.device.profile.BundledProfileFixtures
 import io.panelassistant.android.http.ConfigValueProjection
@@ -10,6 +11,9 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -94,18 +98,166 @@ class DashboardZoomProfileTest {
         }
     }
 
-    /** Gives the allocated activity resources whose display density is [density]. */
-    private fun DashboardActivity.withDensity(density: Float) {
-        val metrics = DisplayMetrics().also { it.density = density }
-        @Suppress("DEPRECATION")
-        val resources = object : Resources(null, null, null) {
-            override fun getDisplayMetrics(): DisplayMetrics = metrics
+    /**
+     * The publication reaches every Activity that registered for it, not only the one showing the dashboard.
+     * A renderer latched on a refused login keeps its WebView behind the latch page, and an Activity a newer
+     * one has taken the renderer from lives on until its onDestroy. Neither may start a load, open a bus
+     * document, re-enter admission or arm the handshake watchdog because of it; the owner's healthy page
+     * still reloads at the new default.
+     */
+    @Test fun `the profile zoom reloads only the owning dashboard that is not latched`() {
+        val portal = BundledProfileFixtures.profile("meta-portal-10-gen2")
+        data class Row(val name: String, val committed: String, val resolved: Boolean)
+        listOf(
+            Row("latched, the dashboard page still committed", "${DashboardRendererRig.HA}/lovelace", resolved = true),
+            Row("latched, the blank latch document committed", BLANK, resolved = true),
+            Row("latched, blank committed and no home resolved", BLANK, resolved = false),
+        ).forEach { row ->
+            ServiceProfileZoom.publish(null)
+            Renderer().use { latched ->
+                latched.start(resolved = row.resolved)
+                latched.rig.call("latchAuthFailure", "test: login refused")
+                (latched.rig.get("shownPage") as ShownPageTracker).onCommitVisible(row.committed)
+                latched.settled()
+
+                Config(latched.rig.store.instance).attachServiceProfile(portal)
+                latched.runQueued()
+
+                assertEquals(row.name, RendererPhase.AUTH_LATCHED, latched.rig.phase)
+                latched.assertUntouched(row.name)
+            }
         }
-        var type: Class<*>? = javaClass
-        while (type != null) {
-            type.declaredFields.filter { it.name == "mResources" && it.type == Resources::class.java }
-                .forEach { it.isAccessible = true; it.set(this, resources) }
-            type = type.superclass
+        // The latched page's next load is a deliberate reload, and it runs at the profile zoom.
+        ServiceProfileZoom.publish(null)
+        Renderer().use { latched ->
+            latched.start()
+            latched.rig.call("latchAuthFailure", "test: login refused")
+            (latched.rig.get("shownPage") as ShownPageTracker).onCommitVisible(BLANK)
+            latched.settled()
+            Config(latched.rig.store.instance).attachServiceProfile(portal)
+            latched.runQueued()
+
+            BuiltinDashboard.requestExplicitReload("test: reload")
+            latched.rig.relaunch(android.content.Intent())
+            latched.runQueued()
+
+            val calls = latched.navigationsAndScales()
+            val load = calls.indexOfFirst { it.startsWith("loadUrl") }
+            assertTrue("the consented reload loads the dashboard: $calls", load >= 0)
+            assertEquals("its scale is the profile's: $calls", "setInitialScale 170", calls.take(load).lastOrNull { it.startsWith("setInitialScale") })
+            assertEquals(emptyList<Throwable>(), latched.escaped)
         }
+        ServiceProfileZoom.publish(null)
+        Renderer().use { old ->
+            old.start()
+            old.settled()
+            // A newer Activity takes the renderer (a relaunch that made a new instance); the old one has
+            // not reached onDestroy yet.
+            Renderer().use { current ->
+                current.start()
+                current.settled()
+                assertFalse("fixture: the old Activity lost the renderer", BuiltinDashboard.ownsActivity(old.rig.owner))
+
+                Config(current.rig.store.instance).attachServiceProfile(portal)
+                old.runQueued()
+                current.runQueued()
+
+                old.assertUntouched("the superseded Activity")
+                assertEquals("the owner reloads at the profile zoom", listOf("setInitialScale 170", "reload"), current.navigationsAndScales())
+                assertEquals("the owner's reload is watched", 1, current.watchdog.pending)
+                assertEquals(emptyList<Throwable>(), current.escaped)
+            }
+        }
+    }
+
+    /** A dashboard Activity in the rig, with its own queued main thread and watchdog clock. */
+    private class Renderer : AutoCloseable {
+        private val queued = ArrayDeque<Runnable>()
+        val escaped = mutableListOf<Throwable>()
+        val rig = DashboardRendererRig(
+            prefs = DashboardRendererRig.SIGNED_IN + ("friendly_name" to "Zoom test"),
+            activityScope = CoroutineScope(
+                java.util.concurrent.Executor { queued.addLast(it) }.asCoroutineDispatcher() +
+                    kotlinx.coroutines.CoroutineExceptionHandler { _, e -> escaped += e },
+            ),
+        )
+        // Scripts answer at once, so a load queued behind the pre-29 theme write runs.
+        val page = RecordingWebView("${DashboardRendererRig.HA}/lovelace", answerScripts = true)
+        val watchdog = WatchdogClock()
+        private var document: Any? = null
+
+        fun start(resolved: Boolean = true) {
+            rig.set("reconnectSurfaceDark", { true })
+            // The latch page offers no phone sign-in address here.
+            DashboardStatusScreens::class.java.getDeclaredField("signInAddress").apply { isAccessible = true }
+                .set(rig.statusScreens, { _: String -> null })
+            rig.setPaced("postWatchdog", watchdog.post)
+            rig.setPaced("cancelWatchdog", watchdog.cancel)
+            if (resolved) rig.admitted()
+            rig.call("watchProfileZoom")
+            rig.show(page)
+            rig.activity.withDensity(2f)
+            val generation = rig.get("rendererGeneration") as Long
+            rig.bridge.beginDocument(page, rig.config, generation)
+            rig.phase = RendererPhase.CONNECTED
+            rig.call("applyZoom")
+        }
+
+        /** Forget what setting up drew, keeping the WebView, its bus document and the watchdog as they stand. */
+        fun settled() {
+            runQueued()
+            page.calls.clear()
+            watchdog.clear()
+            document = bridgeDocument()
+        }
+
+        fun runQueued() { while (queued.isNotEmpty()) queued.removeFirst().run() }
+
+        fun navigationsAndScales() = page.calls.filter {
+            it == "reload" || it == "loadData" || it.startsWith("loadUrl") || it.startsWith("setInitialScale")
+        }
+
+        private fun bridgeDocument(): Any? = DashboardFrontendBridge::class.java.getDeclaredField("v2BridgeDocument")
+            .apply { isAccessible = true }.get(rig.bridge)
+
+        fun assertUntouched(name: String) {
+            assertEquals("$name: no load", emptyList<String>(), page.calls.filter { it == "reload" || it == "loadData" || it.startsWith("loadUrl") })
+            assertSame("$name: no new bus document", document, bridgeDocument())
+            assertSame("$name: the WebView stays, no re-admission", page, rig.get("web"))
+            assertEquals("$name: no watchdog armed", 0, watchdog.pending)
+            assertEquals("$name: nothing escaped", emptyList<Throwable>(), escaped)
+        }
+
+        override fun close() {
+            (rig.get("profileZoomChanges") as AutoCloseable?)?.close()
+            rig.close()
+        }
+    }
+
+    private class WatchdogClock {
+        private val tasks = mutableListOf<Runnable>()
+        val pending: Int get() = tasks.size
+        val post: (Runnable, Long) -> Boolean = { task, _ -> tasks.add(task) }
+        val cancel: (Runnable) -> Unit = { task -> tasks.removeAll { it === task } }
+        fun clear() = tasks.clear()
+    }
+
+    private companion object {
+        const val BLANK = "data:text/html,"
+    }
+}
+
+/** Gives the allocated activity resources whose display density is [density]. */
+private fun DashboardActivity.withDensity(density: Float) {
+    val metrics = DisplayMetrics().also { it.density = density }
+    @Suppress("DEPRECATION")
+    val resources = object : Resources(null, null, null) {
+        override fun getDisplayMetrics(): DisplayMetrics = metrics
+    }
+    var type: Class<*>? = javaClass
+    while (type != null) {
+        type.declaredFields.filter { it.name == "mResources" && it.type == Resources::class.java }
+            .forEach { it.isAccessible = true; it.set(this, resources) }
+        type = type.superclass
     }
 }

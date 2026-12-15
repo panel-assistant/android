@@ -1729,6 +1729,9 @@ class DashboardActivity private constructor(
         // dashboard it opens next is built at the new default. An owner's zoom ignores the default.
         if (destroyed || web == null || signInShownForUrl != null || activityConfig.dashboardZoomStored) return
         applyZoom()
+        // Only the owner's dashboard reloads, as on network regain. A refused login keeps its WebView behind the
+        // latch page, and its next load is a consented one at the scale just set; a superseded Activity never shows.
+        if (!BuiltinDashboard.ownsActivity(activityOwner) || authLatched) return
         pacer.reload("dashboard zoom default from the panel profile")
     }
 
