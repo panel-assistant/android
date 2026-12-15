@@ -1082,11 +1082,13 @@ int adb_recovery_ensure(void) {
 /* Android init kills a service's uid_N/pid_N cgroup, including detached sessions.
  * Establish custody before replacing an incumbent or forking the guardian. Only the
  * recovery process moves; boot helpers, adbd and launchers retain their own custody.
- * Android uses cgroup v2, or the memory hierarchy on older releases. Unknown layouts
- * refuse startup rather than advertising a guardian that will die with adbd. */
-typedef struct { char unified[256], memory[256]; } recovery_cgroups;
-/* -1: unreadable or malformed; -2: a service domain in an unknown hierarchy; -3: neither
- * a unified nor a memory hierarchy. */
+ * libprocessgroup creates and kills these groups in cgroup v2, the memory hierarchy or,
+ * without a per-app memcg (Android 8.1 without CONFIG_MEMCG, Android 11 boards that are
+ * not low-RAM), cpuacct at /acct. Unknown layouts refuse startup rather than advertising
+ * a guardian that will die with adbd. */
+typedef struct { char unified[256], memory[256], cpuacct[256]; } recovery_cgroups;
+/* -1: unreadable or malformed; -2: a service domain in an unknown hierarchy; -3: none of
+ * the unified, memory or cpuacct hierarchies. */
 static int custody_groups(const char *path, recovery_cgroups *groups) {
     int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) return -1;
@@ -1117,26 +1119,33 @@ static int custody_groups(const char *path, recovery_cgroups *groups) {
                 char *comma = strchr(controller, ',');
                 size_t length = comma ? (size_t)(comma - controller) : strlen(controller);
                 if (length == 6 && !strncmp(controller, "memory", 6)) target = groups->memory;
+                if (length == 7 && !strncmp(controller, "cpuacct", 7) && !target) target = groups->cpuacct;
                 if (!comma) break;
                 controller = comma + 1;
             }
         }
-        /* Older init may kill through cpuacct (/acct) instead of memcg. Do not
-         * accept a service domain in a hierarchy whose root we cannot establish. */
+        /* libprocessgroup kills only through the three hierarchies above. Do not accept a
+         * service domain in another hierarchy, whose root and killer we cannot establish. */
         if (!target && (strstr(group, "/uid_") || strstr(group, "/pid_"))) { result = -2; goto done; }
         if (target) {
             if (*target || strlen(group) >= sizeof groups->unified) goto done;
             strcpy(target, group);
         }
     }
-    result = *groups->unified || *groups->memory ? 0 : -3;
+    result = *groups->unified || *groups->memory || *groups->cpuacct ? 0 : -3;
  done: close(fd); return result;
 }
-static int custody_android_group(const char *path, int memory) {
+enum { CUSTODY_UNIFIED, CUSTODY_MEMORY, CUSTODY_CPUACCT };
+/* The groups libprocessgroup creates and kills: uid_U/pid_P under the hierarchy root, under
+ * memcg's /apps, or (cgroup v2 with system/app isolation, Android 15 and later) under /system
+ * for uids below 10000 and /apps for apps. Anything else is a group we do not understand. */
+static int custody_android_group(const char *path, int hierarchy) {
+    int memory = hierarchy == CUSTODY_MEMORY;
     /* /dev/memcg/apps is only the parent of init's per-app groups; init never kills it.
      * Magisk's daemon joins it on purpose, so every su child it forks starts there. */
     if (memory && !strcmp(path, "/apps")) return 1;
-    if (memory && !strncmp(path, "/apps/", 6)) path += 5;
+    if ((memory || hierarchy == CUSTODY_UNIFIED) && !strncmp(path, "/apps/", 6)) path += 5;
+    else if (hierarchy == CUSTODY_UNIFIED && !strncmp(path, "/system/", 8)) path += 7;
     if (strncmp(path, "/uid_", 5)) return 0;
     path += 5;
     size_t digits = strspn(path, "0123456789");
@@ -1213,19 +1222,31 @@ static int recovery_custody(void) {
     if (read) return custody_groups_refused(read);
     if (*before.unified && strcmp(before.unified, "/")) {
         if (strcmp(init.unified, "/")) return refuse("init_unified_not_root");
-        if (!custody_android_group(before.unified, 0)) return refuse("unified_group_foreign");
+        if (!custody_android_group(before.unified, CUSTODY_UNIFIED)) return refuse("unified_group_foreign");
         if (custody_root("/sys/fs/cgroup", 0x63677270)) return refuse("unified_root_refused");
     }
     if (*before.memory && strcmp(before.memory, "/")) {
         if (strcmp(init.memory, "/")) return refuse("init_memory_not_root");
-        if (!custody_android_group(before.memory, 1)) return refuse("memory_group_foreign");
+        if (!custody_android_group(before.memory, CUSTODY_MEMORY)) return refuse("memory_group_foreign");
         if (custody_root("/dev/memcg", 0x27e0eb)) return refuse("memory_root_refused");
     }
+    /* As in 1.0.9, a cpuacct group without uid_/pid_ is no process group libprocessgroup kills. */
+    int cpuacct_domain = strstr(before.cpuacct, "/uid_") || strstr(before.cpuacct, "/pid_");
+    if (cpuacct_domain) {
+        if (strcmp(init.cpuacct, "/")) return refuse("init_cpuacct_not_root");
+        if (!custody_android_group(before.cpuacct, CUSTODY_CPUACCT)) return refuse("cpuacct_group_foreign");
+        if (custody_root("/acct", 0x27e0eb)) return refuse("cpuacct_root_refused");
+    }
     if ((read = custody_groups("/proc/self/cgroup", &after))) return custody_groups_refused(read);
-    if ((*before.unified && strcmp(after.unified, "/")) || (*before.memory && strcmp(after.memory, "/")))
+    if ((*before.unified && strcmp(after.unified, "/")) || (*before.memory && strcmp(after.memory, "/")) ||
+        (cpuacct_domain && strcmp(after.cpuacct, "/")))
         return refuse("cgroup_move_ineffective");
-    /* Session separation also removes init's service process-group kill target. */
-    return getsid(0) == getpid() || setsid() >= 0 ? 0 : refuse("session_refused");
+    /* Session separation also removes init's service process-group kill target. setsid()
+     * fails only for a process-group leader, which no other process's group kill reaches
+     * either; it keeps its session, so ignore the hangup a controlling terminal could send. */
+    if (getsid(0) == getpid() || setsid() >= 0) return 0;
+    if (getpgrp() == getpid() && signal(SIGHUP, SIG_IGN) != SIG_ERR) return 0;
+    return refuse("session_refused");
 }
 
 static int server = -1, owner_channel = -1, worker_channel = -1;
@@ -1676,8 +1697,56 @@ int adb_recovery_main(void) {
 #ifndef ADB_RECOVERY_MAIN_SOCKET
 #define ADB_RECOVERY_MAIN_SOCKET "hapaneld-helper"
 #endif
+/* True while /proc/<pid> is still the process pinned as [process], at the same start time. */
+static int same_process(int process, const char *path, unsigned long long started) {
+    struct stat pinned, reached; char state; unsigned long long checked;
+    return !fstat(process, &pinned) && !stat(path, &reached) && pinned.st_dev == reached.st_dev &&
+        pinned.st_ino == reached.st_ino && !process_state(process, &state, &checked) && checked == started && state != 'Z';
+}
+/* A setup launch of another build, left running without custody (1.0.9 kept every refused
+ * launch), would otherwise refuse each later launch until the panel restarts. Custody is the
+ * lease-owner lock, held by an owner and inherited by its guardian: holding it here proves the
+ * launch has none and fences its own custody retry for the whole retirement, so no guardian
+ * can exist to be ended. Only the proved owner is signalled; its socket worker follows it by
+ * PR_SET_PDEATHSIG, and the drain waits for every process of that image or refuses. Only the
+ * canonical launch image qualifies; the app's installed helper is replaced only by the app. */
+static int retire_stale_launch(pid_t incumbent) {
+    char path[64], executable[PATH_MAX];
+    snprintf(path, sizeof path, "/proc/%ld", (long)incumbent);
+    int process = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC), directory = -1, result = -1;
+    if (process < 0) return -1;
+    ssize_t n = readlinkat(process, "exe", executable, sizeof executable - 1);
+    struct stat old, current; char state; unsigned long long started;
+    if (n <= 0 || n == (ssize_t)sizeof executable - 1) goto done;
+    executable[n] = 0;
+    if (!recovery_image(executable) || fstatat(process, "exe", &old, 0) ||
+        process_state(process, &state, &started) || state == 'Z') goto done;
+    directory = replacement_directory();
+    if (directory < 0 || acquire_custody_lock(directory)) goto done;
+    for (int signal_number = SIGTERM;; signal_number = SIGKILL) {
+        if (same_process(process, path, started)) {
+            if (fstatat(process, "exe", &current, 0) || current.st_dev != old.st_dev ||
+                current.st_ino != old.st_ino || kill(incumbent, signal_number)) goto done;
+        }
+        for (long long deadline = now_ms() + 2000; now_ms() < deadline; usleep(20000)) {
+            int left = stale_processes(&old);
+            if (left < 0) goto done;
+            if (!left) { result = 0; goto done; }
+        }
+        if (signal_number == SIGKILL) goto done;
+    }
+ done:
+    if (custody_lock >= 0) close(custody_lock);
+    custody_lock = -1;
+    if (directory >= 0) close(directory);
+    close(process);
+    return result;
+}
 /* 0: exact merged main already serves; 2: safe secondary bootstrap; 1: refuse.
- * An occupied main socket is never a licence to replace or kill its owner. */
+ * An occupied main socket is never a licence to replace or kill its owner, with one
+ * exception: a stale launch of another build without custody (retire_stale_launch). The
+ * exact build without custody is reused: it already retries custody, and a second launch
+ * could neither bind nor take custody from the same place, so STATUS says why it is not ready. */
 int adb_recovery_bootstrap(void) {
     if (geteuid()) return 1;
     int directory = replacement_directory();
@@ -1705,13 +1774,18 @@ int adb_recovery_bootstrap(void) {
     read_deadline = now_ms() + 2000;
     char response[160], expected[160];
     unsigned major = 0, minor = 0; char version[32], extra;
-    int matched = !write_all(fd, "VERSION\n", 8) && !read_line(fd, response, sizeof response) &&
+    int identified = !write_all(fd, "VERSION\n", 8) && !read_line(fd, response, sizeof response) &&
         sscanf(response, "HELPER version=%31s proto=%u.%u %c", version, &major, &minor, &extra) == 3 && major == 1 && minor >= 16;
-    matched = matched && !write_all(fd, "BUILDID\n", 8) && !read_line(fd, response, sizeof response);
+    identified = identified && !write_all(fd, "BUILDID\n", 8) && !read_line(fd, response, sizeof response);
     snprintf(expected, sizeof expected, "BUILDID %s", helper_build_id());
     /* Ordinary BUILDID carries the exact build identity. */
-    matched = matched && !strcmp(response, expected);
-    if (matched) matched = !write_all(fd, "STATUS\n", 7) && !read_line(fd, response, sizeof response);
+    int matched = identified && !strcmp(response, expected);
+    identified = identified && !write_all(fd, "STATUS\n", 7) && !read_line(fd, response, sizeof response);
+    if (identified && !strncmp(response, "UNAVAILABLE ", 12)) {
+        close(fd);
+        return matched ? 0 : retire_stale_launch(peer.pid) ? 1 : 2;
+    }
+    matched = matched && identified;
     snprintf(expected, sizeof expected, "READY 1 %s ", helper_build_id());
     matched = matched && !strncmp(response, expected, strlen(expected)) && strlen(response) == strlen(expected) + 5 &&
         (response[strlen(expected)] == '0' || response[strlen(expected)] == '1') &&

@@ -31,25 +31,73 @@ static void *fixture_mmap(void *address, size_t length, int protection, int flag
 }
 /* Lease tests fork their owner in-process. Model its canonical self pin only here;
  * the real replacement driver executes and verifies the actual canonical ELF inode. */
-static int fixture_custody, fixture_migrated, fixture_root_fd = -1, fixture_root_directory = -1;
+/* fixture_custody picks a starting /proc/self/cgroup shape; fixture_migrated holds one bit per
+ * hierarchy (FIXTURE_ALL: all of them) whose root's cgroup.procs took this process, so a write to
+ * the wrong root leaves the right hierarchy where it was. */
+static int fixture_custody, fixture_migrated, fixture_root_fd = -1, fixture_root_directory = -1, fixture_root_kind;
+enum { FIXTURE_UNIFIED = 1, FIXTURE_MEMORY = 2, FIXTURE_CPUACCT = 4, FIXTURE_ALL = 7 };
+/* FIXTURE_MAGIC_REAL gives each root its real filesystem type; any other value models a wrong one. */
+#define FIXTURE_MAGIC_REAL (-1L)
 static long fixture_magic = 0x63677270;
+/* The owner leads its own process group, as from an interactive shell, so setsid() refuses. */
+static int fixture_group_leader;
+static const char *const fixture_shapes[] = {
+    [1] = "4:memory:/\n0::/uid_0/pid_42\n",
+    [2] = "4:memory:/apps/uid_0/pid_42\n3:cpuset:/\n",
+    [3] = "4:memory:/\n0::/unknown\n",
+    [4] = "4:memory:/\n2:cpuacct:/uid_0/pid_42\n",
+    /* Magisk's daemon escapes to the /acct, /dev/cg2_bpf and /sys/fs/cgroup roots but joins
+     * /dev/memcg/apps itself, so every su child it forks starts in the per-app memcg parent. */
+    [5] = "4:memory:/apps\n2:cpuacct:/\n0::/\n",
+    /* Lenovo ThinkSmart View, Android 8.1 without CONFIG_MEMCG (PA-916572): cpuacct only. */
+    [6] = "3:cpuset:/\n2:cpu:/\n1:cpuacct:/\n",
+    [7] = "3:cpuset:/\n2:cpu:/\n1:cpuacct:/uid_0/pid_42\n",
+    /* Android 11 rk3566 not low-RAM (NSPanel Pro Gen2 class, PA-117117): read under su on hall
+     * panel, a TPA10 on the same SoC; the su child inherits adbd's cpuacct group. */
+    [8] = "6:schedtune:/\n5:memory:/\n4:cpuset:/\n3:cpuacct:/uid_0/pid_336\n2:cpu:/\n1:blkio:/\n0::/\n",
+    /* AOSP Android 17 (PA-699014, ha-integration #51): adbd's group, then the app's. */
+    [9] = "0::/system/uid_0/pid_336\n",
+    [10] = "0::/apps/uid_10111/pid_4242\n",
+    /* Still refused: a service domain in a hierarchy libprocessgroup never kills through. */
+    [11] = "4:memory:/\n3:cpu:/uid_0/pid_42\n0::/\n",
+    [12] = "4:memory:/\n0::/docker/4242\n",
+    [13] = "3:cpuset:/\n2:cpu:/\n",
+    [14] = "0::/\n",
+    /* A cpuacct parent that is no uid_/pid_ group stays where it is, as 1.0.9 left it. */
+    [15] = "4:memory:/\n2:cpuacct:/system\n0::/\n",
+};
+static int fixture_kind(const char *line) {
+    if (!strncmp(line, "0::", 3)) return FIXTURE_UNIFIED;
+    const char *controllers = strchr(line, ':') + 1;
+    if (!strncmp(controllers, "memory:", 7)) return FIXTURE_MEMORY;
+    return strncmp(controllers, "cpuacct:", 8) ? 0 : FIXTURE_CPUACCT;
+}
+/* Renders the shape as this process sees it now; returns 1 while any hierarchy is outside its root. */
+static int fixture_render(int init, char *text, size_t size) {
+    int outside = 0; size_t used = 0;
+    for (const char *line = fixture_shapes[fixture_custody]; *line;) {
+        const char *end = strchr(line, '\n'), *group = strchr(strchr(line, ':') + 1, ':') + 1;
+        int kind = fixture_kind(line);
+        int root = init || (kind && (fixture_migrated & kind));
+        /* Android kills through cpuacct only its uid_U/pid_P groups; any other v1 or v2 group counts. */
+        if (!root && kind && strncmp(group, "/\n", 2) && (kind != FIXTURE_CPUACCT || strstr(group, "/uid_"))) outside = 1;
+        int n = root ? snprintf(text + used, size - used, "%.*s/\n", (int)(group - line), line)
+                     : snprintf(text + used, size - used, "%.*s\n", (int)(end - line), line);
+        if (n < 0 || (size_t)n >= size - used) abort();
+        used += (size_t)n; line = end + 1;
+    }
+    return outside;
+}
 static void custody_receipt(void) {
-    char path[700]; snprintf(path, sizeof path, "%s/custody-%ld", getenv("HAPANELD_ADB_FIXTURE"), (long)getpid());
+    char path[700], text[512]; snprintf(path, sizeof path, "%s/custody-%ld", getenv("HAPANELD_ADB_FIXTURE"), (long)getpid());
+    int outside = fixture_render(0, text, sizeof text);
     int fd = open(path, O_CREAT | O_TRUNC | O_WRONLY, 0600);
-    if (fd < 0 || write(fd, fixture_migrated ? "root" : "service", fixture_migrated ? 4 : 7) < 0) abort();
+    if (fd < 0 || write(fd, outside ? "service" : "root", outside ? 7 : 4) < 0) abort();
     close(fd);
 }
 static int custody_proc(const char *path) {
     char text[512];
-    const char *group = fixture_migrated || !strcmp(path, "/proc/1/cgroup") ? "/" :
-        fixture_custody == 2 ? "/apps/uid_0/pid_42" : fixture_custody == 3 ? "/unknown" :
-        fixture_custody == 5 ? "/apps" : "/uid_0/pid_42";
-    if (fixture_custody == 4) snprintf(text, sizeof text, "4:memory:/\n2:cpuacct:/uid_0/pid_42\n");
-    /* Magisk's daemon escapes to the /acct, /dev/cg2_bpf and /sys/fs/cgroup roots but joins
-     * /dev/memcg/apps itself, so every su child it forks starts in the per-app memcg parent. */
-    else if (fixture_custody == 5) snprintf(text, sizeof text, "4:memory:%s\n2:cpuacct:/\n0::/\n", group);
-    else if (fixture_custody == 6) snprintf(text, sizeof text, "2:cpuacct:/\n");
-    else snprintf(text, sizeof text, fixture_custody == 2 ? "4:memory:%s\n3:cpuset:/\n" : "4:memory:/\n0::%s\n", group);
+    (void)fixture_render(!strcmp(path, "/proc/1/cgroup"), text, sizeof text);
     FILE *stream = tmpfile(); if (!stream) abort();
     if (fputs(text, stream) < 0 || fflush(stream) || fseek(stream, 0, SEEK_SET)) abort();
     int fd = dup(fileno(stream)); fclose(stream);
@@ -58,7 +106,8 @@ static int custody_proc(const char *path) {
 }
 static int __attribute__((unused)) fixture_fstatfs(int fd, struct statfs *fs) {
     int result = fstatfs(fd, fs);
-    if (!result && fixture_custody && fd == fixture_root_directory) fs->f_type = fixture_magic;
+    if (!result && fixture_custody && fd == fixture_root_directory)
+        fs->f_type = fixture_magic != FIXTURE_MAGIC_REAL ? fixture_magic : fixture_root_kind == FIXTURE_UNIFIED ? 0x63677270 : 0x27e0eb;
     return result;
 }
 static ssize_t fixture_write(int fd, const void *bytes, size_t count) {
@@ -66,7 +115,7 @@ static ssize_t fixture_write(int fd, const void *bytes, size_t count) {
         char expected[32]; int length = snprintf(expected, sizeof expected, "%ld\n", (long)getpid());
         if ((size_t)length != count || memcmp(expected, bytes, count)) abort();
         if (access(fixture_path("custody-write-fails"), F_OK) == 0) { errno = EPERM; return -1; }
-        if (access(fixture_path("custody-no-effect"), F_OK)) fixture_migrated = 1;
+        if (access(fixture_path("custody-no-effect"), F_OK)) fixture_migrated |= fixture_root_kind;
         custody_receipt(); return (ssize_t)count;
     }
     return write(fd, bytes, count);
@@ -85,7 +134,8 @@ static int fixture_open(const char *path, int flags, ...) {
     mode_t mode = 0;
     if (flags & O_CREAT) { va_list ap; va_start(ap, flags); mode = (mode_t)va_arg(ap, int); va_end(ap); }
     if (fixture_custody && (!strcmp(path, "/proc/self/cgroup") || !strcmp(path, "/proc/1/cgroup"))) return custody_proc(path);
-    if (fixture_custody && (!strcmp(path, "/sys/fs/cgroup") || !strcmp(path, "/dev/memcg"))) {
+    if (fixture_custody && (!strcmp(path, "/sys/fs/cgroup") || !strcmp(path, "/dev/memcg") || !strcmp(path, "/acct"))) {
+        fixture_root_kind = path[1] == 's' ? FIXTURE_UNIFIED : path[1] == 'd' ? FIXTURE_MEMORY : FIXTURE_CPUACCT;
         fixture_root_directory = open(fixture_path("cgroup"), flags, mode); return fixture_root_directory;
     }
     return open(!strcmp(path, "/proc/self/exe") ? fixture_path("helper/helper") : path, flags, mode);
@@ -172,6 +222,7 @@ int fixture_props_set(const char *name, const char *value) {
 #define ADB_RECOVERY_FENCE_PARENT fixture_path("no_backup")
 #define ADB_RECOVERY_SOCKET fixture_socket
 #define ADB_RECOVERY_DIRECTORY fixture_path("helper")
+#define ADB_RECOVERY_MAIN_SOCKET fixture_main_socket
 static unsigned fixture_lease_ms=600;
 #define ADB_RECOVERY_LEASE_MS fixture_lease_ms
 #define __ANDROID__ 1
@@ -264,6 +315,7 @@ static void prepare(void) {
 static void start(void) {
     prepare();
     owner=fork();if(!owner){
+        if (fixture_group_leader && setpgid(0, 0)) _exit(98);
         int null = open("/dev/null", O_WRONLY);
         if (null < 0 || dup2(null, STDERR_FILENO) < 0) _exit(99);
         if (null != STDERR_FILENO) close(null);
@@ -864,9 +916,11 @@ static void custody_tests(void) {
     CHECK(!mkdir(fixture_path("cgroup"), 0700), "custody fixture creates its root");
     put("cgroup/cgroup.procs", "1\n");
     CHECK(!chmod(fixture_path("cgroup/cgroup.procs"), 0600), "custody fixture root control is private");
-    for (int hierarchy = 1; hierarchy <= 3; hierarchy++) {
-        fixture_custody = hierarchy == 3 ? 5 : hierarchy; fixture_migrated = 0;
-        fixture_magic = hierarchy == 1 ? 0x63677270 : 0x27e0eb;
+    /* Each shape must reach the root of exactly the hierarchy it started outside: 1 cgroup v2,
+     * 2 and 5 memcg, 4 and 7 and 8 cpuacct (/acct), 9 and 10 cgroup v2 under /system and /apps. */
+    static const int moved[] = {1, 2, 5, 4, 7, 8, 9, 10};
+    for (size_t shape = 0; shape < sizeof moved / sizeof *moved; shape++) {
+        fixture_custody = moved[shape]; fixture_migrated = 0; fixture_magic = FIXTURE_MAGIC_REAL;
         pid_t service = fork();
         if (!service) { custody_receipt(); for (;;) pause(); }
         usleep(20000);
@@ -888,16 +942,29 @@ static void custody_tests(void) {
         if (!killed) { kill(service, SIGKILL); waitpid(service, NULL, 0); }
         stop(); clear_custody_receipts();
     }
-    fixture_custody = 1; fixture_migrated = 1; fixture_magic = 0;
-    start(); /* Already independent custody needs no filesystem mutation. */
+    /* Already independent custody needs no filesystem mutation; magic 0 refuses any attempt. The
+     * ThinkSmart View (6) and an Android 17 owner leading its own process group in the root
+     * cgroup (14) are this case: libprocessgroup has no group of theirs to kill. */
+    static const int stationary[] = {6, 14, 15};
+    for (size_t shape = 0; shape < sizeof stationary / sizeof *stationary; shape++) {
+        fixture_custody = stationary[shape]; fixture_migrated = 0; fixture_magic = 0; fixture_group_leader = shape == 1;
+        start();
+        char name[80], reply[160] = ""; snprintf(name, sizeof name, "custody-%ld", (long)owner);
+        CHECK(!strcmp(get(name), "root") && !request("STATUS\n", reply, sizeof reply) && !strncmp(reply, "READY 1 ", 8),
+              "an owner already outside every killable group takes custody where it is");
+        stop(); clear_custody_receipts(); fixture_group_leader = 0;
+    }
+    fixture_custody = 1; fixture_migrated = FIXTURE_ALL; fixture_magic = 0;
+    start();
     CHECK(!kill(owner, 0) && !kill(fixture_guardian, 0), "existing root custody is reused without migration");
     pid_t incumbent = owner;
-    for (int fault = 0; fault < 7; fault++) {
-        fixture_migrated = 0; fixture_magic = fault == 0 ? 0 : 0x63677270;
-        fixture_custody = fault == 4 ? 3 : fault == 5 ? 4 : fault == 6 ? 6 : 1;
+    /* Fault 7: a cpuacct (/acct) move the kernel did not apply is refused like a cgroup v2 one. */
+    for (int fault = 0; fault < 8; fault++) {
+        fixture_migrated = 0; fixture_magic = fault == 0 ? 0 : fault == 7 ? FIXTURE_MAGIC_REAL : 0x63677270;
+        fixture_custody = fault == 4 ? 3 : fault == 5 ? 11 : fault == 6 ? 13 : fault == 7 ? 7 : 1;
         if (fault == 1) put("cgroup/cgroup.procs", "42\n");
         if (fault == 2) put("custody-write-fails", "yes");
-        if (fault == 3) put("custody-no-effect", "yes");
+        if (fault == 3 || fault == 7) put("custody-no-effect", "yes");
         pid_t refused = fork(); if (!refused) _exit(adb_recovery_main());
         int status; waitpid(refused, &status, 0);
         CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 1, "unproved recovery custody refuses startup");
@@ -919,7 +986,7 @@ static void custody_tests(void) {
             kill(refused, SIGKILL); waitpid(refused, NULL, 0);
         }
         put("cgroup/cgroup.procs", "1\n"); unlink(fixture_path("custody-write-fails")); unlink(fixture_path("custody-no-effect"));
-        fixture_migrated = 1; fixture_custody = 1; fixture_magic = 0; start(); incumbent = owner;
+        fixture_migrated = FIXTURE_ALL; fixture_custody = 1; fixture_magic = 0; start(); incumbent = owner;
     }
     stop(); clear_custody_receipts(); fixture_custody = fixture_migrated = 0;
     unlink(fixture_path("cgroup/cgroup.procs")); rmdir(fixture_path("cgroup"));
@@ -933,6 +1000,7 @@ static pid_t launch_logged_lifecycle(void) {
     if (!child) {
         int log = open(fixture_path("lifecycle.err"), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
         if (log < 0 || dup2(log, STDERR_FILENO) < 0) _exit(99);
+        if (fixture_group_leader && setpgid(0, 0)) _exit(98);
         char *arguments[] = {"hapaneld-helper", NULL};
         _exit(lifecycle_fixture_main(1, arguments));
     }
@@ -1090,7 +1158,7 @@ static void retry_reason_follows_test(void) {
 /* The service-domain refusal stays a refusal, and now says which check made it. */
 static void refused_shape_reason_test(void) {
     prepare();
-    fixture_custody = 4; fixture_migrated = 0; fixture_magic = 0x27e0eb;
+    fixture_custody = 11; fixture_migrated = 0; fixture_magic = FIXTURE_MAGIC_REAL;
     pid_t lifecycle = launch_logged_lifecycle();
     CHECK(main_answers("PING\n", "OK", 3000), "a refused cgroup shape still serves the main socket");
     CHECK(main_answers("STATUS\n", "UNAVAILABLE cgroup_unknown_domain", 1000), "STATUS names the unknown service domain");
@@ -1100,7 +1168,126 @@ static void refused_shape_reason_test(void) {
     kill_lifecycle(&lifecycle); clear_custody_receipts();
     fixture_custody = 0; fixture_magic = 0x63677270;
 }
+/* A retried setup launch (--adb-recovery) meets the exact build it would start, already holding
+ * the main socket without custody: it reuses it (0, "serving") instead of exiting 1 at once. */
+static void bootstrap_reuses_unready_test(void) {
+    prepare();
+    int status = -1; pid_t launch = fork(); if (!launch) _exit(adb_recovery_bootstrap());
+    waitpid(launch, &status, 0);
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 2, "a first setup launch with no main helper starts the lifecycle");
+    fixture_custody = 11; fixture_migrated = 0; fixture_magic = FIXTURE_MAGIC_REAL;
+    pid_t lifecycle = launch_logged_lifecycle();
+    CHECK(main_answers("STATUS\n", "UNAVAILABLE cgroup_unknown_domain", 3000), "the first launch serves without custody");
+    for (int attempt = 0; attempt < 2; attempt++) {
+        launch = fork(); if (!launch) _exit(adb_recovery_bootstrap());
+        status = -1; waitpid(launch, &status, 0);
+        CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0, "a retried setup launch reuses the same build serving without custody");
+    }
+    CHECK(waitpid(lifecycle, NULL, WNOHANG) == 0 && main_answers("STATUS\n", "UNAVAILABLE cgroup_unknown_domain", 1000),
+          "the reused helper keeps serving and still says why it is not ready");
+    kill_lifecycle(&lifecycle); clear_custody_receipts();
+    fixture_custody = 0; fixture_magic = 0x63677270;
+}
+/* Writes this fixture to [path], under another build identity when [other]: the same code, as a
+ * different release of it (1.0.9 on an owner's panel when 1.0.10 arrives) identifies itself. */
+static void image_copy(const char *path, int other) {
+    FILE *in = fopen("/proc/self/exe", "rb"); static char image[16 << 20]; size_t size;
+    if (!in || !(size = fread(image, 1, sizeof image, in)) || size == sizeof image) abort();
+    fclose(in);
+    const char *id = HAPANELD_BUILD_ID; size_t length = strlen(id), replaced = 0;
+    for (char *at = image; other && (at = memmem(at, size - (size_t)(at - image), id, length)); at += length, replaced++) memset(at, 'b', length);
+    FILE *out = fopen(path, "wb");
+    if ((other && !replaced) || !out || fwrite(image, 1, size, out) != size || fclose(out) || chmod(path, 0700)) abort();
+}
+/* Publishes [other] or this build as the canonical launch image by rename-over, as an update does. */
+static void publish_image(int other) {
+    char stage[700]; snprintf(stage, sizeof stage, "%s", fixture_path("helper/.stage-image"));
+    image_copy(stage, other);
+    if (rename(stage, fixture_path("helper/helper"))) abort();
+}
+static int custody_lock_held(void) {
+    int fd = open(fixture_path("helper/.lease-owner.lock"), O_RDWR | O_CLOEXEC);
+    int held = fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) && errno == EWOULDBLOCK;
+    if (fd >= 0) close(fd);
+    return held;
+}
+/* A retried setup launch meets a launch of another build (the 1.0.9 one left running). It retires
+ * it only when that launch runs the displaced launch image and holds no custody, including the
+ * moment its supervisor has just taken custody while its worker still answers UNAVAILABLE. */
+static void bootstrap_retires_stale_launch_test(void) {
+    prepare();
+    char installed[700];
+    snprintf(installed, sizeof installed, "%s", fixture_path("installed-helper"));
+    image_copy(installed, 1);
+    if (setenv("HAPANELD_FIXTURE_SOCKET", fixture_socket, 1) || setenv("HAPANELD_FIXTURE_MAIN_SOCKET", fixture_main_socket, 1)) abort();
+    const struct { int launch_image; const char *mode; int retired; const char *message; } cases[] = {
+        {0, "refused", 0, "a setup launch never ends another build's helper outside its launch image"},
+        {1, "ready", 0, "a setup launch never ends another build that holds recovery custody"},
+        {1, "acquiring", 0, "a setup launch never ends another build whose supervisor has taken custody while its worker says UNAVAILABLE"},
+        {1, "refused", 1, "a setup launch retires a stale launch of another build without custody"},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
+        if (cases[i].launch_image) publish_image(1);
+        pid_t incumbent = fork();
+        if (!incumbent) {
+            char *arguments[] = {"helper", "--stale-launch", (char *)cases[i].mode, NULL};
+            extern char **environ; execve(cases[i].launch_image ? fixture_path("helper/helper") : installed, arguments, environ); _exit(98);
+        }
+        CHECK(main_answers("BUILDID\n", "BUILDID bbbb", 3000), "another build's launch serves the main socket");
+        /* The update that brings the retry displaces the image the stale launch runs. */
+        if (cases[i].launch_image) publish_image(0);
+        int acquiring = !strcmp(cases[i].mode, "acquiring");
+        if (acquiring) CHECK(main_answers("STATUS\n", "UNAVAILABLE", 1000) && custody_lock_held(),
+                             "the stale supervisor holds custody while its worker answers UNAVAILABLE");
+        long long began = now_ms();
+        pid_t launch = fork(); if (!launch) _exit(adb_recovery_bootstrap());
+        int status = -1; waitpid(launch, &status, 0);
+        int code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+        int alive = waitpid(incumbent, NULL, WNOHANG) == 0;
+        /* READY is refused on its answer, not after the 6 s custody-lock wait. */
+        if (!strcmp(cases[i].mode, "ready"))
+            CHECK(now_ms() - began < 3000, "a setup launch refuses a build that says READY at once, without waiting on its custody lock");
+        if (cases[i].retired) {
+            int free_socket = connect_owner(); if (free_socket >= 0) close(free_socket);
+            CHECK(code == 2 && !alive && free_socket < 0 && !custody_lock_held(), cases[i].message);
+        } else CHECK(code == 1 && alive && main_answers("BUILDID\n", "BUILDID bbbb", 1000) &&
+                     (!acquiring || custody_lock_held()), cases[i].message);
+        kill_lifecycle(&incumbent); clear_custody_receipts();
+        for (int wait = 0; wait < 200 && custody_lock_held(); wait++) usleep(10000);
+    }
+    unlink(installed); prepare();
+    fixture_custody = 0; fixture_magic = 0x63677270;
+}
+/* A stale launch takes a moment to stop, so a launch that does not wait for it would bind too soon. */
+static void stale_launch_stops_slowly(int signal_number) { (void)signal_number; usleep(300000); _exit(0); }
 int main(int argc,char **argv) {
+    if (argc == 3 && !strcmp(argv[1], "--stale-launch")) {
+        signal(SIGTERM, stale_launch_stops_slowly);
+        const char *directory = getenv("HAPANELD_ADB_FIXTURE"), *name = getenv("HAPANELD_FIXTURE_SOCKET"),
+                   *main_name = getenv("HAPANELD_FIXTURE_MAIN_SOCKET");
+        if (!directory || !name || !main_name) return 90;
+        snprintf(fixture_socket, sizeof fixture_socket, "%s", name);
+        snprintf(fixture_main_socket, sizeof fixture_main_socket, "%s", main_name);
+        snprintf(fixture_app_data, sizeof fixture_app_data, "%s/app-data", directory);
+        snprintf(fixture_app_user_data, sizeof fixture_app_user_data, "%s/app-user-data", directory);
+        fixture_lease_region = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+        if (fixture_lease_region == MAP_FAILED) return 91;
+        int ready = !strcmp(argv[2], "ready");
+        /* "acquiring": the supervisor has just taken custody (the lease-owner lock, which its
+         * guardian inherits) on retry while the worker, which predates the channel, still answers
+         * UNAVAILABLE. The guardian stand-in runs this image and holds the lock. */
+        if (!strcmp(argv[2], "acquiring")) {
+            char lock[700]; snprintf(lock, sizeof lock, "%s/helper/.lease-owner.lock", directory);
+            int fd = open(lock, O_RDWR | O_CREAT | O_NOFOLLOW, 0600);
+            if (fd < 0 || flock(fd, LOCK_EX)) return 92;
+            pid_t guardian = fork();
+            if (guardian < 0) return 93;
+            if (!guardian) { (void)prctl(PR_SET_PDEATHSIG, SIGKILL); for (;;) pause(); }
+        }
+        fixture_custody = ready ? 1 : 11; fixture_migrated = ready ? FIXTURE_ALL : 0; fixture_magic = ready ? 0 : FIXTURE_MAGIC_REAL;
+        char *arguments[] = {"hapaneld-helper", NULL};
+        return lifecycle_fixture_main(1, arguments);
+    }
     if (argc == 3 && !strcmp(argv[1], "--drain-exec")) {
         pid_t prior = (pid_t)strtol(argv[2], NULL, 10);
         int directory = open(ADB_RECOVERY_DIRECTORY, O_RDONLY | O_DIRECTORY);
@@ -1140,19 +1327,28 @@ int main(int argc,char **argv) {
         /* Serve as an owner already in the root cgroup, as after a panel's migration, so the
          * JVM composition test does not depend on the host's cgroup layout (a systemd CI host
          * runs jobs in a service cgroup that the Android custody check rightly refuses). */
-        fixture_custody = 1; fixture_migrated = 1; fixture_magic = 0;
-        /* HAPANELD_SERVE_CUSTODY picks the starting cgroup shape: "magisk" is a su child of
-         * Magisk's daemon (per-app memcg parent), "service_domain" a cpuacct service domain
-         * the custody check refuses. Both start unmigrated, as an in-app install does. */
+        fixture_custody = 1; fixture_migrated = FIXTURE_ALL; fixture_magic = 0;
+        /* HAPANELD_SERVE_CUSTODY picks the starting cgroup shape, unmigrated as an in-app
+         * install or a setup launch starts it: "magisk" a su child of Magisk's daemon (per-app
+         * memcg parent); the owners' panels "thinksmart" (cpuacct only), "android11" (adbd's
+         * cpuacct group), "android17" (adbd's /system group) and "android17_root" (root cgroup,
+         * own process group); "service_domain" a service domain the custody check refuses. */
+        static const struct { const char *name; int shape, leader; } shapes[] = {
+            {"magisk", 5, 0}, {"thinksmart", 6, 0}, {"android11", 8, 0}, {"android17", 9, 0},
+            {"android17_root", 14, 1}, {"service_domain", 11, 0},
+        };
         const char *shape = getenv("HAPANELD_SERVE_CUSTODY");
         int refused = shape && !strcmp(shape, "service_domain");
-        if (shape && !strcmp(shape, "magisk")) {
+        if (shape && *shape) {
+            size_t i = 0;
+            while (i < sizeof shapes / sizeof *shapes && strcmp(shapes[i].name, shape)) i++;
+            if (i == sizeof shapes / sizeof *shapes) abort();
             if (mkdir(fixture_path("cgroup"), 0700)) abort();
             put("cgroup/cgroup.procs", "1\n");
             if (chmod(fixture_path("cgroup/cgroup.procs"), 0600)) abort();
-            fixture_custody = 5; fixture_migrated = 0; fixture_magic = 0x27e0eb;
-        } else if (refused) { fixture_custody = 4; fixture_migrated = 0; fixture_magic = 0x27e0eb; }
-        else if (shape && *shape) abort();
+            fixture_custody = shapes[i].shape; fixture_group_leader = shapes[i].leader;
+            fixture_migrated = 0; fixture_magic = FIXTURE_MAGIC_REAL;
+        }
         pid_t refused_lifecycle = -1;
         if (refused) {
             prepare(); refused_lifecycle = launch_logged_lifecycle();
@@ -1168,13 +1364,13 @@ int main(int argc,char **argv) {
     }
     if (getenv("HAPANELD_RETRY_ONLY")) {
         retry_refused_incumbent_test(); retry_same_build_owner_test(); retry_custody_lock_test();
-        retry_reason_follows_test(); refused_shape_reason_test();
+        retry_reason_follows_test(); refused_shape_reason_test(); bootstrap_reuses_unready_test(); bootstrap_retires_stale_launch_test();
         char command[700]; snprintf(command, sizeof command, "rm -rf -- '%s'", directory); if (system(command)) failures++;
         if (!failures) puts("adb recovery retry contracts passed");
         return failures ? 1 : 0;
     }
     retry_refused_incumbent_test(); retry_same_build_owner_test(); retry_custody_lock_test();
-    retry_reason_follows_test(); refused_shape_reason_test();
+    retry_reason_follows_test(); refused_shape_reason_test(); bootstrap_reuses_unready_test(); bootstrap_retires_stale_launch_test();
     ipc_peer_test(); occupied_main_test(); main_worker_loss_test(); guardian_drain_exec_test(); successor_guardian_test();
     custody_tests(); steady_beat_tests(); heartbeat_tests(); passive_renewal_tests();
     reopen_diagnostic_tests(); absent_data_test(); managed_absent_trigger_test();
