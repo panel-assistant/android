@@ -768,16 +768,19 @@ static int ash_reset_link(ezsp_link_t *link) {
 }
 
 // Send one EZSP command over ASH DATA and wait for its matching response.
-// For EZSP_CMD_CALLBACK, returns 1 if a callback was serviced, 0 on noCallbacks, -1 on error.
+// Returns >=0 on success (response length, or 1/0 for EZSP_CMD_CALLBACK),
+// EZSP_TX_TIMEOUT (-1) on silent timeout/stop, or EZSP_TX_FATAL (-2) on confirmed ASH/UART failure.
+enum { EZSP_TX_FATAL = -2, EZSP_TX_TIMEOUT = -1 };
+
 static ssize_t ezsp_transact(ezsp_link_t *link, uint16_t cmd_id,
                              const uint8_t *req_params, size_t req_len,
                              uint8_t *resp_params, size_t resp_cap) {
     // Hard guard: ezspLaunchStandaloneBootloader (0x008F) is never permitted in zero-flash mode.
-    if (cmd_id == 0x008Fu) return -1;
+    if (cmd_id == 0x008Fu) return EZSP_TX_FATAL;
 
     uint8_t ezsp_pkt[ASH_MAX_RAW];
     size_t hdr_len = link->use_legacy_header ? 3u : 5u;
-    if (hdr_len + req_len > ASH_MAX_RAW - 4u) return -1;
+    if (hdr_len + req_len > ASH_MAX_RAW - 4u) return EZSP_TX_FATAL;
 
     uint8_t seq = link->ezsp_seq++;
     ezsp_pkt[0] = seq;
@@ -802,16 +805,16 @@ static ssize_t ezsp_transact(ezsp_link_t *link, uint16_t cmd_id,
         data_frame[0] = ctrl;
         memcpy(data_frame + 1u, ezsp_pkt, ezsp_len);
         ash_randomize(data_frame + 1u, ezsp_len);
-        if (ash_send_raw(link, data_frame, 1u + ezsp_len, 0) != 0) return -1;
+        if (ash_send_raw(link, data_frame, 1u + ezsp_len, 0) != 0) return EZSP_TX_FATAL;
 
         uint64_t deadline = monotonic_ms() + cfg_cmd_timeout_ms;
         int acked = 0;
         for (;;) {
             ssize_t n = ash_read_frame(link, rx_frame, sizeof rx_frame, deadline, link->wake_fd >= 0);
-            if (n < 0) return -1;
+            if (n < 0) return EZSP_TX_FATAL;
             if (n == 0) {
-                if (link->wake_fd >= 0 && ezsp_should_stop()) return -1;
-                if (acked) { link->errors++; return -1; }
+                if (link->wake_fd >= 0 && ezsp_should_stop()) return EZSP_TX_TIMEOUT;
+                if (acked) { link->errors++; return EZSP_TX_TIMEOUT; }
                 break; // unacked timeout -> retry DATA frame
             }
             size_t rlen = 0;
@@ -820,12 +823,12 @@ static ssize_t ezsp_transact(ezsp_link_t *link, uint16_t cmd_id,
             if (res == ASH_RX_RESPONSE) return (ssize_t)rlen;
             if (res == ASH_RX_CALLBACK_DONE) return 1;
             if (res == ASH_RX_NO_CALLBACKS) return 0;
-            if (res == ASH_RX_ERROR) return -1;
+            if (res == ASH_RX_ERROR) return EZSP_TX_FATAL;
             if (res == ASH_RX_NAK) break; // retransmit
         }
     }
     link->errors++;
-    return -1;
+    return EZSP_TX_TIMEOUT;
 }
 
 static int ezsp_drain_callbacks(ezsp_link_t *link) {
@@ -1237,14 +1240,14 @@ static void *ezsp_worker_main(void *raw_arg) {
             continue;
         }
 
-        // Keepalive tick: send EZSP NOP and drain any pending callbacks.
-        if (ezsp_transact(&link, EZSP_CMD_NOP, NULL, 0u, resp, sizeof resp) >= 0) {
+        // Keepalive tick: send EZSP NOP. Confirmed ASH ERROR or UART I/O loss exits immediately
+        // through the terminal close-and-clear path; silent NOP timeouts tolerate up to 3 misses.
+        ssize_t ka = ezsp_transact(&link, EZSP_CMD_NOP, NULL, 0u, resp, sizeof resp);
+        if (ka >= 0) {
             keepalive_failures = 0;
-        } else {
-            if (++keepalive_failures >= 3u) {
-                ezsp_mark_radio_unresponsive(&snap);
-                break;
-            }
+        } else if (ka == EZSP_TX_FATAL || ++keepalive_failures >= 3u) {
+            ezsp_mark_radio_unresponsive(&snap);
+            break;
         }
     }
 

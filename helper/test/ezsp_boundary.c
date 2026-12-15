@@ -133,6 +133,7 @@ typedef struct {
     _Atomic int inject_ash_error_on_leave;
     _Atomic int inject_ash_error_on_scan;
     _Atomic int inject_ash_error_on_join;
+    _Atomic int inject_ash_error_on_nop;
 
     // Recorded host observations (cross-thread atomic):
     _Atomic int saw_rst;
@@ -146,6 +147,7 @@ typedef struct {
     _Atomic uint8_t join_channel_seen;
     _Atomic int saw_leave;
     _Atomic int saw_nop;
+    _Atomic int saw_data_after_error;
     _Atomic int saw_callback_cmd;
     _Atomic int saw_bootloader_cmd;
 } mock_ncp_t;
@@ -246,6 +248,7 @@ static void *mock_ncp_thread(void *arg) {
     uint16_t cur_node = m->node_id;
     uint8_t async_seq = 100u;
     int queued_down_cb = 0;
+    int sent_ash_error = 0;
     saved_tx_t last_tx = { .valid = 0 };
 
     while (!atomic_load(&m->stop)) {
@@ -301,6 +304,7 @@ static void *mock_ncp_thread(void *arg) {
                 continue;
             }
             if ((ctrl & 0x80u) != 0x00u) continue; // ignore host ACK
+            if (sent_ash_error) atomic_fetch_add(&m->saw_data_after_error, 1);
 
             int nak_expected = 1;
             if (atomic_compare_exchange_strong(&m->inject_nak_once, &nak_expected, 0)) {
@@ -354,7 +358,12 @@ static void *mock_ncp_thread(void *arg) {
                 if (desired == 4u && m->protocol_version >= 8u) negotiated_legacy = 0;
             } else if (cid == 0x0005u) {
                 atomic_fetch_add(&m->saw_nop, 1);
-                if (!atomic_load(&m->drop_nops)) {
+                int err_nop_exp = 1;
+                if (atomic_compare_exchange_strong(&m->inject_ash_error_on_nop, &err_nop_exp, 0)) {
+                    uint8_t err[3] = { 0xC2u, 0x02u, 0x0Bu };
+                    sent_ash_error = 1;
+                    mock_send_ash(m, err, sizeof err, 0);
+                } else if (!atomic_load(&m->drop_nops)) {
                     uint8_t fc = 0x80u;
                     int cb_exp = 1;
                     if (atomic_compare_exchange_strong(&m->queue_callback_on_nop, &cb_exp, 0)) {
@@ -933,6 +942,30 @@ static void test_async_wait_ash_error_releases_uart(void) {
     CHECK(verify_uart_free(err_join.slave_path), "ASH ERROR during join releases UART before EZSPSTOP");
     command("EZSPSTOP", out, sizeof out);
     mock_ncp_stop(&err_join);
+
+    // 4. Single confirmed ASH ERROR during idle keepalive NOP must exit immediately (not wait for
+    // 3 misses), clear all stale network fields, and release UART before EZSPSTOP.
+    mock_ncp_t err_nop = {
+        .protocol_version = 14u, .stack_version = 0x8020u,
+        .epan = { 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88 },
+        .initially_joined = 1, .pan_id = 0x4444u, .channel = 15u, .node_id = 0x2222u,
+        .inject_ash_error_on_nop = 1,
+    };
+    CHECK(mock_ncp_start(&err_nop) == 0, "ASH-error-on-nop PTY starts");
+    ezsp_test_set_uart_path(err_nop.slave_path);
+    command("EZSPSTART 115200_XON", out, sizeof out);
+    CHECK(strstr(out, "EZSPSTART state=running ") != NULL &&
+          strstr(out, "pan=0x4444") != NULL, "keepalive-error worker starts joined");
+    wait_status_contains("state=radio_unresponsive", 400, out, sizeof out);
+    check_diag(strstr(out, "state=radio_unresponsive ") != NULL &&
+               strstr(out, "joined=unknown role=none pan=- epan=- channel=0 node=-") != NULL &&
+               atomic_load(&err_nop.saw_nop) == 1 &&
+               atomic_load(&err_nop.saw_data_after_error) == 0,
+               "ASH ERROR during keepalive NOP exits worker on first error with cleared network fields", out);
+    CHECK(verify_uart_free(err_nop.slave_path),
+          "ASH ERROR during keepalive NOP releases UART before EZSPSTOP");
+    command("EZSPSTOP", out, sizeof out);
+    mock_ncp_stop(&err_nop);
 }
 
 int main(void) {
