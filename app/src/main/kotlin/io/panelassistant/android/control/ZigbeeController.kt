@@ -139,7 +139,9 @@ class ZigbeeController(
             ZigbeeGatewayLayout.MANAGED -> root.run("sh $dir/run_guard_process.sh")
             ZigbeeGatewayLayout.VENDOR_NATIVE -> root.run("nohup sh $dir/guard_process.sh >/dev/null 2>&1 &")
             // run.sh sleeps while it starts the broker and gateway; wait for it once before role control.
-            ZigbeeGatewayLayout.VENDOR_4X -> root.runSingleAttempt("sh $dir/run.sh >/dev/null 2>&1", 12_000L)
+            // Its console output is the only record of what the radio does; keep it, appended so it can be cut.
+            ZigbeeGatewayLayout.VENDOR_4X ->
+                root.runSingleAttempt("f=$GATEWAY_OUTPUT; : > \$f; sh $dir/run.sh >> \$f 2>&1", 12_000L)
             ZigbeeGatewayLayout.UNKNOWN -> false
         }
         if (!ok) {
@@ -175,8 +177,9 @@ class ZigbeeController(
         // Whether the gateway had started: its retained availability on the broker run.sh restarts.
         val ready = root.runOutputIsolatedBounded(retainedRead(dir, TOPIC_AVAILABILITY), READ_MAX_BYTES, READ_TIMEOUT_MS)
             ?.contains(AVAILABILITY_ONLINE)
-        val offset = root.runOutputIsolatedBounded("wc -c < $GATEWAY_LOG; true", READ_MAX_BYTES, READ_TIMEOUT_MS)
-            ?.trim()?.toLongOrNull()
+        val offsets = root.runOutputIsolatedBounded(OFFSETS, READ_MAX_BYTES, READ_TIMEOUT_MS)?.lines()
+        val offset = offsets?.getOrNull(0)?.trim()?.toLongOrNull()
+        val outputOffset = offsets?.getOrNull(1)?.trim()?.toLongOrNull()
         // Both reads block; an OFF, a stop or a newer runtime during them still cancels the search.
         if (!stillWanted()) {
             Log.i(TAG, "zigbee join: cancelled before the search (router off or app stopping)")
@@ -197,7 +200,7 @@ class ZigbeeController(
             ready,
         )
         if (!record(generation, attempt)) return true
-        if (offset != null) observeLater(Runnable { observe(attempt, generation, offset, stillWanted) })
+        if (offset != null) observeLater(Runnable { observe(attempt, generation, offset, outputOffset, stillWanted) })
         return true
     }
 
@@ -206,7 +209,13 @@ class ZigbeeController(
      * a joined network until the gateway's countdown ends. The gateway announces no end to a search, so a
      * countdown that runs out without a network is the search ending. An OFF or an app stop ends the look.
      */
-    private fun observe(attempt: ZigbeeJoinAttempt, generation: Long, offset: Long, stillWanted: () -> Boolean) {
+    private fun observe(
+        attempt: ZigbeeJoinAttempt,
+        generation: Long,
+        offset: Long,
+        outputOffset: Long?,
+        stillWanted: () -> Boolean,
+    ) {
         // A newer Request join replaces this one's record; this look then ends without writing.
         val start = clock.nowMs()
         var reading = ZigbeeJoinLog.Reading(false, null, null, null)
@@ -247,10 +256,26 @@ class ZigbeeController(
             else -> ZigbeeJoinOutcome.NOT_RECEIVED
         }
         val received = if (anyRead) reading.received || reading.pairing != null else null
-        val closed = attempt.copy(outcome = outcome, received = received, countdown = reading.countdown, network = reading.network)
+        val radio = radioDuring(outputOffset)
+        val closed = attempt.copy(
+            outcome = outcome, received = received, countdown = reading.countdown, network = reading.network,
+            radio = radio?.radio,
+        )
         if (!record(generation, closed)) return
+        radio?.lines?.forEach { Log.i(TAG, "zigbee join: gateway output: $it") }
         Log.i(TAG, "zigbee join: ${outcome.wireValue} after ${clock.nowMs() - start}ms " +
-            "received=${received ?: "unknown"} countdown=${reading.countdown ?: "-"} network=${reading.network ?: "-"}")
+            "received=${received ?: "unknown"} countdown=${reading.countdown ?: "-"} network=${reading.network ?: "-"} " +
+            "radio=${radio?.radio?.wireValue ?: "-"}")
+    }
+
+    /**
+     * What the radio did since the search was sent, from the gateway's console output; null when it could not
+     * be read. No output file at the send (the gateway was started without it) is [ZigbeeJoinRadio.NOT_CAPTURED].
+     */
+    private fun radioDuring(outputOffset: Long?): ZigbeeGatewayOutput.Reading? {
+        val text = if (outputOffset == null) "#none"
+        else root.runOutputIsolatedBounded(outputSince(outputOffset), LOG_MAX_BYTES, READ_TIMEOUT_MS) ?: return null
+        return ZigbeeGatewayOutput.read(text)
     }
 
     /**
@@ -348,6 +373,16 @@ class ZigbeeController(
         "f=$log; [ -r \$f ] || exit 1; if [ \$(wc -c < \$f) -lt $offset ]; then cat \$f; else tail -c +${offset + 1} \$f; fi | " +
             "grep -E 'mqtt_(sub|pub) : topic: zigbee/system/(pair|pairing|paired|pair-information),' | tail -n 40; true"
 
+    /**
+     * The gateway's start-up lines that show a radio that never answered, then its radio lines since [offset]
+     * (all of them when the output was cut meanwhile); `#none` when there is no output file.
+     */
+    internal fun outputSince(offset: Long, output: String = GATEWAY_OUTPUT): String =
+        "f=$output; [ -r \$f ] || { echo '#none'; exit 0; }; echo '#start'; " +
+            "grep -m 3 -F '${ZigbeeGatewayOutput.DEAD}' \$f; echo '#window'; " +
+            "if [ \$(wc -c < \$f) -lt $offset ]; then cat \$f; else tail -c +${offset + 1} \$f; fi | " +
+            "grep -E '${ZigbeeGatewayOutput.RADIO_LINES}' | tail -n 30; true"
+
     companion object {
         private val ABSENT_OBSERVATION = ZigbeeObservation(
             probeSucceeded = true,
@@ -368,6 +403,15 @@ class ZigbeeController(
         private const val TAG = "ha-paneld/zigbee"
         /** The 4.x gateway's own log (its retained `log/information` names this path). */
         internal const val GATEWAY_LOG = "/data/vendor/siliconlabs_host/zgateway.log"
+        /**
+         * The 4.x gateway's console output, kept from the start this app makes. A joined 2.8.0 gateway wrote
+         * 14 KB in its first 30 minutes (2026-12-15); a search cuts it back once it passes 1 MiB.
+         */
+        internal const val GATEWAY_OUTPUT = "/data/local/tmp/hapaneld-zgateway-output.txt"
+        private const val OUTPUT_MAX_BYTES = 1_048_576L
+        /** The log's size, then the output's (cut first when too large), or `-` for an output that does not exist. */
+        private const val OFFSETS = "wc -c < $GATEWAY_LOG || echo -; f=$GATEWAY_OUTPUT; if [ -f \$f ]; then " +
+            "[ \$(wc -c < \$f) -gt $OUTPUT_MAX_BYTES ] && : > \$f; wc -c < \$f; else echo -; fi; true"
         /** A started gateway answered in the same second; a starting one answers when it starts, which took
          *  5 to 9 s after zgateway's launch on working radios (19 starts on two 2.8.0 gateways). */
         internal const val REPLY_WAIT_MS = 15_000L
