@@ -1073,7 +1073,70 @@ static void bootstrap_reuses_unready_test(void) {
     kill_lifecycle(&lifecycle); clear_custody_receipts();
     fixture_custody = 0; fixture_magic = 0x63677270;
 }
+/* Writes this fixture to [path] under another build identity: the same code, as a different
+ * release of it (1.0.9 on an owner's panel when 1.0.10 arrives) identifies itself. */
+static void other_build_copy(const char *path) {
+    FILE *in = fopen("/proc/self/exe", "rb"); static char image[16 << 20]; size_t size;
+    if (!in || !(size = fread(image, 1, sizeof image, in)) || size == sizeof image) abort();
+    fclose(in);
+    const char *id = HAPANELD_BUILD_ID; size_t length = strlen(id), replaced = 0;
+    for (char *at = image; (at = memmem(at, size - (size_t)(at - image), id, length)); at += length, replaced++) memset(at, 'b', length);
+    FILE *out = fopen(path, "wb");
+    if (!replaced || !out || fwrite(image, 1, size, out) != size || fclose(out) || chmod(path, 0700)) abort();
+}
+/* A retried setup launch meets a launch of another build (the 1.0.9 one left running). It retires
+ * it only when that launch holds no custody and runs from the launch directory. */
+static void bootstrap_retires_stale_launch_test(void) {
+    prepare();
+    char stale[700], installed[700];
+    snprintf(stale, sizeof stale, "%s", fixture_path("helper/stale-helper"));
+    snprintf(installed, sizeof installed, "%s", fixture_path("installed-helper"));
+    other_build_copy(stale); other_build_copy(installed);
+    if (setenv("HAPANELD_FIXTURE_SOCKET", fixture_socket, 1) || setenv("HAPANELD_FIXTURE_MAIN_SOCKET", fixture_main_socket, 1)) abort();
+    const struct { const char *path, *mode; int retired; const char *message; } cases[] = {
+        {installed, "refused", 0, "a setup launch never ends another build's helper outside its launch directory"},
+        {stale, "ready", 0, "a setup launch never ends another build that holds recovery custody"},
+        {stale, "refused", 1, "a setup launch retires a stale launch of another build without custody"},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
+        pid_t incumbent = fork();
+        if (!incumbent) {
+            char *arguments[] = {"helper", "--stale-launch", (char *)cases[i].mode, NULL};
+            extern char **environ; execve(cases[i].path, arguments, environ); _exit(98);
+        }
+        CHECK(main_answers("BUILDID\n", "BUILDID bbbb", 3000), "another build's launch serves the main socket");
+        pid_t launch = fork(); if (!launch) _exit(adb_recovery_bootstrap());
+        int status = -1; waitpid(launch, &status, 0);
+        int code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+        int alive = waitpid(incumbent, NULL, WNOHANG) == 0;
+        if (cases[i].retired) {
+            int free_socket = connect_owner(); if (free_socket >= 0) close(free_socket);
+            CHECK(code == 2 && !alive && free_socket < 0, cases[i].message);
+        } else CHECK(code == 1 && alive && main_answers("BUILDID\n", "BUILDID bbbb", 1000), cases[i].message);
+        kill_lifecycle(&incumbent); clear_custody_receipts();
+    }
+    unlink(stale); unlink(installed);
+    fixture_custody = 0; fixture_magic = 0x63677270;
+}
+/* A stale launch takes a moment to stop, so a launch that does not wait for it would bind too soon. */
+static void stale_launch_stops_slowly(int signal_number) { (void)signal_number; usleep(300000); _exit(0); }
 int main(int argc,char **argv) {
+    if (argc == 3 && !strcmp(argv[1], "--stale-launch")) {
+        signal(SIGTERM, stale_launch_stops_slowly);
+        const char *directory = getenv("HAPANELD_ADB_FIXTURE"), *name = getenv("HAPANELD_FIXTURE_SOCKET"),
+                   *main_name = getenv("HAPANELD_FIXTURE_MAIN_SOCKET");
+        if (!directory || !name || !main_name) return 90;
+        snprintf(fixture_socket, sizeof fixture_socket, "%s", name);
+        snprintf(fixture_main_socket, sizeof fixture_main_socket, "%s", main_name);
+        snprintf(fixture_app_data, sizeof fixture_app_data, "%s/app-data", directory);
+        snprintf(fixture_app_user_data, sizeof fixture_app_user_data, "%s/app-user-data", directory);
+        fixture_lease_region = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+        if (fixture_lease_region == MAP_FAILED) return 91;
+        int ready = !strcmp(argv[2], "ready");
+        fixture_custody = ready ? 1 : 11; fixture_migrated = ready ? FIXTURE_ALL : 0; fixture_magic = ready ? 0 : FIXTURE_MAGIC_REAL;
+        char *arguments[] = {"hapaneld-helper", NULL};
+        return lifecycle_fixture_main(1, arguments);
+    }
     if (argc == 3 && !strcmp(argv[1], "--drain-exec")) {
         pid_t prior = (pid_t)strtol(argv[2], NULL, 10);
         int directory = open(ADB_RECOVERY_DIRECTORY, O_RDONLY | O_DIRECTORY);
@@ -1171,13 +1234,13 @@ int main(int argc,char **argv) {
     }
     if (getenv("HAPANELD_RETRY_ONLY")) {
         retry_refused_incumbent_test(); retry_same_build_owner_test(); retry_custody_lock_test();
-        retry_reason_follows_test(); refused_shape_reason_test(); bootstrap_reuses_unready_test();
+        retry_reason_follows_test(); refused_shape_reason_test(); bootstrap_reuses_unready_test(); bootstrap_retires_stale_launch_test();
         char command[700]; snprintf(command, sizeof command, "rm -rf -- '%s'", directory); if (system(command)) failures++;
         if (!failures) puts("adb recovery retry contracts passed");
         return failures ? 1 : 0;
     }
     retry_refused_incumbent_test(); retry_same_build_owner_test(); retry_custody_lock_test();
-    retry_reason_follows_test(); refused_shape_reason_test(); bootstrap_reuses_unready_test();
+    retry_reason_follows_test(); refused_shape_reason_test(); bootstrap_reuses_unready_test(); bootstrap_retires_stale_launch_test();
     ipc_peer_test(); occupied_main_test(); main_worker_loss_test(); guardian_drain_exec_test(); successor_guardian_test();
     custody_tests(); heartbeat_tests(); reopen_diagnostic_tests(); absent_data_test(); managed_absent_trigger_test();
     start();unauthorized_test();combined_frame_test();shell_tests();malformed_request_tests();worker_death_test();stop();start();arm();
