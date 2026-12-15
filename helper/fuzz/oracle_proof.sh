@@ -5,6 +5,7 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HELPER="$(cd "$HERE/.." && pwd)"
+INSTALL_PINS=app/src/main/java/io/panelassistant/android/util/InstallPins.java
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/hapaneld-oracle-proof.XXXXXXXX")"
 trap 'rm -rf -- "$WORK"' EXIT
 
@@ -33,9 +34,13 @@ run_corpus() { # target helper-dir out-dir log
 failed=0
 for entry in "${MUTATIONS[@]}"; do
     IFS='~' read -r -d '' name target rule file original broken < <(printf '%s\0' "$entry") || true
-    copy="$WORK/$name"
+    copy="$WORK/$name/helper"
     mkdir -p "$copy"
     (cd "$HELPER" && tar --exclude=./build --exclude=./fuzz/build -cf - .) | tar -C "$copy" -xf -
+    # Core targets embed the verifier, whose build reads the production pins beside helper/.
+    if [[ "$target" != cdprelay ]]; then
+        install -D "$HELPER/../$INSTALL_PINS" "$WORK/$name/$INSTALL_PINS"
+    fi
     python3 - "$copy/$file" "$original" "$broken" <<'PY'
 import sys
 path, original, broken = sys.argv[1:]
