@@ -207,6 +207,17 @@ for (const engine of ['Chromium', 'WebKit']) {
     assert.match(shown, / · the gateway is searching for a network \(180 s\)$/);
   });
 
+  browserTest(`Install says what the Zigbee radio did during the last join (${engine})`, async (t) => {
+    const projection = await realCatalogueProjection('en', ['shell.', 'install.']);
+    const html = '<div id="radiocard" style="display:none"><table><tr><td id="radio-status"></td></tr>' +
+      '<tr><td id="radio-health"></td></tr><tr id="radio-join-row" style="display:none"><td id="radio-join"></td></tr></table></div>';
+    const ended = { requested_at_ms: 1797175016000, outcome: 'search_ended', gateway_ready: true, received: true, countdown: 180, network: null, radio: 'not_answering' };
+    const { page } = await rig(t, { engine, projection, html, radio: { present: true, status: 'starting', state: 'starting', last_join: ended } });
+    await page.waitForFunction(() => document.getElementById('radio-join-row').style.display === '');
+    const shown = await page.locator('#radio-join').textContent();
+    assert.match(shown, / · search ended without joining · the Zigbee radio did not answer the gateway$/);
+  });
+
   browserTest(`Install keeps following an open Zigbee join after a failed read (${engine})`, async (t) => {
     const projection = await realCatalogueProjection('en', ['shell.', 'install.']);
     const html = '<div id="radiocard" style="display:none"><table><tr><td id="radio-status"></td></tr>' +
@@ -234,6 +245,30 @@ for (const engine of ['Chromium', 'WebKit']) {
     await page.waitForFunction(() => / · search ended without joining$/.test(document.getElementById('radio-join').textContent),
       null, { timeout: 20000 });
     assert.ok(reads >= 3, `reads=${reads}`);
+  });
+
+  browserTest(`Install follows a Zigbee join to what the radio did when the gateway log is unreadable (${engine})`, async (t) => {
+    const projection = await realCatalogueProjection('en', ['shell.', 'install.']);
+    const html = '<div id="radiocard" style="display:none"><table><tr><td id="radio-status"></td></tr>' +
+      '<tr><td id="radio-health"></td></tr><tr id="radio-join-row" style="display:none"><td id="radio-join"></td></tr></table></div>';
+    const join = { requested_at_ms: 1797175016000, gateway_ready: null, received: null, countdown: null, network: null };
+    let reads = 0;
+    const { page } = await rig(t, {
+      engine, projection, html,
+      route(request, response, url) {
+        if (url.pathname !== '/api/v1/radio') return false;
+        reads += 1;
+        // The panel publishes the join open until the radio's lines are read, then closes it with them.
+        const last = reads === 1 ? { ...join, outcome: 'waiting' } : { ...join, outcome: 'unobserved', radio: 'not_answering' };
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ present: true, status: 'starting', state: 'starting', last_join: last }));
+        return true;
+      },
+    });
+    await page.waitForFunction(() => document.getElementById('radio-join-row').style.display === '');
+    await page.waitForFunction(() => / · the Zigbee radio did not answer the gateway$/.test(document.getElementById('radio-join').textContent),
+      null, { timeout: 20000 });
+    assert.equal(reads, 2);
   });
 
   browserTest(`Install hides the join row before any Zigbee join request (${engine})`, async (t) => {

@@ -111,7 +111,7 @@ internal class ZigbeeJoinRequestTest : PanelRuntimeRig() {
         })
         val root = object : io.panelassistant.android.platform.RootShell by fake {
             override fun runOutputIsolatedBounded(cmd: String, maxBytes: Long, timeoutMs: Long): String? = when {
-                cmd.startsWith("wc -c") -> "100"
+                cmd.startsWith("{ wc -c") -> "100"
                 "tail -c" in cmd -> {
                     readEntered.countDown()
                     releaseRead.await(20, TimeUnit.SECONDS)

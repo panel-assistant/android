@@ -24134,6 +24134,78 @@
       "softMaxChars": 58,
       "hardMaxChars": 116
     },
+    "install.radio_join_radio.not_answering": {
+      "text": "the Zigbee radio did not answer the gateway",
+      "sourceHash": "4b846b71d19f9ed4392fc9c0b34f49917b60c07a4565ae67417b6dddb99d4b68",
+      "surface": "install",
+      "context": "What the Zigbee radio itself did during the last Request join, from the gateway's own output; shown after the join outcome on the Install page.",
+      "risk": "setup",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 80,
+      "hardMaxChars": 160
+    },
+    "install.radio_join_radio.not_captured": {
+      "text": "radio output not kept: turn the Zigbee router off and on, then try again",
+      "sourceHash": "797a6bdeeb0f7334545e536168efdb7fa6d344e53518d1a0ec451825ccee71de",
+      "surface": "install",
+      "context": "What the Zigbee radio itself did during the last Request join, from the gateway's own output; shown after the join outcome on the Install page.",
+      "risk": "setup",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 80,
+      "hardMaxChars": 160
+    },
+    "install.radio_join_radio.on_a_network": {
+      "text": "the radio is still on a network, so it did not search",
+      "sourceHash": "bd9d36d288b1998ca2f8cccaaaa746845fbcc7c7dedd261fc9c61375701ecdb4",
+      "surface": "install",
+      "context": "What the Zigbee radio itself did during the last Request join, from the gateway's own output; shown after the join outcome on the Install page.",
+      "risk": "setup",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 80,
+      "hardMaxChars": 160
+    },
+    "install.radio_join_radio.quiet": {
+      "text": "the radio reported nothing during the search",
+      "sourceHash": "2024ac7964dcb2d67b2ab8d3a33737b451792ef1295a1988fe7f57e16de6e702",
+      "surface": "install",
+      "context": "What the Zigbee radio itself did during the last Request join, from the gateway's own output; shown after the join outcome on the Install page.",
+      "risk": "setup",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 80,
+      "hardMaxChars": 160
+    },
+    "install.radio_join_radio.refused": {
+      "text": "the radio did not start the search",
+      "sourceHash": "18df324e047b8323197e7394ba1196f4d8b90930d151f926bbf702c86ed3e979",
+      "surface": "install",
+      "context": "What the Zigbee radio itself did during the last Request join, from the gateway's own output; shown after the join outcome on the Install page.",
+      "risk": "setup",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 80,
+      "hardMaxChars": 160
+    },
+    "install.radio_join_radio.scanned": {
+      "text": "the radio scanned for networks",
+      "sourceHash": "eb9f8a367091613f23806e57846c74f8ae1655d202db0586848512eab597475e",
+      "surface": "install",
+      "context": "What the Zigbee radio itself did during the last Request join, from the gateway's own output; shown after the join outcome on the Install page.",
+      "risk": "setup",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 80,
+      "hardMaxChars": 160
+    },
     "install.radio_state.contained": {
       "text": "contained",
       "sourceHash": "8a935a27dcc2a56a25459a31cdeb129213c65465ec2391afef3d5f9e763d3a25",
