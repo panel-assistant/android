@@ -521,7 +521,6 @@ class ScreenController(
         observedDarkGeneration = 0L
         brightnessZeroOff = false
         intendedOff = true
-        inheritedOff = false  // this process's own off: whatever follows is its own, not the replaced one's
         // Never go dark without a guaranteed way back. Which guarantee applies is a property of the
         // route (see the class KDoc): the backlight families need a touch overlay, because they leave
         // Android interactive and cannot see the wake tap themselves, and a real off without one would

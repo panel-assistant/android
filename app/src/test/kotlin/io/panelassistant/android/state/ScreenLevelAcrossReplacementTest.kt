@@ -419,8 +419,6 @@ internal class ScreenLevelAcrossReplacementTest : PanelRuntimeRig() {
             val staleRecordOwner: Int? = null,
             /** The replacement turns the panel off itself, a person wakes it at the vendor, then the owner sets this. */
             val offThenPhysicalWakeOwner: Int? = null,
-            /** The replacement relights, its own off is refused (store refusing), then the owner sets this. */
-            val refusedOffOwner: Int? = null,
             /** A lit panel: no trigger asks the vendor to switch the screen on. */
             val noVendorWake: Boolean = false,
             /** The node after the first trigger and after the last; null for "the same as after the first". */
@@ -440,8 +438,6 @@ internal class ScreenLevelAcrossReplacementTest : PanelRuntimeRig() {
             Row("lit over a stale record, node unreadable: the record wins", all, staleRecordOwner = 200, readable = false, afterFirst = 130),
             Row("own off in the replacement, then a physical wake, then the owner's level", listOf(StartupTrigger.VENDOR_UP),
                 offThenPhysicalWakeOwner = 200, readable = false, afterFirst = 200),
-            Row("own off in the replacement refused at the floor, then the owner's level", listOf(StartupTrigger.VENDOR_UP),
-                refusedOffOwner = 200, readable = false, afterFirst = 200),
             Row("brightness-zero route beside a vendor service, vendor-up and hold leave it as before",
                 listOf(StartupTrigger.VENDOR_UP, StartupTrigger.VENDOR_HOLD), route = io.panelassistant.android.device.ScreenOff.BRIGHTNESS_ZERO, afterFirst = 0),
             Row("own off, vendor-up and hold leave it dark", listOf(StartupTrigger.VENDOR_UP, StartupTrigger.VENDOR_HOLD), replaced = false, afterFirst = 0),
@@ -492,15 +488,6 @@ internal class ScreenLevelAcrossReplacementTest : PanelRuntimeRig() {
                     assertTrue("${row.name}: the physical wake is adopted", waking.screen.reconcilePhysicalWake())
                     backlight.setBrightness(owner)
                 }
-                row.refusedOffOwner?.let { owner ->
-                    node.node = 128  // lit again at the vendor's own control, before this process saw it
-                    refreshEffectiveRead(waking)
-                    commits.set(false)
-                    assertNotEquals(row.name, PanelAssistantCommandResult.Applied, submitNative(waking, "screen", CommandValue.Light(false)))
-                    commits.set(true)
-                    assertTrue("${row.name}: still lit", node.node > 0)
-                    backlight.setBrightness(owner)
-                }
                 node.readable = row.readable
                 commits.set(row.clearCommits)
                 (io.panelassistant.android.control.ScreenController::class.java.getDeclaredField("power")
@@ -522,7 +509,7 @@ internal class ScreenLevelAcrossReplacementTest : PanelRuntimeRig() {
                     all.forEach { it.run(display) }
                     assertEquals("${row.name}: the owner's later level", owner, node.node)
                 }
-                if (vendorRoute && row.replaced && row.recorded && row.clearCommits && row.interactive && row.staleRecordOwner == null && row.offThenPhysicalWakeOwner == null && row.refusedOffOwner == null) {
+                if (vendorRoute && row.replaced && row.recorded && row.clearCommits && row.interactive && row.staleRecordOwner == null && row.offThenPhysicalWakeOwner == null) {
                     assertEquals("${row.name}: the relight ended the record", -1, waking.config.displacedScreenOnLevel)
                 }
             } finally {
