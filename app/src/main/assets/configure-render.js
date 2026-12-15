@@ -21,6 +21,8 @@
     var lead = words.length ? words.join(" ") + " " : "";
     if (hyphen >= 3 && last.length - hyphen > 3) { lead += last.slice(0, hyphen + 1); last = last.slice(hyphen + 1); }
     if (lead) labelText.appendChild(document.createTextNode(lead));
+    // WebKit takes no line break between a hyphen and the unbreakable run that follows it, so say so.
+    if (/[-‐]$/.test(lead)) labelText.appendChild(document.createElement("wbr"));
     var lastWord = cfg.el("span", { class: "flabel-word", text: last });
     var advancedMark = isAdvanced ? cfg.el("span", {
       class: "adv-mark", role: "img", text: "\u25C6",
