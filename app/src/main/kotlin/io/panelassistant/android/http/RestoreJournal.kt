@@ -22,15 +22,17 @@ internal class RestoreJournal(private val directory: () -> File) {
         target.parentFile?.list { _, name -> name == FILE },
     ) { "restore journal directory unreadable" }.isNotEmpty()
 
-    /** Keep the earlier interruption's stage until a new restore reaches a durable configuration. */
-    fun begin(): Boolean {
-        val alreadyInterrupted = InstallProgress.hasInterruptedRestore() ||
-            runCatching { file().isFile }.getOrDefault(false)
-        if (!alreadyInterrupted) write(STAGE_STARTED)
-        return alreadyInterrupted
+    /** Return whether a prior interruption must be kept, or null if no marker could be published. */
+    fun begin(): Boolean? {
+        if (runCatching { file().isFile }.getOrDefault(false)) return true
+        if (!write(STAGE_STARTED)) return null
+        return InstallProgress.hasInterruptedRestore()
     }
 
-    fun configSaved() = write(STAGE_CONFIG_SAVED)
+    fun configSaved() {
+        // If the stage update fails, the original marker still records the interruption.
+        write(STAGE_CONFIG_SAVED)
+    }
 
     fun end(): Boolean = runCatching {
         val target = file()
@@ -75,14 +77,13 @@ internal class RestoreJournal(private val directory: () -> File) {
         return reported
     }
 
-    private fun write(stage: String) {
+    private fun write(stage: String): Boolean =
         runCatching {
             val target = file()
             val staged = File(target.parentFile, "$FILE.tmp")
             staged.writeText(stage)
             check(staged.renameTo(target)) { "rename failed" }
-        }.onFailure { Log.w(TAG, "restore journal not written", it) }
-    }
+        }.onFailure { Log.w(TAG, "restore journal not written", it) }.isSuccess
 
     private companion object {
         const val FILE = "restore-in-progress"

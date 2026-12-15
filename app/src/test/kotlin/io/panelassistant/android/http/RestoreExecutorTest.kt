@@ -1,6 +1,5 @@
 package io.panelassistant.android.http
 
-import android.content.ContextWrapper
 import io.panelassistant.android.backup.CompanionRestore
 import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.device.profile.ProfileActivationPhase
@@ -56,28 +55,28 @@ class RestoreExecutorTest {
         }
     }
 
-    @Test fun anUnavailableJournalDoesNotBlockTheLaneOrClearTheReportedInterruption() = runBlocking {
+    @Test fun aRememberedInterruptionCannotReplaceAMissingMarker() = runBlocking {
         PaneldServerHttpFixture().use { fixture ->
             val journal = RestoreJournal { fixture.directory }
             journal.begin()
             check(journal.reportInterrupted())
+            check(journal.end())
+            check(fixture.directory.resolve("restore-in-progress.tmp").mkdir())
+            var commitAttempted = false
             try {
                 val ticket = requireNotNull(InstallProgress.start("Restore"))
                 try {
                     executor(
                         fixture,
-                        commit = RestoreConfigCommit { values, _, _, _, publish, _, afterApply, authOwner ->
-                            publish("durable", applied(values), authOwner)
-                            afterApply()
-                            applied(values)
-                        },
+                        commit = RestoreConfigCommit { _, _, _, _, _, _, _, _ -> commitAttempted = true; error("no journal") },
                         rollback = { _, _, _, _, _ -> error("an unavailable journal must not roll back configuration") },
                     ).execute(
                         RestoreConfigPlan(emptyMap(), emptyList(), emptyList()),
                         null, null, null, null, emptyList(), false, emptyList(), null, ticket,
                     )
                     val status = JSONObject(InstallProgress.json())
-                    assertEquals("succeeded", status.getJSONObject("result").getString("status"))
+                    assertFalse(commitAttempted)
+                    assertEquals("failed", status.getJSONObject("result").getString("status"))
                     assertTrue(status.getBoolean("restore_interrupted"))
                     val next = requireNotNull(InstallProgress.start("Backup"))
                     InstallProgress.finish(next, "done")
@@ -432,7 +431,7 @@ class RestoreExecutorTest {
         restoreCompanion: (CompanionRestore.Plan) -> CompanionApplyResult = { error("no Companion payload") },
         profileAdmin: ProfileAdmin? = null,
     ) = RestoreExecutor(
-        appContext = object : ContextWrapper(null) {},
+        appContext = fixture.context,
         config = fixture.config,
         currentValues = currentValues,
         capabilities = capabilities,
