@@ -3,7 +3,7 @@
 # The shipped Android binary is cross-compiled by build.sh (Docker NDK) — it compiles the same
 # src/*.c set. This Makefile is the host-side dev/CI surface: a -Werror compile check, the unit
 # tests, and the source list the fuzz harness reuses (so neither test nor fuzz can silently drop a
-# module). Only a host C compiler is needed.
+# module). The default compile needs only a host C compiler. Verifier tests also need the Android SDK.
 #
 #   make            # -Werror host build of the daemon (compile sanity check)
 #   make test       # build + run the unit tests
@@ -43,7 +43,7 @@ $(VERIFIER_JAR): verifier/build.py verifier/VerifyApk.java ../app/src/main/java/
 
 # Host build of the real daemon — a compile sanity check (-Werror); the shipped binary is build.sh.
 daemon: $(BUILD)/hapaneld-helper
-$(BUILD)/hapaneld-helper: $(DAEMON_SRCS) $(VERIFIER_JAR) | $(BUILD)
+$(BUILD)/hapaneld-helper: $(DAEMON_SRCS) | $(BUILD)
 	$(CC) $(CFLAGS) -I$(SRC_DIR) $(DAEMON_SRCS) $(LDLIBS) -o $@
 
 # Unit tests: CORE modules + the sysexec stub (no real exec) + the test drivers. Every test is its own
@@ -69,7 +69,7 @@ fresh_root = rm -rf -- '$(UNITS_TMP)/$(1)' && install -d -m 0755 '$(UNITS_TMP)' 
 # They build at -O1, as the replacement shards' objects do; the daemon and the CI compile check keep -O2.
 SHARED_CC = bash test/shared_cc.sh $(BUILD)/shared-obj $(CC)
 TEST_CFLAGS ?= $(patsubst -O2,-O1,$(CFLAGS))
-TEST_BINS := $(BUILD)/actuator-exec $(BUILD)/adb-recovery $(BUILD)/uninstall-supervisor $(BUILD)/unit $(BUILD)/hapaneld-helper $(BUILD)/companion-boundary $(BUILD)/guard-maintenance-boundary $(BUILD)/guard-maintenance-gates $(BUILD)/replacement-lease-old $(BUILD)/replacement-lease-new $(BUILD)/sysexec-fd-boundary $(BUILD)/sysexec-platform-wrapper $(BUILD)/peer-auth $(BUILD)/request-timeout $(BUILD)/bounded-exec $(BUILD)/lifecycle-reap $(BUILD)/hapaneld-helper-old $(BUILD)/hapaneld-helper-new $(BUILD)/cdprelay-resource-test $(BUILD)/cdprelay-test $(BUILD)/logcat-fixture $(BUILD)/logcat-boundary
+TEST_BINS := $(BUILD)/actuator-exec $(BUILD)/adb-recovery $(BUILD)/uninstall-supervisor $(BUILD)/unit $(BUILD)/companion-boundary $(BUILD)/guard-maintenance-boundary $(BUILD)/guard-maintenance-gates $(BUILD)/replacement-lease-old $(BUILD)/replacement-lease-new $(BUILD)/sysexec-fd-boundary $(BUILD)/sysexec-platform-wrapper $(BUILD)/peer-auth $(BUILD)/request-timeout $(BUILD)/bounded-exec $(BUILD)/lifecycle-reap $(BUILD)/hapaneld-helper-old $(BUILD)/hapaneld-helper-new $(BUILD)/cdprelay-resource-test $(BUILD)/cdprelay-test $(BUILD)/logcat-fixture $(BUILD)/logcat-boundary
 
 # Recovery replacement driver shards, <leg>:<case>+<case>...:<variant>+<variant>... Each is one invocation of
 # test/adb_recovery_replacement.py with its own temporary directory, socket name and linked binaries.
@@ -132,8 +132,8 @@ $(UNIT_BINARY_RUNS): run-%: $(BUILD)/%
 run-replacement-lease: $(BUILD)/replacement-lease-old $(BUILD)/replacement-lease-new
 	@$(call fresh_root,replacement-lease)
 	$(BUILD)/replacement-lease-old $(BUILD)/replacement-lease-old $(BUILD)/replacement-lease-new
-run-version: $(BUILD)/hapaneld-helper
-	test "$$($(BUILD)/hapaneld-helper --version)" = "HELPER version=1.20.0 proto=1.20"
+run-version:
+	+ bash test/host_build_test.sh
 run-replacement-identity: $(BUILD)/hapaneld-helper-old $(BUILD)/hapaneld-helper-new
 	bash ./test/replacement_identity_test.sh $(BUILD)/hapaneld-helper-old $(BUILD)/hapaneld-helper-new
 $(BUILD)/replacement-adb-choice: test/replacement_handoff.py Makefile $(VERIFIER_JAR) | $(BUILD)
@@ -173,7 +173,7 @@ $(foreach s,$(REPLACEMENT_SHARDS),$(eval $(call replacement_shard,$(s))))
 # deadlines. The Python drivers compile their few per-run sources at nice 10 for the same reason.
 .PHONY: test-binaries
 test-binaries: $(patsubst run-%,$(BUILD)/%,$(UNIT_BINARY_RUNS)) $(BUILD)/adb-recovery $(BUILD)/adb-recovery-retirement \
-	$(BUILD)/replacement-lease-old $(BUILD)/replacement-lease-new $(BUILD)/hapaneld-helper $(BUILD)/hapaneld-helper-old \
+	$(BUILD)/replacement-lease-old $(BUILD)/replacement-lease-new $(BUILD)/hapaneld-helper-old \
 	$(BUILD)/hapaneld-helper-new $(BUILD)/cdprelay-resource-test $(BUILD)/cdprelay-test $(BUILD)/adb-recovery-replacement $(BUILD)/pa-allowlist-json \
 	$(REPLACEMENT_OBJS)
 

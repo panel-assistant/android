@@ -22,6 +22,8 @@ internal class AmbientHistoryRuntime(
     private val executor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { runnable ->
         Thread(runnable, "ha-paneld-ambient-history").apply { isDaemon = true }
     },
+    private val readRows: ((String, String, Long, Long) -> List<AmbientHistoryMinute>)? = null,
+    private val deleteRows: ((String, String) -> Unit)? = null,
 ) : AutoCloseable {
     private val storeOwner = lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         store ?: EntityCatalogStore(context.applicationContext)
@@ -77,19 +79,21 @@ internal class AmbientHistoryRuntime(
      * also reloads the partition, so rows an old boot date could not read return without waiting for a write.
      */
     fun history(): List<AmbientHistoryMinute> {
+        // A refresh queued before Reset must not adopt the generation waiting for its SQL delete.
+        val run = generation.get()
         val snapshot = cached
         val nowMinute = wallClockMs() / AMBIENT_MINUTE_MS
         val readAt = snapshot.readAtMinute
-        if (readAt != NOT_READ && nowMinute !in readAt..readAt + CLOCK_STEP_MINUTES) refreshAfterClockStep()
+        if (readAt != NOT_READ && nowMinute !in readAt..readAt + CLOCK_STEP_MINUTES) refreshAfterClockStep(run)
         val rows = snapshot.rows
         return if (rows.isEmpty() || rows.last().key.minute <= nowMinute) rows else rows.filter { it.key.minute <= nowMinute }
     }
 
-    private fun refreshAfterClockStep() {
+    private fun refreshAfterClockStep(run: Long) {
         if (closed || !clockRefresh.compareAndSet(false, true)) return
         runCatching {
             executor.execute {
-                try { reloadCacheFromStore("ambient history refresh after a clock step failed") }
+                try { reloadCacheFromStore("ambient history refresh after a clock step failed", run) }
                 finally { clockRefresh.set(false) }
             }
         }.onFailure { clockRefresh.set(false) }
@@ -108,7 +112,9 @@ internal class AmbientHistoryRuntime(
             contextId to sourceId
         }
         if (!closed) executor.execute {
-            runCatching { store.resetAmbientHistory(target.first, target.second) }
+            runCatching {
+                deleteRows?.invoke(target.first, target.second) ?: store.resetAmbientHistory(target.first, target.second)
+            }
                 .onFailure { Log.w(TAG, "ambient history reset failed", it) }
         }
     }
@@ -164,20 +170,26 @@ internal class AmbientHistoryRuntime(
 
     /**
      * Refresh the in-memory cache from the store, discarding the result if the generation or the
-     * context/source identity captured when this refresh started has since moved on. Runs on the
+     * context/source identity captured for this refresh has since moved on. Runs on the
      * caller's thread; callers own the executor dispatch and the retention/read semantics.
      */
-    private fun reloadCacheFromStore(failMessage: String) {
-        val run = generation.get()
+    private fun reloadCacheFromStore(failMessage: String, run: Long = generation.get()) {
+        if (run != generation.get()) return
         val contextSnapshot = contextId
         val sourceSnapshot = sourceId
         val nowMinute = wallClockMs() / AMBIENT_MINUTE_MS
         // Stop at the current minute: rows a fast clock wrote stay hidden until the clock reaches them.
-        runCatching { store.ambientHistory(contextSnapshot, sourceSnapshot, nowMinute - AMBIENT_RETENTION_MINUTES, nowMinute) }
-            .onSuccess {
-                if (run == generation.get() && contextSnapshot == contextId && sourceSnapshot == sourceId) cached = Snapshot(it, nowMinute)
+        runCatching {
+            val since = nowMinute - AMBIENT_RETENTION_MINUTES
+            readRows?.invoke(contextSnapshot, sourceSnapshot, since, nowMinute)
+                ?: store.ambientHistory(contextSnapshot, sourceSnapshot, since, nowMinute)
+        }.onSuccess { rows ->
+            synchronized(pendingLock) {
+                if (run == generation.get() && contextSnapshot == contextId && sourceSnapshot == sourceId) {
+                    cached = Snapshot(rows, nowMinute)
+                }
             }
-            .onFailure { Log.w(TAG, failMessage, it) }
+        }.onFailure { Log.w(TAG, failMessage, it) }
     }
 
     private fun flushAsync(reloadAfter: Boolean = false) {
