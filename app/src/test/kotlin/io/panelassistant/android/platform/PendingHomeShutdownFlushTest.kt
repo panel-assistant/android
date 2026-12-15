@@ -16,8 +16,10 @@ import io.panelassistant.android.preservePreviousHome
 import io.panelassistant.android.setupEverCompleted
 import io.panelassistant.android.testsupport.scratchDirectory
 import java.io.File
+import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -166,7 +168,17 @@ class PendingHomeShutdownFlushTest {
     @Test fun anInterruptedDurableWriteAnswersWithTheResultTheFlushMakesDurable() {
         val file = File(scratchDirectory("interrupted-durable").toFile(), "state.db")
         val disk = HeldDisk(JdbcStatePersistence(file))
-        val writer = writer()
+        val interruptedWait = CountDownLatch(1)
+        val writer = object : ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, LinkedBlockingQueue()) {
+            override fun <T> newTaskFor(callable: Callable<T>) = object : FutureTask<T>(callable) {
+                override fun get(): T = try {
+                    super.get()
+                } catch (interrupted: InterruptedException) {
+                    interruptedWait.countDown()
+                    throw interrupted
+                }
+            }
+        }
         try {
             val preferences = SqliteStatePreferences(disk, writer)
             val config = Config(preferences).apply {
@@ -182,8 +194,10 @@ class PendingHomeShutdownFlushTest {
             }
             assertTrue("the write reached the writer", disk.started.await(5, TimeUnit.SECONDS))
             worker.interrupt()
+            assertTrue("the caller's future wait received the interrupt", interruptedWait.await(5, TimeUnit.SECONDS))
             disk.release.countDown()
             worker.join(5_000)
+            assertTrue("the caller finished after the write was released", !worker.isAlive)
             assertTrue("the final frozen flush", preferences.flush(5_000))
             writer.shutdown()
             assertTrue(writer.awaitTermination(5, TimeUnit.SECONDS))
@@ -194,7 +208,7 @@ class PendingHomeShutdownFlushTest {
             } finally { fresh.shutdownNow() }
             val state = "answer=${answer.get()} memory pending=${config.homeTakeoverPending} disk pending=$reopened"
             assertTrue("memory and disk disagree: $state", config.homeTakeoverPending == reopened)
-            assertTrue("the answer disagrees with what was kept: $state", answer.get() == !reopened)
+            assertTrue("the takeover was not acknowledged and persisted: $state", answer.get() == true && !reopened)
             assertTrue("the worker's interrupt was lost: $state", keptInterrupt.get())
         } finally {
             disk.release.countDown()
