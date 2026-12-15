@@ -570,7 +570,9 @@ jobs:
             FUZZ_SECONDS=0
           fi
           # A new seed each run explores new paths; the run number reproduces it.
-          suite=(make -C helper test FUZZ_SECONDS="$FUZZ_SECONDS" CLANG=clang-18 FUZZ_FLAGS="-seed=$RUN_NUMBER")
+          # sudo resets PATH; the verifier looks up javac and D8 looks up java.
+          suite=(env "JAVA_HOME=$JAVA_HOME" "PATH=$JAVA_HOME/bin:$PATH"
+            make -C helper test FUZZ_SECONDS="$FUZZ_SECONDS" CLANG=clang-18 FUZZ_FLAGS="-seed=$RUN_NUMBER")
           # The recovery daemon starts only when init sits at the cgroup root, as on a panel; a
           # systemd runner keeps init in /init.scope, so run the suite in its own PID and cgroup namespace.
           # Containers (the private CI) already put init at the root and may refuse new namespaces.
