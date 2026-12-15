@@ -1613,44 +1613,50 @@ int adb_recovery_main(void) {
 #ifndef ADB_RECOVERY_MAIN_SOCKET
 #define ADB_RECOVERY_MAIN_SOCKET "hapaneld-helper"
 #endif
-/* Every process running the executable [incumbent] runs (the lifecycle, its socket worker and
- * guardian are forks of it), signalled with [signal_number]; returns how many were found. */
-static int launch_processes(const struct stat *incumbent, int signal_number) {
-    DIR *proc = opendir("/proc");
-    if (!proc) return -1;
-    int found = 0; struct dirent *entry;
-    while ((entry = readdir(proc))) {
-        char *end = NULL; long pid = strtol(entry->d_name, &end, 10);
-        if (!entry->d_name[0] || *end || pid <= 1 || pid == (long)getpid()) continue;
-        char path[64]; struct stat executable;
-        snprintf(path, sizeof path, "/proc/%ld/exe", pid);
-        if (stat(path, &executable) || executable.st_dev != incumbent->st_dev || executable.st_ino != incumbent->st_ino) continue;
-        found++;
-        if (signal_number && kill((pid_t)pid, signal_number) && errno != ESRCH) { closedir(proc); return -1; }
-    }
-    closedir(proc); return found;
+/* True while /proc/<pid> is still the process pinned as [process], at the same start time. */
+static int same_process(int process, const char *path, unsigned long long started) {
+    struct stat pinned, reached; char state; unsigned long long checked;
+    return !fstat(process, &pinned) && !stat(path, &reached) && pinned.st_dev == reached.st_dev &&
+        pinned.st_ino == reached.st_ino && !process_state(process, &state, &checked) && checked == started && state != 'Z';
 }
 /* A setup launch of another build, left running without custody (1.0.9 kept every refused
- * launch), would otherwise refuse each later launch until the panel restarts. It holds no
- * custody, so no guardian and no ARM: ending it cannot leave ADB off. Only a process executing
- * from this launch directory qualifies; the app's installed helper is replaced only by the app. */
+ * launch), would otherwise refuse each later launch until the panel restarts. Custody is the
+ * lease-owner lock, held by an owner and inherited by its guardian: holding it here proves the
+ * launch has none and fences its own custody retry for the whole retirement, so no guardian
+ * can exist to be ended. Only the proved owner is signalled; its socket worker follows it by
+ * PR_SET_PDEATHSIG, and the drain waits for every process of that image or refuses. Only the
+ * canonical launch image qualifies; the app's installed helper is replaced only by the app. */
 static int retire_stale_launch(pid_t incumbent) {
-    char path[64], target[PATH_MAX], directory[PATH_MAX]; struct stat executable;
-    snprintf(path, sizeof path, "/proc/%ld/exe", (long)incumbent);
-    snprintf(directory, sizeof directory, "%s/", ADB_RECOVERY_DIRECTORY);
-    ssize_t length = readlink(path, target, sizeof target - 1);
-    if (length <= 0 || stat(path, &executable)) return -1;
-    target[length] = 0;
-    if (strncmp(target, directory, strlen(directory))) return -1;
+    char path[64], executable[PATH_MAX];
+    snprintf(path, sizeof path, "/proc/%ld", (long)incumbent);
+    int process = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC), directory = -1, result = -1;
+    if (process < 0) return -1;
+    ssize_t n = readlinkat(process, "exe", executable, sizeof executable - 1);
+    struct stat old, current; char state; unsigned long long started;
+    if (n <= 0 || n == (ssize_t)sizeof executable - 1) goto done;
+    executable[n] = 0;
+    if (!recovery_image(executable) || fstatat(process, "exe", &old, 0) ||
+        process_state(process, &state, &started) || state == 'Z') goto done;
+    directory = replacement_directory();
+    if (directory < 0 || acquire_custody_lock(directory)) goto done;
     for (int signal_number = SIGTERM;; signal_number = SIGKILL) {
-        if (launch_processes(&executable, signal_number) < 0) return -1;
-        for (long long deadline = now_ms() + 2000; now_ms() < deadline; usleep(20000)) {
-            int left = launch_processes(&executable, 0);
-            if (left < 0) return -1;
-            if (!left) return 0;
+        if (same_process(process, path, started)) {
+            if (fstatat(process, "exe", &current, 0) || current.st_dev != old.st_dev ||
+                current.st_ino != old.st_ino || kill(incumbent, signal_number)) goto done;
         }
-        if (signal_number == SIGKILL) return -1;
+        for (long long deadline = now_ms() + 2000; now_ms() < deadline; usleep(20000)) {
+            int left = stale_processes(&old);
+            if (left < 0) goto done;
+            if (!left) { result = 0; goto done; }
+        }
+        if (signal_number == SIGKILL) goto done;
     }
+ done:
+    if (custody_lock >= 0) close(custody_lock);
+    custody_lock = -1;
+    if (directory >= 0) close(directory);
+    close(process);
+    return result;
 }
 /* 0: exact merged main already serves; 2: safe secondary bootstrap; 1: refuse.
  * An occupied main socket is never a licence to replace or kill its owner, with one
