@@ -882,6 +882,14 @@ static int open_install_stage(void) {
     return fd;
 }
 
+#if !defined(__ANDROID__) && !defined(HAPANELD_TEST)
+// The host compile check has no Android verifier. Refuse installation.
+static const char *verify_install_stage(uint64_t install_deadline, int *companion_downgrade) {
+    (void)install_deadline;
+    (void)companion_downgrade;
+    return "FAIL VERIFY_UNAVAILABLE\n";
+}
+#else
 // The verifier DEX travels inside the helper ELF, so an app process cannot replace its code or
 // policy. Materialize it only in the helper's existing root-owned staging compartment.
 #ifndef HAPANELD_VERIFIER_BLOB
@@ -968,6 +976,8 @@ static const char *verify_install_stage(uint64_t install_deadline, int *companio
     }
     return command_exited_with(status, 10) ? "FAIL APK_REJECTED\n" : "FAIL VERIFY_UNAVAILABLE\n";
 }
+
+#endif
 
 void cmd_install(conn_ctx *ctx, const char *args) {
     (void)args;
