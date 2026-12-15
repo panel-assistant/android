@@ -197,20 +197,28 @@ class ZigbeeController(
      */
     internal fun readDesiredMatcher(): ((Boolean) -> Boolean)? {
         if (ezspMode != null) {
-            val status = daemon.ezspStatus()
-            if (status == null) {
-                if (dir != HELPER_ZIGBEE_DIRECTORY) return null
-                val vendor = (legacyStateRead() as? HelperZigbeeStateRead.Read)?.state ?: return null
-                val vendorActive = vendor.running || vendor.guardRunning
-                return { want -> if (want) false else !vendorActive }
+            return when (val nativeRead = daemon.ezspStatusRead()) {
+                is HelperEzspStatusRead.Read -> {
+                    val status = nativeRead.status
+                    val vendorActive = if (!status.running && dir == HELPER_ZIGBEE_DIRECTORY) {
+                        val vendor = (legacyStateRead() as? HelperZigbeeStateRead.Read)?.state ?: return null
+                        vendor.running || vendor.guardRunning
+                    } else {
+                        false
+                    }
+                    { want -> if (want) status.running else (!status.running && !vendorActive) }
+                }
+                is HelperEzspStatusRead.Unavailable -> {
+                    val tooOld = nativeRead.reason as? HelperZigbeeStateRead.Reason.HelperTooOld ?: return null
+                    // A retained 1.20.x helper can have an active native EZSP worker while vendor zgateway
+                    // is stopped, and still accepts EZSPSTOP; never treat stopped vendor as native OFF.
+                    if (!isPreEzspHelperVersion(tooOld.helperVersion)) return { false }
+                    if (dir != HELPER_ZIGBEE_DIRECTORY) return null
+                    val vendor = (legacyStateRead() as? HelperZigbeeStateRead.Read)?.state ?: return null
+                    val vendorActive = vendor.running || vendor.guardRunning
+                    { want -> if (want) false else !vendorActive }
+                }
             }
-            val vendorActive = if (!status.running && dir == HELPER_ZIGBEE_DIRECTORY) {
-                val vendor = (legacyStateRead() as? HelperZigbeeStateRead.Read)?.state ?: return null
-                vendor.running || vendor.guardRunning
-            } else {
-                false
-            }
-            return { want -> if (want) status.running else (!status.running && !vendorActive) }
         }
         val running = state()?.running ?: return null
         return { want -> want == running }

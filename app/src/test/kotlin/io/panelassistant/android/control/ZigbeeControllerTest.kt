@@ -399,7 +399,9 @@ class ZigbeeControllerTest {
             productVersion = { null },
         )
 
-        // Stopped vendor gateway on retained 1.20 helper: both controller and health report present + stopped.
+        // Stopped vendor gateway on retained 1.20 helper: both controller and health report present + stopped,
+        // yet readDesiredMatcher()(false) MUST be false because a 1.20 native EZSP worker may still be active
+        // and must receive EZSPSTOP on saved OFF.
         val stoppedObs = controller.observe(includeRole = false)
         assertTrue(stoppedObs.probeSucceeded && stoppedObs.present)
         assertEquals(ZigbeeGatewayLayout.VENDOR_4X, stoppedObs.layout)
@@ -407,8 +409,15 @@ class ZigbeeControllerTest {
         assertEquals(false, controller.running())
         assertTrue(healthSource.observe().present)
         val stoppedMatch = requireNotNull(controller.readDesiredMatcher())
-        assertTrue(stoppedMatch(false))
+        assertFalse(stoppedMatch(false), "stopped vendor on retained 1.20 cannot prove native EZSP is OFF")
         assertFalse(stoppedMatch(true))
+
+        // On a pre-1.20 helper (no EZSP at all), stopped vendor genuinely matches saved OFF.
+        wire.version = "HELPER version=1.19.0 proto=1.19"
+        val pre120Match = requireNotNull(controller.readDesiredMatcher())
+        assertTrue(pre120Match(false), "pre-1.20 helper has no EZSP worker so stopped vendor proves OFF")
+        assertFalse(pre120Match(true))
+        wire.version = "HELPER version=1.20.0 proto=1.20"
 
         // Running vendor gateway on retained 1.20 helper: enable fails closed without touching UART or ZIGBEECONTAIN;
         // disable stops any 1.20 worker (EZSPSTOP) and contains vendor via ZIGBEECONTAIN.

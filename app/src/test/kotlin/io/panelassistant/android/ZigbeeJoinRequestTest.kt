@@ -558,4 +558,27 @@ internal class ZigbeeJoinRequestTest : PanelRuntimeRig() {
             rig.close()
         }
     }
+
+    @Test fun savedOffOnRetained120HelperStillSendsEzspStopEvenWhenVendorIsStopped() {
+        val rig = rig()
+        val panel = NativeEzspPanel(initiallyRunning = false)
+        panel.wire.version = "HELPER version=1.20.0 proto=1.20"
+        // Vendor zgateway is stopped while a retained 1.20 helper may still hold an active native EZSP worker.
+        panel.wire.replies["ZIGBEESTATE"] = zigbeeStateWire(files = setOf("run.sh", "zgateway", "mosquitto"), running = false)
+        rig.install(panel)
+        try {
+            rig.start()
+            assertTrue(panel.controller.present())
+            rig.core.ensureCapabilityChannels(Capabilities(zigbeePresent = panel.controller.present()))
+            rig.config.setZigbeeRouterEnabled(false)
+            rig.commands.reconcileZigbeeBoot()
+            assertTrue(
+                awaitCondition { panel.stops() >= 1 },
+                "saved OFF on retained 1.20 helper must still invoke disable() and send EZSPSTOP when vendor is stopped",
+            )
+            assertEquals(0, panel.starts(), "retained 1.20 helper never receives 1.21 EZSPSTART")
+        } finally {
+            rig.close()
+        }
+    }
 }

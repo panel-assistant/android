@@ -290,7 +290,7 @@ class ZigbeeJoinAttemptTest {
         assertTrue(
             before.copy(lastJoin = attempt).diagnosticLine().endsWith(
                 " join=joined join_at=2026-12-13T15:16:56Z join_gateway_started=true " +
-                    "join_received=true join_countdown=- join_network=2345/20",
+                    "join_received=true join_countdown=- join_network=2345/20 join_radio=-",
             ),
         )
         val cached = "[panel] model=x\n${before.diagnosticLine()}\n[voice] off\n"
