@@ -278,21 +278,26 @@ class ZigbeeController(
     }
 
     /**
-     * What the radio did since the search was sent, from the console output of the gateway that was running
-     * then. No kept output at the send, a read that fails or another gateway since is [ZigbeeJoinRadio.NOT_CAPTURED].
+     * What the radio did since the search was sent: the raw console output of the gateways that were writing
+     * it then, read once and whole. No kept output at the send, or a read that fails, overflows or finds
+     * another gateway, is [ZigbeeJoinRadio.NOT_CAPTURED].
      */
     private fun radioDuring(capture: Capture?): ZigbeeGatewayOutput.Reading {
-        val text = capture?.let { root.runOutputIsolatedBounded(outputSince(it), LOG_MAX_BYTES, READ_TIMEOUT_MS) }
-        return ZigbeeGatewayOutput.read(text ?: "#none")
+        val window = capture?.let { root.runOutputIsolatedBounded(outputSince(it), WINDOW_MAX_BYTES, READ_TIMEOUT_MS) }
+            ?: return ZigbeeGatewayOutput.Reading(ZigbeeJoinRadio.NOT_CAPTURED, emptyList())
+        return ZigbeeGatewayOutput.read(window, capture.silentAtStart)
     }
 
-    /** The output's size at the send and the gateways writing it then (`pid,` each), as offsetsCommand prints them. */
-    internal data class Capture(val offset: Long, val gateways: String) {
+    /**
+     * The output at the send, as offsetsCommand prints it: its size, the gateways writing it (`pid,` each),
+     * and whether it already showed a radio that never answered (1) or not (0).
+     */
+    internal data class Capture(val offset: Long, val gateways: String, val silentAtStart: Boolean) {
         companion object {
-            private val GATEWAYS = Regex("""(\d+,)+""")
+            private val LINE = Regex("""(\d+) ((?:\d+,)+) ([01])""")
             fun parse(line: String?): Capture? {
-                val (size, gateways) = line?.trim()?.split(' ', limit = 2)?.takeIf { it.size == 2 } ?: return null
-                return Capture(size.toLongOrNull() ?: return null, gateways.takeIf(GATEWAYS::matches) ?: return null)
+                val (size, gateways, silent) = line?.trim()?.let(LINE::matchEntire)?.destructured ?: return null
+                return Capture(size.toLongOrNull() ?: return null, gateways, silent == "1")
             }
         }
     }
@@ -401,19 +406,12 @@ class ZigbeeController(
             "then sh $dir/run.sh >> \$f 2>&1; else rm -rf \$d; sh $dir/run.sh >/dev/null 2>&1; fi"
 
     /**
-     * The gateway's start-up lines that show a radio that never answered, then its radio lines since the
-     * capture's offset (all of them when the output was cut meanwhile); `#none` unless the gateways writing
-     * the file are still the ones that wrote it at the send. Each part's marker follows only a read that
-     * worked (`#window` after the start-up lines, `#end` after the window), so a failed read never looks whole.
+     * The raw output since the capture's offset, only while the gateways writing the file are still the ones
+     * that wrote it at the send and it has not been cut below that offset; the exit status is tail's.
      */
-    internal fun outputSince(capture: Capture, output: String = GATEWAY_OUTPUT, process: String = GATEWAY_PROCESS): String {
-        val offset = capture.offset
-        return "f=$output; ${ours(process)} [ -n \"\$ours\" ] && [ \"\$ids\" = '${capture.gateways}' ] && [ -r \$f ] || " +
-            "{ echo '#none'; exit 0; }; echo '#start'; " +
-            "{ grep -m 3 -F '${ZigbeeGatewayOutput.DEAD}' \$f; [ \$? -le 1 ]; } && echo '#window'; " +
-            "{ if [ \$(wc -c < \$f) -lt $offset ]; then cat \$f; else tail -c +${offset + 1} \$f; fi && echo '#end'; } | " +
-            "grep -E '${ZigbeeGatewayOutput.RADIO_LINES}|^#end\$' | tail -n 30; true"
-    }
+    internal fun outputSince(capture: Capture, output: String = GATEWAY_OUTPUT, process: String = GATEWAY_PROCESS): String =
+        "f=$output; ${ours(process)} [ -n \"\$ours\" ] && [ \"\$ids\" = '${capture.gateways}' ] && " +
+            "[ \$(wc -c < \$f) -ge ${capture.offset} ] || exit 3; tail -c +${capture.offset + 1} \$f"
 
     companion object {
         private val ABSENT_OBSERVATION = ZigbeeObservation(
@@ -444,9 +442,9 @@ class ZigbeeController(
         internal const val GATEWAY_OUTPUT = "$GATEWAY_OUTPUT_DIR/$OUTPUT_NAME"
         private const val OUTPUT_MAX_BYTES = 1_048_576L
         /**
-         * The log's size, then the output's (cut first when too large, keeping its start-up failure lines) and
-         * the gateways writing it, or `-` unless every running [process] writes its console output to that
-         * file: an output left from an earlier gateway proves nothing.
+         * The log's size, then the output's [Capture] (whether it shows a silent radio is read before a too-large
+         * output is emptied; a grep that fails prints -1, which [Capture.parse] refuses), or `-` unless every
+         * running [process] writes its console output to that file: an output left from an earlier gateway proves nothing.
          */
         internal fun offsetsCommand(
             output: String = GATEWAY_OUTPUT,
@@ -454,9 +452,8 @@ class ZigbeeController(
             maxBytes: Long = OUTPUT_MAX_BYTES,
         ): String =
             "{ wc -c < $GATEWAY_LOG; } 2>/dev/null || echo -; f=$output; ${ours(process)} " +
-                "if [ -n \"\$ours\" ]; then if [ \$(wc -c < \$f) -gt $maxBytes ]; then " +
-                "k=\$(grep -m 3 -F '${ZigbeeGatewayOutput.DEAD}' \$f); : > \$f; [ -n \"\$k\" ] && echo \"\$k\" >> \$f; fi; " +
-                "echo \"\$(wc -c < \$f) \$ids\"; else echo -; fi; true"
+                "if [ -n \"\$ours\" ]; then grep -q -F '${ZigbeeGatewayOutput.DEAD}' \$f; d=\$?; " +
+                "[ \$(wc -c < \$f) -gt $maxBytes ] && : > \$f; echo \"\$(wc -c < \$f) \$ids \$((1 - d))\"; else echo -; fi; true"
 
         /** Sets `ours` when [process] runs and every instance writes its console output to `$f`, and `ids` to their pids. */
         private fun ours(process: String) = "ours=; ids=; for p in \$(pidof $process); do " +
@@ -471,6 +468,9 @@ class ZigbeeController(
         internal const val SEARCH_POLL_MS = 5_000L
         private const val READ_MAX_BYTES = 4_096L
         private const val LOG_MAX_BYTES = 16_384L
+        /** The search window's raw output: a stock 4.x gateway and its broker wrote 921 bytes in a search's
+         *  first 30 s (2026-12-15); past this cap the read fails and the search is not captured, never read in part. */
+        private const val WINDOW_MAX_BYTES = 262_144L
         private const val READ_TIMEOUT_MS = 5_000L
 
         internal fun observation(state: HelperZigbeeState, role: String? = null): ZigbeeObservation {
