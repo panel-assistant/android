@@ -53,6 +53,8 @@ internal class DashboardFrontendBridge(
         /** The connection route the renderer was built on is still the configured one. */
         fun routeCurrent(): Boolean
         fun currentWeb(): WebView?
+        val hasSplashscreen: Boolean
+        fun onFrontendLoaded(generation: Long, session: ExternalBusController.Session)
         /** Read at document start, never captured: the activity replaces its lease as the filter changes. */
         fun entityFilterLease(): EntityFilterTelemetry.Lease?
         fun onConnectionStatus(event: ExternalBusProtocol.ConnectionEvent, generation: Long, session: ExternalBusController.Session)
@@ -424,14 +426,16 @@ internal class DashboardFrontendBridge(
         when (incoming) {
             is ExternalBusProtocol.Incoming.ConfigGet ->
                 host.currentWeb()?.evaluateJavascript(
-                    ExternalBusProtocol.configResult(incoming.id, appVersion()),
+                    ExternalBusProtocol.configResult(incoming.id, appVersion(), host.hasSplashscreen),
                     null,
                 )
             ExternalBusProtocol.Incoming.ConfigScreenShow -> runCatching { host.openConfigScreen() }
             is ExternalBusProtocol.Incoming.ConnectionStatus ->
                 host.onConnectionStatus(incoming.event, generation, session)
-            ExternalBusProtocol.Incoming.FrontendLoaded ->
+            ExternalBusProtocol.Incoming.FrontendLoaded -> {
                 dispatch(externalBus.onFrontendLoaded(session))
+                host.onFrontendLoaded(generation, session)
+            }
             ExternalBusProtocol.Incoming.ThemeUpdate -> host.onThemeUpdate(generation, session)
             is ExternalBusProtocol.Incoming.Result ->
                 handleBusCompletion(session, externalBus.onResult(session, incoming))

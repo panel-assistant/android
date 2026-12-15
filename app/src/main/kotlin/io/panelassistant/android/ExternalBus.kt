@@ -75,7 +75,7 @@ internal object ExternalBusProtocol {
         }
     }
 
-    fun configResult(id: Int, appVersion: String): String {
+    fun configResult(id: Int, appVersion: String, hasSplashscreen: Boolean = false): String {
         val result = JSONObject()
             .put("hasSettingsScreen", true)
             .put("canWriteTag", false)
@@ -89,6 +89,7 @@ internal object ExternalBusProtocol {
             .put("hasEntityAddTo", false)
             .put("hasAssistSettings", false)
             .put("appVersion", appVersion)
+        if (hasSplashscreen) result.put("hasSplashscreen", true)
         return script(
             JSONObject()
                 .put("id", id)
