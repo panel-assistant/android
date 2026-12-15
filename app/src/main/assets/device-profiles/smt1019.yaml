@@ -1,6 +1,6 @@
 schema: 2
 id: smt1019
-version: 3.1.0
+version: 3.2.0
 display_name: ZHICAI SMT1019
 soc_class: rk3576
 soc:
@@ -24,6 +24,8 @@ metadata:
     - ZX-SMT1019-R157-V2.0 supplier userdebug firmware (GitHub #106)
   limitations:
     - Stock firmware has no su; RGB LED control needs a separately installed root helper.
+    - Native daemon /vendor/bin/iot_mqtt_client auto-starts at boot on stock V1.0A, and V2.0 boot init writes /data/my_mqtt_config pointing to a hardcoded remote broker (47.251.178.4:1883); keep persist.start.mqtt=0 and stop or block iot_mqtt_client on V1.0A.
+    - Never wipe the updatekey partition across flashes; it stores both VI530x calibration (/updatekey/range_data.txt) and the Rockchip audio3a microphone DSP license (/updatekey/key.lic, synced by service mic_lic).
 requires:
   # hardware.relay_gpio_control and relay_count require 1.0.0+ (1.0.5+ on release builds; debug reports 1.0.0).
   min_core_version: 1.0.0
@@ -31,6 +33,7 @@ requires:
     - led.rk3576-ioctl-daemon
     - relay.gpio-control
     - screen.daemon-blpower
+    - sensor.android
     - sensor.cht8305-daemon
     - sensor.vi530x-daemon
 match:
@@ -69,15 +72,21 @@ hardware:
     - 3
     - 2
 sensors:
-  # Same GXHT30 part and the same vendor evdev layout as the ZX-SMT156, which already ships this route:
-  # `sun-ths` / `sun-hum` are in the helper's exact climate allowlist and are point-read via EVIOCGABS.
-  # It was false only because this profile was written from a no-root unit without a privileged read
-  # route; that route is the verified root helper, not a hardware property.
-  # Without that authority the read returns nothing and the default-enabled Room entities publish no
+  # Sensortek STK3x1x (ls_stk3x1x@48 on i2c@2ac70000) is configured strictly as TYPE_LIGHT-only in DTS
+  # (no ps_stk3x1x optical proximity node); proximity comes exclusively from vi530x@6c below.
+  light_technology: Ambient light
+  # GXHT30 (gxht30@44 on i2c@27300000) exposed via Linux input evdev sun-ths / sun-hum.
+  # com.gulukai.ths / com.gulukai.hum indices shift from 8/9 on V1.0A to 9/10 on V2.0, so the root helper
+  # resolves devices by EVIOCGNAME rather than hardcoded eventN; EV_ABS 0x0003 temp ABS_THROTTLE (0x0006)
+  # and humidity 0x001d are centi-units divided by 100.0 (degrees C / % RH).
+  # Without the root helper the read returns nothing and the default-enabled Room entities publish no
   # value, exactly as on ZX-SMT156 with the same `su_form: none` / `app_can_su: false` posture.
   cht8305: true
-  # Evisionics VI530x time-of-flight sensor on i2c 4-006c. The helper starts it and reads the range;
-  # nothing reports until it is started, which is why this is a declared route rather than a probe.
+  # Evisionics VI530x ToF sensor on i2c@2ac70000 (0x6c, /dev/vi530x 0777, com.gulukai.vi530x=3 ->
+  # /dev/input/event3; EV_ABS 0x0003 / ABS_DISTANCE 0x0012 in mm). Sole proximity/distance sensor on
+  # RK3576; calibration lives in /updatekey/range_data.txt. The helper starts it and reads the range.
+  # On V2.0, write wake_distance_cm directly (/sys/class/input/input3/wake_distance_cm or
+  # /sys/class/vi530x/wake/wake_distance_cm) because /system/bin/vi530x_wake_control.sh is absent.
   vi530x: true
   room_temp_offset_c: 0.0
 identity:
@@ -91,33 +100,69 @@ display: {}
 provisioning:
   software: {}
   display: {}
+  # Native vendor daemon /vendor/bin/iot_mqtt_client is not an Android package: it auto-starts on V1.0A
+  # (class main) and V2.0 boot init writes /data/my_mqtt_config for remote broker 47.251.178.4:1883
+  # (keep persist.start.mqtt=0; stop/block on V1.0A). Keep service mic_lic (/system/bin/mic_lic.sh)
+  # active so /updatekey/key.lic stays synced for Rockchip audio3a microphone DSP.
   packages:
   - package: com.elc.smt_test
     desired_state: disabled
-    importance: optional
+    importance: recommended
     tags:
       - vendor
       - test
+      - boot
       - clutter
     note: >-
-      ELC "smt-test" factory app (in /odm persist, survives factory reset). Vendor QA/test tool; not used in
-      normal operation.
+      ELC "smt-test" factory app (in /odm persist, survives factory reset; not a HOME launcher). Its
+      BOOT_COMPLETED receiver overwrites/zeros the RGB LED bar via libjnielc.so on every boot; disable so
+      Panel Assistant keeps LED bar custody.
+  - package: com.elclcd.otaupdater
+    desired_state: disabled
+    importance: recommended
+    tags:
+      - vendor
+      - ota
+      - boot
+    note: >-
+      ELC "Firmware Upgrade" — vendor OTA updater with BOOT_COMPLETED AutoUpgradeService and
+      PersistentService polling /update/ota/query. Disable to stop vendor firmware updates.
   - package: com.DeviceTest
     desired_state: disabled
-    importance: optional
+    importance: recommended
     tags:
       - chipset
       - test
       - clutter
-    note: Generic factory device-test app (in /odm persist). Diagnostic only.
+    note: Generic factory hardware device-test app (in /odm persist). Diagnostic only.
+  - package: com.rockchip.devicetest
+    desired_state: disabled
+    importance: recommended
+    tags:
+      - chipset
+      - test
+      - boot
+      - clutter
+    note: >-
+      Rockchip factory device-test app (RKDeviceTest, V2.0 only) with BOOT_COMPLETED TestService and
+      WatchdogService. Diagnostic only; not used in normal operation.
   - package: com.iiyama.webview.demo
     desired_state: disabled
-    importance: optional
+    importance: recommended
     tags:
       - vendor
       - demo
       - clutter
-    note: Iiyama WebView demo bundled in the firmware. Not used in normal operation.
+    note: Iiyama WebView kiosk demo (app-release_kiosk, V2.0 only; not a HOME launcher). Not used in normal operation.
+  - package: com.elclcd.multifunctionclock
+    desired_state: disabled
+    importance: recommended
+    tags:
+      - vendor
+      - clutter
+    note: >-
+      Vendor Multifunctionclock app (V2.0 only, backed by multifunctionclockservice). Not used on a Home
+      Assistant panel.
   - package: com.elclcd.commonkeepalive
     desired_state: disabled
     importance: optional
@@ -127,15 +172,6 @@ provisioning:
     note: >-
       ELC "CommonKeepAlive" background service that keeps vendor apps resident. Safe to disable on a Home
       Assistant panel.
-  - package: com.elclcd.otaupdater
-    desired_state: disabled
-    importance: optional
-    tags:
-      - vendor
-      - ota
-    note: >-
-      ELC "Firmware Upgrade" — the vendor OTA updater. Disable to stop the panel auto-applying vendor
-      firmware updates that can re-add bloat.
   - package: com.android.rockchip.camera2
     desired_state: disabled
     importance: optional
