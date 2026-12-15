@@ -122,6 +122,67 @@ internal class PowerSafetyRepairReportsSettingTest : PanelRuntimeRig() {
         } finally { rig.close() }
     }
 
+    @Test fun powerSafetyKeepsTheMaskUntilWakeRestoresIt() = checkMask()
+
+    @Test fun powerSafetyKeepsTheMaskUntilRefusedSleepRollsBack() = checkMask(sleeps = false)
+
+    @Test fun powerSafetyShowsLiveZeroAfterFailedRestoreUntilWakeRetries() = checkMask(failRestore = true)
+
+    private fun checkMask(sleeps: Boolean = true, failRestore: Boolean = false) {
+        val rig = rig()
+        try {
+            val fake = FakeScreenPower().apply {
+                canWrite = true
+                canWriteSecure = true
+                stayOnMask = 7
+                shortTimeoutSleeps = sleeps
+            }
+            val saved = InMemoryDisplacedScreenTimeout()
+            var afterClear: Int? = null
+            lateinit var page: ServiceDisplay
+            fun reported() = page.powerSafety.assess(
+                keepAwakeConfigured = true, preventIdleDimConfigured = true,
+            ).observation.stayOnWhilePluggedIn
+
+            val power = object : ScreenPower by fake {
+                override fun setStayOnWhilePluggedInMask(mask: Int): Boolean {
+                    if (mask != 0 && fake.timeoutWrites == 1) assertEquals("during restore", 7, reported())
+                    return fake.setStayOnWhilePluggedInMask(mask)
+                }
+            }
+            val screen = ScreenController(
+                FakeBacklight(200), power, FakeRootShell(runResult = false), FakeDaemon(), FakeWakeTap(),
+                ScreenOff.SCREEN_TIMEOUT, nap = {}, displacedTimeout = saved, touchCount = {
+                    // The first touch sample pauses sleep after the mask clear, before the short timeout.
+                    if (fake.timeoutWrites == 0) {
+                        assertEquals(0, fake.stayOnMask)
+                        afterClear = reported()
+                    }
+                    0L
+                },
+            )
+            page = display(rig, screen)
+            screen.sleep()
+            assertEquals("after clear", 7, afterClear)
+            assertEquals(!sleeps, fake.interactive)
+            if (sleeps) {
+                assertEquals(7, reported())
+                fake.interactive = true
+                fake.canWriteSecure = !failRestore
+                screen.wake()
+            }
+            if (failRestore) {
+                assertEquals(0, reported())
+                assertEquals(7, saved.displacedStayOnMask)
+                fake.canWriteSecure = true
+                screen.wake()
+            }
+            assertEquals(7, fake.stayOnMask)
+            assertEquals(-1, saved.displacedStayOnMask)
+            assertEquals(7, reported())
+        } finally { rig.close() }
+    }
+
     private class SleepRow(val name: String, val pauseOnRead: Int, val read: (ServiceDisplay) -> Pair<PowerRepairStepStatus?, Int?>)
 
     /**
