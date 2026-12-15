@@ -315,8 +315,10 @@ static void *mock_ncp_thread(void *arg) {
 
             uint8_t frm = (uint8_t)((ctrl >> 4) & 7u);
             if (frm != ncp_rx_seq) {
-                if ((ctrl & 0x08u) && frm == ((ncp_rx_seq - 1u) & 7u) && atomic_load(&m->drop_nops))
-                    atomic_fetch_add(&m->saw_nop, 1);
+                if ((ctrl & 0x08u) && frm == ((ncp_rx_seq - 1u) & 7u) && atomic_load(&m->drop_nops)) {
+                    uint8_t ack = (uint8_t)(0x80u | ncp_rx_seq);
+                    mock_send_ash(m, &ack, 1u, 0);
+                }
                 continue;
             }
             ncp_rx_seq = (uint8_t)((ncp_rx_seq + 1u) & 7u);
@@ -363,7 +365,11 @@ static void *mock_ncp_thread(void *arg) {
                     uint8_t err[3] = { 0xC2u, 0x02u, 0x0Bu };
                     sent_ash_error = 1;
                     mock_send_ash(m, err, sizeof err, 0);
-                } else if (!atomic_load(&m->drop_nops)) {
+                } else if (atomic_load(&m->drop_nops)) {
+                    // Accept the ASH DATA frame but leave the EZSP request unanswered.
+                    uint8_t ack = (uint8_t)(0x80u | ncp_rx_seq);
+                    mock_send_ash(m, &ack, 1u, 0);
+                } else {
                     uint8_t fc = 0x80u;
                     int cb_exp = 1;
                     if (atomic_compare_exchange_strong(&m->queue_callback_on_nop, &cb_exp, 0)) {
@@ -831,11 +837,17 @@ static void test_post_negotiation_drops_noise_stop_and_hangup(void) {
     CHECK(mock_ncp_start(&drop) == 0, "keepalive-drop PTY starts");
     ezsp_test_set_uart_path(drop.slave_path);
     command("EZSPSTART 115200_XON", out, sizeof out);
-    CHECK(strstr(out, "EZSPSTART state=running ") != NULL, "worker starts before keepalive drop");
+    check_diag(strstr(out, "EZSPSTART state=running ") != NULL &&
+               strstr(out, "joined=1 role=router pan=0x3333 epan=8070605040302010 channel=25 node=0x0010") != NULL,
+               "keepalive-drop worker starts with populated network fields", out);
     wait_status_contains("state=radio_unresponsive", 2500, out, sizeof out);
+    // The next NOP is sent only after the previous request times out. Three accepted
+    // requests prove the worker survived two misses and exited without sending a fourth.
+    int nops = atomic_load(&drop.saw_nop);
+    if (nops != 3) printf("  got: %d logical NOP requests\n", nops);
+    CHECK(nops == 3, "worker survives two logical NOP misses and exits on the third");
     check_diag(strstr(out, "state=radio_unresponsive ") != NULL &&
-               strstr(out, "joined=unknown role=none pan=- epan=- channel=0 node=-") != NULL &&
-               atomic_load(&drop.saw_nop) >= 3,
+               strstr(out, "joined=unknown role=none pan=- epan=- channel=0 node=-") != NULL,
                "worker exits to radio_unresponsive with cleared network fields after keepalive failures", out);
     CHECK(verify_uart_free(drop.slave_path), "worker releases UART on keepalive failure");
     command("EZSPSTOP", out, sizeof out);
