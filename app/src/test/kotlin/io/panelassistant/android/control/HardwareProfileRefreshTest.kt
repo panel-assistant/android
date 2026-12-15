@@ -7,6 +7,7 @@ import io.panelassistant.android.device.profile.DeviceFacts
 import io.panelassistant.android.device.profile.ProfileMutation
 import io.panelassistant.android.device.profile.ProfilePreferences
 import io.panelassistant.android.device.profile.ProfileRef
+import io.panelassistant.android.device.profile.ProfileRisk
 import io.panelassistant.android.device.profile.ProfileSelection
 import io.panelassistant.android.device.profile.ProfileValidator
 import io.panelassistant.android.device.profile.ProfileYaml
@@ -63,6 +64,57 @@ class HardwareProfileRefreshTest {
         // Digital IO-1/IO-2 (indices 0 and 1) stay distinct from mains relays and are never driven.
         assertEquals(listOf(0, 1), GpioControlRelays.SMT_DIGITAL_IO_GPIOS)
         assertTrue(gpio.writes.none { it.first in GpioControlRelays.SMT_DIGITAL_IO_GPIOS })
+    }
+
+    @Test fun smt1019DeclaresAlsOnlyStk3x1xVi530xProximityAndRecommendedVendorTameSet() {
+        val shipped = BundledProfileFixtures.bundledById.getValue("smt1019")
+        val resolved = resolve(SMT1019)
+        val profile = resolved.profile
+
+        // ls_stk3x1x@48 is TYPE_LIGHT-only (no ps_stk3x1x proximity); proximity comes exclusively from vi530x@6c.
+        assertEquals("Ambient light", profile.lightTech)
+        assertNull(profile.proximityTech)
+        assertTrue(profile.hasVi530x)
+        assertTrue(profile.hasCht8305)
+        assertTrue("sensor.android" in shipped.document.requires.drivers)
+        assertTrue("sensor.vi530x-daemon" in shipped.document.requires.drivers)
+        assertTrue("sensor.cht8305-daemon" in shipped.document.requires.drivers)
+        assertEquals(
+            ProximityAcquisition.VI530X,
+            proximityAcquisition(
+                hasVi530x = profile.hasVi530x,
+                proximityGpio = profile.proximityGpio,
+                hasHal = true,
+                hasStkRaw = true,
+                hasKeyProximity = profile.proximityKeys != null,
+                proximityDeclared = profile.proximityDeclared,
+            ),
+        )
+
+        // Recommended Tame Vendor Software entries are tamed by default; optional entries stay opt-in.
+        val recommended = profile.tameVendorCandidates.filter { it.defaultTame }.map { it.pkg }.toSet()
+        assertEquals(
+            setOf(
+                "com.elc.smt_test",
+                "com.elclcd.otaupdater",
+                "com.DeviceTest",
+                "com.rockchip.devicetest",
+                "com.iiyama.webview.demo",
+                "com.elclcd.multifunctionclock",
+            ),
+            recommended,
+        )
+        val optional = profile.tameVendorCandidates.filterNot { it.defaultTame }.map { it.pkg }.toSet()
+        assertEquals(
+            setOf(
+                "com.elclcd.commonkeepalive",
+                "com.android.rockchip.camera2",
+            ),
+            optional,
+        )
+        assertTrue(
+            ProfileRisk.PACKAGE_DISABLE_RECOMMENDATIONS in ProfileValidator.risks(shipped.document, overridesBundled = false),
+        )
     }
 
     @Test fun smt156DrivesRelaysAtIndices3And2OnlyOnMatchingSmt156Build() {
