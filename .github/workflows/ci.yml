@@ -417,7 +417,7 @@ jobs:
     # system libraries. Installing WebKit's dependencies from the Ubuntu mirror took 29 of this job's 32 s of
     # setup (175 packages, 129 MB); Blacksmith starts the image in 1 to 3 s. Chromium is the image's build.
     container:
-      image: mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579
+      image: mcr.microsoft.com/playwright:v1.65.2-noble@sha256:d25b33f3d4d72b7cdc149823ebe8ced8df5d9cd2ceb543cfc92e1bfac071d2e5
       options: --ipc=host
     timeout-minutes: 15
     defaults:
