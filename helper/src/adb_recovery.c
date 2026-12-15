@@ -1695,10 +1695,50 @@ int adb_recovery_main(void) {
 #ifndef ADB_RECOVERY_MAIN_SOCKET
 #define ADB_RECOVERY_MAIN_SOCKET "hapaneld-helper"
 #endif
+/* Every process running the executable [incumbent] runs (the lifecycle, its socket worker and
+ * guardian are forks of it), signalled with [signal_number]; returns how many were found. */
+static int launch_processes(const struct stat *incumbent, int signal_number) {
+    DIR *proc = opendir("/proc");
+    if (!proc) return -1;
+    int found = 0; struct dirent *entry;
+    while ((entry = readdir(proc))) {
+        char *end = NULL; long pid = strtol(entry->d_name, &end, 10);
+        if (!entry->d_name[0] || *end || pid <= 1 || pid == (long)getpid()) continue;
+        char path[64]; struct stat executable;
+        snprintf(path, sizeof path, "/proc/%ld/exe", pid);
+        if (stat(path, &executable) || executable.st_dev != incumbent->st_dev || executable.st_ino != incumbent->st_ino) continue;
+        found++;
+        if (signal_number && kill((pid_t)pid, signal_number) && errno != ESRCH) { closedir(proc); return -1; }
+    }
+    closedir(proc); return found;
+}
+/* A setup launch of another build, left running without custody (1.0.9 kept every refused
+ * launch), would otherwise refuse each later launch until the panel restarts. It holds no
+ * custody, so no guardian and no ARM: ending it cannot leave ADB off. Only a process executing
+ * from this launch directory qualifies; the app's installed helper is replaced only by the app. */
+static int retire_stale_launch(pid_t incumbent) {
+    char path[64], target[PATH_MAX], directory[PATH_MAX]; struct stat executable;
+    snprintf(path, sizeof path, "/proc/%ld/exe", (long)incumbent);
+    snprintf(directory, sizeof directory, "%s/", ADB_RECOVERY_DIRECTORY);
+    ssize_t length = readlink(path, target, sizeof target - 1);
+    if (length <= 0 || stat(path, &executable)) return -1;
+    target[length] = 0;
+    if (strncmp(target, directory, strlen(directory))) return -1;
+    for (int signal_number = SIGTERM;; signal_number = SIGKILL) {
+        if (launch_processes(&executable, signal_number) < 0) return -1;
+        for (long long deadline = now_ms() + 2000; now_ms() < deadline; usleep(20000)) {
+            int left = launch_processes(&executable, 0);
+            if (left < 0) return -1;
+            if (!left) return 0;
+        }
+        if (signal_number == SIGKILL) return -1;
+    }
+}
 /* 0: exact merged main already serves; 2: safe secondary bootstrap; 1: refuse.
- * An occupied main socket is never a licence to replace or kill its owner. The exact
- * build without custody is reused: it already retries custody, and a second launch could
- * neither bind nor take custody from the same place, so STATUS says why it is not ready. */
+ * An occupied main socket is never a licence to replace or kill its owner, with one
+ * exception: a stale launch of another build without custody (retire_stale_launch). The
+ * exact build without custody is reused: it already retries custody, and a second launch
+ * could neither bind nor take custody from the same place, so STATUS says why it is not ready. */
 int adb_recovery_bootstrap(void) {
     if (geteuid()) return 1;
     int directory = replacement_directory();
@@ -1726,14 +1766,18 @@ int adb_recovery_bootstrap(void) {
     read_deadline = now_ms() + 2000;
     char response[160], expected[160];
     unsigned major = 0, minor = 0; char version[32], extra;
-    int matched = !write_all(fd, "VERSION\n", 8) && !read_line(fd, response, sizeof response) &&
+    int identified = !write_all(fd, "VERSION\n", 8) && !read_line(fd, response, sizeof response) &&
         sscanf(response, "HELPER version=%31s proto=%u.%u %c", version, &major, &minor, &extra) == 3 && major == 1 && minor >= 16;
-    matched = matched && !write_all(fd, "BUILDID\n", 8) && !read_line(fd, response, sizeof response);
+    identified = identified && !write_all(fd, "BUILDID\n", 8) && !read_line(fd, response, sizeof response);
     snprintf(expected, sizeof expected, "BUILDID %s", helper_build_id());
     /* Ordinary BUILDID carries the exact build identity. */
-    matched = matched && !strcmp(response, expected);
-    if (matched) matched = !write_all(fd, "STATUS\n", 7) && !read_line(fd, response, sizeof response);
-    if (matched && !strncmp(response, "UNAVAILABLE ", 12)) { close(fd); return 0; }
+    int matched = identified && !strcmp(response, expected);
+    identified = identified && !write_all(fd, "STATUS\n", 7) && !read_line(fd, response, sizeof response);
+    if (identified && !strncmp(response, "UNAVAILABLE ", 12)) {
+        close(fd);
+        return matched ? 0 : retire_stale_launch(peer.pid) ? 1 : 2;
+    }
+    matched = matched && identified;
     snprintf(expected, sizeof expected, "READY 1 %s ", helper_build_id());
     matched = matched && !strncmp(response, expected, strlen(expected)) && strlen(response) == strlen(expected) + 5 &&
         (response[strlen(expected)] == '0' || response[strlen(expected)] == '1') &&
