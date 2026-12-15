@@ -17,6 +17,9 @@ import { attachUiSocket, loopbackAnswer } from '../fixtures/ui-socket.mjs';
 export const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 export const ASSETS = resolve(ROOT, 'app/src/main/assets');
 export const CHROME = process.env.CHROME || '/usr/bin/chromium';
+// How long a page may take to reach its ready state. WebKit on a shared CI runner has taken well over
+// five seconds to draw Configure's Advanced view, so every test that waits on a page's ready() uses this.
+export const PAGE_WAIT_MS = 15_000;
 export const THEMES = ['light', 'dark'];
 export const BROWSERS = ['chromium', 'webkit'];
 
@@ -447,7 +450,7 @@ export async function runPage({ pageDef, browserName, origin, sel, scales = {}, 
       // Card-size memory and similar per-origin state must not carry one locale's geometry into the next.
       await context.addInitScript(() => { try { localStorage.clear(); sessionStorage.clear(); } catch (_) { /* storage may be unavailable */ } });
       const page = await context.newPage();
-      page.setDefaultTimeout(15_000);
+      page.setDefaultTimeout(PAGE_WAIT_MS);
       try {
         for (const theme of sel.themes) {
           let english = null;

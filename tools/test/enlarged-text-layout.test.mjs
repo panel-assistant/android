@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { BROWSERS, launch, loadCatalogues, startLayoutServer } from './language-layout/harness.mjs';
+import { BROWSERS, PAGE_WAIT_MS, launch, loadCatalogues, startLayoutServer } from './language-layout/harness.mjs';
 import configure from './language-layout/pages/configure.mjs';
 import dashboard from './language-layout/pages/dashboard.mjs';
 import entities from './language-layout/pages/entities.mjs';
@@ -20,7 +20,7 @@ for (const engine of BROWSERS) {
     const server = await startLayoutServer([configure, dashboard, entities], catalogues, locales);
     t.after(async () => { await browser.close(); await new Promise((resolve) => server.close(resolve)); });
     const page = await browser.newPage({ viewport: { width: 390, height: 840 } });
-    page.setDefaultTimeout(5000);
+    page.setDefaultTimeout(PAGE_WAIT_MS);
     const failures = [];
     for (const check of checks) {
       await page.setViewportSize({ width: check.width ?? 390, height: 840 });
