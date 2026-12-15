@@ -372,53 +372,49 @@ class ZigbeeJoinAttemptTest {
     private val deadSteering = "pJoin for 180 sec: 0x28\nNWK Steering: Start: 0x28"
 
     @Test fun theGatewayOutputSaysWhatTheRadioDid() {
-        fun radio(text: String) = ZigbeeGatewayOutput.read(text).radio
-        assertEquals(ZigbeeJoinRadio.NOT_CAPTURED, radio("#none"))
-        assertEquals(ZigbeeJoinRadio.NOT_ANSWERING, radio("#start\n$deadStart\n#window\n$deadSteering\n#end"))
+        fun radio(window: String, silentAtStart: Boolean = false) = ZigbeeGatewayOutput.read(window, silentAtStart).radio
+        assertEquals(ZigbeeJoinRadio.NOT_ANSWERING, radio(deadSteering, silentAtStart = true))
         // A failed steering start without the no-answer line says the search did not start, not why.
-        assertEquals(ZigbeeJoinRadio.REFUSED, radio("#start\n#window\n$deadSteering\n#end"))
+        assertEquals(ZigbeeJoinRadio.REFUSED, radio(deadSteering))
         // A radio that answers with another EZSP version is not a silent one.
-        assertEquals(ZigbeeJoinRadio.QUIET, radio("#start\n#window\nERROR: NCP EZSP protocol version of 0x0D does not match Host version 0x08\n#end"))
+        assertEquals(ZigbeeJoinRadio.QUIET, radio("ERROR: NCP EZSP protocol version of 0x0D does not match Host version 0x08"))
         // A start-up that failed once proves nothing against a radio that scanned in this search.
         assertEquals(
             ZigbeeJoinRadio.SCANNED,
-            radio("#start\n$deadStart\n#window\nNWK Steering: Start: 0x0\nExamining beacon on channel 15 with panId 0x573F\n#end"),
+            radio("NWK Steering: Start: 0x0\nExamining beacon on channel 15 with panId 0x573F", silentAtStart = true),
         )
         // The network-steering plugin on a node that already has a network only opens permit join.
-        assertEquals(ZigbeeJoinRadio.ON_A_NETWORK, radio("#start\n#window\npJoin for 180 sec: 0x0\nNWK Steering: Start: 0x0\n#end"))
-        assertEquals(
-            ZigbeeJoinRadio.SCANNED,
-            radio("#start\n#window\nNWK Steering: Start: 0x0\nExamining beacon on channel 15 with panId 0x573F\n#end"),
-        )
-        assertEquals(ZigbeeJoinRadio.QUIET, radio("#start\n#window\n#end"))
-        // A read cut short before its markers is no answer at all, not a quiet radio.
-        assertEquals(ZigbeeJoinRadio.NOT_CAPTURED, radio("pJoin for 180 sec: 0x0"))
-        assertEquals(ZigbeeJoinRadio.NOT_CAPTURED, radio("#start\n$deadStart"))
-        // A window read that failed after its marker: neither quiet nor what its partial lines say.
-        assertEquals(ZigbeeJoinRadio.NOT_CAPTURED, radio("#start\n#window\n"))
-        assertEquals(ZigbeeJoinRadio.NOT_CAPTURED, radio("#start\n#window\nExamining beacon on channel 15 with panId 0x573F"))
+        assertEquals(ZigbeeJoinRadio.ON_A_NETWORK, radio("pJoin for 180 sec: 0x0\nNWK Steering: Start: 0x0"))
+        assertEquals(ZigbeeJoinRadio.QUIET, radio(""))
+        // The verdict is taken over every line, however many follow the scan; only the kept lines are capped.
+        val long = ZigbeeGatewayOutput.read("Examining beacon on channel 15 with panId 0x573F\n" + "$deadStart\n".repeat(40), false)
+        assertEquals(ZigbeeJoinRadio.SCANNED, long.radio)
+        assertEquals(30, long.lines.size)
+        // Only radio lines are kept: no payloads.
+        val kept = ZigbeeGatewayOutput.read("{\"topic\":\"zigbee/system/pair\",\"payload\":\"{}\"}\n$deadSteering", true).lines
+        assertEquals(listOf("start-up: ${ZigbeeGatewayOutput.DEAD}") + deadSteering.lines(), kept)
     }
 
     @Test fun theLastJoinCarriesWhatTheRadioDidDuringTheSearch() {
         val root = ScriptedRoot(
             log = { "$received\n$answered" },
-            logSize = "52473\n1000 4242,",
-            output = "#start\n#window\npJoin for 180 sec: 0x0\nNWK Steering: Start: 0x0\n#end",
+            logSize = "52473\n1000 4242, 0",
+            output = "pJoin for 180 sec: 0x0\nNWK Steering: Start: 0x0",
         )
         val controller = controller(root)
         assertTrue(controller.join())
         assertEquals(ZigbeeJoinRadio.ON_A_NETWORK, controller.lastJoin!!.radio)
         assertTrue(controller.lastJoin!!.diagnosticFields().endsWith(" join_radio=on_a_network"))
         assertEquals("on_a_network", controller.lastJoin!!.json().getString("radio"))
-        // The output is read from where it stood when the search was sent.
+        // The output is read from where it stood when the search was sent, while the same gateway writes it.
         val outputRead = root.commands.single { it.startsWith("f=${ZigbeeController.GATEWAY_OUTPUT}") }
         assertTrue("tail -c +1001" in outputRead, outputRead)
-        // Only while the gateway that was writing it at the send still is.
         assertTrue("[ \"\$ids\" = '4242,' ]" in outputRead, outputRead)
     }
 
     @Test fun anOutputThatCannotBeReadIsNotCaptured() {
-        val root = ScriptedRoot(log = { "$received\n$answered" }, logSize = "52473\n1000 4242,", output = null)
+        // A read that fails, times out or passes its byte cap comes back as nothing: never part of a window.
+        val root = ScriptedRoot(log = { "$received\n$answered" }, logSize = "52473\n1000 4242, 1", output = null)
         val controller = controller(root)
         assertTrue(controller.join())
         assertEquals(ZigbeeJoinRadio.NOT_CAPTURED, controller.lastJoin!!.radio)
@@ -433,17 +429,24 @@ class ZigbeeJoinAttemptTest {
         assertTrue(root.commands.none { it.startsWith("f=${ZigbeeController.GATEWAY_OUTPUT}") })
     }
 
-    private fun sh(cmd: String): String {
-        val process = ProcessBuilder("sh", "-c", cmd).redirectErrorStream(true).start()
-        return process.inputStream.bufferedReader().readText().also { process.waitFor() }
+    /** Runs [cmd] in sh: its exit status and its output. */
+    private fun sh(cmd: String, path: java.io.File? = null): Pair<Int, String> {
+        val builder = ProcessBuilder("sh", "-c", cmd).redirectErrorStream(true)
+        path?.let { builder.environment()["PATH"] = "${it.path}:${System.getenv("PATH")}" }
+        val process = builder.start()
+        val out = process.inputStream.bufferedReader().readText()
+        return process.waitFor() to out
     }
+
+    private fun capture(out: java.io.File, gateway: String, maxBytes: Long = 1_048_576L, path: java.io.File? = null) =
+        ZigbeeController.Capture.parse(sh(ZigbeeController.offsetsCommand(out.path, gateway, maxBytes), path).second.lines()[1])
 
     /** A stand-in gateway: a copy of `sleep` under a name of its own, its stdout appended to [out]. */
     private fun <T> withGateway(out: java.io.File, block: (String) -> T): T {
         val dir = kotlin.io.path.createTempDirectory("zgw").toFile()
         val name = "zgw${System.nanoTime() % 100_000_000}"
         val bin = java.io.File(dir, name)
-        java.io.File(sh("command -v sleep").trim()).copyTo(bin)
+        java.io.File(sh("command -v sleep").second.trim()).copyTo(bin)
         bin.setExecutable(true)
         val process = ProcessBuilder(bin.path, "30").redirectOutput(ProcessBuilder.Redirect.appendTo(out)).start()
         try {
@@ -455,51 +458,46 @@ class ZigbeeJoinAttemptTest {
         }
     }
 
-    @Test fun theOutputReadKeepsOnlyRadioLinesFromTheSearchAndTheStartUpFailure() {
+    @Test fun theOutputReadIsTheWholeWindowSinceTheSend() {
         val controller = controller(ScriptedRoot())
         val out = kotlin.io.path.createTempFile("zgateway", ".out").toFile().canonicalFile
         try {
             val before = "Reset info: 11 (SOFTWARE)\n$deadStart\nNWK Steering: Start: 0x0\n"
-            out.writeText(before + "{\"topic\":\"zigbee/system/pair\",\"payload\":\"{}\"}\n$deadSteering\n")
+            val window = "{\"topic\":\"zigbee/system/pair\",\"payload\":\"{}\"}\n$deadSteering\n"
+            out.writeText(before + window)
             withGateway(out) { gateway ->
-                val now = ZigbeeController.Capture.parse(sh(ZigbeeController.offsetsCommand(out.path, gateway)).lines()[1])!!
-                val read = sh(controller.outputSince(now.copy(offset = before.length.toLong()), out.path, gateway))
-                assertEquals("#start\n$deadStart\n#window\n$deadSteering\n#end\n", read)
-                assertEquals(ZigbeeJoinRadio.NOT_ANSWERING, ZigbeeGatewayOutput.read(read).radio)
+                val now = capture(out, gateway)!!
+                assertTrue(now.silentAtStart)
+                val (status, read) = sh(controller.outputSince(now.copy(offset = before.length.toLong()), out.path, gateway))
+                assertEquals(0 to window, status to read)
+                assertEquals(ZigbeeJoinRadio.NOT_ANSWERING, ZigbeeGatewayOutput.read(read, now.silentAtStart).radio)
             }
         } finally {
             out.delete()
         }
     }
 
-    @Test fun aWindowReadThatFailsIsNotCaptured() {
+    @Test fun aReadThatFailsIsNotAWindow() {
         val controller = controller(ScriptedRoot())
         val out = kotlin.io.path.createTempFile("zgateway", ".out").toFile().canonicalFile
         val shim = kotlin.io.path.createTempDirectory("shim").toFile()
         try {
             out.writeText("Reset info: 11\nNWK Steering: Start: 0x0\nExamining beacon on channel 15 with panId 0x573F\n")
-            // A `tail -c` that prints part of the window and fails; `tail -n` stays the real one.
-            val tail = sh("command -v tail").trim()
-            java.io.File(shim, "tail").apply {
-                writeText("#!/bin/sh\nif [ \"\$1\" = -c ]; then echo 'Examining beacon on channel 11 with panId 0x1234'; exit 1; fi\nexec $tail \"\$@\"\n")
-                setExecutable(true)
-            }
             withGateway(out) { gateway ->
-                val now = ZigbeeController.Capture.parse(sh(ZigbeeController.offsetsCommand(out.path, gateway)).lines()[1])!!
-                val read = sh("PATH=${shim.path}:\$PATH; " + controller.outputSince(now.copy(offset = 15), out.path, gateway))
-                assertEquals(ZigbeeJoinRadio.NOT_CAPTURED, ZigbeeGatewayOutput.read(read).radio, read)
-                // A start-up read that fails (grep's status 2) is not whole either.
-                java.io.File(shim, "tail").delete()
-                val grep = sh("command -v grep").trim()
-                java.io.File(shim, "grep").apply {
-                    writeText("#!/bin/sh\nif [ \"\$1\" = -m ]; then exit 2; fi\nexec $grep \"\$@\"\n")
+                val now = capture(out, gateway)!!.copy(offset = 15)
+                assertEquals(0, sh(controller.outputSince(now, out.path, gateway)).first)
+                // A `tail` that prints part of the window and fails: the exit status says so.
+                java.io.File(shim, "tail").apply {
+                    writeText("#!/bin/sh\necho 'Examining beacon on channel 11 with panId 0x1234'; exit 1\n")
                     setExecutable(true)
                 }
-                val failedStart = sh("PATH=${shim.path}:\$PATH; " + controller.outputSince(now.copy(offset = 15), out.path, gateway))
-                assertEquals(ZigbeeJoinRadio.NOT_CAPTURED, ZigbeeGatewayOutput.read(failedStart).radio, failedStart)
-                // The same read with the real tools is whole.
-                val whole = sh(controller.outputSince(now.copy(offset = 15), out.path, gateway))
-                assertEquals(ZigbeeJoinRadio.SCANNED, ZigbeeGatewayOutput.read(whole).radio, whole)
+                assertNotEquals(0, sh(controller.outputSince(now, out.path, gateway), shim).first)
+                // An output cut below the offset since the send is not the window either.
+                assertNotEquals(0, sh(controller.outputSince(now.copy(offset = out.length() + 1), out.path, gateway)).first)
+                // A start-up search that fails (grep's status 2) gives no capture at all.
+                java.io.File(shim, "tail").delete()
+                java.io.File(shim, "grep").apply { writeText("#!/bin/sh\nexit 2\n"); setExecutable(true) }
+                assertNull(capture(out, gateway, path = shim))
             }
         } finally {
             out.delete()
@@ -514,23 +512,19 @@ class ZigbeeJoinAttemptTest {
         try {
             out.writeText("$deadStart\n")
             // No gateway runs: a file left from an earlier one is not this gateway's output.
-            assertEquals("#none\n", sh(controller.outputSince(ZigbeeController.Capture(0, "1,"), out.path, "zgwnotrunning")))
-            assertEquals("-", sh(ZigbeeController.offsetsCommand(out.path, "zgwnotrunning")).lines()[1])
+            assertNotEquals(0, sh(controller.outputSince(ZigbeeController.Capture(0, "1,", false), out.path, "zgwnotrunning")).first)
+            assertNull(capture(out, "zgwnotrunning"))
             // A gateway that writes its output somewhere else.
             withGateway(elsewhere) { gateway ->
-                assertEquals("#none\n", sh(controller.outputSince(ZigbeeController.Capture(0, "1,"), out.path, gateway)))
-                assertEquals("-", sh(ZigbeeController.offsetsCommand(out.path, gateway)).lines()[1])
+                assertNotEquals(0, sh(controller.outputSince(ZigbeeController.Capture(0, "1,", false), out.path, gateway)).first)
+                assertNull(capture(out, gateway))
             }
             // The gateway that writes to it: its size is the offset, with that gateway's pid.
-            val first = withGateway(out) { gateway ->
-                ZigbeeController.Capture.parse(sh(ZigbeeController.offsetsCommand(out.path, gateway)).lines()[1])!!
-                    .also { assertEquals(out.length(), it.offset) }
-            }
+            val first = withGateway(out) { gateway -> capture(out, gateway)!!.also { assertEquals(out.length(), it.offset) } }
             // A gateway started since at the same path is not the one the search was sent to.
             withGateway(out) { gateway ->
-                val now = ZigbeeController.Capture.parse(sh(ZigbeeController.offsetsCommand(out.path, gateway)).lines()[1])!!
-                assertNotEquals(first.gateways, now.gateways)
-                assertEquals("#none\n", sh(controller.outputSince(first, out.path, gateway)))
+                assertNotEquals(first.gateways, capture(out, gateway)!!.gateways)
+                assertNotEquals(0, sh(controller.outputSince(first, out.path, gateway)).first)
             }
         } finally {
             out.delete()
@@ -538,16 +532,15 @@ class ZigbeeJoinAttemptTest {
         }
     }
 
-    @Test fun cuttingALongOutputKeepsTheStartUpFailure() {
+    @Test fun cuttingALongOutputKeepsWhatItsStartUpShowed() {
         val out = kotlin.io.path.createTempFile("zgateway", ".out").toFile().canonicalFile
         try {
             out.writeText("Reset info: 11\n$deadStart\n" + "{\"topic\":\"zigbee/system/heartbeat\"}\n".repeat(20))
             withGateway(out) { gateway ->
-                val capture = ZigbeeController.Capture.parse(
-                    sh(ZigbeeController.offsetsCommand(out.path, gateway, maxBytes = 100)).lines()[1],
-                )!!
-                assertEquals("$deadStart\n", out.readText())
-                assertEquals(out.length(), capture.offset)
+                val cut = capture(out, gateway, maxBytes = 100)!!
+                assertTrue(cut.silentAtStart)
+                assertEquals(0L, out.length())
+                assertEquals(0L, cut.offset)
             }
         } finally {
             out.delete()
@@ -577,8 +570,8 @@ class ZigbeeJoinAttemptTest {
     @Test fun anUnreadableGatewayLogStillRecordsWhatTheRadioDid() {
         val root = ScriptedRoot(
             log = { "$received\n$answered" },
-            logSize = "-\n1000 4242,",
-            output = "#start\n#window\npJoin for 180 sec: 0x0\nNWK Steering: Start: 0x0\n#end",
+            logSize = "-\n1000 4242, 0",
+            output = "pJoin for 180 sec: 0x0\nNWK Steering: Start: 0x0",
         )
         val looks = mutableListOf<Runnable>()
         val controller = ZigbeeController(fakeProfile(zigbeeGatewayDir = dir), root, Gateway(), JoinTestClock(), { looks += it })
