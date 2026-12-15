@@ -6,16 +6,17 @@ import io.panelassistant.android.MdnsResponderTestSupport.RUN
 import io.panelassistant.android.MdnsResponderTestSupport.hasAddress
 import io.panelassistant.android.MdnsResponderTestSupport.readOnlyPreferences
 import io.panelassistant.android.util.MonotonicDeadline
+import io.panelassistant.android.util.RetirableMutationGate
 import java.lang.reflect.Proxy
 import java.net.InetAddress
-import io.panelassistant.android.util.RetirableMutationGate
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.atomic.AtomicInteger
-import kotlin.concurrent.thread
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.locks.ReentrantLock
 import javax.jmdns.JmDNS
 import javax.jmdns.ServiceInfo
+import kotlin.concurrent.thread
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -42,7 +43,7 @@ class MdnsRebindDrainResponderTest {
             // Android delivers one address through both onAvailable and onLinkPropertiesChanged.
             Row("the same address again while the retry waits", resolveOutlivesDrain = true, Then.DUPLICATE_DURING_BACKOFF, NEW),
             Row("the resolve never ends", resolveOutlivesDrain = true, Then.NEVER_DRAINS, null),
-            // JmDNS's socket-failure delegate on the old responder, between the new address's topology and its rebind.
+            // JmDNS's socket-failure delegate on the old responder, after the rebind queues.
             Row("the old responder fails just before the rebind", resolveOutlivesDrain = true, Then.OLD_FAILURE_BEFORE_REBIND, NEW),
             Row("the lock release fails, then the same address again", resolveOutlivesDrain = false, Then.LOCK_RELEASE_FAILS_THEN_DUPLICATE, NEW),
             // The old responder's retry is reserved; the rebind then closes that responder but cannot release the lock.
@@ -116,22 +117,28 @@ class MdnsRebindDrainResponderTest {
             if (row.then == Then.OLD_FAILURE_THEN_REBIND_KEEPS_LOCK) failingReleases.set(1)
             when {
                 oldFailureFirst -> {
-                    // Hold the advertiser's owner gate so the new address's topology lands and its rebind waits.
                     val gate = MdnsAdvertiser::class.java.getDeclaredField("ownerGate").apply { isAccessible = true }
                         .get(advertiser) as RetirableMutationGate
-                    val held = CountDownLatch(1)
-                    val releaseGate = CountDownLatch(1)
-                    val holder = thread { gate.runExclusive { held.countDown(); releaseGate.await(10, TimeUnit.SECONDS) } }
-                    if (!held.await(5, TimeUnit.SECONDS)) return "the gate was never held"
-                    val rebind = thread { topologyCallback(NEW) }
-                    val topology = MdnsAdvertiser::class.java.getDeclaredField("topology").apply { isAccessible = true }
-                        .get(advertiser) as MdnsTopology
-                    if (!waitFor(5_000) { topology.snapshot().lanIp == NEW }) return "the new topology never landed"
-                    val (oldDns, delegate) = delegates[OLD] ?: return "no failure delegate on the old responder"
-                    delegate.cannotRecoverFromIOError(oldDns, emptyList())
-                    releaseGate.countDown()
-                    holder.join(5_000)
-                    rebind.join(10_000)
+                    val mutation = RetirableMutationGate::class.java.getDeclaredField("mutation").apply { isAccessible = true }
+                        .get(gate) as ReentrantLock
+                    val liveness = MdnsAdvertiser::class.java.getDeclaredField("liveness").apply { isAccessible = true }
+                        .get(advertiser) as MdnsLivenessPolicy
+                    val rebind = thread(start = false, name = "mdns-test-rebind") { topologyCallback(NEW) }
+                    mutation.lock()
+                    try {
+                        rebind.start()
+                        // Queuing proves topology publication and cancellation finished. The fair gate
+                        // also puts this rebind ahead of recovery when ownership is released.
+                        if (!waitFor(5_000) { mutation.hasQueuedThread(rebind) }) return "the rebind never queued on the owner gate"
+                        val (oldDns, delegate) = delegates[OLD] ?: return "no failure delegate on the old responder"
+                        if (liveness.hasPendingRecovery()) return "recovery was already pending before the old delegate"
+                        delegate.cannotRecoverFromIOError(oldDns, emptyList())
+                        if (!liveness.hasPendingRecovery()) return "the old delegate did not leave recovery pending"
+                    } finally {
+                        mutation.unlock()
+                        rebind.join(10_000)
+                    }
+                    if (rebind.isAlive) return "the rebind did not finish after the owner gate was released"
                 }
                 row.then == Then.LOCK_RELEASE_FAILS_THEN_DUPLICATE -> failingReleases.set(3)
             }
