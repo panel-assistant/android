@@ -14,6 +14,8 @@
 
 It runs on ARM wall panels with Android 8.0 or newer and debugging access, from Sonoff (NSPanel Pro), Shelly, Tuya, Meta, Electron and Smatek, and on any other panel that meets those requirements. You do not install it yourself: the [Panel Assistant integration](https://github.com/panel-assistant/ha-integration) installs it from Home Assistant, over the network or over USB from your browser, and delivers every update.
 
+Our [buyer's guide](https://panel-assistant.io/install/find-a-good-panel/) helps you choose your first wall panel for Home Assistant. If you already have one, start with the [setup notes for your model](https://panel-assistant.io/hardware/).
+
 ## Everything happens in Home Assistant
 
 - **Install, update and repair from Home Assistant.** You add a panel from **Settings**, update it from its update entity, and put problems right from the Repairs Home Assistant raises, which name the panel and say what to do.
