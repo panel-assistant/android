@@ -184,6 +184,11 @@ internal fun interface ManageSink {
 
 internal interface ManageSubscription : AutoCloseable {
     val family: String
+    /**
+     * Whether an update this subscription sent may still leave: false once it is closed, its owner's connection
+     * ended ([ManageOperations.closeOrigin]) or its owner stopped. A door checks it as each update leaves.
+     */
+    val live: Boolean
 }
 
 /**
@@ -379,6 +384,7 @@ internal class ManageOperations(
         /** One subscriber of the shared worker; closing the last one ends the worker. */
         inner class Handle(val handleSink: ManageSink, val handleArgs: JSONObject) : ManageSubscription {
             override val family: String get() = definition.name
+            override val live: Boolean get() = synchronized(lock) { this in handles && registered() }
             override fun close() = detach(this)
         }
 
@@ -499,12 +505,12 @@ internal class ManageOperations(
         /**
          * Sends [update] to every live subscriber; the slot frees once each has sent it. Only a subscription still
          * registered with a running owner sends: the last close, [closeOrigin] and [stop] unregister it under the same
-         * lock, so nothing leaves after they return, and an update kept back that way frees the slot.
+         * lock, so no sink is called after they return, and an update kept back that way frees the slot. An update a
+         * sink already queued is the door's to drop: it checks [ManageSubscription.live] as the update leaves.
          */
         private fun deliver(update: Update) {
             val sent = synchronized(lock) {
-                val registered = job.isActive && subscriptions[origin.subscriptionOwner]?.get(definition.name) === this
-                val sinks = if (registered) handles.map { it.handleSink } else emptyList()
+                val sinks = if (registered()) handles.map { it.handleSink } else emptyList()
                 val remaining = java.util.concurrent.atomic.AtomicInteger(sinks.size)
                 sinks.forEach { target ->
                     val delivered = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -520,6 +526,9 @@ internal class ManageOperations(
             }
             if (!sent) synchronized(slot) { outstanding = false; unsent = null }
         }
+
+        /** Still registered with a running owner; under the owner's lock. */
+        private fun registered() = job.isActive && subscriptions[origin.subscriptionOwner]?.get(definition.name) === this
 
         fun stop() {
             worker?.cancel()

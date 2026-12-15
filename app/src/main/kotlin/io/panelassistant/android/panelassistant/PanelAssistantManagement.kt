@@ -257,10 +257,11 @@ internal class PanelAssistantManagementRequests(
         val entityFilterApplied: Boolean = false,
     )
 
-    /** [after] preserves the relay's existing message-build completion. */
+    /** [after] preserves the relay's existing message-build completion. A subscription update that [live] no longer admits is dropped as it leaves. */
     private class Outgoing(
         val after: () -> Unit = {},
         val entityFilterApplied: Boolean = false,
+        val live: (() -> Boolean)? = null,
         val build: (Long) -> String,
     )
 
@@ -382,7 +383,12 @@ internal class PanelAssistantManagementRequests(
     /** One relay connection: the `/ui` frame handling, and the upload token each request in flight carries. */
     private inner class Relay(origin: io.panelassistant.android.CommandOrigin, door: io.panelassistant.android.ManageDoor) {
         private val carriers = java.util.concurrent.ConcurrentHashMap<String, PanelAssistantRelayBlobs>()
-        val frames = io.panelassistant.android.http.UiFrames(door, origin, scope) { frame, after -> leave(frame, after) }
+        val frames = io.panelassistant.android.http.UiFrames(
+            door, origin, scope,
+            sendObservation = { frame, after, live ->
+                enqueue(Outgoing(after, live = live) { id -> PanelAssistantTransportProtocol.uiUpdate(id, session.token, frame) })
+            },
+        ) { frame, after -> leave(frame, after) }
         @Volatile var stopped: AutoCloseable? = null
 
         fun handle(request: JSONObject) {
@@ -397,9 +403,6 @@ internal class PanelAssistantManagementRequests(
         }
 
         private fun leave(frame: JSONObject, after: () -> Unit) {
-            if (!frame.has("command_id")) {
-                return enqueue(Outgoing(after) { id -> PanelAssistantTransportProtocol.uiUpdate(id, session.token, frame) })
-            }
             val commandId = frame.getString("command_id")
             val interim = frame.optBoolean("interim")
             val carrier = if (interim) carriers[commandId] else carriers.remove(commandId)?.also { it.release() }
@@ -576,13 +579,20 @@ internal class PanelAssistantManagementRequests(
 
     /** The next message to send as message [id], or null. */
     fun next(id: Long): String? {
-        val outgoing = synchronized(lock) {
-            if (closed) return null
-            val next = outbox.removeFirstOrNull() ?: return null
-            entityFilterAppliedMessageId = id.takeIf { next.entityFilterApplied }
-            next
+        while (true) {
+            val outgoing = synchronized(lock) {
+                if (closed) return null
+                val next = outbox.removeFirstOrNull() ?: return null
+                entityFilterAppliedMessageId = id.takeIf { next.entityFilterApplied }
+                next
+            }
+            // An update whose subscription ended while it queued never leaves; its slot still frees.
+            if (outgoing.live?.invoke() == false) {
+                outgoing.after()
+                continue
+            }
+            return outgoing.build(id).also { outgoing.after() }
         }
-        return outgoing.build(id).also { outgoing.after() }
     }
 
     /** Called by the sole sender only after the exact frame's send has returned successfully. */

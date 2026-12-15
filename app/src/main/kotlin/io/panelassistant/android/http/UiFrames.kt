@@ -105,9 +105,13 @@ internal class UiFrames(
         }
     }
 
-    /** This exact subscription (not a later one reusing its wire ID) is still open and admitted. */
+    /**
+     * This exact subscription (not a later one reusing its wire ID) is still open and admitted, and its owner has not
+     * ended it: a stopped dispatcher closes this connection only later, so its own word decides at once.
+     */
     private fun admitsObservation(id: String, subscription: Subscription): Boolean =
-        open.get() && subscriptions[id] === subscription && admits("manage", "subscribe", subscription.args)
+        open.get() && subscriptions[id] === subscription && admits("manage", "subscribe", subscription.args) &&
+            subscription.handle.live
 
     /** Stop subscriptions revoked by a change to the direct peer's authorization. */
     @Synchronized fun recheckSubscriptions() {
