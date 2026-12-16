@@ -1,6 +1,6 @@
 schema: 2
 id: s9e
-version: 2.3.3
+version: 2.3.4
 display_name: Smatek S9E
 soc_class: rk3566
 soc:
@@ -104,10 +104,12 @@ hardware:
   has_button_backlight: false
   # Two AC zero-crossing relays driven by st-relay-timer (px30-timer-ch2): standard board uses
   # GPIO4_C0 (gpio144, R1), GPIO4_C1 (gpio145, R2), GPIO4_B7 (zero-crossing detect); v1.3 board uses
-  # GPIO1_D5 (R1), GPIO1_D6 (R2), GPIO0_C6 (clk).
+  # GPIO1_D5 (R1), GPIO1_D6 (R2), GPIO0_C6 (clk). Fixed 2-channel hardware; 1.0.2/1.1.0 images
+  # document U-Boot ralaysave=%1d,%1d,%1d,%1d without qualifying a sysfs mode node.
   relay_base: /sys/class/strelay
   relay_base_fallbacks:
     - /sys/class/st_relay
+  relay_count: 2
   # Four physical F1-F4 status/button LEDs at /sys/class/gpio/gpio147..150/value (GPIO4_C3..C6, out,
   # default 0). Inspected 1.0.2/1.1.0 rootcmd.sh scripts export these as 0666 (ordinary-app writable)
   # at boot, while an earlier live boot exported only gpio113, so RelayController keeps its lazy root

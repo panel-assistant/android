@@ -273,6 +273,7 @@ class HardwareProfileRefreshTest {
             assertEquals("$facts", 147, profile.buttonLedGpioBase)
             assertEquals("$facts", "/sys/class/strelay", profile.relayBase)
             assertEquals("$facts", listOf("/sys/class/st_relay"), profile.relayBaseFallbacks)
+            assertEquals("$facts", 2, profile.relayCount)
             assertEquals("$facts", ScreenOff.SU_BLPOWER, profile.screenOff)
             assertEquals("$facts", 4, profile.evdevButtons.size)
             assertTrue(
@@ -321,6 +322,16 @@ class HardwareProfileRefreshTest {
                     "RKDeviceAgingTest" in it && "StressTest" in it
             },
         )
+
+        // Because s9e declares relay_count=2, pinning s9e is accepted on S9E identities and refused on non-S9E boards.
+        for ((facts, accepted) in listOf(
+            DeviceFacts("px30_evb", "px30_evb", "NSPanel120P_4.0.12") to false,
+            DeviceFacts("rk3566_r", "rk3566_r", "S9_Android_1.1.0", smatekShowNavigationBar = "true") to true,
+        )) withRegistry(facts) { registry ->
+            val ref = BundledProfileFixtures.bundledById.getValue("s9e").let { ProfileRef(it.document.id, it.rawSha256) }
+            val selected = registry.select(ProfileSelection.Pinned(ref), registry.status().catalogRevision)
+            assertEquals("$facts $selected", accepted, selected is ProfileMutation.Success)
+        }
     }
 
     @Test fun tpa10PreservesHalVi5300ProximityStreamsBothSwitchesAndRecordsIcmpLimitation() {

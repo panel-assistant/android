@@ -19,9 +19,9 @@ import java.nio.file.Files
 import java.nio.file.StandardOpenOption
 
 /**
- * Bootloader power-on recovery mode for a sysfs relay channel (`/sys/class/st_relay/mode` on
- * Sonoff NSPanel Pro Gen 2 and Smatek S9E, persisted in Rockchip `vendor_storage` ID 11 and
- * applied in U-Boot before Linux boots).
+ * Bootloader power-on recovery mode for a qualified sysfs relay class (`/sys/class/st_relay/mode`
+ * on Sonoff NSPanel Pro Gen 2, persisted in Rockchip `vendor_storage` ID 11 and applied in U-Boot
+ * before Linux boots).
  */
 enum class RelayPowerOnMode(val sysfsCode: Int, val wireValue: String) {
     OFF(0, "off"),
@@ -80,6 +80,7 @@ class RelayController(
     private val buildDevice: () -> String = { android.os.Build.DEVICE.orEmpty() },
 ) {
 
+    private val profileId: String = profile.id
     // Candidate relay-class bases, primary first. The S9E renamed st_relay -> strelay across firmware,
     // so the profile supplies both; resolution picks the first whose dir actually holds relayN nodes.
     private val candidateBases: List<String> = listOfNotNull(profile.relayBase) + profile.relayBaseFallbacks
@@ -326,17 +327,20 @@ class RelayController(
     }
 
     /**
-     * Channel count required for `/sys/class/st_relay/mode` reads and writes. When the profile
-     * declares a fixed `relay_count` (such as Gen 2's 2-channel hardware), require full discovery
-     * of that exact topology so partial discovery can never read or emit a truncated mode vector.
+     * Channel count required for `<base>/mode` reads and writes. Requires a qualified profile/base
+     * pair ([QUALIFIED_POWER_ON_MODE_INTERFACES]), a profile-declared fixed `relay_count`, and
+     * complete discovery matching that exact topology so unqualified interfaces (including Smatek
+     * S9E on `S9_Android_1.0.2`/`1.1.0`) and partial discovery never read or emit mode writes.
      */
     private fun powerOnModeChannelCount(): Int? {
         if (gpioRelays.isNotEmpty()) return null
+        val (qualifiedBase, expectedChannels) = QUALIFIED_POWER_ON_MODE_INTERFACES[profileId] ?: return null
+        val declared = relayCap ?: return null
+        if (declared != expectedChannels) return null
         val discovered = count()
-        if (discovered <= 0) return null
-        val declared = relayCap
-        if (declared != null && discovered != declared) return null
-        return discovered
+        if (discovered != declared) return null
+        if (resolvedBase != qualifiedBase) return null
+        return declared
     }
 
     /**
@@ -536,6 +540,15 @@ class RelayController(
         // green_enable and gpioN_enable on the same base are deliberately absent: on the X2 green_enable
         // switches the same single relay (#228).
         val DIRECT_ONLY_RELAY_NODES = mapOf("/sys/devices/platform/leds" to listOf("red_enable"))
+
+        // Profiles whose `<base>/mode` bootloader power-on contract (`<m1>,<m2>` where 0=off, 1=on,
+        // 2=stay, persisted in Rockchip vendor_storage ID 11) is qualified on named firmware, paired
+        // with their qualified sysfs class and fixed channel count. Smatek S9E (S9_Android_1.0.2 and
+        // 1.1.0) documents 2 physical relays and U-Boot ralaysave=%1d,%1d,%1d,%1d without qualifying
+        // a sysfs mode node, so it stays excluded here.
+        val QUALIFIED_POWER_ON_MODE_INTERFACES: Map<String, Pair<String, Int>> = mapOf(
+            "nspanel-pro-gen2" to ("/sys/class/st_relay" to 2),
+        )
 
         fun parsePowerOnModes(raw: String, expectedCount: Int): List<RelayPowerOnMode>? {
             if (expectedCount <= 0) return null
