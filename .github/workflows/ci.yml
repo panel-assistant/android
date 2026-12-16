@@ -376,8 +376,10 @@ jobs:
             exit 1
           fi
           # GeckoView belongs only to the bundled-renderer build (-Phapaneld.renderer=gecko).
+          release_dex="$(mktemp)"
+          unzip -p "$release_apk" 'classes*.dex' >"$release_dex"
           if grep -Eq '(^|/)libxul\.so$|^assets/omni\.ja$' <<<"$release_files" ||
-            unzip -p "$release_apk" 'classes*.dex' | grep -aq 'Lorg/mozilla/geckoview/'; then
+            grep -aq 'Lorg/mozilla/geckoview/' "$release_dex"; then
             echo 'Mainline release APK unexpectedly contains GeckoView.' >&2
             exit 1
           fi

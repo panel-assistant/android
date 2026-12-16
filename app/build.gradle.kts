@@ -278,6 +278,8 @@ tasks.matching { it.name.startsWith("generate") && it.name.endsWith("BuildConfig
 
 // GeckoView's AAR asks for compileSdk 37.2; the app compiles against 37 and calls no 37.2 API.
 if (geckoRenderer) {
+    // Its own file name, so nothing that collects the mainline app-release-unsigned.apk can pick it up.
+    base.archivesName.set("app-gecko-$bundledAbi")
     tasks.matching { it.name.startsWith("check") && it.name.endsWith("AarMetadata") }.configureEach { enabled = false }
 }
 
