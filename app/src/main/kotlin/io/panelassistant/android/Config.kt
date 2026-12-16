@@ -138,6 +138,10 @@ class Config private constructor(
                 putString("device_local_vendor_brightness_custody", value)
             }
             override val freshInstall: Boolean get() = vendorBrightnessFreshInstall
+            override fun readAutoDim(): String? = prefs.getString("device_local_vendor_auto_dim_custody", null)
+            override fun writeAutoDim(value: String): Boolean = durableCommit {
+                putString("device_local_vendor_auto_dim_custody", value)
+            }
         }
 
     private val wakeOnWaveEpoch = AtomicLong()
