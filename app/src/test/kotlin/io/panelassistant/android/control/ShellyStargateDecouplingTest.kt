@@ -173,6 +173,46 @@ class ShellyStargateDecouplingTest {
         assertEquals(ScreenOff.ACCESSIBILITY_LOCK, screen.routeSelection().selected)
     }
 
+    @Test fun replacementCompletingDuringCoverCreationAbortsLaunchAndRemovesCover() {
+        val x2i = BundledProfileFixtures.profile("shelly-wall-display-x2i")
+        var installedVersion: String? = "2.8.5-b566114e7"
+        var vendorStarts = 0
+        var coversAdded = 0
+        var coversRemoved = 0
+        var nowMs = 0L
+        lateinit var starter: VendorServiceStarter
+        starter = VendorServiceStarter(
+            service = x2i.vendorService,
+            seams = object : VendorServiceStarter.Seams {
+                override fun listening(port: Int) = false
+                override fun canDrawOverlays() = true
+                override fun interactive() = true
+                override fun addCover(): Boolean {
+                    coversAdded++
+                    // Simulate Stargate 2.8.5 -> 2.8.6 completing while the cover is being added.
+                    installedVersion = "2.8.6-a461cb29b"
+                    starter.recheckPolicy()
+                    return true
+                }
+                override fun removeCover() { coversRemoved++ }
+                override fun startVendor(service: VendorService) { vendorStarts++ }
+                override fun bringDashboardBack() {}
+                override fun dashboardInFront() = true
+                override fun now() = nowMs
+                override fun sleep(ms: Long) { nowMs += ms }
+                override fun stopping() = false
+            },
+            executor = { it.run() },
+            allowLaunch = { candidate -> effectiveVendorServiceForStartup(candidate, installedVersion) != null },
+        )
+
+        starter.request()
+        assertEquals(1, coversAdded)
+        assertEquals("cover must be removed when launch is aborted", 1, coversRemoved)
+        assertEquals("Stargate 2.8.6 must never launch when replacement completes during addCover", 0, vendorStarts)
+        assertEquals(VendorServiceStarter.State.NONE, starter.state)
+    }
+
     @Test fun modernShellyProfilesKeepVendorRpcOn285AndSwitchToAccessibilityLockWithoutStargateOn286Plus() {
         modernShellyIds.forEach { id ->
             val profile = BundledProfileFixtures.profile(id)
