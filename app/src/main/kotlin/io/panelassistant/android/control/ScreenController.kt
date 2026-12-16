@@ -783,18 +783,26 @@ class ScreenController(
             ScreenOff.VENDOR_RPC -> {
                 val targetLevel = savedLevel.coerceAtLeast(MIN_ON)
                 val answered = vendor.set(true)
-                if (!answered && appliedOffRoute == ScreenOff.VENDOR_RPC && vendor.reachable()) {
+                if (!answered && vendor.reachable()) {
                     // The vendor is still reachable and did not confirm its screen-off overlay
-                    // dismissed: never run an Android-only wake path while its overlay may be up,
-                    // or its minute tick will force the backlight and setting back to 0.
+                    // dismissed (including after a process replacement where appliedOffRoute is null):
+                    // never run an Android-only wake path while its overlay may be up, or its minute
+                    // tick will force the backlight and setting back to 0.
                     Log.w(TAG, "vendor screen RPC refused wake while reachable; keeping OFF owner for retry")
                     return false
                 }
                 var relit = answered && awaitVendorLit(true)
                 // Ui.Screen.Set(on=true) is a no-op when Stargate's overlay flag is false;
                 // Ui.SetConfig writes the backlight unconditionally regardless of that flag.
-                if (answered && !relit && vendor.relight(targetLevel)) {
-                    relit = awaitVendorLit(true)
+                if (answered && !relit) {
+                    if (vendor.relight(targetLevel)) {
+                        relit = awaitVendorLit(true)
+                    } else if (vendor.lit() == null) {
+                        // Unreadable sysfs cannot prove Ui.Screen.Set(on=true) was not a no-op,
+                        // and Ui.SetConfig was refused: never publish ON without confirmation.
+                        Log.w(TAG, "vendor screen RPC relight refused on unreadable sysfs; refusing to report ON")
+                        return false
+                    }
                 }
                 // The vendor relights to a level of its own, or, unanswered on a dead vendor,
                 // leaves the node at the 0 it wrote; either way the app's level goes back on,

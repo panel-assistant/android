@@ -142,6 +142,7 @@ class ShellyVendorRpcQuirksTest {
                 override fun holdBrightness(): Boolean = rpc.holdBrightness()
                 override fun autoBrightness(): Boolean? = rpc.autoBrightness()
                 override fun autoDim(): Boolean? = rpc.autoDim()
+                override fun vendorDimmerActive(): Boolean? = rpc.vendorDimmerActive()
                 override fun relight(level: Int): Boolean = rpc.relight(level)
                 override fun reachable(): Boolean = rpc.reachable()
             }
@@ -476,6 +477,49 @@ class ShellyVendorRpcQuirksTest {
         ))
         for (samePanel in listOf(true, false)) {
             assertTrue(io.panelassistant.android.persistence.StateBackupPolicy.restorableRows(rows, samePanel).isEmpty())
+        }
+    }
+
+    @Test fun unreadableSysfsRefusesToPublishOnWhenUiSetConfigRelightFails() {
+        FakeStargateRpc(initialSysfs = 0, initialSetting = 128).use { stargate ->
+            stargate.overlayVisible = false
+            stargate.sysfsReadable = false
+            stargate.androidDrivesSysfs = false
+            stargate.refuseSetConfig = true
+            val config = newConfig()
+            val sc = ScreenController(
+                stargate.backlight(), FakeScreenPower(), FakeRootShell(runResult = false), FakeDaemon(), FakeWakeTap(),
+                ScreenOff.VENDOR_RPC, nap = {}, vendor = stargate.vendorScreen(config),
+            )
+            var published: Int? = null
+            val delivered = ScreenCommandPolicy.executeOn(
+                ScreenCommandPolicy.parse(CommandValue.Light(on = true, brightness = null)),
+                ensureOn = sc::ensureOn,
+                setBrightness = { true },
+                commandedLevel = { stargate.androidSetting },
+                noteLevel = sc::noteLevel,
+                publish = { published = it },
+            )
+            assertFalse("must not publish ON when sysfs is unreadable and Ui.SetConfig relight failed", delivered)
+            assertEquals(null, published)
+        }
+    }
+
+    @Test fun ensureOnWithoutAppliedOffRouteNeverRunsAndroidOnlyWakeWhileStargateReachable() {
+        FakeStargateRpc(initialSysfs = 0, initialSetting = 128).use { stargate ->
+            stargate.overlayVisible = true
+            stargate.refuseScreenSetOn = true
+            val config = newConfig()
+            val power = FakeScreenPower()
+            val sc = ScreenController(
+                stargate.backlight(), power, FakeRootShell(runResult = false), FakeDaemon(), FakeWakeTap(),
+                ScreenOff.VENDOR_RPC, nap = {}, vendor = stargate.vendorScreen(config),
+            )
+            stargate.androidSettingWrites.clear()
+            val pulsesBefore = power.pulses
+            assertEquals(WakeOutcome.ACTUATION_FAILED, sc.ensureOn())
+            assertTrue("ensureOn must not write Android setting while overlay refuses", stargate.androidSettingWrites.isEmpty())
+            assertEquals(pulsesBefore, power.pulses)
         }
     }
 }
