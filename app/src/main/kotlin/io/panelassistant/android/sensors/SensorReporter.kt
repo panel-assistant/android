@@ -171,6 +171,7 @@ class SensorReporter internal constructor(
     private val profileIds: () -> Collection<String> = { RuntimeProfileRegistry.bundledProfileIds(context) },
     private val stkRawReader: StkRawProximityReader = StkRawProximityReader(),
     private val exCtlHumanReader: ExCtlHumanPresenceReader = ExCtlHumanPresenceReader(),
+    private val exCtlHumanExecutorFactory: (() -> ScheduledExecutorService)? = null,
 ) {
     /** True while the screen is intended off, so a touch is the tap that wakes it. Set by the service. */
     @Volatile var screenDark: () -> Boolean = { false }
@@ -542,6 +543,8 @@ class SensorReporter internal constructor(
                         activeRun?.let(::deliverUnavailable)
                     } else sensorHandler?.postDelayed(onChangeProbeTimeout, ON_CHANGE_ACQUIRE_TIMEOUT_MS)
                 }
+            } else if (proximityAcquisition == ProximityAcquisition.EX_CTL_HUMAN) {
+                exCtlHumanClient?.requestFreshRead()
             }
             scheduleCalibrationTick()
         }
@@ -740,15 +743,28 @@ class SensorReporter internal constructor(
                     gpioClient = client
                     client.start()
                 } else if (proximityAcquisition == ProximityAcquisition.EX_CTL_HUMAN) {
-                    val client = ExCtlHumanPresenceClient(
-                        reader = exCtlHumanReader,
-                        onValue = { raw ->
-                            handler.post { if (run.isOpen() && activeRun === run) handleProximity(raw, run) }
-                        },
-                        onUnavailable = {
-                            handler.post { if (run.isOpen() && activeRun === run) deliverUnavailable(run) }
-                        },
-                    )
+                    val client = if (exCtlHumanExecutorFactory != null) {
+                        ExCtlHumanPresenceClient(
+                            reader = exCtlHumanReader,
+                            onValue = { raw ->
+                                handler.post { if (run.isOpen() && activeRun === run) handleProximity(raw, run) }
+                            },
+                            onUnavailable = {
+                                handler.post { if (run.isOpen() && activeRun === run) deliverUnavailable(run) }
+                            },
+                            executorFactory = exCtlHumanExecutorFactory,
+                        )
+                    } else {
+                        ExCtlHumanPresenceClient(
+                            reader = exCtlHumanReader,
+                            onValue = { raw ->
+                                handler.post { if (run.isOpen() && activeRun === run) handleProximity(raw, run) }
+                            },
+                            onUnavailable = {
+                                handler.post { if (run.isOpen() && activeRun === run) deliverUnavailable(run) }
+                            },
+                        )
+                    }
                     exCtlHumanClient = client
                     client.start()
                 }

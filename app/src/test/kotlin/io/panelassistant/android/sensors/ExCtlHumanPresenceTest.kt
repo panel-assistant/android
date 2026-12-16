@@ -144,4 +144,38 @@ class ExCtlHumanPresenceTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test fun requestFreshReadDeliversSteadyValueOffCallerThread() {
+        val dir = scratchDirectory("ex-ctl-human-fresh").toFile()
+        val node = File(dir, "human")
+        node.writeBytes(byteArrayOf('1'.code.toByte(), '\n'.code.toByte(), 0))
+        val values = CopyOnWriteArrayList<Float>()
+        val threads = CopyOnWriteArrayList<String>()
+        val firstSeen = CountDownLatch(1)
+        val freshSeen = CountDownLatch(2)
+        val client = ExCtlHumanPresenceClient(
+            reader = ExCtlHumanPresenceReader(node),
+            pollIntervalMs = 60_000L,
+            onValue = { v ->
+                values.add(v)
+                threads.add(Thread.currentThread().name)
+                firstSeen.countDown()
+                freshSeen.countDown()
+            },
+        )
+        try {
+            client.start()
+            assertTrue(firstSeen.await(2, TimeUnit.SECONDS))
+            assertEquals(listOf(1f), values.toList())
+
+            // Node stays steady at "1\n\0"; requestFreshRead() must still deliver off the caller thread.
+            client.requestFreshRead()
+            assertTrue("steady value must be redelivered on requestFreshRead", freshSeen.await(2, TimeUnit.SECONDS))
+            assertEquals(listOf(1f, 1f), values.toList())
+            assertTrue("fresh read must run off caller thread", threads.all { it == "ha-paneld-ex-ctl-human" })
+        } finally {
+            client.stop()
+            dir.deleteRecursively()
+        }
+    }
 }

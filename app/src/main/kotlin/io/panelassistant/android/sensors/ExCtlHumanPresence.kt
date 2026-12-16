@@ -81,6 +81,11 @@ internal class ExCtlHumanPresenceClient(
     private val pollIntervalMs: Long = DEFAULT_POLL_INTERVAL_MS,
     private val onValue: (Float) -> Unit,
     private val onUnavailable: () -> Unit = {},
+    private val executorFactory: () -> ScheduledExecutorService = {
+        Executors.newSingleThreadScheduledExecutor { task ->
+            Thread(task, "ha-paneld-ex-ctl-human").apply { isDaemon = true }
+        }
+    },
 ) {
     @Volatile private var stopped = false
     private var executor: ScheduledExecutorService? = null
@@ -90,11 +95,16 @@ internal class ExCtlHumanPresenceClient(
     fun start() {
         if (executor != null) return
         stopped = false
-        val exec = Executors.newSingleThreadScheduledExecutor { task ->
-            Thread(task, "ha-paneld-ex-ctl-human").apply { isDaemon = true }
-        }
+        val exec = executorFactory()
         executor = exec
-        exec.scheduleWithFixedDelay(::pollOnce, 0L, pollIntervalMs, TimeUnit.MILLISECONDS)
+        exec.scheduleWithFixedDelay({ pollOnce(forceDeliver = false) }, 0L, pollIntervalMs, TimeUnit.MILLISECONDS)
+    }
+
+    /** Triggers an immediate off-handler read that delivers even a steady value (for calibration start/retry). */
+    fun requestFreshRead() {
+        val exec = synchronized(this) { executor } ?: return
+        if (stopped || exec.isShutdown) return
+        runCatching { exec.execute { pollOnce(forceDeliver = true) } }
     }
 
     @Synchronized
@@ -105,20 +115,16 @@ internal class ExCtlHumanPresenceClient(
         lastDelivered = null
     }
 
-    private fun pollOnce() {
+    private fun pollOnce(forceDeliver: Boolean) {
         if (stopped) return
         val value = runCatching { reader.read() }.getOrNull()
         if (stopped) return
         if (value == null) {
-            if (lastDelivered != null) {
-                lastDelivered = null
-                onUnavailable()
-            } else {
-                onUnavailable()
-            }
+            lastDelivered = null
+            onUnavailable()
             return
         }
-        if (lastDelivered != value) {
+        if (forceDeliver || lastDelivered != value) {
             lastDelivered = value
             onValue(value)
         }

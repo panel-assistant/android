@@ -7,6 +7,7 @@ import android.content.SharedPreferences
 import android.content.res.Resources
 import android.hardware.FakeSensorManager
 import android.hardware.SensorManager
+import android.os.SystemClock
 import io.panelassistant.android.BuildConfig
 import io.panelassistant.android.Config
 import io.panelassistant.android.control.FakeBacklight
@@ -29,12 +30,18 @@ import io.panelassistant.android.http.DiagReader
 import io.panelassistant.android.http.PageHealth
 import io.panelassistant.android.sensors.ExCtlHumanPresenceReader
 import io.panelassistant.android.sensors.SensorReporter
+import io.panelassistant.android.sensors.SensorReporterProfileChangeTest
 import io.panelassistant.android.sensors.StkRawProximityReader
 import io.panelassistant.android.testsupport.scratchDirectory
 import io.panelassistant.android.util.ZigbeeReadFixture
 import java.io.File
 import java.lang.reflect.Proxy
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -364,6 +371,7 @@ class SunworldP76s01ProfileTest {
 
     @Test fun p76s01WithPresentExCtlHumanUsesSourceOwnedCalibrationAndDeliversPresence() {
         val dir = scratchDirectory("p76s01-ex-ctl-live").toFile()
+        SystemClock.beginSensorTest()
         try {
             val exCtlNode = File(dir, "human").apply {
                 writeBytes(byteArrayOf('1'.code.toByte(), '\n'.code.toByte(), 0))
@@ -371,22 +379,106 @@ class SunworldP76s01ProfileTest {
             val exCtlReader = ExCtlHumanPresenceReader(exCtlNode)
             assertTrue(exCtlReader.isPresent())
 
+            val pollTasks = mutableListOf<Runnable>()
+            val immediateTasks = mutableListOf<Runnable>()
+            val manualExecutor = object : ScheduledThreadPoolExecutor(1) {
+                override fun scheduleWithFixedDelay(
+                    command: Runnable,
+                    initialDelay: Long,
+                    delay: Long,
+                    unit: TimeUnit,
+                ): ScheduledFuture<*> {
+                    pollTasks += command
+                    return super.schedule({}, 1L, TimeUnit.HOURS)
+                }
+
+                override fun execute(command: Runnable) {
+                    immediateTasks += command
+                }
+            }
+            fun runPoll() {
+                pollTasks.toList().forEach { it.run() }
+                SystemClock.advanceSensorTest(1_000L)
+            }
+            fun runFreshReads() {
+                val batch = immediateTasks.toList()
+                immediateTasks.clear()
+                batch.forEach { it.run() }
+                SystemClock.advanceSensorTest(1_000L)
+            }
+
             val profile = resolveP76s01()
             assertTrue("sunworld-p76s01 must opt into /sys/ex_ctl/human probing", profile.hasExCtlHuman)
             val sensors = FakeSensorManager(activates = true, hasProximity = false, hasLight = true)
             val prefs = proxyPreferences()
             val ctx = FakeContext(dir, prefs, sensors)
+            val delivered = CopyOnWriteArrayList<Boolean?>()
+            val models = SensorReporterProfileChangeTest.MemoryModels()
             val reporter = SensorReporter(
                 context = ctx,
                 config = newConfig(prefs, ctx.contentResolver),
                 profile = profile,
+                subscribeToTouches = { AutoCloseable {} },
+                proximityModels = { models },
+                profileIds = { BundledProfileFixtures.bundledById.keys },
                 exCtlHumanReader = exCtlReader,
-            )
+                exCtlHumanExecutorFactory = { manualExecutor },
+            ).also { it.prepare() }
             assertTrue(reporter.hasProximity())
-            reporter.start(onLux = {}, onProximity = { _, _, _ -> })
-            assertEquals("ex_ctl/human does not register Android HAL proximity", 0, sensors.proximityRegistrations)
-            reporter.stop().get()
+            reporter.start(onLux = {}, onProximity = { near, _, _ -> delivered.add(near) })
+            SystemClock.advanceSensorTest(0L)
+            try {
+                assertEquals("ex_ctl/human does not register Android HAL proximity", 0, sensors.proximityRegistrations)
+
+                // Initial steady clear ("1\n\0") delivery through SensorReporter.
+                runPoll()
+                assertEquals(false, delivered.lastOrNull())
+
+                // Transition to active-low motion ("0\n\0") delivers near=true.
+                exCtlNode.writeBytes(byteArrayOf('0'.code.toByte(), '\n'.code.toByte(), 0))
+                runPoll()
+                assertEquals(true, delivered.lastOrNull())
+
+                // Return to steady clear ("1\n\0") delivers near=false.
+                exCtlNode.writeBytes(byteArrayOf('1'.code.toByte(), '\n'.code.toByte(), 0))
+                runPoll()
+                assertEquals(false, delivered.lastOrNull())
+
+                // Start calibration while /sys/ex_ctl/human stays steady at "1\n\0":
+                // ordinary pollOnce suppresses steady value, so start must queue a fresh read off-handler.
+                assertTrue("calibration start must succeed", reporter.startProximityCalibration())
+                SystemClock.advanceSensorTest(0L)
+                val sessionId = JSONObject(reporter.proximityJson()).getString("sessionId")
+                assertTrue(reporter.proximityCalibrationHeartbeat(sessionId))
+                assertTrue(reporter.proximityCalibrationVisible())
+                assertEquals("source_unavailable", JSONObject(reporter.proximityJson()).getString("health"))
+                runPoll()
+                assertEquals("steady pollOnce still suppresses unchanged sample", "source_unavailable", JSONObject(reporter.proximityJson()).getString("health"))
+                assertTrue("start must have queued an off-handler fresh read", immediateTasks.isNotEmpty())
+                runFreshReads()
+                assertEquals("fresh read on start must recover health on steady EX_CTL", "healthy", JSONObject(reporter.proximityJson()).getString("health"))
+
+                // Begin, cancel, then Retry while still steady at "1\n\0":
+                // retry must also queue an off-handler fresh read and recover health.
+                assertTrue(reporter.proximityCalibrationHeartbeat(sessionId))
+                assertTrue(reporter.proximityCalibrationVisible())
+                assertTrue("begin must succeed once steady EX_CTL proved live", reporter.proximityCalibrationAction("begin"))
+                assertTrue("cancel must end active setup before retry", reporter.proximityCalibrationAction("cancel"))
+                assertTrue(reporter.proximityCalibrationHeartbeat(sessionId))
+                assertTrue(reporter.proximityCalibrationVisible())
+                assertTrue("retry must be accepted", reporter.proximityCalibrationAction("retry"))
+                SystemClock.advanceSensorTest(0L)
+                assertEquals("retry clears health before fresh read runs", "source_unavailable", JSONObject(reporter.proximityJson()).getString("health"))
+                runPoll()
+                assertEquals("steady pollOnce still suppresses unchanged sample after retry", "source_unavailable", JSONObject(reporter.proximityJson()).getString("health"))
+                assertTrue("retry must have queued an off-handler fresh read", immediateTasks.isNotEmpty())
+                runFreshReads()
+                assertEquals("fresh read on retry must recover health on steady EX_CTL", "healthy", JSONObject(reporter.proximityJson()).getString("health"))
+            } finally {
+                reporter.stop().get()
+            }
         } finally {
+            SystemClock.endSensorTest()
             dir.deleteRecursively()
         }
     }
