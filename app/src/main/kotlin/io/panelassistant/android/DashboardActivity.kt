@@ -444,8 +444,6 @@ class DashboardActivity private constructor(
     private val idleCheck = Runnable { onIdleCheck() }
     private val idleUnresolvedNotice = DashboardIdleReturnPolicy.UnresolvedNotice()
     private val idleReturnLatch = DashboardIdleReturnPolicy.ReturnLatch()
-    // Last light pull-to-refresh — a second pull inside the window escalates to a full hard reload.
-    private var lastLightRefreshAt = 0L
     /** When the reconnecting cover first went up, for its "unreachable for" hero; 0 while it is down. */
     private var reconnectingSinceMs = 0L
     // The cover over the WebView: up only while the phase is reconnecting or latched (see [phase]).
@@ -1341,36 +1339,13 @@ class DashboardActivity private constructor(
         pacer.reload("network regained over broken page")
     }
 
-    /** Pull-to-refresh: a full `WebView.reload()` re-boots the entire frontend app (seconds of blank),
-     *  which is overkill for a healthy page — ask the running frontend to re-navigate to the current
-     *  view over the external bus instead (instant; JS bundle + websocket stay live). The full reload is
-     *  kept for the case that actually needs it: a frontend that isn't connected. */
-    private fun lightRefresh() {
-        val w = web
-        if (w == null || !frontendConnected) { pacer.reload("pull-to-refresh (frontend not connected)"); return }
-        // Pull twice in quick succession = full hard reload (the browser's reload-vs-hard-reload
-        // pattern, no extra UI): the light navigate re-renders from the frontend's in-memory config,
-        // which can't pick up a YAML-mode dashboard edit — a second deliberate pull escalates.
-        val now = SystemClock.elapsedRealtime()
-        if (now - lastLightRefreshAt < HARD_REFRESH_WINDOW_MS) {
-            lastLightRefreshAt = 0L
-            pacer.reload("pull-to-refresh (hard, double-pull)")
-            return
-        }
-        lastLightRefreshAt = now
-        val path = runCatching { android.net.Uri.parse(w.url).path }.getOrNull().orEmpty()
-            .ifBlank {
-                resolvedHomeDashboard(activityConfig) ?: run {
-                    Log.i(TAG, "pull-to-refresh ignored — no page route and the home dashboard is not resolved yet")
-                    swipe?.isRefreshing = false
-                    return
-                }
-            }
-        Log.i(TAG, "pull-to-refresh -> light navigate ($path)")
-        sendBusNavigate(path)
-        // No page-load events fire for a bus navigate — clear the spinner after a short beat.
-        val generation = rendererGeneration
-        main.postDelayed({ if (rendererCurrent(generation, w)) swipe?.isRefreshing = false }, LIGHT_REFRESH_SPINNER_MS)
+    private fun onTopPull() {
+        topPullRefreshed(
+            gestureAction(PanelGestures.EDGE_TOP),
+            reload = { pacer.reload("pull-to-refresh") },
+            stopSpinner = { swipe?.isRefreshing = false },
+            dispatch = ::dispatchGesture,
+        )
     }
 
     private fun gestureAction(trigger: String): String = PanelGestureRuntime.action(activityConfig, trigger)
@@ -1384,7 +1359,7 @@ class DashboardActivity private constructor(
     private val gesturePage = object : PanelGestureDispatcher.Page {
         override fun back() { main.post { if (!destroyed) goBackInHistory() } }
         override fun defaultDashboard() { main.post { gestureNavigate(resolvedHomeDashboard(activityConfig)) } }
-        override fun reload() { main.post { if (!destroyed) lightRefresh() } }
+        override fun reload() { main.post { if (!destroyed) pacer.reload("gesture") } }
         override fun dashboard(urlPath: String) { main.post { gestureNavigate(urlPath) } }
         override fun settings() {
             main.post {
@@ -2434,21 +2409,14 @@ class DashboardActivity private constructor(
         shownPage.forget()
         embodiment.built(rendererValues { true })
         // Wrap in a pull-to-refresh layout: a drag that starts at the very top edge of the screen and
-        // pulls down does a light reload of the current page (no app relaunch). The gesture is gated on
+        // pulls down reloads the current page (no app relaunch). The gesture is gated on
         // its ORIGIN (see EdgePullRefreshLayout) — a downward drag that begins inside the dashboard
         // content never triggers it, so scrolling views and adjusting cards behave normally (#29).
         // The spinner is cleared when the page finishes (or errors) — see the WebViewClient.
         // The pull is the `edge_top` gesture: Reload by default, as before; another binding runs that action.
         val refresh = EdgePullRefreshLayout(this) { gestureAction(PanelGestures.EDGE_TOP) }.apply {
             addView(w, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-            setOnRefreshListener {
-                topPullRefreshed(
-                    gestureAction(PanelGestures.EDGE_TOP),
-                    lightRefresh = ::lightRefresh,
-                    stopSpinner = { swipe?.isRefreshing = false },
-                    dispatch = ::dispatchGesture,
-                )
-            }
+            setOnRefreshListener(::onTopPull)
         }
         swipe = refresh
         // A dark root behind the (transparent) WebView so a reload never flashes white — very visible on
@@ -2752,8 +2720,6 @@ class DashboardActivity private constructor(
          *  setting turns on. Distinct from any other request code — this activity had none before. */
         private const val REQUEST_CAMERA_PERMISSION = 4801
         internal const val BG_DARK = PanelTokens.Overlay.DASHBOARD_DARK
-        private const val LIGHT_REFRESH_SPINNER_MS = 800L       // bus navigate is instant; brief spinner ack
-        private const val HARD_REFRESH_WINDOW_MS = 6_000L       // second pull inside this = full hard reload
         private const val CORRECTION_VERIFY_MS = 10_000L        // bus correction must prove itself by then
         private const val IDLE_CHECK_MS = 60_000L               // idle return-to-home tick
         private const val AUTH_INVALID_LATCH = 3                // consecutive auth-invalid events → latch

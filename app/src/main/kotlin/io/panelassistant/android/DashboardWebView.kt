@@ -344,18 +344,14 @@ internal class EdgePullRefreshLayout(
 /** Whether a DOWN at [y] arms the top-edge pull: inside the band, and only while `edge_top` does something. */
 internal fun topPullArms(y: Float, edgePx: Int, action: String): Boolean = y <= edgePx && action != PanelGestures.NONE
 
-/**
- * The top-edge pull completed (the layout's refresh fired). Bound to [PanelGestures.RELOAD], it is today's
- * pull-to-refresh, two-stage reload and spinner included ([lightRefresh]). Bound to anything else the same
- * pull runs that action instead, and the spinner it started is put away.
- */
+/** A reload keeps the spinner until the page settles. Other actions dismiss it immediately. */
 internal fun topPullRefreshed(
     action: String,
-    lightRefresh: () -> Unit,
+    reload: () -> Unit,
     stopSpinner: () -> Unit,
     dispatch: (trigger: String, action: String) -> Unit,
 ) {
-    if (action == PanelGestures.RELOAD) return lightRefresh()
+    if (action == PanelGestures.RELOAD) return reload()
     stopSpinner()
     dispatch(PanelGestures.EDGE_TOP, action)
 }

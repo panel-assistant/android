@@ -83,14 +83,14 @@ class PanelGestureTouchTest {
 
     // ---- with no fleet map: exactly today's behaviour ----
 
-    @Test fun withNoFleetMapTheTopPullIsTodaysTwoStageReload() {
+    @Test fun withNoFleetMapTheTopPullReloads() {
         val config = config()
         val action = PanelGestureRuntime.action(config, PanelGestures.EDGE_TOP)
         assertTrue("a DOWN in the top band arms the pull", topPullArms(10f, EDGE, action))
         assertFalse("below the band it never arms", topPullArms(EDGE + 1f, EDGE, action))
         val refreshed = mutableListOf<String>()
-        topPullRefreshed(action, { refreshed += "light" }, { refreshed += "spinner off" }) { t, a -> refreshed += "$t=$a" }
-        assertEquals("the pull reaches lightRefresh, its own two-stage reload and spinner", listOf("light"), refreshed)
+        topPullRefreshed(action, { refreshed += "reload" }, { refreshed += "spinner off" }) { t, a -> refreshed += "$t=$a" }
+        assertEquals("the page load owns the spinner", listOf("reload"), refreshed)
     }
 
     @Test fun withNoFleetMapNoOtherTriggerTakesAnyTouch() {
@@ -137,7 +137,7 @@ class PanelGestureTouchTest {
         val back = config().applyFleet(mapOf(PanelGestures.EDGE_TOP to "back"))
         val action = PanelGestureRuntime.action(back, PanelGestures.EDGE_TOP)
         val refreshed = mutableListOf<String>()
-        topPullRefreshed(action, { refreshed += "light" }, { refreshed += "spinner off" }) { t, a ->
+        topPullRefreshed(action, { refreshed += "reload" }, { refreshed += "spinner off" }) { t, a ->
             PanelGestureRuntime.dispatch(t, a)
         }
         assertEquals("no reload, the spinner put away", listOf("spinner off"), refreshed)
@@ -290,7 +290,7 @@ class PanelGestureTouchTest {
         val action = PanelGestureRuntime.action(top, PanelGestures.EDGE_TOP)
         assertTrue(topPullArms(0f, EDGE, action))
         val refreshed = mutableListOf<String>()
-        topPullRefreshed(action, { refreshed += "light" }, { refreshed += "spinner off" }) { t, a -> PanelGestureRuntime.dispatch(t, a) }
+        topPullRefreshed(action, { refreshed += "reload" }, { refreshed += "spinner off" }) { t, a -> PanelGestureRuntime.dispatch(t, a) }
         assertEquals(listOf("spinner off"), refreshed)
         assertEquals("nothing ran", emptyList<String>(), calls)
         // Not offered for the wave, which takes no touch: there it does nothing, as Off does.
