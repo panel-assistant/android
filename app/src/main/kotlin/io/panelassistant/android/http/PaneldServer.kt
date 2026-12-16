@@ -45,6 +45,7 @@ import io.panelassistant.android.control.VolumeController
 import io.panelassistant.android.control.ZigbeeHealthSnapshot
 import io.panelassistant.android.dashboard.EntityLearningManager
 import io.panelassistant.android.device.DeviceProfile
+import io.panelassistant.android.device.SuForm
 import io.panelassistant.android.device.TameCandidate
 import io.panelassistant.android.device.profile.PassiveProfileDraft
 import io.panelassistant.android.device.profile.PassiveProfileReport
@@ -290,6 +291,7 @@ class PaneldServer internal constructor(
     private val density = DensityController(canSu = profile.appCanSu, app = FrameworkSizing(appContext))
     private val interactive = InteractiveController(
         canSu = profile.appCanSu,
+        allowSuFallback = profile.suForm != SuForm.NONE,
         dashboardSnapshot = io.panelassistant.android.platform.BuiltinDashboardSnapshot(::effectiveDashboardIsBuiltin),
     )
     // On-panel config revision history (ring buffer) — written on every successful apply.

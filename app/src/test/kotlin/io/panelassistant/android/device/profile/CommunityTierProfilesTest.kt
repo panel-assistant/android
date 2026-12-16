@@ -6,11 +6,18 @@ import io.panelassistant.android.control.FakeDaemon
 import io.panelassistant.android.control.FakeRootShell
 import io.panelassistant.android.control.FakeScreenPower
 import io.panelassistant.android.control.FakeWakeTap
+import io.panelassistant.android.control.InteractiveController
+import io.panelassistant.android.control.PrivilegeRoute
 import io.panelassistant.android.control.ScreenController
 import io.panelassistant.android.control.SleepOutcome
 import io.panelassistant.android.device.DeviceProfile
 import io.panelassistant.android.device.LocalWake
 import io.panelassistant.android.device.ScreenOff
+import io.panelassistant.android.device.SuForm
+import io.panelassistant.android.device.WebViewPolicy
+import io.panelassistant.android.http.profileFactKeys
+import io.panelassistant.android.platform.AccessibilityActions
+import io.panelassistant.android.platform.DashboardSnapshotCapture
 import io.panelassistant.android.testsupport.scratchDirectory
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -21,12 +28,13 @@ import org.junit.Test
 
 /**
  * End-to-end caller tests for the ThinkSmart View (LineageOS 15.1) and Amazon Echo Show / Spot
- * (LineageOS 18.1) community-tier profiles through RuntimeProfileRegistry, ScreenController and
- * ProfileValidator.
+ * (LineageOS 18.1) community-tier profiles through RuntimeProfileRegistry, ScreenController,
+ * InteractiveController, profileFactKeys and ProfileValidator.
  */
 class CommunityTierProfilesTest {
     private val thinkSmart get() = BundledProfileFixtures.unofficialById.getValue("community.lenovo-thinksmart-view-lineageos")
     private val echoFamily get() = BundledProfileFixtures.unofficialById.getValue("community.amazon-echo-show-lineageos18")
+    private val echoSpot get() = BundledProfileFixtures.unofficialById.getValue("community.amazon-echo-spot-lineageos18")
     private val echoCronos get() = BundledProfileFixtures.unofficialById.getValue("community.cronos-lineageos18")
 
     @Test fun thinkSmartMatchesOnlyOwnerInstalledLineageOsAndRejectsStockTeams() {
@@ -61,7 +69,7 @@ class CommunityTierProfilesTest {
         }
     }
 
-    @Test fun echoShowAndSpotFamilyMatchesAllFourLineageOsCodenamesAndRejectsStockFireOs() {
+    @Test fun echoShowFamilyMatchesJsa1214ModelsOnlyAndRejectsSpotAndStockFireOs() {
         data class EchoCase(
             val codename: String,
             val model: String,
@@ -75,7 +83,6 @@ class CommunityTierProfilesTest {
             EchoCase("checkers", "Echo Show 5", 960, 480, 5.5, "Echo Show 5"),
             EchoCase("cronos", "Echo Show 5 (2nd Generation)", 960, 480, 5.5, "Echo Show 5"),
             EchoCase("crown", "Echo Show 8", 1280, 800, 8.0, "Echo Show 8"),
-            EchoCase("rook", "Echo Spot", 480, 480, 2.5, "Echo Spot"),
         )
 
         cases.forEach { echo ->
@@ -88,14 +95,19 @@ class CommunityTierProfilesTest {
             )
             val resolved = activateUnofficial(echoFamily, byBuildDisplay)
             assertEquals("community.amazon-echo-show-lineageos18", resolved.id)
-            assertEquals(ScreenOff.KEYEVENT, resolved.screenOff)
+            assertEquals(SuForm.NONE, resolved.suForm)
+            assertFalse("zero-root posture disables app su", resolved.appCanSu)
+            assertFalse("access.android-su must not be required", "access.android-su" in echoFamily.document.requires.drivers)
+            assertEquals(ScreenOff.BRIGHTNESS_ZERO, resolved.screenOff)
             assertEquals("Amazon", resolved.manufacturer)
             assertNull("multi-model profile lets Android supply the per-device model name", resolved.model)
+            assertEquals("Android proximity sensor", resolved.proximityTech)
             assertEquals(setOf("selinux-permissive"), resolved.knownLogNoise)
             assertNull("WebView ABI/provider stays with WebView delivery", resolved.recommendedWebView)
             assertTrue("camera shutter and buttons stay read-only without evdev grabs", resolved.evdevButtons.isEmpty())
             assertTrue("EchoParts must never be recommended for disabling", resolved.tameVendorCandidates.isEmpty())
             assertTrue("no flash, unlock or ROM recipes", resolved.provisioning.recipeIds.isEmpty())
+            assertTrue("family profile leaves dashboard_zoom unset because crown is 1280x800", resolved.settingDefaults.isEmpty())
 
             val geometry = requireNotNull(resolved.displayGeometry(echo.widthPx, echo.heightPx))
             val physical = requireNotNull(geometry.physical)
@@ -139,6 +151,18 @@ class CommunityTierProfilesTest {
             )
         }
 
+        // Echo Spot (rook, TI OPT3001 ALS-only) is split into its own profile and must not match the JSA1214 Echo Show profile.
+        assertUnofficialRejectedOnMismatch(
+            echoFamily,
+            DeviceFacts(
+                model = "Echo Spot",
+                device = "rook",
+                productVersion = "",
+                buildDisplay = "lineage_rook-userdebug 11 RQ3A.211001.001 test-keys",
+                lineageDevice = "rook",
+                systemDevice = "rook",
+            ),
+        )
         // Mismatched codename between system_device and LineageOS build identity must never match.
         assertUnofficialRejectedOnMismatch(
             echoFamily,
@@ -146,7 +170,7 @@ class CommunityTierProfilesTest {
                 model = "Echo Show 5",
                 device = "checkers",
                 productVersion = "",
-                buildDisplay = "lineage_rook-userdebug 11 RQ3A.211001.001 test-keys",
+                buildDisplay = "lineage_crown-userdebug 11 RQ3A.211001.001 test-keys",
                 systemDevice = "checkers",
             ),
         )
@@ -164,15 +188,61 @@ class CommunityTierProfilesTest {
         )
     }
 
-    @Test fun echoShowScreenOffUsesKeycodeSleepThroughScreenControllerAndNeverBlPower() {
+    @Test fun echoSpotProfileMatchesRookWithAlsOnlySensorsAndRejectsShowAndStockFireOs() {
+        val byBuildDisplay = DeviceFacts(
+            model = "Echo Spot",
+            device = "rook",
+            productVersion = "",
+            buildDisplay = "lineage_rook-userdebug 11 RQ3A.211001.001 test-keys",
+            systemDevice = "rook",
+        )
+        val resolved = activateUnofficial(echoSpot, byBuildDisplay)
+        assertEquals("community.amazon-echo-spot-lineageos18", resolved.id)
+        assertEquals(SuForm.NONE, resolved.suForm)
+        assertFalse(resolved.appCanSu)
+        assertFalse("access.android-su" in echoSpot.document.requires.drivers)
+        assertEquals(ScreenOff.BRIGHTNESS_ZERO, resolved.screenOff)
+        assertEquals("Amazon", resolved.manufacturer)
+        assertEquals("Echo Spot", resolved.model)
+        assertEquals(false, echoSpot.document.sensors.proximityDeclared)
+        assertNull("Echo Spot fits TI OPT3001 ALS-only with no proximity sensor", resolved.proximityTech)
+        assertEquals("Ambient light", resolved.lightTech)
+        assertFalse(
+            "Dashboard fact card must not claim a proximity sensor on Echo Spot",
+            "Proximity" in profileFactKeys(resolved, mapOf("Proximity" to "no")),
+        )
+        assertEquals(setOf("selinux-permissive"), resolved.knownLogNoise)
+        assertTrue(resolved.evdevButtons.isEmpty())
+        assertTrue(resolved.tameVendorCandidates.isEmpty())
+        assertTrue(resolved.provisioning.recipeIds.isEmpty())
+
+        val geometry = requireNotNull(resolved.displayGeometry(480, 480))
+        val physical = requireNotNull(geometry.physical)
+        assertEquals("Echo Spot", physical.variant)
+        assertEquals(2.5, physical.diagonalInches, 0.01)
+
+        val byLineageProp = DeviceFacts(
+            model = "Echo Spot",
+            device = "rook",
+            productVersion = "",
+            buildDisplay = "RQ3A.211001.001",
+            lineageDevice = "rook",
+            systemDevice = "rook",
+        )
+        assertEquals("community.amazon-echo-spot-lineageos18", activateUnofficial(echoSpot, byLineageProp).id)
+
+        // Stock Fire OS and Echo Show codenames must never match Echo Spot.
         listOf(
-            echoFamily to DeviceFacts(
-                model = "Echo Show 8",
-                device = "crown",
-                productVersion = "",
-                buildDisplay = "lineage_crown-userdebug 11 RQ3A.211001.001 test-keys",
-                systemDevice = "crown",
-            ),
+            DeviceFacts(model = "Echo Spot", device = "rook", productVersion = "", buildDisplay = "NS55751/1234", lineageDevice = "", systemDevice = ""),
+            DeviceFacts(model = "Echo Spot", device = "rook", productVersion = "", buildDisplay = "PS8123/4567", lineageDevice = "", systemDevice = "rook"),
+            DeviceFacts(model = "Echo Show 5 (2nd Generation)", device = "cronos", productVersion = "", buildDisplay = "lineage_cronos-userdebug 11 RQ3A.211001.001 test-keys", lineageDevice = "cronos", systemDevice = "cronos"),
+        ).forEach { facts ->
+            assertUnofficialRejectedOnMismatch(echoSpot, facts)
+        }
+    }
+
+    @Test fun echoProfilesRunZeroRootAccessibilityAndBrightnessZeroScreenOffWithCronosZoom() {
+        val cases = listOf(
             echoCronos to DeviceFacts(
                 model = "AMZN Echo Show 5 (2nd Generation)",
                 device = "cronos",
@@ -180,51 +250,14 @@ class CommunityTierProfilesTest {
                 buildDisplay = "lineage_cronos-userdebug 11 RQ3A.211001.001 eng.r0rt1z test-keys",
                 systemDevice = "cronos",
             ),
-        ).forEach { (candidate, facts) ->
-            val profile = activateUnofficial(candidate, facts)
-            assertEquals(ScreenOff.KEYEVENT, profile.screenOff)
-
-            val backlight = FakeBacklight(level = 180)
-            val power = FakeScreenPower(interactive = true, deviceSecure = false)
-            val root = FakeRootShell(
-                runResult = true,
-                onRun = { cmd ->
-                    if (cmd == "input keyevent 223") power.interactive = false
-                    if (cmd == "input keyevent 224") power.interactive = true
-                },
-            )
-            val daemon = FakeDaemon()
-            val wakeTap = FakeWakeTap()
-
-            val controller = ScreenController(
-                backlight = backlight,
-                power = power,
-                root = root,
-                daemon = daemon,
-                wakeTap = wakeTap,
-                route = profile.screenOff,
-                nap = {},
-            )
-
-            assertEquals(SleepOutcome.APPLIED, controller.sleep())
-            assertEquals(listOf("input keyevent 223"), root.ran)
-            assertTrue("keyevent route must not touch bl_power", root.ran.none { "bl_power" in it })
-            assertTrue("keyevent route must not arm touch overlay", !wakeTap.armed)
-            assertEquals(ScreenOff.KEYEVENT, controller.routeSelection().selected)
-            assertFalse(power.interactive)
-
-            assertTrue(controller.wake())
-            assertEquals(listOf("input keyevent 223", "input keyevent 224"), root.ran)
-            assertEquals(1, power.pulses)
-            assertTrue(power.interactive)
-            assertEquals("keyevent wake must not alter brightness", 180, backlight.level)
-        }
-    }
-
-    @Test fun echoShowKeyeventFallsBackToHelperNamedKeyWhenRootDoesNotSleepAndRefusesSecuredDevice() {
-        val profile = activateUnofficial(
-            echoFamily,
-            DeviceFacts(
+            echoFamily to DeviceFacts(
+                model = "Echo Show 8",
+                device = "crown",
+                productVersion = "",
+                buildDisplay = "lineage_crown-userdebug 11 RQ3A.211001.001 test-keys",
+                systemDevice = "crown",
+            ),
+            echoSpot to DeviceFacts(
                 model = "Echo Spot",
                 device = "rook",
                 productVersion = "",
@@ -233,40 +266,98 @@ class CommunityTierProfilesTest {
             ),
         )
 
-        // When root does not sleep the device, ScreenController tries helper KEYEVENT SLEEP.
-        val power = FakeScreenPower(interactive = true, deviceSecure = false)
-        val daemon = FakeDaemon(
-            replies = mapOf("KEYEVENT SLEEP" to "OK"),
-            onSend = { cmd -> if (cmd == "KEYEVENT SLEEP") power.interactive = false },
-        )
-        val controller = ScreenController(
-            backlight = FakeBacklight(level = 150),
-            power = power,
-            root = FakeRootShell(runResult = false),
-            daemon = daemon,
-            wakeTap = FakeWakeTap(),
-            route = profile.screenOff,
-            nap = {},
-        )
-        assertEquals(SleepOutcome.APPLIED, controller.sleep())
-        assertEquals(listOf("KEYEVENT SLEEP"), daemon.sent)
-        assertFalse(power.interactive)
+        cases.forEach { (candidate, facts) ->
+            val profile = activateUnofficial(candidate, facts)
+            assertEquals(SuForm.NONE, profile.suForm)
+            assertFalse("${profile.id} must use zero-root posture", profile.appCanSu)
+            assertEquals(ScreenOff.BRIGHTNESS_ZERO, profile.screenOff)
+            assertEquals(setOf("screen.brightness-zero", "sensor.android", "update.webview"), candidate.document.requires.drivers)
+            assertEquals(setOf("armeabi-v7a"), profile.webViewPolicy.abis)
+            assertEquals(WebViewPolicy.ProviderRegime.MULTI_PROVIDER, profile.webViewPolicy.providerRegime)
 
-        // A secured Echo device (PIN/pattern/password) is refused and dimmed to the visible floor instead of sleeping.
-        val securedPower = FakeScreenPower(interactive = true, deviceSecure = true)
-        val securedBacklight = FakeBacklight(level = 150)
-        val securedController = ScreenController(
-            backlight = securedBacklight,
-            power = securedPower,
-            root = FakeRootShell(runResult = true),
-            daemon = FakeDaemon(),
-            wakeTap = FakeWakeTap(),
-            route = profile.screenOff,
-            nap = {},
-        )
-        assertEquals(SleepOutcome.REFUSED, securedController.sleep())
-        assertTrue("secured panel stays interactive", securedPower.interactive)
-        assertEquals("secured panel dims to visible floor", 10, securedBacklight.level)
+            if (profile.id == "community.cronos-lineageos18") {
+                assertEquals(mapOf("dashboard_zoom" to "85"), profile.settingDefaults)
+            } else {
+                assertTrue("${profile.id} should not force cronos zoom", profile.settingDefaults.isEmpty())
+            }
+
+            // ScreenController uses brightness-zero without touching su or bl_power.
+            val backlight = FakeBacklight(level = 180)
+            val power = FakeScreenPower(interactive = true, deviceSecure = false)
+            val root = FakeRootShell(runResult = false)
+            val daemon = FakeDaemon(available = false)
+            val wakeTap = FakeWakeTap()
+            val screenController = ScreenController(
+                backlight = backlight,
+                power = power,
+                root = root,
+                daemon = daemon,
+                wakeTap = wakeTap,
+                route = profile.screenOff,
+                nap = {},
+            )
+            assertEquals(SleepOutcome.APPLIED, screenController.sleep())
+            assertTrue("brightness-zero must not invoke su", root.ran.isEmpty())
+            assertTrue("brightness-zero must not invoke helper", daemon.sent.isEmpty())
+            assertTrue("brightness-zero arms touch-wake overlay", wakeTap.armed)
+            assertEquals(ScreenOff.BRIGHTNESS_ZERO, screenController.routeSelection().selected)
+            assertTrue(screenController.wake())
+            assertFalse(wakeTap.armed)
+            assertEquals(180, backlight.level)
+
+            // InteractiveController wired with profile's zero-root policy (su_form: none -> allowSuFallback = false)
+            // routes all tap, nav, and screenshot callers to AccessibilityService and never invokes su even on failure.
+            val png = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47)
+            val taps = mutableListOf<Pair<Int, Int>>()
+            var a11ySucceeds = true
+            val a11y = object : AccessibilityActions {
+                override fun connected(): Boolean = a11ySucceeds
+                override fun canScreenshot(): Boolean = true
+                override fun screenshot(timeoutMs: Long): ByteArray = png
+                override fun tap(x: Int, y: Int): Boolean {
+                    if (!a11ySucceeds) return false
+                    taps += x to y
+                    return true
+                }
+                override fun back(): Boolean = a11ySucceeds
+                override fun recents(): Boolean = a11ySucceeds
+                override fun lockScreen(): Boolean = a11ySucceeds
+            }
+            val interactive = InteractiveController(
+                canSu = profile.appCanSu,
+                allowSuFallback = profile.suForm != SuForm.NONE,
+                root = root,
+                daemon = daemon,
+                accessibility = a11y,
+                dashboardSnapshot = object : DashboardSnapshotCapture {
+                    override fun canOffer(builtinDashboardConfigured: Boolean?): Boolean = false
+                    override fun canCapture(): Boolean = false
+                    override fun capturePng(timeoutMs: Long): ByteArray? = null
+                },
+            )
+            assertTrue(interactive.canControl())
+            assertTrue(interactive.canBack())
+            assertEquals(PrivilegeRoute.ACCESSIBILITY, interactive.tapOnceWithRoute(100f, 120f))
+            assertEquals(PrivilegeRoute.ACCESSIBILITY, interactive.tapWithRoute(110f, 130f))
+            assertTrue(interactive.back())
+            assertTrue(interactive.recents())
+            assertEquals(listOf(100 to 120, 110 to 130), taps)
+            val pairedShot = requireNotNull(interactive.screenshotOnceWithRoute(0L))
+            assertEquals(PrivilegeRoute.ACCESSIBILITY, pairedShot.route)
+            assertEquals(png.toList(), pairedShot.value.toList())
+            val ordinaryShot = requireNotNull(interactive.screenshotWithRoute(0L))
+            assertEquals(PrivilegeRoute.ACCESSIBILITY, ordinaryShot.route)
+            assertEquals(png.toList(), ordinaryShot.value.toList())
+
+            // Even when AccessibilityService is unbound/failing, su_form: none must never probe su.
+            a11ySucceeds = false
+            assertFalse(interactive.canBack())
+            assertNull(interactive.tapWithRoute(110f, 130f))
+            assertFalse(interactive.back())
+            assertFalse(interactive.recents())
+            assertTrue("zero-root profile must never invoke su", root.ran.isEmpty())
+            assertTrue("zero-root profile must never invoke su screencap", root.bytesRan.isEmpty())
+        }
     }
 
     @Test fun schemaAdvertisesLineageAndSystemDeviceFactsAndRejectsCameraShutterSysfsWrites() {
@@ -290,7 +381,7 @@ class CommunityTierProfilesTest {
         )
 
         // Neither profile may mention flash/unlock tooling as an action or auto-activate when unpinned.
-        listOf(thinkSmart, echoFamily, echoCronos).forEach { loaded ->
+        listOf(thinkSmart, echoFamily, echoSpot, echoCronos).forEach { loaded ->
             assertFalse(loaded.document.match.fallback)
             assertNotNull(ProfileYaml.parse(ProfileYaml.serialize(loaded.document)).document)
         }

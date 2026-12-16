@@ -991,7 +991,7 @@ class PaneldService internal constructor(
         hasCamera = { cameraReason().takeUnless { it == CameraCapabilityReason.UNDETERMINED }?.capable },
         microphoneOffered = voiceAudio.microphonePresence().offered,
         lightChannel = sensors::lightChannel,
-        canBack = InteractiveController(canSu = profile.appCanSu)::canBack,
+        canBack = InteractiveController(canSu = profile.appCanSu, allowSuFallback = profile.suForm != io.panelassistant.android.device.SuForm.NONE)::canBack,
         autoSleepActivity = { displayPower.autoSleep.activitySnapshot() },
         softwareUpdateSources = componentOperations::softwareUpdateSources,
         zigbeeHealth = controls.zigbeeHealth::snapshot,
@@ -1038,11 +1038,11 @@ class PaneldService internal constructor(
         onCameraEnabledChanged = { if (::camera.isInitialized) runCatching { camera.onEnabledChanged() } },
         onDashboardTargetChanged = entityLearning::onTargetConfigurationChanged,
         kioskApply = controls.kiosk::apply,
-        goBack = InteractiveController(canSu = profile.appCanSu)::back,
+        goBack = InteractiveController(canSu = profile.appCanSu, allowSuFallback = profile.suForm != io.panelassistant.android.device.SuForm.NONE)::back,
         kioskRecover = controls.kiosk::recoverPersistentState,
         onExternalSettingApplied = liveSettingAuthority::discard,
         onZigbeeExplicitRetry = controls.zigbeeHealth::explicitRetry,
-        goRecents = InteractiveController(canSu = profile.appCanSu)::recents,
+        goRecents = InteractiveController(canSu = profile.appCanSu, allowSuFallback = profile.suForm != io.panelassistant.android.device.SuForm.NONE)::recents,
         identify = { name -> panelIdentifierOwner.value.identify(name) },
         onAutoSleepConfigChanged = {
             acceptCommittedAutoSleepSetting(liveSettingAuthority) { displayPower.refreshAutoSleepPresence() }

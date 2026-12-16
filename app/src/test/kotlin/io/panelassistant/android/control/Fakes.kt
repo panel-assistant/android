@@ -86,6 +86,7 @@ class FakeRootShell(
     val singleAttempts = mutableListOf<String>()
     val outputRan = mutableListOf<String>()
     val isolatedOutputRan = mutableListOf<String>()
+    val bytesRan = mutableListOf<String>()
     var availabilityChecks = 0
         private set
     override fun available(): Boolean { availabilityChecks++; return available }
@@ -105,7 +106,7 @@ class FakeRootShell(
         return outputs.entries.sortedByDescending { it.key.length }.firstOrNull { cmd.contains(it.key) }
             ?.value?.takeIf { it.toByteArray().size.toLong() <= maxBytes }
     }
-    override fun runBytes(cmd: String): ByteArray? = null
+    override fun runBytes(cmd: String): ByteArray? { bytesRan += cmd; return null }
 }
 
 /** Fake [MetricSource] for controllers that read through [io.panelassistant.android.metrics.PanelMetrics]

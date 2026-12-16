@@ -235,6 +235,7 @@ internal class ServiceSystemControls(
         navbar = NavbarController(
             service, system, volume, brightness(), { config().launcherPackage }, { config().dashboardPackage },
             profile().appCanSu, profile().hasRecents,
+            allowSuFallback = profile().suForm != io.panelassistant.android.device.SuForm.NONE,
             onBrightnessChanged = { level ->
                 autoBright().noteExternalBrightness(level, BrightnessPreferenceOrigin.PANEL_CONTROLS)
             },

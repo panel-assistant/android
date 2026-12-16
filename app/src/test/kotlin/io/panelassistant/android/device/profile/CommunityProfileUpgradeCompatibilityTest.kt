@@ -334,7 +334,8 @@ class CommunityProfileUpgradeCompatibilityTest {
             )
             assertEquals(legacyCronosRef, reg3.status().active?.ref)
 
-            // Explicit repin + restart upgrades cronos to KEYEVENT, selinux-permissive, and 5.5" geometry.
+            // Explicit repin + restart upgrades cronos to zero-root posture, dashboard_zoom 85, selinux-permissive, and 5.5" geometry
+            // while keeping brightness-zero as the unverified default screen-off route.
             val repin = reg3.select(ProfileSelection.Pinned(currentCronos.profileRef()), reg3.status().catalogRevision)
             assertTrue(repin is ProfileMutation.Success && repin.restartRequired)
             val reg4 = registry(lineageDir, prefs, cronosLineageFacts)
@@ -342,7 +343,9 @@ class CommunityProfileUpgradeCompatibilityTest {
             assertEquals(currentCronos.profileRef(), upgraded.summary.ref)
             assertTrue(reg4.markActivationHealthy(requireNotNull(upgraded.activationGeneration)))
             assertEquals(ProfileSelection.Pinned(legacyCronosRef), reg4.status().lastKnownGood)
-            assertEquals(ScreenOff.KEYEVENT, upgraded.profile.screenOff)
+            assertEquals(ScreenOff.BRIGHTNESS_ZERO, upgraded.profile.screenOff)
+            assertFalse(upgraded.profile.appCanSu)
+            assertEquals(mapOf("dashboard_zoom" to "85"), upgraded.profile.settingDefaults)
             assertEquals(setOf("selinux-permissive"), upgraded.profile.knownLogNoise)
             assertEquals(5.5, requireNotNull(upgraded.profile.displayGeometry(960, 480)?.physical).diagonalInches, 0.01)
 

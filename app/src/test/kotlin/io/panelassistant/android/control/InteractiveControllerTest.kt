@@ -20,11 +20,13 @@ class InteractiveControllerTest {
         private val calls: MutableList<String>,
         runResults: List<Boolean> = emptyList(),
         byteResults: List<ByteArray?> = emptyList(),
+        private val usable: Boolean = false,
     ) : RootShell {
         private val runs = runResults.toMutableList()
         private val bytes = byteResults.toMutableList()
 
         override fun available() = false
+        override fun observedUsable() = usable
         override fun run(cmd: String): Boolean {
             calls += "su:$cmd"
             return if (runs.isEmpty()) false else runs.removeAt(0)
@@ -475,5 +477,26 @@ class InteractiveControllerTest {
         )
         assertEquals(PrivilegeRoute.SU, rootController.screenshotWithRoute()?.route)
         assertEquals(listOf("su-bytes:screencap -p"), rootCalls)
+    }
+
+    @Test fun suFreePolicySkipsSuFallbackForScreenshotsNavigationAndCapabilityChecks() {
+        val calls = mutableListOf<String>()
+        val png = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47)
+        val controller = InteractiveController(
+            canSu = false,
+            allowSuFallback = false,
+            root = Root(calls, runResults = listOf(true, true, true), byteResults = listOf(byteArrayOf(9)), usable = true),
+            daemon = Helper(calls, answers = false),
+            accessibility = Accessibility(calls, capture = png, isConnected = false, results = listOf(false, false, false)),
+            dashboardSnapshot = Snapshot(calls, ready = false, capture = null),
+        )
+        assertFalse("su-free profile must not treat root as a back route", controller.canBack())
+        assertFalse("su-free profile must not invoke su when back fails", controller.back())
+        assertFalse("su-free profile must not invoke su when recents fails", controller.recents())
+        assertNull("su-free profile must not invoke su when tap fails", controller.tapWithRoute(10f, 20f))
+        val shot = controller.screenshotWithRoute()
+        assertEquals(PrivilegeRoute.ACCESSIBILITY, shot?.route)
+        assertArrayEquals(png, shot?.value)
+        assertTrue("su-free policy must never dispatch su: $calls", calls.none { it.startsWith("su") })
     }
 }
