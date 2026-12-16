@@ -190,11 +190,16 @@ internal fun handBackHomeDependencies(
                         .restoreBrightness()
                 } ?: config.vendorBrightnessCustody().let { custody ->
                     val state = custody.read()
-                    when (state) {
+                    val autoDimState = custody.readAutoDim()
+                    val autoDimHasActive = autoDimState != null &&
+                        autoDimState !in listOf("pending", "untouched", "restored:untouched")
+                    if (autoDimHasActive) {
+                        "unrestored"
+                    } else when (state) {
                         null, "pending", "restored:untouched" ->
-                            if (custody.write("restored:untouched")) "untouched" else "unrestored"
+                            if (custody.write("restored:untouched") && custody.writeAutoDim("restored:untouched")) "untouched" else "unrestored"
                         "unknown", "restoring:unknown" ->
-                            if (custody.write("restoring:unknown")) "unknown" else "unrestored"
+                            if (custody.write("restoring:unknown") && custody.writeAutoDim("restored:untouched")) "unknown" else "unrestored"
                         else -> "unrestored"
                     }
                 }

@@ -628,10 +628,24 @@ class ScreenController(
         val answered = vendor.set(false)
         if (answered && awaitVendorLit(false)) return VendorOff.Dark(REASON_DECLARED)
         if (answered && vendor.lit() == null) return VendorOff.Dark(REASON_VENDOR_UNREAD)
-        // Unconfirmed, and perhaps applied with its reply lost: undo it, by the vendor and by a setting
-        // change Android re-drives, before another route owns the screen.
-        vendor.set(true)
-        stepSettingTo(savedLevel.coerceAtLeast(MIN_ON))
+        // If the vendor did not answer, is not reachable, and the node is still lit, it never
+        // raised its screen-off overlay, so Android sleep may safely take over.
+        if (!answered && !vendor.reachable() && vendor.lit() == true) {
+            wakeTap.disarm()
+            return VendorOff.Refused("it did not answer")
+        }
+        // Unconfirmed, and perhaps applied with its reply lost: dismiss the vendor overlay first.
+        // Never fall back to an Android-only relight or sleep while the vendor is still reachable
+        // and did not confirm its overlay dismissed, or its minute tick will re-blank the backlight.
+        val targetLevel = savedLevel.coerceAtLeast(MIN_ON)
+        val undoAnswered = vendor.set(true)
+        if (!undoAnswered && vendor.reachable()) {
+            return VendorOff.Dark(REASON_VENDOR_UNRESOLVED)
+        }
+        if (undoAnswered && !awaitVendorLit(true)) {
+            vendor.relight(targetLevel)
+        }
+        stepSettingTo(targetLevel)
         if (vendor.lit() == true) {
             wakeTap.disarm()
             return VendorOff.Refused(if (answered) "the backlight did not read dark" else "it did not answer")
@@ -767,11 +781,25 @@ class ScreenController(
                 return completeWake("screen -> on (wakelock pulse; ${wakingRoute.yamlName})")
             }
             ScreenOff.VENDOR_RPC -> {
+                val targetLevel = savedLevel.coerceAtLeast(MIN_ON)
                 val answered = vendor.set(true)
-                val relit = answered && awaitVendorLit(true)
-                // The vendor relights to a level of its own, or, unanswered, leaves the node at the 0 it
-                // wrote; either way the app's level goes back on, and stays on through a late vendor write.
-                settleAtAppLevel(savedLevel.coerceAtLeast(MIN_ON))
+                if (!answered && appliedOffRoute == ScreenOff.VENDOR_RPC && vendor.reachable()) {
+                    // The vendor is still reachable and did not confirm its screen-off overlay
+                    // dismissed: never run an Android-only wake path while its overlay may be up,
+                    // or its minute tick will force the backlight and setting back to 0.
+                    Log.w(TAG, "vendor screen RPC refused wake while reachable; keeping OFF owner for retry")
+                    return false
+                }
+                var relit = answered && awaitVendorLit(true)
+                // Ui.Screen.Set(on=true) is a no-op when Stargate's overlay flag is false;
+                // Ui.SetConfig writes the backlight unconditionally regardless of that flag.
+                if (answered && !relit && vendor.relight(targetLevel)) {
+                    relit = awaitVendorLit(true)
+                }
+                // The vendor relights to a level of its own, or, unanswered on a dead vendor,
+                // leaves the node at the 0 it wrote; either way the app's level goes back on,
+                // and stays on through a late vendor write.
+                settleAtAppLevel(targetLevel)
                 // Known dark, or unanswered and unknown: a vendor still enforcing its off may hold the
                 // node at zero. Keep a consuming touch that retries this wake, so a person is
                 // never left with a dark panel and no way back.
@@ -987,6 +1015,13 @@ class ScreenController(
             rendererAsleep = false
             BuiltinDashboard.onScreenAwake(true)
             return true
+        }
+        if (appliedOffRoute == ScreenOff.VENDOR_RPC) {
+            // Never adopt an external lit observation (e.g. Android-only brightness write or
+            // ACTION_SCREEN_ON) while Stargate's screen-off overlay may still be up, or its
+            // minute tick will force backlight and setting back to 0.
+            if (!vendor.set(true) && vendor.reachable()) return false
+            if (vendor.lit() == false) return false
         }
         stateGeneration.incrementAndGet()
         intendedOffGeneration = 0L

@@ -47,6 +47,25 @@ interface VendorScreen {
     /** Stop the vendor driving the backlight from its own light sensor, so the app's level is the only
      *  one. Idempotent; false when the vendor did not answer. */
     fun holdBrightness(): Boolean
+
+    /** Whether the vendor drives the backlight from its own light sensor; null when it did not answer. */
+    fun autoBrightness(): Boolean? = null
+
+    /** Whether the vendor auto-dims the screen after inactivity; null when unsupported or unanswered. */
+    fun autoDim(): Boolean? = null
+
+    /**
+     * Ask the vendor to write the backlight unconditionally (1..255), e.g. via `Ui.SetConfig` when
+     * `Ui.Screen.Set(on=true)` was a no-op because the launcher's screen-off overlay flag was false.
+     * False when unavailable or refused.
+     */
+    fun relight(level: Int): Boolean = false
+
+    /**
+     * Whether the vendor RPC endpoint is currently reachable, so a failed `set(true)` means its
+     * screen-off overlay may still be active and an Android-only wake must not run behind it.
+     */
+    fun reachable(): Boolean = false
 }
 
 /** No vendor route: never answers and never reads, so the route falls back. */
@@ -66,6 +85,8 @@ interface VendorBrightnessCustody {
     fun read(): String?
     fun write(value: String): Boolean
     val freshInstall: Boolean
+    fun readAutoDim(): String? = null
+    fun writeAutoDim(value: String): Boolean = true
 }
 
 class LocalRpcVendorScreen(
@@ -81,15 +102,28 @@ class LocalRpcVendorScreen(
             state = if (custody.freshInstall) "pending" else "unknown"
             if (!custody.write(state)) return@synchronized false
         }
+        val autoDimStateBefore = custody.readAutoDim()
+        if (isFenced(state) || isFenced(autoDimStateBefore)) {
+            return@synchronized false
+        }
+        val uiConfig = if (state == "pending" || autoDimStateBefore == null || autoDimStateBefore == "pending") {
+            readUiConfig() ?: return@synchronized false
+        } else null
         if (state == "pending") {
-            val original = autoBrightness() ?: return@synchronized false
+            val original = parseAutoBrightness(uiConfig!!) ?: return@synchronized false
             state = "active:$original"
             if (!custody.write(state)) return@synchronized false
         }
         if (state != "unknown" && state !in listOf("active:true", "active:false")) {
             return@synchronized false
         }
-        setAutoBrightness(false)
+        var manageAutoDim = autoDimStateBefore in listOf("active:true", "active:false")
+        if (!manageAutoDim && (autoDimStateBefore == null || autoDimStateBefore == "pending") && uiConfig?.has("auto_dim") == true) {
+            val origAutoDim = parseAutoDim(uiConfig) ?: return@synchronized false
+            if (!custody.writeAutoDim("active:$origAutoDim")) return@synchronized false
+            manageAutoDim = true
+        }
+        setVendorDimmersOff(includeAutoDim = manageAutoDim)
     }
 
     /** Fence runtime writes before restoring. A missing historical baseline is never guessed. */
@@ -99,31 +133,107 @@ class LocalRpcVendorScreen(
             // No takeover with this version occurred. Existing versions may have changed it already.
             state = if (state == "pending" || custody.freshInstall) "untouched" else "unknown"
         }
-        if (state == "untouched" || state == "unknown" || state == "restoring:unknown" || state == "restored:untouched") {
-            val result = if (state == "untouched" || state == "restored:untouched") "untouched" else "unknown"
-            if (!custody.write(if (result == "untouched") "restored:untouched" else "restoring:unknown")) {
-                return@synchronized "unrestored"
+        val brightnessResult = when (state) {
+            "untouched", "unknown", "restoring:unknown", "restored:untouched" -> {
+                val result = if (state == "untouched" || state == "restored:untouched") "untouched" else "unknown"
+                if (!custody.write(if (result == "untouched") "restored:untouched" else "restoring:unknown")) {
+                    return@synchronized "unrestored"
+                }
+                result
             }
-            return@synchronized result
-        }
-        val original = when (state) {
-            "active:true", "restoring:true", "restored:true" -> true
-            "active:false", "restoring:false", "restored:false" -> false
+            "active:true", "restoring:true", "restored:true",
+            "active:false", "restoring:false", "restored:false" -> {
+                val original = state.endsWith(":true")
+                if (!custody.write("restoring:$original")) return@synchronized "unrestored"
+                if (setAutoBrightness(original) && autoBrightness() == original && custody.write("restored:$original")) {
+                    "restored"
+                } else return@synchronized "unrestored"
+            }
             else -> return@synchronized "unrestored"
         }
-        if (!custody.write("restoring:$original")) return@synchronized "unrestored"
-        if (setAutoBrightness(original) && autoBrightness() == original && custody.write("restored:$original")) {
-            "restored"
-        } else "unrestored"
+        val autoDimState = custody.readAutoDim()
+        val autoDimResult = when (autoDimState) {
+            null, "pending", "untouched", "restored:untouched" -> {
+                if (!custody.writeAutoDim("restored:untouched")) return@synchronized "unrestored"
+                "untouched"
+            }
+            "active:true", "restoring:true", "restored:true",
+            "active:false", "restoring:false", "restored:false" -> {
+                val original = autoDimState.endsWith(":true")
+                if (!custody.writeAutoDim("restoring:$original")) return@synchronized "unrestored"
+                if (setAutoDim(original) && autoDim() == original && custody.writeAutoDim("restored:$original")) {
+                    "restored"
+                } else return@synchronized "unrestored"
+            }
+            else -> return@synchronized "unrestored"
+        }
+        if (autoDimResult == "restored" && brightnessResult == "untouched") "restored" else brightnessResult
     }
 
-    private fun autoBrightness(): Boolean? = runCatching {
+    override fun autoBrightness(): Boolean? = readUiConfig()?.let(::parseAutoBrightness)
+
+    override fun autoDim(): Boolean? = readUiConfig()?.let(::parseAutoDim)
+
+    override fun relight(level: Int): Boolean = synchronized(CUSTODY_LOCK) {
+        val percent = ((level.coerceIn(1, 255) * 100 + 127) / 255).coerceIn(1, 100)
+        val state = custody.read()
+        val autoDimState = custody.readAutoDim()
+        val fenced = isFenced(state) || isFenced(autoDimState)
+        val payload = if (fenced) {
+            """{"brightness":{"level":$percent}}"""
+        } else {
+            val uiConfig = if (state == null || state == "pending" || autoDimState == null || autoDimState == "pending") {
+                readUiConfig()
+            } else null
+            if (state == null || state == "pending") {
+                val init = if (state == null && !custody.freshInstall) "unknown" else {
+                    uiConfig?.let(::parseAutoBrightness)?.let { "active:$it" } ?: return@synchronized false
+                }
+                if (!custody.write(init)) return@synchronized false
+            }
+            var manageAutoDim = autoDimState in listOf("active:true", "active:false")
+            if (!manageAutoDim && (autoDimState == null || autoDimState == "pending") && uiConfig?.has("auto_dim") == true) {
+                val origAutoDim = parseAutoDim(uiConfig) ?: return@synchronized false
+                if (!custody.writeAutoDim("active:$origAutoDim")) return@synchronized false
+                manageAutoDim = true
+            }
+            if (manageAutoDim) """{"brightness":{"auto":false,"level":$percent},"auto_dim":{"enable":false}}"""
+            else """{"brightness":{"auto":false,"level":$percent}}"""
+        }
+        call("Ui.SetConfig?config=" + URLEncoder.encode(payload, "UTF-8"))
+    }
+
+    override fun reachable(): Boolean = runCatching {
+        java.net.Socket().use { it.connect(java.net.InetSocketAddress("127.0.0.1", port), REACHABLE_TIMEOUT_MS) }
+        true
+    }.getOrDefault(false)
+
+    private fun isFenced(state: String?): Boolean =
+        state != null && (state.startsWith("restoring:") || state.startsWith("restored:"))
+
+    private fun readUiConfig(): JSONObject? = runCatching {
         JSONObject(request("Ui.GetConfig") ?: return null)
-            .getJSONObject("brightness").get("auto") as? Boolean
+    }.getOrNull()
+
+    private fun parseAutoBrightness(config: JSONObject): Boolean? = runCatching {
+        config.getJSONObject("brightness").get("auto") as? Boolean
+    }.getOrNull()
+
+    private fun parseAutoDim(config: JSONObject): Boolean? = runCatching {
+        config.optJSONObject("auto_dim")?.let { if (it.has("enable")) it.get("enable") as? Boolean else null }
     }.getOrNull()
 
     private fun setAutoBrightness(auto: Boolean): Boolean =
         call("Ui.SetConfig?config=" + URLEncoder.encode("""{"brightness":{"auto":$auto}}""", "UTF-8"))
+
+    private fun setAutoDim(enable: Boolean): Boolean =
+        call("Ui.SetConfig?config=" + URLEncoder.encode("""{"auto_dim":{"enable":$enable}}""", "UTF-8"))
+
+    private fun setVendorDimmersOff(includeAutoDim: Boolean): Boolean {
+        val payload = if (includeAutoDim) """{"brightness":{"auto":false},"auto_dim":{"enable":false}}"""
+        else """{"brightness":{"auto":false}}"""
+        return call("Ui.SetConfig?config=" + URLEncoder.encode(payload, "UTF-8"))
+    }
 
     private fun call(method: String): Boolean = request(method) != null
 
@@ -151,5 +261,6 @@ class LocalRpcVendorScreen(
         val CUSTODY_LOCK = Any()
         const val BACKLIGHT_CLASS = "/sys/class/backlight"
         const val TIMEOUT_MS = 2_000
+        const val REACHABLE_TIMEOUT_MS = 500
     }
 }
