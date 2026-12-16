@@ -158,11 +158,12 @@ internal class ProximityCalibrationRuntime(
         expireOwner(now)
         if (!raw.isFinite()) sourceProven = false
         else if (calibrationLive) sourceProven = true
-        if (calibrationLive && raw.isFinite() && raw != 0f && raw != 1f && wizard == null &&
+        if (calibrationLive && raw.isFinite() && raw > 0f && raw != 1f && wizard == null &&
             baseline?.mode == ProximityCalibrationEngine.Mode.BINARY
         ) {
             // Profile binary defaults apply only while the HAL emits binary {0, 1} readings; a
             // scalar HAL stream drops the binary baseline so ranged learning/calibration can run.
+            // A rejected reading (a binary HAL's -1, a non-finite value) is not ranged evidence.
             baseline = null
             val nextEffective = effective(appliedMode)
             adopted = nextEffective
