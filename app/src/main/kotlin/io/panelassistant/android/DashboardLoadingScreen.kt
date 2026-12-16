@@ -80,7 +80,7 @@ internal class DashboardLoadingScreen(activity: Activity, config: Config) : Fram
     }
 
     private fun stage(index: Int, message: Int) {
-        bloom.stage(index)
+        bloom.stage(index, connected)
         status.setText(message)
     }
 
