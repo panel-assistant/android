@@ -94,7 +94,8 @@ internal object ConfirmedSelfInstaller {
      * caller lets state writes resume, since the answer may take minutes), is then shown through
      * [showConfirmation] and announced through [onAwaitingConfirmation] once; a session nobody confirms within [timeoutMs]
      * ends as retryable, its message saying whether Android asked at all, so a report tells a prompt nobody
-     * pressed from one that never came. On success Android usually replaces this process before the report arrives.
+     * pressed from one that never came, and, when [canPressItself] says the accessibility service was not
+     * connected, that turning it on lets the next attempt go through with nobody at the panel. On success Android usually replaces this process before the report arrives.
      * A reported success counts only when [successConfirmed] sees the new version installed, so a report
      * that did not come from a finished install can never hold the caller's success-only state.
      */
@@ -104,6 +105,7 @@ internal object ConfirmedSelfInstaller {
         showConfirmation: (Intent?) -> Boolean,
         onAwaitingConfirmation: () -> Unit,
         successConfirmed: () -> Boolean,
+        canPressItself: () -> Boolean,
         timeoutMs: Long = CONFIRMATION_TIMEOUT_MS,
     ): InstallOutcome {
         var asked = false
@@ -134,7 +136,15 @@ internal object ConfirmedSelfInstaller {
                 }
             }
             InstallOutcome.Retryable("install failed: the package installer stopped reporting")
-        } ?: if (asked) {
+        } ?: if (asked && !runCatching(canPressItself).getOrDefault(false)) {
+            InstallOutcome.Retryable(
+                "update not confirmed on the panel in time: Android's install prompt waited " +
+                    "${CONFIRMATION_TIMEOUT_MS / 60_000L} minutes on the panel's screen and nobody pressed Install. " +
+                    "Panel Assistant's accessibility service is off on the panel, so it could not press Install itself. " +
+                    "Turn on Panel Assistant in the panel's Accessibility settings, or have someone at the panel " +
+                    "press Install, then start the update again.",
+            )
+        } else if (asked) {
             InstallOutcome.Retryable(
                 "update not confirmed on the panel in time: Android's install prompt waited " +
                     "${CONFIRMATION_TIMEOUT_MS / 60_000L} minutes on the panel's screen and nobody pressed Install. " +
@@ -158,13 +168,14 @@ internal object ConfirmedSelfInstaller {
         showConfirmation: (Intent?) -> Boolean,
         onAwaitingConfirmation: () -> Unit,
         successConfirmed: () -> Boolean,
+        canPressItself: () -> Boolean,
         abandon: () -> Unit,
         sessionExists: () -> Boolean,
         timeoutMs: Long = CONFIRMATION_TIMEOUT_MS,
     ): InstallOutcome {
         var outcome: InstallOutcome? = null
         try {
-            outcome = follow(reports, beforeConfirmation, showConfirmation, onAwaitingConfirmation, successConfirmed, timeoutMs)
+            outcome = follow(reports, beforeConfirmation, showConfirmation, onAwaitingConfirmation, successConfirmed, canPressItself, timeoutMs)
             return outcome
         } finally {
             if (outcome != InstallOutcome.Succeeded) abandonAndAwaitEnd(abandon, sessionExists)
@@ -343,6 +354,7 @@ internal object ConfirmedSelfInstaller {
                     }
                     if (selfUpdate) installedAtLeast(installed, expectedVersionCode) else installed == expectedVersionCode
                 },
+                canPressItself = { io.panelassistant.android.input.PanelAccessibilityService.connected() },
                 abandon = { installer.abandonSession(sessionId) },
                 sessionExists = { installer.getSessionInfo(sessionId) != null },
             )

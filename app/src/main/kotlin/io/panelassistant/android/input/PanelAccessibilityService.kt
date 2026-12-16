@@ -289,26 +289,30 @@ class PanelAccessibilityService : AccessibilityService() {
     /** Press Install on Android's confirmation of this app's own update, and on nothing else. */
     private fun pressOwnUpdateInstall(event: AccessibilityEvent?) {
         val installer = ConfirmedSelfInstaller.awaitingConfirmationIn() ?: return
-        if (event?.packageName?.toString() != installer) return
+        if (event == null || event.packageName?.toString() != installer) return
         val root = runCatching { rootInActiveWindow }.getOrNull() ?: return
+        // Only the installer's own window, the one this event came from: another window's contents are never read.
+        if (!InstallConfirmation.isAwaitedWindow(installer, root.packageName?.toString(), event.windowId, root.windowId)) return
         // The label Android's installer shows for this app, read the way the installer reads it.
         val label = runCatching { applicationInfo.loadLabel(packageManager).toString() }.getOrDefault("")
         val texts = runCatching { root.findAccessibilityNodeInfosByText(label).map { it.text } }.getOrDefault(emptyList())
-        val declined = mutableListOf<String>()
-        for (id in InstallConfirmation.buttonIds(installer)) {
-            val button = runCatching { root.findAccessibilityNodeInfosByViewId(id) }.getOrNull()?.firstOrNull() ?: continue
-            if (!InstallConfirmation.shouldPress(installer, root.packageName?.toString(), button.viewIdResourceName, button.isEnabled, texts, label)) {
-                Log.i(TAG, "not pressing $id in $installer: names this app=${texts.any { it?.toString()?.trim() == label }} enabled=${button.isEnabled}")
-                declined += "$id enabled=${button.isEnabled}"
-                continue
-            }
-            // Android keeps the button disabled for a moment after the window opens; a later event retries.
-            if (button.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                ConfirmedSelfInstaller.confirmationPressed(installer)
-                Log.i(TAG, "pressed Install on the confirmation of this app's own update in $installer")
-            }
+        val buttons = InstallConfirmation.buttonIds(installer).mapNotNull { id ->
+            runCatching { root.findAccessibilityNodeInfosByViewId(id) }.getOrNull()?.firstOrNull()?.let { id to it }
+        }
+        // Android keeps the button disabled for a moment after the window opens; a later event retries.
+        val declined = InstallConfirmation.pressFirst(
+            buttons.map { (id, button) ->
+                InstallConfirmation.Button(id, button.isEnabled, InstallConfirmation.shouldPress(
+                    installer, root.packageName?.toString(), button.viewIdResourceName, button.isEnabled, texts, label,
+                ))
+            },
+        ) { candidate -> buttons.first { it.first == candidate.id }.second.performAction(AccessibilityNodeInfo.ACTION_CLICK) }
+        if (declined == null) {
+            ConfirmedSelfInstaller.confirmationPressed(installer)
+            Log.i(TAG, "pressed Install on the confirmation of this app's own update in $installer")
             return
         }
+        Log.i(TAG, "not pressing Install in $installer: names this app=${texts.any { it?.toString()?.trim() == label }} declined=$declined")
         // Kept for the session's failure line, so an owner's report says what the prompt offered instead.
         ConfirmedSelfInstaller.promptNotPressed(
             "window ${root.packageName} names this app=${texts.any { it?.toString()?.trim() == label }} " +
@@ -316,14 +320,14 @@ class PanelAccessibilityService : AccessibilityService() {
         )
     }
 
-    /** The view ids of up to eight clickable nodes in [root], to name a prompt's buttons in a failure line. */
+    /** The view ids (never labels) of up to eight clickable nodes in [root], to name a prompt's buttons in a failure line. */
     private fun clickableIds(root: AccessibilityNodeInfo): List<String> {
         val ids = mutableListOf<String>()
         val pending = ArrayDeque(listOf(root))
         var visited = 0
         while (pending.isNotEmpty() && ids.size < 8 && visited++ < 200) {
             val node = pending.removeFirst()
-            if (node.isClickable) ids += node.viewIdResourceName ?: node.text?.toString()?.take(20) ?: "?"
+            if (node.isClickable) ids += node.viewIdResourceName ?: "no id"
             for (i in 0 until node.childCount) node.getChild(i)?.let(pending::addLast)
         }
         return ids

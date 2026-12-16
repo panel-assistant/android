@@ -29,4 +29,32 @@ internal object InstallConfirmation {
         awaitingInstaller != null && windowPackage == awaitingInstaller && enabled &&
             viewId != null && viewId in buttonIds(awaitingInstaller) &&
             appLabel.isNotBlank() && texts.any { it?.toString()?.trim() == appLabel }
+
+    /**
+     * Whether the active window the service would read is the awaited installer's, and the very window the
+     * event came from: a prompt that has just been covered by another app's window is neither read nor logged.
+     */
+    fun isAwaitedWindow(awaitingInstaller: String, windowPackage: String?, eventWindowId: Int, rootWindowId: Int): Boolean =
+        windowPackage == awaitingInstaller && eventWindowId == rootWindowId
+
+    /** One Install button found on the prompt: its view id, whether it is enabled, and [shouldPress]'s verdict. */
+    data class Button(val id: String, val enabled: Boolean, val pressable: Boolean)
+
+    /**
+     * Click the first pressable button. Null when [click] accepted it; otherwise what was declined and why,
+     * a refused click included, for the session's failure line. Ids only, never a window's text.
+     */
+    fun pressFirst(buttons: List<Button>, click: (Button) -> Boolean): List<String>? {
+        val declined = mutableListOf<String>()
+        for (button in buttons) {
+            if (!button.pressable) {
+                declined += "${button.id} enabled=${button.enabled}"
+                continue
+            }
+            if (click(button)) return null
+            declined += "${button.id} click refused"
+            break
+        }
+        return declined
+    }
 }
