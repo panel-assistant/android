@@ -1933,6 +1933,15 @@ class PaneldService : Service() {
                 displayPower.relightIfUnexpectedlyDark()
                 controls.repairAdminHomeFromCapturedRoute()
             }
+            // Re-assert vendor auto-brightness/auto-dim off and the app's level while the panel runs.
+            scope.periodic(
+                intervalMs = VENDOR_HOLD_MS,
+                initialDelayMs = 15_000L,
+                tag = TAG,
+                name = "vendor-brightness-hold",
+            ) {
+                displayPower.holdLevelAgainstVendor()
+            }
             // The HTTP surface, network owner, sensors, evdev and periodic safety owners have all been
             // constructed successfully. Only now may a pending profile replace the previous LKG target.
             profileActivationGeneration?.let { generation ->
@@ -2696,6 +2705,7 @@ class PaneldService : Service() {
         private const val COMPANION_STARTUP_STATUS_POLL_MS = 2_000L
         // Never-blank-screen watchdog poll interval; re-lights an unintentionally-dark panel within one tick.
         private const val SCREEN_WATCHDOG_MS = 60_000L
+        private const val VENDOR_HOLD_MS = 5_000L
         private const val INSTALL_RECONCILE_MS = 60_000L
         internal const val WAKE_WORKER_JOIN_MS = 500L
         private const val SERVICE_DESTROY_BUDGET_MS = 1_000L

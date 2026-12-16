@@ -421,7 +421,7 @@ internal class PanelCommandDispatcher(
         // fallback would otherwise restore a stale saved level on the brightness-zero route.
         val delivered = io.panelassistant.android.control.ScreenCommandPolicy.executeOn(
             command,
-            ensureOn = screen::ensureOn,
+            ensureOn = { screen.ensureOn(command.brightness) },
             setBrightness = brightness::trySetBrightness,
             commandedLevel = brightness::getCommanded,
             noteLevel = screen::noteLevel,

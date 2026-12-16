@@ -140,6 +140,7 @@ class ShellyVendorRpcQuirksTest {
                 override fun set(on: Boolean): Boolean = rpc.set(on)
                 override fun level(): Int? = if (sysfsReadable) sysfs else null
                 override fun holdBrightness(): Boolean = rpc.holdBrightness()
+                override fun holdBrightness(whileHeld: () -> Unit): Boolean = rpc.holdBrightness(whileHeld)
                 override fun autoBrightness(): Boolean? = rpc.autoBrightness()
                 override fun autoDim(): Boolean? = rpc.autoDim()
                 override fun vendorDimmerActive(): Boolean? = rpc.vendorDimmerActive()
@@ -418,10 +419,14 @@ class ShellyVendorRpcQuirksTest {
                 assertEquals(false, stargate.autoDimEnable)
                 assertFalse(stargate.autoBrightness)
 
+                // Periodic hold re-asserts auto_dim off even when brightness.auto is false and level matches.
+                stargate.autoDimEnable = true
+                sc.holdAgainstVendor()
+                assertEquals("periodic hold re-asserts auto_dim off", false, stargate.autoDimEnable)
+
                 // Launcher restart via VendorServiceStarter onUp (holdBrightness) re-asserts auto_dim off.
                 stargate.autoDimEnable = true
-                assertTrue(vendor.holdBrightness())
-                sc.restoreLevelOverVendor()
+                assertTrue(vendor.holdBrightness { sc.restoreLevelOverVendor() })
                 assertEquals("launcher restart hold re-asserts auto_dim off", false, stargate.autoDimEnable)
 
                 // Removal restores the owner's original auto_dim value and fences future runtime holds.
@@ -520,6 +525,61 @@ class ShellyVendorRpcQuirksTest {
             assertEquals(WakeOutcome.ACTUATION_FAILED, sc.ensureOn())
             assertTrue("ensureOn must not write Android setting while overlay refuses", stargate.androidSettingWrites.isEmpty())
             assertEquals(pulsesBefore, power.pulses)
+        }
+    }
+
+    @Test fun periodicHoldUsesOneUiGetConfigReadWhenIdle() {
+        FakeStargateRpc(initialSysfs = 128, initialSetting = 128, initialAuto = false, initialAutoDim = false).use { stargate ->
+            val config = newConfig()
+            val sc = ScreenController(
+                stargate.backlight(), FakeScreenPower(), FakeRootShell(runResult = false), FakeDaemon(), FakeWakeTap(),
+                ScreenOff.VENDOR_RPC, nap = {}, vendor = stargate.vendorScreen(config),
+            )
+            stargate.rpcCalls.clear()
+            sc.holdAgainstVendor()
+            assertEquals(listOf("Ui.GetConfig"), stargate.rpcCalls)
+        }
+    }
+
+    @Test fun explicitBrightnessOnDarkWakeRelightsDirectlyToRequestedLevel() {
+        FakeStargateRpc(initialSysfs = 0, initialSetting = 100).use { stargate ->
+            stargate.overlayVisible = false
+            stargate.androidDrivesSysfs = false
+            val config = newConfig()
+            val sc = ScreenController(
+                stargate.backlight(), FakeScreenPower(), FakeRootShell(runResult = false), FakeDaemon(), FakeWakeTap(),
+                ScreenOff.VENDOR_RPC, nap = {}, vendor = stargate.vendorScreen(config),
+            )
+            sc.noteLevel(100)
+            val cmd = ScreenCommandPolicy.parse(CommandValue.Light(on = true, brightness = 204))
+            var published: Int? = null
+            val delivered = ScreenCommandPolicy.executeOn(
+                cmd,
+                ensureOn = { sc.ensureOn(cmd.brightness) },
+                setBrightness = { true },
+                commandedLevel = { stargate.androidSetting },
+                noteLevel = sc::noteLevel,
+                publish = { published = it },
+            )
+            assertTrue(delivered)
+            assertEquals(204, published)
+            assertEquals(80, stargate.configuredLevelPct)
+            assertEquals(204, stargate.sysfs)
+        }
+    }
+
+    @Test fun relightNeverWritesAutoOrAutoDimPreferences() {
+        FakeStargateRpc(initialSysfs = 0, initialSetting = 128, initialAuto = true, initialAutoDim = true).use { stargate ->
+            val config = newConfig()
+            val rpc = LocalRpcVendorScreen(stargate.port, config.vendorBrightnessCustody())
+            assertTrue(rpc.holdBrightness())
+            stargate.setConfigPayloads.clear()
+            assertTrue(rpc.relight(128))
+            assertEquals(1, stargate.setConfigPayloads.size)
+            val payload = stargate.setConfigPayloads.single()
+            assertFalse("relight must never send auto_dim", payload.has("auto_dim"))
+            assertFalse("relight must never send brightness.auto", payload.getJSONObject("brightness").has("auto"))
+            assertEquals(50, payload.getJSONObject("brightness").getInt("level"))
         }
     }
 }

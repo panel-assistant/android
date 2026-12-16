@@ -670,6 +670,28 @@ class ScreenController(
         if (level > 0 && vendor.level() != level) settleAtAppLevel(level)
     }
 
+    /** Re-assert vendor auto-brightness/auto-dim off and put the app's level back if the vendor moved it. */
+    fun holdAgainstVendor() {
+        if (admissionClosed.get()) return
+        if (vendor.vendorDimmerActive() != true && !vendorLevelDrifted()) return
+        vendor.holdBrightness(::stepToAppLevelOverVendor)
+    }
+
+    @Synchronized
+    private fun vendorLevelDrifted(): Boolean {
+        if (intendedOff || admissionClosed.get()) return false
+        val level = backlight.getCommanded()
+        val node = vendor.level() ?: return false
+        return level > 0 && node != level
+    }
+
+    @Synchronized
+    private fun stepToAppLevelOverVendor() {
+        if (intendedOff || admissionClosed.get()) return
+        val level = backlight.getCommanded()
+        if (level > 0 && vendor.level() != level) stepSettingTo(level)
+    }
+
     /**
      * Step the setting to [level], then hold it there for [VENDOR_SETTLE_MS] against a vendor write that
      * lands after the step: on Shelly 2.8.2 `Ui.Screen.Set` relit the node, the step put the app's level
@@ -736,11 +758,11 @@ class ScreenController(
      * wholly after it, never between the read and the wake.
      */
     @Synchronized
-    fun ensureOn(): WakeOutcome {
+    fun ensureOn(targetLevel: Int? = null): WakeOutcome {
         accessibility.endDream { Log.i(TAG, it) }
         if (!intendedOff && power.isInteractive() && observedLit() == true) return WakeOutcome.ALREADY_ON
         return runCatching {
-            if (wake()) WakeOutcome.WOKEN else WakeOutcome.ACTUATION_FAILED
+            if (wake(targetLevel)) WakeOutcome.WOKEN else WakeOutcome.ACTUATION_FAILED
         }.getOrElse {
             Log.e(TAG, "explicit wake failed", it)
             WakeOutcome.ACTUATION_FAILED
@@ -748,7 +770,7 @@ class ScreenController(
     }
 
     @Synchronized
-    fun wake(): Boolean {
+    fun wake(explicitLevel: Int? = null): Boolean {
         // Before the pulse: a wake under the short timeout would fall asleep again moments later.
         restoreDisplacedTimeout()
         val wakingRoute = appliedOffRoute ?: route
@@ -781,7 +803,7 @@ class ScreenController(
                 return completeWake("screen -> on (wakelock pulse; ${wakingRoute.yamlName})")
             }
             ScreenOff.VENDOR_RPC -> {
-                val targetLevel = savedLevel.coerceAtLeast(MIN_ON)
+                val targetLevel = (explicitLevel ?: savedLevel).coerceAtLeast(MIN_ON)
                 val answered = vendor.set(true)
                 if (!answered && vendor.reachable()) {
                     // The vendor is still reachable and did not confirm its screen-off overlay
