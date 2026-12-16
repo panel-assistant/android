@@ -1,0 +1,102 @@
+schema: 2
+id: meta-portal-plus-gen1
+version: 1.0.0
+display_name: Meta Portal+ 15.6" (1st gen)
+soc_class: msm8998
+soc:
+  model: Qualcomm Snapdragon 835 (MSM8998)
+  introduced_year: 2017
+  cpu_cores:
+    - architecture: Arm Cortex-A73
+      count: 4
+    - architecture: Arm Cortex-A53
+      count: 4
+metadata:
+  author: ha-paneld maintainers
+  source: https://panel-assistant.io/go/docs?page=hardware/meta-portal
+  license: Apache-2.0
+  maturity: experimental
+  tested_firmware: []
+  limitations:
+    - Android 9 (API 28, Portal OS 1.44.4) on MSM8998 with hardware Adreno 540 OpenGL ES 3.2 (no persist.sys.force_sw_gles=1).
+    - Rotatable 15.6-inch 1920x1080 eDP display with Bosch BMA250E accelerometer and dual Dyna-Image AL3010 ambient light sensors via Linux IIO; no proximity sensor is fitted.
+    - Enforces a min_hw_bl_brightness=60 hardware flicker floor with Android software dimming for values 8-60; keep brightness control on Settings.System.screen_brightness.
+    - Omits ro.audio.volume_alias=portal_sd (hardware stream 7 maps to STREAM_RING rather than STREAM_MUSIC); control STREAM_MUSIC directly.
+    - System WebView is locked to com.facebook.portal.webview; use the built-in renderer for modern dashboards. Android 10 floating Settings panels are absent on API 28.
+    - Vendor boot init stops adbd when ro.boot.force_enable_usb_adb=0, and network ADB does not survive a restart.
+    - Camera and microphone stay undeclared until verified on live hardware (ro.hw.caps.mute_key=false).
+requires:
+  # match.any[].all[].field=hardware and provisioning.software.webview require the 1.1.0-rc1+ parser.
+  min_core_version: 1.1.0-rc1
+  drivers:
+    - screen.screen-timeout
+    - sensor.android
+    - update.webview
+match:
+  # Both Portal+ 15.6" Gen 1 (ro.hardware=aloha) and Portal 10.1" Gen 1 (ro.hardware=ohana) share
+  # ro.product.device=aloha, ro.product.board=aloha and ro.sf.lcd_density=160 on Portal OS 1.44.4.
+  # Never match Gen 1 models on ro.product.device alone; require ro.hardware=aloha here.
+  priority: 500
+  fallback: false
+  any:
+    - priority: 950
+      all:
+        - field: device
+          op: equals
+          values:
+            - aloha
+        - field: hardware
+          op: equals
+          values:
+            - aloha
+platform:
+  su_form: none
+  app_can_su: false
+  has_recents: true
+  has_native_navbar: false
+  launcher:
+    vendor_home_packages:
+      - com.facebook.alohaapps.launcher
+hardware:
+  led:
+    mechanism: none
+    transfer: identity
+  screen_off: screen-timeout
+  # Keep brightness on Settings.System.screen_brightness so Android applies its 8-60 software
+  # dimming curve above the min_hw_bl_brightness=60 hardware flicker floor.
+  backlight:
+    transfer: identity
+    route: setting
+  has_button_backlight: false
+sensors:
+  proximity: false
+  light_technology: Ambient light
+  cht8305: false
+  room_temp_offset_c: 0.0
+identity:
+  manufacturer: Meta
+  model: Portal+ 15.6" (1st gen)
+  model_label_strategy: display-name
+input:
+  evdev_buttons: []
+cpu: {}
+display:
+  geometry:
+    - width_px: 1920
+      height_px: 1080
+      active_diagonal_in: 15.6
+      factory_base_dpi: 160
+      evidence: specification
+      evidence_note: Meta Portal+ 15.6-inch (1st gen, ro.hardware=aloha) rotatable 1920x1080 eDP display (ro.sf.lcd_density=160).
+provisioning:
+  software:
+    webview:
+      # 64-bit arm64-v8a + 32-bit armeabi-v7a userspace; config_webview_packages.xml locks to signature-pinned com.facebook.portal.webview only.
+      abis:
+        - arm64-v8a
+        - armeabi-v7a
+      providers:
+        - com.facebook.portal.webview
+  display: {}
+  packages: []
+  recipes: []

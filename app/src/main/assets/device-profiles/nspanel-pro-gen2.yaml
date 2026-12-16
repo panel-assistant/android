@@ -1,6 +1,6 @@
 schema: 2
 id: nspanel-pro-gen2
-version: 1.0.4
+version: 1.0.5
 display_name: Sonoff NSPanel Pro Gen2
 soc_class: RK3326-S
 soc:
@@ -52,13 +52,15 @@ platform:
     vendor_home_packages:
       - com.eWeLinkControlPanel
 hardware:
-  # The relays are /sys/class/st_relay/relay1 and relay2 (1 or 0, driven offline with no cloud or
-  # Zigbee dependency, either directly when app-writable or via su). /sys/class/st_relay/mode holds
-  # power-on state and is preserved rather than overwritten. The relay class can hold more relayN
-  # nodes than relays (the first-generation 120P shows four with none behind them), so the count is
+  # Active-high GPIOs 114 (GPIO3_C2 -> /sys/class/st_relay/relay1, outlet 0) and 115
+  # (GPIO3_C3 -> /sys/class/st_relay/relay2, outlet 1): plain-cat readable (0/1) and su writable,
+  # driven offline with no cloud or Zigbee dependency. /sys/class/st_relay/mode (<m1>,<m2>: 0=off,
+  # 1=on, 2=stay, persisted in Rockchip vendor_storage ID 11 and applied in U-Boot) is preserved
+  # rather than overwritten. The relay class can hold more relayN nodes than relays, so the count is
   # pinned to two.
   relay_base: /sys/class/st_relay
   relay_count: 2
+  relay_polarity: normal
   led:
     mechanism: none
     transfer: identity
@@ -74,8 +76,17 @@ hardware:
   ezsp_mode: 115200_XON
 sensors:
   # Android SensorManager TYPE_LIGHT and TYPE_PROXIMITY (Sensortek STK3A / APDS-993x family).
+  # When Sonoff firmware emits binary TYPE_PROXIMITY (0.0/1.0), polarity is inverted relative to
+  # standard Android (0.0 = far, 1.0 = near); raw scalar counts use > running_min + 50.0 for near.
   # SoC temperature reads /sys/class/thermal/thermal_zone0/temp; no camera hardware is fitted.
   proximity_technology: Infrared
+  proximity_calibration:
+    format_version: 2
+    revision: 1
+    mode: binary
+    clear_raw: 0.0
+    near_raw: 1.0
+    verification: Sonoff NSPanel Pro Gen 2 inverted Android HAL binary TYPE_PROXIMITY (0.0 = far, 1.0 = near); raw scalar counts use > running_min + 50.0 for near.
   light_technology: Ambient light
   cht8305: false
   room_temp_offset_c: 0.0

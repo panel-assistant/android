@@ -1,6 +1,6 @@
 schema: 2
 id: sunworld-p76s01
-version: 1.0.0
+version: 1.0.1
 display_name: Sunworld P76S01
 soc_class: rk3576
 soc:
@@ -45,10 +45,11 @@ metadata:
       keep persist.sys.humansensor.switch=false or disable the vendor human-sensor service when
       Panel Assistant owns screen wake/sleep.
     - >-
-      EM3071x ambient light settles absent if Android SensorManager refuses activation. AHT20
-      temperature and humidity are exposed whenever SensorManager lists the sensors and publish once
-      readings arrive; an unpopulated DTS stub that refuses listener registration still appears
-      present with no value yet rather than settling absent.
+      EM3071x (ls_em3071x@24) is configured strictly as an ambient light sensor only (TYPE_LIGHT,
+      no optical TYPE_PROXIMITY node in V0.02 DTS) and settles absent if Android SensorManager
+      refuses activation. AHT20 temperature and humidity are exposed whenever SensorManager lists
+      the sensors and publish once readings arrive; an unpopulated DTS stub that refuses listener
+      registration still appears present with no value yet rather than settling absent.
     - >-
       The GC2145 camera is skipped in this profile (left undeclared so Android runtime enumeration
       decides) because enclosures vary and no bezel lens offset is measured.
@@ -98,11 +99,10 @@ hardware:
   screen_off: daemon-blpower
   has_button_backlight: false
 sensors:
-  # EM3071x ambient light and proximity (i2c@2aca0000) and AHT20 temperature/humidity are probed
-  # through Android SensorManager where exposed (cht8305: false keeps SensorManager climate active
-  # and never assumes a CHT8305 helper layout). Optional GPIO0_D3 motion input is never declared
-  # fixed.
-  proximity_technology: Infrared
+  # EM3071x (ls_em3071x@24 on i2c@2aca0000) is configured strictly as TYPE_LIGHT-only in V0.02 DTS
+  # (no optical TYPE_PROXIMITY node); occupancy/motion comes from /sys/ex_ctl/human when fitted.
+  # AHT20 temperature/humidity is probed through Android SensorManager where exposed (cht8305: false
+  # keeps SensorManager climate active and never assumes a CHT8305 helper layout).
   ex_ctl_human: true
   light_technology: Ambient light
   cht8305: false
@@ -136,5 +136,16 @@ provisioning:
       providers:
         - com.google.android.webview
   display: {}
-  packages: []
+  packages:
+    - package: com.portworld.humansensor
+      desired_state: disabled
+      importance: recommended
+      tags:
+        - vendor
+        - service
+      note: >-
+        HumanSensorApp (BodyInductionService). When persist.sys.humansensor.switch=true it polls
+        /sys/ex_ctl/human every 2 s, wakes on "0", and forces Android sleep/Dream 30 s later. Keep
+        persist.sys.humansensor.switch=false or disable this app so it does not fight Panel
+        Assistant screen custody.
   recipes: []

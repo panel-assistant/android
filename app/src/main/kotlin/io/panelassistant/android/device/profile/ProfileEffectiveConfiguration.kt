@@ -10,8 +10,8 @@ data class ProfileEffectiveConfiguration(val version: Int, val sha256: String) {
             val operational = document.toYamlMap().toMutableMap()
             // These describe the revision. They do not select runtime strategies or eligibility.
             for (key in listOf("id", "version", "display_name", "metadata", "soc", "soc_class")) operational.remove(key)
-            operational["behavioral_id_role"] = when (document.id) {
-                "generic", "meta-portal", "meta-portal-10-gen2" -> document.id
+            operational["behavioral_id_role"] = when {
+                document.id == "generic" || document.id == "meta-portal" || document.id.startsWith("meta-portal-") -> document.id
                 else -> "ordinary"
             }
             // Supplied provenance changes privileged package recommendations; never merge that trust.

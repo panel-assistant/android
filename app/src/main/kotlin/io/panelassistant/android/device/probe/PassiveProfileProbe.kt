@@ -48,6 +48,7 @@ object PassiveProfileReportFactory {
             add(observed("match.any[].all[].field = oem_product_brand", snapshot.facts.oemProductBrand, "ro.oem.product.brand"))
             add(observed("match.any[].all[].field = oem_product_name", snapshot.facts.oemProductName, "ro.oem.product.name"))
             add(observed("match.any[].all[].field = build_type", snapshot.facts.buildType, "android.os.Build.TYPE"))
+            add(observed("match.any[].all[].field = hardware", snapshot.facts.hardware, "android.os.Build.HARDWARE"))
             add(observed("evidence.android_sdk", snapshot.androidSdk.toString(), "android.os.Build.VERSION.SDK_INT"))
             add(observed("evidence.abis", snapshot.abis.joinToString(","), "android.os.Build.SUPPORTED_ABIS"))
             add(observed("evidence.board", snapshot.board, "android.os.Build.BOARD"))
@@ -83,6 +84,7 @@ internal fun readPassiveDeviceFacts(
     device: String = Build.DEVICE.orEmpty(),
     buildDisplay: String = Build.DISPLAY.orEmpty(),
     buildType: String = Build.TYPE.orEmpty(),
+    hardware: String = Build.HARDWARE.orEmpty(),
     systemProp: (String) -> String = SystemProps::get,
     context: Context? = null,
 ): DeviceFacts {
@@ -98,6 +100,7 @@ internal fun readPassiveDeviceFacts(
         oemProductBrand = systemProp("ro.oem.product.brand"),
         oemProductName = systemProp("ro.oem.product.name"),
         buildType = buildType,
+        hardware = hardware,
         px30EvbVariant = Px30EvbDisambiguator.fromContext(context, model, device, productVersion),
     )
 }

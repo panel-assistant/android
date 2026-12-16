@@ -1,6 +1,6 @@
 schema: 2
 id: meta-portal
-version: 1.0.0
+version: 1.0.1
 display_name: Meta Portal
 soc_class: "Model-dependent"
 metadata:
@@ -26,9 +26,10 @@ match:
   # Portals with a screen, matched on Meta's device codename, never the model string: the
   # model reads Portal, Portal+ or Portal Mini and the 1st gen also reports Portal.
   # omni: the Android 10 (2nd gen) image, shared by the 10" (2nd gen) and reportedly the Mini.
-  # aloha: the Android 9 (1st gen) image of the Portal and Portal+.
+  # aloha: the Android 9 (1st gen) image shared by Portal+ 15.6" (ro.hardware=aloha, 1920x1080) and
+  #   Portal 10.1" (ro.hardware=ohana, 1280x800), which have dedicated profiles outranking this fallback.
   # ripley (Portal TV) has no screen and is deliberately left out.
-  # The exact 10" (2nd gen) branch outranks this one.
+  # Exact Portal profiles (10" 2nd gen, Portal+ 15.6" 1st gen, Portal 10.1" 1st gen) outrank this one.
   priority: 500
   fallback: false
   any:
@@ -59,6 +60,7 @@ hardware:
   screen_off: screen-timeout
   has_button_backlight: false
 sensors:
+  proximity: false
   cht8305: false
   room_temp_offset_c: 0.0
 identity:
