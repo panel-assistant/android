@@ -721,6 +721,11 @@ static int replace_incumbent(const struct sockaddr_un *address, socklen_t length
         sscanf(response, "READY 1 %64s %d %d %d %c", build, &managed, &hold, &security, &extra) != 4 ||
         !nonce_valid(build) || managed < 0 || managed > 1 || hold < 0 || hold > 1 || security < 0 || security > 1) goto done;
     if (!strcmp(build, helper_build_id())) { result = 1; goto done; }
+    /* Prove this launch is still current and custody is clean before RECOVER mutates incumbent state. */
+    struct stat recorded;
+    int existing = retiring_inode(directory, &recorded, NULL);
+    if ((expected_owner > 1 && !ensure_startup_current(directory)) ||
+        existing < 0 || (existing && (recorded.st_dev != old.st_dev || recorded.st_ino != old.st_ino))) goto done;
     close(fd); fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (fd < 0 || connect(fd, (const struct sockaddr *)address, length) ||
         getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &size) || peer.uid || peer.pid != owner) goto done;
