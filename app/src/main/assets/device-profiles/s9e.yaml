@@ -1,6 +1,6 @@
 schema: 2
 id: s9e
-version: 2.3.2
+version: 2.3.3
 display_name: Smatek S9E
 soc_class: rk3566
 soc:
@@ -99,6 +99,8 @@ hardware:
   # drove brightness to 0, which left the backlight powered (a dim panel, not off). Confirmed on live
   # hardware; the panel already writes sysfs via su for its relays (app_can_su: true).
   screen_off: su-blpower
+  # RK809 codec + Everest ES7202 PDM microphone array (i2c@fe5c0000 0x32), Android AudioRecord 16 kHz PCM.
+  microphone: true
   has_button_backlight: false
   # Two AC zero-crossing relays driven by st-relay-timer (px30-timer-ch2): standard board uses
   # GPIO4_C0 (gpio144, R1), GPIO4_C1 (gpio145, R2), GPIO4_B7 (zero-crossing detect); v1.3 board uses
@@ -164,7 +166,14 @@ cpu:
     Performance: performance
     Efficiency: powersave
     Auto: schedutil
-display: {}
+display:
+  geometry:
+    - width_px: 1920
+      height_px: 1200
+      active_diagonal_in: 10.0
+      factory_base_dpi: 240
+      evidence: specification
+      evidence_note: Smatek S9E 10-inch 1920x1200 firmware specification (ro.sf.lcd_density=240).
 provisioning:
   software:
     webview:

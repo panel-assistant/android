@@ -75,7 +75,7 @@ class BundledProfileParityTest {
     @Test fun provenCaptureDeclaresAMicrophoneAndOmissionLeavesItToThePanel() {
         // `true` records proof, so these arm voice without the panel's own capture check.
         assertEquals(
-            setOf("wf1589t", "nspanel-pro", "nspanel-pro-gen2", "shelly-wall-display-x2i", "smt1019", "tpa10", "meta-portal-10-gen2"),
+            setOf("wf1589t", "nspanel-pro", "nspanel-pro-gen2", "s9e", "shelly-wall-display-x2i", "smt1019", "tpa10", "meta-portal-10-gen2"),
             bundled.filter { it.document.hardware.microphoneDeclared == true }.map { it.document.id }.toSet(),
         )
         // No bundled board has a microphone shown not to work, so none hides voice outright: every other
@@ -1106,11 +1106,15 @@ class BundledProfileParityTest {
                     values[predicate.field] = if (index == predicateIndex) {
                         when (predicate.op) {
                             ProfileMatchOp.EQUALS -> selectedValue
+                            ProfileMatchOp.NOT_EQUALS -> "$selectedValue-not-equal-witness"
                             ProfileMatchOp.STARTS_WITH -> "$selectedValue-witness-suffix"
                             ProfileMatchOp.CONTAINS -> "witness-prefix-$selectedValue-witness-suffix"
                         }
                     } else {
-                        predicate.values.first()
+                        when (predicate.op) {
+                            ProfileMatchOp.NOT_EQUALS -> "unmatched-${predicate.field.yamlName}"
+                            else -> predicate.values.first()
+                        }
                     }
                 }
                 BranchWitness(
@@ -1144,6 +1148,7 @@ class BundledProfileParityTest {
     ): DeviceFacts? {
         val nearValue = when (predicate.op) {
             ProfileMatchOp.EQUALS -> "$selectedValue-operator-near-miss"
+            ProfileMatchOp.NOT_EQUALS -> selectedValue
             ProfileMatchOp.STARTS_WITH -> "operator-near-miss-$selectedValue"
             ProfileMatchOp.CONTAINS -> return null
         }
@@ -1254,9 +1259,9 @@ class BundledProfileParityTest {
             "generic.yaml" to "16088624128aa375bc28fb747e535f93aa43c65881b5041a6fedc3ce4de056d2",
             "meta-portal.yaml" to "e559d55d8a46cc3eb3ec9fd6713be86121e3c85b75c54a80e85409ba5d90ca5f",
             "meta-portal-10-gen2.yaml" to "fc990d8849c41f6a9add76d2fcba42c45332c38b2f588b01fb26f9bc97936dd5",
-            "nspanel-pro.yaml" to "a42100325946e0031b38c5bda1635f9a849a8bc63c410b7b362b0ccf1b2033a2",
+            "nspanel-pro.yaml" to "f9add03365b668b66f0f6efbc7fa050cc305195eeb36c0ce468471af17122d39",
             "nspanel-pro-gen2.yaml" to "27e34c6ab40db09d780179bfe79c9db503334ac9b015144745b0ae0c611a815a",
-            "s9e.yaml" to "c0e7bfd5239a31b53be4d9adc6046fab41ff30974693423c58d181c6ae0901c9",
+            "s9e.yaml" to "b5e1b5c3ffedfac088ba0ef7185db83cc2ec16706fe341c0e38ba6ac55ecdb73",
             "shelly-wall-display-d1.yaml" to "226c2c075b07f451fd44dc97c605c071227565fa44a1b150452c6e58048a5eeb",
             "shelly-wall-display-u1.yaml" to "2349728d86bacb814eff65244f8de4296ca334de92e16997e59eeac94a282228",
             "shelly-wall-display-v2.yaml" to "68520dc16295d169039c61f02df9aa38a39c28f47da6cefe7cb01b9d3caa117b",
@@ -1264,8 +1269,8 @@ class BundledProfileParityTest {
             "shelly-wall-display-x1i.yaml" to "7b48d01a568636f91a7108424f4a7d33e612b44830106fb32bcadb8b795893f7",
             "shelly-wall-display-x2.yaml" to "bc2dc72cd1f68e4babdab69277d1e02330b17e95b93184d333c152defc7807ba",
             "shelly-wall-display-xl.yaml" to "18b5a68b1e692d6bc0e4f8dbd1ae1d53daea57d3388a7561f88aa729515d70b9",
-            "shelly-wall-display-x2i.yaml" to "b8ac5400afbe5454225930faba951a061316254af3f3794b11f5230daeeafb27",
-            "shelly-wall-display.yaml" to "4f62e60118998296bb82f3c723b5bd561f1ea3e957d508e2757c03bb9ff14963",
+            "shelly-wall-display-x2i.yaml" to "f79489d92c9f26729c8344b44f8ad8abc24176915cbdb36cdb100c17fade1bda",
+            "shelly-wall-display.yaml" to "8e9b5db87620de5756888198c7232d16b33f1fe345c57dff7d830e4f0680c4f7",
             "smt1019.yaml" to "30b72b304a2cb6194c305bf4fc6e5923d4d95395b563bbde42da2e9436df6e28",
             "sunworld-p76s01.yaml" to "2a2a47338b1e720740f717d677afc86b05c5c59ce065304b5e3eab7e2c658cd3",
             "tpa10.yaml" to "280dcb0b9847b20e5f52eaae0f319a9b7e114c2b4e533a91912a78bf2e38cb84",
@@ -1311,7 +1316,7 @@ class BundledProfileParityTest {
             "community-rpi4-konstakang-lineageos.yaml" to
                 "53d19935e662fde6402afa1fd135df31257782df4d5f19f22a4798a6f1951c77",
             "community-sunworld-yc-sm55p-p76s01.yaml" to
-                "32e21e36225a11469452d84007e748692956daf3d9cfa7954f24a9c19d509fff",
+                "df4ff7605ec8c19156bdfb5d4db61732a8f082e3b671677842e41f01fa38678b",
             "community-yc-sm10p.yaml" to
                 "aa53937550b5b670132b9a0eb8c698dca5dfc9d58e629d6a0d7001802bdb7d72",
         )

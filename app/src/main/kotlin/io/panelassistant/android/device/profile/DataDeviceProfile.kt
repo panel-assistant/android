@@ -190,13 +190,15 @@ private fun ProfileMatchGroup.matchRule(facts: DeviceFacts): ProfileMatchedRule?
             ProfileFact.SMATEK_SHOW_NAVIGATIONBAR -> facts.smatekShowNavigationBar
             ProfileFact.OEM_PRODUCT_BRAND -> facts.oemProductBrand
         }
-        val value = predicate.values.firstOrNull { expected ->
-            when (predicate.op) {
-                ProfileMatchOp.EQUALS -> actual == expected
-                ProfileMatchOp.STARTS_WITH -> actual.startsWith(expected)
-                ProfileMatchOp.CONTAINS -> expected in actual
+        val value = when (predicate.op) {
+            ProfileMatchOp.NOT_EQUALS -> {
+                if (predicate.values.any { expected -> actual == expected }) return null
+                predicate.values.firstOrNull() ?: return null
             }
-        } ?: return null
+            ProfileMatchOp.EQUALS -> predicate.values.firstOrNull { expected -> actual == expected } ?: return null
+            ProfileMatchOp.STARTS_WITH -> predicate.values.firstOrNull { expected -> actual.startsWith(expected) } ?: return null
+            ProfileMatchOp.CONTAINS -> predicate.values.firstOrNull { expected -> expected in actual } ?: return null
+        }
         ProfileMatchedPredicate(predicate.field, predicate.op, value, actual)
     }
     return ProfileMatchedRule(priority, predicates)

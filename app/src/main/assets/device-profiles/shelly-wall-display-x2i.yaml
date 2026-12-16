@@ -1,6 +1,6 @@
 schema: 2
 id: shelly-wall-display-x2i
-version: 2.8.0
+version: 2.8.1
 display_name: Shelly Wall Display X2i
 soc_class: rk3326
 logging:
@@ -31,8 +31,7 @@ metadata:
     - On-board relays at /sys/class/strelay are offered only when the app can read and write their nodes. The tested unit has permissive SELinux; an enforcing build may refuse access despite writable node modes.
     - Relay terminals are inert while the panel is powered over USB instead of mains.
     - Evidence comes from one unit, exercised on factory firmware 2.5.4, again after updating it to 2.7.4, and for selected operations on 2.8.2 and 2.8.3. The measured 2.7.4 update installed a Shelly device-owner policy and left the launcher, sensors and adb posture unchanged; the vendor launcher was a protected package that could not be disabled on either tested firmware.
-    - Shelly documents Uninstall all updates under Settings → Reset device for modern models, including X2i, since firmware 2.8.0. It returns only to the one vendor-app version shipped with that unit; arbitrary downgrades and full Android restoration are not established. On the tested unit it was exercised once, returning 2.8.0-beta2 to the factory 2.5.4 build.
-    - Returning to a shipped vendor-app version older than 2.6.2 always resets factory defaults. Settings may also be reset on other units; save a configuration backup before recovery.
+    - Shelly firmware 2.8.6 and later removed the Uninstall all updates menu and unconditionally pin Stargate as persistent HOME whenever MainActivity starts; ha-paneld skips auto-launching Stargate MainActivity on firmware 2.8.6+.
     - Screen-off asks Shelly's launcher to switch the backlight off over its local RPC on port 8021, with no root; Android stays awake, and the first touch on the dark screen wakes it without reaching the dashboard, which needs the draw-over-apps grant. When the launcher does not answer, Android's own screen timeout turns the display off, which needs Panel Assistant to grant WRITE_SECURE_SETTINGS because the firmware keeps the screen on while plugged in; without either, screen-off dims.
     - While Shelly's launcher runs, the app switches its automatic brightness off through the same local RPC, so the brightness Home Assistant sets is the one shown; it does so again whenever it finds the launcher running.
     - The recommended density of 216 renders the dashboard as the factory density of 240 does at a 90 % renderer zoom, the setting chosen on this unit because text was too large at 240.
