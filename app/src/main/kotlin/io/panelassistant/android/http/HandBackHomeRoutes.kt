@@ -129,6 +129,20 @@ internal fun Route.handBackHomeRoutes(dependencies: HandBackHomeRouteDependencie
     } }
 }
 
+// A migrated profile may drop its Stargate service but still owe a restore. The original
+// Wall Display, X1 and X2 share the launcher package but never declared that service.
+private val shellyBrightnessRestoreProfiles = setOf(
+    "shelly-wall-display-x2i", "shelly-wall-display-v2", "shelly-wall-display-xl",
+    "shelly-wall-display-x1i", "shelly-wall-display-u1", "shelly-wall-display-d1",
+)
+
+internal fun vendorBrightnessRestorePort(profile: io.panelassistant.android.device.DeviceProfile?): Int? =
+    profile?.vendorService?.port
+        ?: profile?.takeIf {
+            it.id in shellyBrightnessRestoreProfiles &&
+                io.panelassistant.android.platform.SHELLY_STARGATE_PACKAGE in it.vendorHomePackages
+        }?.let { io.panelassistant.android.platform.SHELLY_STARGATE_RPC_PORT }
+
 /**
  * Wire the hand-back routes to this panel's real taming state.
  *
@@ -136,11 +150,6 @@ internal fun Route.handBackHomeRoutes(dependencies: HandBackHomeRouteDependencie
  * from the active profile here rather than accepted from a caller: a panel may only hand back the vendor
  * apps its own hardware profile names.
  */
-internal fun vendorBrightnessRestorePort(profile: io.panelassistant.android.device.DeviceProfile?): Int? =
-    profile?.vendorService?.port
-        ?: profile?.takeIf { io.panelassistant.android.platform.SHELLY_STARGATE_PACKAGE in it.vendorHomePackages }
-            ?.let { io.panelassistant.android.platform.SHELLY_STARGATE_RPC_PORT }
-
 internal fun handBackHomeDependencies(
     config: Config,
     tameController: () -> io.panelassistant.android.control.TameActuators,
