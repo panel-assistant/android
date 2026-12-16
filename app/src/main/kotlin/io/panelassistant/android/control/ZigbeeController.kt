@@ -67,6 +67,12 @@ class ZigbeeController(
 
     private val dir: String? = profile.zigbeeGatewayDir
     private val ezspMode: EzspSerialMode? = profile.ezspMode
+    private val isNspanelProGen2: Boolean = profile.id == "nspanel-pro-gen2"
+    private val isNspanelProGen1: Boolean = profile.id == "nspanel-pro"
+    @Volatile private var watchdogQuiesced = false
+
+    private fun hasTermuxWatchdog(vendor: HelperZigbeeState?): Boolean =
+        isNspanelProGen2 || (isNspanelProGen1 && vendor != null && vendor.files.isEmpty())
 
     /** The last explicit Request join, for the diagnostics line and the Radio page. */
     @Volatile var lastJoin: ZigbeeJoinAttempt? = null
@@ -205,13 +211,18 @@ class ZigbeeController(
             return when (val nativeRead = daemon.ezspStatusRead()) {
                 is HelperEzspStatusRead.Read -> {
                     val status = nativeRead.status
-                    val vendorActive = if (!status.running && dir == HELPER_ZIGBEE_DIRECTORY) {
-                        val vendor = (legacyStateRead() as? HelperZigbeeStateRead.Read)?.state ?: return null
-                        vendor.running || vendor.guardRunning
+                    val vendor = if (!status.running && dir == HELPER_ZIGBEE_DIRECTORY) {
+                        (legacyStateRead() as? HelperZigbeeStateRead.Read)?.state ?: return null
                     } else {
-                        false
+                        null
                     }
-                    { want -> if (want) status.runningInDesiredMode(mode) else (!status.running && !vendorActive) }
+                    val vendorActive = vendor != null && (vendor.running || vendor.guardRunning)
+                    val busyHolder = status.state == HelperEzspState.BUSY
+                    val needsWatchdogQuiesce = !watchdogQuiesced && hasTermuxWatchdog(vendor);
+                    { want ->
+                        if (want) status.runningInDesiredMode(mode)
+                        else (!status.running && !vendorActive && !busyHolder && !needsWatchdogQuiesce)
+                    }
                 }
                 is HelperEzspStatusRead.Unavailable -> {
                     val tooOld = nativeRead.reason as? HelperZigbeeStateRead.Reason.HelperTooOld ?: return null
@@ -248,18 +259,37 @@ class ZigbeeController(
             return false
         }
         if (!current.runningInDesiredMode(mode)) {
+            var contained = false
+            var vendorState: HelperZigbeeState? = null
             if (!current.running && dir == HELPER_ZIGBEE_DIRECTORY) {
                 val vendorRead = legacyStateRead()
                 if (vendorRead !is HelperZigbeeStateRead.Read) {
                     join?.let { joinNotSent(it, "the legacy gateway state could not be read") }
                     return false
                 }
+                vendorState = vendorRead.state
                 if (vendorRead.state.running || vendorRead.state.guardRunning) {
                     if (!stopVendorGateway(vendorRead.state)) {
                         join?.let { joinNotSent(it, "the legacy vendor gateway could not be stopped") }
                         return false
                     }
+                    contained = true
                 }
+            }
+            val needsWatchdogQuiesce = !watchdogQuiesced && hasTermuxWatchdog(vendorState)
+            if (!current.running && !contained && (current.state == HelperEzspState.BUSY || needsWatchdogQuiesce)) {
+                if (daemon.zigbeeContain() != "OK") {
+                    join?.let { joinNotSent(it, "the vendor gateway could not be stopped") }
+                    return false
+                }
+                if (current.state == HelperEzspState.BUSY) {
+                    val after = daemon.ezspStatus()
+                    if (after == null || after.state == HelperEzspState.BUSY) {
+                        join?.let { joinNotSent(it, after?.state?.wireValue ?: "the helper did not answer EZSPSTATUS") }
+                        return false
+                    }
+                }
+                watchdogQuiesced = true
             }
             val started = daemon.ezspStart(mode)
             if (started == null || !started.runningInDesiredMode(mode)) {
@@ -267,6 +297,7 @@ class ZigbeeController(
                 join?.let { joinNotSent(it, reason) }
                 return false
             }
+            watchdogQuiesced = false
         }
         if (join != null) return nativeJoin(join, joinStillWanted)
         return true
@@ -353,23 +384,38 @@ class ZigbeeController(
         if (ezspMode == null && dir != HELPER_ZIGBEE_DIRECTORY) return false
         endJoinLook()
         var ok = true
+        var nativeBusy = false
         if (ezspMode != null) {
             val nativeRead = daemon.ezspStatusRead()
             val predatesEzsp = nativeRead is HelperEzspStatusRead.Unavailable &&
                 (nativeRead.reason as? HelperZigbeeStateRead.Reason.HelperTooOld)?.let {
                     isPreEzspHelperVersion(it.helperVersion)
                 } == true
+            if (nativeRead is HelperEzspStatusRead.Read && nativeRead.status.state == HelperEzspState.BUSY) {
+                nativeBusy = true
+            }
             if (!predatesEzsp) {
                 ok = daemon.ezspStop()
             }
         }
+        var contained = false
+        var legacyVendor: HelperZigbeeState? = null
         if (dir == HELPER_ZIGBEE_DIRECTORY) {
             val vendor = (legacyStateRead() as? HelperZigbeeStateRead.Read)?.state ?: return false
+            legacyVendor = vendor
             if (vendor.running || vendor.guardRunning) {
                 ok = stopVendorGateway(vendor) && ok
+                contained = true
             } else if (ezspMode == null && ZigbeeGatewayLayout.fromFiles(vendor.files) == ZigbeeGatewayLayout.UNKNOWN) {
                 return false
             }
+        }
+        val needsWatchdogQuiesce = hasTermuxWatchdog(legacyVendor)
+        if (!contained && (nativeBusy || needsWatchdogQuiesce)) {
+            val containOk = daemon.zigbeeContain() == "OK"
+            val released = containOk && (!nativeBusy || daemon.ezspStatus()?.let { it.state != HelperEzspState.BUSY } == true)
+            ok = released && ok
+            if (ok && needsWatchdogQuiesce) watchdogQuiesced = true
         }
         return ok
     }

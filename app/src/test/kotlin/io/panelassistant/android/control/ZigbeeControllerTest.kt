@@ -49,6 +49,7 @@ class ZigbeeControllerTest {
         var vendorState: HelperZigbeeState? = null,
         var vendorRole: String? = null,
         val effects: FakeDaemon = FakeDaemon(mapOf("ZIGBEECONTAIN" to "OK")),
+        var releasesBusyOnContain: Boolean = true,
     ) : Daemon by effects {
         val ezspCalls = mutableListOf<String>()
         var roleReads = 0
@@ -73,8 +74,23 @@ class ZigbeeControllerTest {
 
         override fun ezspStop(): Boolean {
             ezspCalls += "EZSPSTOP"
-            if (stopResult) ezspStatus = HelperEzspStatus(HelperEzspState.STOPPED, joinState = HelperEzspJoinState.IDLE)
+            if (stopResult && ezspStatus?.state != HelperEzspState.BUSY) {
+                ezspStatus = HelperEzspStatus(HelperEzspState.STOPPED, joinState = HelperEzspJoinState.IDLE)
+            }
             return stopResult
+        }
+
+        override fun sendLong(command: String, timeoutMs: Long): io.panelassistant.android.platform.DaemonLongResult {
+            val result = effects.sendLong(command, timeoutMs)
+            if (command == "ZIGBEECONTAIN" &&
+                result is io.panelassistant.android.platform.DaemonLongResult.Reply &&
+                result.value == "OK" &&
+                releasesBusyOnContain &&
+                ezspStatus?.state == HelperEzspState.BUSY
+            ) {
+                ezspStatus = HelperEzspStatus(HelperEzspState.STOPPED, joinState = HelperEzspJoinState.IDLE)
+            }
+            return result
         }
 
         override fun zigbeeStateRead(): HelperZigbeeStateRead =
@@ -518,5 +534,94 @@ class ZigbeeControllerTest {
         assertFalse(autoMatcher(false))
         assertTrue(autoCtrl.enable())
         assertTrue(autoDaemon.ezspCalls.isEmpty())
+    }
+
+    @Test fun gen2BusyUartQuiescesStockVendorBridgeBeforeEzspStartAndFailsClosedOnThirdParty() {
+        val gen2Profile = io.panelassistant.android.device.profile.BundledProfileFixtures.profile("nspanel-pro-gen2")
+
+        // 1. Stock 4.x/Gen 2 Termux bridge-cube holds /dev/ttyS5 (EZSPSTATUS=busy): explicit ON
+        //    invokes ZIGBEECONTAIN before EZSPSTART 115200_XON and succeeds.
+        val stockBusy = EzspTestDaemon(
+            ezspStatus = HelperEzspStatus(HelperEzspState.BUSY),
+            startReply = HelperEzspStatus(
+                HelperEzspState.RUNNING,
+                mode = "115200_XON",
+                ezspVersion = 14,
+                stackVersion = "8020",
+                joined = false,
+                role = "router",
+            ),
+        )
+        val gen2Ctrl = ZigbeeController(gen2Profile, FakeRootShell(), stockBusy)
+        assertTrue(gen2Ctrl.reconcile(true))
+        assertEquals(listOf("ZIGBEECONTAIN"), stockBusy.effects.sent)
+        assertEquals(listOf("EZSPSTART 115200_XON"), stockBusy.ezspCalls)
+
+        // 2. Third-party Termux bridge (ZIGBEECONTAIN refuses with ERR): fails closed without EZSPSTART.
+        val thirdPartyBusy = EzspTestDaemon(
+            ezspStatus = HelperEzspStatus(HelperEzspState.BUSY),
+            effects = FakeDaemon(mapOf("ZIGBEECONTAIN" to "ERR")),
+        )
+        val thirdPartyCtrl = ZigbeeController(gen2Profile, FakeRootShell(), thirdPartyBusy)
+        assertFalse(thirdPartyCtrl.reconcile(true, requestJoin = true))
+        assertEquals(listOf("ZIGBEECONTAIN"), thirdPartyBusy.effects.sent)
+        assertTrue(thirdPartyBusy.ezspCalls.isEmpty(), "must not start EZSP when containment refused")
+        assertEquals(ZigbeeJoinOutcome.SEND_FAILED, thirdPartyCtrl.lastJoin?.outcome)
+
+        // 3. Explicit OFF while UART is BUSY: readDesiredMatcher() must NOT treat BUSY as already
+        //    OFF (so PanelCommandDispatcher.reconcileZigbeeBoot() does not skip persisted-OFF
+        //    containment on boot), and reconcile(false) stops native EZSP and invokes ZIGBEECONTAIN.
+        val offBusy = EzspTestDaemon(
+            ezspStatus = HelperEzspStatus(HelperEzspState.BUSY),
+        )
+        val offCtrl = ZigbeeController(gen2Profile, FakeRootShell(), offBusy)
+        val offMatcher = requireNotNull(offCtrl.readDesiredMatcher())
+        assertFalse(offMatcher(false), "BUSY UART must not satisfy persisted-OFF desired matcher")
+        assertFalse(offMatcher(true), "BUSY UART must not satisfy desired ON matcher")
+        assertTrue(offCtrl.reconcile(false))
+        assertEquals(listOf("EZSPSTOP"), offBusy.ezspCalls)
+        assertEquals(listOf("ZIGBEECONTAIN"), offBusy.effects.sent)
+
+        // 4. Unrelated UART holder: ZIGBEECONTAIN returns OK (stock layout present, no allowlisted
+        //    PIDs holding /dev/ttyS5) but post-containment EZSPSTATUS still reports BUSY. Both ON
+        //    and OFF must fail closed (never start EZSP or falsely report OFF).
+        val unrelatedBusy = EzspTestDaemon(
+            ezspStatus = HelperEzspStatus(HelperEzspState.BUSY),
+            releasesBusyOnContain = false,
+        )
+        val unrelatedCtrl = ZigbeeController(gen2Profile, FakeRootShell(), unrelatedBusy)
+        assertFalse(unrelatedCtrl.reconcile(true, requestJoin = true), "must fail closed when UART stays BUSY after ZIGBEECONTAIN")
+        assertEquals(listOf("ZIGBEECONTAIN"), unrelatedBusy.effects.sent)
+        assertTrue(unrelatedBusy.ezspCalls.isEmpty(), "must not start EZSP when UART remains BUSY")
+        assertEquals(ZigbeeJoinOutcome.SEND_FAILED, unrelatedCtrl.lastJoin?.outcome)
+
+        assertFalse(unrelatedCtrl.reconcile(false), "OFF must fail closed when UART remains BUSY after ZIGBEECONTAIN")
+        assertEquals(listOf("EZSPSTOP"), unrelatedBusy.ezspCalls)
+        assertEquals(listOf("ZIGBEECONTAIN", "ZIGBEECONTAIN"), unrelatedBusy.effects.sent)
+
+        // 5. Gen 2 boot with persisted OFF while UART is temporarily STOPPED (before the 60s
+        //    eWeLinkControlPanel watchdog respawns bridge-cube): readDesiredMatcher()(false) MUST
+        //    be false until ZIGBEECONTAIN succeeds, explicit disable() invokes ZIGBEECONTAIN even
+        //    on STOPPED, and failed containment fails closed without marking the watchdog quiesced.
+        val stoppedBootFail = EzspTestDaemon(
+            ezspStatus = HelperEzspStatus(HelperEzspState.STOPPED, joinState = HelperEzspJoinState.IDLE),
+            effects = FakeDaemon(mapOf("ZIGBEECONTAIN" to "ERR")),
+        )
+        val stoppedFailCtrl = ZigbeeController(gen2Profile, FakeRootShell(), stoppedBootFail)
+        assertFalse(requireNotNull(stoppedFailCtrl.readDesiredMatcher())(false), "unquiesced Gen 2 STOPPED must not skip persisted-OFF boot containment")
+        assertFalse(stoppedFailCtrl.reconcile(false), "failed ZIGBEECONTAIN on Gen 2 STOPPED must fail closed")
+        assertEquals(listOf("EZSPSTOP"), stoppedBootFail.ezspCalls)
+        assertEquals(listOf("ZIGBEECONTAIN"), stoppedBootFail.effects.sent)
+        assertFalse(requireNotNull(stoppedFailCtrl.readDesiredMatcher())(false), "failed containment must not mark Gen 2 watchdog quiesced")
+
+        val stoppedBootOk = EzspTestDaemon(
+            ezspStatus = HelperEzspStatus(HelperEzspState.STOPPED, joinState = HelperEzspJoinState.IDLE),
+        )
+        val stoppedOkCtrl = ZigbeeController(gen2Profile, FakeRootShell(), stoppedBootOk)
+        assertFalse(requireNotNull(stoppedOkCtrl.readDesiredMatcher())(false), "unquiesced Gen 2 STOPPED requires boot containment for persisted OFF")
+        assertTrue(stoppedOkCtrl.reconcile(false))
+        assertEquals(listOf("EZSPSTOP"), stoppedBootOk.ezspCalls)
+        assertEquals(listOf("ZIGBEECONTAIN"), stoppedBootOk.effects.sent)
+        assertTrue(requireNotNull(stoppedOkCtrl.readDesiredMatcher())(false), "quiesced Gen 2 STOPPED satisfies persisted OFF on subsequent reconnects")
     }
 }

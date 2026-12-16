@@ -6,3 +6,5 @@
 #define ZIGBEE_DATA ZIGBEE_TEST_ROOT "/data"
 #define ZIGBEE_PROC ZIGBEE_TEST_ROOT "/proc"
 #define ZIGBEE_SH ZIGBEE_TEST_ROOT "/sh"
+#define ZIGBEE_TERMUX_BACKUP ZIGBEE_TEST_ROOT "/termux_backup.tar.gz"
+#define ZIGBEE_TERMUX_BRIDGE ZIGBEE_TEST_ROOT "/termux-usr/z2m/bridge-cube/dist/index.js"
