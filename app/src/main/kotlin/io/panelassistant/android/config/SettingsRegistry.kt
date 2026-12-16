@@ -417,7 +417,7 @@ object SettingsRegistry {
         SettingSpec(
             key = "kiosk_lock", type = SettingType.BOOL, group = "Behaviour",
             tier = Tier.ADVANCED, summary = "Root only. Bring the dashboard back when another app opens.",
-            label = "Lock Android to dashboard (experimental)", default = "false", scope = Scope.DEVICE,
+            label = "Lock Android to dashboard", default = "false", scope = Scope.DEVICE,
             liveApply = true,
             // networkAdb is the existing live direct-su observation, not helper readiness. Kiosk
             // needs that route plus profile eligibility for ON; OFF must always permit cleanup.
