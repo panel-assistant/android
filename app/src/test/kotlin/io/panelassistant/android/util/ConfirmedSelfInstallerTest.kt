@@ -78,28 +78,32 @@ class ConfirmedSelfInstallerTest {
         )
         assertTrue(outcome is InstallOutcome.Retryable)
         assertEquals(
-            "update not confirmed on the panel in time: Android's install prompt waited 5 minutes on the panel's " +
-                "screen and nobody pressed Install. Start the update again when someone at the panel can press Install.",
+            "update not confirmed on the panel in time: the panel asked Android to show its install prompt and no " +
+                "press of Install was reported within 5 minutes. Start the update again when someone at the panel " +
+                "can press Install.",
             (outcome as InstallOutcome.Retryable).message,
         )
     }
 
-    @Test fun nobodyTappingWithTheAccessibilityServiceOffSaysHowToRecover() = runTest {
+    @Test fun anUnattendedConfirmationWithoutTheServiceFailsAtOnceAndSaysHowToRecover() = runTest {
+        var shown = false
+        var announced = false
+        var resumed = false
         val outcome = ConfirmedSelfInstaller.follow(
             reports(SessionReport(PackageInstaller.STATUS_PENDING_USER_ACTION, null)),
-            beforeConfirmation = {},
-            showConfirmation = { true },
-            onAwaitingConfirmation = {},
+            beforeConfirmation = { resumed = true },
+            showConfirmation = { shown = true; true },
+            onAwaitingConfirmation = { announced = true },
             successConfirmed = { true },
             canPressItself = { false },
-            timeoutMs = 1_000L,
         )
-        assertTrue(outcome is InstallOutcome.Retryable)
+        assertEquals(false, shown)
+        assertEquals(false, announced)
+        assertEquals(false, resumed)
         assertEquals(
-            "update not confirmed on the panel in time: Android's install prompt waited 5 minutes on the panel's " +
-                "screen and nobody pressed Install. Panel Assistant's accessibility service is off on the panel, so it " +
-                "could not press Install itself. Turn on Panel Assistant in the panel's Accessibility settings, or have " +
-                "someone at the panel press Install, then start the update again.",
+            "update needs Install pressed on the panel: Android asked for a confirmation on the panel's screen, and " +
+                "Panel Assistant's accessibility service is not connected, so nothing can press Install while nobody " +
+                "is at the panel. Turn on Panel Assistant in the panel's Accessibility settings, then start the update again.",
             (outcome as InstallOutcome.Retryable).message,
         )
     }
