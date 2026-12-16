@@ -188,15 +188,20 @@ class ZigbeeController(
         return state()?.running
     }
 
+    private fun HelperEzspStatus.runningInDesiredMode(mode: EzspSerialMode): Boolean =
+        running && (mode == EzspSerialMode.AUTO || this.mode == mode.wireValue)
+
     /**
      * Read current native + vendor state off-lock and return a matcher against a desired ON/OFF.
      * Ensures a rebooted dual-capable panel whose stock `zgateway` boot-started still cuts over to
-     * native EZSP when desired ON, and still contains the vendor gateway/guard when desired OFF
+     * native EZSP when desired ON, switches a retained worker whose UART flow-control mode differs
+     * from the active profile, and still contains the vendor gateway/guard when desired OFF
      * (including when a retained pre-1.21 helper is active). Returns null when neither native nor
      * legacy state can be read (never mistaken for OFF).
      */
     internal fun readDesiredMatcher(): ((Boolean) -> Boolean)? {
-        if (ezspMode != null) {
+        val mode = ezspMode
+        if (mode != null) {
             return when (val nativeRead = daemon.ezspStatusRead()) {
                 is HelperEzspStatusRead.Read -> {
                     val status = nativeRead.status
@@ -206,7 +211,7 @@ class ZigbeeController(
                     } else {
                         false
                     }
-                    { want -> if (want) status.running else (!status.running && !vendorActive) }
+                    { want -> if (want) status.runningInDesiredMode(mode) else (!status.running && !vendorActive) }
                 }
                 is HelperEzspStatusRead.Unavailable -> {
                     val tooOld = nativeRead.reason as? HelperZigbeeStateRead.Reason.HelperTooOld ?: return null
@@ -242,8 +247,8 @@ class ZigbeeController(
             join?.let { joinNotSent(it, "the helper did not answer EZSPSTATUS") }
             return false
         }
-        if (!current.running) {
-            if (dir == HELPER_ZIGBEE_DIRECTORY) {
+        if (!current.runningInDesiredMode(mode)) {
+            if (!current.running && dir == HELPER_ZIGBEE_DIRECTORY) {
                 val vendorRead = legacyStateRead()
                 if (vendorRead !is HelperZigbeeStateRead.Read) {
                     join?.let { joinNotSent(it, "the legacy gateway state could not be read") }
@@ -257,7 +262,7 @@ class ZigbeeController(
                 }
             }
             val started = daemon.ezspStart(mode)
-            if (started == null || !started.running) {
+            if (started == null || !started.runningInDesiredMode(mode)) {
                 val reason = started?.state?.wireValue ?: "the helper did not start the radio"
                 join?.let { joinNotSent(it, reason) }
                 return false
