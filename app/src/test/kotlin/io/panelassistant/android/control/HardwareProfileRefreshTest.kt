@@ -282,7 +282,7 @@ class HardwareProfileRefreshTest {
         assertTrue(
             limitations.any {
                 "1.0.2" in it && "1.1.0" in it && "st_relay" in it && "st-relay-timer" in it &&
-                    "ralaysave" in it
+                    "boot.img" in it && "ralaysave" in it && "uboot.img" in it
             },
         )
         assertTrue(

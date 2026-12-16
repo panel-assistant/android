@@ -23,7 +23,7 @@ metadata:
     - S9_Android_1.0.2 firmware image
     - S9_Android_1.1.0 firmware image
   limitations:
-    - Relays, button LEDs and normal-app su access are reported working by an owner on S9_Android_1.1.0; factory boot.img inspection confirms 1.0.2 and 1.1.0 share the identical Linux 4.19.232 st_relay/st-relay-timer driver and U-Boot ralaysave power-on restore (live 1.0.2 hardware remains unverified).
+    - Relays, button LEDs and normal-app su access are reported working by an owner on S9_Android_1.1.0; factory image inspection confirms 1.0.2 and 1.1.0 share the identical Linux 4.19.232 st_relay/st-relay-timer driver in boot.img and U-Boot ralaysave vendor_storage power-on restore in uboot.img (live 1.0.2 hardware remains unverified).
     - S9_Android_1.1.0 removes the smatekrepair/user_reboot_count 5-interrupted-boot recovery trigger from uboot.img (present in 1.0.2 U-Boot, absent in 1.1.0); network ADB on TCP 5555 remains enabled at boot on both versions.
     - Optical proximity nodes (psensor@46, proximity@47) are disabled in DTS and a live panel also exposed a registered but eventless Android SensorManager TYPE_PROXIMITY stub; presence uses /sys/class/gpio/gpio18/value (0666, powered by gpio153=1 in inspected rootcmd.sh). One owner panel reported 0 far / 1 near, while other units remain unverified, so adaptive calibration measures endpoints per panel.
     - Keep rootcmdservice (/system/bin/rootcmd.sh) active at boot; in inspected 1.0.2/1.1.0 scripts it initializes the Awinic Smart-PA speaker amplifiers and exports gpio18, gpio153, and status LEDs gpio147..150 as 0666. An earlier live boot exported only gpio113, so lazy root fallback for button LEDs is preserved.
