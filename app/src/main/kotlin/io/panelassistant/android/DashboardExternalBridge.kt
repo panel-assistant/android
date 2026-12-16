@@ -338,12 +338,13 @@ internal object ExternalAppV2Protocol {
     }
 }
 
-/** Separate V2 namespace for ha-paneld's document-start telemetry; never extends HA's protocol. */
+/** Separate V2 namespace for ha-paneld's document-start messages; never extends HA's protocol. */
 internal object HaPaneldV2Protocol {
     const val OBJECT_NAME = "haPaneldV2"
     const val MAX_MESSAGE_CHARS = EntityBridgePayloadLimits.MAX_MESSAGE_CHARS
 
     sealed interface Incoming {
+        data class Launch(val epoch: Long, val loaded: Boolean) : Incoming
         data object EntityFilterSubscriptionModified : Incoming
         data class EntityFilterTrafficMetrics(val payload: String) : Incoming
         data class EntityLearningAccesses(val payload: String) : Incoming
@@ -361,6 +362,8 @@ internal object HaPaneldV2Protocol {
         val type = envelope.opt("type") as? String
             ?: return Incoming.Malformed("missing-type")
         return when (type) {
+            "launchLoaded", "launchRecovery" -> (envelope.opt("epoch") as? String)?.toLongOrNull()
+                ?.let { Incoming.Launch(it, type == "launchLoaded") } ?: Incoming.Malformed("invalid-launch-epoch")
             "entityFilterSubscriptionModified" -> Incoming.EntityFilterSubscriptionModified
             "entityFilterTrafficMetrics" -> (envelope.opt("payload") as? String)
                 ?.let(Incoming::EntityFilterTrafficMetrics) ?: Incoming.Malformed("invalid-traffic-payload")

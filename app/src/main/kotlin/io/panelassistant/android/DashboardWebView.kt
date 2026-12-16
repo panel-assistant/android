@@ -172,6 +172,7 @@ internal fun createDashboardWebView(
     CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
     try {
         bridge.installListeners(this, config)
+        androidx.webkit.WebViewCompat.addDocumentStartJavaScript(this, DashboardLaunchHandoff.start, documentStartOrigins)
     } catch (error: Throwable) {
         runCatching { destroy() }
         throw ExternalV2BridgeUnavailable(error)

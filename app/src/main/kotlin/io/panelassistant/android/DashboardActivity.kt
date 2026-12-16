@@ -149,6 +149,7 @@ class DashboardActivity : AppCompatActivity() {
         override val hasSplashscreen get() = loadingScreen != null
         override fun onFrontendLoaded(generation: Long, session: ExternalBusController.Session) =
             revealDashboard(generation, session)
+        override fun onFrontendRecovery() { loadingScreen?.dismiss() }
         override fun entityFilterLease() = entityGate.entityFilterLease
         override fun onConnectionStatus(
             event: ExternalBusProtocol.ConnectionEvent,
@@ -2319,16 +2320,7 @@ class DashboardActivity : AppCompatActivity() {
             override fun onPageCommitVisible(view: WebView, url: String) {
                 if (!rendererCurrent(generation, view)) return
                 shownPage.onCommitVisible(url)
-                loadingScreen?.let { screen ->
-                    screen.committed()
-                    // Same-origin links can lead to sign-in or plain documents with no bus at all.
-                    val session = bridge.session ?: return@let screen.dismiss()
-                    view.evaluateJavascript(DashboardLoadingScreen.LAUNCH_PENDING) { pending ->
-                        if (pending != "true" && bridge.current(generation, session) && screen === loadingScreen) {
-                            screen.dismiss()
-                        }
-                    }
-                }
+                loadingScreen?.committed()
                 // Non-HA documents (the reconnecting page) suspended the bus session in onPageStarted, so
                 // only a Home Assistant document can commit here.
                 bridge.commitDocument(generation)
