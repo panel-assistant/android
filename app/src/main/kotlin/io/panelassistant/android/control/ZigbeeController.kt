@@ -211,7 +211,8 @@ class ZigbeeController(
                     } else {
                         false
                     }
-                    { want -> if (want) status.runningInDesiredMode(mode) else (!status.running && !vendorActive) }
+                    val busyHolder = status.state == HelperEzspState.BUSY
+                    { want -> if (want) status.runningInDesiredMode(mode) else (!status.running && !vendorActive && !busyHolder) }
                 }
                 is HelperEzspStatusRead.Unavailable -> {
                     val tooOld = nativeRead.reason as? HelperZigbeeStateRead.Reason.HelperTooOld ?: return null

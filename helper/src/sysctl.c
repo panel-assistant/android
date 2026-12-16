@@ -553,6 +553,19 @@ void cmd_gov(conn_ctx *ctx, const char *args) {
     reply(ctx->fd, set_governor(gov) == 0 ? "OK\n" : "ERR\n");
 }
 
+#ifndef ZIGBEE_TERMUX_BACKUP
+#define ZIGBEE_TERMUX_BACKUP "/vendor/termux_backup.tar.gz"
+#endif
+#ifndef ZIGBEE_TERMUX_BRIDGE
+#define ZIGBEE_TERMUX_BRIDGE "/data/data/com.termux/files/usr/z2m/bridge-cube/dist/index.js"
+#endif
+
+static int zigbee_stock_termux_present(void) {
+    struct stat tb, bc;
+    return lstat(ZIGBEE_TERMUX_BACKUP, &tb) == 0 && S_ISREG(tb.st_mode) &&
+           lstat(ZIGBEE_TERMUX_BRIDGE, &bc) == 0 && S_ISREG(bc.st_mode);
+}
+
 void cmd_zigbeecontain(conn_ctx *ctx, const char *args) {
     if (args[0] != '\0') {
         reply(ctx->fd, "ERR\n");
@@ -563,13 +576,23 @@ void cmd_zigbeecontain(conn_ctx *ctx, const char *args) {
      *   (a) a captured native, managed, or guardless 4.x Sonoff /vendor/bin/siliconlabs_host layout,
      *   (b) stock Sonoff 4.x / Gen 2 Termux bridge-cube (/vendor/termux_backup.tar.gz plus regular
      *       /data/data/com.termux/files/usr/z2m/bridge-cube/dist/index.js — never a third-party Termux).
-     * No caller-controlled bytes reach this shell. Stop respawners (com.eWeLinkControlPanel,
-     * com.termux.boot, com.termux, and guard_process.sh) before signalling gateway/broker processes.
-     *
-     * Exit 0 = every targeted process disappeared. Exit 2 = at least one survived signalling; the
-     * respawner was removed where possible and surviving gateway/broker work was demoted to nice 19
-     * plus Android's background cpuset. Exit 3 = no admitted stock layout present.
+     * When (b) is present, stop its Android watchdog and Termux packages through the bounded
+     * stop_pkg() actuator BEFORE signalling /proc processes; any force-stop failure or timeout
+     * fails closed with ERR so a surviving watchdog cannot respawn bridge-cube after an OK reply.
      */
+    if (zigbee_stock_termux_present()) {
+        static const char *const termux_pkgs[] = {
+            "com.eWeLinkControlPanel",
+            "com.termux.boot",
+            "com.termux",
+        };
+        for (size_t i = 0; i < sizeof termux_pkgs / sizeof termux_pkgs[0]; i++) {
+            if (stop_pkg(termux_pkgs[i]) != 0) {
+                reply(ctx->fd, "ERR\n");
+                return;
+            }
+        }
+    }
     const char *cmd =
         "d=/vendor/bin/siliconlabs_host; "
         "tb=/vendor/termux_backup.tar.gz; "
@@ -598,11 +621,6 @@ void cmd_zigbeecontain(conn_ctx *ctx, const char *args) {
           "has_termux=1; "
         "fi; "
         "[ \"$has_legacy\" -eq 1 ] || [ \"$has_termux\" -eq 1 ] || exit 3; "
-        "if [ \"$has_termux\" -eq 1 ]; then "
-          "am force-stop com.eWeLinkControlPanel >/dev/null 2>&1 || true; "
-          "am force-stop com.termux.boot >/dev/null 2>&1 || true; "
-          "am force-stop com.termux >/dev/null 2>&1 || true; "
-        "fi; "
         "scan() { "
           "guards=''; rest=''; gateways=''; "
           "for p in /proc/[0-9]*; do "

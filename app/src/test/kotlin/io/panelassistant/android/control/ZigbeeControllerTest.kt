@@ -552,11 +552,16 @@ class ZigbeeControllerTest {
         assertTrue(thirdPartyBusy.ezspCalls.isEmpty(), "must not start EZSP when containment refused")
         assertEquals(ZigbeeJoinOutcome.SEND_FAILED, thirdPartyCtrl.lastJoin?.outcome)
 
-        // 3. Explicit OFF while UART is BUSY also stops native EZSP and invokes ZIGBEECONTAIN.
+        // 3. Explicit OFF while UART is BUSY: readDesiredMatcher() must NOT treat BUSY as already
+        //    OFF (so PanelCommandDispatcher.reconcileZigbeeBoot() does not skip persisted-OFF
+        //    containment on boot), and reconcile(false) stops native EZSP and invokes ZIGBEECONTAIN.
         val offBusy = EzspTestDaemon(
             ezspStatus = HelperEzspStatus(HelperEzspState.BUSY),
         )
         val offCtrl = ZigbeeController(gen2Profile, FakeRootShell(), offBusy)
+        val offMatcher = requireNotNull(offCtrl.readDesiredMatcher())
+        assertFalse(offMatcher(false), "BUSY UART must not satisfy persisted-OFF desired matcher")
+        assertFalse(offMatcher(true), "BUSY UART must not satisfy desired ON matcher")
         assertTrue(offCtrl.reconcile(false))
         assertEquals(listOf("EZSPSTOP"), offBusy.ezspCalls)
         assertEquals(listOf("ZIGBEECONTAIN"), offBusy.effects.sent)
