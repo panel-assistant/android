@@ -139,8 +139,25 @@ internal fun bundledFreshHelperInstallCommand(
         stage=${dollar}data_local/.hapaneld-helper.new
         live=${dollar}data_local/hapaneld-helper
         ${helperTransactionLockAcquireShell()}
+        spawned=
+        verified=0
+        stop_spawned() {
+          if [ -n "${dollar}spawned" ]; then
+            kill "${dollar}spawned" 2>/dev/null || true
+            stop_live || true
+            kill -9 "${dollar}spawned" 2>/dev/null || true
+            wait "${dollar}spawned" 2>/dev/null || true
+          fi
+        }
+        on_fresh_signal() {
+          trap - 1 2 3 15
+          if [ "${dollar}verified" != 1 ]; then stop_spawned; fi
+          rm -rf "${dollar}lock"
+          trap - 0
+          exit 74
+        }
         trap 'rm -rf "${dollar}lock"' 0
-        trap 'rm -rf "${dollar}lock"; trap - 0; exit 74' 1 2 3 15
+        trap on_fresh_signal 1 2 3 15
         [ -d "${dollar}data_local" ] && [ ! -L "${dollar}data_local" ] || exit 1
 
         file_hash() {
@@ -224,10 +241,11 @@ internal fun bundledFreshHelperInstallCommand(
           provisioner_custody_inert || return 1
           guard_empty
         }
-        # Guard startup can only restart the exact idle copy. Never consume a stage or stop an owner.
+        # Guard startup never consumes a stage or replaces another authority. If an exact copy is already
+        # running (e.g. after SIGKILL mid-verification), adopt it if verified; otherwise clear it under guard_empty.
         resume_only=$resumeOnly
         if "${dollar}resume_only"; then
-          absent "${dollar}stage" && exact_candidate "${dollar}live" && ! runs "${dollar}live" || exit 1
+          absent "${dollar}stage" && exact_candidate "${dollar}live" || exit 1
         fi
         no_other_authority || refuse
         if ! absent "${dollar}live"; then
@@ -254,7 +272,20 @@ internal fun bundledFreshHelperInstallCommand(
           [ -z "${dollar}(live_processes)" ]
         }
 
-        if ! "${dollar}resume_only"; then
+        if "${dollar}resume_only"; then
+          if runs "${dollar}live"; then
+            candidate_bytes=${dollar}(file_meta "${dollar}live") || exit 1
+            candidate_bytes=${dollar}{candidate_bytes##*:}
+            if [ "${dollar}("${dollar}live" --request GUARDSELF 2>/dev/null)" = "OK GUARDSELF 1 ${dollar}candidate_bytes $expectedSha256 $stagedBuildId" ] &&
+               [ "${dollar}("${dollar}live" --request GUARDCAPS 2>/dev/null)" = "$expectedCapabilities" ]; then
+              verified=1
+              exit 0
+            fi
+            stop_live || exit 1
+            # A copy stopped just now may have been writing custody; nothing runs it from here on.
+            no_other_authority || refuse
+          fi
+        else
           stop_live || exit 1
           # A copy stopped just now may have been writing custody; nothing runs it from here on.
           no_other_authority || refuse
@@ -276,6 +307,7 @@ internal fun bundledFreshHelperInstallCommand(
         done
         if [ "${dollar}self" = "OK GUARDSELF 1 ${dollar}candidate_bytes $expectedSha256 $stagedBuildId" ] &&
            [ "${dollar}("${dollar}live" --request GUARDCAPS 2>/dev/null)" = "$expectedCapabilities" ]; then
+          verified=1
           # init cannot exec the provisioner's rc (the nosuid /data mount refuses its su transition), so it
           # retries that service every 5 s for the whole boot, one fork each time. The helper runs now: stop
           # the service until the next boot. A failed stop only leaves those forks, so it fails nothing.
@@ -284,10 +316,7 @@ internal fun bundledFreshHelperInstallCommand(
           fi
           exit 0
         fi
-        kill "${dollar}spawned" 2>/dev/null || true
-        stop_live || true
-        kill -9 "${dollar}spawned" 2>/dev/null || true
-        wait "${dollar}spawned" 2>/dev/null || true
+        stop_spawned
         exit 1
     """.trimIndent()
 }

@@ -271,6 +271,130 @@ class GuardDbEarlierBootIntentStartupTest {
         }
     }
 
+    @Test fun `SIGTERM during GUARDSELF verification stops the spawned supervisor and allows retry`() {
+        val build = BundledHelperShellFixtures.stagedBuild
+        val pidFile = File(temporary.root, "sigterm-supervisor.pid")
+        val polling = File(temporary.root, "sigterm-polling")
+        val allowReady = File(temporary.root, "sigterm-allow-ready")
+        val helper = BundledHelperShellFixtures.fakeHelper(build, candidate = true, starts = true)
+            .replace("#!/bin/sh\n", """#!/bin/sh
+                if [ "${'$'}1" = --supervise ]; then
+                  echo ${'$'}${'$'} > '${pidFile.absolutePath}'
+                  if [ -f '${allowReady.absolutePath}' ]; then exit 0; fi
+                  sleep 30
+                  exit 0
+                fi
+                if [ ! -f '${allowReady.absolutePath}' ]; then
+                  : > '${polling.absolutePath}'
+                  sleep 0.2
+                  exit 1
+                fi
+            """.trimIndent() + "\n")
+        BundledHelperShellFixtures.withFreshFiles(helper) { fixture ->
+            val root = fixture.root.absolutePath
+            val hash = BundledHelperShellFixtures.sha256(fixture.stage)
+            val identity = GuardDbMaintenanceProtocol.SelfIdentity(fixture.stage.length(), hash, build)
+            assertTrue(fixture.stage.renameTo(fixture.live))
+            val command = bundledFreshHelperResumeCommand(
+                installedContext(System.currentTimeMillis()), identity, root, polls = 5,
+            )
+            val process = ProcessBuilder("bash", "-c", command).start()
+            try {
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+                while ((!pidFile.isFile || !polling.isFile) && System.nanoTime() < deadline) Thread.sleep(20)
+                assertTrue("resume must reach GUARDSELF polling", pidFile.isFile && polling.isFile)
+                val spawnedPid = pidFile.readText().trim()
+                assertTrue(File("/proc/$spawnedPid").isDirectory)
+                process.destroy() // SIGTERM
+                assertTrue(process.waitFor(10, TimeUnit.SECONDS))
+                assertEquals(74, process.exitValue())
+                assertFalse("SIGTERM must stop the unverified supervisor", File("/proc/$spawnedPid").isDirectory)
+                assertFalse("SIGTERM must release the lock",
+                    File(fixture.root, "dev/.hapaneld-helper-transaction.lock").exists())
+            } finally {
+                process.destroyForcibly().waitFor()
+            }
+            // Retry now succeeds cleanly.
+            assertTrue(allowReady.createNewFile())
+            assertEquals(0, BundledHelperShellFixtures.runTakeoverCommand(command))
+        }
+    }
+
+    @Test fun `SIGKILL during GUARDSELF verification allows a retry to reclaim the lock and settle ownership`() {
+        val build = BundledHelperShellFixtures.stagedBuild
+        val pidFile = File(temporary.root, "sigkill-supervisor.pid")
+        val polling = File(temporary.root, "sigkill-polling")
+        val allowReady = File(temporary.root, "sigkill-allow-ready")
+        val helper = BundledHelperShellFixtures.fakeHelper(build, candidate = true, starts = true)
+            .replace("#!/bin/sh\n", """#!/bin/sh
+                if [ "${'$'}1" = --supervise ]; then
+                  echo ${'$'}${'$'} > '${pidFile.absolutePath}'
+                  if [ -f '${allowReady.absolutePath}' ]; then exit 0; fi
+                  sleep 30
+                  exit 0
+                fi
+                if [ ! -f '${allowReady.absolutePath}' ]; then
+                  : > '${polling.absolutePath}'
+                  sleep 0.2
+                  exit 1
+                fi
+            """.trimIndent() + "\n")
+        BundledHelperShellFixtures.withFreshFiles(helper) { fixture ->
+            val root = fixture.root.absolutePath
+            val hash = BundledHelperShellFixtures.sha256(fixture.stage)
+            val identity = GuardDbMaintenanceProtocol.SelfIdentity(fixture.stage.length(), hash, build)
+            assertTrue(fixture.stage.renameTo(fixture.live))
+            val command = bundledFreshHelperResumeCommand(
+                installedContext(System.currentTimeMillis()), identity, root, polls = 5,
+            )
+            // On Android the helper is an ELF binary whose /proc/<pid>/exe matches $live's inode.
+            val bin = File(fixture.root, "elf-stat-bin").apply { mkdir() }
+            BundledHelperShellFixtures.writeExecutable(File(bin, "stat"), """
+                #!/bin/sh
+                /usr/bin/stat "${'$'}@"
+                rc=${'$'}?
+                if [ "${'$'}1" = -L ] && [ -f '${pidFile.absolutePath}' ]; then
+                  sp=${'$'}(cat '${pidFile.absolutePath}')
+                  if [ -d "/proc/${'$'}sp" ]; then
+                    ino=${'$'}(/usr/bin/stat -c '%d:%i' '${fixture.live.absolutePath}' 2>/dev/null) &&
+                      printf '/proc/%s/exe %s\n' "${'$'}sp" "${'$'}ino"
+                  fi
+                fi
+                exit ${'$'}rc
+            """.trimIndent() + "\n")
+            fun runWithElfStat(): Int {
+                val p = ProcessBuilder("bash", "-c", command).apply {
+                    environment()["PATH"] = "${bin.absolutePath}:${System.getenv("PATH")}"
+                }.start()
+                assertTrue(p.waitFor(15, TimeUnit.SECONDS))
+                return p.exitValue()
+            }
+            var spawnedPid = ""
+            val process = ProcessBuilder("bash", "-c", command).start()
+            try {
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+                while ((!pidFile.isFile || !polling.isFile) && System.nanoTime() < deadline) Thread.sleep(20)
+                assertTrue("resume must reach GUARDSELF polling", pidFile.isFile && polling.isFile)
+                spawnedPid = pidFile.readText().trim()
+                assertTrue(File("/proc/$spawnedPid").isDirectory)
+                process.destroyForcibly().waitFor() // SIGKILL
+                assertTrue("SIGKILL leaves the lock for dead-PID reclaim",
+                    File(fixture.root, "dev/.hapaneld-helper-transaction.lock").isDirectory)
+                // Case 1: unverified leftover is stopped by stop_live on retry, then fails cleanly (still unready).
+                assertEquals(1, runWithElfStat())
+                assertFalse("retry must stop the unverified leftover supervisor", File("/proc/$spawnedPid").isDirectory)
+                assertFalse("retry must release the reclaimed lock",
+                    File(fixture.root, "dev/.hapaneld-helper-transaction.lock").exists())
+                // Case 2: once ready, retry succeeds cleanly.
+                assertTrue(allowReady.createNewFile())
+                assertEquals(0, runWithElfStat())
+            } finally {
+                process.destroyForcibly().waitFor()
+                if (spawnedPid.isNotEmpty()) ProcessBuilder("kill", "-9", spawnedPid).start().waitFor()
+            }
+        }
+    }
+
     @Suppress("DEPRECATION")
     private class InstalledPackages : MockPackageManager() {
         var lastUpdateTimeMs: Long = 0L
