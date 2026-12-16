@@ -737,4 +737,44 @@ class ShellyVendorRpcQuirksTest {
             assertEquals(153, stargate.androidSetting)
         }
     }
+
+    /**
+     * When Stargate's minute tick previously zeroed Settings.System.screen_brightness (0), a failed
+     * explicit wake (204) at node 0 rolls back to savedLevel (153) so later reconciliation never
+     * publishes the rejected 204.
+     */
+    @Test fun failedZeroNodeWakeAfterMinuteTickZeroedSettingRollsBackToSavedLevel() {
+        FakeStargateRpc(initialSysfs = 153, initialSetting = 153).use { stargate ->
+            stargate.androidDrivesSysfs = false
+            stargate.refuseSetConfig = true
+            val config = newConfig()
+            val sc = ScreenController(
+                stargate.backlight(), FakeScreenPower(), FakeRootShell(runResult = false), FakeDaemon(), FakeWakeTap(),
+                ScreenOff.VENDOR_RPC, nap = {}, vendor = stargate.vendorScreen(config),
+            )
+            assertEquals(SleepOutcome.APPLIED, sc.sleep())
+            // Simulate Stargate ACTION_TIME_TICK zeroing Settings.System, then overlay flag lost at node 0.
+            stargate.androidSetting = 0
+            stargate.overlayVisible = false
+            assertEquals(0, stargate.sysfs)
+
+            val cmd = ScreenCommandPolicy.parse(CommandValue.Light(on = true, brightness = 204))
+            var published: Int? = null
+            val delivered = ScreenCommandPolicy.executeOn(
+                cmd,
+                ensureOn = { sc.ensureOn(cmd.brightness) },
+                setBrightness = { true },
+                commandedLevel = { stargate.androidSetting },
+                noteLevel = sc::noteLevel,
+                publish = { published = it },
+            )
+            assertFalse("must fail wake at node 0", delivered)
+            assertEquals(null, published)
+            assertEquals("rolls back to savedLevel 153 even after tick zeroed setting", 153, stargate.androidSetting)
+
+            stargate.sysfs = 153
+            assertTrue(sc.reconcilePhysicalWake())
+            assertEquals(153, stargate.androidSetting)
+        }
+    }
 }

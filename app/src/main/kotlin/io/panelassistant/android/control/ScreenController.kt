@@ -829,7 +829,7 @@ class ScreenController(
                 // The vendor relights to a level of its own, or, unanswered on a dead vendor,
                 // leaves the node at the 0 it wrote; either way the app's level goes back on,
                 // and stays on through a late vendor write.
-                val priorCommanded = backlight.getCommanded().takeIf { it > 0 }
+                val priorCommanded = backlight.getCommanded().takeIf { it > 0 } ?: savedLevel.takeIf { it > 0 }
                 settleAtAppLevel(targetLevel)
                 // Single postcondition for VENDOR_RPC wake: if Stargate dismissed its overlay to an
                 // older level and Android setting writes did not move sysfs to settledLevel, write
