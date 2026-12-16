@@ -42,6 +42,7 @@ internal enum class ProximityAcquisition {
     ANDROID_KEYS,
     ANDROID_HAL,
     STK_RAW,
+    STK_I2C,
     ABSENT,
 }
 
@@ -53,15 +54,28 @@ internal fun proximityAcquisition(
     hasKeyProximity: Boolean = false,
     proximityDeclared: Boolean? = null,
     hasExCtlHuman: Boolean = false,
+    hasStkI2c: Boolean = false,
 ): ProximityAcquisition = when {
     proximityDeclared == false -> ProximityAcquisition.ABSENT
     hasKeyProximity -> ProximityAcquisition.ANDROID_KEYS
+    hasHal && hasStkRaw -> ProximityAcquisition.STK_RAW
+    hasExCtlHuman -> ProximityAcquisition.EX_CTL_HUMAN
+    hasHal && hasStkI2c -> ProximityAcquisition.STK_I2C
     hasVi530x -> ProximityAcquisition.VI530X
     proximityGpio != null -> ProximityAcquisition.GPIO
-    hasExCtlHuman -> ProximityAcquisition.EX_CTL_HUMAN
-    hasHal && hasStkRaw -> ProximityAcquisition.STK_RAW
     hasHal -> ProximityAcquisition.ANDROID_HAL
     else -> ProximityAcquisition.ABSENT
+}
+
+internal fun proximityAcquisitionTier(acquisition: ProximityAcquisition): ProximityAcquisitionTier = when (acquisition) {
+    ProximityAcquisition.STK_RAW -> ProximityAcquisitionTier.SYSFS_ST_PSENSOR
+    ProximityAcquisition.STK_I2C -> ProximityAcquisitionTier.I2C_STK_RO
+    ProximityAcquisition.VI530X -> ProximityAcquisitionTier.TOF_VI530X
+    ProximityAcquisition.ANDROID_HAL,
+    ProximityAcquisition.GPIO,
+    ProximityAcquisition.EX_CTL_HUMAN,
+    ProximityAcquisition.ANDROID_KEYS,
+    ProximityAcquisition.ABSENT -> ProximityAcquisitionTier.ANDROID_BINARY
 }
 
 /** HAL delivery metadata selects liveness and legacy-seed safety, never sparse learning: vendor HALs
@@ -172,6 +186,9 @@ class SensorReporter internal constructor(
     private val stkRawReader: StkRawProximityReader = StkRawProximityReader(),
     private val exCtlHumanReader: ExCtlHumanPresenceReader = ExCtlHumanPresenceReader(),
     private val exCtlHumanExecutorFactory: (() -> ScheduledExecutorService)? = null,
+    private val stkI2cReader: StkI2cProximityReader = StkI2cProximityReader(),
+    private val stkI2cNodePresent: () -> Boolean = { java.io.File("/dev/i2c-2").exists() },
+    private val stkReadDispatcher: ((Long, () -> Unit) -> Unit)? = null,
 ) {
     /** True while the screen is intended off, so a touch is the tap that wakes it. Set by the service. */
     @Volatile var screenDark: () -> Boolean = { false }
@@ -211,17 +228,23 @@ class SensorReporter internal constructor(
     private val humidityUse = environmentalSensorUse(hasCht8305, humiditySensor != null)
     private val roomClimateMetrics: PanelMetrics? = if (hasCht8305) PanelMetrics() else null
     private val proximityGpio: Int? = profile.proximityGpio
-    private var stkRawExecutor: ScheduledExecutorService? = null
-    private var stkRawGate: StkRawProximityGate? = null
-    private var stkRawWatchdog: Runnable? = null
+    private var stkScalarPoller: StkScalarPoller? = null
+    @Volatile private var activeScalarTier: ProximityAcquisitionTier = ProximityAcquisitionTier.ANDROID_BINARY
+    @Volatile private var activeScalarHealth: ProximitySensorHealth = ProximitySensorHealth.HEALTHY
+    @Volatile private var resolvedI2cAddress: String? = null
+    private var vi530xUnavailableCount = 0
+    // Never probe sysfs or I2C on proximity-absent profiles; never run blocking helper I/O on startup.
+    private val stkRawPresent = profile.proximityDeclared != false && proximitySensor != null && stkRawReader.isPresent()
+    private val stkI2cEligible = profile.proximityDeclared != false && proximitySensor != null && !stkRawPresent && runCatching(stkI2cNodePresent).getOrDefault(false)
     private val proximityAcquisition = if (profile.proximityDeclared == false) ProximityAcquisition.ABSENT else proximityAcquisition(
         hasVi530x = profile.hasVi530x,
         proximityGpio = proximityGpio,
         hasHal = proximitySensor != null,
-        hasStkRaw = stkRawReader.isPresent(),
+        hasStkRaw = stkRawPresent,
         hasKeyProximity = profile.proximityKeys != null,
         proximityDeclared = profile.proximityDeclared,
         hasExCtlHuman = profile.hasExCtlHuman && exCtlHumanReader.isPresent(),
+        hasStkI2c = stkI2cEligible,
     )
     private val proximityPolicy = proximitySourcePolicy(
         proximityAcquisition,
@@ -275,7 +298,7 @@ class SensorReporter internal constructor(
             val run = activeRun ?: return
             if (!run.isOpen()) return
             val now = SystemClock.elapsedRealtime()
-            if (stkRawGate?.expire(now) == true) deliverUnavailable(run)
+            if (stkScalarPoller?.expire(now) == true) deliverUnavailable(run)
             proximityRuntime?.tick(now, reportingSparse(), heldEvidence = canRetainStableHalReading())?.let { deliverProximity(it, run) }
             scheduleCalibrationTick()
         }
@@ -378,14 +401,17 @@ class SensorReporter internal constructor(
     fun prepare() {
         if (proximityPrepared) return
         proximityPrepared = true
+        val isStkScalar = proximityAcquisition == ProximityAcquisition.STK_RAW || proximityAcquisition == ProximityAcquisition.STK_I2C
+        val initialTier = proximityAcquisitionTier(proximityAcquisition)
+        activeScalarTier = initialTier
         proximityRuntime = ProximityCalibrationRuntime(
             appContext, proximitySourceIdentity(), profileId = profile.id, profileRevision = profile.revision,
-            when (proximityAcquisition) {
-                ProximityAcquisition.STK_RAW -> null
-                ProximityAcquisition.EX_CTL_HUMAN -> ExCtlHumanPresenceReader.CALIBRATION
+            when {
+                isStkScalar -> null
+                proximityAcquisition == ProximityAcquisition.EX_CTL_HUMAN -> ExCtlHumanPresenceReader.CALIBRATION
                 else -> profile.proximityCalibration
             },
-            observedSourceMode = if (proximityAcquisition == ProximityAcquisition.STK_RAW) ProximityCalibrationEngine.Mode.RANGED else null,
+            observedSourceMode = if (isStkScalar) ProximityCalibrationEngine.Mode.RANGED else null,
             driftMargin = proximityDriftMargin(proximityAcquisition),
             driftDeclaredRange = proximityDriftDeclaredRange(proximityAcquisition, proximitySensor?.maximumRange),
             keepStoredInsideDriftBand = proximityKeepsStoredInsideDriftBand(proximityAcquisition),
@@ -396,6 +422,13 @@ class SensorReporter internal constructor(
             formerProfileIds = runCatching(profileIds).getOrElse {
                 Log.w(TAG, "bundled profile ids could not be listed; proximity saved under another profile is not carried", it)
                 emptyList()
+            },
+            acquisitionTier = initialTier,
+            sensorAddress = stkI2cReader.lastAddress?.let { "0x${it.toString(16)}" } ?: proximitySourceIdentity(),
+            halMaximumRange = proximitySensor?.maximumRange ?: 0f,
+            waveIsScreenWake = {
+                io.panelassistant.android.gesture.PanelGestureRuntime.waveAction(config, true) ==
+                    io.panelassistant.android.gesture.PanelGestures.WAKE
             },
         )
         updateLearnedEligibility()
@@ -442,7 +475,9 @@ class SensorReporter internal constructor(
     // Equality, not a `when` over the enum: like [hasProximity], this must answer on a reporter whose
     // fields a test double never initialised.
     fun hasRangedProximity(): Boolean =
-        proximityAcquisition == ProximityAcquisition.VI530X || proximityAcquisition == ProximityAcquisition.STK_RAW ||
+        proximityAcquisition == ProximityAcquisition.VI530X ||
+            proximityAcquisition == ProximityAcquisition.STK_RAW ||
+            proximityAcquisition == ProximityAcquisition.STK_I2C ||
             proximityAcquisition == ProximityAcquisition.ANDROID_HAL && proximityRuntime?.observedRanged() == true
 
     /**
@@ -589,7 +624,10 @@ class SensorReporter internal constructor(
         activeRun = run
         if (hasProximity() && touchSubscription == null) {
             touchSubscription = runCatching {
-                subscribeToTouches { proximityRuntime?.touch(SystemClock.elapsedRealtime(), woke = screenDark()) }
+                subscribeToTouches {
+                    stkScalarPoller?.onDeliberateInteraction()
+                    proximityRuntime?.touch(SystemClock.elapsedRealtime(), woke = screenDark())
+                }
             }.getOrNull()
         }
         proximitySampleCount = 0
@@ -628,7 +666,8 @@ class SensorReporter internal constructor(
                         lightAvailability.reading()
                         run.light(lux, now)
                     }
-                    Sensor.TYPE_PROXIMITY -> if (proximityAcquisition != ProximityAcquisition.STK_RAW) {
+                    Sensor.TYPE_PROXIMITY -> if (activeScalarTier == ProximityAcquisitionTier.ANDROID_SCALAR ||
+                        activeScalarTier == ProximityAcquisitionTier.ANDROID_BINARY) {
                         handleProximity(event.values[0], run, event.timestamp)
                     }
                     Sensor.TYPE_AMBIENT_TEMPERATURE -> {
@@ -692,46 +731,17 @@ class SensorReporter internal constructor(
                         handler.post { if (run.isOpen() && activeRun === run) handleProximity(raw, run) }
                     }
                 } else if (proximityAcquisition == ProximityAcquisition.VI530X) {
-                    val client = Vi530xProximityClient(
-                        onValue = { raw ->
-                            handler.post {
-                                if (run.isOpen() && activeRun === run) handleProximity(raw, run)
-                            }
-                        },
-                        onUnavailable = {
-                            handler.post {
-                                if (run.isOpen() && activeRun === run) deliverUnavailable(run)
-                            }
-                        },
-                    )
-                    vi530xClient = client
-                    client.start()
-                } else if (proximityAcquisition == ProximityAcquisition.STK_RAW) {
-                    // Registration activates the driver; its binary values are deliberately ignored.
+                    startVi530x(run, handler)
+                } else if (proximityAcquisition == ProximityAcquisition.STK_RAW || proximityAcquisition == ProximityAcquisition.STK_I2C) {
+                    // Registration keeps the kernel driver powered and polling; its binary values are
+                    // ignored while Tier 1 (sysfs) or Tier 2 (read-only I2C) is active, and become the
+                    // live fallback only if the supervisor cleanly demotes to Android HAL.
                     val registered = proximitySensor?.let {
                         sm.registerListener(listener, it, SensorManager.SENSOR_DELAY_NORMAL, handler)
                     } == true
-                    if (registered) startStkRaw(run, handler) else deliverUnavailable(run)
+                    if (registered) startStkScalar(run, handler) else deliverUnavailable(run)
                 } else if (proximityAcquisition == ProximityAcquisition.ANDROID_HAL) {
-                    proximitySensor?.let {
-                        if (proximityPolicy.onChangeHalLiveness) onChangeProbeAwaiting = true
-                        val registered = sm.registerListener(listener, it, SensorManager.SENSOR_DELAY_NORMAL, handler)
-                        if (proximityPolicy.onChangeHalLiveness) {
-                            if (registered) {
-                                // Registration happens on the service-start caller while delivery uses this
-                                // handler. Arm from the handler so an already-delivered initial value can clear
-                                // the awaiting flag before any timeout is scheduled.
-                                handler.post {
-                                    if (onChangeProbeAwaiting && activeRun === run) {
-                                        handler.postDelayed(onChangeProbeTimeout, ON_CHANGE_ACQUIRE_TIMEOUT_MS)
-                                    }
-                                }
-                            } else {
-                                onChangeProbeAwaiting = false
-                                scheduleOnChangeProbe(ON_CHANGE_PROBE_INTERVAL_MS)
-                            }
-                        }
-                    }
+                    registerAndroidHalProximity(run, handler)
                 } else if (proximityAcquisition == ProximityAcquisition.GPIO) {
                     val client = GpioProximityClient(
                         gpio = checkNotNull(proximityGpio),
@@ -811,59 +821,145 @@ class SensorReporter internal constructor(
         client.start()
     }
 
-    private fun startStkRaw(run: SensorRunCallbacks, handler: Handler) {
-        val gate = StkRawProximityGate()
-        stkRawGate = gate
-        val executor = Executors.newSingleThreadScheduledExecutor { task ->
-            Thread(task, "ha-paneld-stk-raw").apply { isDaemon = true }
-        }
-        stkRawExecutor = executor
-        // A blocked sysfs read must not retain readiness. This handler watchdog is independent of
-        // both read completion and whether the calibration runtime currently needs gesture ticks.
-        val watchdog = object : Runnable {
-            override fun run() {
-                if (!run.isOpen() || activeRun !== run) return
-                if (gate.expire(SystemClock.elapsedRealtime())) deliverUnavailable(run)
-                handler.postDelayed(this, 100L)
-            }
-        }
-        stkRawWatchdog = watchdog
-        handler.postDelayed(watchdog, 100L)
-        // Schedule the next read only after delivery: at most one pending result, including when
-        // the sensor handler is delayed. All filesystem work stays off that handler.
-        fun scheduleRead() {
-            if (!run.isOpen() || activeRun !== run || executor.isShutdown) return
-            runCatching {
-                executor.schedule({
-                    val readStartedAt = SystemClock.elapsedRealtime()
-                    val raw = runCatching { stkRawReader.read() }.getOrNull()
-                    handler.post {
-                        if (!run.isOpen() || activeRun !== run) return@post
-                        val now = SystemClock.elapsedRealtime()
-                        val admitted = stkRawReadWithinDeadline(raw, readStartedAt, now)
-                        val sample = gate.observe(admitted, now) ?: return@post
-                        if (sample.becameUnavailable || sample.raw == null) deliverUnavailable(run)
-                        sample.raw?.let { value ->
-                            lastRaw = value.toFloat()
-                            // Diagnostic age follows real cache changes, not repeated reads.
-                            if (sample.fresh && lastStkRaw != value) liveProximityAt = now
-                            lastStkRaw = value
-                            if (!sample.fresh) {
-                                deliverUnavailable(run)
-                            } else proximityRuntime?.observe(
-                                value.toFloat(), now, sparseReporting = false,
-                                live = sample.wakeEligible, calibrationLive = sample.fresh,
-                            )?.let { deliverProximity(it, run) }
-                            updateLearnedEligibility()
-                            scheduleCalibrationTick()
-                        }
-                        scheduleRead()
+    private fun registerAndroidHalProximity(run: SensorRunCallbacks, handler: Handler) {
+        val activeListener = listener ?: return
+        val sensor = proximitySensor ?: return
+        if (proximityPolicy.onChangeHalLiveness) onChangeProbeAwaiting = true
+        sm.unregisterListener(activeListener, sensor)
+        val registered = sm.registerListener(activeListener, sensor, SensorManager.SENSOR_DELAY_NORMAL, handler)
+        if (proximityPolicy.onChangeHalLiveness) {
+            if (registered) {
+                handler.post {
+                    if (onChangeProbeAwaiting && activeRun === run) {
+                        handler.postDelayed(onChangeProbeTimeout, ON_CHANGE_ACQUIRE_TIMEOUT_MS)
                     }
-                }, 100L, TimeUnit.MILLISECONDS)
+                }
+            } else {
+                onChangeProbeAwaiting = false
+                scheduleOnChangeProbe(ON_CHANGE_PROBE_INTERVAL_MS)
             }
+        } else if (!registered) {
+            // Demoted HAL fallback after a failed re-registration must recover its listener rather
+            // than staying permanently silent once the poller stops.
+            deliverUnavailable(run)
+            handler.postDelayed({
+                if (run.isOpen() && activeRun === run &&
+                    (activeScalarTier == ProximityAcquisitionTier.ANDROID_BINARY ||
+                        activeScalarTier == ProximityAcquisitionTier.ANDROID_SCALAR)) {
+                    registerAndroidHalProximity(run, handler)
+                }
+            }, ON_CHANGE_ACQUIRE_TIMEOUT_MS)
         }
+    }
+
+    private fun startVi530x(run: SensorRunCallbacks, handler: Handler) {
+        vi530xUnavailableCount = 0
+        // VI530x owns readings now; release any HAL listener left from a prior STK tier so HAL
+        // centimetres/binary values cannot mix with ToF millimetres.
+        listener?.let { l -> proximitySensor?.let { s -> sm.unregisterListener(l, s) } }
+        val client = Vi530xProximityClient(
+            onValue = { raw ->
+                handler.post {
+                    if (run.isOpen() && activeRun === run) {
+                        vi530xUnavailableCount = 0
+                        handleProximity(raw, run)
+                    }
+                }
+            },
+            onUnavailable = {
+                handler.post {
+                    if (!run.isOpen() || activeRun !== run) return@post
+                    vi530xUnavailableCount++
+                    deliverUnavailable(run)
+                    if (vi530xUnavailableCount >= 3 && proximitySensor != null && activeScalarTier == ProximityAcquisitionTier.TOF_VI530X) {
+                        vi530xClient?.stop()
+                        vi530xClient = null
+                        activeScalarTier = ProximityAcquisitionTier.ANDROID_BINARY
+                        proximityRuntime?.setAcquisitionTier(ProximityAcquisitionTier.ANDROID_BINARY, ProximitySensorHealth.DEGRADED, "android-hal")
+                        registerAndroidHalProximity(run, handler)
+                    }
+                }
+            },
+        )
+        vi530xClient = client
+        client.start()
+    }
+
+    private fun startStkScalar(run: SensorRunCallbacks, handler: Handler) {
+        val available = buildSet {
+            if (proximityAcquisition == ProximityAcquisition.STK_RAW) add(ProximityAcquisitionTier.SYSFS_ST_PSENSOR)
+            if (proximityAcquisition == ProximityAcquisition.STK_I2C || runCatching(stkI2cNodePresent).getOrDefault(false)) {
+                add(ProximityAcquisitionTier.I2C_STK_RO)
+            }
+            if (profile.hasVi530x) add(ProximityAcquisitionTier.TOF_VI530X)
+            if (proximitySensor != null) add(ProximityAcquisitionTier.ANDROID_BINARY)
+        }
+        val poller = StkScalarPoller(
+            availableTiers = available,
+            readSysfs = { stkRawReader.read() },
+            readI2cStatus = { stkI2cReader.readStatus() },
+            verifySensorManager = {
+                val activeListener = listener
+                val sensor = proximitySensor
+                if (activeListener == null || sensor == null) false
+                else {
+                    // AOSP Android 8.1 SystemSensorManager returns false when registerListener is
+                    // called for an already-registered listener/sensor pair; unregister first so
+                    // genuine re-registration succeeds and genuine failure still returns false.
+                    sm.unregisterListener(activeListener, sensor)
+                    sm.registerListener(activeListener, sensor, SensorManager.SENSOR_DELAY_NORMAL, handler)
+                }
+            },
+            pollIntervalMs = {
+                scalarProximityPollIntervalMs(
+                    displayOn = !screenDark(),
+                    approachActive = proximityRuntime?.isPresenceNear() == true,
+                )
+            },
+            isOpen = { run.isOpen() && activeRun === run },
+            onDemote = { tier, health ->
+                activeScalarTier = tier
+                activeScalarHealth = health
+                resolvedI2cAddress = null
+                val nextAddress = when (tier) {
+                    ProximityAcquisitionTier.I2C_STK_RO -> "i2c-2-pending"
+                    ProximityAcquisitionTier.TOF_VI530X -> "vi530x"
+                    ProximityAcquisitionTier.ANDROID_SCALAR, ProximityAcquisitionTier.ANDROID_BINARY -> "android-hal"
+                    ProximityAcquisitionTier.SYSFS_ST_PSENSOR -> proximitySourceIdentity()
+                }
+                proximityRuntime?.setAcquisitionTier(tier, health, nextAddress)
+                if (tier == ProximityAcquisitionTier.TOF_VI530X) startVi530x(run, handler)
+                else if (tier == ProximityAcquisitionTier.ANDROID_BINARY || tier == ProximityAcquisitionTier.ANDROID_SCALAR) {
+                    registerAndroidHalProximity(run, handler)
+                }
+            },
+            onUnavailable = { deliverUnavailable(run) },
+            onSample = { value, now, fresh, wakeEligible, address ->
+                if (address != null && activeScalarTier == ProximityAcquisitionTier.I2C_STK_RO && resolvedI2cAddress != address) {
+                    resolvedI2cAddress = address
+                    proximityRuntime?.setAcquisitionTier(ProximityAcquisitionTier.I2C_STK_RO, activeScalarHealth, address)
+                }
+                lastRaw = value.toFloat()
+                if (fresh && lastStkRaw != value) liveProximityAt = now
+                lastStkRaw = value
+                if (!fresh) {
+                    deliverUnavailable(run)
+                } else proximityRuntime?.observe(
+                    value.toFloat(), now, sparseReporting = false,
+                    live = wakeEligible, calibrationLive = fresh,
+                )?.let { deliverProximity(it, run) }
+                updateLearnedEligibility()
+                scheduleCalibrationTick()
+            },
+            readDispatcher = stkReadDispatcher,
+        )
+        stkScalarPoller = poller
+        activeScalarTier = poller.activeTier
+        activeScalarHealth = poller.initialHealth()
+        resolvedI2cAddress = null
+        proximityRuntime?.setAcquisitionTier(activeScalarTier, activeScalarHealth)
         lastStkRaw = null
-        scheduleRead()
+        poller.start(handler)
     }
 
     private var lastStkRaw: Int? = null
@@ -1022,6 +1118,7 @@ class SensorReporter internal constructor(
     private fun proximitySourceIdentity(): String {
         val acquisition = when (proximityAcquisition) {
             ProximityAcquisition.STK_RAW -> StkRawProximityReader.SOURCE_IDENTITY
+            ProximityAcquisition.STK_I2C -> StkI2cProximityReader.SOURCE_IDENTITY
             ProximityAcquisition.VI530X -> "helper-vi530x"
             ProximityAcquisition.GPIO -> "helper-gpio:${checkNotNull(proximityGpio)}"
             ProximityAcquisition.EX_CTL_HUMAN -> ExCtlHumanPresenceReader.SOURCE_IDENTITY
@@ -1055,12 +1152,8 @@ class SensorReporter internal constructor(
         touchSubscription?.let { runCatching { it.close() } }
         touchSubscription = null
         colourTemperature.clear()
-        stkRawWatchdog?.let { sensorHandler?.removeCallbacks(it) }
-        stkRawWatchdog = null
-        stkRawGate?.close()
-        stkRawGate = null
-        stkRawExecutor?.shutdownNow()
-        stkRawExecutor = null
+        stkScalarPoller?.stop()
+        stkScalarPoller = null
         roomClimateRefresh?.stop()
         roomClimateRefresh = null
         roomClimateExecutor?.shutdownNow()

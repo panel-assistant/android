@@ -15,7 +15,7 @@ package io.panelassistant.android.sensors
  * neither this unit nor this physics, so it keeps the unmargined behaviour until one exists.
  */
 internal fun proximityDriftMargin(acquisition: ProximityAcquisition): Float = when (acquisition) {
-    ProximityAcquisition.STK_RAW -> 300f
+    ProximityAcquisition.STK_RAW, ProximityAcquisition.STK_I2C -> 300f
     ProximityAcquisition.ANDROID_HAL -> 100f
     ProximityAcquisition.VI530X, ProximityAcquisition.GPIO, ProximityAcquisition.EX_CTL_HUMAN, ProximityAcquisition.ANDROID_KEYS, ProximityAcquisition.ABSENT -> 0f
 }
