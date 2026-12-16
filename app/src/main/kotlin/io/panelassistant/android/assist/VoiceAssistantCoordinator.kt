@@ -317,10 +317,14 @@ class VoiceAssistantCoordinator internal constructor(
     private val supportsPipelineSelection: () -> Boolean = { false },
     /** Keeps the sound of each wake that starts a conversation, while the owner collects wake clips. */
     private val wakeClips: WakeClips? = null,
+    /** True when platform AEC is armed on the active capture session; when false, local playback gates wake-word capture. */
+    private val platformAecArmed: () -> Boolean = { false },
 ) : AutoCloseable, VoiceDiagnosticsControl, PageMicrophoneYield {
 
     private val lock = Any()
     private var armed = false
+    private var playbackActive = false
+    private var playbackPaused = false
     private var engine: WakeWordEngine? = null
     private var wakeLease: MicLease? = null
     private var clipTap: WakeClips.Tap? = null
@@ -838,7 +842,14 @@ class VoiceAssistantCoordinator internal constructor(
             // A failure stays visible as `error` until the next run replaces it.
             val rest = if (failed) VoiceState.ERROR else VoiceState.IDLE
             if (lease != null) {
-                lease.resume()
+                if (playbackActive && !platformAecArmed()) {
+                    playbackPaused = true
+                    lease.pause()
+                    resumeWatch?.behind = true
+                } else {
+                    playbackPaused = false
+                    lease.resume()
+                }
                 state.set(rest)
             } else {
                 // A capture check still running holds the claim; its own completion arms or releases it.
@@ -1191,14 +1202,46 @@ class VoiceAssistantCoordinator internal constructor(
         clipTap = tap
         val watch = ResumeWatch(tap ?: built)
         resumeWatch = watch
-        wakeLease = mic.lease(MicPurpose.WAKE_WORD, consumer = watch)
+        val lease = mic.lease(MicPurpose.WAKE_WORD, consumer = watch)
+        wakeLease = lease
+        if (playbackActive && !platformAecArmed()) {
+            playbackPaused = true
+            lease.pause()
+            watch.behind = true
+        }
         state.set(VoiceState.IDLE)
+    }
+
+    /**
+     * Half-duplex playback gating: while local audio or TTS is playing on a panel
+     * without armed platform AEC, pause wake-word scoring so speaker output cannot self-trigger a
+     * wake hit. When platform AEC is armed, wake-word capture remains full-duplex.
+     */
+    fun setPlaybackActive(active: Boolean) {
+        synchronized(lock) {
+            playbackActive = active
+            val lease = wakeLease ?: run {
+                if (!active) playbackPaused = false
+                return
+            }
+            if (active) {
+                if (!platformAecArmed() && runJob == null && !playbackPaused) {
+                    playbackPaused = true
+                    lease.pause()
+                    resumeWatch?.behind = true
+                }
+            } else if (playbackPaused) {
+                playbackPaused = false
+                if (runJob == null) lease.resume()
+            }
+        }
     }
 
     private fun disarmLocked(keepForeground: Boolean = false) {
         // Retiring the listener invalidates its callbacks: a hit already in flight names a generation
         // that no longer matches and is refused rather than starting a run for a closed engine.
         engineGeneration += 1
+        playbackPaused = false
         wakeLease?.close()
         wakeLease = null
         clipTap = null

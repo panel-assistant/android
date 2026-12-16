@@ -258,6 +258,7 @@ internal class ServiceVoiceAudio(
             onBusyChanged = { busy ->
                 playbackActivity.set("announcement", busy)
                 media.hold(io.panelassistant.android.media.PanelMediaPlayer.Hold.ANNOUNCEMENT, busy)
+                if (::voice.isInitialized) voice.setPlaybackActive(busy)
             },
             notificationRoute = { critical -> runCatching { notificationAudioPolicy.route(critical) }.getOrNull() },
             alarmPlaybackAllowed = { runCatching { notificationAudioPolicy.alarmPlaybackAllowed() }.getOrDefault(false) },
@@ -290,6 +291,7 @@ internal class ServiceVoiceAudio(
             voice = panelAssistantVoice,
             log = { Log.i(TAG, it) },
             wakeClips = wakeClips,
+            platformAecArmed = { captureRoute()?.active?.aec == io.panelassistant.android.audio.AecState.ARMED },
         )
         roomNoise = io.panelassistant.android.audio.RoomNoiseMonitor(
             enabled = { config().roomNoiseSensor },

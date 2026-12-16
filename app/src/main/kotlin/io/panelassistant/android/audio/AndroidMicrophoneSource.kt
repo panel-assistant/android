@@ -10,6 +10,8 @@ import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.AutomaticGainControl
+import android.media.audiofx.NoiseSuppressor
 import android.util.Log
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.StateFlow
@@ -203,6 +205,9 @@ internal interface PcmRecorder {
 
     /** The platform echo canceller's state, read from the platform now. */
     fun aecState(): AecState = AecState.REQUESTED_OFF
+
+    /** Runtime-probed platform AudioEffect availability (`AEC`/`NS`/`AGC`), or null if unreported. */
+    fun audioEffects(): PlatformAudioEffects? = null
 }
 
 /**
@@ -291,6 +296,7 @@ internal class AudioRecordCaptureDevice(
             routedDevice = it.routedDevice(),
             aec = it.aecState(),
             warmupReads = 0,
+            effects = it.audioEffects(),
         )
     }
 
@@ -495,6 +501,17 @@ internal fun armPlatformAec(
     return ArmedEchoCanceller(effect, AecState.ARMED)
 }
 
+/** Probe runtime availability of Android platform `AEC`, `NS`, and `AGC` without throwing on OEM HAL errors. */
+internal fun probePlatformAudioEffects(
+    aec: () -> Boolean = AcousticEchoCanceler::isAvailable,
+    ns: () -> Boolean = NoiseSuppressor::isAvailable,
+    agc: () -> Boolean = AutomaticGainControl::isAvailable,
+): PlatformAudioEffects = PlatformAudioEffects(
+    aecAvailable = runCatching(aec).getOrDefault(false),
+    nsAvailable = runCatching(ns).getOrDefault(false),
+    agcAvailable = runCatching(agc).getOrDefault(false),
+)
+
 /** [EchoCancellerPlatform] over `android.media.audiofx.AcousticEchoCanceler`. */
 private object AndroidEchoCanceller : EchoCancellerPlatform {
     override fun isAvailable(): Boolean = AcousticEchoCanceler.isAvailable()
@@ -547,6 +564,8 @@ internal class AudioRecordRecorder(
     override fun routedDevice(): String? = runCatching { record.routedDevice?.let(::describeDevice) }.getOrNull()
 
     override fun aecState(): AecState = aec.state()
+
+    override fun audioEffects(): PlatformAudioEffects = probePlatformAudioEffects()
 
     override fun stop() {
         runCatching { record.stop() }.onFailure { Log.w(TAG, "AudioRecord could not be stopped", it) }

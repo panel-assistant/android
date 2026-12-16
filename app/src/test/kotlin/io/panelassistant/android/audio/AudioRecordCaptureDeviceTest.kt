@@ -149,4 +149,22 @@ class AudioRecordCaptureDeviceTest {
             device.read(ShortArray(160), 0, 160),
         )
     }
+
+    @Test
+    fun describeSurfacesProbedPlatformAudioEffectsAndHalFaultsDegradeToFalse() {
+        val probed = probePlatformAudioEffects(
+            aec = { false },
+            ns = { true },
+            agc = { throw RuntimeException("oem hal fault") },
+        )
+        assertEquals(PlatformAudioEffects(aecAvailable = false, nsAvailable = true, agcAvailable = false), probed)
+
+        val recorder = object : PcmRecorder by FakeRecorder() {
+            override fun audioEffects() = probed
+        }
+        val device = AudioRecordCaptureDevice(openRecorder = { recorder })
+        assertTrue(device.open())
+        assertEquals(probed, device.describe()?.effects)
+        device.close()
+    }
 }
