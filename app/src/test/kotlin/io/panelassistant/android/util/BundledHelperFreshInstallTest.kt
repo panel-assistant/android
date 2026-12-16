@@ -692,6 +692,16 @@ class BundledHelperFreshInstallTest {
                 assertTrue(form, if (form == "symlink") Files.isSymbolicLink(marker.toPath()) else marker.isDirectory)
             }
         }
+        // A regular marker that cannot be opened on fd 9 must also fail closed before acquiring the lock.
+        withFreshFiles { fixture ->
+            val lock = File(fixture.root, "dev/.hapaneld-helper-transaction.lock")
+            File(fixture.root, "dev/.hapaneld-helper-transaction.lock.reclaim").writeText("")
+            val command = bundledFreshHelperInstallCommand(
+                sha256(fixture.stage), stagedBuild, fixture.root.absolutePath, polls = 1,
+            )
+            assertEquals(75, runTakeoverCommand("ulimit -n 9\n$command"))
+            assertFalse(lock.exists())
+        }
     }
 
     @Test fun `two reclaims of one abandoned lock never both own it`() {

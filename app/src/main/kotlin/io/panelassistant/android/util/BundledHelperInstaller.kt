@@ -1504,7 +1504,7 @@ internal fun helperTransactionLockAcquireShell(reclaimDeadHolder: Boolean = true
     val numericHolder = if (reclaimDeadHolder) "[ ! -d \"/proc/${d}holder\" ] || exit 75" else "exit 75"
     return """
         ${helperTransactionLockReleaseShell().replace("\n", "\n        ")}
-        regular_marker || exit 75
+        regular_marker && command -v flock >/dev/null 2>&1 && { ( : ) 9>>"${d}lock.reclaim"; } 2>/dev/null || exit 75
         if mkdir "${d}lock" 2>/dev/null; then
           echo ${d}${d} > "${d}lock/pid" || { rm -rf "${d}lock"; exit 75; }
         else
