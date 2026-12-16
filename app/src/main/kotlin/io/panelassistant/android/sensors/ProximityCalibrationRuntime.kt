@@ -186,15 +186,15 @@ internal class ProximityCalibrationRuntime(
         if (!raw.isFinite()) sourceProven = false
         else if (calibrationLive) sourceProven = true
         if (calibrationLive && raw.isFinite()) {
-            // Upgrade direct/demoted ANDROID_BINARY to ANDROID_SCALAR only when the current reading
-            // itself is genuinely non-binary (never merely because an earlier STK tier was ranged),
-            // and drop any profile-supplied binary baseline BEFORE engine.observe so scalar HAL
-            // streams (e.g. Sonoff Gen 2 ranged TYPE_PROXIMITY) are never rejected as a binary fault.
-            val isNonBinaryHalSample = raw != 0f && raw != 1f && (halMaximumRange <= 0f || raw != halMaximumRange)
-            if (acquisitionTier == ProximityAcquisitionTier.ANDROID_BINARY && isNonBinaryHalSample) {
+            // Only a reading that is itself ranged (not an invalid -1, not a binary endpoint, never an
+            // earlier STK tier) upgrades ANDROID_BINARY to ANDROID_SCALAR and drops a profile binary
+            // baseline, BEFORE engine.observe so a scalar HAL stream (Sonoff Gen 2 ranged
+            // TYPE_PROXIMITY) is never rejected as a binary fault.
+            val rangedHalSample = raw > 0f && raw != 1f && (halMaximumRange <= 0f || raw != halMaximumRange)
+            if (acquisitionTier == ProximityAcquisitionTier.ANDROID_BINARY && rangedHalSample) {
                 switchScalarProcessor(ProximityAcquisitionTier.ANDROID_SCALAR, sensorAddress, scalarHealth, now)
             }
-            if (raw != 0f && raw != 1f && wizard == null && baseline?.mode == ProximityCalibrationEngine.Mode.BINARY) {
+            if (rangedHalSample && wizard == null && baseline?.mode == ProximityCalibrationEngine.Mode.BINARY) {
                 baseline = null
                 val nextEffective = effective(appliedMode)
                 adopted = nextEffective
