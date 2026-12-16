@@ -434,27 +434,43 @@ static void contain_layouts_ordering_and_idempotence(void) {
         const char *const stop_ewelink[] = { "am", "force-stop", "com.eWeLinkControlPanel", NULL };
         const char *const stop_boot[] = { "am", "force-stop", "com.termux.boot", NULL };
         const char *const stop_termux[] = { "am", "force-stop", "com.termux", NULL };
-        sysexec_stub_set_deadline_elapsed(2500);
+        sysexec_stub_set_deadline_elapsed(2000);
         command("ZIGBEECONTAIN", out, sizeof out);
         CHECK(!strcmp(out, "OK\n"), "Zigbee 4.x/Gen 2 Termux ZIGBEECONTAIN returns OK when bounded stop_pkg succeeds");
         CHECK(sysexec_stub_count_argv("/system/bin/am", stop_ewelink, 1) == 1 &&
               sysexec_stub_count_argv("/system/bin/am", stop_boot, 1) == 1 &&
               sysexec_stub_count_argv("/system/bin/am", stop_termux, 1) == 1,
               "Zigbee 4.x/Gen 2 Termux quiesce force-stops eWeLinkControlPanel, termux.boot, and termux via bounded stop_pkg");
-        CHECK(sysexec_stub_count_deadline_calls() == 3 &&
-              sysexec_stub_deadline_ms(0) == 6000 &&
-              sysexec_stub_deadline_ms(1) == 3500 &&
-              sysexec_stub_deadline_ms(2) == 1000,
-              "Zigbee 4.x/Gen 2 Termux force-stops share one 6000ms budget below the 10s client timeout");
+        CHECK(sysexec_stub_count_deadline_calls() == 4 &&
+              sysexec_stub_deadline_ms(0) == 8500 &&
+              sysexec_stub_deadline_ms(1) == 6500 &&
+              sysexec_stub_deadline_ms(2) == 4500 &&
+              sysexec_stub_deadline_ms(3) == 2500,
+              "Zigbee 4.x/Gen 2 Termux force-stops and shell pass share one 8500ms budget below the 10s client timeout");
 
-        // Budget exhaustion after the first force-stop must fail closed without starting the next stop or shell script.
+        // Budget exhaustion during force-stops must fail closed without starting the next stop or shell script.
         sysexec_stub_reset();
-        sysexec_stub_set_deadline_elapsed(6000);
+        sysexec_stub_set_deadline_elapsed(8500);
         command("ZIGBEECONTAIN", out, sizeof out);
         CHECK(!strcmp(out, "ERR\n") && sysexec_stub_count_deadline_calls() == 1 &&
               sysexec_stub_count_argv("/system/bin/am", stop_boot, 1) == 0 &&
               sysexec_stub_count_run("d=/vendor/bin/siliconlabs_host") == 0,
-              "Zigbee 4.x/Gen 2 Termux quiesce fails closed when shared 6000ms budget is exhausted");
+              "Zigbee 4.x/Gen 2 Termux quiesce fails closed when shared 8500ms budget is exhausted");
+
+        // Budget exhaustion right after the third force-stop must fail closed without starting the shell pass.
+        sysexec_stub_reset();
+        sysexec_stub_set_deadline_elapsed(3000);
+        command("ZIGBEECONTAIN", out, sizeof out);
+        CHECK(!strcmp(out, "ERR\n") && sysexec_stub_count_deadline_calls() == 3 &&
+              sysexec_stub_count_run("d=/vendor/bin/siliconlabs_host") == 0,
+              "Zigbee 4.x/Gen 2 Termux quiesce skips shell pass when force-stops exhaust remaining budget");
+
+        // Shell pass deadline expiry must fail closed with ERR.
+        sysexec_stub_reset();
+        sysexec_stub_timeout_run("d=/vendor/bin/siliconlabs_host");
+        command("ZIGBEECONTAIN", out, sizeof out);
+        CHECK(!strcmp(out, "ERR\n"),
+              "Zigbee containment shell pass timeout fails closed with ERR");
 
         // Watchdog force-stop failure or timeout must fail closed with ERR without running the shell script.
         sysexec_stub_reset();

@@ -88,6 +88,12 @@ int sysexec_run_constant(const char *program) {
     return sysexec_run_argv("/system/bin/sh", argv, 0);
 }
 
+int sysexec_run_constant_deadline(const char *program, unsigned deadline_ms, unsigned *elapsed_ms) {
+    if (!program) return -1;
+    const char *const argv[] = { "sh", "-c", program, NULL };
+    return sysexec_run_argv_deadline("/system/bin/sh", argv, 0, deadline_ms, elapsed_ms);
+}
+
 // Several /system/bin actuators — pm, am, appops, settings — are shell wrappers whose real body is
 // `exec app_process … com.android.commands.…`, and app_process aborts outright without ANDROID_ROOT
 // and ANDROID_DATA. A daemon launched from init inherits neither, so every one of those actuators

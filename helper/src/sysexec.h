@@ -23,6 +23,9 @@ int sysexec_reap_pending(void);
 // profile, environment, filesystem, or network-derived bytes. Returns the raw wait status.
 int   sysexec_run_constant(const char *program);
 
+// As sysexec_run_constant, bounded by [deadline_ms] so a shell sequence cannot outlive its caller.
+int   sysexec_run_constant_deadline(const char *program, unsigned deadline_ms, unsigned *elapsed_ms);
+
 // Execute an absolute path with a structural argument vector, without a shell. When quiet is true,
 // stdin/stdout/stderr are connected to /dev/null. Returns the raw child wait status.
 //

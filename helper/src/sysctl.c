@@ -559,9 +559,9 @@ void cmd_gov(conn_ctx *ctx, const char *args) {
 #ifndef ZIGBEE_TERMUX_BRIDGE
 #define ZIGBEE_TERMUX_BRIDGE "/data/data/com.termux/files/usr/z2m/bridge-cube/dist/index.js"
 #endif
-/* Shared ceiling across all three Termux/watchdog force-stops, leaving headroom below the app's
- * 10-second ZIGBEECONTAIN read timeout for the /proc scan and SIGTERM/SIGKILL pass. */
-#define ZIGBEE_TERMUX_STOP_BUDGET_MS 6000U
+/* Shared ceiling across the whole ZIGBEECONTAIN sequence (Termux/watchdog force-stops plus the
+ * /proc scan and SIGTERM/SIGKILL shell pass), strictly below the app's 10 s ZIGBEECONTAIN timeout. */
+#define ZIGBEE_CONTAIN_BUDGET_MS 8500U
 
 static int zigbee_stock_termux_present(void) {
     struct stat tb, bc;
@@ -579,17 +579,17 @@ void cmd_zigbeecontain(conn_ctx *ctx, const char *args) {
      *   (a) a captured native, managed, or guardless 4.x Sonoff /vendor/bin/siliconlabs_host layout,
      *   (b) stock Sonoff 4.x / Gen 2 Termux bridge-cube (/vendor/termux_backup.tar.gz plus regular
      *       /data/data/com.termux/files/usr/z2m/bridge-cube/dist/index.js — never a third-party Termux).
-     * When (b) is present, stop its Android watchdog and Termux packages under one shared bounded
-     * deadline (ZIGBEE_TERMUX_STOP_BUDGET_MS) BEFORE signalling /proc processes; any force-stop
-     * failure, timeout, or budget exhaustion fails closed with ERR.
+     * When (b) is present, stop its Android watchdog and Termux packages BEFORE signalling /proc
+     * processes; the entire sequence (package stops + shell pass) shares ZIGBEE_CONTAIN_BUDGET_MS
+     * below the app's 10 s timeout, failing closed with ERR on failure, timeout, or exhaustion.
      */
+    unsigned remaining = ZIGBEE_CONTAIN_BUDGET_MS;
     if (zigbee_stock_termux_present()) {
         static const char *const termux_pkgs[] = {
             "com.eWeLinkControlPanel",
             "com.termux.boot",
             "com.termux",
         };
-        unsigned remaining = ZIGBEE_TERMUX_STOP_BUDGET_MS;
         for (size_t i = 0; i < sizeof termux_pkgs / sizeof termux_pkgs[0]; i++) {
             if (remaining == 0) {
                 reply(ctx->fd, "ERR\n");
@@ -604,6 +604,10 @@ void cmd_zigbeecontain(conn_ctx *ctx, const char *args) {
             }
             remaining = (elapsed < remaining) ? (remaining - elapsed) : 0;
         }
+    }
+    if (remaining == 0) {
+        reply(ctx->fd, "ERR\n");
+        return;
     }
     const char *cmd =
         "d=/vendor/bin/siliconlabs_host; "
@@ -681,7 +685,7 @@ void cmd_zigbeecontain(conn_ctx *ctx, const char *args) {
         "scan; "
         "[ -z \"$guards$rest\" ] && exit 0; "
         "demote";
-    int status = sysexec_run_constant(cmd);
+    int status = sysexec_run_constant_deadline(cmd, remaining, NULL);
     if (command_ok(status)) reply(ctx->fd, "OK\n");
     else if (command_exited_with(status, 2)) reply(ctx->fd, "PARTIAL\n");
     else reply(ctx->fd, "ERR\n");

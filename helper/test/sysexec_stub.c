@@ -290,6 +290,22 @@ int sysexec_run_constant(const char *cmd) {
     return 0;
 }
 
+int sysexec_run_constant_deadline(const char *cmd, unsigned deadline_ms, unsigned *elapsed_ms) {
+    pthread_mutex_lock(&run_block_lock);
+    if (deadline_call_count < MAX_DEADLINE_HISTORY)
+        deadline_history[deadline_call_count] = deadline_ms;
+    deadline_call_count++;
+    unsigned elapsed = deadline_elapsed_ms > deadline_ms ? deadline_ms : deadline_elapsed_ms;
+    int timed_out = run_timeout_needle[0] && strstr(cmd, run_timeout_needle) && run_timeout_skip-- <= 0;
+    pthread_mutex_unlock(&run_block_lock);
+    if (elapsed_ms) *elapsed_ms = elapsed;
+    if (timed_out) {
+        (void)sysexec_run_constant(cmd);
+        return -2;
+    }
+    return sysexec_run_constant(cmd);
+}
+
 int sysexec_run_argv(const char *path, const char *const argv[], int quiet) {
     char display[600] = {0};
     pthread_mutex_lock(&run_block_lock);
