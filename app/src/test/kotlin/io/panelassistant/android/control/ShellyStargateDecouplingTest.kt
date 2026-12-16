@@ -14,7 +14,6 @@ import io.panelassistant.android.device.profile.DataDeviceProfile
 import io.panelassistant.android.effectiveScreenOffRoute
 import io.panelassistant.android.effectiveVendorServiceForStartup
 import io.panelassistant.android.fakePreferences
-import io.panelassistant.android.http.HandBackHomeRouteDependencies
 import io.panelassistant.android.http.handBackHomeDependencies
 import io.panelassistant.android.http.handBackHomeRoutes
 import io.panelassistant.android.http.vendorBrightnessRestorePort
@@ -36,7 +35,7 @@ import org.junit.Test
  * - On <= 2.8.5, bundled modern Shelly profiles retain vendor-rpc until live proximity-wake proof exists.
  * - On >= 2.8.6, bundled, pinned, and imported Shelly profiles never launch Stargate MainActivity and
  *   route screen-off to native GLOBAL_ACTION_LOCK_SCREEN (accessibility-lock).
- * - Saved vendor brightness custody restores cleanly on /api/v1/hand-back-home even when vendor_service is absent.
+ * - Modern Shelly brightness custody restores cleanly on /api/v1/hand-back-home even when vendor_service is absent.
  */
 class ShellyStargateDecouplingTest {
 
@@ -286,31 +285,31 @@ class ShellyStargateDecouplingTest {
         assertEquals(other, effectiveVendorServiceForStartup(other, "2.8.6-a461cb29b"))
     }
 
-    @Test fun shellyProfileWithoutVendorServiceStillRestoresSavedBrightnessCustodyOnRemoval() {
-        val x2iDoc = BundledProfileFixtures.bundledById.getValue("shelly-wall-display-x2i").document
-        val portlessX2i = DataDeviceProfile(
-            x2iDoc.copy(
-                platform = x2iDoc.platform.copy(launcher = x2iDoc.platform.launcher.copy(vendorService = null)),
-                hardware = x2iDoc.hardware.copy(screenOff = "accessibility-lock"),
-            ),
-            "",
-            "test",
-            trustedBundledContent = true,
-        )
-        assertNull(portlessX2i.vendorService)
-        assertEquals(SHELLY_STARGATE_RPC_PORT, vendorBrightnessRestorePort(portlessX2i))
+    @Test fun onlyModernShellyProfilesWithoutVendorServiceRestoreBrightnessOnRemoval() {
+        val migrated = modernShellyIds.map { id ->
+            val doc = BundledProfileFixtures.bundledById.getValue(id).document
+            DataDeviceProfile(
+                doc.copy(
+                    platform = doc.platform.copy(launcher = doc.platform.launcher.copy(vendorService = null)),
+                    hardware = doc.hardware.copy(screenOff = "accessibility-lock"),
+                ),
+                "",
+                "test",
+                trustedBundledContent = true,
+            )
+        }
         assertNull(vendorBrightnessRestorePort(BundledProfileFixtures.profile("generic")))
 
         var auto = false
-        val writes = mutableListOf<Boolean>()
+        val calls = mutableListOf<String>()
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
             createContext("/rpc/") { exchange ->
+                calls += exchange.requestURI.path
                 val body = if (exchange.requestURI.path.endsWith("Ui.GetConfig")) {
                     """{"brightness":{"auto":$auto}}"""
                 } else {
                     val decoded = URLDecoder.decode(exchange.requestURI.rawQuery, "UTF-8")
                     val value = decoded.contains("true")
-                    writes += value
                     auto = value
                     "{}"
                 }
@@ -321,45 +320,56 @@ class ShellyStargateDecouplingTest {
             start()
         }
         try {
-            val storage = fakePreferences(mapOf("device_local_vendor_brightness_custody" to "active:true"))
-            val config = Config(storage.instance).apply { attachProfile(portlessX2i) }
-            val deps = handBackHomeDependencies(
-                config = config,
-                tameController = { error("unused") },
-                profileKnownPackages = { emptySet() },
-                setHome = { true },
-                ownPackage = { "io.panelassistant.android" },
-                restorePort = { profile -> if (vendorBrightnessRestorePort(profile) == SHELLY_STARGATE_RPC_PORT) server.address.port else null },
-            )
-            var status: HttpStatusCode? = null
-            var body = ""
-            testApplication {
-                application {
-                    routing {
-                        handBackHomeRoutes(HandBackHomeRouteDependencies(
-                            profileKnownPackages = { emptySet() },
-                            handBack = {
-                                HandBackHomeController.Result.Done(HandBackHomePolicy.Outcome(
-                                    restored = emptyList(),
-                                    adopted = emptyList(),
-                                    outstanding = emptyList(),
-                                    homeHandedTo = SHELLY_STARGATE_PACKAGE,
-                                ))
-                            },
-                            recordTamed = { HandBackHomePolicy.RecordOutcome.UNKNOWN },
-                            restoreVendorBrightness = deps.restoreVendorBrightness,
-                        ))
+            val legacy = listOf("shelly-wall-display", "shelly-wall-display-x1", "shelly-wall-display-x2")
+            for (profile in migrated + legacy.map { BundledProfileFixtures.profile(it) }) {
+                for (original in listOf(null, true, false)) {
+                    calls.clear()
+                    auto = original != true
+                    val storage = fakePreferences()
+                    val config = Config(storage.instance).apply { attachProfile(profile) }
+                    if (original != null) assertTrue(config.vendorBrightnessCustody().write("active:$original"))
+                    val deps = handBackHomeDependencies(
+                        config = config,
+                        tameController = { error("unused") },
+                        profileKnownPackages = { emptySet() },
+                        setHome = { true },
+                        ownPackage = { "io.panelassistant.android" },
+                        restorePort = { vendorBrightnessRestorePort(it)?.let { port ->
+                            assertEquals(SHELLY_STARGATE_RPC_PORT, port)
+                            server.address.port
+                        } },
+                    )
+                    val context = "${profile.id} original=$original"
+                    val restore = original != null && profile.id in modernShellyIds
+                    val refused = original != null && !restore
+                    testApplication {
+                        application {
+                            routing {
+                                handBackHomeRoutes(deps.copy(handBack = {
+                                    HandBackHomeController.Result.Done(HandBackHomePolicy.Outcome(
+                                        restored = emptyList(), adopted = emptyList(), outstanding = emptyList(),
+                                        homeHandedTo = SHELLY_STARGATE_PACKAGE,
+                                    ))
+                                }))
+                            }
+                        }
+                        val response = client.post("/api/v1/hand-back-home")
+                        val body = org.json.JSONObject(response.bodyAsText())
+                        assertEquals(context, if (restore) listOf("/rpc/Ui.SetConfig", "/rpc/Ui.GetConfig") else emptyList(), calls)
+                        if (restore) assertEquals(context, original, auto)
+                        val expected = when {
+                            refused -> "active:$original"
+                            restore -> "restored:$original"
+                            else -> "restored:untouched"
+                        }
+                        assertEquals(context, expected, Config(storage.instance).vendorBrightnessCustody().read())
+                        assertEquals(context, if (refused) HttpStatusCode.Conflict else HttpStatusCode.OK, response.status)
+                        assertEquals(context, !refused, body.getBoolean("ok"))
+                        if (refused) assertEquals(context, "vendor-brightness-unrestored", body.getString("error"))
+                        else assertEquals(context, if (restore) "restored" else "untouched", body.getString("vendor_brightness"))
                     }
                 }
-                val response = client.post("/api/v1/hand-back-home")
-                status = response.status
-                body = response.bodyAsText()
             }
-            assertEquals(HttpStatusCode.OK, status)
-            assertTrue(body, body.contains("\"vendor_brightness\":\"restored\""))
-            assertTrue(auto)
-            assertEquals(listOf(true), writes)
-            assertEquals("restored:true", config.vendorBrightnessCustody().read())
         } finally {
             server.stop(0)
         }
