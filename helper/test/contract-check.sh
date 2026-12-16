@@ -40,3 +40,4 @@ if [ -n "$missing" ]; then
     exit 1
 fi
 echo "app<->daemon contract OK — $(printf '%s\n' "$app" | grep -c .) app verbs, all handled by the daemon"
+python3 "$ROOT/helper/test/verb-coverage.py"

@@ -109,7 +109,7 @@ UNIT_RUNS := $(foreach s,$(REPLACEMENT_LONG_SHARDS),run-$(call shard_name,$(s)))
 	run-replacement-lease run-replacement-adb-choice run-request-timeout run-replacement-identity run-companion-boundary run-version \
 	run-sysfs-read-boundary run-stk-i2c-boundary run-stale-replacement-cli run-post-replacement-supervisor run-cdp-state-boundary run-peer-auth \
 	run-sysexec-fd-boundary run-wifi-boundary run-gfxinfo-boundary run-adb-ensure-boundary run-adb-state-boundary \
-	run-pa-allowlist run-shared-cc
+	run-pa-allowlist run-shared-cc run-verb-coverage
 
 .PHONY: replacement-shard-check $(UNIT_RUNS) peer-auth-test request-timeout-test bounded-exec-test actuator-exec-test replacement-identity-test cdprelay-resource-test adb-recovery-test adb-recovery-retirement-test socket-framing-test lifecycle-reap-test
 test:
@@ -121,7 +121,7 @@ test:
 test-units: replacement-shard-check $(UNIT_RUNS)
 
 # A binary test: a fresh fixture root, then the binary.
-UNIT_BINARY_RUNS := $(filter-out $(REPLACEMENT_RUNS) $(CORPUS_RUNS) run-pa-allowlist run-shared-cc run-adb-recovery run-adb-recovery-retirement run-replacement-lease run-replacement-identity run-version run-cdprelay-resource-test,$(UNIT_RUNS))
+UNIT_BINARY_RUNS := $(filter-out $(REPLACEMENT_RUNS) $(CORPUS_RUNS) run-pa-allowlist run-shared-cc run-verb-coverage run-adb-recovery run-adb-recovery-retirement run-replacement-lease run-replacement-identity run-version run-cdprelay-resource-test,$(UNIT_RUNS))
 $(TEST_BINS) $(patsubst run-%,$(BUILD)/%,$(UNIT_BINARY_RUNS)): $(VERIFIER_JAR)
 $(UNIT_BINARY_RUNS): run-%: $(BUILD)/%
 	@$(call fresh_root,$*)
@@ -139,6 +139,8 @@ $(BUILD)/replacement-adb-choice: test/replacement_handoff.py Makefile $(VERIFIER
 	chmod +x $@
 run-shared-cc:
 	bash ./test/shared_cc_test.sh $(CC)
+run-verb-coverage:
+	python3 ./test/verb_coverage_test.py
 run-pa-allowlist: $(BUILD)/pa-allowlist-json
 	bash ./test/pa_allowlist_check.sh $(BUILD)/pa-allowlist-json
 run-cdprelay-resource-test: $(BUILD)/cdprelay-resource-test $(BUILD)/cdprelay-test

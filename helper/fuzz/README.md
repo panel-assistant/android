@@ -20,8 +20,9 @@ make -C helper fuzz                     # deterministic smoke
 
 A sanitizer only catches memory and undefined-behaviour faults. `oracles.c` wraps the production `dispatch()`, `reply()` and every `sysexec_*` entry point to fail the run on wrong behaviour that crashes nothing:
 
-- **critical-package**: no executed command names `android`, `com.android.systemui`, `com.android.settings`, `com.android.phone` or any of the app's own package ids, except the three harmless forms `pm enable`, `pm grant <own app> <permission>` and `appops set <pkg> <op> allow|default`. Every other verb, including one added later, is checked by default.
-- **caller-shell**: nothing runs `sh`, `bash`, `dash`, `su`, `toybox` or `busybox` through argv execution, and the one constant shell script (`ZIGBEECONTAIN`) must hash to its audited bytes, so interpolating caller bytes into it fails.
+- **critical-package**: no executed command names `android`, `com.android.systemui`, `com.android.settings`, `com.android.phone` or any of the app's own package ids, except the explicitly harmless forms (`pm enable`, `pm path`, `pm list packages`, `pm grant <own app> <permission>`, `appops get`, `appops set <pkg> <op> allow|default`, `dumpsys package|gfxinfo <own app>`, and `pidof`). Every other verb, including one added later, is checked by default.
+- **caller-shell**: nothing runs `sh`, `bash`, `dash`, `su`, `toybox` or `busybox` through argv execution (except the exact audited constant `VerifyApk` `sh -c` wrapper during `INSTALLSTREAM*`), and the one constant shell script (`ZIGBEECONTAIN`, checked on both `sysexec_run_constant` and `sysexec_run_constant_deadline`) must hash to its audited bytes, so interpolating caller bytes into it fails.
+- **zigbee-contain-target**: `ZIGBEECONTAIN` argv execution may only `am force-stop` the five audited vendor containment packages (`com.smartos.xinch.hardware`, `com.tuya.devicetest`, `com.eWeLinkControlPanel`, `com.termux.boot`, `com.termux`).
 - **reply-line**: every verb outside the explicitly framed ones (streams, binary payloads, recovery verbs) replies exactly one line of printable text ending in a newline. The recovery target applies the same rule to every lifecycle-owner request.
 - **argument-gate** (cdprelay): a valid port and socket name reach exactly one socket call; anything invalid is refused before any socket exists.
 

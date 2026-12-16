@@ -724,8 +724,26 @@ static void test_dispatch_exact_match(void) {
     CHECK(strcmp(out, "ERR\n") == 0, "RGB with no LED node -> ERR (got '%s')\n", out);
     dispatch_reply("RGB 1 2", out, sizeof out);
     CHECK(strcmp(out, "ERR\n") == 0, "RGB with too few args -> ERR (got '%s')\n", out);
+    dispatch_reply("BTN", out, sizeof out);
+    CHECK(strcmp(out, "ERR\n") == 0, "BTN with missing arg -> ERR (got '%s')\n", out);
+    dispatch_reply("BTN 128", out, sizeof out);
+    CHECK(strcmp(out, "ERR\n") == 0, "BTN with no host LED node -> ERR (got '%s')\n", out);
+    dispatch_reply("SCREEN ON", out, sizeof out);
+    CHECK(strcmp(out, "ERR\n") == 0, "SCREEN ON with no host backlight node -> ERR (got '%s')\n", out);
+    dispatch_reply("SCREEN OFF", out, sizeof out);
+    CHECK(strcmp(out, "ERR\n") == 0, "SCREEN OFF with no host backlight node -> ERR (got '%s')\n", out);
     dispatch_reply("BLPOWER", out, sizeof out);
     CHECK(strcmp(out, "ERR\n") == 0, "BLPOWER with no host backlight node -> ERR (got '%s')\n", out);
+    dispatch_reply("BLREAD", out, sizeof out);
+    CHECK(strcmp(out, "ERR\n") == 0, "BLREAD with no host backlight node -> ERR (got '%s')\n", out);
+    dispatch_reply("BLSET", out, sizeof out);
+    CHECK(strcmp(out, "ERR\n") == 0, "BLSET with missing arg -> ERR (got '%s')\n", out);
+    dispatch_reply("BLSET -1", out, sizeof out);
+    CHECK(strcmp(out, "ERR\n") == 0, "BLSET with negative arg -> ERR (got '%s')\n", out);
+    dispatch_reply("BLSET 128", out, sizeof out);
+    CHECK(strcmp(out, "ERR\n") == 0, "BLSET with no host backlight node -> ERR (got '%s')\n", out);
+    dispatch_reply("CHT8305", out, sizeof out);
+    CHECK(strcmp(out, "ERR\n") == 0, "CHT8305 with no host climate sensor -> ERR (got '%s')\n", out);
 }
 
 static int replace_text(const char *source, const char *from, const char *to,

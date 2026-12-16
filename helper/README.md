@@ -18,6 +18,7 @@ Newline-terminated ASCII on the abstract UNIX socket `@hapaneld-helper`. Ordinar
 | Command | Effect | Reply |
 | --- | --- | --- |
 | `VERSION` | read the helper identity without touching hardware | `HELPER version=1.21.0 proto=1.21` / `ERR` when arguments are supplied |
+| `BUILDID` | read the compiled helper binary build SHA-256 identity without touching hardware | `BUILDID <64-hex>` / `ERR` when arguments are supplied |
 | `RGB <r> <g> <b>` | set LED colour (each 0..255) | `OK` / `ERR` |
 | `OFF` | LED off | `OK` / `ERR` |
 | `BTN <0..255>` | button-backlight brightness | `OK` / `ERR` |
@@ -36,12 +37,32 @@ Newline-terminated ASCII on the abstract UNIX socket `@hapaneld-helper`. Ordinar
 | `SETHOME <pkg/cls>` | set the default home (launcher) to a component — re-asserts the dashboard app as home after a HOME-app install clears it | `OK` / `ERR` |
 | `OVERLAY <pkg> [mode]` | read or set the package's `SYSTEM_ALERT_WINDOW` app-op; omit `mode` to query, or use `allow`, `deny`, `ignore`, `default`, or `foreground` to restore an exact prior state | `MODE=<mode>` / `OK` / `ERR` |
 | `APPSTATE <pkg>` | app-watchdog probe: is the package alive and focused? (`pidof` + focused window) | `FG` / `BG` / `DEAD` / `ERR` |
+| `STOP <pkg>` | force-stop a non-critical package (`am force-stop`); serialized with supported Companion transactions | `OK` / `ERR` / `BUSY` |
+| `DISABLE <pkg>` | disable a non-critical package (`pm disable-user --user 0`) | `OK` / `ERR` |
+| `ENABLE <pkg>` | re-enable a package (`pm enable`) | `OK` / `ERR` |
+| `INSTALL <path>` | retired pathname-based install verb kept as a fail-closed compatibility stub (never opens a caller pathname; use `INSTALLSTREAM2` / `INSTALLSTREAMUPGRADE2`) | `ERR` |
+| `INSTALLSTREAM <bytes>` / `INSTALLSTREAMUPGRADE <bytes>` | legacy byte-counted APK stream install (same embedded DEX verifier as `INSTALLSTREAM2`, generic `ERR` on PackageManager failure) | `READY`, then `OK` / `FAIL APK_REJECTED` / `FAIL VERIFY_UNAVAILABLE` / `ERR` / `BUSY` / `STREAMERR` |
 | `INSTALLSTREAM2 <bytes>` / `INSTALLSTREAMUPGRADE2 <bytes>` | stage one byte-counted APK, verify its package and v2/v3 signature, then invoke PackageManager once. The upgrade-only form omits the downgrade flag (protocol 1.19) | `READY`, then send the declared payload and half-close the socket. Replies are `OK`, a fixed `FAIL <reason>`, or EOF if the result is uncertain. Before upload, the helper can reply `BUSY`, `STREAMERR` for an invalid declaration, or `FAIL <reason>`. |
+| `INSTALLGC <path>` | record a cancellation tombstone for a staged install file under the daemon's install lock before the app unlinks it | `OK` / `ERR` / `BUSY` |
 | `COMPANIONCAPS` | exact Companion data-protocol compatibility probe | `COMPANIONCAPS 1 BACKUP RESTORE STATUS JOURNAL` |
 | `COMPANIONSTATUS` | report whether the daemon-wide Companion transaction lane is available | `IDLE` / `BUSY` |
-| `COMPANIONBACKUP <pkg>` | recover any interrupted transaction, force-stop a supported HA Companion package, descriptor-open and validate its fixed login files, stream a bounded raw snapshot including optional DB WAL/SHM, then relaunch only from a proven-safe state | `BACKUP <count> <bytes>` + framed `FILE <relative> <bytes>` payloads + `DONE [RELAUNCH_ERR]`, or `BUSY` / `ERR [RELAUNCH_ERR]` |
-| `COMPANIONRESTORE <pkg> <db-bytes\|-> <session-bytes\|-> <integration-bytes\|->` | receive the fixed restore set into root-owned staging, recover any interrupted transaction, force-stop, replace the allowlisted files through descriptor-relative staging/rename with durable rollback/commit markers, remove stale DB WAL/SHM, then relaunch only after commit or confirmed rollback | `READY`, then `OK` / `COMMITTED RELAUNCH_ERR` / `ROLLED_BACK [RELAUNCH_ERR]` / `ROLLBACK_FAILED RELAUNCH_SUPPRESSED`; `BUSY` / `STREAMERR` before upload |
+| `COMPANIONBACKUP <pkg> [HOLD]` | recover any interrupted transaction, force-stop a supported HA Companion package, descriptor-open and validate its fixed login files, stream a bounded raw snapshot including optional DB WAL/SHM, then relaunch only from a proven-safe state (`HOLD` leaves Companion stopped until the caller restores) | `BACKUP <count> <bytes>` + framed `FILE <relative> <bytes>` payloads + `DONE [RELAUNCH_ERR]`, or `BUSY` / `ERR [RELAUNCH_ERR]` |
+| `COMPANIONRESTORE <pkg> <db-bytes\|-> <session-bytes\|-> <integration-bytes\|-> [EXPECT <sha256\|-> <sha256\|->]` | receive the fixed restore set into root-owned staging (optionally checking expected SHA-256 digests), recover any interrupted transaction, force-stop, replace the allowlisted files through descriptor-relative staging/rename with durable rollback/commit markers, remove stale DB WAL/SHM, then relaunch only after commit or confirmed rollback | `READY`, then `OK` / `COMMITTED RELAUNCH_ERR` / `ROLLED_BACK [RELAUNCH_ERR]` / `ROLLBACK_FAILED RELAUNCH_SUPPRESSED`; `BUSY` / `STREAMERR` before upload |
+| `GUARDCAPS` | advertise Guard database maintenance and self-replacement capabilities | `GUARDCAPS <version> ...` / `ERR` |
+| `GUARDSELF` | report the authenticated app's current installed APK path, SHA-256, and version metadata | `GUARDSELF ...` / `ERR` |
+| `GUARDPREPARE <fields...>` | start a bounded Guard maintenance transaction draft with pinned boot, build, schema, and deadline parameters | `OK` / `ERR <reason>` |
+| `GUARDDEFINE <fields...>` | declare an expected Guard staged artifact (slot, kind, size, SHA-256, and version bounds) for the active draft | `OK` / `ERR <reason>` |
+| `GUARDSTREAM <tx> <seq> <slot> <bytes> <sha256>` | stream a byte-counted Guard artifact payload into root-owned staging on a dedicated terminal connection | `READY`, then `OK` / `ERR <reason>` |
+| `GUARDACTION <tx> <seq> <action>` | execute a Guard state transition (`CAPTURE_BASELINE`, `WITHHOLD_PREMIGRATE`, `RESTORE_PREMIGRATE`, `FINALIZE`) | `OK` / `ERR <reason>` |
+| `GUARDHEALTH <fields...>` | submit a Guard post-install health attestation from the running panel app | `OK` / `ERR <reason>` |
+| `GUARDREFUSAL <fields...>` | record an app-side Guard refusal reason and trigger rollback/cleanup | `OK` / `ERR <reason>` |
+| `GUARDSTATUS` | read the current Guard transaction/manifest/journal summary without mutating state | `GUARDSTATUS ...` / `ERR` |
+| `GUARDEVIDENCE <tx>` | read bounded Guard transaction diagnostic evidence for a transaction id | `GUARDEVIDENCE ...` / `ERR` |
+| `GUARDCANCEL <tx> <seq>` | cancel an active Guard draft and clean staged artifacts | `OK` / `ERR <reason>` |
+| `GUARDRETIRE <APP\|TERMINAL> <fields...>` | retire a superseded helper image (app-lease replacement handshake or terminal uninstall cleanup) | `OK` / `ERR <reason>` |
 | `INPUTV2` | advertise truthful initial evdev open/grab acknowledgement semantics; older helpers return their normal unknown-verb `ERR` | `OK` |
+| `INPUTV3` | advertise reader-owned evdev descriptor lifecycle and `WATCHRESET` support | `OK` / `ERR` when arguments are supplied |
+| `WATCHRESET` | clear the evdev watch table before reconfiguring button watches (refused while any subscriber is active) | `OK` / `ERR` |
 | `WATCH <evdev> <0\|1>` | open a `/dev/input/eventN` node; `1` requires `EVIOCGRAB` (suppress the default Android action). Idempotent only for the same node and grab policy | `OK` only after the initial open, requested grab, and reader start succeed; otherwise `ERR` |
 | `SUBSCRIBE` | acquire requested grabs and stream async `KEY <code> <value>` / `SW <code> <value>` lines from every `WATCH`ed node until disconnect | `OK` only after required grabs are active; `ERR` on grab failure or subscriber overflow |
 | `GPIOV1` | advertise the generic GPIO watch/stream contract; older helpers return their normal unknown-verb `ERR` | `OK` / `ERR` when arguments are supplied |
@@ -50,6 +71,7 @@ Newline-terminated ASCII on the abstract UNIX socket `@hapaneld-helper`. Ordinar
 | `GPIOSUBSCRIBE` | stream current, changed, and unavailable GPIO status independently of evdev subscribers | `OK`, then `GPIO <n> <0\|1>` or `GPIOUNAVAILABLE <n>` records until disconnect; `ERR` on subscriber overflow / arguments |
 | `DENSITY` / `DENSITY <n>\|reset` | get display density / set it (`wm density`) | `PHYS=<n> OVER=<n\|->` / `ERR` (get) · `OK` / `ERR` (set) |
 | `FONTSCALE` / `FONTSCALE <n>\|reset` | get system font scale / set it (`settings system font_scale`) | `SCALE=<n\|null>` / `ERR` (get) · `OK` / `ERR` (set) |
+| `BOOTCHIME SILENCE` / `BOOTCHIME RESTORE <ring-spk> <ring> <notif> <ring-stream> <notif-stream>` | silence or restore Android ring/notification audio stream volumes around unattended reboots | `OK` / `ERR` |
 | `GOVREAD CURRENT` / `GOVREAD AVAILABLE` | read the fixed cpu0 scaling governor / available governors directly, without subprocesses (protocol 1.5) | `GOVREAD <tokens>` / `ERR` |
 | `GOV <name>` | set the CPU scaling governor on all cores | `OK` / `ERR` |
 | `ZIGBEESTATE` | argument-free, fixed Sonoff gateway footprint and complete process observation (protocol 1.6) | ordered `ZIGBEESTATE 1` frame ending `END`, or `ERR` |
@@ -62,19 +84,20 @@ Newline-terminated ASCII on the abstract UNIX socket `@hapaneld-helper`. Ordinar
 | `ADBSTATE` | argument-free bounded fixed Android ADB properties and direct TCP listener inventory (protocol 1.10) | `PROPS=<0 or 1 or ?> LISTEN=<0 or 1 or ?>` / `ERR` |
 | `ADBRECOVERYENSURE` | argument-free legacy readiness/bootstrap probe for the shared recovery owner (protocol 1.15) | `ADBRECOVERYENSURE READY` / `ADBRECOVERYENSURE UNAVAILABLE` / `ERR` for arguments |
 | `STATUS` | read the shared recovery lease (protocol 1.16); a lifecycle without recovery custody names the check that refused it | `READY 1 <build-id> <managed> <hold> <security-unverified>` / `UNAVAILABLE <reason>` / `ERR` |
-| `ARM <nonce>` / `BEAT <nonce>` | arm or renew the healthy-app recovery lease using a 64-character lowercase hexadecimal nonce (protocol 1.16) | `OK` / `HELD` / `ERR` |
+| `ARM <nonce>` / `BEAT <nonce>` / `RENEW <nonce>` | arm, beat, or extend (without reasserting adbd settings) the healthy-app recovery lease using a 64-character lowercase hexadecimal nonce (protocol 1.16+) | `OK` / `HELD` / `ERR` |
 | `RECOVER <nonce>` | reopen network ADB and hold it open until a fresh compatible session (protocol 1.16) | `OK` / `ERR` |
 | `SHELL <timeout-ms> <bytes>` | execute the following exact program bytes as root; timeout 1..180000 ms, program 1..65536 bytes with no NUL (protocol 1.16) | `RESULT <exit-code> <timeout-flag> <truncated-flag> <output-bytes>` then exact merged output bytes, at most 32768; `BUSY` / `ERR` |
 | `WIFISTATUS` | argument-free bounded current Wi-Fi fields from fixed Android commands (protocol 1.9) | `SSID=<hex or -> RSSI=<dBm or ->` / `ERR` |
-| `ZIGBEECONTAIN` | argument-free containment for the exact vendor-native Sonoff `/vendor/bin/siliconlabs_host` layout; targets only its guard, gateway and matching broker, then demotes a surviving gateway | `OK` / `PARTIAL` / `ERR` |
+| `ZIGBEECONTAIN` | argument-free containment under one shared 8500 ms budget for Tuya TPA10 vendor holders, Sonoff `/vendor/bin/siliconlabs_host`, or stock Sonoff Termux bridge-cube; targets only allowlisted packages/processes and demotes a surviving gateway | `OK` / `PARTIAL` / `ERR` |
 | `EZSPPROBE <115200_XON\|115200_RTS\|57600_XON\|AUTO>` | read-only zero-flash ASHv2/EZSP probe on fixed `/dev/ttyS5` (checks `/proc` for noncooperating external fd holders before opening; fails closed if scan is incomplete); returns live cached state when the native router is already running, never toggles GPIOs or invokes bootloader launch (protocol 1.21) | single-line `EZSPPROBE state=… mode=… ezsp=… stack=… eui64=… joined=… role=… pan=… epan=… channel=… node=…` / `ERR` |
 | `EZSPSTART <115200_XON\|115200_RTS\|57600_XON\|AUTO>` | start the zero-flash native ASHv2/EZSP Zigbee router on fixed `/dev/ttyS5` with fail-closed `/proc` external-holder guard, `TIOCEXCL`+`flock`, resume persisted NVM3 network via `networkInit`, and maintain ASH keepalives (protocol 1.21) | single-line `EZSPSTART state=… mode=… ezsp=… stack=… eui64=… joined=… role=… pan=… epan=… channel=… node=…` / `ERR` |
 | `EZSPJOIN` | trigger an asynchronous Zigbee 3.0 `EMBER_ROUTER` scan and join on the running native EZSP session using the standard link key with a monotonic request `seq`; reports `state=unsupported_ncp` and releases `/dev/ttyS5` if stock radio firmware refuses router mode (protocol 1.21) | `EZSPJOIN state=searching seq=<u64>` / `EZSPJOIN state=stopped seq=0` / `ERR` |
 | `EZSPSTOP` | stop the native EZSP worker thread and release `/dev/ttyS5` idempotently (protocol 1.20+) | `OK` / `ERR` |
 | `EZSPSTATUS` | passive non-blocking snapshot of the native EZSP router state (uses `lstat` + fail-closed `/proc` holder scan without opening `/dev/ttyS5` while stopped), network parameters (`pan`/`epan`), join outcome + `join_seq`, and ASH frame counters (protocol 1.21) | single-line `EZSPSTATUS state=… … pan=… epan=… join=… join_seq=… rx=… tx=… errors=…` / `ERR` |
 | `STKI2C` | bounded read-only atomic 3-byte `I2C_RDWR` read of Sensortek `STK3a5x` (`0x46`) or `STK3x3x` (`0x47`) regs `0x10..0x12` on `/dev/i2c-2` via `I2C_SLAVE_FORCE`; never writes config registers or unbinds kernel drivers (protocol 1.21) | `ADDR=0x46 READY=1 RAW=<uint16>` / `ADDR=0x46 READY=0` / `ERR` |
-| `PERFDUMP` | CPU/load/temp/gpu/process snapshot (for sandbox-walled apps) | marker-delimited stream, then EOF |
+| `PERFDUMP` / `PERFDUMP BRIDGE <uid>` | CPU/load/temp/gpu/process snapshot (for sandbox-walled apps); `BRIDGE <uid>` adds bounded Zigbee bridge process rows for that Termux uid | marker-delimited stream, then EOF |
 | `CHT8305` | room temp/humidity from exact allowlisted input layouts (`temperature`/`humidity` or ZX-SMT156 `sun-ths`/`sun-hum`) | `T=<centi> H=<centi>` / `ERR` |
+| `VI530X` | bounded Time-of-Flight proximity measurement from `/dev/vi530x` via fixed ioctl sequence (no exec) | `D=<mm> S=<status> C=<confidence>` / `ERR` |
 | `REBOOT` / `REBOOT AWAIT` | reboot the panel through every mechanism in turn rather than trusting a zero exit status. Each mechanism gets a fixed window: it runs in its own process group under that window as a hard deadline, the whole group is killed and reaped if it has not returned by then (so a wrapper's forked worker dies with it), and any unused remainder is waited out, so a wedged actuator costs the same as a fast one and never blocks the mechanisms behind it. `REBOOT` accepts first and then goes down; `REBOOT AWAIT` answers only when the reboot demonstrably did not happen, so the client's EOF is the success signal | `OK` (then down) · `ERR` when every mechanism ran and the panel is still up, or the argument is not `AWAIT` |
 | `GRANT <pkg> <capability>` | apply one grant from a fixed table to the app's own package: `NOTIFICATIONS`, `MICROPHONE`, `CAMERA` (runtime permissions, granted only when Android proves them denied and no flag records a decision: a denial flagged `USER_SET`, `USER_FIXED` or `POLICY_FIXED` is kept and answered `ERR`), `WRITESETTINGS`, `OVERLAY` (app-ops, set to allow only while unset or `default`; an explicit mode such as the owner's deny is kept and answered `ERR`), `BATTERY` (deviceidle whitelist, `cmd` with a `dumpsys` fallback), `ACCESSIBILITY` (append the panel service to the shared secure setting and enable accessibility, idempotently). No free-form permission, app-op or setting name is accepted, and no other package | `OK` / `ERR` |
 | `PA_IDENTITY` | typed Panel Assistant identity read: model, serial, ABI, SDK, the helper's uid, `ro.secure`, `ro.debuggable` and `su` on the helper's PATH (protocol 1.17) | `OK <n>` + n bytes of `key=value` lines / `ERR <code>` |
@@ -238,6 +261,18 @@ The daemon is the right home for any capability that needs **root or system priv
 4. Publish the matching HA entity from the app per `DeviceProfile` capability — the daemon stays the privileged mechanism, the profile stays the policy.
 
 A genuinely new *primitive* is the one acceptable reason to change the core daemon; per-panel *selection* of existing primitives must stay in the `DeviceProfile`. That boundary keeps a unique panel's contribution to a single profile file wherever the underlying primitive already exists.
+
+### New-verb checklist
+
+Every new or changed helper verb must satisfy all seven items before submission:
+
+1. **Manifest and header:** register the verb in `src/commands.def` and declare its handler in its module header (or `src/dispatch.c`).
+2. **Protocol documentation:** document the exact request grammar, argument bounds, and reply format in the Protocol table of `helper/README.md`.
+3. **Strict input parsing:** parse every numeric argument with the shared strict parser in `src/util.c` (no raw `strtol`/`strtoul`/`sscanf("%d")`), reject missing, extra, NUL, or control bytes, and enforce explicit domain bounds.
+4. **Failing-first unit tests:** add wire-level unit tests in `helper/test/` covering valid inputs, malformed/boundary arguments, and error replies.
+5. **Fuzz corpus and coverage gate:** add reviewed syntax/variant seeds (or a no-argument declaration) in `helper/fuzz/seeds.py` — plus a dedicated fuzz target when parsing binary, device, or framed stream payloads — and verify `python3 helper/test/verb-coverage.py` passes with zero uncovered verbs.
+6. **Rule checks:** verify `helper/fuzz/oracles.c` (single-line vs framed reply list, critical-package, shell, and device/target invariants) and run `bash helper/fuzz/oracle_proof.sh`.
+7. **Protocol version and independent review:** bump `HAPANELD_HELPER_PROTOCOL_MINOR` in `src/version.h` for additive wire capabilities, and ensure an independent review covers the protocol bump before release.
 
 ## Source layout
 
