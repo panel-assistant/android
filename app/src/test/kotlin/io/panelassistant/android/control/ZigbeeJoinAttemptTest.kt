@@ -47,6 +47,7 @@ class ZigbeeJoinAttemptTest {
             val st = if (joinCalls == 0) {
                 HelperEzspStatus(
                     if (initiallyRunning) HelperEzspState.RUNNING else HelperEzspState.STOPPED,
+                    mode = if (initiallyRunning) "115200_XON" else null,
                     ezspVersion = 14,
                     joinState = HelperEzspJoinState.IDLE,
                 )

@@ -225,7 +225,7 @@ class ZigbeeControllerTest {
 
     @Test fun nativeReconcileWithoutJoinNeverCallsEzspJoin() {
         val daemon = EzspTestDaemon(
-            ezspStatus = HelperEzspStatus(HelperEzspState.RUNNING, ezspVersion = 14, joined = true, role = "router"),
+            ezspStatus = HelperEzspStatus(HelperEzspState.RUNNING, mode = "115200_XON", ezspVersion = 14, joined = true, role = "router"),
             vendorState = vendorState(fourXFiles, running = false),
         )
         val root = FakeRootShell()
@@ -354,7 +354,7 @@ class ZigbeeControllerTest {
         assertFalse(vendorBooted(false), "desired OFF must still contain boot-started vendor zgateway")
 
         daemon.vendorState = vendorState(fourXFiles, running = false)
-        daemon.ezspStatus = HelperEzspStatus(HelperEzspState.RUNNING, role = "router", joined = true)
+        daemon.ezspStatus = HelperEzspStatus(HelperEzspState.RUNNING, mode = "115200_XON", role = "router", joined = true)
         val nativeRunning = requireNotNull(controller.readDesiredMatcher())
         assertTrue(nativeRunning(true))
         assertFalse(nativeRunning(false))
@@ -435,5 +435,88 @@ class ZigbeeControllerTest {
         assertTrue("ZIGBEECONTAIN" in wire.rawCommands)
         assertTrue(wire.bytes.any { it.second == "EZSPSTOP" })
         assertTrue(wire.bytes.none { it.second.startsWith("EZSPSTART") || it.second.startsWith("EZSPSTATUS") })
+    }
+
+    @Test fun bundledNspanelProProfilesSelectPerGenerationUartFlowControl() {
+        val gen1Daemon = EzspTestDaemon(
+            startReply = HelperEzspStatus(
+                HelperEzspState.RUNNING,
+                mode = "115200_RTS",
+                ezspVersion = 14,
+                stackVersion = "8020",
+                joined = true,
+                role = "router",
+            ),
+            vendorState = HelperZigbeeState(fourXFiles, running = false, guardRunning = false, packageVersion = null),
+        )
+        val gen1 = ZigbeeController(
+            io.panelassistant.android.device.profile.BundledProfileFixtures.profile("nspanel-pro"),
+            FakeRootShell(),
+            gen1Daemon,
+        )
+        assertTrue(gen1.enable())
+        assertEquals(listOf("EZSPSTART 115200_RTS"), gen1Daemon.ezspCalls)
+
+        val gen2Daemon = EzspTestDaemon(
+            startReply = HelperEzspStatus(
+                HelperEzspState.RUNNING,
+                mode = "115200_XON",
+                ezspVersion = 14,
+                stackVersion = "8020",
+                joined = true,
+                role = "router",
+            ),
+        )
+        val gen2 = ZigbeeController(
+            io.panelassistant.android.device.profile.BundledProfileFixtures.profile("nspanel-pro-gen2"),
+            FakeRootShell(),
+            gen2Daemon,
+        )
+        assertTrue(gen2.enable())
+        assertEquals(listOf("EZSPSTART 115200_XON"), gen2Daemon.ezspCalls)
+    }
+
+    @Test fun retainedWrongModeWorkerTriggersModeSwitchWhileMatchingAndAutoStayRunning() {
+        val rtsReply = HelperEzspStatus(
+            HelperEzspState.RUNNING,
+            mode = "115200_RTS",
+            ezspVersion = 14,
+            stackVersion = "8020",
+            joined = true,
+            role = "router",
+        )
+        val gen1Profile = io.panelassistant.android.device.profile.BundledProfileFixtures.profile("nspanel-pro")
+
+        // Retained XON worker on Gen 1 (now 115200_RTS): desired ON must switch to 115200_RTS;
+        // desired OFF still sees it as running (must stop); enable() calls EZSPSTART 115200_RTS.
+        val mismatchDaemon = EzspTestDaemon(
+            ezspStatus = HelperEzspStatus(HelperEzspState.RUNNING, mode = "115200_XON", ezspVersion = 14, stackVersion = "8020", joined = true, role = "router"),
+            startReply = rtsReply,
+        )
+        val mismatchCtrl = ZigbeeController(gen1Profile, FakeRootShell(), mismatchDaemon)
+        val mismatchMatcher = requireNotNull(mismatchCtrl.readDesiredMatcher())
+        assertFalse(mismatchMatcher(true), "retained XON worker must not satisfy desired ON for 115200_RTS profile")
+        assertFalse(mismatchMatcher(false), "running worker must still require stop for desired OFF")
+        assertTrue(mismatchCtrl.enable())
+        assertEquals(listOf("EZSPSTART 115200_RTS"), mismatchDaemon.ezspCalls)
+        assertTrue(mismatchDaemon.effects.sent.isEmpty(), "live native mode switch does not invoke ZIGBEECONTAIN")
+
+        // Control: worker already running in matching 115200_RTS stays untouched.
+        val matchMatcher = requireNotNull(mismatchCtrl.readDesiredMatcher())
+        assertTrue(matchMatcher(true), "matching 115200_RTS worker satisfies desired ON")
+        assertFalse(matchMatcher(false))
+        assertTrue(mismatchCtrl.enable())
+        assertEquals(listOf("EZSPSTART 115200_RTS"), mismatchDaemon.ezspCalls)
+
+        // AUTO profile accepts whatever mode the helper negotiated.
+        val autoDaemon = EzspTestDaemon(
+            ezspStatus = HelperEzspStatus(HelperEzspState.RUNNING, mode = "115200_XON", ezspVersion = 14, stackVersion = "8020", joined = true, role = "router"),
+        )
+        val autoCtrl = ZigbeeController(fakeProfile(ezspMode = EzspSerialMode.AUTO), FakeRootShell(), autoDaemon)
+        val autoMatcher = requireNotNull(autoCtrl.readDesiredMatcher())
+        assertTrue(autoMatcher(true), "AUTO accepts negotiated running mode")
+        assertFalse(autoMatcher(false))
+        assertTrue(autoCtrl.enable())
+        assertTrue(autoDaemon.ezspCalls.isEmpty())
     }
 }

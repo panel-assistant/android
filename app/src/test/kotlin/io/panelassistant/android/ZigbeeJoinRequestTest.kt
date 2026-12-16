@@ -36,9 +36,14 @@ internal class ZigbeeJoinRequestTest : PanelRuntimeRig() {
         val root: FakeRootShell = FakeRootShell(),
         initiallyRunning: Boolean = false,
         observeLater: (Runnable) -> Unit = {},
+        profile: io.panelassistant.android.device.DeviceProfile = fakeProfile(
+            zigbeeGatewayDir = "/vendor/bin/siliconlabs_host",
+            ezspMode = EzspSerialMode.MODE_115200_XON,
+        ),
+        initialMode: String = "115200_XON",
     ) {
         val runningWire = ezspWire(
-            verb = "EZSPSTATUS", state = "running", mode = "115200_XON", ezsp = 14, joined = "1", role = "router", join = "idle",
+            verb = "EZSPSTATUS", state = "running", mode = initialMode, ezsp = 14, joined = "1", role = "router", join = "idle",
         )
         val stoppedWire = ezspWire(verb = "EZSPSTATUS", state = "stopped", join = "idle")
         var userOnRead: (String) -> Unit = {}
@@ -48,29 +53,36 @@ internal class ZigbeeJoinRequestTest : PanelRuntimeRig() {
             version = "HELPER version=1.21.0 proto=1.21"
             replies["ZIGBEESTATE"] = zigbeeStateWire(files = setOf("run.sh", "zgateway", "mosquitto"), running = false)
             replies["EZSPSTATUS"] = if (initiallyRunning) runningWire else stoppedWire
-            replies["EZSPSTART 115200_XON"] = ezspWire(
-                verb = "EZSPSTART", state = "running", mode = "115200_XON", ezsp = 14, joined = "1", role = "router",
-            )
+            for (mode in listOf("115200_XON", "115200_RTS")) {
+                replies["EZSPSTART $mode"] = ezspWire(
+                    verb = "EZSPSTART", state = "running", mode = mode, ezsp = 14, joined = "1", role = "router",
+                )
+            }
             replies["EZSPJOIN"] = "EZSPJOIN state=searching seq=1\n".toByteArray()
             replies["EZSPSTOP"] = "OK\n".toByteArray()
             onRead = { cmd ->
                 userOnRead(cmd)
-                when (cmd) {
-                    "EZSPSTART 115200_XON" -> replies["EZSPSTATUS"] = runningWire
-                    "EZSPSTOP" -> replies["EZSPSTATUS"] = stoppedWire
-                    "EZSPJOIN" -> replies["EZSPJOIN"] = "EZSPJOIN state=searching seq=${joinSeq.incrementAndGet()}\n".toByteArray()
+                when {
+                    cmd.startsWith("EZSPSTART ") -> {
+                        val startedMode = cmd.removePrefix("EZSPSTART ")
+                        replies["EZSPSTATUS"] = ezspWire(
+                            verb = "EZSPSTATUS", state = "running", mode = startedMode, ezsp = 14, joined = "1", role = "router", join = "idle",
+                        )
+                    }
+                    cmd == "EZSPSTOP" -> replies["EZSPSTATUS"] = stoppedWire
+                    cmd == "EZSPJOIN" -> replies["EZSPJOIN"] = "EZSPJOIN state=searching seq=${joinSeq.incrementAndGet()}\n".toByteArray()
                 }
             }
         }
         val controller = ZigbeeController(
-            fakeProfile(zigbeeGatewayDir = "/vendor/bin/siliconlabs_host", ezspMode = EzspSerialMode.MODE_115200_XON),
+            profile,
             root,
             wire.client,
             observeLater = observeLater,
         )
 
         fun commands(): List<String> = synchronized(wire.bytes) { ArrayList(wire.bytes).map { it.second } }
-        fun starts(): Int = commands().count { it == "EZSPSTART 115200_XON" }
+        fun starts(): Int = commands().count { it.startsWith("EZSPSTART ") }
         fun joins(): Int = commands().count { it == "EZSPJOIN" }
         fun stops(): Int = commands().count { it == "EZSPSTOP" }
     }
@@ -579,6 +591,45 @@ internal class ZigbeeJoinRequestTest : PanelRuntimeRig() {
             assertEquals(0, panel.starts(), "retained 1.20 helper never receives 1.21 EZSPSTART")
         } finally {
             rig.close()
+        }
+    }
+
+    @Test fun bootReconcileSwitchesRetainedGen1XonWorkerToRtsWhileMatchingRtsStaysRunning() {
+        val gen1Profile = io.panelassistant.android.device.profile.BundledProfileFixtures.profile("nspanel-pro")
+
+        // Retained Gen 1 worker running in old 115200_XON mode after profile upgrade to 115200_RTS.
+        val rigSwitch = rig()
+        rigSwitch.config.setZigbeeRouterEnabled(true)
+        val retainedXon = NativeEzspPanel(initiallyRunning = true, profile = gen1Profile, initialMode = "115200_XON")
+        rigSwitch.install(retainedXon)
+        try {
+            rigSwitch.start()
+            rigSwitch.core.ensureCapabilityChannels(Capabilities(zigbeePresent = retainedXon.controller.present()))
+            rigSwitch.commands.reconcileZigbeeBoot()
+            assertTrue(
+                awaitCondition { retainedXon.commands().contains("EZSPSTART 115200_RTS") },
+                "boot reconciliation must restart retained XON worker into 115200_RTS",
+            )
+            assertEquals(0, retainedXon.stops(), "helper handles mode switch in EZSPSTART without separate EZSPSTOP")
+            assertTrue(retainedXon.wire.rawCommands.none { it == "ZIGBEECONTAIN" })
+        } finally {
+            rigSwitch.close()
+        }
+
+        // Control: Gen 1 worker already running in matching 115200_RTS stays untouched.
+        val rigMatch = rig()
+        rigMatch.config.setZigbeeRouterEnabled(true)
+        val matchingRts = NativeEzspPanel(initiallyRunning = true, profile = gen1Profile, initialMode = "115200_RTS")
+        rigMatch.install(matchingRts)
+        try {
+            rigMatch.start()
+            rigMatch.core.ensureCapabilityChannels(Capabilities(zigbeePresent = matchingRts.controller.present()))
+            rigMatch.commands.reconcileZigbeeBoot()
+            assertTrue(matchingRts.commands().contains("EZSPSTATUS"))
+            assertEquals(0, matchingRts.starts(), "matching 115200_RTS worker must not be restarted")
+            assertEquals(0, matchingRts.stops())
+        } finally {
+            rigMatch.close()
         }
     }
 }
