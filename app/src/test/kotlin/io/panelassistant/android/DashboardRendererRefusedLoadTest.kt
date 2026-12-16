@@ -87,6 +87,7 @@ class DashboardRendererRefusedLoadTest {
                     DashboardActivity::class.java -> rig.activity
                     java.lang.Long.TYPE -> generation
                     Config::class.java -> rig.config
+                    SystemDashboardSurface::class.java -> web
                     else -> error("Unexpected client constructor parameter $type")
                 }
             }

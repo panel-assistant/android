@@ -41,7 +41,7 @@ internal fun createDashboardWebView(
     bridge: DashboardFrontendBridge,
     /** Whether this WebView's pages run the page media script, so the owner's microphone mute reaches them. */
     onPageMedia: (Boolean) -> Unit,
-): WebView = WebView(
+): SystemDashboardSurface = SystemDashboardSurface(
     // CSS media queries (including HA's loading screen) do not use the JavaScript matchMedia shim.
     // AppCompat themes set both its own isLightTheme (read by WebView before Android 10) and the
     // framework attribute. A framework-only theme leaves the inherited app attribute unchanged.

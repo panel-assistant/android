@@ -152,7 +152,7 @@ class DashboardRendererGoneObserverCleanupTest {
         }
     }
 
-    private class DeadView : WebView(ContextWrapper(null)) {
+    private class DeadView : SystemDashboardSurface(ContextWrapper(null)) {
         var destroyed = false
         var destroyCalls = 0
         var failDestroy = false

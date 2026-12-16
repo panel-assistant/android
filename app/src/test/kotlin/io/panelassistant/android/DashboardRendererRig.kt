@@ -208,7 +208,7 @@ internal class RecordingWebView(
     private val pageUrl: String?,
     /** Answer each script at once, as a live page's JavaScript thread does, so work queued behind it runs. */
     private val answerScripts: Boolean = false,
-) : WebView(ContextWrapper(null)) {
+) : SystemDashboardSurface(ContextWrapper(null)) {
     val calls = mutableListOf<String>()
     override fun getUrl(): String? = pageUrl
     override fun loadUrl(url: String) { calls += "loadUrl $url" }
