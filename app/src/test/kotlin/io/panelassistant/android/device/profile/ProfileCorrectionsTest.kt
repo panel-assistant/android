@@ -1,5 +1,9 @@
 package io.panelassistant.android.device.profile
 
+import io.panelassistant.android.control.HandBackHomeController
+import io.panelassistant.android.control.HandBackHomePolicy
+import io.panelassistant.android.control.TameOwnedMarker
+import io.panelassistant.android.control.TameOwnedMarkers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -88,6 +92,54 @@ class ProfileCorrectionsTest {
         assertEquals("binary", cal!!.mode)
         assertEquals(0.0f, cal.clearRaw)
         assertEquals(1.0f, cal.nearRaw)
+    }
+
+    @Test fun tpa10HandBackNeverReturnsHomeToProvisionSetupWizard() {
+        val tpa10 = BundledProfileFixtures.profile("tpa10")
+        val profileKnown = tpa10.tameVendorCandidates.map { it.pkg }.toSet()
+        val excludedHomes = tpa10.tameVendorCandidates
+            .filter { "setup" in it.tags }
+            .mapTo(mutableSetOf()) { it.pkg }
+        assertTrue("com.smartos.xinch.provision must be excluded as a setup wizard", "com.smartos.xinch.provision" in excludedHomes)
+
+        var restored = false
+        var handedComponent: String? = null
+        val controller = HandBackHomeController(
+            ownedMarkers = {
+                TameOwnedMarkers.Ready(
+                    mapOf("com.smartos.xinch.provision" to TameOwnedMarker("com.smartos.xinch.provision", null)),
+                )
+            },
+            packageStates = { pkgs ->
+                pkgs.associateWith { pkg ->
+                    when (pkg) {
+                        "com.smartos.xinch.provision" -> HandBackHomePolicy.PackageState(present = true, disabledByUser = !restored)
+                        "com.smartos.xinch.launcher" -> HandBackHomePolicy.PackageState(present = true, disabledByUser = false)
+                        else -> HandBackHomePolicy.PackageState(present = false, disabledByUser = null)
+                    }
+                }
+            },
+            homeCandidates = {
+                listOf(
+                    HandBackHomePolicy.HomeCandidate("com.smartos.xinch.provision", "com.smartos.xinch.provision/.OobeActivity", enabled = false),
+                    HandBackHomePolicy.HomeCandidate("com.smartos.xinch.launcher", "com.smartos.xinch.launcher/.Launcher", enabled = true),
+                )
+            },
+            clearDesiredState = { true },
+            restoreOwned = { restored = true },
+            enable = { true },
+            setHome = { comp -> handedComponent = comp; true },
+            observeHome = { handedComponent ?: "io.panelassistant.android/.DashboardActivity" },
+            ownPackage = "io.panelassistant.android",
+            previousHomeComponent = { null },
+            excludedHomes = excludedHomes,
+        )
+        val result = controller.handBack(profileKnown)
+        assertTrue("hand-back must succeed: $result", result is HandBackHomeController.Result.Done)
+        val outcome = (result as HandBackHomeController.Result.Done).outcome
+        assertTrue("provision must still be restored", "com.smartos.xinch.provision" in outcome.restored)
+        assertEquals("HOME must go to stock launcher, never provision setup wizard", "com.smartos.xinch.launcher", outcome.homeHandedTo)
+        assertEquals("com.smartos.xinch.launcher/.Launcher", handedComponent)
     }
 
     @Test fun smt1019ProfileDocumentsVi530xAbsHat1xNotAbsDistance() {
