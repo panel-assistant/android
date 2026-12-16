@@ -1,17 +1,23 @@
 package io.panelassistant.android.util
 
+import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.test.mock.MockPackageManager
 import io.panelassistant.android.guardDbOrdinaryHandoffDue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 /**
  * A fresh maintenance-service startup after a reboot, through the production acknowledgement over real
@@ -171,6 +177,272 @@ class GuardDbEarlierBootIntentStartupTest {
             Row("same-boot INTENT, proof publisher killed after a short write, helper EMPTY",
                 intent.copy(bootNonce = thisBoot), Proof.CUT_SHORT_WRITE, thisBoot, empty, "ordinary", 1),
         )
+    }
+
+    @Test fun `earlier INTENT reacquires the exact fresh helper before leaving maintenance`() {
+        val ready = File(temporary.root, "serving")
+        val build = BundledHelperShellFixtures.stagedBuild
+        val helper = BundledHelperShellFixtures.fakeHelper(build, candidate = true, starts = true)
+            .replace("#!/bin/sh\n", """#!/bin/sh
+                if [ "${'$'}1" = --supervise ]; then : > '${ready.absolutePath}'; fi
+                [ -f '${ready.absolutePath}' ] || exit 1
+            """.trimIndent() + "\n")
+        BundledHelperShellFixtures.withFreshFiles(helper) { fixture ->
+            val root = fixture.root.absolutePath
+            val hash = BundledHelperShellFixtures.sha256(fixture.stage)
+            val identity = GuardDbMaintenanceProtocol.SelfIdentity(fixture.stage.length(), hash, build)
+            val installedAtMs = System.currentTimeMillis()
+            val retiredMtimeMs = 1_000_000_000_000L
+            val retiredJournal = fixture.root.resolve("data/local/.hapaneld-helper-manual-upgrade").apply {
+                writeText("retired-installer-journal\n")
+                setLastModified(retiredMtimeMs)
+            }
+            fun run(command: String) = BundledHelperShellFixtures.runTakeoverCommand(command) == 0
+            assertTrue(run(bundledFreshHelperInstallCommand(
+                hash, build, root, polls = 3, appInstalledAtEpochSeconds = installedAtMs / 1000,
+            )))
+            val receipt = GuardDbSentinelStore(temporary.root, syncDirectory = { true }, validateMarker = { it.isFile })
+            val proof = GuardDbPreparedArmStore(temporary.root, syncDirectory = { true }, validateFile = { it.isFile })
+            assertTrue(receipt.write(intent))
+            // A reboot loses the socket. No takeover record or staged download accompanies this install.
+            assertTrue(ready.delete())
+            assertFalse(fixture.stage.exists())
+            GuardDbProcessAdmission.update(receipt.load())
+            val probe = {
+                val reply = BundledHelperShellFixtures.runCommand("'${fixture.live}' --request GUARDSTATUS")
+                GuardDbMaintenanceProtocol.parseStatus(reply.output.trim())?.let {
+                    GuardDbMaintenanceClient.StatusProbe.Valid(it)
+                } ?: GuardDbMaintenanceClient.StatusProbe.Unreachable
+            }
+            fun acknowledge(context: Context = installedContext(installedAtMs)) =
+                GuardDbStartupAcknowledger.reconcileBeforeMaintenanceServer(
+                    context, receipt, proof, thisBoot,
+                ) {
+                    reacquireGuardDbStartupStatus(
+                        statusProbe = probe,
+                        resumeRetainedCurrent = {
+                            val record = File(fixture.live.parentFile, ".hapaneld-helper.legacy-takeover")
+                            resumeBundledHelper(
+                                probe(), if (record.exists()) parseBundledLegacyTakeoverRecord(record.readText()) else null,
+                                build, bundledIdentity = { identity }, rebind = { _, _ -> error("no record") },
+                                resume = { error("no legacy takeover") },
+                                resumeFresh = {
+                                    assertFalse(GuardDbProcessAdmission.ordinaryMutationsAllowed())
+                                    run(bundledFreshHelperResumeCommand(context, it, root, polls = 3))
+                                },
+                            ) == true
+                        },
+                        pause = {},
+                    )
+                }
+            val custody = fixture.root.resolve("data/local").resolve(".hapaneld-guard-db").apply { mkdir() }
+            val journal = custody.resolve("manifest.v1").apply { writeText("retained") }
+            assertFalse(acknowledge())
+            assertFalse(ready.exists())
+            assertTrue(journal.delete())
+            fixture.stage.writeText(helper)
+            BundledHelperShellFixtures.setMode(fixture.stage, 700)
+            assertFalse(acknowledge())
+            assertEquals(helper, fixture.stage.readText())
+            assertTrue(fixture.stage.delete())
+            fixture.live.appendText("# different build\n")
+            assertFalse(acknowledge())
+            assertFalse(ready.exists())
+            assertEquals(GuardDbSentinelLoad.Valid(intent), receipt.load())
+            fixture.live.writeText(helper)
+            // A current-boot or post-install journal still refuses, and a missing install time (0) refuses a retired one.
+            retiredJournal.setLastModified(installedAtMs)
+            assertFalse(acknowledge())
+            assertFalse(ready.exists())
+            retiredJournal.setLastModified(retiredMtimeMs)
+            assertFalse(acknowledge(installedContext(0L)))
+            assertFalse(ready.exists())
+            assertTrue(acknowledge())
+            assertTrue(ready.exists())
+            assertEquals("retired-installer-journal\n", retiredJournal.readText())
+            assertEquals(retiredMtimeMs, retiredJournal.lastModified())
+            assertTrue(guardDbOrdinaryHandoffDue(receipt.load(), GuardDbProcessAdmission.current()))
+        }
+    }
+
+    @Test fun `a failed fresh resume stops the supervisor it spawned and releases the lock`() {
+        val build = BundledHelperShellFixtures.stagedBuild
+        val pidFile = File(temporary.root, "spawned-supervisor.pid")
+        // Rejects GUARDSELF after starting --supervise so the resume path must clean up its own spawn.
+        val helper = BundledHelperShellFixtures.fakeHelper(build, candidate = true, starts = true)
+            .replace("#!/bin/sh\n", """#!/bin/sh
+                if [ "${'$'}1" = --supervise ]; then
+                  echo ${'$'}${'$'} > '${pidFile.absolutePath}'
+                  sleep 30
+                  exit 0
+                fi
+                exit 1
+            """.trimIndent() + "\n")
+        BundledHelperShellFixtures.withFreshFiles(helper) { fixture ->
+            val root = fixture.root.absolutePath
+            val hash = BundledHelperShellFixtures.sha256(fixture.stage)
+            val identity = GuardDbMaintenanceProtocol.SelfIdentity(fixture.stage.length(), hash, build)
+            assertTrue(fixture.stage.renameTo(fixture.live))
+            val command = bundledFreshHelperResumeCommand(
+                installedContext(System.currentTimeMillis()), identity, root, polls = 1,
+            )
+            assertEquals(1, BundledHelperShellFixtures.runTakeoverCommand(command))
+            assertTrue("resume must have spawned --supervise before failing GUARDSELF", pidFile.isFile)
+            val spawnedPid = pidFile.readText().trim()
+            assertTrue(spawnedPid.isNotEmpty() && spawnedPid.all(Char::isDigit))
+            assertFalse("failed resume must stop its own spawned supervisor", File("/proc/$spawnedPid").isDirectory)
+            assertFalse("failed resume must release the helper transaction lock",
+                File(fixture.root, "dev/.hapaneld-helper-transaction.lock").exists())
+        }
+    }
+
+    @Test fun `SIGTERM during GUARDSELF verification stops the spawned supervisor and allows retry`() {
+        val build = BundledHelperShellFixtures.stagedBuild
+        val pidFile = File(temporary.root, "sigterm-supervisor.pid")
+        val polling = File(temporary.root, "sigterm-polling")
+        val allowReady = File(temporary.root, "sigterm-allow-ready")
+        val helper = BundledHelperShellFixtures.fakeHelper(build, candidate = true, starts = true)
+            .replace("#!/bin/sh\n", """#!/bin/sh
+                if [ "${'$'}1" = --supervise ]; then
+                  echo ${'$'}${'$'} > '${pidFile.absolutePath}'
+                  if [ -f '${allowReady.absolutePath}' ]; then exit 0; fi
+                  sleep 30
+                  exit 0
+                fi
+                if [ ! -f '${allowReady.absolutePath}' ]; then
+                  : > '${polling.absolutePath}'
+                  sleep 0.2
+                  exit 1
+                fi
+            """.trimIndent() + "\n")
+        BundledHelperShellFixtures.withFreshFiles(helper) { fixture ->
+            val root = fixture.root.absolutePath
+            val hash = BundledHelperShellFixtures.sha256(fixture.stage)
+            val identity = GuardDbMaintenanceProtocol.SelfIdentity(fixture.stage.length(), hash, build)
+            assertTrue(fixture.stage.renameTo(fixture.live))
+            val command = bundledFreshHelperResumeCommand(
+                installedContext(System.currentTimeMillis()), identity, root, polls = 5,
+            )
+            val process = ProcessBuilder("bash", "-c", command).start()
+            try {
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+                while ((!pidFile.isFile || !polling.isFile) && System.nanoTime() < deadline) Thread.sleep(20)
+                assertTrue("resume must reach GUARDSELF polling", pidFile.isFile && polling.isFile)
+                val spawnedPid = pidFile.readText().trim()
+                assertTrue(File("/proc/$spawnedPid").isDirectory)
+                process.destroy() // SIGTERM
+                assertTrue(process.waitFor(10, TimeUnit.SECONDS))
+                assertEquals(74, process.exitValue())
+                assertFalse("SIGTERM must stop the unverified supervisor", File("/proc/$spawnedPid").isDirectory)
+                assertFalse("SIGTERM must release the lock",
+                    File(fixture.root, "dev/.hapaneld-helper-transaction.lock").exists())
+            } finally {
+                process.destroyForcibly().waitFor()
+            }
+            // Retry now succeeds cleanly.
+            assertTrue(allowReady.createNewFile())
+            assertEquals(0, BundledHelperShellFixtures.runTakeoverCommand(command))
+        }
+    }
+
+    @Test fun `SIGKILL during GUARDSELF verification allows a retry to reclaim the lock and settle ownership`() {
+        val build = BundledHelperShellFixtures.stagedBuild
+        val pidFile = File(temporary.root, "sigkill-supervisor.pid")
+        val polling = File(temporary.root, "sigkill-polling")
+        val allowReady = File(temporary.root, "sigkill-allow-ready")
+        val helper = BundledHelperShellFixtures.fakeHelper(build, candidate = true, starts = true)
+            .replace("#!/bin/sh\n", """#!/bin/sh
+                if [ "${'$'}1" = --supervise ]; then
+                  echo ${'$'}${'$'} > '${pidFile.absolutePath}'
+                  if [ -f '${allowReady.absolutePath}' ]; then exit 0; fi
+                  sleep 30
+                  exit 0
+                fi
+                if [ ! -f '${allowReady.absolutePath}' ]; then
+                  : > '${polling.absolutePath}'
+                  sleep 0.2
+                  exit 1
+                fi
+            """.trimIndent() + "\n")
+        BundledHelperShellFixtures.withFreshFiles(helper) { fixture ->
+            val root = fixture.root.absolutePath
+            val hash = BundledHelperShellFixtures.sha256(fixture.stage)
+            val identity = GuardDbMaintenanceProtocol.SelfIdentity(fixture.stage.length(), hash, build)
+            assertTrue(fixture.stage.renameTo(fixture.live))
+            val command = bundledFreshHelperResumeCommand(
+                installedContext(System.currentTimeMillis()), identity, root, polls = 5,
+            )
+            // On Android the helper is an ELF binary whose /proc/<pid>/exe matches $live's inode.
+            val bin = File(fixture.root, "elf-stat-bin").apply { mkdir() }
+            BundledHelperShellFixtures.writeExecutable(File(bin, "stat"), """
+                #!/bin/sh
+                /usr/bin/stat "${'$'}@"
+                rc=${'$'}?
+                if [ "${'$'}1" = -L ] && [ -f '${pidFile.absolutePath}' ]; then
+                  sp=${'$'}(cat '${pidFile.absolutePath}')
+                  if [ -d "/proc/${'$'}sp" ]; then
+                    ino=${'$'}(/usr/bin/stat -c '%d:%i' '${fixture.live.absolutePath}' 2>/dev/null) &&
+                      printf '/proc/%s/exe %s\n' "${'$'}sp" "${'$'}ino"
+                  fi
+                fi
+                exit ${'$'}rc
+            """.trimIndent() + "\n")
+            fun runWithElfStat(): Int {
+                val p = ProcessBuilder("bash", "-c", command).apply {
+                    environment()["PATH"] = "${bin.absolutePath}:${System.getenv("PATH")}"
+                }.start()
+                assertTrue(p.waitFor(15, TimeUnit.SECONDS))
+                return p.exitValue()
+            }
+            var spawnedPid = ""
+            val process = ProcessBuilder("bash", "-c", command).start()
+            try {
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+                while ((!pidFile.isFile || !polling.isFile) && System.nanoTime() < deadline) Thread.sleep(20)
+                assertTrue("resume must reach GUARDSELF polling", pidFile.isFile && polling.isFile)
+                spawnedPid = pidFile.readText().trim()
+                assertTrue(File("/proc/$spawnedPid").isDirectory)
+                process.destroyForcibly().waitFor() // SIGKILL
+                assertTrue("SIGKILL leaves the lock for dead-PID reclaim",
+                    File(fixture.root, "dev/.hapaneld-helper-transaction.lock").isDirectory)
+                // Case 1: unverified leftover is stopped by stop_live on retry, then fails cleanly (still unready).
+                assertEquals(1, runWithElfStat())
+                assertFalse("retry must stop the unverified leftover supervisor", File("/proc/$spawnedPid").isDirectory)
+                assertFalse("retry must release the reclaimed lock",
+                    File(fixture.root, "dev/.hapaneld-helper-transaction.lock").exists())
+                // Case 2: once ready, retry succeeds cleanly.
+                assertTrue(allowReady.createNewFile())
+                assertEquals(0, runWithElfStat())
+            } finally {
+                process.destroyForcibly().waitFor()
+                if (spawnedPid.isNotEmpty()) ProcessBuilder("kill", "-9", spawnedPid).start().waitFor()
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private class InstalledPackages : MockPackageManager() {
+        var lastUpdateTimeMs: Long = 0L
+
+        @Suppress("DEPRECATION")
+        override fun getPackageInfo(packageName: String, flags: Int): PackageInfo =
+            PackageInfo().apply {
+                this.packageName = packageName
+                this.lastUpdateTime = lastUpdateTimeMs
+            }
+    }
+
+    private fun installedContext(lastUpdateTimeMs: Long): Context {
+        val unsafeField = Class.forName("sun.misc.Unsafe").getDeclaredField("theUnsafe").apply { isAccessible = true }
+        val unsafe = unsafeField.get(null)
+        val allocate = unsafe.javaClass.getMethod("allocateInstance", Class::class.java)
+        val packages = (allocate.invoke(unsafe, InstalledPackages::class.java) as InstalledPackages).apply {
+            this.lastUpdateTimeMs = lastUpdateTimeMs
+        }
+        return object : ContextWrapper(null) {
+            override fun getPackageName(): String = "io.panelassistant.android"
+            override fun getPackageManager(): PackageManager = packages
+        }
     }
 
     private fun runRow(directory: File, row: Row) {

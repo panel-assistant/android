@@ -47,7 +47,12 @@ internal object BundledHelperInstaller {
 
     /** Resume only an exact current-build ephemeral candidate; never stages or starts a replacement. */
     @Synchronized
-    fun resumeRetainedCurrent(context: Context): Boolean = resumeRetainedCurrentOutcome(context) == true
+    fun resumeRetainedCurrent(context: Context): Boolean = resumeRetainedCurrentOutcome(context) { identity ->
+        Su.runSingleAttempt(
+            bundledFreshHelperResumeCommand(context, identity),
+            LEGACY_TAKEOVER_TIMEOUT_MS,
+        )
+    } == true
 
     /** Why the last [ensureCurrent] refused or failed, for the caller's log line; null when it had no reason. */
     @Volatile
@@ -136,9 +141,7 @@ internal object BundledHelperInstaller {
         val asset = helperAssetName(Build.SUPPORTED_ABIS.asIterable())
             ?: return because(Result.SKIPPED, "no_bundled_helper_for_abi")
         // A journal the deleted installers left before this APK arrived can no longer stop its helper.
-        val appInstalledAt = runCatching {
-            context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime / 1000
-        }.getOrDefault(0L).coerceAtLeast(0L)
+        val appInstalledAt = appInstalledAtEpochSeconds(context)
         val staged = runCatching { File.createTempFile("hapaneld-helper-", ".bin", context.cacheDir) }
             .getOrElse { return because(Result.FAILED, "stage_file_unavailable") }
         return try {
@@ -284,7 +287,10 @@ internal object BundledHelperInstaller {
         return false
     }
 
-    private fun resumeRetainedCurrentOutcome(context: Context): Boolean? {
+    private fun resumeRetainedCurrentOutcome(
+        context: Context,
+        resumeFresh: ((GuardDbMaintenanceProtocol.SelfIdentity) -> Boolean)? = null,
+    ): Boolean? {
         val stagedBuildId = BuildConfig.HELPER_BUILD_ID
             .takeIf(GuardDbMaintenanceProtocol::validSha256) ?: return false
         val statusProbe = GuardDbMaintenance.client.statusProbe()
@@ -296,10 +302,10 @@ internal object BundledHelperInstaller {
         } else {
             null
         }
-        return resumeBundledLegacyHelper(
-            statusProbe, retainedLegacy, stagedBuildId,
+        return resumeBundledHelper(
+            statusProbe, retainedLegacy, stagedBuildId, resumeFresh = resumeFresh,
             bundledIdentity = {
-                val asset = helperAssetName(Build.SUPPORTED_ABIS.asIterable()) ?: return@resumeBundledLegacyHelper null
+                val asset = helperAssetName(Build.SUPPORTED_ABIS.asIterable()) ?: return@resumeBundledHelper null
                 runCatching {
                     val bytes = context.assets.open(asset).use { it.readBytes() }
                     GuardDbMaintenanceProtocol.SelfIdentity(
@@ -431,15 +437,41 @@ internal fun bundledLegacyRecoveryAllowed(
     GuardDbMaintenanceClient.StatusProbe.Unsupported,
 ) && record != null
 
-/** Recover finalized replacement even if its app died before rebinding the legacy boot record. */
-internal fun resumeBundledLegacyHelper(
+internal fun appInstalledAtEpochSeconds(context: Context): Long = runCatching {
+    context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime / 1000
+}.getOrDefault(0L).coerceAtLeast(0L)
+
+internal fun bundledFreshHelperResumeCommand(
+    context: Context,
+    identity: GuardDbMaintenanceProtocol.SelfIdentity,
+    filesystemRoot: String = "",
+    polls: Int = LEGACY_TAKEOVER_POLLS,
+): String = bundledFreshHelperInstallCommand(
+    expectedSha256 = identity.sha256,
+    stagedBuildId = identity.buildId,
+    filesystemRoot = filesystemRoot,
+    polls = polls,
+    appInstalledAtEpochSeconds = appInstalledAtEpochSeconds(context),
+    resumeOnly = true,
+)
+
+/** Guard INTENT may also outlive a fresh direct install, which has no legacy boot record. */
+internal fun resumeBundledHelper(
     status: GuardDbMaintenanceClient.StatusProbe,
     record: BundledLegacyTakeoverRecord?,
     currentBuildId: String,
     bundledIdentity: () -> GuardDbMaintenanceProtocol.SelfIdentity?,
     rebind: (BundledLegacyTakeoverRecord, GuardDbMaintenanceProtocol.SelfIdentity) -> Boolean,
     resume: (BundledLegacyTakeoverRecord) -> Boolean,
+    resumeFresh: ((GuardDbMaintenanceProtocol.SelfIdentity) -> Boolean)? = null,
 ): Boolean? {
+    if (record == null && status == GuardDbMaintenanceClient.StatusProbe.Unreachable &&
+        resumeFresh != null && (GuardDbProcessAdmission.current() as? GuardDbSentinelLoad.Valid)
+            ?.sentinel?.state == GuardDbSentinelState.INTENT
+    ) {
+        val identity = bundledIdentity()?.takeIf { it.buildId == currentBuildId } ?: return false
+        return resumeFresh(identity)
+    }
     if (!bundledLegacyRecoveryAllowed(status, record)) return null
     var recovery = requireNotNull(record)
     if (recovery.stagedBuildId != currentBuildId) {
