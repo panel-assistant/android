@@ -134,10 +134,12 @@ class ExCtlHumanPresenceTest {
         val client = ExCtlHumanPresenceClient(
             reader = ExCtlHumanPresenceReader(node),
             pollIntervalMs = 20L,
-            onValue = { v ->
-                values.add(v)
-                if (values.size == 1) firstSeen.countDown()
-                if (values.size == 2) secondSeen.countDown()
+            onSample = { v, _ ->
+                if (values.lastOrNull() != v) {
+                    values.add(v)
+                    if (values.size == 1) firstSeen.countDown()
+                    if (values.size == 2) secondSeen.countDown()
+                }
             },
             onUnavailable = { unavailableSeen.countDown() },
         )
@@ -169,7 +171,7 @@ class ExCtlHumanPresenceTest {
         val client = ExCtlHumanPresenceClient(
             reader = ExCtlHumanPresenceReader(node),
             pollIntervalMs = 60_000L,
-            onValue = { v ->
+            onSample = { v, _ ->
                 values.add(v)
                 threads.add(Thread.currentThread().name)
                 firstSeen.countDown()

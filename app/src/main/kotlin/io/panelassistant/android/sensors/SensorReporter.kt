@@ -772,7 +772,7 @@ class SensorReporter internal constructor(
         }
         exCtlHumanWatchdog = watchdog
         handler.postDelayed(watchdog, 100L)
-        val onReadCompleted: (Float, Boolean, Long) -> Unit = { raw, deliverValue, startedAt ->
+        val onSample: (Float, Long) -> Unit = { raw, startedAt ->
             handler.post {
                 if (!run.isOpen() || activeRun !== run) return@post
                 val now = SystemClock.elapsedRealtime()
@@ -782,7 +782,7 @@ class SensorReporter internal constructor(
                     deliverUnavailable(run)
                 } else {
                     lease.markFresh(now)
-                    if (deliverValue) handleProximity(admitted, run)
+                    handleProximity(admitted, run)
                 }
             }
         }
@@ -796,17 +796,15 @@ class SensorReporter internal constructor(
         val client = if (exCtlHumanExecutorFactory != null) {
             ExCtlHumanPresenceClient(
                 reader = exCtlHumanReader,
-                onValue = {},
+                onSample = onSample,
                 onUnavailable = onUnavailable,
-                onReadCompleted = onReadCompleted,
                 executorFactory = exCtlHumanExecutorFactory,
             )
         } else {
             ExCtlHumanPresenceClient(
                 reader = exCtlHumanReader,
-                onValue = {},
+                onSample = onSample,
                 onUnavailable = onUnavailable,
-                onReadCompleted = onReadCompleted,
             )
         }
         exCtlHumanClient = client

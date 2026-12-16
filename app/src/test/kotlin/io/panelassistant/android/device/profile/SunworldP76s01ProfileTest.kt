@@ -445,21 +445,19 @@ class SunworldP76s01ProfileTest {
                 assertEquals(false, delivered.lastOrNull())
 
                 // Start calibration while /sys/ex_ctl/human stays steady at "1\n\0":
-                // ordinary pollOnce suppresses steady value, so start must queue a fresh read off-handler.
+                // start queues an immediate off-handler read so availability recovers without waiting for a change.
                 assertTrue("calibration start must succeed", reporter.startProximityCalibration())
                 SystemClock.advanceSensorTest(0L)
                 val sessionId = JSONObject(reporter.proximityJson()).getString("sessionId")
                 assertTrue(reporter.proximityCalibrationHeartbeat(sessionId))
                 assertTrue(reporter.proximityCalibrationVisible())
                 assertEquals("source_unavailable", JSONObject(reporter.proximityJson()).getString("health"))
-                runPoll()
-                assertEquals("steady pollOnce still suppresses unchanged sample", "source_unavailable", JSONObject(reporter.proximityJson()).getString("health"))
                 assertTrue("start must have queued an off-handler fresh read", immediateTasks.isNotEmpty())
                 runFreshReads()
                 assertEquals("fresh read on start must recover health on steady EX_CTL", "healthy", JSONObject(reporter.proximityJson()).getString("health"))
 
                 // Begin, cancel, then Retry while still steady at "1\n\0":
-                // retry must also queue an off-handler fresh read and recover health.
+                // retry also queues an immediate off-handler read and recovers health.
                 assertTrue(reporter.proximityCalibrationHeartbeat(sessionId))
                 assertTrue(reporter.proximityCalibrationVisible())
                 assertTrue("begin must succeed once steady EX_CTL proved live", reporter.proximityCalibrationAction("begin"))
@@ -469,8 +467,6 @@ class SunworldP76s01ProfileTest {
                 assertTrue("retry must be accepted", reporter.proximityCalibrationAction("retry"))
                 SystemClock.advanceSensorTest(0L)
                 assertEquals("retry clears health before fresh read runs", "source_unavailable", JSONObject(reporter.proximityJson()).getString("health"))
-                runPoll()
-                assertEquals("steady pollOnce still suppresses unchanged sample after retry", "source_unavailable", JSONObject(reporter.proximityJson()).getString("health"))
                 assertTrue("retry must have queued an off-handler fresh read", immediateTasks.isNotEmpty())
                 runFreshReads()
                 assertEquals("fresh read on retry must recover health on steady EX_CTL", "healthy", JSONObject(reporter.proximityJson()).getString("health"))
@@ -487,6 +483,12 @@ class SunworldP76s01ProfileTest {
                 SystemClock.advanceSensorTest(2_100L)
                 assertEquals("blocked I/O after near sample must expire readiness within lease", "source_unavailable", JSONObject(reporter.proximityJson()).getString("health"))
                 assertEquals("expired lease must clear delivered presence", null, delivered.lastOrNull())
+
+                // Recovery after the stalled read: the very next timely, unchanged near ("0\n\0") poll
+                // must NOT be dropped by deduplication — health and near=true must both recover immediately.
+                runPoll()
+                assertEquals("timely unchanged near sample after stall must recover health", "healthy", JSONObject(reporter.proximityJson()).getString("health"))
+                assertEquals("timely unchanged near sample after stall must recover near=true", true, delivered.lastOrNull())
             } finally {
                 reporter.stop().get()
             }

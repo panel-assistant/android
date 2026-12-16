@@ -130,15 +130,12 @@ internal class ExCtlHumanPresenceLease(private val leaseMs: Long = DEFAULT_LEASE
 internal fun exCtlReadWithinDeadline(raw: Float?, startedAt: Long, deliveredAt: Long): Float? =
     raw.takeIf { startedAt >= 0L && deliveredAt >= startedAt && deliveredAt - startedAt <= 500L }
 
-/** Polls `/sys/ex_ctl/human` off the sensor handler thread and delivers samples, heartbeats, and faults. */
+/** Stateless poller for `/sys/ex_ctl/human`; delivers every read off-handler so the handler is the sole state owner. */
 internal class ExCtlHumanPresenceClient(
     private val reader: ExCtlHumanPresenceReader,
     private val pollIntervalMs: Long = DEFAULT_POLL_INTERVAL_MS,
-    private val onValue: (Float) -> Unit,
+    private val onSample: (raw: Float, startedAt: Long) -> Unit,
     private val onUnavailable: () -> Unit = {},
-    private val onReadCompleted: (raw: Float, deliverValue: Boolean, startedAt: Long) -> Unit = { raw, deliver, _ ->
-        if (deliver) onValue(raw)
-    },
     private val clock: () -> Long = { SystemClock.elapsedRealtime() },
     private val executorFactory: () -> ScheduledExecutorService = {
         Executors.newSingleThreadScheduledExecutor { task ->
@@ -148,7 +145,6 @@ internal class ExCtlHumanPresenceClient(
 ) {
     @Volatile private var stopped = false
     private var executor: ScheduledExecutorService? = null
-    private var lastDelivered: Float? = null
 
     @Synchronized
     fun start() {
@@ -156,14 +152,14 @@ internal class ExCtlHumanPresenceClient(
         stopped = false
         val exec = executorFactory()
         executor = exec
-        exec.scheduleWithFixedDelay({ pollOnce(forceDeliver = false) }, 0L, pollIntervalMs, TimeUnit.MILLISECONDS)
+        exec.scheduleWithFixedDelay(::pollOnce, 0L, pollIntervalMs, TimeUnit.MILLISECONDS)
     }
 
-    /** Triggers an immediate off-handler read that delivers even a steady value (for calibration start/retry). */
+    /** Triggers an immediate off-handler read (used by calibration start/retry so setup does not wait a full poll period). */
     fun requestFreshRead() {
         val exec = synchronized(this) { executor } ?: return
         if (stopped || exec.isShutdown) return
-        runCatching { exec.execute { pollOnce(forceDeliver = true) } }
+        runCatching { exec.execute(::pollOnce) }
     }
 
     @Synchronized
@@ -171,22 +167,14 @@ internal class ExCtlHumanPresenceClient(
         stopped = true
         executor?.shutdownNow()
         executor = null
-        lastDelivered = null
     }
 
-    private fun pollOnce(forceDeliver: Boolean) {
+    private fun pollOnce() {
         if (stopped) return
         val startedAt = clock()
         val value = runCatching { reader.read() }.getOrNull()
         if (stopped) return
-        if (value == null) {
-            lastDelivered = null
-            onUnavailable()
-            return
-        }
-        val deliver = forceDeliver || lastDelivered != value
-        if (deliver) lastDelivered = value
-        onReadCompleted(value, deliver, startedAt)
+        if (value == null) onUnavailable() else onSample(value, startedAt)
     }
 
     companion object {
