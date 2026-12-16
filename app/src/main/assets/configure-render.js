@@ -484,8 +484,8 @@
       var behaviourCardIndex = desiredCards.findIndex(function (card) {
         return card.getAttribute("data-config-group") === "Behaviour";
       });
-      var presenceCardIndex = autoSleepCardIndex >= 0 ? autoSleepCardIndex + 1 : behaviourCardIndex + 1;
-      desiredCards.splice(presenceCardIndex < 0 ? desiredCards.length : presenceCardIndex, 0, proximityCard);
+      var anchorIndex = autoSleepCardIndex >= 0 ? autoSleepCardIndex : behaviourCardIndex;
+      desiredCards.splice(anchorIndex < 0 ? desiredCards.length : anchorIndex + 1, 0, proximityCard);
     }
     // Reconcile by card instead of emptying the grid. In particular, an unchanged Auto-sleep card
     // never leaves the rendered tree while Home-dashboard and adaptive-brightness requests finish,

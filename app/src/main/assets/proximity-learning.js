@@ -35,6 +35,7 @@
   function placeCard() {
     var after = cardRoot.querySelector('[data-config-group="Auto-sleep"]') ||
       cardRoot.querySelector('[data-config-group="Behaviour"]');
+    if (card.parentNode === cardRoot && (after ? after.nextSibling === card : cardRoot.lastChild === card)) return;
     if (after) cardRoot.insertBefore(card, after.nextSibling);
     else cardRoot.appendChild(card);
   }
