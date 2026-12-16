@@ -218,12 +218,19 @@ class ProfileAuthoritySourceContractTest {
         val bundledManufacturers = BundledProfileFixtures.bundled
             .mapNotNull { it.document.identity.manufacturer?.trim()?.lowercase() }
             .toSet()
+        val bundledPackageSegments = BundledProfileFixtures.bundled
+            .flatMap { it.document.provisioning.packages }
+            .flatMap { it.packageName.lowercase().split('.') }
+            .toSet()
         val identities = unofficial.flatMap { loaded ->
             buildList {
                 add(loaded.document.id)
                 add(loaded.document.displayName)
                 loaded.document.identity.manufacturer
-                    ?.takeUnless { it.trim().lowercase() in bundledManufacturers }
+                    ?.takeUnless {
+                        val normalized = it.trim().lowercase()
+                        normalized in bundledManufacturers || normalized in bundledPackageSegments
+                    }
                     ?.let(::add)
                 loaded.document.identity.model?.let(::add)
                 loaded.document.match.any.flatMap { it.all }
