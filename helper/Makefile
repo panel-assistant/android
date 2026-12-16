@@ -96,7 +96,12 @@ shard_field = $(word $(2),$(subst :, ,$(subst ::,: :,$(1)):))
 shard_name = replacement-$(subst :,-,$(patsubst %:,%,$(1)))
 REPLACEMENT_RUNS := $(foreach s,$(REPLACEMENT_SHARDS),run-$(call shard_name,$(s)))
 
-UNIT_RUNS := $(foreach s,$(REPLACEMENT_LONG_SHARDS),run-$(call shard_name,$(s))) run-adb-recovery run-uninstall-supervisor \
+CORPUS_TARGETS := parser recovery cdprelay
+CORPUS_OUT := $(abspath $(BUILD)/corpus-replay)
+CORPUS_RUNS := $(addprefix run-corpus-,$(CORPUS_TARGETS))
+CORPUS_BINARIES := $(patsubst %,$(CORPUS_OUT)/%/fuzz_smoke,$(CORPUS_TARGETS))
+
+UNIT_RUNS := $(foreach s,$(REPLACEMENT_LONG_SHARDS),run-$(call shard_name,$(s))) $(CORPUS_RUNS) run-adb-recovery run-uninstall-supervisor \
 	run-adb-recovery-retirement $(foreach s,$(REPLACEMENT_SHORT_SHARDS),run-$(call shard_name,$(s))) \
 	run-unit run-lifecycle-reap run-adb-exec run-wifi-exec run-zigbee-role-exec run-actuator-exec \
 	run-logcat-boundary run-bounded-exec run-gfxinfo-exec run-socket-framing run-guard-maintenance-boundary \
@@ -113,17 +118,10 @@ test:
 	$(MAKE) --no-print-directory -k -j$(TEST_JOBS) --output-sync=target test-units || status=$$?; \
 	echo "helper unit tests: $$(( $$(date +%s) - started )) s, exit $$status"; exit $$status
 
-# With FUZZ_SECONDS > 0 the robustness runs (run-fuzz-*, below) join both phases: their drivers build
-# in test-binaries, and the runs come first in test-units because make starts prerequisites in order.
-# FUZZ_SECS is FUZZ_SECONDS as a plain decimal, so 00, 035 or +5 cannot reach libFuzzer unnormalized
-# (it reads -max_total_time=0 as no limit); anything that is not a whole number stops make.
-FUZZ_SECS = $(or $(shell expr '$(or $(FUZZ_SECONDS),0)' + 0 2>/dev/null | grep -Ex '[0-9]+'),$(error FUZZ_SECONDS must be a whole number of seconds, got '$(FUZZ_SECONDS)'))
-FUZZ_RUNS = $(if $(filter-out 0,$(FUZZ_SECS)),run-fuzz-parser run-fuzz-others)
-test-binaries: $(if $(FUZZ_RUNS),fuzz-binaries)
-test-units: $(FUZZ_RUNS) replacement-shard-check $(UNIT_RUNS)
+test-units: replacement-shard-check $(UNIT_RUNS)
 
 # A binary test: a fresh fixture root, then the binary.
-UNIT_BINARY_RUNS := $(filter-out $(REPLACEMENT_RUNS) run-pa-allowlist run-shared-cc run-adb-recovery run-adb-recovery-retirement run-replacement-lease run-replacement-identity run-version run-cdprelay-resource-test,$(UNIT_RUNS))
+UNIT_BINARY_RUNS := $(filter-out $(REPLACEMENT_RUNS) $(CORPUS_RUNS) run-pa-allowlist run-shared-cc run-adb-recovery run-adb-recovery-retirement run-replacement-lease run-replacement-identity run-version run-cdprelay-resource-test,$(UNIT_RUNS))
 $(TEST_BINS) $(patsubst run-%,$(BUILD)/%,$(UNIT_BINARY_RUNS)): $(VERIFIER_JAR)
 $(UNIT_BINARY_RUNS): run-%: $(BUILD)/%
 	@$(call fresh_root,$*)
@@ -172,7 +170,7 @@ $(foreach s,$(REPLACEMENT_SHARDS),$(eval $(call replacement_shard,$(s))))
 # Everything the runs need, built before any test starts so compiling never competes with a test's
 # deadlines. The Python drivers compile their few per-run sources at nice 10 for the same reason.
 .PHONY: test-binaries
-test-binaries: $(patsubst run-%,$(BUILD)/%,$(UNIT_BINARY_RUNS)) $(BUILD)/adb-recovery $(BUILD)/adb-recovery-retirement \
+test-binaries: $(patsubst run-%,$(BUILD)/%,$(UNIT_BINARY_RUNS)) $(CORPUS_BINARIES) $(BUILD)/adb-recovery $(BUILD)/adb-recovery-retirement \
 	$(BUILD)/replacement-lease-old $(BUILD)/replacement-lease-new $(BUILD)/hapaneld-helper-old \
 	$(BUILD)/hapaneld-helper-new $(BUILD)/cdprelay-resource-test $(BUILD)/cdprelay-test $(BUILD)/adb-recovery-replacement $(BUILD)/pa-allowlist-json \
 	$(REPLACEMENT_OBJS)
@@ -301,30 +299,16 @@ contract:
 fuzz:
 	./fuzz/run.sh
 
-# Robustness tests inside `make test`, off unless FUZZ_SECONDS > 0 (CI sets it). The fuzz drivers build
-# in the test-binaries phase; two run slots then work beside the unit tests: the parser target gets the
-# whole budget, the other slot replays the deterministic parser corpus and then spends the budget on the
-# recovery parser (two thirds) and the CDP relay (one third). Every target fails on a sanitizer fault or
-# a rule check (fuzz/oracles.c). FUZZ_OUT keeps each target's evolved corpus between runs.
-FUZZ_SECONDS ?= 0
-FUZZ_OUT ?= $(abspath fuzz/build)
-FUZZ_FLAGS ?=
-fuzz_env = HAPANELD_FUZZ_OUT='$(FUZZ_OUT)$(2)' HAPANELD_FUZZ_PHASE=$(1)
-.PHONY: fuzz-binaries fuzz-build-smoke fuzz-build-parser fuzz-build-recovery fuzz-build-cdprelay run-fuzz-parser run-fuzz-others
-fuzz-binaries: fuzz-build-smoke fuzz-build-parser fuzz-build-recovery fuzz-build-cdprelay
-# The deterministic replay keeps its own output root: both parser drivers write record seeds at start.
-fuzz-build-smoke:
-	$(call fuzz_env,build,/smoke) ./fuzz/run.sh --target parser 0 >/dev/null
-fuzz-build-parser fuzz-build-recovery fuzz-build-cdprelay: fuzz-build-%:
-	$(call fuzz_env,build) ./fuzz/run.sh --target $* --libfuzzer >/dev/null
-run-fuzz-parser:
-	nice -n 10 env $(call fuzz_env,run) ./fuzz/run.sh --target parser --libfuzzer $(FUZZ_SECS) $(FUZZ_FLAGS)
-run-fuzz-others:
-	nice -n 10 env $(call fuzz_env,run,/smoke) ./fuzz/run.sh --target parser 0
-	nice -n 10 env $(call fuzz_env,run) ./fuzz/run.sh --target recovery --libfuzzer $(call fuzz_share,2) $(FUZZ_FLAGS)
-	nice -n 10 env $(call fuzz_env,run) ./fuzz/run.sh --target cdprelay --libfuzzer $(call fuzz_share,1) $(FUZZ_FLAGS)
-# $(1) thirds of the budget, at least one second: a share rounded down to 0 would be unbounded.
-fuzz_share = $$(( $(FUZZ_SECS) * $(1) / 3 > 0 ? $(FUZZ_SECS) * $(1) / 3 : 1 ))
+# Deterministic sanitizer corpus replay as an ordinary unit test inside `make test`: compiles each
+# target's smoke driver with ASan+UBSan in test-binaries and replays its generated seed corpus with
+# rule checks (fuzz/oracles.c) in test-units — zero random iterations, no libFuzzer. Coverage-guided
+# libFuzzer runs only in the private runner's scheduled campaign (or locally via ./fuzz/run.sh --libfuzzer).
+CORPUS_DEPS := $(CORE_SRCS) $(wildcard $(SRC_DIR)/*.h) $(SRC_DIR)/commands.def $(STUB) cdprelay.c \
+	fuzz/run.sh fuzz/sandbox.c fuzz/oracles.c fuzz/seeds.py fuzz/target_seeds.py $(wildcard fuzz/fuzz_*.c) $(VERIFIER_JAR)
+$(CORPUS_OUT)/%/fuzz_smoke: $(CORPUS_DEPS) | $(BUILD)
+	MAKEFLAGS= HAPANELD_FUZZ_OUT='$(CORPUS_OUT)' HAPANELD_FUZZ_PHASE=build ./fuzz/run.sh --target $* 0 >/dev/null
+$(CORPUS_RUNS): run-corpus-%: $(CORPUS_OUT)/%/fuzz_smoke
+	nice -n 10 env MAKEFLAGS= HAPANELD_FUZZ_OUT='$(CORPUS_OUT)' HAPANELD_FUZZ_PHASE=run ./fuzz/run.sh --target $* 0
 
 # Used by fuzz/run.sh to reuse the one source list.
 print-core:

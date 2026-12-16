@@ -500,18 +500,15 @@ jobs:
 
   # Pull requests run the helper suites when they change the helper, workflows or app commands.
   # Pushes and dispatches always run them; an unreadable change list runs them rather than guessing.
-  # The robustness fuzzing exercises only helper/, so it runs when a pull request or push changes
-  # helper/ or this workflow, and on every manual run; the nightly campaign fuzzes far longer.
   changes:
     name: Changed paths
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       host: ${{ steps.diff.outputs.host }}
-      fuzz: ${{ steps.diff.outputs.fuzz }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        if: github.event_name == 'pull_request'
         with:
           persist-credentials: false
           fetch-depth: 2
@@ -519,40 +516,24 @@ jobs:
       - id: diff
         env:
           EVENT: ${{ github.event_name }}
-          BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
           host=true
-          fuzz=true
-          fuzz_pattern='^(helper/|\.github/workflows/ci\.yml$)'
           if [ "$EVENT" = pull_request ]; then
             if [ "$(git rev-list --parents -n 1 HEAD | wc -w)" -eq 3 ] && changed="$(git diff --no-renames --name-only HEAD^1 HEAD)"; then
               pattern='^(helper/|\.github/workflows/|app/src/main/kotlin/)'
               grep -Eq "$pattern" <<<"$changed" || host=false
-              grep -Eq "$fuzz_pattern" <<<"$changed" || fuzz=false
             else
               echo "::warning::the pull request's changed files could not be listed; running every suite"
             fi
-          elif [ "$EVENT" = push ]; then
-            # Everything the push brought, not only its last commit. A new branch or a rewritten
-            # history has no usable before commit, so it fuzzes.
-            if [[ "$BEFORE" =~ ^[0-9a-f]{40}$ && "$BEFORE" != 0000000000000000000000000000000000000000 ]] &&
-               git fetch --no-tags --depth=1 origin "$BEFORE" 2>/dev/null &&
-               changed="$(git diff --no-renames --name-only "$BEFORE" HEAD)"; then
-              grep -Eq "$fuzz_pattern" <<<"$changed" || fuzz=false
-            else
-              echo "::notice::the push's changed files could not be listed; fuzzing the helper"
-            fi
           fi
-          echo "Helper suites needed: $host; helper fuzzing needed: $fuzz" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Helper suites needed: $host" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "host=$host" >> "$GITHUB_OUTPUT"
-          echo "fuzz=$fuzz" >> "$GITHUB_OUTPUT"
 
   # The root helper (helper/src/) is C, never touched by the Gradle build. This job is the only place
-  # it's compiler-checked and unit-tested — host-native (gcc), so it's fast and needs no NDK. The unit
-  # tests also run the robustness tests (helper/fuzz): the deterministic parser corpus plus a bounded
-  # coverage-guided run of the command parser, the recovery endpoint parser and the CDP relay, each
-  # with sanitizers and rule checks, beside the unit targets. The evolved corpus is cached between runs.
+  # it's compiler-checked and unit-tested — host-native (gcc), so it's fast and needs no NDK. `make test`
+  # includes deterministic sanitizer corpus replay with rule checks (helper/fuzz); coverage-guided
+  # libFuzzer campaigns run only on the private runner's scheduled job when helper/ changes.
   helper:
     name: Helper units
     needs: changes
@@ -584,37 +565,12 @@ jobs:
       # The helper takes its transaction lock under a root-owned parent and checks the
       # directory is owned by the calling user, which holds on a panel because the
       # daemon is root. Hosted runners are unprivileged, so the suite runs as root.
-      # Each run restores the newest corpus and saves its own, so coverage accumulates across runs.
-      - name: Restore robustness corpus
-        if: needs.changes.outputs.fuzz == 'true'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: helper/fuzz/build/*/corpus
-          key: helper-fuzz-corpus-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: helper-fuzz-corpus-
-
-      # The helper takes its transaction lock under a root-owned parent and checks the
-      # directory is owned by the calling user, which holds on a panel because the
-      # daemon is root. Hosted runners are unprivileged, so the suite runs as root.
       - name: Unit tests
-        env:
-          FUZZ_SECONDS: ${{ needs.changes.outputs.fuzz == 'true' && (vars.HELPER_FUZZ_SECONDS || '35') || '0' }}
-          RUN_NUMBER: ${{ github.run_number }}
         run: |
           trap 'sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE" || true' EXIT
-          # Coverage-guided runs need clang with libFuzzer; fail here rather than mid-suite.
-          printf 'int LLVMFuzzerTestOneInput(const char *d, unsigned long n) { (void)d; (void)n; return 0; }\n' > "$RUNNER_TEMP/probe.c"
-          clang-18 -fsanitize=fuzzer "$RUNNER_TEMP/probe.c" -o "$RUNNER_TEMP/probe"
-          # Below four CPUs the two fuzz slots starve the recovery tests' real deadlines, so a smaller
-          # machine (the private CI has two) runs units only; its nightly campaign fuzzes instead.
-          if [ "$(nproc)" -lt 4 ]; then
-            echo "::notice::$(nproc) CPUs: robustness fuzzing skipped in this step"
-            FUZZ_SECONDS=0
-          fi
-          # A new seed each run explores new paths; the run number reproduces it.
           suite=(env ANDROID_SDK_ROOT="$ANDROID_HOME" JAVA_HOME="$JAVA_HOME"
                  PATH="$JAVA_HOME/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-                 make -C helper test FUZZ_SECONDS="$FUZZ_SECONDS" CLANG=clang-18 FUZZ_FLAGS="-seed=$RUN_NUMBER")
+                 make -C helper test)
           # The recovery daemon starts only when init sits at the cgroup root, as on a panel; a
           # systemd runner keeps init in /init.scope, so run the suite in its own PID and cgroup namespace.
           # Containers (the private CI) already put init at the root and may refuse new namespaces.
@@ -623,22 +579,6 @@ jobs:
           else
             sudo "${suite[@]}"
           fi
-
-      - name: Save robustness corpus
-        if: always() && needs.changes.outputs.fuzz == 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: helper/fuzz/build/*/corpus
-          key: helper-fuzz-corpus-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-
-      # A crash or rule-check input reproduces with helper/fuzz/run.sh --target <t> --replay <file>.
-      - name: Upload robustness failure inputs
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: helper-fuzz-artifacts
-          path: helper/fuzz/build/*/artifacts
-          if-no-files-found: ignore
 
       - name: App↔daemon contract cross-check
         run: helper/test/contract-check.sh
