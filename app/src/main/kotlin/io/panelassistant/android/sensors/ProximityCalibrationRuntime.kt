@@ -641,14 +641,18 @@ internal class ProximityCalibrationRuntime(
             else -> state.level.takeIf { near != null }?.let { if (near == false) 0 else it }
         }
         val saturated = scalarActive && scalar.sensorHealth == ProximitySensorHealth.SATURATED
-        // Route scalar wake eligibility through ONE pending 400 ms decision (Tier A manual and
-        // Tier B pre-touch auto alike) so an ACTION_DOWN landing within 400 ms always suppresses it.
+        // Dedicated scalar tiers (sysfs, I2C, ToF) have ONE wake authority: ScalarProximityProcessor's
+        // pending 400 ms touch-guarded wave state machine. Never fall through to immediate legacy engine
+        // gestures (e.g. from restored legacy sysfs models or touch-learner state) before release/touch.
         // Binary tiers keep their existing edge contract intact.
-        val scalarOwnsWave = scalarActive && scalarProcessor.effectiveWaveTriggerDelta() != null &&
-            (scalarPreTouchAuthoritative || (wizard != null && state.waveSupported))
+        val dedicatedScalarTier = acquisitionTier == ProximityAcquisitionTier.SYSFS_ST_PSENSOR ||
+            acquisitionTier == ProximityAcquisitionTier.I2C_STK_RO ||
+            acquisitionTier == ProximityAcquisitionTier.TOF_VI530X
+        val scalarWaveAllowed = scalarPreTouchAuthoritative || (wizard != null && state.waveSupported)
         val gesture = when {
             saturated -> false
-            scalarOwnsWave -> scalar.wave
+            dedicatedScalarTier -> scalarActive && scalarWaveAllowed && scalar.wave
+            scalarActive && scalarProcessor.effectiveWaveTriggerDelta() != null && scalarWaveAllowed -> scalar.wave
             else -> state.gesture && sourceProven && !saving && !(scalarActive && scalarProcessor.isTouchGuarded(now))
         }
         if (gesture) gestureToken++

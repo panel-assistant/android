@@ -795,6 +795,122 @@ class FleetScalarProximityTest {
         }
     }
 
+    @Test
+    fun restoredLegacySysfsCalibrationNeverEmitsImmediateEngineGestureBeforeReleaseOrTouch() {
+        var now = 1_000L
+        val legacyV1 = ProximityCalibrationEngine.Calibration(
+            version = 1,
+            mode = ProximityCalibrationEngine.Mode.RANGED,
+            clearRaw = 100f,
+            nearRaw = 600f,
+            presenceSupported = true,
+            wave = null,
+        )
+        val key = ProximityCalibrationRuntime.calibrationKey("nspanel-pro", StkRawProximityReader.SOURCE_IDENTITY)
+        val row = EntityCatalogStore.ProximityModelRow(
+            key,
+            ProximityCalibrationRuntime.LEGACY_STORAGE_VERSION,
+            "explicit-calibration-v1",
+            ProximityCalibrationRuntime.encode(legacyV1),
+            true,
+            1_000L,
+        )
+        val store = object : ProximityModelStore {
+            override fun readProximityModel(fingerprint: String) = row.takeIf { it.fingerprint == fingerprint }
+            override fun insertProximityModelIfAbsent(model: EntityCatalogStore.ProximityModelRow) = false
+            override fun replaceProximityModel(model: EntityCatalogStore.ProximityModelRow, replacing: List<String>, now: Long) = Unit
+            override fun writeProximityBatch(
+                model: EntityCatalogStore.ProximityModelRow,
+                rollups: List<EntityCatalogStore.ProximityRollupRow>,
+                episodes: List<EntityCatalogStore.ProximityEpisodeRow>,
+                now: Long,
+            ) = Unit
+            override fun clearProximityLearning(fingerprint: String) = Unit
+            override fun close() = Unit
+        }
+
+        // 1. Restored legacy v1 sysfs calibration: excursion 2000..2260 ms followed by ACTION_DOWN at 2460 ms
+        // must NEVER emit at 2250 ms (before release) or after 2460 ms (suppressed by touch within 400 ms).
+        val legacyRuntime = ProximityCalibrationRuntime(
+            sourceIdentity = StkRawProximityReader.SOURCE_IDENTITY,
+            profileId = "nspanel-pro",
+            profileBaseline = null,
+            store = store,
+            elapsed = { now },
+            wall = { now },
+            observedSourceMode = ProximityCalibrationEngine.Mode.RANGED,
+            presenceMode = { PresenceMode.AUTOMATIC },
+            touchStore = ProximityTouchStore.NONE,
+            acquisitionTier = ProximityAcquisitionTier.SYSFS_ST_PSENSOR,
+            sensorAddress = "0x46",
+        )
+        legacyRuntime.observe(100f, now, sparseReporting = false)
+        now = 2_000L
+        assertFalse(legacyRuntime.observe(550f, now, sparseReporting = false).deliberateGesture)
+        now = 2_250L
+        assertFalse("Must not emit legacy engine gesture before release at 2250 ms",
+            legacyRuntime.observe(550f, now, sparseReporting = false).deliberateGesture)
+        now = 2_260L
+        assertFalse("Must not emit immediately on release at 2260 ms",
+            legacyRuntime.observe(100f, now, sparseReporting = false).deliberateGesture)
+        now = 2_460L
+        legacyRuntime.touch(now, woke = false)
+        now = 2_660L
+        assertFalse("Must stay suppressed after ACTION_DOWN within 400 ms",
+            legacyRuntime.tick(now).deliberateGesture)
+
+        // Control: same restored legacy v1 sysfs model with NO touch emits 400 ms after release.
+        now = 5_000L
+        assertFalse(legacyRuntime.observe(550f, now, sparseReporting = false).deliberateGesture)
+        now = 5_260L
+        assertFalse(legacyRuntime.observe(100f, now, sparseReporting = false).deliberateGesture)
+        now = 5_660L
+        assertTrue("Clean non-touch wave emits 400 ms after release",
+            legacyRuntime.tick(now).deliberateGesture)
+        legacyRuntime.close()
+
+        // 2. Uncalibrated sysfs with only a profileBaseline (wizard == null, N < 10) must NEVER leak
+        // immediate engine gestures before release/touch either.
+        now = 1_000L
+        val profileOnlyRuntime = ProximityCalibrationRuntime(
+            sourceIdentity = StkRawProximityReader.SOURCE_IDENTITY,
+            profileId = "nspanel-pro",
+            profileBaseline = legacyV1,
+            store = object : ProximityModelStore {
+                override fun readProximityModel(fingerprint: String) = null
+                override fun insertProximityModelIfAbsent(model: EntityCatalogStore.ProximityModelRow) = false
+                override fun replaceProximityModel(model: EntityCatalogStore.ProximityModelRow, replacing: List<String>, now: Long) = Unit
+                override fun writeProximityBatch(
+                    model: EntityCatalogStore.ProximityModelRow,
+                    rollups: List<EntityCatalogStore.ProximityRollupRow>,
+                    episodes: List<EntityCatalogStore.ProximityEpisodeRow>,
+                    now: Long,
+                ) = Unit
+                override fun clearProximityLearning(fingerprint: String) = Unit
+                override fun close() = Unit
+            },
+            elapsed = { now },
+            wall = { now },
+            observedSourceMode = ProximityCalibrationEngine.Mode.RANGED,
+            presenceMode = { PresenceMode.AUTOMATIC },
+            touchStore = ProximityTouchStore.NONE,
+            acquisitionTier = ProximityAcquisitionTier.SYSFS_ST_PSENSOR,
+            sensorAddress = "0x46",
+        )
+        profileOnlyRuntime.observe(100f, now, sparseReporting = false)
+        now = 2_000L
+        assertFalse(profileOnlyRuntime.observe(550f, now, sparseReporting = false).deliberateGesture)
+        now = 2_250L
+        assertFalse(profileOnlyRuntime.observe(550f, now, sparseReporting = false).deliberateGesture)
+        now = 2_260L
+        assertFalse(profileOnlyRuntime.observe(100f, now, sparseReporting = false).deliberateGesture)
+        now = 2_460L
+        profileOnlyRuntime.touch(now, woke = false)
+        now = 2_660L
+        assertFalse(profileOnlyRuntime.tick(now).deliberateGesture)
+        profileOnlyRuntime.close()
+    }
+
     private fun mapPreferences(initial: Map<String, String>): SharedPreferences {
         val values = initial.toMutableMap<String, Any>()
         val editor = Proxy.newProxyInstance(
