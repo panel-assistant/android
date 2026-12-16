@@ -251,6 +251,8 @@ class SensorReporter internal constructor(
     private var roomClimateExecutor: ScheduledExecutorService? = null
     private var gpioClient: GpioProximityClient? = null
     private var exCtlHumanClient: ExCtlHumanPresenceClient? = null
+    private var exCtlHumanLease: ExCtlHumanPresenceLease? = null
+    private var exCtlHumanWatchdog: Runnable? = null
     private var keyProximitySubscription: AutoCloseable? = null
     private var vi530xClient: Vi530xProximityClient? = null
     private var proximitySampleCount = 0
@@ -743,30 +745,7 @@ class SensorReporter internal constructor(
                     gpioClient = client
                     client.start()
                 } else if (proximityAcquisition == ProximityAcquisition.EX_CTL_HUMAN) {
-                    val client = if (exCtlHumanExecutorFactory != null) {
-                        ExCtlHumanPresenceClient(
-                            reader = exCtlHumanReader,
-                            onValue = { raw ->
-                                handler.post { if (run.isOpen() && activeRun === run) handleProximity(raw, run) }
-                            },
-                            onUnavailable = {
-                                handler.post { if (run.isOpen() && activeRun === run) deliverUnavailable(run) }
-                            },
-                            executorFactory = exCtlHumanExecutorFactory,
-                        )
-                    } else {
-                        ExCtlHumanPresenceClient(
-                            reader = exCtlHumanReader,
-                            onValue = { raw ->
-                                handler.post { if (run.isOpen() && activeRun === run) handleProximity(raw, run) }
-                            },
-                            onUnavailable = {
-                                handler.post { if (run.isOpen() && activeRun === run) deliverUnavailable(run) }
-                            },
-                        )
-                    }
-                    exCtlHumanClient = client
-                    client.start()
+                    startExCtlHuman(run, handler)
                 }
             }
         ) return
@@ -777,6 +756,61 @@ class SensorReporter internal constructor(
             "sensors started (light=${lightAvailability.label()} proximity=${hasProximity()} " +
                 "temp=$tempUse humidity=$humidityUse)",
         )
+    }
+
+    private fun startExCtlHuman(run: SensorRunCallbacks, handler: Handler) {
+        val lease = ExCtlHumanPresenceLease()
+        exCtlHumanLease = lease
+        // A blocked sysfs read must not retain readiness. This handler watchdog is independent of
+        // both read completion and whether the calibration runtime currently needs gesture ticks.
+        val watchdog = object : Runnable {
+            override fun run() {
+                if (!run.isOpen() || activeRun !== run) return
+                if (lease.expire(SystemClock.elapsedRealtime())) deliverUnavailable(run)
+                handler.postDelayed(this, 100L)
+            }
+        }
+        exCtlHumanWatchdog = watchdog
+        handler.postDelayed(watchdog, 100L)
+        val onReadCompleted: (Float, Boolean, Long) -> Unit = { raw, deliverValue, startedAt ->
+            handler.post {
+                if (!run.isOpen() || activeRun !== run) return@post
+                val now = SystemClock.elapsedRealtime()
+                val admitted = exCtlReadWithinDeadline(raw, startedAt, now)
+                if (admitted == null) {
+                    lease.markUnavailable()
+                    deliverUnavailable(run)
+                } else {
+                    lease.markFresh(now)
+                    if (deliverValue) handleProximity(admitted, run)
+                }
+            }
+        }
+        val onUnavailable: () -> Unit = {
+            handler.post {
+                if (!run.isOpen() || activeRun !== run) return@post
+                lease.markUnavailable()
+                deliverUnavailable(run)
+            }
+        }
+        val client = if (exCtlHumanExecutorFactory != null) {
+            ExCtlHumanPresenceClient(
+                reader = exCtlHumanReader,
+                onValue = {},
+                onUnavailable = onUnavailable,
+                onReadCompleted = onReadCompleted,
+                executorFactory = exCtlHumanExecutorFactory,
+            )
+        } else {
+            ExCtlHumanPresenceClient(
+                reader = exCtlHumanReader,
+                onValue = {},
+                onUnavailable = onUnavailable,
+                onReadCompleted = onReadCompleted,
+            )
+        }
+        exCtlHumanClient = client
+        client.start()
     }
 
     private fun startStkRaw(run: SensorRunCallbacks, handler: Handler) {
@@ -1040,6 +1074,10 @@ class SensorReporter internal constructor(
         humidityActivation = null
         gpioClient?.stop()
         gpioClient = null
+        exCtlHumanWatchdog?.let { sensorHandler?.removeCallbacks(it) }
+        exCtlHumanWatchdog = null
+        exCtlHumanLease?.close()
+        exCtlHumanLease = null
         exCtlHumanClient?.stop()
         exCtlHumanClient = null
         keyProximitySubscription?.close()

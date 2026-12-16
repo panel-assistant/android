@@ -474,8 +474,53 @@ class SunworldP76s01ProfileTest {
                 assertTrue("retry must have queued an off-handler fresh read", immediateTasks.isNotEmpty())
                 runFreshReads()
                 assertEquals("fresh read on retry must recover health on steady EX_CTL", "healthy", JSONObject(reporter.proximityJson()).getString("health"))
+
+                // End calibration and return to operational near ("0\n\0") state.
+                assertTrue(reporter.proximityCalibrationAction("cancel"))
+                exCtlNode.writeBytes(byteArrayOf('0'.code.toByte(), '\n'.code.toByte(), 0))
+                runPoll()
+                assertEquals(true, delivered.lastOrNull())
+                assertEquals("healthy", JSONObject(reporter.proximityJson()).getString("health"))
+
+                // Fault injection after a near sample: no poll completions arrive (stalled sysfs read).
+                // Handler watchdog must expire readiness within 2_000 ms independently of sensor I/O.
+                SystemClock.advanceSensorTest(2_100L)
+                assertEquals("blocked I/O after near sample must expire readiness within lease", "source_unavailable", JSONObject(reporter.proximityJson()).getString("health"))
+                assertEquals("expired lease must clear delivered presence", null, delivered.lastOrNull())
             } finally {
                 reporter.stop().get()
+            }
+
+            // Construction must never synchronously read /sys/ex_ctl/human (even if content is corrupt);
+            // the background poller reports unavailability once started.
+            val corruptNode = File(dir, "corrupt_human").apply {
+                writeBytes("corrupt\u0000".toByteArray(Charsets.US_ASCII))
+            }
+            val corruptPolls = mutableListOf<Runnable>()
+            val corruptExec = object : ScheduledThreadPoolExecutor(1) {
+                override fun scheduleWithFixedDelay(command: Runnable, initialDelay: Long, delay: Long, unit: TimeUnit): ScheduledFuture<*> {
+                    corruptPolls += command
+                    return super.schedule({}, 1L, TimeUnit.HOURS)
+                }
+            }
+            val corruptReporter = SensorReporter(
+                context = ctx,
+                config = newConfig(prefs, ctx.contentResolver),
+                profile = profile,
+                subscribeToTouches = { AutoCloseable {} },
+                proximityModels = { SensorReporterProfileChangeTest.MemoryModels() },
+                profileIds = { BundledProfileFixtures.bundledById.keys },
+                exCtlHumanReader = ExCtlHumanPresenceReader(corruptNode),
+                exCtlHumanExecutorFactory = { corruptExec },
+            ).also { it.prepare() }
+            assertTrue("metadata-only isPresent succeeds without synchronous read", corruptReporter.hasProximity())
+            corruptReporter.start(onLux = {}, onProximity = { _, _, _ -> })
+            try {
+                corruptPolls.toList().forEach { it.run() }
+                SystemClock.advanceSensorTest(100L)
+                assertEquals("source_unavailable", JSONObject(corruptReporter.proximityJson()).getString("health"))
+            } finally {
+                corruptReporter.stop().get()
             }
         } finally {
             SystemClock.endSensorTest()

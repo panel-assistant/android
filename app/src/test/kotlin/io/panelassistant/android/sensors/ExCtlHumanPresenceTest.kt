@@ -77,10 +77,23 @@ class ExCtlHumanPresenceTest {
             assertEquals(1f, reader.read(), 0f)
 
             node.writeBytes("corrupt\u0000".toByteArray(Charsets.US_ASCII))
-            assertFalse("malformed sysfs node must not report present", reader.isPresent())
+            assertTrue("isPresent is metadata-only and must not read synchronously", reader.isPresent())
+            assertThrows(IllegalArgumentException::class.java) { reader.read() }
         } finally {
             dir.deleteRecursively()
         }
+    }
+
+    @Test fun leaseExpiresIndependentlyOfIoAndDeadlineRejectsLateCompletions() {
+        val lease = ExCtlHumanPresenceLease(leaseMs = 2_000L)
+        assertTrue(lease.markFresh(10_000L))
+        assertFalse(lease.expire(11_999L))
+        assertTrue("lease must expire at 2_000 ms without I/O", lease.expire(12_000L))
+        assertFalse("expiry fires once per transition", lease.expire(12_500L))
+
+        assertEquals(0f, exCtlReadWithinDeadline(0f, startedAt = 10_000L, deliveredAt = 10_500L))
+        assertEquals(null, exCtlReadWithinDeadline(0f, startedAt = 10_000L, deliveredAt = 10_501L))
+        assertEquals(null, exCtlReadWithinDeadline(null, startedAt = 10_000L, deliveredAt = 10_100L))
     }
 
     @Test fun acquisitionPolicyAndDriftMarginHandleExCtlHuman() {

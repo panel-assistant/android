@@ -1,5 +1,6 @@
 package io.panelassistant.android.sensors
 
+import android.os.SystemClock
 import io.panelassistant.android.device.profile.ProfileProximityCalibration
 import java.io.File
 import java.io.InputStream
@@ -18,8 +19,9 @@ import java.util.concurrent.TimeUnit
 internal class ExCtlHumanPresenceReader(
     private val valueFile: File = File(DEFAULT_PATH),
 ) {
+    /** Metadata-only presence check so SensorReporter construction never blocks on sysfs I/O. */
     fun isPresent(): Boolean = try {
-        valueFile.isFile && valueFile.canRead() && runCatching { read() }.isSuccess
+        valueFile.isFile && valueFile.canRead()
     } catch (_: Exception) {
         false
     }
@@ -75,12 +77,69 @@ internal class ExCtlHumanPresenceReader(
     }
 }
 
-/** Polls `/sys/ex_ctl/human` off the sensor handler thread and delivers changes and read faults. */
+/**
+ * Handler-side liveness lease for `/sys/ex_ctl/human`. Expires readiness independently of sensor
+ * I/O if a read stalls or faults, bounding availability to [leaseMs] rather than waiting on I/O.
+ */
+internal class ExCtlHumanPresenceLease(private val leaseMs: Long = DEFAULT_LEASE_MS) {
+    private var lastFreshAt: Long? = null
+    private var available = false
+    private var closed = false
+
+    @Synchronized
+    fun markFresh(now: Long): Boolean {
+        if (closed || now < 0L) return false
+        lastFreshAt = now
+        available = true
+        return true
+    }
+
+    @Synchronized
+    fun markUnavailable(): Boolean {
+        if (closed) return false
+        val wasAvailable = available
+        lastFreshAt = null
+        available = false
+        return wasAvailable
+    }
+
+    @Synchronized
+    fun expire(now: Long): Boolean {
+        if (closed || !available) return false
+        if (lastFreshAt?.let { now < it || now - it >= leaseMs } != false) {
+            lastFreshAt = null
+            available = false
+            return true
+        }
+        return false
+    }
+
+    @Synchronized
+    fun close() {
+        closed = true
+        lastFreshAt = null
+        available = false
+    }
+
+    companion object {
+        const val DEFAULT_LEASE_MS = 2_000L
+    }
+}
+
+/** Includes filesystem time and handler delay; a late completion after a stall is never fresh. */
+internal fun exCtlReadWithinDeadline(raw: Float?, startedAt: Long, deliveredAt: Long): Float? =
+    raw.takeIf { startedAt >= 0L && deliveredAt >= startedAt && deliveredAt - startedAt <= 500L }
+
+/** Polls `/sys/ex_ctl/human` off the sensor handler thread and delivers samples, heartbeats, and faults. */
 internal class ExCtlHumanPresenceClient(
     private val reader: ExCtlHumanPresenceReader,
     private val pollIntervalMs: Long = DEFAULT_POLL_INTERVAL_MS,
     private val onValue: (Float) -> Unit,
     private val onUnavailable: () -> Unit = {},
+    private val onReadCompleted: (raw: Float, deliverValue: Boolean, startedAt: Long) -> Unit = { raw, deliver, _ ->
+        if (deliver) onValue(raw)
+    },
+    private val clock: () -> Long = { SystemClock.elapsedRealtime() },
     private val executorFactory: () -> ScheduledExecutorService = {
         Executors.newSingleThreadScheduledExecutor { task ->
             Thread(task, "ha-paneld-ex-ctl-human").apply { isDaemon = true }
@@ -117,6 +176,7 @@ internal class ExCtlHumanPresenceClient(
 
     private fun pollOnce(forceDeliver: Boolean) {
         if (stopped) return
+        val startedAt = clock()
         val value = runCatching { reader.read() }.getOrNull()
         if (stopped) return
         if (value == null) {
@@ -124,10 +184,9 @@ internal class ExCtlHumanPresenceClient(
             onUnavailable()
             return
         }
-        if (forceDeliver || lastDelivered != value) {
-            lastDelivered = value
-            onValue(value)
-        }
+        val deliver = forceDeliver || lastDelivered != value
+        if (deliver) lastDelivered = value
+        onReadCompleted(value, deliver, startedAt)
     }
 
     companion object {
