@@ -57,12 +57,12 @@ metadata:
       wired to the app LED controller yet; LED control stays disabled until verified on live
       hardware.
 requires:
-  # build_display matching arrives in 1.0.5; an older core refuses the profile as an unknown field.
-  # (Debug builds report 1.0.0.)
-  min_core_version: 1.0.0
+  # provisioning.software.webview ABI/provider fields require the 1.1.0-rc1+ parser (v1.0.8/v1.0.9 reject them).
+  min_core_version: 1.1.0-rc1
   drivers:
     - screen.daemon-blpower
     - sensor.android
+    - update.webview
 match:
   # ro.product.system.{device,model} use generic Rockchip RK3576S defaults and live ro.product.*
   # overrides remain unconfirmed across OEM enclosures. Rest automatic matching solely on the
@@ -124,7 +124,13 @@ display:
       evidence: specification
       evidence_note: Sunworld P76S01 5.5-inch 720x1280 MIPI-DSI firmware specification (ro.sf.lcd_density=240).
 provisioning:
-  software: {}
+  software:
+    webview:
+      # Pure 64-bit arm64-v8a userspace only (abilist32 is empty); config_webview_packages.xml whitelists com.google.android.webview only.
+      abis:
+        - arm64-v8a
+      providers:
+        - com.google.android.webview
   display: {}
   packages: []
   recipes: []

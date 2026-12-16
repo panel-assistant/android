@@ -812,8 +812,8 @@ class BundledProfileParityTest {
             it.document.id == "community.sunworld-yc-sm55p-p76s01"
         }.document
 
-        assertEquals("0.9.7-rc3", candidate.requires.minCoreVersion)
-        assertEquals(setOf("access.android-su", "screen.brightness-zero"), candidate.requires.drivers)
+        assertEquals("1.1.0-rc1", candidate.requires.minCoreVersion)
+        assertEquals(setOf("access.android-su", "screen.brightness-zero", "update.webview"), candidate.requires.drivers)
         assertEquals("android", candidate.platform.suForm)
         assertTrue("the contributor's Magisk environment is app-accessible", candidate.platform.appCanSu)
         assertEquals("brightness-zero", candidate.hardware.screenOff)
@@ -1213,22 +1213,22 @@ class BundledProfileParityTest {
         )
         val EXPECTED_BUNDLED_SHA256 = mapOf(
             "generic.yaml" to "16088624128aa375bc28fb747e535f93aa43c65881b5041a6fedc3ce4de056d2",
-            "meta-portal.yaml" to "2817983e13d4e7d327149caecebf400276afdba02b330d46422bcb8b74ddd5de",
-            "meta-portal-10-gen2.yaml" to "9c2f19ef4bb776e585c17a8bbab9245e5a3ce474aa7e2c3d70758474023da130",
+            "meta-portal.yaml" to "e559d55d8a46cc3eb3ec9fd6713be86121e3c85b75c54a80e85409ba5d90ca5f",
+            "meta-portal-10-gen2.yaml" to "fc990d8849c41f6a9add76d2fcba42c45332c38b2f588b01fb26f9bc97936dd5",
             "nspanel-pro.yaml" to "e914babd5d705e07b9bacf1a9cab7ce6f47cf2258d7e8b56508e5ce70a8d6e38",
             "nspanel-pro-gen2.yaml" to "85499c5ca4cf82f0d4dcce037709447f7e64c3222ddc1e0feb7c7949a6b1d570",
             "s9e.yaml" to "1245cde726db84bd4c36ab6d4ac41fb75aff3f26c435d8c662b0b9a90c1c807f",
             "shelly-wall-display-d1.yaml" to "226c2c075b07f451fd44dc97c605c071227565fa44a1b150452c6e58048a5eeb",
             "shelly-wall-display-u1.yaml" to "2349728d86bacb814eff65244f8de4296ca334de92e16997e59eeac94a282228",
             "shelly-wall-display-v2.yaml" to "68520dc16295d169039c61f02df9aa38a39c28f47da6cefe7cb01b9d3caa117b",
-            "shelly-wall-display-x1.yaml" to "f2e8e635c2cbd3229be5145cb8e6e0eb8b7f09a4cce6343bb9edc9a392832fbd",
+            "shelly-wall-display-x1.yaml" to "15859d49a5655923258ba3ddd0964dab605b946e7a4f6e4a581307cb56e9a97b",
             "shelly-wall-display-x1i.yaml" to "7b48d01a568636f91a7108424f4a7d33e612b44830106fb32bcadb8b795893f7",
             "shelly-wall-display-x2.yaml" to "bc2dc72cd1f68e4babdab69277d1e02330b17e95b93184d333c152defc7807ba",
             "shelly-wall-display-xl.yaml" to "18b5a68b1e692d6bc0e4f8dbd1ae1d53daea57d3388a7561f88aa729515d70b9",
             "shelly-wall-display-x2i.yaml" to "b8ac5400afbe5454225930faba951a061316254af3f3794b11f5230daeeafb27",
             "shelly-wall-display.yaml" to "4f62e60118998296bb82f3c723b5bd561f1ea3e957d508e2757c03bb9ff14963",
-            "smt1019.yaml" to "86e6d760f7c449b24a23cbcb4e9f7c8b6772733e14ba54415d7cedcbb8769593",
-            "sunworld-p76s01.yaml" to "b4f58aea9daf2632b6dfcd62a1722b3f15c02cc87e4b1ed1b5e6ec312af48829",
+            "smt1019.yaml" to "30b72b304a2cb6194c305bf4fc6e5923d4d95395b563bbde42da2e9436df6e28",
+            "sunworld-p76s01.yaml" to "2a2a47338b1e720740f717d677afc86b05c5c59ce065304b5e3eab7e2c658cd3",
             "tpa10.yaml" to "280dcb0b9847b20e5f52eaae0f319a9b7e114c2b4e533a91912a78bf2e38cb84",
             "wf1589t.yaml" to "d899f9fce75bcd5dc55f10a546896a0164642ba3e4b93aec0300bbb217bfd0a2",
             "zx-smt156.yaml" to "c1124468a7a0e04735c81a04697648d54df5795a646a6209f4e3a99112af7184",
@@ -1252,15 +1252,15 @@ class BundledProfileParityTest {
         )
         val EXPECTED_UNOFFICIAL_SHA256 = mapOf(
             "community-amazon-echo-show-lineageos18.yaml" to
-                "c2d9a2d85f071eb02b6a224d33b4fe2bcd21f3538affef6040c629c8aaf82b4b",
+                "4131172e3860694ed40795bb7be1adfd778eb9980f29bc3d8d200a7c7ef6795b",
             "community-cronos-lineageos18.yaml" to
-                "3ab8d6cd46a6121877d7e472b5153cf9cc5528c4e4f2a0fae98c5c1b0ab1123b",
+                "e21d0c5765163e3115a9e29a7d4d5247ba18bf9ac08ef2431e882a35d7299ca2",
             "community-lenovo-thinksmart-view-lineageos.yaml" to
                 "39feca7f1219fd69c38123ab7b08fbe6326127ec399888cc92d3d59d088e7a93",
             "community-rpi4-konstakang-lineageos.yaml" to
                 "53d19935e662fde6402afa1fd135df31257782df4d5f19f22a4798a6f1951c77",
             "community-sunworld-yc-sm55p-p76s01.yaml" to
-                "33de85ea57739b6ee3a145dc80415e1c4697d1603de3f9209583bce05db839df",
+                "32e21e36225a11469452d84007e748692956daf3d9cfa7954f24a9c19d509fff",
             "community-yc-sm10p.yaml" to
                 "aa53937550b5b670132b9a0eb8c698dca5dfc9d58e629d6a0d7001802bdb7d72",
         )

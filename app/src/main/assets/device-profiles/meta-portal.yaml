@@ -17,9 +17,11 @@ metadata:
     - Keep the Meta account signed in. Removing it hides the ADB switch and stops Meta's on-screen factory reset from working.
     - Meta's volume slider does not change media volume, which is what spoken replies use.
 requires:
-  min_core_version: 0.9.5-rc1
+  # provisioning.software.webview ABI/provider fields require the 1.1.0-rc1+ parser (v1.0.8/v1.0.9 reject them).
+  min_core_version: 1.1.0-rc1
   drivers:
     - screen.screen-timeout
+    - update.webview
 match:
   # Portals with a screen, matched on Meta's device codename, never the model string: the
   # model reads Portal, Portal+ or Portal Mini and the 1st gen also reports Portal.
@@ -37,6 +39,9 @@ match:
           values:
             - omni
             - aloha
+            - ohana
+            - terry
+            - cipher
 platform:
   su_form: none
   app_can_su: false
@@ -65,7 +70,14 @@ input:
 cpu: {}
 display: {}
 provisioning:
-  software: {}
+  software:
+    webview:
+      # 64-bit arm64-v8a + 32-bit armeabi-v7a userspace; config_webview_packages.xml locks to signature-pinned com.facebook.portal.webview only.
+      abis:
+        - arm64-v8a
+        - armeabi-v7a
+      providers:
+        - com.facebook.portal.webview
   display: {}
   packages: []
   recipes: []

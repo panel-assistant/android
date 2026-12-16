@@ -27,8 +27,8 @@ metadata:
     - Native daemon /vendor/bin/iot_mqtt_client auto-starts at boot on stock V1.0A, and V2.0 boot init writes /data/my_mqtt_config pointing to a hardcoded remote broker (47.251.178.4:1883); keep persist.start.mqtt=0 and stop or block iot_mqtt_client on V1.0A.
     - Never wipe the updatekey partition across flashes; it stores both VI530x calibration (/updatekey/range_data.txt) and the Rockchip audio3a microphone DSP license (/updatekey/key.lic, synced by service mic_lic).
 requires:
-  # hardware.relay_gpio_control and relay_count require 1.0.0+ (1.0.5+ on release builds; debug reports 1.0.0).
-  min_core_version: 1.0.0
+  # provisioning.software.webview ABI/provider fields require the 1.1.0-rc1+ parser (v1.0.8/v1.0.9 reject them).
+  min_core_version: 1.1.0-rc1
   drivers:
     - led.rk3576-ioctl-daemon
     - relay.gpio-control
@@ -36,6 +36,7 @@ requires:
     - sensor.android
     - sensor.cht8305-daemon
     - sensor.vi530x-daemon
+    - update.webview
 match:
   # Match values come from observed SMT1019/RK3576 build properties.
   priority: 500
@@ -98,7 +99,14 @@ input:
 cpu: {}
 display: {}
 provisioning:
-  software: {}
+  software:
+    webview:
+      # Android 14 (API 34); Google Play / WebViewGoogle updates target arm64-v8a; multi-provider allowlist accepts com.android.webview and com.google.android.webview.
+      abis:
+        - arm64-v8a
+      providers:
+        - com.android.webview
+        - com.google.android.webview
   display: {}
   # Native vendor daemon /vendor/bin/iot_mqtt_client is not an Android package: it auto-starts on V1.0A
   # (class main) and V2.0 boot init writes /data/my_mqtt_config for remote broker 47.251.178.4:1883

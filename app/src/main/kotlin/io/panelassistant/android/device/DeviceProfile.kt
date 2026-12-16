@@ -329,11 +329,35 @@ data class WebViewPolicy(
     val providers: Set<String> = emptySet(),
     val maxMajor: Int? = null,
 ) {
+    /** The four `config_webview_packages.xml` regimes across the supported panel fleet. */
+    enum class ProviderRegime {
+        /** Firmware omits a declared allowlist; runtime observation and pins decide. */
+        UNSPECIFIED,
+        /** Signature-pinned vendor provider only (e.g. `com.facebook.portal.webview`). */
+        LOCKED_VENDOR,
+        /** Google Play WebView only (`com.google.android.webview`); AOSP `com.android.webview` is ignored. */
+        GOOGLE_ONLY,
+        /** AOSP/LineageOS `com.android.webview` only. */
+        AOSP_ONLY,
+        /** Multiple providers allowed (e.g. `com.android.webview` and `com.google.android.webview`). */
+        MULTI_PROVIDER,
+    }
+
+    val providerRegime: ProviderRegime
+        get() = when {
+            providers.isEmpty() -> ProviderRegime.UNSPECIFIED
+            providers.size > 1 -> ProviderRegime.MULTI_PROVIDER
+            providers.single() == io.panelassistant.android.util.InstallPins.WEBVIEW_PACKAGE -> ProviderRegime.AOSP_ONLY
+            providers.single() == GOOGLE_WEBVIEW_PACKAGE -> ProviderRegime.GOOGLE_ONLY
+            else -> ProviderRegime.LOCKED_VENDOR
+        }
+
     fun admitsPackage(packageName: String): Boolean = providers.isEmpty() || packageName in providers
     fun admitsAbis(apkAbis: Set<String>): Boolean = abis.isEmpty() || apkAbis.containsAll(abis)
     fun admitsMajor(major: Int): Boolean = maxMajor == null || (major in 1..maxMajor)
 
     companion object {
+        const val GOOGLE_WEBVIEW_PACKAGE = "com.google.android.webview"
         val EMPTY = WebViewPolicy()
     }
 }

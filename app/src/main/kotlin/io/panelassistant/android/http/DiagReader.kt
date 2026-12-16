@@ -342,6 +342,7 @@ object DiagReader {
                 "abis=${Build.SUPPORTED_ABIS.joinToString(",") { vendorMetadata.vendorText(it) ?: "?" }}",
         )
         appendLine(PanelInfo.webViewSigningLine(ctx))
+        appendLine(PanelInfo.tlsTrustLine())
         appendLine(profileLine(profile, vendorMetadata))
         appendLine(bootSecurityLine(SystemProps::get, Build.TYPE))
         val evdev = EvdevButtonClient.snapshot()

@@ -237,19 +237,28 @@ class WebViewRecommendationTest {
             BundledProfileFixtures.bundledById.getValue("tpa10"),
             BundledProfileFixtures.bundledById.getValue("s9e"),
             BundledProfileFixtures.bundledById.getValue("nspanel-pro"),
+            BundledProfileFixtures.bundledById.getValue("sunworld-p76s01"),
+            BundledProfileFixtures.bundledById.getValue("meta-portal"),
+            BundledProfileFixtures.bundledById.getValue("meta-portal-10-gen2"),
+            BundledProfileFixtures.bundledById.getValue("smt1019"),
+            BundledProfileFixtures.bundledById.getValue("shelly-wall-display-x1"),
             BundledProfileFixtures.unofficialById.getValue("community.lenovo-thinksmart-view-lineageos"),
+            BundledProfileFixtures.unofficialById.getValue("community.sunworld-yc-sm55p-p76s01"),
+            BundledProfileFixtures.unofficialById.getValue("community.amazon-echo-show-lineageos18"),
+            BundledProfileFixtures.unofficialById.getValue("community.cronos-lineageos18"),
         )
         updated.forEach { loaded ->
             assertEquals(loaded.document.id, "1.1.0-rc1", loaded.document.requires.minCoreVersion)
+            val isBundled = loaded.file.parentFile?.name == "device-profiles"
             for (olderCore in listOf("1.0.0", "1.0.8", "1.0.9")) {
-                val issues = ProfileValidator.validate(loaded.document, olderCore, bundled = false)
+                val issues = ProfileValidator.validate(loaded.document, olderCore, bundled = isBundled)
                 assertTrue(
                     "${loaded.document.id} must be rejected on $olderCore before import",
                     issues.any { it.path == "requires.min_core_version" && it.presentation?.code == "core-version-required" },
                 )
             }
             for (capableCore in listOf("1.1.0-rc1", "1.1.0")) {
-                val issues = ProfileValidator.validate(loaded.document, capableCore, bundled = false)
+                val issues = ProfileValidator.validate(loaded.document, capableCore, bundled = isBundled)
                 assertTrue(
                     "${loaded.document.id} must import cleanly on $capableCore: $issues",
                     issues.none { it.severity == ProfileIssueSeverity.ERROR },
@@ -269,6 +278,124 @@ class WebViewRecommendationTest {
         assertTrue(
             ProfileValidator.validate(legacy, "1.0.8", bundled = false).none { it.severity == ProfileIssueSeverity.ERROR },
         )
+    }
+
+    @Test fun `fleet profiles classify all four WebView provider regimes and pure-ABI bounds`() {
+        val sunworld = BundledProfileFixtures.profile("sunworld-p76s01").webViewPolicy
+        assertEquals(WebViewPolicy.ProviderRegime.GOOGLE_ONLY, sunworld.providerRegime)
+        assertEquals(setOf("arm64-v8a"), sunworld.abis)
+        assertFalse("Sunworld P76S01 must refuse AOSP com.android.webview", sunworld.admitsPackage("com.android.webview"))
+        assertTrue(sunworld.admitsPackage("com.google.android.webview"))
+        assertFalse("Sunworld P76S01 must refuse 32-bit-only WebView APKs", WebViewUpdate.abisCompatible(setOf("arm64-v8a"), setOf("armeabi-v7a"), sunworld))
+        assertTrue(WebViewUpdate.abisCompatible(setOf("arm64-v8a"), setOf("arm64-v8a"), sunworld))
+
+        for (portalId in listOf("meta-portal", "meta-portal-10-gen2")) {
+            val portal = BundledProfileFixtures.profile(portalId).webViewPolicy
+            assertEquals(WebViewPolicy.ProviderRegime.LOCKED_VENDOR, portal.providerRegime)
+            assertFalse("$portalId must refuse AOSP com.android.webview", portal.admitsPackage("com.android.webview"))
+            assertFalse("$portalId must refuse Google WebView", portal.admitsPackage("com.google.android.webview"))
+            assertTrue(portal.admitsPackage("com.facebook.portal.webview"))
+            assertEquals(
+                "https://panel-assistant.io/go/update-webview#vendor-locked-panels",
+                io.panelassistant.android.http.webViewUpdateSteps(portalId, portal),
+            )
+        }
+        for (codename in listOf("aloha", "ohana", "terry", "cipher")) {
+            assertEquals("meta-portal", resolve(DeviceFacts("Portal", codename, "")).profile.id)
+        }
+        assertEquals(
+            "https://panel-assistant.io/go/update-webview#provider-regimes",
+            io.panelassistant.android.http.webViewUpdateSteps("sunworld-p76s01", sunworld),
+        )
+        // Imported community Sunworld profile routes by declared regime, not bundled profile ID.
+        val communitySunworld = BundledProfileFixtures.unofficialById.getValue("community.sunworld-yc-sm55p-p76s01").profile().webViewPolicy
+        assertEquals(WebViewPolicy.ProviderRegime.GOOGLE_ONLY, communitySunworld.providerRegime)
+        assertEquals(
+            "https://panel-assistant.io/go/update-webview#provider-regimes",
+            io.panelassistant.android.http.webViewUpdateSteps("community.sunworld-yc-sm55p-p76s01", communitySunworld),
+        )
+
+        val smt1019 = BundledProfileFixtures.profile("smt1019").webViewPolicy
+        assertEquals(WebViewPolicy.ProviderRegime.MULTI_PROVIDER, smt1019.providerRegime)
+        assertTrue(smt1019.admitsPackage("com.android.webview"))
+        assertTrue(smt1019.admitsPackage("com.google.android.webview"))
+        assertTrue("SMT1019 must admit arm64-only Google WebView", WebViewUpdate.abisCompatible(setOf("arm64-v8a", "armeabi-v7a"), setOf("arm64-v8a"), smt1019))
+        assertTrue("SMT1019 must admit dual-ABI WebView", WebViewUpdate.abisCompatible(setOf("arm64-v8a", "armeabi-v7a"), setOf("arm64-v8a", "armeabi-v7a"), smt1019))
+        assertFalse("SMT1019 must refuse 32-bit-only WebView", WebViewUpdate.abisCompatible(setOf("arm64-v8a", "armeabi-v7a"), setOf("armeabi-v7a"), smt1019))
+
+        // Generic APK admission must classify Google WebView as a WebView candidate on a locked Portal and refuse it.
+        val portalPolicy = BundledProfileFixtures.profile("meta-portal-10-gen2").webViewPolicy
+        val portalDecision = WebViewUpdate.evaluateGenericCandidate(
+            candidate = io.panelassistant.android.util.GenericWebViewCandidate(
+                pkg = "com.google.android.webview",
+                versionName = "140.0.0.0",
+                versionCode = 740000000L,
+                signers = setOf("a".repeat(64)),
+                minSdk = 29,
+                abis = setOf("arm64-v8a", "armeabi-v7a"),
+            ),
+            activePolicy = portalPolicy,
+            currentProviderPackage = { "com.facebook.portal.webview" },
+            observe = {
+                WebViewObservation(
+                    profileId = "meta-portal-10-gen2",
+                    sdk = 29,
+                    abis = setOf("arm64-v8a", "armeabi-v7a"),
+                    processId = "proc-1",
+                    pid = 1,
+                    processStartedMs = 100L,
+                    providerPackage = "com.facebook.portal.webview",
+                    versionName = "131.0.6778.39",
+                    versionCode = 677803900L,
+                    signers = setOf("b".repeat(64)),
+                    installerPackage = null,
+                    playManaged = false,
+                    engineVersion = "131.0.6778.39",
+                    route = "adb",
+                )
+            },
+        )
+        assertTrue(
+            "Google WebView APK must be refused (not NotWebView) on locked Meta Portal: $portalDecision",
+            portalDecision is io.panelassistant.android.util.GenericWebViewDecision.Refused &&
+                portalDecision.refusal.reason == "different_provider",
+        )
+
+        // HealthAudit localized presentation preserves the regime-specific guide URL alongside legacy HTML.
+        val portalGuide = io.panelassistant.android.http.webViewUpdateSteps("meta-portal-10-gen2", portalPolicy)
+        val presented = io.panelassistant.android.http.HealthAudit.presentation(
+            io.panelassistant.android.http.HealthAudit.Finding(
+                io.panelassistant.android.http.HealthAudit.Kind.WEBVIEW_OLD,
+                "com.facebook.portal.webview 107.0.0.0",
+            ),
+            targetChromium = 110,
+            guideUrl = portalGuide,
+        )
+        assertEquals(portalGuide, presented?.params?.get("guide_url"))
+
+        val shellyX1 = BundledProfileFixtures.profile("shelly-wall-display-x1").webViewPolicy
+        assertEquals(WebViewPolicy.ProviderRegime.MULTI_PROVIDER, shellyX1.providerRegime)
+        assertEquals(setOf("armeabi-v7a"), shellyX1.abis)
+        assertEquals(119, shellyX1.maxMajor)
+        assertTrue(shellyX1.admitsPackage("com.google.android.webview"))
+        assertTrue(shellyX1.admitsPackage("com.android.webview"))
+        assertFalse(WebViewUpdate.abisCompatible(setOf("armeabi-v7a"), setOf("arm64-v8a"), shellyX1))
+        assertTrue(WebViewUpdate.abisCompatible(setOf("armeabi-v7a"), setOf("armeabi-v7a"), shellyX1))
+
+        // Aggregate legacy Shelly and exact X2 profiles must not inherit X1-only Android 7 / 119 caps.
+        assertEquals(WebViewPolicy.EMPTY, BundledProfileFixtures.profile("shelly-wall-display").webViewPolicy)
+        assertEquals(WebViewPolicy.EMPTY, BundledProfileFixtures.profile("shelly-wall-display-x2").webViewPolicy)
+
+        val echoShow = BundledProfileFixtures.unofficialById.getValue("community.amazon-echo-show-lineageos18").profile().webViewPolicy
+        assertEquals(WebViewPolicy.ProviderRegime.MULTI_PROVIDER, echoShow.providerRegime)
+        assertEquals(setOf("armeabi-v7a"), echoShow.abis)
+        assertFalse(WebViewUpdate.abisCompatible(setOf("armeabi-v7a"), setOf("arm64-v8a"), echoShow))
+        assertTrue(WebViewUpdate.abisCompatible(setOf("armeabi-v7a"), setOf("armeabi-v7a"), echoShow))
+
+        // Native helper staging selects the exact slice for pure arm64-v8a-only and pure armeabi-v7a-only panels.
+        assertEquals("hapaneld-helper-arm64", io.panelassistant.android.util.helperAssetName(listOf("arm64-v8a")))
+        assertEquals("hapaneld-helper-arm", io.panelassistant.android.util.helperAssetName(listOf("armeabi-v7a")))
+        assertNull(io.panelassistant.android.util.helperAssetName(listOf("x86_64")))
     }
 
     private fun resolve(facts: DeviceFacts): ResolvedProfile {

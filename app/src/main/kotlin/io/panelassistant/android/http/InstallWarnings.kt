@@ -1,16 +1,23 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.device.WebViewPolicy
 import io.panelassistant.android.i18n.Strings as AppStrings
 
-/** The WebView update steps for a panel model, keyed by profile id. The TPA10 (signature-locked, needs the
- *  root swap) and the original Shelly Wall Display (Shelly's own update ZIP) have their own sections; every
- *  other panel, Play-managed ones included, is a row of the update guide's table above its sideload steps. */
-internal fun webViewUpdateSteps(profileId: String): String = when (profileId) {
-    "tpa10" -> "https://panel-assistant.io/go/docs?page=hardware/tpa10#webview-update-this-first"
-    "shelly-wall-display",
-    "shelly-wall-display-x1",
-    "shelly-wall-display-x2",
-    -> "https://panel-assistant.io/go/docs?page=hardware/shelly-wall-display#webview"
+/** The WebView update steps for a panel model, keyed by profile id and declared [WebViewPolicy].
+ *  The TPA10 (signature-locked, needs the root swap) and the original Shelly Wall Display (Shelly's
+ *  own update ZIP) have their own sections; locked vendor and Google-only profiles route by their
+ *  declared [WebViewPolicy.ProviderRegime] so imported community profiles receive the same guidance. */
+internal fun webViewUpdateSteps(
+    profileId: String,
+    policy: WebViewPolicy = WebViewPolicy.EMPTY,
+): String = when {
+    profileId == "tpa10" -> "https://panel-assistant.io/go/docs?page=hardware/tpa10#webview-update-this-first"
+    profileId in setOf("shelly-wall-display", "shelly-wall-display-x1", "shelly-wall-display-x2") ->
+        "https://panel-assistant.io/go/docs?page=hardware/shelly-wall-display#webview"
+    policy.providerRegime == WebViewPolicy.ProviderRegime.LOCKED_VENDOR ->
+        "https://panel-assistant.io/go/update-webview#vendor-locked-panels"
+    policy.providerRegime == WebViewPolicy.ProviderRegime.GOOGLE_ONLY ->
+        "https://panel-assistant.io/go/update-webview#provider-regimes"
     else -> "https://panel-assistant.io/go/update-webview"
 }
 
@@ -19,9 +26,12 @@ internal fun installWarning(
     f: HealthAudit.Finding,
     canInstallCompanion: Boolean,
     strings: AppStrings,
+    webViewPolicy: () -> WebViewPolicy = { WebViewPolicy.EMPTY },
     profileId: () -> String,
 ): String = when (f.kind) {
-    HealthAudit.Kind.WEBVIEW_OLD -> webviewOldNotice(f.detail, strings, manageInstall = false, profileId = profileId())
+    HealthAudit.Kind.WEBVIEW_OLD -> webviewOldNotice(
+        f.detail, strings, manageInstall = false, profileId = profileId(), webViewPolicy = webViewPolicy(),
+    )
     HealthAudit.Kind.NO_RENDERER -> noRendererNotice(
         strings,
         action = if (canInstallCompanion) """<button class="pbtn" onclick="installComp('companion','update',this)">${esc(strings.get("install.warning.no_renderer.install_companion"))}</button> <span class="muted">${esc(strings.get("install.warning.no_renderer.progress"))}</span>""" else "",
