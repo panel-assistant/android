@@ -648,4 +648,39 @@ class ShellyVendorRpcQuirksTest {
             assertEquals(50, payload.getJSONObject("brightness").getInt("level"))
         }
     }
+
+    /**
+     * When Stargate's overlay was up and `Ui.Screen.Set(on=true)` dismisses it to Stargate's older
+     * level (e.g. 153) while Android setting writes are ineffective, the app still writes HA's
+     * requested level (204) via `Ui.SetConfig` so physical sysfs matches what HA publishes.
+     */
+    @Test fun overlayDismissalWithIneffectiveAndroidWritesStillSetsRequestedLevelViaUiSetConfig() {
+        FakeStargateRpc(initialSysfs = 153, initialSetting = 153).use { stargate ->
+            stargate.androidDrivesSysfs = false
+            val config = newConfig()
+            val sc = ScreenController(
+                stargate.backlight(), FakeScreenPower(), FakeRootShell(runResult = false), FakeDaemon(), FakeWakeTap(),
+                ScreenOff.VENDOR_RPC, nap = {}, vendor = stargate.vendorScreen(config),
+            )
+            assertEquals(SleepOutcome.APPLIED, sc.sleep())
+            assertTrue(stargate.overlayVisible)
+            assertEquals(0, stargate.sysfs)
+
+            val cmd = ScreenCommandPolicy.parse(CommandValue.Light(on = true, brightness = 204))
+            var published: Int? = null
+            val delivered = ScreenCommandPolicy.executeOn(
+                cmd,
+                ensureOn = { sc.ensureOn(cmd.brightness) },
+                setBrightness = { true },
+                commandedLevel = { stargate.androidSetting },
+                noteLevel = sc::noteLevel,
+                publish = { published = it },
+            )
+            assertTrue(delivered)
+            assertEquals(204, published)
+            assertFalse(stargate.overlayVisible)
+            assertEquals("physical sysfs must match HA's requested level 204, not Stargate's old 153", 204, stargate.sysfs)
+            assertEquals(80, stargate.configuredLevelPct)
+        }
+    }
 }
