@@ -53,12 +53,12 @@ internal class DashboardBloom(context: Context, dark: Boolean) : FrameLayout(con
         addView(activeArc)
     }
 
-    fun stage(index: Int) {
+    fun stage(index: Int, connected: Boolean) {
         if (current == index) return
+        if (!connected && current > index) settle()
         current = index
-        settle()
-        // A stage can last seconds. Give the WebView the whole frame budget between changes.
-        if (visible && moving && isHardwareAccelerated && ValueAnimator.areAnimatorsEnabled()) {
+        // Leave startup and the handshake free of motion. Bloom once when Home Assistant connects.
+        if (connected && visible && moving && isHardwareAccelerated && ValueAnimator.areAnimatorsEnabled()) {
             val duration = resources.getInteger(android.R.integer.config_shortAnimTime).toLong()
             petals.rotation = -2f
             petals.alpha = .64f
