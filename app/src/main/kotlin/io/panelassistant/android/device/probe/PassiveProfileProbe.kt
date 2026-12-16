@@ -44,6 +44,7 @@ object PassiveProfileReportFactory {
             add(observed("match.any[].all[].field = product_version", snapshot.facts.productVersion, "ro.product.version"))
             add(observed("match.any[].all[].field = lineage_device", snapshot.facts.lineageDevice, "ro.lineage.device"))
             add(observed("match.any[].all[].field = system_device", snapshot.facts.systemDevice, "ro.product.system.device"))
+            add(observed("match.any[].all[].field = oem_product_brand", snapshot.facts.oemProductBrand, "ro.oem.product.brand"))
             add(observed("evidence.android_sdk", snapshot.androidSdk.toString(), "android.os.Build.VERSION.SDK_INT"))
             add(observed("evidence.abis", snapshot.abis.joinToString(","), "android.os.Build.SUPPORTED_ABIS"))
             add(observed("evidence.board", snapshot.board, "android.os.Build.BOARD"))
@@ -86,6 +87,7 @@ internal fun readPassiveDeviceFacts(
     buildDisplay = buildDisplay,
     lineageDevice = systemProp("ro.lineage.device"),
     systemDevice = systemProp("ro.product.system.device"),
+    oemProductBrand = systemProp("ro.oem.product.brand"),
 )
 
 /**

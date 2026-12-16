@@ -102,6 +102,26 @@ class ProfileDraftFactoryTest {
         )
     }
 
+    @Test fun `passive draft includes oem product brand when present and separates shared som brands`() {
+        val jblFacts = DeviceFacts(
+            model = "iot_msm8x53_som",
+            device = "msm8x53_som",
+            productVersion = "",
+            oemProductBrand = "JBL",
+        )
+        val lenovoFacts = jblFacts.copy(oemProductBrand = "Lenovo")
+        val jblParsed = ProfileYaml.parse(ProfileDraftFactory.create(jblFacts).rawYaml).document!!
+        val lenovoParsed = ProfileYaml.parse(ProfileDraftFactory.create(lenovoFacts).rawYaml).document!!
+
+        assertTrue(ProfileValidator.validate(jblParsed, "1.1.0-rc1", bundled = false).isEmpty())
+        assertTrue(jblParsed.id != lenovoParsed.id)
+        val predicates = jblParsed.match.any.single().all
+        assertTrue(ProfilePredicate(ProfileFact.OEM_PRODUCT_BRAND, ProfileMatchOp.EQUALS, listOf("jbl")) in predicates)
+        assertTrue(jblParsed.matches(jblFacts))
+        assertFalse(jblParsed.matches(lenovoFacts))
+        assertFalse(jblParsed.matches(jblFacts.copy(oemProductBrand = "")))
+    }
+
     @Test fun `non ascii model still produces valid ascii community id`() {
         val draft = ProfileDraftFactory.create(DeviceFacts("Pánel 控制", "", ""))
         val parsed = ProfileYaml.parse(draft.rawYaml).document!!
