@@ -154,6 +154,15 @@ typedef struct {
     _Atomic int saw_data_after_error;
     _Atomic int saw_callback_cmd;
     _Atomic int saw_bootloader_cmd;
+    _Atomic int saw_v4_version_req;
+    _Atomic int saw_v14_version_req;
+    _Atomic int captured_termios;
+    _Atomic unsigned captured_cflag;
+    _Atomic unsigned captured_iflag;
+    _Atomic unsigned captured_ispeed;
+    _Atomic unsigned captured_ospeed;
+    _Atomic uint8_t captured_vstart;
+    _Atomic uint8_t captured_vstop;
 } mock_ncp_t;
 
 static void mock_write_wire(const mock_ncp_t *m, const uint8_t *wire, size_t len) {
@@ -290,6 +299,16 @@ static void *mock_ncp_thread(void *arg) {
 
             uint8_t ctrl = rx_buf[0];
             if (ctrl == 0xC0u) {
+                struct termios tio;
+                if (tcgetattr(m->master_fd, &tio) == 0) {
+                    atomic_store(&m->captured_cflag, (unsigned)tio.c_cflag);
+                    atomic_store(&m->captured_iflag, (unsigned)tio.c_iflag);
+                    atomic_store(&m->captured_ispeed, (unsigned)cfgetispeed(&tio));
+                    atomic_store(&m->captured_ospeed, (unsigned)cfgetospeed(&tio));
+                    atomic_store(&m->captured_vstart, (uint8_t)tio.c_cc[VSTART]);
+                    atomic_store(&m->captured_vstop, (uint8_t)tio.c_cc[VSTOP]);
+                    atomic_store(&m->captured_termios, 1);
+                }
                 atomic_fetch_add(&m->saw_rst, 1);
                 ncp_tx_seq = 0;
                 ncp_rx_seq = 0;
@@ -356,6 +375,8 @@ static void *mock_ncp_thread(void *arg) {
 
             if (cid == 0x0000u && plen >= 1u) {
                 uint8_t desired = params[0];
+                if (negotiated_legacy && desired == 4u) atomic_fetch_add(&m->saw_v4_version_req, 1);
+                if (!negotiated_legacy && desired == 14u) atomic_fetch_add(&m->saw_v14_version_req, 1);
                 resp[0] = m->protocol_version;
                 resp[1] = 2u;
                 resp[2] = (uint8_t)(m->stack_version & 0xFFu);
@@ -1262,12 +1283,137 @@ static void test_superseded_join_request_ownership(void) {
     mock_ncp_stop(&ncp);
 }
 
+static void seed_tty_mode(const char *slave_path, speed_t baud, int set_rtscts, int set_xon) {
+    int fd = open(slave_path, O_RDWR | O_NOCTTY | O_NONBLOCK);
+    CHECK(fd >= 0, "seed_tty_mode opens PTY slave");
+    if (fd < 0) return;
+    struct termios tio;
+    CHECK(tcgetattr(fd, &tio) == 0, "seed_tty_mode reads termios");
+    tio.c_cflag &= ~CRTSCTS;
+    tio.c_iflag &= ~(IXON | IXOFF | IXANY);
+    if (set_rtscts) tio.c_cflag |= CRTSCTS;
+    if (set_xon) tio.c_iflag |= (IXON | IXOFF | IXANY);
+    tio.c_cc[VSTART] = 0;
+    tio.c_cc[VSTOP] = 0;
+    CHECK(cfsetispeed(&tio, baud) == 0 && cfsetospeed(&tio, baud) == 0, "seed_tty_mode sets baud");
+    CHECK(tcsetattr(fd, TCSANOW, &tio) == 0, "seed_tty_mode applies opposite termios");
+    close(fd);
+}
+
+static void test_ezsp_v14_handshake_and_termios_flow_control(void) {
+    char out[512];
+
+    // 1. Gen 1 (ns86p/ns120p): 115200 with hardware RTS/CTS (rtscts=true) on EmberZNet 8.0.2.0 (EZSP v14).
+    mock_ncp_t gen1 = {
+        .protocol_version = 14u,
+        .stack_version = 0x8020u,
+        .eui64 = { 0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x80 },
+        .epan  = { 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08 },
+        .initially_joined = 1,
+        .pan_id = 0x1234u,
+        .channel = 20u,
+        .node_id = 0x0042u,
+    };
+    CHECK(mock_ncp_start(&gen1) == 0, "EZSP v14 RTS/CTS PTY starts");
+    ezsp_test_set_uart_path(gen1.slave_path);
+    seed_tty_mode(gen1.slave_path, B57600, 0, 1);
+
+    command("EZSPPROBE 115200_RTS", out, sizeof out);
+    check_diag(strstr(out, "EZSPPROBE state=ok mode=115200_RTS ezsp=14 stack=8020 ") != NULL &&
+               strstr(out, "joined=1 role=router pan=0x1234 epan=0807060504030201 channel=20 node=0x0042\n") != NULL,
+               "EZSPPROBE 115200_RTS negotiates EmberZNet 8.0.2.0 (EZSP v14) cleanly", out);
+    CHECK(atomic_load(&gen1.saw_v4_version_req) == 1 && atomic_load(&gen1.saw_v14_version_req) == 1,
+          "EZSPPROBE v14 handshake sends legacy version(4) then extended version(14)");
+    CHECK(atomic_load(&gen1.captured_termios) == 1 &&
+          atomic_load(&gen1.captured_ispeed) == (unsigned)B115200 &&
+          atomic_load(&gen1.captured_ospeed) == (unsigned)B115200 &&
+          (atomic_load(&gen1.captured_cflag) & (unsigned)CRTSCTS) != 0u &&
+          (atomic_load(&gen1.captured_iflag) & (unsigned)(IXON | IXOFF | IXANY)) == 0u &&
+          (atomic_load(&gen1.captured_cflag) & (unsigned)(CSIZE | PARENB | CSTOPB)) == (unsigned)CS8,
+          "115200_RTS configures B115200 8N1 with CRTSCTS enabled and software flow control disabled");
+
+    seed_tty_mode(gen1.slave_path, B57600, 0, 1);
+    command("EZSPSTART 115200_RTS", out, sizeof out);
+    check_diag(strstr(out, "EZSPSTART state=running mode=115200_RTS ezsp=14 stack=8020 ") != NULL,
+               "EZSPSTART 115200_RTS starts EmberZNet 8.0.2.0 (EZSP v14) cleanly", out);
+    command("EZSPSTATUS", out, sizeof out);
+    check_diag(strstr(out, "EZSPSTATUS state=running mode=115200_RTS ezsp=14 stack=8020 ") != NULL,
+               "EZSPSTATUS reports running EmberZNet 8.0.2.0 (EZSP v14) in 115200_RTS mode", out);
+    {
+        struct termios live;
+        CHECK(tcgetattr(gen1.master_fd, &live) == 0 &&
+              cfgetispeed(&live) == B115200 && cfgetospeed(&live) == B115200 &&
+              (live.c_cflag & CRTSCTS) != 0 &&
+              (live.c_iflag & (IXON | IXOFF | IXANY)) == 0 &&
+              (live.c_cflag & (CSIZE | PARENB | CSTOPB)) == CS8,
+              "live running 115200_RTS UART keeps B115200 8N1 with CRTSCTS and no XON/XOFF");
+    }
+    command("EZSPSTOP", out, sizeof out);
+    CHECK(strcmp(out, "OK\n") == 0 && verify_uart_free(gen1.slave_path), "EZSPSTOP releases 115200_RTS UART");
+    mock_ncp_stop(&gen1);
+
+    // 2. Gen 2 (ns86p-gen2): 115200 with software flow control (rtscts=false) on EmberZNet 8.0.2.0 (EZSP v14).
+    mock_ncp_t gen2 = {
+        .protocol_version = 14u,
+        .stack_version = 0x8020u,
+        .eui64 = { 0xA1, 0xB2, 0xC3, 0xD4, 0xE5, 0xF6, 0x07, 0x18 },
+        .epan  = { 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88 },
+        .initially_joined = 1,
+        .pan_id = 0x5678u,
+        .channel = 15u,
+        .node_id = 0x0099u,
+    };
+    CHECK(mock_ncp_start(&gen2) == 0, "EZSP v14 XON/XOFF PTY starts");
+    ezsp_test_set_uart_path(gen2.slave_path);
+    seed_tty_mode(gen2.slave_path, B57600, 1, 0);
+
+    command("EZSPPROBE 115200_XON", out, sizeof out);
+    check_diag(strstr(out, "EZSPPROBE state=ok mode=115200_XON ezsp=14 stack=8020 ") != NULL &&
+               strstr(out, "joined=1 role=router pan=0x5678 epan=8877665544332211 channel=15 node=0x0099\n") != NULL,
+               "EZSPPROBE 115200_XON negotiates EmberZNet 8.0.2.0 (EZSP v14) cleanly", out);
+    CHECK(atomic_load(&gen2.saw_v4_version_req) == 1 && atomic_load(&gen2.saw_v14_version_req) == 1,
+          "EZSPPROBE 115200_XON v14 handshake sends legacy version(4) then extended version(14)");
+    CHECK(atomic_load(&gen2.captured_termios) == 1 &&
+          atomic_load(&gen2.captured_ispeed) == (unsigned)B115200 &&
+          atomic_load(&gen2.captured_ospeed) == (unsigned)B115200 &&
+          (atomic_load(&gen2.captured_cflag) & (unsigned)CRTSCTS) == 0u &&
+          (atomic_load(&gen2.captured_iflag) & (unsigned)(IXON | IXOFF)) == (unsigned)(IXON | IXOFF) &&
+          (atomic_load(&gen2.captured_iflag) & (unsigned)IXANY) == 0u &&
+          atomic_load(&gen2.captured_vstart) == 0x11u &&
+          atomic_load(&gen2.captured_vstop) == 0x13u &&
+          (atomic_load(&gen2.captured_cflag) & (unsigned)(CSIZE | PARENB | CSTOPB)) == (unsigned)CS8,
+          "115200_XON configures B115200 8N1 with CRTSCTS disabled and IXON/IXOFF (0x11/0x13) enabled");
+
+    seed_tty_mode(gen2.slave_path, B57600, 1, 0);
+    command("EZSPSTART 115200_XON", out, sizeof out);
+    check_diag(strstr(out, "EZSPSTART state=running mode=115200_XON ezsp=14 stack=8020 ") != NULL,
+               "EZSPSTART 115200_XON starts EmberZNet 8.0.2.0 (EZSP v14) cleanly", out);
+    command("EZSPSTATUS", out, sizeof out);
+    check_diag(strstr(out, "EZSPSTATUS state=running mode=115200_XON ezsp=14 stack=8020 ") != NULL,
+               "EZSPSTATUS reports running EmberZNet 8.0.2.0 (EZSP v14) in 115200_XON mode", out);
+    {
+        struct termios live;
+        CHECK(tcgetattr(gen2.master_fd, &live) == 0 &&
+              cfgetispeed(&live) == B115200 && cfgetospeed(&live) == B115200 &&
+              (live.c_cflag & CRTSCTS) == 0 &&
+              (live.c_iflag & (IXON | IXOFF)) == (IXON | IXOFF) &&
+              (live.c_iflag & IXANY) == 0 &&
+              live.c_cc[VSTART] == 0x11u && live.c_cc[VSTOP] == 0x13u &&
+              (live.c_cflag & (CSIZE | PARENB | CSTOPB)) == CS8,
+              "live running 115200_XON UART keeps B115200 8N1 with CRTSCTS off and XON/XOFF on");
+    }
+    command("EZSPSTOP", out, sizeof out);
+    CHECK(strcmp(out, "OK\n") == 0 && verify_uart_free(gen2.slave_path), "EZSPSTOP releases 115200_XON UART");
+    mock_ncp_stop(&gen2);
+}
+
 int main(void) {
     snprintf(clean_proc_root, sizeof clean_proc_root, "%s/proc-clean", HAPANELD_TEST_TMP);
     mkdir(clean_proc_root, 0700);
     ezsp_test_set_proc_root(clean_proc_root);
     ezsp_test_set_timeouts(40u, 150u, 900u, 50u);
     test_admission_and_file_guards();
+    test_ezsp_v14_handshake_and_termios_flow_control();
     test_ezsp_v14_fragmented_probe_start_callbacks_stop();
     test_ezsp_v8_router_join_scan_errors_and_unsupported_release();
     test_post_negotiation_drops_noise_stop_and_hangup();

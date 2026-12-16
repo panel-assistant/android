@@ -289,16 +289,21 @@ class BundledProfileParityTest {
         assertEquals(listOf("115200_XON", "115200_RTS", "57600_XON", "AUTO"), descriptor.enumValues)
 
         val nspanel = bundledById.getValue("nspanel-pro").profile()
-        assertEquals(io.panelassistant.android.platform.EzspSerialMode.MODE_115200_XON, nspanel.ezspMode)
+        assertEquals(io.panelassistant.android.platform.EzspSerialMode.MODE_115200_RTS, nspanel.ezspMode)
         assertTrue(nspanel.hasZigbeeRadio)
         assertTrue(nspanel.usesDaemon)
+
+        val gen2 = bundledById.getValue("nspanel-pro-gen2").profile()
+        assertEquals(io.panelassistant.android.platform.EzspSerialMode.MODE_115200_XON, gen2.ezspMode)
+        assertTrue(gen2.hasZigbeeRadio)
+        assertTrue(gen2.usesDaemon)
+        assertNull(gen2.zigbeeGatewayDir)
 
         val tpa10 = bundledById.getValue("tpa10").profile()
         assertEquals(io.panelassistant.android.platform.EzspSerialMode.AUTO, tpa10.ezspMode)
         assertTrue(tpa10.hasZigbeeRadio)
         assertNull(tpa10.zigbeeGatewayDir)
 
-        assertNull(bundledById.getValue("nspanel-pro-gen2").profile().ezspMode)
         assertNull(bundledById.getValue("generic").profile().ezspMode)
 
         val reparsed = requireNotNull(ProfileYaml.parse(ProfileYaml.serialize(bundledById.getValue("tpa10").document)).document)
@@ -388,7 +393,7 @@ class BundledProfileParityTest {
                 when {
                     source.document.provisioning.software.webView?.let {
                         it.abis.isNotEmpty() || it.providers.isNotEmpty() || it.maxMajor != null
-                    } == true -> "1.1.0-rc1"
+                    } == true || source.document.hardware.ezspMode != null -> "1.1.0-rc1"
                     source.document.logging.knownNoise.isNotEmpty() ||
                         source.document.hardware.relayCount != null ||
                         source.document.match.any.any { group ->
@@ -1215,8 +1220,8 @@ class BundledProfileParityTest {
             "generic.yaml" to "16088624128aa375bc28fb747e535f93aa43c65881b5041a6fedc3ce4de056d2",
             "meta-portal.yaml" to "e559d55d8a46cc3eb3ec9fd6713be86121e3c85b75c54a80e85409ba5d90ca5f",
             "meta-portal-10-gen2.yaml" to "fc990d8849c41f6a9add76d2fcba42c45332c38b2f588b01fb26f9bc97936dd5",
-            "nspanel-pro.yaml" to "e914babd5d705e07b9bacf1a9cab7ce6f47cf2258d7e8b56508e5ce70a8d6e38",
-            "nspanel-pro-gen2.yaml" to "85499c5ca4cf82f0d4dcce037709447f7e64c3222ddc1e0feb7c7949a6b1d570",
+            "nspanel-pro.yaml" to "a42100325946e0031b38c5bda1635f9a849a8bc63c410b7b362b0ccf1b2033a2",
+            "nspanel-pro-gen2.yaml" to "27e34c6ab40db09d780179bfe79c9db503334ac9b015144745b0ae0c611a815a",
             "s9e.yaml" to "1245cde726db84bd4c36ab6d4ac41fb75aff3f26c435d8c662b0b9a90c1c807f",
             "shelly-wall-display-d1.yaml" to "226c2c075b07f451fd44dc97c605c071227565fa44a1b150452c6e58048a5eeb",
             "shelly-wall-display-u1.yaml" to "2349728d86bacb814eff65244f8de4296ca334de92e16997e59eeac94a282228",

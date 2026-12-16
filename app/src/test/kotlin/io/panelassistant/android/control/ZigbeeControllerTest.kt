@@ -436,4 +436,43 @@ class ZigbeeControllerTest {
         assertTrue(wire.bytes.any { it.second == "EZSPSTOP" })
         assertTrue(wire.bytes.none { it.second.startsWith("EZSPSTART") || it.second.startsWith("EZSPSTATUS") })
     }
+
+    @Test fun bundledNspanelProProfilesSelectPerGenerationUartFlowControl() {
+        val gen1Daemon = EzspTestDaemon(
+            startReply = HelperEzspStatus(
+                HelperEzspState.RUNNING,
+                mode = "115200_RTS",
+                ezspVersion = 14,
+                stackVersion = "8020",
+                joined = true,
+                role = "router",
+            ),
+            vendorState = HelperZigbeeState(fourXFiles, running = false, guardRunning = false, packageVersion = null),
+        )
+        val gen1 = ZigbeeController(
+            io.panelassistant.android.device.profile.BundledProfileFixtures.profile("nspanel-pro"),
+            FakeRootShell(),
+            gen1Daemon,
+        )
+        assertTrue(gen1.enable())
+        assertEquals(listOf("EZSPSTART 115200_RTS"), gen1Daemon.ezspCalls)
+
+        val gen2Daemon = EzspTestDaemon(
+            startReply = HelperEzspStatus(
+                HelperEzspState.RUNNING,
+                mode = "115200_XON",
+                ezspVersion = 14,
+                stackVersion = "8020",
+                joined = true,
+                role = "router",
+            ),
+        )
+        val gen2 = ZigbeeController(
+            io.panelassistant.android.device.profile.BundledProfileFixtures.profile("nspanel-pro-gen2"),
+            FakeRootShell(),
+            gen2Daemon,
+        )
+        assertTrue(gen2.enable())
+        assertEquals(listOf("EZSPSTART 115200_XON"), gen2Daemon.ezspCalls)
+    }
 }
