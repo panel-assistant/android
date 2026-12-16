@@ -269,6 +269,11 @@ class ZigbeeController(
                     join?.let { joinNotSent(it, "the vendor gateway could not be stopped") }
                     return false
                 }
+                val after = daemon.ezspStatus()
+                if (after == null || after.state == HelperEzspState.BUSY) {
+                    join?.let { joinNotSent(it, after?.state?.wireValue ?: "the helper did not answer EZSPSTATUS") }
+                    return false
+                }
             }
             val started = daemon.ezspStart(mode)
             if (started == null || !started.runningInDesiredMode(mode)) {
@@ -387,7 +392,9 @@ class ZigbeeController(
             }
         }
         if (!contained && nativeBusy) {
-            ok = (daemon.zigbeeContain() == "OK") && ok
+            val containOk = daemon.zigbeeContain() == "OK"
+            val released = containOk && daemon.ezspStatus()?.let { it.state != HelperEzspState.BUSY } == true
+            ok = released && ok
         }
         return ok
     }

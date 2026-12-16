@@ -536,7 +536,7 @@ int sysexec_run_argv_deadline(const char *path, const char *const argv[], int qu
     unsigned elapsed = deadline_elapsed_ms > deadline_ms ? deadline_ms : deadline_elapsed_ms;
     pthread_mutex_unlock(&run_block_lock);
     if (elapsed_ms) *elapsed_ms = elapsed;
-    return sysexec_run_argv(path, argv, quiet);
+    return sysexec_run_argv_timeout(path, argv, quiet, deadline_ms, NULL);
 }
 
 int sysexec_stub_count_deadline_calls(void) {

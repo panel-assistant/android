@@ -559,6 +559,9 @@ void cmd_gov(conn_ctx *ctx, const char *args) {
 #ifndef ZIGBEE_TERMUX_BRIDGE
 #define ZIGBEE_TERMUX_BRIDGE "/data/data/com.termux/files/usr/z2m/bridge-cube/dist/index.js"
 #endif
+/* Shared ceiling across all three Termux/watchdog force-stops, leaving headroom below the app's
+ * 10-second ZIGBEECONTAIN read timeout for the /proc scan and SIGTERM/SIGKILL pass. */
+#define ZIGBEE_TERMUX_STOP_BUDGET_MS 6000U
 
 static int zigbee_stock_termux_present(void) {
     struct stat tb, bc;
@@ -576,9 +579,9 @@ void cmd_zigbeecontain(conn_ctx *ctx, const char *args) {
      *   (a) a captured native, managed, or guardless 4.x Sonoff /vendor/bin/siliconlabs_host layout,
      *   (b) stock Sonoff 4.x / Gen 2 Termux bridge-cube (/vendor/termux_backup.tar.gz plus regular
      *       /data/data/com.termux/files/usr/z2m/bridge-cube/dist/index.js — never a third-party Termux).
-     * When (b) is present, stop its Android watchdog and Termux packages through the bounded
-     * stop_pkg() actuator BEFORE signalling /proc processes; any force-stop failure or timeout
-     * fails closed with ERR so a surviving watchdog cannot respawn bridge-cube after an OK reply.
+     * When (b) is present, stop its Android watchdog and Termux packages under one shared bounded
+     * deadline (ZIGBEE_TERMUX_STOP_BUDGET_MS) BEFORE signalling /proc processes; any force-stop
+     * failure, timeout, or budget exhaustion fails closed with ERR.
      */
     if (zigbee_stock_termux_present()) {
         static const char *const termux_pkgs[] = {
@@ -586,11 +589,20 @@ void cmd_zigbeecontain(conn_ctx *ctx, const char *args) {
             "com.termux.boot",
             "com.termux",
         };
+        unsigned remaining = ZIGBEE_TERMUX_STOP_BUDGET_MS;
         for (size_t i = 0; i < sizeof termux_pkgs / sizeof termux_pkgs[0]; i++) {
-            if (stop_pkg(termux_pkgs[i]) != 0) {
+            if (remaining == 0) {
                 reply(ctx->fd, "ERR\n");
                 return;
             }
+            const char *const stop_argv[] = { "am", "force-stop", termux_pkgs[i], NULL };
+            unsigned elapsed = 0;
+            int st = sysexec_run_argv_deadline("/system/bin/am", stop_argv, 1, remaining, &elapsed);
+            if (!command_ok(st)) {
+                reply(ctx->fd, "ERR\n");
+                return;
+            }
+            remaining = (elapsed < remaining) ? (remaining - elapsed) : 0;
         }
     }
     const char *cmd =

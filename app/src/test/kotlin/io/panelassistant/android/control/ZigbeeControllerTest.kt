@@ -49,6 +49,7 @@ class ZigbeeControllerTest {
         var vendorState: HelperZigbeeState? = null,
         var vendorRole: String? = null,
         val effects: FakeDaemon = FakeDaemon(mapOf("ZIGBEECONTAIN" to "OK")),
+        var releasesBusyOnContain: Boolean = true,
     ) : Daemon by effects {
         val ezspCalls = mutableListOf<String>()
         var roleReads = 0
@@ -73,8 +74,23 @@ class ZigbeeControllerTest {
 
         override fun ezspStop(): Boolean {
             ezspCalls += "EZSPSTOP"
-            if (stopResult) ezspStatus = HelperEzspStatus(HelperEzspState.STOPPED, joinState = HelperEzspJoinState.IDLE)
+            if (stopResult && ezspStatus?.state != HelperEzspState.BUSY) {
+                ezspStatus = HelperEzspStatus(HelperEzspState.STOPPED, joinState = HelperEzspJoinState.IDLE)
+            }
             return stopResult
+        }
+
+        override fun sendLong(command: String, timeoutMs: Long): io.panelassistant.android.platform.DaemonLongResult {
+            val result = effects.sendLong(command, timeoutMs)
+            if (command == "ZIGBEECONTAIN" &&
+                result is io.panelassistant.android.platform.DaemonLongResult.Reply &&
+                result.value == "OK" &&
+                releasesBusyOnContain &&
+                ezspStatus?.state == HelperEzspState.BUSY
+            ) {
+                ezspStatus = HelperEzspStatus(HelperEzspState.STOPPED, joinState = HelperEzspJoinState.IDLE)
+            }
+            return result
         }
 
         override fun zigbeeStateRead(): HelperZigbeeStateRead =
@@ -565,5 +581,22 @@ class ZigbeeControllerTest {
         assertTrue(offCtrl.reconcile(false))
         assertEquals(listOf("EZSPSTOP"), offBusy.ezspCalls)
         assertEquals(listOf("ZIGBEECONTAIN"), offBusy.effects.sent)
+
+        // 4. Unrelated UART holder: ZIGBEECONTAIN returns OK (stock layout present, no allowlisted
+        //    PIDs holding /dev/ttyS5) but post-containment EZSPSTATUS still reports BUSY. Both ON
+        //    and OFF must fail closed (never start EZSP or falsely report OFF).
+        val unrelatedBusy = EzspTestDaemon(
+            ezspStatus = HelperEzspStatus(HelperEzspState.BUSY),
+            releasesBusyOnContain = false,
+        )
+        val unrelatedCtrl = ZigbeeController(gen2Profile, FakeRootShell(), unrelatedBusy)
+        assertFalse(unrelatedCtrl.reconcile(true, requestJoin = true), "must fail closed when UART stays BUSY after ZIGBEECONTAIN")
+        assertEquals(listOf("ZIGBEECONTAIN"), unrelatedBusy.effects.sent)
+        assertTrue(unrelatedBusy.ezspCalls.isEmpty(), "must not start EZSP when UART remains BUSY")
+        assertEquals(ZigbeeJoinOutcome.SEND_FAILED, unrelatedCtrl.lastJoin?.outcome)
+
+        assertFalse(unrelatedCtrl.reconcile(false), "OFF must fail closed when UART remains BUSY after ZIGBEECONTAIN")
+        assertEquals(listOf("EZSPSTOP"), unrelatedBusy.ezspCalls)
+        assertEquals(listOf("ZIGBEECONTAIN", "ZIGBEECONTAIN"), unrelatedBusy.effects.sent)
     }
 }
