@@ -6,6 +6,9 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
+internal const val SHELLY_STARGATE_PACKAGE = "cloud.shelly.stargate"
+internal const val SHELLY_STARGATE_RPC_PORT = 8021
+
 /**
  * A vendor process that switches the backlight while Android stays awake, for the
  * [io.panelassistant.android.device.ScreenOff.VENDOR_RPC] route. Seamed so
