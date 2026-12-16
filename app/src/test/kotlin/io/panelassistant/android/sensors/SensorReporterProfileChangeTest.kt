@@ -243,9 +243,28 @@ class SensorReporterProfileChangeTest {
             true, 1L,
         )
 
-        // The Gen2's identity as its update packages require it. The old catalogue is 1.0.4's: no Gen2 profile.
         val GEN2 = DeviceFacts("unknown", "PX30_Android11", "")
-        val before: DeviceProfile by lazy { resolve { it - "nspanel-pro-gen2.yaml" } }
+        val before: DeviceProfile by lazy {
+            resolve { catalogue ->
+                // Before Gen2 had its own profile, the Gen1 PX30 device fallback matched it.
+                val gen1Name = "nspanel-pro.yaml"
+                val gen1 = catalogue.getValue(gen1Name)
+                val currentMatch = Regex("(?ms)^match:\n.*?(?=^platform:)").find(gen1)!!
+                val historicalMatch = """
+                    match:
+                      priority: 500
+                      fallback: false
+                      any:
+                        - priority: 910
+                          all:
+                            - field: device
+                              op: contains
+                              values: [px30, rk3326]
+                """.trimIndent() + "\n"
+                catalogue - "nspanel-pro-gen2.yaml" +
+                    (gen1Name to gen1.replaceRange(currentMatch.range, historicalMatch))
+            }
+        }
         val after: DeviceProfile by lazy { resolve { it } }
 
         fun resolve(catalogue: (Map<String, String>) -> Map<String, String>): DeviceProfile = RuntimeProfileRegistry(
