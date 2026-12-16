@@ -6974,8 +6974,8 @@
       "text": "Standard 1,0"
     },
     "install.display.description": {
-      "text": "Experimentell / F&E – die richtigen Werte sind noch nicht abschließend bestimmt; probiere sie in deinem eigenen Tempo aus. Passe die Größe eines Home Assistant-Dashboards an einen Desktopbrowser an. Die Dichte skaliert das gesamte Layout (niedrigere dpi = mehr Inhalt); die Textgröße skaliert den WebView-Text. In der Panel-Firmware sind diese Werte oft nicht auf den physischen Bildschirm abgestimmt. Änderungen werden sofort angewendet und bleiben nach einem Neustart erhalten; ein unterstützter privilegierter Panelzugriff ist erforderlich.",
-      "sourceHash": "5e97348c3ea77a0f8b232346421555ca377c5c4fc7b4f5dd286e938d87462a9b",
+      "text": "Passe die Größe eines Home Assistant-Dashboards an die Darstellung in einem Desktopbrowser an. Die Dichte skaliert das gesamte Layout (niedrigere dpi = mehr Inhalt); die Textgröße skaliert den WebView-Text. In der Panel-Firmware sind diese Werte oft nicht auf den physischen Bildschirm abgestimmt. Änderungen werden sofort angewendet und bleiben nach einem Neustart erhalten; ein unterstützter privilegierter Panelzugriff ist erforderlich.",
+      "sourceHash": "fb8d1b6511f384a1c658fdca81d2aefbe95743ce50dfa3f007fc71827a76824f",
       "state": "machine-cross-checked"
     },
     "install.display.firmware_default": {
@@ -7709,9 +7709,9 @@
       "text": "Zigbee-Gateway auf dem Silicon Labs EFR32 dieses Panels. Aktiviere den Beitritt oder versuche ihn erneut unter"
     },
     "install.radio.thread_planned": {
-      "sourceHash": "7891edb2cba374dfaf02489aff727159d6ab084079c75383abaccf4b0cad8192",
+      "sourceHash": "39d66ed5c156f317575df87a9511bc13f94065cb9d6be6fae81eab4c25768ce3",
       "state": "machine-cross-checked",
-      "text": "Das Flashen des Thread NCP ist geplant (experimentell), aber noch nicht verfügbar."
+      "text": "Das Flashen des Thread NCP ist geplant, aber noch nicht verfügbar."
     },
     "install.radio.title": {
       "sourceHash": "6117cf43d34093b4f6a3d4a7a6f1a085790200d929b26deb6da34afc5060b20a",
@@ -10779,9 +10779,9 @@
       "state": "machine-cross-checked"
     },
     "settings.kiosk_lock.label": {
-      "sourceHash": "d8de0e2c0913e951dbe60ae09b03614c48b5b8a495c69ca0c45fa2798de27c63",
+      "sourceHash": "877477aa46c733a7f8b70c25b1fd6d5e9d2aa0fede3b55aa82fa4911492aeb8d",
       "state": "machine-cross-checked",
-      "text": "Android auf Dashboard sperren (experimentell)"
+      "text": "Android auf Dashboard sperren"
     },
     "settings.kiosk_lock.summary": {
       "text": "Nur mit Root. Holt das Dashboard zurück, wenn eine andere App startet.",

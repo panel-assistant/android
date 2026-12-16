@@ -7704,8 +7704,8 @@
       "state": "machine-cross-checked"
     },
     "install.display.description": {
-      "text": "實驗性開發功能：目前尚未確定合適的數值，可按自己的步調嘗試。將 Home Assistant 儀表板調整成與桌面瀏覽器相近的大小。密度會縮放整體版面（dpi 越低可容納越多內容），文字大小會調整 WebView 文字。面板韌體內建的數值往往與實體螢幕不符。設定立即生效，重新啟動後仍會保留；需要面板支援的特權存取方式。",
-      "sourceHash": "5e97348c3ea77a0f8b232346421555ca377c5c4fc7b4f5dd286e938d87462a9b",
+      "text": "將 Home Assistant 儀表板調整成與桌面瀏覽器相近的大小。密度會縮放整體版面（dpi 越低可容納越多內容），文字大小會調整 WebView 文字。面板韌體內建的數值往往與實體螢幕不符。設定立即生效，重新啟動後仍會保留；需要面板支援的特權存取方式。",
+      "sourceHash": "fb8d1b6511f384a1c658fdca81d2aefbe95743ce50dfa3f007fc71827a76824f",
       "state": "machine-cross-checked"
     },
     "install.display.firmware_default": {
@@ -8439,8 +8439,8 @@
       "state": "machine-cross-checked"
     },
     "install.radio.thread_planned": {
-      "text": "規劃提供實驗性的 Thread NCP 韌體燒錄功能，目前尚無法使用。",
-      "sourceHash": "7891edb2cba374dfaf02489aff727159d6ab084079c75383abaccf4b0cad8192",
+      "text": "規劃提供 Thread NCP 韌體燒錄功能，目前尚無法使用。",
+      "sourceHash": "39d66ed5c156f317575df87a9511bc13f94065cb9d6be6fae81eab4c25768ce3",
       "state": "machine-cross-checked"
     },
     "install.radio.title": {
@@ -11614,8 +11614,8 @@
       "state": "machine-cross-checked"
     },
     "settings.kiosk_lock.label": {
-      "text": "將 Android 鎖定在儀表板（實驗性）",
-      "sourceHash": "d8de0e2c0913e951dbe60ae09b03614c48b5b8a495c69ca0c45fa2798de27c63",
+      "text": "將 Android 鎖定在儀表板",
+      "sourceHash": "877477aa46c733a7f8b70c25b1fd6d5e9d2aa0fede3b55aa82fa4911492aeb8d",
       "state": "machine-cross-checked"
     },
     "settings.kiosk_lock.summary": {
