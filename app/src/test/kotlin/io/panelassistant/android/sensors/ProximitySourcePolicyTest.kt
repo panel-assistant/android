@@ -51,6 +51,20 @@ class ProximitySourcePolicyTest {
         }
     }
 
+    @Test fun declaredGpioOutranksOnlyTheI2cProbeOnMixedProfiles() {
+        fun pick(stkRaw: Boolean = false, exCtl: Boolean = false, i2c: Boolean = false, vi530x: Boolean = false) =
+            proximityAcquisition(
+                hasVi530x = vi530x, proximityGpio = 18, hasHal = true,
+                hasStkRaw = stkRaw, hasExCtlHuman = exCtl, hasStkI2c = i2c,
+            )
+        assertEquals(ProximityAcquisition.GPIO, pick(i2c = true))
+        assertEquals(ProximityAcquisition.GPIO, pick())
+        assertEquals(ProximityAcquisition.EX_CTL_HUMAN, pick(exCtl = true, i2c = true))
+        assertEquals(ProximityAcquisition.STK_RAW, pick(stkRaw = true, exCtl = true, i2c = true))
+        assertEquals(ProximityAcquisition.STK_I2C, pick(i2c = true, vi530x = true))
+        assertEquals(ProximityAcquisition.VI530X, pick(vi530x = true))
+    }
+
     @Test fun vi530xSelectionOwnsPolicyAndNeverRunsHalRecovery() {
         val acquisition = proximityAcquisition(
             hasVi530x = true,
