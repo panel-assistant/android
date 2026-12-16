@@ -6,6 +6,29 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
+internal const val SHELLY_STARGATE_PACKAGE = "cloud.shelly.stargate"
+internal const val SHELLY_STARGATE_RPC_PORT = 8021
+
+private val STARGATE_SEMVER = Regex("""^(\d+)\.(\d+)\.(\d+)""")
+
+/**
+ * Shelly Stargate 2.8.6+ removes its per-model device-admin skip guard and unconditionally calls
+ * `DevicePolicyManager.addPersistentPreferredActivity(HOME)` whenever `MainActivity` runs.
+ * Fails closed: a null, blank, or unparseable version is treated as locked down so a version-read
+ * failure can never permit launching Stargate `MainActivity`.
+ */
+internal fun stargateHasHomeLockdown(versionName: String?): Boolean {
+    val raw = versionName?.trim()?.substringAfterLast('/') ?: return true
+    val match = STARGATE_SEMVER.find(raw) ?: return true
+    val major = match.groupValues[1].toIntOrNull() ?: return true
+    val minor = match.groupValues[2].toIntOrNull() ?: return true
+    val patch = match.groupValues[3].toIntOrNull() ?: return true
+    return major > 2 || (major == 2 && (minor > 8 || (minor == 8 && patch >= 6)))
+}
+
+internal fun installedPackageVersionName(context: android.content.Context, packageName: String): String? =
+    runCatching { context.packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull()
+
 /**
  * A vendor process that switches the backlight while Android stays awake, for the
  * [io.panelassistant.android.device.ScreenOff.VENDOR_RPC] route. Seamed so

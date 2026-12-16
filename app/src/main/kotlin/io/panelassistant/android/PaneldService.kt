@@ -504,7 +504,11 @@ class PaneldService internal constructor(
     private val receivers = ServiceReceivers(
         this, teardownBoundary, voiceAudio.microphoneMute,
         { controls.vendorServiceStarter }, { displayPower.screen }, { core }, { webViewRebindRestart },
-        onPackageChanged = { pkg -> vendorSoftware.observe(pkg) },
+        onPackageChanged = { pkg ->
+            vendorSoftware.observe(pkg)
+            displayPower.refreshScreenOffRoute(pkg)
+            controls.vendorServiceStarter?.recheckPolicy()
+        },
     )
     // The service's gesture primitives, registered while the runtime runs.
     private val gestures = ServiceGestures(

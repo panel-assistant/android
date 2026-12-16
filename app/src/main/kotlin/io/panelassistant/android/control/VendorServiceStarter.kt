@@ -44,6 +44,8 @@ class VendorServiceStarter(
     private val attempts: AtomicInteger = AtomicInteger(),
     /** Run on the worker whenever a check finds the service up, so vendor settings can be re-asserted. */
     private val onUp: () -> Unit = {},
+    /** Live policy check evaluated at every launch boundary; false blocks launch and sets [State.NONE]. */
+    private val allowLaunch: (VendorService) -> Boolean = { true },
 ) {
     /** The platform edges, injected so the behaviour runs on the JVM. Cover calls block until done. */
     interface Seams {
@@ -86,11 +88,21 @@ class VendorServiceStarter(
     fun diagnosticLine(): String =
         "[vendor-service] port=${service?.port ?: "-"} state=${state.wire} attempts=${attempts.get()}"
 
+    /** Re-evaluate [allowLaunch] without triggering a new start (e.g. after a live package replacement). */
+    fun recheckPolicy() {
+        val svc = service ?: return
+        if (!allowLaunch(svc)) state = State.NONE
+    }
+
     private fun run() {
         val service = service ?: return
         if (!running.compareAndSet(false, true)) return
         try {
             if (seams.stopping()) return
+            if (!allowLaunch(service)) {
+                state = State.NONE
+                return
+            }
             if (seams.listening(service.port)) {
                 state = State.UP
                 runCatching(onUp).onFailure { Log.w(TAG, "vendor service follow-up failed", it) }
@@ -137,6 +149,10 @@ class VendorServiceStarter(
 
     private fun attempt(service: VendorService): State {
         if (!seams.addCover()) return State.NO_OVERLAY
+        if (!allowLaunch(service)) {
+            runCatching { seams.removeCover() }.onFailure { Log.w(TAG, "vendor cover removal failed", it) }
+            return State.NONE
+        }
         try {
             seams.startVendor(service)
             val deadline = seams.now() + START_TIMEOUT_MS
@@ -190,8 +206,9 @@ class VendorServiceStarter(
             returnSurface: () -> (() -> Boolean),
             stopping: () -> Boolean,
             onUp: () -> Unit = {},
+            allowLaunch: (VendorService) -> Boolean = { true },
         ): VendorServiceStarter =
-            VendorServiceStarter(service, AndroidSeams(context.applicationContext, returnSurface, stopping), WORKER, PROCESS_ATTEMPTS, onUp)
+            VendorServiceStarter(service, AndroidSeams(context.applicationContext, returnSurface, stopping), WORKER, PROCESS_ATTEMPTS, onUp, allowLaunch)
                 .also { installed = it }
     }
 
