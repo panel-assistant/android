@@ -1236,6 +1236,7 @@ class BundledProfileParityTest {
         )
         val EXPECTED_UNOFFICIAL_IDS = setOf(
             "community.amazon-echo-show-lineageos18",
+            "community.amazon-echo-spot-lineageos18",
             "community.cronos-lineageos18",
             "community.lenovo-thinksmart-view-lineageos",
             "community.rpi4-konstakang-lineageos",
@@ -1244,6 +1245,7 @@ class BundledProfileParityTest {
         )
         val EXPECTED_UNOFFICIAL_FILENAMES = setOf(
             "community-amazon-echo-show-lineageos18.yaml",
+            "community-amazon-echo-spot-lineageos18.yaml",
             "community-cronos-lineageos18.yaml",
             "community-lenovo-thinksmart-view-lineageos.yaml",
             "community-rpi4-konstakang-lineageos.yaml",
@@ -1252,9 +1254,11 @@ class BundledProfileParityTest {
         )
         val EXPECTED_UNOFFICIAL_SHA256 = mapOf(
             "community-amazon-echo-show-lineageos18.yaml" to
-                "4131172e3860694ed40795bb7be1adfd778eb9980f29bc3d8d200a7c7ef6795b",
+                "3df1cc963d5077e20f5fae73a3561ad02bf3230c3ed20a0e5131b2b3788816c3",
+            "community-amazon-echo-spot-lineageos18.yaml" to
+                "3276c9d779afcfbbe1b564e6c6d8d77a406e59c15257b9d872286d1312d4bc43",
             "community-cronos-lineageos18.yaml" to
-                "e21d0c5765163e3115a9e29a7d4d5247ba18bf9ac08ef2431e882a35d7299ca2",
+                "af8a8dd310f6e31c50bde05897a55b562234b0607d3e6776099026d9228aec36",
             "community-lenovo-thinksmart-view-lineageos.yaml" to
                 "39feca7f1219fd69c38123ab7b08fbe6326127ec399888cc92d3d59d088e7a93",
             "community-rpi4-konstakang-lineageos.yaml" to

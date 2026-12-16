@@ -12,10 +12,12 @@ package io.panelassistant.android.control
  */
 object NavActions {
 
-    fun back(appCanSu: Boolean): Boolean = InteractiveController(canSu = appCanSu).back()
+    fun back(appCanSu: Boolean, allowSuFallback: Boolean = true): Boolean =
+        InteractiveController(canSu = appCanSu, allowSuFallback = allowSuFallback).back()
 
-    fun recents(appCanSu: Boolean): Boolean = InteractiveController(canSu = appCanSu).recents()
+    fun recents(appCanSu: Boolean, allowSuFallback: Boolean = true): Boolean =
+        InteractiveController(canSu = appCanSu, allowSuFallback = allowSuFallback).recents()
 
-    fun tap(appCanSu: Boolean, x: Float, y: Float): Boolean =
-        InteractiveController(canSu = appCanSu).tap(x, y)
+    fun tap(appCanSu: Boolean, x: Float, y: Float, allowSuFallback: Boolean = true): Boolean =
+        InteractiveController(canSu = appCanSu, allowSuFallback = allowSuFallback).tap(x, y)
 }

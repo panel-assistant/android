@@ -245,6 +245,7 @@ class WebViewRecommendationTest {
             BundledProfileFixtures.unofficialById.getValue("community.lenovo-thinksmart-view-lineageos"),
             BundledProfileFixtures.unofficialById.getValue("community.sunworld-yc-sm55p-p76s01"),
             BundledProfileFixtures.unofficialById.getValue("community.amazon-echo-show-lineageos18"),
+            BundledProfileFixtures.unofficialById.getValue("community.amazon-echo-spot-lineageos18"),
             BundledProfileFixtures.unofficialById.getValue("community.cronos-lineageos18"),
         )
         updated.forEach { loaded ->
@@ -386,11 +387,17 @@ class WebViewRecommendationTest {
         assertEquals(WebViewPolicy.EMPTY, BundledProfileFixtures.profile("shelly-wall-display").webViewPolicy)
         assertEquals(WebViewPolicy.EMPTY, BundledProfileFixtures.profile("shelly-wall-display-x2").webViewPolicy)
 
-        val echoShow = BundledProfileFixtures.unofficialById.getValue("community.amazon-echo-show-lineageos18").profile().webViewPolicy
-        assertEquals(WebViewPolicy.ProviderRegime.MULTI_PROVIDER, echoShow.providerRegime)
-        assertEquals(setOf("armeabi-v7a"), echoShow.abis)
-        assertFalse(WebViewUpdate.abisCompatible(setOf("armeabi-v7a"), setOf("arm64-v8a"), echoShow))
-        assertTrue(WebViewUpdate.abisCompatible(setOf("armeabi-v7a"), setOf("armeabi-v7a"), echoShow))
+        for (echoId in listOf(
+            "community.amazon-echo-show-lineageos18",
+            "community.amazon-echo-spot-lineageos18",
+            "community.cronos-lineageos18",
+        )) {
+            val echoPolicy = BundledProfileFixtures.unofficialById.getValue(echoId).profile().webViewPolicy
+            assertEquals(echoId, WebViewPolicy.ProviderRegime.MULTI_PROVIDER, echoPolicy.providerRegime)
+            assertEquals(echoId, setOf("armeabi-v7a"), echoPolicy.abis)
+            assertFalse(echoId, WebViewUpdate.abisCompatible(setOf("armeabi-v7a"), setOf("arm64-v8a"), echoPolicy))
+            assertTrue(echoId, WebViewUpdate.abisCompatible(setOf("armeabi-v7a"), setOf("armeabi-v7a"), echoPolicy))
+        }
 
         // Native helper staging selects the exact slice for pure arm64-v8a-only and pure armeabi-v7a-only panels.
         assertEquals("hapaneld-helper-arm64", io.panelassistant.android.util.helperAssetName(listOf("arm64-v8a")))

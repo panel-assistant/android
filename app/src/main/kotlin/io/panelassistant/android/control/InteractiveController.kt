@@ -30,6 +30,7 @@ internal class InteractiveController(
     private val daemon: Daemon = HelperClient,
     private val accessibility: AccessibilityActions = PanelAccessibilityService,
     private val dashboardSnapshot: DashboardSnapshotCapture = BuiltinDashboardSnapshot(),
+    private val allowSuFallback: Boolean = true,
 ) {
     private val screenshotLock = ReentrantLock(true)
 
@@ -54,7 +55,8 @@ internal class InteractiveController(
             val accessibility = accessibilityCapture()
             val snapshot = dashboardSnapshotCapture()
             if (canSu) ShortOperationRouter.value(su, helper, accessibility, snapshot)
-            else ShortOperationRouter.value(helper, su, accessibility, snapshot)
+            else if (allowSuFallback) ShortOperationRouter.value(helper, su, accessibility, snapshot)
+            else ShortOperationRouter.value(helper, accessibility, snapshot)
         }
     }
 
@@ -110,17 +112,19 @@ internal class InteractiveController(
         }
     }
 
+    private fun suAllowed(): Boolean = canSu || allowSuFallback
+
     /** Whether a screenshot route is available on this panel: root, the helper, accessibility capture,
      *  or stable in-app dashboard snapshot support (actual PixelCopy capture stays foreground-gated). */
     fun canView(builtinDashboard: Boolean): Boolean =
-        root.observedUsable() || accessibility.canScreenshot() || daemon.available() || dashboardSnapshot.canOffer(builtinDashboard)
+        (suAllowed() && root.observedUsable()) || accessibility.canScreenshot() || daemon.available() || dashboardSnapshot.canOffer(builtinDashboard)
 
     /** Whether the one route [tapOnceWithRoute] uses is live: su on a su profile, otherwise the accessibility service. */
     fun canControl(): Boolean = if (canSu) root.observedUsable() else accessibility.connected()
 
     /** Whether a route [back] uses is live: the accessibility service is connected, or su is known to
      *  answer. Read on every reconcile, so it never starts su itself. */
-    fun canBack(): Boolean = accessibility.connected() || root.observedUsable()
+    fun canBack(): Boolean = accessibility.connected() || (suAllowed() && root.observedUsable())
 
     fun back(): Boolean = navigate(
         rootCommand = "input keyevent ${KeyEvent.KEYCODE_BACK}",
@@ -174,7 +178,8 @@ internal class InteractiveController(
         val suAttempt = EffectAttempt(PrivilegeRoute.SU, su)
         val accessibilityAttempt = EffectAttempt(PrivilegeRoute.ACCESSIBILITY, accessibility)
         return if (canSu) ShortOperationRouter.effect(suAttempt, accessibilityAttempt)
-        else ShortOperationRouter.effect(accessibilityAttempt, suAttempt)
+        else if (allowSuFallback) ShortOperationRouter.effect(accessibilityAttempt, suAttempt)
+        else ShortOperationRouter.effect(accessibilityAttempt)
     }
 
     private companion object {
