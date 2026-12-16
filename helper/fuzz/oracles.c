@@ -1,5 +1,6 @@
 // Semantic rules at production dispatch, reply and execution seams. These wrappers observe
 // intended effects before the no-exec stub runs; truncated stub histories cannot hide violations.
+#include "sandbox.h"
 #include "cmd.h"
 #include "sysexec.h"
 #include "sha256.h"
@@ -13,6 +14,11 @@ static char verb[32];
 static int active, checked_fd;
 static size_t reply_bytes, reply_lines;
 static unsigned char reply_last;
+static void (*ready_hook)(int fd, const char *text);
+
+void fuzz_oracle_set_ready_hook(void (*hook)(int fd, const char *text)) {
+    ready_hook = hook;
+}
 
 static void violation(const char *rule) {
     fprintf(stderr, "FAIL: fuzz-oracle: %s (verb=%s)\n", rule, verb);
@@ -129,6 +135,20 @@ static int line_reply(void) {
     return 1;
 }
 
+static int terminal_verb(void) {
+    // Stream and lifecycle-owner verbs must always set ctx->terminal = 1 before returning so
+    // trailing payload or control bytes can never be re-dispatched as ordinary helper commands.
+    static const char *const terminals[] = {
+        "COMPANIONRESTORE", "GUARDSTREAM",
+        "INSTALLSTREAM", "INSTALLSTREAMUPGRADE",
+        "INSTALLSTREAM2", "INSTALLSTREAMUPGRADE2",
+        "ARM", "BEAT", "RECOVER", "STATUS", "SHELL", "RENEW",
+    };
+    for (size_t i = 0; i < sizeof terminals / sizeof terminals[0]; i++)
+        if (!strcmp(verb, terminals[i])) return 1;
+    return 0;
+}
+
 void __real_dispatch(conn_ctx *, char *);
 void __wrap_dispatch(conn_ctx *ctx, char *line) {
     const char *p = line;
@@ -140,6 +160,8 @@ void __wrap_dispatch(conn_ctx *ctx, char *line) {
     reply_bytes = reply_lines = 0; reply_last = 0; active = 1;
     __real_dispatch(ctx, line);
     active = 0;
+    if (terminal_verb() && !ctx->terminal)
+        violation("stream-terminal");
     if (line_reply() && (!reply_bytes || reply_lines != 1 || reply_last != '\n'))
         violation("reply-line");
 }
@@ -155,7 +177,10 @@ int __wrap_reply(int fd, const char *text) {
             reply_last = *p;
         }
     }
-    return __real_reply(fd, text);
+    int rc = __real_reply(fd, text);
+    if (active && fd == checked_fd && ready_hook && !strcmp(text, "READY\n"))
+        ready_hook(fd, text);
+    return rc;
 }
 
 static void check_constant_script(const char *program) {

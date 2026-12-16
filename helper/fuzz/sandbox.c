@@ -177,7 +177,12 @@ int __wrap_fchmod(int fd, mode_t mode) {
     return __real_fchmod(fd, mode);
 }
 int __wrap_fchown(int fd, uid_t uid, gid_t gid) {
-    if (active) return denied(); // no ownership changes, even inside the fixture
+    if (active) {
+        // Allow a pure no-op ownership assertion inside the private sandbox so Companion restore
+        // reaches staging/commit paths without ever changing file ownership.
+        if (owned_fd(fd) && uid == geteuid() && gid == getegid()) return 0;
+        return denied();
+    }
     return __real_fchown(fd, uid, gid);
 }
 int __wrap_fstatat(int fd, const char *path, struct stat *st, int flags) {

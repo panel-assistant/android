@@ -96,7 +96,7 @@ shard_field = $(word $(2),$(subst :, ,$(subst ::,: :,$(1)):))
 shard_name = replacement-$(subst :,-,$(patsubst %:,%,$(1)))
 REPLACEMENT_RUNS := $(foreach s,$(REPLACEMENT_SHARDS),run-$(call shard_name,$(s)))
 
-CORPUS_TARGETS := parser recovery cdprelay
+CORPUS_TARGETS := parser recovery cdprelay ezsp sensors
 CORPUS_OUT := $(abspath $(BUILD)/corpus-replay)
 CORPUS_RUNS := $(addprefix run-corpus-,$(CORPUS_TARGETS))
 CORPUS_BINARIES := $(patsubst %,$(CORPUS_OUT)/%/fuzz_smoke,$(CORPUS_TARGETS))
