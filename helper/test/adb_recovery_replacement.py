@@ -608,7 +608,9 @@ else:
                     if leg == 'ensure': assert contenders[0].wait() == 0, 'matching stage-named owner was not reported ready'
                 elif case in ('failed-open','unproven-open','foreign-owner','receipt-sync-fails') or staged_foreign:
                     wait(lambda: contenders[0].poll() is not None or incumbent.poll() is not None,'failed handoff did not finish')
-                    assert incumbent.poll() is None and OLD in status(), 'refused handoff killed incumbent'
+                    assert incumbent.poll() is None, 'refused handoff killed incumbent'
+                    seen = status()
+                    assert OLD in seen, f'refused handoff: incumbent alive but STATUS answered {seen!r}'
                     if case=='foreign-owner' or staged_foreign: assert not opened(), 'foreign owner was sent RECOVER'
                     if case=='receipt-sync-fails': assert opened(), 'failed custody persistence must leave recovery open'
                     if case=='unproven-open': assert opened(), 'RECOVER must establish actual route while probe refuses publication'
