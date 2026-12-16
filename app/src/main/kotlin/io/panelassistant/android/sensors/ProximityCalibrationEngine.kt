@@ -261,6 +261,16 @@ internal class ProximityCalibrationEngine(
         return result()
     }
 
+    /** Replaces the operational calibration without cancelling an active setup wizard session. */
+    @Synchronized fun replaceCalibrationKeepingWizard(calibration: Calibration?, now: Long): Result {
+        if (!admit(now)) return result()
+        this.calibration = calibration
+        detector = calibration?.takeIf { it.presenceSupported }?.let(::PresenceDetector)
+        waveDetector = calibration?.let(::createWaveDetector)
+        generation++; resetOperational()
+        return result()
+    }
+
     @Synchronized fun reset(calibration: Calibration?, now: Long): Result {
         if (!admit(now)) return result()
         this.calibration = calibration
