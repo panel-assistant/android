@@ -1288,6 +1288,43 @@ browserTest('OAuth, auto-brightness and proximity journeys use their bounded loc
   assert.ok(calls.includes('POST /api/v1/proximity/calibration'));
 });
 
+browserTest('Proximity setup button keeps focus across a concurrent Configure re-render', async (t) => {
+  const calls = [];
+  let releaseApps;
+  const appsGate = new Promise((resolve) => { releaseApps = resolve; });
+  let proximity = { present: true, phase: 'ready', requiredGestures: 3, acceptedGestures: 3, session: { active: false } };
+  const schema = [
+    { key: 'ha_url', label: 'Home Assistant URL', group: 'Dashboard', type: 'STRING', available: true },
+    { key: 'auto_brightness', label: 'Adaptive brightness', group: 'Display', type: 'BOOL', available: true },
+  ];
+  const harness = await startHarness(async (path, request) => {
+    calls.push(`${request.method} ${path}`);
+    if (path === '/api/v1/config/schema') return json(schema);
+    if (path === '/api/v1/config') return json({ settings: { ha_url: 'https://ha.example', auto_brightness: 'true' }, ha_expose: {}, ha_auth: {} });
+    if (path === '/api/v1/apps') { await appsGate; return json({ apps: [] }); }
+    if (path === '/api/v1/radio') return json({ present: false });
+    if (path === '/api/v1/auto-brightness') return json({ available: true, state: 'learning', source_label: 'panel sensor', sourceAvailable: true, latestLux: 42 });
+    if (path.startsWith('/api/v1/auto-brightness/history')) return json({ points: [], bucket_minutes: 5 });
+    if (path === '/api/v1/proximity') return json(proximity);
+    if (path === '/api/v1/proximity/calibration') { proximity = { ...proximity, phase: 'calibrating', stage: 'intro', sessionActive: true, sessionId: 'test-session' }; return json(proximity); }
+  });
+  const browser = await chromium.launch({ executablePath: chrome, headless: true });
+  const page = await browser.newPage();
+  page.setDefaultTimeout(1_500);
+  t.after(async () => { releaseApps(); await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
+  await page.goto(harness.url, { waitUntil: 'domcontentloaded', timeout: 5_000 });
+  await page.getByText('Proximity is ready', { exact: true }).waitFor();
+  const startButton = page.getByRole('button', { name: 'Set up proximity on panel' });
+  await startButton.focus();
+  // Release a late /api/v1/apps response so Configure runs render() while the proximity button holds focus.
+  releaseApps();
+  await page.locator('#cfg-auto_brightness').waitFor();
+  assert.equal(await startButton.evaluate((el) => el === document.activeElement), true);
+  await page.keyboard.press('Enter');
+  await assert.doesNotReject(page.getByText('Ready to begin on the panel').waitFor());
+  assert.ok(calls.includes('POST /api/v1/proximity/calibration'));
+});
+
 browserTest('Proximity setup localizes browser controls and displays errors as safe text', async (t) => {
   const translations = {
     'configure.proximity.title': '存在与唤醒',

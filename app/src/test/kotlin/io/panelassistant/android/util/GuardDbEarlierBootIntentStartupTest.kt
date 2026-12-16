@@ -221,7 +221,7 @@ class GuardDbEarlierBootIntentStartupTest {
                     reacquireGuardDbStartupStatus(
                         statusProbe = probe,
                         resumeRetainedCurrent = {
-                            val record = File(fixture.live.parentFile, ".hapaneld-helper.legacy-takeover")
+                            val record = fixture.root.resolve("data/local/.hapaneld-helper.legacy-takeover")
                             resumeBundledHelper(
                                 probe(), if (record.exists()) parseBundledLegacyTakeoverRecord(record.readText()) else null,
                                 build, bundledIdentity = { identity }, rebind = { _, _ -> error("no record") },

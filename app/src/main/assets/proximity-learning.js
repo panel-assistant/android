@@ -38,7 +38,6 @@
     if (after) cardRoot.insertBefore(card, after.nextSibling);
     else cardRoot.appendChild(card);
   }
-  window.repositionProximityLearningCard = placeCard;
   placeCard();
 
   function stopHeartbeat() {
