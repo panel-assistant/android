@@ -149,6 +149,10 @@ class VendorServiceStarter(
 
     private fun attempt(service: VendorService): State {
         if (!seams.addCover()) return State.NO_OVERLAY
+        if (!allowLaunch(service)) {
+            runCatching { seams.removeCover() }.onFailure { Log.w(TAG, "vendor cover removal failed", it) }
+            return State.NONE
+        }
         try {
             seams.startVendor(service)
             val deadline = seams.now() + START_TIMEOUT_MS

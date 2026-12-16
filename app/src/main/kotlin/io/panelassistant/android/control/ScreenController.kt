@@ -152,8 +152,8 @@ class ScreenController(
     @Volatile private var currentRoute: ScreenOff = route
     private val route: ScreenOff get() = currentRoute
 
-    /** Re-evaluate the declared screen-off route (e.g. after a live vendor app replacement). */
-    fun refreshRoute() = synchronized(this) {
+    /** Re-evaluate the declared screen-off route without blocking on an in-flight sleep transition. */
+    fun refreshRoute() {
         currentRoute = resolveRoute()
     }
     init {
@@ -255,10 +255,14 @@ class ScreenController(
         return power.brightenWhileOn()
     }
 
-    /** While intentionally asleep via an Android-sleep fallback (e.g. vendor-rpc falling back to
-     *  screen-timeout, device-admin or accessibility-lock), Android interactivity is the live state. */
-    private fun observationRoute(): ScreenOff =
-        if (intendedOff && appliedOffRoute?.sleepsAndroid == true) appliedOffRoute ?: route else route
+    /** While intentionally asleep under an applied route, keep observing that applied off epoch
+     *  even if a live package update changed the declared route for future sleeps (e.g. vendor-rpc
+     *  falling back to device-admin, or Stargate 2.8.5 -> 2.8.6 updating while vendor-rpc is dark). */
+    private fun observationRoute(): ScreenOff = when {
+        intendedOff && appliedOffRoute?.sleepsAndroid == true -> appliedOffRoute ?: route
+        intendedOff && appliedOffRoute == ScreenOff.VENDOR_RPC -> ScreenOff.VENDOR_RPC
+        else -> route
+    }
 
     /** Best-effort: is the backlight actually dark? bl_power 4=off/0=on (root/daemon panels); else the
      *  brightness-fallback path where 0 == off. Unknown → false (never re-light on a guess). */
@@ -582,9 +586,6 @@ class ScreenController(
     }
 
     /** The unprivileged Android-sleep chain: the short screen timeout, the device-admin lock, then accessibility lock. */
-    /** The unprivileged Android-sleep chain: the short screen timeout, then the device-admin lock.
-     *  Accessibility lock stays strictly opt-in via [ScreenOff.ACCESSIBILITY_LOCK] until live touch
-     *  and proximity wake are proven on Portal/Shelly panels, preserving their visible-dim bound. */
     private fun sleepAndroid(timeoutReason: String): AndroidSleep {
         val timeoutRefusal = sleepByTimeout() ?: return AndroidSleep.Slept(ScreenOff.SCREEN_TIMEOUT, withPinNote(timeoutReason))
         if (timeoutRefusal == REFUSAL_TOUCHED) return AndroidSleep.Touched
@@ -594,7 +595,13 @@ class ScreenController(
                 withPinNote("the screen timeout was unavailable ($timeoutRefusal); fell back to the device-admin lock"),
             )
         }
-        return AndroidSleep.Refused("$timeoutRefusal, and no active device admin could lock the screen")
+        if (sleepByAccessibilityLock()) {
+            return AndroidSleep.Slept(
+                ScreenOff.ACCESSIBILITY_LOCK,
+                withPinNote("the screen timeout was unavailable ($timeoutRefusal) and no active device admin could lock the screen; fell back to the accessibility screen lock"),
+            )
+        }
+        return AndroidSleep.Refused("$timeoutRefusal, and no active device admin or accessibility lock could lock the screen")
     }
 
     /**

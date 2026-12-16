@@ -144,7 +144,7 @@ class AccessibilityLockScreenOffTest {
         assertTrue(sc.routeSelection().reason, sc.routeSelection().reason.contains("PIN"))
     }
 
-    @Test fun screenTimeoutKeepsExistingDimBoundAndDoesNotUseAccessibilityLockFallback() {
+    @Test fun screenTimeoutPreservesV109AccessibilityLockFallbackAndDimsWhenUnavailable() {
         val power = FakeScreenPower(deviceSecure = true).apply {
             canWrite = true
             stayOnMask = 7
@@ -163,17 +163,29 @@ class AccessibilityLockScreenOffTest {
             accessibility = a11y,
         )
 
+        // Preserves 1.0.9 sleepAndroid fallback chain, distinct from the explicit ACCESSIBILITY_LOCK route reason.
+        assertEquals(SleepOutcome.APPLIED, sc.sleep())
+        assertEquals(1, a11y.lockCalls)
+        assertFalse(power.interactive)
+        assertEquals(ScreenOff.ACCESSIBILITY_LOCK, sc.routeSelection().selected)
+        assertTrue(sc.routeSelection().reason, sc.routeSelection().reason.contains("fell back to the accessibility screen lock"))
+        assertFalse(sc.routeSelection().reason, sc.routeSelection().reason.startsWith(ScreenController.REASON_DECLARED))
+
+        // When accessibility lock is unavailable and no device admin is active, degrades to the visible dim floor.
+        power.interactive = true
+        assertTrue(sc.wake())
+        a11y.canLock = false
         assertEquals(SleepOutcome.REFUSED, sc.sleep())
-        assertEquals("screen-timeout must keep accessibility lock opt-in until wake is proven", 0, a11y.lockCalls)
-        assertTrue("panel must stay awake at visible dim floor rather than entering PIN lock", power.interactive)
+        assertEquals(1, a11y.lockCalls)
+        assertTrue(power.interactive)
         assertEquals(ScreenOff.BRIGHTNESS_ZERO, sc.routeSelection().selected)
     }
 
-    @Test fun vendorRpcKeepsAccessibilityLockOptInAndReconcilesAdminFallbackOnUnreadableNode() {
+    @Test fun vendorRpcPreservesV109FallbackChainAndReconcilesAndroidSleepOnUnreadableNode() {
         val vendor = FakeVendorScreen(readable = false, answers = false)
         val power = FakeScreenPower()
         val wakeTap = FakeWakeTap(canArm = false)
-        val a11y = FakeLockAccessibility(power, canLock = true)
+        val a11y = FakeLockAccessibility(power, canLock = false)
         val sc = ScreenController(
             backlight = FakeBacklight(level = 128),
             power = power,
@@ -186,16 +198,31 @@ class AccessibilityLockScreenOffTest {
             accessibility = a11y,
         )
 
-        // Without timeout or device admin, vendor-rpc degrades to visible dim rather than silently taking accessibility lock.
+        // Without timeout, device admin, or accessibility lock, vendor-rpc degrades to visible dim.
         assertEquals(SleepOutcome.REFUSED, sc.sleep())
-        assertEquals("vendor-rpc must keep accessibility lock opt-in until wake is proven", 0, a11y.lockCalls)
+        assertEquals(0, a11y.lockCalls)
         assertTrue(power.interactive)
         assertEquals(ScreenOff.BRIGHTNESS_ZERO, sc.routeSelection().selected)
 
-        // When vendor-rpc falls back to an active device admin, interactivity is still observed even with unreadable node.
+        // Preserves 1.0.9 sleepAndroid fallback to accessibility lock when ready and no admin is active.
+        a11y.canLock = true
+        assertEquals(SleepOutcome.APPLIED, sc.sleep())
+        assertEquals(1, a11y.lockCalls)
+        assertEquals(ScreenOff.ACCESSIBILITY_LOCK, sc.routeSelection().selected)
+        assertTrue(sc.routeSelection().reason, sc.routeSelection().reason.contains("fell back to the accessibility screen lock"))
+        assertFalse(power.interactive)
+        assertEquals("fallback accessibility sleep observes interactivity even when vendor node is unreadable", true, sc.observedDark())
+        assertEquals(false, sc.observedLit())
+
+        power.interactive = true
+        assertEquals(true, sc.observedLit())
+        assertTrue(sc.reconcilePhysicalWake())
+        assertFalse(sc.isIntendedOff())
+
+        // When device admin is active, vendor-rpc falls back to device admin before accessibility lock and observes interactivity.
         power.adminActive = true
         assertEquals(SleepOutcome.APPLIED, sc.sleep())
-        assertEquals(0, a11y.lockCalls)
+        assertEquals(1, a11y.lockCalls)
         assertEquals(ScreenOff.DEVICE_ADMIN, sc.routeSelection().selected)
         assertFalse(power.interactive)
         assertEquals("fallback Android sleep observes interactivity even when vendor node is unreadable", true, sc.observedDark())

@@ -502,8 +502,11 @@ class PaneldService : Service() {
         this, teardownBoundary, voiceAudio.microphoneMute,
         { controls.vendorServiceStarter }, { displayPower.screen }, { core }, { webViewRebindRestart },
         onPackageChanged = { pkg ->
-            displayPower.refreshScreenOffRoute(pkg)
-            controls.vendorServiceStarter?.recheckPolicy()
+            scope.launch(Dispatchers.IO) {
+                if (teardownBoundary.isStopping) return@launch
+                displayPower.refreshScreenOffRoute(pkg)
+                controls.vendorServiceStarter?.recheckPolicy()
+            }
         },
     )
     private val restartAfterInternalBoundary = AtomicBoolean(false)

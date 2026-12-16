@@ -245,6 +245,147 @@ class ShellyStargateDecouplingTest {
         assertEquals(ScreenOff.ACCESSIBILITY_LOCK, screen.routeSelection().selected)
     }
 
+    @Test fun replacementCompletingDuringCoverCreationAbortsLaunchAndRemovesCover() {
+        val x2i = BundledProfileFixtures.profile("shelly-wall-display-x2i")
+        var installedVersion: String? = "2.8.5-b566114e7"
+        var vendorStarts = 0
+        var coversAdded = 0
+        var coversRemoved = 0
+        var nowMs = 0L
+        lateinit var starter: VendorServiceStarter
+        starter = VendorServiceStarter(
+            service = x2i.vendorService,
+            seams = object : VendorServiceStarter.Seams {
+                override fun listening(port: Int) = false
+                override fun canDrawOverlays() = true
+                override fun interactive() = true
+                override fun addCover(): Boolean {
+                    coversAdded++
+                    // Simulate Stargate 2.8.5 -> 2.8.6 completing while the cover is being added.
+                    installedVersion = "2.8.6-a461cb29b"
+                    starter.recheckPolicy()
+                    return true
+                }
+                override fun removeCover() { coversRemoved++ }
+                override fun startVendor(service: VendorService) { vendorStarts++ }
+                override fun bringDashboardBack() {}
+                override fun dashboardInFront() = true
+                override fun now() = nowMs
+                override fun sleep(ms: Long) { nowMs += ms }
+                override fun stopping() = false
+            },
+            executor = { it.run() },
+            allowLaunch = { candidate -> effectiveVendorServiceForStartup(candidate, installedVersion) != null },
+        )
+
+        starter.request()
+        assertEquals(1, coversAdded)
+        assertEquals("cover must be removed when launch is aborted", 1, coversRemoved)
+        assertEquals("Stargate 2.8.6 must never launch when replacement completes during addCover", 0, vendorStarts)
+        assertEquals(VendorServiceStarter.State.NONE, starter.state)
+    }
+
+    @Test fun liveReplacementDuringActiveVendorRpcOffPreservesDarkObservationAndWakeOverlay() {
+        val x2i = BundledProfileFixtures.profile("shelly-wall-display-x2i")
+        var installedVersion: String? = "2.8.5-b566114e7"
+        val power = FakeScreenPower(interactive = true)
+        val wakeTap = FakeWakeTap()
+        val vendor = FakeVendorScreen(readable = true, answers = true)
+        val a11y = FakeLockAccessibility(power)
+        val resolveRoute = { effectiveScreenOffRoute(x2i, installedVersion) }
+        val screen = ScreenController(
+            backlight = FakeBacklight(level = 128),
+            power = power,
+            root = FakeRootShell(runResult = false),
+            daemon = FakeDaemon(),
+            wakeTap = wakeTap,
+            route = resolveRoute(),
+            nap = {},
+            vendor = vendor,
+            accessibility = a11y,
+            resolveRoute = resolveRoute,
+        )
+
+        // Panel goes dark via vendor-rpc under 2.8.5: Android stays interactive, backlight node is dark, wake overlay is armed.
+        assertEquals(SleepOutcome.APPLIED, screen.sleep())
+        assertEquals(ScreenOff.VENDOR_RPC, screen.routeSelection().selected)
+        assertTrue(power.interactive)
+        assertTrue(wakeTap.armed)
+        assertEquals(true, screen.observedDark())
+        assertEquals(false, screen.observedLit())
+
+        // Stargate 2.8.5 -> 2.8.6 OTA completes while that vendor-rpc off epoch is still active.
+        installedVersion = "2.8.6-a461cb29b"
+        screen.refreshRoute()
+        assertEquals(ScreenOff.ACCESSIBILITY_LOCK, screen.routeSelection().declared)
+
+        // Active vendor-rpc off epoch must still be observed via the vendor node, never Android interactivity.
+        assertEquals("dark vendor-rpc panel must remain observedDark after live 2.8.6 replacement", true, screen.observedDark())
+        assertEquals("dark vendor-rpc panel must not report observedLit from Android interactivity", false, screen.observedLit())
+        assertFalse("reconcilePhysicalWake must not falsely adopt Android interactivity as a wake", screen.reconcilePhysicalWake())
+        assertTrue("touch-to-wake overlay must stay armed while vendor-rpc off is active", wakeTap.armed)
+        assertTrue(screen.isIntendedOff())
+
+        // Waking still uses the applied vendor-rpc route, disarms the overlay, and the NEXT sleep uses accessibility-lock.
+        assertTrue(screen.wake())
+        assertFalse(wakeTap.armed)
+        assertFalse(screen.isIntendedOff())
+
+        val rpcCallsBeforeNextSleep = vendor.calls.size
+        assertEquals(SleepOutcome.APPLIED, screen.sleep())
+        assertEquals(ScreenOff.ACCESSIBILITY_LOCK, screen.routeSelection().selected)
+        assertEquals(1, a11y.lockCalls)
+        assertEquals(rpcCallsBeforeNextSleep, vendor.calls.size)
+    }
+
+    @Test fun refreshRouteDoesNotBlockWhileSleepHoldsMonitor() {
+        val x2i = BundledProfileFixtures.profile("shelly-wall-display-x2i")
+        val installedVersion = java.util.concurrent.atomic.AtomicReference<String?>("2.8.5-b566114e7")
+        val enteredSleep = java.util.concurrent.CountDownLatch(1)
+        val releaseSleep = java.util.concurrent.CountDownLatch(1)
+        val power = FakeScreenPower(interactive = true).apply {
+            canWrite = true
+            canWriteSecure = true
+            stayOnMask = 0
+            shortTimeoutSleeps = false
+        }
+        val resolveRoute = { effectiveScreenOffRoute(x2i, installedVersion.get()) }
+        val screen = ScreenController(
+            backlight = FakeBacklight(level = 128),
+            power = power,
+            root = FakeRootShell(runResult = false),
+            daemon = FakeDaemon(),
+            wakeTap = FakeWakeTap(),
+            route = resolveRoute(),
+            nap = {
+                enteredSleep.countDown()
+                releaseSleep.await(5, java.util.concurrent.TimeUnit.SECONDS)
+            },
+            vendor = FakeVendorScreen(readable = true, answers = false),
+            accessibility = FakeLockAccessibility(power),
+            resolveRoute = resolveRoute,
+        )
+
+        val sleeper = Thread { screen.sleep() }.apply { isDaemon = true; start() }
+        try {
+            assertTrue("sleep did not enter nap", enteredSleep.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            installedVersion.set("2.8.6-a461cb29b")
+            val refreshDone = java.util.concurrent.CountDownLatch(1)
+            Thread {
+                screen.refreshRoute()
+                refreshDone.countDown()
+            }.apply { isDaemon = true; start() }
+            assertTrue(
+                "refreshRoute must not contend with ScreenController's sleep monitor",
+                refreshDone.await(1, java.util.concurrent.TimeUnit.SECONDS),
+            )
+            assertEquals(ScreenOff.ACCESSIBILITY_LOCK, screen.routeSelection().declared)
+        } finally {
+            releaseSleep.countDown()
+            sleeper.join(5_000)
+        }
+    }
+
     @Test fun modernShellyProfilesKeepVendorRpcOn285AndSwitchToAccessibilityLockWithoutStargateOn286Plus() {
         modernShellyIds.forEach { id ->
             val profile = BundledProfileFixtures.profile(id)
