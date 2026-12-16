@@ -440,9 +440,20 @@ class CommunityTierProfilesTest {
         assertFalse(wakeTap.armed)
         assertEquals(160, backlight.level)
 
-        // Stock retail user builds, non-OIMK firmware, non-Lenovo SOMs (such as JBL Link View),
-        // and mismatched models must all be rejected on import/pin.
+        // Native amber (SD-8501F), blueberry (SD-X701B / SD-X701F), and cross-flashed amber running the
+        // blueberry OIMK dump (SD-X701F on 800x1280) all match.
+        listOf("SD-8501F", "SD-X701B").forEach { oemName ->
+            assertEquals(
+                "community.lenovo-smart-display-8-10",
+                activateUnofficial(lenovoSmartDisplay810, lenovoFacts.copy(oemProductName = oemName)).id,
+            )
+        }
+
+        // Stock retail user builds, speakerless Japan M10 (SD-X501F), missing OEM product name,
+        // non-OIMK firmware, non-Lenovo SOMs (such as JBL Link View), and mismatched models must all be rejected.
         listOf(
+            lenovoFacts.copy(oemProductName = "SD-X501F"),
+            lenovoFacts.copy(oemProductName = ""),
             lenovoFacts.copy(buildType = "user"),
             lenovoFacts.copy(buildType = ""),
             lenovoFacts.copy(buildDisplay = "OPM1.171019.019"),

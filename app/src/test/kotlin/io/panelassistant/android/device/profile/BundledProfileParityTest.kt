@@ -1275,7 +1275,7 @@ class BundledProfileParityTest {
             "community-lenovo-smart-display-7.yaml" to
                 "517e4f3e031ac9715f49f61c44e03012692fb186b88d39d0fbc72134a1d7b138",
             "community-lenovo-smart-display-8-10.yaml" to
-                "5f522a56386b021571ad3b264ed4d6260059bf82cb43287e0c7c6012c26422db",
+                "6e69dd7b60c52ad87dde37e4862d16f716dce125bdac3ae90736c4e4d43d0c96",
             "community-lenovo-thinksmart-view-lineageos.yaml" to
                 "39feca7f1219fd69c38123ab7b08fbe6326127ec399888cc92d3d59d088e7a93",
             "community-rpi4-konstakang-lineageos.yaml" to

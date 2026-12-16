@@ -14,7 +14,7 @@ metadata:
   maturity: draft
   tested_firmware: []
   limitations:
-    - Strictly owner-provisioned community tier. Matches only owner-provisioned userdebug or eng Android Things 8.1 (OIMK) builds on Lenovo Smart Display 8 (amber, SD-8501F) and 10 (blueberry, SD-X701B / SD-X701F) via ro.product.model=iot_msm8x53_som, ro.product.device=msm8x53_som, ro.oem.product.brand=Lenovo, ro.build.display.id starting with OIMK and ro.build.type=userdebug or eng; stock retail user firmware never matches.
+    - Strictly owner-provisioned community tier. Matches only userdebug or eng Android Things 8.1 (OIMK) builds on Lenovo Smart Display 8 (amber, SD-8501F) and 10 (blueberry, SD-X701B / SD-X701F) via iot_msm8x53_som, msm8x53_som, Lenovo brand, oem_product_name in {SD-8501F, SD-X701B, SD-X701F} and OIMK display; stock user and Japan M10 (SD-X501F) builds never match.
     - Panel Assistant ships zero bootloader-unlock, EDL or flashing tooling. Provisioning, recovery and ROM maintenance remain outside the project.
     - Derived from static firmware analysis of OIMK.211005.001 (blueberry userdebug); no unit has been maintainer-validated or fleet-qualified.
     - Because owners commonly flash the 10-inch blueberry OIMK dump onto 8-inch amber units, ro.oem.product.model reports Lenovo Smart Display 10 on both; distinguish 8-inch (amber) vs 10-inch (blueberry) by physical display resolution (800x1280 vs 1200x1920).
@@ -50,6 +50,12 @@ match:
           op: equals
           values:
             - lenovo
+        - field: oem_product_name
+          op: equals
+          values:
+            - sd-8501f
+            - sd-x701b
+            - sd-x701f
         - field: build_display
           op: starts_with
           values:
