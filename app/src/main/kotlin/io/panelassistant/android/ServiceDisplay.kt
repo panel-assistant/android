@@ -186,14 +186,18 @@ internal class ServiceDisplay(
             scale = io.panelassistant.android.control.BacklightScale.forProfile(profile(), config().ownedBacklightLevel),
             minVisible = profile().minBrightness ?: BrightnessController.MIN_VISIBLE,
         )
-        vendorScreen = effectiveVendorServiceForStartup(profile().vendorService)
+        val stargateVersion = io.panelassistant.android.platform.installedPackageVersionName(
+            service,
+            io.panelassistant.android.platform.SHELLY_STARGATE_PACKAGE,
+        )
+        vendorScreen = effectiveVendorServiceForStartup(profile().vendorService, stargateVersion)
             ?.let { io.panelassistant.android.platform.LocalRpcVendorScreen(it.port, config().vendorBrightnessCustody()) }
             ?: io.panelassistant.android.platform.NoVendorScreen
         screen = ScreenController(
             brightness,
             AndroidScreenPower(service),
             wakeTap = OverlayWakeTap(service),
-            route = effectiveScreenOffRoute(profile()),
+            route = effectiveScreenOffRoute(profile(), stargateVersion),
             displacedTimeout = io.panelassistant.android.control.ConfigDisplacedScreenTimeout(config()),
             vendor = vendorScreen,
         )
@@ -651,13 +655,16 @@ internal class ServiceDisplay(
 }
 
 /**
- * Older imported or pinned Shelly profiles that still declare vendor-rpc + Stargate vendor_service
- * use native accessibility-lock instead so screen-off never relies on launching Stargate MainActivity.
+ * On Shelly firmware 2.8.6+, switches Stargate `vendor-rpc` profiles (bundled, pinned, or imported)
+ * to native `accessibility-lock` (`GLOBAL_ACTION_LOCK_SCREEN`) so screen-off never relies on
+ * launching Stargate `MainActivity`. On <= 2.8.5, keeps the profile's declared route.
  */
 internal fun effectiveScreenOffRoute(
     profile: io.panelassistant.android.device.DeviceProfile,
+    stargateVersionName: String?,
 ): io.panelassistant.android.device.ScreenOff =
     if (profile.screenOff == io.panelassistant.android.device.ScreenOff.VENDOR_RPC &&
-        profile.vendorService?.packageName == io.panelassistant.android.platform.SHELLY_STARGATE_PACKAGE
+        profile.vendorService?.packageName == io.panelassistant.android.platform.SHELLY_STARGATE_PACKAGE &&
+        io.panelassistant.android.platform.stargateHasHomeLockdown(stargateVersionName)
     ) io.panelassistant.android.device.ScreenOff.ACCESSIBILITY_LOCK
     else profile.screenOff

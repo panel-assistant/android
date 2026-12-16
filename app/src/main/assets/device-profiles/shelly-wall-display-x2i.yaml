@@ -1,6 +1,6 @@
 schema: 2
 id: shelly-wall-display-x2i
-version: 2.9.0
+version: 2.8.0
 display_name: Shelly Wall Display X2i
 soc_class: rk3326
 logging:
@@ -31,17 +31,18 @@ metadata:
     - On-board relays at /sys/class/strelay are offered only when the app can read and write their nodes. The tested unit has permissive SELinux; an enforcing build may refuse access despite writable node modes.
     - Relay terminals are inert while the panel is powered over USB instead of mains.
     - Evidence comes from one unit, exercised on factory firmware 2.5.4, again after updating it to 2.7.4, and for selected operations on 2.8.2 and 2.8.3. The measured 2.7.4 update installed a Shelly device-owner policy and left the launcher, sensors and adb posture unchanged; the vendor launcher was a protected package that could not be disabled on either tested firmware.
-    - Shelly offered Uninstall all updates under Settings → Reset device for modern models, including X2i, from firmware 2.8.0 through 2.8.5; firmware 2.8.6 removes it. Where available, it returns only to the one vendor-app version shipped with that unit; arbitrary downgrades and full Android restoration are not established. On the tested unit it was exercised once, returning 2.8.0-beta2 to the factory 2.5.4 build.
+    - Shelly documents Uninstall all updates under Settings → Reset device for modern models, including X2i, since firmware 2.8.0. It returns only to the one vendor-app version shipped with that unit; arbitrary downgrades and full Android restoration are not established. On the tested unit it was exercised once, returning 2.8.0-beta2 to the factory 2.5.4 build.
     - Returning to a shipped vendor-app version older than 2.6.2 always resets factory defaults. Settings may also be reset on other units; save a configuration backup before recovery.
-    - Screen-off uses Android's native AccessibilityService GLOBAL_ACTION_LOCK_SCREEN (API 28+) without root or Stargate RPC, falling back to DevicePolicyManager.lockNow() when active and then to the visible dim floor.
-    - ha-paneld does not launch Shelly's Stargate MainActivity, because Shelly firmware 2.8.6+ unconditionally re-pins Stargate as Device Owner persistent preferred HOME whenever MainActivity runs.
+    - Screen-off asks Shelly's launcher to switch the backlight off over its local RPC on port 8021, with no root; Android stays awake, and the first touch on the dark screen wakes it without reaching the dashboard, which needs the draw-over-apps grant. When the launcher does not answer, Android's own screen timeout turns the display off, which needs Panel Assistant to grant WRITE_SECURE_SETTINGS because the firmware keeps the screen on while plugged in; without either, screen-off dims.
+    - While Shelly's launcher runs, the app switches its automatic brightness off through the same local RPC, so the brightness Home Assistant sets is the one shown; it does so again whenever it finds the launcher running.
     - The recommended density of 216 renders the dashboard as the factory density of 240 does at a 90 % renderer zoom, the setting chosen on this unit because text was too large at 240.
+    - Home Assistant's Shelly integration reaches Shelly's own launcher on port 8021, which listens only after its main screen has been created once. While Panel Assistant is Home, the app creates it once after each boot beneath a full-screen cover and returns to the dashboard; this needs the draw-over-apps grant, and without it the Shelly integration stays unavailable until Shelly's launcher is opened.
     - The panel declares camera features that no camera backs; ha-paneld offers the camera only when Android enumerates one, so no suppression is declared here.
 requires:
   min_core_version: 1.0.0
   drivers:
     - relay.sysfs
-    - screen.accessibility-lock
+    - screen.vendor-rpc
     - sensor.android
 match:
   # The X2i reports Jenna as its model, device and build product. Its product_version
@@ -85,10 +86,14 @@ platform:
   launcher:
     # Shelly's Stargate registers as Home but offers no route to Android Settings.
     # The Launcher button skips it and opens the admin launcher, which lists it as an app.
-    # Do not declare vendor_service for Stargate MainActivity: firmware 2.8.6+ unconditionally
-    # re-pins Stargate as Device Owner persistent preferred HOME whenever MainActivity runs.
     vendor_home_packages:
       - cloud.shelly.stargate
+    # Stargate's MainActivity owns the local RPC Home Assistant's Shelly integration uses on TCP
+    # 8021, which starts only once that activity has been created. While Panel Assistant is Home
+    # nothing creates that activity after a boot, so the app starts it once, under a cover.
+    vendor_service:
+      activity: cloud.shelly.stargate/.activities.MainActivity
+      port: 8021
   # Stargate announces the panel under its own hostname whether or not ha-paneld runs, so Panel
   # Assistant can find it after an address change and offer it for installation. Read from a live
   # browse of the bench unit (TXT app=WallDisplay, gen=2); the name ends in the Wi-Fi MAC address.
@@ -100,9 +105,9 @@ hardware:
   led:
     mechanism: none
     transfer: identity
-  # Native AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN (API 28+) sleeps the display directly
-  # without launching Stargate MainActivity or calling port 8021. Falls back to device-admin lock, then dim.
-  screen_off: accessibility-lock
+  # The backlight sysfs node refuses an unprivileged write; Stargate, a system app, writes it
+  # for the app through Ui.Screen.Set on the vendor_service port. Falls back to the screen timeout.
+  screen_off: vendor-rpc
   min_brightness: 3
   # From full screen-off, Android wakes on any touch (WAKE_REASON_WAKE_MOTION); a wave wakes it
   # through ha-paneld once proximity is calibrated. The panel has no button.

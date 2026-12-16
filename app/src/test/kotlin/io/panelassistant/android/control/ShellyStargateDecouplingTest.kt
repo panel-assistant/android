@@ -6,19 +6,11 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
-import io.panelassistant.android.BuildConfig
 import io.panelassistant.android.Config
 import io.panelassistant.android.device.ScreenOff
 import io.panelassistant.android.device.VendorService
 import io.panelassistant.android.device.profile.BundledProfileFixtures
-import io.panelassistant.android.device.profile.DeviceFacts
-import io.panelassistant.android.device.profile.ProfileMutation
-import io.panelassistant.android.device.profile.ProfilePreferences
-import io.panelassistant.android.device.profile.ProfileRef
-import io.panelassistant.android.device.profile.ProfileSelection
-import io.panelassistant.android.device.profile.ProfileVendorService
-import io.panelassistant.android.device.profile.ProfileYaml
-import io.panelassistant.android.device.profile.RuntimeProfileRegistry
+import io.panelassistant.android.device.profile.DataDeviceProfile
 import io.panelassistant.android.effectiveScreenOffRoute
 import io.panelassistant.android.effectiveVendorServiceForStartup
 import io.panelassistant.android.fakePreferences
@@ -26,104 +18,79 @@ import io.panelassistant.android.http.HandBackHomeRouteDependencies
 import io.panelassistant.android.http.handBackHomeDependencies
 import io.panelassistant.android.http.handBackHomeRoutes
 import io.panelassistant.android.http.vendorBrightnessRestorePort
+import io.panelassistant.android.platform.AccessibilityActions
 import io.panelassistant.android.platform.SHELLY_STARGATE_PACKAGE
 import io.panelassistant.android.platform.SHELLY_STARGATE_RPC_PORT
-import io.panelassistant.android.testsupport.scratchDirectory
+import io.panelassistant.android.platform.stargateHasHomeLockdown
 import java.net.InetSocketAddress
 import java.net.URLDecoder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Verifies Shelly 2.8.6+ Stargate decoupling across:
- * 1. Pinned bundled profile migration to accessibility-lock with no vendor_service.
- * 2. Imported profiles that still declare Stargate vendor_service (never started, upgraded to accessibility-lock).
- * 3. Legacy saved vendor brightness custody restore during /api/v1/hand-back-home removal.
+ * Verifies Shelly 2.8.6+ Stargate decoupling:
+ * - On <= 2.8.5, bundled modern Shelly profiles retain vendor-rpc until live proximity-wake proof exists.
+ * - On >= 2.8.6, bundled, pinned, and imported Shelly profiles never launch Stargate MainActivity and
+ *   route screen-off to native GLOBAL_ACTION_LOCK_SCREEN (accessibility-lock).
+ * - Saved vendor brightness custody restores cleanly on /api/v1/hand-back-home even when vendor_service is absent.
  */
 class ShellyStargateDecouplingTest {
 
-    private class InMemoryProfilePrefs : ProfilePreferences {
-        private val map = mutableMapOf<String, Any?>()
-        override fun getString(key: String, default: String): String = map[key] as? String ?: default
-        override fun getLong(key: String, default: Long): Long = map[key] as? Long ?: default
-        override fun put(vararg values: Pair<String, Any?>): Boolean {
-            values.forEach { (k, v) -> if (v == null) map.remove(k) else map[k] = v }
+    private val modernShellyIds = listOf(
+        "shelly-wall-display-x2i",
+        "shelly-wall-display-v2",
+        "shelly-wall-display-xl",
+        "shelly-wall-display-x1i",
+        "shelly-wall-display-u1",
+        "shelly-wall-display-d1",
+    )
+
+    private class FakeLockAccessibility(private val power: FakeScreenPower) : AccessibilityActions {
+        var lockCalls = 0
+        override fun connected() = true
+        override fun back() = false
+        override fun recents() = false
+        override fun tap(x: Int, y: Int) = false
+        override fun canLockScreen() = true
+        override fun lockScreen(): Boolean {
+            lockCalls++
+            power.interactive = false
             return true
         }
     }
 
-    @Test fun pinnedOldBundledX2iMigratesToAccessibilityLockWithoutStargateVendorService() {
-        val dir = scratchDirectory("shelly-pin-migration").toFile()
-        try {
-            val prefs = InMemoryProfilePrefs()
-            val currentBundled = BundledProfileFixtures.rawByName()
-            val currentX2iDoc = BundledProfileFixtures.bundledById.getValue("shelly-wall-display-x2i").document
-            val oldX2iDoc = currentX2iDoc.copy(
-                version = "2.8.0",
-                requires = currentX2iDoc.requires.copy(
-                    drivers = currentX2iDoc.requires.drivers.map { if (it == "screen.accessibility-lock") "screen.vendor-rpc" else it }.toSet(),
-                ),
-                platform = currentX2iDoc.platform.copy(
-                    launcher = currentX2iDoc.platform.launcher.copy(
-                        vendorService = ProfileVendorService("$SHELLY_STARGATE_PACKAGE/.activities.MainActivity", SHELLY_STARGATE_RPC_PORT),
-                    ),
-                ),
-                hardware = currentX2iDoc.hardware.copy(screenOff = "vendor-rpc"),
-            )
-            val oldX2iYaml = ProfileYaml.serialize(oldX2iDoc)
-            val oldBundled = currentBundled + ("shelly-wall-display-x2i.yaml" to oldX2iYaml)
-            val x2iFacts = DeviceFacts("Jenna", "Jenna", "RD2A.211001.002")
-
-            val oldRegistry = RuntimeProfileRegistry(dir, prefs, { oldBundled }, x2iFacts, BuildConfig.VERSION_NAME, { 1_000L })
-            val oldRef = ProfileRef("shelly-wall-display-x2i", ProfileYaml.sha256(oldX2iYaml))
-            assertTrue(oldRegistry.select(ProfileSelection.Pinned(oldRef), oldRegistry.status().catalogRevision) is ProfileMutation.Success)
-            val oldResolved = oldRegistry.resolveForStartup()
-            assertEquals(ScreenOff.VENDOR_RPC, oldResolved.profile.screenOff)
-            assertEquals(SHELLY_STARGATE_PACKAGE, oldResolved.profile.vendorService?.packageName)
-            assertTrue(oldRegistry.markActivationHealthy(oldResolved.activationGeneration!!))
-
-            // Upgrade to the new bundled catalog: the pinned X2i follows the new bundled revision.
-            val upgradedRegistry = RuntimeProfileRegistry(dir, prefs, { currentBundled }, x2iFacts, BuildConfig.VERSION_NAME, { 2_000L })
-            val upgradedResolved = upgradedRegistry.resolveForStartup()
-            assertEquals("shelly-wall-display-x2i", upgradedResolved.profile.id)
-            assertEquals(ScreenOff.ACCESSIBILITY_LOCK, upgradedResolved.profile.screenOff)
-            assertNull(upgradedResolved.profile.vendorService)
-        } finally {
-            dir.deleteRecursively()
+    @Test fun stargateLockdownVersionThresholdMatches286AndAbove() {
+        listOf(null, "", "unknown", "2.5.4-9893aafa", "2.7.4-b7b6bc07", "2.8.5", "2.8.5-b566114e7", "20261108-215335/2.8.5-b566114e7").forEach {
+            assertFalse("expected <= 2.8.5 to be unlocked: $it", stargateHasHomeLockdown(it))
+        }
+        listOf("2.8.6", "2.8.6-a461cb29b", "20261208-133308/2.8.6-a461cb29b", "2.8.7-ae4f77ca9", "2.9.0", "3.0.0").forEach {
+            assertTrue("expected >= 2.8.6 to trigger lockdown guard: $it", stargateHasHomeLockdown(it))
         }
     }
 
-    @Test fun importedProfileRetainingStargateVendorServiceNeverStartsStargateAndUsesAccessibilityLock() {
-        val x2iDoc = BundledProfileFixtures.bundledById.getValue("shelly-wall-display-x2i").document
-        val importedDoc = x2iDoc.copy(
-            id = "custom.shelly-x2i-old",
-            requires = x2iDoc.requires.copy(
-                drivers = x2iDoc.requires.drivers.map { if (it == "screen.accessibility-lock") "screen.vendor-rpc" else it }.toSet(),
-            ),
-            platform = x2iDoc.platform.copy(
-                launcher = x2iDoc.platform.launcher.copy(
-                    vendorService = ProfileVendorService("$SHELLY_STARGATE_PACKAGE/.activities.MainActivity", SHELLY_STARGATE_RPC_PORT),
-                ),
-            ),
-            hardware = x2iDoc.hardware.copy(screenOff = "vendor-rpc"),
-        )
-        val importedProfile = io.panelassistant.android.device.profile.DataDeviceProfile(
-            importedDoc,
-            "",
-            "imported",
-            trustedBundledContent = false,
-        )
+    @Test fun modernShellyProfilesKeepVendorRpcOn285AndSwitchToAccessibilityLockWithoutStargateOn286Plus() {
+        modernShellyIds.forEach { id ->
+            val profile = BundledProfileFixtures.profile(id)
+            // <= 2.8.5 keeps proven vendor-rpc default until live PARTIAL_WAKE_LOCK proximity wake proof runs.
+            assertEquals(id, ScreenOff.VENDOR_RPC, effectiveScreenOffRoute(profile, "2.8.5-b566114e7"))
+            assertNotNull(id, effectiveVendorServiceForStartup(profile.vendorService, "2.8.5-b566114e7"))
 
-        val effectiveService = effectiveVendorServiceForStartup(importedProfile.vendorService)
-        assertNull("Stargate vendor_service must be suppressed even on imported profiles", effectiveService)
-        assertEquals(ScreenOff.ACCESSIBILITY_LOCK, effectiveScreenOffRoute(importedProfile))
+            // >= 2.8.6 suppresses Stargate MainActivity launch and switches screen-off to accessibility-lock.
+            assertEquals(id, ScreenOff.ACCESSIBILITY_LOCK, effectiveScreenOffRoute(profile, "2.8.6-a461cb29b"))
+            assertNull(id, effectiveVendorServiceForStartup(profile.vendorService, "2.8.6-a461cb29b"))
+            assertEquals(id, ScreenOff.ACCESSIBILITY_LOCK, effectiveScreenOffRoute(profile, "2.8.7-ae4f77ca9"))
+            assertNull(id, effectiveVendorServiceForStartup(profile.vendorService, "2.8.7-ae4f77ca9"))
+        }
 
+        // Caller-level proof on X2i under 2.8.6: 0 Stargate starts, 0 vendor-RPC calls, accessibility lock sleeps.
+        val x2i = BundledProfileFixtures.profile("shelly-wall-display-x2i")
         var vendorStarts = 0
         val starter = VendorServiceStarter(
-            service = effectiveService,
+            service = effectiveVendorServiceForStartup(x2i.vendorService, "2.8.6-a461cb29b"),
             seams = object : VendorServiceStarter.Seams {
                 override fun listening(port: Int) = false
                 override fun canDrawOverlays() = true
@@ -143,15 +110,54 @@ class ShellyStargateDecouplingTest {
         assertEquals(VendorServiceStarter.State.NONE, starter.state)
         assertEquals(0, vendorStarts)
 
-        // Non-Stargate vendor services remain unaffected.
-        val other = VendorService("com.other.vendor", "com.other.vendor.Main", 9000)
-        assertEquals(other, effectiveVendorServiceForStartup(other))
+        val power = FakeScreenPower()
+        val vendor = FakeVendorScreen(readable = true, answers = true)
+        val a11y = FakeLockAccessibility(power)
+        val sc = ScreenController(
+            backlight = FakeBacklight(level = 128),
+            power = power,
+            root = FakeRootShell(runResult = false),
+            daemon = FakeDaemon(),
+            wakeTap = FakeWakeTap(),
+            route = effectiveScreenOffRoute(x2i, "2.8.6-a461cb29b"),
+            nap = {},
+            vendor = vendor,
+            accessibility = a11y,
+        )
+        assertEquals(SleepOutcome.APPLIED, sc.sleep())
+        assertEquals(1, a11y.lockCalls)
+        assertEquals(0, vendor.calls.size)
+        assertEquals(ScreenOff.ACCESSIBILITY_LOCK, sc.routeSelection().selected)
     }
 
-    @Test fun migratedX2iProfileRestoresSavedVendorBrightnessCustodyOnRemoval() {
-        val x2i = BundledProfileFixtures.profile("shelly-wall-display-x2i")
-        assertNull(x2i.vendorService)
-        assertEquals(SHELLY_STARGATE_RPC_PORT, vendorBrightnessRestorePort(x2i))
+    @Test fun importedProfileRetainingStargateIsProtectedOn286PlusWhileOtherVendorsStayUnaffected() {
+        val x2iDoc = BundledProfileFixtures.bundledById.getValue("shelly-wall-display-x2i").document
+        val imported = DataDeviceProfile(
+            x2iDoc.copy(id = "custom.shelly-x2i-imported"),
+            "",
+            "imported",
+            trustedBundledContent = false,
+        )
+        assertNull(effectiveVendorServiceForStartup(imported.vendorService, "2.8.6-a461cb29b"))
+        assertEquals(ScreenOff.ACCESSIBILITY_LOCK, effectiveScreenOffRoute(imported, "2.8.6-a461cb29b"))
+
+        val other = VendorService("com.other.vendor", "com.other.vendor.Main", 9000)
+        assertEquals(other, effectiveVendorServiceForStartup(other, "2.8.6-a461cb29b"))
+    }
+
+    @Test fun shellyProfileWithoutVendorServiceStillRestoresSavedBrightnessCustodyOnRemoval() {
+        val x2iDoc = BundledProfileFixtures.bundledById.getValue("shelly-wall-display-x2i").document
+        val portlessX2i = DataDeviceProfile(
+            x2iDoc.copy(
+                platform = x2iDoc.platform.copy(launcher = x2iDoc.platform.launcher.copy(vendorService = null)),
+                hardware = x2iDoc.hardware.copy(screenOff = "accessibility-lock"),
+            ),
+            "",
+            "test",
+            trustedBundledContent = true,
+        )
+        assertNull(portlessX2i.vendorService)
+        assertEquals(SHELLY_STARGATE_RPC_PORT, vendorBrightnessRestorePort(portlessX2i))
         assertNull(vendorBrightnessRestorePort(BundledProfileFixtures.profile("generic")))
 
         var auto = false
@@ -175,7 +181,7 @@ class ShellyStargateDecouplingTest {
         }
         try {
             val storage = fakePreferences(mapOf("device_local_vendor_brightness_custody" to "active:true"))
-            val config = Config(storage.instance).apply { attachProfile(x2i) }
+            val config = Config(storage.instance).apply { attachProfile(portlessX2i) }
             val deps = handBackHomeDependencies(
                 config = config,
                 tameController = { error("unused") },
@@ -210,7 +216,7 @@ class ShellyStargateDecouplingTest {
             }
             assertEquals(HttpStatusCode.OK, status)
             assertTrue(body, body.contains("\"vendor_brightness\":\"restored\""))
-            assertTrue("Stargate auto-brightness must be restored to true", auto)
+            assertTrue(auto)
             assertEquals(listOf(true), writes)
             assertEquals("restored:true", config.vendorBrightnessCustody().read())
         } finally {
@@ -218,7 +224,7 @@ class ShellyStargateDecouplingTest {
         }
     }
 
-    @Test fun freshMigratedX2iRemovalCompletesUntouchedWithoutTouchingPort8021() {
+    @Test fun freshShellyRemovalCompletesUntouchedWithoutTouchingPort8021() {
         val x2i = BundledProfileFixtures.profile("shelly-wall-display-x2i")
         val storage = fakePreferences(mapOf("device_local_vendor_brightness_custody" to "pending"))
         val config = Config(storage.instance).apply { attachProfile(x2i) }
@@ -231,6 +237,5 @@ class ShellyStargateDecouplingTest {
         )
         assertEquals("untouched", deps.restoreVendorBrightness())
         assertEquals("restored:untouched", config.vendorBrightnessCustody().read())
-        assertFalse(config.vendorBrightnessCustody().read() == "unrestored")
     }
 }

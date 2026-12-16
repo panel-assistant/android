@@ -334,10 +334,14 @@ internal class ServiceSystemControls(
 
     fun startVendorService() {
         // After the screen-on receiver exists: a check deferred by a dark boot is retried by it.
-        // Never launch Shelly Stargate MainActivity, even when an older imported or pinned profile
-        // still declares vendor_service: Shelly firmware 2.8.6+ re-pins Stargate as Device Owner HOME.
+        // On Shelly Stargate 2.8.6+, never launch Stargate MainActivity (even for bundled, pinned,
+        // or imported profiles): firmware 2.8.6+ re-pins Stargate as Device Owner persistent HOME.
+        val stargateVersion = io.panelassistant.android.platform.installedPackageVersionName(
+            service,
+            io.panelassistant.android.platform.SHELLY_STARGATE_PACKAGE,
+        )
         vendorServiceStarter = io.panelassistant.android.control.VendorServiceStarter
-            .forService(service, effectiveVendorServiceForStartup(profile().vendorService), returnSurface = {
+            .forService(service, effectiveVendorServiceForStartup(profile().vendorService, stargateVersion), returnSurface = {
                 system.returnAfterVendorStart(config().launcherPackage, config().dashboardPackage, config().builtInRendererReady())
             }, stopping = { teardownBoundary.isStopping }, onUp = { vendorUp() }).also { it.request() }
     }
@@ -484,11 +488,14 @@ internal class ServiceSystemControls(
 }
 
 /**
- * Suppresses Stargate's vendor_service starter even on older imported or pinned profiles:
- * Shelly firmware 2.8.6+ unconditionally re-pins Stargate as Device Owner persistent preferred HOME
- * whenever Stargate MainActivity runs.
+ * Suppresses Stargate's vendor_service starter on Shelly firmware 2.8.6+ across bundled, pinned,
+ * and imported profiles so `ha-paneld` never launches Stargate `MainActivity` into the HOME lockdown.
  */
 internal fun effectiveVendorServiceForStartup(
     service: io.panelassistant.android.device.VendorService?,
+    stargateVersionName: String?,
 ): io.panelassistant.android.device.VendorService? =
-    service?.takeUnless { it.packageName == io.panelassistant.android.platform.SHELLY_STARGATE_PACKAGE }
+    service?.takeUnless {
+        it.packageName == io.panelassistant.android.platform.SHELLY_STARGATE_PACKAGE &&
+            io.panelassistant.android.platform.stargateHasHomeLockdown(stargateVersionName)
+    }
