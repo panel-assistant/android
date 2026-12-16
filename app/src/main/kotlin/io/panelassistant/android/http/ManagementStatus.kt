@@ -80,6 +80,9 @@ internal fun managementStatusJson(
     english: AppStrings,
     /** The panel profile id, read only to link a WebView-too-old warning to that model's update steps. */
     profileId: () -> String,
+    webViewPolicy: () -> io.panelassistant.android.device.WebViewPolicy = {
+        io.panelassistant.android.device.WebViewPolicy.EMPTY
+    },
     webView: (() -> JSONObject)? = null,
     includeVendorPackages: Boolean = false,
     vendorSoftware: VendorSoftwareState? = null,
@@ -153,7 +156,7 @@ internal fun managementStatusJson(
         } else observed
         addWarning(
             statusWarningSeverity(finding),
-            statusWarning(finding, profileId),
+            statusWarning(finding, profileId, webViewPolicy),
             HealthAudit.presentation(
                 finding,
                 targetChromium = PanelHealth.MIN_CHROMIUM,
@@ -272,10 +275,16 @@ internal fun publicWebViewDisplay(value: String, metadata: PublicVendorMetadata)
     // PanelInfo intentionally includes the WebView provider first. Only the version is free-form.
     metadata.text(value)?.takeIf { metadata.vendorText(value.substringAfter(' ', value)) != null }
 
-private fun statusWarning(f: HealthAudit.Finding, profileId: () -> String): String = when (f.kind) {
+private fun statusWarning(
+    f: HealthAudit.Finding,
+    profileId: () -> String,
+    webViewPolicy: () -> io.panelassistant.android.device.WebViewPolicy = {
+        io.panelassistant.android.device.WebViewPolicy.EMPTY
+    },
+): String = when (f.kind) {
     HealthAudit.Kind.WEBVIEW_OLD ->
         "⚠ <b>System WebView is too old</b> (${esc(f.detail)}) — the Home Assistant dashboard may render blank. " +
-            "<a href=\"${webViewUpdateSteps(profileId())}\" target=\"_blank\" rel=\"noopener\">How &amp; why to update</a> (target Chromium ${PanelHealth.MIN_CHROMIUM}+)."
+            "<a href=\"${webViewUpdateSteps(profileId(), webViewPolicy())}\" target=\"_blank\" rel=\"noopener\">How &amp; why to update</a> (target Chromium ${PanelHealth.MIN_CHROMIUM}+)."
     HealthAudit.Kind.NO_RENDERER ->
         "ℹ <b>Next: choose a dashboard renderer.</b> Select Panel Assistant's built-in renderer, install the Home Assistant Companion app, or configure another dashboard package."
     HealthAudit.Kind.UPDATE -> f.update!!.let { u ->

@@ -99,11 +99,12 @@ display: {}
 provisioning:
   software:
     webview:
-      # 32-bit armeabi-v7a userspace only; Android 7.0 vendor WebView updates cap at Chromium 119.
+      # 32-bit armeabi-v7a userspace only; Android 7.0 vendor WebView ZIP ships com.google.android.webview capped at Chromium 119.
       abis:
         - armeabi-v7a
       providers:
         - com.android.webview
+        - com.google.android.webview
       max_major: 119
   display: {}
   packages: []

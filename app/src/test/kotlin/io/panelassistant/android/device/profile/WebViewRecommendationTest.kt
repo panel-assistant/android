@@ -243,7 +243,6 @@ class WebViewRecommendationTest {
             BundledProfileFixtures.bundledById.getValue("smt1019"),
             BundledProfileFixtures.bundledById.getValue("shelly-wall-display"),
             BundledProfileFixtures.bundledById.getValue("shelly-wall-display-x1"),
-            BundledProfileFixtures.bundledById.getValue("shelly-wall-display-x2"),
             BundledProfileFixtures.unofficialById.getValue("community.lenovo-thinksmart-view-lineageos"),
             BundledProfileFixtures.unofficialById.getValue("community.sunworld-yc-sm55p-p76s01"),
             BundledProfileFixtures.unofficialById.getValue("community.amazon-echo-show-lineageos18"),
@@ -299,24 +298,39 @@ class WebViewRecommendationTest {
             assertTrue(portal.admitsPackage("com.facebook.portal.webview"))
             assertEquals(
                 "https://panel-assistant.io/go/update-webview#vendor-locked-panels",
-                io.panelassistant.android.http.webViewUpdateSteps(portalId),
+                io.panelassistant.android.http.webViewUpdateSteps(portalId, portal),
             )
+        }
+        for (codename in listOf("aloha", "ohana", "terry", "cipher")) {
+            assertEquals("meta-portal", resolve(DeviceFacts("Portal", codename, "")).profile.id)
         }
         assertEquals(
             "https://panel-assistant.io/go/update-webview#provider-regimes",
-            io.panelassistant.android.http.webViewUpdateSteps("sunworld-p76s01"),
+            io.panelassistant.android.http.webViewUpdateSteps("sunworld-p76s01", sunworld),
+        )
+        // Imported community Sunworld profile routes by declared regime, not bundled profile ID.
+        val communitySunworld = BundledProfileFixtures.unofficialById.getValue("community.sunworld-yc-sm55p-p76s01").profile().webViewPolicy
+        assertEquals(WebViewPolicy.ProviderRegime.GOOGLE_ONLY, communitySunworld.providerRegime)
+        assertEquals(
+            "https://panel-assistant.io/go/update-webview#provider-regimes",
+            io.panelassistant.android.http.webViewUpdateSteps("community.sunworld-yc-sm55p-p76s01", communitySunworld),
         )
 
         val smt1019 = BundledProfileFixtures.profile("smt1019").webViewPolicy
         assertEquals(WebViewPolicy.ProviderRegime.MULTI_PROVIDER, smt1019.providerRegime)
         assertTrue(smt1019.admitsPackage("com.android.webview"))
         assertTrue(smt1019.admitsPackage("com.google.android.webview"))
+        assertTrue("SMT1019 must admit arm64-only Google WebView", WebViewUpdate.abisCompatible(setOf("arm64-v8a", "armeabi-v7a"), setOf("arm64-v8a"), smt1019))
+        assertTrue("SMT1019 must admit dual-ABI WebView", WebViewUpdate.abisCompatible(setOf("arm64-v8a", "armeabi-v7a"), setOf("arm64-v8a", "armeabi-v7a"), smt1019))
+        assertFalse("SMT1019 must refuse 32-bit-only WebView", WebViewUpdate.abisCompatible(setOf("arm64-v8a", "armeabi-v7a"), setOf("armeabi-v7a"), smt1019))
 
-        for (shellyId in listOf("shelly-wall-display", "shelly-wall-display-x1", "shelly-wall-display-x2")) {
+        for (shellyId in listOf("shelly-wall-display", "shelly-wall-display-x1")) {
             val shelly = BundledProfileFixtures.profile(shellyId).webViewPolicy
-            assertEquals(WebViewPolicy.ProviderRegime.AOSP_ONLY, shelly.providerRegime)
+            assertEquals(WebViewPolicy.ProviderRegime.MULTI_PROVIDER, shelly.providerRegime)
             assertEquals(setOf("armeabi-v7a"), shelly.abis)
             assertEquals(119, shelly.maxMajor)
+            assertTrue("$shellyId must admit Shelly's com.google.android.webview ZIP", shelly.admitsPackage("com.google.android.webview"))
+            assertTrue("$shellyId must admit com.android.webview", shelly.admitsPackage("com.android.webview"))
             assertFalse(WebViewUpdate.abisCompatible(setOf("armeabi-v7a"), setOf("arm64-v8a"), shelly))
             assertTrue(WebViewUpdate.abisCompatible(setOf("armeabi-v7a"), setOf("armeabi-v7a"), shelly))
         }

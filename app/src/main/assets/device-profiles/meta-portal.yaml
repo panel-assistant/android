@@ -39,6 +39,9 @@ match:
           values:
             - omni
             - aloha
+            - ohana
+            - terry
+            - cipher
 platform:
   su_form: none
   app_can_su: false

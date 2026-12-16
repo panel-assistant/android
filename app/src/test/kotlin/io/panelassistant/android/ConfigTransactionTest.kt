@@ -190,6 +190,14 @@ class ConfigTransactionTest {
         assertFalse(prefs.values.containsKey("dashboard_zoom"))
     }
 
+    @Test fun portalProfileRespectsMinimumCoreVersionOnOlderCores() = withProfileRegistry(
+        BundledProfileFixtures.rawByName(),
+        DeviceFacts("portal", "omni", ""),
+        coreVersion = "1.0.0",
+    ) { registry ->
+        assertEquals("generic", registry.resolveForStartup().profile.id)
+    }
+
     @Test fun profileStartupPreservesExplicitZoomIncludingTheOldProductDefault() = withProfileRegistry(
         BundledProfileFixtures.rawByName(),
         DeviceFacts("portal", "omni", ""),
@@ -360,6 +368,7 @@ class ConfigTransactionTest {
     private fun withProfileRegistry(
         bundled: Map<String, String>,
         facts: DeviceFacts,
+        coreVersion: String = BuildConfig.VERSION_NAME,
         test: (RuntimeProfileRegistry) -> Unit,
     ) {
         val directory = scratchDirectory("profile-setting-defaults").toFile()
@@ -375,7 +384,7 @@ class ConfigTransactionTest {
         try {
             test(RuntimeProfileRegistry(
                 filesDir = directory, preferences = preferences, bundledLoader = { bundled }, facts = facts,
-                coreVersion = "1.0.0", clock = { 1000L },
+                coreVersion = coreVersion, clock = { 1000L },
                 evdevInspector = EvdevDeviceInspector { null },
             ))
         } finally {

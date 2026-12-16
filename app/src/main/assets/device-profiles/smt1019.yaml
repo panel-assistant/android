@@ -101,10 +101,9 @@ display: {}
 provisioning:
   software:
     webview:
-      # 64-bit arm64-v8a + 32-bit armeabi-v7a Android 14 (API 34); multi-provider allowlist accepts com.android.webview and com.google.android.webview.
+      # Android 14 (API 34); Google Play / WebViewGoogle updates target arm64-v8a; multi-provider allowlist accepts com.android.webview and com.google.android.webview.
       abis:
         - arm64-v8a
-        - armeabi-v7a
       providers:
         - com.android.webview
         - com.google.android.webview

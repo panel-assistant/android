@@ -402,14 +402,14 @@ internal class SetupState(
         // the engine found, the floor, and where this model's update steps are.
         val webView = if (journey.step(SetupJourney.Stage.RENDERER).detail == "webview_too_old") {
             val status = webViewOnce()
+            val policy = runCatching { profile.webViewPolicy }.getOrNull() ?: io.panelassistant.android.device.WebViewPolicy.EMPTY
             val playOnly = status.playManaged ||
-                runCatching { profile.webViewPolicy.providerRegime }.getOrNull() ==
-                io.panelassistant.android.device.WebViewPolicy.ProviderRegime.GOOGLE_ONLY
+                policy.providerRegime == io.panelassistant.android.device.WebViewPolicy.ProviderRegime.GOOGLE_ONLY
             ",\"webview\":{\"found\":${status.engineMajor ?: "null"}," +
                 "\"needed\":${PanelHealth.MIN_CHROMIUM}," +
                 "\"model\":${jsonStr(if (profile.id == "generic") "" else profile.displayName)}," +
                 "\"play\":$playOnly," +
-                "\"steps\":${jsonStr(webViewUpdateSteps(profile.id))}}"
+                "\"steps\":${jsonStr(webViewUpdateSteps(profile.id, policy))}}"
         } else ""
         val deliveredCertificate = config.haUrl.startsWith("https://", ignoreCase = true) &&
             config.stringPref(HaServerTrust.SETTING_KEY).isNotBlank()

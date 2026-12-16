@@ -743,6 +743,7 @@ class PaneldServer internal constructor(
             deviceSetup = if (authenticated) deviceSetupStatus(appContext) else null,
             vendorSoftware = AndroidVendorSoftwareStore.readState(appContext),
             profileId = { profile.id },
+            webViewPolicy = { profile.webViewPolicy },
             webView = webViewUpdate::observe,
             screenLockSecure = system::screenLockSecure,
             backupFingerprint = { backupFingerprint() },
@@ -809,6 +810,7 @@ class PaneldServer internal constructor(
         dashboardRecoveryState = pageHealth::dashboardRecoveryState,
         appSizingReady = density::appSizingReady,
         profileId = { profile.id },
+        webViewPolicy = { profile.webViewPolicy },
     )
 
     private fun dashboardPageHandler() = DashboardPageHandler(
