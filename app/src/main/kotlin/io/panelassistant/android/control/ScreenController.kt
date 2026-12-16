@@ -152,7 +152,7 @@ class ScreenController(
     private val root: RootShell = Su,
     private val daemon: Daemon = HelperClient,
     private val wakeTap: WakeTap = NoWakeTap,
-    private val route: ScreenOff,
+    route: ScreenOff,
     /** Bounded wait between interactivity read-backs. Seamed so tests confirm without real time. */
     private val nap: (Long) -> Unit = { Thread.sleep(it) },
     private val displacedTimeout: DisplacedScreenTimeout = InMemoryDisplacedScreenTimeout(),
@@ -162,7 +162,16 @@ class ScreenController(
     private val vendor: VendorScreen = NoVendorScreen,
     /** A screensaver keeps the panel interactive and lit, so an ON would otherwise leave it in front. */
     private val accessibility: AccessibilityActions = PanelAccessibilityService,
+    /** Re-evaluates the declared route on package replacement and before each sleep. */
+    private val resolveRoute: () -> ScreenOff = { route },
 ) {
+    @Volatile private var currentRoute: ScreenOff = route
+    private val route: ScreenOff get() = currentRoute
+
+    /** Re-evaluate the declared screen-off route (e.g. after a live vendor app replacement). */
+    fun refreshRoute() = synchronized(this) {
+        currentRoute = resolveRoute()
+    }
     init {
         // A process that died while the screen-timeout route had the panel asleep left its short
         // timeout in force. Put the original back before anything else reads the setting.
@@ -514,6 +523,9 @@ class ScreenController(
         var helperRefusedOff = false
         if (admissionClosed.get() || synchronized(visibleHolds) { visibleHolds.isNotEmpty() } || (automatic && intendedOff)) return SleepOutcome.REFUSED
         // A repeat of an established vendor off: until the node reads lit, the panel is still under that off.
+        // Live vendor-app updates (e.g. Shelly Stargate 2.8.5 -> 2.8.6 without reboot) can change the
+        // safe screen-off route while the service stays alive; re-evaluate before acting.
+        currentRoute = resolveRoute()
         val repeatsVendorOff = intendedOff && appliedOffRoute == ScreenOff.VENDOR_RPC
         intendedOffGeneration = stateGeneration.incrementAndGet()
         intendedOffOrder = PanelEventOrder.next()

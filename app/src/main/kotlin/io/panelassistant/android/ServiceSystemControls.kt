@@ -334,16 +334,27 @@ internal class ServiceSystemControls(
 
     fun startVendorService() {
         // After the screen-on receiver exists: a check deferred by a dark boot is retried by it.
-        // On Shelly Stargate 2.8.6+, never launch Stargate MainActivity (even for bundled, pinned,
-        // or imported profiles): firmware 2.8.6+ re-pins Stargate as Device Owner persistent HOME.
-        val stargateVersion = io.panelassistant.android.platform.installedPackageVersionName(
-            service,
-            io.panelassistant.android.platform.SHELLY_STARGATE_PACKAGE,
-        )
+        // Re-evaluate Stargate's installed version at every launch boundary so a live 2.8.5 -> 2.8.6
+        // package replacement without reboot can never launch Stargate MainActivity on SCREEN_ON.
         vendorServiceStarter = io.panelassistant.android.control.VendorServiceStarter
-            .forService(service, effectiveVendorServiceForStartup(profile().vendorService, stargateVersion), returnSurface = {
-                system.returnAfterVendorStart(config().launcherPackage, config().dashboardPackage, config().builtInRendererReady())
-            }, stopping = { teardownBoundary.isStopping }, onUp = { vendorUp() }).also { it.request() }
+            .forService(
+                service,
+                profile().vendorService,
+                returnSurface = {
+                    system.returnAfterVendorStart(config().launcherPackage, config().dashboardPackage, config().builtInRendererReady())
+                },
+                stopping = { teardownBoundary.isStopping },
+                onUp = { vendorUp() },
+                allowLaunch = { candidate ->
+                    effectiveVendorServiceForStartup(
+                        candidate,
+                        io.panelassistant.android.platform.installedPackageVersionName(
+                            service,
+                            io.panelassistant.android.platform.SHELLY_STARGATE_PACKAGE,
+                        ),
+                    ) != null
+                },
+            ).also { it.request() }
     }
 
     fun warmUpRelay() {

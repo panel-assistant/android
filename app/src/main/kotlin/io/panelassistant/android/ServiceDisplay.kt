@@ -186,20 +186,26 @@ internal class ServiceDisplay(
             scale = io.panelassistant.android.control.BacklightScale.forProfile(profile(), config().ownedBacklightLevel),
             minVisible = profile().minBrightness ?: BrightnessController.MIN_VISIBLE,
         )
-        val stargateVersion = io.panelassistant.android.platform.installedPackageVersionName(
-            service,
-            io.panelassistant.android.platform.SHELLY_STARGATE_PACKAGE,
-        )
-        vendorScreen = effectiveVendorServiceForStartup(profile().vendorService, stargateVersion)
+        val resolveRoute = {
+            effectiveScreenOffRoute(
+                profile(),
+                io.panelassistant.android.platform.installedPackageVersionName(
+                    service,
+                    io.panelassistant.android.platform.SHELLY_STARGATE_PACKAGE,
+                ),
+            )
+        }
+        vendorScreen = profile().vendorService
             ?.let { io.panelassistant.android.platform.LocalRpcVendorScreen(it.port, config().vendorBrightnessCustody()) }
             ?: io.panelassistant.android.platform.NoVendorScreen
         screen = ScreenController(
             brightness,
             AndroidScreenPower(service),
             wakeTap = OverlayWakeTap(service),
-            route = effectiveScreenOffRoute(profile(), stargateVersion),
+            route = resolveRoute(),
             displacedTimeout = io.panelassistant.android.control.ConfigDisplacedScreenTimeout(config()),
             vendor = vendorScreen,
+            resolveRoute = resolveRoute,
         )
         autoBright = AutoBrightnessController(
             service, brightness, config(), screen::actuateBrightnessIfOn,
@@ -647,6 +653,14 @@ internal class ServiceDisplay(
             name = "ha-paneld-screen-exit-recovery"
         }.start()
         return completion
+    }
+
+    /** Re-evaluate the screen-off route when a vendor package is installed or replaced live. */
+    fun refreshScreenOffRoute(packageName: String?) {
+        if (!::screen.isInitialized) return
+        if (packageName == null || packageName == io.panelassistant.android.platform.SHELLY_STARGATE_PACKAGE) {
+            screen.refreshRoute()
+        }
     }
 
     private companion object {

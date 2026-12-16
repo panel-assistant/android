@@ -14,13 +14,15 @@ private val STARGATE_SEMVER = Regex("""^(\d+)\.(\d+)\.(\d+)""")
 /**
  * Shelly Stargate 2.8.6+ removes its per-model device-admin skip guard and unconditionally calls
  * `DevicePolicyManager.addPersistentPreferredActivity(HOME)` whenever `MainActivity` runs.
+ * Fails closed: a null, blank, or unparseable version is treated as locked down so a version-read
+ * failure can never permit launching Stargate `MainActivity`.
  */
 internal fun stargateHasHomeLockdown(versionName: String?): Boolean {
-    val raw = versionName?.trim()?.substringAfterLast('/') ?: return false
-    val match = STARGATE_SEMVER.find(raw) ?: return false
-    val major = match.groupValues[1].toIntOrNull() ?: return false
-    val minor = match.groupValues[2].toIntOrNull() ?: return false
-    val patch = match.groupValues[3].toIntOrNull() ?: return false
+    val raw = versionName?.trim()?.substringAfterLast('/') ?: return true
+    val match = STARGATE_SEMVER.find(raw) ?: return true
+    val major = match.groupValues[1].toIntOrNull() ?: return true
+    val minor = match.groupValues[2].toIntOrNull() ?: return true
+    val patch = match.groupValues[3].toIntOrNull() ?: return true
     return major > 2 || (major == 2 && (minor > 8 || (minor == 8 && patch >= 6)))
 }
 

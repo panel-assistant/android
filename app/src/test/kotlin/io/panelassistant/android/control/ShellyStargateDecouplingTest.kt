@@ -63,13 +63,114 @@ class ShellyStargateDecouplingTest {
         }
     }
 
-    @Test fun stargateLockdownVersionThresholdMatches286AndAbove() {
-        listOf(null, "", "unknown", "2.5.4-9893aafa", "2.7.4-b7b6bc07", "2.8.5", "2.8.5-b566114e7", "20261108-215335/2.8.5-b566114e7").forEach {
+    @Test fun stargateLockdownVersionThresholdMatches286AndFailsClosedOnMissingOrInvalidVersion() {
+        listOf("2.5.4-9893aafa", "2.7.4-b7b6bc07", "2.8.5", "2.8.5-b566114e7", "20261108-215335/2.8.5-b566114e7").forEach {
             assertFalse("expected <= 2.8.5 to be unlocked: $it", stargateHasHomeLockdown(it))
         }
-        listOf("2.8.6", "2.8.6-a461cb29b", "20261208-133308/2.8.6-a461cb29b", "2.8.7-ae4f77ca9", "2.9.0", "3.0.0").forEach {
-            assertTrue("expected >= 2.8.6 to trigger lockdown guard: $it", stargateHasHomeLockdown(it))
+        listOf(null, "", "   ", "unknown", "2.8.6", "2.8.6-a461cb29b", "20261208-133308/2.8.6-a461cb29b", "2.8.7-ae4f77ca9", "2.9.0", "3.0.0").forEach {
+            assertTrue("expected >= 2.8.6 or unreadable version to fail closed: $it", stargateHasHomeLockdown(it))
         }
+        val x2i = BundledProfileFixtures.profile("shelly-wall-display-x2i")
+        assertNull("null version read failure must block Stargate launch", effectiveVendorServiceForStartup(x2i.vendorService, null))
+        assertNull("malformed version must block Stargate launch", effectiveVendorServiceForStartup(x2i.vendorService, "unparseable"))
+        assertEquals(ScreenOff.ACCESSIBILITY_LOCK, effectiveScreenOffRoute(x2i, null))
+        assertEquals(ScreenOff.ACCESSIBILITY_LOCK, effectiveScreenOffRoute(x2i, "unparseable"))
+    }
+
+    @Test fun liveReplacementFrom285To286BlocksScreenOnLaunchAndReevaluatesScreenOffRoute() {
+        val x2i = BundledProfileFixtures.profile("shelly-wall-display-x2i")
+        var installedVersion: String? = "2.8.5-b566114e7"
+        var portListening = false
+        var vendorStarts = 0
+        var nowMs = 0L
+
+        val starter = VendorServiceStarter(
+            service = x2i.vendorService,
+            seams = object : VendorServiceStarter.Seams {
+                override fun listening(port: Int) = portListening
+                override fun canDrawOverlays() = true
+                override fun interactive() = true
+                override fun addCover() = true
+                override fun removeCover() {}
+                override fun startVendor(service: VendorService) {
+                    vendorStarts++
+                    portListening = true
+                }
+                override fun bringDashboardBack() {}
+                override fun dashboardInFront() = true
+                override fun now() = nowMs
+                override fun sleep(ms: Long) { nowMs += ms }
+                override fun stopping() = false
+            },
+            executor = { it.run() },
+            allowLaunch = { candidate -> effectiveVendorServiceForStartup(candidate, installedVersion) != null },
+        )
+
+        val power = FakeScreenPower()
+        val vendor = FakeVendorScreen(readable = true, answers = true)
+        val a11y = FakeLockAccessibility(power)
+        val resolveRoute = { effectiveScreenOffRoute(x2i, installedVersion) }
+        val screen = ScreenController(
+            backlight = FakeBacklight(level = 128),
+            power = power,
+            root = FakeRootShell(runResult = false),
+            daemon = FakeDaemon(),
+            wakeTap = FakeWakeTap(),
+            route = resolveRoute(),
+            nap = {},
+            vendor = vendor,
+            accessibility = a11y,
+            resolveRoute = resolveRoute,
+        )
+
+        // Phase 1: under 2.8.5, starter launches once and screen-off uses vendor RPC.
+        starter.request()
+        assertEquals(VendorServiceStarter.State.STARTED, starter.state)
+        assertEquals(1, vendorStarts)
+        assertEquals(SleepOutcome.APPLIED, screen.sleep())
+        assertEquals(ScreenOff.VENDOR_RPC, screen.routeSelection().selected)
+        assertEquals(1, vendor.calls.size)
+        assertEquals(0, a11y.lockCalls)
+        assertTrue(screen.wake())
+
+        // Phase 2: live in-place OTA replaces Stargate 2.8.5 -> 2.8.6 without Android reboot.
+        installedVersion = "2.8.6-a461cb29b"
+        portListening = false
+        nowMs += VendorServiceStarter.RETRY_INTERVAL_MS + 1L
+
+        // Package-replaced callback refreshes policy and route immediately.
+        screen.refreshRoute()
+        starter.recheckPolicy()
+        assertEquals(ScreenOff.ACCESSIBILITY_LOCK, screen.routeSelection().declared)
+        assertEquals(VendorServiceStarter.State.NONE, starter.state)
+
+        // Next SCREEN_ON requests the existing starter: policy at launch boundary blocks 2.8.6 launch.
+        starter.request()
+        assertEquals("SCREEN_ON after 2.8.5 -> 2.8.6 replacement must never launch Stargate", 1, vendorStarts)
+        assertEquals(VendorServiceStarter.State.NONE, starter.state)
+
+        // Next screen-off uses accessibility-lock with zero additional vendor-RPC calls.
+        val rpcCallsBefore = vendor.calls.size
+        assertEquals(SleepOutcome.APPLIED, screen.sleep())
+        assertEquals(1, a11y.lockCalls)
+        assertEquals(rpcCallsBefore, vendor.calls.size)
+        assertEquals(ScreenOff.ACCESSIBILITY_LOCK, screen.routeSelection().selected)
+        power.interactive = true
+        assertTrue(screen.wake())
+
+        // Phase 3: version-read failure (null) also fails closed even without a prior refreshRoute() call.
+        installedVersion = "2.8.5-b566114e7"
+        screen.refreshRoute()
+        assertEquals(ScreenOff.VENDOR_RPC, screen.routeSelection().declared)
+        installedVersion = null
+        nowMs += VendorServiceStarter.RETRY_INTERVAL_MS + 1L
+        starter.request()
+        assertEquals("version-read failure must block launch at boundary", 1, vendorStarts)
+        assertEquals(VendorServiceStarter.State.NONE, starter.state)
+        assertEquals(SleepOutcome.APPLIED, screen.sleep())
+        assertEquals(2, a11y.lockCalls)
+        assertEquals(rpcCallsBefore, vendor.calls.size)
+        assertEquals(ScreenOff.ACCESSIBILITY_LOCK, screen.routeSelection().selected)
     }
 
     @Test fun modernShellyProfilesKeepVendorRpcOn285AndSwitchToAccessibilityLockWithoutStargateOn286Plus() {
