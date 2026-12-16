@@ -830,6 +830,12 @@ class ScreenController(
                 // leaves the node at the 0 it wrote; either way the app's level goes back on,
                 // and stays on through a late vendor write.
                 settleAtAppLevel(targetLevel)
+                // If Stargate dismissed its overlay to its own older level and Android setting
+                // writes did not move sysfs to the newest commanded level, write it via Ui.SetConfig.
+                val settledLevel = backlight.getCommanded().takeIf { it > 0 } ?: targetLevel
+                if (answered && !admissionClosed.get() && vendor.level()?.let { it != settledLevel } == true) {
+                    vendor.relight(settledLevel)
+                }
                 // Known dark, or unanswered and unknown: a vendor still enforcing its off may hold the
                 // node at zero. Keep a consuming touch that retries this wake, so a person is
                 // never left with a dark panel and no way back.
