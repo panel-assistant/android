@@ -281,6 +281,18 @@ class HardwareProfileRefreshTest {
         val limitations = s9eDoc.metadata.limitations
         assertTrue(
             limitations.any {
+                "1.0.2" in it && "1.1.0" in it && "st_relay" in it && "st-relay-timer" in it &&
+                    "boot.img" in it && "ralaysave" in it && "uboot.img" in it
+            },
+        )
+        assertTrue(
+            limitations.any {
+                "1.1.0" in it && "smatekrepair" in it && "user_reboot_count" in it &&
+                    "uboot.img" in it && "5555" in it
+            },
+        )
+        assertTrue(
+            limitations.any {
                 "psensor@46" in it && "eventless" in it && "TYPE_PROXIMITY" in it &&
                     "gpio18" in it && "gpio153=1" in it && "0 far / 1 near" in it && "adaptive calibration" in it
             },
