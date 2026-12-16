@@ -67,12 +67,12 @@ class ZigbeeController(
 
     private val dir: String? = profile.zigbeeGatewayDir
     private val ezspMode: EzspSerialMode? = profile.ezspMode
-    private val isNspanelProGen2: Boolean = profile.id == "nspanel-pro-gen2"
+    private val hasExternalVendorWatchdog: Boolean = profile.id == "nspanel-pro-gen2" || profile.id == "tpa10"
     private val isNspanelProGen1: Boolean = profile.id == "nspanel-pro"
     @Volatile private var watchdogQuiesced = false
 
     private fun hasTermuxWatchdog(vendor: HelperZigbeeState?): Boolean =
-        isNspanelProGen2 || (isNspanelProGen1 && vendor != null && vendor.files.isEmpty())
+        hasExternalVendorWatchdog || (isNspanelProGen1 && vendor != null && vendor.files.isEmpty())
 
     /** The last explicit Request join, for the diagnostics line and the Radio page. */
     @Volatile var lastJoin: ZigbeeJoinAttempt? = null

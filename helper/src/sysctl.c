@@ -559,7 +559,10 @@ void cmd_gov(conn_ctx *ctx, const char *args) {
 #ifndef ZIGBEE_TERMUX_BRIDGE
 #define ZIGBEE_TERMUX_BRIDGE "/data/data/com.termux/files/usr/z2m/bridge-cube/dist/index.js"
 #endif
-/* Shared ceiling across the whole ZIGBEECONTAIN sequence (Termux/watchdog force-stops plus the
+#ifndef ZIGBEE_TPA10_RST
+#define ZIGBEE_TPA10_RST "/sys/class/gpio/zigbee_rst/value"
+#endif
+/* Shared ceiling across the whole ZIGBEECONTAIN sequence (vendor package force-stops plus the
  * /proc scan and SIGTERM/SIGKILL shell pass), strictly below the app's 10 s ZIGBEECONTAIN timeout. */
 #define ZIGBEE_CONTAIN_BUDGET_MS 8500U
 
@@ -569,6 +572,23 @@ static int zigbee_stock_termux_present(void) {
            lstat(ZIGBEE_TERMUX_BRIDGE, &bc) == 0 && S_ISREG(bc.st_mode);
 }
 
+static int zigbee_tpa10_present(void) {
+    struct stat rst;
+    return lstat(ZIGBEE_TPA10_RST, &rst) == 0 && S_ISREG(rst.st_mode);
+}
+
+static int zigbee_stop_pkgs(const char *const *pkgs, size_t count, unsigned *remaining) {
+    for (size_t i = 0; i < count; i++) {
+        if (*remaining == 0) return -1;
+        const char *const stop_argv[] = { "am", "force-stop", pkgs[i], NULL };
+        unsigned elapsed = 0;
+        int st = sysexec_run_argv_deadline("/system/bin/am", stop_argv, 1, *remaining, &elapsed);
+        if (!command_ok(st)) return -1;
+        *remaining = (elapsed < *remaining) ? (*remaining - elapsed) : 0;
+    }
+    return 0;
+}
+
 void cmd_zigbeecontain(conn_ctx *ctx, const char *args) {
     if (args[0] != '\0') {
         reply(ctx->fd, "ERR\n");
@@ -576,33 +596,32 @@ void cmd_zigbeecontain(conn_ctx *ctx, const char *args) {
     }
     /*
      * Argument-free by design. Admit either:
-     *   (a) a captured native, managed, or guardless 4.x Sonoff /vendor/bin/siliconlabs_host layout,
-     *   (b) stock Sonoff 4.x / Gen 2 Termux bridge-cube (/vendor/termux_backup.tar.gz plus regular
+     *   (a) Tuya TPA10 (/sys/class/gpio/zigbee_rst/value regular non-symlink; sole vendor UART
+     *       holders are com.smartos.xinch.hardware and com.tuya.devicetest, zero GPIO toggle),
+     *   (b) a captured native, managed, or guardless 4.x Sonoff /vendor/bin/siliconlabs_host layout,
+     *   (c) stock Sonoff 4.x / Gen 2 Termux bridge-cube (/vendor/termux_backup.tar.gz plus regular
      *       /data/data/com.termux/files/usr/z2m/bridge-cube/dist/index.js — never a third-party Termux).
-     * When (b) is present, stop its Android watchdog and Termux packages BEFORE signalling /proc
-     * processes; the entire sequence (package stops + shell pass) shares ZIGBEE_CONTAIN_BUDGET_MS
-     * below the app's 10 s timeout, failing closed with ERR on failure, timeout, or exhaustion.
+     * The entire sequence shares ZIGBEE_CONTAIN_BUDGET_MS below the app's 10 s timeout, failing
+     * closed with ERR on failure, timeout, or exhaustion.
      */
     unsigned remaining = ZIGBEE_CONTAIN_BUDGET_MS;
+    if (zigbee_tpa10_present()) {
+        static const char *const tpa10_pkgs[] = {
+            "com.smartos.xinch.hardware",
+            "com.tuya.devicetest",
+        };
+        reply(ctx->fd, zigbee_stop_pkgs(tpa10_pkgs, sizeof tpa10_pkgs / sizeof tpa10_pkgs[0], &remaining) == 0 ? "OK\n" : "ERR\n");
+        return;
+    }
     if (zigbee_stock_termux_present()) {
         static const char *const termux_pkgs[] = {
             "com.eWeLinkControlPanel",
             "com.termux.boot",
             "com.termux",
         };
-        for (size_t i = 0; i < sizeof termux_pkgs / sizeof termux_pkgs[0]; i++) {
-            if (remaining == 0) {
-                reply(ctx->fd, "ERR\n");
-                return;
-            }
-            const char *const stop_argv[] = { "am", "force-stop", termux_pkgs[i], NULL };
-            unsigned elapsed = 0;
-            int st = sysexec_run_argv_deadline("/system/bin/am", stop_argv, 1, remaining, &elapsed);
-            if (!command_ok(st)) {
-                reply(ctx->fd, "ERR\n");
-                return;
-            }
-            remaining = (elapsed < remaining) ? (remaining - elapsed) : 0;
+        if (zigbee_stop_pkgs(termux_pkgs, sizeof termux_pkgs / sizeof termux_pkgs[0], &remaining) != 0) {
+            reply(ctx->fd, "ERR\n");
+            return;
         }
     }
     if (remaining == 0) {
