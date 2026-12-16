@@ -353,14 +353,19 @@ class RelayController(
     }
 
     /**
-     * Persist bootloader power-on modes for all confirmed relays (`<m1>,<m2>`). Fails closed when
-     * [modes] size does not match [count] or the relay class has no `mode` node. Only called on
-     * explicit owner action; discovery and normal relay switching never touch `mode`.
+     * Persist bootloader power-on modes for all confirmed relays (`<m1>,<m2>`). Validates the live
+     * `mode` vector first and fails closed when [modes] size does not match [count] or the live
+     * `mode` vector is missing, malformed, or disagrees with [count] (e.g. partial discovery).
+     * Only called on explicit owner action; discovery and normal relay switching never touch `mode`.
      */
     fun setPowerOnModes(modes: List<RelayPowerOnMode>): Boolean {
-        val n = count()
-        if (n <= 0 || modes.size != n || gpioRelays.isNotEmpty()) return false
-        return synchronized(this) { writePowerOnModesResolved(modes) }
+        val total = count()
+        if (total <= 0 || modes.size != total || gpioRelays.isNotEmpty()) return false
+        return synchronized(this) {
+            val current = readPowerOnModes() ?: return false
+            if (current.size != total) return false
+            writePowerOnModesResolved(modes)
+        }
     }
 
     /**

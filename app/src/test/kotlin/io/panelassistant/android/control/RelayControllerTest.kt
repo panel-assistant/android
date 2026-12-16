@@ -438,10 +438,8 @@ class RelayControllerTest {
             val relay2 = java.io.File(tmpDir, "relay2").apply { writeText("1\n") }
             val modeFile = java.io.File(tmpDir, "mode").apply { writeText("0,2\n") }
             // Read-only sysfs nodes simulate plain-cat readable, su-writable Gen 2 /sys/class/st_relay.
-            relay1.setWritable(false)
-            relay2.setWritable(false)
-            modeFile.setWritable(false)
-            val root = ActuatorRoot()
+            // Use FakeRootShell (not ActuatorRoot) so the real RootShell.writeSysfs validator runs.
+            val root = FakeRootShell()
             val gen2Profile = io.panelassistant.android.device.profile.BundledProfileFixtures.profile("nspanel-pro-gen2")
             val relay = RelayController(
                 profile = gen2Profile,
@@ -463,35 +461,55 @@ class RelayControllerTest {
             assertEquals(listOf(RelayPowerOnMode.OFF, RelayPowerOnMode.STAY), relay.readPowerOnModes())
             assertEquals(RelayPowerOnMode.OFF, relay.readPowerOnMode(1))
             assertEquals(RelayPowerOnMode.STAY, relay.readPowerOnMode(2))
-            assertTrue("passive discovery and mode reads never invoke root", root.writes.isEmpty())
+            assertTrue("passive discovery and mode reads never invoke root", root.ran.isEmpty())
 
-            // Single-channel update preserves sibling channel (2 stays STAY while 1 becomes ON).
+            // Single-channel update preserves sibling channel (2 stays STAY while 1 becomes ON) through real RootShell.writeSysfs.
             assertTrue(relay.setPowerOnMode(1, RelayPowerOnMode.ON))
-            assertEquals(listOf("/sys/class/st_relay/mode" to "1,2"), root.writes)
+            assertEquals(listOf("printf '%s' '1,2' > /sys/class/st_relay/mode"), root.ran)
 
-            // Idempotent bulk write of all channels.
+            // Idempotent bulk write of all channels validates existing 2-channel mode vector first.
             assertTrue(relay.setPowerOnModes(listOf(RelayPowerOnMode.STAY, RelayPowerOnMode.OFF)))
-            assertEquals("/sys/class/st_relay/mode" to "2,0", root.writes.last())
+            assertEquals("printf '%s' '2,0' > /sys/class/st_relay/mode", root.ran.last())
 
             // Wrong channel count and out-of-range channel fail closed without writing.
             assertFalse(relay.setPowerOnModes(listOf(RelayPowerOnMode.OFF)))
             assertFalse(relay.setPowerOnMode(3, RelayPowerOnMode.ON))
-            assertEquals(2, root.writes.size)
+            assertEquals(2, root.ran.size)
 
-            // Malformed mode node fails closed on read and single-channel update (never clobbers sibling).
-            modeFile.setWritable(true)
+            // Partial discovery (only 1 relay discovered while /sys/class/st_relay/mode holds 2 channels) fails closed on bulk write.
+            val partialRoot = FakeRootShell()
+            val partialRelay = RelayController(
+                profile = fakeProfile(appCanSu = true, relayBase = "/sys/class/st_relay", relayCount = 1),
+                root = partialRoot,
+                daemon = FakeDaemon(),
+                relayFile = { path ->
+                    val mapped = when {
+                        path == "/sys/class/st_relay" -> tmpDir
+                        path.startsWith("/sys/class/st_relay/") -> java.io.File(tmpDir, path.removePrefix("/sys/class/st_relay/"))
+                        else -> java.io.File(path)
+                    }
+                    object : java.io.File(mapped.path) {
+                        override fun canWrite() = false
+                    }
+                },
+            )
+            assertEquals(1, partialRelay.count())
+            assertEquals(null, partialRelay.readPowerOnModes())
+            assertFalse(partialRelay.setPowerOnModes(listOf(RelayPowerOnMode.OFF)))
+            assertTrue("partial discovery must not write truncated mode vector", partialRoot.ran.isEmpty())
+
+            // Malformed mode node fails closed on read, single-channel update, and bulk write.
             modeFile.writeText("0,9\n")
-            modeFile.setWritable(false)
             assertEquals(null, relay.readPowerOnModes())
             assertFalse(relay.setPowerOnMode(1, RelayPowerOnMode.OFF))
-            assertEquals(2, root.writes.size)
+            assertFalse(relay.setPowerOnModes(listOf(RelayPowerOnMode.OFF, RelayPowerOnMode.OFF)))
+            assertEquals(2, root.ran.size)
 
             // Missing mode node returns null and refuses writes.
-            modeFile.setWritable(true)
             assertTrue(modeFile.delete())
             assertEquals(null, relay.readPowerOnModes())
             assertFalse(relay.setPowerOnModes(listOf(RelayPowerOnMode.OFF, RelayPowerOnMode.OFF)))
-            assertEquals(2, root.writes.size)
+            assertEquals(2, root.ran.size)
         } finally {
             tmpDir.listFiles()?.forEach { it.setWritable(true); it.delete() }
             tmpDir.delete()
