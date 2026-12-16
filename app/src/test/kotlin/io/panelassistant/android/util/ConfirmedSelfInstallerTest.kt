@@ -25,6 +25,7 @@ class ConfirmedSelfInstallerTest {
             showConfirmation = { shown++; true },
             onAwaitingConfirmation = { announced++ },
             successConfirmed = { true },
+            canPressItself = { true },
         )
         assertEquals(InstallOutcome.Succeeded, outcome)
         assertEquals(2, shown)
@@ -40,6 +41,7 @@ class ConfirmedSelfInstallerTest {
             showConfirmation = { true },
             onAwaitingConfirmation = {},
             successConfirmed = { true },
+            canPressItself = { true },
         )
         assertTrue(outcome is InstallOutcome.Retryable)
         assertEquals(
@@ -55,6 +57,7 @@ class ConfirmedSelfInstallerTest {
             showConfirmation = { false },
             onAwaitingConfirmation = { announced = true },
             successConfirmed = { true },
+            canPressItself = { true },
         )
         assertTrue(outcome is InstallOutcome.Retryable)
         assertEquals(false, announced)
@@ -66,6 +69,7 @@ class ConfirmedSelfInstallerTest {
             showConfirmation = { true },
             onAwaitingConfirmation = {},
             successConfirmed = { true },
+            canPressItself = { true },
             timeoutMs = 1_000L,
         )
         assertTrue(outcome is InstallOutcome.Retryable)
@@ -76,12 +80,32 @@ class ConfirmedSelfInstallerTest {
         )
     }
 
+    @Test fun nobodyTappingWithTheAccessibilityServiceOffSaysHowToRecover() = runTest {
+        val outcome = ConfirmedSelfInstaller.follow(
+            reports(SessionReport(PackageInstaller.STATUS_PENDING_USER_ACTION, null)),
+            showConfirmation = { true },
+            onAwaitingConfirmation = {},
+            successConfirmed = { true },
+            canPressItself = { false },
+            timeoutMs = 1_000L,
+        )
+        assertTrue(outcome is InstallOutcome.Retryable)
+        assertEquals(
+            "update not confirmed on the panel in time: Android's install prompt waited 5 minutes on the panel's " +
+                "screen and nobody pressed Install. Panel Assistant's accessibility service is off on the panel, so it " +
+                "could not press Install itself. Turn on Panel Assistant in the panel's Accessibility settings, or have " +
+                "someone at the panel press Install, then start the update again.",
+            (outcome as InstallOutcome.Retryable).message,
+        )
+    }
+
     @Test fun androidNeverAskingIsNotReportedAsNobodyTapping() = runTest {
         val outcome = ConfirmedSelfInstaller.follow(
             reports(),
             showConfirmation = { true },
             onAwaitingConfirmation = {},
             successConfirmed = { true },
+            canPressItself = { true },
             timeoutMs = 1_000L,
         )
         assertTrue(outcome is InstallOutcome.Retryable)
@@ -115,6 +139,7 @@ class ConfirmedSelfInstallerTest {
             showConfirmation = { true },
             onAwaitingConfirmation = {},
             successConfirmed = { false },
+            canPressItself = { true },
         )
         assertEquals(
             "install reported success but the new version is not installed",
@@ -129,6 +154,7 @@ class ConfirmedSelfInstallerTest {
             showConfirmation = { true },
             onAwaitingConfirmation = {},
             successConfirmed = { throw IllegalStateException("package lookup failed") },
+            canPressItself = { true },
         )
         assertEquals(
             "install reported success but the new version is not installed",

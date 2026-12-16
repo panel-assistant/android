@@ -37,6 +37,7 @@ class SelfInstallQuiescenceTest {
                     showConfirmation = { true },
                     onAwaitingConfirmation = { awaitingTap.countDown() },
                     successConfirmed = { true },
+                    canPressItself = { true },
                     timeoutMs = 10_000,
                 )
             }
