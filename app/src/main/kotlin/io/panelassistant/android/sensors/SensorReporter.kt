@@ -58,11 +58,14 @@ internal fun proximityAcquisition(
 ): ProximityAcquisition = when {
     proximityDeclared == false -> ProximityAcquisition.ABSENT
     hasKeyProximity -> ProximityAcquisition.ANDROID_KEYS
+    // A declared presence GPIO is outside the scalar tier order, and the STK probes below cannot rule it
+    // out: STK_I2C needs only a HAL entry and /dev/i2c-2, and the S9E has an eventless HAL stub.
+    // A declared VI530x still outranks it, as it always has.
+    proximityGpio != null && !hasVi530x -> ProximityAcquisition.GPIO
     hasHal && hasStkRaw -> ProximityAcquisition.STK_RAW
     hasExCtlHuman -> ProximityAcquisition.EX_CTL_HUMAN
     hasHal && hasStkI2c -> ProximityAcquisition.STK_I2C
     hasVi530x -> ProximityAcquisition.VI530X
-    proximityGpio != null -> ProximityAcquisition.GPIO
     hasHal -> ProximityAcquisition.ANDROID_HAL
     else -> ProximityAcquisition.ABSENT
 }

@@ -22,6 +22,9 @@ internal fun proximityReporter(
     sensors: ProximitySensorManager,
     deviceProfile: DeviceProfile? = null,
     calibrated: Boolean = true,
+    stkI2cNodePresent: () -> Boolean = { false },
+    stkI2cReader: StkI2cProximityReader = StkI2cProximityReader(),
+    stkReadDispatcher: ((Long, () -> Unit) -> Unit)? = null,
 ): SensorReporter {
     val files = scratchDirectory("proximity-liveness").toFile()
     val prefs = memoryPreferences()
@@ -50,7 +53,12 @@ internal fun proximityReporter(
             debounceMs = 0, clearArmMs = 0, minimumNearMs = 0,
         )
     }
-    return SensorReporter(context, config, deviceProfile ?: profile).also { it.prepare() }
+    return SensorReporter(
+        context, config, deviceProfile ?: profile,
+        stkI2cNodePresent = stkI2cNodePresent,
+        stkI2cReader = stkI2cReader,
+        stkReadDispatcher = stkReadDispatcher,
+    ).also { it.prepare() }
 }
 
 private fun memoryPreferences(): SharedPreferences {

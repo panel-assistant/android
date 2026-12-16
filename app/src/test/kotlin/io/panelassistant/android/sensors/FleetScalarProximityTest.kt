@@ -1172,4 +1172,43 @@ class FleetScalarProximityTest {
             }
         } as SharedPreferences
     }
+
+    @Test
+    fun declaredRadarGpioKeepsPresenceBesideAnEventlessHalAndAnI2cBus() {
+        // Smatek S9E: the optical proximity nodes are disabled in DTS, a registered but
+        // eventless TYPE_PROXIMITY stub remains, and presence comes from the gpio18 radar. The generic control
+        // proves the same rig does reach the STK I2C tier when no presence GPIO is declared.
+        fun i2cActivity(profile: io.panelassistant.android.device.DeviceProfile?): Pair<Int, Int> {
+            val sensors = ProximitySensorManager(Sensor.REPORTING_MODE_ON_CHANGE)
+            val i2cReads = AtomicInteger(0)
+            SystemClock.beginSensorTest()
+            val reporter = proximityReporter(
+                sensors,
+                profile,
+                calibrated = false,
+                stkI2cNodePresent = { true },
+                stkI2cReader = StkI2cProximityReader {
+                    i2cReads.incrementAndGet()
+                    "ADDR=0x46 READY=1 RAW=100\n"
+                },
+                stkReadDispatcher = { delayMs, block -> Handler().postDelayed(block, delayMs) },
+            )
+            try {
+                reporter.start(onLux = {}, onProximity = { _, _, _ -> })
+                repeat(20) { SystemClock.advanceSensorTest(100L) }
+                return i2cReads.get() to sensors.successfulRegistrations
+            } finally {
+                reporter.stop().get()
+                SystemClock.endSensorTest()
+            }
+        }
+
+        val s9e = io.panelassistant.android.device.profile.BundledProfileFixtures.bundledById.getValue("s9e").profile()
+        assertEquals(18, s9e.proximityGpio)
+        assertEquals("S9E must never poll STK I2C or register the HAL stub", 0 to 0, i2cActivity(s9e))
+
+        val (controlReads, controlRegistrations) = i2cActivity(null)
+        assertTrue("Generic control must reach STK I2C (got $controlReads reads)", controlReads > 0)
+        assertEquals(1, controlRegistrations)
+    }
 }
