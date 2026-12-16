@@ -243,7 +243,11 @@ internal object ConfirmedSelfInstaller {
                         if (!mayShowConfirmation(target?.flags)) return@runCatching false
                         confirmationInstaller = target?.packageName
                         shownIn = target?.packageName
-                        context.startActivity(confirmation.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        // An abandoned session's prompt stays in the installer's task, and Android brings that
+                        // task forward instead of delivering this confirmation: clear it so this session's shows.
+                        context.startActivity(
+                            confirmation.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+                        )
                         true
                     }.getOrDefault(false)
                 },
