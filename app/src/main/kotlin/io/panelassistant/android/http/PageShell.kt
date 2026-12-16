@@ -156,7 +156,10 @@ $extraScripts<script src="assets/power-safety.js"></script>
             rightControls = "$haLink${ghLink(strings)}",
             body = body,
             strings = strings,
-            translationPrefixes = setOf("shell.", "$active.", "runtime.", "setup.dashboard.panel."),
+            translationPrefixes = buildSet {
+                addAll(listOf("shell.", "$active.", "runtime.", "setup.dashboard.panel."))
+                if (active == "install") add("dashboard.banner.webview_old.")
+            },
             embed = embed,
         )
     }

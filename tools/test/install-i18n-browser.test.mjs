@@ -947,3 +947,24 @@ browserTest('Import shows queued work as pending alongside the acknowledged appl
   assert.match(await page.locator('#cfg-import-result').textContent(), /applied 1, skipped 0/);
   assert.equal(await page.locator('#cfg-import-result [lang="en"]').textContent(), 'pending:\n  kiosk_lock');
 });
+
+browserTest('Health Audit localizes the server-selected WebView link and preserves legacy links', async (t) => {
+  const projection = await realCatalogueProjection('de', ['install.', 'dashboard.banner.webview_old.']);
+  const guide = 'https://panel-assistant.io/go/docs?page=hardware/tpa10#webview-update-this-first';
+  const legacy = 'https://panel-assistant.io/go/update-webview';
+  const status = {
+    warnings: ['Old WebView', `<a href="${legacy}">Legacy steps</a>`],
+    warning_presentations: [
+      { code: 'status-webview-old', params: { current_engine: '80', target_chromium: '120', guide_url: guide } },
+      null,
+    ],
+  };
+  const { page } = await rig(t, { projection, status });
+  await page.evaluate(() => healthAudit({ disabled: false }));
+  const links = page.locator('#audit-out a');
+  await links.first().waitFor();
+  assert.deepEqual(await links.evaluateAll(nodes => nodes.map(a => [a.textContent, a.href])), [
+    ['Wie und warum aktualisieren', guide],
+    ['Legacy steps', legacy],
+  ]);
+});
