@@ -40,6 +40,7 @@ class SelfInstallQuiescenceTest {
                     showConfirmation = { true },
                     onAwaitingConfirmation = { awaitingTap.countDown() },
                     successConfirmed = { true },
+                    canPressItself = { true },
                     abandon = {},
                     sessionExists = { false },
                     timeoutMs = 10_000,
@@ -75,6 +76,7 @@ class SelfInstallQuiescenceTest {
                     showConfirmation = { true },
                     onAwaitingConfirmation = {},
                     successConfirmed = { true },
+                    canPressItself = { true },
                     abandon = {},
                     sessionExists = { false },
                     timeoutMs = 10_000,
@@ -153,6 +155,7 @@ class SelfInstallQuiescenceTest {
                             showConfirmation = { ending.showConfirmation() },
                             onAwaitingConfirmation = {},
                             successConfirmed = { ending.successConfirmed },
+                            canPressItself = { true },
                             abandon = { abandoned.countDown() },
                             sessionExists = {
                                 if (lookupFailed.compareAndSet(false, true)) throw IllegalStateException("system server busy")

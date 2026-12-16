@@ -90,12 +90,16 @@ internal object ConfirmedSelfInstaller {
     }
 
     /**
-     * Follow one committed session to its end. A confirmation request first calls [beforeConfirmation] (the
-     * caller lets state writes resume, since the answer may take minutes), is then shown through
-     * [showConfirmation] and announced through [onAwaitingConfirmation] once; a session nobody confirms within [timeoutMs]
-     * ends as retryable. On success Android usually replaces this process before the report arrives.
-     * A reported success counts only when [successConfirmed] sees the new version installed, so a report
-     * that did not come from a finished install can never hold the caller's success-only state.
+     * Follow one committed session to its end. A confirmation request is always shown, so a person at the
+     * panel can press Install even when the accessibility service cannot. When [canPressItself] says the
+     * service was not connected as Android asked, a session nobody confirms ends with a message saying how
+     * to make the next attempt go through with nobody at the panel. Otherwise each request first calls [beforeConfirmation] (the caller lets state
+     * writes resume, since the answer may take minutes), is shown through [showConfirmation] and announced
+     * through [onAwaitingConfirmation] once, so a person at the panel or the service can confirm it; a
+     * session not confirmed within [timeoutMs] ends as retryable, its message saying only what the app
+     * observed: whether Android asked at all. On success Android usually replaces this process before the
+     * report arrives. A reported success counts only when [successConfirmed] sees the new version installed,
+     * so a report that did not come from a finished install can never hold the caller's success-only state.
      */
     internal suspend fun follow(
         reports: ReceiveChannel<SessionReport>,
@@ -103,34 +107,57 @@ internal object ConfirmedSelfInstaller {
         showConfirmation: (Intent?) -> Boolean,
         onAwaitingConfirmation: () -> Unit,
         successConfirmed: () -> Boolean,
+        canPressItself: () -> Boolean,
         timeoutMs: Long = CONFIRMATION_TIMEOUT_MS,
-    ): InstallOutcome = withTimeoutOrNull(timeoutMs) {
-        var announced = false
-        for (report in reports) {
-            when (val step = classify(report)) {
-                is Step.Done -> return@withTimeoutOrNull if (
-                    step.outcome == InstallOutcome.Succeeded && !runCatching(successConfirmed).getOrDefault(false)
-                ) {
-                    InstallOutcome.Retryable("install reported success but the new version is not installed")
-                } else {
-                    step.outcome
-                }
-                is Step.Confirm -> {
-                    beforeConfirmation()
-                    if (!showConfirmation(step.confirmation)) {
-                        return@withTimeoutOrNull InstallOutcome.Retryable(
-                            "update not confirmed: the panel could not show Android's install confirmation",
-                        )
+    ): InstallOutcome {
+        var asked = false
+        var serviceConnected = true
+        return withTimeoutOrNull(timeoutMs) {
+            for (report in reports) {
+                when (val step = classify(report)) {
+                    is Step.Done -> return@withTimeoutOrNull if (
+                        step.outcome == InstallOutcome.Succeeded && !runCatching(successConfirmed).getOrDefault(false)
+                    ) {
+                        InstallOutcome.Retryable("install reported success but the new version is not installed")
+                    } else {
+                        step.outcome
                     }
-                    if (!announced) {
-                        announced = true
-                        onAwaitingConfirmation()
+                    is Step.Confirm -> {
+                        if (!asked) serviceConnected = runCatching(canPressItself).getOrDefault(false)
+                        beforeConfirmation()
+                        if (!showConfirmation(step.confirmation)) {
+                            return@withTimeoutOrNull InstallOutcome.Retryable(
+                                "update not confirmed: the panel could not show Android's install confirmation",
+                            )
+                        }
+                        if (!asked) {
+                            asked = true
+                            onAwaitingConfirmation()
+                        }
                     }
                 }
             }
+            InstallOutcome.Retryable("install failed: the package installer stopped reporting")
+        } ?: if (asked && !serviceConnected) {
+            InstallOutcome.Retryable(UNATTENDED_WITHOUT_SERVICE)
+        } else if (asked) {
+            InstallOutcome.Retryable(
+                "update not confirmed on the panel in time: the panel asked Android to show its install prompt " +
+                    "and no press of Install was reported within ${CONFIRMATION_TIMEOUT_MS / 60_000L} minutes. " +
+                    "Start the update again when someone at the panel can press Install.",
+            )
+        } else {
+            InstallOutcome.Retryable("update not started: Android never asked the panel to confirm the install")
         }
-        InstallOutcome.Retryable("install failed: the package installer stopped reporting")
-    } ?: InstallOutcome.Retryable("update not confirmed on the panel in time")
+    }
+
+    /** A confirmation nobody pressed, which nothing on the panel could press while nobody stood at it. */
+    internal val UNATTENDED_WITHOUT_SERVICE =
+        "update not confirmed on the panel in time: the panel asked Android to show its install prompt and no " +
+            "press of Install was reported within ${CONFIRMATION_TIMEOUT_MS / 60_000L} minutes. Panel Assistant's " +
+            "accessibility service was not connected, so nothing could press Install without someone at the panel. " +
+            "Turn on Panel Assistant in the panel's Accessibility settings, or have someone at the panel press " +
+            "Install, then start the update again."
 
     /**
      * [follow] a committed session; if it ends without success, abandon it and wait until Android no
@@ -145,13 +172,14 @@ internal object ConfirmedSelfInstaller {
         showConfirmation: (Intent?) -> Boolean,
         onAwaitingConfirmation: () -> Unit,
         successConfirmed: () -> Boolean,
+        canPressItself: () -> Boolean,
         abandon: () -> Unit,
         sessionExists: () -> Boolean,
         timeoutMs: Long = CONFIRMATION_TIMEOUT_MS,
     ): InstallOutcome {
         var outcome: InstallOutcome? = null
         try {
-            outcome = follow(reports, beforeConfirmation, showConfirmation, onAwaitingConfirmation, successConfirmed, timeoutMs)
+            outcome = follow(reports, beforeConfirmation, showConfirmation, onAwaitingConfirmation, successConfirmed, canPressItself, timeoutMs)
             return outcome
         } finally {
             if (outcome != InstallOutcome.Succeeded) abandonAndAwaitEnd(abandon, sessionExists)
@@ -223,9 +251,18 @@ internal object ConfirmedSelfInstaller {
     /** The installer package whose confirmation of this app's own update is waiting to be pressed, or null. */
     fun awaitingConfirmationIn(): String? = confirmationInstaller
 
+    /** What the accessibility service last saw of the awaited prompt when it pressed nothing, for the failure log. */
+    @Volatile
+    private var unpressedPrompt: String? = null
+
+    fun promptNotPressed(detail: String) {
+        unpressedPrompt = detail
+    }
+
     /** The confirmation shown by [installer] was pressed: press nothing more for this session. */
     fun confirmationPressed(installer: String) {
         if (confirmationInstaller == installer) confirmationInstaller = null
+        unpressedPrompt = null
     }
 
     /** Whether the installed copy of the running package is now at least [versionCode]. */
@@ -270,6 +307,8 @@ internal object ConfirmedSelfInstaller {
             }
         }
         var committed = false
+        var requestedFrom: String? = null
+        unpressedPrompt = null
         try {
             registerStatusReceiver(context, receiver, IntentFilter(action))
             installer.openSession(sessionId).use { session ->
@@ -300,8 +339,13 @@ internal object ConfirmedSelfInstaller {
                     confirmation != null && runCatching {
                         val target = confirmation.resolveActivityInfo(context.packageManager, 0)?.applicationInfo
                         if (target == null || !mayShowConfirmation(target.flags)) return@runCatching false
+                        requestedFrom = target.packageName
                         showPanelConfirmation(selfUpdate, target.packageName) {
-                            context.startActivity(confirmation.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            // An abandoned session's prompt stays in the installer's task, and Android brings that
+                            // task forward instead of delivering this confirmation: clear it so this session's shows.
+                            context.startActivity(
+                                confirmation.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+                            )
                         }
                         true
                     }.getOrDefault(false)
@@ -314,10 +358,13 @@ internal object ConfirmedSelfInstaller {
                     }
                     if (selfUpdate) installedAtLeast(installed, expectedVersionCode) else installed == expectedVersionCode
                 },
+                canPressItself = { io.panelassistant.android.input.PanelAccessibilityService.connected() },
                 abandon = { installer.abandonSession(sessionId) },
                 sessionExists = { installer.getSessionInfo(sessionId) != null },
             )
-            if (outcome is InstallOutcome.Failure) Log.w(TAG, "confirmed install: ${outcome.message}")
+            if (outcome is InstallOutcome.Failure) {
+                Log.w(TAG, "confirmed install: ${outcome.message} (prompt requested from ${requestedFrom ?: "no installer"}; accessibility: ${unpressedPrompt ?: "nothing unpressed seen"})")
+            }
             return outcome
         } catch (e: Exception) {
             if (committed) {

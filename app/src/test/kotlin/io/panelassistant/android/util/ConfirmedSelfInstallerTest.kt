@@ -26,6 +26,7 @@ class ConfirmedSelfInstallerTest {
             showConfirmation = { shown++; true },
             onAwaitingConfirmation = { announced++ },
             successConfirmed = { true },
+            canPressItself = { true },
         )
         assertEquals(InstallOutcome.Succeeded, outcome)
         assertEquals(2, shown)
@@ -42,6 +43,7 @@ class ConfirmedSelfInstallerTest {
             showConfirmation = { true },
             onAwaitingConfirmation = {},
             successConfirmed = { true },
+            canPressItself = { true },
         )
         assertTrue(outcome is InstallOutcome.Retryable)
         assertEquals(
@@ -58,6 +60,7 @@ class ConfirmedSelfInstallerTest {
             showConfirmation = { false },
             onAwaitingConfirmation = { announced = true },
             successConfirmed = { true },
+            canPressItself = { true },
         )
         assertTrue(outcome is InstallOutcome.Retryable)
         assertEquals(false, announced)
@@ -70,10 +73,59 @@ class ConfirmedSelfInstallerTest {
             showConfirmation = { true },
             onAwaitingConfirmation = {},
             successConfirmed = { true },
+            canPressItself = { true },
             timeoutMs = 1_000L,
         )
         assertTrue(outcome is InstallOutcome.Retryable)
-        assertEquals("update not confirmed on the panel in time", (outcome as InstallOutcome.Retryable).message)
+        assertEquals(
+            "update not confirmed on the panel in time: the panel asked Android to show its install prompt and no " +
+                "press of Install was reported within 5 minutes. Start the update again when someone at the panel " +
+                "can press Install.",
+            (outcome as InstallOutcome.Retryable).message,
+        )
+    }
+
+    @Test fun withoutTheServiceThePromptStillShowsAndTheTimeoutSaysHowToRecover() = runTest {
+        var shown = false
+        var announced = false
+        var resumed = false
+        val outcome = ConfirmedSelfInstaller.follow(
+            reports(SessionReport(PackageInstaller.STATUS_PENDING_USER_ACTION, null)),
+            beforeConfirmation = { resumed = true },
+            showConfirmation = { shown = true; true },
+            onAwaitingConfirmation = { announced = true },
+            successConfirmed = { true },
+            canPressItself = { false },
+            timeoutMs = 1_000L,
+        )
+        // A person at the panel can still press Install: the prompt is shown and Home Assistant told.
+        assertEquals(true, shown)
+        assertEquals(true, announced)
+        assertEquals(true, resumed)
+        assertEquals(
+            "update not confirmed on the panel in time: the panel asked Android to show its install prompt and no " +
+                "press of Install was reported within 5 minutes. Panel Assistant's accessibility service was not " +
+                "connected, so nothing could press Install without someone at the panel. Turn on Panel Assistant in " +
+                "the panel's Accessibility settings, or have someone at the panel press Install, then start the update again.",
+            (outcome as InstallOutcome.Retryable).message,
+        )
+    }
+
+    @Test fun androidNeverAskingIsNotReportedAsNobodyTapping() = runTest {
+        val outcome = ConfirmedSelfInstaller.follow(
+            reports(),
+            beforeConfirmation = {},
+            showConfirmation = { true },
+            onAwaitingConfirmation = {},
+            successConfirmed = { true },
+            canPressItself = { true },
+            timeoutMs = 1_000L,
+        )
+        assertTrue(outcome is InstallOutcome.Retryable)
+        assertEquals(
+            "update not started: Android never asked the panel to confirm the install",
+            (outcome as InstallOutcome.Retryable).message,
+        )
     }
 
     @Test fun storageBlockedAndUnknownFailuresStayRetryable() {
@@ -101,6 +153,7 @@ class ConfirmedSelfInstallerTest {
             showConfirmation = { true },
             onAwaitingConfirmation = {},
             successConfirmed = { false },
+            canPressItself = { true },
         )
         assertEquals(
             "install reported success but the new version is not installed",
@@ -116,6 +169,7 @@ class ConfirmedSelfInstallerTest {
             showConfirmation = { true },
             onAwaitingConfirmation = {},
             successConfirmed = { throw IllegalStateException("package lookup failed") },
+            canPressItself = { true },
         )
         assertEquals(
             "install reported success but the new version is not installed",
