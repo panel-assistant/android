@@ -894,6 +894,47 @@ class ScreenController(
         }
     }
 
+    private fun awaitVendorLevelNear(target: Int): Int? {
+        var waited = 0L
+        while (true) {
+            val node = vendor.level() ?: return null
+            if (kotlin.math.abs(node - target) <= VENDOR_LEVEL_TOLERANCE) return node
+            if (waited >= VENDOR_CONFIRM_MS || admissionClosed.get()) return node
+            nap(KEYEVENT_POLL_MS)
+            waited += KEYEVENT_POLL_MS
+        }
+    }
+
+    /**
+     * Apply an explicit ON brightness [level] through [writeSetting]. On [ScreenOff.VENDOR_RPC],
+     * Android's `Settings.System` write can succeed without moving the physical backlight node
+     * (for example when the vendor system app owns sysfs or the setting already held [level]); when
+     * the readable node still differs from [level] beyond [VENDOR_LEVEL_TOLERANCE], drive it via
+     * [VendorScreen.relight] and confirm readback. If the readable node still does not match, roll
+     * the setting back to the physical node (or prior commanded level) and return false so Home
+     * Assistant never publishes an unapplied brightness.
+     */
+    @Synchronized
+    fun applyExplicitBrightness(level: Int, writeSetting: (Int) -> Boolean): Boolean {
+        if (admissionClosed.get()) return false
+        val target = level.coerceIn(1, 255)
+        if (route != ScreenOff.VENDOR_RPC) return writeSetting(target)
+        if (intendedOff) return false
+        val priorCommanded = backlight.getCommanded().takeIf { it > 0 } ?: savedLevel.takeIf { it > 0 }
+        if (!writeSetting(target)) return false
+        var node = vendor.level()
+        if (node != null && kotlin.math.abs(node - target) > VENDOR_LEVEL_TOLERANCE) {
+            node = if (vendor.relight(target)) awaitVendorLevelNear(target) else vendor.level()
+        }
+        if (node != null && kotlin.math.abs(node - target) > VENDOR_LEVEL_TOLERANCE) {
+            val rollback = node.takeIf { it > 0 } ?: priorCommanded
+            if (rollback != null && rollback != target) writeSetting(rollback)
+            Log.w(TAG, "explicit vendor brightness left backlight at $node instead of requested $target")
+            return false
+        }
+        return true
+    }
+
     private fun automaticEpochOrNull(): AutomaticOffEpoch? =
         automaticOffGeneration.takeIf { it != 0L }?.let(::AutomaticOffEpoch)
 
@@ -959,7 +1000,7 @@ class ScreenController(
                 return completeWake("screen -> on (wakelock pulse; ${wakingRoute.yamlName})")
             }
             ScreenOff.VENDOR_RPC -> {
-                val targetLevel = (explicitLevel ?: savedLevel).coerceAtLeast(MIN_ON)
+                val targetLevel = explicitLevel?.coerceIn(1, 255) ?: savedLevel.coerceAtLeast(MIN_ON)
                 val answered = vendor.set(true)
                 if (!answered && vendor.reachable()) {
                     // The vendor is still reachable and did not confirm its screen-off overlay
@@ -997,11 +1038,10 @@ class ScreenController(
                 val settledLevel = backlight.getCommanded().takeIf { it > 0 } ?: targetLevel
                 if (!admissionClosed.get()) {
                     var node = vendor.level()
-                    if (answered && node != null && kotlin.math.abs(node - settledLevel) > 2) {
-                        vendor.relight(settledLevel)
-                        node = vendor.level()
+                    if (answered && node != null && kotlin.math.abs(node - settledLevel) > VENDOR_LEVEL_TOLERANCE) {
+                        node = if (vendor.relight(settledLevel)) awaitVendorLevelNear(settledLevel) else vendor.level()
                     }
-                    if (explicitLevel != null && node != null && kotlin.math.abs(node - settledLevel) > 2) {
+                    if (explicitLevel != null && node != null && kotlin.math.abs(node - settledLevel) > VENDOR_LEVEL_TOLERANCE) {
                         val rollback = node.takeIf { it > 0 } ?: priorCommanded
                         if (rollback != null) backlight.setBrightness(rollback)
                         Log.w(TAG, "vendor screen wake left backlight at $node instead of requested $settledLevel")
@@ -1013,6 +1053,10 @@ class ScreenController(
                 // never left with a dark panel and no way back.
                 val finalLit = vendor.lit()
                 val woke = completeWake(if (relit) "screen -> on (vendor rpc)" else "screen -> on (brightness; the vendor screen RPC did not relight it)")
+                if (!woke && explicitLevel != null) {
+                    val rollback = vendor.level()?.takeIf { it > 0 } ?: priorCommanded
+                    if (rollback != null && rollback != backlight.getCommanded()) backlight.setBrightness(rollback)
+                }
                 if (!intendedOff && (finalLit == false || (!answered && finalLit == null)) && !admissionClosed.get() && wakeTap.canArm()) {
                     val generation = stateGeneration.get()
                     wakeTap.arm { retryVendorWake(generation) }
@@ -1444,5 +1488,7 @@ class ScreenController(
         /** The 2.8.2 overwrite landed within 2 s of the wake; hold a margin beyond it. */
         private const val VENDOR_SETTLE_MS = 3_000L
         private const val VENDOR_SETTLE_POLL_MS = 250L
+        /** Max 0..255 <-> 1..100% Stargate Ui.SetConfig rounding delta (floor, round or ceil). */
+        private const val VENDOR_LEVEL_TOLERANCE = 2
     }
 }
