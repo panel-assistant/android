@@ -241,7 +241,6 @@ class WebViewRecommendationTest {
             BundledProfileFixtures.bundledById.getValue("meta-portal"),
             BundledProfileFixtures.bundledById.getValue("meta-portal-10-gen2"),
             BundledProfileFixtures.bundledById.getValue("smt1019"),
-            BundledProfileFixtures.bundledById.getValue("shelly-wall-display"),
             BundledProfileFixtures.bundledById.getValue("shelly-wall-display-x1"),
             BundledProfileFixtures.unofficialById.getValue("community.lenovo-thinksmart-view-lineageos"),
             BundledProfileFixtures.unofficialById.getValue("community.sunworld-yc-sm55p-p76s01"),
@@ -324,16 +323,68 @@ class WebViewRecommendationTest {
         assertTrue("SMT1019 must admit dual-ABI WebView", WebViewUpdate.abisCompatible(setOf("arm64-v8a", "armeabi-v7a"), setOf("arm64-v8a", "armeabi-v7a"), smt1019))
         assertFalse("SMT1019 must refuse 32-bit-only WebView", WebViewUpdate.abisCompatible(setOf("arm64-v8a", "armeabi-v7a"), setOf("armeabi-v7a"), smt1019))
 
-        for (shellyId in listOf("shelly-wall-display", "shelly-wall-display-x1")) {
-            val shelly = BundledProfileFixtures.profile(shellyId).webViewPolicy
-            assertEquals(WebViewPolicy.ProviderRegime.MULTI_PROVIDER, shelly.providerRegime)
-            assertEquals(setOf("armeabi-v7a"), shelly.abis)
-            assertEquals(119, shelly.maxMajor)
-            assertTrue("$shellyId must admit Shelly's com.google.android.webview ZIP", shelly.admitsPackage("com.google.android.webview"))
-            assertTrue("$shellyId must admit com.android.webview", shelly.admitsPackage("com.android.webview"))
-            assertFalse(WebViewUpdate.abisCompatible(setOf("armeabi-v7a"), setOf("arm64-v8a"), shelly))
-            assertTrue(WebViewUpdate.abisCompatible(setOf("armeabi-v7a"), setOf("armeabi-v7a"), shelly))
-        }
+        // Generic APK admission must classify Google WebView as a WebView candidate on a locked Portal and refuse it.
+        val portalPolicy = BundledProfileFixtures.profile("meta-portal-10-gen2").webViewPolicy
+        val portalDecision = WebViewUpdate.evaluateGenericCandidate(
+            candidate = io.panelassistant.android.util.GenericWebViewCandidate(
+                pkg = "com.google.android.webview",
+                versionName = "140.0.0.0",
+                versionCode = 740000000L,
+                signers = setOf("a".repeat(64)),
+                minSdk = 29,
+                abis = setOf("arm64-v8a", "armeabi-v7a"),
+            ),
+            activePolicy = portalPolicy,
+            currentProviderPackage = { "com.facebook.portal.webview" },
+            observe = {
+                WebViewObservation(
+                    profileId = "meta-portal-10-gen2",
+                    sdk = 29,
+                    abis = setOf("arm64-v8a", "armeabi-v7a"),
+                    processId = "proc-1",
+                    pid = 1,
+                    processStartedMs = 100L,
+                    providerPackage = "com.facebook.portal.webview",
+                    versionName = "131.0.6778.39",
+                    versionCode = 677803900L,
+                    signers = setOf("b".repeat(64)),
+                    installerPackage = null,
+                    playManaged = false,
+                    engineVersion = "131.0.6778.39",
+                    route = "adb",
+                )
+            },
+        )
+        assertTrue(
+            "Google WebView APK must be refused (not NotWebView) on locked Meta Portal: $portalDecision",
+            portalDecision is io.panelassistant.android.util.GenericWebViewDecision.Refused &&
+                portalDecision.refusal.reason == "different_provider",
+        )
+
+        // HealthAudit localized presentation preserves the regime-specific guide URL alongside legacy HTML.
+        val portalGuide = io.panelassistant.android.http.webViewUpdateSteps("meta-portal-10-gen2", portalPolicy)
+        val presented = io.panelassistant.android.http.HealthAudit.presentation(
+            io.panelassistant.android.http.HealthAudit.Finding(
+                io.panelassistant.android.http.HealthAudit.Kind.WEBVIEW_OLD,
+                "com.facebook.portal.webview 107.0.0.0",
+            ),
+            targetChromium = 110,
+            guideUrl = portalGuide,
+        )
+        assertEquals(portalGuide, presented?.params?.get("guide_url"))
+
+        val shellyX1 = BundledProfileFixtures.profile("shelly-wall-display-x1").webViewPolicy
+        assertEquals(WebViewPolicy.ProviderRegime.MULTI_PROVIDER, shellyX1.providerRegime)
+        assertEquals(setOf("armeabi-v7a"), shellyX1.abis)
+        assertEquals(119, shellyX1.maxMajor)
+        assertTrue(shellyX1.admitsPackage("com.google.android.webview"))
+        assertTrue(shellyX1.admitsPackage("com.android.webview"))
+        assertFalse(WebViewUpdate.abisCompatible(setOf("armeabi-v7a"), setOf("arm64-v8a"), shellyX1))
+        assertTrue(WebViewUpdate.abisCompatible(setOf("armeabi-v7a"), setOf("armeabi-v7a"), shellyX1))
+
+        // Aggregate legacy Shelly and exact X2 profiles must not inherit X1-only Android 7 / 119 caps.
+        assertEquals(WebViewPolicy.EMPTY, BundledProfileFixtures.profile("shelly-wall-display").webViewPolicy)
+        assertEquals(WebViewPolicy.EMPTY, BundledProfileFixtures.profile("shelly-wall-display-x2").webViewPolicy)
 
         val echoShow = BundledProfileFixtures.unofficialById.getValue("community.amazon-echo-show-lineageos18").profile().webViewPolicy
         assertEquals(WebViewPolicy.ProviderRegime.MULTI_PROVIDER, echoShow.providerRegime)

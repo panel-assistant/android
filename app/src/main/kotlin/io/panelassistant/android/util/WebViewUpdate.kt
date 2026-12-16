@@ -623,11 +623,17 @@ internal class WebViewUpdate(
             ("arm64-v8a" !in observedAbis || "arm64-v8a" in apkAbis) &&
             activePolicy.admitsAbis(apkAbis)
 
+        private val KNOWN_WEBVIEW_PACKAGES = setOf(
+            AppInstaller.WEBVIEW_PKG,
+            WebViewPolicy.GOOGLE_WEBVIEW_PACKAGE,
+            "com.facebook.portal.webview",
+        )
+
         internal fun targetsProvider(
             pkg: String,
             currentProviderPackage: String?,
             activePolicy: WebViewPolicy = WebViewPolicy.EMPTY,
-        ): Boolean = pkg == AppInstaller.WEBVIEW_PKG ||
+        ): Boolean = pkg in KNOWN_WEBVIEW_PACKAGES ||
             pkg in activePolicy.providers ||
             (currentProviderPackage != null && pkg == currentProviderPackage)
 

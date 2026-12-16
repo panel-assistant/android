@@ -229,6 +229,7 @@ class InstallPresentation(
         private val OPTIONAL_PARAMS_BY_CODE: Map<String, Set<String>> = mapOf(
             "install-durable-rejection" to setOf("install_reason"),
             "install-retryable-failure" to setOf("install_reason"),
+            "status-webview-old" to setOf("guide_url"),
             "status-storage-warning" to STORAGE_PARAMS,
             "status-storage-critical" to STORAGE_PARAMS,
             "status-storage-database-failure" to STORAGE_PARAMS,
@@ -303,7 +304,7 @@ class InstallPresentation(
             "package" -> value.length <= 255 && PACKAGE.matches(value)
             "version", "current", "latest", "cap", "current_engine" -> value.isNotEmpty() && value.length <= 128
             "target_chromium" -> POSITIVE_THREE_DIGITS.matches(value)
-            "release_url" -> value.startsWith("https://") && value.length <= MAX_PARAM_LENGTH
+            "release_url", "guide_url" -> value.startsWith("https://") && value.length <= MAX_PARAM_LENGTH
             "usable_bytes", "total_bytes", "database_bytes", "wal_bytes" -> LARGE_COUNT.matches(value)
             "used_percent" -> PERCENT.matches(value)
             "failure" -> value in FAILURES

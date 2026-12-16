@@ -163,6 +163,9 @@ internal fun managementStatusJson(
                 fromSchema = rollback?.first,
                 toSchema = rollback?.second,
                 updateComponent = finding.update?.component,
+                guideUrl = if (finding.kind == HealthAudit.Kind.WEBVIEW_OLD) {
+                    webViewUpdateSteps(profileId(), webViewPolicy())
+                } else null,
             ),
         )
     }
