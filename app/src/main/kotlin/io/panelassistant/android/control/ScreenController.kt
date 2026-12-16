@@ -989,15 +989,18 @@ class ScreenController(
                 // Single postcondition for VENDOR_RPC wake: if Stargate dismissed its overlay to an
                 // older level and Android setting writes did not move sysfs to settledLevel, write
                 // it via Ui.SetConfig; if an explicit level was requested and the readable node
-                // still does not match, fail the wake so HA never publishes an unapplied level.
+                // still does not match (whether answered or lost-reply), restore the commanded
+                // setting to the actual physical node and fail the wake so neither immediate
+                // publication nor later reconciliation can report an unapplied brightness.
                 val settledLevel = backlight.getCommanded().takeIf { it > 0 } ?: targetLevel
-                if (answered && !admissionClosed.get()) {
+                if (!admissionClosed.get()) {
                     var node = vendor.level()
-                    if (node != null && kotlin.math.abs(node - settledLevel) > 2) {
+                    if (answered && node != null && kotlin.math.abs(node - settledLevel) > 2) {
                         vendor.relight(settledLevel)
                         node = vendor.level()
                     }
                     if (explicitLevel != null && node != null && kotlin.math.abs(node - settledLevel) > 2) {
+                        if (node > 0) backlight.setBrightness(node)
                         Log.w(TAG, "vendor screen wake left backlight at $node instead of requested $settledLevel")
                         return false
                     }

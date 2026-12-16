@@ -715,6 +715,51 @@ class ShellyVendorRpcQuirksTest {
             assertFalse("must not publish 204 while physical sysfs stayed at 153", delivered)
             assertEquals(null, published)
             assertEquals(153, stargate.sysfs)
+            assertEquals("commanded setting matches actual physical node so later reconciliation reports 153", 153, stargate.androidSetting)
+            assertTrue("later reconciliation adopts physical lit at 153", sc.reconcilePhysicalWake())
+            assertEquals(153, stargate.androidSetting)
         }
+    }
+
+    /** Lost wake reply on an unreachable vendor still refuses to publish 204 while physical sysfs stays at 153. */
+    @Test fun lostWakeReplyWithIneffectiveAndroidWritesNeverPublishesWrongBrightness() {
+        val backlight = object : Backlight {
+            var setting = 153
+            override fun getBrightness(): Int = 153
+            override fun getCommanded(): Int = setting
+            override fun setBrightness(level: Int) { setting = level.coerceIn(1, 255) }
+            override fun setBrightnessRaw(level: Int) { setting = level.coerceIn(0, 255) }
+        }
+        val unreachable = object : VendorScreen {
+            var node = 153
+            override fun set(on: Boolean): Boolean {
+                if (!on) { node = 0; return true }
+                // Lost wake reply: panel relit to old 153, reply dropped.
+                node = 153
+                return false
+            }
+            override fun level(): Int = node
+            override fun holdBrightness(): Boolean = false
+            override fun reachable(): Boolean = false
+        }
+        val sc = ScreenController(
+            backlight, FakeScreenPower(), FakeRootShell(runResult = false), FakeDaemon(), FakeWakeTap(),
+            ScreenOff.VENDOR_RPC, nap = {}, vendor = unreachable,
+        )
+        assertEquals(SleepOutcome.APPLIED, sc.sleep())
+        assertEquals(0, unreachable.node)
+        val cmd = ScreenCommandPolicy.parse(CommandValue.Light(on = true, brightness = 204))
+        var published: Int? = null
+        val delivered = ScreenCommandPolicy.executeOn(
+            cmd,
+            ensureOn = { sc.ensureOn(cmd.brightness) },
+            setBrightness = { true },
+            commandedLevel = { backlight.setting },
+            noteLevel = sc::noteLevel,
+            publish = { published = it },
+        )
+        assertFalse("lost wake reply must not publish 204 when physical node is 153", delivered)
+        assertEquals(null, published)
+        assertEquals("commanded setting restored to physical 153", 153, backlight.setting)
     }
 }
