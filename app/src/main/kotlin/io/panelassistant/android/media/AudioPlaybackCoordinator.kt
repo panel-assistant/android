@@ -136,8 +136,6 @@ internal class AudioPlaybackCoordinator(
         }
     private var closed = false
     private var busy = false
-    private val pendingBusy = ArrayDeque<Boolean>()
-    private var busyDraining = false
     // Keep the hold during an asynchronous native retirement, even after the UI reports Stop.
     private var streamRetirement: Any? = null
     private var snapshot = Snapshot(State.IDLE, 0L)
@@ -151,39 +149,14 @@ internal class AudioPlaybackCoordinator(
             snapshot.state == State.QUEUED || snapshot.state == State.ACTIVE
         if (next == busy) return
         busy = next
-        pendingBusy.addLast(next)
-    }
-
-    private fun drainBusy() {
-        if (Thread.holdsLock(this)) return
-        while (true) {
-            val next = synchronized(this) {
-                if (busyDraining || pendingBusy.isEmpty()) return
-                busyDraining = true
-                pendingBusy.removeFirst()
-            }
-            try {
-                runCatching { onBusyChanged(next) }
-            } finally {
-                val more = synchronized(this) {
-                    busyDraining = false
-                    pendingBusy.isNotEmpty()
-                }
-                if (!more) return
-            }
-        }
-    }
-
-    private inline fun <T> withLock(block: () -> T): T {
-        val result = synchronized(this, block)
-        drainBusy()
-        return result
+        runCatching { onBusyChanged(next) }
     }
 
     private var active: Active? = null
     private val worker = scope.launch { consume() }
 
     /** Accept an announcement for this service lifetime. A newer accepted request replaces older work. */
+    @Synchronized
     fun submit(url: String): Boolean = submitForGeneration(url) != null
 
     /**
@@ -192,38 +165,40 @@ internal class AudioPlaybackCoordinator(
      * in the same critical section that assigned it: reading [snapshot] afterwards can return a
      * later announcement's generation and leave the caller watching work that is not its own.
      */
-    fun submitForGeneration(url: String, speech: Boolean = false): Long? =
-        withLock { admit(url, speech, null)?.generation }
+    @Synchronized
+    fun submitForGeneration(url: String, speech: Boolean = false): Long? = admit(url, speech, null)?.generation
 
     /**
      * As [submitForGeneration], for speech Panel Assistant streams as [streamId]: the run holds the lane, and
      * so the panel's media, until Panel Assistant ends that stream. A newer request replaces it, and
      * cancelling it stops the stream on this panel.
      */
-    fun submitStreamForGeneration(streamId: String): Long? =
-        withLock { admit("", true, streamId)?.generation }
+    @Synchronized
+    fun submitStreamForGeneration(streamId: String): Long? = admit("", true, streamId)?.generation
 
     /** Assist waits for this request's own result, even if newer audio changes the visible snapshot. */
-    fun submitTrackedSpeech(url: String, streamId: String? = null, adaptive: Boolean = true): Playback? = withLock {
+    @Synchronized
+    fun submitTrackedSpeech(url: String, streamId: String? = null, adaptive: Boolean = true): Playback? {
         val completion = CompletableDeferred<Completion>()
-        val request = admit(url, true, streamId, completion = completion, adaptive = adaptive) ?: return@withLock null
-        Playback(request.generation, completion)
+        val request = admit(url, true, streamId, completion = completion, adaptive = adaptive) ?: return null
+        return Playback(request.generation, completion)
     }
 
     /** Withdraw a server stream even if its announcement has yet to enter the playback lane. */
     fun retireStream(streamId: String) = factory.retireStream(streamId)
 
     /** A notification must be fresh at start and remain eligible throughout playback. */
+    @Synchronized
     fun submitNotification(
         owner: Any,
         url: String?,
         critical: Boolean,
         fresh: () -> Boolean = { true },
         eligible: () -> Boolean,
-    ): Long? = withLock {
+    ): Long? {
         val notification = Notification(owner, url, critical, fresh, eligible)
-        if (closed || routeForStart(notification) == null) return@withLock null
-        admit("", false, null, notification)?.generation
+        if (closed || routeForStart(notification) == null) return null
+        return admit("", false, null, notification)?.generation
     }
 
     /** How stream [streamId] ended, once it has. */
@@ -255,8 +230,9 @@ internal class AudioPlaybackCoordinator(
     }
 
     /** Close admission immediately so an HTTP request cannot receive a false acceptance during teardown. */
-    fun closeAdmission(): Unit = withLock {
-        if (closed) return@withLock
+    @Synchronized
+    fun closeAdmission() {
+        if (closed) return
         closed = true
         replaceQueued(null, CLOSED)
         pendingNotification = null
@@ -265,12 +241,14 @@ internal class AudioPlaybackCoordinator(
     }
 
     /** Trigger current resource cancellation without waiting; used from the Android main thread before teardown blocks it. */
-    fun cancelCurrent(): Unit = withLock {
+    @Synchronized
+    fun cancelCurrent() {
         active?.cancel(INTERRUPTED)
     }
 
     /** Stop everything already admitted by the announcement lane without closing future admission. */
-    fun stopAnnouncements(): Unit = withLock {
+    @Synchronized
+    fun stopAnnouncements() {
         val stopped = snapshot.takeIf { it.state == State.QUEUED || it.state == State.ACTIVE }
         replaceQueued(null, STOPPED)
         pendingNotification = null
@@ -279,19 +257,20 @@ internal class AudioPlaybackCoordinator(
     }
 
     /** Cancel only the queued or active announcement that was assigned [expectedGeneration]. */
-    fun cancelGeneration(expectedGeneration: Long): Boolean = withLock {
+    @Synchronized
+    fun cancelGeneration(expectedGeneration: Long): Boolean {
         if (pendingNotification?.generation == expectedGeneration) {
             complete(expectedGeneration)
-            return@withLock true
+            return true
         }
-        if (snapshot.generation != expectedGeneration) return@withLock false
-        when (snapshot.state) {
+        if (snapshot.generation != expectedGeneration) return false
+        return when (snapshot.state) {
             State.QUEUED -> {
                 complete(expectedGeneration, STOPPED)
                 true
             }
             State.ACTIVE -> {
-                val current = active?.takeIf { it.generation == expectedGeneration } ?: return@withLock false
+                val current = active?.takeIf { it.generation == expectedGeneration } ?: return false
                 snapshot = Snapshot(State.IDLE, expectedGeneration)
                 current.cancel(STOPPED)
                 true
@@ -301,10 +280,11 @@ internal class AudioPlaybackCoordinator(
     }
 
     /** Release a retired session's queued and active notification audio by identity. */
-    fun cancelNotifications(owner: Any): Unit = withLock {
+    @Synchronized
+    fun cancelNotifications(owner: Any) {
         pendingNotification?.takeIf { it.notification?.owner === owner }?.let { complete(it.generation) }
         queued?.takeIf { it.notification?.owner === owner }?.let { complete(it.generation) }
-        val playing = active?.takeIf { it.request.notification?.owner === owner } ?: return@withLock
+        val playing = active?.takeIf { it.request.notification?.owner === owner } ?: return
         playing.cancel(INTERRUPTED)
         complete(playing.generation)
     }
@@ -431,18 +411,19 @@ internal class AudioPlaybackCoordinator(
     }
 
     /** Do not cancel a playing announcement for a queued notification that was since suppressed. */
-    private fun hasQualifiedRequest(): Boolean = withLock {
+    @Synchronized
+    private fun hasQualifiedRequest(): Boolean =
         !closed && (queued != null || qualifiedNotification() != null)
-    }
 
-    private fun selectRequest(): Request? = withLock {
-        if (closed) return@withLock null
+    @Synchronized
+    private fun selectRequest(): Request? {
+        if (closed) return null
         qualifiedNotification()?.let { notification ->
             replaceQueued(notification)
             snapshot = Snapshot(State.QUEUED, notification.generation)
             pendingNotification = null
         }
-        queued
+        return queued
     }
 
     /** Retire the displaced stream's wire traffic, and settle its waiter before it can start. */
@@ -454,7 +435,8 @@ internal class AudioPlaybackCoordinator(
         displaced?.completion?.complete(outcome)
     }
 
-    private fun retireLaneStream(streamId: String) = withLock {
+    @Synchronized
+    private fun retireLaneStream(streamId: String) {
         retireStream(streamId)
         streamRetirement = Any()
         updateBusy()
@@ -465,16 +447,13 @@ internal class AudioPlaybackCoordinator(
         while (true) {
             val retirement = synchronized(this) { streamRetirement } ?: return
             factory.awaitRetiredOutput()
-            val cleared = withLock {
+            synchronized(this) {
                 if (streamRetirement === retirement) {
                     streamRetirement = null
                     updateBusy()
-                    true
-                } else {
-                    false
+                    return
                 }
             }
-            if (cleared) return
         }
     }
 
@@ -493,16 +472,18 @@ internal class AudioPlaybackCoordinator(
         !closed && snapshot.generation == requestGeneration && snapshot.state == State.QUEUED &&
             pendingNotification == null && streamRetirement == null
 
-    private fun publishActive(requestGeneration: Long, current: Active): Boolean = withLock {
-        if (!stillQueued(requestGeneration)) return@withLock false
+    @Synchronized
+    private fun publishActive(requestGeneration: Long, current: Active): Boolean {
+        if (!stillQueued(requestGeneration)) return false
         active = current
         snapshot = Snapshot(State.ACTIVE, requestGeneration)
         if (queued?.generation == requestGeneration) queued = null
-        true
+        return true
     }
 
-    private fun clearActive(expected: Active): Unit = withLock {
-        if (active !== expected) return@withLock
+    @Synchronized
+    private fun clearActive(expected: Active) {
+        if (active !== expected) return
         active = null
         val completion = expected.completion?.takeUnless {
             it.outcome == Outcome.SUPERSEDED && !hasQualifiedRequest()
@@ -515,7 +496,8 @@ internal class AudioPlaybackCoordinator(
         expected.request.completion?.complete(completion)
     }
 
-    private fun complete(requestGeneration: Long, completion: Completion = PLAYED) = withLock {
+    @Synchronized
+    private fun complete(requestGeneration: Long, completion: Completion = PLAYED) {
         if (queued?.generation == requestGeneration) replaceQueued(null, completion)
         val playing = active?.takeIf { it.generation == requestGeneration }
         if (playing?.completion == null) playing?.completion = completion
@@ -529,7 +511,7 @@ internal class AudioPlaybackCoordinator(
         runCatching { onFailure(error) }
         val detail = error.javaClass.simpleName.takeIf { it.isNotBlank() }?.take(MAX_ERROR_CHARS) ?: "error"
         val completion = Completion(Outcome.FAILED, detail)
-        withLock {
+        synchronized(this) {
             if (queued?.generation == requestGeneration) replaceQueued(null, completion)
             val playing = active?.takeIf { it.generation == requestGeneration }
             if (playing?.completion == null) playing?.completion = completion

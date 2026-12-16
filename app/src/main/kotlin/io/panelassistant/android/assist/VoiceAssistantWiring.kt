@@ -255,6 +255,7 @@ internal fun voiceAssistantCoordinator(
     /** The owner's mute alone, which closes the panel's capture. */
     ownerMuted: () -> Boolean = { false },
     platformAecArmed: () -> Boolean = { false },
+    playbackActive: () -> Boolean = { false },
 ): VoiceAssistantCoordinator {
     val runner = satelliteTurnRunner(voice, log)
     return VoiceAssistantCoordinator(
@@ -286,5 +287,6 @@ internal fun voiceAssistantCoordinator(
         supportsPipelineSelection = voice::supportsPipelineSelection,
         wakeClips = wakeClips,
         platformAecArmed = platformAecArmed,
+        playbackActive = playbackActive,
     ).also { VoiceAttention.prepare(context) }
 }

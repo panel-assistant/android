@@ -84,7 +84,6 @@ internal class ServiceVoiceAudio(
     // on panels without armed platform AEC.
     private val playbackActivity = io.panelassistant.android.audio.PlaybackActivity(
         recent = { io.panelassistant.android.assist.VoiceAttention.chime },
-        onActiveChanged = { active -> if (::voice.isInitialized) voice.setPlaybackActive(active) },
     )
     // Any change of the panel volume is the owner's or Home Assistant's: adaptive volume never sets it.
     private val volumeChangeReceiver = object : android.content.BroadcastReceiver() {
@@ -293,6 +292,7 @@ internal class ServiceVoiceAudio(
             log = { Log.i(TAG, it) },
             wakeClips = wakeClips,
             platformAecArmed = { captureRoute()?.active?.aec == io.panelassistant.android.audio.AecState.ARMED },
+            playbackActive = playbackActivity::isActive,
         )
         roomNoise = io.panelassistant.android.audio.RoomNoiseMonitor(
             enabled = { config().roomNoiseSensor },

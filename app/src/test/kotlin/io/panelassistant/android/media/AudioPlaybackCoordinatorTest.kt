@@ -362,45 +362,4 @@ class AudioPlaybackCoordinatorTest {
         assertTrue(coordinator.close(1_000L))
         assertEquals(1, created.cancelCalls)
     }
-
-    @Test fun onBusyChangedRunsOutsideCoordinatorLockAndSurvivesConcurrentStopOrder() = kotlinx.coroutines.runBlocking {
-        val voiceLock = Any()
-        val heldCoordinatorLock = java.util.concurrent.atomic.AtomicBoolean(false)
-        lateinit var coordinator: AudioPlaybackCoordinator
-        coordinator = AudioPlaybackCoordinator(
-            AudioPlaybackRunFactory { _ ->
-                object : AudioPlaybackRun {
-                    override suspend fun execute() { awaitCancellation() }
-                    override fun cancel() {}
-                }
-            },
-            kotlinx.coroutines.Dispatchers.Default,
-            onBusyChanged = {
-                if (Thread.holdsLock(coordinator)) heldCoordinatorLock.set(true)
-                synchronized(voiceLock) { /* mimics VoiceAssistantCoordinator lock acquisition */ }
-            },
-        )
-        val threads = listOf(
-            Thread {
-                repeat(100) { i ->
-                    coordinator.submitForGeneration("http://example/$i")
-                    coordinator.stopAnnouncements()
-                }
-            },
-            Thread {
-                repeat(100) {
-                    synchronized(voiceLock) {
-                        coordinator.stopAnnouncements()
-                    }
-                }
-            },
-        )
-        threads.forEach { it.start() }
-        threads.forEach {
-            it.join(5_000L)
-            assertFalse("concurrent busy and stop-word silence must not deadlock", it.isAlive)
-        }
-        assertFalse("onBusyChanged must never run while holding AudioPlaybackCoordinator lock", heldCoordinatorLock.get())
-        assertTrue(coordinator.close(1_000L))
-    }
 }

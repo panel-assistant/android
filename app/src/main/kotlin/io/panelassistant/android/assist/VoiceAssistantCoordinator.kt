@@ -319,11 +319,12 @@ class VoiceAssistantCoordinator internal constructor(
     private val wakeClips: WakeClips? = null,
     /** True when platform AEC is armed on the active capture session; when false, local playback gates wake-word capture. */
     private val platformAecArmed: () -> Boolean = { false },
+    /** Authoritative local playback activity (media or announcements), read lock-free by the wake-word gate. */
+    private val playbackActive: () -> Boolean = { false },
 ) : AutoCloseable, VoiceDiagnosticsControl, PageMicrophoneYield {
 
     private val lock = Any()
     private var armed = false
-    @Volatile private var playbackActive = false
     private var engine: WakeWordEngine? = null
     private var wakeLease: MicLease? = null
     private var clipTap: WakeClips.Tap? = null
@@ -861,7 +862,7 @@ class VoiceAssistantCoordinator internal constructor(
         private var playbackGated = false
 
         override fun onFrame(frame: io.panelassistant.android.audio.PcmFrame) {
-            if (playbackActive && !platformAecArmed()) {
+            if (playbackActive() && !platformAecArmed()) {
                 playbackGated = true
                 return
             }
@@ -1211,16 +1212,6 @@ class VoiceAssistantCoordinator internal constructor(
         val lease = mic.lease(MicPurpose.WAKE_WORD, consumer = watch)
         wakeLease = lease
         state.set(VoiceState.IDLE)
-    }
-
-    /**
-     * Half-duplex playback gating: while local media or announcements play on a panel
-     * without armed platform AEC, suppress wake-word scoring so speaker output cannot self-trigger
-     * a wake hit. Checked dynamically against the active capture session so capture reopens update
-     * gating without locking against audio playback callbacks.
-     */
-    fun setPlaybackActive(active: Boolean) {
-        playbackActive = active
     }
 
     private fun disarmLocked(keepForeground: Boolean = false) {
