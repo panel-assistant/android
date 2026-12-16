@@ -1617,16 +1617,21 @@ class RuntimeProfileRegistry internal constructor(
     )
 
     /**
-     * A stock profile that pins its relay count (the NSPanel Pro Gen2) switches mains relays that only its
-     * own board carries; on other hardware the same relay class holds placeholder nodes. So it is never
-     * activated, pinned or restored on a device its match block does not select. Other stock profiles stay
-     * selectable on any device.
+     * A stock profile that pins its relay count (such as NSPanel Pro Gen2 or Smatek S9E) switches mains
+     * relays that only its own board carries; on other hardware the same relay class holds placeholder
+     * nodes or inverted relays. So it is never activated, pinned or restored on a device its match block
+     * does not select — including a retained rollback snapshot of an older bundled revision whose current
+     * shipped successor now pins its relays. Other stock profiles stay selectable on any device.
      */
     private fun stockRelayIdentityIssue(entry: StoredProfile, path: String): ProfileIssue? {
         if (entry.origin == ProfileOrigin.IMPORTED) return null
         val document = entry.document ?: return null
-        if ((document.hardware.relayCount == null && document.hardware.relayGpioControl.isEmpty()) || document.matches(facts)) return null
-        return activationDeviceMismatch(path)
+        val current = if (entry.rollbackOnly) currentBundledAsset(ProfileSelection.Pinned(entry.ref))?.document else null
+        val entryPinned = document.hardware.relayCount != null || document.hardware.relayGpioControl.isNotEmpty()
+        val currentPinned = current != null && (current.hardware.relayCount != null || current.hardware.relayGpioControl.isNotEmpty())
+        if (!entryPinned && !currentPinned) return null
+        val matches = (!entryPinned || document.matches(facts)) && (!currentPinned || current.matches(facts))
+        return if (matches) null else activationDeviceMismatch(path)
     }
 
     private fun activationDeviceMismatch(path: String): ProfileIssue = profileIssue(

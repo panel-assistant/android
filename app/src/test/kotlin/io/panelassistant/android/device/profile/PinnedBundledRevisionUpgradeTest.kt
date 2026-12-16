@@ -62,6 +62,104 @@ class PinnedBundledRevisionUpgradeTest {
         assertMismatchedGen2PinRecovers(ProfileActivationPhase.PENDING)
     }
 
+    @Test fun `a previously active pre-relay-count S9E pin recovers on Shelly XL and preserves inverted relay polarity`() {
+        assertMismatchedPreRelayCountS9ePinRecovers(ProfileActivationPhase.ACTIVE)
+    }
+
+    @Test fun `a pending pre-relay-count S9E pin rolls back on Shelly XL after upgrade`() {
+        assertMismatchedPreRelayCountS9ePinRecovers(ProfileActivationPhase.PENDING)
+    }
+
+    @Test fun `a previously active pre-relay-count S9E pin upgrades smoothly on real S9E hardware`() {
+        val current = BundledProfileFixtures.rawByName()
+        val s9eAsset = "s9e.yaml"
+        val previousYaml = current.getValue(s9eAsset)
+            .replace("version: 2.3.4", "version: 2.3.3")
+            .replace("  relay_count: 2\n", "")
+        val previous = current + (s9eAsset to previousYaml)
+        val oldPin = ProfileSelection.Pinned(ProfileRef("s9e", ProfileYaml.sha256(previousYaml)))
+        val newRef = ProfileRef("s9e", ProfileYaml.sha256(current.getValue(s9eAsset)))
+        val s9eFacts = DeviceFacts("rk3566_r", "rk3566_r", "S9_Android_1.1.0", smatekShowNavigationBar = "true")
+
+        val old = install(previous, s9eFacts)
+        assertTrue(old.select(oldPin, old.status().catalogRevision) is ProfileMutation.Success)
+        assertTrue(old.markActivationHealthy(generationOf(old.resolveForStartup())))
+        assertEquals(ProfileActivationPhase.ACTIVE, old.status().activation.phase)
+
+        val upgraded = install(current, s9eFacts)
+        val resolved = upgraded.resolveForStartup()
+        assertEquals(newRef, resolved.summary.ref)
+        assertEquals(2, resolved.profile.relayCount)
+        assertNotNull(resolved.activationGeneration)
+        assertTrue(upgraded.markActivationHealthy(generationOf(resolved)))
+        assertEquals(ProfileSelection.Pinned(newRef), upgraded.status().selection)
+    }
+
+    private fun assertMismatchedPreRelayCountS9ePinRecovers(phase: ProfileActivationPhase) {
+        val current = BundledProfileFixtures.rawByName()
+        val s9eAsset = "s9e.yaml"
+        // Simulate pre-2.3.4 s9e.yaml (omitted hardware.relay_count, so non-S9E panels could pin it).
+        val previousYaml = current.getValue(s9eAsset)
+            .replace("version: 2.3.4", "version: 2.3.3")
+            .replace("  relay_count: 2\n", "")
+        assertFalse(previousYaml.contains("relay_count:"))
+        val previous = current + (s9eAsset to previousYaml)
+        val oldPin = ProfileSelection.Pinned(ProfileRef("s9e", ProfileYaml.sha256(previousYaml)))
+
+        val shellyXl = DeviceFacts("Blake", "blake", "")
+        val old = install(previous, shellyXl)
+        assertTrue(old.select(oldPin, old.status().catalogRevision) is ProfileMutation.Success)
+        if (phase == ProfileActivationPhase.ACTIVE) {
+            assertTrue(old.markActivationHealthy(generationOf(old.resolveForStartup())))
+            assertTrue("retained 2.3.3 rollback snapshot exists on disk", rollbackFile(oldPin.ref).isFile)
+        }
+        assertEquals(phase, old.status().activation.phase)
+
+        val upgraded = install(current, shellyXl)
+        val resolved = upgraded.resolveForStartup()
+
+        assertEquals("shelly-wall-display-xl", resolved.profile.id)
+        assertNull(resolved.activationGeneration)
+        assertEquals(ProfileActivationPhase.ROLLED_BACK, upgraded.status().activation.phase)
+        assertEquals(ProfileSelection.Auto, upgraded.status().selection)
+        if (phase == ProfileActivationPhase.ACTIVE) {
+            val mismatch = resolved.issues.single { it.presentation?.code == "activation-device-mismatch" }
+            assertAuthoritativeEnglishMatches(mismatch.message, mismatch.presentation!!)
+        }
+        // Verify the recovered XL profile drives writable /sys/class/strelay/relay1 with inverted polarity (0=ON, 1=OFF).
+        val sysfs = scratchDirectory("s9e-xl-upgrade-relay").toFile()
+        try {
+            val strelay = File(sysfs, "strelay").apply { mkdirs() }
+            val relay1 = File(strelay, "relay1").apply { writeText("1\n") }
+            val controller = io.panelassistant.android.control.RelayController(
+                profile = resolved.profile,
+                root = io.panelassistant.android.control.FakeRootShell(available = false),
+                daemon = io.panelassistant.android.control.FakeDaemon(),
+                relayFile = { path -> File(sysfs, path.removePrefix("/sys/class/")) },
+            )
+            assertEquals(1, controller.count())
+            assertEquals(false, controller.read(1))
+            assertTrue(controller.set(1, true))
+            assertEquals("0", relay1.readText())
+            assertTrue(controller.set(1, false))
+            assertEquals("1", relay1.readText())
+        } finally {
+            sysfs.deleteRecursively()
+        }
+
+        // Re-selecting the retired 2.3.3 S9E pin on the XL must also be refused (with device mismatch when retained).
+        val reselect = upgraded.select(oldPin, upgraded.status().catalogRevision)
+        assertTrue(reselect is ProfileMutation.Rejected)
+        if (phase == ProfileActivationPhase.ACTIVE) {
+            assertTrue((reselect as ProfileMutation.Rejected).issues.any { it.presentation?.code == "activation-device-mismatch" })
+        }
+
+        assertTrue(upgraded.markResolvedStartupHealthy())
+        val restarted = install(current, shellyXl).resolveForStartup()
+        assertEquals("shelly-wall-display-xl", restarted.profile.id)
+        assertNull(restarted.activationGeneration)
+    }
+
     private fun assertMismatchedGen2PinRecovers(phase: ProfileActivationPhase) {
         val current = BundledProfileFixtures.rawByName()
         val gen2Asset = "nspanel-pro-gen2.yaml"

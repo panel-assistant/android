@@ -527,6 +527,21 @@ class RelayControllerTest {
         }
     }
 
+    private fun mappedRelayFile(
+        layoutBase: String,
+        dir: File,
+        writable: Boolean = false,
+        other: File? = null,
+    ): (String) -> File = { path ->
+        val mapped = when {
+            path == layoutBase -> dir
+            path.startsWith("$layoutBase/") -> File(dir, path.removePrefix("$layoutBase/"))
+            other != null -> other
+            else -> File(path)
+        }
+        if (writable) mapped else object : File(mapped.path) { override fun canWrite() = false }
+    }
+
     @Test fun gen2QualifiedModeThroughHelperSeamSupportsPassiveReadsSiblingPreservationAndRefusesPartialOrUnpinnedTopology() {
         val gen2Profile = BundledProfileFixtures.profile("nspanel-pro-gen2")
         val fullDir = java.nio.file.Files.createTempDirectory("gen2-helper-full").toFile()
@@ -539,16 +554,7 @@ class RelayControllerTest {
                 profile = gen2Profile,
                 root = fullRoot,
                 daemon = fullWire.client,
-                relayFile = { path ->
-                    val mapped = when {
-                        path == "/sys/class/st_relay" -> fullDir
-                        path.startsWith("/sys/class/st_relay/") -> File(fullDir, path.removePrefix("/sys/class/st_relay/"))
-                        else -> File(path)
-                    }
-                    object : File(mapped.path) {
-                        override fun canWrite() = false
-                    }
-                },
+                relayFile = mappedRelayFile("/sys/class/st_relay", fullDir),
             )
             assertEquals(2, fullRelay.count())
             assertEquals(listOf(RelayPowerOnMode.OFF, RelayPowerOnMode.STAY), fullRelay.readPowerOnModes())
@@ -574,22 +580,12 @@ class RelayControllerTest {
 
             // Partial helper discovery (COUNT=1) with one-token live mode "0" fails closed without writes.
             val partialMode = File(partialDir, "mode").apply { writeText("0\n") }
-            val partialWire = wire().apply { count("ST_RELAY", "1") }
             val partialRoot = FakeRootShell()
             val partialRelay = RelayController(
                 profile = gen2Profile,
                 root = partialRoot,
-                daemon = partialWire.client,
-                relayFile = { path ->
-                    val mapped = when {
-                        path == "/sys/class/st_relay" -> partialDir
-                        path.startsWith("/sys/class/st_relay/") -> File(partialDir, path.removePrefix("/sys/class/st_relay/"))
-                        else -> File(path)
-                    }
-                    object : File(mapped.path) {
-                        override fun canWrite() = false
-                    }
-                },
+                daemon = wire().apply { count("ST_RELAY", "1") }.client,
+                relayFile = mappedRelayFile("/sys/class/st_relay", partialDir),
             )
             assertEquals(1, partialRelay.count())
             assertNull(partialRelay.readPowerOnModes())
@@ -605,16 +601,7 @@ class RelayControllerTest {
                 profile = fakeProfile(id = "nspanel-pro-gen2", appCanSu = true, relayBase = "/sys/class/st_relay", relayCount = null),
                 root = unpinnedRoot,
                 daemon = wire().apply { count("ST_RELAY", "2") }.client,
-                relayFile = { path ->
-                    val mapped = when {
-                        path == "/sys/class/st_relay" -> fullDir
-                        path.startsWith("/sys/class/st_relay/") -> File(fullDir, path.removePrefix("/sys/class/st_relay/"))
-                        else -> File(path)
-                    }
-                    object : File(mapped.path) {
-                        override fun canWrite() = false
-                    }
-                },
+                relayFile = mappedRelayFile("/sys/class/st_relay", fullDir),
             )
             assertEquals(2, unpinned.count())
             assertNull(unpinned.readPowerOnModes())
@@ -627,16 +614,7 @@ class RelayControllerTest {
                 profile = fakeProfile(id = "nspanel-pro-gen2", appCanSu = true, relayBase = "/sys/class/strelay", relayCount = 2),
                 root = wrongBaseRoot,
                 daemon = wire().apply { count("STRELAY", "2") }.client,
-                relayFile = { path ->
-                    val mapped = when {
-                        path == "/sys/class/strelay" -> fullDir
-                        path.startsWith("/sys/class/strelay/") -> File(fullDir, path.removePrefix("/sys/class/strelay/"))
-                        else -> File(path)
-                    }
-                    object : File(mapped.path) {
-                        override fun canWrite() = false
-                    }
-                },
+                relayFile = mappedRelayFile("/sys/class/strelay", fullDir),
             )
             assertEquals(2, wrongBase.count())
             assertNull(wrongBase.readPowerOnModes())
@@ -651,13 +629,7 @@ class RelayControllerTest {
                 profile = BundledProfileFixtures.profile("shelly-wall-display-x2i"),
                 root = shellyRoot,
                 daemon = wire().apply { missing = true }.client,
-                relayFile = { path ->
-                    when {
-                        path == "/sys/class/strelay" -> fullDir
-                        path.startsWith("/sys/class/strelay/") -> File(fullDir, path.removePrefix("/sys/class/strelay/"))
-                        else -> File(path)
-                    }
-                },
+                relayFile = mappedRelayFile("/sys/class/strelay", fullDir, writable = true),
             )
             assertEquals(2, shelly.count())
             assertNull(shelly.readPowerOnModes())
@@ -684,46 +656,23 @@ class RelayControllerTest {
                     if (!useHelper) File(partialDir, "relay1").writeText("0\n")
                     val modeFile = File(partialDir, "mode").apply { writeText("0\n") }
                     val wire = wire().apply {
-                        if (useHelper) {
-                            if (selector == "STRELAY") {
-                                count("STRELAY", "1")
-                            } else {
-                                count("STRELAY", "0")
-                                count("ST_RELAY", "1")
-                            }
-                        } else {
-                            missing = true
-                        }
+                        if (!useHelper) missing = true
+                        else if (selector == "STRELAY") count("STRELAY", "1")
+                        else { count("STRELAY", "0"); count("ST_RELAY", "1") }
                     }
                     val root = FakeRootShell()
-                    val absentDir = File(partialDir, "absent")
                     val relay = RelayController(
                         profile = s9eProfile,
                         root = root,
                         daemon = wire.client,
-                        relayFile = { path ->
-                            val mapped = when {
-                                path == layoutBase -> partialDir
-                                path.startsWith("$layoutBase/") -> File(partialDir, path.removePrefix("$layoutBase/"))
-                                else -> absentDir
-                            }
-                            object : File(mapped.path) {
-                                override fun canWrite() = false
-                            }
-                        },
+                        relayFile = mappedRelayFile(layoutBase, partialDir, other = File(partialDir, "absent")),
                     )
                     val ctx = "layout=$layoutBase helper=$useHelper partial"
                     assertEquals(ctx, 1, relay.count())
-                    if (useHelper) {
-                        val expectedQueries = if (selector == "STRELAY") {
-                            listOf("RELAYREAD STRELAY COUNT")
-                        } else {
-                            listOf("RELAYREAD STRELAY COUNT", "RELAYREAD ST_RELAY COUNT")
-                        }
-                        assertEquals(ctx, expectedQueries, wire.bytes.map { it.second })
-                    } else {
-                        assertTrue(ctx, wire.bytes.isEmpty())
-                    }
+                    val expectedQueries = if (!useHelper) emptyList()
+                    else if (selector == "STRELAY") listOf("RELAYREAD STRELAY COUNT")
+                    else listOf("RELAYREAD STRELAY COUNT", "RELAYREAD ST_RELAY COUNT")
+                    assertEquals(ctx, expectedQueries, wire.bytes.map { it.second })
                     assertNull(ctx, relay.readPowerOnModes())
                     assertNull(ctx, relay.readPowerOnMode(1))
                     assertFalse(ctx, relay.setPowerOnMode(1, RelayPowerOnMode.ON))
@@ -747,37 +696,18 @@ class RelayControllerTest {
                     }
                     val modeFile = File(fullDir, "mode").apply { writeText("0,2\n") }
                     val wire = wire().apply {
-                        if (useHelper) {
-                            if (selector == "STRELAY") {
-                                count("STRELAY", "4")
-                                value("STRELAY", 1, "0")
-                                value("STRELAY", 2, "1")
-                            } else {
-                                count("STRELAY", "0")
-                                count("ST_RELAY", "4")
-                                value("ST_RELAY", 1, "0")
-                                value("ST_RELAY", 2, "1")
-                            }
-                        } else {
-                            missing = true
+                        if (!useHelper) missing = true
+                        else {
+                            if (selector != "STRELAY") count("STRELAY", "0")
+                            count(selector, "4"); value(selector, 1, "0"); value(selector, 2, "1")
                         }
                     }
                     val root = FakeRootShell()
-                    val absentDir = File(fullDir, "absent")
                     val relay = RelayController(
                         profile = s9eProfile,
                         root = root,
                         daemon = wire.client,
-                        relayFile = { path ->
-                            val mapped = when {
-                                path == layoutBase -> fullDir
-                                path.startsWith("$layoutBase/") -> File(fullDir, path.removePrefix("$layoutBase/"))
-                                else -> absentDir
-                            }
-                            object : File(mapped.path) {
-                                override fun canWrite() = false
-                            }
-                        },
+                        relayFile = mappedRelayFile(layoutBase, fullDir, other = File(fullDir, "absent")),
                     )
                     val ctx = "layout=$layoutBase helper=$useHelper full"
                     assertEquals(ctx, 2, relay.count())
