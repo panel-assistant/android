@@ -375,6 +375,12 @@ jobs:
             echo 'Release APK unexpectedly contains emulator-only x86_64 native code.' >&2
             exit 1
           fi
+          # GeckoView belongs only to the bundled-renderer build (-Phapaneld.renderer=gecko).
+          if grep -Eq '(^|/)libxul\.so$|^assets/omni\.ja$' <<<"$release_files" ||
+            unzip -p "$release_apk" 'classes*.dex' | grep -aq 'Lorg/mozilla/geckoview/'; then
+            echo 'Mainline release APK unexpectedly contains GeckoView.' >&2
+            exit 1
+          fi
           readelf="$ANDROID_HOME/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
           # Standard NDK note: "Android\0" followed by little-endian API level 26.
           for binary in \

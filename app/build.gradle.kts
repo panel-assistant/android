@@ -22,6 +22,16 @@ val entityFilterPrototypeEnabled = entityFilterCentralOnly ||
     (providers.gradleProperty("entityFilterPrototype").orNull?.toBooleanStrictOrNull() ?: false)
 val keystoreProps = rootProject.file("keystore.properties")
 val hasReleaseSigning = keystoreProps.exists()
+// The bundled-renderer build: `-Phapaneld.renderer=gecko -Phapaneld.abi=<abi>` adds GeckoView for panels
+// whose system WebView cannot be updated. Same package, signer and versionCode as the mainline build, one
+// ABI per APK. Without the property the build is the mainline one, unchanged.
+val bundledRenderer = providers.gradleProperty("hapaneld.renderer").orNull
+val geckoRenderer = bundledRenderer == "gecko"
+val bundledAbi = providers.gradleProperty("hapaneld.abi").orNull
+require(bundledRenderer == null || geckoRenderer) { "hapaneld.renderer must be gecko or unset, not $bundledRenderer" }
+require(!geckoRenderer || bundledAbi in setOf("arm64-v8a", "armeabi-v7a")) {
+    "hapaneld.renderer=gecko needs hapaneld.abi=arm64-v8a or armeabi-v7a"
+}
 
 // Keep packaged Android resources inside the same finite locale boundary advertised by the app.
 // The product catalogue lives in assets/i18n rather than values-*/strings.xml, so AGP cannot infer
@@ -96,6 +106,9 @@ val helperBuildId = MessageDigest.getInstance("SHA-256").let { digest ->
 
 dependencyLocking {
     lockAllConfigurations()
+    // The bundled-renderer build resolves GeckoView and its dependencies; it keeps its own lock state per
+    // ABI so the mainline lock state never changes.
+    if (geckoRenderer) lockFile.set(file("gradle-gecko-$bundledAbi.lockfile"))
 }
 
 // The release identity lives in app/version.properties rather than in this script, so a version bump
@@ -132,12 +145,13 @@ android {
         buildConfigField("boolean", "ENTITY_FILTER_PROTOTYPE", entityFilterPrototypeEnabled.toString())
         buildConfigField("String", "HELPER_BUILD_ID", "\"$helperBuildId\"")
         buildConfigField("String", "DATABASE_COMPATIBILITY", "\"$databaseCompatibilityContract\"")
+        buildConfigField("String", "BUNDLED_RENDERER", "\"${bundledRenderer.orEmpty()}\"")
         manifestPlaceholders["databaseCompatibility"] = databaseCompatibilityContract
         manifestPlaceholders["panelAssistantProtocol"] = panelAssistantProtocolContract
 
         // Only the fleet's ARM ABIs — bounds the native LED lib (libhapaneld_led.so) + APK size.
         ndk {
-            abiFilters += setOf("arm64-v8a", "armeabi-v7a")
+            abiFilters += if (geckoRenderer) setOf(requireNotNull(bundledAbi)) else setOf("arm64-v8a", "armeabi-v7a")
         }
     }
 
@@ -188,6 +202,11 @@ android {
         getByName("main").assets.setSrcDirs(emptyList<String>())
         getByName("release").assets.srcDir("src/main/assets")
         getByName("debug").assets.srcDir(debugAssetsDirectory.get().asFile)
+        if (geckoRenderer) {
+            getByName("main").kotlin.srcDir("src/gecko/kotlin")
+            getByName("debug").assets.srcDir("src/gecko/assets")
+            getByName("release").assets.srcDir("src/gecko/assets")
+        }
     }
 
     buildFeatures {
@@ -202,7 +221,7 @@ android {
             if (hasReleaseSigning) signingConfig = signingConfigs.getByName("release")
             // Keep production ABIs unchanged while allowing the optional emulator jobs to install the
             // real app/native library on an x86_64 Android emulator.
-            ndk.abiFilters += "x86_64"
+            if (!geckoRenderer) ndk.abiFilters += "x86_64"
             isPseudoLocalesEnabled = true
         }
         release {
@@ -254,6 +273,12 @@ tasks.matching { it.name.startsWith("generate") && it.name.endsWith("BuildConfig
     inputs.property("helperBuildId", helperBuildId)
     inputs.file(entityCatalogSchemaSource)
     inputs.property("databaseCompatibility", databaseCompatibilityContract)
+    inputs.property("bundledRenderer", bundledRenderer.orEmpty())
+}
+
+// GeckoView's AAR asks for compileSdk 37.2; the app compiles against 37 and calls no 37.2 API.
+if (geckoRenderer) {
+    tasks.matching { it.name.startsWith("check") && it.name.endsWith("AarMetadata") }.configureEach { enabled = false }
 }
 
 tasks.matching { it.name.startsWith("process") && it.name.endsWith("MainManifest") }.configureEach {
@@ -295,6 +320,7 @@ dependencies {
     implementation(libs.androidx.swiperefreshlayout)
     // WebSettingsCompat force-dark for the built-in renderer on pre-Android-13 panels.
     implementation(libs.androidx.webkit)
+    if (geckoRenderer) implementation("org.mozilla.geckoview:geckoview-$bundledAbi:${libs.versions.geckoview.get()}")
     implementation(libs.kotlinx.coroutines.android)
 
     // HTTP command surface (:8888) — Ktor CIO engine.

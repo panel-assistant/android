@@ -8,6 +8,8 @@ appcompat = "1.8.0"
 swiperefresh = "1.2.0"
 # androidx.webkit — WebSettingsCompat force-dark for the pre-Android-13 panels' WebViews.
 webkit = "1.17.0"
+# GeckoView for the bundled-renderer build only (-Phapaneld.renderer=gecko); never in the mainline APK.
+geckoview = "162.0.20261204170453"
 # Ktor CIO server — coroutine-based, no Netty thread-per-connection. Hosts :8888.
 ktor = "3.5.2"
 # JmDNS — cross-API-level mDNS advertise with TXT records (NsdManager TXT handling is weak).

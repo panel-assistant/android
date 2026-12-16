@@ -1,0 +1,9 @@
+The bundled-renderer build of this app includes GeckoView, the Firefox web engine, as an unmodified copy of
+org.mozilla.geckoview:geckoview-<abi>:162.0.20261204170453 from https://maven.mozilla.org/maven2/ (the native
+libraries such as libxul.so and the assets/omni.ja resource archive come from it).
+
+GeckoView is licensed under the Mozilla Public License 2.0, https://www.mozilla.org/MPL/2.0/, and some of its
+components under other open-source licences listed at https://www.mozilla.org/en-US/MPL/license-policy/.
+Its source code is available from https://hg.mozilla.org/mozilla-central and https://github.com/mozilla-firefox/firefox
+for the release named by the version above. This app does not modify GeckoView; the mainline build of the app
+does not contain it.
