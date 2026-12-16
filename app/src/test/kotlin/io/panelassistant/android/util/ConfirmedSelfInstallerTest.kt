@@ -81,7 +81,7 @@ class ConfirmedSelfInstallerTest {
         )
     }
 
-    @Test fun anUnattendedConfirmationWithoutTheServiceFailsAtOnceAndSaysHowToRecover() = runTest {
+    @Test fun withoutTheServiceThePromptStillShowsAndTheTimeoutSaysHowToRecover() = runTest {
         var shown = false
         var announced = false
         val outcome = ConfirmedSelfInstaller.follow(
@@ -90,13 +90,16 @@ class ConfirmedSelfInstallerTest {
             onAwaitingConfirmation = { announced = true },
             successConfirmed = { true },
             canPressItself = { false },
+            timeoutMs = 1_000L,
         )
-        assertEquals(false, shown)
-        assertEquals(false, announced)
+        // A person at the panel can still press Install: the prompt is shown and Home Assistant told.
+        assertEquals(true, shown)
+        assertEquals(true, announced)
         assertEquals(
-            "update needs Install pressed on the panel: Android asked for a confirmation on the panel's screen, and " +
-                "Panel Assistant's accessibility service is not connected, so nothing can press Install while nobody " +
-                "is at the panel. Turn on Panel Assistant in the panel's Accessibility settings, then start the update again.",
+            "update not confirmed on the panel in time: the panel asked Android to show its install prompt and no " +
+                "press of Install was reported within 5 minutes. Panel Assistant's accessibility service was not " +
+                "connected, so nothing could press Install without someone at the panel. Turn on Panel Assistant in " +
+                "the panel's Accessibility settings, or have someone at the panel press Install, then start the update again.",
             (outcome as InstallOutcome.Retryable).message,
         )
     }
