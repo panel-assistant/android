@@ -73,7 +73,27 @@ class ConfirmedSelfInstallerTest {
             timeoutMs = 1_000L,
         )
         assertTrue(outcome is InstallOutcome.Retryable)
-        assertEquals("update not confirmed on the panel in time", (outcome as InstallOutcome.Retryable).message)
+        assertEquals(
+            "update not confirmed on the panel in time: Android's install prompt waited 5 minutes on the panel's " +
+                "screen and nobody pressed Install. Start the update again when someone at the panel can press Install.",
+            (outcome as InstallOutcome.Retryable).message,
+        )
+    }
+
+    @Test fun androidNeverAskingIsNotReportedAsNobodyTapping() = runTest {
+        val outcome = ConfirmedSelfInstaller.follow(
+            reports(),
+            beforeConfirmation = {},
+            showConfirmation = { true },
+            onAwaitingConfirmation = {},
+            successConfirmed = { true },
+            timeoutMs = 1_000L,
+        )
+        assertTrue(outcome is InstallOutcome.Retryable)
+        assertEquals(
+            "update not started: Android never asked the panel to confirm the install",
+            (outcome as InstallOutcome.Retryable).message,
+        )
     }
 
     @Test fun storageBlockedAndUnknownFailuresStayRetryable() {

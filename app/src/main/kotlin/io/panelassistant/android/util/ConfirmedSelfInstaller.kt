@@ -93,7 +93,8 @@ internal object ConfirmedSelfInstaller {
      * Follow one committed session to its end. A confirmation request first calls [beforeConfirmation] (the
      * caller lets state writes resume, since the answer may take minutes), is then shown through
      * [showConfirmation] and announced through [onAwaitingConfirmation] once; a session nobody confirms within [timeoutMs]
-     * ends as retryable. On success Android usually replaces this process before the report arrives.
+     * ends as retryable, its message saying whether Android asked at all, so a report tells a prompt nobody
+     * pressed from one that never came. On success Android usually replaces this process before the report arrives.
      * A reported success counts only when [successConfirmed] sees the new version installed, so a report
      * that did not come from a finished install can never hold the caller's success-only state.
      */
@@ -104,33 +105,45 @@ internal object ConfirmedSelfInstaller {
         onAwaitingConfirmation: () -> Unit,
         successConfirmed: () -> Boolean,
         timeoutMs: Long = CONFIRMATION_TIMEOUT_MS,
-    ): InstallOutcome = withTimeoutOrNull(timeoutMs) {
-        var announced = false
-        for (report in reports) {
-            when (val step = classify(report)) {
-                is Step.Done -> return@withTimeoutOrNull if (
-                    step.outcome == InstallOutcome.Succeeded && !runCatching(successConfirmed).getOrDefault(false)
-                ) {
-                    InstallOutcome.Retryable("install reported success but the new version is not installed")
-                } else {
-                    step.outcome
-                }
-                is Step.Confirm -> {
-                    beforeConfirmation()
-                    if (!showConfirmation(step.confirmation)) {
-                        return@withTimeoutOrNull InstallOutcome.Retryable(
-                            "update not confirmed: the panel could not show Android's install confirmation",
-                        )
+    ): InstallOutcome {
+        var asked = false
+        return withTimeoutOrNull(timeoutMs) {
+            var announced = false
+            for (report in reports) {
+                when (val step = classify(report)) {
+                    is Step.Done -> return@withTimeoutOrNull if (
+                        step.outcome == InstallOutcome.Succeeded && !runCatching(successConfirmed).getOrDefault(false)
+                    ) {
+                        InstallOutcome.Retryable("install reported success but the new version is not installed")
+                    } else {
+                        step.outcome
                     }
-                    if (!announced) {
-                        announced = true
-                        onAwaitingConfirmation()
+                    is Step.Confirm -> {
+                        asked = true
+                        beforeConfirmation()
+                        if (!showConfirmation(step.confirmation)) {
+                            return@withTimeoutOrNull InstallOutcome.Retryable(
+                                "update not confirmed: the panel could not show Android's install confirmation",
+                            )
+                        }
+                        if (!announced) {
+                            announced = true
+                            onAwaitingConfirmation()
+                        }
                     }
                 }
             }
+            InstallOutcome.Retryable("install failed: the package installer stopped reporting")
+        } ?: if (asked) {
+            InstallOutcome.Retryable(
+                "update not confirmed on the panel in time: Android's install prompt waited " +
+                    "${CONFIRMATION_TIMEOUT_MS / 60_000L} minutes on the panel's screen and nobody pressed Install. " +
+                    "Start the update again when someone at the panel can press Install.",
+            )
+        } else {
+            InstallOutcome.Retryable("update not started: Android never asked the panel to confirm the install")
         }
-        InstallOutcome.Retryable("install failed: the package installer stopped reporting")
-    } ?: InstallOutcome.Retryable("update not confirmed on the panel in time")
+    }
 
     /**
      * [follow] a committed session; if it ends without success, abandon it and wait until Android no
@@ -270,6 +283,7 @@ internal object ConfirmedSelfInstaller {
             }
         }
         var committed = false
+        var shownIn: String? = null
         try {
             registerStatusReceiver(context, receiver, IntentFilter(action))
             installer.openSession(sessionId).use { session ->
@@ -300,8 +314,13 @@ internal object ConfirmedSelfInstaller {
                     confirmation != null && runCatching {
                         val target = confirmation.resolveActivityInfo(context.packageManager, 0)?.applicationInfo
                         if (target == null || !mayShowConfirmation(target.flags)) return@runCatching false
+                        shownIn = target.packageName
                         showPanelConfirmation(selfUpdate, target.packageName) {
-                            context.startActivity(confirmation.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            // An abandoned session's prompt stays in the installer's task, and Android brings that
+                            // task forward instead of delivering this confirmation: clear it so this session's shows.
+                            context.startActivity(
+                                confirmation.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+                            )
                         }
                         true
                     }.getOrDefault(false)
@@ -317,7 +336,9 @@ internal object ConfirmedSelfInstaller {
                 abandon = { installer.abandonSession(sessionId) },
                 sessionExists = { installer.getSessionInfo(sessionId) != null },
             )
-            if (outcome is InstallOutcome.Failure) Log.w(TAG, "confirmed install: ${outcome.message}")
+            if (outcome is InstallOutcome.Failure) {
+                Log.w(TAG, "confirmed install: ${outcome.message} (prompt in ${shownIn ?: "no installer"})")
+            }
             return outcome
         } catch (e: Exception) {
             if (committed) {
