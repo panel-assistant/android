@@ -535,6 +535,7 @@ internal class AudioRecordRecorder(
     private val record: AudioRecord,
     override val format: RecorderFormat,
     private val aec: ArmedEchoCanceller,
+    private val effects: PlatformAudioEffects = probePlatformAudioEffects(),
 ) : PcmRecorder {
 
     private val builtRingFrames = record.bufferSizeInFrames
@@ -565,7 +566,7 @@ internal class AudioRecordRecorder(
 
     override fun aecState(): AecState = aec.state()
 
-    override fun audioEffects(): PlatformAudioEffects = probePlatformAudioEffects()
+    override fun audioEffects(): PlatformAudioEffects = effects
 
     override fun stop() {
         runCatching { record.stop() }.onFailure { Log.w(TAG, "AudioRecord could not be stopped", it) }

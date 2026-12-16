@@ -323,8 +323,7 @@ class VoiceAssistantCoordinator internal constructor(
 
     private val lock = Any()
     private var armed = false
-    private var playbackActive = false
-    private var playbackPaused = false
+    @Volatile private var playbackActive = false
     private var engine: WakeWordEngine? = null
     private var wakeLease: MicLease? = null
     private var clipTap: WakeClips.Tap? = null
@@ -842,14 +841,7 @@ class VoiceAssistantCoordinator internal constructor(
             // A failure stays visible as `error` until the next run replaces it.
             val rest = if (failed) VoiceState.ERROR else VoiceState.IDLE
             if (lease != null) {
-                if (playbackActive && !platformAecArmed()) {
-                    playbackPaused = true
-                    lease.pause()
-                    resumeWatch?.behind = true
-                } else {
-                    playbackPaused = false
-                    lease.resume()
-                }
+                lease.resume()
                 state.set(rest)
             } else {
                 // A capture check still running holds the claim; its own completion arms or releases it.
@@ -864,11 +856,25 @@ class VoiceAssistantCoordinator internal constructor(
      * the listener has heard the resume, so a frame the delivery thread took before the pause, and scores after
      * the turn has already ended, cannot start a run of its own.
      */
-    private class ResumeWatch(private val listener: PcmConsumer) : PcmConsumer by listener {
+    private inner class ResumeWatch(private val listener: PcmConsumer) : PcmConsumer by listener {
         @Volatile var behind = false
+        private var playbackGated = false
+
+        override fun onFrame(frame: io.panelassistant.android.audio.PcmFrame) {
+            if (playbackActive && !platformAecArmed()) {
+                playbackGated = true
+                return
+            }
+            if (playbackGated) {
+                playbackGated = false
+                listener.onResumed()
+            }
+            listener.onFrame(frame)
+        }
 
         override fun onResumed() {
             try {
+                playbackGated = false
                 listener.onResumed()
             } finally {
                 behind = false
@@ -1204,44 +1210,23 @@ class VoiceAssistantCoordinator internal constructor(
         resumeWatch = watch
         val lease = mic.lease(MicPurpose.WAKE_WORD, consumer = watch)
         wakeLease = lease
-        if (playbackActive && !platformAecArmed()) {
-            playbackPaused = true
-            lease.pause()
-            watch.behind = true
-        }
         state.set(VoiceState.IDLE)
     }
 
     /**
-     * Half-duplex playback gating: while local audio or TTS is playing on a panel
-     * without armed platform AEC, pause wake-word scoring so speaker output cannot self-trigger a
-     * wake hit. When platform AEC is armed, wake-word capture remains full-duplex.
+     * Half-duplex playback gating: while local media or announcements play on a panel
+     * without armed platform AEC, suppress wake-word scoring so speaker output cannot self-trigger
+     * a wake hit. Checked dynamically against the active capture session so capture reopens update
+     * gating without locking against audio playback callbacks.
      */
     fun setPlaybackActive(active: Boolean) {
-        synchronized(lock) {
-            playbackActive = active
-            val lease = wakeLease ?: run {
-                if (!active) playbackPaused = false
-                return
-            }
-            if (active) {
-                if (!platformAecArmed() && runJob == null && !playbackPaused) {
-                    playbackPaused = true
-                    lease.pause()
-                    resumeWatch?.behind = true
-                }
-            } else if (playbackPaused) {
-                playbackPaused = false
-                if (runJob == null) lease.resume()
-            }
-        }
+        playbackActive = active
     }
 
     private fun disarmLocked(keepForeground: Boolean = false) {
         // Retiring the listener invalidates its callbacks: a hit already in flight names a generation
         // that no longer matches and is refused rather than starting a run for a closed engine.
         engineGeneration += 1
-        playbackPaused = false
         wakeLease?.close()
         wakeLease = null
         clipTap = null

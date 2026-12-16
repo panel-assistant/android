@@ -17,15 +17,22 @@ class PlaybackActivity(
     private val tailNs: Long = 500_000_000L,
     /** A sound timed by its owner, such as the wake chime: its start and end, or empty. */
     private val recent: () -> LongRange = { LongRange.EMPTY },
+    /** Notified outside the lock whenever overall active playback transitions between idle and sounding. */
+    private val onActiveChanged: (Boolean) -> Unit = {},
 ) {
     private val playing = mutableSetOf<String>()
     @Volatile private var lastActiveNs = Long.MIN_VALUE
 
     /** [source] started ([on]) or stopped playing. */
-    @Synchronized
     fun set(source: String, on: Boolean) {
-        val changed = if (on) playing.add(source) else playing.remove(source)
-        if (changed || on) lastActiveNs = now()
+        val notify = synchronized(this) {
+            val wasActive = playing.isNotEmpty()
+            val changed = if (on) playing.add(source) else playing.remove(source)
+            if (changed || on) lastActiveNs = now()
+            val nowActive = playing.isNotEmpty()
+            if (nowActive != wasActive) nowActive else null
+        }
+        if (notify != null) runCatching { onActiveChanged(notify) }
     }
 
     /** As [set], for a panel with one source. */

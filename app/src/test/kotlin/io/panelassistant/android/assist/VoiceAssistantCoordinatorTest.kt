@@ -2506,32 +2506,40 @@ class VoiceAssistantCoordinatorTest {
 
     @Test
     fun `local playback pauses wake-word capture when platform AEC is absent and keeps full-duplex when armed`() {
-        // 1. No platform AEC (e.g. Shelly X2i, JBL Link View, Lenovo Smart Display 7/8/10):
-        //    local playback pauses the wake-word lease so speaker frames are not delivered, then resumes cleanly.
-        val noAec = coordinator(platformAecArmed = { false })
-        noAec.start()
-        settleUntil { noAec.listening }
+        // 1. Ordinary local media AND announcements via PlaybackActivity gate wake-word capture
+        //    when platform AEC is absent, and dynamic AEC changes across capture reopen take effect
+        //    while playback stays busy.
+        var aecArmed = false
+        lateinit var coord: VoiceAssistantCoordinator
+        val playbackActivity = io.panelassistant.android.audio.PlaybackActivity(
+            onActiveChanged = { active -> coord.setPlaybackActive(active) },
+        )
+        coord = coordinator(platformAecArmed = { aecArmed })
+        coord.start()
+        settleUntil { coord.listening }
         val engine = engines.last()
         mic.pushFrame()
         assertEquals("wake engine hears frames while idle", 1, engine.heard.size)
 
-        noAec.setPlaybackActive(true)
+        // Ordinary local media playback (not only announcements) suppresses wake-word frames when AEC is absent.
+        playbackActivity.set("media", true)
         mic.pushFrame()
-        assertEquals("local playback without platform AEC suppresses wake-word frames", 1, engine.heard.size)
+        assertEquals("local media playback without platform AEC suppresses wake-word frames", 1, engine.heard.size)
 
-        noAec.setPlaybackActive(false)
+        // Capture reopens with AEC armed while media playback stays busy: wake-word resumes immediately.
+        aecArmed = true
         mic.pushFrame()
-        assertEquals("ending playback resumes wake-word frames", 2, engine.heard.size)
-        noAec.close()
+        assertEquals("reopened capture with armed AEC resumes wake-word frames during playback", 2, engine.heard.size)
 
-        // 2. Armed platform AEC: local playback keeps wake-word capture active (full-duplex).
-        val withAec = coordinator(platformAecArmed = { true })
-        withAec.start()
-        settleUntil { withAec.listening }
-        val aecEngine = engines.last()
-        withAec.setPlaybackActive(true)
+        // Capture reopens without AEC while media playback stays busy: wake-word is gated again immediately.
+        aecArmed = false
         mic.pushFrame()
-        assertEquals("armed platform AEC keeps wake-word frames flowing during playback", 1, aecEngine.heard.size)
-        withAec.close()
+        assertEquals("reopened capture losing AEC immediately re-gates wake-word frames", 2, engine.heard.size)
+
+        // Ending media playback resumes wake-word frames.
+        playbackActivity.set("media", false)
+        mic.pushFrame()
+        assertEquals("ending local media playback resumes wake-word frames", 3, engine.heard.size)
+        coord.close()
     }
 }

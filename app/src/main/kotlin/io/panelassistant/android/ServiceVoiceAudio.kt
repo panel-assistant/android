@@ -80,9 +80,11 @@ internal class ServiceVoiceAudio(
         private set
     lateinit var roomNoise: io.panelassistant.android.audio.RoomNoiseMonitor
         private set
-    // The panel's own sounds, which the room noise reading leaves out.
+    // The panel's own sounds, which the room noise reading leaves out and which gate wake-word capture
+    // on panels without armed platform AEC.
     private val playbackActivity = io.panelassistant.android.audio.PlaybackActivity(
         recent = { io.panelassistant.android.assist.VoiceAttention.chime },
+        onActiveChanged = { active -> if (::voice.isInitialized) voice.setPlaybackActive(active) },
     )
     // Any change of the panel volume is the owner's or Home Assistant's: adaptive volume never sets it.
     private val volumeChangeReceiver = object : android.content.BroadcastReceiver() {
@@ -258,7 +260,6 @@ internal class ServiceVoiceAudio(
             onBusyChanged = { busy ->
                 playbackActivity.set("announcement", busy)
                 media.hold(io.panelassistant.android.media.PanelMediaPlayer.Hold.ANNOUNCEMENT, busy)
-                if (::voice.isInitialized) voice.setPlaybackActive(busy)
             },
             notificationRoute = { critical -> runCatching { notificationAudioPolicy.route(critical) }.getOrNull() },
             alarmPlaybackAllowed = { runCatching { notificationAudioPolicy.alarmPlaybackAllowed() }.getOrDefault(false) },

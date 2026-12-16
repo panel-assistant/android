@@ -164,7 +164,18 @@ class AudioRecordCaptureDeviceTest {
         }
         val device = AudioRecordCaptureDevice(openRecorder = { recorder })
         assertTrue(device.open())
-        assertEquals(probed, device.describe()?.effects)
+        val active = device.describe()
+        assertEquals(probed, active?.effects)
+        val routeJson = io.panelassistant.android.http.voiceRouteJson(
+            MicrophoneStatus(
+                presence = MicrophonePresence.PROVEN,
+                route = CaptureRouteReport(requested = CaptureRoute(), active = active, rebuilds = 0),
+            ),
+        )
+        assertTrue(
+            "voice route diagnostics JSON exposes probed platform effects: $routeJson",
+            routeJson.contains("\"effects\":{\"aec\":false,\"ns\":true,\"agc\":false}"),
+        )
         device.close()
     }
 }
