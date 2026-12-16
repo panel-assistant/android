@@ -423,7 +423,7 @@ internal class PanelCommandDispatcher(
         val delivered = io.panelassistant.android.control.ScreenCommandPolicy.executeOn(
             command,
             ensureOn = { screen.ensureOn(command.brightness) },
-            setBrightness = brightness::trySetBrightness,
+            setBrightness = { level -> screen.applyExplicitBrightness(level, brightness::trySetBrightness) },
             commandedLevel = brightness::getCommanded,
             noteLevel = screen::noteLevel,
             publish = core::publishScreenBrightness,

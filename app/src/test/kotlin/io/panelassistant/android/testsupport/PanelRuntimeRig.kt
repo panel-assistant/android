@@ -229,6 +229,7 @@ internal abstract class PanelRuntimeRig {
         screenWakeTap: io.panelassistant.android.platform.WakeTap = FakeWakeTap(),
         screenRoot: RootShell = FakeRootShell(),
         screenDaemon: io.panelassistant.android.platform.Daemon = FakeDaemon(),
+        screenVendor: io.panelassistant.android.platform.VendorScreen = io.panelassistant.android.platform.NoVendorScreen,
         /** Boot-chime hardware; null keeps the inert controller. When given, the controller persists its
          *  setting in this rig's Config, as production does. */
         bootChimeHardware: BootChimeHardware? = null,
@@ -301,6 +302,7 @@ internal abstract class PanelRuntimeRig {
         val screen = ScreenController(
             if (brightnessSetting != null) brightness else screenBacklight, screenPower, screenRoot, screenDaemon, screenWakeTap,
             screenOff, nap = {}, accessibility = io.panelassistant.android.control.FakeDreamAccessibility(false),
+            vendor = screenVendor,
         )
         val companion = "io.homeassistant.companion.android.minimal"
         val system = SystemController(
