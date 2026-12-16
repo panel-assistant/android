@@ -90,10 +90,10 @@ internal object ConfirmedSelfInstaller {
     }
 
     /**
-     * Follow one committed session to its end. When Android asks for a confirmation and [canPressItself]
-     * says the accessibility service is not connected, nothing on the panel can press Install unattended:
-     * the session ends at once, before any prompt is shown, with the message saying how to make the next
-     * attempt go through. Otherwise each request first calls [beforeConfirmation] (the caller lets state
+     * Follow one committed session to its end. A confirmation request is always shown, so a person at the
+     * panel can press Install even when the accessibility service cannot. When [canPressItself] says the
+     * service was not connected as Android asked, a session nobody confirms ends with a message saying how
+     * to make the next attempt go through with nobody at the panel. Otherwise each request first calls [beforeConfirmation] (the caller lets state
      * writes resume, since the answer may take minutes), is shown through [showConfirmation] and announced
      * through [onAwaitingConfirmation] once, so a person at the panel or the service can confirm it; a
      * session not confirmed within [timeoutMs] ends as retryable, its message saying only what the app
@@ -111,6 +111,7 @@ internal object ConfirmedSelfInstaller {
         timeoutMs: Long = CONFIRMATION_TIMEOUT_MS,
     ): InstallOutcome {
         var asked = false
+        var serviceConnected = true
         return withTimeoutOrNull(timeoutMs) {
             for (report in reports) {
                 when (val step = classify(report)) {
@@ -122,9 +123,7 @@ internal object ConfirmedSelfInstaller {
                         step.outcome
                     }
                     is Step.Confirm -> {
-                        if (!asked && !runCatching(canPressItself).getOrDefault(false)) {
-                            return@withTimeoutOrNull InstallOutcome.Retryable(UNATTENDED_WITHOUT_SERVICE)
-                        }
+                        if (!asked) serviceConnected = runCatching(canPressItself).getOrDefault(false)
                         beforeConfirmation()
                         if (!showConfirmation(step.confirmation)) {
                             return@withTimeoutOrNull InstallOutcome.Retryable(
@@ -139,7 +138,9 @@ internal object ConfirmedSelfInstaller {
                 }
             }
             InstallOutcome.Retryable("install failed: the package installer stopped reporting")
-        } ?: if (asked) {
+        } ?: if (asked && !serviceConnected) {
+            InstallOutcome.Retryable(UNATTENDED_WITHOUT_SERVICE)
+        } else if (asked) {
             InstallOutcome.Retryable(
                 "update not confirmed on the panel in time: the panel asked Android to show its install prompt " +
                     "and no press of Install was reported within ${CONFIRMATION_TIMEOUT_MS / 60_000L} minutes. " +
@@ -150,11 +151,13 @@ internal object ConfirmedSelfInstaller {
         }
     }
 
-    /** Android asked for a confirmation that nothing on the panel can give while nobody stands at it. */
-    internal const val UNATTENDED_WITHOUT_SERVICE =
-        "update needs Install pressed on the panel: Android asked for a confirmation on the panel's screen, and " +
-            "Panel Assistant's accessibility service is not connected, so nothing can press Install while nobody is " +
-            "at the panel. Turn on Panel Assistant in the panel's Accessibility settings, then start the update again."
+    /** A confirmation nobody pressed, which nothing on the panel could press while nobody stood at it. */
+    internal val UNATTENDED_WITHOUT_SERVICE =
+        "update not confirmed on the panel in time: the panel asked Android to show its install prompt and no " +
+            "press of Install was reported within ${CONFIRMATION_TIMEOUT_MS / 60_000L} minutes. Panel Assistant's " +
+            "accessibility service was not connected, so nothing could press Install without someone at the panel. " +
+            "Turn on Panel Assistant in the panel's Accessibility settings, or have someone at the panel press " +
+            "Install, then start the update again."
 
     /**
      * [follow] a committed session; if it ends without success, abandon it and wait until Android no
