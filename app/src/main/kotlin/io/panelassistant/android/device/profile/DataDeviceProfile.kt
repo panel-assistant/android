@@ -194,6 +194,7 @@ private fun ProfileMatchGroup.matchRule(facts: DeviceFacts): ProfileMatchedRule?
             ProfileFact.PX30_EVB_VARIANT -> facts.px30EvbVariant
             ProfileFact.OEM_PRODUCT_NAME -> facts.oemProductName
             ProfileFact.BUILD_TYPE -> facts.buildType
+            ProfileFact.HARDWARE -> facts.hardware
         }
         val value = when (predicate.op) {
             ProfileMatchOp.NOT_EQUALS -> {

@@ -1,6 +1,6 @@
 schema: 2
 id: tpa10
-version: 2.1.2
+version: 2.1.3
 display_name: Tuya TPA10
 soc_class: rk3566
 soc:
@@ -123,55 +123,89 @@ provisioning:
     density: 212
     font_scale: 1.0
   packages:
-  - package: com.smartos.xinch.smarthome
+  - package: com.smartos.xinch.hardware
     desired_state: disabled
-    importance: optional
+    importance: recommended
     tags:
       - vendor
-      - smarthome
-    note: Xinch (SmartOS/Tuya) smart-home control app. Redundant on a Home Assistant panel; safe to disable.
-  - package: com.smartos.xinch.smartiot
+      - radio
+      - ota
+      - boot
+    note: >-
+      Core Tuya Hardware Gateway, radio host (/dev/ttyS5 Zigbee EZSP, /dev/ttyS0 BT Mesh, /dev/ttyS9
+      RS-485), Alexa AVS and Pryon wake-word daemon (claims mic and AVS LED), and silent
+      firmware/APK hotfix engine. Disable before native Zigbee router takeover or clean mic/LED
+      ownership and to block silent vendor OTAs.
+  - package: com.smartos.xinch.provision
     desired_state: disabled
-    importance: optional
+    importance: recommended
     tags:
       - vendor
-      - smarthome
-    note: Xinch (SmartOS/Tuya) IoT control app. Redundant alongside Home Assistant; safe to disable.
+      - setup
+    note: >-
+      Privileged first-boot Setup Wizard (OOBE, region/network setup, Tuya QR login and keepalive).
+      Disable after initial setup to prevent accidental re-entry into the Tuya QR wizard.
   - package: com.smartos.xinch.communicate
     desired_state: disabled
-    importance: optional
+    importance: recommended
     tags:
       - vendor
-      - test
+      - service
     note: >-
-      Xinch "central-control interconnect" app (label "TEST-中控互联"). Vendor demo/test; not used in normal
-      operation.
+      Tuya SIP/VoIP Intercom, Video Doorbell and Local Surveillance client (Leelen intercom, SIP,
+      doorbell ring UI and local media discovery; launcher label shows "TEST-中控互联" but it is the
+      real intercom/NVR subsystem). Redundant when Home Assistant handles cameras and intercom.
+  - package: com.smartos.xinch.smartiot
+    desired_state: disabled
+    importance: recommended
+    tags:
+      - vendor
+      - smarthome
+    note: >-
+      Tuya Cloud IoT MQTT, BLE scanner, LAN UDP discovery, cloud camera P2P and React Native panel
+      runtime (holds no direct UART/GPIO nodes). Redundant on a Home Assistant panel.
+  - package: com.smartos.xinch.smarthome
+    desired_state: disabled
+    importance: recommended
+    tags:
+      - vendor
+      - smarthome
+    note: >-
+      Native Tuya Smart-Home device and scene UI backed by xinch.smartiot and xinch.hardware IPC.
+      Redundant alongside Home Assistant.
   - package: com.smartos.xinch.monitor
     desired_state: disabled
-    importance: optional
+    importance: recommended
     tags:
       - vendor
-      - test
+      - telemetry
+      - boot
       - clutter
-    note: 'Xinch "PerformanceMonitor" diagnostic app. Not needed in normal operation.'
+    note: >-
+      Boot-started vendor performance telemetry daemon polling CPU (60 s), memory, disk and network
+      traffic (10 min) into SQLite. Pure vendor diagnostics burning periodic CPU and flash writes.
   - package: com.tuya.devicetest
     desired_state: disabled
-    importance: optional
+    importance: recommended
     tags:
       - chipset
       - test
+      - boot
       - clutter
-    note: Tuya factory device-test app (in /odm, persists across factory reset). Diagnostic only.
-  - package: com.smartos.xinch.launcher
+    note: >-
+      Tuya factory QA and burn-in suite in /odm/bundled_persist-app (persists across factory reset).
+      Factory diagnostic only.
+  - package: com.smartos.xinch.setting
     desired_state: disabled
-    importance: optional
+    importance: recommended
     tags:
       - vendor
-      - launcher
+      - ota
+      - clutter
     note: >-
-      Xinch stock home screen. Listed so the panel can hand it BACK: taming it, or the provisioner's
-      vendor-strip, leaves the device with no launcher of its own, and only a package named here may be
-      re-enabled when ha-paneld is removed. Never a default pick.
+      Vendor Settings overlay, App Center silent installer, local music service and vendor OTA
+      receiver; distinct from AOSP Android Settings. Disable to block vendor OTA/App Center hooks
+      (kept restore-listed).
   - package: com.smartos.xinch.systemui
     desired_state: disabled
     importance: optional
@@ -179,23 +213,19 @@ provisioning:
       - vendor
       - systemui
     note: >-
-      Xinch system UI. FLAG_PERSISTENT, so the brick-guard refuses to disable it from the app; listed only
-      so a panel whose provisioner disabled it can have it restored.
-  - package: com.smartos.xinch.hardware
+      Vendor overlay SystemUI (pull-down bar, login overlay, OTA/storage nag popups, default Dream
+      screensaver and global F1-F4 key mapper); distinct from AOSP SystemUI and does not own
+      mic-mute or camera-cover switches. Optional / disable with caution; kept restore-listed
+      (brick-guard skips it on builds with FLAG_PERSISTENT).
+  - package: com.smartos.xinch.launcher
     desired_state: disabled
     importance: optional
     tags:
       - vendor
-      - test
-    note: Xinch hardware-test app. Diagnostic only; listed so a provisioner-disabled panel can restore it.
-  - package: com.smartos.xinch.setting
-    desired_state: disabled
-    importance: optional
-    tags:
-      - vendor
-      - clutter
+      - launcher
     note: >-
-      Xinch vendor settings app, distinct from Android Settings. Listed so a provisioner-disabled panel can
-      restore it.
+      Xinch stock home screen (triggers xinch.systemui and xinch.hardware startup). Disable only
+      while another HOME launcher (ha-paneld) is active; kept restore-listed so ha-paneld can hand
+      Home back on removal. Never a default pick.
   recipes:
     - id: tpa10.vendor-stack-minimize

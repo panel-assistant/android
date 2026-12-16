@@ -84,7 +84,7 @@ sensors:
   # value, exactly as on ZX-SMT156 with the same `su_form: none` / `app_can_su: false` posture.
   cht8305: true
   # Evisionics VI530x ToF sensor on i2c@2ac70000 (0x6c, /dev/vi530x 0777, com.gulukai.vi530x=3 ->
-  # /dev/input/event3; EV_ABS 0x0003 / ABS_DISTANCE 0x0012 in mm). Sole proximity/distance sensor on
+  # /dev/input/event3; EV_ABS 0x0003 / ABS_HAT1X 0x0012 in mm). Sole proximity/distance sensor on
   # RK3576; calibration lives in /updatekey/range_data.txt. The helper starts it and reads the range.
   # On V2.0, write wake_distance_cm directly (/sys/class/input/input3/wake_distance_cm or
   # /sys/class/vi530x/wake/wake_distance_cm) because /system/bin/vi530x_wake_control.sh is absent.

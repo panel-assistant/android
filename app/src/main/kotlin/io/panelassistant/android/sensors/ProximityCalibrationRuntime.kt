@@ -44,6 +44,8 @@ internal class ProximityCalibrationRuntime(
     /** True when the wave gesture wakes a dark screen (immediate prelight on inbound hand approach);
      *  false when wave is bound to a non-wake action (strict 400 ms post-release touch guard). */
     private val waveIsScreenWake: () -> Boolean = { true },
+    /** Profile baseline retained for Android HAL fallback when an STK scalar tier demotes to HAL. */
+    halProfileBaseline: ProximityCalibrationEngine.Calibration? = null,
 ) : AutoCloseable {
     data class Decision(val reportMask: Int, val near: Boolean?, val normalizedLevel: Int?, val deliberateGesture: Boolean, val presenceApproach: Boolean = false)
 
@@ -74,6 +76,7 @@ internal class ProximityCalibrationRuntime(
             if (it == null) Log.w(TAG, "profile proximity calibration cannot hold this source's drift band; not used")
         }
     }
+    private val admittedHalProfileBaseline = (halProfileBaseline ?: profileBaseline)?.let(::admitStored)
     /** The calibration saved by the on-panel setup, after admission; null when there is none. */
     private var wizard: ProximityCalibrationEngine.Calibration? = null
     private var touchKey = touchKey(profileId, sourceIdentity)
@@ -154,6 +157,7 @@ internal class ProximityCalibrationRuntime(
         sensorAddress: String = sourceIdentity,
         halMaximumRange: Float = 0f,
         waveIsScreenWake: () -> Boolean = { true },
+        halProfile: ProfileProximityCalibration? = null,
     ) : this(
         sourceIdentity, profileId, profile?.let(::fromProfile),
         store,
@@ -171,6 +175,7 @@ internal class ProximityCalibrationRuntime(
         sensorAddress = sensorAddress,
         halMaximumRange = halMaximumRange,
         waveIsScreenWake = waveIsScreenWake,
+        halProfileBaseline = halProfile?.let(::fromProfile),
     )
 
     @Synchronized
@@ -180,20 +185,29 @@ internal class ProximityCalibrationRuntime(
         expireOwner(now)
         if (!raw.isFinite()) sourceProven = false
         else if (calibrationLive) sourceProven = true
-        view = engine.observe(raw, now, live, calibrationLive)
         if (calibrationLive && raw.isFinite()) {
             // Upgrade direct/demoted ANDROID_BINARY to ANDROID_SCALAR only when the current reading
-            // itself is genuinely non-binary (never merely because an earlier STK tier was ranged).
+            // itself is genuinely non-binary (never merely because an earlier STK tier was ranged),
+            // and drop any profile-supplied binary baseline BEFORE engine.observe so scalar HAL
+            // streams (e.g. Sonoff Gen 2 ranged TYPE_PROXIMITY) are never rejected as a binary fault.
             val isNonBinaryHalSample = raw != 0f && raw != 1f && (halMaximumRange <= 0f || raw != halMaximumRange)
             if (acquisitionTier == ProximityAcquisitionTier.ANDROID_BINARY && isNonBinaryHalSample) {
                 switchScalarProcessor(ProximityAcquisitionTier.ANDROID_SCALAR, sensorAddress, scalarHealth, now)
             }
-            if (acquisitionTier.isScalar) {
-                scalarProcessor.setSuspended(view.active)
-                val diag = scalarProcessor.observe(raw, now)
-                lastScalarDiag = diag
-                if (diag.needsPersist) persistScalarState(now)
+            if (raw != 0f && raw != 1f && wizard == null && baseline?.mode == ProximityCalibrationEngine.Mode.BINARY) {
+                baseline = null
+                val nextEffective = effective(appliedMode)
+                adopted = nextEffective
+                view = engine.replaceCalibrationKeepingWizard(nextEffective, now)
+                reportGate.reset()
             }
+        }
+        view = engine.observe(raw, now, live, calibrationLive)
+        if (calibrationLive && raw.isFinite() && acquisitionTier.isScalar) {
+            scalarProcessor.setSuspended(view.active)
+            val diag = scalarProcessor.observe(raw, now)
+            lastScalarDiag = diag
+            if (diag.needsPersist) persistScalarState(now)
         }
         if (calibrationLive && raw.isFinite() && !view.active && engine.observedRanged() && learner.observe(raw, now)) learned(now)
         applyMode(now)
@@ -806,7 +820,11 @@ internal class ProximityCalibrationRuntime(
             modelKey = fingerprint
             touchKey = touchKey(profileIdForKey, nextSourceIdentity)
             touchStateKey = touchKey
-            baseline = null
+            baseline = when (newTier) {
+                ProximityAcquisitionTier.ANDROID_BINARY -> admittedHalProfileBaseline
+                ProximityAcquisitionTier.ANDROID_SCALAR -> admittedHalProfileBaseline?.takeIf { it.mode == ProximityCalibrationEngine.Mode.RANGED }
+                else -> null
+            }
             userOverride = false
             readFailed = false
             driftUnsafe = false
@@ -816,6 +834,12 @@ internal class ProximityCalibrationRuntime(
             val nextEffective = effective(appliedMode)
             adopted = nextEffective
             view = engine.reset(nextEffective, now)
+            reportGate.reset()
+        } else if (wizard == null && baseline?.mode == ProximityCalibrationEngine.Mode.BINARY) {
+            baseline = null
+            val nextEffective = effective(appliedMode)
+            adopted = nextEffective
+            view = engine.replaceCalibrationKeepingWizard(nextEffective, now)
             reportGate.reset()
         }
         scalarProcessor = newScalarProcessor(newTier, newAddress, health, syncWizard = wizard != null)

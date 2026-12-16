@@ -430,6 +430,7 @@ class SensorReporter internal constructor(
                 io.panelassistant.android.gesture.PanelGestureRuntime.waveAction(config, true) ==
                     io.panelassistant.android.gesture.PanelGestures.WAKE
             },
+            halProfile = profile.proximityCalibration,
         )
         updateLearnedEligibility()
         resolveLegacyPresence()

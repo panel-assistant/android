@@ -68,7 +68,8 @@ internal class UsbDebuggingFeedback private constructor(
     }
 
     companion object {
-        fun supportsProfile(id: String): Boolean = id == "meta-portal" || id == "meta-portal-10-gen2" || id == "meta-portal-go"
+        fun supportsProfile(id: String): Boolean = id == "meta-portal" || id == "meta-portal-10-gen2" || id == "meta-portal-go" ||
+            id == "meta-portal-10-gen1" || id == "meta-portal-plus-gen1"
 
         /** Registration and all subsequent callbacks/close run on the same main looper. */
         fun observe(

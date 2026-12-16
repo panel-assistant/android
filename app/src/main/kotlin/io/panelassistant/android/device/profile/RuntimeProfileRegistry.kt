@@ -1788,6 +1788,7 @@ class RuntimeProfileRegistry internal constructor(
                 oemProductBrand = SystemProps.get("ro.oem.product.brand"),
                 oemProductName = SystemProps.get("ro.oem.product.name"),
                 buildType = Build.TYPE.orEmpty(),
+                hardware = Build.HARDWARE.orEmpty(),
                 px30EvbVariant = Px30EvbDisambiguator.fromContext(context, model, device, productVersion),
             )
         }

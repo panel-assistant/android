@@ -18,15 +18,16 @@ class VendorStripProfileContainmentTest {
         )
     }
 
-    @Test fun `no profile package is a default tame pick`() {
-        // Adoption authority is not a recommendation to disable. The launcher and system UI are listed so a
-        // provisioner-tamed panel can be REPAIRED; a `recommended` importance would offer to disable the
-        // panel's own home screen from the vendor-packages picker.
+    @Test fun `launcher and systemui are never default tame picks`() {
+        // The launcher and system UI are listed so a provisioner-tamed panel can be REPAIRED;
+        // a `recommended` importance would offer to disable the panel's own home screen or system
+        // UI from the vendor-packages picker.
         val candidates = profile.tameVendorCandidates
         assertTrue("the profile must offer vendor packages", candidates.isNotEmpty())
+        val restoreOnly = setOf("com.smartos.xinch.launcher", "com.smartos.xinch.systemui")
         assertTrue(
-            "no TPA10 vendor package may be a default tame pick",
-            candidates.none { it.defaultTame },
+            "TPA10 launcher and systemui must never be default tame picks",
+            candidates.filter { it.pkg in restoreOnly }.none { it.defaultTame },
         )
     }
 }

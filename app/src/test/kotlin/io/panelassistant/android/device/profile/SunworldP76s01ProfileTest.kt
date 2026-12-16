@@ -212,7 +212,7 @@ class SunworldP76s01ProfileTest {
         assertFalse("AHT20 must use SensorManager, not the CHT8305 helper route", profile.hasCht8305)
         assertNull("GPIO0_D3 motion input is an optional daughterboard and must never be declared fixed", profile.proximityGpio)
         assertEquals("Ambient light", profile.lightTech)
-        assertEquals("Infrared", profile.proximityTech)
+        assertNull("EM3071x is light-only in V0.02 DTS (no optical proximity)", profile.proximityTech)
 
         // Unit where Android SensorManager exposes AHT20 (temp/humidity) and EM3071x (light/proximity).
         val (presentReporter, presentSensors) = sensorReporter(

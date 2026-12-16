@@ -48,6 +48,52 @@ class SensorReporterProfileChangeTest {
         assertEquals("nspanel-pro-gen2", after.id)
     }
 
+    @Test fun freshGen2BinaryHalUsesInvertedProfilePolarity() {
+        val panel = Panel()
+        val running = panel.reporter(after)
+        running.hold(0f, 1_000)
+        assertTrue("binary HAL should be ready from Gen 2 profile baseline", running.reporter.proximityPresenceReady())
+        assertFalse("0.0 must classify as clear on Gen 2 inverted binary HAL", running.reporter.proximityPresenceNear())
+        running.hold(1f, 1_000)
+        assertTrue("1.0 must classify as near on Gen 2 inverted binary HAL", running.reporter.proximityPresenceNear())
+    }
+
+    @Test fun freshGen2ScalarHalDropsBinaryBaselineAndAllowsCalibration() {
+        val panel = Panel()
+        val running = panel.reporter(after)
+        running.deliver(CLEAR)
+        val status = running.json()
+        assertEquals("none", status.getString("calibrationSource"))
+        assertFalse("scalar HAL must not be rejected by the binary profile default: $status", status.getString("stage") == "failed")
+        running.setUp()
+        assertEquals("user", running.json().getString("calibrationSource"))
+        running.hold(CLEAR, 6_000)
+        assertTrue(running.reporter.proximityPresenceReady())
+        assertFalse(running.reporter.proximityPresenceNear())
+        running.hold(NEAR, 6_000)
+        assertTrue(running.reporter.proximityPresenceNear())
+    }
+
+    @Test fun freshGen2SetupStartedBeforeFirstScalarSamplePreservesIntroAndCompletes() {
+        val panel = Panel()
+        val running = panel.reporter(after)
+        assertTrue("setup must start before first HAL sample", running.reporter.startProximityCalibration())
+        val initialSession = running.json().getString("sessionId")
+        assertTrue("sessionId must be assigned in intro", initialSession.isNotEmpty())
+        assertEquals("intro", running.stage())
+
+        // First scalar HAL callback must demote the binary profile baseline without cancelling intro.
+        running.deliver(CLEAR)
+        val afterScalar = running.json()
+        assertEquals("intro", afterScalar.getString("stage"))
+        assertEquals(initialSession, afterScalar.getString("sessionId"))
+        assertEquals("none", afterScalar.getString("calibrationSource"))
+        running.reporter.proximityCalibrationHeartbeat(initialSession)
+        running.reporter.proximityCalibrationVisible()
+        running.hold(CLEAR, 1_000)
+        assertTrue("begin must succeed on the preserved session: ${running.json()}", running.reporter.proximityCalibrationAction("begin"))
+    }
+
     @Test fun aSetupSavedUnderTheFirstGenerationProfileIsStillTheCalibrationAfterTheSwitch() {
         val panel = Panel()
         // The panel's other source, from before a firmware update: the table keeps two, and must keep this one.

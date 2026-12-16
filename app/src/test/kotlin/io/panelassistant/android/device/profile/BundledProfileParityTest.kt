@@ -1001,6 +1001,8 @@ class BundledProfileParityTest {
         val portalProfiles = listOf(
             bundledById.getValue("meta-portal").document,
             bundledById.getValue("meta-portal-10-gen2").document,
+            bundledById.getValue("meta-portal-plus-gen1").document,
+            bundledById.getValue("meta-portal-10-gen1").document,
         )
         // Portal TV (ro.product.device=ripley) is a headless HDMI camera bar with no screen or touch;
         // none of the touchscreen Meta Portal profiles may match it under any model/casing variant.
@@ -1076,9 +1078,11 @@ class BundledProfileParityTest {
         ResolutionFixture("collision: NSPanel Pro product_version outranks px30_evb_variant", DeviceFacts("px30_evb", "px30_evb", "NSPanel86P_4.0.12", px30EvbVariant = "smatek-t6e"), "nspanel-pro"),
         ResolutionFixture("collision: NSPanel Pro s6_android_ outranks sznaner variant", DeviceFacts("px30_evb", "px30_evb", "s6_android_2.9.9", px30EvbVariant = "sznaner"), "nspanel-pro"),
         ResolutionFixture("Portal 10 inch second generation", DeviceFacts("portal", "omni", ""), "meta-portal-10-gen2"),
-        ResolutionFixture("Portal 1st gen", DeviceFacts("portal", "aloha", ""), "meta-portal"),
+        ResolutionFixture("Portal+ 15.6 inch first generation (aloha)", DeviceFacts("portal+", "aloha", "", hardware = "aloha"), "meta-portal-plus-gen1"),
+        ResolutionFixture("Portal 10.1 inch first generation (ohana)", DeviceFacts("portal", "aloha", "", hardware = "ohana"), "meta-portal-10-gen1"),
+        ResolutionFixture("Portal 1st gen without ro.hardware stays in family fallback", DeviceFacts("portal", "aloha", ""), "meta-portal"),
         ResolutionFixture("Portal Mini", DeviceFacts("portal mini", "omni", ""), "meta-portal"),
-        ResolutionFixture("Portal+ 1st gen", DeviceFacts("portal+", "aloha", ""), "meta-portal"),
+        ResolutionFixture("Portal+ 1st gen without ro.hardware stays in family fallback", DeviceFacts("portal+", "aloha", ""), "meta-portal"),
         ResolutionFixture("Portal TV has no screen", DeviceFacts("portaltv", "ripley", ""), "generic"),
         ResolutionFixture("Portal codename under another model name stays in the family", DeviceFacts("unrelated", "omni", ""), "meta-portal"),
         ResolutionFixture("Portal model name on another device", DeviceFacts("portal", "unrelated", ""), "generic"),
@@ -1125,6 +1129,7 @@ class BundledProfileParityTest {
                     ProfileFact.PX30_EVB_VARIANT to "unmatched-px30-evb-variant",
                     ProfileFact.OEM_PRODUCT_NAME to "unmatched-oem-name",
                     ProfileFact.BUILD_TYPE to "unmatched-build-type",
+                    ProfileFact.HARDWARE to "unmatched-hardware",
                 )
                 group.all.forEachIndexed { index, predicate ->
                     values[predicate.field] = if (index == predicateIndex) {
@@ -1156,6 +1161,7 @@ class BundledProfileParityTest {
                         px30EvbVariant = values.getValue(ProfileFact.PX30_EVB_VARIANT),
                         oemProductName = values.getValue(ProfileFact.OEM_PRODUCT_NAME),
                         buildType = values.getValue(ProfileFact.BUILD_TYPE),
+                        hardware = values.getValue(ProfileFact.HARDWARE),
                     ),
                 )
             }
@@ -1191,6 +1197,7 @@ class BundledProfileParityTest {
             ProfileFact.PX30_EVB_VARIANT -> matchingFacts.copy(px30EvbVariant = nearValue)
             ProfileFact.OEM_PRODUCT_NAME -> matchingFacts.copy(oemProductName = nearValue)
             ProfileFact.BUILD_TYPE -> matchingFacts.copy(buildType = nearValue)
+            ProfileFact.HARDWARE -> matchingFacts.copy(hardware = nearValue)
         }
     }
 
@@ -1265,8 +1272,10 @@ class BundledProfileParityTest {
         val EXPECTED_BUNDLED_IDS = setOf(
             "generic",
             "meta-portal",
+            "meta-portal-10-gen1",
             "meta-portal-10-gen2",
             "meta-portal-go",
+            "meta-portal-plus-gen1",
             "nspanel-pro",
             "nspanel-pro-gen2",
             "s9e",
@@ -1290,11 +1299,13 @@ class BundledProfileParityTest {
         )
         val EXPECTED_BUNDLED_SHA256 = mapOf(
             "generic.yaml" to "16088624128aa375bc28fb747e535f93aa43c65881b5041a6fedc3ce4de056d2",
-            "meta-portal.yaml" to "b5fe287fe78c4d4d6162e3faed4ce6da3a449930b45532baeb164b9f415c3010",
+            "meta-portal.yaml" to "b000e52fd8e643fc4bffc5c85558688124b107cb54410ecf885605ca8f686a60",
+            "meta-portal-10-gen1.yaml" to "d4995e89219a9fc548e037fbb712941cd75c8af396502fa7058c4af7ca6897f3",
             "meta-portal-10-gen2.yaml" to "fc990d8849c41f6a9add76d2fcba42c45332c38b2f588b01fb26f9bc97936dd5",
+            "meta-portal-plus-gen1.yaml" to "54dc80ffc6b92181c7c0487829b3a96c41d14fe519831f3e247f4878a62371e4",
             "meta-portal-go.yaml" to "6259b51e1fca07d7877bab72db02f05275935ba8625a1cb43a0932725318ff18",
             "nspanel-pro.yaml" to "f9add03365b668b66f0f6efbc7fa050cc305195eeb36c0ce468471af17122d39",
-            "nspanel-pro-gen2.yaml" to "27e34c6ab40db09d780179bfe79c9db503334ac9b015144745b0ae0c611a815a",
+            "nspanel-pro-gen2.yaml" to "1e11ef2d65656cc3bf2ce06a08dd0555f7eb5c4f2e14cb2c448196759f1b7395",
             "s9e.yaml" to "b5e1b5c3ffedfac088ba0ef7185db83cc2ec16706fe341c0e38ba6ac55ecdb73",
             "shelly-wall-display-d1.yaml" to "226c2c075b07f451fd44dc97c605c071227565fa44a1b150452c6e58048a5eeb",
             "shelly-wall-display-u1.yaml" to "2349728d86bacb814eff65244f8de4296ca334de92e16997e59eeac94a282228",
@@ -1306,10 +1317,10 @@ class BundledProfileParityTest {
             "shelly-wall-display-x2i.yaml" to "f79489d92c9f26729c8344b44f8ad8abc24176915cbdb36cdb100c17fade1bda",
             "shelly-wall-display.yaml" to "8e9b5db87620de5756888198c7232d16b33f1fe345c57dff7d830e4f0680c4f7",
             "smatek-t6e-s6e.yaml" to "4d0d5946f6af74a40a397a31d42c187a49ab20fbb1acb8ed252f0846af9963c3",
-            "smt1019.yaml" to "30b72b304a2cb6194c305bf4fc6e5923d4d95395b563bbde42da2e9436df6e28",
-            "sunworld-p76s01.yaml" to "872587315b3b22bf36abd072d27c286f9c389bf53e4275bda69efe8e6e2e00da",
+            "smt1019.yaml" to "59f2694919a30ebdeb60b0a5321a09416b5f5ba09967647877497ebcf882a76b",
+            "sunworld-p76s01.yaml" to "7eca6a4e1e280ea6c1d3860e0de2740d256dc25704ff6469f640032d22234ef1",
             "sznaner-px30.yaml" to "b62f1f7f91099cc6b569b57f2a675e8663237e721b2753d01e62158ea5b5f52d",
-            "tpa10.yaml" to "280dcb0b9847b20e5f52eaae0f319a9b7e114c2b4e533a91912a78bf2e38cb84",
+            "tpa10.yaml" to "f8aa929d12ae83a2ca28eb1eef833023fc8a0206179334567b98d3c7504e2f68",
             "wf1589t.yaml" to "d899f9fce75bcd5dc55f10a546896a0164642ba3e4b93aec0300bbb217bfd0a2",
             "zx-smt156.yaml" to "c1124468a7a0e04735c81a04697648d54df5795a646a6209f4e3a99112af7184",
             "zx-smt97.yaml" to "376d9fcde08908daf0d7d7f52c4f0cf279ca08247e2fa619d6b69c4d02482eee",

@@ -750,6 +750,8 @@ data class DeviceFacts(
     val oemProductName: String = "",
     /** `ro.build.type` (Android `Build.TYPE`): distinguishes `userdebug`/`eng` owner-provisioned builds from `user` retail firmware. */
     val buildType: String = "",
+    /** `ro.hardware` (Android `Build.HARDWARE`): distinguishes boards that share `ro.product.device` (e.g. Meta Portal Gen 1 `aloha` vs `ohana`). */
+    val hardware: String = "",
 ) {
     fun normalized(): DeviceFacts = DeviceFacts(
         model = model.lowercase(),
@@ -763,6 +765,7 @@ data class DeviceFacts(
         px30EvbVariant = px30EvbVariant.lowercase(),
         oemProductName = oemProductName.lowercase(),
         buildType = buildType.lowercase(),
+        hardware = hardware.lowercase(),
     )
 }
 

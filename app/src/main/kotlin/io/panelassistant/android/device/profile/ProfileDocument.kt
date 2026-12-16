@@ -102,6 +102,7 @@ enum class ProfileFact(val yamlName: String) {
     PX30_EVB_VARIANT("px30_evb_variant"),
     OEM_PRODUCT_NAME("oem_product_name"),
     BUILD_TYPE("build_type"),
+    HARDWARE("hardware"),
 }
 
 enum class ProfileMatchOp(val yamlName: String) {

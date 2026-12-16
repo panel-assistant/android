@@ -130,6 +130,7 @@ internal object HandBackHomePolicy {
         ownPackage: String,
         currentHome: String? = null,
         previousHomeComponent: String? = null,
+        excludedHomes: Set<String> = emptySet(),
     ): Decision {
         val markers = when (owned) {
             is TameOwnedMarkers.Ready -> owned.byPackage
@@ -161,6 +162,7 @@ internal object HandBackHomePolicy {
         val eligibleHomes = homeCandidates
             .filter { it.pkg != ownPackage }
             .filter { !ineligibleForHome(it.pkg) }
+            .filter { it.pkg !in excludedHomes }
             .filter { it.enabled || it.pkg in willBeEnabled }
         val target = (if (previousHomeComponent != null) {
             eligibleHomes.firstOrNull { it.component == previousHomeComponent }
