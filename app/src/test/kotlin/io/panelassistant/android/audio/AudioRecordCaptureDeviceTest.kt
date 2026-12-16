@@ -149,4 +149,33 @@ class AudioRecordCaptureDeviceTest {
             device.read(ShortArray(160), 0, 160),
         )
     }
+
+    @Test
+    fun describeSurfacesProbedPlatformAudioEffectsAndHalFaultsDegradeToFalse() {
+        val probed = probePlatformAudioEffects(
+            aec = { false },
+            ns = { true },
+            agc = { throw RuntimeException("oem hal fault") },
+        )
+        assertEquals(PlatformAudioEffects(aecAvailable = false, nsAvailable = true, agcAvailable = false), probed)
+
+        val recorder = object : PcmRecorder by FakeRecorder() {
+            override fun audioEffects() = probed
+        }
+        val device = AudioRecordCaptureDevice(openRecorder = { recorder })
+        assertTrue(device.open())
+        val active = device.describe()
+        assertEquals(probed, active?.effects)
+        val routeJson = io.panelassistant.android.http.voiceRouteJson(
+            MicrophoneStatus(
+                presence = MicrophonePresence.PROVEN,
+                route = CaptureRouteReport(requested = CaptureRoute(), active = active, rebuilds = 0),
+            ),
+        )
+        assertTrue(
+            "voice route diagnostics JSON exposes probed platform effects: $routeJson",
+            routeJson.contains("\"effects\":{\"aec\":false,\"ns\":true,\"agc\":false}"),
+        )
+        device.close()
+    }
 }

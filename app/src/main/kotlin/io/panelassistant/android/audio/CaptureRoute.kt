@@ -168,6 +168,13 @@ data class MicrophoneCaptureDeclaration(
     val platformAec: String? = null,
 )
 
+/** Runtime availability of Android platform audio preprocessing effects. */
+data class PlatformAudioEffects(
+    val aecAvailable: Boolean,
+    val nsAvailable: Boolean,
+    val agcAvailable: Boolean,
+)
+
 /** What the open recorder actually delivers, after the open ladder. */
 data class ActiveCapture(
     val source: Int,
@@ -181,6 +188,8 @@ data class ActiveCapture(
     val aec: AecState,
     /** Reads discarded after this open. */
     val warmupReads: Int,
+    /** Runtime-probed platform AudioEffect availability (`AEC`/`NS`/`AGC`), or null when unreported. */
+    val effects: PlatformAudioEffects? = null,
 )
 
 /**

@@ -80,7 +80,8 @@ internal class ServiceVoiceAudio(
         private set
     lateinit var roomNoise: io.panelassistant.android.audio.RoomNoiseMonitor
         private set
-    // The panel's own sounds, which the room noise reading leaves out.
+    // The panel's own sounds, which the room noise reading leaves out and which gate wake-word capture
+    // on panels without armed platform AEC.
     private val playbackActivity = io.panelassistant.android.audio.PlaybackActivity(
         recent = { io.panelassistant.android.assist.VoiceAttention.chime },
     )
@@ -290,6 +291,8 @@ internal class ServiceVoiceAudio(
             voice = panelAssistantVoice,
             log = { Log.i(TAG, it) },
             wakeClips = wakeClips,
+            platformAecArmed = { captureRoute()?.active?.aec == io.panelassistant.android.audio.AecState.ARMED },
+            playbackActive = playbackActivity::isActive,
         )
         roomNoise = io.panelassistant.android.audio.RoomNoiseMonitor(
             enabled = { config().roomNoiseSensor },

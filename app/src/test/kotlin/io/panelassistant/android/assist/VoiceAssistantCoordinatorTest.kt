@@ -194,6 +194,8 @@ class VoiceAssistantCoordinatorTest {
         levelLeaseMs: Long = VoiceAssistantCoordinator.DEFAULT_LEVEL_LEASE_MS,
         wakeTestMs: Long = VoiceAssistantCoordinator.DEFAULT_WAKE_TEST_MS,
         wakeEngineFactory: WakeWordEngineFactory = engineFactory,
+        platformAecArmed: () -> Boolean = { false },
+        playbackActive: () -> Boolean = { false },
     ) = VoiceAssistantCoordinator(
         scope = on,
         settings = { settings },
@@ -214,6 +216,8 @@ class VoiceAssistantCoordinatorTest {
         levelLeaseMs = levelLeaseMs,
         wakeTestMs = wakeTestMs,
         clock = { 1_700_000_000_000L },
+        platformAecArmed = platformAecArmed,
+        playbackActive = playbackActive,
     )
 
     @Test
@@ -2500,5 +2504,48 @@ class VoiceAssistantCoordinatorTest {
             assertEquals("one false wake must start one turn, not a chain", 1, runners.size)
             assertFalse("the panel is listening for its wake word again", rig.c.running)
         }
+    }
+
+    @Test
+    fun `local playback pauses wake-word capture when platform AEC is absent and keeps full-duplex when armed`() {
+        // Authoritative PlaybackActivity drives the wake-word gate lock-free across overlapping
+        // announcements + media playback and dynamic capture-reopen AEC changes.
+        var aecArmed = false
+        val playbackActivity = io.panelassistant.android.audio.PlaybackActivity()
+        val coord = coordinator(
+            platformAecArmed = { aecArmed },
+            playbackActive = playbackActivity::isActive,
+        )
+        coord.start()
+        settleUntil { coord.listening }
+        val engine = engines.last()
+        mic.pushFrame()
+        assertEquals("wake engine hears frames while idle", 1, engine.heard.size)
+
+        // Overlapping announcement + local media: ending the announcement while media stays active
+        // must keep wake-word scoring gated.
+        playbackActivity.set("announcement", true)
+        playbackActivity.set("media", true)
+        playbackActivity.set("announcement", false)
+        assertTrue("PlaybackActivity remains active while media is still sounding", playbackActivity.isActive)
+        mic.pushFrame()
+        assertEquals("announcement end during active media keeps wake-word suppressed", 1, engine.heard.size)
+
+        // Capture reopens with AEC armed while media stays busy: wake-word resumes immediately.
+        aecArmed = true
+        mic.pushFrame()
+        assertEquals("reopened capture with armed AEC resumes wake-word frames during playback", 2, engine.heard.size)
+
+        // Capture reopens without AEC while media stays busy: wake-word is gated again immediately.
+        aecArmed = false
+        mic.pushFrame()
+        assertEquals("reopened capture losing AEC immediately re-gates wake-word frames", 2, engine.heard.size)
+
+        // Ending media playback resumes wake-word frames.
+        playbackActivity.set("media", false)
+        assertFalse("PlaybackActivity is idle once all sources stop", playbackActivity.isActive)
+        mic.pushFrame()
+        assertEquals("ending local media playback resumes wake-word frames", 3, engine.heard.size)
+        coord.close()
     }
 }

@@ -19,12 +19,17 @@ class PlaybackActivity(
     private val recent: () -> LongRange = { LongRange.EMPTY },
 ) {
     private val playing = mutableSetOf<String>()
+    @Volatile private var active = false
     @Volatile private var lastActiveNs = Long.MIN_VALUE
+
+    /** True while any local playback source (media or announcement) is currently active. Lock-free read. */
+    val isActive: Boolean get() = active
 
     /** [source] started ([on]) or stopped playing. */
     @Synchronized
     fun set(source: String, on: Boolean) {
         val changed = if (on) playing.add(source) else playing.remove(source)
+        active = playing.isNotEmpty()
         if (changed || on) lastActiveNs = now()
     }
 

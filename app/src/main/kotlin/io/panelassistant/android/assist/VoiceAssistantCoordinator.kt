@@ -317,6 +317,10 @@ class VoiceAssistantCoordinator internal constructor(
     private val supportsPipelineSelection: () -> Boolean = { false },
     /** Keeps the sound of each wake that starts a conversation, while the owner collects wake clips. */
     private val wakeClips: WakeClips? = null,
+    /** True when platform AEC is armed on the active capture session; when false, local playback gates wake-word capture. */
+    private val platformAecArmed: () -> Boolean = { false },
+    /** Authoritative local playback activity (media or announcements), read lock-free by the wake-word gate. */
+    private val playbackActive: () -> Boolean = { false },
 ) : AutoCloseable, VoiceDiagnosticsControl, PageMicrophoneYield {
 
     private val lock = Any()
@@ -853,11 +857,25 @@ class VoiceAssistantCoordinator internal constructor(
      * the listener has heard the resume, so a frame the delivery thread took before the pause, and scores after
      * the turn has already ended, cannot start a run of its own.
      */
-    private class ResumeWatch(private val listener: PcmConsumer) : PcmConsumer by listener {
+    private inner class ResumeWatch(private val listener: PcmConsumer) : PcmConsumer by listener {
         @Volatile var behind = false
+        private var playbackGated = false
+
+        override fun onFrame(frame: io.panelassistant.android.audio.PcmFrame) {
+            if (playbackActive() && !platformAecArmed()) {
+                playbackGated = true
+                return
+            }
+            if (playbackGated) {
+                playbackGated = false
+                listener.onResumed()
+            }
+            listener.onFrame(frame)
+        }
 
         override fun onResumed() {
             try {
+                playbackGated = false
                 listener.onResumed()
             } finally {
                 behind = false
@@ -1191,7 +1209,8 @@ class VoiceAssistantCoordinator internal constructor(
         clipTap = tap
         val watch = ResumeWatch(tap ?: built)
         resumeWatch = watch
-        wakeLease = mic.lease(MicPurpose.WAKE_WORD, consumer = watch)
+        val lease = mic.lease(MicPurpose.WAKE_WORD, consumer = watch)
+        wakeLease = lease
         state.set(VoiceState.IDLE)
     }
 

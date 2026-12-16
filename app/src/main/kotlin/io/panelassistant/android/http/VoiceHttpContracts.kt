@@ -47,7 +47,11 @@ internal fun voiceRouteJson(status: io.panelassistant.android.audio.MicrophoneSt
             "\"rate_hz\":${it.sampleRateHz},\"channels\":${it.channels}," +
             "\"downmix\":${it.downmix?.wireValue?.let(Json::str) ?: "null"}," +
             "\"routed_device\":${it.routedDevice?.let(Json::str) ?: "null"},\"aec\":${Json.str(it.aec.wireValue)}," +
-            "\"warmup_reads\":${it.warmupReads}}"
+            "\"warmup_reads\":${it.warmupReads}" +
+            (it.effects?.let { e ->
+                ",\"effects\":{\"aec\":${e.aecAvailable},\"ns\":${e.nsAvailable},\"agc\":${e.agcAvailable}}"
+            } ?: "") +
+            "}"
     } ?: "null"
     return "{\"requested\":$requested,\"active\":$active,\"rebuilds\":${report.rebuilds}}"
 }

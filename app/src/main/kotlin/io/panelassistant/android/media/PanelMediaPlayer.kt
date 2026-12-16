@@ -190,10 +190,21 @@ internal class PanelMediaPlayer(
         when {
             !prepared -> phase = Phase.BUFFERING
             (stream?.durationMs ?: 0) <= 0 -> open(target)
-            else -> {
-                stream?.start()
-                phase = Phase.PLAYING
-            }
+            else -> startStream()
+        }
+    }
+
+    private fun startStream() {
+        val active = stream ?: return
+        val previous = phase
+        phase = Phase.PLAYING
+        listener()
+        try {
+            active.start()
+        } catch (error: Throwable) {
+            phase = previous
+            listener()
+            throw error
         }
     }
 
@@ -222,8 +233,7 @@ internal class PanelMediaPlayer(
             phase = Phase.PAUSED
             return
         }
-        stream?.start()
-        phase = Phase.PLAYING
+        startStream()
     }
 
     private fun end() {
