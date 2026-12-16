@@ -166,9 +166,4 @@ internal class DashboardLoadingScreen(activity: Activity, config: Config) : Fram
         status.place(textX, room.bottom + lineGap())
         if (advice.visibility == VISIBLE) advice.place(textX, status.bottom + lineGap())
     }
-
-    companion object {
-        const val LAUNCH_PENDING =
-            "!!document.getElementById('ha-launch-screen') && !document.querySelector('#ha-launch-screen button')"
-    }
 }

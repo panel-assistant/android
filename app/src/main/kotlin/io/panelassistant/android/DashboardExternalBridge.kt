@@ -340,7 +340,7 @@ internal object ExternalAppV2Protocol {
     }
 }
 
-/** Separate V2 namespace for ha-paneld's document-start telemetry; never extends HA's protocol. */
+/** Separate V2 namespace for ha-paneld's document-start messages; never extends HA's protocol. */
 internal object HaPaneldV2Protocol {
     const val OBJECT_NAME = "haPaneldV2"
     const val MAX_MESSAGE_CHARS = EntityBridgePayloadLimits.MAX_MESSAGE_CHARS
@@ -350,6 +350,7 @@ internal object HaPaneldV2Protocol {
         data class NotificationActions(val bounds: Pair<Double, Double>?) : Incoming
         /** A tap on a held notification card; [uri] is a same-HA path the card opens. */
         data class NotificationCallback(val callback: PanelNotificationCallback, val uri: String?) : Incoming
+        data class Launch(val epoch: Long, val loaded: Boolean) : Incoming
         data object EntityFilterSubscriptionModified : Incoming
         data class EntityFilterTrafficMetrics(val payload: String) : Incoming
         data class EntityLearningAccesses(val payload: String) : Incoming
@@ -389,6 +390,8 @@ internal object HaPaneldV2Protocol {
             }
             "notificationCallback" -> notificationCallback(envelope.optJSONObject("payload"))
                 ?: Incoming.Malformed("invalid-notification-callback")
+            "launchLoaded", "launchRecovery" -> (envelope.opt("epoch") as? String)?.toLongOrNull()
+                ?.let { Incoming.Launch(it, type == "launchLoaded") } ?: Incoming.Malformed("invalid-launch-epoch")
             "entityFilterSubscriptionModified" -> Incoming.EntityFilterSubscriptionModified
             "entityFilterTrafficMetrics" -> (envelope.opt("payload") as? String)
                 ?.let(Incoming::EntityFilterTrafficMetrics) ?: Incoming.Malformed("invalid-traffic-payload")
