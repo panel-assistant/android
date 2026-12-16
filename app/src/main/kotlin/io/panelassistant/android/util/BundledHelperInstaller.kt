@@ -1481,9 +1481,8 @@ internal const val HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS = LEGACY_TAKEOVER_T
  * kernel drops that flock with its holder. The marker is opened for append and never through a link, so a
  * refused reclaim leaves any entry at that name unchanged. Whole seconds: only an age above the bound is certainly past it.
  */
-internal fun helperTransactionLockAcquireShell(reclaimDeadHolder: Boolean = true): String {
+internal fun helperTransactionLockReleaseShell(): String {
     val d = '$'
-    val numericHolder = if (reclaimDeadHolder) "[ ! -d \"/proc/${d}holder\" ] || exit 75" else "exit 75"
     return """
         regular_marker() {
           [ ! -L "${d}lock.reclaim" ] && { [ ! -e "${d}lock.reclaim" ] || [ -f "${d}lock.reclaim" ]; }
@@ -1497,10 +1496,18 @@ internal fun helperTransactionLockAcquireShell(reclaimDeadHolder: Boolean = true
             rm -f "${d}lock/pid" && rmdir "${d}lock"
           ) 9>>"${d}lock.reclaim"
         }
+    """.trimIndent()
+}
+
+internal fun helperTransactionLockAcquireShell(reclaimDeadHolder: Boolean = true): String {
+    val d = '$'
+    val numericHolder = if (reclaimDeadHolder) "[ ! -d \"/proc/${d}holder\" ] || exit 75" else "exit 75"
+    return """
+        ${helperTransactionLockReleaseShell().replace("\n", "\n        ")}
+        regular_marker || exit 75
         if mkdir "${d}lock" 2>/dev/null; then
           echo ${d}${d} > "${d}lock/pid" || { rm -rf "${d}lock"; exit 75; }
         else
-          regular_marker || exit 75
           (
             flock -n -x 9 || exit 75
             [ -d "${d}lock" ] && [ ! -L "${d}lock" ] || exit 75

@@ -676,6 +676,24 @@ class BundledHelperFreshInstallTest {
         }
     }
 
+    @Test fun `a malformed reclaim marker refuses acquisition without stranding a lock`() {
+        for (form in listOf("symlink", "directory")) {
+            withFreshFiles { fixture ->
+                val lock = File(fixture.root, "dev/.hapaneld-helper-transaction.lock")
+                val marker = File(fixture.root, "dev/.hapaneld-helper-transaction.lock.reclaim")
+                val target = File(fixture.root, "reclaim-target").apply { writeText("keep") }
+                if (form == "symlink") Files.createSymbolicLink(marker.toPath(), target.toPath()) else marker.mkdir()
+                val command = bundledFreshHelperInstallCommand(
+                    sha256(fixture.stage), stagedBuild, fixture.root.absolutePath, polls = 1,
+                )
+                assertEquals(form, 75, runTakeoverCommand(command))
+                assertFalse(form, lock.exists())
+                assertEquals(form, "keep", target.readText())
+                assertTrue(form, if (form == "symlink") Files.isSymbolicLink(marker.toPath()) else marker.isDirectory)
+            }
+        }
+    }
+
     @Test fun `two reclaims of one abandoned lock never both own it`() {
         withFreshFiles { fixture ->
             val lock = File(fixture.root, "dev/.hapaneld-helper-transaction.lock").apply { mkdirs() }
