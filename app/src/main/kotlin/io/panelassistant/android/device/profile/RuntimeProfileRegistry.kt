@@ -1783,6 +1783,7 @@ class RuntimeProfileRegistry internal constructor(
             SystemProps.get("persist.smatek.show.navigationbar"),
             SystemProps.get("ro.oem.product.brand"),
             SystemProps.get("ro.oem.product.name"),
+            Build.TYPE.orEmpty(),
         )
 
         private fun bundledNames(context: Context): List<String> =

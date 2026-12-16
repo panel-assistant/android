@@ -14,7 +14,7 @@ metadata:
   maturity: draft
   tested_firmware: []
   limitations:
-    - Strictly owner-provisioned community tier. Matches only owner-provisioned userdebug Android Things 8.1 (OIMK) builds on Lenovo Smart Display 8 (amber, SD-8501F) and 10 (blueberry, SD-X701B / SD-X701F) via ro.product.model=iot_msm8x53_som, ro.product.device=msm8x53_som and ro.oem.product.brand=Lenovo.
+    - Strictly owner-provisioned community tier. Matches only owner-provisioned userdebug or eng Android Things 8.1 (OIMK) builds on Lenovo Smart Display 8 (amber, SD-8501F) and 10 (blueberry, SD-X701B / SD-X701F) via ro.product.model=iot_msm8x53_som, ro.product.device=msm8x53_som, ro.oem.product.brand=Lenovo, ro.build.display.id starting with OIMK and ro.build.type=userdebug or eng; stock retail user firmware never matches.
     - Panel Assistant ships zero bootloader-unlock, EDL or flashing tooling. Provisioning, recovery and ROM maintenance remain outside the project.
     - Derived from static firmware analysis of OIMK.211005.001 (blueberry userdebug); no unit has been maintainer-validated or fleet-qualified.
     - Because owners commonly flash the 10-inch blueberry OIMK dump onto 8-inch amber units, ro.oem.product.model reports Lenovo Smart Display 10 on both; distinguish 8-inch (amber) vs 10-inch (blueberry) by physical display resolution (800x1280 vs 1200x1920).
@@ -23,12 +23,12 @@ metadata:
     - Keep-list requirement; never disable com.google.android.things.sparrow.oem (drives the ambient light sensor and physical volume buttons via Android Things PIO; disabling it breaks ALS and volume keys) or com.google.assistant.gallium.client.androidthingshost.
     - Voice and Assist microphone note; stock /system/etc/mixer_paths.xml omits DEC1 Volume and DEC2 Volume on speaker-dmic-endfire-TERT_MI2S_TX (0 dB default, too quiet for wake word); owners who want voice capture must add DEC1 Volume=108 and DEC2 Volume=108 in /system/etc/mixer_paths.xml on their userdebug build.
     - Pure 32-bit armeabi-v7a userspace only (ro.product.cpu.abilist64 is empty); 64-bit arm64-v8a binaries cannot run. WebView is limited to com.android.webview (capped at Chromium 138 on Android 8.1 / API 27) or the armeabi-v7a Built-in Renderer. System CA store includes ISRG Root X1 (6187b673.0) and lacks ISRG Root X2 (8794b4e3.0).
+    - Operates with platform.su_form set to none and platform.app_can_su set to false because userdebug /system/xbin/su is only evidenced for ADB and root shell, not normal app UIDs.
     - On 10-inch SD-X701B units running OIMK, Lenovo's on-screen keyboard may fail to appear; use an alternative IME or ADB Wi-Fi provisioning. Stock 2021 tzdata may cause 1-hour DST drift unless refreshed by the owner.
 requires:
-  # oem_product_brand matching and provisioning.software.webview ABI/provider/max_major fields require 1.1.0-rc1+.
+  # oem_product_brand, build_type matching and provisioning.software.webview ABI/provider/max_major fields require 1.1.0-rc1+.
   min_core_version: 1.1.0-rc1
   drivers:
-    - access.android-su
     - screen.brightness-zero
     - sensor.android
     - update.webview
@@ -50,9 +50,18 @@ match:
           op: equals
           values:
             - lenovo
+        - field: build_display
+          op: starts_with
+          values:
+            - oimk
+        - field: build_type
+          op: equals
+          values:
+            - userdebug
+            - eng
 platform:
-  su_form: android
-  app_can_su: true
+  su_form: none
+  app_can_su: false
   has_recents: true
 hardware:
   led:

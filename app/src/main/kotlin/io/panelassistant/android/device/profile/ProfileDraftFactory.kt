@@ -19,6 +19,7 @@ object ProfileDraftFactory {
             if (normalized.systemDevice.isNotBlank()) add(exact(ProfileFact.SYSTEM_DEVICE, normalized.systemDevice))
             if (normalized.oemProductBrand.isNotBlank()) add(exact(ProfileFact.OEM_PRODUCT_BRAND, normalized.oemProductBrand))
             if (normalized.oemProductName.isNotBlank()) add(exact(ProfileFact.OEM_PRODUCT_NAME, normalized.oemProductName))
+            if (normalized.buildType.isNotBlank()) add(exact(ProfileFact.BUILD_TYPE, normalized.buildType))
             if (isEmpty()) add(exact(ProfileFact.MODEL, "unknown"))
         }
         val seed = if (normalized.lineageDevice.isBlank() && normalized.systemDevice.isBlank()) {

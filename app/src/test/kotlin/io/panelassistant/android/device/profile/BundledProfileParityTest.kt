@@ -1066,6 +1066,7 @@ class BundledProfileParityTest {
                     ProfileFact.SMATEK_SHOW_NAVIGATIONBAR to "unmatched-smatek-navbar",
                     ProfileFact.OEM_PRODUCT_BRAND to "unmatched-oem-brand",
                     ProfileFact.OEM_PRODUCT_NAME to "unmatched-oem-name",
+                    ProfileFact.BUILD_TYPE to "unmatched-build-type",
                 )
                 group.all.forEachIndexed { index, predicate ->
                     values[predicate.field] = if (index == predicateIndex) {
@@ -1091,6 +1092,7 @@ class BundledProfileParityTest {
                         smatekShowNavigationBar = values.getValue(ProfileFact.SMATEK_SHOW_NAVIGATIONBAR),
                         oemProductBrand = values.getValue(ProfileFact.OEM_PRODUCT_BRAND),
                         oemProductName = values.getValue(ProfileFact.OEM_PRODUCT_NAME),
+                        buildType = values.getValue(ProfileFact.BUILD_TYPE),
                     ),
                 )
             }
@@ -1123,6 +1125,7 @@ class BundledProfileParityTest {
             ProfileFact.SMATEK_SHOW_NAVIGATIONBAR -> matchingFacts.copy(smatekShowNavigationBar = nearValue)
             ProfileFact.OEM_PRODUCT_BRAND -> matchingFacts.copy(oemProductBrand = nearValue)
             ProfileFact.OEM_PRODUCT_NAME -> matchingFacts.copy(oemProductName = nearValue)
+            ProfileFact.BUILD_TYPE -> matchingFacts.copy(buildType = nearValue)
         }
     }
 
@@ -1270,9 +1273,9 @@ class BundledProfileParityTest {
             "community-cronos-lineageos18.yaml" to
                 "af8a8dd310f6e31c50bde05897a55b562234b0607d3e6776099026d9228aec36",
             "community-lenovo-smart-display-7.yaml" to
-                "fcf5bb827ae500e1f495ebb15e2b19b42bccc26b1f4aaed7a587b8041957aaf0",
+                "0de52edacc2c5d69859dbcd8900686749a7549bc01d893c6014aa778b64600b4",
             "community-lenovo-smart-display-8-10.yaml" to
-                "c7d477c28ec06391069ea8131d805319a479390af5e7a3ef84c66daaf2f67297",
+                "5f522a56386b021571ad3b264ed4d6260059bf82cb43287e0c7c6012c26422db",
             "community-lenovo-thinksmart-view-lineageos.yaml" to
                 "39feca7f1219fd69c38123ab7b08fbe6326127ec399888cc92d3d59d088e7a93",
             "community-rpi4-konstakang-lineageos.yaml" to

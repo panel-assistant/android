@@ -746,6 +746,8 @@ data class DeviceFacts(
     val oemProductBrand: String = "",
     /** `ro.oem.product.name`: OEM hardware model code on Android Things and Treble vendor partitions. */
     val oemProductName: String = "",
+    /** `ro.build.type` (Android `Build.TYPE`): distinguishes `userdebug`/`eng` owner-provisioned builds from `user` retail firmware. */
+    val buildType: String = "",
 ) {
     fun normalized(): DeviceFacts = DeviceFacts(
         model = model.lowercase(),
@@ -757,6 +759,7 @@ data class DeviceFacts(
         smatekShowNavigationBar = smatekShowNavigationBar.lowercase(),
         oemProductBrand = oemProductBrand.lowercase(),
         oemProductName = oemProductName.lowercase(),
+        buildType = buildType.lowercase(),
     )
 }
 
