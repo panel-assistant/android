@@ -248,6 +248,7 @@ class ZigbeeController(
             return false
         }
         if (!current.runningInDesiredMode(mode)) {
+            var contained = false
             if (!current.running && dir == HELPER_ZIGBEE_DIRECTORY) {
                 val vendorRead = legacyStateRead()
                 if (vendorRead !is HelperZigbeeStateRead.Read) {
@@ -259,6 +260,13 @@ class ZigbeeController(
                         join?.let { joinNotSent(it, "the legacy vendor gateway could not be stopped") }
                         return false
                     }
+                    contained = true
+                }
+            }
+            if (!current.running && !contained && current.state == HelperEzspState.BUSY) {
+                if (daemon.zigbeeContain() != "OK") {
+                    join?.let { joinNotSent(it, "the vendor gateway could not be stopped") }
+                    return false
                 }
             }
             val started = daemon.ezspStart(mode)
@@ -353,23 +361,32 @@ class ZigbeeController(
         if (ezspMode == null && dir != HELPER_ZIGBEE_DIRECTORY) return false
         endJoinLook()
         var ok = true
+        var nativeBusy = false
         if (ezspMode != null) {
             val nativeRead = daemon.ezspStatusRead()
             val predatesEzsp = nativeRead is HelperEzspStatusRead.Unavailable &&
                 (nativeRead.reason as? HelperZigbeeStateRead.Reason.HelperTooOld)?.let {
                     isPreEzspHelperVersion(it.helperVersion)
                 } == true
+            if (nativeRead is HelperEzspStatusRead.Read && nativeRead.status.state == HelperEzspState.BUSY) {
+                nativeBusy = true
+            }
             if (!predatesEzsp) {
                 ok = daemon.ezspStop()
             }
         }
+        var contained = false
         if (dir == HELPER_ZIGBEE_DIRECTORY) {
             val vendor = (legacyStateRead() as? HelperZigbeeStateRead.Read)?.state ?: return false
             if (vendor.running || vendor.guardRunning) {
                 ok = stopVendorGateway(vendor) && ok
+                contained = true
             } else if (ezspMode == null && ZigbeeGatewayLayout.fromFiles(vendor.files) == ZigbeeGatewayLayout.UNKNOWN) {
                 return false
             }
+        }
+        if (!contained && nativeBusy) {
+            ok = (daemon.zigbeeContain() == "OK") && ok
         }
         return ok
     }

@@ -519,4 +519,46 @@ class ZigbeeControllerTest {
         assertTrue(autoCtrl.enable())
         assertTrue(autoDaemon.ezspCalls.isEmpty())
     }
+
+    @Test fun gen2BusyUartQuiescesStockVendorBridgeBeforeEzspStartAndFailsClosedOnThirdParty() {
+        val gen2Profile = io.panelassistant.android.device.profile.BundledProfileFixtures.profile("nspanel-pro-gen2")
+
+        // 1. Stock 4.x/Gen 2 Termux bridge-cube holds /dev/ttyS5 (EZSPSTATUS=busy): explicit ON
+        //    invokes ZIGBEECONTAIN before EZSPSTART 115200_XON and succeeds.
+        val stockBusy = EzspTestDaemon(
+            ezspStatus = HelperEzspStatus(HelperEzspState.BUSY),
+            startReply = HelperEzspStatus(
+                HelperEzspState.RUNNING,
+                mode = "115200_XON",
+                ezspVersion = 14,
+                stackVersion = "8020",
+                joined = false,
+                role = "router",
+            ),
+        )
+        val gen2Ctrl = ZigbeeController(gen2Profile, FakeRootShell(), stockBusy)
+        assertTrue(gen2Ctrl.reconcile(true))
+        assertEquals(listOf("ZIGBEECONTAIN"), stockBusy.effects.sent)
+        assertEquals(listOf("EZSPSTART 115200_XON"), stockBusy.ezspCalls)
+
+        // 2. Third-party Termux bridge (ZIGBEECONTAIN refuses with ERR): fails closed without EZSPSTART.
+        val thirdPartyBusy = EzspTestDaemon(
+            ezspStatus = HelperEzspStatus(HelperEzspState.BUSY),
+            effects = FakeDaemon(mapOf("ZIGBEECONTAIN" to "ERR")),
+        )
+        val thirdPartyCtrl = ZigbeeController(gen2Profile, FakeRootShell(), thirdPartyBusy)
+        assertFalse(thirdPartyCtrl.reconcile(true, requestJoin = true))
+        assertEquals(listOf("ZIGBEECONTAIN"), thirdPartyBusy.effects.sent)
+        assertTrue(thirdPartyBusy.ezspCalls.isEmpty(), "must not start EZSP when containment refused")
+        assertEquals(ZigbeeJoinOutcome.SEND_FAILED, thirdPartyCtrl.lastJoin?.outcome)
+
+        // 3. Explicit OFF while UART is BUSY also stops native EZSP and invokes ZIGBEECONTAIN.
+        val offBusy = EzspTestDaemon(
+            ezspStatus = HelperEzspStatus(HelperEzspState.BUSY),
+        )
+        val offCtrl = ZigbeeController(gen2Profile, FakeRootShell(), offBusy)
+        assertTrue(offCtrl.reconcile(false))
+        assertEquals(listOf("EZSPSTOP"), offBusy.ezspCalls)
+        assertEquals(listOf("ZIGBEECONTAIN"), offBusy.effects.sent)
+    }
 }

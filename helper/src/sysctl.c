@@ -559,30 +559,49 @@ void cmd_zigbeecontain(conn_ctx *ctx, const char *args) {
         return;
     }
     /*
-     * Argument-free by design. Admit the captured native, managed, or guardless 4.x Sonoff layout
-     * before signalling anything. The process allowlist remains tied to that vendor directory:
-     * its guard, zgateway, and the broker launched with that directory's config. No caller-controlled
-     * bytes reach this shell. The 4.x run.sh has no stop action, so do not invoke it for containment.
+     * Argument-free by design. Admit either:
+     *   (a) a captured native, managed, or guardless 4.x Sonoff /vendor/bin/siliconlabs_host layout,
+     *   (b) stock Sonoff 4.x / Gen 2 Termux bridge-cube (/vendor/termux_backup.tar.gz plus regular
+     *       /data/data/com.termux/files/usr/z2m/bridge-cube/dist/index.js — never a third-party Termux).
+     * No caller-controlled bytes reach this shell. Stop respawners (com.eWeLinkControlPanel,
+     * com.termux.boot, com.termux, and guard_process.sh) before signalling gateway/broker processes.
      *
      * Exit 0 = every targeted process disappeared. Exit 2 = at least one survived signalling; the
      * respawner was removed where possible and surviving gateway/broker work was demoted to nice 19
-     * plus Android's background cpuset. Any other result means admission/probing failed.
+     * plus Android's background cpuset. Exit 3 = no admitted stock layout present.
      */
     const char *cmd =
         "d=/vendor/bin/siliconlabs_host; "
-        "[ -x \"$d/zgateway\" ] && [ ! -L \"$d/zgateway\" ] || exit 3; "
-        "guard=0; if [ -f \"$d/guard_process.sh\" ] && [ ! -L \"$d/guard_process.sh\" ]; then "
-          "guard=1; "
-          "if [ -f \"$d/run_guard_process.sh\" ] && [ ! -L \"$d/run_guard_process.sh\" ] && "
-             "[ -f \"$d/package_version\" ] && [ ! -L \"$d/package_version\" ]; then :; "
-          "else [ ! -e \"$d/run_guard_process.sh\" ] && [ ! -L \"$d/run_guard_process.sh\" ] && "
-               "[ ! -e \"$d/package_version\" ] && [ ! -L \"$d/package_version\" ] || exit 3; fi; "
-        "else "
-          "[ -f \"$d/run.sh\" ] && [ ! -L \"$d/run.sh\" ] && "
-          "[ ! -L \"$d/guard_process.sh\" ] && [ ! -e \"$d/guard_process.sh\" ] && "
-          "[ ! -e \"$d/run_guard_process.sh\" ] && [ ! -L \"$d/run_guard_process.sh\" ] && "
-          "[ ! -e \"$d/package_version\" ] && [ ! -L \"$d/package_version\" ] && "
-          "[ -x \"$d/mosquitto\" ] && [ ! -L \"$d/mosquitto\" ] || exit 3; "
+        "tb=/vendor/termux_backup.tar.gz; "
+        "tu=/data/data/com.termux/files/usr; "
+        "bc=\"$tu/z2m/bridge-cube/dist/index.js\"; "
+        "has_legacy=0; guard=0; "
+        "if [ -x \"$d/zgateway\" ] && [ ! -L \"$d/zgateway\" ]; then "
+          "if [ -f \"$d/guard_process.sh\" ] && [ ! -L \"$d/guard_process.sh\" ]; then "
+            "if [ -f \"$d/run_guard_process.sh\" ] && [ ! -L \"$d/run_guard_process.sh\" ] && "
+               "[ -f \"$d/package_version\" ] && [ ! -L \"$d/package_version\" ]; then "
+              "has_legacy=1; guard=1; "
+            "elif [ ! -e \"$d/run_guard_process.sh\" ] && [ ! -L \"$d/run_guard_process.sh\" ] && "
+                 "[ ! -e \"$d/package_version\" ] && [ ! -L \"$d/package_version\" ]; then "
+              "has_legacy=1; guard=1; "
+            "fi; "
+          "elif [ -f \"$d/run.sh\" ] && [ ! -L \"$d/run.sh\" ] && "
+               "[ ! -L \"$d/guard_process.sh\" ] && [ ! -e \"$d/guard_process.sh\" ] && "
+               "[ ! -e \"$d/run_guard_process.sh\" ] && [ ! -L \"$d/run_guard_process.sh\" ] && "
+               "[ ! -e \"$d/package_version\" ] && [ ! -L \"$d/package_version\" ] && "
+               "[ -x \"$d/mosquitto\" ] && [ ! -L \"$d/mosquitto\" ]; then "
+            "has_legacy=1; "
+          "fi; "
+        "fi; "
+        "has_termux=0; "
+        "if [ -f \"$tb\" ] && [ ! -L \"$tb\" ] && [ -f \"$bc\" ] && [ ! -L \"$bc\" ]; then "
+          "has_termux=1; "
+        "fi; "
+        "[ \"$has_legacy\" -eq 1 ] || [ \"$has_termux\" -eq 1 ] || exit 3; "
+        "if [ \"$has_termux\" -eq 1 ]; then "
+          "am force-stop com.eWeLinkControlPanel >/dev/null 2>&1 || true; "
+          "am force-stop com.termux.boot >/dev/null 2>&1 || true; "
+          "am force-stop com.termux >/dev/null 2>&1 || true; "
         "fi; "
         "scan() { "
           "guards=''; rest=''; gateways=''; "
@@ -593,13 +612,18 @@ void cmd_zigbeecontain(conn_ctx *ctx, const char *args) {
             "case \"$exe|$args\" in "
               "\"$d/zgateway|$d/zgateway\"|\"$d/zgateway|$d/zgateway \"*|"
               "\"$d/zgateway|zgateway\"|\"$d/zgateway|zgateway \"*) "
-                "rest=\"$rest $pid\"; gateways=\"$gateways $pid\" ;; "
+                "[ \"$has_legacy\" -eq 0 ] || { rest=\"$rest $pid\"; gateways=\"$gateways $pid\"; } ;; "
               "\"/system/bin/sh|sh $d/guard_process.sh\"|"
               "\"/system/bin/sh|/system/bin/sh $d/guard_process.sh\") "
                 "[ \"$guard\" -eq 0 ] || guards=\"$guards $pid\" ;; "
               "\"$d/mosquitto|$d/mosquitto -c $d/mosquitto.conf\"|"
               "\"$d/mosquitto|$d/mosquitto -c $d/mosquitto.conf \"*) "
-                "rest=\"$rest $pid\" ;; "
+                "[ \"$has_legacy\" -eq 0 ] || rest=\"$rest $pid\" ;; "
+              "\"$tu/bin/node|$tu/bin/node $bc\"|\"$tu/bin/node|$tu/bin/node $bc \"*|"
+              "\"$tu/bin/node|node $bc\"|\"$tu/bin/node|node $bc \"*) "
+                "[ \"$has_termux\" -eq 0 ] || { rest=\"$rest $pid\"; gateways=\"$gateways $pid\"; } ;; "
+              "\"$tu/bin/mosquitto|$tu/bin/mosquitto \"*|\"$tu/bin/mosquitto|mosquitto \"*) "
+                "[ \"$has_termux\" -eq 0 ] || rest=\"$rest $pid\" ;; "
             "esac; "
           "done; "
         "}; "
