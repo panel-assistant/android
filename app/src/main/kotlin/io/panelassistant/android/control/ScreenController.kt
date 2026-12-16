@@ -986,11 +986,21 @@ class ScreenController(
                 // leaves the node at the 0 it wrote; either way the app's level goes back on,
                 // and stays on through a late vendor write.
                 settleAtAppLevel(targetLevel)
-                // If Stargate dismissed its overlay to its own older level and Android setting
-                // writes did not move sysfs to the newest commanded level, write it via Ui.SetConfig.
+                // Single postcondition for VENDOR_RPC wake: if Stargate dismissed its overlay to an
+                // older level and Android setting writes did not move sysfs to settledLevel, write
+                // it via Ui.SetConfig; if an explicit level was requested and the readable node
+                // still does not match, fail the wake so HA never publishes an unapplied level.
                 val settledLevel = backlight.getCommanded().takeIf { it > 0 } ?: targetLevel
-                if (answered && !admissionClosed.get() && vendor.level()?.let { it != settledLevel } == true) {
-                    vendor.relight(settledLevel)
+                if (answered && !admissionClosed.get()) {
+                    var node = vendor.level()
+                    if (node != null && kotlin.math.abs(node - settledLevel) > 2) {
+                        vendor.relight(settledLevel)
+                        node = vendor.level()
+                    }
+                    if (explicitLevel != null && node != null && kotlin.math.abs(node - settledLevel) > 2) {
+                        Log.w(TAG, "vendor screen wake left backlight at $node instead of requested $settledLevel")
+                        return false
+                    }
                 }
                 // Known dark, or unanswered and unknown: a vendor still enforcing its off may hold the
                 // node at zero. Keep a consuming touch that retries this wake, so a person is
