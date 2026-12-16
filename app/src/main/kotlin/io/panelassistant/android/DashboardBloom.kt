@@ -1,7 +1,5 @@
 package io.panelassistant.android
 
-import android.animation.ObjectAnimator
-import android.animation.PropertyValuesHolder
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
@@ -58,6 +56,16 @@ internal class DashboardBloom(context: Context, dark: Boolean) : FrameLayout(con
     fun stage(index: Int) {
         if (current == index) return
         current = index
+        settle()
+        // A stage can last seconds. Give the WebView the whole frame budget between changes.
+        if (visible && moving && isHardwareAccelerated && ValueAnimator.areAnimatorsEnabled()) {
+            val duration = resources.getInteger(android.R.integer.config_shortAnimTime).toLong()
+            petals.rotation = -2f
+            petals.alpha = .64f
+            activeArc.alpha = .32f
+            petals.animate().rotation(0f).alpha(1f).setDuration(duration).withLayer().start()
+            activeArc.animate().alpha(1f).setDuration(duration).start()
+        }
         activeArc.invalidate()
         invalidate()
     }
@@ -84,49 +92,27 @@ internal class DashboardBloom(context: Context, dark: Boolean) : FrameLayout(con
         canvas.restore()
     }
 
-    // Cache the overlapping translucent petals together. Only layer properties change during motion.
-    private val breathe = ObjectAnimator.ofPropertyValuesHolder(
-        petals, PropertyValuesHolder.ofFloat(View.ALPHA, .64f, 1f),
-        PropertyValuesHolder.ofFloat(View.ROTATION, -2f, 2f),
-    ).reversing(1800L)
-    private val pulse = ObjectAnimator.ofFloat(activeArc, View.ALPHA, 1f, .32f).reversing(800L)
-
-    private fun ObjectAnimator.reversing(halfPeriodMs: Long) = apply {
-        duration = halfPeriodMs
-        repeatMode = ValueAnimator.REVERSE
-        repeatCount = ValueAnimator.INFINITE
-    }
-
     override fun onVisibilityAggregated(isVisible: Boolean) {
         super.onVisibilityAggregated(isVisible)
         visible = isVisible
-        updateMotion()
+        if (!visible) settle()
     }
 
     fun motion(enabled: Boolean) {
-        if (moving == enabled) return
         moving = enabled
-        updateMotion()
+        if (!enabled) settle()
     }
 
-    private fun updateMotion() {
-        if (visible && moving && isHardwareAccelerated && ValueAnimator.areAnimatorsEnabled()) {
-            petals.setLayerType(LAYER_TYPE_HARDWARE, null)
-            breathe.start()
-            pulse.start()
-        } else {
-            breathe.cancel()
-            pulse.cancel()
-            petals.setLayerType(LAYER_TYPE_NONE, null)
-            petals.alpha = 1f
-            petals.rotation = 0f
-            activeArc.alpha = 1f
-        }
+    private fun settle() {
+        petals.animate().cancel()
+        activeArc.animate().cancel()
+        petals.alpha = 1f
+        petals.rotation = 0f
+        activeArc.alpha = 1f
     }
 
     override fun onDetachedFromWindow() {
-        breathe.cancel()
-        pulse.cancel()
+        settle()
         super.onDetachedFromWindow()
     }
 
