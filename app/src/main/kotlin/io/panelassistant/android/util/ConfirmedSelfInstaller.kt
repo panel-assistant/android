@@ -171,9 +171,18 @@ internal object ConfirmedSelfInstaller {
     /** The installer package whose confirmation of this app's own update is waiting to be pressed, or null. */
     fun awaitingConfirmationIn(): String? = confirmationInstaller
 
+    /** What the accessibility service last saw of the awaited prompt when it pressed nothing, for the failure log. */
+    @Volatile
+    private var unpressedPrompt: String? = null
+
+    fun promptNotPressed(detail: String) {
+        unpressedPrompt = detail
+    }
+
     /** The confirmation shown by [installer] was pressed: press nothing more for this session. */
     fun confirmationPressed(installer: String) {
         if (confirmationInstaller == installer) confirmationInstaller = null
+        unpressedPrompt = null
     }
 
     /** Whether the installed copy of the running package is now at least [versionCode]. */
@@ -213,6 +222,7 @@ internal object ConfirmedSelfInstaller {
         registerStatusReceiver(context, receiver, IntentFilter(action))
         var committed = false
         var shownIn: String? = null
+        unpressedPrompt = null
         try {
             installer.openSession(sessionId).use { session ->
                 apk.inputStream().use { input ->
@@ -261,7 +271,7 @@ internal object ConfirmedSelfInstaller {
                 },
             )
             if (outcome is InstallOutcome.Failure) {
-                Log.w(TAG, "confirmed install: ${outcome.message} (prompt in ${shownIn ?: "no installer"})")
+                Log.w(TAG, "confirmed install: ${outcome.message} (prompt in ${shownIn ?: "no installer"}; accessibility: ${unpressedPrompt ?: "nothing unpressed seen"})")
             }
             if (outcome !is InstallOutcome.Succeeded) runCatching { installer.abandonSession(sessionId) }
             return outcome

@@ -294,10 +294,12 @@ class PanelAccessibilityService : AccessibilityService() {
         // The label Android's installer shows for this app, read the way the installer reads it.
         val label = runCatching { applicationInfo.loadLabel(packageManager).toString() }.getOrDefault("")
         val texts = runCatching { root.findAccessibilityNodeInfosByText(label).map { it.text } }.getOrDefault(emptyList())
+        val declined = mutableListOf<String>()
         for (id in InstallConfirmation.buttonIds(installer)) {
             val button = runCatching { root.findAccessibilityNodeInfosByViewId(id) }.getOrNull()?.firstOrNull() ?: continue
             if (!InstallConfirmation.shouldPress(installer, root.packageName?.toString(), button.viewIdResourceName, button.isEnabled, texts, label)) {
                 Log.i(TAG, "not pressing $id in $installer: names this app=${texts.any { it?.toString()?.trim() == label }} enabled=${button.isEnabled}")
+                declined += "$id enabled=${button.isEnabled}"
                 continue
             }
             // Android keeps the button disabled for a moment after the window opens; a later event retries.
@@ -307,6 +309,24 @@ class PanelAccessibilityService : AccessibilityService() {
             }
             return
         }
+        // Kept for the session's failure line, so an owner's report says what the prompt offered instead.
+        ConfirmedSelfInstaller.promptNotPressed(
+            "window ${root.packageName} names this app=${texts.any { it?.toString()?.trim() == label }} " +
+                "declined=${declined.ifEmpty { listOf("none") }} clickable=${clickableIds(root)}",
+        )
+    }
+
+    /** The view ids of up to eight clickable nodes in [root], to name a prompt's buttons in a failure line. */
+    private fun clickableIds(root: AccessibilityNodeInfo): List<String> {
+        val ids = mutableListOf<String>()
+        val pending = ArrayDeque(listOf(root))
+        var visited = 0
+        while (pending.isNotEmpty() && ids.size < 8 && visited++ < 200) {
+            val node = pending.removeFirst()
+            if (node.isClickable) ids += node.viewIdResourceName ?: node.text?.toString()?.take(20) ?: "?"
+            for (i in 0 until node.childCount) node.getChild(i)?.let(pending::addLast)
+        }
+        return ids
     }
 
     /** Read the chooser once it has settled; a window that has gone by then is simply not answered. */
