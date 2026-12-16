@@ -1,0 +1,149 @@
+schema: 2
+id: community.lenovo-smart-display-8-10
+version: 1.0.0
+display_name: Unofficial Lenovo Smart Display 8 / 10 (Android Things OIMK)
+soc_class: Qualcomm MSM8953
+soc:
+  model: Qualcomm Snapdragon 624
+  cpu_cores:
+    - architecture: Arm Cortex-A53
+      count: 8
+metadata:
+  author: ha-paneld maintainers
+  license: Apache-2.0
+  maturity: draft
+  tested_firmware: []
+  limitations:
+    - Strictly owner-provisioned community tier. Matches only userdebug or eng Android Things 8.1 (OIMK) builds on Lenovo Smart Display 8 (amber, SD-8501F) and 10 (blueberry, SD-X701B / SD-X701F) via iot_msm8x53_som, msm8x53_som, Lenovo brand, oem_product_name in {SD-8501F, SD-X701B, SD-X701F} and OIMK display; stock user and Japan M10 (SD-X501F) builds never match.
+    - Panel Assistant ships zero bootloader-unlock, EDL or flashing tooling. Provisioning, recovery and ROM maintenance remain outside the project.
+    - Derived from static firmware analysis of OIMK.211005.001 (blueberry userdebug); no unit has been maintainer-validated or fleet-qualified.
+    - Because owners commonly flash the 10-inch blueberry OIMK dump onto 8-inch amber units, ro.oem.product.model reports Lenovo Smart Display 10 on both; distinguish 8-inch (amber) vs 10-inch (blueberry) by physical display resolution (800x1280 vs 1200x1920).
+    - The Japan Lenovo Smart Display M10 (SD-X501F) uses the blueberry board with an 8-inch display and has no speaker amplifier; speaker playback is unavailable on that variant.
+    - Screen-off uses brightness-zero (backlight brightness 0 plus a full-screen black tap-to-wake overlay) because Android Things OIMK PowerManagerService refuses all sleep requests (goToSleep / lockNow), and powering off the Himax MIPI-DSI panel kills touch wake.
+    - Keep-list requirement; never disable com.google.android.things.sparrow.oem (drives the ambient light sensor and physical volume buttons via Android Things PIO; disabling it breaks ALS and volume keys) or com.google.assistant.gallium.client.androidthingshost.
+    - Voice and Assist microphone note; stock /system/etc/mixer_paths.xml omits DEC1 Volume and DEC2 Volume on speaker-dmic-endfire-TERT_MI2S_TX (0 dB default, too quiet for wake word); owners who want voice capture must add DEC1 Volume=108 and DEC2 Volume=108 in /system/etc/mixer_paths.xml on their userdebug build.
+    - Pure 32-bit armeabi-v7a userspace only (ro.product.cpu.abilist64 is empty); 64-bit arm64-v8a binaries cannot run. WebView is limited to com.android.webview (capped at Chromium 138 on Android 8.1 / API 27) or the armeabi-v7a Built-in Renderer. System CA store includes ISRG Root X1 (6187b673.0) and lacks ISRG Root X2 (8794b4e3.0).
+    - Operates with platform.su_form set to none and platform.app_can_su set to false because userdebug /system/xbin/su is only evidenced for ADB and root shell, not normal app UIDs.
+    - On 10-inch SD-X701B units running OIMK, Lenovo's on-screen keyboard may fail to appear; use an alternative IME or ADB Wi-Fi provisioning. Stock 2021 tzdata may cause 1-hour DST drift unless refreshed by the owner.
+requires:
+  # oem_product_brand, build_type matching and provisioning.software.webview ABI/provider/max_major fields require 1.1.0-rc1+.
+  min_core_version: 1.1.0-rc1
+  drivers:
+    - screen.brightness-zero
+    - sensor.android
+    - update.webview
+match:
+  priority: 500
+  fallback: false
+  any:
+    - priority: 960
+      all:
+        - field: model
+          op: equals
+          values:
+            - iot_msm8x53_som
+        - field: device
+          op: equals
+          values:
+            - msm8x53_som
+        - field: oem_product_brand
+          op: equals
+          values:
+            - lenovo
+        - field: oem_product_name
+          op: equals
+          values:
+            - sd-8501f
+            - sd-x701b
+            - sd-x701f
+        - field: build_display
+          op: starts_with
+          values:
+            - oimk
+        - field: build_type
+          op: equals
+          values:
+            - userdebug
+            - eng
+platform:
+  su_form: none
+  app_can_su: false
+  has_recents: true
+hardware:
+  led:
+    mechanism: none
+    transfer: identity
+  screen_off: brightness-zero
+  local_wake:
+    - touch
+  has_button_backlight: false
+sensors:
+  light_technology: Ambient light
+  cht8305: false
+  room_temp_offset_c: 0.0
+identity:
+  manufacturer: Lenovo
+  model: Smart Display 8 / 10
+  model_label_strategy: display-name
+input:
+  evdev_buttons: []
+cpu: {}
+display:
+  geometry:
+    - variant: Smart Display 8 (amber)
+      width_px: 800
+      height_px: 1280
+      active_diagonal_in: 8.0
+      evidence: specification
+      evidence_note: Lenovo Smart Display 8 (SD-8501F, amber) specification, 8.0-inch 800x1280.
+    - variant: Smart Display 10 (blueberry)
+      width_px: 1200
+      height_px: 1920
+      active_diagonal_in: 10.1
+      evidence: specification
+      evidence_note: Lenovo Smart Display 10 (SD-X701B / SD-X701F, blueberry) specification, 10.1-inch 1200x1920.
+provisioning:
+  software:
+    webview:
+      # 32-bit armeabi-v7a Android 8.1 (API 27); config_webview_packages.xml whitelists com.android.webview only, capped at Chromium 138.
+      abis:
+        - armeabi-v7a
+      providers:
+        - com.android.webview
+      max_major: 138
+  display: {}
+  # Explicit keep-list (never disable): com.google.android.things.sparrow.oem (ALS + volume keys) and com.google.assistant.gallium.client.androidthingshost.
+  packages:
+    - package: com.google.assistant.gallium.dragonglass.platform.androidthings.system
+      desired_state: disabled
+      importance: recommended
+      tags:
+        - vendor
+        - assistant
+        - degoogle
+      note: Stock Android Things smart-display shell. Safe to disable on owner-provisioned OIMK builds; keep com.google.android.things.sparrow.oem and com.google.assistant.gallium.client.androidthingshost enabled.
+    - package: com.google.android.apps.mediashell
+      desired_state: disabled
+      importance: optional
+      tags:
+        - vendor
+        - cast
+        - degoogle
+      note: Stock Cast receiver shell. Optional to disable if Cast playback is unused.
+    - package: com.google.android.things.checkin
+      desired_state: disabled
+      importance: recommended
+      tags:
+        - vendor
+        - telemetry
+        - degoogle
+      note: Android Things cloud checkin service. Safe to disable on local Home Assistant panels.
+    - package: com.google.android.things.customcheckin
+      desired_state: disabled
+      importance: recommended
+      tags:
+        - vendor
+        - telemetry
+        - degoogle
+      note: OEM Android Things custom checkin service. Safe to disable on local Home Assistant panels.
+  recipes: []

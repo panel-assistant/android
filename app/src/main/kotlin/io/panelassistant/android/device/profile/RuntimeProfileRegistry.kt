@@ -1786,6 +1786,8 @@ class RuntimeProfileRegistry internal constructor(
                 systemDevice = SystemProps.get("ro.product.system.device"),
                 smatekShowNavigationBar = SystemProps.get("persist.smatek.show.navigationbar"),
                 oemProductBrand = SystemProps.get("ro.oem.product.brand"),
+                oemProductName = SystemProps.get("ro.oem.product.name"),
+                buildType = Build.TYPE.orEmpty(),
                 px30EvbVariant = Px30EvbDisambiguator.fromContext(context, model, device, productVersion),
             )
         }

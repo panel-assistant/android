@@ -1106,6 +1106,8 @@ class BundledProfileParityTest {
                     ProfileFact.SMATEK_SHOW_NAVIGATIONBAR to "unmatched-smatek-navbar",
                     ProfileFact.OEM_PRODUCT_BRAND to "unmatched-oem-brand",
                     ProfileFact.PX30_EVB_VARIANT to "unmatched-px30-evb-variant",
+                    ProfileFact.OEM_PRODUCT_NAME to "unmatched-oem-name",
+                    ProfileFact.BUILD_TYPE to "unmatched-build-type",
                 )
                 group.all.forEachIndexed { index, predicate ->
                     values[predicate.field] = if (index == predicateIndex) {
@@ -1135,6 +1137,8 @@ class BundledProfileParityTest {
                         smatekShowNavigationBar = values.getValue(ProfileFact.SMATEK_SHOW_NAVIGATIONBAR),
                         oemProductBrand = values.getValue(ProfileFact.OEM_PRODUCT_BRAND),
                         px30EvbVariant = values.getValue(ProfileFact.PX30_EVB_VARIANT),
+                        oemProductName = values.getValue(ProfileFact.OEM_PRODUCT_NAME),
+                        buildType = values.getValue(ProfileFact.BUILD_TYPE),
                     ),
                 )
             }
@@ -1168,6 +1172,8 @@ class BundledProfileParityTest {
             ProfileFact.SMATEK_SHOW_NAVIGATIONBAR -> matchingFacts.copy(smatekShowNavigationBar = nearValue)
             ProfileFact.OEM_PRODUCT_BRAND -> matchingFacts.copy(oemProductBrand = nearValue)
             ProfileFact.PX30_EVB_VARIANT -> matchingFacts.copy(px30EvbVariant = nearValue)
+            ProfileFact.OEM_PRODUCT_NAME -> matchingFacts.copy(oemProductName = nearValue)
+            ProfileFact.BUILD_TYPE -> matchingFacts.copy(buildType = nearValue)
         }
     }
 
@@ -1295,6 +1301,8 @@ class BundledProfileParityTest {
             "community.cronos-lineageos18",
             "community.jbl-link-view",
             "community.lenovo-smart-clock-2",
+            "community.lenovo-smart-display-7",
+            "community.lenovo-smart-display-8-10",
             "community.lenovo-thinksmart-view-lineageos",
             "community.rpi4-konstakang-lineageos",
             "community.sunworld-yc-sm55p-p76s01",
@@ -1306,6 +1314,8 @@ class BundledProfileParityTest {
             "community-cronos-lineageos18.yaml",
             "community-jbl-link-view.yaml",
             "community-lenovo-smart-clock-2.yaml",
+            "community-lenovo-smart-display-7.yaml",
+            "community-lenovo-smart-display-8-10.yaml",
             "community-lenovo-thinksmart-view-lineageos.yaml",
             "community-rpi4-konstakang-lineageos.yaml",
             "community-sunworld-yc-sm55p-p76s01.yaml",
@@ -1322,6 +1332,10 @@ class BundledProfileParityTest {
                 "2a1251adbc41d1a13ae775f666a0a3376d2c7da067f9f877a6957bac4cc2a578",
             "community-lenovo-smart-clock-2.yaml" to
                 "4ebde56b77012822e93ba4b9939a3272c885682f56aa4dc9cb2e67ee5f29d706",
+            "community-lenovo-smart-display-7.yaml" to
+                "517e4f3e031ac9715f49f61c44e03012692fb186b88d39d0fbc72134a1d7b138",
+            "community-lenovo-smart-display-8-10.yaml" to
+                "6e69dd7b60c52ad87dde37e4862d16f716dce125bdac3ae90736c4e4d43d0c96",
             "community-lenovo-thinksmart-view-lineageos.yaml" to
                 "39feca7f1219fd69c38123ab7b08fbe6326127ec399888cc92d3d59d088e7a93",
             "community-rpi4-konstakang-lineageos.yaml" to
