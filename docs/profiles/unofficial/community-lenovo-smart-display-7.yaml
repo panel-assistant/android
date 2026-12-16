@@ -1,7 +1,7 @@
 schema: 2
 id: community.lenovo-smart-display-7
 version: 1.0.0
-display_name: Unofficial Lenovo Smart Display 7 (Android Things OIMC / ivy-aosp81)
+display_name: Unofficial Lenovo Smart Display 7 (Android Things OIMC)
 soc_class: MediaTek MT8167S
 soc:
   model: MediaTek MT8167S
@@ -11,10 +11,10 @@ metadata:
   maturity: draft
   tested_firmware: []
   limitations:
-    - Strictly owner-provisioned community tier. Matches only owner-provisioned userdebug or eng Android Things 8.1 (OIMC) or community full-AOSP (ivy-aosp81) builds on Lenovo Smart Display 7 (ivy, CD-17302F) via ro.oem.product.name=CD-17302F and ro.build.type=userdebug or eng; stock retail user firmware and generic mt8167s_xl SOMs never match.
+    - Strictly owner-provisioned community tier. Matches only owner-provisioned userdebug or eng Android Things 8.1 (OIMC) builds on Lenovo Smart Display 7 (ivy, CD-17302F) via ro.product.model=iot_mt8167s_xl, ro.product.device=mt8167s_xl, ro.oem.product.name=CD-17302F, ro.build.display.id starting with OIMC and ro.build.type=userdebug or eng; stock retail user firmware, generic mt8167s_xl SOMs and unmeasured community AOSP builds never match.
     - Panel Assistant ships zero bootloader-unlock, EDL or flashing tooling. Provisioning, recovery and ROM maintenance remain outside the project.
     - Derived from static firmware analysis of OIMC.190719.013 (ivy userdebug); no unit has been maintainer-validated or fleet-qualified.
-    - Screen-off defaults to brightness-zero (backlight brightness 0 plus a full-screen black tap-to-wake overlay) because Android Things OIMC PowerManagerService refuses all sleep requests. Owners running community full-AOSP (ivy-aosp81) may use standard Android sleep routes instead.
+    - Screen-off defaults to brightness-zero (backlight brightness 0 plus a full-screen black tap-to-wake overlay) because Android Things OIMC PowerManagerService refuses all sleep requests. Community full-AOSP (ivy-aosp81) supports standard Android sleep and its own VCNL4200 ALS driver, but is omitted from automatic matching here until a measured firmware identity is recorded so generic AOSP builds cannot inherit OIMC package advice or the API 27 WebView ceiling.
     - Keep-list requirement on Android Things OIMC; never disable com.google.android.things.sparrow.oem — it provides the user-space VCNL4200 ambient light sensor (TYPE_LIGHT via ro.hardware.sensors=iot) and physical volume buttons; disabling it kills ALS and volume keys. On ivy-aosp81, VCNL4200 ALS is supplied by the community AOSP driver.
     - Pure 32-bit armeabi-v7a userspace only (ro.product.cpu.abilist64 is empty); 64-bit arm64-v8a binaries cannot run. WebView is limited to com.android.webview (capped at Chromium 138 on Android 8.1 / API 27) or the armeabi-v7a Built-in Renderer. System CA store includes ISRG Root X1 (6187b673.0) and lacks ISRG Root X2 (8794b4e3.0).
     - Stock 2019 tzdata on OIMC may cause 1-hour DST drift unless /system/usr/share/zoneinfo/tzdata is refreshed by the owner.
@@ -49,22 +49,6 @@ match:
           op: starts_with
           values:
             - oimc
-        - field: build_type
-          op: equals
-          values:
-            - userdebug
-            - eng
-    - priority: 950
-      all:
-        - field: oem_product_name
-          op: equals
-          values:
-            - cd-17302f
-        - field: build_display
-          op: contains
-          values:
-            - ivy
-            - aosp
         - field: build_type
           op: equals
           values:

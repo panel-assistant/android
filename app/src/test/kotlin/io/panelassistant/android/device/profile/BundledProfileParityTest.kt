@@ -1273,7 +1273,7 @@ class BundledProfileParityTest {
             "community-cronos-lineageos18.yaml" to
                 "af8a8dd310f6e31c50bde05897a55b562234b0607d3e6776099026d9228aec36",
             "community-lenovo-smart-display-7.yaml" to
-                "0de52edacc2c5d69859dbcd8900686749a7549bc01d893c6014aa778b64600b4",
+                "517e4f3e031ac9715f49f61c44e03012692fb186b88d39d0fbc72134a1d7b138",
             "community-lenovo-smart-display-8-10.yaml" to
                 "5f522a56386b021571ad3b264ed4d6260059bf82cb43287e0c7c6012c26422db",
             "community-lenovo-thinksmart-view-lineageos.yaml" to

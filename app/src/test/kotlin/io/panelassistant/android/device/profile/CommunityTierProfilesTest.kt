@@ -455,79 +455,67 @@ class CommunityTierProfilesTest {
         }
     }
 
-    @Test fun lenovoSmartDisplay7MatchesOimcAndIvyAosp81AndProtectsSparrowOem() {
-        val matchingVariants = listOf(
-            // Owner-provisioned Android Things OIMC userdebug build on CD-17302F
-            DeviceFacts(
-                model = "iot_mt8167s_xl",
-                device = "mt8167s_xl",
-                productVersion = "",
-                buildDisplay = "OIMC.190719.013",
-                oemProductBrand = "Lenovo",
-                oemProductName = "CD-17302F",
-                buildType = "userdebug",
-            ),
-            // Community Treble full-AOSP (ivy-aosp81) userdebug build where ro.oem.product.name identifies CD-17302F
-            DeviceFacts(
-                model = "Lenovo Smart Display 7",
-                device = "phhgsi_arm_a",
-                productVersion = "",
-                buildDisplay = "ivy-aosp81",
-                oemProductName = "CD-17302F",
-                buildType = "userdebug",
-            ),
+    @Test fun lenovoSmartDisplay7MatchesOimcUserdebugOnlyAndProtectsSparrowOem() {
+        // Owner-provisioned Android Things OIMC userdebug build on CD-17302F
+        val oimcFacts = DeviceFacts(
+            model = "iot_mt8167s_xl",
+            device = "mt8167s_xl",
+            productVersion = "",
+            buildDisplay = "OIMC.190719.013",
+            oemProductBrand = "Lenovo",
+            oemProductName = "CD-17302F",
+            buildType = "userdebug",
         )
+        val resolved = activateUnofficial(lenovoSmartDisplay7, oimcFacts)
+        assertEquals("community.lenovo-smart-display-7", resolved.id)
+        assertEquals("Lenovo", resolved.manufacturer)
+        assertEquals("Smart Display 7", resolved.model)
+        assertEquals(SuForm.NONE, resolved.suForm)
+        assertFalse("shell su in userdebug does not prove app-UID su", resolved.appCanSu)
+        assertFalse("access.android-su must not be required", "access.android-su" in lenovoSmartDisplay7.document.requires.drivers)
+        assertEquals(ScreenOff.BRIGHTNESS_ZERO, resolved.screenOff)
+        assertEquals(setOf(LocalWake.TOUCH), resolved.localWake)
+        assertEquals("Ambient light (VCNL4200)", resolved.lightTech)
+        assertEquals(
+            WebViewPolicy(abis = setOf("armeabi-v7a"), providers = setOf("com.android.webview"), maxMajor = 138),
+            resolved.webViewPolicy,
+        )
+        assertNull(resolved.recommendedWebView)
+        assertTrue(resolved.evdevButtons.isEmpty())
+        assertTrue(resolved.provisioning.recipeIds.isEmpty())
 
-        matchingVariants.forEach { facts ->
-            val resolved = activateUnofficial(lenovoSmartDisplay7, facts)
-            assertEquals("community.lenovo-smart-display-7", resolved.id)
-            assertEquals("Lenovo", resolved.manufacturer)
-            assertEquals("Smart Display 7", resolved.model)
-            assertEquals(SuForm.NONE, resolved.suForm)
-            assertFalse("shell su in userdebug does not prove app-UID su", resolved.appCanSu)
-            assertFalse("access.android-su must not be required", "access.android-su" in lenovoSmartDisplay7.document.requires.drivers)
-            assertEquals(ScreenOff.BRIGHTNESS_ZERO, resolved.screenOff)
-            assertEquals(setOf(LocalWake.TOUCH), resolved.localWake)
-            assertEquals("Ambient light (VCNL4200)", resolved.lightTech)
-            assertEquals(
-                WebViewPolicy(abis = setOf("armeabi-v7a"), providers = setOf("com.android.webview"), maxMajor = 138),
-                resolved.webViewPolicy,
-            )
-            assertNull(resolved.recommendedWebView)
-            assertTrue(resolved.evdevButtons.isEmpty())
-            assertTrue(resolved.provisioning.recipeIds.isEmpty())
+        val geometry = requireNotNull(resolved.displayGeometry(600, 1024))
+        assertEquals("Smart Display 7 (ivy)", requireNotNull(geometry.physical).variant)
+        assertEquals(7.0, geometry.physical.diagonalInches, 0.01)
 
-            val geometry = requireNotNull(resolved.displayGeometry(600, 1024))
-            assertEquals("Smart Display 7 (ivy)", requireNotNull(geometry.physical).variant)
-            assertEquals(7.0, geometry.physical.diagonalInches, 0.01)
+        val disabledPackages = resolved.tameVendorCandidates.map { it.pkg }.toSet()
+        assertEquals(
+            setOf(
+                "com.google.android.apps.quartz",
+                "com.google.assistant.core",
+                "com.google.android.apps.mediashell",
+                "com.google.android.things.checkin",
+                "com.google.android.things.customcheckin",
+            ),
+            disabledPackages,
+        )
+        assertFalse("sparrow.oem must never be disabled on ivy", "com.google.android.things.sparrow.oem" in disabledPackages)
 
-            val disabledPackages = resolved.tameVendorCandidates.map { it.pkg }.toSet()
-            assertEquals(
-                setOf(
-                    "com.google.android.apps.quartz",
-                    "com.google.assistant.core",
-                    "com.google.android.apps.mediashell",
-                    "com.google.android.things.checkin",
-                    "com.google.android.things.customcheckin",
-                ),
-                disabledPackages,
-            )
-            assertFalse("sparrow.oem must never be disabled on ivy", "com.google.android.things.sparrow.oem" in disabledPackages)
-        }
-
-        // Stock retail user builds, generic mt8167s_xl SOMs without CD-17302F, wrong userdebug ROMs,
-        // and unrelated Lenovo devices must all be rejected on import/pin.
+        // Stock retail user builds, generic mt8167s_xl SOMs without CD-17302F, generic/unmeasured AOSP builds
+        // (including generic-aosp-14), wrong userdebug ROMs, and unrelated Lenovo devices must all be rejected.
         listOf(
             // Stock retail OIMC user build on CD-17302F
-            DeviceFacts(model = "iot_mt8167s_xl", device = "mt8167s_xl", productVersion = "", buildDisplay = "OIMC.190719.013", oemProductBrand = "Lenovo", oemProductName = "CD-17302F", buildType = "user"),
+            oimcFacts.copy(buildType = "user"),
             // Stock retail user build with missing buildType
-            DeviceFacts(model = "iot_mt8167s_xl", device = "mt8167s_xl", productVersion = "", buildDisplay = "OIMC.190719.013", oemProductBrand = "Lenovo", oemProductName = "CD-17302F", buildType = ""),
+            oimcFacts.copy(buildType = ""),
             // Generic mt8167s_xl SOM without CD-17302F oem_product_name
-            DeviceFacts(model = "iot_mt8167s_xl", device = "mt8167s_xl", productVersion = "", buildDisplay = "OIMC.190719.013", oemProductBrand = "", oemProductName = "", buildType = "userdebug"),
-            // Unrelated userdebug build on CD-17302F (neither OIMC nor ivy/aosp)
-            DeviceFacts(model = "iot_mt8167s_xl", device = "mt8167s_xl", productVersion = "", buildDisplay = "OPM1.171019.019", oemProductBrand = "Lenovo", oemProductName = "CD-17302F", buildType = "userdebug"),
-            // Retail user build claiming aosp in display
-            DeviceFacts(model = "Lenovo Smart Display 7", device = "phhgsi_arm_a", productVersion = "", buildDisplay = "ivy-aosp81", oemProductName = "CD-17302F", buildType = "user"),
+            oimcFacts.copy(oemProductBrand = "", oemProductName = ""),
+            // Generic AOSP 14 userdebug build on CD-17302F must never inherit OIMC packages or API 27 WebView cap
+            DeviceFacts(model = "Lenovo Smart Display 7", device = "phhgsi_arm_a", productVersion = "", buildDisplay = "generic-aosp-14", oemProductName = "CD-17302F", buildType = "userdebug"),
+            // Unmeasured community ivy-aosp81 build without a proven firmware identity
+            DeviceFacts(model = "Lenovo Smart Display 7", device = "phhgsi_arm_a", productVersion = "", buildDisplay = "ivy-aosp81", oemProductName = "CD-17302F", buildType = "userdebug"),
+            // Unrelated userdebug build on CD-17302F
+            oimcFacts.copy(buildDisplay = "OPM1.171019.019"),
             // Unrelated Lenovo hardware
             DeviceFacts(model = "iot_msm8x53_som", device = "msm8x53_som", productVersion = "", buildDisplay = "OIMK.211005.001", oemProductBrand = "Lenovo", oemProductName = "SD-X701F", buildType = "userdebug"),
             DeviceFacts(model = "CD-24502F", device = "CD-24502F", productVersion = "", oemProductBrand = "Lenovo", oemProductName = "CD-24502F", buildType = "userdebug"),
