@@ -266,6 +266,7 @@ internal fun bundledFreshHelperInstallCommand(
         candidate_bytes=${dollar}{candidate_bytes##*:}
 
         "${dollar}live" --supervise >/dev/null 2>&1 &
+        spawned=${dollar}!
         attempt=0
         while [ "${dollar}attempt" -lt $polls ]; do
           self=${dollar}("${dollar}live" --request GUARDSELF 2>/dev/null) || self=
@@ -283,7 +284,10 @@ internal fun bundledFreshHelperInstallCommand(
           fi
           exit 0
         fi
-        "${dollar}resume_only" || stop_live || true
+        kill "${dollar}spawned" 2>/dev/null || true
+        stop_live || true
+        kill -9 "${dollar}spawned" 2>/dev/null || true
+        wait "${dollar}spawned" 2>/dev/null || true
         exit 1
     """.trimIndent()
 }

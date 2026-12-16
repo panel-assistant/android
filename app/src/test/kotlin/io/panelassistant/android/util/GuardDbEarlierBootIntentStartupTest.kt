@@ -240,6 +240,37 @@ class GuardDbEarlierBootIntentStartupTest {
         }
     }
 
+    @Test fun `a failed fresh resume stops the supervisor it spawned and releases the lock`() {
+        val build = BundledHelperShellFixtures.stagedBuild
+        val pidFile = File(temporary.root, "spawned-supervisor.pid")
+        // Rejects GUARDSELF after starting --supervise so the resume path must clean up its own spawn.
+        val helper = BundledHelperShellFixtures.fakeHelper(build, candidate = true, starts = true)
+            .replace("#!/bin/sh\n", """#!/bin/sh
+                if [ "${'$'}1" = --supervise ]; then
+                  echo ${'$'}${'$'} > '${pidFile.absolutePath}'
+                  sleep 30
+                  exit 0
+                fi
+                exit 1
+            """.trimIndent() + "\n")
+        BundledHelperShellFixtures.withFreshFiles(helper) { fixture ->
+            val root = fixture.root.absolutePath
+            val hash = BundledHelperShellFixtures.sha256(fixture.stage)
+            val identity = GuardDbMaintenanceProtocol.SelfIdentity(fixture.stage.length(), hash, build)
+            assertTrue(fixture.stage.renameTo(fixture.live))
+            val command = bundledFreshHelperResumeCommand(
+                installedContext(System.currentTimeMillis()), identity, root, polls = 1,
+            )
+            assertEquals(1, BundledHelperShellFixtures.runTakeoverCommand(command))
+            assertTrue("resume must have spawned --supervise before failing GUARDSELF", pidFile.isFile)
+            val spawnedPid = pidFile.readText().trim()
+            assertTrue(spawnedPid.isNotEmpty() && spawnedPid.all(Char::isDigit))
+            assertFalse("failed resume must stop its own spawned supervisor", File("/proc/$spawnedPid").isDirectory)
+            assertFalse("failed resume must release the helper transaction lock",
+                File(fixture.root, "dev/.hapaneld-helper-transaction.lock").exists())
+        }
+    }
+
     @Suppress("DEPRECATION")
     private class InstalledPackages : MockPackageManager() {
         var lastUpdateTimeMs: Long = 0L
