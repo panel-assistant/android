@@ -76,7 +76,7 @@ interface RootShell {
 
     fun writeSysfs(path: String, value: String): Boolean {
         require(safeSysfsPath(path))
-        require(value.matches(Regex("[A-Za-z0-9_-]{1,32}")))
+        require(value.matches(Regex("[A-Za-z0-9_,-]{1,32}")))
         return run("printf '%s' '$value' > $path")
     }
 
