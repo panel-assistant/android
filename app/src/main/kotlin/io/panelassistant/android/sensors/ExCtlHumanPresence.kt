@@ -1,0 +1,119 @@
+package io.panelassistant.android.sensors
+
+import java.io.File
+import java.io.InputStream
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
+
+/**
+ * Active-low digital human motion/presence reader for `/sys/ex_ctl/human` (Sunworld P76S01 family,
+ * confirmed on 55P and YC-SM08P).
+ *
+ * Raw kernel reads emit `"0\n\u0000"` (motion detected) or `"1\n\u0000"` (clear) with a trailing
+ * NUL byte (`0x00`) that ordinary whitespace trimming leaves behind. Both NUL bytes and ASCII
+ * whitespace are stripped from the ends before matching `"0"` or `"1"`.
+ */
+internal class ExCtlHumanPresenceReader(
+    private val valueFile: File = File(DEFAULT_PATH),
+) {
+    fun isPresent(): Boolean = try {
+        valueFile.isFile && valueFile.canRead() && runCatching { read() }.isSuccess
+    } catch (_: Exception) {
+        false
+    }
+
+    /** Returns `0f` when motion is detected (active-low `"0"`) and `1f` when clear (`"1"`). */
+    fun read(): Float = valueFile.inputStream().use(::parse)
+
+    companion object {
+        const val DEFAULT_PATH = "/sys/ex_ctl/human"
+        const val SOURCE_IDENTITY = "sysfs-ex-ctl-human-v1"
+        private const val MAX_BYTES = 16
+
+        /**
+         * Parses a raw `/sys/ex_ctl/human` payload into presence state (`true` = motion detected
+         * for active-low `"0"`, `false` = clear for `"1"`), stripping leading/trailing NUL (`0x00`)
+         * bytes and ASCII whitespace while rejecting embedded NULs or unexpected payloads.
+         */
+        fun parsePresent(input: InputStream): Boolean {
+            val raw = readBounded(input, MAX_BYTES)
+            val trimmed = raw.trim { it == '\u0000' || it == ' ' || it == '\t' || it == '\n' || it == '\r' }
+            return when (trimmed) {
+                "0" -> true
+                "1" -> false
+                else -> throw IllegalArgumentException("Malformed /sys/ex_ctl/human value")
+            }
+        }
+
+        /** Maps active-low `"0"` (present/near) to `0f` and `"1"` (clear/far) to `1f`. */
+        fun parse(input: InputStream): Float = if (parsePresent(input)) 0f else 1f
+
+        private fun readBounded(input: InputStream, limit: Int): String {
+            val bytes = ByteArray(limit + 1)
+            var count = 0
+            while (count < bytes.size) {
+                val read = input.read(bytes, count, bytes.size - count)
+                if (read < 0) break
+                check(read > 0) { "Empty read" }
+                count += read
+            }
+            require(count <= limit) { "Oversized sysfs value" }
+            return String(bytes, 0, count, Charsets.US_ASCII)
+        }
+    }
+}
+
+/** Polls `/sys/ex_ctl/human` off the sensor handler thread and delivers changes and read faults. */
+internal class ExCtlHumanPresenceClient(
+    private val reader: ExCtlHumanPresenceReader,
+    private val pollIntervalMs: Long = DEFAULT_POLL_INTERVAL_MS,
+    private val onValue: (Float) -> Unit,
+    private val onUnavailable: () -> Unit = {},
+) {
+    @Volatile private var stopped = false
+    private var executor: ScheduledExecutorService? = null
+    private var lastDelivered: Float? = null
+
+    @Synchronized
+    fun start() {
+        if (executor != null) return
+        stopped = false
+        val exec = Executors.newSingleThreadScheduledExecutor { task ->
+            Thread(task, "ha-paneld-ex-ctl-human").apply { isDaemon = true }
+        }
+        executor = exec
+        exec.scheduleWithFixedDelay(::pollOnce, 0L, pollIntervalMs, TimeUnit.MILLISECONDS)
+    }
+
+    @Synchronized
+    fun stop() {
+        stopped = true
+        executor?.shutdownNow()
+        executor = null
+        lastDelivered = null
+    }
+
+    private fun pollOnce() {
+        if (stopped) return
+        val value = runCatching { reader.read() }.getOrNull()
+        if (stopped) return
+        if (value == null) {
+            if (lastDelivered != null) {
+                lastDelivered = null
+                onUnavailable()
+            } else {
+                onUnavailable()
+            }
+            return
+        }
+        if (lastDelivered != value) {
+            lastDelivered = value
+            onValue(value)
+        }
+    }
+
+    companion object {
+        const val DEFAULT_POLL_INTERVAL_MS = 500L
+    }
+}

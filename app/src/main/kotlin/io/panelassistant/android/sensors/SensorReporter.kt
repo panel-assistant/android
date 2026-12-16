@@ -38,6 +38,7 @@ internal data class ProximitySourcePolicy(
 internal enum class ProximityAcquisition {
     VI530X,
     GPIO,
+    EX_CTL_HUMAN,
     ANDROID_KEYS,
     ANDROID_HAL,
     STK_RAW,
@@ -51,11 +52,13 @@ internal fun proximityAcquisition(
     hasStkRaw: Boolean = false,
     hasKeyProximity: Boolean = false,
     proximityDeclared: Boolean? = null,
+    hasExCtlHuman: Boolean = false,
 ): ProximityAcquisition = when {
     proximityDeclared == false -> ProximityAcquisition.ABSENT
     hasKeyProximity -> ProximityAcquisition.ANDROID_KEYS
     hasVi530x -> ProximityAcquisition.VI530X
     proximityGpio != null -> ProximityAcquisition.GPIO
+    hasExCtlHuman -> ProximityAcquisition.EX_CTL_HUMAN
     hasHal && hasStkRaw -> ProximityAcquisition.STK_RAW
     hasHal -> ProximityAcquisition.ANDROID_HAL
     else -> ProximityAcquisition.ABSENT
@@ -67,7 +70,9 @@ internal fun proximitySourcePolicy(
     acquisition: ProximityAcquisition,
     halReportingMode: Int?,
 ): ProximitySourcePolicy = ProximitySourcePolicy(
-    sparseLearning = acquisition == ProximityAcquisition.GPIO || acquisition == ProximityAcquisition.ANDROID_KEYS,
+    sparseLearning = acquisition == ProximityAcquisition.GPIO ||
+        acquisition == ProximityAcquisition.EX_CTL_HUMAN ||
+        acquisition == ProximityAcquisition.ANDROID_KEYS,
     onChangeHalLiveness = acquisition == ProximityAcquisition.ANDROID_HAL &&
         halReportingMode == Sensor.REPORTING_MODE_ON_CHANGE,
     legacySeedEligible = acquisition == ProximityAcquisition.ANDROID_HAL &&
@@ -165,6 +170,7 @@ class SensorReporter internal constructor(
     /** Every profile id a calibration of this same source may have been saved under. */
     private val profileIds: () -> Collection<String> = { RuntimeProfileRegistry.bundledProfileIds(context) },
     private val stkRawReader: StkRawProximityReader = StkRawProximityReader(),
+    private val exCtlHumanReader: ExCtlHumanPresenceReader = ExCtlHumanPresenceReader(),
 ) {
     /** True while the screen is intended off, so a touch is the tap that wakes it. Set by the service. */
     @Volatile var screenDark: () -> Boolean = { false }
@@ -214,6 +220,7 @@ class SensorReporter internal constructor(
         hasStkRaw = stkRawReader.isPresent(),
         hasKeyProximity = profile.proximityKeys != null,
         proximityDeclared = profile.proximityDeclared,
+        hasExCtlHuman = exCtlHumanReader.isPresent(),
     )
     private val proximityPolicy = proximitySourcePolicy(
         proximityAcquisition,
@@ -242,6 +249,7 @@ class SensorReporter internal constructor(
     private var roomClimateRefresh: AsyncRoomClimateSnapshot? = null
     private var roomClimateExecutor: ScheduledExecutorService? = null
     private var gpioClient: GpioProximityClient? = null
+    private var exCtlHumanClient: ExCtlHumanPresenceClient? = null
     private var keyProximitySubscription: AutoCloseable? = null
     private var vi530xClient: Vi530xProximityClient? = null
     private var proximitySampleCount = 0
@@ -727,6 +735,18 @@ class SensorReporter internal constructor(
                     )
                     gpioClient = client
                     client.start()
+                } else if (proximityAcquisition == ProximityAcquisition.EX_CTL_HUMAN) {
+                    val client = ExCtlHumanPresenceClient(
+                        reader = exCtlHumanReader,
+                        onValue = { raw ->
+                            handler.post { if (run.isOpen() && activeRun === run) handleProximity(raw, run) }
+                        },
+                        onUnavailable = {
+                            handler.post { if (run.isOpen() && activeRun === run) deliverUnavailable(run) }
+                        },
+                    )
+                    exCtlHumanClient = client
+                    client.start()
                 }
             }
         ) return
@@ -952,6 +972,7 @@ class SensorReporter internal constructor(
             ProximityAcquisition.STK_RAW -> StkRawProximityReader.SOURCE_IDENTITY
             ProximityAcquisition.VI530X -> "helper-vi530x"
             ProximityAcquisition.GPIO -> "helper-gpio:${checkNotNull(proximityGpio)}"
+            ProximityAcquisition.EX_CTL_HUMAN -> ExCtlHumanPresenceReader.SOURCE_IDENTITY
             ProximityAcquisition.ANDROID_KEYS -> "android-keys:${checkNotNull(profile.proximityKeys)}"
             ProximityAcquisition.ANDROID_HAL -> proximitySensor?.let { sensor ->
                 listOf(
@@ -999,6 +1020,8 @@ class SensorReporter internal constructor(
         humidityActivation = null
         gpioClient?.stop()
         gpioClient = null
+        exCtlHumanClient?.stop()
+        exCtlHumanClient = null
         keyProximitySubscription?.close()
         keyProximitySubscription = null
         vi530xClient?.stop()

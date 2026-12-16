@@ -1,0 +1,114 @@
+schema: 2
+id: community.aqara-magicpad-s1
+version: 0.1.0
+display_name: Unofficial Aqara MagicPad S1
+soc_class: Allwinner R311
+soc:
+  model: Allwinner R311 (sun8iw15p1)
+  cpu_cores:
+    - architecture: Arm Cortex-A7
+      count: 4
+metadata:
+  author: ha-paneld maintainers
+  license: Apache-2.0
+  maturity: draft
+  tested_firmware: []
+  limitations:
+    - >-
+      Cordoned-off owner-provisioned profile: stock Aqara MagicPad S1 (lumi.controller.a4acn1,
+      ZNZK11LM, Android 8.1 / API 27) exposes no user-facing Developer Options or ADB toggle in
+      LumiSettings (persist.sys.usb.config=none, dm-verity enabled) and requires owner-side
+      Allwinner USB-C FEL or bootloader provisioning outside Panel Assistant's zero-jailbreak core
+      scope. Panel Assistant does not offer bootloader unlocking, flashing, recovery or ROM
+      maintenance.
+    - >-
+      Derived from static firmware analysis of aqara-magicpad-s1-4.5.80_0012.0013
+      (Allwinner/lily_perf/lily-perf:8.1.0/OPM1.171019.026); no unit has been maintainer-validated
+      or fleet-qualified.
+    - >-
+      Userspace is 32-bit armeabi-v7a only (abilist64 is empty); 64-bit arm64-v8a APKs cannot
+      install. System WebView is AOSP com.android.webview (API 27, capped at Chromium 138); upgrade
+      to an API-27 armeabi-v7a com.android.webview (<= v138) or use the Built-in Renderer. System
+      CA store includes ISRG Root X1 (6187b673.0) and omits ISRG Root X2 (8794b4e3.0).
+    - >-
+      No onboard or wall-base mains relays exist on MagicPad S1 (lumi.controller.a4acn1), and no
+      camera hardware is fitted.
+    - >-
+      Built-in Silicon Labs EFR32MG21 Zigbee 3.0 NCP is wired to /dev/ttyS2 (115200 8N1, PB2
+      reset, PB3 ISP). The helper's zero-flash EZSP router targets /dev/ttyS5, so Zigbee is not
+      declared in this profile; stop stock ha_master, Z3GatewayHost and zigbee_agent before taking
+      exclusive ownership of /dev/ttyS2.
+    - >-
+      Si1151 TYPE_PROXIMITY reports inverted polarity (> 0 = near, <= 0 = clear), captured in
+      sensors.proximity_calibration.
+    - >-
+      Stock com.lumi.settings is the only Wi-Fi/system settings UI (AOSP Settings.apk is absent)
+      and com.lumi.systemmanager configures Si1151 thresholds and the pwm1 indicator LED; keep both
+      enabled when disabling Aqara launcher and UI packages.
+requires:
+  # provisioning.software.webview ABI/provider/max_major fields require 1.1.0-rc1+.
+  min_core_version: 1.1.0-rc1
+  drivers:
+    - screen.brightness-zero
+    - sensor.android
+    - update.webview
+match:
+  priority: 500
+  fallback: false
+  any:
+    - priority: 970
+      all:
+        - field: device
+          op: equals
+          values:
+            - lily-perf
+        - field: model
+          op: equals
+          values:
+            - quad-core r311 perf
+platform:
+  su_form: none
+  app_can_su: false
+  has_recents: false
+  launcher:
+    vendor_home_packages:
+      - com.aqara.inhome.launcher
+hardware:
+  led:
+    mechanism: none
+    transfer: identity
+  screen_off: brightness-zero
+  has_button_backlight: false
+  camera: false
+sensors:
+  proximity_technology: Infrared
+  proximity_calibration:
+    format_version: 2
+    revision: 1
+    mode: binary
+    clear_raw: 0.0
+    near_raw: 1.0
+    verification: Aqara MagicPad S1 (lumi.controller.a4acn1) Si1151 inverted Android HAL binary proximity (> 0 = near, <= 0 = clear).
+  light_technology: Ambient light
+  cht8305: false
+  room_temp_offset_c: 0.0
+identity:
+  manufacturer: Aqara
+  model: MagicPad S1
+  model_label_strategy: display-name
+input:
+  evdev_buttons: []
+cpu: {}
+display: {}
+provisioning:
+  software:
+    webview:
+      # 32-bit armeabi-v7a Android 8.1 (API 27) only (abilist64 is empty); AOSP com.android.webview capped at Chromium 138.
+      abis:
+        - armeabi-v7a
+      providers:
+        - com.android.webview
+      max_major: 138
+  display: {}
+  packages: []
+  recipes: []

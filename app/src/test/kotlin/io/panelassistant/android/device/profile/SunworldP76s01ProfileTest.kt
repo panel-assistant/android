@@ -59,6 +59,17 @@ class SunworldP76s01ProfileTest {
         )
         assertEquals("sunworld-p76s01", v002.profile.id)
 
+        // 8-inch YC-SM08P RK3576 Android 14 revision shares the P76S01-* prefix.
+        val sm08p = resolve(
+            DeviceFacts(
+                model = "rk3576s_u",
+                device = "rk3576s_u",
+                productVersion = "1.0.0",
+                buildDisplay = "P76S01-A14-SM08P-MIPI-800x1280-20260722-V0.02",
+            ),
+        )
+        assertEquals("sunworld-p76s01", sm08p.profile.id)
+
         // OEM enclosures may override ro.product.model / ro.product.device; build_display still binds it
         // and outranks wf1589t's broad rk3576_u fallback.
         val oemModelOverride = resolve(
