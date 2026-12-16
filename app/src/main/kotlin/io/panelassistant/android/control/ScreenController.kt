@@ -258,10 +258,13 @@ class ScreenController(
     /** While intentionally asleep under an applied route, keep observing that applied off epoch
      *  even if a live package update changed the declared route for future sleeps (e.g. vendor-rpc
      *  falling back to device-admin, or Stargate 2.8.5 -> 2.8.6 updating while vendor-rpc is dark). */
-    private fun observationRoute(): ScreenOff = when {
-        intendedOff && appliedOffRoute?.sleepsAndroid == true -> appliedOffRoute ?: route
-        intendedOff && appliedOffRoute == ScreenOff.VENDOR_RPC -> ScreenOff.VENDOR_RPC
-        else -> route
+    private fun observationRoute(): ScreenOff {
+        val applied = appliedOffRoute
+        return when {
+            intendedOff && applied?.sleepsAndroid == true -> applied
+            intendedOff && applied == ScreenOff.VENDOR_RPC -> ScreenOff.VENDOR_RPC
+            else -> route
+        }
     }
 
     /** Best-effort: is the backlight actually dark? bl_power 4=off/0=on (root/daemon panels); else the
@@ -416,8 +419,18 @@ class ScreenController(
         var helperRefusedOff = false
         if (admissionClosed.get() || synchronized(visibleHolds) { visibleHolds.isNotEmpty() } || (automatic && intendedOff)) return SleepOutcome.REFUSED
         // Live vendor-app updates (e.g. Shelly Stargate 2.8.5 -> 2.8.6 without reboot) can change the
-        // safe screen-off route while the service stays alive; re-evaluate before acting.
-        currentRoute = resolveRoute()
+        // safe screen-off route while the service stays alive; resolve once for this transition so a
+        // concurrent refreshRoute() cannot split refusal/overlay checks from actuation.
+        val transitionRoute = resolveRoute()
+        currentRoute = transitionRoute
+        // If a prior vendor-RPC off epoch is still dark and live policy moved to a different route
+        // (e.g. Stargate 2.8.5 -> 2.8.6), keep the active vendor-RPC owner and its armed wake-tap
+        // generation intact until wake() unwinds the vendor backlight; only the next sleep after wake
+        // switches to the new route.
+        if (intendedOff && appliedOffRoute == ScreenOff.VENDOR_RPC && transitionRoute != ScreenOff.VENDOR_RPC) {
+            if (!automatic) automaticOffGeneration = 0L
+            return SleepOutcome.APPLIED
+        }
         intendedOffGeneration = stateGeneration.incrementAndGet()
         automaticOffGeneration = if (automatic) intendedOffGeneration else 0L
         observedDarkGeneration = 0L
@@ -431,7 +444,7 @@ class ScreenController(
         // credential would stand between that wake and the dashboard.
         val wakeTapGeneration = intendedOffGeneration
         val wakeTapAutomaticEpoch = automaticEpochOrNull()
-        val refusal = when (route) {
+        val refusal = when (transitionRoute) {
             // Android's own sleep is undone by the unprivileged wakelock pulse in wake(), so this
             // route brings its own guarantee and never arms the overlay (see the class KDoc). The one
             // thing that can put a barrier in front of the dashboard on the way back is a configured
@@ -453,19 +466,19 @@ class ScreenController(
                 }
             ) null else "no touch-to-wake"
         }
-        if (refusal != null && route != ScreenOff.VENDOR_RPC) return dimToFloor(refusal)
+        if (refusal != null && transitionRoute != ScreenOff.VENDOR_RPC) return dimToFloor(refusal)
         // Guaranteed locally wakeable: arm the tap, then power the backlight off for real. Every route below
         // that powers the display off freezes the WebView. Brightness zero needs readback first:
         // a panel that clamps a visible minimum must keep its renderer awake.
-        val poweredOff = when (route) {
+        val poweredOff = when (transitionRoute) {
             // Both bl_power routes ask the helper first and use su only when no helper answers at all.
             // A helper that answered and refused is not overridden by su: it degrades to the floor below.
             ScreenOff.DAEMON_BLPOWER, ScreenOff.SU_BLPOWER -> when (daemon.send("SCREEN OFF")) {
                 "OK" -> ScreenOff.DAEMON_BLPOWER to
-                    if (route == ScreenOff.DAEMON_BLPOWER) REASON_DECLARED else REASON_HELPER_BEFORE_SU
+                    if (transitionRoute == ScreenOff.DAEMON_BLPOWER) REASON_DECLARED else REASON_HELPER_BEFORE_SU
                 null -> if (root.run(blPower(false))) {
                     ScreenOff.SU_BLPOWER to
-                        if (route == ScreenOff.SU_BLPOWER) REASON_DECLARED else
+                        if (transitionRoute == ScreenOff.SU_BLPOWER) REASON_DECLARED else
                             "the declared helper daemon route was unavailable; fell back to su bl_power"
                 } else null
                 else -> { helperRefusedOff = true; null }
@@ -515,8 +528,8 @@ class ScreenController(
         // still re-lights the panel. The keyevent route has no overlay by design, and its way back is
         // the wakelock pulse, which nobody standing at the panel can trigger — so it must not reach a
         // dark it cannot let a person out of, and degrades to the visible floor instead.
-        if (route == ScreenOff.KEYEVENT) return dimToFloor("an unconfirmed keyevent sleep")
-        if (route.sleepsAndroid || route == ScreenOff.VENDOR_RPC) {
+        if (transitionRoute == ScreenOff.KEYEVENT) return dimToFloor("an unconfirmed keyevent sleep")
+        if (transitionRoute.sleepsAndroid || transitionRoute == ScreenOff.VENDOR_RPC) {
             return dimToFloor(androidSleepRefusal ?: "an unconfirmed Android sleep")
         }
         // No daemon, no su — dim to 0 (only a dim on panels that clamp a minimum). Uses the raw setter
@@ -528,7 +541,7 @@ class ScreenController(
         brightnessZeroOff = true
         recordSelection(
             ScreenOff.BRIGHTNESS_ZERO,
-            if (route == ScreenOff.BRIGHTNESS_ZERO) {
+            if (transitionRoute == ScreenOff.BRIGHTNESS_ZERO) {
                 REASON_BRIGHTNESS_ZERO_NEVER_PROBES
             } else {
                 if (helperRefusedOff) {

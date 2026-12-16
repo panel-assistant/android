@@ -338,6 +338,109 @@ class ShellyStargateDecouplingTest {
         assertEquals(rpcCallsBeforeNextSleep, vendor.calls.size)
     }
 
+    @Test fun secondExplicitOffAfterOtaPreservesActiveVendorRpcOwnerAndTapWake() {
+        val x2i = BundledProfileFixtures.profile("shelly-wall-display-x2i")
+        var installedVersion: String? = "2.8.5-b566114e7"
+        val power = FakeScreenPower(interactive = true)
+        val wakeTap = FakeWakeTap()
+        val vendor = FakeVendorScreen(readable = true, answers = true)
+        val a11y = FakeLockAccessibility(power)
+        val resolveRoute = { effectiveScreenOffRoute(x2i, installedVersion) }
+        val screen = ScreenController(
+            backlight = FakeBacklight(level = 128),
+            power = power,
+            root = FakeRootShell(runResult = false),
+            daemon = FakeDaemon(),
+            wakeTap = wakeTap,
+            route = resolveRoute(),
+            nap = {},
+            vendor = vendor,
+            accessibility = a11y,
+            resolveRoute = resolveRoute,
+        )
+
+        // Panel goes dark via vendor-rpc under 2.8.5.
+        assertEquals(SleepOutcome.APPLIED, screen.sleep())
+        assertEquals(ScreenOff.VENDOR_RPC, screen.routeSelection().selected)
+        assertTrue(wakeTap.armed)
+        assertEquals(false, vendor.lit())
+
+        // Live OTA replaces Stargate 2.8.5 -> 2.8.6 while the vendor-rpc off is still dark.
+        installedVersion = "2.8.6-a461cb29b"
+
+        // A second explicit OFF must NOT overwrite the active vendor-rpc owner or invalidate its tap generation.
+        assertEquals(SleepOutcome.APPLIED, screen.sleep())
+        assertEquals("second OFF must not switch to accessibility-lock while vendor-rpc is still dark", 0, a11y.lockCalls)
+        assertEquals(ScreenOff.ACCESSIBILITY_LOCK, screen.routeSelection().declared)
+        assertTrue(wakeTap.armed)
+        assertEquals(true, screen.observedDark())
+        assertEquals(false, screen.observedLit())
+
+        // Tapping the armed overlay must still match the original generation and relight the vendor node.
+        wakeTap.fireTap()
+        assertFalse("original tap generation must still wake the panel", screen.isIntendedOff())
+        assertFalse(wakeTap.armed)
+        assertEquals("vendor backlight node must be relit on wake", true, vendor.lit())
+
+        // Repeat with explicit wake() after a second explicit OFF post-OTA.
+        installedVersion = "2.8.5-b566114e7"
+        assertEquals(SleepOutcome.APPLIED, screen.sleep())
+        assertEquals(false, vendor.lit())
+        installedVersion = "2.8.6-a461cb29b"
+        assertEquals(SleepOutcome.APPLIED, screen.sleep())
+        assertEquals(0, a11y.lockCalls)
+        assertTrue(screen.wake())
+        assertEquals("explicit wake must relight the vendor backlight node, not only pulse Android", true, vendor.lit())
+        assertFalse(wakeTap.armed)
+
+        // Once unwound, the NEXT sleep switches cleanly to accessibility-lock.
+        assertEquals(SleepOutcome.APPLIED, screen.sleep())
+        assertEquals(1, a11y.lockCalls)
+        assertEquals(ScreenOff.ACCESSIBILITY_LOCK, screen.routeSelection().selected)
+    }
+
+    @Test fun concurrentRefreshRouteDuringSleepUsesSingleSnapshotRoute() {
+        val x2i = BundledProfileFixtures.profile("shelly-wall-display-x2i")
+        var installedVersion: String? = "2.8.5-b566114e7"
+        val power = FakeScreenPower(interactive = true)
+        val vendor = FakeVendorScreen(readable = true, answers = true)
+        val a11y = FakeLockAccessibility(power)
+        lateinit var screen: ScreenController
+        val wakeTap = object : io.panelassistant.android.platform.WakeTap {
+            var armed = false
+            override fun canArm() = true
+            override fun arm(onTap: () -> Unit): Boolean {
+                armed = true
+                // Flip to 2.8.6 mid-transition right after refusal/overlay arming, before actuation.
+                installedVersion = "2.8.6-a461cb29b"
+                screen.refreshRoute()
+                return true
+            }
+            override fun disarm() { armed = false }
+        }
+        val resolveRoute = { effectiveScreenOffRoute(x2i, installedVersion) }
+        screen = ScreenController(
+            backlight = FakeBacklight(level = 128),
+            power = power,
+            root = FakeRootShell(runResult = false),
+            daemon = FakeDaemon(),
+            wakeTap = wakeTap,
+            route = resolveRoute(),
+            nap = {},
+            vendor = vendor,
+            accessibility = a11y,
+            resolveRoute = resolveRoute,
+        )
+
+        // Transition resolved VENDOR_RPC at entry and armed wakeTap; mid-transition refreshRoute()
+        // must not split actuation onto ACCESSIBILITY_LOCK while leaving wakeTap armed.
+        assertEquals(SleepOutcome.APPLIED, screen.sleep())
+        assertEquals(ScreenOff.VENDOR_RPC, screen.routeSelection().selected)
+        assertEquals(0, a11y.lockCalls)
+        assertEquals(listOf(false), vendor.calls)
+        assertTrue(wakeTap.armed)
+    }
+
     @Test fun refreshRouteDoesNotBlockWhileSleepHoldsMonitor() {
         val x2i = BundledProfileFixtures.profile("shelly-wall-display-x2i")
         val installedVersion = java.util.concurrent.atomic.AtomicReference<String?>("2.8.5-b566114e7")
