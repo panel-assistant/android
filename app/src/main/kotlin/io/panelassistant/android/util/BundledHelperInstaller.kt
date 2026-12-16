@@ -626,9 +626,8 @@ internal fun bundledLegacyTakeoverRecordCleanupCommand(
         root=$filesystemRoot
         lock=${'$'}root/dev/.hapaneld-helper-transaction.lock
         ${helperTransactionLockAcquireShell()}
-        cleanup_record_lock() { rm -rf "${'$'}lock"; }
-        trap cleanup_record_lock 0
-        trap 'cleanup_record_lock; trap - 0; exit 74' 1 2 3 15
+        trap release_helper_lock 0
+        trap 'exit 74' 1 2 3 15
         record=${'$'}root/data/local/.hapaneld-helper.legacy-takeover
         if [ ! -e "${'$'}record" ] && [ ! -L "${'$'}record" ]; then
           [ $expectedRecordBytes -eq 0 ] || exit 1
@@ -793,9 +792,8 @@ internal fun bundledHelperStageCommand(
         record=${dollar}data_local/.hapaneld-helper.legacy-takeover
         upload=${dollar}data_local/.hapaneld-helper.app-stage-$expectedSha256
         ${helperTransactionLockAcquireShell()}
-        cleanup_stage_lock() { rm -f "${dollar}upload"; rm -rf "${dollar}lock"; }
-        trap cleanup_stage_lock 0
-        trap 'cleanup_stage_lock; trap - 0; exit 74' 1 2 3 15
+        trap 'rm -f "${dollar}upload"; release_helper_lock' 0
+        trap 'exit 74' 1 2 3 15
         [ -d "${dollar}data_local" ] && [ ! -L "${dollar}data_local" ] || exit 1
         $installerJournalsRetired
         other_authority_absent() {
@@ -1327,17 +1325,14 @@ internal fun bundledLegacyHelperTakeoverCommand(
         data_local=${dollar}root/data/local
         lock=${dollar}root/dev/.hapaneld-helper-transaction.lock
         ${helperTransactionLockAcquireShell()}
-        cleanup_helper_lock() { rm -rf "${dollar}lock"; }
         boot_service_stopped=0
         authority_written=0
         on_takeover_signal() {
           trap - 1 2 3 15
           if [ "${dollar}authority_written" = 1 ]; then rollback_candidate >/dev/null 2>&1 || true; fi
-          cleanup_helper_lock
-          trap - 0
           exit 74
         }
-        trap cleanup_helper_lock 0
+        trap release_helper_lock 0
         trap on_takeover_signal 1 2 3 15
 
         [ -d "${dollar}data_local" ] && [ ! -L "${dollar}data_local" ] || exit 1
@@ -1486,17 +1481,38 @@ internal const val HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS = LEGACY_TAKEOVER_T
  * kernel drops that flock with its holder. The marker is opened for append and never through a link, so a
  * refused reclaim leaves any entry at that name unchanged. Whole seconds: only an age above the bound is certainly past it.
  */
+internal fun helperTransactionLockReleaseShell(): String {
+    val d = '$'
+    return """
+        regular_marker() {
+          [ ! -L "${d}lock.reclaim" ] && { [ ! -e "${d}lock.reclaim" ] || [ -f "${d}lock.reclaim" ]; }
+        }
+        # The release child can outlive the recorded shell. Keep its removal under the reclaim flock.
+        release_helper_lock() {
+          regular_marker || return 1
+          (
+            flock -x 9 || exit 1
+            [ "${d}(cat "${d}lock/pid" 2>/dev/null)" = "${d}${d}" ] || exit 1
+            rm -f "${d}lock/pid" && rmdir "${d}lock"
+          ) 9>>"${d}lock.reclaim"
+        }
+    """.trimIndent()
+}
+
 internal fun helperTransactionLockAcquireShell(reclaimDeadHolder: Boolean = true): String {
     val d = '$'
     val numericHolder = if (reclaimDeadHolder) "[ ! -d \"/proc/${d}holder\" ] || exit 75" else "exit 75"
     return """
+        ${helperTransactionLockReleaseShell().replace("\n", "\n        ")}
+        regular_marker && command -v flock >/dev/null 2>&1 && { ( : ) 9>>"${d}lock.reclaim"; } 2>/dev/null || exit 75
         if mkdir "${d}lock" 2>/dev/null; then
           echo ${d}${d} > "${d}lock/pid" || { rm -rf "${d}lock"; exit 75; }
         else
-          if [ -L "${d}lock.reclaim" ] || { [ -e "${d}lock.reclaim" ] && [ ! -f "${d}lock.reclaim" ]; }; then exit 75; fi
           (
             flock -n -x 9 || exit 75
             [ -d "${d}lock" ] && [ ! -L "${d}lock" ] || exit 75
+            # A normal release and fresh mkdir can race a reclaim. Pin this directory until removal.
+            cd "${d}lock" || exit 75
             for entry in "${d}lock"/* "${d}lock"/.[!.]* "${d}lock"/..?*; do
               [ "${d}entry" = "${d}lock/pid" ] && continue
               if [ -e "${d}entry" ] || [ -L "${d}entry" ]; then exit 75; fi
@@ -1516,6 +1532,7 @@ internal fun helperTransactionLockAcquireShell(reclaimDeadHolder: Boolean = true
                 ;;
               *) $numericHolder ;;
             esac
+            [ . -ef "${d}lock" ] || exit 75
             rm -rf "${d}lock" 2>/dev/null || exit 75
             mkdir "${d}lock" 2>/dev/null || exit 75
             echo ${d}${d} > "${d}lock/pid" || { rm -rf "${d}lock"; exit 75; }

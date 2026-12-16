@@ -15,6 +15,7 @@ import io.panelassistant.android.util.BundledHelperShellFixtures.withCustodyFile
 import io.panelassistant.android.util.BundledHelperShellFixtures.writeExecutable
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -328,6 +329,57 @@ class BundledHelperSystemCustodyMigrationTest {
             assertEquals(1, runCommand(systemCustodyMigrationRecordReadCommand(fixture.root.absolutePath)).exitCode)
             assertTrue(tmp.isFile)
             assertEquals(SystemCustodyLayout.Refused("custody_record_present", emptyList()), probe(fixture).withoutInventory())
+        }
+    }
+
+    @Test fun `killing the outer owner stops temporary record cleanup before deletion`() {
+        val record = ".hapaneld-helper.custody-migration"
+        withCustodyFiles { fixture ->
+            val tmp = File(fixture.dataLocal, "$record.tmp").apply { writeText("partial") }.also { setMode(it, 600) }
+            val lock = File(fixture.root, "dev/.hapaneld-helper-transaction.lock").also { it.parentFile?.mkdirs() }
+            val bin = File(fixture.root, "custody-bin").apply { mkdir() }
+            val waiting = File(fixture.root, "stat-waiting")
+            val go = File(fixture.root, "stat-go")
+            val done = File(fixture.root, "stat-done")
+            writeExecutable(File(bin, "stat"), """
+                #!/bin/sh
+                for arg; do
+                  if [ "${'$'}arg" = "${tmp.absolutePath}" ]; then
+                    : > '${waiting.absolutePath}'
+                    while [ ! -e '${go.absolutePath}' ]; do sleep 0.02; done
+                  fi
+                done
+                /usr/bin/stat "${'$'}@"
+                : > '${done.absolutePath}'
+            """.trimIndent() + "\n")
+            val command = systemCustodyMigrationRecordReadCommand(fixture.root.absolutePath)
+            val owner = ProcessBuilder("bash", "-c", command).apply {
+                environment()["PATH"] = "${bin.absolutePath}:${System.getenv("PATH")}"
+            }.start()
+            fun await(file: File) {
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15)
+                while (!file.exists() && System.nanoTime() < deadline) Thread.sleep(20)
+                assertTrue(file.name, file.exists())
+            }
+            try {
+                await(waiting)
+                val recordedPid = lock.resolve("pid").readText().trim()
+                assertTrue(recordedPid.isNotEmpty() && recordedPid.all(Char::isDigit))
+                assertTrue(File("/proc/$recordedPid").isDirectory)
+                owner.destroyForcibly().waitFor()
+                assertFalse(File("/proc/$recordedPid").isDirectory)
+            } finally {
+                go.createNewFile()
+                owner.destroyForcibly().waitFor()
+                if (waiting.exists()) await(done)
+            }
+            // Wait briefly for any surviving subshell to run rm if cleanup had been forked out of the owner.
+            Thread.sleep(250)
+            assertTrue("outer owner death must stop cleanup before deleting temporary", tmp.isFile)
+            assertTrue("dead owner lock remains recoverable by the next start", lock.isDirectory)
+            assertEquals(1, runCommand(command).exitCode)
+            assertFalse(tmp.exists())
+            assertFalse(lock.exists())
         }
     }
 

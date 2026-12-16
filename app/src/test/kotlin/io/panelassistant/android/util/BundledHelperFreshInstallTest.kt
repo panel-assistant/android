@@ -576,6 +576,134 @@ class BundledHelperFreshInstallTest {
         }
     }
 
+    @Test fun `a retry cannot reclaim a new owner after the previous owner exits`() {
+        withFreshFiles { fixture ->
+            val lock = File(fixture.root, "dev/.hapaneld-helper-transaction.lock")
+            val read = File(fixture.root, "owner-read")
+            val acquire = "lock='${lock.absolutePath}'\n" + helperTransactionLockAcquireShell()
+            val resume = File(fixture.root, "resume")
+            // Pause the retry after reading the first owner until the next owner has acquired the lock.
+            val pause = """
+                cat() {
+                  command cat "${'$'}@" || return 1
+                  : > '${read.absolutePath}'
+                  while [ ! -e '${resume.absolutePath}' ]; do sleep 0.02; done
+                }
+            """.trimIndent()
+            val command = bundledFreshHelperInstallCommand(
+                sha256(fixture.stage), stagedBuild, filesystemRoot = fixture.root.absolutePath, polls = 1,
+            )
+            val first = ProcessBuilder("bash", "-c", acquire + """
+
+                while [ ! -e '${read.absolutePath}' ]; do sleep 0.02; done
+                rm -rf "${'$'}lock"
+            """).start()
+            try {
+                val pid = lock.resolve("pid")
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+                while (pid.length() == 0L && System.nanoTime() < deadline) Thread.sleep(20)
+                assertTrue(pid.length() > 0L)
+                val retry = ProcessBuilder("bash", "-c", pause + "\n" + command).start()
+                try {
+                    assertTrue(first.waitFor(10, TimeUnit.SECONDS))
+                    assertEquals(0, first.exitValue())
+                    // The fast path takes a free lock while the retry still holds the reclaim flock.
+                    val successor = ProcessBuilder("bash", "-c", acquire +
+                        "\necho \$\$ > '${resume.absolutePath}'\nread -r done").start()
+                    try {
+                        assertTrue(retry.waitFor(15, TimeUnit.SECONDS))
+                        assertEquals(75, retry.exitValue())
+                        assertEquals(resume.readText(), pid.readText())
+                        assertFalse(fixture.live.exists())
+                    } finally {
+                        successor.outputStream.close()
+                        successor.destroyForcibly().waitFor()
+                    }
+                } finally {
+                    resume.createNewFile()
+                    retry.destroyForcibly().waitFor()
+                }
+            } finally {
+                first.destroyForcibly().waitFor()
+            }
+        }
+    }
+
+    @Test fun `a release still running after installer exit keeps the retry out`() {
+        withFreshFiles { fixture ->
+            val lock = File(fixture.root, "dev/.hapaneld-helper-transaction.lock")
+            val bin = File(fixture.root, "release-bin").apply { mkdir() }
+            val waiting = File(fixture.root, "releasing")
+            val go = File(fixture.root, "finish")
+            val done = File(fixture.root, "released")
+            // Pause the release child, then let its parent die before the child removes anything.
+            writeExecutable(File(bin, "rm"), """
+                #!/bin/sh
+                for path; do
+                  if [ "${'$'}path" = "${lock.absolutePath}" ] || [ "${'$'}path" = "${lock.absolutePath}/pid" ]; then
+                    : > '${waiting.absolutePath}'
+                    while [ ! -e '${go.absolutePath}' ]; do sleep 0.02; done
+                  fi
+                done
+                /bin/rm "${'$'}@" && : > '${done.absolutePath}'
+            """.trimIndent() + "\n")
+            val command = bundledFreshHelperInstallCommand(
+                sha256(fixture.stage), stagedBuild, fixture.root.absolutePath, polls = 1,
+            )
+            val owner = ProcessBuilder("bash", "-c", command).apply {
+                environment()["PATH"] = "${bin.absolutePath}:${System.getenv("PATH")}"
+            }.start()
+            fun await(file: File) {
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15)
+                while (!file.exists() && System.nanoTime() < deadline) Thread.sleep(20)
+                assertTrue(file.name, file.exists())
+            }
+            try {
+                await(waiting)
+                owner.destroyForcibly().waitFor()
+                val pid = lock.resolve("pid").readText()
+                assertEquals(75, runTakeoverCommand(command))
+                assertEquals(pid, lock.resolve("pid").readText())
+            } finally {
+                go.createNewFile()
+                owner.destroyForcibly().waitFor()
+                if (waiting.exists()) await(done)
+            }
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+            while (lock.exists() && System.nanoTime() < deadline) Thread.sleep(20)
+            assertFalse(lock.exists())
+            assertEquals(0, runTakeoverCommand(command))
+        }
+    }
+
+    @Test fun `a malformed reclaim marker refuses acquisition without stranding a lock`() {
+        for (form in listOf("symlink", "directory")) {
+            withFreshFiles { fixture ->
+                val lock = File(fixture.root, "dev/.hapaneld-helper-transaction.lock")
+                val marker = File(fixture.root, "dev/.hapaneld-helper-transaction.lock.reclaim")
+                val target = File(fixture.root, "reclaim-target").apply { writeText("keep") }
+                if (form == "symlink") Files.createSymbolicLink(marker.toPath(), target.toPath()) else marker.mkdir()
+                val command = bundledFreshHelperInstallCommand(
+                    sha256(fixture.stage), stagedBuild, fixture.root.absolutePath, polls = 1,
+                )
+                assertEquals(form, 75, runTakeoverCommand(command))
+                assertFalse(form, lock.exists())
+                assertEquals(form, "keep", target.readText())
+                assertTrue(form, if (form == "symlink") Files.isSymbolicLink(marker.toPath()) else marker.isDirectory)
+            }
+        }
+        // A regular marker that cannot be opened on fd 9 must also fail closed before acquiring the lock.
+        withFreshFiles { fixture ->
+            val lock = File(fixture.root, "dev/.hapaneld-helper-transaction.lock")
+            File(fixture.root, "dev/.hapaneld-helper-transaction.lock.reclaim").writeText("")
+            val command = bundledFreshHelperInstallCommand(
+                sha256(fixture.stage), stagedBuild, fixture.root.absolutePath, polls = 1,
+            )
+            assertEquals(75, runTakeoverCommand("ulimit -n 9\n$command"))
+            assertFalse(lock.exists())
+        }
+    }
+
     @Test fun `two reclaims of one abandoned lock never both own it`() {
         withFreshFiles { fixture ->
             val lock = File(fixture.root, "dev/.hapaneld-helper-transaction.lock").apply { mkdirs() }
