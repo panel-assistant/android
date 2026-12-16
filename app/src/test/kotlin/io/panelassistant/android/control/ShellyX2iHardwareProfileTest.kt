@@ -198,7 +198,7 @@ class ShellyX2iHardwareProfileTest {
         assertEquals(ScreenOff.BRIGHTNESS_ZERO, dimFallback.routeSelection().selected)
     }
 
-    @Test fun vendorRpcFallsBackToAccessibilityLockWhenTimeoutBlockedAndNoDeviceAdmin() {
+    @Test fun vendorRpcKeepsAccessibilityLockOptInWhenTimeoutBlockedAndNoDeviceAdmin() {
         val power = FakeScreenPower(interactive = true).apply {
             canWrite = true
             canWriteSecure = false
@@ -217,10 +217,10 @@ class ShellyX2iHardwareProfileTest {
             accessibility = a11y,
         )
 
-        assertEquals(SleepOutcome.APPLIED, sc.sleep())
-        assertEquals(1, a11y.lockCalls)
-        assertEquals(ScreenOff.ACCESSIBILITY_LOCK, sc.routeSelection().selected)
-        assertTrue(sc.routeSelection().reason, sc.routeSelection().reason.contains("accessibility screen lock"))
+        assertEquals(SleepOutcome.REFUSED, sc.sleep())
+        assertEquals(0, a11y.lockCalls)
+        assertEquals(ScreenOff.BRIGHTNESS_ZERO, sc.routeSelection().selected)
+        assertTrue(sc.routeSelection().reason, sc.routeSelection().reason.contains("never-blank floor"))
     }
 
     @Test fun accessibilityLockApiBoundAndDiagnosticsCapabilityReportAccurately() {

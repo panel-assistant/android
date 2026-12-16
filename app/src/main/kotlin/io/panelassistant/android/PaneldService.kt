@@ -501,6 +501,10 @@ class PaneldService : Service() {
     private val receivers = ServiceReceivers(
         this, teardownBoundary, voiceAudio.microphoneMute,
         { controls.vendorServiceStarter }, { displayPower.screen }, { core }, { webViewRebindRestart },
+        onPackageChanged = { pkg ->
+            displayPower.refreshScreenOffRoute(pkg)
+            controls.vendorServiceStarter?.recheckPolicy()
+        },
     )
     private val restartAfterInternalBoundary = AtomicBoolean(false)
     private var upgradeShutdownClaim: UpgradeShutdownClaim? = null

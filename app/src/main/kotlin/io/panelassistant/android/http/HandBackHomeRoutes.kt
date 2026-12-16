@@ -158,6 +158,11 @@ internal fun Route.handBackHomeRoutes(dependencies: HandBackHomeRouteDependencie
  * from the active profile here rather than accepted from a caller: a panel may only hand back the vendor
  * apps its own hardware profile names.
  */
+internal fun vendorBrightnessRestorePort(profile: io.panelassistant.android.device.DeviceProfile?): Int? =
+    profile?.vendorService?.port
+        ?: profile?.takeIf { io.panelassistant.android.platform.SHELLY_STARGATE_PACKAGE in it.vendorHomePackages }
+            ?.let { io.panelassistant.android.platform.SHELLY_STARGATE_RPC_PORT }
+
 internal fun handBackHomeDependencies(
     config: Config,
     tameController: () -> TameActuators,
@@ -165,6 +170,7 @@ internal fun handBackHomeDependencies(
     setHome: (String) -> Boolean,
     ownPackage: () -> String,
     authorize: suspend (OpCall, SensitiveOperation, String, String) -> Boolean,
+    restorePort: (io.panelassistant.android.device.DeviceProfile?) -> Int? = ::vendorBrightnessRestorePort,
 ): HandBackHomeRouteDependencies =
     HandBackHomeRouteDependencies(
         profileKnownPackages = profileKnownPackages,
@@ -179,8 +185,8 @@ internal fun handBackHomeDependencies(
         },
         restoreVendorBrightness = {
             synchronized(io.panelassistant.android.platform.LocalRpcVendorScreen.CUSTODY_LOCK) {
-                config.profile?.vendorService?.let {
-                    io.panelassistant.android.platform.LocalRpcVendorScreen(it.port, config.vendorBrightnessCustody())
+                restorePort(config.profile)?.let { port ->
+                    io.panelassistant.android.platform.LocalRpcVendorScreen(port, config.vendorBrightnessCustody())
                         .restoreBrightness()
                 } ?: config.vendorBrightnessCustody().let { custody ->
                     val state = custody.read()

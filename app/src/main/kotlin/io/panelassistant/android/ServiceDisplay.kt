@@ -196,16 +196,26 @@ internal class ServiceDisplay(
                 null
             },
         )
+        val resolveRoute = {
+            effectiveScreenOffRoute(
+                profile(),
+                io.panelassistant.android.platform.installedPackageVersionName(
+                    service,
+                    io.panelassistant.android.platform.SHELLY_STARGATE_PACKAGE,
+                ),
+            )
+        }
         vendorScreen = profile().vendorService?.let { io.panelassistant.android.platform.LocalRpcVendorScreen(it.port, config().vendorBrightnessCustody()) }
             ?: io.panelassistant.android.platform.NoVendorScreen
         screen = ScreenController(
             brightness,
             AndroidScreenPower(service),
             wakeTap = OverlayWakeTap(service),
-            route = profile().screenOff,
+            route = resolveRoute(),
             displacedTimeout = io.panelassistant.android.control.ConfigDisplacedScreenTimeout(config()),
             vendor = vendorScreen,
             onDisplacedTimeoutRestored = { brightness.settlePortalStandbyAfterWake(config()) },
+            resolveRoute = resolveRoute,
         )
         autoBright = AutoBrightnessController(
             service, brightness, config(), screen::actuateBrightnessIfOn,
@@ -625,7 +635,30 @@ internal class ServiceDisplay(
         return completion
     }
 
+    /** Re-evaluate the screen-off route when a vendor package is installed or replaced live. */
+    fun refreshScreenOffRoute(packageName: String?) {
+        if (!::screen.isInitialized) return
+        if (packageName == null || packageName == io.panelassistant.android.platform.SHELLY_STARGATE_PACKAGE) {
+            screen.refreshRoute()
+        }
+    }
+
     private companion object {
         const val TAG = PaneldService.TAG
     }
 }
+
+/**
+ * On Shelly firmware 2.8.6+, switches Stargate `vendor-rpc` profiles (bundled, pinned, or imported)
+ * to native `accessibility-lock` (`GLOBAL_ACTION_LOCK_SCREEN`) so screen-off never relies on
+ * launching Stargate `MainActivity`. On <= 2.8.5, keeps the profile's declared route.
+ */
+internal fun effectiveScreenOffRoute(
+    profile: io.panelassistant.android.device.DeviceProfile,
+    stargateVersionName: String?,
+): io.panelassistant.android.device.ScreenOff =
+    if (profile.screenOff == io.panelassistant.android.device.ScreenOff.VENDOR_RPC &&
+        profile.vendorService?.packageName == io.panelassistant.android.platform.SHELLY_STARGATE_PACKAGE &&
+        io.panelassistant.android.platform.stargateHasHomeLockdown(stargateVersionName)
+    ) io.panelassistant.android.device.ScreenOff.ACCESSIBILITY_LOCK
+    else profile.screenOff
