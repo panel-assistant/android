@@ -185,20 +185,29 @@ internal class ProximityCalibrationRuntime(
         expireOwner(now)
         if (!raw.isFinite()) sourceProven = false
         else if (calibrationLive) sourceProven = true
-        view = engine.observe(raw, now, live, calibrationLive)
         if (calibrationLive && raw.isFinite()) {
             // Upgrade direct/demoted ANDROID_BINARY to ANDROID_SCALAR only when the current reading
-            // itself is genuinely non-binary (never merely because an earlier STK tier was ranged).
+            // itself is genuinely non-binary (never merely because an earlier STK tier was ranged),
+            // and drop any profile-supplied binary baseline BEFORE engine.observe so scalar HAL
+            // streams (e.g. Sonoff Gen 2 ranged TYPE_PROXIMITY) are never rejected as a binary fault.
             val isNonBinaryHalSample = raw != 0f && raw != 1f && (halMaximumRange <= 0f || raw != halMaximumRange)
             if (acquisitionTier == ProximityAcquisitionTier.ANDROID_BINARY && isNonBinaryHalSample) {
                 switchScalarProcessor(ProximityAcquisitionTier.ANDROID_SCALAR, sensorAddress, scalarHealth, now)
             }
-            if (acquisitionTier.isScalar) {
-                scalarProcessor.setSuspended(view.active)
-                val diag = scalarProcessor.observe(raw, now)
-                lastScalarDiag = diag
-                if (diag.needsPersist) persistScalarState(now)
+            if (raw != 0f && raw != 1f && wizard == null && baseline?.mode == ProximityCalibrationEngine.Mode.BINARY) {
+                baseline = null
+                val nextEffective = effective(appliedMode)
+                adopted = nextEffective
+                view = engine.reset(nextEffective, now)
+                reportGate.reset()
             }
+        }
+        view = engine.observe(raw, now, live, calibrationLive)
+        if (calibrationLive && raw.isFinite() && acquisitionTier.isScalar) {
+            scalarProcessor.setSuspended(view.active)
+            val diag = scalarProcessor.observe(raw, now)
+            lastScalarDiag = diag
+            if (diag.needsPersist) persistScalarState(now)
         }
         if (calibrationLive && raw.isFinite() && !view.active && engine.observedRanged() && learner.observe(raw, now)) learned(now)
         applyMode(now)
@@ -811,10 +820,10 @@ internal class ProximityCalibrationRuntime(
             modelKey = fingerprint
             touchKey = touchKey(profileIdForKey, nextSourceIdentity)
             touchStateKey = touchKey
-            baseline = if (newTier == ProximityAcquisitionTier.ANDROID_BINARY || newTier == ProximityAcquisitionTier.ANDROID_SCALAR) {
-                admittedHalProfileBaseline
-            } else {
-                null
+            baseline = when (newTier) {
+                ProximityAcquisitionTier.ANDROID_BINARY -> admittedHalProfileBaseline
+                ProximityAcquisitionTier.ANDROID_SCALAR -> admittedHalProfileBaseline?.takeIf { it.mode == ProximityCalibrationEngine.Mode.RANGED }
+                else -> null
             }
             userOverride = false
             readFailed = false
@@ -822,6 +831,12 @@ internal class ProximityCalibrationRuntime(
             wizard = null
             val nextStored = readCalibration()
             learner = newLearner(nextStored, appliedMode).also(::restoreTouchState)
+            val nextEffective = effective(appliedMode)
+            adopted = nextEffective
+            view = engine.reset(nextEffective, now)
+            reportGate.reset()
+        } else if (wizard == null && baseline?.mode == ProximityCalibrationEngine.Mode.BINARY) {
+            baseline = null
             val nextEffective = effective(appliedMode)
             adopted = nextEffective
             view = engine.reset(nextEffective, now)
