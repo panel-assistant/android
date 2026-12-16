@@ -201,22 +201,13 @@ class LocalRpcVendorScreen(
 
     /**
      * Unconditional `Ui.SetConfig` backlight write for when `Ui.Screen.Set(on=true)` was a no-op.
-     * Deliberately never acquires [CUSTODY_LOCK] or mutates custody, because [ScreenController.wake]
-     * calls this while holding its own monitor whereas [holdBrightness] takes [CUSTODY_LOCK] before
-     * synchronized [ScreenController] callbacks. Reads the current custody snapshot only to avoid
-     * overriding a fenced/restored `auto` or `auto_dim` preference.
+     * Deliberately writes only `brightness.level` — never `auto` or `auto_dim` — and never acquires
+     * [CUSTODY_LOCK], so it can neither deadlock with [holdBrightness] nor overwrite a preference
+     * restored concurrently by [restoreBrightness].
      */
     override fun relight(level: Int): Boolean {
         val percent = ((level.coerceIn(1, 255) * 100 + 127) / 255).coerceIn(1, 100)
-        val state = custody.read()
-        val autoDimState = custody.readAutoDim()
-        val fenced = isFenced(state) || isFenced(autoDimState)
-        val includeAutoOff = !fenced && state in ACTIVE_BRIGHTNESS_STATES
-        val includeAutoDimOff = !fenced && autoDimState in ACTIVE_AUTO_DIM_STATES
-        val brightness = if (includeAutoOff) """{"auto":false,"level":$percent}""" else """{"level":$percent}"""
-        val payload = if (includeAutoDimOff) """{"brightness":$brightness,"auto_dim":{"enable":false}}"""
-        else """{"brightness":$brightness}"""
-        return call("Ui.SetConfig?config=" + URLEncoder.encode(payload, "UTF-8"))
+        return call("Ui.SetConfig?config=" + URLEncoder.encode("""{"brightness":{"level":$percent}}""", "UTF-8"))
     }
 
     override fun reachable(): Boolean = runCatching {
@@ -278,7 +269,5 @@ class LocalRpcVendorScreen(
         const val BACKLIGHT_CLASS = "/sys/class/backlight"
         const val TIMEOUT_MS = 2_000
         const val REACHABLE_TIMEOUT_MS = 500
-        private val ACTIVE_BRIGHTNESS_STATES = setOf("unknown", "active:true", "active:false")
-        private val ACTIVE_AUTO_DIM_STATES = setOf("active:true", "active:false")
     }
 }
