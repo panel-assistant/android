@@ -155,10 +155,7 @@ class ProximityNspanel86SetupTest {
             assertFalse("$drifted", panel.advance(300).deliberateGesture)
         }
         assertTrue(panel.runtime.isWaveReady())
-        panel.advance(800, HAND)
-        panel.advance(250, HAND)
-        assertFalse(panel.sample(CLEAR).deliberateGesture)
-        assertTrue("a hand wakes the panel after the 400 ms inbound-touch guard", panel.advance(400).deliberateGesture)
+        assertTrue("a hand wakes the panel immediately on approach", panel.advance(800, HAND).deliberateGesture)
         panel.runtime.close()
     }
 

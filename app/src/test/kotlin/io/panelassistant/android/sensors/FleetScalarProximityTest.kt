@@ -451,6 +451,7 @@ class FleetScalarProximityTest {
             touchStore = touchStore,
             acquisitionTier = ProximityAcquisitionTier.SYSFS_ST_PSENSOR,
             sensorAddress = "0x46",
+            waveIsScreenWake = { false },
         )
 
         // Feed empty baseline + 10 touches through the real runtime caller
@@ -540,6 +541,7 @@ class FleetScalarProximityTest {
             acquisitionTier = ProximityAcquisitionTier.ANDROID_BINARY,
             sensorAddress = "android-hal",
             halMaximumRange = 5f,
+            waveIsScreenWake = { false },
         )
         now += 100L
         halRuntime.observe(5f, now, sparseReporting = false) // binary far (== maxRange)
@@ -612,6 +614,7 @@ class FleetScalarProximityTest {
             touchStore = ProximityTouchStore.NONE,
             acquisitionTier = ProximityAcquisitionTier.SYSFS_ST_PSENSOR,
             sensorAddress = "0x46",
+            waveIsScreenWake = { false },
         )
         now += 1_000L
         manualRuntime.observe(100f, now, sparseReporting = false)
@@ -843,6 +846,7 @@ class FleetScalarProximityTest {
             touchStore = ProximityTouchStore.NONE,
             acquisitionTier = ProximityAcquisitionTier.SYSFS_ST_PSENSOR,
             sensorAddress = "0x46",
+            waveIsScreenWake = { false },
         )
         legacyRuntime.observe(100f, now, sparseReporting = false)
         now = 2_000L
@@ -896,6 +900,7 @@ class FleetScalarProximityTest {
             touchStore = ProximityTouchStore.NONE,
             acquisitionTier = ProximityAcquisitionTier.SYSFS_ST_PSENSOR,
             sensorAddress = "0x46",
+            waveIsScreenWake = { false },
         )
         profileOnlyRuntime.observe(100f, now, sparseReporting = false)
         now = 2_000L
@@ -909,6 +914,231 @@ class FleetScalarProximityTest {
         now = 2_660L
         assertFalse(profileOnlyRuntime.tick(now).deliberateGesture)
         profileOnlyRuntime.close()
+    }
+
+    @Test
+    fun androidHalScalarAndSysfsWakeImmediatelyForScreenWakeAndGuardNonWakeWaveActions() {
+        var now = 1_000L
+        val halSource = "android-hal-scalar-source"
+        val halModel = ProximityCalibrationEngine.Calibration(
+            version = 2,
+            mode = ProximityCalibrationEngine.Mode.RANGED,
+            clearRaw = 5.0f,
+            nearRaw = 1.0f,
+            presenceSupported = true,
+            wave = ProximityCalibrationEngine.WaveCalibration(clearRaw = 5.0f, nearRaw = 2.0f),
+        )
+        val halRow = EntityCatalogStore.ProximityModelRow(
+            ProximityCalibrationRuntime.calibrationKey("generic", halSource),
+            ProximityCalibrationRuntime.STORAGE_VERSION,
+            "explicit-calibration-v2",
+            ProximityCalibrationRuntime.encode(halModel),
+            true,
+            1_000L,
+        )
+        val halStore = object : ProximityModelStore {
+            override fun readProximityModel(fingerprint: String) = halRow.takeIf { it.fingerprint == fingerprint }
+            override fun insertProximityModelIfAbsent(model: EntityCatalogStore.ProximityModelRow) = false
+            override fun replaceProximityModel(model: EntityCatalogStore.ProximityModelRow, replacing: List<String>, now: Long) = Unit
+            override fun writeProximityBatch(
+                model: EntityCatalogStore.ProximityModelRow,
+                rollups: List<EntityCatalogStore.ProximityRollupRow>,
+                episodes: List<EntityCatalogStore.ProximityEpisodeRow>,
+                now: Long,
+            ) = Unit
+            override fun clearProximityLearning(fingerprint: String) = Unit
+            override fun close() = Unit
+        }
+
+        // 1. Android HAL scalar with a non-wake wave action: MUST enforce the 400 ms post-release touch guard
+        //    even when a saved HAL model is present (never fire at 2250 ms before release or on tap).
+        var isScreenWake = false
+        val halRuntime = ProximityCalibrationRuntime(
+            sourceIdentity = halSource,
+            profileId = "generic",
+            profileBaseline = null,
+            store = halStore,
+            elapsed = { now },
+            wall = { now },
+            observedSourceMode = ProximityCalibrationEngine.Mode.RANGED,
+            presenceMode = { PresenceMode.MANUAL },
+            touchStore = ProximityTouchStore.NONE,
+            acquisitionTier = ProximityAcquisitionTier.ANDROID_BINARY,
+            sensorAddress = "android-hal",
+            halMaximumRange = 5.0f,
+            waveIsScreenWake = { isScreenWake },
+        )
+        halRuntime.observe(4.8f, now, sparseReporting = false) // upgrades to ANDROID_SCALAR
+        assertEquals("android_scalar", JSONObject(halRuntime.json(4.8f, 0L)).getString("acquisition_tier"))
+        now = 2_000L
+        assertFalse(halRuntime.observe(1.5f, now, sparseReporting = false).deliberateGesture)
+        now = 2_250L
+        assertFalse("Non-wake Android HAL scalar wave must not fire before release",
+            halRuntime.observe(1.5f, now, sparseReporting = false).deliberateGesture)
+        now = 2_260L
+        assertFalse(halRuntime.observe(4.8f, now, sparseReporting = false).deliberateGesture)
+        now = 2_460L
+        halRuntime.touch(now, woke = false)
+        now = 2_660L
+        assertFalse("Non-wake Android HAL scalar wave must be suppressed by touch within 400 ms",
+            halRuntime.tick(now).deliberateGesture)
+
+        // Control: clean non-touch wave on Android HAL scalar emits 400 ms after release.
+        now = 5_000L
+        assertFalse(halRuntime.observe(1.5f, now, sparseReporting = false).deliberateGesture)
+        now = 5_260L
+        assertFalse(halRuntime.observe(4.8f, now, sparseReporting = false).deliberateGesture)
+        now = 5_660L
+        assertTrue("Clean non-wake Android HAL scalar wave emits 400 ms after release",
+            halRuntime.tick(now).deliberateGesture)
+
+        // 2. Screen wake mode (wave action == WAKE): wakes IMMEDIATELY on inbound hand approach
+        //    so the user sees the button they are reaching to press.
+        isScreenWake = true
+        now = 8_000L
+        assertTrue("Screen-wake Android HAL scalar must wake immediately on inbound hand approach",
+            halRuntime.observe(1.5f, now, sparseReporting = false).deliberateGesture)
+        halRuntime.close()
+
+        // Same immediate screen-wake check on SYSFS_ST_PSENSOR.
+        now = 1_000L
+        val sysfsModel = ProximityCalibrationEngine.Calibration(
+            version = 2,
+            mode = ProximityCalibrationEngine.Mode.RANGED,
+            clearRaw = 100f,
+            nearRaw = 400f,
+            presenceSupported = true,
+            wave = ProximityCalibrationEngine.WaveCalibration(clearRaw = 100f, nearRaw = 300f),
+        )
+        val sysfsRow = EntityCatalogStore.ProximityModelRow(
+            ProximityCalibrationRuntime.calibrationKey("nspanel-pro", StkRawProximityReader.SOURCE_IDENTITY),
+            ProximityCalibrationRuntime.STORAGE_VERSION,
+            "explicit-calibration-v2",
+            ProximityCalibrationRuntime.encode(sysfsModel),
+            true,
+            1_000L,
+        )
+        val sysfsStore = object : ProximityModelStore {
+            override fun readProximityModel(fingerprint: String) = sysfsRow.takeIf { it.fingerprint == fingerprint }
+            override fun insertProximityModelIfAbsent(model: EntityCatalogStore.ProximityModelRow) = false
+            override fun replaceProximityModel(model: EntityCatalogStore.ProximityModelRow, replacing: List<String>, now: Long) = Unit
+            override fun writeProximityBatch(
+                model: EntityCatalogStore.ProximityModelRow,
+                rollups: List<EntityCatalogStore.ProximityRollupRow>,
+                episodes: List<EntityCatalogStore.ProximityEpisodeRow>,
+                now: Long,
+            ) = Unit
+            override fun clearProximityLearning(fingerprint: String) = Unit
+            override fun close() = Unit
+        }
+        val sysfsWakeRuntime = ProximityCalibrationRuntime(
+            sourceIdentity = StkRawProximityReader.SOURCE_IDENTITY,
+            profileId = "nspanel-pro",
+            profileBaseline = null,
+            store = sysfsStore,
+            elapsed = { now },
+            wall = { now },
+            observedSourceMode = ProximityCalibrationEngine.Mode.RANGED,
+            presenceMode = { PresenceMode.MANUAL },
+            touchStore = ProximityTouchStore.NONE,
+            acquisitionTier = ProximityAcquisitionTier.SYSFS_ST_PSENSOR,
+            sensorAddress = "0x46",
+            waveIsScreenWake = { true },
+        )
+        sysfsWakeRuntime.observe(100f, now, sparseReporting = false)
+        now = 2_000L
+        assertTrue("Screen-wake sysfs scalar must wake immediately on inbound hand approach",
+            sysfsWakeRuntime.observe(350f, now, sparseReporting = false).deliberateGesture)
+        sysfsWakeRuntime.close()
+    }
+
+    @Test
+    fun sensorReporterRecoversHalListenerAfterFailedReRegistrationOnDemotion() {
+        val root = scratchDirectory("reporter-hal-fallback-recovery").toFile()
+        val valueFile = File(root, "st_psensor/psensor_value").apply { parentFile!!.mkdirs(); writeText("100\n") }
+        val devicesDir = File(root, "devices")
+        File(devicesDir, "2-0046-1/driver").mkdirs()
+        File(devicesDir, "2-0046-1/name").writeText("ps_stk3a5x\n")
+
+        val sensors = ProximitySensorManager(Sensor.REPORTING_MODE_ON_CHANGE)
+        val prefs = mapPreferences(mapOf("presence_mode" to "automatic"))
+        val context = object : ContextWrapper(null) {
+            private val resolver = object : ContentResolver(null) {}
+            override fun getApplicationContext(): Context = this
+            override fun getSystemService(name: String): Any? = if (name == Context.SENSOR_SERVICE) sensors else null
+            override fun getContentResolver(): ContentResolver = resolver
+            override fun getFilesDir(): File = root
+            override fun getNoBackupFilesDir(): File = root
+            override fun getDatabasePath(name: String): File = File(root, name)
+            override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences = prefs
+            override fun getPackageName(): String = "io.github.maxlyth.hapaneld"
+        }
+        val configCtor = Config::class.java.declaredConstructors.single {
+            it.parameterTypes.contentEquals(arrayOf(
+                SharedPreferences::class.java, ContentResolver::class.java,
+                SharedPreferences::class.java, SharedPreferences::class.java, Resources::class.java,
+            ))
+        }.apply { isAccessible = true }
+        val config = configCtor.newInstance(prefs, context.contentResolver, prefs, prefs, null) as Config
+
+        val reporter = SensorReporter(
+            context = context,
+            config = config,
+            profile = fakeProfile(id = "nspanel-pro"),
+            subscribeToTouches = { AutoCloseable {} },
+            proximityModels = {
+                object : ProximityModelStore {
+                    override fun readProximityModel(fingerprint: String) = null
+                    override fun insertProximityModelIfAbsent(model: EntityCatalogStore.ProximityModelRow) = false
+                    override fun replaceProximityModel(model: EntityCatalogStore.ProximityModelRow, replacing: List<String>, now: Long) = Unit
+                    override fun writeProximityBatch(
+                        model: EntityCatalogStore.ProximityModelRow,
+                        rollups: List<EntityCatalogStore.ProximityRollupRow>,
+                        episodes: List<EntityCatalogStore.ProximityEpisodeRow>,
+                        now: Long,
+                    ) = Unit
+                    override fun clearProximityLearning(fingerprint: String) = Unit
+                    override fun close() = Unit
+                }
+            },
+            profileIds = { listOf("nspanel-pro") },
+            stkRawReader = StkRawProximityReader(valueFile, devicesDir),
+            stkI2cReader = StkI2cProximityReader { null },
+            stkI2cNodePresent = { true },
+            stkReadDispatcher = { delayMs, block -> Handler().postDelayed(block, delayMs) },
+        )
+        SystemClock.beginSensorTest()
+        try {
+            reporter.prepare()
+            reporter.start(
+                onLux = {},
+                onProximity = { _, _, _ -> },
+                onGesture = {},
+            )
+            val initialRegs = sensors.successfulRegistrations
+            // Simulate sysfs failure AND transient SensorManager re-registration failure on demotion:
+            // supervisor must skip I2C_STK_RO, demote to ANDROID_BINARY, and SensorReporter must retry
+            // HAL registration rather than staying permanently silent once the poller stops.
+            assertTrue(valueFile.delete())
+            sensors.acceptsRegistration = false
+            repeat(5) { SystemClock.advanceSensorTest(100L) }
+            assertEquals("android_binary", JSONObject(reporter.proximityJson()).getString("acquisition_tier"))
+            assertEquals("unavailable", JSONObject(reporter.proximityJson()).getString("sensor_health"))
+
+            // SensorManager recovers: bounded retry re-registers the HAL listener and delivers samples.
+            sensors.acceptsRegistration = true
+            SystemClock.advanceSensorTest(5_100L)
+            assertTrue("Expected HAL listener re-registration on retry", sensors.successfulRegistrations > initialRegs)
+            sensors.emit(5f)
+            sensors.emit(0f)
+            val recovered = JSONObject(reporter.proximityJson())
+            assertEquals("degraded", recovered.getString("sensor_health"))
+            assertEquals(0.0, recovered.getDouble("raw"), 0.01)
+        } finally {
+            reporter.stop().get()
+            SystemClock.endSensorTest()
+            root.deleteRecursively()
+        }
     }
 
     private fun mapPreferences(initial: Map<String, String>): SharedPreferences {

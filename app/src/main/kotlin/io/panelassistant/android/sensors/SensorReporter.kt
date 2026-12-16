@@ -410,6 +410,10 @@ class SensorReporter internal constructor(
             acquisitionTier = initialTier,
             sensorAddress = stkI2cReader.lastAddress?.let { "0x${it.toString(16)}" } ?: proximitySourceIdentity(),
             halMaximumRange = proximitySensor?.maximumRange ?: 0f,
+            waveIsScreenWake = {
+                io.panelassistant.android.gesture.PanelGestureRuntime.waveAction(config, true) ==
+                    io.panelassistant.android.gesture.PanelGestures.WAKE
+            },
         )
         updateLearnedEligibility()
         resolveLegacyPresence()
@@ -745,21 +749,33 @@ class SensorReporter internal constructor(
     }
 
     private fun registerAndroidHalProximity(run: SensorRunCallbacks, handler: Handler) {
-        proximitySensor?.let {
-            if (proximityPolicy.onChangeHalLiveness) onChangeProbeAwaiting = true
-            val registered = sm.registerListener(listener, it, SensorManager.SENSOR_DELAY_NORMAL, handler)
-            if (proximityPolicy.onChangeHalLiveness) {
-                if (registered) {
-                    handler.post {
-                        if (onChangeProbeAwaiting && activeRun === run) {
-                            handler.postDelayed(onChangeProbeTimeout, ON_CHANGE_ACQUIRE_TIMEOUT_MS)
-                        }
+        val activeListener = listener ?: return
+        val sensor = proximitySensor ?: return
+        if (proximityPolicy.onChangeHalLiveness) onChangeProbeAwaiting = true
+        sm.unregisterListener(activeListener, sensor)
+        val registered = sm.registerListener(activeListener, sensor, SensorManager.SENSOR_DELAY_NORMAL, handler)
+        if (proximityPolicy.onChangeHalLiveness) {
+            if (registered) {
+                handler.post {
+                    if (onChangeProbeAwaiting && activeRun === run) {
+                        handler.postDelayed(onChangeProbeTimeout, ON_CHANGE_ACQUIRE_TIMEOUT_MS)
                     }
-                } else {
-                    onChangeProbeAwaiting = false
-                    scheduleOnChangeProbe(ON_CHANGE_PROBE_INTERVAL_MS)
                 }
+            } else {
+                onChangeProbeAwaiting = false
+                scheduleOnChangeProbe(ON_CHANGE_PROBE_INTERVAL_MS)
             }
+        } else if (!registered) {
+            // Demoted HAL fallback after a failed re-registration must recover its listener rather
+            // than staying permanently silent once the poller stops.
+            deliverUnavailable(run)
+            handler.postDelayed({
+                if (run.isOpen() && activeRun === run &&
+                    (activeScalarTier == ProximityAcquisitionTier.ANDROID_BINARY ||
+                        activeScalarTier == ProximityAcquisitionTier.ANDROID_SCALAR)) {
+                    registerAndroidHalProximity(run, handler)
+                }
+            }, ON_CHANGE_ACQUIRE_TIMEOUT_MS)
         }
     }
 
@@ -840,6 +856,9 @@ class SensorReporter internal constructor(
                 }
                 proximityRuntime?.setAcquisitionTier(tier, health, nextAddress)
                 if (tier == ProximityAcquisitionTier.TOF_VI530X) startVi530x(run, handler)
+                else if (tier == ProximityAcquisitionTier.ANDROID_BINARY || tier == ProximityAcquisitionTier.ANDROID_SCALAR) {
+                    registerAndroidHalProximity(run, handler)
+                }
             },
             onUnavailable = { deliverUnavailable(run) },
             onSample = { value, now, fresh, wakeEligible, address ->

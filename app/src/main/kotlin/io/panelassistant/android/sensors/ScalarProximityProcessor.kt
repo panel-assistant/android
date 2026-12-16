@@ -258,6 +258,7 @@ internal class ScalarProximityProcessor(
         val strengthPct: Int?,
         val near: Boolean,
         val wave: Boolean,
+        val approachWave: Boolean,
         val needsPersist: Boolean,
     )
 
@@ -297,6 +298,7 @@ internal class ScalarProximityProcessor(
     private var waveExcursionContaminated: Boolean = false
     private var pendingWave: PendingWave? = null
     private var lastWaveEmitMs: Long = Long.MIN_VALUE
+    private var lastApproachWaveEmitMs: Long = Long.MIN_VALUE
 
     // Saturation guard state
     private var continuousHighCount: Int = 0
@@ -362,7 +364,7 @@ internal class ScalarProximityProcessor(
      * Ingest one fresh scalar sample at [now] ms.
      */
     fun observe(raw: Float, now: Long): Diagnostics {
-        if (!raw.isFinite() || now < 0L) return snapshot(now, wave = false)
+        if (!raw.isFinite() || now < 0L) return snapshot(now, wave = false, approachWave = false)
         val strength = normalizeProximityStrength(raw, tier, maxRange)
         lastStrength = strength
 
@@ -384,6 +386,7 @@ internal class ScalarProximityProcessor(
 
         val baseline = effectiveBaseline()
         var waveEmitted = false
+        var approachWaveEmitted = false
         if (baseline != null && !saturated) {
             val delta = strength - baseline
 
@@ -398,7 +401,7 @@ internal class ScalarProximityProcessor(
             // Wave excursion tracking
             val waveTrig = effectiveWaveTriggerDelta()
             if (waveTrig != null) {
-                updateWaveExcursion(delta, waveTrig, now)
+                approachWaveEmitted = updateWaveExcursion(delta, waveTrig, now)
             } else {
                 waveExcursionStartMs = null
                 waveExcursionContaminated = false
@@ -410,13 +413,13 @@ internal class ScalarProximityProcessor(
             pendingWave = null
         }
 
-        return snapshot(now, waveEmitted)
+        return snapshot(now, waveEmitted, approachWaveEmitted)
     }
 
     /** Advance time without a new sample so a pending wave can emit once the 400 ms touch guard expires. */
     fun tick(now: Long): Diagnostics {
         val waveEmitted = if (!saturated) checkPendingWave(now) else false
-        return snapshot(now, waveEmitted)
+        return snapshot(now, waveEmitted, approachWave = false)
     }
 
     /**
@@ -625,13 +628,19 @@ internal class ScalarProximityProcessor(
         currentBucketSamples.clear()
     }
 
-    private fun updateWaveExcursion(delta: Float, waveTrig: Float, now: Long) {
+    /** Returns true when a fresh inbound hand excursion just crossed [waveTrig] (immediate screen prelight). */
+    private fun updateWaveExcursion(delta: Float, waveTrig: Float, now: Long): Boolean {
         val start = waveExcursionStartMs
         if (start == null) {
             if (delta >= waveTrig) {
                 waveExcursionStartMs = now
                 waveExcursionContaminated = lastTouchMs != Long.MIN_VALUE &&
                     lastTouchMs >= now - WAVE_PRE_TOUCH_GUARD_MS && lastTouchMs <= now
+                val cooldownOk = lastApproachWaveEmitMs == Long.MIN_VALUE || (now - lastApproachWaveEmitMs) >= WAVE_COOLDOWN_MS
+                if (!waveExcursionContaminated && cooldownOk) {
+                    lastApproachWaveEmitMs = now
+                    return true
+                }
             }
         } else {
             val release = waveTrig * HYSTERESIS_RELEASE_RATIO
@@ -646,6 +655,7 @@ internal class ScalarProximityProcessor(
                 }
             }
         }
+        return false
     }
 
     private fun checkPendingWave(now: Long): Boolean {
@@ -663,7 +673,7 @@ internal class ScalarProximityProcessor(
         return true
     }
 
-    private fun snapshot(now: Long, wave: Boolean): Diagnostics {
+    private fun snapshot(now: Long, wave: Boolean, approachWave: Boolean): Diagnostics {
         val baseline = effectiveBaseline()
         val refPeak = manualCalibration?.nearTriggerDelta
             ?: touchPeakMedian
@@ -683,6 +693,7 @@ internal class ScalarProximityProcessor(
             strengthPct = strengthPct,
             near = nearState,
             wave = wave,
+            approachWave = approachWave,
             needsPersist = persistDirty && (lastPersistMs == Long.MIN_VALUE || (now - lastPersistMs) >= PERSIST_DEBOUNCE_MS ||
                 (lastPersistedMedian == null && touchPeaks.size >= MIN_PRE_TOUCH_SAMPLES) ||
                 (lastPersistedMedian != null && touchPeakMedian != null &&

@@ -41,6 +41,9 @@ internal class ProximityCalibrationRuntime(
         ProximityAcquisitionTier.SYSFS_ST_PSENSOR else ProximityAcquisitionTier.ANDROID_BINARY,
     private var sensorAddress: String = sourceIdentity,
     private val halMaximumRange: Float = 0f,
+    /** True when the wave gesture wakes a dark screen (immediate prelight on inbound hand approach);
+     *  false when wave is bound to a non-wake action (strict 400 ms post-release touch guard). */
+    private val waveIsScreenWake: () -> Boolean = { true },
 ) : AutoCloseable {
     data class Decision(val reportMask: Int, val near: Boolean?, val normalizedLevel: Int?, val deliberateGesture: Boolean, val presenceApproach: Boolean = false)
 
@@ -150,6 +153,7 @@ internal class ProximityCalibrationRuntime(
             ProximityAcquisitionTier.SYSFS_ST_PSENSOR else ProximityAcquisitionTier.ANDROID_BINARY,
         sensorAddress: String = sourceIdentity,
         halMaximumRange: Float = 0f,
+        waveIsScreenWake: () -> Boolean = { true },
     ) : this(
         sourceIdentity, profileId, profile?.let(::fromProfile),
         store,
@@ -166,6 +170,7 @@ internal class ProximityCalibrationRuntime(
         acquisitionTier = acquisitionTier,
         sensorAddress = sensorAddress,
         halMaximumRange = halMaximumRange,
+        waveIsScreenWake = waveIsScreenWake,
     )
 
     @Synchronized
@@ -641,19 +646,23 @@ internal class ProximityCalibrationRuntime(
             else -> state.level.takeIf { near != null }?.let { if (near == false) 0 else it }
         }
         val saturated = scalarActive && scalar.sensorHealth == ProximitySensorHealth.SATURATED
-        // Dedicated scalar tiers (sysfs, I2C, ToF) have ONE wake authority: ScalarProximityProcessor's
-        // pending 400 ms touch-guarded wave state machine. Never fall through to immediate legacy engine
-        // gestures (e.g. from restored legacy sysfs models or touch-learner state) before release/touch.
+        // Every scalar tier (sysfs, I2C, ToF, AND Android HAL scalar) shares ONE wake/wave authority:
+        // - When wave wakes a dark screen: prelight immediately on inbound hand approach so the user
+        //   can see the button they are reaching to press.
+        // - When wave is assigned to a non-wake action: enforce the 400 ms post-release touch guard
+        //   across EVERY scalar tier (including saved Android HAL scalar models) so taps never fire it.
         // Binary tiers keep their existing edge contract intact.
+        val isScreenWake = waveIsScreenWake()
         val dedicatedScalarTier = acquisitionTier == ProximityAcquisitionTier.SYSFS_ST_PSENSOR ||
             acquisitionTier == ProximityAcquisitionTier.I2C_STK_RO ||
             acquisitionTier == ProximityAcquisitionTier.TOF_VI530X
         val scalarWaveAllowed = scalarPreTouchAuthoritative || (wizard != null && state.waveSupported)
         val gesture = when {
             saturated -> false
-            dedicatedScalarTier -> scalarActive && scalarWaveAllowed && scalar.wave
-            scalarActive && scalarProcessor.effectiveWaveTriggerDelta() != null && scalarWaveAllowed -> scalar.wave
-            else -> state.gesture && sourceProven && !saving && !(scalarActive && scalarProcessor.isTouchGuarded(now))
+            scalarActive && scalarProcessor.effectiveWaveTriggerDelta() != null && scalarWaveAllowed ->
+                if (isScreenWake) scalar.approachWave else scalar.wave
+            scalarActive && (dedicatedScalarTier || !isScreenWake) -> false
+            else -> state.gesture && sourceProven && !saving
         }
         if (gesture) gestureToken++
         val scalarApproach = scalarPreTouchAuthoritative && scalar.near && !lastScalarNear
