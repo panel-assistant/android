@@ -242,6 +242,8 @@ class WebViewRecommendationTest {
             BundledProfileFixtures.bundledById.getValue("meta-portal-10-gen2"),
             BundledProfileFixtures.bundledById.getValue("smt1019"),
             BundledProfileFixtures.bundledById.getValue("shelly-wall-display-x1"),
+            BundledProfileFixtures.unofficialById.getValue("community.lenovo-smart-display-7"),
+            BundledProfileFixtures.unofficialById.getValue("community.lenovo-smart-display-8-10"),
             BundledProfileFixtures.unofficialById.getValue("community.lenovo-thinksmart-view-lineageos"),
             BundledProfileFixtures.unofficialById.getValue("community.sunworld-yc-sm55p-p76s01"),
             BundledProfileFixtures.unofficialById.getValue("community.amazon-echo-show-lineageos18"),

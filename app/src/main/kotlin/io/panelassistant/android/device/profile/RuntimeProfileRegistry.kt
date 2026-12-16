@@ -1781,6 +1781,8 @@ class RuntimeProfileRegistry internal constructor(
             SystemProps.get("ro.lineage.device"),
             SystemProps.get("ro.product.system.device"),
             SystemProps.get("persist.smatek.show.navigationbar"),
+            SystemProps.get("ro.oem.product.brand"),
+            SystemProps.get("ro.oem.product.name"),
         )
 
         private fun bundledNames(context: Context): List<String> =

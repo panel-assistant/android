@@ -33,6 +33,8 @@ import org.junit.Test
  */
 class CommunityTierProfilesTest {
     private val thinkSmart get() = BundledProfileFixtures.unofficialById.getValue("community.lenovo-thinksmart-view-lineageos")
+    private val lenovoSmartDisplay810 get() = BundledProfileFixtures.unofficialById.getValue("community.lenovo-smart-display-8-10")
+    private val lenovoSmartDisplay7 get() = BundledProfileFixtures.unofficialById.getValue("community.lenovo-smart-display-7")
     private val echoFamily get() = BundledProfileFixtures.unofficialById.getValue("community.amazon-echo-show-lineageos18")
     private val echoSpot get() = BundledProfileFixtures.unofficialById.getValue("community.amazon-echo-spot-lineageos18")
     private val echoCronos get() = BundledProfileFixtures.unofficialById.getValue("community.cronos-lineageos18")
@@ -360,10 +362,171 @@ class CommunityTierProfilesTest {
         }
     }
 
+    @Test fun lenovoSmartDisplay8And10MatchesLenovoMsm8x53SomOnlyAndEnforcesKeepListAndDisplayGeometry() {
+        val lenovoFacts = DeviceFacts(
+            model = "iot_msm8x53_som",
+            device = "msm8x53_som",
+            productVersion = "",
+            buildDisplay = "OIMK.211005.001",
+            oemProductBrand = "Lenovo",
+            oemProductName = "SD-X701F",
+        )
+        val resolved = activateUnofficial(lenovoSmartDisplay810, lenovoFacts)
+        assertEquals("community.lenovo-smart-display-8-10", resolved.id)
+        assertEquals("Lenovo", resolved.manufacturer)
+        assertEquals("Smart Display 8 / 10", resolved.model)
+        assertEquals(SuForm.ANDROID, resolved.suForm)
+        assertTrue(resolved.appCanSu)
+        assertEquals(ScreenOff.BRIGHTNESS_ZERO, resolved.screenOff)
+        assertEquals(setOf(LocalWake.TOUCH), resolved.localWake)
+        assertEquals("Ambient light", resolved.lightTech)
+        assertEquals(
+            WebViewPolicy(abis = setOf("armeabi-v7a"), providers = setOf("com.android.webview"), maxMajor = 138),
+            resolved.webViewPolicy,
+        )
+        assertNull("WebView ABI/provider stays with WebView delivery", resolved.recommendedWebView)
+        assertTrue(resolved.evdevButtons.isEmpty())
+        assertTrue("no flash, unlock or ROM recipes", resolved.provisioning.recipeIds.isEmpty())
+
+        // Physical display geometry disambiguates 8" amber (800x1280) vs 10" blueberry (1200x1920)
+        // even when amber is flashed with the blueberry OIMK dump.
+        val amberGeometry = requireNotNull(resolved.displayGeometry(800, 1280))
+        assertEquals("Smart Display 8 (amber)", requireNotNull(amberGeometry.physical).variant)
+        assertEquals(8.0, amberGeometry.physical.diagonalInches, 0.01)
+        val blueberryGeometry = requireNotNull(resolved.displayGeometry(1200, 1920))
+        assertEquals("Smart Display 10 (blueberry)", requireNotNull(blueberryGeometry.physical).variant)
+        assertEquals(10.1, blueberryGeometry.physical.diagonalInches, 0.01)
+
+        // Degoogle disable recommendations must NEVER include sparrow.oem or gallium client host.
+        val disabledPackages = resolved.tameVendorCandidates.map { it.pkg }.toSet()
+        assertEquals(
+            setOf(
+                "com.google.assistant.gallium.dragonglass.platform.androidthings.system",
+                "com.google.android.apps.mediashell",
+                "com.google.android.things.checkin",
+                "com.google.android.things.customcheckin",
+            ),
+            disabledPackages,
+        )
+        assertFalse("sparrow.oem must stay on the keep-list", "com.google.android.things.sparrow.oem" in disabledPackages)
+        assertFalse(
+            "gallium client host must stay on the keep-list",
+            "com.google.assistant.gallium.client.androidthingshost" in disabledPackages,
+        )
+        assertTrue(
+            ProfileRisk.PACKAGE_DISABLE_RECOMMENDATIONS in ProfileValidator.risks(lenovoSmartDisplay810.document, overridesBundled = false),
+        )
+
+        // ScreenController uses brightness-zero (backlight 0 + tap-to-wake black overlay) without sleep/su.
+        val backlight = FakeBacklight(level = 160)
+        val root = FakeRootShell(runResult = false)
+        val daemon = FakeDaemon(available = false)
+        val wakeTap = FakeWakeTap()
+        val screenController = ScreenController(
+            backlight = backlight,
+            power = FakeScreenPower(interactive = true, deviceSecure = false),
+            root = root,
+            daemon = daemon,
+            wakeTap = wakeTap,
+            route = resolved.screenOff,
+            nap = {},
+        )
+        assertEquals(SleepOutcome.APPLIED, screenController.sleep())
+        assertTrue(wakeTap.armed)
+        assertTrue(root.ran.isEmpty())
+        assertTrue(screenController.wake())
+        assertFalse(wakeTap.armed)
+        assertEquals(160, backlight.level)
+
+        // Non-Lenovo Android Things SOMs (such as JBL Link View) and mismatched models must be rejected.
+        listOf(
+            lenovoFacts.copy(oemProductBrand = "JBL"),
+            lenovoFacts.copy(oemProductBrand = ""),
+            lenovoFacts.copy(model = "iot_mt8167s_xl", device = "mt8167s_xl"),
+            lenovoFacts.copy(device = "other_som"),
+        ).forEach { mismatch ->
+            assertUnofficialRejectedOnMismatch(lenovoSmartDisplay810, mismatch)
+        }
+    }
+
+    @Test fun lenovoSmartDisplay7MatchesOimcAndIvyAosp81AndProtectsSparrowOem() {
+        val matchingVariants = listOf(
+            // Android Things OIMC build on CD-17302F
+            DeviceFacts(
+                model = "iot_mt8167s_xl",
+                device = "mt8167s_xl",
+                productVersion = "",
+                buildDisplay = "OIMC.190719.013",
+                oemProductBrand = "Lenovo",
+                oemProductName = "CD-17302F",
+            ),
+            // Community Treble full-AOSP (ivy-aosp81) where ro.oem.product.name identifies CD-17302F
+            DeviceFacts(
+                model = "Lenovo Smart Display 7",
+                device = "phhgsi_arm_a",
+                productVersion = "",
+                buildDisplay = "ivy-aosp81",
+                oemProductName = "CD-17302F",
+            ),
+            // Build reporting CD-17302F directly in ro.product.model
+            DeviceFacts(
+                model = "CD-17302F",
+                device = "ivy",
+                productVersion = "",
+            ),
+        )
+
+        matchingVariants.forEach { facts ->
+            val resolved = activateUnofficial(lenovoSmartDisplay7, facts)
+            assertEquals("community.lenovo-smart-display-7", resolved.id)
+            assertEquals("Lenovo", resolved.manufacturer)
+            assertEquals("Smart Display 7", resolved.model)
+            assertEquals(ScreenOff.BRIGHTNESS_ZERO, resolved.screenOff)
+            assertEquals(setOf(LocalWake.TOUCH), resolved.localWake)
+            assertEquals("Ambient light (VCNL4200)", resolved.lightTech)
+            assertEquals(
+                WebViewPolicy(abis = setOf("armeabi-v7a"), providers = setOf("com.android.webview"), maxMajor = 138),
+                resolved.webViewPolicy,
+            )
+            assertNull(resolved.recommendedWebView)
+            assertTrue(resolved.evdevButtons.isEmpty())
+            assertTrue(resolved.provisioning.recipeIds.isEmpty())
+
+            val geometry = requireNotNull(resolved.displayGeometry(600, 1024))
+            assertEquals("Smart Display 7 (ivy)", requireNotNull(geometry.physical).variant)
+            assertEquals(7.0, geometry.physical.diagonalInches, 0.01)
+
+            val disabledPackages = resolved.tameVendorCandidates.map { it.pkg }.toSet()
+            assertEquals(
+                setOf(
+                    "com.google.android.apps.quartz",
+                    "com.google.assistant.core",
+                    "com.google.android.apps.mediashell",
+                    "com.google.android.things.checkin",
+                    "com.google.android.things.customcheckin",
+                ),
+                disabledPackages,
+            )
+            assertFalse("sparrow.oem must never be disabled on ivy", "com.google.android.things.sparrow.oem" in disabledPackages)
+        }
+
+        // Unrelated Lenovo devices (8/10" amber/blueberry, Smart Clock 2 CD-24502F, ThinkSmart View) must not match.
+        listOf(
+            DeviceFacts(model = "iot_msm8x53_som", device = "msm8x53_som", productVersion = "", oemProductBrand = "Lenovo", oemProductName = "SD-X701F"),
+            DeviceFacts(model = "CD-24502F", device = "CD-24502F", productVersion = "", oemProductBrand = "Lenovo", oemProductName = "CD-24502F"),
+            DeviceFacts(model = "Lenovo StarView", device = "starfire", productVersion = "", lineageDevice = "starfire"),
+            DeviceFacts(model = "iot_mt8167s_xl", device = "other_board", productVersion = ""),
+        ).forEach { mismatch ->
+            assertUnofficialRejectedOnMismatch(lenovoSmartDisplay7, mismatch)
+        }
+    }
+
     @Test fun schemaAdvertisesLineageAndSystemDeviceFactsAndRejectsCameraShutterSysfsWrites() {
         val fieldDescriptor = ProfileMetadata.schema.fields.single { it.path == "match.any[].all[].field" }
         assertTrue("schema must advertise lineage_device", "lineage_device" in fieldDescriptor.enumValues)
         assertTrue("schema must advertise system_device", "system_device" in fieldDescriptor.enumValues)
+        assertTrue("schema must advertise oem_product_brand", "oem_product_brand" in fieldDescriptor.enumValues)
+        assertTrue("schema must advertise oem_product_name", "oem_product_name" in fieldDescriptor.enumValues)
 
         // The camera shutter sysfs override path must remain unallowlisted in ProfileValidator.
         val tampered = echoFamily.document.copy(
@@ -381,7 +544,7 @@ class CommunityTierProfilesTest {
         )
 
         // Neither profile may mention flash/unlock tooling as an action or auto-activate when unpinned.
-        listOf(thinkSmart, echoFamily, echoSpot, echoCronos).forEach { loaded ->
+        listOf(thinkSmart, lenovoSmartDisplay810, lenovoSmartDisplay7, echoFamily, echoSpot, echoCronos).forEach { loaded ->
             assertFalse(loaded.document.match.fallback)
             assertNotNull(ProfileYaml.parse(ProfileYaml.serialize(loaded.document)).document)
         }

@@ -17,6 +17,8 @@ object ProfileDraftFactory {
             if (normalized.productVersion.isNotBlank()) add(exact(ProfileFact.PRODUCT_VERSION, normalized.productVersion))
             if (normalized.lineageDevice.isNotBlank()) add(exact(ProfileFact.LINEAGE_DEVICE, normalized.lineageDevice))
             if (normalized.systemDevice.isNotBlank()) add(exact(ProfileFact.SYSTEM_DEVICE, normalized.systemDevice))
+            if (normalized.oemProductBrand.isNotBlank()) add(exact(ProfileFact.OEM_PRODUCT_BRAND, normalized.oemProductBrand))
+            if (normalized.oemProductName.isNotBlank()) add(exact(ProfileFact.OEM_PRODUCT_NAME, normalized.oemProductName))
             if (isEmpty()) add(exact(ProfileFact.MODEL, "unknown"))
         }
         val seed = if (normalized.lineageDevice.isBlank() && normalized.systemDevice.isBlank()) {

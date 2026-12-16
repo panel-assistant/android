@@ -742,6 +742,10 @@ data class DeviceFacts(
     val systemDevice: String = "",
     /** `persist.smatek.show.navigationbar`: separates Smatek panels from generic Rockchip boards. */
     val smatekShowNavigationBar: String = "",
+    /** `ro.oem.product.brand`: OEM brand on Android Things SOMs that share a generic `ro.product.model`. */
+    val oemProductBrand: String = "",
+    /** `ro.oem.product.name`: OEM hardware model code on Android Things and Treble vendor partitions. */
+    val oemProductName: String = "",
 ) {
     fun normalized(): DeviceFacts = DeviceFacts(
         model = model.lowercase(),
@@ -751,6 +755,8 @@ data class DeviceFacts(
         lineageDevice = lineageDevice.lowercase(),
         systemDevice = systemDevice.lowercase(),
         smatekShowNavigationBar = smatekShowNavigationBar.lowercase(),
+        oemProductBrand = oemProductBrand.lowercase(),
+        oemProductName = oemProductName.lowercase(),
     )
 }
 
