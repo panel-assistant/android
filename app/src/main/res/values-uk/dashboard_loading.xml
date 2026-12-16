@@ -1,0 +1,6 @@
+<resources>
+    <string name="dashboard_opening_home">Відкриття Home Assistant</string>
+    <string name="dashboard_connecting_home">Підключення до Home Assistant</string>
+    <string name="dashboard_connection_advice">Перевірте, чи працює Home Assistant і чи підключена ця панель до мережі. Панель продовжує спроби.</string>
+    <string name="dashboard_powered_by">Працює з ❤️ завдяки Panel Assistant</string>
+</resources>
