@@ -1,7 +1,17 @@
 package io.panelassistant.android.device.profile
 
 import io.panelassistant.android.BuildConfig
+import io.panelassistant.android.control.HandBackHomeController
+import io.panelassistant.android.control.HandBackHomePolicy
+import io.panelassistant.android.control.TameOwnedMarker
+import io.panelassistant.android.control.TameOwnedMarkers
+import io.panelassistant.android.dashboard.EntityCatalogStore
 import io.panelassistant.android.device.RelayPolarity
+import io.panelassistant.android.sensors.ProximityAcquisitionTier
+import io.panelassistant.android.sensors.ProximityCalibrationEngine
+import io.panelassistant.android.sensors.ProximityCalibrationRuntime
+import io.panelassistant.android.sensors.ProximityModelStore
+import io.panelassistant.android.sensors.ProximitySensorHealth
 import io.panelassistant.android.testsupport.scratchDirectory
 import java.io.File
 import org.junit.Assert.assertEquals
@@ -142,6 +152,83 @@ class ProfileCorrectionsTest {
         assertEquals("binary", cal!!.mode)
         assertEquals(0.0f, cal.clearRaw)
         assertEquals(1.0f, cal.nearRaw)
+
+        // Prove STK -> ANDROID_BINARY demotion preserves Gen 2's inverted 0=clear / 1=near polarity.
+        var clockMs = 1_000L
+        val runtime = ProximityCalibrationRuntime(
+            sourceIdentity = "st_psensor",
+            profileId = profile.id,
+            profileBaseline = null,
+            store = EmptyProximityModelStore(),
+            elapsed = { clockMs },
+            wall = { clockMs },
+            observedSourceMode = ProximityCalibrationEngine.Mode.RANGED,
+            acquisitionTier = ProximityAcquisitionTier.SYSFS_ST_PSENSOR,
+            halProfileBaseline = ProximityCalibrationRuntime.fromProfile(cal),
+        )
+        runtime.setAcquisitionTier(ProximityAcquisitionTier.ANDROID_BINARY, ProximitySensorHealth.DEGRADED, "android-hal")
+        clockMs += 200L
+        runtime.observe(0.0f, clockMs, sparseReporting = false)
+        clockMs += 200L
+        val clearDecision = runtime.observe(0.0f, clockMs, sparseReporting = false)
+        assertEquals("0.0 must classify as clear after STK->HAL demotion", false, clearDecision.near)
+        clockMs += 200L
+        runtime.observe(1.0f, clockMs, sparseReporting = false)
+        clockMs += 200L
+        val nearDecision = runtime.observe(1.0f, clockMs, sparseReporting = false)
+        assertEquals("1.0 must classify as near after STK->HAL demotion", true, nearDecision.near)
+        runtime.close()
+    }
+
+    @Test fun tpa10HandBackNeverReturnsHomeToProvisionSetupWizard() {
+        val tpa10 = BundledProfileFixtures.profile("tpa10")
+        val profileKnown = tpa10.tameVendorCandidates.map { it.pkg }.toSet()
+        val excludedHomes = tpa10.tameVendorCandidates
+            .filter { "setup" in it.tags }
+            .mapTo(mutableSetOf()) { it.pkg }
+        assertTrue("com.smartos.xinch.provision must be excluded as a setup wizard", "com.smartos.xinch.provision" in excludedHomes)
+
+        // Provision was disabled by ha-paneld (owned marker) and declares CATEGORY_HOME, while the stock
+        // launcher is already enabled and previousHomeComponent is unknown. Hand-back must still restore
+        // provision, but MUST hand HOME to com.smartos.xinch.launcher rather than the setup wizard.
+        var restored = false
+        var handedComponent: String? = null
+        val controller = HandBackHomeController(
+            ownedMarkers = {
+                TameOwnedMarkers.Ready(
+                    mapOf("com.smartos.xinch.provision" to TameOwnedMarker("com.smartos.xinch.provision", null)),
+                )
+            },
+            packageStates = { pkgs ->
+                pkgs.associateWith { pkg ->
+                    when (pkg) {
+                        "com.smartos.xinch.provision" -> HandBackHomePolicy.PackageState(present = true, disabledByUser = !restored)
+                        "com.smartos.xinch.launcher" -> HandBackHomePolicy.PackageState(present = true, disabledByUser = false)
+                        else -> HandBackHomePolicy.PackageState(present = false, disabledByUser = null)
+                    }
+                }
+            },
+            homeCandidates = {
+                listOf(
+                    HandBackHomePolicy.HomeCandidate("com.smartos.xinch.provision", "com.smartos.xinch.provision/.OobeActivity", enabled = false),
+                    HandBackHomePolicy.HomeCandidate("com.smartos.xinch.launcher", "com.smartos.xinch.launcher/.Launcher", enabled = true),
+                )
+            },
+            clearDesiredState = { true },
+            restoreOwned = { restored = true },
+            enable = { true },
+            setHome = { comp -> handedComponent = comp; true },
+            observeHome = { handedComponent ?: "io.panelassistant.android/.DashboardActivity" },
+            ownPackage = "io.panelassistant.android",
+            previousHomeComponent = { null },
+            excludedHomes = excludedHomes,
+        )
+        val result = controller.handBack(profileKnown)
+        assertTrue("hand-back must succeed: $result", result is HandBackHomeController.Result.Done)
+        val outcome = (result as HandBackHomeController.Result.Done).outcome
+        assertTrue("provision must still be restored", "com.smartos.xinch.provision" in outcome.restored)
+        assertEquals("HOME must go to stock launcher, never provision setup wizard", "com.smartos.xinch.launcher", outcome.homeHandedTo)
+        assertEquals("com.smartos.xinch.launcher/.Launcher", handedComponent)
     }
 
     @Test fun smt1019ProfileDocumentsVi530xAbsHat1xNotAbsDistance() {
@@ -161,6 +248,24 @@ class ProfileCorrectionsTest {
             clock = { 1_700_000_000_000L },
         )
         return registry.resolveForStartup()
+    }
+
+    private class EmptyProximityModelStore : ProximityModelStore {
+        override fun readProximityModel(fingerprint: String): EntityCatalogStore.ProximityModelRow? = null
+        override fun writeProximityBatch(
+            model: EntityCatalogStore.ProximityModelRow,
+            rollups: List<EntityCatalogStore.ProximityRollupRow>,
+            episodes: List<EntityCatalogStore.ProximityEpisodeRow>,
+            now: Long,
+        ) = Unit
+        override fun clearProximityLearning(fingerprint: String) = Unit
+        override fun replaceProximityModel(
+            model: EntityCatalogStore.ProximityModelRow,
+            replacing: List<String>,
+            now: Long,
+        ) = Unit
+        override fun insertProximityModelIfAbsent(model: EntityCatalogStore.ProximityModelRow): Boolean = false
+        override fun close() = Unit
     }
 
     private class InMemoryPreferences : ProfilePreferences {

@@ -28,6 +28,7 @@ internal class HandBackHomeController(
     private val observeHome: () -> String?,
     private val ownPackage: String,
     private val previousHomeComponent: () -> String? = { null },
+    private val excludedHomes: Set<String> = emptySet(),
 ) {
 
     sealed interface Result {
@@ -54,7 +55,10 @@ internal class HandBackHomeController(
         val currentHome = runCatching { observeHome() }.getOrNull()
         val plan = when (
             val decision =
-                HandBackHomePolicy.decide(owned, profileKnown, observed, homes, ownPackage, currentHome?.substringBefore('/'), previousHomeComponent())
+                HandBackHomePolicy.decide(
+                    owned, profileKnown, observed, homes, ownPackage,
+                    currentHome?.substringBefore('/'), previousHomeComponent(), excludedHomes,
+                )
         ) {
             is HandBackHomePolicy.Decision.Refuse -> return Result.Refused(decision.reason, decision.originalHome)
             is HandBackHomePolicy.Decision.Proceed -> decision.plan
@@ -119,4 +123,8 @@ internal fun handBackHomeController(
     observeHome = tame::observeDefaultHomeComponent,
     previousHomeComponent = { config.previousHomeComponent },
     ownPackage = ownPackage,
+    excludedHomes = config.profile?.tameVendorCandidates
+        ?.filter { "setup" in it.tags }
+        ?.mapTo(mutableSetOf()) { it.pkg }
+        .orEmpty(),
 )
