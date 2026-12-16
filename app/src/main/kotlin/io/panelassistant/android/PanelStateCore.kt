@@ -17,8 +17,8 @@ import io.panelassistant.android.control.RelayController
 import io.panelassistant.android.control.ScreenController
 import io.panelassistant.android.control.SystemController
 import io.panelassistant.android.control.VolumeController
+import io.panelassistant.android.sensors.AndroidBatteryTelemetry
 import io.panelassistant.android.sensors.BatteryTelemetry
-import io.panelassistant.android.sensors.BatteryTelemetrySource
 import io.panelassistant.android.control.WifiDiagnosticDemand
 import io.panelassistant.android.control.WifiDiagnosticSnapshot
 import io.panelassistant.android.control.WifiOutageCounts
@@ -116,7 +116,7 @@ internal class PanelStateCore(
     // Learned proximity once it is settled; null while the calibration is still loading or has closed, so a
     // transient false is never stated to Home Assistant as a panel without the sensor.
     private val learnedProximityState: () -> Boolean? = { null },
-    private val battery: BatteryTelemetrySource? = null,
+    private val battery: AndroidBatteryTelemetry? = null,
     private val usbDebugging: () -> Observation.Reportable = { Observation.Unavailable },
 ) {
     private val lifecycle = RetirableMutationGate()

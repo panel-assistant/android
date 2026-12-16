@@ -91,28 +91,21 @@ internal data class BatteryTelemetry(
     }
 }
 
-internal interface BatteryTelemetrySource {
-    val snapshot: BatteryTelemetry?
-    val present: Boolean?
-    fun start(onChange: () -> Unit)
-    fun stop()
-}
-
 /** Sticky battery state gated by profile declaration or plausibility checks. */
 internal class AndroidBatteryTelemetry(
     context: Context,
     private val batteryDeclared: Boolean? = null,
     private val powerSupplyNames: () -> Set<String>? = ::readPowerSupplyNames,
-) : BatteryTelemetrySource {
+) {
     private val app = context.applicationContext
     private val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
 
-    @Volatile override var snapshot: BatteryTelemetry? =
+    @Volatile var snapshot: BatteryTelemetry? =
         if (batteryDeclared == false) null
         else runCatching { app.registerReceiver(null, filter)?.toTelemetry() }.getOrNull()
         private set
 
-    @Volatile override var present: Boolean? =
+    @Volatile var present: Boolean? =
         if (batteryDeclared == false) false
         else snapshot?.isRealBattery(batteryDeclared, powerSupplyNames())
         private set
@@ -120,7 +113,7 @@ internal class AndroidBatteryTelemetry(
     private var receiver: BroadcastReceiver? = null
 
     @Synchronized
-    override fun start(onChange: () -> Unit) {
+    fun start(onChange: () -> Unit) {
         if (batteryDeclared == false || receiver != null) return
         val listener = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
@@ -148,7 +141,7 @@ internal class AndroidBatteryTelemetry(
     }
 
     @Synchronized
-    override fun stop() {
+    fun stop() {
         val listener = receiver ?: return
         receiver = null
         app.unregisterReceiver(listener)
