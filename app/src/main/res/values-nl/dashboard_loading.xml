@@ -1,0 +1,6 @@
+<resources>
+    <string name="dashboard_opening_home">Home Assistant wordt geopend</string>
+    <string name="dashboard_connecting_home">Verbinding maken met Home Assistant</string>
+    <string name="dashboard_connection_advice">Controleer of Home Assistant actief is en of dit paneel met het netwerk verbonden is. Het paneel blijft het proberen.</string>
+    <string name="dashboard_powered_by">Met ❤️ mogelijk gemaakt door Panel Assistant</string>
+</resources>
