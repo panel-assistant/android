@@ -430,4 +430,71 @@ class RelayControllerTest {
         override fun prepareOutputGpio(gpio: Int): Boolean { prepared += gpio; return prepareOk }
         override fun writeSysfs(path: String, value: String): Boolean { writes += path to value; return writeOk }
     }
+
+    @Test fun gen2PowerOnModeReadsWritesAndPreservesSiblingChannelWithoutPassiveRoot() {
+        val tmpDir = java.nio.file.Files.createTempDirectory("gen2-st-relay").toFile()
+        try {
+            val relay1 = java.io.File(tmpDir, "relay1").apply { writeText("0\n") }
+            val relay2 = java.io.File(tmpDir, "relay2").apply { writeText("1\n") }
+            val modeFile = java.io.File(tmpDir, "mode").apply { writeText("0,2\n") }
+            // Read-only sysfs nodes simulate plain-cat readable, su-writable Gen 2 /sys/class/st_relay.
+            relay1.setWritable(false)
+            relay2.setWritable(false)
+            modeFile.setWritable(false)
+            val root = ActuatorRoot()
+            val gen2Profile = io.panelassistant.android.device.profile.BundledProfileFixtures.profile("nspanel-pro-gen2")
+            val relay = RelayController(
+                profile = gen2Profile,
+                root = root,
+                daemon = FakeDaemon(),
+                relayFile = { path ->
+                    val mapped = when {
+                        path == "/sys/class/st_relay" -> tmpDir
+                        path.startsWith("/sys/class/st_relay/") -> java.io.File(tmpDir, path.removePrefix("/sys/class/st_relay/"))
+                        else -> java.io.File(path)
+                    }
+                    object : java.io.File(mapped.path) {
+                        override fun canWrite() = false
+                    }
+                },
+            )
+
+            assertEquals(2, relay.count())
+            assertEquals(listOf(RelayPowerOnMode.OFF, RelayPowerOnMode.STAY), relay.readPowerOnModes())
+            assertEquals(RelayPowerOnMode.OFF, relay.readPowerOnMode(1))
+            assertEquals(RelayPowerOnMode.STAY, relay.readPowerOnMode(2))
+            assertTrue("passive discovery and mode reads never invoke root", root.writes.isEmpty())
+
+            // Single-channel update preserves sibling channel (2 stays STAY while 1 becomes ON).
+            assertTrue(relay.setPowerOnMode(1, RelayPowerOnMode.ON))
+            assertEquals(listOf("/sys/class/st_relay/mode" to "1,2"), root.writes)
+
+            // Idempotent bulk write of all channels.
+            assertTrue(relay.setPowerOnModes(listOf(RelayPowerOnMode.STAY, RelayPowerOnMode.OFF)))
+            assertEquals("/sys/class/st_relay/mode" to "2,0", root.writes.last())
+
+            // Wrong channel count and out-of-range channel fail closed without writing.
+            assertFalse(relay.setPowerOnModes(listOf(RelayPowerOnMode.OFF)))
+            assertFalse(relay.setPowerOnMode(3, RelayPowerOnMode.ON))
+            assertEquals(2, root.writes.size)
+
+            // Malformed mode node fails closed on read and single-channel update (never clobbers sibling).
+            modeFile.setWritable(true)
+            modeFile.writeText("0,9\n")
+            modeFile.setWritable(false)
+            assertEquals(null, relay.readPowerOnModes())
+            assertFalse(relay.setPowerOnMode(1, RelayPowerOnMode.OFF))
+            assertEquals(2, root.writes.size)
+
+            // Missing mode node returns null and refuses writes.
+            modeFile.setWritable(true)
+            assertTrue(modeFile.delete())
+            assertEquals(null, relay.readPowerOnModes())
+            assertFalse(relay.setPowerOnModes(listOf(RelayPowerOnMode.OFF, RelayPowerOnMode.OFF)))
+            assertEquals(2, root.writes.size)
+        } finally {
+            tmpDir.listFiles()?.forEach { it.setWritable(true); it.delete() }
+            tmpDir.delete()
+        }
+    }
 }

@@ -19,6 +19,29 @@ import java.nio.file.Files
 import java.nio.file.StandardOpenOption
 
 /**
+ * Bootloader power-on recovery mode for a sysfs relay channel (`/sys/class/st_relay/mode` on
+ * Sonoff NSPanel Pro Gen 2 and Smatek S9E, persisted in Rockchip `vendor_storage` ID 11 and
+ * applied in U-Boot before Linux boots).
+ */
+enum class RelayPowerOnMode(val sysfsCode: Int, val wireValue: String) {
+    OFF(0, "off"),
+    ON(1, "on"),
+    STAY(2, "stay");
+
+    companion object {
+        fun fromSysfsCode(token: String): RelayPowerOnMode? = when (token) {
+            "0" -> OFF
+            "1" -> ON
+            "2" -> STAY
+            else -> null
+        }
+
+        fun fromWire(value: String?): RelayPowerOnMode? =
+            entries.firstOrNull { it.wireValue == value?.trim()?.lowercase() }
+    }
+}
+
+/**
  * On-board relay + button-LED control for profile-declared sysfs paths. The **Smatek S9E**
  * has two mains relays (sysfs class `/sys/class/strelay` on firmware 1.1.0+, `/sys/class/st_relay`
  * on the initial 1.0.2 — both probed) and four button LEDs at `/sys/class/gpio/gpio147`–`gpio150`, all
@@ -302,6 +325,81 @@ class RelayController(
         }
     }
 
+    /**
+     * Read bootloader power-on modes for all confirmed relays from `<resolvedBase>/mode`
+     * (`<m1>,<m2>` where `0`=off, `1`=on, `2`=stay). Returns null when the relay class does not
+     * expose a readable, well-formed `mode` node or when relays use `/dev/gpio_control` or a
+     * direct-only node list. Never invokes `su` passively.
+     */
+    fun readPowerOnModes(): List<RelayPowerOnMode>? {
+        val n = count()
+        if (n <= 0 || gpioRelays.isNotEmpty()) return null
+        val base = resolvedBase ?: return null
+        if (base in DIRECT_ONLY_RELAY_NODES) return null
+        val node = relayFile("$base/mode")
+        val raw = try {
+            if (!node.isFile || !node.canRead()) return null
+            node.readText()
+        } catch (_: Exception) {
+            return null
+        }
+        return parsePowerOnModes(raw, n)
+    }
+
+    /** Read bootloader power-on mode for relay [n] (1-based), or null if unavailable. */
+    fun readPowerOnMode(n: Int): RelayPowerOnMode? {
+        if (n <= 0) return null
+        return readPowerOnModes()?.getOrNull(n - 1)
+    }
+
+    /**
+     * Persist bootloader power-on modes for all confirmed relays (`<m1>,<m2>`). Fails closed when
+     * [modes] size does not match [count] or the relay class has no `mode` node. Only called on
+     * explicit owner action; discovery and normal relay switching never touch `mode`.
+     */
+    fun setPowerOnModes(modes: List<RelayPowerOnMode>): Boolean {
+        val n = count()
+        if (n <= 0 || modes.size != n || gpioRelays.isNotEmpty()) return false
+        return synchronized(this) { writePowerOnModesResolved(modes) }
+    }
+
+    /**
+     * Update a single relay channel's bootloader power-on mode while preserving sibling channels.
+     * Fails closed (returns false without writing) if current modes cannot be read cleanly, so a
+     * sibling channel's configured mode is never clobbered.
+     */
+    fun setPowerOnMode(n: Int, mode: RelayPowerOnMode): Boolean {
+        val total = count()
+        if (n !in 1..total || gpioRelays.isNotEmpty()) return false
+        return synchronized(this) {
+            val current = readPowerOnModes() ?: return false
+            if (current.size != total) return false
+            val updated = current.toMutableList().apply { this[n - 1] = mode }
+            writePowerOnModesResolved(updated)
+        }
+    }
+
+    private fun writePowerOnModesResolved(modes: List<RelayPowerOnMode>): Boolean {
+        val base = resolvedBase ?: return false
+        if (base in DIRECT_ONLY_RELAY_NODES) return false
+        val path = "$base/mode"
+        val node = relayFile(path)
+        if (!node.isFile) return false
+        val payload = formatPowerOnModes(modes)
+        return if (directWriteRelays) {
+            try {
+                node.writeText(payload)
+                true
+            } catch (_: Exception) {
+                false
+            }
+        } else if (directOnlySysfs) {
+            false
+        } else {
+            root.writeSysfs(path, payload)
+        }
+    }
+
     // --- S9E button LEDs: gpio <buttonLedGpioBase..+3>, on/off via su ---
 
     /** Number of profile-declared button LEDs (0 or 4). Discovery is deliberately read-only: importing
@@ -412,7 +510,7 @@ class RelayController(
         }
     }
 
-    private companion object {
+    internal companion object {
         const val BUTTON_LED_COUNT = 4
         val RELAY_NODE_NAME = Regex("relay[1-9][0-9]*")
 
@@ -420,5 +518,17 @@ class RelayController(
         // green_enable and gpioN_enable on the same base are deliberately absent: on the X2 green_enable
         // switches the same single relay (#228).
         val DIRECT_ONLY_RELAY_NODES = mapOf("/sys/devices/platform/leds" to listOf("red_enable"))
+
+        fun parsePowerOnModes(raw: String, expectedCount: Int): List<RelayPowerOnMode>? {
+            if (expectedCount <= 0) return null
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return null
+            val parts = trimmed.split(',')
+            if (parts.size != expectedCount) return null
+            return parts.map { RelayPowerOnMode.fromSysfsCode(it) ?: return null }
+        }
+
+        fun formatPowerOnModes(modes: List<RelayPowerOnMode>): String =
+            modes.joinToString(",") { it.sysfsCode.toString() }
     }
 }
