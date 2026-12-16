@@ -26,9 +26,7 @@ metadata:
     - >-
       Room climate is an optional enhanced capability; its scaling is evidence-backed but still awaits
       reporter comparison with the vendor UI.
-    - >-
-      The two /dev/gpio_control relays (index 3 = IN1, index 2 = IN2) have not yet been switched by this
-      profile on a unit.
+    - Relay control is available only on ZX-SMT156-R128V1.2A-15.6-J4.58-20260415. The terminal order has not been verified on other firmware.
     - Without the root helper, the optional room-climate reader needs locally approved enhanced access.
     - >-
       The reported installation had no app-accessible su; USB adb-root, vendor engineering, and persistent
@@ -72,7 +70,7 @@ hardware:
   screen_off: brightness-zero
   has_button_backlight: false
   # Two relays on /dev/gpio_control: index 3 = Relay 1 (IN1), index 2 = Relay 2 (IN2); indices 0 and 1 are
-  # digital IO-1/IO-2. Driven only when live Build.DEVICE is rk3566_t and Build.DISPLAY starts with ZX-SMT156-.
+  # digital IO-1/IO-2. GpioControlRelays checks the live device and exact firmware before use.
   relay_count: 2
   relay_gpio_control:
     - 3
