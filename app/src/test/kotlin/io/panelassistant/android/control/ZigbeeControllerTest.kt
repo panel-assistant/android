@@ -598,5 +598,30 @@ class ZigbeeControllerTest {
         assertFalse(unrelatedCtrl.reconcile(false), "OFF must fail closed when UART remains BUSY after ZIGBEECONTAIN")
         assertEquals(listOf("EZSPSTOP"), unrelatedBusy.ezspCalls)
         assertEquals(listOf("ZIGBEECONTAIN", "ZIGBEECONTAIN"), unrelatedBusy.effects.sent)
+
+        // 5. Gen 2 boot with persisted OFF while UART is temporarily STOPPED (before the 60s
+        //    eWeLinkControlPanel watchdog respawns bridge-cube): readDesiredMatcher()(false) MUST
+        //    be false until ZIGBEECONTAIN succeeds, explicit disable() invokes ZIGBEECONTAIN even
+        //    on STOPPED, and failed containment fails closed without marking the watchdog quiesced.
+        val stoppedBootFail = EzspTestDaemon(
+            ezspStatus = HelperEzspStatus(HelperEzspState.STOPPED, joinState = HelperEzspJoinState.IDLE),
+            effects = FakeDaemon(mapOf("ZIGBEECONTAIN" to "ERR")),
+        )
+        val stoppedFailCtrl = ZigbeeController(gen2Profile, FakeRootShell(), stoppedBootFail)
+        assertFalse(requireNotNull(stoppedFailCtrl.readDesiredMatcher())(false), "unquiesced Gen 2 STOPPED must not skip persisted-OFF boot containment")
+        assertFalse(stoppedFailCtrl.reconcile(false), "failed ZIGBEECONTAIN on Gen 2 STOPPED must fail closed")
+        assertEquals(listOf("EZSPSTOP"), stoppedBootFail.ezspCalls)
+        assertEquals(listOf("ZIGBEECONTAIN"), stoppedBootFail.effects.sent)
+        assertFalse(requireNotNull(stoppedFailCtrl.readDesiredMatcher())(false), "failed containment must not mark Gen 2 watchdog quiesced")
+
+        val stoppedBootOk = EzspTestDaemon(
+            ezspStatus = HelperEzspStatus(HelperEzspState.STOPPED, joinState = HelperEzspJoinState.IDLE),
+        )
+        val stoppedOkCtrl = ZigbeeController(gen2Profile, FakeRootShell(), stoppedBootOk)
+        assertFalse(requireNotNull(stoppedOkCtrl.readDesiredMatcher())(false), "unquiesced Gen 2 STOPPED requires boot containment for persisted OFF")
+        assertTrue(stoppedOkCtrl.reconcile(false))
+        assertEquals(listOf("EZSPSTOP"), stoppedBootOk.ezspCalls)
+        assertEquals(listOf("ZIGBEECONTAIN"), stoppedBootOk.effects.sent)
+        assertTrue(requireNotNull(stoppedOkCtrl.readDesiredMatcher())(false), "quiesced Gen 2 STOPPED satisfies persisted OFF on subsequent reconnects")
     }
 }
