@@ -1,6 +1,6 @@
 schema: 2
 id: community.sunworld-yc-sm55p-p76s01
-version: 0.1.0
+version: 0.1.1
 display_name: Unofficial Sunworld YC-SM55P (P76S01)
 soc_class: rk3576
 soc:
@@ -31,6 +31,8 @@ metadata:
     - Screen off uses the conservative brightness-zero route. The firmware contains a PWM backlight, but its true panel-power route has not been tested from ha-paneld.
     - Root on the reported panel was added with Magisk. The declaration records that known environment but does not grant root or promise it on stock firmware.
     - The larger 15.6-inch product is not covered, even if it uses the same P76S01 board family.
+    - Pure 64-bit arm64-v8a userspace only (abilist32 is empty, so 32-bit armeabi-v7a APKs cannot install); config_webview_packages.xml whitelists com.google.android.webview only.
+    - Bundled HumanSensorApp (com.portworld.humansensor) polls /sys/ex_ctl/human (active-low "0" = detected, "1" = clear, with a trailing NUL byte) every 2 s and forces Android sleep/Dream after 30 s when persist.sys.humansensor.switch=true; keep that property false or disable com.portworld.humansensor when Panel Assistant owns screen wake/sleep.
 requires:
   # provisioning.software.webview ABI/provider fields require the 1.1.0-rc1+ parser (v1.0.8/v1.0.9 reject them).
   min_core_version: 1.1.0-rc1

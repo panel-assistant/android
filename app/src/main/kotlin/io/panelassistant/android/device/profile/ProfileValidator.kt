@@ -184,6 +184,9 @@ internal object ProfileValidator {
         document.match.any.forEachIndexed { groupIndex, group ->
             if (group.priority !in 0..1000) reject("match.any[$groupIndex].priority", "Must be between 0 and 1000.", "match-priority-range")
             if (group.all.isEmpty()) reject("match.any[$groupIndex].all", "A group must contain at least one predicate.", "match-predicate-required")
+            if (group.all.isNotEmpty() && group.all.none { it.op != ProfileMatchOp.NOT_EQUALS }) {
+                reject("match.any[$groupIndex].all", "A group must contain at least one positive match predicate.", "match-positive-predicate-required")
+            }
             if (group.all.size > 8) reject("match.any[$groupIndex].all", "At most 8 predicates are allowed per group.", "match-predicate-count-limit")
             group.all.forEachIndexed { predicateIndex, predicate ->
                 val path = "match.any[$groupIndex].all[$predicateIndex].values"

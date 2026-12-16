@@ -102,6 +102,7 @@ enum class ProfileFact(val yamlName: String) {
 
 enum class ProfileMatchOp(val yamlName: String) {
     EQUALS("equals"),
+    NOT_EQUALS("not_equals"),
     STARTS_WITH("starts_with"),
     CONTAINS("contains"),
 }
