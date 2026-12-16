@@ -198,7 +198,7 @@ internal class ProximityCalibrationRuntime(
                 baseline = null
                 val nextEffective = effective(appliedMode)
                 adopted = nextEffective
-                view = engine.reset(nextEffective, now)
+                view = engine.replaceCalibrationKeepingWizard(nextEffective, now)
                 reportGate.reset()
             }
         }
@@ -839,7 +839,7 @@ internal class ProximityCalibrationRuntime(
             baseline = null
             val nextEffective = effective(appliedMode)
             adopted = nextEffective
-            view = engine.reset(nextEffective, now)
+            view = engine.replaceCalibrationKeepingWizard(nextEffective, now)
             reportGate.reset()
         }
         scalarProcessor = newScalarProcessor(newTier, newAddress, health, syncWizard = wizard != null)
