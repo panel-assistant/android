@@ -62,7 +62,7 @@ internal class ProximityCalibrationRuntime(
     private var driftUnsafe = false
 
     /** Profile and stored calibrations use the same presence and wave admission policy. */
-    private val baseline = profileBaseline?.let { profile ->
+    private var baseline = profileBaseline?.let { profile ->
         admitStored(profile).also {
             if (it == null) Log.w(TAG, "profile proximity calibration cannot hold this source's drift band; not used")
         }
@@ -158,6 +158,17 @@ internal class ProximityCalibrationRuntime(
         expireOwner(now)
         if (!raw.isFinite()) sourceProven = false
         else if (calibrationLive) sourceProven = true
+        if (calibrationLive && raw.isFinite() && raw != 0f && raw != 1f && wizard == null &&
+            baseline?.mode == ProximityCalibrationEngine.Mode.BINARY
+        ) {
+            // Profile binary defaults apply only while the HAL emits binary {0, 1} readings; a
+            // scalar HAL stream drops the binary baseline so ranged learning/calibration can run.
+            baseline = null
+            val nextEffective = effective(appliedMode)
+            adopted = nextEffective
+            view = engine.reset(nextEffective, now)
+            reportGate.reset()
+        }
         view = engine.observe(raw, now, live, calibrationLive)
         if (calibrationLive && raw.isFinite() && !view.active && engine.observedRanged() && learner.observe(raw, now)) learned(now)
         applyMode(now)
