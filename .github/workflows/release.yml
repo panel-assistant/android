@@ -300,11 +300,17 @@ jobs:
           helper_build_id="$(helper/source-id.sh)"
           [[ "$helper_build_id" =~ ^[0-9a-f]{64}$ ]]
           echo "HELPER_BUILD_ID=$helper_build_id" >> "$GITHUB_ENV"
+          # The helper embeds the APK verifier; its build is reproducible, so this matches the one in the APK.
+          verifier="$RUNNER_TEMP/apk-verifier.jar"
+          python3 helper/verifier/build.py "$verifier"
+          test -s "$verifier"
           "$toolchain/armv7a-linux-androideabi26-clang" -O2 -s -Ihelper/src \
             -DHAPANELD_BUILD_ID="\"$helper_build_id\"" \
+            -DHAPANELD_VERIFIER_BLOB="\"$verifier\"" \
             -o release-input/hapaneld-helper-armeabi-v7a "${sources[@]}" -llog
           "$toolchain/aarch64-linux-android26-clang" -O2 -s -Ihelper/src \
             -DHAPANELD_BUILD_ID="\"$helper_build_id\"" \
+            -DHAPANELD_VERIFIER_BLOB="\"$verifier\"" \
             -o release-input/hapaneld-helper-arm64-v8a "${sources[@]}" -llog
           test -s release-input/hapaneld-helper-armeabi-v7a
           test -s release-input/hapaneld-helper-arm64-v8a
