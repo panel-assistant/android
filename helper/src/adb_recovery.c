@@ -648,12 +648,12 @@ static int record_retiring_inode(int directory, const struct stat *old) {
     if (close(fd)) failed = 1;
     return failed || fsync(directory) ? -1 : 0;
 }
-static int drain_retiring_inode(int directory, const struct stat *old) {
+static int drain_retiring_inode(int directory, const struct stat *old, long long deadline) {
     struct stat recorded, receipt, current;
     if (retiring_inode(directory, &recorded, &receipt) != 1 ||
         recorded.st_dev != old->st_dev || recorded.st_ino != old->st_ino) return -1;
     int result = -1;
-    long long until = now_ms() + 6000;
+    long long until = deadline > 0 ? deadline : now_ms() + 6000;
     while (now_ms() < until) {
         int remaining = stale_processes(old);
         if (!remaining) { result = 0; break; }
@@ -692,12 +692,22 @@ static int recovery_image(const char *executable) {
     return !strcmp(rest, " (deleted)");
 }
 static int ensure_startup_current(int directory);
+static int ensure_wait(int fd, short events, long long deadline);
+static int connect_bounded(int fd, const struct sockaddr *address, socklen_t length, long long deadline) {
+    if (deadline <= 0) return connect(fd, address, length);
+    if (!connect(fd, address, length)) return 0;
+    if (errno != EINPROGRESS || ensure_wait(fd, POLLOUT, deadline)) return -1;
+    int error = 0; socklen_t size = sizeof error;
+    return getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &size) || error ? -1 : 0;
+}
 /* 1: already current; 0: safely retired; -1: refuse. RECOVER is supported by shipped daemons. */
-static int replace_incumbent(const struct sockaddr_un *address, socklen_t length, int directory, pid_t expected_owner) {
-    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0), process = -1, result = -1;
+static int replace_incumbent(const struct sockaddr_un *address, socklen_t length, int directory,
+                             pid_t expected_owner, long long deadline) {
+    int flags = SOCK_STREAM | SOCK_CLOEXEC | (deadline > 0 ? SOCK_NONBLOCK : 0);
+    int fd = socket(AF_UNIX, flags, 0), process = -1, result = -1;
     if (fd < 0) return -1;
-    if (connect(fd, (const struct sockaddr *)address, length)) goto done;
-    struct timeval timeout = { .tv_sec = 5 };
+    if (connect_bounded(fd, (const struct sockaddr *)address, length, deadline)) goto done;
+    struct timeval timeout = { .tv_sec = deadline > 0 ? 2 : 5 };
     (void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout);
     struct ucred peer; socklen_t size = sizeof peer;
     if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &size) || peer.uid || peer.pid <= 1 ||
@@ -716,7 +726,7 @@ static int replace_incumbent(const struct sockaddr_un *address, socklen_t length
         (old.st_mode & 07777) != 0700 || old.st_nlink > 1 ||
         process_state(process, &state, &started) || state == 'Z') goto done;
     char response[160], build[65], extra; int managed, hold, security;
-    read_deadline = now_ms() + 5000;
+    read_deadline = deadline > 0 ? deadline : now_ms() + 5000;
     if (write_all(fd, "STATUS\n", 7) || read_line(fd, response, sizeof response) ||
         sscanf(response, "READY 1 %64s %d %d %d %c", build, &managed, &hold, &security, &extra) != 4 ||
         !nonce_valid(build) || managed < 0 || managed > 1 || hold < 0 || hold > 1 || security < 0 || security > 1) goto done;
@@ -726,11 +736,11 @@ static int replace_incumbent(const struct sockaddr_un *address, socklen_t length
     int existing = retiring_inode(directory, &recorded, NULL);
     if ((expected_owner > 1 && !ensure_startup_current(directory)) ||
         existing < 0 || (existing && (recorded.st_dev != old.st_dev || recorded.st_ino != old.st_ino))) goto done;
-    close(fd); fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-    if (fd < 0 || connect(fd, (const struct sockaddr *)address, length) ||
+    close(fd); fd = socket(AF_UNIX, flags, 0);
+    if (fd < 0 || connect_bounded(fd, (const struct sockaddr *)address, length, deadline) ||
         getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &size) || peer.uid || peer.pid != owner) goto done;
     (void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout);
-    read_deadline = now_ms() + 5000;
+    read_deadline = deadline > 0 ? deadline : now_ms() + 5000;
     const char *recover = "RECOVER 0000000000000000000000000000000000000000000000000000000000000000\n";
     if (write_all(fd, recover, strlen(recover)) || read_line(fd, response, sizeof response) || strcmp(response, "OK")) goto done;
     char service[32];
@@ -743,7 +753,7 @@ static int replace_incumbent(const struct sockaddr_un *address, socklen_t length
     if (fstat(process, &pinned) || stat(path, &reached) || pinned.st_dev != reached.st_dev || pinned.st_ino != reached.st_ino ||
         fstatat(process, "exe", &current, 0) || current.st_dev != old.st_dev || current.st_ino != old.st_ino ||
         process_state(process, &state, &checked) || checked != started || state == 'Z' || kill(owner, SIGTERM)) goto done;
-    result = drain_retiring_inode(directory, &old);
+    result = drain_retiring_inode(directory, &old, deadline);
  done:
     if (process >= 0) close(process);
     if (fd >= 0) close(fd);
@@ -1253,13 +1263,13 @@ static pid_t workers[MAX_EXECUTORS] = {0};
 /* The guardian retains this independent lock after abrupt parent death. Socket names
  * can become free before it has proved network recovery; a successor must not ARM yet.
  * Retain the lock inode so old/new open descriptions agree. */
-static int acquire_custody_lock(int directory) {
+static int acquire_custody_lock(int directory, long long limit) {
     int fd = openat(directory, ".lease-owner.lock", O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
     struct stat status;
     if (fd < 0) return -1;
     if (fstat(fd, &status) || !S_ISREG(status.st_mode) || status.st_uid != 0 ||
         (status.st_mode & 0777) != 0600 || status.st_nlink != 1) { close(fd); return -1; }
-    long long deadline = now_ms() + 6000;
+    long long deadline = limit > 0 ? limit : now_ms() + 6000;
     while (flock(fd, LOCK_EX | LOCK_NB)) {
         if ((errno != EWOULDBLOCK && errno != EINTR) || now_ms() >= deadline) { close(fd); errno = EBUSY; return -1; }
         usleep(20000);
@@ -1291,23 +1301,23 @@ static int owner_init(int standalone) {
     if (pending) {
         /* A previous launcher may have died before signalling its owner, or while its
          * guardian drained. Resume either case before even trying an uncontended bind. */
-        (void)replace_incumbent(&address, address_length, directory, 0);
+        (void)replace_incumbent(&address, address_length, directory, 0, 0);
         pending = retiring_inode(directory, &retiring, NULL);
-        if (pending < 0 || (pending && drain_retiring_inode(directory, &retiring))) {
+        if (pending < 0 || (pending && drain_retiring_inode(directory, &retiring, 0))) {
             refuse(pending < 0 ? "retiring_unreadable" : "retiring_undrained");
             close(directory); close(server); return 1;
         }
     }
     if (bind(server, (struct sockaddr *)&address, address_length)) {
         if (errno != EADDRINUSE) { refuse("bind_failed"); close(directory); close(server); return 1; }
-        int replaced = replace_incumbent(&address, address_length, directory, 0);
+        int replaced = replace_incumbent(&address, address_length, directory, 0, 0);
         if (replaced || bind(server, (struct sockaddr *)&address, address_length)) {
             refuse(replaced == 1 ? "incumbent_current" : replaced ? "incumbent_refused" : "bind_failed");
             close(directory); close(server); return replaced == 1 ? 2 : 1;
         }
     }
     /* Every launcher, including a currently free bind, retains custody through publication. */
-    if ((!standalone && acquire_custody_lock(directory)) || listen(server, 8)) {
+    if ((!standalone && acquire_custody_lock(directory, 0)) || listen(server, 8)) {
         refuse(custody_lock < 0 && !standalone ? (errno == EBUSY ? "custody_lock_held" : "custody_lock_refused") : "listen_failed");
         if (custody_lock >= 0) close(custody_lock);
         custody_lock = -1; close(directory); close(server); return -2;
@@ -1637,13 +1647,13 @@ static int parse_ready_status(const char *response, char build[65]) {
     build[64] = 0;
     return nonce_valid(build);
 }
-static int replace_bootstrap_incumbent(int directory, pid_t expected_owner) {
+static int replace_bootstrap_incumbent(int directory, pid_t expected_owner, long long deadline) {
     struct sockaddr_un address = { .sun_family = AF_UNIX };
     size_t length = strlen(ADB_RECOVERY_SOCKET);
     if (length + 1 > sizeof address.sun_path) return -1;
     memcpy(address.sun_path + 1, ADB_RECOVERY_SOCKET, length);
     return replace_incumbent(&address, offsetof(struct sockaddr_un, sun_path) + 1 + length,
-                             directory, expected_owner);
+                             directory, expected_owner, deadline);
 }
 /* A setup launch of another build, left running without custody (1.0.9 kept every refused
  * launch; pre-1.0.9 answered ERR to STATUS), would otherwise refuse each later launch until
@@ -1653,7 +1663,7 @@ static int replace_bootstrap_incumbent(int directory, pid_t expected_owner) {
  * signalled; its socket worker follows it by PR_SET_PDEATHSIG, and the drain waits for every
  * process of that image or refuses. Only the canonical launch image qualifies; the app's
  * installed helper is replaced only by the app. */
-static int retire_stale_launch(pid_t incumbent, int directory) {
+static int retire_stale_launch(pid_t incumbent, int directory, long long deadline) {
     char path[64], executable[PATH_MAX];
     snprintf(path, sizeof path, "/proc/%ld", (long)incumbent);
     int process = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC), result = -1;
@@ -1667,19 +1677,21 @@ static int retire_stale_launch(pid_t incumbent, int directory) {
         (old.st_mode & 07777) != 0700 || old.st_nlink > 1 ||
         process_state(process, &state, &started) || state == 'Z' ||
         retiring_inode(directory, &retiring, NULL) != 0) goto done;
-    if (acquire_custody_lock(directory)) goto done;
+    if (acquire_custody_lock(directory, deadline)) goto done;
     for (int signal_number = SIGTERM;; signal_number = SIGKILL) {
         if (same_process(process, path, started)) {
             if (!ensure_startup_current(directory) ||
                 fstatat(process, "exe", &current, 0) || current.st_dev != old.st_dev ||
                 current.st_ino != old.st_ino || kill(incumbent, signal_number)) goto done;
         }
-        for (long long deadline = now_ms() + 2000; now_ms() < deadline; usleep(20000)) {
+        long long step_deadline = now_ms() + 2000;
+        if (deadline > 0 && step_deadline > deadline) step_deadline = deadline;
+        for (; now_ms() < step_deadline; usleep(20000)) {
             int left = stale_processes(&old);
             if (left < 0) goto done;
             if (!left) { result = 0; goto done; }
         }
-        if (signal_number == SIGKILL) goto done;
+        if (signal_number == SIGKILL || (deadline > 0 && now_ms() >= deadline)) goto done;
     }
  done:
     if (custody_lock >= 0) close(custody_lock);
@@ -1687,15 +1699,19 @@ static int retire_stale_launch(pid_t incumbent, int directory) {
     close(process);
     return result;
 }
+#define BOOTSTRAP_BUDGET_MS 6000
 /* 0: exact merged main already serves; 2: safe secondary bootstrap; 1: refuse.
  * An occupied main socket is never a licence to replace or kill an installed helper outside
  * the recovery directory. Another build executing the recovery launch image is replaced either
- * through replace_incumbent (RECOVER + network-ADB proof + retiring-inode drain) when it holds
- * custody, or through retire_stale_launch (.lease-owner.lock fence) when it holds none. The
- * exact build without custody is reused: it already retries custody, and a second launch could
- * neither bind nor take custody from the same place, so STATUS says why it is not ready. */
+ * through replace_incumbent (after proving this successor can hold cgroup custody, then RECOVER
+ * + network-ADB proof + retiring-inode drain) when it holds custody, or through
+ * retire_stale_launch (.lease-owner.lock fence) when it holds none. All refusal waits share
+ * BOOTSTRAP_BUDGET_MS (6 s < PA's 8 s settle). The exact build without custody is reused. */
 int adb_recovery_bootstrap(void) {
     if (geteuid()) return 1;
+    long long started = now_ms();
+    if (started < 0) return 1;
+    long long deadline = started + BOOTSTRAP_BUDGET_MS;
     int directory = replacement_directory();
     if (directory < 0) return 1;
     if (!ensure_startup_current(directory)) { close(directory); return 1; }
@@ -1708,7 +1724,9 @@ int adb_recovery_bootstrap(void) {
     memcpy(address.sun_path + 1, name, length);
     if (connect(fd, (struct sockaddr *)&address, offsetof(struct sockaddr_un, sun_path) + 1 + length)) {
         int absent = errno == ECONNREFUSED || errno == ENOENT;
-        if (errno != EINPROGRESS || ensure_wait(fd, POLLOUT, now_ms() + 2000)) {
+        long long connect_until = now_ms() + 2000;
+        if (connect_until > deadline) connect_until = deadline;
+        if (errno != EINPROGRESS || ensure_wait(fd, POLLOUT, connect_until)) {
             close(fd); close(directory); return absent ? 2 : 1;
         }
         int error = 0; socklen_t error_size = sizeof error;
@@ -1723,6 +1741,7 @@ int adb_recovery_bootstrap(void) {
     struct timeval timeout = { .tv_sec = 2 };
     (void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout);
     read_deadline = now_ms() + 2000;
+    if (read_deadline > deadline) read_deadline = deadline;
     char response[160], expected[160];
     unsigned major = 0, minor = 0; char version[32], extra;
     int identified = !write_all(fd, "VERSION\n", 8) && !read_line(fd, response, sizeof response) &&
@@ -1735,7 +1754,7 @@ int adb_recovery_bootstrap(void) {
     if (identified && (!strncmp(response, "UNAVAILABLE ", 12) || !strcmp(response, "ERR"))) {
         close(fd);
         int result = matched ? (!strncmp(response, "UNAVAILABLE ", 12) ? 0 : 1)
-                             : (retire_stale_launch(peer.pid, directory) ? 1 : 2);
+                             : (retire_stale_launch(peer.pid, directory, deadline) ? 1 : 2);
         close(directory);
         return result;
     }
@@ -1744,7 +1763,9 @@ int adb_recovery_bootstrap(void) {
     close(fd);
     if (ready && matched && !strcmp(ready_build, helper_build_id())) { close(directory); return 0; }
     if (ready && !matched) {
-        int replaced = replace_bootstrap_incumbent(directory, peer.pid);
+        /* Never retire a READY incumbent unless this successor proves its own cgroup custody first. */
+        if (recovery_custody()) { close(directory); return 1; }
+        int replaced = replace_bootstrap_incumbent(directory, peer.pid, deadline);
         close(directory);
         return replaced == 1 ? 0 : replaced == 0 ? 2 : 1;
     }
