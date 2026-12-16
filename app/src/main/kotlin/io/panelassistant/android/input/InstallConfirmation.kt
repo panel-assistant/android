@@ -5,8 +5,12 @@ package io.panelassistant.android.input
  * of the installer that shows this app's own update, found by view id because its label is translated.
  */
 internal object InstallConfirmation {
-    /** AOSP's alert-dialog positive button, and the older installer layout's own Install button. */
-    fun buttonIds(installer: String): List<String> = listOf("android:id/button1", "$installer:id/ok_button")
+    /**
+     * AOSP's alert-dialog positive button, and the older installer layout's own Install button. A renamed
+     * installer (Google's `com.google.android.packageinstaller` on Android 9) keeps AOSP's resource ids.
+     */
+    fun buttonIds(installer: String): List<String> =
+        listOf("android:id/button1", "$installer:id/ok_button", "com.android.packageinstaller:id/ok_button").distinct()
 
     /**
      * Press only while this app's own update waits in [awaitingInstaller], only in that installer's window,

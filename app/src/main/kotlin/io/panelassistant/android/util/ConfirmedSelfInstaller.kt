@@ -74,7 +74,8 @@ internal object ConfirmedSelfInstaller {
     /**
      * Follow one committed session to its end. A confirmation request is shown through [showConfirmation]
      * and announced through [onAwaitingConfirmation] once; a session nobody confirms within [timeoutMs]
-     * ends as retryable. On success Android usually replaces this process before the report arrives.
+     * ends as retryable, its message saying whether Android asked at all, so a report tells a prompt nobody
+     * pressed from one that never came. On success Android usually replaces this process before the report arrives.
      * A reported success counts only when [successConfirmed] sees the new version installed, so a report
      * that did not come from a finished install can never hold the caller's success-only state.
      */
@@ -84,11 +85,32 @@ internal object ConfirmedSelfInstaller {
         onAwaitingConfirmation: () -> Unit,
         successConfirmed: () -> Boolean,
         timeoutMs: Long = CONFIRMATION_TIMEOUT_MS,
-    ): InstallOutcome = withTimeoutOrNull(timeoutMs) {
+    ): InstallOutcome {
+        var asked = false
+        return withTimeoutOrNull(timeoutMs) {
+            followReports(reports, showConfirmation, onAwaitingConfirmation, successConfirmed) { asked = true }
+        } ?: if (asked) {
+            InstallOutcome.Retryable(
+                "update not confirmed on the panel in time: Android's install prompt waited " +
+                    "${CONFIRMATION_TIMEOUT_MS / 60_000L} minutes on the panel's screen and nobody pressed Install. " +
+                    "Start the update again when someone at the panel can press Install.",
+            )
+        } else {
+            InstallOutcome.Retryable("update not started: Android never asked the panel to confirm the install")
+        }
+    }
+
+    private suspend fun followReports(
+        reports: ReceiveChannel<SessionReport>,
+        showConfirmation: (Intent?) -> Boolean,
+        onAwaitingConfirmation: () -> Unit,
+        successConfirmed: () -> Boolean,
+        onAsked: () -> Unit,
+    ): InstallOutcome {
         var announced = false
         for (report in reports) {
             when (val step = classify(report)) {
-                is Step.Done -> return@withTimeoutOrNull if (
+                is Step.Done -> return if (
                     step.outcome == InstallOutcome.Succeeded && !runCatching(successConfirmed).getOrDefault(false)
                 ) {
                     InstallOutcome.Retryable("install reported success but the new version is not installed")
@@ -96,8 +118,9 @@ internal object ConfirmedSelfInstaller {
                     step.outcome
                 }
                 is Step.Confirm -> {
+                    onAsked()
                     if (!showConfirmation(step.confirmation)) {
-                        return@withTimeoutOrNull InstallOutcome.Retryable(
+                        return InstallOutcome.Retryable(
                             "update not confirmed: the panel could not show Android's install confirmation",
                         )
                     }
@@ -108,8 +131,8 @@ internal object ConfirmedSelfInstaller {
                 }
             }
         }
-        InstallOutcome.Retryable("install failed: the package installer stopped reporting")
-    } ?: InstallOutcome.Retryable("update not confirmed on the panel in time")
+        return InstallOutcome.Retryable("install failed: the package installer stopped reporting")
+    }
 
     /**
      * Only the app's own status PendingIntent may report on a session. Android sends that broadcast with
@@ -189,6 +212,7 @@ internal object ConfirmedSelfInstaller {
         }
         registerStatusReceiver(context, receiver, IntentFilter(action))
         var committed = false
+        var shownIn: String? = null
         try {
             installer.openSession(sessionId).use { session ->
                 apk.inputStream().use { input ->
@@ -218,6 +242,7 @@ internal object ConfirmedSelfInstaller {
                         val target = confirmation.resolveActivityInfo(context.packageManager, 0)?.applicationInfo
                         if (!mayShowConfirmation(target?.flags)) return@runCatching false
                         confirmationInstaller = target?.packageName
+                        shownIn = target?.packageName
                         context.startActivity(confirmation.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                         true
                     }.getOrDefault(false)
@@ -231,7 +256,9 @@ internal object ConfirmedSelfInstaller {
                     installedAtLeast(installed, expectedVersionCode)
                 },
             )
-            if (outcome is InstallOutcome.Failure) Log.w(TAG, "confirmed install: ${outcome.message}")
+            if (outcome is InstallOutcome.Failure) {
+                Log.w(TAG, "confirmed install: ${outcome.message} (prompt in ${shownIn ?: "no installer"})")
+            }
             if (outcome !is InstallOutcome.Succeeded) runCatching { installer.abandonSession(sessionId) }
             return outcome
         } catch (e: Exception) {

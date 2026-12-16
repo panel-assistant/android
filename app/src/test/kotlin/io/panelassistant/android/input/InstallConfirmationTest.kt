@@ -6,6 +6,7 @@ import org.junit.Test
 class InstallConfirmationTest {
     private val installer = "com.android.packageinstaller"
     private val label = "Panel Assistant"
+    private val renamed = "com.google.android.packageinstaller"
 
     private fun press(
         awaiting: String? = installer,
@@ -20,6 +21,9 @@ class InstallConfirmationTest {
             // This app's own update waits in this installer, and the window names this app: either layout.
             press() to true,
             press(id = "$installer:id/ok_button") to true,
+            // A renamed installer (Google's on Android 9, measured on an API 28 image) keeps AOSP's resource ids.
+            press(awaiting = renamed, window = renamed, id = "com.android.packageinstaller:id/ok_button") to true,
+            press(awaiting = renamed, window = renamed, id = "com.android.packageinstaller:id/cancel_button") to false,
             // Still disabled just after the window opened: wait for a later event.
             press(enabled = false) to false,
             // Cancel, or any other button.
