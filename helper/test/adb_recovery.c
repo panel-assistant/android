@@ -1239,17 +1239,22 @@ static void bootstrap_retires_stale_launch_test(void) {
         {1, "ready", 1, 1, "a setup launch replaces an older recovery build holding custody and serves the new build without reboot"},
         {1, "ready-armed", 1, 1, "a setup launch reopens network ADB before replacing an armed older recovery build and serves the new build"},
         {1, "ready-unproven", 0, 0, "a setup launch refuses to replace an older recovery build when network ADB cannot be proven open"},
+        {1, "ready-custody-denied", 0, 0, "a setup launch whose own cgroup custody is denied never retires a READY older recovery build"},
         {1, "ready-corrupt-receipt", 0, 0, "a setup launch refuses to replace an older recovery build over a corrupt retiring receipt"},
         {1, "ready-foreign-receipt", 0, 0, "a setup launch refuses to replace an older recovery build over a foreign retiring receipt"},
         {1, "ready-superseded", 0, 0, "a superseded setup launch never touches an armed older recovery build"},
         {1, "ready-superseded-mid", 0, 0, "a setup launch superseded before RECOVER never mutates an armed older recovery build"},
         {1, "refused-corrupt-receipt", 0, 0, "a setup launch refuses to retire a stale launch over a corrupt retiring receipt"},
     };
+    if (mkdir(fixture_path("cgroup"), 0700) && errno != EEXIST) abort();
+    put("cgroup/cgroup.procs", "1\n");
+    if (chmod(fixture_path("cgroup/cgroup.procs"), 0600)) abort();
     for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
         prepare();
         if (cases[i].launch_image) publish_image(1);
         const char *child_mode = !strcmp(cases[i].mode, "ready-armed") ||
                                  !strcmp(cases[i].mode, "ready-unproven") ||
+                                 !strcmp(cases[i].mode, "ready-custody-denied") ||
                                  !strcmp(cases[i].mode, "ready-corrupt-receipt") ||
                                  !strcmp(cases[i].mode, "ready-foreign-receipt") ||
                                  !strcmp(cases[i].mode, "ready-superseded") ||
@@ -1271,6 +1276,7 @@ static void bootstrap_retires_stale_launch_test(void) {
             CHECK(main_answers("STATUS\n", "ERR", 1000) && custody_lock_held(),
                   "the pre-1.0.9 supervisor holds custody while its worker answers ERR");
         int preserve_armed = (!cases[i].launch_image && !strcmp(cases[i].mode, "ready")) ||
+                             !strcmp(cases[i].mode, "ready-custody-denied") ||
                              !strcmp(cases[i].mode, "ready-corrupt-receipt") ||
                              !strcmp(cases[i].mode, "ready-foreign-receipt") ||
                              !strcmp(cases[i].mode, "ready-superseded") ||
@@ -1296,44 +1302,59 @@ static void bootstrap_retires_stale_launch_test(void) {
         }
         if (!strcmp(cases[i].mode, "ready-superseded")) put("superseded", "yes");
         if (!strcmp(cases[i].mode, "ready-superseded-mid")) put("superseded-mid", "yes");
+        /* Run the successor from an unmigrated Android 8.1 cgroup shape (or denied domain). */
+        int denied_custody = !strcmp(cases[i].mode, "ready-custody-denied");
+        fixture_custody = denied_custody ? 11 : 6;
+        fixture_migrated = 0;
+        fixture_magic = FIXTURE_MAGIC_REAL;
         long long began = now_ms();
-        pid_t launch = fork(); if (!launch) _exit(adb_recovery_bootstrap());
-        int status = -1; waitpid(launch, &status, 0);
-        int code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
-        /* A refused replacement must not have signalled the incumbent (its SIGTERM handler sleeps 300 ms). */
-        if (!cases[i].retired && preserve_armed) usleep(400000);
-        int alive = waitpid(incumbent, NULL, WNOHANG) == 0;
-        /* An installed helper outside the launch image is refused at once, without waiting on custody. */
-        if (!cases[i].launch_image && !strcmp(cases[i].mode, "ready"))
-            CHECK(now_ms() - began < 3000, "a setup launch refuses a READY installed helper at once, without waiting on its custody lock");
-        if (cases[i].retired) {
-            int free_socket = connect_owner(); if (free_socket >= 0) close(free_socket);
-            CHECK(code == 2 && !alive && free_socket < 0 && !custody_lock_held() &&
-                  access(fixture_path("helper/.replacement-retiring"), F_OK) != 0, cases[i].message);
+        if (cases[i].retired && cases[i].start_new) {
+            /* Single-process --adb-recovery entry: bootstrap retires incumbent, then enters lifecycle. */
+            pid_t replacement = fork();
+            if (!replacement) {
+                int null = open("/dev/null", O_WRONLY);
+                if (null < 0 || dup2(null, STDERR_FILENO) < 0) _exit(99);
+                if (null != STDERR_FILENO) close(null);
+                int rc = adb_recovery_bootstrap();
+                if (rc != 2) _exit(rc);
+                char *arguments[] = {"hapaneld-helper", NULL};
+                _exit(lifecycle_fixture_main(1, arguments));
+            }
+            CHECK(main_answers("BUILDID\n", "BUILDID aaaa", 5000) &&
+                  main_answers("STATUS\n", "READY 1 aaaa", 5000) &&
+                  now_ms() - began < 7500,
+                  "the new recovery helper serves BUILDID and READY after bootstrap takeover");
+            int alive = waitpid(incumbent, NULL, WNOHANG) == 0;
+            CHECK(!alive && access(fixture_path("helper/.replacement-retiring"), F_OK) != 0, cases[i].message);
             if (!strcmp(cases[i].mode, "ready-armed"))
                 CHECK(network_is("running"), "replacing an armed older recovery build leaves network ADB open");
-            if (cases[i].start_new) {
-                fixture_custody = 1; fixture_migrated = FIXTURE_ALL; fixture_magic = 0;
-                pid_t replacement = fork();
-                if (!replacement) {
-                    int null = open("/dev/null", O_WRONLY);
-                    if (null < 0 || dup2(null, STDERR_FILENO) < 0) _exit(99);
-                    if (null != STDERR_FILENO) close(null);
-                    char *arguments[] = {"hapaneld-helper", NULL};
-                    _exit(lifecycle_fixture_main(1, arguments));
-                }
-                CHECK(main_answers("BUILDID\n", "BUILDID aaaa", 3000) &&
-                      main_answers("STATUS\n", "READY 1 aaaa", 3000),
-                      "the new recovery helper serves BUILDID and READY after bootstrap takeover");
-                kill_lifecycle(&replacement);
-            }
+            kill_lifecycle(&replacement);
         } else {
-            CHECK(code == 1 && alive && main_answers("BUILDID\n", "BUILDID bbbb", 1000) &&
-                  (!acquiring || custody_lock_held()), cases[i].message);
-            if (preserve_armed)
-                CHECK(network_is("stopped") &&
-                      main_answers("STATUS\n", "READY 1 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb 1 0 0", 1000),
-                      "refused bootstrap replacement preserves the incumbent's armed lease and closed network ADB");
+            pid_t launch = fork(); if (!launch) _exit(adb_recovery_bootstrap());
+            int status = -1; waitpid(launch, &status, 0);
+            int code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+            long long elapsed = now_ms() - began;
+            /* A refused replacement must not have signalled the incumbent (its SIGTERM handler sleeps 300 ms). */
+            if (!cases[i].retired && preserve_armed) usleep(400000);
+            int alive = waitpid(incumbent, NULL, WNOHANG) == 0;
+            /* Refusals must stay strictly inside PA's 8 s settle window. */
+            CHECK(elapsed < 7500, "bootstrap decision stays within PA settle deadline");
+            /* An installed helper outside the launch image is refused at once, without waiting on custody. */
+            if (!cases[i].launch_image && !strcmp(cases[i].mode, "ready"))
+                CHECK(elapsed < 3000, "a setup launch refuses a READY installed helper at once, without waiting on its custody lock");
+            if (cases[i].retired) {
+                int free_socket = connect_owner(); if (free_socket >= 0) close(free_socket);
+                CHECK(code == 2 && !alive && free_socket < 0 && !custody_lock_held() &&
+                      access(fixture_path("helper/.replacement-retiring"), F_OK) != 0, cases[i].message);
+            } else {
+                CHECK(code == 1 && alive && main_answers("BUILDID\n", "BUILDID bbbb", 1000) &&
+                      (!acquiring || custody_lock_held()) &&
+                      (strcmp(cases[i].mode, "ready-unproven") || custody_lock_held()), cases[i].message);
+                if (preserve_armed)
+                    CHECK(network_is("stopped") &&
+                          main_answers("STATUS\n", "READY 1 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb 1 0 0", 1000),
+                          "refused bootstrap replacement preserves the incumbent's armed lease and closed network ADB");
+            }
         }
         unlink(fixture_path("superseded"));
         unlink(fixture_path("superseded-mid"));
@@ -1342,6 +1363,7 @@ static void bootstrap_retires_stale_launch_test(void) {
         kill_lifecycle(&incumbent); clear_custody_receipts();
         for (int wait = 0; wait < 200 && custody_lock_held(); wait++) usleep(10000);
     }
+    unlink(fixture_path("cgroup/cgroup.procs")); rmdir(fixture_path("cgroup"));
     unlink(installed); prepare();
     fixture_custody = 0; fixture_magic = 0x63677270;
 }
