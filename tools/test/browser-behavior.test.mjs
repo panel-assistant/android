@@ -1318,7 +1318,8 @@ browserTest('Proximity setup button keeps focus across a concurrent Configure re
   await startButton.focus();
   // Release a late /api/v1/apps response so Configure runs render() while the proximity button holds focus.
   releaseApps();
-  await page.waitForTimeout(200);
+  await page.locator('#cfg-auto_brightness').waitFor();
+  assert.equal(await startButton.evaluate((el) => el === document.activeElement), true);
   await page.keyboard.press('Enter');
   await assert.doesNotReject(page.getByText('Ready to begin on the panel').waitFor());
   assert.ok(calls.includes('POST /api/v1/proximity/calibration'));

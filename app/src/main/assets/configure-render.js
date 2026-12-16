@@ -491,7 +491,6 @@
     // never leaves the rendered tree while Home-dashboard and adaptive-brightness requests finish,
     // so low-end WebViews do not discard and repaint the large Auto-sleep chart raster.
     reconcileConfigCards(root, desiredCards);
-    if (typeof window.repositionProximityLearningCard === "function") window.repositionProximityLearningCard();
     if (retainedAutoSleepPanel && retainedAutoSleepPanel.isConnected && !retainedAutoSleepCard) {
       cfg.updateAutoSleepSummary();
       cfg.updateAutoSleepHistory();
