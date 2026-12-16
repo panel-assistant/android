@@ -147,6 +147,7 @@ object ProfileMetadata {
             field("hardware.microphone_capture.warmup_reads", "integer", false, "Reads discarded after every open, 0 through 200; defaults to 16."),
             field("hardware.microphone_capture.platform_aec", "enum", false, "Platform echo canceller: auto attaches it when available, kept only when it reads back enabled.", PlatformAecMode.entries.map { it.wireValue }),
             field("hardware.speaker", "boolean", false, "Board carries a loudspeaker, offered as a media player; defaults to true, so only a board without one declares false."),
+            field("hardware.battery", "boolean", false, "Board carries a real battery; true enables battery entities when Android reports one, false suppresses them, and omitted falls back to plausibility checks."),
             field("hardware.camera_lens_offset_px", "integer", false, "Screen pixels from the top of the active area up to the camera lens centre; centres the camera-in-use light on the lens."),
             field("hardware.zigbee_gateway_dir", "path", false, "Supported Sonoff gateway directory."),
             field("hardware.ezsp_mode", "enum", false, "Allowlisted serial mode for the helper-backed zero-flash EZSP Zigbee router on /dev/ttyS5.", EzspSerialMode.entries.map { it.wireValue }),

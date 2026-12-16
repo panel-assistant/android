@@ -294,7 +294,7 @@ class WebViewRecommendationTest {
         assertFalse("Sunworld P76S01 must refuse 32-bit-only WebView APKs", WebViewUpdate.abisCompatible(setOf("arm64-v8a"), setOf("armeabi-v7a"), sunworld))
         assertTrue(WebViewUpdate.abisCompatible(setOf("arm64-v8a"), setOf("arm64-v8a"), sunworld))
 
-        for (portalId in listOf("meta-portal", "meta-portal-10-gen2")) {
+        for (portalId in listOf("meta-portal", "meta-portal-10-gen2", "meta-portal-go")) {
             val portal = BundledProfileFixtures.profile(portalId).webViewPolicy
             assertEquals(WebViewPolicy.ProviderRegime.LOCKED_VENDOR, portal.providerRegime)
             assertFalse("$portalId must refuse AOSP com.android.webview", portal.admitsPackage("com.android.webview"))
@@ -305,7 +305,8 @@ class WebViewRecommendationTest {
                 io.panelassistant.android.http.webViewUpdateSteps(portalId, portal),
             )
         }
-        for (codename in listOf("aloha", "ohana", "terry", "cipher")) {
+        assertEquals("meta-portal-go", resolve(DeviceFacts("Portal", "terry", "")).profile.id)
+        for (codename in listOf("aloha", "ohana", "cipher")) {
             assertEquals("meta-portal", resolve(DeviceFacts("Portal", codename, "")).profile.id)
         }
         assertEquals(

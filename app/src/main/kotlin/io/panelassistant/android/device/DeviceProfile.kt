@@ -151,6 +151,11 @@ interface DeviceProfile {
      *  hardware is offered, so only a profile declaring `speaker: false` hides the player. */
     val hasSpeaker: Boolean get() = true
 
+    /** Board battery declaration (`hardware.battery`): `true` trusts Android battery telemetry without
+     *  plausibility filtering, `false` suppresses battery entities even if the kernel reports a stub
+     *  driver, and null falls back to the runtime plausibility check. */
+    val batteryDeclared: Boolean? get() = null
+
     /** SoundPool gain for the physical-speaker click. This is deliberately profile-owned because the
      *  same media-stream level produces very different acoustic output across panel speaker/enclosure
      *  combinations. It scales only ha-paneld's click sample and never changes Android stream volume. */

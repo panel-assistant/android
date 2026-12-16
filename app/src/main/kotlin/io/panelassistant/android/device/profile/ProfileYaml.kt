@@ -196,7 +196,7 @@ private class SchemaReader(private val issues: MutableList<ProfileIssue>) {
         val vendorService = map(launcher["vendor_service"], "platform.launcher.vendor_service", setOf("activity", "port"))
         val hardware = map(root["hardware"], "hardware", setOf(
             "led", "screen_off", "has_button_backlight", "local_wake", "zigbee_gateway_dir", "ezsp_mode", "relay_base",
-            "relay_base_fallbacks", "relay_count", "relay_polarity", "relay_gpio_control", "button_led_gpio_base", "touch_click_gain", "camera", "microphone", "speaker",
+            "relay_base_fallbacks", "relay_count", "relay_polarity", "relay_gpio_control", "button_led_gpio_base", "touch_click_gain", "camera", "microphone", "speaker", "battery",
             "camera_lens_offset_px", "backlight", "min_brightness", "button_backlight", "microphone_capture",
         ), required = true).orEmpty()
         val led = map(hardware["led"], "hardware.led", setOf("mechanism", "transfer", "gamma", "points", "floor", "count"), required = true).orEmpty()
@@ -335,6 +335,7 @@ private class SchemaReader(private val issues: MutableList<ProfileIssue>) {
                 microphoneDeclared = boolean(hardware, "microphone", "hardware"),
                 microphoneCapture = microphoneCapture(hardware["microphone_capture"]),
                 hasSpeaker = boolean(hardware, "speaker", "hardware") ?: true,
+                batteryDeclared = boolean(hardware, "battery", "hardware"),
                 cameraLensOffsetPx = integer(hardware, "camera_lens_offset_px", "hardware"),
                 backlight = backlight(hardware["backlight"]),
                 minBrightness = integer(hardware, "min_brightness", "hardware"),
@@ -869,6 +870,7 @@ internal fun ProfileDocument.toYamlMap(): Map<String, Any?> = linkedMapOf(
         },
         // Written only when false, so profiles that never declared it keep their canonical form.
         "speaker" to hardware.hasSpeaker.takeUnless { it },
+        "battery" to hardware.batteryDeclared,
         "camera_lens_offset_px" to hardware.cameraLensOffsetPx,
         "backlight" to hardware.backlight?.let { backlight ->
             backlight.curve.toYamlFields().apply { put("route", backlight.route) }.withoutNullValues()

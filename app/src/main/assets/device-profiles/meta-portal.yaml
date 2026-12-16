@@ -40,7 +40,6 @@ match:
             - omni
             - aloha
             - ohana
-            - terry
             - cipher
 platform:
   su_form: none
