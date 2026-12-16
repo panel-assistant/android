@@ -312,6 +312,8 @@ class ProfileAuthoritySourceContractTest {
         val UNOFFICIAL_PROFILE_IDS = setOf(
             "community.amazon-echo-show-lineageos18",
             "community.amazon-echo-spot-lineageos18",
+            "community.aqara-magicpad-s1",
+            "community.aqara-magicpad-s1-pro",
             "community.cronos-lineageos18",
             "community.jbl-link-view",
             "community.lenovo-smart-clock-2",

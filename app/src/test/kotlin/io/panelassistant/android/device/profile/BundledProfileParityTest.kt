@@ -1288,7 +1288,7 @@ class BundledProfileParityTest {
             "shelly-wall-display.yaml" to "8e9b5db87620de5756888198c7232d16b33f1fe345c57dff7d830e4f0680c4f7",
             "smatek-t6e-s6e.yaml" to "4d0d5946f6af74a40a397a31d42c187a49ab20fbb1acb8ed252f0846af9963c3",
             "smt1019.yaml" to "30b72b304a2cb6194c305bf4fc6e5923d4d95395b563bbde42da2e9436df6e28",
-            "sunworld-p76s01.yaml" to "2a2a47338b1e720740f717d677afc86b05c5c59ce065304b5e3eab7e2c658cd3",
+            "sunworld-p76s01.yaml" to "872587315b3b22bf36abd072d27c286f9c389bf53e4275bda69efe8e6e2e00da",
             "sznaner-px30.yaml" to "b62f1f7f91099cc6b569b57f2a675e8663237e721b2753d01e62158ea5b5f52d",
             "tpa10.yaml" to "280dcb0b9847b20e5f52eaae0f319a9b7e114c2b4e533a91912a78bf2e38cb84",
             "wf1589t.yaml" to "d899f9fce75bcd5dc55f10a546896a0164642ba3e4b93aec0300bbb217bfd0a2",
@@ -1298,6 +1298,8 @@ class BundledProfileParityTest {
         val EXPECTED_UNOFFICIAL_IDS = setOf(
             "community.amazon-echo-show-lineageos18",
             "community.amazon-echo-spot-lineageos18",
+            "community.aqara-magicpad-s1",
+            "community.aqara-magicpad-s1-pro",
             "community.cronos-lineageos18",
             "community.jbl-link-view",
             "community.lenovo-smart-clock-2",
@@ -1311,6 +1313,8 @@ class BundledProfileParityTest {
         val EXPECTED_UNOFFICIAL_FILENAMES = setOf(
             "community-amazon-echo-show-lineageos18.yaml",
             "community-amazon-echo-spot-lineageos18.yaml",
+            "community-aqara-magicpad-s1.yaml",
+            "community-aqara-magicpad-s1-pro.yaml",
             "community-cronos-lineageos18.yaml",
             "community-jbl-link-view.yaml",
             "community-lenovo-smart-clock-2.yaml",
@@ -1326,6 +1330,10 @@ class BundledProfileParityTest {
                 "3df1cc963d5077e20f5fae73a3561ad02bf3230c3ed20a0e5131b2b3788816c3",
             "community-amazon-echo-spot-lineageos18.yaml" to
                 "3276c9d779afcfbbe1b564e6c6d8d77a406e59c15257b9d872286d1312d4bc43",
+            "community-aqara-magicpad-s1.yaml" to
+                "142864973c91feb7013fb64c8ed10b7eee60299993460f05964f0635386768a3",
+            "community-aqara-magicpad-s1-pro.yaml" to
+                "19023fb5e139a82ae05e9d243cbd85ec67ff709fd5367a341ecc0dd603cd824a",
             "community-cronos-lineageos18.yaml" to
                 "af8a8dd310f6e31c50bde05897a55b562234b0607d3e6776099026d9228aec36",
             "community-jbl-link-view.yaml" to

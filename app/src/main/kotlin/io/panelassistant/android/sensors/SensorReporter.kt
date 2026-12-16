@@ -38,6 +38,7 @@ internal data class ProximitySourcePolicy(
 internal enum class ProximityAcquisition {
     VI530X,
     GPIO,
+    EX_CTL_HUMAN,
     ANDROID_KEYS,
     ANDROID_HAL,
     STK_RAW,
@@ -51,11 +52,13 @@ internal fun proximityAcquisition(
     hasStkRaw: Boolean = false,
     hasKeyProximity: Boolean = false,
     proximityDeclared: Boolean? = null,
+    hasExCtlHuman: Boolean = false,
 ): ProximityAcquisition = when {
     proximityDeclared == false -> ProximityAcquisition.ABSENT
     hasKeyProximity -> ProximityAcquisition.ANDROID_KEYS
     hasVi530x -> ProximityAcquisition.VI530X
     proximityGpio != null -> ProximityAcquisition.GPIO
+    hasExCtlHuman -> ProximityAcquisition.EX_CTL_HUMAN
     hasHal && hasStkRaw -> ProximityAcquisition.STK_RAW
     hasHal -> ProximityAcquisition.ANDROID_HAL
     else -> ProximityAcquisition.ABSENT
@@ -67,7 +70,9 @@ internal fun proximitySourcePolicy(
     acquisition: ProximityAcquisition,
     halReportingMode: Int?,
 ): ProximitySourcePolicy = ProximitySourcePolicy(
-    sparseLearning = acquisition == ProximityAcquisition.GPIO || acquisition == ProximityAcquisition.ANDROID_KEYS,
+    sparseLearning = acquisition == ProximityAcquisition.GPIO ||
+        acquisition == ProximityAcquisition.EX_CTL_HUMAN ||
+        acquisition == ProximityAcquisition.ANDROID_KEYS,
     onChangeHalLiveness = acquisition == ProximityAcquisition.ANDROID_HAL &&
         halReportingMode == Sensor.REPORTING_MODE_ON_CHANGE,
     legacySeedEligible = acquisition == ProximityAcquisition.ANDROID_HAL &&
@@ -165,6 +170,8 @@ class SensorReporter internal constructor(
     /** Every profile id a calibration of this same source may have been saved under. */
     private val profileIds: () -> Collection<String> = { RuntimeProfileRegistry.bundledProfileIds(context) },
     private val stkRawReader: StkRawProximityReader = StkRawProximityReader(),
+    private val exCtlHumanReader: ExCtlHumanPresenceReader = ExCtlHumanPresenceReader(),
+    private val exCtlHumanExecutorFactory: (() -> ScheduledExecutorService)? = null,
 ) {
     /** True while the screen is intended off, so a touch is the tap that wakes it. Set by the service. */
     @Volatile var screenDark: () -> Boolean = { false }
@@ -214,6 +221,7 @@ class SensorReporter internal constructor(
         hasStkRaw = stkRawReader.isPresent(),
         hasKeyProximity = profile.proximityKeys != null,
         proximityDeclared = profile.proximityDeclared,
+        hasExCtlHuman = profile.hasExCtlHuman && exCtlHumanReader.isPresent(),
     )
     private val proximityPolicy = proximitySourcePolicy(
         proximityAcquisition,
@@ -242,6 +250,9 @@ class SensorReporter internal constructor(
     private var roomClimateRefresh: AsyncRoomClimateSnapshot? = null
     private var roomClimateExecutor: ScheduledExecutorService? = null
     private var gpioClient: GpioProximityClient? = null
+    private var exCtlHumanClient: ExCtlHumanPresenceClient? = null
+    private var exCtlHumanLease: ExCtlHumanPresenceLease? = null
+    private var exCtlHumanWatchdog: Runnable? = null
     private var keyProximitySubscription: AutoCloseable? = null
     private var vi530xClient: Vi530xProximityClient? = null
     private var proximitySampleCount = 0
@@ -369,7 +380,11 @@ class SensorReporter internal constructor(
         proximityPrepared = true
         proximityRuntime = ProximityCalibrationRuntime(
             appContext, proximitySourceIdentity(), profileId = profile.id, profileRevision = profile.revision,
-            profile.proximityCalibration.takeUnless { proximityAcquisition == ProximityAcquisition.STK_RAW },
+            when (proximityAcquisition) {
+                ProximityAcquisition.STK_RAW -> null
+                ProximityAcquisition.EX_CTL_HUMAN -> ExCtlHumanPresenceReader.CALIBRATION
+                else -> profile.proximityCalibration
+            },
             observedSourceMode = if (proximityAcquisition == ProximityAcquisition.STK_RAW) ProximityCalibrationEngine.Mode.RANGED else null,
             driftMargin = proximityDriftMargin(proximityAcquisition),
             driftDeclaredRange = proximityDriftDeclaredRange(proximityAcquisition, proximitySensor?.maximumRange),
@@ -530,6 +545,8 @@ class SensorReporter internal constructor(
                         activeRun?.let(::deliverUnavailable)
                     } else sensorHandler?.postDelayed(onChangeProbeTimeout, ON_CHANGE_ACQUIRE_TIMEOUT_MS)
                 }
+            } else if (proximityAcquisition == ProximityAcquisition.EX_CTL_HUMAN) {
+                exCtlHumanClient?.requestFreshRead()
             }
             scheduleCalibrationTick()
         }
@@ -727,6 +744,8 @@ class SensorReporter internal constructor(
                     )
                     gpioClient = client
                     client.start()
+                } else if (proximityAcquisition == ProximityAcquisition.EX_CTL_HUMAN) {
+                    startExCtlHuman(run, handler)
                 }
             }
         ) return
@@ -737,6 +756,59 @@ class SensorReporter internal constructor(
             "sensors started (light=${lightAvailability.label()} proximity=${hasProximity()} " +
                 "temp=$tempUse humidity=$humidityUse)",
         )
+    }
+
+    private fun startExCtlHuman(run: SensorRunCallbacks, handler: Handler) {
+        val lease = ExCtlHumanPresenceLease()
+        exCtlHumanLease = lease
+        // A blocked sysfs read must not retain readiness. This handler watchdog is independent of
+        // both read completion and whether the calibration runtime currently needs gesture ticks.
+        val watchdog = object : Runnable {
+            override fun run() {
+                if (!run.isOpen() || activeRun !== run) return
+                if (lease.expire(SystemClock.elapsedRealtime())) deliverUnavailable(run)
+                handler.postDelayed(this, 100L)
+            }
+        }
+        exCtlHumanWatchdog = watchdog
+        handler.postDelayed(watchdog, 100L)
+        val onSample: (Float, Long) -> Unit = { raw, startedAt ->
+            handler.post {
+                if (!run.isOpen() || activeRun !== run) return@post
+                val now = SystemClock.elapsedRealtime()
+                val admitted = exCtlReadWithinDeadline(raw, startedAt, now)
+                if (admitted == null) {
+                    lease.markUnavailable()
+                    deliverUnavailable(run)
+                } else {
+                    lease.markFresh(now)
+                    handleProximity(admitted, run)
+                }
+            }
+        }
+        val onUnavailable: () -> Unit = {
+            handler.post {
+                if (!run.isOpen() || activeRun !== run) return@post
+                lease.markUnavailable()
+                deliverUnavailable(run)
+            }
+        }
+        val client = if (exCtlHumanExecutorFactory != null) {
+            ExCtlHumanPresenceClient(
+                reader = exCtlHumanReader,
+                onSample = onSample,
+                onUnavailable = onUnavailable,
+                executorFactory = exCtlHumanExecutorFactory,
+            )
+        } else {
+            ExCtlHumanPresenceClient(
+                reader = exCtlHumanReader,
+                onSample = onSample,
+                onUnavailable = onUnavailable,
+            )
+        }
+        exCtlHumanClient = client
+        client.start()
     }
 
     private fun startStkRaw(run: SensorRunCallbacks, handler: Handler) {
@@ -952,6 +1024,7 @@ class SensorReporter internal constructor(
             ProximityAcquisition.STK_RAW -> StkRawProximityReader.SOURCE_IDENTITY
             ProximityAcquisition.VI530X -> "helper-vi530x"
             ProximityAcquisition.GPIO -> "helper-gpio:${checkNotNull(proximityGpio)}"
+            ProximityAcquisition.EX_CTL_HUMAN -> ExCtlHumanPresenceReader.SOURCE_IDENTITY
             ProximityAcquisition.ANDROID_KEYS -> "android-keys:${checkNotNull(profile.proximityKeys)}"
             ProximityAcquisition.ANDROID_HAL -> proximitySensor?.let { sensor ->
                 listOf(
@@ -999,6 +1072,12 @@ class SensorReporter internal constructor(
         humidityActivation = null
         gpioClient?.stop()
         gpioClient = null
+        exCtlHumanWatchdog?.let { sensorHandler?.removeCallbacks(it) }
+        exCtlHumanWatchdog = null
+        exCtlHumanLease?.close()
+        exCtlHumanLease = null
+        exCtlHumanClient?.stop()
+        exCtlHumanClient = null
         keyProximitySubscription?.close()
         keyProximitySubscription = null
         vi530xClient?.stop()

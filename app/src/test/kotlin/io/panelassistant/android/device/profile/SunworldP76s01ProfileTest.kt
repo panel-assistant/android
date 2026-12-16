@@ -7,6 +7,7 @@ import android.content.SharedPreferences
 import android.content.res.Resources
 import android.hardware.FakeSensorManager
 import android.hardware.SensorManager
+import android.os.SystemClock
 import io.panelassistant.android.BuildConfig
 import io.panelassistant.android.Config
 import io.panelassistant.android.control.FakeBacklight
@@ -27,12 +28,20 @@ import io.panelassistant.android.device.ScreenOff
 import io.panelassistant.android.device.SuForm
 import io.panelassistant.android.http.DiagReader
 import io.panelassistant.android.http.PageHealth
+import io.panelassistant.android.sensors.ExCtlHumanPresenceReader
 import io.panelassistant.android.sensors.SensorReporter
+import io.panelassistant.android.sensors.SensorReporterProfileChangeTest
+import io.panelassistant.android.sensors.StkRawProximityReader
 import io.panelassistant.android.testsupport.scratchDirectory
 import io.panelassistant.android.util.ZigbeeReadFixture
 import java.io.File
 import java.lang.reflect.Proxy
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -58,6 +67,17 @@ class SunworldP76s01ProfileTest {
             ),
         )
         assertEquals("sunworld-p76s01", v002.profile.id)
+
+        // 8-inch YC-SM08P RK3576 Android 14 revision shares the P76S01-* prefix.
+        val sm08p = resolve(
+            DeviceFacts(
+                model = "rk3576s_u",
+                device = "rk3576s_u",
+                productVersion = "1.0.0",
+                buildDisplay = "P76S01-A14-SM08P-MIPI-800x1280-20260722-V0.02",
+            ),
+        )
+        assertEquals("sunworld-p76s01", sm08p.profile.id)
 
         // OEM enclosures may override ro.product.model / ro.product.device; build_display still binds it
         // and outranks wf1589t's broad rk3576_u fallback.
@@ -290,6 +310,224 @@ class SunworldP76s01ProfileTest {
         assertEquals(267.0, physical.ppi, 0.2)
         assertEquals(DisplayGeometryEvidence.SPECIFICATION, physical.evidence)
         assertNull("other P76S01 display resolutions must not inherit 5.5-inch geometry", profile.displayGeometry(1920, 1080))
+    }
+
+    @Test fun unrelatedProfileWithBothHalOrStkRawAndParseableExCtlHumanNeverSwitchesToExCtlHuman() {
+        val dir = scratchDirectory("unrelated-ex-ctl-isolation").toFile()
+        try {
+            val exCtlNode = File(dir, "human").apply {
+                writeBytes(byteArrayOf('0'.code.toByte(), '\n'.code.toByte(), 0))
+            }
+            val exCtlReader = ExCtlHumanPresenceReader(exCtlNode)
+            assertTrue(exCtlReader.isPresent())
+
+            // Unrelated profile (Shelly X2i) has hasExCtlHuman == false and its own HAL calibration.
+            val x2i = BundledProfileFixtures.bundledById.getValue("shelly-wall-display-x2i").profile()
+            assertFalse("unrelated profile must not opt into /sys/ex_ctl/human", x2i.hasExCtlHuman)
+
+            val halSensors = FakeSensorManager(activates = true, hasProximity = true, hasLight = true)
+            val halPrefs = proxyPreferences()
+            val halCtx = FakeContext(dir, halPrefs, halSensors)
+            val halReporter = SensorReporter(
+                context = halCtx,
+                config = newConfig(halPrefs, halCtx.contentResolver),
+                profile = x2i,
+                exCtlHumanReader = exCtlReader,
+            )
+            assertTrue(halReporter.hasProximity())
+            halReporter.start(onLux = {}, onProximity = { _, _, _ -> })
+            assertEquals("unrelated profile must register Android HAL proximity, not /sys/ex_ctl/human", 1, halSensors.proximityRegistrations)
+            halReporter.stop().get()
+
+            // Unrelated profile with BOTH a valid STK raw sysfs sensor AND a parseable /sys/ex_ctl/human.
+            val i2cDir = File(dir, "i2c-devices").apply { mkdirs() }
+            File(i2cDir, "2-0046").apply {
+                mkdirs()
+                File(this, "name").writeText("ps_stk3a5x\n")
+                File(this, "driver").mkdirs()
+            }
+            val stkValue = File(dir, "psensor_value").apply { writeText("120\n") }
+            val stkReader = StkRawProximityReader(valueFile = stkValue, devices = i2cDir)
+            assertTrue(stkReader.isPresent())
+
+            val stkSensors = FakeSensorManager(activates = true, hasProximity = true, hasLight = true)
+            val stkPrefs = proxyPreferences()
+            val stkCtx = FakeContext(dir, stkPrefs, stkSensors)
+            val stkReporter = SensorReporter(
+                context = stkCtx,
+                config = newConfig(stkPrefs, stkCtx.contentResolver),
+                profile = x2i,
+                stkRawReader = stkReader,
+                exCtlHumanReader = exCtlReader,
+            )
+            assertTrue(stkReporter.hasProximity())
+            stkReporter.start(onLux = {}, onProximity = { _, _, _ -> })
+            assertEquals("unrelated profile with STK raw must stay on STK/HAL, never preempted by /sys/ex_ctl/human", 1, stkSensors.proximityRegistrations)
+            stkReporter.stop().get()
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun p76s01WithPresentExCtlHumanUsesSourceOwnedCalibrationAndDeliversPresence() {
+        val dir = scratchDirectory("p76s01-ex-ctl-live").toFile()
+        SystemClock.beginSensorTest()
+        try {
+            val exCtlNode = File(dir, "human").apply {
+                writeBytes(byteArrayOf('1'.code.toByte(), '\n'.code.toByte(), 0))
+            }
+            val exCtlReader = ExCtlHumanPresenceReader(exCtlNode)
+            assertTrue(exCtlReader.isPresent())
+
+            val pollTasks = mutableListOf<Runnable>()
+            val immediateTasks = mutableListOf<Runnable>()
+            val manualExecutor = object : ScheduledThreadPoolExecutor(1) {
+                override fun scheduleWithFixedDelay(
+                    command: Runnable,
+                    initialDelay: Long,
+                    delay: Long,
+                    unit: TimeUnit,
+                ): ScheduledFuture<*> {
+                    pollTasks += command
+                    return super.schedule({}, 1L, TimeUnit.HOURS)
+                }
+
+                override fun execute(command: Runnable) {
+                    immediateTasks += command
+                }
+            }
+            fun runPoll() {
+                pollTasks.toList().forEach { it.run() }
+                SystemClock.advanceSensorTest(1_000L)
+            }
+            fun runFreshReads() {
+                val batch = immediateTasks.toList()
+                immediateTasks.clear()
+                batch.forEach { it.run() }
+                SystemClock.advanceSensorTest(1_000L)
+            }
+
+            val profile = resolveP76s01()
+            assertTrue("sunworld-p76s01 must opt into /sys/ex_ctl/human probing", profile.hasExCtlHuman)
+            val sensors = FakeSensorManager(activates = true, hasProximity = false, hasLight = true)
+            val prefs = proxyPreferences()
+            val ctx = FakeContext(dir, prefs, sensors)
+            val delivered = CopyOnWriteArrayList<Boolean?>()
+            val models = SensorReporterProfileChangeTest.MemoryModels()
+            val reporter = SensorReporter(
+                context = ctx,
+                config = newConfig(prefs, ctx.contentResolver),
+                profile = profile,
+                subscribeToTouches = { AutoCloseable {} },
+                proximityModels = { models },
+                profileIds = { BundledProfileFixtures.bundledById.keys },
+                exCtlHumanReader = exCtlReader,
+                exCtlHumanExecutorFactory = { manualExecutor },
+            ).also { it.prepare() }
+            assertTrue(reporter.hasProximity())
+            reporter.start(onLux = {}, onProximity = { near, _, _ -> delivered.add(near) })
+            SystemClock.advanceSensorTest(0L)
+            try {
+                assertEquals("ex_ctl/human does not register Android HAL proximity", 0, sensors.proximityRegistrations)
+
+                // Initial steady clear ("1\n\0") delivery through SensorReporter.
+                runPoll()
+                assertEquals(false, delivered.lastOrNull())
+
+                // Transition to active-low motion ("0\n\0") delivers near=true.
+                exCtlNode.writeBytes(byteArrayOf('0'.code.toByte(), '\n'.code.toByte(), 0))
+                runPoll()
+                assertEquals(true, delivered.lastOrNull())
+
+                // Return to steady clear ("1\n\0") delivers near=false.
+                exCtlNode.writeBytes(byteArrayOf('1'.code.toByte(), '\n'.code.toByte(), 0))
+                runPoll()
+                assertEquals(false, delivered.lastOrNull())
+
+                // Start calibration while /sys/ex_ctl/human stays steady at "1\n\0":
+                // start queues an immediate off-handler read so availability recovers without waiting for a change.
+                assertTrue("calibration start must succeed", reporter.startProximityCalibration())
+                SystemClock.advanceSensorTest(0L)
+                val sessionId = JSONObject(reporter.proximityJson()).getString("sessionId")
+                assertTrue(reporter.proximityCalibrationHeartbeat(sessionId))
+                assertTrue(reporter.proximityCalibrationVisible())
+                assertEquals("source_unavailable", JSONObject(reporter.proximityJson()).getString("health"))
+                assertTrue("start must have queued an off-handler fresh read", immediateTasks.isNotEmpty())
+                runFreshReads()
+                assertEquals("fresh read on start must recover health on steady EX_CTL", "healthy", JSONObject(reporter.proximityJson()).getString("health"))
+
+                // Begin, cancel, then Retry while still steady at "1\n\0":
+                // retry also queues an immediate off-handler read and recovers health.
+                assertTrue(reporter.proximityCalibrationHeartbeat(sessionId))
+                assertTrue(reporter.proximityCalibrationVisible())
+                assertTrue("begin must succeed once steady EX_CTL proved live", reporter.proximityCalibrationAction("begin"))
+                assertTrue("cancel must end active setup before retry", reporter.proximityCalibrationAction("cancel"))
+                assertTrue(reporter.proximityCalibrationHeartbeat(sessionId))
+                assertTrue(reporter.proximityCalibrationVisible())
+                assertTrue("retry must be accepted", reporter.proximityCalibrationAction("retry"))
+                SystemClock.advanceSensorTest(0L)
+                assertEquals("retry clears health before fresh read runs", "source_unavailable", JSONObject(reporter.proximityJson()).getString("health"))
+                assertTrue("retry must have queued an off-handler fresh read", immediateTasks.isNotEmpty())
+                runFreshReads()
+                assertEquals("fresh read on retry must recover health on steady EX_CTL", "healthy", JSONObject(reporter.proximityJson()).getString("health"))
+
+                // End calibration and return to operational near ("0\n\0") state.
+                assertTrue(reporter.proximityCalibrationAction("cancel"))
+                exCtlNode.writeBytes(byteArrayOf('0'.code.toByte(), '\n'.code.toByte(), 0))
+                runPoll()
+                assertEquals(true, delivered.lastOrNull())
+                assertEquals("healthy", JSONObject(reporter.proximityJson()).getString("health"))
+
+                // Fault injection after a near sample: no poll completions arrive (stalled sysfs read).
+                // Handler watchdog must expire readiness within 2_000 ms independently of sensor I/O.
+                SystemClock.advanceSensorTest(2_100L)
+                assertEquals("blocked I/O after near sample must expire readiness within lease", "source_unavailable", JSONObject(reporter.proximityJson()).getString("health"))
+                assertEquals("expired lease must clear delivered presence", null, delivered.lastOrNull())
+
+                // Recovery after the stalled read: the very next timely, unchanged near ("0\n\0") poll
+                // must NOT be dropped by deduplication — health and near=true must both recover immediately.
+                runPoll()
+                assertEquals("timely unchanged near sample after stall must recover health", "healthy", JSONObject(reporter.proximityJson()).getString("health"))
+                assertEquals("timely unchanged near sample after stall must recover near=true", true, delivered.lastOrNull())
+            } finally {
+                reporter.stop().get()
+            }
+
+            // Construction must never synchronously read /sys/ex_ctl/human (even if content is corrupt);
+            // the background poller reports unavailability once started.
+            val corruptNode = File(dir, "corrupt_human").apply {
+                writeBytes("corrupt\u0000".toByteArray(Charsets.US_ASCII))
+            }
+            val corruptPolls = mutableListOf<Runnable>()
+            val corruptExec = object : ScheduledThreadPoolExecutor(1) {
+                override fun scheduleWithFixedDelay(command: Runnable, initialDelay: Long, delay: Long, unit: TimeUnit): ScheduledFuture<*> {
+                    corruptPolls += command
+                    return super.schedule({}, 1L, TimeUnit.HOURS)
+                }
+            }
+            val corruptReporter = SensorReporter(
+                context = ctx,
+                config = newConfig(prefs, ctx.contentResolver),
+                profile = profile,
+                subscribeToTouches = { AutoCloseable {} },
+                proximityModels = { SensorReporterProfileChangeTest.MemoryModels() },
+                profileIds = { BundledProfileFixtures.bundledById.keys },
+                exCtlHumanReader = ExCtlHumanPresenceReader(corruptNode),
+                exCtlHumanExecutorFactory = { corruptExec },
+            ).also { it.prepare() }
+            assertTrue("metadata-only isPresent succeeds without synchronous read", corruptReporter.hasProximity())
+            corruptReporter.start(onLux = {}, onProximity = { _, _, _ -> })
+            try {
+                corruptPolls.toList().forEach { it.run() }
+                SystemClock.advanceSensorTest(100L)
+                assertEquals("source_unavailable", JSONObject(corruptReporter.proximityJson()).getString("health"))
+            } finally {
+                corruptReporter.stop().get()
+            }
+        } finally {
+            SystemClock.endSensorTest()
+            dir.deleteRecursively()
+        }
     }
 
     private fun resolveP76s01(): DeviceProfile {

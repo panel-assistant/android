@@ -24,9 +24,10 @@ metadata:
   tested_firmware: []
   limitations:
     - >-
-      Written from the V0.02 firmware image (P76S01-A14-55P-MIPI-720x1280-20260722-V0.02) and the
-      YC-P76S01 board manual. Live-panel confirmation of screen-off, sensors, audio and optional
-      peripherals is still owed.
+      Covers the Sunworld P76S01 RK3576S Android 14 board family, including the 5.5-inch 55P
+      (P76S01-A14-55P-MIPI-720x1280-20260722-V0.02) and 8-inch YC-SM08P (P76S01-...-SM08P-...,
+      also rebranded as Wiren Board, ALLNET and herry-24 8-inch panels) variants. Live-panel
+      confirmation of screen-off, sensors, audio and optional peripherals is still owed.
     - >-
       Matches only on the board-specific ro.build.display.id prefix P76S01- (Build.DISPLAY). The
       generic Rockchip ro.product.system.* properties are not matched because live ro.product.*
@@ -37,10 +38,12 @@ metadata:
       daemon-blpower so helper diagnostics remain active and Repair never promises inaccessible
       app-su steps; ScreenController still falls through daemon -> su -> brightness-zero at runtime.
     - >-
-      Relays, RS-485/RS-232/KNX expansion UARTs (/dev/ttyS1, /dev/ttyS6, /dev/ttyS9) and the
-      GPIO0_D3 motion input are optional daughterboards with no protocol or Linux GPIO/input probe
-      contract in the board spec; none is declared fixed, and daughterboard drivers await live
-      characterization.
+      Relays and RS-485/RS-232/KNX expansion UARTs (/dev/ttyS1, /dev/ttyS6, /dev/ttyS9) are
+      optional daughterboards and are never declared fixed. When /sys/ex_ctl/human is present
+      (confirmed on YC-SM08P as well as 55P), ha-paneld reads active-low digital presence ("0" =
+      motion detected, "1" = clear) after trimming trailing NUL (0x00) bytes and ASCII whitespace;
+      keep persist.sys.humansensor.switch=false or disable the vendor human-sensor service when
+      Panel Assistant owns screen wake/sleep.
     - >-
       EM3071x ambient light settles absent if Android SensorManager refuses activation. AHT20
       temperature and humidity are exposed whenever SensorManager lists the sensors and publish once
@@ -100,6 +103,7 @@ sensors:
   # and never assumes a CHT8305 helper layout). Optional GPIO0_D3 motion input is never declared
   # fixed.
   proximity_technology: Infrared
+  ex_ctl_human: true
   light_technology: Ambient light
   cht8305: false
   room_temp_offset_c: 0.0

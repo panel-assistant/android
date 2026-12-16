@@ -187,6 +187,7 @@ object ProfileMetadata {
             field("sensors.proximity_calibration.maximum_near_ms", "integer", false, "Maximum gesture interval, 200-10000 ms; default 4000."),
             field("sensors.proximity_calibration.cooldown_ms", "integer", false, "Completed gesture cooldown, 200-10000 ms; default 1000."),
             field("sensors.vi530x", "boolean", false, "Expose a helper-started VI530x time-of-flight range source."),
+            field("sensors.ex_ctl_human", "boolean", false, "Probe /sys/ex_ctl/human active-low digital presence input when present."),
             field("sensors.light_technology", "string", false, "Author-declared ambient light technology."),
             field("sensors.cht8305", "boolean", false, "Expose a supported authenticated room-climate input layout."),
             field("sensors.room_temp_offset_c", "number", false, "Profile baseline temperature correction."),

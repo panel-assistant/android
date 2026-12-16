@@ -247,6 +247,7 @@ interface DeviceProfile {
 
     /** Board carries a VI530x time-of-flight sensor reachable through the helper daemon. */
     val hasVi530x: Boolean get() = false
+    val hasExCtlHuman: Boolean get() = false
 
     /** Baseline calibration offset (°C) added to the CHT8305 room-temperature reading to correct for panel
      *  self-heating. The maintainer sets a characterised value per profile once measured; the user can add a
