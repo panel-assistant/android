@@ -4,7 +4,7 @@ The full notes for every release and pre-release, from 1.0.0 on, are on [panel-a
 
 ## v1.0.10 - 2026-12-16
 
-Fixes for problems owners reported with 1.0.9, above all setup and updates on rooted panels: setup finishes on more rooted panels, and an app update replaces an older recovery helper instead of leaving it running. The dashboard now opens behind one themed loading screen, an entity created after setup is found on a panel that never sleeps, and Zigbee Request join on stock NSPanel Pro 4.x shows what the radio did. Hardware profiles are updated for the Smatek S9E, Tuya TPA10, SMT1019, ZX-SMT156, Sunworld P76S01 and the Shelly Wall Displays.
+Fixes for problems owners reported with 1.0.9, above all setup and updates on rooted panels: setup finishes on more rooted panels, and an app update replaces an older recovery helper instead of leaving it running. The dashboard now opens behind one themed loading screen, an entity created after setup is found on a panel that never sleeps, Zigbee Request join on stock NSPanel Pro 4.x shows what the radio did, and an update on a panel without root that nobody is there to confirm now fails at once and says what to do. Hardware profiles are updated for the Smatek S9E, Tuya TPA10, SMT1019, ZX-SMT156, Sunworld P76S01 and the Shelly Wall Displays.
 
 [Full release notes](https://panel-assistant.io/go/release-notes?v=1.0.10&component=panel-app)
 
