@@ -624,4 +624,47 @@ class ZigbeeControllerTest {
         assertEquals(listOf("ZIGBEECONTAIN"), stoppedBootOk.effects.sent)
         assertTrue(requireNotNull(stoppedOkCtrl.readDesiredMatcher())(false), "quiesced Gen 2 STOPPED satisfies persisted OFF on subsequent reconnects")
     }
+
+    @Test fun tpa10QuiescesVendorHolderOnBusyAndStoppedAndFailsClosedOnRefusal() {
+        val tpa10Profile = io.panelassistant.android.device.profile.BundledProfileFixtures.profile("tpa10")
+
+        // 1. BUSY UART (com.smartos.xinch.hardware holding /dev/ttyS5): ON runs ZIGBEECONTAIN then EZSPSTART AUTO.
+        val busyOk = EzspTestDaemon(
+            ezspStatus = HelperEzspStatus(HelperEzspState.BUSY),
+            startReply = HelperEzspStatus(
+                HelperEzspState.RUNNING,
+                mode = "115200_RTS",
+                ezspVersion = 14,
+                stackVersion = "8020",
+                joined = false,
+                role = "router",
+            ),
+        )
+        val busyCtrl = ZigbeeController(tpa10Profile, FakeRootShell(), busyOk)
+        assertTrue(busyCtrl.reconcile(true))
+        assertEquals(listOf("ZIGBEECONTAIN"), busyOk.effects.sent)
+        assertEquals(listOf("EZSPSTART AUTO"), busyOk.ezspCalls)
+
+        // 2. Containment refusal on BUSY: fails closed without EZSPSTART.
+        val busyErr = EzspTestDaemon(
+            ezspStatus = HelperEzspStatus(HelperEzspState.BUSY),
+            effects = FakeDaemon(mapOf("ZIGBEECONTAIN" to "ERR")),
+        )
+        val busyErrCtrl = ZigbeeController(tpa10Profile, FakeRootShell(), busyErr)
+        assertFalse(busyErrCtrl.reconcile(true, requestJoin = true))
+        assertEquals(listOf("ZIGBEECONTAIN"), busyErr.effects.sent)
+        assertTrue(busyErr.ezspCalls.isEmpty())
+        assertEquals(ZigbeeJoinOutcome.SEND_FAILED, busyErrCtrl.lastJoin?.outcome)
+
+        // 3. Unquiesced STOPPED UART on boot with persisted OFF: must run ZIGBEECONTAIN before matching OFF.
+        val stoppedOk = EzspTestDaemon(
+            ezspStatus = HelperEzspStatus(HelperEzspState.STOPPED, joinState = HelperEzspJoinState.IDLE),
+        )
+        val stoppedCtrl = ZigbeeController(tpa10Profile, FakeRootShell(), stoppedOk)
+        assertFalse(requireNotNull(stoppedCtrl.readDesiredMatcher())(false), "unquiesced TPA10 STOPPED requires boot containment for persisted OFF")
+        assertTrue(stoppedCtrl.reconcile(false))
+        assertEquals(listOf("EZSPSTOP"), stoppedOk.ezspCalls)
+        assertEquals(listOf("ZIGBEECONTAIN"), stoppedOk.effects.sent)
+        assertTrue(requireNotNull(stoppedCtrl.readDesiredMatcher())(false), "quiesced TPA10 STOPPED satisfies persisted OFF on reconnect")
+    }
 }

@@ -502,6 +502,53 @@ static void contain_layouts_ordering_and_idempotence(void) {
         rc = run_contain_script(script, NULL, kills, sizeof kills, renice, sizeof renice, cpuset, sizeof cpuset);
         CHECK(rc == 3 && !kills[0],
               "Zigbee third-party Termux without vendor backup marker fails closed with exit 3");
+
+        // 11. Tuya TPA10 EFR32 quiesce: regular /sys/class/gpio/zigbee_rst/value admits bounded
+        //     force-stops of com.smartos.xinch.hardware and com.tuya.devicetest without running
+        //     the Sonoff shell pass or touching GPIO sysfs; symlinked marker is refused.
+        setup(); unlink(ZIGBEE_PROC "/stat");
+        mkdir(ZIGBEE_TEST_ROOT "/gpio", 0700);
+        mkdir(ZIGBEE_TEST_ROOT "/gpio/zigbee_rst", 0700);
+        text(ZIGBEE_TPA10_RST, "1\n", 0600);
+        const char *const stop_xinch[] = { "am", "force-stop", "com.smartos.xinch.hardware", NULL };
+        const char *const stop_devtest[] = { "am", "force-stop", "com.tuya.devicetest", NULL };
+        sysexec_stub_set_deadline_elapsed(3000);
+        command("ZIGBEECONTAIN", out, sizeof out);
+        CHECK(!strcmp(out, "OK\n") &&
+              sysexec_stub_count_argv("/system/bin/am", stop_xinch, 1) == 1 &&
+              sysexec_stub_count_argv("/system/bin/am", stop_devtest, 1) == 1 &&
+              sysexec_stub_count_deadline_calls() == 2 &&
+              sysexec_stub_deadline_ms(0) == 8500 &&
+              sysexec_stub_deadline_ms(1) == 5500 &&
+              sysexec_stub_count_run("d=/vendor/bin/siliconlabs_host") == 0,
+              "Zigbee TPA10 quiesce force-stops xinch.hardware and devicetest under shared 8500ms budget without shell pass");
+
+        sysexec_stub_reset();
+        sysexec_stub_fail_run("com.smartos.xinch.hardware", 1 << 8);
+        command("ZIGBEECONTAIN", out, sizeof out);
+        CHECK(!strcmp(out, "ERR\n") && sysexec_stub_count_argv("/system/bin/am", stop_devtest, 1) == 0,
+              "Zigbee TPA10 quiesce fails closed when xinch.hardware force-stop fails");
+
+        sysexec_stub_reset();
+        sysexec_stub_timeout_run("com.tuya.devicetest");
+        command("ZIGBEECONTAIN", out, sizeof out);
+        CHECK(!strcmp(out, "ERR\n"),
+              "Zigbee TPA10 quiesce fails closed when devicetest force-stop times out");
+
+        sysexec_stub_reset();
+        sysexec_stub_set_deadline_elapsed(8500);
+        command("ZIGBEECONTAIN", out, sizeof out);
+        CHECK(!strcmp(out, "ERR\n") && sysexec_stub_count_deadline_calls() == 1 &&
+              sysexec_stub_count_argv("/system/bin/am", stop_devtest, 1) == 0,
+              "Zigbee TPA10 quiesce fails closed when shared 8500ms budget is exhausted");
+
+        unlink(ZIGBEE_TPA10_RST);
+        text(ZIGBEE_TEST_ROOT "/gpio/target", "1\n", 0600);
+        CHECK(symlink(ZIGBEE_TEST_ROOT "/gpio/target", ZIGBEE_TPA10_RST) == 0, "TPA10 symlink fixture created");
+        sysexec_stub_reset();
+        command("ZIGBEECONTAIN", out, sizeof out);
+        CHECK(sysexec_stub_count_argv_calls() == 0,
+              "Zigbee TPA10 refuses symlinked zigbee_rst marker with zero am force-stop calls");
     }
 }
 int main(void) { admission_and_absence();identities();failures_remain_unknown();process_bounds();bounds_and_network();zygote_padding();roles();contain_layouts_ordering_and_idempotence();clean();if(failures)return 1;puts("ZIGBEE BOUNDARY OK");return 0; }
