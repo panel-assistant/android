@@ -1,6 +1,6 @@
 schema: 2
 id: shelly-wall-display-d1
-version: 1.0.0
+version: 1.1.0
 display_name: Shelly Wall Display D1
 soc_class: Unconfirmed
 metadata:
@@ -11,6 +11,7 @@ metadata:
   limitations:
     - Hardware facts are derived from Shelly Wall Display D1 (Dayna, SAWD-6A0XX0EU0) firmware analysis and still need live-hardware confirmation.
     - The D1 carries no on-board relays and no physical or wired switch inputs.
+    - Screen rotation is disabled in firmware (CAN_ROTATE_SCREEN=false) and no accelerometer is fitted.
     - Proximity uses inverted Android HAL binary polarity (1 = near, 0 = clear); bypassed automatically if STK raw sysfs is readable.
     - Screen and Stargate service routes follow the shared modern Shelly firmware behavior; runtime checks determine availability.
 requires:

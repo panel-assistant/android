@@ -1,6 +1,6 @@
 schema: 2
 id: shelly-wall-display-u1
-version: 1.0.0
+version: 1.1.0
 display_name: Shelly Wall Display U1
 soc_class: Unconfirmed
 metadata:
@@ -11,7 +11,9 @@ metadata:
   limitations:
     - Hardware facts are derived from Shelly Wall Display U1 (Maverick, SAWD-4A1XE10US0) firmware analysis and still need live-hardware confirmation.
     - The two on-board relays at /sys/class/strelay (relay1 and relay2) are offered only when the app can read and write their nodes without privilege; relay terminals are inert on USB power.
+    - One wired SW switch input (input:0) is delivered as standard Android KeyEvent (KEYCODE_1 or KEYCODE_BOOKMARK) without root.
     - Proximity uses inverted Android HAL binary polarity (1 = near, 0 = clear); bypassed automatically if STK raw sysfs is readable.
+    - Carries an on-board accelerometer with screen rotation enabled (US variant defaults to Fahrenheit and 12-hour AM/PM); optional STES dimmer backplates use /dev/ttyS5 (57600 8N1).
     - Screen and Stargate service routes follow the shared modern Shelly firmware behavior; runtime checks determine availability.
 requires:
   min_core_version: 1.0.0

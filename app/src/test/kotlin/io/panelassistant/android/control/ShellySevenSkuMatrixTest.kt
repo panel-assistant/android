@@ -53,7 +53,7 @@ import org.junit.Test
  */
 internal class ShellySevenSkuMatrixTest : PanelRuntimeRig() {
 
-    private fun resolveProfile(facts: DeviceFacts): DeviceProfile {
+    private fun resolveProfile(facts: DeviceFacts, coreVersion: String = BuildConfig.VERSION_NAME): DeviceProfile {
         val dir = scratchDirectory("shelly-7sku-resolve").toFile()
         val prefs = object : ProfilePreferences {
             private val map = mutableMapOf<String, Any?>()
@@ -70,12 +70,21 @@ internal class ShellySevenSkuMatrixTest : PanelRuntimeRig() {
                 preferences = prefs,
                 bundledLoader = BundledProfileFixtures::rawByName,
                 facts = facts,
-                coreVersion = BuildConfig.VERSION_NAME,
+                coreVersion = coreVersion,
                 clock = { 1_000L },
             ).resolveForStartup().profile
         } finally {
             dir.deleteRecursively()
         }
+    }
+
+    private fun declaredReleaseVersionName(): String {
+        val propsFile = listOf(File("version.properties"), File("app/version.properties"))
+            .firstOrNull(File::isFile)
+            ?: error("version.properties not found")
+        val versionLine = propsFile.readLines().firstOrNull { it.startsWith("versionName=") }
+            ?: error("versionName missing from ${propsFile.path}")
+        return versionLine.substringAfter("versionName=").trim()
     }
 
     private fun wire() = ZigbeeReadFixture().apply { version = "HELPER version=1.12.0 proto=1.12" }
@@ -90,32 +99,39 @@ internal class ShellySevenSkuMatrixTest : PanelRuntimeRig() {
             val relayPolarity: RelayPolarity,
             val minBrightness: Int,
             val proximityDeclared: Boolean?,
+            val proximityTech: String?,
             val expectedProximityPolarity: String?, // "inverted" (near>clear), "normal" (near<clear), "keys" (1=near), null (absent)
             val buttonKeys: PanelButtonKeys,
         )
 
         val matrix = listOf(
-            ExpectedSku("shelly-wall-display-x1", "Stargate", "SAWD-0A1XX10EU1", "/sys/devices/platform/leds", 1, RelayPolarity.NORMAL, 1, false, null, PanelButtonKeys.UNKNOWN),
-            ExpectedSku("shelly-wall-display-x2", "Pegasus", "SAWD-2A1XX10EU1", "/sys/devices/platform/leds", 1, RelayPolarity.NORMAL, 1, null, "normal", PanelButtonKeys.UNKNOWN),
-            ExpectedSku("shelly-wall-display-xl", "Blake", "SAWD-3A1XE10EU2", "/sys/class/strelay", 1, RelayPolarity.INVERTED, 1, null, "keys", PanelButtonKeys.PROFILED),
-            ExpectedSku("shelly-wall-display-x2i", "Jenna", "SAWD-5A1XX10EU0", "/sys/class/strelay", 2, RelayPolarity.NORMAL, 3, null, "inverted", PanelButtonKeys.NONE),
-            ExpectedSku("shelly-wall-display-x1i", "Cally", "SAWD-6A1XX10EU0", "/sys/class/strelay", 2, RelayPolarity.NORMAL, 3, null, "inverted", PanelButtonKeys.UNKNOWN),
-            ExpectedSku("shelly-wall-display-u1", "Maverick", "SAWD-4A1XE10US0", "/sys/class/strelay", 2, RelayPolarity.NORMAL, 5, null, "inverted", PanelButtonKeys.UNKNOWN),
-            ExpectedSku("shelly-wall-display-d1", "Dayna", "SAWD-6A0XX0EU0", null, null, RelayPolarity.NORMAL, 3, null, "inverted", PanelButtonKeys.NONE),
+            ExpectedSku("shelly-wall-display-x1", "Stargate", "SAWD-0A1XX10EU1", "/sys/devices/platform/leds", 1, RelayPolarity.NORMAL, 1, false, null, null, PanelButtonKeys.UNKNOWN),
+            ExpectedSku("shelly-wall-display-x2", "Pegasus", "SAWD-2A1XX10EU1", "/sys/devices/platform/leds", 1, RelayPolarity.NORMAL, 1, null, "Infrared", "normal", PanelButtonKeys.UNKNOWN),
+            ExpectedSku("shelly-wall-display-xl", "Blake", "SAWD-3A1XE10EU2", "/sys/class/strelay", 1, RelayPolarity.INVERTED, 1, null, "Radar", "keys", PanelButtonKeys.PROFILED),
+            ExpectedSku("shelly-wall-display-x2i", "Jenna", "SAWD-5A1XX10EU0", "/sys/class/strelay", 2, RelayPolarity.NORMAL, 3, null, "Infrared", "inverted", PanelButtonKeys.NONE),
+            ExpectedSku("shelly-wall-display-x1i", "Cally", "SAWD-6A1XX10EU0", "/sys/class/strelay", 2, RelayPolarity.NORMAL, 3, null, "Infrared", "inverted", PanelButtonKeys.UNKNOWN),
+            ExpectedSku("shelly-wall-display-u1", "Maverick", "SAWD-4A1XE10US0", "/sys/class/strelay", 2, RelayPolarity.NORMAL, 5, null, "Infrared", "inverted", PanelButtonKeys.UNKNOWN),
+            ExpectedSku("shelly-wall-display-d1", "Dayna", "SAWD-6A0XX0EU0", null, null, RelayPolarity.NORMAL, 3, null, "Infrared", "inverted", PanelButtonKeys.NONE),
         )
 
+        val releaseVersion = declaredReleaseVersionName()
         for (sku in matrix) {
-            val byCodename = resolveProfile(DeviceFacts(sku.codename, sku.codename, ""))
-            val bySawd = resolveProfile(DeviceFacts("rk3326", sku.sawdModel, ""))
-            assertEquals("codename ${sku.codename}", sku.id, byCodename.id)
-            assertEquals("SAWD ${sku.sawdModel}", sku.id, bySawd.id)
+            val byCodename = resolveProfile(DeviceFacts(sku.codename, sku.codename, ""), coreVersion = releaseVersion)
+            val bySawdDevice = resolveProfile(DeviceFacts("rk3326", sku.sawdModel, ""), coreVersion = releaseVersion)
+            val bySawdModel = resolveProfile(DeviceFacts(sku.sawdModel, "rk3326", ""), coreVersion = releaseVersion)
+            assertEquals("codename ${sku.codename} at release $releaseVersion", sku.id, byCodename.id)
+            assertEquals("SAWD device ${sku.sawdModel} at release $releaseVersion", sku.id, bySawdDevice.id)
+            assertEquals("SAWD model ${sku.sawdModel} at release $releaseVersion", sku.id, bySawdModel.id)
 
             assertEquals("${sku.id} relayBase", sku.relayBase, byCodename.relayBase)
             assertEquals("${sku.id} relayCount", sku.relayCount, byCodename.relayCount)
             assertEquals("${sku.id} relayPolarity", sku.relayPolarity, byCodename.relayPolarity)
             assertEquals("${sku.id} minBrightness", sku.minBrightness, byCodename.minBrightness)
             assertEquals("${sku.id} proximityDeclared", sku.proximityDeclared, byCodename.proximityDeclared)
+            assertEquals("${sku.id} proximityTech", sku.proximityTech, byCodename.proximityTech)
             assertEquals("${sku.id} buttonKeys", sku.buttonKeys, byCodename.buttonKeys())
+            assertEquals("${sku.id} suForm", io.panelassistant.android.device.SuForm.NONE, byCodename.suForm)
+            assertFalse("${sku.id} appCanSu", byCodename.appCanSu)
 
             when (sku.expectedProximityPolarity) {
                 null -> assertNull("${sku.id} must have no proximity calibration", byCodename.proximityCalibration)
@@ -839,6 +855,22 @@ internal class ShellySevenSkuMatrixTest : PanelRuntimeRig() {
         assertEquals("gpio_keys", xl.proximityKeys?.deviceName)
         assertEquals(63, xl.proximityKeys?.nearCode)
         assertEquals(64, xl.proximityKeys?.farCode)
+        assertEquals("Radar", xl.proximityTech)
+
+        val xlLimitations = BundledProfileFixtures.bundledById.getValue("shelly-wall-display-xl").document.metadata.limitations.joinToString("\n")
+        assertTrue("XL must document /dev/ttyS0 115200 8N1 radar UART", "/dev/ttyS0" in xlLimitations && "115200" in xlLimitations && "8N1" in xlLimitations)
+        assertTrue("XL must document TYPE_PROXIMITY unregister quirk", "TYPE_PROXIMITY" in xlLimitations && "unregistered" in xlLimitations)
+        assertTrue("XL must document swapped orientation mapping", "swaps landscape and portrait" in xlLimitations)
+        assertTrue("XL must document wired SW input", "KEYCODE_1" in xlLimitations && "KEYCODE_BOOKMARK" in xlLimitations)
+
+        val x1iLimitations = BundledProfileFixtures.bundledById.getValue("shelly-wall-display-x1i").document.metadata.limitations.joinToString("\n")
+        assertTrue("X1i must document wired SW input on event5", "/dev/input/event5" in x1iLimitations)
+
+        val u1Limitations = BundledProfileFixtures.bundledById.getValue("shelly-wall-display-u1").document.metadata.limitations.joinToString("\n")
+        assertTrue("U1 must document accelerometer and wired SW input", "accelerometer" in u1Limitations && "KEYCODE_1" in u1Limitations)
+
+        val d1Limitations = BundledProfileFixtures.bundledById.getValue("shelly-wall-display-d1").document.metadata.limitations.joinToString("\n")
+        assertTrue("D1 must document disabled screen rotation", "CAN_ROTATE_SCREEN=false" in d1Limitations)
 
         // Metadata describes all three new fields.
         val fields = ProfileMetadata.schema.fields.associateBy { it.path }
