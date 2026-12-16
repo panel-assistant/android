@@ -476,27 +476,38 @@ class RelayControllerTest {
             assertFalse(relay.setPowerOnMode(3, RelayPowerOnMode.ON))
             assertEquals(2, root.ran.size)
 
-            // Partial discovery (only 1 relay discovered while /sys/class/st_relay/mode holds 2 channels) fails closed on bulk write.
-            val partialRoot = FakeRootShell()
-            val partialRelay = RelayController(
-                profile = fakeProfile(appCanSu = true, relayBase = "/sys/class/st_relay", relayCount = 1),
-                root = partialRoot,
-                daemon = FakeDaemon(),
-                relayFile = { path ->
-                    val mapped = when {
-                        path == "/sys/class/st_relay" -> tmpDir
-                        path.startsWith("/sys/class/st_relay/") -> java.io.File(tmpDir, path.removePrefix("/sys/class/st_relay/"))
-                        else -> java.io.File(path)
-                    }
-                    object : java.io.File(mapped.path) {
-                        override fun canWrite() = false
-                    }
-                },
-            )
-            assertEquals(1, partialRelay.count())
-            assertEquals(null, partialRelay.readPowerOnModes())
-            assertFalse(partialRelay.setPowerOnModes(listOf(RelayPowerOnMode.OFF)))
-            assertTrue("partial discovery must not write truncated mode vector", partialRoot.ran.isEmpty())
+            // Partial discovery on Gen 2 (profile declares relay_count=2, only relay1 discovered,
+            // AND live mode node holds a one-token value "0"): both setters refuse to emit a
+            // one-token write because the full two-channel topology is not present.
+            val partialDir = java.nio.file.Files.createTempDirectory("gen2-partial-relay").toFile()
+            try {
+                java.io.File(partialDir, "relay1").writeText("0\n")
+                java.io.File(partialDir, "mode").writeText("0\n")
+                val partialRoot = FakeRootShell()
+                val partialRelay = RelayController(
+                    profile = gen2Profile,
+                    root = partialRoot,
+                    daemon = FakeDaemon(),
+                    relayFile = { path ->
+                        val mapped = when {
+                            path == "/sys/class/st_relay" -> partialDir
+                            path.startsWith("/sys/class/st_relay/") -> java.io.File(partialDir, path.removePrefix("/sys/class/st_relay/"))
+                            else -> java.io.File(path)
+                        }
+                        object : java.io.File(mapped.path) {
+                            override fun canWrite() = false
+                        }
+                    },
+                )
+                assertEquals(1, partialRelay.count())
+                assertEquals(null, partialRelay.readPowerOnModes())
+                assertFalse(partialRelay.setPowerOnMode(1, RelayPowerOnMode.ON))
+                assertFalse(partialRelay.setPowerOnModes(listOf(RelayPowerOnMode.ON)))
+                assertTrue("partial Gen 2 discovery must never emit a one-token mode write", partialRoot.ran.isEmpty())
+            } finally {
+                partialDir.listFiles()?.forEach { it.delete() }
+                partialDir.delete()
+            }
 
             // Malformed mode node fails closed on read, single-channel update, and bulk write.
             modeFile.writeText("0,9\n")

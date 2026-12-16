@@ -326,14 +326,27 @@ class RelayController(
     }
 
     /**
+     * Channel count required for `/sys/class/st_relay/mode` reads and writes. When the profile
+     * declares a fixed `relay_count` (such as Gen 2's 2-channel hardware), require full discovery
+     * of that exact topology so partial discovery can never read or emit a truncated mode vector.
+     */
+    private fun powerOnModeChannelCount(): Int? {
+        if (gpioRelays.isNotEmpty()) return null
+        val discovered = count()
+        if (discovered <= 0) return null
+        val declared = relayCap
+        if (declared != null && discovered != declared) return null
+        return discovered
+    }
+
+    /**
      * Read bootloader power-on modes for all confirmed relays from `<resolvedBase>/mode`
      * (`<m1>,<m2>` where `0`=off, `1`=on, `2`=stay). Returns null when the relay class does not
-     * expose a readable, well-formed `mode` node or when relays use `/dev/gpio_control` or a
-     * direct-only node list. Never invokes `su` passively.
+     * expose a readable, well-formed `mode` node matching the full relay topology, or when relays
+     * use `/dev/gpio_control` or a direct-only node list. Never invokes `su` passively.
      */
     fun readPowerOnModes(): List<RelayPowerOnMode>? {
-        val n = count()
-        if (n <= 0 || gpioRelays.isNotEmpty()) return null
+        val n = powerOnModeChannelCount() ?: return null
         val base = resolvedBase ?: return null
         if (base in DIRECT_ONLY_RELAY_NODES) return null
         val node = relayFile("$base/mode")
@@ -353,14 +366,14 @@ class RelayController(
     }
 
     /**
-     * Persist bootloader power-on modes for all confirmed relays (`<m1>,<m2>`). Validates the live
-     * `mode` vector first and fails closed when [modes] size does not match [count] or the live
-     * `mode` vector is missing, malformed, or disagrees with [count] (e.g. partial discovery).
-     * Only called on explicit owner action; discovery and normal relay switching never touch `mode`.
+     * Persist bootloader power-on modes for all confirmed relays (`<m1>,<m2>`). Validates the full
+     * relay topology and live `mode` vector first, failing closed on partial discovery or any
+     * missing/malformed/mismatched `mode` node. Only called on explicit owner action; discovery
+     * and normal relay switching never touch `mode`.
      */
     fun setPowerOnModes(modes: List<RelayPowerOnMode>): Boolean {
-        val total = count()
-        if (total <= 0 || modes.size != total || gpioRelays.isNotEmpty()) return false
+        val total = powerOnModeChannelCount() ?: return false
+        if (modes.size != total) return false
         return synchronized(this) {
             val current = readPowerOnModes() ?: return false
             if (current.size != total) return false
@@ -370,12 +383,12 @@ class RelayController(
 
     /**
      * Update a single relay channel's bootloader power-on mode while preserving sibling channels.
-     * Fails closed (returns false without writing) if current modes cannot be read cleanly, so a
-     * sibling channel's configured mode is never clobbered.
+     * Fails closed (returns false without writing) if full topology or current modes cannot be
+     * read cleanly, so a sibling channel's configured mode is never clobbered.
      */
     fun setPowerOnMode(n: Int, mode: RelayPowerOnMode): Boolean {
-        val total = count()
-        if (n !in 1..total || gpioRelays.isNotEmpty()) return false
+        val total = powerOnModeChannelCount() ?: return false
+        if (n !in 1..total) return false
         return synchronized(this) {
             val current = readPowerOnModes() ?: return false
             if (current.size != total) return false
