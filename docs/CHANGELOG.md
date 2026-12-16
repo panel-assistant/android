@@ -2,6 +2,12 @@
 
 The full notes for every release and pre-release, from 1.0.0 on, are on [panel-assistant.io](https://panel-assistant.io/go/release-notes). Each section here is a short summary with a link to them; earlier sections are the full notes as they were released.
 
+## v1.0.10 - 2026-12-16
+
+Fixes for problems owners reported with 1.0.9, above all setup and updates on rooted panels: setup finishes on more rooted panels, and an app update replaces an older recovery helper instead of leaving it running. The dashboard now opens behind one themed loading screen, an entity created after setup is found on a panel that never sleeps, and Zigbee Request join on stock NSPanel Pro 4.x shows what the radio did. Hardware profiles are updated for the Smatek S9E, Tuya TPA10, SMT1019, ZX-SMT156, Sunworld P76S01 and the Shelly Wall Displays.
+
+[Full release notes](https://panel-assistant.io/go/release-notes?v=1.0.10&component=panel-app)
+
 ## v1.0.9 - 2026-12-14
 
 Fixes for problems owners reported with 1.0.8: Zigbee pairing on NSPanel Pro, the entity list when Home Assistant cannot list its states, a panel that kept going back to its home page while in use, ADB recovery on Magisk-rooted panels and WebView updates on panels whose root helper predates 1.0. It also brings updated support for the Shelly Wall Display X2i and the Meta Portal family, now including Portal Go and Portal+ (2nd gen).
