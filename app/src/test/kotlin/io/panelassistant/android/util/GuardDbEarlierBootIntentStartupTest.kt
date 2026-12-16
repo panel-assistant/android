@@ -1,6 +1,10 @@
 package io.panelassistant.android.util
 
+import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.test.mock.MockPackageManager
 import io.panelassistant.android.guardDbOrdinaryHandoffDue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -162,8 +166,16 @@ class GuardDbEarlierBootIntentStartupTest {
             val root = fixture.root.absolutePath
             val hash = BundledHelperShellFixtures.sha256(fixture.stage)
             val identity = GuardDbMaintenanceProtocol.SelfIdentity(fixture.stage.length(), hash, build)
+            val installedAtMs = System.currentTimeMillis()
+            val retiredMtimeMs = 1_000_000_000_000L
+            val retiredJournal = fixture.root.resolve("data/local/.hapaneld-helper-manual-upgrade").apply {
+                writeText("retired-installer-journal\n")
+                setLastModified(retiredMtimeMs)
+            }
             fun run(command: String) = BundledHelperShellFixtures.runTakeoverCommand(command) == 0
-            assertTrue(run(bundledFreshHelperInstallCommand(hash, build, root, polls = 3)))
+            assertTrue(run(bundledFreshHelperInstallCommand(
+                hash, build, root, polls = 3, appInstalledAtEpochSeconds = installedAtMs / 1000,
+            )))
             val receipt = GuardDbSentinelStore(temporary.root, syncDirectory = { true }, validateMarker = { it.isFile })
             val proof = GuardDbPreparedArmStore(temporary.root, syncDirectory = { true }, validateFile = { it.isFile })
             assertTrue(receipt.write(intent))
@@ -177,26 +189,27 @@ class GuardDbEarlierBootIntentStartupTest {
                     GuardDbMaintenanceClient.StatusProbe.Valid(it)
                 } ?: GuardDbMaintenanceClient.StatusProbe.Unreachable
             }
-            fun acknowledge() = GuardDbStartupAcknowledger.reconcileBeforeMaintenanceServer(
-                ContextWrapper(null), receipt, proof, thisBoot,
-            ) {
-                reacquireGuardDbStartupStatus(
-                    statusProbe = probe,
-                    resumeRetainedCurrent = {
-                        val record = File(fixture.live.parentFile, ".hapaneld-helper.legacy-takeover")
-                        resumeBundledHelper(
-                            probe(), if (record.exists()) parseBundledLegacyTakeoverRecord(record.readText()) else null,
-                            build, bundledIdentity = { identity }, rebind = { _, _ -> error("no record") },
-                            resume = { error("no legacy takeover") },
-                            resumeFresh = {
-                                assertFalse(GuardDbProcessAdmission.ordinaryMutationsAllowed())
-                                run(bundledFreshHelperInstallCommand(it.sha256, it.buildId, root, polls = 3, resumeOnly = true))
-                            },
-                        ) == true
-                    },
-                    pause = {},
-                )
-            }
+            fun acknowledge(context: Context = installedContext(installedAtMs)) =
+                GuardDbStartupAcknowledger.reconcileBeforeMaintenanceServer(
+                    context, receipt, proof, thisBoot,
+                ) {
+                    reacquireGuardDbStartupStatus(
+                        statusProbe = probe,
+                        resumeRetainedCurrent = {
+                            val record = File(fixture.live.parentFile, ".hapaneld-helper.legacy-takeover")
+                            resumeBundledHelper(
+                                probe(), if (record.exists()) parseBundledLegacyTakeoverRecord(record.readText()) else null,
+                                build, bundledIdentity = { identity }, rebind = { _, _ -> error("no record") },
+                                resume = { error("no legacy takeover") },
+                                resumeFresh = {
+                                    assertFalse(GuardDbProcessAdmission.ordinaryMutationsAllowed())
+                                    run(bundledFreshHelperResumeCommand(context, it, root, polls = 3))
+                                },
+                            ) == true
+                        },
+                        pause = {},
+                    )
+                }
             val custody = fixture.root.resolve("data/local").resolve(".hapaneld-guard-db").apply { mkdir() }
             val journal = custody.resolve("manifest.v1").apply { writeText("retained") }
             assertFalse(acknowledge())
@@ -212,9 +225,43 @@ class GuardDbEarlierBootIntentStartupTest {
             assertFalse(ready.exists())
             assertEquals(GuardDbSentinelLoad.Valid(intent), receipt.load())
             fixture.live.writeText(helper)
+            // A current-boot or post-install journal still refuses, and a missing install time (0) refuses a retired one.
+            retiredJournal.setLastModified(installedAtMs)
+            assertFalse(acknowledge())
+            assertFalse(ready.exists())
+            retiredJournal.setLastModified(retiredMtimeMs)
+            assertFalse(acknowledge(installedContext(0L)))
+            assertFalse(ready.exists())
             assertTrue(acknowledge())
             assertTrue(ready.exists())
+            assertEquals("retired-installer-journal\n", retiredJournal.readText())
+            assertEquals(retiredMtimeMs, retiredJournal.lastModified())
             assertTrue(guardDbOrdinaryHandoffDue(receipt.load(), GuardDbProcessAdmission.current()))
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private class InstalledPackages : MockPackageManager() {
+        var lastUpdateTimeMs: Long = 0L
+
+        @Suppress("DEPRECATION")
+        override fun getPackageInfo(packageName: String, flags: Int): PackageInfo =
+            PackageInfo().apply {
+                this.packageName = packageName
+                this.lastUpdateTime = lastUpdateTimeMs
+            }
+    }
+
+    private fun installedContext(lastUpdateTimeMs: Long): Context {
+        val unsafeField = Class.forName("sun.misc.Unsafe").getDeclaredField("theUnsafe").apply { isAccessible = true }
+        val unsafe = unsafeField.get(null)
+        val allocate = unsafe.javaClass.getMethod("allocateInstance", Class::class.java)
+        val packages = (allocate.invoke(unsafe, InstalledPackages::class.java) as InstalledPackages).apply {
+            this.lastUpdateTimeMs = lastUpdateTimeMs
+        }
+        return object : ContextWrapper(null) {
+            override fun getPackageName(): String = "io.panelassistant.android"
+            override fun getPackageManager(): PackageManager = packages
         }
     }
 

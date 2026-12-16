@@ -49,7 +49,7 @@ internal object BundledHelperInstaller {
     @Synchronized
     fun resumeRetainedCurrent(context: Context): Boolean = resumeRetainedCurrentOutcome(context) { identity ->
         Su.runSingleAttempt(
-            bundledFreshHelperInstallCommand(identity.sha256, identity.buildId, resumeOnly = true),
+            bundledFreshHelperResumeCommand(context, identity),
             LEGACY_TAKEOVER_TIMEOUT_MS,
         )
     } == true
@@ -141,9 +141,7 @@ internal object BundledHelperInstaller {
         val asset = helperAssetName(Build.SUPPORTED_ABIS.asIterable())
             ?: return because(Result.SKIPPED, "no_bundled_helper_for_abi")
         // A journal the deleted installers left before this APK arrived can no longer stop its helper.
-        val appInstalledAt = runCatching {
-            context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime / 1000
-        }.getOrDefault(0L).coerceAtLeast(0L)
+        val appInstalledAt = appInstalledAtEpochSeconds(context)
         val staged = runCatching { File.createTempFile("hapaneld-helper-", ".bin", context.cacheDir) }
             .getOrElse { return because(Result.FAILED, "stage_file_unavailable") }
         return try {
@@ -438,6 +436,24 @@ internal fun bundledLegacyRecoveryAllowed(
     GuardDbMaintenanceClient.StatusProbe.Unreachable,
     GuardDbMaintenanceClient.StatusProbe.Unsupported,
 ) && record != null
+
+internal fun appInstalledAtEpochSeconds(context: Context): Long = runCatching {
+    context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime / 1000
+}.getOrDefault(0L).coerceAtLeast(0L)
+
+internal fun bundledFreshHelperResumeCommand(
+    context: Context,
+    identity: GuardDbMaintenanceProtocol.SelfIdentity,
+    filesystemRoot: String = "",
+    polls: Int = LEGACY_TAKEOVER_POLLS,
+): String = bundledFreshHelperInstallCommand(
+    expectedSha256 = identity.sha256,
+    stagedBuildId = identity.buildId,
+    filesystemRoot = filesystemRoot,
+    polls = polls,
+    appInstalledAtEpochSeconds = appInstalledAtEpochSeconds(context),
+    resumeOnly = true,
+)
 
 /** Guard INTENT may also outlive a fresh direct install, which has no legacy boot record. */
 internal fun resumeBundledHelper(
