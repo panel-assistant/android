@@ -696,4 +696,45 @@ class ShellyVendorRpcQuirksTest {
         assertEquals(null, published)
         assertEquals("commanded setting restored to physical 153", 153, backlight.setting)
     }
+
+    /**
+     * When an explicit wake (204) fails with the backlight still at 0 (overlay flag false, no-op ACK,
+     * refused Ui.SetConfig, ineffective Android writes), the previous commanded setting (153) is
+     * restored so a later external relight at 153 reconciles and publishes 153, never rejected 204.
+     */
+    @Test fun failedZeroNodeExplicitWakeRestoresPreviousSettingForLaterReconciliation() {
+        FakeStargateRpc(initialSysfs = 153, initialSetting = 153).use { stargate ->
+            stargate.androidDrivesSysfs = false
+            stargate.refuseSetConfig = true
+            val config = newConfig()
+            val sc = ScreenController(
+                stargate.backlight(), FakeScreenPower(), FakeRootShell(runResult = false), FakeDaemon(), FakeWakeTap(),
+                ScreenOff.VENDOR_RPC, nap = {}, vendor = stargate.vendorScreen(config),
+            )
+            assertEquals(SleepOutcome.APPLIED, sc.sleep())
+            // Overlay flag lost while node stays 0 -> Ui.Screen.Set(on=true) is a no-op and Ui.SetConfig is refused.
+            stargate.overlayVisible = false
+            assertEquals(0, stargate.sysfs)
+
+            val cmd = ScreenCommandPolicy.parse(CommandValue.Light(on = true, brightness = 204))
+            var published: Int? = null
+            val delivered = ScreenCommandPolicy.executeOn(
+                cmd,
+                ensureOn = { sc.ensureOn(cmd.brightness) },
+                setBrightness = { true },
+                commandedLevel = { stargate.androidSetting },
+                noteLevel = sc::noteLevel,
+                publish = { published = it },
+            )
+            assertFalse("must fail wake at node 0", delivered)
+            assertEquals(null, published)
+            assertEquals(0, stargate.sysfs)
+            assertEquals("previous setting 153 restored on failed zero-node wake", 153, stargate.androidSetting)
+
+            // Later external relight at 153 reconciles and reads 153, not rejected 204.
+            stargate.sysfs = 153
+            assertTrue(sc.reconcilePhysicalWake())
+            assertEquals(153, stargate.androidSetting)
+        }
+    }
 }

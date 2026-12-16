@@ -829,13 +829,15 @@ class ScreenController(
                 // The vendor relights to a level of its own, or, unanswered on a dead vendor,
                 // leaves the node at the 0 it wrote; either way the app's level goes back on,
                 // and stays on through a late vendor write.
+                val priorCommanded = backlight.getCommanded().takeIf { it > 0 }
                 settleAtAppLevel(targetLevel)
                 // Single postcondition for VENDOR_RPC wake: if Stargate dismissed its overlay to an
                 // older level and Android setting writes did not move sysfs to settledLevel, write
                 // it via Ui.SetConfig; if an explicit level was requested and the readable node
-                // still does not match (whether answered or lost-reply), restore the commanded
-                // setting to the actual physical node and fail the wake so neither immediate
-                // publication nor later reconciliation can report an unapplied brightness.
+                // still does not match (whether answered or lost-reply, positive or zero), restore
+                // the commanded setting to the physical node (or prior setting when node is 0) and
+                // fail the wake so neither immediate publication nor later reconciliation can
+                // report an unapplied brightness.
                 val settledLevel = backlight.getCommanded().takeIf { it > 0 } ?: targetLevel
                 if (!admissionClosed.get()) {
                     var node = vendor.level()
@@ -844,7 +846,8 @@ class ScreenController(
                         node = vendor.level()
                     }
                     if (explicitLevel != null && node != null && kotlin.math.abs(node - settledLevel) > 2) {
-                        if (node > 0) backlight.setBrightness(node)
+                        val rollback = node.takeIf { it > 0 } ?: priorCommanded
+                        if (rollback != null) backlight.setBrightness(rollback)
                         Log.w(TAG, "vendor screen wake left backlight at $node instead of requested $settledLevel")
                         return false
                     }
