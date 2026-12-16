@@ -1054,6 +1054,10 @@ class BundledProfileParityTest {
         ResolutionFixture("generic rk3566_r with smatek navbar alone stays generic", DeviceFacts("rk3566_r", "rk3566_r", "", smatekShowNavigationBar = "true"), "generic"),
         ResolutionFixture("nspanel pro with smatek navbar stays nspanel", DeviceFacts("PX30_EVB", "px30_evb", "NSPanel120P_4.0.12", smatekShowNavigationBar = "true"), "nspanel-pro"),
         ResolutionFixture("non-s9e s900 product version stays generic", DeviceFacts("rk3566_r", "rk3566_r", "S900_1.0", smatekShowNavigationBar = ""), "generic"),
+        ResolutionFixture("Smatek T6E/S6E on px30_evb with smatek-t6e variant", DeviceFacts("px30_evb", "px30_evb", "", px30EvbVariant = "smatek-t6e"), "smatek-t6e-s6e"),
+        ResolutionFixture("Sznaner 86M/FX/F7 on px30_evb with sznaner variant", DeviceFacts("px30_evb", "px30_evb", "", px30EvbVariant = "sznaner"), "sznaner-px30"),
+        ResolutionFixture("collision: NSPanel Pro product_version outranks px30_evb_variant", DeviceFacts("px30_evb", "px30_evb", "NSPanel86P_4.0.12", px30EvbVariant = "smatek-t6e"), "nspanel-pro"),
+        ResolutionFixture("collision: NSPanel Pro s6_android_ outranks sznaner variant", DeviceFacts("px30_evb", "px30_evb", "s6_android_2.9.9", px30EvbVariant = "sznaner"), "nspanel-pro"),
         ResolutionFixture("Portal 10 inch second generation", DeviceFacts("portal", "omni", ""), "meta-portal-10-gen2"),
         ResolutionFixture("Portal 1st gen", DeviceFacts("portal", "aloha", ""), "meta-portal"),
         ResolutionFixture("Portal Mini", DeviceFacts("portal mini", "omni", ""), "meta-portal"),
@@ -1101,6 +1105,7 @@ class BundledProfileParityTest {
                     ProfileFact.SYSTEM_DEVICE to "unmatched-system-device",
                     ProfileFact.SMATEK_SHOW_NAVIGATIONBAR to "unmatched-smatek-navbar",
                     ProfileFact.OEM_PRODUCT_BRAND to "unmatched-oem-brand",
+                    ProfileFact.PX30_EVB_VARIANT to "unmatched-px30-evb-variant",
                 )
                 group.all.forEachIndexed { index, predicate ->
                     values[predicate.field] = if (index == predicateIndex) {
@@ -1129,6 +1134,7 @@ class BundledProfileParityTest {
                         systemDevice = values.getValue(ProfileFact.SYSTEM_DEVICE),
                         smatekShowNavigationBar = values.getValue(ProfileFact.SMATEK_SHOW_NAVIGATIONBAR),
                         oemProductBrand = values.getValue(ProfileFact.OEM_PRODUCT_BRAND),
+                        px30EvbVariant = values.getValue(ProfileFact.PX30_EVB_VARIANT),
                     ),
                 )
             }
@@ -1161,6 +1167,7 @@ class BundledProfileParityTest {
             ProfileFact.SYSTEM_DEVICE -> matchingFacts.copy(systemDevice = nearValue)
             ProfileFact.SMATEK_SHOW_NAVIGATIONBAR -> matchingFacts.copy(smatekShowNavigationBar = nearValue)
             ProfileFact.OEM_PRODUCT_BRAND -> matchingFacts.copy(oemProductBrand = nearValue)
+            ProfileFact.PX30_EVB_VARIANT -> matchingFacts.copy(px30EvbVariant = nearValue)
         }
     }
 
@@ -1248,8 +1255,10 @@ class BundledProfileParityTest {
             "shelly-wall-display-xl",
             "shelly-wall-display-x2i",
             "shelly-wall-display",
+            "smatek-t6e-s6e",
             "smt1019",
             "sunworld-p76s01",
+            "sznaner-px30",
             "tpa10",
             "wf1589t",
             "zx-smt156",
@@ -1271,8 +1280,10 @@ class BundledProfileParityTest {
             "shelly-wall-display-xl.yaml" to "18b5a68b1e692d6bc0e4f8dbd1ae1d53daea57d3388a7561f88aa729515d70b9",
             "shelly-wall-display-x2i.yaml" to "f79489d92c9f26729c8344b44f8ad8abc24176915cbdb36cdb100c17fade1bda",
             "shelly-wall-display.yaml" to "8e9b5db87620de5756888198c7232d16b33f1fe345c57dff7d830e4f0680c4f7",
+            "smatek-t6e-s6e.yaml" to "4d0d5946f6af74a40a397a31d42c187a49ab20fbb1acb8ed252f0846af9963c3",
             "smt1019.yaml" to "30b72b304a2cb6194c305bf4fc6e5923d4d95395b563bbde42da2e9436df6e28",
             "sunworld-p76s01.yaml" to "2a2a47338b1e720740f717d677afc86b05c5c59ce065304b5e3eab7e2c658cd3",
+            "sznaner-px30.yaml" to "b62f1f7f91099cc6b569b57f2a675e8663237e721b2753d01e62158ea5b5f52d",
             "tpa10.yaml" to "280dcb0b9847b20e5f52eaae0f319a9b7e114c2b4e533a91912a78bf2e38cb84",
             "wf1589t.yaml" to "d899f9fce75bcd5dc55f10a546896a0164642ba3e4b93aec0300bbb217bfd0a2",
             "zx-smt156.yaml" to "c1124468a7a0e04735c81a04697648d54df5795a646a6209f4e3a99112af7184",

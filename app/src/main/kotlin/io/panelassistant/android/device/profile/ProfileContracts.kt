@@ -744,6 +744,8 @@ data class DeviceFacts(
     val smatekShowNavigationBar: String = "",
     /** `ro.oem.product.brand`: separates OEM brands that share a generic SoM model/device identity. */
     val oemProductBrand: String = "",
+    /** Core-classified `px30_evb` board family (`smatek-t6e`, `sznaner`, or empty for Sonoff/other). */
+    val px30EvbVariant: String = "",
 ) {
     fun normalized(): DeviceFacts = DeviceFacts(
         model = model.lowercase(),
@@ -754,6 +756,7 @@ data class DeviceFacts(
         systemDevice = systemDevice.lowercase(),
         smatekShowNavigationBar = smatekShowNavigationBar.lowercase(),
         oemProductBrand = oemProductBrand.lowercase(),
+        px30EvbVariant = px30EvbVariant.lowercase(),
     )
 }
 

@@ -189,6 +189,7 @@ private fun ProfileMatchGroup.matchRule(facts: DeviceFacts): ProfileMatchedRule?
             ProfileFact.SYSTEM_DEVICE -> facts.systemDevice
             ProfileFact.SMATEK_SHOW_NAVIGATIONBAR -> facts.smatekShowNavigationBar
             ProfileFact.OEM_PRODUCT_BRAND -> facts.oemProductBrand
+            ProfileFact.PX30_EVB_VARIANT -> facts.px30EvbVariant
         }
         val value = when (predicate.op) {
             ProfileMatchOp.NOT_EQUALS -> {
