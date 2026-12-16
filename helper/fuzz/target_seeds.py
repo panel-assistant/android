@@ -141,7 +141,7 @@ elif target == "ezsp":
         b"\x05\x07\x01\x0242\x01\x01\x00\x00",
         b"\x05\x03\x01\x03777\x01\x05\x07\x01\x02",
     ]
-    tokens = ["115200_XON", "115200_RTS", "57600_XON", "AUTO", "/dev/ttyS5", "\x7e", "\x7d", "\x1a", "\xc1\x02"]
+    tokens = ["115200_XON", "115200_RTS", "57600_XON", "AUTO", "/dev/ttyS5", b"\x7e", b"\x7d", b"\x1a", b"\xc1\x02"]
 elif target == "sensors":
     meas_ok = struct.pack("<3i10I", 120, 0, 95, *([0] * 10))[:32]
     meas_neg = struct.pack("<3i10I", -2147483648, 2147483647, -1, *([0xFFFFFFFF] * 10))[:32]
@@ -176,6 +176,21 @@ elif target == "sensors":
 else:
     raise SystemExit("Unknown target: " + target)
 
+def encode_dict_token(token: str | bytes) -> str:
+    raw = token if isinstance(token, bytes) else token.encode("utf-8")
+    parts = []
+    for b in raw:
+        if b == 0x5C:
+            parts.append("\\\\")
+        elif b == 0x22:
+            parts.append('\\"')
+        elif 0x20 <= b <= 0x7E:
+            parts.append(chr(b))
+        else:
+            parts.append(f"\\x{b:02x}")
+    return '"' + "".join(parts) + '"\n'
+
+
 for index, data in enumerate(seeds):
     (out / str(index)).write_bytes(data)
-(root / "commands.dict").write_text("".join('"' + token.replace('\\', '\\\\').replace('"', '\\"') + '"\n' for token in tokens))
+(root / "commands.dict").write_text("".join(encode_dict_token(token) for token in tokens), encoding="ascii")

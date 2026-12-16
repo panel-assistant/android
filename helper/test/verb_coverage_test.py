@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Prove verb-coverage.py passes on the live tree and fails when a verb lacks fuzz, unit or README coverage."""
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -86,6 +87,35 @@ class VerbCoverageGateTest(unittest.TestCase):
             self.assertNotEqual(0, result.returncode, 'verb with unit test but no fuzz seed must fail')
             self.assertIn('without fuzz seed coverage: UNITONLY_SENTINEL', result.stderr)
             self.assertNotIn('without wire-level unit test coverage', result.stderr)
+
+    def test_fuzz_dictionaries_use_libfuzzer_ascii_escaping(self):
+        # libFuzzer's ParseDictionaryFile rejects raw control and non-ASCII bytes; every byte outside
+        # printable ASCII [0x20..0x7e] must be hex-escaped as \xHH, with \ and " escaped.
+        entry_re = re.compile(r'^"(?:\\(?:["\\]|x[0-9a-fA-F]{2})|[\x20-\x21\x23-\x5b\x5d-\x7e])*"$')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            parser_dir = root / 'parser'
+            subprocess.run([sys.executable, str(HELPER / 'fuzz/seeds.py'), str(parser_dir / 'seeds')],
+                           check=True, capture_output=True, text=True)
+            dicts = [('parser', parser_dir / 'commands.dict')]
+            for target in ('cdprelay', 'recovery', 'ezsp', 'sensors'):
+                out = root / target
+                subprocess.run([sys.executable, str(HELPER / 'fuzz/target_seeds.py'), target, str(out)],
+                               check=True, capture_output=True, text=True)
+                dicts.append((target, out / 'commands.dict'))
+            for target, path in dicts:
+                raw = path.read_bytes()
+                lines = raw.splitlines()
+                self.assertTrue(lines, f'{target} commands.dict must not be empty')
+                for lineno, line in enumerate(lines, 1):
+                    try:
+                        text = line.decode('ascii')
+                    except UnicodeDecodeError:
+                        self.fail(f'{target} commands.dict:{lineno} contains non-ASCII raw bytes: {line!r}')
+                    self.assertRegex(text, entry_re, f'{target} commands.dict:{lineno} invalid libFuzzer entry: {text!r}')
+            ezsp_lines = (root / 'ezsp/commands.dict').read_text().splitlines()
+            self.assertIn(r'"\x1a"', ezsp_lines)
+            self.assertIn(r'"\xc1\x02"', ezsp_lines)
 
 
 if __name__ == '__main__':
