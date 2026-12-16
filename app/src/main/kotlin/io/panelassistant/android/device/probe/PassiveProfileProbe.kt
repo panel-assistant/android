@@ -8,6 +8,7 @@ import io.panelassistant.android.device.profile.DeviceFacts
 import io.panelassistant.android.device.profile.PassiveProfileConfidence
 import io.panelassistant.android.device.profile.PassiveProfileObservation
 import io.panelassistant.android.device.profile.PassiveProfileReport
+import io.panelassistant.android.device.profile.Px30EvbDisambiguator
 import io.panelassistant.android.util.SystemProps
 import java.io.File
 
@@ -79,14 +80,20 @@ internal fun readPassiveDeviceFacts(
     device: String = Build.DEVICE.orEmpty(),
     buildDisplay: String = Build.DISPLAY.orEmpty(),
     systemProp: (String) -> String = SystemProps::get,
-): DeviceFacts = DeviceFacts(
-    model = model,
-    device = device,
-    productVersion = systemProp("ro.product.version"),
-    buildDisplay = buildDisplay,
-    lineageDevice = systemProp("ro.lineage.device"),
-    systemDevice = systemProp("ro.product.system.device"),
-)
+    context: Context? = null,
+): DeviceFacts {
+    val productVersion = systemProp("ro.product.version")
+    return DeviceFacts(
+        model = model,
+        device = device,
+        productVersion = productVersion,
+        buildDisplay = buildDisplay,
+        lineageDevice = systemProp("ro.lineage.device"),
+        systemDevice = systemProp("ro.product.system.device"),
+        smatekShowNavigationBar = systemProp("persist.smatek.show.navigationbar"),
+        px30EvbVariant = Px30EvbDisambiguator.fromContext(context, model, device, productVersion),
+    )
+}
 
 /**
  * Deliberately does not call su, the helper, Shizuku, Accessibility, a shell, or any write API.
@@ -114,7 +121,7 @@ class AndroidPassiveProfileProbe(private val context: Context) {
         val rgbNodes = listOf("red", "green", "blue").map { File("/sys/class/leds/$it") }
         return PassiveProbeSnapshot(
             generatedAtEpochMs = nowEpochMs,
-            facts = readPassiveDeviceFacts(),
+            facts = readPassiveDeviceFacts(context = context),
             androidSdk = Build.VERSION.SDK_INT,
             abis = Build.SUPPORTED_ABIS.orEmpty().map(::clean).filter(String::isNotBlank).take(MAX_ABIS),
             board = clean(Build.BOARD.orEmpty()),

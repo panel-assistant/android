@@ -742,6 +742,8 @@ data class DeviceFacts(
     val systemDevice: String = "",
     /** `persist.smatek.show.navigationbar`: separates Smatek panels from generic Rockchip boards. */
     val smatekShowNavigationBar: String = "",
+    /** Core-classified `px30_evb` board family (`smatek-t6e`, `sznaner`, or empty for Sonoff/other). */
+    val px30EvbVariant: String = "",
 ) {
     fun normalized(): DeviceFacts = DeviceFacts(
         model = model.lowercase(),
@@ -751,6 +753,7 @@ data class DeviceFacts(
         lineageDevice = lineageDevice.lowercase(),
         systemDevice = systemDevice.lowercase(),
         smatekShowNavigationBar = smatekShowNavigationBar.lowercase(),
+        px30EvbVariant = px30EvbVariant.lowercase(),
     )
 }
 

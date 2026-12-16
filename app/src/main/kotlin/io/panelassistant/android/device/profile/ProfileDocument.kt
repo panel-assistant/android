@@ -98,6 +98,7 @@ enum class ProfileFact(val yamlName: String) {
     LINEAGE_DEVICE("lineage_device"),
     SYSTEM_DEVICE("system_device"),
     SMATEK_SHOW_NAVIGATIONBAR("smatek_show_navigationbar"),
+    PX30_EVB_VARIANT("px30_evb_variant"),
 }
 
 enum class ProfileMatchOp(val yamlName: String) {

@@ -122,7 +122,7 @@ class RuntimeProfileRegistry internal constructor(
 
     constructor(
         context: Context,
-        facts: DeviceFacts = buildFacts(),
+        facts: DeviceFacts = buildFacts(context),
         coreVersion: String = BuildConfig.VERSION_NAME,
     ) : this(
         filesDir = context.applicationContext.filesDir,
@@ -1768,20 +1768,26 @@ class RuntimeProfileRegistry internal constructor(
             filesDir = File(context.applicationContext.cacheDir, "profile-restore-plan-${System.nanoTime()}"),
             preferences = TransientProfilePreferences(),
             bundledLoader = { bundledAssets(context) },
-            facts = buildFacts(),
+            facts = buildFacts(context),
             coreVersion = BuildConfig.VERSION_NAME,
             clock = System::currentTimeMillis,
         )
 
-        private fun buildFacts() = DeviceFacts(
-            Build.MODEL.orEmpty(),
-            Build.DEVICE.orEmpty(),
-            SystemProps.get("ro.product.version"),
-            Build.DISPLAY.orEmpty(),
-            SystemProps.get("ro.lineage.device"),
-            SystemProps.get("ro.product.system.device"),
-            SystemProps.get("persist.smatek.show.navigationbar"),
-        )
+        private fun buildFacts(context: Context? = null): DeviceFacts {
+            val model = Build.MODEL.orEmpty()
+            val device = Build.DEVICE.orEmpty()
+            val productVersion = SystemProps.get("ro.product.version")
+            return DeviceFacts(
+                model,
+                device,
+                productVersion,
+                Build.DISPLAY.orEmpty(),
+                SystemProps.get("ro.lineage.device"),
+                SystemProps.get("ro.product.system.device"),
+                SystemProps.get("persist.smatek.show.navigationbar"),
+                Px30EvbDisambiguator.fromContext(context, model, device, productVersion),
+            )
+        }
 
         private fun bundledNames(context: Context): List<String> =
             context.applicationContext.assets.list(BUNDLED_PROFILE_DIR).orEmpty()
