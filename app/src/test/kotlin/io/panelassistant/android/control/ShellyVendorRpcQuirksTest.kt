@@ -617,4 +617,38 @@ class ShellyVendorRpcQuirksTest {
             assertEquals(80, stargate.configuredLevelPct)
         }
     }
+
+    /**
+     * When Stargate dismisses its overlay to its old level (153), Android writes are ineffective,
+     * and Stargate refuses `Ui.SetConfig` for the requested level (204), the wake must fail so
+     * Home Assistant never publishes 204 while the panel stays at 153.
+     */
+    @Test fun overlayDismissalWithRefusedLevelRpcNeverPublishesWrongBrightness() {
+        FakeStargateRpc(initialSysfs = 153, initialSetting = 153).use { stargate ->
+            stargate.androidDrivesSysfs = false
+            stargate.refuseSetConfig = true
+            val config = newConfig()
+            val sc = ScreenController(
+                stargate.backlight(), FakeScreenPower(), FakeRootShell(runResult = false), FakeDaemon(), FakeWakeTap(),
+                ScreenOff.VENDOR_RPC, nap = {}, vendor = stargate.vendorScreen(config),
+            )
+            assertEquals(SleepOutcome.APPLIED, sc.sleep())
+            assertTrue(stargate.overlayVisible)
+            assertEquals(0, stargate.sysfs)
+
+            val cmd = ScreenCommandPolicy.parse(CommandValue.Light(on = true, brightness = 204))
+            var published: Int? = null
+            val delivered = ScreenCommandPolicy.executeOn(
+                cmd,
+                ensureOn = { sc.ensureOn(cmd.brightness) },
+                setBrightness = { true },
+                commandedLevel = { stargate.androidSetting },
+                noteLevel = sc::noteLevel,
+                publish = { published = it },
+            )
+            assertFalse("must not publish 204 while physical sysfs stayed at 153", delivered)
+            assertEquals(null, published)
+            assertEquals(153, stargate.sysfs)
+        }
+    }
 }
