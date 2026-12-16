@@ -2,6 +2,9 @@ package io.panelassistant.android.device.profile
 
 import android.content.Context
 import android.content.pm.PackageManager
+import io.panelassistant.android.http.DisplayGeometryReport
+import io.panelassistant.android.http.DisplayObservation
+import io.panelassistant.android.util.SystemProps
 import java.io.File
 
 /**
@@ -30,8 +33,6 @@ internal object Px30EvbDisambiguator {
         "com.sznaner.doorbell",
         "com.sznaner.bluetoothplayer",
         "com.sznaner.myapp",
-        "launch_86m",
-        "spc_launch_a8",
     )
     private val SZNANER_PATHS = listOf(
         "/proc/vendor/relay_first",
@@ -47,30 +48,35 @@ internal object Px30EvbDisambiguator {
         "/sys/devices/platform/twi.1",
         "/sys/bus/i2c/drivers/ls_stk3x3x",
     )
-    private val SMATEK_T6E_PACKAGES = setOf("ty_launcher")
 
     fun fromContext(
         context: Context?,
         model: String,
         device: String,
         productVersion: String,
+        observeDisplay: (Context) -> DisplayObservation? = DisplayGeometryReport::observe,
+        systemProp: (String) -> String = SystemProps::get,
+        pathExists: (String) -> Boolean = { path -> runCatching { File(path).exists() }.getOrDefault(false) },
     ): String {
         if (!isPx30Evb(model, device)) return ""
-        val packages = runCatching {
-            val pm = context?.packageManager ?: return@runCatching emptySet()
+        val packages: Set<String>? = runCatching {
+            val pm = context?.packageManager ?: return@runCatching null
             pm.getInstalledPackages(PackageManager.MATCH_DISABLED_COMPONENTS)
                 .mapTo(mutableSetOf()) { it.packageName }
-        }.getOrDefault(emptySet())
-        val metrics = runCatching { context?.resources?.displayMetrics }.getOrNull()
+        }.getOrNull()
+        val display = context?.let { runCatching { observeDisplay(it) }.getOrNull() }
+        val factoryDensityDpi = display?.factoryBaseDpi
+            ?: systemProp("ro.sf.lcd_density").trim().toIntOrNull()?.takeIf { it > 0 }
+            ?: 0
         return classify(
             model = model,
             device = device,
             productVersion = productVersion,
             installedPackages = packages,
-            pathExists = { path -> runCatching { File(path).exists() }.getOrDefault(false) },
-            widthPx = metrics?.widthPixels ?: 0,
-            heightPx = metrics?.heightPixels ?: 0,
-            densityDpi = metrics?.densityDpi ?: 0,
+            pathExists = pathExists,
+            physicalWidthPx = display?.physicalWidthPx ?: 0,
+            physicalHeightPx = display?.physicalHeightPx ?: 0,
+            factoryDensityDpi = factoryDensityDpi,
         )
     }
 
@@ -78,13 +84,17 @@ internal object Px30EvbDisambiguator {
         model: String,
         device: String,
         productVersion: String,
-        installedPackages: Set<String>,
+        installedPackages: Set<String>?,
         pathExists: (String) -> Boolean,
-        widthPx: Int = 0,
-        heightPx: Int = 0,
-        densityDpi: Int = 0,
+        physicalWidthPx: Int = 0,
+        physicalHeightPx: Int = 0,
+        factoryDensityDpi: Int = 0,
     ): String {
         if (!isPx30Evb(model, device)) return ""
+
+        // Fail closed when the installed-package query is unavailable so path-only markers
+        // can never bypass the Sonoff exclusion.
+        if (installedPackages == null) return ""
 
         val normVersion = productVersion.lowercase()
         if (SONOFF_PRODUCT_PREFIXES.any { normVersion.startsWith(it) }) return ""
@@ -96,9 +106,12 @@ internal object Px30EvbDisambiguator {
             normPackages.any { it.startsWith("com.sznaner.") || it in SZNANER_PACKAGES }
         if (isSznaner) return VARIANT_SZNANER
 
-        val isSmatekT6e = SMATEK_T6E_PATHS.any(pathExists) ||
-            normPackages.any { it in SMATEK_T6E_PACKAGES } ||
-            ("com.smatek.test" in normPackages && widthPx == 480 && heightPx == 480 && densityDpi == 160)
+        // Every Smatek T6E/S6E route requires the 480x480 physical display and 160 dpi factory density.
+        val isSmatekDisplay = physicalWidthPx == 480 && physicalHeightPx == 480 && factoryDensityDpi == 160
+        val isSmatekT6e = isSmatekDisplay && (
+            SMATEK_T6E_PATHS.any(pathExists) ||
+                "com.smatek.test" in normPackages
+            )
         if (isSmatekT6e) return VARIANT_SMATEK_T6E
 
         return ""

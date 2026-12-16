@@ -1,10 +1,16 @@
 package io.panelassistant.android.device.profile
 
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.test.mock.MockPackageManager
 import io.panelassistant.android.BuildConfig
 import io.panelassistant.android.device.LedMechanism
 import io.panelassistant.android.device.ScreenOff
 import io.panelassistant.android.device.SuForm
 import io.panelassistant.android.device.WebViewPolicy
+import io.panelassistant.android.http.DisplayObservation
 import io.panelassistant.android.testsupport.scratchDirectory
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -30,9 +36,9 @@ class SmatekSznanerPx30ProfileTest {
                 productVersion = "NSPanel86P_4.0.12",
                 installedPackages = setOf("com.eWeLinkControlPanel", "com.smatek.test"),
                 pathExists = { it == "/oem/ember-host" || it == "/proc/vendor/relay_first" },
-                widthPx = 480,
-                heightPx = 480,
-                densityDpi = 160,
+                physicalWidthPx = 480,
+                physicalHeightPx = 480,
+                factoryDensityDpi = 160,
             ),
         )
         // Even with an empty product_version, presence of com.eWeLink* or com.coolkit* excludes both profiles.
@@ -44,9 +50,9 @@ class SmatekSznanerPx30ProfileTest {
                 productVersion = "",
                 installedPackages = setOf("com.eWeLinkControlPanel", "com.smatek.test"),
                 pathExists = { it == "/sys/devices/platform/twi.1" },
-                widthPx = 480,
-                heightPx = 480,
-                densityDpi = 160,
+                physicalWidthPx = 480,
+                physicalHeightPx = 480,
+                factoryDensityDpi = 160,
             ),
         )
         assertEquals(
@@ -57,9 +63,9 @@ class SmatekSznanerPx30ProfileTest {
                 productVersion = "",
                 installedPackages = setOf("com.coolkit.bridge", "com.sznaner.gateway"),
                 pathExists = { it == "/proc/vendor/relay_first" },
-                widthPx = 480,
-                heightPx = 480,
-                densityDpi = 160,
+                physicalWidthPx = 480,
+                physicalHeightPx = 480,
+                factoryDensityDpi = 160,
             ),
         )
         // Bare px30_evb with no Smatek/Sznaner markers stays empty so nspanel-pro fallback keeps matching.
@@ -73,7 +79,57 @@ class SmatekSznanerPx30ProfileTest {
                 pathExists = { false },
             ),
         )
-        // com.smatek.test alone on a non-480x480 panel (e.g. 120P 750x1334) must not classify as T6E.
+        // Unavailable installed-package inventory must fail closed even when path markers exist.
+        assertEquals(
+            "",
+            Px30EvbDisambiguator.classify(
+                model = "px30_evb",
+                device = "px30_evb",
+                productVersion = "",
+                installedPackages = null,
+                pathExists = { it == "/proc/vendor/relay_first" || it == "/sys/devices/platform/twi.1" },
+                physicalWidthPx = 480,
+                physicalHeightPx = 480,
+                factoryDensityDpi = 160,
+            ),
+        )
+        // Every Smatek route requires 480x480 physical geometry and 160 dpi factory density:
+        // twi.1 or other Smatek markers at 1280x800, 750x1334, or wrong factory density never match.
+        for (markerPath in listOf(
+            "/oem/ember-host",
+            "/system/app/ty_launcher",
+            "/sys/devices/platform/twi.1",
+            "/sys/bus/i2c/drivers/ls_stk3x3x",
+        )) {
+            assertEquals(
+                "Smatek marker $markerPath at 1280x800 must not match",
+                "",
+                Px30EvbDisambiguator.classify(
+                    model = "px30_evb",
+                    device = "px30_evb",
+                    productVersion = "",
+                    installedPackages = emptySet(),
+                    pathExists = { it == markerPath },
+                    physicalWidthPx = 1280,
+                    physicalHeightPx = 800,
+                    factoryDensityDpi = 160,
+                ),
+            )
+            assertEquals(
+                "Smatek marker $markerPath at 240 dpi must not match",
+                "",
+                Px30EvbDisambiguator.classify(
+                    model = "px30_evb",
+                    device = "px30_evb",
+                    productVersion = "",
+                    installedPackages = emptySet(),
+                    pathExists = { it == markerPath },
+                    physicalWidthPx = 480,
+                    physicalHeightPx = 480,
+                    factoryDensityDpi = 240,
+                ),
+            )
+        }
         assertEquals(
             "",
             Px30EvbDisambiguator.classify(
@@ -82,9 +138,9 @@ class SmatekSznanerPx30ProfileTest {
                 productVersion = "",
                 installedPackages = setOf("com.smatek.test"),
                 pathExists = { false },
-                widthPx = 750,
-                heightPx = 1334,
-                densityDpi = 240,
+                physicalWidthPx = 750,
+                physicalHeightPx = 1334,
+                factoryDensityDpi = 240,
             ),
         )
         // Non-px30_evb boards never classify as a px30_evb variant.
@@ -96,15 +152,15 @@ class SmatekSznanerPx30ProfileTest {
                 productVersion = "S9_Android_1.1.0",
                 installedPackages = setOf("com.smatek.test"),
                 pathExists = { it == "/sys/devices/platform/twi.1" },
-                widthPx = 480,
-                heightPx = 480,
-                densityDpi = 160,
+                physicalWidthPx = 480,
+                physicalHeightPx = 480,
+                factoryDensityDpi = 160,
             ),
         )
     }
 
     @Test fun disambiguatorIdentifiesSmatekT6eAndSznanerPx30AcrossRuntimeMarkers() {
-        // Smatek T6E/S6E via filesystem markers (/oem/ember-host, /sys/devices/platform/twi.1, ty_launcher, ls_stk3x3x)
+        // Smatek T6E/S6E via filesystem markers with 480x480 @ 160 dpi factory density
         for (markerPath in listOf(
             "/oem/ember-host",
             "/system/app/ty_launcher",
@@ -120,6 +176,9 @@ class SmatekSznanerPx30ProfileTest {
                     productVersion = "",
                     installedPackages = emptySet(),
                     pathExists = { it == markerPath },
+                    physicalWidthPx = 480,
+                    physicalHeightPx = 480,
+                    factoryDensityDpi = 160,
                 ),
             )
         }
@@ -132,13 +191,13 @@ class SmatekSznanerPx30ProfileTest {
                 productVersion = "",
                 installedPackages = setOf("com.smatek.test"),
                 pathExists = { false },
-                widthPx = 480,
-                heightPx = 480,
-                densityDpi = 160,
+                physicalWidthPx = 480,
+                physicalHeightPx = 480,
+                factoryDensityDpi = 160,
             ),
         )
 
-        // Sznaner 86M (4"), FX (6.8"), and F7 (7") via /proc/vendor/relay_first or com.sznaner.* / launch_86m / spc_launch_a8
+        // Sznaner 86M (4"), FX (6.8"), and F7 (7") via /proc/vendor/relay_first, launcher paths, or com.sznaner.*
         assertEquals(
             Px30EvbDisambiguator.VARIANT_SZNANER,
             Px30EvbDisambiguator.classify(
@@ -147,12 +206,25 @@ class SmatekSznanerPx30ProfileTest {
                 productVersion = "",
                 installedPackages = emptySet(),
                 pathExists = { it == "/proc/vendor/relay_first" },
-                widthPx = 1280,
-                heightPx = 800,
-                densityDpi = 160,
+                physicalWidthPx = 1280,
+                physicalHeightPx = 800,
+                factoryDensityDpi = 160,
             ),
         )
-        for (pkg in listOf("com.sznaner.settings", "com.sznaner.pulldownmenu", "com.sznaner.gateway", "launch_86m", "spc_launch_a8")) {
+        for (markerPath in listOf("/system/app/launch_86m", "/system/app/spc_launch_a8")) {
+            assertEquals(
+                "path $markerPath should classify as sznaner",
+                Px30EvbDisambiguator.VARIANT_SZNANER,
+                Px30EvbDisambiguator.classify(
+                    model = "px30_evb",
+                    device = "rk30sdk",
+                    productVersion = "",
+                    installedPackages = emptySet(),
+                    pathExists = { it == markerPath },
+                ),
+            )
+        }
+        for (pkg in listOf("com.sznaner.settings", "com.sznaner.pulldownmenu", "com.sznaner.gateway")) {
             assertEquals(
                 "package $pkg should classify as sznaner",
                 Px30EvbDisambiguator.VARIANT_SZNANER,
@@ -165,6 +237,111 @@ class SmatekSznanerPx30ProfileTest {
                 ),
             )
         }
+    }
+
+    @Test fun productionCollectorPreservesSmatekMatchAcrossDensityOverrideAndFailsClosedOnPackageQueryFailure() {
+        // Case 1: wm density overridden to 200 dpi while physical display is 480x480 with factoryBaseDpi=160.
+        val smatekContext = fakeContext(installedPackages = listOf("com.smatek.test"))
+        val overriddenDisplay = DisplayObservation(
+            physicalWidthPx = 480,
+            physicalHeightPx = 480,
+            viewportWidthPx = 480,
+            viewportHeightPx = 480,
+            factoryBaseDpi = 160,
+            currentDpi = 200,
+        )
+        assertEquals(
+            "com.smatek.test must keep matching when currentDpi is overridden to 200",
+            Px30EvbDisambiguator.VARIANT_SMATEK_T6E,
+            Px30EvbDisambiguator.fromContext(
+                context = smatekContext,
+                model = "px30_evb",
+                device = "px30_evb",
+                productVersion = "",
+                observeDisplay = { overriddenDisplay },
+                systemProp = { "" },
+                pathExists = { false },
+            ),
+        )
+
+        // Fallback to ro.sf.lcd_density when DisplayMetrics.DENSITY_DEVICE_STABLE is unavailable.
+        val propOnlyDisplay = overriddenDisplay.copy(factoryBaseDpi = null)
+        assertEquals(
+            Px30EvbDisambiguator.VARIANT_SMATEK_T6E,
+            Px30EvbDisambiguator.fromContext(
+                context = smatekContext,
+                model = "px30_evb",
+                device = "px30_evb",
+                productVersion = "",
+                observeDisplay = { propOnlyDisplay },
+                systemProp = { if (it == "ro.sf.lcd_density") "160" else "" },
+                pathExists = { false },
+            ),
+        )
+
+        // Case 2: twi.1 at 1280x800 through production collector must not match Smatek T6E/S6E.
+        val largeDisplay = DisplayObservation(
+            physicalWidthPx = 1280,
+            physicalHeightPx = 800,
+            viewportWidthPx = 1280,
+            viewportHeightPx = 800,
+            factoryBaseDpi = 160,
+            currentDpi = 160,
+        )
+        assertEquals(
+            "",
+            Px30EvbDisambiguator.fromContext(
+                context = fakeContext(installedPackages = emptyList()),
+                model = "px30_evb",
+                device = "px30_evb",
+                productVersion = "",
+                observeDisplay = { largeDisplay },
+                systemProp = { "" },
+                pathExists = { it == "/sys/devices/platform/twi.1" },
+            ),
+        )
+
+        // Case 3: Failed package query (exception or null PackageManager) must fail closed even with path markers.
+        val throwingContext = fakeContext(throwOnQuery = true)
+        assertEquals(
+            "throwing PackageManager must not bypass Sonoff exclusion for Sznaner path",
+            "",
+            Px30EvbDisambiguator.fromContext(
+                context = throwingContext,
+                model = "px30_evb",
+                device = "px30_evb",
+                productVersion = "",
+                observeDisplay = { overriddenDisplay },
+                systemProp = { "" },
+                pathExists = { it == "/proc/vendor/relay_first" },
+            ),
+        )
+        assertEquals(
+            "throwing PackageManager must not bypass Sonoff exclusion for Smatek path",
+            "",
+            Px30EvbDisambiguator.fromContext(
+                context = throwingContext,
+                model = "px30_evb",
+                device = "px30_evb",
+                productVersion = "",
+                observeDisplay = { overriddenDisplay },
+                systemProp = { "" },
+                pathExists = { it == "/sys/devices/platform/twi.1" },
+            ),
+        )
+        assertEquals(
+            "null context/PackageManager must fail closed",
+            "",
+            Px30EvbDisambiguator.fromContext(
+                context = null,
+                model = "px30_evb",
+                device = "px30_evb",
+                productVersion = "",
+                observeDisplay = { overriddenDisplay },
+                systemProp = { "" },
+                pathExists = { it == "/proc/vendor/relay_first" },
+            ),
+        )
     }
 
     @Test fun registryResolvesSmatekT6eSznanerPx30AndNspanelProWithoutCollision() {
@@ -276,6 +453,36 @@ class SmatekSznanerPx30ProfileTest {
         assertTrue("com.spotify.music" in tameByPkg && !tameByPkg.getValue("com.spotify.music").defaultTame)
         assertFalse("com.android.settings must stay accessible", "com.android.settings" in tameByPkg)
         assertFalse("com.sznaner.settings is kept out of auto-tame list", "com.sznaner.settings" in tameByPkg)
+    }
+
+    @Suppress("DEPRECATION")
+    private class StubPackageManager : MockPackageManager() {
+        var packages: List<String> = emptyList()
+        var throwOnQuery: Boolean = false
+
+        @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+        override fun getInstalledPackages(flags: Int): MutableList<PackageInfo> {
+            if (throwOnQuery) throw RuntimeException("package service unavailable")
+            return packages.mapTo(mutableListOf()) { pkg ->
+                PackageInfo().apply { packageName = pkg }
+            }
+        }
+    }
+
+    private fun fakeContext(
+        installedPackages: List<String> = emptyList(),
+        throwOnQuery: Boolean = false,
+    ): Context {
+        val unsafeField = Class.forName("sun.misc.Unsafe").getDeclaredField("theUnsafe").apply { isAccessible = true }
+        val unsafe = unsafeField.get(null)
+        val allocate = unsafe.javaClass.getMethod("allocateInstance", Class::class.java)
+        val pm = (allocate.invoke(unsafe, StubPackageManager::class.java) as StubPackageManager).apply {
+            this.packages = installedPackages
+            this.throwOnQuery = throwOnQuery
+        }
+        return object : ContextWrapper(null) {
+            override fun getPackageManager(): PackageManager = pm
+        }
     }
 
     private fun resolve(facts: DeviceFacts): ResolvedProfile {

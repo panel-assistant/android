@@ -35,6 +35,10 @@ metadata:
       Zigbee radio on /dev/ttyS3 (serial3 0xff168000) requires stopping/disabling vendor launcher
       launch_86m / spc_launch_a8 and com.sznaner.gateway before claiming /dev/ttyS3.
     - >-
+      Vendor launchers launch_86m and spc_launch_a8 are omitted from provisioning.packages until their
+      exact dotted Android package IDs are extracted from firmware manifest evidence; TameController acts
+      only on listed package IDs.
+    - >-
       Android 8.1 (API 27, arm64-v8a + armeabi-v7a) whitelists com.android.webview only (capped at
       Chromium 138) and ships ISRG Root X1 (6187b673.0) without ISRG Root X2 (8794b4e3.0). Upgrade
       com.android.webview up to Chromium 138 or use the Built-in Renderer; serve an X1-chained HTTPS cert.

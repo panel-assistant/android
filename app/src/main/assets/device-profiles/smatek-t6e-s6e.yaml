@@ -41,6 +41,10 @@ metadata:
       /dev/ttyS5; stock Gecko Bootloader 1.8.0 may require an initial SWD flash, so never flash unverified
       .gbl images over /dev/ttyS5.
     - >-
+      Vendor launcher ty_launcher (system/app/ty_launcher/ty_launcher.apk) is omitted from
+      provisioning.packages until its exact dotted Android package ID is extracted from firmware manifest
+      evidence; TameController acts only on listed package IDs.
+    - >-
       Android 8.1 (API 27, arm64-v8a + armeabi-v7a) whitelists com.android.webview only (capped at
       Chromium 138) and ships ISRG Root X1 (6187b673.0) without ISRG Root X2 (8794b4e3.0). Upgrade
       com.android.webview up to Chromium 138 or use the Built-in Renderer; serve an X1-chained HTTPS cert.
