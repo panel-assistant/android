@@ -1,5 +1,6 @@
 package io.panelassistant.android.sensors
 
+import io.panelassistant.android.device.profile.ProfileProximityCalibration
 import java.io.File
 import java.io.InputStream
 import java.util.concurrent.Executors
@@ -30,6 +31,16 @@ internal class ExCtlHumanPresenceReader(
         const val DEFAULT_PATH = "/sys/ex_ctl/human"
         const val SOURCE_IDENTITY = "sysfs-ex-ctl-human-v1"
         private const val MAX_BYTES = 16
+
+        /** Source-owned binary calibration for active-low `/sys/ex_ctl/human` (0 = near, 1 = clear). */
+        val CALIBRATION = ProfileProximityCalibration(
+            revision = 1,
+            mode = "binary",
+            clearRaw = 1f,
+            nearRaw = 0f,
+            verification = "Active-low /sys/ex_ctl/human digital presence (0 = motion detected, 1 = clear).",
+            formatVersion = 2,
+        )
 
         /**
          * Parses a raw `/sys/ex_ctl/human` payload into presence state (`true` = motion detected

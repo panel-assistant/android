@@ -85,10 +85,10 @@ sensors:
   proximity_calibration:
     format_version: 2
     revision: 1
-    mode: binary
+    mode: ranged
     clear_raw: 0.0
     near_raw: 1.0
-    verification: Aqara MagicPad S1 (lumi.controller.a4acn1) Si1151 inverted Android HAL binary proximity (> 0 = near, <= 0 = clear).
+    verification: Aqara MagicPad S1 (lumi.controller.a4acn1) Si1151 inverted Android HAL proximity (> 0 = near, <= 0 = clear; ranged mode admits any positive reading).
   light_technology: Ambient light
   cht8305: false
   room_temp_offset_c: 0.0

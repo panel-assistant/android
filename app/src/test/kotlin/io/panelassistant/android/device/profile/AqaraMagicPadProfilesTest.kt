@@ -5,6 +5,7 @@ import io.panelassistant.android.device.DeviceProfile
 import io.panelassistant.android.device.LedMechanism
 import io.panelassistant.android.device.ScreenOff
 import io.panelassistant.android.device.SuForm
+import io.panelassistant.android.sensors.ProximityCalibrationEngine
 import io.panelassistant.android.testsupport.scratchDirectory
 import io.panelassistant.android.util.WebViewUpdate
 import org.junit.Assert.assertEquals
@@ -49,12 +50,13 @@ class AqaraMagicPadProfilesTest {
         assertNull("Helper EZSP targets /dev/ttyS5, not S1 /dev/ttyS2", resolved.ezspMode)
         assertTrue(resolved.provisioning.recipeIds.isEmpty())
 
-        // Inverted TYPE_PROXIMITY (Si1151: > 0 = near, <= 0 = clear).
+        // Inverted TYPE_PROXIMITY (Si1151: > 0 = near, <= 0 = clear; ranged mode admits any positive reading).
         val cal = requireNotNull(resolved.proximityCalibration)
         assertEquals(2, cal.formatVersion)
-        assertEquals("binary", cal.mode)
+        assertEquals("ranged", cal.mode)
         assertEquals(0f, cal.clearRaw, 0f)
         assertEquals(1f, cal.nearRaw, 0f)
+        assertInvertedPositiveNearDelivery(cal)
 
         // 32-bit armeabi-v7a only, AOSP com.android.webview capped at Chromium 138.
         val webView = resolved.webViewPolicy
@@ -113,12 +115,13 @@ class AqaraMagicPadProfilesTest {
         )
         assertEquals("community.aqara-magicpad-s1-pro", activateUnofficial(magicPadS1Pro, byBuildDisplay).id)
 
-        // Inverted TYPE_PROXIMITY (STK3x1x / EPL2219: > 0 = near, <= 0 = clear).
+        // Inverted TYPE_PROXIMITY (STK3x1x / EPL2219: > 0 = near, <= 0 = clear; ranged mode admits any positive reading).
         val cal = requireNotNull(resolved.proximityCalibration)
         assertEquals(2, cal.formatVersion)
-        assertEquals("binary", cal.mode)
+        assertEquals("ranged", cal.mode)
         assertEquals(0f, cal.clearRaw, 0f)
         assertEquals(1f, cal.nearRaw, 0f)
+        assertInvertedPositiveNearDelivery(cal)
 
         // Dual arm64-v8a + armeabi-v7a, AOSP com.android.webview.
         val webView = resolved.webViewPolicy
@@ -139,6 +142,47 @@ class AqaraMagicPadProfilesTest {
             magicPadS1Pro,
             DeviceFacts(model = "GenericTablet", device = "tb8788p1_64_bsp", productVersion = "", buildDisplay = "PPR1.180610.011"),
         )
+    }
+
+    private fun assertInvertedPositiveNearDelivery(cal: ProfileProximityCalibration) {
+        val engine = ProximityCalibrationEngine(
+            ProximityCalibrationEngine.Calibration(
+                version = cal.formatVersion,
+                mode = ProximityCalibrationEngine.Mode.RANGED,
+                clearRaw = cal.clearRaw,
+                nearRaw = cal.nearRaw,
+                nearEnter = cal.nearEnter,
+                clearExit = cal.clearExit,
+                debounceMs = cal.debounceMs.toLong(),
+                clearArmMs = cal.clearArmMs.toLong(),
+                minimumNearMs = cal.minimumNearMs.toLong(),
+                maximumNearMs = cal.maximumNearMs.toLong(),
+                cooldownMs = cal.cooldownMs.toLong(),
+                presenceSupported = cal.presenceSupported,
+            ),
+        )
+        var t = 1_000L
+        fun feed(raw: Float, count: Int) {
+            repeat(count) {
+                val res = engine.observe(raw, t)
+                assertTrue("sample $raw must stay available: ${res.message}", res.available)
+                t += 250L
+            }
+        }
+
+        // Clear baseline at 0f settles across two 2 s confirmation blocks to near=false.
+        feed(0f, 24)
+        assertEquals(false, engine.current().near)
+
+        // Positive readings (1f, 5f, 200f) must NEVER drop the source and must deliver near=true.
+        for (positive in listOf(1f, 5f, 200f)) {
+            feed(positive, 24)
+            assertEquals("positive reading $positive must report near=true", true, engine.current().near)
+        }
+
+        // Returning to 0f clears presence again without losing the source.
+        feed(0f, 24)
+        assertEquals(false, engine.current().near)
     }
 
     private fun activateUnofficial(candidate: BundledProfileFixtures.Loaded, facts: DeviceFacts): DeviceProfile {

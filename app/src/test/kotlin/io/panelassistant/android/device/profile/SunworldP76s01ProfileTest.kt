@@ -27,7 +27,9 @@ import io.panelassistant.android.device.ScreenOff
 import io.panelassistant.android.device.SuForm
 import io.panelassistant.android.http.DiagReader
 import io.panelassistant.android.http.PageHealth
+import io.panelassistant.android.sensors.ExCtlHumanPresenceReader
 import io.panelassistant.android.sensors.SensorReporter
+import io.panelassistant.android.sensors.StkRawProximityReader
 import io.panelassistant.android.testsupport.scratchDirectory
 import io.panelassistant.android.util.ZigbeeReadFixture
 import java.io.File
@@ -301,6 +303,92 @@ class SunworldP76s01ProfileTest {
         assertEquals(267.0, physical.ppi, 0.2)
         assertEquals(DisplayGeometryEvidence.SPECIFICATION, physical.evidence)
         assertNull("other P76S01 display resolutions must not inherit 5.5-inch geometry", profile.displayGeometry(1920, 1080))
+    }
+
+    @Test fun unrelatedProfileWithBothHalOrStkRawAndParseableExCtlHumanNeverSwitchesToExCtlHuman() {
+        val dir = scratchDirectory("unrelated-ex-ctl-isolation").toFile()
+        try {
+            val exCtlNode = File(dir, "human").apply {
+                writeBytes(byteArrayOf('0'.code.toByte(), '\n'.code.toByte(), 0))
+            }
+            val exCtlReader = ExCtlHumanPresenceReader(exCtlNode)
+            assertTrue(exCtlReader.isPresent())
+
+            // Unrelated profile (Shelly X2i) has hasExCtlHuman == false and its own HAL calibration.
+            val x2i = BundledProfileFixtures.bundledById.getValue("shelly-wall-display-x2i").profile()
+            assertFalse("unrelated profile must not opt into /sys/ex_ctl/human", x2i.hasExCtlHuman)
+
+            val halSensors = FakeSensorManager(activates = true, hasProximity = true, hasLight = true)
+            val halPrefs = proxyPreferences()
+            val halCtx = FakeContext(dir, halPrefs, halSensors)
+            val halReporter = SensorReporter(
+                context = halCtx,
+                config = newConfig(halPrefs, halCtx.contentResolver),
+                profile = x2i,
+                exCtlHumanReader = exCtlReader,
+            )
+            assertTrue(halReporter.hasProximity())
+            halReporter.start(onLux = {}, onProximity = { _, _, _ -> })
+            assertEquals("unrelated profile must register Android HAL proximity, not /sys/ex_ctl/human", 1, halSensors.proximityRegistrations)
+            halReporter.stop().get()
+
+            // Unrelated profile with BOTH a valid STK raw sysfs sensor AND a parseable /sys/ex_ctl/human.
+            val i2cDir = File(dir, "i2c-devices").apply { mkdirs() }
+            File(i2cDir, "2-0046").apply {
+                mkdirs()
+                File(this, "name").writeText("ps_stk3a5x\n")
+                File(this, "driver").mkdirs()
+            }
+            val stkValue = File(dir, "psensor_value").apply { writeText("120\n") }
+            val stkReader = StkRawProximityReader(valueFile = stkValue, devices = i2cDir)
+            assertTrue(stkReader.isPresent())
+
+            val stkSensors = FakeSensorManager(activates = true, hasProximity = true, hasLight = true)
+            val stkPrefs = proxyPreferences()
+            val stkCtx = FakeContext(dir, stkPrefs, stkSensors)
+            val stkReporter = SensorReporter(
+                context = stkCtx,
+                config = newConfig(stkPrefs, stkCtx.contentResolver),
+                profile = x2i,
+                stkRawReader = stkReader,
+                exCtlHumanReader = exCtlReader,
+            )
+            assertTrue(stkReporter.hasProximity())
+            stkReporter.start(onLux = {}, onProximity = { _, _, _ -> })
+            assertEquals("unrelated profile with STK raw must stay on STK/HAL, never preempted by /sys/ex_ctl/human", 1, stkSensors.proximityRegistrations)
+            stkReporter.stop().get()
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun p76s01WithPresentExCtlHumanUsesSourceOwnedCalibrationAndDeliversPresence() {
+        val dir = scratchDirectory("p76s01-ex-ctl-live").toFile()
+        try {
+            val exCtlNode = File(dir, "human").apply {
+                writeBytes(byteArrayOf('1'.code.toByte(), '\n'.code.toByte(), 0))
+            }
+            val exCtlReader = ExCtlHumanPresenceReader(exCtlNode)
+            assertTrue(exCtlReader.isPresent())
+
+            val profile = resolveP76s01()
+            assertTrue("sunworld-p76s01 must opt into /sys/ex_ctl/human probing", profile.hasExCtlHuman)
+            val sensors = FakeSensorManager(activates = true, hasProximity = false, hasLight = true)
+            val prefs = proxyPreferences()
+            val ctx = FakeContext(dir, prefs, sensors)
+            val reporter = SensorReporter(
+                context = ctx,
+                config = newConfig(prefs, ctx.contentResolver),
+                profile = profile,
+                exCtlHumanReader = exCtlReader,
+            )
+            assertTrue(reporter.hasProximity())
+            reporter.start(onLux = {}, onProximity = { _, _, _ -> })
+            assertEquals("ex_ctl/human does not register Android HAL proximity", 0, sensors.proximityRegistrations)
+            reporter.stop().get()
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 
     private fun resolveP76s01(): DeviceProfile {

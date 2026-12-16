@@ -272,6 +272,8 @@ data class ProfileSensors(
      *  distinct fact from [proximityTechnology], which only names the technology for display: this one
      *  says the daemon route exists, because the driver reports nothing until it is started. */
     val vi530x: Boolean = false,
+    /** Board may expose `/sys/ex_ctl/human` active-low digital presence input; probed dynamically at runtime. */
+    val exCtlHuman: Boolean = false,
     val roomTempOffsetC: Float = 0f,
 )
 

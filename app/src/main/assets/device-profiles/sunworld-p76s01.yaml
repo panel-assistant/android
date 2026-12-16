@@ -103,6 +103,7 @@ sensors:
   # and never assumes a CHT8305 helper layout). Optional GPIO0_D3 motion input is never declared
   # fixed.
   proximity_technology: Infrared
+  ex_ctl_human: true
   light_technology: Ambient light
   cht8305: false
   room_temp_offset_c: 0.0

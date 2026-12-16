@@ -220,7 +220,7 @@ class SensorReporter internal constructor(
         hasStkRaw = stkRawReader.isPresent(),
         hasKeyProximity = profile.proximityKeys != null,
         proximityDeclared = profile.proximityDeclared,
-        hasExCtlHuman = exCtlHumanReader.isPresent(),
+        hasExCtlHuman = profile.hasExCtlHuman && exCtlHumanReader.isPresent(),
     )
     private val proximityPolicy = proximitySourcePolicy(
         proximityAcquisition,
@@ -377,7 +377,11 @@ class SensorReporter internal constructor(
         proximityPrepared = true
         proximityRuntime = ProximityCalibrationRuntime(
             appContext, proximitySourceIdentity(), profileId = profile.id, profileRevision = profile.revision,
-            profile.proximityCalibration.takeUnless { proximityAcquisition == ProximityAcquisition.STK_RAW },
+            when (proximityAcquisition) {
+                ProximityAcquisition.STK_RAW -> null
+                ProximityAcquisition.EX_CTL_HUMAN -> ExCtlHumanPresenceReader.CALIBRATION
+                else -> profile.proximityCalibration
+            },
             observedSourceMode = if (proximityAcquisition == ProximityAcquisition.STK_RAW) ProximityCalibrationEngine.Mode.RANGED else null,
             driftMargin = proximityDriftMargin(proximityAcquisition),
             driftDeclaredRange = proximityDriftDeclaredRange(proximityAcquisition, proximitySensor?.maximumRange),

@@ -1228,7 +1228,7 @@ class BundledProfileParityTest {
             "shelly-wall-display-x2i.yaml" to "b8ac5400afbe5454225930faba951a061316254af3f3794b11f5230daeeafb27",
             "shelly-wall-display.yaml" to "4f62e60118998296bb82f3c723b5bd561f1ea3e957d508e2757c03bb9ff14963",
             "smt1019.yaml" to "30b72b304a2cb6194c305bf4fc6e5923d4d95395b563bbde42da2e9436df6e28",
-            "sunworld-p76s01.yaml" to "c1282fe794dc01c695ea1d90164e1ca839c962d1f4c57868b50059b7d66db38e",
+            "sunworld-p76s01.yaml" to "872587315b3b22bf36abd072d27c286f9c389bf53e4275bda69efe8e6e2e00da",
             "tpa10.yaml" to "280dcb0b9847b20e5f52eaae0f319a9b7e114c2b4e533a91912a78bf2e38cb84",
             "wf1589t.yaml" to "d899f9fce75bcd5dc55f10a546896a0164642ba3e4b93aec0300bbb217bfd0a2",
             "zx-smt156.yaml" to "c1124468a7a0e04735c81a04697648d54df5795a646a6209f4e3a99112af7184",
@@ -1262,9 +1262,9 @@ class BundledProfileParityTest {
             "community-amazon-echo-spot-lineageos18.yaml" to
                 "3276c9d779afcfbbe1b564e6c6d8d77a406e59c15257b9d872286d1312d4bc43",
             "community-aqara-magicpad-s1.yaml" to
-                "e57141fba02a288ed1c4e923f3bfa7ffcf453d9eceb623b9956fac55f2c2d2f8",
+                "142864973c91feb7013fb64c8ed10b7eee60299993460f05964f0635386768a3",
             "community-aqara-magicpad-s1-pro.yaml" to
-                "9c31ce19d3c50a57dad7942264196a795568fc66c95743cfb04ea2719ae24e16",
+                "19023fb5e139a82ae05e9d243cbd85ec67ff709fd5367a341ecc0dd603cd824a",
             "community-cronos-lineageos18.yaml" to
                 "af8a8dd310f6e31c50bde05897a55b562234b0607d3e6776099026d9228aec36",
             "community-lenovo-thinksmart-view-lineageos.yaml" to

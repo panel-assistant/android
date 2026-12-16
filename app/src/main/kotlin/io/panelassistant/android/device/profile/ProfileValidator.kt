@@ -373,6 +373,9 @@ internal object ProfileValidator {
             if (document.sensors.vi530x) {
                 reject("sensors.vi530x", "VI530x proximity cannot be enabled when sensors.proximity is false.")
             }
+            if (document.sensors.exCtlHuman) {
+                reject("sensors.ex_ctl_human", "/sys/ex_ctl/human presence cannot be enabled when sensors.proximity is false.")
+            }
             if (document.input.proximityKeys != null) {
                 reject("input.proximity_keys", "Proximity keys cannot be declared when sensors.proximity is false.")
             }
