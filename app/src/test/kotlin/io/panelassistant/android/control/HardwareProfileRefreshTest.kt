@@ -79,15 +79,18 @@ class HardwareProfileRefreshTest {
         assertTrue("sensor.android" in shipped.document.requires.drivers)
         assertTrue("sensor.vi530x-daemon" in shipped.document.requires.drivers)
         assertTrue("sensor.cht8305-daemon" in shipped.document.requires.drivers)
+        // No ps_stk3x1x/ps_stk3a5x node is bound, so the sysfs STK probe is false. With no I2C STK bus either,
+        // the ToF is selected; a present I2C STK bus would rank first and demote to VI530x on error.
         assertEquals(
             ProximityAcquisition.VI530X,
             proximityAcquisition(
                 hasVi530x = profile.hasVi530x,
                 proximityGpio = profile.proximityGpio,
                 hasHal = true,
-                hasStkRaw = true,
+                hasStkRaw = false,
                 hasKeyProximity = profile.proximityKeys != null,
                 proximityDeclared = profile.proximityDeclared,
+                hasStkI2c = false,
             ),
         )
 
@@ -254,6 +257,8 @@ class HardwareProfileRefreshTest {
             assertEquals("$facts", "Ambient light", profile.lightTech)
             assertEquals("$facts", "Radar (GPIO18)", profile.proximityTech)
             assertEquals("$facts", 18, profile.proximityGpio)
+            // psensor@46/proximity@47 are disabled, so no ps_stk3a5x binds (sysfs STK false), while the
+            // eventless HAL stub and an I2C bus can both be present. The radar stays the presence source.
             assertEquals(
                 "$facts",
                 ProximityAcquisition.GPIO,
@@ -261,7 +266,8 @@ class HardwareProfileRefreshTest {
                     hasVi530x = profile.hasVi530x,
                     proximityGpio = profile.proximityGpio,
                     hasHal = true,
-                    hasStkRaw = true,
+                    hasStkRaw = false,
+                    hasStkI2c = true,
                 ),
             )
             assertEquals("$facts", 147, profile.buttonLedGpioBase)

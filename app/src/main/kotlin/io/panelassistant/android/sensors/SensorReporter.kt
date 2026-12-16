@@ -60,9 +60,11 @@ internal fun proximityAcquisition(
     hasKeyProximity -> ProximityAcquisition.ANDROID_KEYS
     hasHal && hasStkRaw -> ProximityAcquisition.STK_RAW
     hasExCtlHuman -> ProximityAcquisition.EX_CTL_HUMAN
+    // A declared presence GPIO outranks the STK I2C probe, which needs only a HAL entry and /dev/i2c-2:
+    // the S9E has an eventless HAL stub. A declared VI530x still outranks the GPIO, as it always has.
+    proximityGpio != null && !hasVi530x -> ProximityAcquisition.GPIO
     hasHal && hasStkI2c -> ProximityAcquisition.STK_I2C
     hasVi530x -> ProximityAcquisition.VI530X
-    proximityGpio != null -> ProximityAcquisition.GPIO
     hasHal -> ProximityAcquisition.ANDROID_HAL
     else -> ProximityAcquisition.ABSENT
 }
