@@ -36,6 +36,8 @@ class CommunityTierProfilesTest {
     private val echoFamily get() = BundledProfileFixtures.unofficialById.getValue("community.amazon-echo-show-lineageos18")
     private val echoSpot get() = BundledProfileFixtures.unofficialById.getValue("community.amazon-echo-spot-lineageos18")
     private val echoCronos get() = BundledProfileFixtures.unofficialById.getValue("community.cronos-lineageos18")
+    private val lenovoSmartClock2 get() = BundledProfileFixtures.unofficialById.getValue("community.lenovo-smart-clock-2")
+    private val jblLinkView get() = BundledProfileFixtures.unofficialById.getValue("community.jbl-link-view")
 
     @Test fun thinkSmartMatchesOnlyOwnerInstalledLineageOsAndRejectsStockTeams() {
         val lineageFacts = DeviceFacts(
@@ -360,10 +362,107 @@ class CommunityTierProfilesTest {
         }
     }
 
+    @Test fun lenovoSmartClock2MatchesCd24502fNonRootGoContractAndRejectsOtherDevices() {
+        val clock2Facts = DeviceFacts(
+            model = "LenovoCD-24502F",
+            device = "Helios",
+            productVersion = "",
+            buildDisplay = "QP1A.190711.020",
+        )
+        val resolved = activateUnofficial(lenovoSmartClock2, clock2Facts)
+        assertEquals("community.lenovo-smart-clock-2", resolved.id)
+        assertEquals(SuForm.NONE, resolved.suForm)
+        assertFalse("non-root Android 10 Go contract disables app su", resolved.appCanSu)
+        assertFalse("access.android-su must not be required", "access.android-su" in lenovoSmartClock2.document.requires.drivers)
+        assertEquals(ScreenOff.BRIGHTNESS_ZERO, resolved.screenOff)
+        assertEquals("Lenovo", resolved.manufacturer)
+        assertEquals("Smart Clock 2", resolved.model)
+        assertEquals("Ambient light", resolved.lightTech)
+        assertEquals("Android proximity sensor", resolved.proximityTech)
+        assertEquals(false, resolved.cameraDeclared)
+        assertEquals(true, resolved.hasPhysicalButtons)
+        assertEquals(setOf("com.google.assistant.launcher"), resolved.vendorHomePackages)
+        assertTrue("evdev buttons stay empty on non-root Android 10 Go", resolved.evdevButtons.isEmpty())
+        assertTrue("no unlock, BROM/EDL or flashing recipes", resolved.provisioning.recipeIds.isEmpty())
+
+        val tamePackages = resolved.tameVendorCandidates.map { it.pkg }.toSet()
+        assertEquals(
+            setOf(
+                "com.google.assistant.launcher",
+                "com.google.android.apps.mediashell",
+                "com.google.assistant.core",
+                "com.google.android.updater",
+                "com.google.android.marvin.talkback",
+            ),
+            tamePackages,
+        )
+        assertFalse("com.google.oem must stay off the disable list", "com.google.oem" in tamePackages)
+        assertTrue("all community vendor tame entries stay optional", resolved.tameVendorCandidates.none { it.defaultTame })
+
+        val geometry = requireNotNull(resolved.displayGeometry(480, 800))
+        assertEquals(240, geometry.factoryBaseDpi)
+        assertEquals(4.0, requireNotNull(geometry.physical).diagonalInches, 0.01)
+
+        assertEquals(setOf("armeabi-v7a"), resolved.webViewPolicy.abis)
+        assertEquals(setOf("com.android.webview"), resolved.webViewPolicy.providers)
+        assertNull("API 29 has no API-27 Chromium major cap", resolved.webViewPolicy.maxMajor)
+
+        listOf(
+            DeviceFacts(model = "LenovoCD-24501F", device = "Helios", productVersion = ""),
+            DeviceFacts(model = "iot_msm8x53_som", device = "msm8x53_som", productVersion = "", oemProductBrand = "Lenovo"),
+            DeviceFacts(model = "Lenovo StarView", device = "starfire", productVersion = ""),
+        ).forEach { nonMatch ->
+            assertUnofficialRejectedOnMismatch(lenovoSmartClock2, nonMatch)
+        }
+    }
+
+    @Test fun jblLinkViewDisambiguatesIotMsm8x53SomByOemBrandAndNeverCollidesWithLenovoSmartDisplay() {
+        val jblFacts = DeviceFacts(
+            model = "iot_msm8x53_som",
+            device = "msm8x53_som",
+            productVersion = "",
+            buildDisplay = "OIMK.211005.001",
+            oemProductBrand = "JBL",
+        )
+        val resolved = activateUnofficial(jblLinkView, jblFacts)
+        assertEquals("community.jbl-link-view", resolved.id)
+        assertEquals(SuForm.NONE, resolved.suForm)
+        assertFalse("owner-provisioned profile must not require app su", resolved.appCanSu)
+        assertFalse("access.android-su must not be required", "access.android-su" in jblLinkView.document.requires.drivers)
+        assertEquals(ScreenOff.BRIGHTNESS_ZERO, resolved.screenOff)
+        assertEquals(setOf(LocalWake.TOUCH), resolved.localWake)
+        assertEquals("JBL", resolved.manufacturer)
+        assertEquals("Link View", resolved.model)
+        assertEquals("Ambient light", resolved.lightTech)
+        assertTrue("sparrow.oem must never appear in tame candidates", resolved.tameVendorCandidates.isEmpty())
+        assertTrue("no unlock, EDL or flashing recipes", resolved.provisioning.recipeIds.isEmpty())
+
+        val geometry = requireNotNull(resolved.displayGeometry(1280, 800))
+        assertEquals(200, geometry.factoryBaseDpi)
+        assertEquals(8.0, requireNotNull(geometry.physical).diagonalInches, 0.01)
+
+        assertEquals(setOf("armeabi-v7a"), resolved.webViewPolicy.abis)
+        assertEquals(setOf("com.android.webview"), resolved.webViewPolicy.providers)
+        assertEquals(138, resolved.webViewPolicy.maxMajor)
+
+        // Must never collide with Lenovo Smart Display 8/10 or any bare/other-brand iot_msm8x53_som unit.
+        listOf(
+            jblFacts.copy(oemProductBrand = "Lenovo"),
+            jblFacts.copy(oemProductBrand = ""),
+            jblFacts.copy(oemProductBrand = "Google"),
+            jblFacts.copy(device = "amber"),
+            jblFacts.copy(device = "blueberry"),
+            jblFacts.copy(model = "Lenovo Smart Display"),
+        ).forEach { nonJbl ->
+            assertUnofficialRejectedOnMismatch(jblLinkView, nonJbl)
+        }
+    }
+
     @Test fun schemaAdvertisesLineageAndSystemDeviceFactsAndRejectsCameraShutterSysfsWrites() {
         val fieldDescriptor = ProfileMetadata.schema.fields.single { it.path == "match.any[].all[].field" }
         assertTrue("schema must advertise lineage_device", "lineage_device" in fieldDescriptor.enumValues)
         assertTrue("schema must advertise system_device", "system_device" in fieldDescriptor.enumValues)
+        assertTrue("schema must advertise oem_product_brand", "oem_product_brand" in fieldDescriptor.enumValues)
 
         // The camera shutter sysfs override path must remain unallowlisted in ProfileValidator.
         val tampered = echoFamily.document.copy(
@@ -381,7 +480,7 @@ class CommunityTierProfilesTest {
         )
 
         // Neither profile may mention flash/unlock tooling as an action or auto-activate when unpinned.
-        listOf(thinkSmart, echoFamily, echoSpot, echoCronos).forEach { loaded ->
+        listOf(thinkSmart, echoFamily, echoSpot, echoCronos, lenovoSmartClock2, jblLinkView).forEach { loaded ->
             assertFalse(loaded.document.match.fallback)
             assertNotNull(ProfileYaml.parse(ProfileYaml.serialize(loaded.document)).document)
         }

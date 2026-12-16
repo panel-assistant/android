@@ -1,0 +1,95 @@
+schema: 2
+id: community.jbl-link-view
+version: 0.1.0
+display_name: Unofficial JBL Link View (opal)
+soc_class: Qualcomm MSM8953
+soc:
+  model: Qualcomm Snapdragon 624
+  cpu_cores:
+    - architecture: Arm Cortex-A53
+      count: 8
+metadata:
+  author: ha-paneld maintainers
+  license: Apache-2.0
+  maturity: draft
+  tested_firmware: []
+  limitations:
+    - Derived from static firmware analysis of owner-provisioned JBL Link View (opal, Android Things 8.1.0 OIMK.211005.001); no unit has been maintainer-validated or fleet-qualified.
+    - Strictly owner-provisioned community tier; Panel Assistant does not ship bootloader unlocking, EDL, or flashing tooling.
+    - Matches only ro.product.model=iot_msm8x53_som, ro.product.device=msm8x53_som, and ro.oem.product.brand=JBL together so it never collides with Lenovo Smart Display 8/10 (amber/blueberry), which share iot_msm8x53_som.
+    - Shares the Android Things OIMK.211005.001 PowerManagerService sleep refusal (PowerManager.goToSleep() and lockNow() are unsupported); screen-off uses brightness 0 with a full-screen black tap-to-wake overlay (brightness-zero).
+    - Never disable com.google.android.things.sparrow.oem because it hosts the Android Things user-space PIO driver for ambient light sensing (ro.hardware.sensors=iot) and physical buttons, and disabling it kills ALS.
+    - Stock /system/etc/mixer_paths.xml omits DEC1 Volume and DEC2 Volume on speaker-dmic-endfire-TERT_MI2S_TX (0 dB default, too quiet for wake word or Assist); owner-provisioned userdebug installations must add DEC1 Volume=108 and DEC2 Volume=108 to restore dual-DMIC gain.
+    - Stock /system/usr/share/zoneinfo/tzdata is frozen at 2021 rules and drifts by 1 hour in regions with post-2021 DST changes unless updated by the owner.
+    - Userspace is pure 32-bit armeabi-v7a only (ro.product.cpu.abilist64 is empty); 64-bit arm64-v8a binaries cannot run.
+    - Stock AOSP com.android.webview (API 27, 64.7 MB) is outdated, and the system CA store includes ISRG Root X1 (6187b673.0) but lacks ISRG Root X2 (8794b4e3.0). Upgrade armeabi-v7a API-27 com.android.webview (capped at Chromium 138) or use the armeabi-v7a Built-in Renderer.
+    - Has a 5 MP front camera with a physical privacy shutter slider on the bezel and dual 10 W stereo speakers; camera and microphone capture remain undeclared until proven on live hardware. Has no on-board relays and no Zigbee or Thread radio.
+requires:
+  # oem_product_brand matching and provisioning.software.webview ABI/provider/max_major fields require the 1.1.0-rc1+ parser.
+  min_core_version: 1.1.0-rc1
+  drivers:
+    - screen.brightness-zero
+    - sensor.android
+    - update.webview
+match:
+  priority: 500
+  fallback: false
+  any:
+    - priority: 950
+      all:
+        - field: model
+          op: equals
+          values:
+            - iot_msm8x53_som
+        - field: device
+          op: equals
+          values:
+            - msm8x53_som
+        - field: oem_product_brand
+          op: equals
+          values:
+            - jbl
+platform:
+  su_form: none
+  app_can_su: false
+  has_recents: true
+  has_native_navbar: false
+hardware:
+  led:
+    mechanism: none
+    transfer: identity
+  screen_off: brightness-zero
+  local_wake:
+    - touch
+  has_button_backlight: false
+sensors:
+  light_technology: Ambient light
+  cht8305: false
+  room_temp_offset_c: 0.0
+identity:
+  manufacturer: JBL
+  model: Link View
+  model_label_strategy: display-name
+input:
+  evdev_buttons: []
+cpu: {}
+display:
+  geometry:
+    - width_px: 1280
+      height_px: 800
+      active_diagonal_in: 8.0
+      factory_base_dpi: 200
+      evidence: specification
+      evidence_note: JBL Link View (opal) specification, 8.0-inch 800x1280 MIPI-DSI landscape display (ro.sf.lcd_density=200, ro.display.defaultrotation=270).
+provisioning:
+  software:
+    webview:
+      # Pure 32-bit armeabi-v7a Android Things 8.1 (API 27); config_webview_packages.xml whitelists com.android.webview only, capped at Chromium 138.
+      abis:
+        - armeabi-v7a
+      providers:
+        - com.android.webview
+      max_major: 138
+  display: {}
+  packages: []
+  recipes: []

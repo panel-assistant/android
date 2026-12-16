@@ -742,6 +742,8 @@ data class DeviceFacts(
     val systemDevice: String = "",
     /** `persist.smatek.show.navigationbar`: separates Smatek panels from generic Rockchip boards. */
     val smatekShowNavigationBar: String = "",
+    /** `ro.oem.product.brand`: separates OEM brands that share a generic SoM model/device identity. */
+    val oemProductBrand: String = "",
 ) {
     fun normalized(): DeviceFacts = DeviceFacts(
         model = model.lowercase(),
@@ -751,6 +753,7 @@ data class DeviceFacts(
         lineageDevice = lineageDevice.lowercase(),
         systemDevice = systemDevice.lowercase(),
         smatekShowNavigationBar = smatekShowNavigationBar.lowercase(),
+        oemProductBrand = oemProductBrand.lowercase(),
     )
 }
 

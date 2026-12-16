@@ -1100,6 +1100,7 @@ class BundledProfileParityTest {
                     ProfileFact.LINEAGE_DEVICE to "unmatched-lineage",
                     ProfileFact.SYSTEM_DEVICE to "unmatched-system-device",
                     ProfileFact.SMATEK_SHOW_NAVIGATIONBAR to "unmatched-smatek-navbar",
+                    ProfileFact.OEM_PRODUCT_BRAND to "unmatched-oem-brand",
                 )
                 group.all.forEachIndexed { index, predicate ->
                     values[predicate.field] = if (index == predicateIndex) {
@@ -1123,6 +1124,7 @@ class BundledProfileParityTest {
                         lineageDevice = values.getValue(ProfileFact.LINEAGE_DEVICE),
                         systemDevice = values.getValue(ProfileFact.SYSTEM_DEVICE),
                         smatekShowNavigationBar = values.getValue(ProfileFact.SMATEK_SHOW_NAVIGATIONBAR),
+                        oemProductBrand = values.getValue(ProfileFact.OEM_PRODUCT_BRAND),
                     ),
                 )
             }
@@ -1153,6 +1155,7 @@ class BundledProfileParityTest {
             ProfileFact.LINEAGE_DEVICE -> matchingFacts.copy(lineageDevice = nearValue)
             ProfileFact.SYSTEM_DEVICE -> matchingFacts.copy(systemDevice = nearValue)
             ProfileFact.SMATEK_SHOW_NAVIGATIONBAR -> matchingFacts.copy(smatekShowNavigationBar = nearValue)
+            ProfileFact.OEM_PRODUCT_BRAND -> matchingFacts.copy(oemProductBrand = nearValue)
         }
     }
 
@@ -1274,6 +1277,8 @@ class BundledProfileParityTest {
             "community.amazon-echo-show-lineageos18",
             "community.amazon-echo-spot-lineageos18",
             "community.cronos-lineageos18",
+            "community.jbl-link-view",
+            "community.lenovo-smart-clock-2",
             "community.lenovo-thinksmart-view-lineageos",
             "community.rpi4-konstakang-lineageos",
             "community.sunworld-yc-sm55p-p76s01",
@@ -1283,6 +1288,8 @@ class BundledProfileParityTest {
             "community-amazon-echo-show-lineageos18.yaml",
             "community-amazon-echo-spot-lineageos18.yaml",
             "community-cronos-lineageos18.yaml",
+            "community-jbl-link-view.yaml",
+            "community-lenovo-smart-clock-2.yaml",
             "community-lenovo-thinksmart-view-lineageos.yaml",
             "community-rpi4-konstakang-lineageos.yaml",
             "community-sunworld-yc-sm55p-p76s01.yaml",
@@ -1295,6 +1302,10 @@ class BundledProfileParityTest {
                 "3276c9d779afcfbbe1b564e6c6d8d77a406e59c15257b9d872286d1312d4bc43",
             "community-cronos-lineageos18.yaml" to
                 "af8a8dd310f6e31c50bde05897a55b562234b0607d3e6776099026d9228aec36",
+            "community-jbl-link-view.yaml" to
+                "2a1251adbc41d1a13ae775f666a0a3376d2c7da067f9f877a6957bac4cc2a578",
+            "community-lenovo-smart-clock-2.yaml" to
+                "4ebde56b77012822e93ba4b9939a3272c885682f56aa4dc9cb2e67ee5f29d706",
             "community-lenovo-thinksmart-view-lineageos.yaml" to
                 "39feca7f1219fd69c38123ab7b08fbe6326127ec399888cc92d3d59d088e7a93",
             "community-rpi4-konstakang-lineageos.yaml" to

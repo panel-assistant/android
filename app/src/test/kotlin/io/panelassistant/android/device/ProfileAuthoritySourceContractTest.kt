@@ -231,7 +231,8 @@ class ProfileAuthoritySourceContractTest {
                         it.field == ProfileFact.MODEL ||
                             it.field == ProfileFact.DEVICE ||
                             it.field == ProfileFact.LINEAGE_DEVICE ||
-                            it.field == ProfileFact.SYSTEM_DEVICE
+                            it.field == ProfileFact.SYSTEM_DEVICE ||
+                            it.field == ProfileFact.OEM_PRODUCT_BRAND
                     }
                     .flatMap { it.values }.forEach(::add)
             }
@@ -311,6 +312,8 @@ class ProfileAuthoritySourceContractTest {
             "community.amazon-echo-show-lineageos18",
             "community.amazon-echo-spot-lineageos18",
             "community.cronos-lineageos18",
+            "community.jbl-link-view",
+            "community.lenovo-smart-clock-2",
             "community.lenovo-thinksmart-view-lineageos",
             "community.rpi4-konstakang-lineageos",
             "community.sunworld-yc-sm55p-p76s01",

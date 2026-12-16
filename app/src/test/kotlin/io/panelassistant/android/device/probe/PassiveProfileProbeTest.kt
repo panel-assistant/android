@@ -48,6 +48,8 @@ class PassiveProfileProbeTest {
         assertEquals("ro.lineage.device", report.observations.single { it.path == "match.any[].all[].field = lineage_device" }.source)
         assertEquals("", report.observations.single { it.path == "match.any[].all[].field = system_device" }.value)
         assertEquals("ro.product.system.device", report.observations.single { it.path == "match.any[].all[].field = system_device" }.source)
+        assertEquals("", report.observations.single { it.path == "match.any[].all[].field = oem_product_brand" }.value)
+        assertEquals("ro.oem.product.brand", report.observations.single { it.path == "match.any[].all[].field = oem_product_brand" }.source)
         assertTrue(report.observations.all { it.source.isNotBlank() })
     }
 
@@ -57,6 +59,7 @@ class PassiveProfileProbeTest {
             "ro.product.version" to "",
             "ro.lineage.device" to "starfire",
             "ro.product.system.device" to "cronos",
+            "ro.oem.product.brand" to "JBL",
         )
         val facts = readPassiveDeviceFacts(
             model = "Lenovo StarView",
@@ -85,7 +88,9 @@ class PassiveProfileProbeTest {
 
         assertEquals("starfire", report.facts.lineageDevice)
         assertEquals("cronos", report.facts.systemDevice)
+        assertEquals("JBL", report.facts.oemProductBrand)
         assertEquals("starfire", report.observations.single { it.path == "match.any[].all[].field = lineage_device" }.value)
         assertEquals("cronos", report.observations.single { it.path == "match.any[].all[].field = system_device" }.value)
+        assertEquals("JBL", report.observations.single { it.path == "match.any[].all[].field = oem_product_brand" }.value)
     }
 }

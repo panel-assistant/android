@@ -247,6 +247,8 @@ class WebViewRecommendationTest {
             BundledProfileFixtures.unofficialById.getValue("community.amazon-echo-show-lineageos18"),
             BundledProfileFixtures.unofficialById.getValue("community.amazon-echo-spot-lineageos18"),
             BundledProfileFixtures.unofficialById.getValue("community.cronos-lineageos18"),
+            BundledProfileFixtures.unofficialById.getValue("community.lenovo-smart-clock-2"),
+            BundledProfileFixtures.unofficialById.getValue("community.jbl-link-view"),
         )
         updated.forEach { loaded ->
             assertEquals(loaded.document.id, "1.1.0-rc1", loaded.document.requires.minCoreVersion)
@@ -398,6 +400,20 @@ class WebViewRecommendationTest {
             assertFalse(echoId, WebViewUpdate.abisCompatible(setOf("armeabi-v7a"), setOf("arm64-v8a"), echoPolicy))
             assertTrue(echoId, WebViewUpdate.abisCompatible(setOf("armeabi-v7a"), setOf("armeabi-v7a"), echoPolicy))
         }
+
+        val clock2Policy = BundledProfileFixtures.unofficialById.getValue("community.lenovo-smart-clock-2").profile().webViewPolicy
+        assertEquals(WebViewPolicy.ProviderRegime.AOSP_ONLY, clock2Policy.providerRegime)
+        assertEquals(setOf("armeabi-v7a"), clock2Policy.abis)
+        assertNull(clock2Policy.maxMajor)
+        assertFalse(WebViewUpdate.abisCompatible(setOf("armeabi-v7a"), setOf("arm64-v8a"), clock2Policy))
+        assertTrue(WebViewUpdate.abisCompatible(setOf("armeabi-v7a"), setOf("armeabi-v7a"), clock2Policy))
+
+        val jblPolicy = BundledProfileFixtures.unofficialById.getValue("community.jbl-link-view").profile().webViewPolicy
+        assertEquals(WebViewPolicy.ProviderRegime.AOSP_ONLY, jblPolicy.providerRegime)
+        assertEquals(setOf("armeabi-v7a"), jblPolicy.abis)
+        assertEquals(138, jblPolicy.maxMajor)
+        assertFalse(WebViewUpdate.abisCompatible(setOf("armeabi-v7a"), setOf("arm64-v8a"), jblPolicy))
+        assertTrue(WebViewUpdate.abisCompatible(setOf("armeabi-v7a"), setOf("armeabi-v7a"), jblPolicy))
 
         // Native helper staging selects the exact slice for pure arm64-v8a-only and pure armeabi-v7a-only panels.
         assertEquals("hapaneld-helper-arm64", io.panelassistant.android.util.helperAssetName(listOf("arm64-v8a")))

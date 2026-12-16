@@ -1,0 +1,120 @@
+schema: 2
+id: community.lenovo-smart-clock-2
+version: 0.1.0
+display_name: Unofficial Lenovo Smart Clock 2 (CD-24502F)
+soc_class: MediaTek MT8167S
+soc:
+  model: MediaTek MT8167S
+metadata:
+  author: ha-paneld maintainers
+  license: Apache-2.0
+  maturity: draft
+  tested_firmware: []
+  limitations:
+    - Derived from static firmware analysis of stock Lenovo Smart Clock 2 (CD-24502F, Helios, 1.2.2, Android 10 Go QP1A.190711.020); no unit has been maintainer-validated or fleet-qualified.
+    - Strictly owner-provisioned community tier; stock firmware is user/release-keys with no exposed chassis USB port (USB data lives on the rear magnetic dock pogo contacts) and no root shell (su). Panel Assistant does not ship bootloader unlocking, BROM/EDL, or flashing tooling; launcher and kiosk setup is non-root-compatible.
+    - Runs Android 10 Go (ro.config.low_ram=true) with 1 GB RAM on a 4.0-inch 480x800 display. Keep dashboards lightweight (bedside clock or compact tile cards) to avoid low-RAM OOM kills; avoid heavy Lovelace dashboards or simultaneous WebView and camera streaming.
+    - Userspace is pure 32-bit armeabi-v7a only (ro.product.cpu.abilist64 is empty); 64-bit arm64-v8a binaries cannot run.
+    - Stock AOSP com.android.webview (API 29, 54.3 MB) is outdated, and the system CA store includes ISRG Root X1 (6187b673.0) but lacks ISRG Root X2 (8794b4e3.0). Upgrade armeabi-v7a com.android.webview (avoid older Bromite builds with reverse-proxy regressions) or use the armeabi-v7a Built-in Renderer.
+    - Dual-source Android SensorManager ambient light and proximity (stk3x1x / ltr559), tap/snooze accelerometer (mc3416 / da213), and gpio-keys volume buttons plus rear active-low mic mute slider (KEY_MICMUTE, keycode 248) are present in the firmware hardware contract; live readings and microphone capture remain uncharacterised on hardware.
+    - Vendor packages safe to disable or tame when using Panel Assistant as launcher are com.google.assistant.launcher, com.google.android.apps.mediashell (Cast), com.google.assistant.core, com.google.android.updater, com.google.android.marvin.talkback, lenovoAdminAgent, and AsseccoryOTA (dock OTA). Keep com.google.oem unless verified unused on the target unit.
+    - Stock Android 10 Go supports standard Android sleep, unlike Android Things; screen-off defaults conservatively to brightness-zero until live bench testing confirms sleep and wake behaviour.
+    - Has no front camera, no on-board relays, and no Zigbee or Thread radio.
+requires:
+  # provisioning.software.webview ABI/provider fields require the 1.1.0-rc1+ parser.
+  min_core_version: 1.1.0-rc1
+  drivers:
+    - screen.brightness-zero
+    - sensor.android
+    - update.webview
+match:
+  priority: 500
+  fallback: false
+  any:
+    - priority: 950
+      all:
+        - field: model
+          op: equals
+          values:
+            - lenovocd-24502f
+platform:
+  su_form: none
+  app_can_su: false
+  has_recents: true
+  launcher:
+    vendor_home_packages:
+      - com.google.assistant.launcher
+hardware:
+  led:
+    mechanism: none
+    transfer: identity
+  screen_off: brightness-zero
+  has_button_backlight: false
+  camera: false
+sensors:
+  proximity_technology: Android proximity sensor
+  light_technology: Ambient light
+  cht8305: false
+  room_temp_offset_c: 0.0
+identity:
+  manufacturer: Lenovo
+  model: Smart Clock 2
+  model_label_strategy: display-name
+input:
+  evdev_buttons: []
+  has_physical_buttons: true
+cpu: {}
+display:
+  geometry:
+    - width_px: 480
+      height_px: 800
+      active_diagonal_in: 4.0
+      factory_base_dpi: 240
+      evidence: specification
+      evidence_note: Lenovo Smart Clock 2 (CD-24502F, Helios) specification, 4.0-inch 480x800 WVGA (ro.sf.lcd_density=240).
+provisioning:
+  software:
+    webview:
+      # Pure 32-bit armeabi-v7a Android 10 Go (API 29); AOSP com.android.webview or armeabi-v7a Built-in Renderer.
+      abis:
+        - armeabi-v7a
+      providers:
+        - com.android.webview
+  display: {}
+  packages:
+    - package: com.google.assistant.launcher
+      desired_state: disabled
+      importance: optional
+      tags:
+        - vendor
+        - launcher
+      note: Stock Google Assistant clock launcher; safe to disable when Panel Assistant is the owner-selected launcher.
+    - package: com.google.android.apps.mediashell
+      desired_state: disabled
+      importance: optional
+      tags:
+        - vendor
+        - cast
+      note: Stock Cast receiver shell; safe to disable on low-RAM Android 10 Go when unused.
+    - package: com.google.assistant.core
+      desired_state: disabled
+      importance: optional
+      tags:
+        - vendor
+        - assistant
+      note: Stock Google Assistant core service; safe to disable when running Panel Assistant.
+    - package: com.google.android.updater
+      desired_state: disabled
+      importance: optional
+      tags:
+        - vendor
+        - ota
+      note: Stock vendor OTA updater; safe to disable on owner-provisioned units.
+    - package: com.google.android.marvin.talkback
+      desired_state: disabled
+      importance: optional
+      tags:
+        - vendor
+        - accessibility
+      note: Stock TalkBack accessibility package; safe to disable when unused.
+  recipes: []
