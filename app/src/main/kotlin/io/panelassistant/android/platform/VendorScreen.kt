@@ -61,6 +61,9 @@ interface VendorScreen {
     /** Whether the vendor auto-dims the screen after inactivity; null when unsupported or unanswered. */
     fun autoDim(): Boolean? = null
 
+    /** Whether any vendor automatic brightness or auto-dim control is active; null when unanswered. */
+    fun vendorDimmerActive(): Boolean? = autoBrightness()?.let { it || autoDim() == true } ?: autoDim()
+
     /**
      * Ask the vendor to write the backlight unconditionally (1..255), e.g. via `Ui.SetConfig` when
      * `Ui.Screen.Set(on=true)` was a no-op because the launcher's screen-off overlay flag was false.
@@ -187,33 +190,33 @@ class LocalRpcVendorScreen(
 
     override fun autoDim(): Boolean? = readUiConfig()?.let(::parseAutoDim)
 
-    override fun relight(level: Int): Boolean = synchronized(CUSTODY_LOCK) {
+    /** Single `Ui.GetConfig` read for periodic verification of both auto-brightness and auto-dim. */
+    override fun vendorDimmerActive(): Boolean? {
+        val config = readUiConfig() ?: return null
+        val auto = parseAutoBrightness(config)
+        val dim = parseAutoDim(config)
+        if (auto == null && dim == null) return null
+        return auto == true || dim == true
+    }
+
+    /**
+     * Unconditional `Ui.SetConfig` backlight write for when `Ui.Screen.Set(on=true)` was a no-op.
+     * Deliberately never acquires [CUSTODY_LOCK] or mutates custody, because [ScreenController.wake]
+     * calls this while holding its own monitor whereas [holdBrightness] takes [CUSTODY_LOCK] before
+     * synchronized [ScreenController] callbacks. Reads the current custody snapshot only to avoid
+     * overriding a fenced/restored `auto` or `auto_dim` preference.
+     */
+    override fun relight(level: Int): Boolean {
         val percent = ((level.coerceIn(1, 255) * 100 + 127) / 255).coerceIn(1, 100)
         val state = custody.read()
         val autoDimState = custody.readAutoDim()
         val fenced = isFenced(state) || isFenced(autoDimState)
-        val payload = if (fenced) {
-            """{"brightness":{"level":$percent}}"""
-        } else {
-            val uiConfig = if (state == null || state == "pending" || autoDimState == null || autoDimState == "pending") {
-                readUiConfig()
-            } else null
-            if (state == null || state == "pending") {
-                val init = if (state == null && !custody.freshInstall) "unknown" else {
-                    uiConfig?.let(::parseAutoBrightness)?.let { "active:$it" } ?: return@synchronized false
-                }
-                if (!custody.write(init)) return@synchronized false
-            }
-            var manageAutoDim = autoDimState in listOf("active:true", "active:false")
-            if (!manageAutoDim && (autoDimState == null || autoDimState == "pending") && uiConfig?.has("auto_dim") == true) {
-                val origAutoDim = parseAutoDim(uiConfig) ?: return@synchronized false
-                if (!custody.writeAutoDim("active:$origAutoDim")) return@synchronized false
-                manageAutoDim = true
-            }
-            if (manageAutoDim) """{"brightness":{"auto":false,"level":$percent},"auto_dim":{"enable":false}}"""
-            else """{"brightness":{"auto":false,"level":$percent}}"""
-        }
-        call("Ui.SetConfig?config=" + URLEncoder.encode(payload, "UTF-8"))
+        val includeAutoOff = !fenced && state in ACTIVE_BRIGHTNESS_STATES
+        val includeAutoDimOff = !fenced && autoDimState in ACTIVE_AUTO_DIM_STATES
+        val brightness = if (includeAutoOff) """{"auto":false,"level":$percent}""" else """{"level":$percent}"""
+        val payload = if (includeAutoDimOff) """{"brightness":$brightness,"auto_dim":{"enable":false}}"""
+        else """{"brightness":$brightness}"""
+        return call("Ui.SetConfig?config=" + URLEncoder.encode(payload, "UTF-8"))
     }
 
     override fun reachable(): Boolean = runCatching {
@@ -275,5 +278,7 @@ class LocalRpcVendorScreen(
         const val BACKLIGHT_CLASS = "/sys/class/backlight"
         const val TIMEOUT_MS = 2_000
         const val REACHABLE_TIMEOUT_MS = 500
+        private val ACTIVE_BRIGHTNESS_STATES = setOf("unknown", "active:true", "active:false")
+        private val ACTIVE_AUTO_DIM_STATES = setOf("active:true", "active:false")
     }
 }

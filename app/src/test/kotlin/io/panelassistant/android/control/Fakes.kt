@@ -314,6 +314,11 @@ class FakeVendorScreen(
         if (on) sinceOnMs = 0
         return true
     }
+    override fun relight(level: Int): Boolean {
+        if (!answers) return false
+        node = level
+        return true
+    }
     /** Stargate 2.8.2: [lateOverwriteMs] after `on=true` its own level lands on the node again, once. */
     var lateOverwriteMs: Long? = null
     private var sinceOnMs: Long? = null

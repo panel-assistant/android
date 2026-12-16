@@ -54,6 +54,7 @@ class ShellyVendorRpcQuirksTest {
         val rpcCalls = java.util.Collections.synchronizedList(mutableListOf<String>())
         val setConfigPayloads = java.util.Collections.synchronizedList(mutableListOf<JSONObject>())
         val androidSettingWrites = java.util.Collections.synchronizedList(mutableListOf<Int>())
+        @Volatile var onSetConfig: (JSONObject) -> Unit = {}
 
         private val pool = Executors.newCachedThreadPool()
         private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
@@ -108,6 +109,7 @@ class ShellyVendorRpcQuirksTest {
                 if (refuseSetConfig || (refuseAutoDimSetConfig && json.has("auto_dim"))) {
                     200 to """{"code":-1,"message":"refused"}"""
                 } else {
+                    onSetConfig(json)
                     setConfigPayloads += json
                     json.optJSONObject("brightness")?.let { b ->
                         if (b.has("auto")) autoBrightness = b.getBoolean("auto")
@@ -143,6 +145,7 @@ class ShellyVendorRpcQuirksTest {
                 override fun holdBrightness(whileHeld: () -> Unit): Boolean = rpc.holdBrightness(whileHeld)
                 override fun autoBrightness(): Boolean? = rpc.autoBrightness()
                 override fun autoDim(): Boolean? = rpc.autoDim()
+                override fun vendorDimmerActive(): Boolean? = rpc.vendorDimmerActive()
                 override fun relight(level: Int): Boolean = rpc.relight(level)
                 override fun reachable(): Boolean = rpc.reachable()
             }
@@ -480,6 +483,121 @@ class ShellyVendorRpcQuirksTest {
         ))
         for (samePanel in listOf(true, false)) {
             assertTrue(io.panelassistant.android.persistence.StateBackupPolicy.restorableRows(rows, samePanel).isEmpty())
+        }
+    }
+
+    /**
+     * Unreadable sysfs + `Ui.Screen.Set(on=true)` ACK/no-op + refused `Ui.SetConfig` relight:
+     * the app cannot prove the backlight lit and must refuse to publish ON.
+     */
+    @Test fun unreadableSysfsRefusesToPublishOnWhenUiSetConfigRelightFails() {
+        FakeStargateRpc(initialSysfs = 0, initialSetting = 128).use { stargate ->
+            stargate.overlayVisible = false
+            stargate.sysfsReadable = false
+            stargate.androidDrivesSysfs = false
+            stargate.refuseSetConfig = true
+            val config = newConfig()
+            val sc = ScreenController(
+                stargate.backlight(), FakeScreenPower(), FakeRootShell(runResult = false), FakeDaemon(), FakeWakeTap(),
+                ScreenOff.VENDOR_RPC, nap = {}, vendor = stargate.vendorScreen(config),
+            )
+            var published: Int? = null
+            val delivered = ScreenCommandPolicy.executeOn(
+                ScreenCommandPolicy.parse(CommandValue.Light(on = true, brightness = null)),
+                ensureOn = sc::ensureOn,
+                setBrightness = { true },
+                commandedLevel = { stargate.androidSetting },
+                noteLevel = sc::noteObservedLevel,
+                publish = { published = it },
+            )
+            assertFalse("must not publish ON when sysfs is unreadable and Ui.SetConfig relight failed", delivered)
+            assertEquals(null, published)
+        }
+    }
+
+    /**
+     * After a process replacement, durable OFF has `appliedOffRoute == null` (only `displacedOnLevel`
+     * survives). While Stargate is reachable and refuses `Ui.Screen.Set(on=true)`, neither `ensureOn`
+     * nor `restoreLevelOverVendor` may run an Android-only wake behind the active overlay.
+     */
+    @Test fun postReplacementInheritedOffNeverRunsAndroidOnlyWakeWhileStargateReachable() {
+        FakeStargateRpc(initialSysfs = 0, initialSetting = 128).use { stargate ->
+            stargate.overlayVisible = true
+            stargate.refuseScreenSetOn = true
+            val config = newConfig()
+            val power = FakeScreenPower()
+            val sc = ScreenController(
+                stargate.backlight(), power, FakeRootShell(runResult = false), FakeDaemon(), FakeWakeTap(),
+                ScreenOff.VENDOR_RPC, nap = {},
+                displacedTimeout = InMemoryDisplacedScreenTimeout(displacedOnLevel = 128),
+                vendor = stargate.vendorScreen(config),
+            )
+            stargate.androidSettingWrites.clear()
+            val pulsesBefore = power.pulses
+
+            sc.restoreLevelOverVendor()
+            assertTrue("restoreLevelOverVendor must not write Android setting while overlay refuses", stargate.androidSettingWrites.isEmpty())
+            assertEquals(pulsesBefore, power.pulses)
+
+            assertEquals(WakeOutcome.ACTUATION_FAILED, sc.ensureOn())
+            assertTrue("ensureOn must not write Android setting while overlay refuses", stargate.androidSettingWrites.isEmpty())
+            assertEquals(pulsesBefore, power.pulses)
+        }
+    }
+
+    /**
+     * Lock-ordering safety: `ScreenController.wake()` (holding `ScreenController`'s monitor and calling
+     * `vendor.relight`) and `vendor.holdBrightness { sc.restoreLevelOverVendor() }` (holding `CUSTODY_LOCK`
+     * then acquiring `ScreenController`'s monitor) must never deadlock when running concurrently.
+     */
+    @Test fun concurrentWakeRelightAndVendorHoldDoNotDeadlock() {
+        FakeStargateRpc(initialSysfs = 0, initialSetting = 128, initialAuto = false, initialAutoDim = true).use { stargate ->
+            val config = newConfig()
+            val vendor = stargate.vendorScreen(config)
+            assertTrue(vendor.holdBrightness())
+            stargate.overlayVisible = false
+            stargate.androidDrivesSysfs = false
+
+            val sc = ScreenController(
+                stargate.backlight(), FakeScreenPower(), FakeRootShell(runResult = false), FakeDaemon(), FakeWakeTap(),
+                ScreenOff.VENDOR_RPC, nap = {}, vendor = vendor,
+            )
+            val holdEnteredRpc = java.util.concurrent.CountDownLatch(1)
+            val wakeEnteredRelight = java.util.concurrent.CountDownLatch(1)
+            stargate.onSetConfig = { json ->
+                val hasLevel = json.optJSONObject("brightness")?.has("level") == true
+                if (!hasLevel) {
+                    holdEnteredRpc.countDown()
+                    check(wakeEnteredRelight.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                } else {
+                    wakeEnteredRelight.countDown()
+                }
+            }
+            val pool = Executors.newFixedThreadPool(2)
+            try {
+                val holdFuture = pool.submit<Boolean> { vendor.holdBrightness { sc.restoreLevelOverVendor() } }
+                assertTrue(holdEnteredRpc.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                val wakeFuture = pool.submit<Boolean> { sc.wake() }
+                assertTrue("wake must complete without deadlocking on CUSTODY_LOCK", wakeFuture.get(5, java.util.concurrent.TimeUnit.SECONDS))
+                assertTrue("holdBrightness must complete without deadlocking on ScreenController monitor", holdFuture.get(5, java.util.concurrent.TimeUnit.SECONDS))
+            } finally {
+                wakeEnteredRelight.countDown()
+                pool.shutdownNow()
+            }
+        }
+    }
+
+    /** Periodic `holdAgainstVendor()` checks both auto-brightness and auto-dim with a single `Ui.GetConfig` RPC. */
+    @Test fun periodicHoldUsesOneUiGetConfigReadWhenIdle() {
+        FakeStargateRpc(initialSysfs = 128, initialSetting = 128, initialAuto = false, initialAutoDim = false).use { stargate ->
+            val config = newConfig()
+            val sc = ScreenController(
+                stargate.backlight(), FakeScreenPower(), FakeRootShell(runResult = false), FakeDaemon(), FakeWakeTap(),
+                ScreenOff.VENDOR_RPC, nap = {}, vendor = stargate.vendorScreen(config),
+            )
+            stargate.rpcCalls.clear()
+            sc.holdAgainstVendor()
+            assertEquals(listOf("Ui.GetConfig"), stargate.rpcCalls)
         }
     }
 }
