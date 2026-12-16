@@ -280,12 +280,8 @@ internal object PanelAssistantChannelCatalog {
         ),
         batteryMeasurement("battery_level", "battery", "%"),
         batteryMeasurement("battery_temperature", "temperature", "°C"),
-        batteryMeasurement("battery_voltage", "voltage", "V"),
-        batteryMeasurement("battery_current", "current", "mA"),
-        batteryMeasurement("battery_power", "power", "W"),
         batteryEnum("battery_status", BatteryTelemetry.statusCodes.values),
         batteryEnum("battery_health", BatteryTelemetry.healthCodes.values),
-        batteryEnum("power_source", listOf("ac", "usb", "wireless", "none", "other")),
         PanelAssistantChannelDescriptor(
             channel = "external_power", platform = "binary_sensor", translationKey = "external_power",
             uniqueSuffix = "external_power", kind = PanelAssistantValueKind.BOOLEAN,

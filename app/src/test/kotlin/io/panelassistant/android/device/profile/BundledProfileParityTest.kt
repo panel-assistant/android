@@ -99,6 +99,21 @@ class BundledProfileParityTest {
         assertTrue(MicrophoneStatus(microphone).usable)
     }
 
+    @Test fun onlyBatteryBackedProfilesDeclareARealBattery() {
+        assertEquals(
+            setOf("meta-portal-go"),
+            bundled.filter { it.document.hardware.batteryDeclared == true }.map { it.document.id }.toSet(),
+        )
+        assertNull(bundledById.getValue("generic").document.hardware.batteryDeclared)
+        assertNull(bundledById.getValue("nspanel-pro").document.hardware.batteryDeclared)
+        val portalGo = resolve(DeviceFacts("Portal Go", "terry", ""))
+        assertEquals("meta-portal-go", portalGo.profile.id)
+        assertEquals(true, portalGo.profile.batteryDeclared)
+        val descriptor = ProfileMetadata.schema.fields.single { it.path == "hardware.battery" }
+        assertEquals("boolean", descriptor.type)
+        assertFalse(descriptor.required)
+    }
+
     /**
      * A camera is declared for the boards that carry one, which is what makes the camera trial
      * reachable at all: `hardware.camera` is the gate in front of the camera settings, the foreground
@@ -376,6 +391,7 @@ class BundledProfileParityTest {
                 "generic",
                 "meta-portal",
                 "meta-portal-10-gen2",
+                "meta-portal-go",
                 "shelly-wall-display",
                 "shelly-wall-display-d1",
                 "shelly-wall-display-u1",
@@ -1003,7 +1019,8 @@ class BundledProfileParityTest {
         }
         // Touchscreen Portal codenames remain matched through the same resolution path.
         assertEquals("meta-portal-10-gen2", resolve(DeviceFacts("Portal", "omni", "")).profile.id)
-        for (codename in listOf("aloha", "ohana", "terry", "cipher")) {
+        assertEquals("meta-portal-go", resolve(DeviceFacts("Portal", "terry", "")).profile.id)
+        for (codename in listOf("aloha", "ohana", "cipher")) {
             assertEquals(
                 "Portal codename $codename must resolve to meta-portal",
                 "meta-portal",
@@ -1249,6 +1266,7 @@ class BundledProfileParityTest {
             "generic",
             "meta-portal",
             "meta-portal-10-gen2",
+            "meta-portal-go",
             "nspanel-pro",
             "nspanel-pro-gen2",
             "s9e",
@@ -1272,8 +1290,9 @@ class BundledProfileParityTest {
         )
         val EXPECTED_BUNDLED_SHA256 = mapOf(
             "generic.yaml" to "16088624128aa375bc28fb747e535f93aa43c65881b5041a6fedc3ce4de056d2",
-            "meta-portal.yaml" to "e559d55d8a46cc3eb3ec9fd6713be86121e3c85b75c54a80e85409ba5d90ca5f",
+            "meta-portal.yaml" to "b5fe287fe78c4d4d6162e3faed4ce6da3a449930b45532baeb164b9f415c3010",
             "meta-portal-10-gen2.yaml" to "fc990d8849c41f6a9add76d2fcba42c45332c38b2f588b01fb26f9bc97936dd5",
+            "meta-portal-go.yaml" to "6259b51e1fca07d7877bab72db02f05275935ba8625a1cb43a0932725318ff18",
             "nspanel-pro.yaml" to "f9add03365b668b66f0f6efbc7fa050cc305195eeb36c0ce468471af17122d39",
             "nspanel-pro-gen2.yaml" to "27e34c6ab40db09d780179bfe79c9db503334ac9b015144745b0ae0c611a815a",
             "s9e.yaml" to "b5e1b5c3ffedfac088ba0ef7185db83cc2ec16706fe341c0e38ba6ac55ecdb73",

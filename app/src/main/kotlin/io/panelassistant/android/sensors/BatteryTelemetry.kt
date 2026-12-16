@@ -5,7 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
-import android.os.SystemClock
+import java.io.File
 
 internal data class BatteryTelemetry(
     val present: Boolean,
@@ -16,13 +16,36 @@ internal data class BatteryTelemetry(
     val temperature: Int,
     val voltage: Int,
     val health: Int,
-    val current: Int = Int.MIN_VALUE,
 ) {
+    /**
+     * Presence gate for battery entities:
+     * - If Android says no battery is present, always false.
+     * - If the device profile declares `hardware.battery`, follow it (`true` admits without
+     *   plausibility filtering; `false` suppresses even stub drivers).
+     * - Otherwise require plausible readings: not the Linux `test_battery` kernel driver
+     *   (by sysfs supply name or its constant 50% / discharging / 2.6 °C fingerprint), a valid
+     *   level/scale, and a real voltage (>= 1000 mV, rejecting 0 V batteryless stubs).
+     */
+    fun isRealBattery(
+        profileDeclared: Boolean? = null,
+        powerSupplyNames: Collection<String>? = null,
+    ): Boolean {
+        if (!present) return false
+        if (profileDeclared != null) return profileDeclared
+        if (powerSupplyNames?.any { it.equals(TEST_BATTERY_DRIVER, ignoreCase = true) } == true) return false
+        if (scale <= 0 || level !in 0..scale) return false
+        if (voltage < MIN_PLAUSIBLE_VOLTAGE_MV) return false
+        if (isTestBatteryReading()) return false
+        return true
+    }
+
+    private fun isTestBatteryReading(): Boolean =
+        level * 100 == TEST_BATTERY_LEVEL_PCT * scale &&
+            status == BatteryManager.BATTERY_STATUS_DISCHARGING &&
+            temperature == TEST_BATTERY_TEMP_TENTHS_C
+
     fun value(channel: String): String? {
         if (!present) return null
-        val volts = voltage.takeIf { it > 0 }?.div(1000.0)
-        // Android reports positive current into the battery and negative current out of it.
-        val milliamps = current.takeUnless { it == Int.MIN_VALUE }?.div(1000.0)
         return when (channel) {
             "battery_level" -> if (scale > 0 && level in 0..scale) {
                 (level * 100.0 / scale).toString()
@@ -33,25 +56,18 @@ internal data class BatteryTelemetry(
                 plugged > 0 -> "ON"
                 else -> null
             }
-            "power_source" -> when (plugged) {
-                0 -> "none"
-                BatteryManager.BATTERY_PLUGGED_AC -> "ac"
-                BatteryManager.BATTERY_PLUGGED_USB -> "usb"
-                BatteryManager.BATTERY_PLUGGED_WIRELESS -> "wireless"
-                else -> if (plugged > 0) "other" else null
-            }
             "battery_temperature" -> temperature.takeUnless { it == Int.MIN_VALUE }?.div(10.0)?.toString()
-            "battery_voltage" -> volts?.toString()
-            "battery_current" -> milliamps?.toString()
             "battery_health" -> healthCodes[health] ?: "unknown"
-            "battery_power" -> if (volts != null && milliamps != null) {
-                (volts * milliamps / 1000.0).toString()
-            } else null
             else -> null
         }
     }
 
     companion object {
+        const val MIN_PLAUSIBLE_VOLTAGE_MV = 1000
+        const val TEST_BATTERY_DRIVER = "test_battery"
+        const val TEST_BATTERY_LEVEL_PCT = 50
+        const val TEST_BATTERY_TEMP_TENTHS_C = 26
+
         val statusCodes = mapOf(
             BatteryManager.BATTERY_STATUS_CHARGING to "charging",
             BatteryManager.BATTERY_STATUS_DISCHARGING to "discharging",
@@ -69,30 +85,43 @@ internal data class BatteryTelemetry(
             BatteryManager.BATTERY_HEALTH_COLD to "cold",
         )
         val channels = setOf(
-            "battery_level", "battery_status", "external_power", "power_source",
-            "battery_temperature", "battery_voltage", "battery_current", "battery_health", "battery_power",
+            "battery_level", "battery_status", "external_power",
+            "battery_temperature", "battery_health",
         )
     }
 }
 
-/** Sticky battery state plus a low-rate current sample on the existing convergence pump. */
-internal class AndroidBatteryTelemetry(context: Context) {
+internal interface BatteryTelemetrySource {
+    val snapshot: BatteryTelemetry?
+    val present: Boolean?
+    fun start(onChange: () -> Unit)
+    fun stop()
+}
+
+/** Sticky battery state gated by profile declaration or plausibility checks. */
+internal class AndroidBatteryTelemetry(
+    context: Context,
+    private val batteryDeclared: Boolean? = null,
+    private val powerSupplyNames: () -> Set<String>? = ::readPowerSupplyNames,
+) : BatteryTelemetrySource {
     private val app = context.applicationContext
-    private val manager = app.getSystemService(BatteryManager::class.java)
     private val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
 
-    @Volatile var snapshot = runCatching { app.registerReceiver(null, filter)?.toTelemetry() }.getOrNull()
-        ?.let { if (it.present) it.copy(current = readCurrent()) else it }
-        private set
-    @Volatile var present: Boolean? = snapshot?.present
+    @Volatile override var snapshot: BatteryTelemetry? =
+        if (batteryDeclared == false) null
+        else runCatching { app.registerReceiver(null, filter)?.toTelemetry() }.getOrNull()
         private set
 
-    private var lastCurrentRead: Long? = SystemClock.elapsedRealtime()
+    @Volatile override var present: Boolean? =
+        if (batteryDeclared == false) false
+        else snapshot?.isRealBattery(batteryDeclared, powerSupplyNames())
+        private set
+
     private var receiver: BroadcastReceiver? = null
 
     @Synchronized
-    fun start(onChange: () -> Unit) {
-        if (receiver != null) return
+    override fun start(onChange: () -> Unit) {
+        if (batteryDeclared == false || receiver != null) return
         val listener = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 if (isInitialStickyBroadcast || intent.action != Intent.ACTION_BATTERY_CHANGED) return
@@ -110,36 +139,20 @@ internal class AndroidBatteryTelemetry(context: Context) {
 
     private fun update(intent: Intent): Boolean {
         val previous = snapshot
+        val previousPresent = present
         val next = intent.toTelemetry() ?: return false
-        val samePowerState = next.present && previous?.present == true &&
-            next.plugged == previous.plugged && next.status == previous.status
-        if (!samePowerState) lastCurrentRead = null
-        snapshot = if (samePowerState && previous != null) next.copy(current = previous.current) else next
+        snapshot = next
         // Once learned, keep the entity identities through transient loss of battery readings.
-        if (present != true) present = next.present
-        return previous != snapshot
+        if (present != true) present = next.isRealBattery(batteryDeclared, powerSupplyNames())
+        return previous != snapshot || previousPresent != present
     }
 
     @Synchronized
-    fun pollCurrent() {
-        val currentSnapshot = snapshot ?: return
-        if (receiver == null || !currentSnapshot.present) return
-        val now = SystemClock.elapsedRealtime()
-        if (lastCurrentRead?.let { now - it < CURRENT_INTERVAL_MS } == true) return
-        lastCurrentRead = now
-        snapshot = currentSnapshot.copy(current = readCurrent())
-    }
-
-    @Synchronized
-    fun stop() {
+    override fun stop() {
         val listener = receiver ?: return
         receiver = null
         app.unregisterReceiver(listener)
     }
-
-    private fun readCurrent(): Int = runCatching {
-        manager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
-    }.getOrNull() ?: Int.MIN_VALUE
 
     private fun Intent.toTelemetry(): BatteryTelemetry? {
         if (!hasExtra(BatteryManager.EXTRA_PRESENT)) return null
@@ -156,6 +169,8 @@ internal class AndroidBatteryTelemetry(context: Context) {
     }
 
     private companion object {
-        const val CURRENT_INTERVAL_MS = 60_000L
+        fun readPowerSupplyNames(): Set<String>? = runCatching {
+            File("/sys/class/power_supply").list()?.toSet()
+        }.getOrNull()
     }
 }

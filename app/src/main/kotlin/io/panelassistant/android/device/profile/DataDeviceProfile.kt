@@ -70,6 +70,7 @@ class DataDeviceProfile internal constructor(
     override val microphoneDeclared = document.hardware.microphoneDeclared
     override val microphoneCapture = document.hardware.microphoneCapture
     override val hasSpeaker = document.hardware.hasSpeaker
+    override val batteryDeclared = document.hardware.batteryDeclared
     override val cameraLensOffsetPx = document.hardware.cameraLensOffsetPx
     override val touchClickGain = document.hardware.touchClickGain ?: 0.2f
     override val zigbeeGatewayDir = document.hardware.zigbeeGatewayDir

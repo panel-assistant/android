@@ -281,6 +281,7 @@ internal abstract class PanelRuntimeRig {
         navbarAcknowledges: Boolean = false,
         /** Runs before each acknowledged navbar mode change completes; a test can hold the command worker in it. */
         beforeNavbarAcknowledged: () -> Unit = {},
+        battery: io.panelassistant.android.sensors.BatteryTelemetrySource? = null,
         configure: (Config) -> Unit = {},
     ): Rig {
         val tmp = scratchDirectory("panel-runtime-rig").toFile()
@@ -445,6 +446,7 @@ internal abstract class PanelRuntimeRig {
             wifiOutages = wifiOutages,
             learnedProximityEligibility = { true },
             learnedProximityState = learnedProximityState,
+            battery = battery,
         )
         val commands = io.panelassistant.android.PanelCommandDispatcher(
             config = config,

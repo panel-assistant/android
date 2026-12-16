@@ -204,6 +204,9 @@ data class ProfileHardware(
     val microphoneCapture: io.panelassistant.android.audio.MicrophoneCaptureDeclaration? = null,
     // Whether the panel has a loudspeaker. True unless a profile says otherwise: present hardware is offered.
     val hasSpeaker: Boolean = true,
+    /** Whether the board carries a real battery (`hardware.battery`): true trusts Android battery telemetry,
+     *  false suppresses battery entities, and null falls back to the runtime plausibility check. */
+    val batteryDeclared: Boolean? = null,
     /**
      * How far the camera lens centre sits above the top of the active display area, in screen pixels.
      *
