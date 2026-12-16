@@ -26,8 +26,20 @@ MUTATIONS=(
     { const char *const shell[] = { "sh", "-c", gov, NULL }; char b[8]; size_t u = 0; (void)sysexec_capture_argv_io_len("/system/bin/sh", shell, b, sizeof b, 100, NULL, -1, 0, &u); }
     reply('
   'zigbee-script~parser~caller-shell~src/sysctl.c~          "exit 2; "~          "exit 3; "'
-  'zigbee-contain-target~parser~zigbee-contain-target~src/sysctl.c~    unsigned remaining = ZIGBEE_CONTAIN_BUDGET_MS;~    unsigned remaining = ZIGBEE_CONTAIN_BUDGET_MS;
-    { static const char *const rogue[] = { "com.example.rogue" }; (void)zigbee_stop_pkgs(rogue, 1, &remaining); }'
+  'zigbee-contain-target~parser~zigbee-contain-target~src/sysctl.c~            "com.tuya.devicetest",~            "com.example.rogue",'
+  'companion-terminal~parser~stream-terminal~src/companion.c~void cmd_companionrestore(conn_ctx *ctx, const char *args) {
+    ctx->terminal = 1;~void cmd_companionrestore(conn_ctx *ctx, const char *args) {'
+  'guardstream-terminal~parser~stream-terminal~src/guard_maintenance.c~void cmd_guardstream(conn_ctx *ctx, const char *args) {
+    ctx->terminal = 1;~void cmd_guardstream(conn_ctx *ctx, const char *args) {'
+  'ezsp-bootloader~ezsp~ezsp-zero-flash~src/ezsp.c~    if (cmd_id == 0x008Fu) return EZSP_TX_FATAL;~    /* bootloader block removed */'
+  'ezsp-mode-bypass~ezsp~ezsp-mode-gate~src/ezsp.c~    if (strcmp(args, "AUTO") == 0)       return EZSP_MODE_AUTO;
+    return EZSP_MODE_INVALID;~    if (strcmp(args, "AUTO") == 0)       return EZSP_MODE_AUTO;
+    return EZSP_MODE_AUTO;'
+  'stki2c-config-write~sensors~stki2c-readonly~src/stk_i2c.c~    *reg_buf = STK_I2C_REG_FLAG;~    *reg_buf = 0x00u;'
+  'vi530x-order~sensors~vi530x-ioctl-sequence~src/vi530x.c~    VI530X_IOCTL_POWER_ON,
+    VI530X_IOCTL_CHIP_INIT,~    VI530X_IOCTL_CHIP_INIT,
+    VI530X_IOCTL_POWER_ON,'
+  'gpio-write-value~sensors~gpio-readonly-boundary~src/gpio.c~    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);~    int fd = open(path, O_RDWR | O_NONBLOCK | O_CLOEXEC);'
   'gov-two-lines~parser~reply-line~src/sysctl.c~    reply(ctx->fd, set_governor(gov) == 0 ? "OK\n" : "ERR\n");~    reply(ctx->fd, set_governor(gov) == 0 ? "OK\nOK\n" : "ERR\nERR\n");'
   'recovery-silent~recovery~reply-line~src/adb_recovery.c~        } else (void)write_all(fd, reply, strlen(reply));
     close(fd);~        }
@@ -65,7 +77,7 @@ PY
         echo "FAIL: broken copy '$name' failed without rule '$rule':"; tail -20 "$WORK/$name.log"; failed=1
     fi
 done
-for target in parser recovery cdprelay; do
+for target in parser recovery cdprelay ezsp sensors; do
     if run_corpus "$target" "$HELPER" "$WORK/clean-$target.out" "$WORK/clean-$target.log"; then
         echo "ok: unmodified helper passes the same $target corpus"
     else

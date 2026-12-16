@@ -115,7 +115,7 @@ class HelperCiFuzzPolicy(unittest.TestCase):
             units_line = next(line for line in db.splitlines() if line.startswith('test-units:'))
             self.assertFalse('run-fuzz-' in units_line, f'test-units must not include libFuzzer runs ({extra})')
             self.assertFalse('--libfuzzer' in db, f'make test database must not invoke libFuzzer ({extra})')
-            for target in ('parser', 'recovery', 'cdprelay'):
+            for target in ('parser', 'recovery', 'cdprelay', 'ezsp', 'sensors'):
                 self.assertIn(f'run-corpus-{target}', units_line.split())
                 dry = subprocess.run(
                     ['make', '-C', str(ROOT / 'helper'), '-n', f'run-corpus-{target}', *extra],

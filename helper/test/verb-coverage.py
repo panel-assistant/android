@@ -21,6 +21,20 @@ DEDICATED_TARGETS = {
     'STATUS': ['recovery'],
     'SHELL': ['recovery'],
     'RENEW': ['recovery'],
+    'EZSPPROBE': ['ezsp'],
+    'EZSPSTART': ['ezsp'],
+    'EZSPJOIN': ['ezsp'],
+    'EZSPSTOP': ['ezsp'],
+    'EZSPSTATUS': ['ezsp'],
+    'STKI2C': ['sensors'],
+    'VI530X': ['sensors'],
+    'CHT8305': ['sensors'],
+    'GPIOWATCH': ['sensors'],
+    'GPIOREAD': ['sensors'],
+    'RELAYREAD': ['sensors'],
+    'GPIOV1': ['sensors'],
+    'GPIORESET': ['sensors'],
+    'GPIOSUBSCRIBE': ['sensors'],
 }
 
 

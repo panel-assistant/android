@@ -9,7 +9,7 @@ mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
 TARGET=parser
 if [[ "${1:-}" == --target ]]; then TARGET="${2:?Expected target}"; shift 2; fi
-[[ "$TARGET" == parser || "$TARGET" == cdprelay || "$TARGET" == recovery ]] || { echo "Unknown fuzz target: $TARGET" >&2; exit 2; }
+[[ "$TARGET" == parser || "$TARGET" == cdprelay || "$TARGET" == recovery || "$TARGET" == ezsp || "$TARGET" == sensors ]] || { echo "Unknown fuzz target: $TARGET" >&2; exit 2; }
 OUT="$OUT/$TARGET"
 mkdir -p "$OUT"
 MODE=smoke
@@ -17,7 +17,7 @@ REPLAY=""
 if [[ "${1:-}" == --replay ]]; then MODE=libfuzzer; REPLAY="${2:?Expected a crash file}"; shift 2; fi
 if [[ "${1:-}" == --libfuzzer ]]; then MODE=libfuzzer; shift; fi
 if [[ "${1:-}" == --help ]]; then
-    echo 'Usage: run.sh [--target parser|cdprelay|recovery] [smoke-iterations | --libfuzzer seconds [options] | --replay crash-file]'
+    echo 'Usage: run.sh [--target parser|cdprelay|recovery|ezsp|sensors] [smoke-iterations | --libfuzzer seconds [options] | --replay crash-file]'
     echo 'HAPANELD_FUZZ_OUT selects the persistent output root (targets have separate corpora).'
     echo 'HAPANELD_FUZZ_PHASE=build|run splits compilation from execution; HAPANELD_FUZZ_HELPER builds another helper/ copy.'
     echo 'CLANG selects clang for libFuzzer; CC selects the smoke compiler. Default: 100000 smoke inputs / 30 fuzz seconds.'
@@ -65,7 +65,12 @@ else
 make -C "$HELPER" --no-print-directory -s build/apk-verifier.jar
 echo ">> compiling $MODE driver with $COMPILER (real core, isolated filesystem + no-exec boundary)"
 if [[ "$TARGET" == parser ]]; then
-    (cd "$HELPER" && "$COMPILER" "${FLAGS[@]}" "${CORE_SRCS[@]}" test/sysexec_stub.c \
+    ZIGBEE_DEFINES=(
+        '-DZIGBEE_TERMUX_BACKUP="/tmp/.hapaneld-zigbee-test/termux_backup.tar.gz"'
+        '-DZIGBEE_TERMUX_BRIDGE="/tmp/.hapaneld-zigbee-test/index.js"'
+        '-DZIGBEE_TPA10_RST="/tmp/.hapaneld-zigbee-test/zigbee_rst_value"'
+    )
+    (cd "$HELPER" && "$COMPILER" "${FLAGS[@]}" "${ZIGBEE_DEFINES[@]}" "${CORE_SRCS[@]}" test/sysexec_stub.c \
         "$HERE/sandbox.c" "$HERE/oracles.c" "$HERE/fuzz_parser.c" -lpthread "${LINK[@]}" -o "$BINARY")
 elif [[ "$TARGET" == recovery ]]; then
     RECOVERY_SRCS=()
@@ -75,6 +80,10 @@ elif [[ "$TARGET" == recovery ]]; then
     # This translation unit includes the real owner parser with fork and peer fixtures.
     (cd "$HELPER" && "$COMPILER" "${FLAGS[@]}" "${RECOVERY_SRCS[@]}" test/sysexec_stub.c \
         "$HERE/sandbox.c" "$HERE/oracles.c" "$HERE/fuzz_recovery.c" -lpthread "${LINK[@]}" -o "$BINARY")
+elif [[ "$TARGET" == ezsp ]]; then
+    (cd "$HELPER" && "$COMPILER" "${FLAGS[@]}" "$HERE/fuzz_ezsp.c" -lpthread -o "$BINARY")
+elif [[ "$TARGET" == sensors ]]; then
+    (cd "$HELPER" && "$COMPILER" "${FLAGS[@]}" src/identity.c test/sysexec_stub.c "$HERE/fuzz_sensors.c" -lpthread -o "$BINARY")
 else
     (cd "$HELPER" && "$COMPILER" "${FLAGS[@]}" -I. "$HERE/fuzz_cdprelay.c" -o "$BINARY")
 fi
