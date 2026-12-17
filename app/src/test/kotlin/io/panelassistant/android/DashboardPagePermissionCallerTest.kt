@@ -194,6 +194,27 @@ class DashboardPagePermissionCallerTest {
         }
     }
 
+    @Test fun aRequestThePageWithdrawsWhileItWaitsIsNeverAnswered() {
+        // The control is aRequestWaitingForTheWakeWordIsGrantedWhenTheRecorderCloses: the same wait, not withdrawn.
+        SystemClock.beginSensorTest()
+        try {
+            rig.show(RecordingWebView("$HOME_ASSISTANT/lovelace/0"))
+            val recorder = OpenWakeRecorder()
+            MicrophoneAdmission.observe(recorder)
+            val request = RecordingRequest(HOME_ASSISTANT_PAGE, AUDIO)
+            client.onPermissionRequest(request)
+            assertEquals("fixture: the request waits for the wake word's recorder", emptyList<String>(), request.answers)
+
+            client.onPermissionRequestCanceled(request)
+            recorder.open.value = MicState.Closed
+            SystemClock.advanceSensorTest(300)
+
+            assertEquals("a withdrawn request is not granted when the recorder closes", emptyList<String>(), request.answers)
+        } finally {
+            SystemClock.endSensorTest()
+        }
+    }
+
     /**
      * A page asks for the microphone while the wake word's recorder is still open, on a WebView whose pages do
      * not run the page media script; [during] runs while the request waits. It reads the answers so far through

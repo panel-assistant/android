@@ -288,6 +288,14 @@ internal class PageMicrophoneState(private val muted: () -> Boolean) {
 internal fun pageMicrophoneMuteJs(muted: Boolean): String =
     "window.__panelMicrophone&&window.__panelMicrophone.setMuted($muted)"
 
+/** The system WebView's capture request; equal to another wrapper of the same request. */
+internal data class WebViewCaptureRequest(private val request: PermissionRequest) : CaptureRequest {
+    override val origin: String get() = request.origin.toString()
+    override val resources: Array<String> get() = request.resources
+    override fun grant(resources: Array<String>) = request.grant(resources)
+    override fun deny() = request.deny()
+}
+
 /**
  * The capture resources a page's request may be granted: all it asked for, or nothing.
  *

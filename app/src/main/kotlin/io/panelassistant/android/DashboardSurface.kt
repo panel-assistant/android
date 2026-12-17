@@ -105,6 +105,22 @@ internal interface DashboardSurfaceEvents {
 
     /** The page asked to confirm [message]; [answer] ends the call. */
     fun confirm(surface: DashboardSurface, message: String, answer: (Boolean) -> Unit)
+
+    /** A page of the surface asked to capture media. */
+    fun captureRequested(surface: DashboardSurface, request: CaptureRequest)
+}
+
+/**
+ * A page's request to capture media, whichever engine asked. [resources] are WebView's
+ * `PermissionRequest.RESOURCE_*` names, and the engine applies the answer. Requests are equal when
+ * they are the engine's same request, so a cancellation finds the one it withdraws.
+ */
+internal interface CaptureRequest {
+    /** The asking page's origin. */
+    val origin: String
+    val resources: Array<String>
+    fun grant(resources: Array<String>)
+    fun deny()
 }
 
 /** An engine bundled with this build, which draws the dashboard in place of the system WebView. */

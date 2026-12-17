@@ -4,7 +4,6 @@ import android.media.AudioManager
 import android.os.Handler
 import android.os.SystemClock
 import android.util.Log
-import android.webkit.PermissionRequest
 import io.panelassistant.android.audio.MicrophoneAdmission
 import io.panelassistant.android.audio.PageMicrophoneSession
 import io.panelassistant.android.audio.PageMicrophoneSession.Decision
@@ -13,7 +12,7 @@ import io.panelassistant.android.audio.PageMicrophoneSession.Decision
  * The dashboard's side of a page recording: holds the page's permission requests while the wake word
  * lets go of the microphone, grants them once it is free, and watches the platform's active recordings
  * to say when the page has finished. The decisions are [PageMicrophoneSession]'s; this only carries
- * them to the WebView on the main thread.
+ * them to the dashboard engine on the main thread.
  */
 internal class DashboardPageMicrophone(
     private val main: Handler,
@@ -34,14 +33,14 @@ internal class DashboardPageMicrophone(
         recording = recordingNow,
         nowMs = SystemClock::elapsedRealtime,
     )
-    private val pending = mutableListOf<Pair<PermissionRequest, Array<String>>>()
+    private val pending = mutableListOf<Pair<CaptureRequest, Array<String>>>()
     private val poll = Runnable { tick() }
 
     /** A page holds the microphone it was granted. */
     val granted: Boolean get() = session.granted
 
     /** A page of Home Assistant's, admitted by the owner's setting, asks for [resources]. */
-    fun request(request: PermissionRequest, resources: Array<String>) {
+    fun request(request: CaptureRequest, resources: Array<String>) {
         when (session.request()) {
             Decision.GRANT -> {
                 Log.i(TAG, "dashboard page granted the microphone")
@@ -57,8 +56,8 @@ internal class DashboardPageMicrophone(
     }
 
     /** The page withdrew a request it had not yet been answered on. */
-    fun cancel(request: PermissionRequest) {
-        val had = pending.removeAll { it.first === request }
+    fun cancel(request: CaptureRequest) {
+        val had = pending.removeAll { it.first == request }
         if (had && pending.isEmpty() && !session.granted) end()
     }
 

@@ -2576,6 +2576,27 @@ class DashboardActivity private constructor(
             surfaceAlert(surface, generation, message, done)
         override fun confirm(surface: DashboardSurface, message: String, answer: (Boolean) -> Unit) =
             surfaceConfirm(surface, generation, message, answer)
+        override fun captureRequested(surface: DashboardSurface, request: CaptureRequest) =
+            captureRequested(rendererCurrent(generation, surface), request)
+    }
+
+    /** A page asks to capture media: the microphone, for a Home Assistant page the owner admitted, once it is free. */
+    private fun captureRequested(current: Boolean, request: CaptureRequest) {
+        if (!current) { request.deny(); return }
+        val config = activityConfig
+        val admitted = webViewCaptureGrants(
+            requested = request.resources,
+            permissionHeld = { permission ->
+                ContextCompat.checkSelfPermission(this@DashboardActivity, permission) == PackageManager.PERMISSION_GRANTED
+            },
+            fromHomeAssistant = dashboardNavigationAllowed(
+                config.haEffectiveUrl, request.origin,
+                allowHttpsUpgrade = !HaConnectionRoutes.hasLearned(config),
+            ),
+            webViewCaptureAllowed = MicrophoneAdmission.webViewCaptureAllowed,
+            muteUnenforceable = { !pageMicrophoneAdmitted() },
+        )
+        if (admitted.isEmpty()) request.deny() else pageMicrophone().request(request, admitted)
     }
 
     /** The surface's renderer died. [release] frees the dead surface's engine resources; the bridge's
@@ -2786,26 +2807,11 @@ class DashboardActivity private constructor(
             customViewCallback = null
         }
 
-        override fun onPermissionRequest(request: PermissionRequest) {
-            if (!rendererCurrent(generation)) { request.deny(); return }
-            val config = activityConfig
-            val admitted = webViewCaptureGrants(
-                requested = request.resources,
-                permissionHeld = { permission ->
-                    ContextCompat.checkSelfPermission(this@DashboardActivity, permission) == PackageManager.PERMISSION_GRANTED
-                },
-                fromHomeAssistant = dashboardNavigationAllowed(
-                    config.haEffectiveUrl, request.origin.toString(),
-                    allowHttpsUpgrade = !HaConnectionRoutes.hasLearned(config),
-                ),
-                webViewCaptureAllowed = MicrophoneAdmission.webViewCaptureAllowed,
-                muteUnenforceable = { !pageMicrophoneAdmitted() },
-            )
-            if (admitted.isEmpty()) request.deny() else pageMicrophone().request(request, admitted)
-        }
+        override fun onPermissionRequest(request: PermissionRequest) =
+            captureRequested(rendererCurrent(generation), WebViewCaptureRequest(request))
 
         override fun onPermissionRequestCanceled(request: PermissionRequest) {
-            pageMicrophoneOwner?.cancel(request)
+            pageMicrophoneOwner?.cancel(WebViewCaptureRequest(request))
         }
     }
 

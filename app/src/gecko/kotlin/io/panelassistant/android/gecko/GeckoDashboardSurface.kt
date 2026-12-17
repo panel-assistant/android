@@ -1,11 +1,15 @@
 package io.panelassistant.android.gecko
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.view.View
+import android.webkit.PermissionRequest
+import androidx.core.content.ContextCompat
+import io.panelassistant.android.CaptureRequest
 import io.panelassistant.android.DashboardActivity
 import io.panelassistant.android.DashboardSurface
 import io.panelassistant.android.DashboardSurfaceEvents
@@ -19,6 +23,7 @@ import org.json.JSONObject
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.GeckoSession.PermissionDelegate.MediaSource
 import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.WebExtension
 import org.mozilla.geckoview.WebRequestError
@@ -356,6 +361,43 @@ internal class GeckoDashboardSurface(
                 if (granted) GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
                 else GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY,
             )
+        }
+
+        /** The page's microphone, decided as the system WebView's capture requests are. */
+        override fun onMediaPermissionRequest(
+            session: GeckoSession,
+            uri: String,
+            video: Array<out MediaSource>?,
+            audio: Array<out MediaSource>?,
+            callback: GeckoSession.PermissionDelegate.MediaCallback,
+        ) {
+            val microphone = audio?.firstOrNull { it.source == MediaSource.SOURCE_MICROPHONE } ?: audio?.firstOrNull()
+            events.captureRequested(this@GeckoDashboardSurface, object : CaptureRequest {
+                override val origin = uri
+                override val resources = listOfNotNull(
+                    video?.let { PermissionRequest.RESOURCE_VIDEO_CAPTURE },
+                    audio?.let { PermissionRequest.RESOURCE_AUDIO_CAPTURE },
+                ).toTypedArray()
+                override fun grant(resources: Array<String>) =
+                    if (microphone != null && PermissionRequest.RESOURCE_AUDIO_CAPTURE in resources) {
+                        callback.grant(null as String?, microphone.id)
+                    } else {
+                        callback.reject()
+                    }
+                override fun deny() = callback.reject()
+            })
+        }
+
+        /** GeckoView asks before capturing; a panel holds the permission or goes without, never a prompt. */
+        override fun onAndroidPermissionsRequest(
+            session: GeckoSession,
+            permissions: Array<out String>?,
+            callback: GeckoSession.PermissionDelegate.Callback,
+        ) {
+            val held = permissions.orEmpty().all {
+                ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+            }
+            if (held) callback.grant() else callback.reject()
         }
     }
 
