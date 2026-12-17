@@ -116,6 +116,9 @@ internal interface BundledDashboardEngine {
     val features: WebViewFeatureProbe
 
     fun createSurface(context: Context, events: DashboardSurfaceEvents): DashboardSurface
+
+    /** Opens or closes this engine's DevTools socket, as the system WebView's follows network ADB. */
+    fun setDebugging(enabled: Boolean)
 }
 
 /** The engine that draws the dashboard in this process: the bundled one when this build has it. */

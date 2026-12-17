@@ -261,9 +261,15 @@ internal fun Context.applyDashboardForceDark(
     }
 }
 
+/** The dashboard's DevTools socket, the system WebView's and the bundled engine's alike. Main thread. */
+internal fun setDashboardDebugging(enabled: Boolean) {
+    WebView.setWebContentsDebuggingEnabled(enabled)
+    DashboardEngine.bundled?.setDebugging(enabled)
+}
+
 internal fun updateDashboardWebViewDebugging(
     config: Config,
-    setDebugging: (Boolean) -> Unit = WebView::setWebContentsDebuggingEnabled,
+    setDebugging: (Boolean) -> Unit = ::setDashboardDebugging,
 ) = RemoteDebugSecurityTransitionGate.withLock {
     setDebugging(config.networkAdbEnabled)
 }

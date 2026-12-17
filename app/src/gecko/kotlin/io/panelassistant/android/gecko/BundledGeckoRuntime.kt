@@ -11,6 +11,13 @@ import java.io.File
  */
 internal object BundledGeckoRuntime {
     @Volatile private var runtime: GeckoRuntime? = null
+    @Volatile private var debugging = false
+
+    /** GeckoView's DevTools socket, on the same terms as the system WebView's. */
+    fun setDebugging(enabled: Boolean) {
+        debugging = enabled
+        runtime?.settings?.remoteDebuggingEnabled = enabled
+    }
 
     /**
      * Preferences a touchless wall panel needs: camera and intercom streams start, with sound, without a
@@ -30,7 +37,8 @@ internal object BundledGeckoRuntime {
             if (!config.exists() || config.readText() != PREFS) config.writeText(PREFS)
             GeckoRuntime.create(
                 context.applicationContext,
-                GeckoRuntimeSettings.Builder().configFilePath(config.absolutePath).consoleOutput(true).build(),
+                GeckoRuntimeSettings.Builder().configFilePath(config.absolutePath).consoleOutput(true)
+                    .remoteDebuggingEnabled(debugging).build(),
             )
         }.also { runtime = it }
     }

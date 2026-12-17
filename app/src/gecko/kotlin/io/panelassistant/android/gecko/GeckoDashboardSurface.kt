@@ -160,6 +160,7 @@ internal class GeckoDashboardSurface(
 
     private val pageDelegate = object : WebExtension.MessageDelegate {
         override fun onConnect(port: WebExtension.Port) {
+            Log.d(TAG, "GeckoView page port from ${port.sender.url} top=${port.sender.isTopLevel}")
             port.setDelegate(object : WebExtension.PortDelegate {
                 override fun onPortMessage(message: Any, port: WebExtension.Port) {
                     val line = (message as? JSONObject)?.optString("m") ?: return

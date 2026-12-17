@@ -24,6 +24,8 @@ internal object GeckoDashboardEngine : BundledDashboardEngine {
 
     override fun createSurface(context: Context, events: DashboardSurfaceEvents): DashboardSurface =
         GeckoDashboardSurface(context, events)
+
+    override fun setDebugging(enabled: Boolean) = BundledGeckoRuntime.setDebugging(enabled)
 }
 
 /**
