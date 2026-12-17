@@ -338,6 +338,27 @@ internal class GeckoDashboardSurface(
         }
     }
 
+    /**
+     * What a system WebView dashboard has without asking: camera and intercom streams start with sound,
+     * and Home Assistant, often on a private address, may reach its own camera relays there. GeckoView
+     * asks for each, and with no answer refuses it, so the dashboard's own pages get them; any other
+     * page and any other permission is refused.
+     */
+    private fun permissions() = object : GeckoSession.PermissionDelegate {
+        override fun onContentPermissionRequest(
+            session: GeckoSession,
+            perm: GeckoSession.PermissionDelegate.ContentPermission,
+        ): GeckoResult<Int> {
+            val dashboard = originOf(perm.uri)?.let { origin -> listeners.values.any { origin in it.origins } } == true
+            val granted = dashboard && perm.permission in DASHBOARD_PERMISSIONS
+            if (!granted) Log.i(TAG, "GeckoView permission ${perm.permission} refused for ${originOf(perm.uri)}")
+            return GeckoResult.fromValue(
+                if (granted) GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
+                else GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY,
+            )
+        }
+    }
+
     private fun prompts() = object : GeckoSession.PromptDelegate {
         override fun onAlertPrompt(
             session: GeckoSession,
@@ -373,6 +394,7 @@ internal class GeckoDashboardSurface(
         session.contentDelegate = content()
         session.historyDelegate = historyDelegate()
         session.promptDelegate = prompts()
+        session.permissionDelegate = permissions()
         session.open(BundledGeckoRuntime.get(context))
         geckoView.setSession(session)
         GeckoBridgeExtension.whenReady(context) { installed ->
@@ -385,5 +407,13 @@ internal class GeckoDashboardSurface(
 
     private companion object {
         const val TAG = DashboardActivity.TAG
+
+        val DASHBOARD_PERMISSIONS = setOf(
+            GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_AUDIBLE,
+            GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_INAUDIBLE,
+            GeckoSession.PermissionDelegate.PERMISSION_LOCAL_NETWORK_ACCESS,
+            GeckoSession.PermissionDelegate.PERMISSION_LOCAL_DEVICE_ACCESS,
+            GeckoSession.PermissionDelegate.PERMISSION_PERSISTENT_STORAGE,
+        )
     }
 }
