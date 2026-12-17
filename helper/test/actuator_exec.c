@@ -154,8 +154,8 @@ int __wrap_execve(const char *path, char *const argv[], char *const envp[]) {
         return __real_execve("/bin/sh", mapped, envp);
     }
     unsigned delay = mode == SLOW_INSTALL ? 400 :
-        mode == SHARED_RELOAD ? 140 :
-        mode == SHARED_BOOTCHIME || mode == SHARED_ACCESSIBILITY ? 110 : 0;
+        mode == SHARED_RELOAD ? 420 :
+        mode == SHARED_BOOTCHIME || mode == SHARED_ACCESSIBILITY ? 330 : 0;
     int wedge = (mode == WEDGE_FIRST && call == 0) ||
         (mode == WEDGE_SECOND && call == 1) || mode == BATTERY_TIMEOUT;
     const char *output = "";
