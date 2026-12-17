@@ -111,6 +111,44 @@ class ConfirmedSelfInstallerTest {
         )
     }
 
+    @Test fun aPromptAndroidWouldNotShowFailsAtOnceAndSaysWhy() = runTest {
+        var shown = false
+        var announced = false
+        val outcome = ConfirmedSelfInstaller.follow(
+            reports(SessionReport(PackageInstaller.STATUS_PENDING_USER_ACTION, null)),
+            beforeConfirmation = {},
+            showConfirmation = { shown = true; true },
+            onAwaitingConfirmation = { announced = true },
+            successConfirmed = { true },
+            canPressItself = { false },
+            promptReachable = { false },
+        )
+        // Nothing is shown or announced: Home Assistant must not ask anyone to tap a prompt that is not there.
+        assertEquals(false, shown)
+        assertEquals(false, announced)
+        // Panel Assistant reports a failed update only for the message prefixes it knows; "update not confirmed" is one.
+        assertEquals(
+            "update not confirmed: the panel could not show Android's install prompt, because another app is on its " +
+                "screen and Android 10 and later only let Panel Assistant open the prompt while Panel Assistant is on " +
+                "the screen or its accessibility service is on. Turn on Panel Assistant in the panel's Accessibility " +
+                "settings, or open Panel Assistant on the panel, then start the update again.",
+            (outcome as InstallOutcome.Retryable).message,
+        )
+    }
+
+    @Test fun androidBlocksThePromptOnlyFromTheBackgroundWithNoExemption() {
+        fun reachable(sdk: Int, visible: Boolean = false, overlay: Boolean = false, service: Boolean = false) =
+            ConfirmedSelfInstaller.promptReachable(sdk, visible, overlay, service)
+        // Android 9 and older start the prompt from anywhere (the Fire TV path).
+        assertTrue(reachable(28))
+        for (sdk in listOf(29, 30, 34)) {
+            assertEquals(false, reachable(sdk))
+            assertTrue(reachable(sdk, visible = true))
+            assertTrue(reachable(sdk, overlay = true))
+            assertTrue(reachable(sdk, service = true))
+        }
+    }
+
     @Test fun androidNeverAskingIsNotReportedAsNobodyTapping() = runTest {
         val outcome = ConfirmedSelfInstaller.follow(
             reports(),
