@@ -18,6 +18,7 @@
     <string name="admin_launcher_activity_label">Lanceur du panneau</string>
 
     <string name="settings">Paramètres</string>
+    <string name="webview_provider">WebView</string>
     <string name="bluetooth_permissions">Autorisations Bluetooth</string>
     <string name="back_to_dashboard">Retour au tableau de bord</string>
     <string name="review_approvals">Examiner les approbations</string>

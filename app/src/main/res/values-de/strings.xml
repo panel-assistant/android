@@ -18,6 +18,7 @@
     <string name="admin_launcher_activity_label">Panel-Launcher</string>
 
     <string name="settings">Einstellungen</string>
+    <string name="webview_provider">WebView</string>
     <string name="bluetooth_permissions">Bluetooth-Berechtigungen</string>
     <string name="back_to_dashboard">Zurück zum Dashboard</string>
     <string name="review_approvals">Bestätigungen prüfen</string>
