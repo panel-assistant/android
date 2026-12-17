@@ -296,34 +296,29 @@ class BundledProfileParityTest {
         assertEquals(shelly, reparsed)
     }
 
-    @Test fun ezspModeIsAllowlistedDescribedRoundTrippedAndDeclaredOnVerifiedEfr32Panels() {
+    @Test fun ezspModeIsAllowlistedDescribedAndRoundTrippedButNoBundledProfileDeclaresIt() {
         val descriptor = ProfileMetadata.schema.fields.singleOrNull { it.path == "hardware.ezsp_mode" }
         assertNotNull("hardware.ezsp_mode must be described to the profile editor", descriptor)
         assertEquals("enum", descriptor!!.type)
         assertFalse(descriptor.required)
         assertEquals(listOf("115200_XON", "115200_RTS", "57600_XON", "AUTO"), descriptor.enumValues)
 
+        // The Zigbee router drives the vendor gateway; no bundled profile arms the native EZSP router.
+        bundled.forEach { assertNull("${it.document.id} declares ezsp_mode", it.document.hardware.ezspMode) }
         val nspanel = bundledById.getValue("nspanel-pro").profile()
-        assertEquals(io.panelassistant.android.platform.EzspSerialMode.MODE_115200_RTS, nspanel.ezspMode)
         assertTrue(nspanel.hasZigbeeRadio)
-        assertTrue(nspanel.usesDaemon)
+        assertEquals("/vendor/bin/siliconlabs_host", nspanel.zigbeeGatewayDir)
+        assertFalse(bundledById.getValue("nspanel-pro-gen2").profile().hasZigbeeRadio)
+        assertFalse(bundledById.getValue("tpa10").profile().hasZigbeeRadio)
 
-        val gen2 = bundledById.getValue("nspanel-pro-gen2").profile()
-        assertEquals(io.panelassistant.android.platform.EzspSerialMode.MODE_115200_XON, gen2.ezspMode)
-        assertTrue(gen2.hasZigbeeRadio)
-        assertTrue(gen2.usesDaemon)
-        assertNull(gen2.zigbeeGatewayDir)
-
-        val tpa10 = bundledById.getValue("tpa10").profile()
-        assertEquals(io.panelassistant.android.platform.EzspSerialMode.AUTO, tpa10.ezspMode)
-        assertTrue(tpa10.hasZigbeeRadio)
-        assertNull(tpa10.zigbeeGatewayDir)
-
-        assertNull(bundledById.getValue("generic").profile().ezspMode)
-
-        val reparsed = requireNotNull(ProfileYaml.parse(ProfileYaml.serialize(bundledById.getValue("tpa10").document)).document)
+        // A stored profile that still declares it parses, keeps the value, and gains no router from it.
+        val declared = bundledById.getValue("tpa10").document.let {
+            it.copy(hardware = it.hardware.copy(ezspMode = "AUTO"))
+        }
+        val reparsed = requireNotNull(ProfileYaml.parse(ProfileYaml.serialize(declared)).document)
         assertEquals("AUTO", reparsed.hardware.ezspMode)
-        assertEquals(bundledById.getValue("tpa10").document, reparsed)
+        assertEquals(declared, reparsed)
+        assertFalse(DataDeviceProfile(reparsed, productVersion = "", revision = "stored", trustedBundledContent = false).hasZigbeeRadio)
 
         val bad = bundledById.getValue("tpa10").document.let {
             it.copy(hardware = it.hardware.copy(ezspMode = "9600_NONE"))
@@ -1304,8 +1299,8 @@ class BundledProfileParityTest {
             "meta-portal-10-gen2.yaml" to "fc990d8849c41f6a9add76d2fcba42c45332c38b2f588b01fb26f9bc97936dd5",
             "meta-portal-plus-gen1.yaml" to "54dc80ffc6b92181c7c0487829b3a96c41d14fe519831f3e247f4878a62371e4",
             "meta-portal-go.yaml" to "6259b51e1fca07d7877bab72db02f05275935ba8625a1cb43a0932725318ff18",
-            "nspanel-pro.yaml" to "f9add03365b668b66f0f6efbc7fa050cc305195eeb36c0ce468471af17122d39",
-            "nspanel-pro-gen2.yaml" to "1e11ef2d65656cc3bf2ce06a08dd0555f7eb5c4f2e14cb2c448196759f1b7395",
+            "nspanel-pro.yaml" to "595dcbc2e9499b5ddb305c3331c86777d4e2e3428f1b4e1b6b0c8e81ba8d824a",
+            "nspanel-pro-gen2.yaml" to "ce93d84541a3b9d62a0d4bac6a247123c248666b6e83d0d608b32315c600921d",
             "s9e.yaml" to "93076b408f615f7494768d8502c51361d3e09ffaf6df13375d9a2df925134c3a",
             "shelly-wall-display-d1.yaml" to "226c2c075b07f451fd44dc97c605c071227565fa44a1b150452c6e58048a5eeb",
             "shelly-wall-display-u1.yaml" to "2349728d86bacb814eff65244f8de4296ca334de92e16997e59eeac94a282228",
@@ -1320,7 +1315,7 @@ class BundledProfileParityTest {
             "smt1019.yaml" to "59f2694919a30ebdeb60b0a5321a09416b5f5ba09967647877497ebcf882a76b",
             "sunworld-p76s01.yaml" to "7eca6a4e1e280ea6c1d3860e0de2740d256dc25704ff6469f640032d22234ef1",
             "sznaner-px30.yaml" to "b62f1f7f91099cc6b569b57f2a675e8663237e721b2753d01e62158ea5b5f52d",
-            "tpa10.yaml" to "f8aa929d12ae83a2ca28eb1eef833023fc8a0206179334567b98d3c7504e2f68",
+            "tpa10.yaml" to "2e7835251e3a7e79c91a2189c5c4d58b2f580d90f23df09f89fbb7dd130a99f6",
             "wf1589t.yaml" to "d899f9fce75bcd5dc55f10a546896a0164642ba3e4b93aec0300bbb217bfd0a2",
             "zx-smt156.yaml" to "c1124468a7a0e04735c81a04697648d54df5795a646a6209f4e3a99112af7184",
             "zx-smt97.yaml" to "376d9fcde08908daf0d7d7f52c4f0cf279ca08247e2fa619d6b69c4d02482eee",
