@@ -135,21 +135,29 @@ internal class PortalSleepTimeoutCustody(
     private val loggedMissingPermission = AtomicBoolean(false)
     private val vendorDreamResetRecovered = AtomicBoolean(false)
 
-    /**
-     * Apply or release Portal standby timeout custody for `prevent_idle_dim` after
-     * `Settings.System.screen_off_timeout` was accepted.
-     *
-     * Pass [captureBaseline] = `false` for vendor-dream reset recovery so Portal OS's forced 15 min
-     * value is never saved over the owner's prior baseline.
-     */
-    /** Read-only snapshot of live `Settings.Secure.sleep_timeout` before an ambient write can trigger Portal OS recomputation. */
-    fun readEffectiveTimeout(): Int? = store.readSecureInt(SLEEP_TIMEOUT)
+    private fun complete(saved: PortalSleepTimeoutSavedState): Boolean =
+        saved.savedSleepTimeoutCharging != null && saved.savedSleepTimeoutEffective != null &&
+            (!store.isBatteryPortal || (saved.savedSleepTimeoutDischarging != null && saved.savedBatteryOptimization != null))
+
+    /** Portal OS recomputes effective standby as soon as the ambient timeout changes. */
+    fun prepare(saved: PortalSleepTimeoutSavedState): Boolean {
+        if (complete(saved)) return true
+        fun original(key: String) = store.readSecureInt(key)?.takeIf { it >= PORTAL_NEVER_SLEEP }
+        val charging = saved.savedSleepTimeoutCharging ?: original(SLEEP_TIMEOUT_CHARGING) ?: return false
+        val effective = saved.savedSleepTimeoutEffective ?: original(SLEEP_TIMEOUT) ?: return false
+        var discharging = saved.savedSleepTimeoutDischarging
+        var batteryOpt = saved.savedBatteryOptimization
+        if (store.isBatteryPortal) {
+            discharging = discharging ?: original(SLEEP_TIMEOUT_DISCHARGING) ?: return false
+            batteryOpt = batteryOpt ?: store.readSecureInt(PORTAL_BATTERY_OPTIMIZATION_ENABLED)?.takeIf { it >= 0 }
+                ?: return false
+        }
+        return saved.commitBaselines(charging, discharging, batteryOpt, effective)
+    }
 
     fun applyStandby(
         keepAwake: Boolean,
         saved: PortalSleepTimeoutSavedState,
-        captureBaseline: Boolean = true,
-        effectiveBaselineSource: () -> Int? = { store.readSecureInt(SLEEP_TIMEOUT) },
     ): PortalStandbyOutcome {
         if (!store.canWriteSecureSettings()) {
             logMissingPermissionOnce()
@@ -164,8 +172,6 @@ internal class PortalSleepTimeoutCustody(
                 saved = saved,
                 mode = PortalStandbyMode.PREVENT_IDLE_DIM,
                 explicitAmbientMs = -1,
-                captureBaseline = captureBaseline,
-                effectiveBaselineSource = effectiveBaselineSource,
             )
         } else {
             restoreSavedStandby(saved)
@@ -179,7 +185,8 @@ internal class PortalSleepTimeoutCustody(
      */
     fun applyStandbyOnlyAtStart(saved: PortalSleepTimeoutSavedState): PortalStandbyOutcome {
         if (saved.standbyMode == PortalStandbyMode.PREVENT_IDLE_DIM) return PortalStandbyOutcome.APPLIED
-        return applyStandby(keepAwake = true, saved = saved, captureBaseline = true)
+        if (!prepare(saved)) return PortalStandbyOutcome.FAILED
+        return applyStandby(keepAwake = true, saved = saved)
     }
 
     /**
@@ -191,8 +198,6 @@ internal class PortalSleepTimeoutCustody(
     fun applyAlongsideExplicitTimeout(
         explicitAmbientMs: Int,
         saved: PortalSleepTimeoutSavedState,
-        captureBaseline: Boolean = true,
-        effectiveBaselineSource: () -> Int? = { store.readSecureInt(SLEEP_TIMEOUT) },
     ): PortalStandbyOutcome {
         if (!store.canWriteSecureSettings()) {
             logMissingPermissionOnce()
@@ -202,8 +207,6 @@ internal class PortalSleepTimeoutCustody(
             saved = saved,
             mode = PortalStandbyMode.EXPLICIT_TIMEOUT,
             explicitAmbientMs = explicitAmbientMs,
-            captureBaseline = captureBaseline,
-            effectiveBaselineSource = effectiveBaselineSource,
         )
     }
 
@@ -235,7 +238,7 @@ internal class PortalSleepTimeoutCustody(
         saved: PortalSleepTimeoutSavedState,
     ): PortalStandbyOutcome {
         if (saved.standbyMode == PortalStandbyMode.PENDING_RELEASE) {
-            return applyStandby(keepAwake = false, saved = saved, captureBaseline = false)
+            return applyStandby(keepAwake = false, saved = saved)
         }
         val targetMode = when {
             keepAwakeRequested -> PortalStandbyMode.PREVENT_IDLE_DIM
@@ -246,12 +249,12 @@ internal class PortalSleepTimeoutCustody(
             logMissingPermissionOnce()
             return PortalStandbyOutcome.NO_PERMISSION
         }
+        if (!prepare(saved)) return PortalStandbyOutcome.FAILED
         val explicitMs = if (targetMode == PortalStandbyMode.EXPLICIT_TIMEOUT) saved.explicitAmbientTimeoutMs else -1
         return writeNeverStandby(
             saved = saved,
             mode = targetMode,
             explicitAmbientMs = explicitMs,
-            captureBaseline = !saved.standbyApplied,
         )
     }
 
@@ -261,7 +264,8 @@ internal class PortalSleepTimeoutCustody(
      * to 5 min (`300000`) and `sleep_timeout_charging` to 15 min (`900000`) once. Capping recovery
      * to one attempt prevents fighting a genuine owner change or looping if writes are refused.
      */
-    fun claimVendorDreamResetRecovery(screenOffTimeoutMs: Int): Boolean {
+    fun claimVendorDreamResetRecovery(saved: PortalSleepTimeoutSavedState, screenOffTimeoutMs: Int): Boolean {
+        if (!saved.standbyApplied || saved.standbyMode == PortalStandbyMode.PENDING_RELEASE || !complete(saved)) return false
         if (vendorDreamResetRecovered.get()) return false
         val screensaver = store.readScreensaverComponents()
         val charging = store.readSecureInt(SLEEP_TIMEOUT_CHARGING)
@@ -273,59 +277,8 @@ internal class PortalSleepTimeoutCustody(
         saved: PortalSleepTimeoutSavedState,
         mode: PortalStandbyMode,
         explicitAmbientMs: Int,
-        captureBaseline: Boolean,
-        effectiveBaselineSource: () -> Int? = { store.readSecureInt(SLEEP_TIMEOUT) },
     ): PortalStandbyOutcome {
-        if (captureBaseline) {
-            var nextCharging = saved.savedSleepTimeoutCharging
-            var nextDischarging = saved.savedSleepTimeoutDischarging
-            var nextBatteryOpt = saved.savedBatteryOptimization
-            var nextEffective = saved.savedSleepTimeoutEffective
-
-            if (nextCharging == null) {
-                val raw = store.readSecureInt(SLEEP_TIMEOUT_CHARGING)
-                if (raw == null || raw < PORTAL_NEVER_SLEEP) {
-                    Log.w(TAG, "cannot read Portal $SLEEP_TIMEOUT_CHARGING baseline ($raw) — refusing override")
-                    return PortalStandbyOutcome.FAILED
-                }
-                nextCharging = raw
-            }
-            if (nextEffective == null) {
-                val raw = effectiveBaselineSource()
-                if (raw == null || raw < PORTAL_NEVER_SLEEP) {
-                    Log.w(TAG, "cannot read Portal $SLEEP_TIMEOUT baseline ($raw) — refusing override")
-                    return PortalStandbyOutcome.FAILED
-                }
-                nextEffective = raw
-            }
-            if (store.isBatteryPortal) {
-                if (nextDischarging == null) {
-                    val raw = store.readSecureInt(SLEEP_TIMEOUT_DISCHARGING)
-                    if (raw == null || raw < PORTAL_NEVER_SLEEP) {
-                        Log.w(TAG, "cannot read Portal $SLEEP_TIMEOUT_DISCHARGING baseline ($raw) — refusing override")
-                        return PortalStandbyOutcome.FAILED
-                    }
-                    nextDischarging = raw
-                }
-                if (nextBatteryOpt == null) {
-                    val raw = store.readSecureInt(PORTAL_BATTERY_OPTIMIZATION_ENABLED)
-                    if (raw == null || raw < 0) {
-                        Log.w(TAG, "cannot read Portal $PORTAL_BATTERY_OPTIMIZATION_ENABLED baseline ($raw) — refusing override")
-                        return PortalStandbyOutcome.FAILED
-                    }
-                    nextBatteryOpt = raw
-                }
-            }
-            val changed = nextCharging != saved.savedSleepTimeoutCharging ||
-                nextDischarging != saved.savedSleepTimeoutDischarging ||
-                nextBatteryOpt != saved.savedBatteryOptimization ||
-                nextEffective != saved.savedSleepTimeoutEffective
-            if (changed && !saved.commitBaselines(nextCharging, nextDischarging, nextBatteryOpt, nextEffective)) {
-                Log.w(TAG, "could not durably commit Portal standby timeout baselines — refusing to override Secure keys")
-                return PortalStandbyOutcome.FAILED
-            }
-        }
-
+        if (!complete(saved)) return PortalStandbyOutcome.FAILED
         val chargingOk = store.writeSecureInt(SLEEP_TIMEOUT_CHARGING, PORTAL_NEVER_SLEEP)
         val batteryOk = if (store.isBatteryPortal) {
             val dischargingOk = store.writeSecureInt(SLEEP_TIMEOUT_DISCHARGING, PORTAL_NEVER_SLEEP)

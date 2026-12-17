@@ -309,9 +309,12 @@ class BrightnessController internal constructor(
         val displaced = ConfigDisplacedScreenTimeout(config)
         val heldBefore = displaced.displacedMs > 0
         val savedPortal = portalSavedState ?: ConfigPortalSleepTimeoutSavedState(config)
-        val preAmbientEffective = if (on && captureBaseline) portalSleepTimeout?.readEffectiveTimeout() else null
-        val ambientResult = screenTimeout.apply(on, config.savedScreenOffTimeout, displaced, captureBaseline = captureBaseline) {
-            config.savedScreenOffTimeout = it
+        val ambientResult = if (on && portalSleepTimeout?.prepare(savedPortal) == false) {
+            ScreenTimeoutApplyResult(true, NEVER_SCREEN_TIMEOUT_MS, screenOffTimeoutMs(), writeAccepted = false)
+        } else {
+            screenTimeout.apply(on, config.savedScreenOffTimeout, displaced, captureBaseline = captureBaseline) {
+                config.savedScreenOffTimeout = it
+            }
         }
         // Only mutate Portal's Secure standby keys when the ambient write itself was accepted and
         // matches the target; on a held-screen OFF, defer Secure release until wake performs the
@@ -320,12 +323,7 @@ class BrightnessController internal constructor(
             portalSleepTimeout == null -> PortalStandbyOutcome.APPLIED
             !on && heldBefore && ambientResult.ambientEffective && ambientResult.writeAccepted ->
                 portalSleepTimeout.deferReleaseUntilWake(savedPortal)
-            ambientResult.ambientEffective && ambientResult.writeAccepted -> portalSleepTimeout.applyStandby(
-                on,
-                savedPortal,
-                captureBaseline = captureBaseline,
-                effectiveBaselineSource = { preAmbientEffective },
-            )
+            ambientResult.ambientEffective && ambientResult.writeAccepted -> portalSleepTimeout.applyStandby(on, savedPortal)
             on && savedPortal.standbyMode == PortalStandbyMode.PREVENT_IDLE_DIM -> PortalStandbyOutcome.APPLIED
             !on && !savedPortal.standbyApplied && !savedPortal.hasSavedBaselines -> PortalStandbyOutcome.APPLIED
             else -> PortalStandbyOutcome.FAILED
@@ -391,12 +389,12 @@ class BrightnessController internal constructor(
                     }
                     return@synchronized null
                 }
-                portal.applyStandby(keepAwake = false, saved = savedPortal, captureBaseline = false)
+                portal.applyStandby(keepAwake = false, saved = savedPortal)
                 return@synchronized null
             }
             if (!displacedPending &&
                 savedPortal.standbyMode == PortalStandbyMode.EXPLICIT_TIMEOUT &&
-                portal.claimVendorDreamResetRecovery(screenOffTimeoutMs())
+                portal.claimVendorDreamResetRecovery(savedPortal, screenOffTimeoutMs())
             ) {
                 Log.i(TAG, "Portal vendor-dream timeout reset detected at start (explicit timeout mode) — recovering once")
                 recoverExplicitTimeoutLocked(savedPortal)
@@ -405,7 +403,7 @@ class BrightnessController internal constructor(
         }
         if (!config.preventIdleDimApplied) return@synchronized applyPreventIdleDimLocked(true, config, captureBaseline = true)
         if (portal == null) return@synchronized null
-        if (!displacedPending && portal.claimVendorDreamResetRecovery(screenOffTimeoutMs())) {
+        if (!displacedPending && portal.claimVendorDreamResetRecovery(savedPortal, screenOffTimeoutMs())) {
             Log.i(TAG, "Portal vendor-dream timeout reset detected at start — re-applying prevent_idle_dim once")
             return@synchronized applyPreventIdleDimLocked(true, config, captureBaseline = false)
         }
@@ -430,7 +428,7 @@ class BrightnessController internal constructor(
         val activePreventIdleDim = config.preventIdleDim
         val activeExplicitTimeout = !activePreventIdleDim && savedPortal.standbyMode == PortalStandbyMode.EXPLICIT_TIMEOUT
         if (!activePreventIdleDim && !activeExplicitTimeout) return@synchronized false
-        if (!portal.claimVendorDreamResetRecovery(screenOffTimeoutMs())) return@synchronized false
+        if (!portal.claimVendorDreamResetRecovery(savedPortal, screenOffTimeoutMs())) return@synchronized false
         if (activePreventIdleDim) {
             Log.i(TAG, "Portal vendor-dream timeout reset detected — re-applying prevent_idle_dim once")
             applyPreventIdleDimLocked(true, config, captureBaseline = false)
@@ -449,7 +447,6 @@ class BrightnessController internal constructor(
             portal.applyAlongsideExplicitTimeout(
                 explicitAmbientMs = targetAmbient,
                 saved = savedPortal,
-                captureBaseline = false,
             )
         }
     }
@@ -472,20 +469,11 @@ class BrightnessController internal constructor(
 
     fun setScreenOffTimeout(ms: Int, held: DisplacedScreenTimeout?): Boolean = synchronized(timeoutCustodyLock) {
         runCatching {
-            val preAmbientEffective = portalSleepTimeout?.readEffectiveTimeout()
-            val written = screenTimeout.set(ms, held)
-            if (!written) return@runCatching false
             val portal = portalSleepTimeout
             val savedPortal = portalSavedState
-            if (portal != null && savedPortal != null) {
-                portal.applyAlongsideExplicitTimeout(
-                    ms,
-                    savedPortal,
-                    effectiveBaselineSource = { preAmbientEffective },
-                ) != PortalStandbyOutcome.FAILED
-            } else {
-                true
-            }
+            if (portal == null || savedPortal == null) return@runCatching screenTimeout.set(ms, held)
+            portal.prepare(savedPortal) && screenTimeout.set(ms, held) &&
+                portal.applyAlongsideExplicitTimeout(ms, savedPortal) != PortalStandbyOutcome.FAILED
         }.getOrDefault(false)
     }
 

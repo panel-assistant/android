@@ -153,6 +153,37 @@ class RestorePlanMaintenanceBackupTest {
         legacyValues.keys.forEach { assertFalse("$it is dropped on migration", decision.accepted.containsKey(it)) }
     }
 
+    @Test fun `Keep ADB off skips only the conflicting USB choice on a capable Portal`() {
+        val portal = Capabilities(canPersistUsbAdb = true)
+        fun restore(usb: String, keepOff: Boolean): RestoreConfigPlan {
+            val decision = plan(maintenanceBackup(usb))
+            return RestoreConfigPlan(decision.accepted, emptyList(), decision.errors)
+                .withAvailableLiveSettings(portal, keepOff)
+        }
+        val filtered = restore("true", keepOff = true)
+        assertTrue(filtered.errors.isEmpty())
+        assertEquals("alpha", filtered.values["panel_id"])
+        assertFalse("usb_adb_persist" in filtered.values)
+        assertTrue("usb_adb_persist" in filtered.skipped)
+        assertTrue(filtered.warnings.any { it.startsWith("usb_adb_persist:") && "Keep ADB off" in it })
+        assertEquals("false", restore("false", keepOff = true).values["usb_adb_persist"])
+        assertEquals("true", restore("true", keepOff = false).values["usb_adb_persist"])
+    }
+
+    @Test fun `a restored Keep ADB off choice conflicts only if the panel can apply it`() {
+        val decision = plan(maintenanceBackup("true") + ("adb_keep_off" to "true"))
+        val archive = RestoreConfigPlan(decision.accepted, emptyList(), decision.errors)
+        val capable = Capabilities(networkAdb = true, canPersistUsbAdb = true)
+        val locked = archive.withAvailableLiveSettings(capable)
+        assertEquals("true", locked.values["adb_keep_off"])
+        assertFalse("usb_adb_persist" in locked.values)
+        assertTrue(locked.warnings.any { it.startsWith("usb_adb_persist:") && "Keep ADB off" in it })
+
+        val usbOnly = archive.withAvailableLiveSettings(Capabilities(canPersistUsbAdb = true))
+        assertTrue("adb_keep_off" in usbOnly.skipped)
+        assertEquals("true", usbOnly.values["usb_adb_persist"])
+    }
+
     @Test fun `a 1_0_10 backup from any other panel restores and its Keep USB ADB off is not skipped`() {
         val decision = plan(maintenanceBackup(usbAdbPersist = "false"))
 

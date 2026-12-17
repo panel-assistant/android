@@ -65,6 +65,10 @@ internal fun RestoreConfigPlan.withAvailableLiveSettings(
             skippedReasons["adb_keep_off"] = "adb_keep_off: skipped to preserve Keep ADB off"
         }
     }
+    val restoringKeepOff = values["adb_keep_off"] == "true" && "adb_keep_off" !in skippedReasons
+    if (values["usb_adb_persist"] == "true" && (keepAdbOff || restoringKeepOff)) {
+        skippedReasons["usb_adb_persist"] = "usb_adb_persist: skipped because Keep ADB off is enabled"
+    }
     if (skippedReasons.isEmpty()) return this
     return copy(
         values = values - skippedReasons.keys,

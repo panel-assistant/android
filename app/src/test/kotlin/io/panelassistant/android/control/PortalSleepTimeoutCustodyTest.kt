@@ -648,6 +648,7 @@ internal class PortalSleepTimeoutCustodyTest : PanelRuntimeRig() {
 
     @Test fun `missing WRITE_SECURE_SETTINGS leaves screen_off_timeout working and retries standby later`() {
         val rig = Rig(canWriteSecure = false)
+        rig.store.secure[PortalSleepTimeoutCustody.SLEEP_TIMEOUT] = 1_800_000
 
         val result = rig.brightness.applyPreventIdleDim(true, rig.config)
 
@@ -665,6 +666,39 @@ internal class PortalSleepTimeoutCustodyTest : PanelRuntimeRig() {
         assertEquals(-1, rig.store.secure[PortalSleepTimeoutCustody.SLEEP_TIMEOUT_CHARGING])
         assertEquals(-1, rig.store.secure[PortalSleepTimeoutCustody.SLEEP_TIMEOUT])
         assertTrue(rig.config.portalSleepTimeoutApplied)
+        assertTrue(rig.brightness.applyPreventIdleDim(false, rig.config).effective)
+        assertEquals(1_800_000, rig.store.secure[PortalSleepTimeoutCustody.SLEEP_TIMEOUT])
+    }
+
+    @Test fun `a failed baseline commit cannot let ambient recomputation erase the owner timeout`() {
+        for (explicit in listOf(false, true)) {
+            val rig = Rig()
+            rig.store.secure[PortalSleepTimeoutCustody.SLEEP_TIMEOUT] = 1_800_000
+            rig.prefs.failNextPortalBaselineCommit = true
+            fun applyTimeout() = if (explicit) rig.brightness.setScreenOffTimeout(600_000, null)
+                else rig.brightness.applyPreventIdleDim(true, rig.config).effective
+
+            assertFalse(applyTimeout())
+            assertTrue(rig.writeLog.isEmpty())
+            assertEquals(1_800_000, rig.store.secure[PortalSleepTimeoutCustody.SLEEP_TIMEOUT])
+            assertTrue(applyTimeout())
+            assertTrue(rig.brightness.applyPreventIdleDim(false, rig.config).effective)
+            assertEquals(1_800_000, rig.store.secure[PortalSleepTimeoutCustody.SLEEP_TIMEOUT])
+        }
+    }
+
+    @Test fun `first upgrade with vendor dream values takes custody before any recovery`() {
+        val rig = Rig(screensaver = "com.facebook.alohaapps.launcher/.HomeDreamService")
+        rig.config.preventIdleDimApplied = true
+        rig.store.secure[PortalSleepTimeoutCustody.SLEEP_TIMEOUT_CHARGING] = 900_000
+        assertFalse(rig.brightness.recoverPortalVendorDreamResetIfNeeded(rig.config) { false })
+        assertTrue(rig.writeLog.isEmpty())
+        rig.brightness.applyPreventIdleDimAtStart(rig.config)
+        assertEquals(300_000, rig.systemTimeoutMs)
+        assertEquals(-1, rig.store.secure[PortalSleepTimeoutCustody.SLEEP_TIMEOUT_CHARGING])
+        assertTrue(rig.brightness.applyPreventIdleDim(false, rig.config).effective)
+        assertEquals(900_000, rig.store.secure[PortalSleepTimeoutCustody.SLEEP_TIMEOUT_CHARGING])
+        assertEquals(1_200_000, rig.store.secure[PortalSleepTimeoutCustody.SLEEP_TIMEOUT])
     }
 
     @Test fun `upgrade from prior release settles standby keys once without overwriting owner timeout`() {
