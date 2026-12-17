@@ -1,0 +1,76 @@
+name: Release Gradle home
+description: >-
+  The one Gradle cache of the release and CodeQL builds. CI's "Release Gradle cache" job saves
+  it on main only after the release and analysis tasks built with it, so an exact entry is complete and
+  readers build offline. Without one, a reader restores the newest older entry and resolves the rest online.
+
+inputs:
+  mode:
+    description: "read (restore, offline on an exact entry), lookup (is there an exact entry?) or save"
+    required: false
+    default: read
+  key:
+    description: With mode save, the key a lookup step of the same job returned (computed before the build ran)
+    required: false
+    default: ''
+
+outputs:
+  key:
+    description: The entry key for these build files
+    value: ${{ steps.restore.outputs.cache-primary-key }}
+  cache-hit:
+    description: "'true' when an entry for these exact build files exists"
+    value: ${{ steps.restore.outputs.cache-hit }}
+
+runs:
+  using: composite
+  steps:
+    # Maven Central answers bursts from shared runner addresses with HTTP 429. Gradle tries such a request
+    # three times over 3 s, then disables the repository for the rest of the build; on 2026-12-16 the
+    # throttling had cleared when the same jobs were rerun two minutes later. Six tries from 4 s wait 124 s.
+    - name: Retry rate-limited dependency requests
+      if: inputs.mode != 'save'
+      shell: bash
+      run: |
+        home="${GRADLE_USER_HOME:-$HOME/.gradle}"
+        mkdir -p "$home"
+        printf '%s\n' \
+          systemProp.org.gradle.internal.repository.max.tentatives=6 \
+          systemProp.org.gradle.internal.repository.initial.backoff=4000 >> "$home/gradle.properties"
+
+    # All of caches, not only modules-2: with modules-2 alone an offline release build failed dependency
+    # verification of aapt2's pom although its signature file was cached; the whole directory passed.
+    - name: Restore the release Gradle home
+      id: restore
+      if: inputs.mode != 'save'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.gradle/caches
+          ~/.gradle/wrapper/dists
+        key: release-gradle-home-v1-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts', 'gradle.properties', 'gradle/libs.versions.toml', 'gradle/verification-metadata.xml', 'gradle/wrapper/gradle-wrapper.properties') }}
+        restore-keys: ${{ inputs.mode == 'read' && format('release-gradle-home-v1-{0}-', runner.os) || '' }}
+        lookup-only: ${{ inputs.mode == 'lookup' }}
+
+    - name: Choose offline or online dependency resolution
+      if: inputs.mode == 'read'
+      shell: bash
+      env:
+        EXACT: ${{ steps.restore.outputs.cache-hit }}
+        RESTORED: ${{ steps.restore.outputs.cache-matched-key }}
+      run: |
+        if [ "$EXACT" = true ]; then
+          echo "GRADLE_OFFLINE=true" >> "$GITHUB_ENV"
+          echo "::notice::Exact release Gradle home $RESTORED restored: Gradle runs with --offline and sends no dependency request."
+        else
+          echo "::notice::No release Gradle home for these build files yet (restored: ${RESTORED:-nothing}); Gradle resolves the rest online."
+        fi
+
+    - name: Save the release Gradle home
+      if: inputs.mode == 'save'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.gradle/caches
+          ~/.gradle/wrapper/dists
+        key: ${{ inputs.key }}

@@ -70,11 +70,18 @@ jobs:
         if: matrix.language == 'java-kotlin'
         run: .github/scripts/install-android-sdk.sh "platforms;android-37.0" "build-tools;36.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
 
+      # The same Gradle home as the release builds, which CI's "Release Gradle cache" job also fills with this
+      # build's dependencies: with an exact entry Gradle runs offline and sends Maven Central no request.
       - name: Set up Gradle
         if: matrix.language == 'java-kotlin'
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
-          cache-provider: enhanced
+          cache-provider: basic
+          cache-disabled: true
+
+      - name: Restore the release Gradle home
+        if: matrix.language == 'java-kotlin'
+        uses: ./.github/actions/release-gradle-home
 
       - name: Initialize CodeQL
         uses: github/codeql-action/init@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
@@ -88,7 +95,7 @@ jobs:
         # The bundled root helper and CDP relay are C, analysed by the c-cpp job; building them here only adds
         # traced compiler time to the Kotlin extraction.
         run: >-
-          ./gradlew :app:compileDebugKotlin :app:compileDebugJavaWithJavac --no-build-cache --stacktrace
+          ./gradlew ${GRADLE_OFFLINE:+--offline} :app:compileDebugKotlin :app:compileDebugJavaWithJavac --no-build-cache --stacktrace
           -x :app:verifyBundledRootHelperBuildIdentity -x :app:compileCdpRelay
 
       - name: Build helper sources for analysis
