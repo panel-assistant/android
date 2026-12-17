@@ -1098,7 +1098,14 @@ class ScreenController(
                 // Known dark, or unanswered and unknown: a vendor still enforcing its off may hold the
                 // node at zero. Keep a consuming touch that retries this wake, so a person is
                 // never left with a dark panel and no way back.
-                val finalLit = readNode()?.let { it > 0 }
+                val finalNode = readNode()
+                var finalLit = finalNode?.let { it > 0 }
+                if (explicitLevel != null && finalNode != null && !vendorLevelMatches(finalNode, settledLevel)) {
+                    if (!confirmVendorExplicitLevel(settledLevel, finalNode, canRelight = answered && !admissionClosed.get(), priorCommanded = priorCommanded)) {
+                        return false
+                    }
+                    finalLit = true
+                }
                 val woke = completeWake(if (relit) "screen -> on (vendor rpc)" else "screen -> on (brightness; the vendor screen RPC did not relight it)")
                 if (!woke && explicitLevel != null) {
                     val rollback = (readNode() ?: lastReadable)?.takeIf { it > 0 } ?: priorCommanded
