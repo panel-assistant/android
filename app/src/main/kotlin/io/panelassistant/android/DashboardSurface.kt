@@ -38,6 +38,11 @@ internal interface DashboardSurface {
 
     fun setInitialScale(scaleInPercent: Int)
 
+    /** Stop rendering while the screen is dark; [onResume] starts it again. */
+    fun onPause()
+
+    fun onResume()
+
     fun pauseTimers()
 
     fun resumeTimers()

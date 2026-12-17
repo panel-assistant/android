@@ -4,7 +4,6 @@ import android.content.ComponentCallbacks2
 import android.os.Handler
 import android.os.SystemClock
 import android.util.Log
-import android.webkit.WebView
 import io.panelassistant.android.DashboardActivity.Companion.TAG
 import io.panelassistant.android.control.BuiltinDashboard
 
@@ -28,12 +27,12 @@ internal class DashboardRendererPacer(private val main: Handler, private val hos
         /** Whether this activity still holds the renderer. */
         val owned: Boolean
         val phase: RendererPhase
-        val web: WebView?
+        val web: DashboardSurface?
 
         /** The bare on-panel sign-in WebView is showing: no dashboard load, nothing to shed. */
         val signInShown: Boolean
         val rendererGeneration: Long
-        fun rendererCurrent(generation: Long, view: WebView): Boolean
+        fun rendererCurrent(generation: Long, view: DashboardSurface): Boolean
 
         /** A load is starting in the current WebView: the phase and what the page will carry. */
         fun loadStarting()
@@ -186,14 +185,14 @@ internal class DashboardRendererPacer(private val main: Handler, private val hos
      * real wake, sample only visible playing/autoplay media and allow one full-page recovery if none of
      * it advances. Every callback is owned by both the renderer generation and the wake cycle. */
     private fun armWakeMediaRecovery(
-        w: WebView,
+        w: DashboardSurface,
         generation: Long,
         ticket: WakeMediaRecoveryTicket = wakeMediaRecovery.begin(generation),
     ) {
         main.postDelayed({
             if (!wakeMediaCurrent(ticket, w)) return@postDelayed
-            w.evaluateJavascript(WakeMediaRecoveryScript.arm(ticket.cycle)) { result ->
-                if (!wakeMediaCurrent(ticket, w)) return@evaluateJavascript
+            w.evaluate(WakeMediaRecoveryScript.arm(ticket.cycle)) { result ->
+                if (!wakeMediaCurrent(ticket, w)) return@evaluate
                 when (wakeMediaRecovery.onArmResult(ticket, javascriptIntResult(result) ?: -1)) {
                     WakeMediaRecoveryAction.INSPECT ->
                         main.postDelayed({ inspectWakeMedia(ticket, w) }, WAKE_MEDIA_SAMPLE_MS)
@@ -203,10 +202,10 @@ internal class DashboardRendererPacer(private val main: Handler, private val hos
         }, WAKE_MEDIA_SETTLE_MS)
     }
 
-    private fun inspectWakeMedia(ticket: WakeMediaRecoveryTicket, w: WebView) {
+    private fun inspectWakeMedia(ticket: WakeMediaRecoveryTicket, w: DashboardSurface) {
         if (!wakeMediaCurrent(ticket, w)) return
-        w.evaluateJavascript(WakeMediaRecoveryScript.inspect(ticket.cycle)) { result ->
-            if (!wakeMediaCurrent(ticket, w)) return@evaluateJavascript
+        w.evaluate(WakeMediaRecoveryScript.inspect(ticket.cycle)) { result ->
+            if (!wakeMediaCurrent(ticket, w)) return@evaluate
             if (wakeMediaRecovery.onInspectResult(ticket, javascriptIntResult(result) == 1) == WakeMediaRecoveryAction.RELOAD) {
                 Log.w(TAG, "visible dashboard media did not resume after screen wake — reloading once")
                 BuiltinDashboard.recordRendererReload(SystemClock.elapsedRealtime())
@@ -215,7 +214,7 @@ internal class DashboardRendererPacer(private val main: Handler, private val hos
         }
     }
 
-    private fun wakeMediaCurrent(ticket: WakeMediaRecoveryTicket, w: WebView): Boolean =
+    private fun wakeMediaCurrent(ticket: WakeMediaRecoveryTicket, w: DashboardSurface): Boolean =
         screenAwake && wakeMediaRecovery.owns(ticket) && host.rendererCurrent(ticket.rendererGeneration, w)
 
     /** A reload is worthwhile now if memory pressure asked for one, or it's been a long time since the
@@ -313,7 +312,7 @@ internal class DashboardRendererPacer(private val main: Handler, private val hos
 
     /** `resumeTimers()` is process-wide, so only the renderer's owner unfreezes: a superseded instance must
      *  never wake its replacement's dark page. */
-    fun resumeTimersIfOwner(view: WebView?) {
+    fun resumeTimersIfOwner(view: DashboardSurface?) {
         if (host.destroyed || !host.owned) return
         view?.resumeTimers()
     }

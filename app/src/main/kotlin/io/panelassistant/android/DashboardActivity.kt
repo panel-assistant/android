@@ -1069,10 +1069,10 @@ class DashboardActivity private constructor(
         override val destroyed get() = this@DashboardActivity.destroyed
         override val owned get() = BuiltinDashboard.ownsActivity(activityOwner)
         override val phase get() = this@DashboardActivity.phase
-        override val web get() = this@DashboardActivity.systemWeb
+        override val web get() = this@DashboardActivity.web
         override val signInShown get() = signInShownForUrl != null
         override val rendererGeneration get() = this@DashboardActivity.rendererGeneration
-        override fun rendererCurrent(generation: Long, view: WebView): Boolean = this@DashboardActivity.rendererCurrent(generation, view)
+        override fun rendererCurrent(generation: Long, view: DashboardSurface): Boolean = this@DashboardActivity.rendererCurrent(generation, view)
         override fun loadStarting() {
             on(RendererEvent.LOAD_STARTED)
             embodiment.loadStarted(rendererValues { it == RendererApply.RELOAD })
