@@ -162,7 +162,7 @@ internal class DashboardEntityGate(
     holdPainter: EntityHoldPainter? = null,
     /** Whether this panel's web viewer runs document-start scripts; JVM tests choose. */
     private val documentStartSupported: () -> Boolean = {
-        webViewFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)
+        webViewFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT, DashboardEngine.features)
     },
     /** Opens the panel's own settings at a path; JVM tests record the path instead. */
     private val openSettings: (String) -> Unit = { path ->

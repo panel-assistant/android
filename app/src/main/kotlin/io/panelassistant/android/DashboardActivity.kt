@@ -1798,7 +1798,7 @@ class DashboardActivity private constructor(
             return
         }
         val owner = DashboardV2CompatibilityOwner(url, config.haAuthSnapshot().stableOwner(), config.haRouteEpoch())
-        if (secureBridgeAdmission() == AdmissionOutcome.BRIDGE_UNAVAILABLE) {
+        if (secureBridgeAdmission(DashboardEngine.features) == AdmissionOutcome.BRIDGE_UNAVAILABLE) {
             statusScreens.showBlockedAdmissionScreen(
                 getString(R.string.web_viewer_too_old_title),
                 getString(R.string.web_viewer_too_old_detail),
@@ -2425,7 +2425,7 @@ class DashboardActivity private constructor(
         // The spinner is cleared when the page finishes (or errors) — see the WebViewClient.
         // The pull is the `edge_top` gesture: Reload by default, as before; another binding runs that action.
         val refresh = EdgePullRefreshLayout(this) { gestureAction(PanelGestures.EDGE_TOP) }.apply {
-            addView(w, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            addView(w.view, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             setOnRefreshListener(::onTopPull)
         }
         swipe = refresh
@@ -2454,7 +2454,7 @@ class DashboardActivity private constructor(
         // up looking calm.
         lifecycleBar = HaLifecycleBar.attach(this, container, ::ownAdmission) { visible ->
             if (rendererCurrent(generation, w)) {
-                w.evaluateJavascript(InjectionScript.lifecycleNoticeJs(visible), null)
+                w.evaluate(InjectionScript.lifecycleNoticeJs(visible), null)
             }
         }
         networkChip = HaNetworkChip.attach(this, container)
@@ -2485,64 +2485,98 @@ class DashboardActivity private constructor(
     private fun createWebView(
         config: Config,
         generation: Long,
-    ): SystemDashboardSurface = createDashboardWebView(this, config, activityOwner, {
-        dashboardThemeSignature = it
-        dashboardThemePolicy = config.dashboardTheme
-        dashboardNotificationsEnabled = config.notificationsEnabled
-        dashboardNativeAssist = io.panelassistant.android.assist.DashboardAssist.offered()
-    }, entityGate, bridge, onPageMedia = { pageMediaInstalled = it }).apply {
-        webChromeClient = dashboardChromeClient(generation)
-        webViewClient = object : WebViewClient() {
-            // A dead renderer process must not take the app down with it: rebuild the WebView in place
-            // (else Android kills the whole process + the panel's HTTP service), but within a budget
-            // so a reliably-crashing page falls back to the admin launcher instead of spinning.
-            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-                surfaceGone(view as DashboardSurface, generation, detail.didCrash()) {
-                    // Clear a potentially corrupted Chromium cache before rebuilding (best-effort).
-                    runCatching { view.clearCache(true) }
-                    try {
-                        (view.parent as? android.view.ViewGroup)?.removeView(view)
-                    } finally {
-                        view.destroy()
+    ): DashboardSurface {
+        val onThemeSignature: (String) -> Unit = {
+            dashboardThemeSignature = it
+            dashboardThemePolicy = config.dashboardTheme
+            dashboardNotificationsEnabled = config.notificationsEnabled
+            dashboardNativeAssist = io.panelassistant.android.assist.DashboardAssist.offered()
+        }
+        DashboardEngine.bundled?.let { return createBundledSurface(it, config, generation, onThemeSignature) }
+        return createDashboardWebView(this, config, activityOwner, onThemeSignature, entityGate, bridge, onPageMedia = {
+            pageMediaInstalled = it
+        }).apply {
+            webChromeClient = dashboardChromeClient(generation)
+            webViewClient = object : WebViewClient() {
+                // A dead renderer process must not take the app down with it: rebuild the WebView in place
+                // (else Android kills the whole process + the panel's HTTP service), but within a budget
+                // so a reliably-crashing page falls back to the admin launcher instead of spinning.
+                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                    surfaceGone(view as DashboardSurface, generation, detail.didCrash()) {
+                        // Clear a potentially corrupted Chromium cache before rebuilding (best-effort).
+                        runCatching { view.clearCache(true) }
+                        try {
+                            (view.parent as? android.view.ViewGroup)?.removeView(view)
+                        } finally {
+                            view.destroy()
+                        }
                     }
+                    return true
                 }
-                return true
+
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+                    !surfaceLoadAllowed(view as DashboardSurface, config, generation, request.url.toString(), request.isForMainFrame)
+
+                override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) =
+                    surfacePageStarted(view as DashboardSurface, config, generation, url)
+
+                override fun onPageCommitVisible(view: WebView, url: String) =
+                    surfacePageShown(view as DashboardSurface, config, generation, url)
+
+                override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) =
+                    surfaceHistoryChanged(view as DashboardSurface, generation, url)
+
+                override fun onPageFinished(view: WebView, url: String) =
+                    surfacePageFinished(view as DashboardSurface, generation)
+
+                override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                    if (request.isForMainFrame) surfaceLoadFailed(view as DashboardSurface, generation, "${error.description}")
+                }
+
+                // HTTP errors are consulted ONLY for the main frame: a sub-resource 401/404 (a HACS module,
+                // a picture card) is that card's problem, not the page's — reacting to it (HACA's early
+                // mistake) turns one broken card into a broken dashboard.
+                override fun onReceivedHttpError(
+                    view: WebView,
+                    request: WebResourceRequest,
+                    errorResponse: android.webkit.WebResourceResponse,
+                ) {
+                    if (request.isForMainFrame) surfaceHttpError(view as DashboardSurface, generation, errorResponse.statusCode)
+                }
             }
+        }
+    }
 
-            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-                !surfaceLoadAllowed(view as DashboardSurface, config, generation, request.url.toString(), request.isForMainFrame)
-
-            override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) =
-                surfacePageStarted(view as DashboardSurface, config, generation, url)
-
-            override fun onPageCommitVisible(view: WebView, url: String) =
-                surfacePageShown(view as DashboardSurface, config, generation, url)
-
-            override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) =
-                surfaceHistoryChanged(view as DashboardSurface, generation, url)
-
-            override fun onPageFinished(view: WebView, url: String) =
-                surfacePageFinished(view as DashboardSurface, generation)
-
-            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                if (request.isForMainFrame) surfaceLoadFailed(view as DashboardSurface, generation, "${error.description}")
-            }
-
-            // HTTP errors are consulted ONLY for the main frame: a sub-resource 401/404 (a HACS module,
-            // a picture card) is that card's problem, not the page's — reacting to it (HACA's early
-            // mistake) turns one broken card into a broken dashboard.
-            override fun onReceivedHttpError(
-                view: WebView,
-                request: WebResourceRequest,
-                errorResponse: android.webkit.WebResourceResponse,
-            ) {
-                if (request.isForMainFrame) surfaceHttpError(view as DashboardSurface, generation, errorResponse.statusCode)
-            }
+    /** A surface drawn by this build's bundled engine, with the same document-start set as the WebView's. */
+    private fun createBundledSurface(
+        engine: BundledDashboardEngine,
+        config: Config,
+        generation: Long,
+        onThemeSignature: (String) -> Unit,
+    ): DashboardSurface = engine.createSurface(this, surfaceEvents(config, generation)).apply {
+        installDashboardDocument(this@DashboardActivity, config, activityOwner, onThemeSignature, entityGate, bridge) {
+            pageMediaInstalled = it
         }
     }
 
     // What a dashboard surface reports, whichever engine draws it. Each takes the surface the engine named
     // and the generation it was built for, and ignores a surface that is no longer the current one.
+
+    private fun surfaceEvents(config: Config, generation: Long) = object : DashboardSurfaceEvents {
+        override fun gone(surface: DashboardSurface, crashed: Boolean, release: () -> Unit) =
+            surfaceGone(surface, generation, crashed, release)
+        override fun loadAllowed(surface: DashboardSurface, url: String, mainFrame: Boolean) =
+            surfaceLoadAllowed(surface, config, generation, url, mainFrame)
+        override fun pageStarted(surface: DashboardSurface, url: String) = surfacePageStarted(surface, config, generation, url)
+        override fun pageShown(surface: DashboardSurface, url: String) = surfacePageShown(surface, config, generation, url)
+        override fun historyChanged(surface: DashboardSurface, url: String) = surfaceHistoryChanged(surface, generation, url)
+        override fun pageFinished(surface: DashboardSurface) = surfacePageFinished(surface, generation)
+        override fun loadFailed(surface: DashboardSurface, description: String) = surfaceLoadFailed(surface, generation, description)
+        override fun alert(surface: DashboardSurface, message: String, done: () -> Unit) =
+            surfaceAlert(surface, generation, message, done)
+        override fun confirm(surface: DashboardSurface, message: String, answer: (Boolean) -> Unit) =
+            surfaceConfirm(surface, generation, message, answer)
+    }
 
     /** The surface's renderer died. [release] frees the dead surface's engine resources; the bridge's
      *  registrations are retired first, because retiring them still calls the engine. */
@@ -2672,6 +2706,28 @@ class DashboardActivity private constructor(
         applyZoom()
     }
 
+    /** The page's `confirm()`. Showing a dialog on a finishing/destroyed activity throws BadTokenException and
+     *  takes the whole process down; if it can't show, the call is refused so the frontend isn't left hung. */
+    private fun surfaceConfirm(surface: DashboardSurface, generation: Long, message: String, answer: (Boolean) -> Unit) {
+        if (!rendererCurrent(generation, surface) || isFinishing || isDestroyed) { answer(false); return }
+        AlertDialog.Builder(this)
+            .setMessage(message)
+            .setPositiveButton(android.R.string.ok) { _, _ -> answer(true) }
+            .setNegativeButton(android.R.string.cancel) { _, _ -> answer(false) }
+            .setOnCancelListener { answer(false) }
+            .show()
+    }
+
+    /** The page's `alert()`, ended however the dialog closes. */
+    private fun surfaceAlert(surface: DashboardSurface, generation: Long, message: String, done: () -> Unit) {
+        if (!rendererCurrent(generation, surface) || isFinishing || isDestroyed) { done(); return }
+        AlertDialog.Builder(this)
+            .setMessage(message)
+            .setPositiveButton(android.R.string.ok) { _, _ -> done() }
+            .setOnCancelListener { done() }
+            .show()
+    }
+
     /** The main-frame load failed: replace the engine's own error page with the reconnecting screen, and
      *  the handshake watchdog retries it. Engines deliver this on the UI thread. */
     private fun surfaceLoadFailed(surface: DashboardSurface, generation: Long, description: String) {
@@ -2705,25 +2761,12 @@ class DashboardActivity private constructor(
         }
 
         override fun onJsConfirm(view: WebView, url: String, message: String, result: JsResult): Boolean {
-            // Showing a dialog on a finishing/destroyed activity throws BadTokenException and takes the
-            // whole process down. If we can't show it, cancel the JS call so the frontend isn't left hung.
-            if (!rendererCurrent(generation, view) || isFinishing || isDestroyed) { result.cancel(); return true }
-            AlertDialog.Builder(this@DashboardActivity)
-                .setMessage(message)
-                .setPositiveButton(android.R.string.ok) { _, _ -> result.confirm() }
-                .setNegativeButton(android.R.string.cancel) { _, _ -> result.cancel() }
-                .setOnCancelListener { result.cancel() }
-                .show()
+            surfaceConfirm(view as DashboardSurface, generation, message) { if (it) result.confirm() else result.cancel() }
             return true
         }
 
         override fun onJsAlert(view: WebView, url: String, message: String, result: JsResult): Boolean {
-            if (!rendererCurrent(generation, view) || isFinishing || isDestroyed) { result.confirm(); return true }
-            AlertDialog.Builder(this@DashboardActivity)
-                .setMessage(message)
-                .setPositiveButton(android.R.string.ok) { _, _ -> result.confirm() }
-                .setOnCancelListener { result.confirm() }
-                .show()
+            surfaceAlert(view as DashboardSurface, generation, message) { result.confirm() }
             return true
         }
 

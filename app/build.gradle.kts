@@ -202,10 +202,13 @@ android {
         getByName("main").assets.setSrcDirs(emptyList<String>())
         getByName("release").assets.srcDir("src/main/assets")
         getByName("debug").assets.srcDir(debugAssetsDirectory.get().asFile)
+        // Exactly one of these declares bundledDashboardEngine: GeckoView's, or the mainline's none.
         if (geckoRenderer) {
             getByName("main").kotlin.srcDir("src/gecko/kotlin")
             getByName("debug").assets.srcDir("src/gecko/assets")
             getByName("release").assets.srcDir("src/gecko/assets")
+        } else {
+            getByName("main").kotlin.srcDir("src/system/kotlin")
         }
     }
 

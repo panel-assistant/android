@@ -58,7 +58,7 @@ private class ViewListenerRegistration(val view: DashboardSurface, val origins: 
 
 /** Android registration boundary, shared by initial creation and prospective navigation. */
 internal open class ObserverWebView {
-    open fun supported(feature: String) = webViewFeatureSupported(feature)
+    open fun supported(feature: String) = webViewFeatureSupported(feature, DashboardEngine.features)
     open fun source(view: DashboardSurface, asset: String): String =
         view.view.resources.assets.open(asset).bufferedReader().use { it.readText() }
     open fun script(view: DashboardSurface, source: String, origins: Set<String>): SurfaceScript =
@@ -323,7 +323,7 @@ internal class DashboardFrontendBridge(
         if (v2ListenerView === view) return
         check(!registration.v2Attempted) { "V2 listener registration already attempted" }
         registration.v2Attempted = true
-        check(webViewFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER))
+        check(view.supports(WebViewFeature.WEB_MESSAGE_LISTENER))
         val allowedOrigins = registration.origins
         view.removeJavascriptInterface("externalApp")
         // Installation happens only before an HA navigation, never during an ordinary reload. Remove
