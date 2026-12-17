@@ -24,6 +24,29 @@ class ProximityCalibrationRuntimeTest {
         assertEquals(0, fixture.backing.writes)
     }
 
+    @Test fun onlyRangedHalReadingsDemoteABinaryProfileDefault() {
+        var now = 1_000L
+        val runtime = ProximityCalibrationRuntime(SOURCE, PROFILE,
+            Calibration(version = 2, mode = Mode.BINARY, clearRaw = 0f, nearRaw = 1f), Store(Backing()),
+            elapsed = { now }, wall = { now }, acquisitionTier = ProximityAcquisitionTier.ANDROID_BINARY,
+            halMaximumRange = 5f)
+        fun after(raw: Float): JSONObject { now += 100; runtime.observe(raw, now, false); return JSONObject(runtime.json()) }
+        for (rejectedOrEndpoint in listOf(-1f, 0f, 5f, Float.POSITIVE_INFINITY, 0f)) {
+            val status = after(rejectedOrEndpoint)
+            assertEquals("$rejectedOrEndpoint: $status", "profile", status.getString("calibrationSource"))
+            assertEquals("$rejectedOrEndpoint: $status", "android_binary", status.getString("acquisition_tier"))
+        }
+        repeat(15) { after(0f) }
+        assertTrue(runtime.json(), runtime.isPresenceReady())
+        assertFalse(runtime.isPresenceNear())
+        repeat(15) { after(1f) }
+        assertTrue(runtime.json(), runtime.isPresenceNear())
+        val ranged = after(4.8f)
+        assertEquals(ranged.toString(), "none", ranged.getString("calibrationSource"))
+        assertEquals(ranged.toString(), "android_scalar", ranged.getString("acquisition_tier"))
+        runtime.close()
+    }
+
     @Test fun setupRevokesOperationalPresenceOnceAndCancelRestoresIt() {
         val fixture = Fixture()
         fixture.settlePresence(100f)
