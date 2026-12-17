@@ -340,9 +340,9 @@ internal class GeckoDashboardSurface(
 
     /**
      * What a system WebView dashboard has without asking: camera and intercom streams start with sound,
-     * and Home Assistant, often on a private address, may reach its own camera relays there. GeckoView
-     * asks for each, and with no answer refuses it, so the dashboard's own pages get them; any other
-     * page and any other permission is refused.
+     * and the dashboard keeps its storage. GeckoView asks for each, and with no answer refuses it, so the
+     * dashboard's own pages get them; any other page and any other permission is refused. Reaching the
+     * owner's network is a runtime preference, since GeckoView does not always ask for it.
      */
     private fun permissions() = object : GeckoSession.PermissionDelegate {
         override fun onContentPermissionRequest(
@@ -411,8 +411,6 @@ internal class GeckoDashboardSurface(
         val DASHBOARD_PERMISSIONS = setOf(
             GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_AUDIBLE,
             GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_INAUDIBLE,
-            GeckoSession.PermissionDelegate.PERMISSION_LOCAL_NETWORK_ACCESS,
-            GeckoSession.PermissionDelegate.PERMISSION_LOCAL_DEVICE_ACCESS,
             GeckoSession.PermissionDelegate.PERMISSION_PERSISTENT_STORAGE,
         )
     }
