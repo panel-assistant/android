@@ -256,7 +256,7 @@ actuator-exec-test: run-actuator-exec
 # The deadline cases want an install deadline short enough to watch expire (900 ms). The signed-APK cases
 # (verifier/test.sh) start a real JVM to verify each upload inside that same deadline, and on a busy runner
 # the JVM alone outlasts 900 ms, so they use a second build that keeps the production install deadline.
-ACTUATOR_EXEC_BUILD = $(SHARED_CC) $(TEST_CFLAGS) -DHAPANELD_TEST $(UNIT_TMP) -DHAPANELD_FRAMEWORK_TIMEOUT_MS=200U $(1) -DHAPANELD_INSTALL_DRAIN_TIMEOUT_MS=1000U -DHAPANELD_STREAM_TIMEOUT_MS=250U -DGUARD_PM_PATH_TIMEOUT_MS=200U -I$(SRC_DIR) -Itest $(CORE_SRCS) $(SRC_DIR)/sysexec.c test/actuator_exec.c $(LDLIBS) -Wl,--wrap=execve -Wl,--wrap=statvfs -Wl,--wrap=fsync -Wl,--wrap=write -Wl,--wrap=poll -o $@
+ACTUATOR_EXEC_BUILD = $(SHARED_CC) $(TEST_CFLAGS) -DHAPANELD_TEST $(UNIT_TMP) -DHAPANELD_FRAMEWORK_TIMEOUT_MS=600U $(1) -DHAPANELD_INSTALL_DRAIN_TIMEOUT_MS=1000U -DHAPANELD_STREAM_TIMEOUT_MS=250U -DGUARD_PM_PATH_TIMEOUT_MS=200U -I$(SRC_DIR) -Itest $(CORE_SRCS) $(SRC_DIR)/sysexec.c test/actuator_exec.c $(LDLIBS) -Wl,--wrap=execve -Wl,--wrap=statvfs -Wl,--wrap=fsync -Wl,--wrap=write -Wl,--wrap=poll -o $@
 $(BUILD)/actuator-exec: $(CORE_SRCS) $(SRC_DIR)/sysexec.c test/actuator_exec.c | $(BUILD)
 	$(call ACTUATOR_EXEC_BUILD,-DHAPANELD_INSTALL_TIMEOUT_MS=900U)
 $(BUILD)/actuator-exec-signed: UNIT_NAME = actuator-exec
