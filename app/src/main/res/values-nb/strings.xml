@@ -17,6 +17,7 @@
     <string name="admin_launcher_activity_label">Panelmeny</string>
     <string name="settings">Innstillinger</string>
     <string name="bluetooth_permissions">Bluetooth-tillatelser</string>
+    <string name="developer_options">Developer options</string>
     <string name="back_to_dashboard">Tilbake til dashbordet</string>
     <string name="review_approvals">Se over godkjenninger</string>
     <string name="pending_approvals">Venter på godkjenning</string>

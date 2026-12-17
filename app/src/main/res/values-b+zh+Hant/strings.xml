@@ -17,6 +17,7 @@
     <string name="admin_launcher_activity_label">面板啟動器</string>
     <string name="settings">設定</string>
     <string name="bluetooth_permissions">藍牙（Bluetooth）權限</string>
+    <string name="developer_options">Developer options</string>
     <string name="back_to_dashboard">返回儀表板</string>
     <string name="review_approvals">查看核准請求</string>
     <string name="pending_approvals">待核准的請求</string>

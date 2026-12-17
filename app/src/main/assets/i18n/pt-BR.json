@@ -11148,6 +11148,21 @@
       "sourceHash": "418c4cdcba9bff721a8d140afd395307d6ea40701b2b43b3ea53b021729d3bbf",
       "state": "machine-cross-checked"
     },
+    "settings.usb_adb_persist.help": {
+      "text": "**Optional:** off by default. On Meta Portal devices, vendor services can turn USB debugging off at startup or during background sync.\n\n**What it does:** while enabled, Panel Assistant restores Android's USB debugging setting (`adb_enabled`) at startup and when it is turned off, using the `WRITE_SECURE_SETTINGS` permission granted at install.\n\n**USB only:** network (TCP) ADB cannot be persisted across restarts by an ordinary app; only USB debugging is restored.\n\n**Turning it off:** stops restoring USB debugging and leaves its current Android state as it is.",
+      "sourceHash": "077a36d0c82f684ac8b58ccdd47c557fa36581ec1bc9f923c9ec9fcdc4edc235",
+      "state": "english-fallback"
+    },
+    "settings.usb_adb_persist.label": {
+      "text": "Keep USB ADB on",
+      "sourceHash": "0948506e8e487beda82e2abc69ed890532737a1b582fdcfb95e877b482f9ac29",
+      "state": "english-fallback"
+    },
+    "settings.usb_adb_persist.summary": {
+      "text": "Restore USB debugging after restart or vendor resets on Meta Portal.",
+      "sourceHash": "0f5883d719d5c9faa6ce27a818814ab39fc7a4b01a4243a75c8a9c0005e02e58",
+      "state": "english-fallback"
+    },
     "settings.voice_audio_source.label": {
       "text": "Fonte de áudio",
       "sourceHash": "f6479eb15e423313ae0db8583d077b47191a41c16bc97a9d85dec35f16ad5431",

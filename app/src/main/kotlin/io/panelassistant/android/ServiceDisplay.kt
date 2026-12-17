@@ -165,6 +165,7 @@ internal class ServiceDisplay(
         private set
     private var brightnessObserver: ContentObserver? = null
     private var screenOffTimeoutObserver: ContentObserver? = null
+    private var portalSleepTimeoutObserver: ContentObserver? = null
     private var haCandidateIdentity = ""
     private val adaptiveSiteGeneration = java.util.concurrent.atomic.AtomicLong()
     /** The site and light-seed read of the latest adaptive reconfigure; a newer one cancels it. */
@@ -181,10 +182,23 @@ internal class ServiceDisplay(
 
     /** Brightness, the vendor screen route, the screen controller, adaptive brightness and its site. */
     fun buildControllers() {
+        val isPortal = io.panelassistant.android.control.MetaPortalSupport.isMetaPortalProfile(profile().id)
         brightness = BrightnessController(
             service,
             scale = io.panelassistant.android.control.BacklightScale.forProfile(profile(), config().ownedBacklightLevel),
             minVisible = profile().minBrightness ?: BrightnessController.MIN_VISIBLE,
+            portalSleepTimeout = if (isPortal) {
+                io.panelassistant.android.control.PortalSleepTimeoutCustody(
+                    io.panelassistant.android.control.AndroidPortalSleepTimeoutStore(service),
+                )
+            } else {
+                null
+            },
+            portalSavedState = if (isPortal) {
+                io.panelassistant.android.control.ConfigPortalSleepTimeoutSavedState(config())
+            } else {
+                null
+            },
         )
         val resolveRoute = {
             effectiveScreenOffRoute(
@@ -206,6 +220,7 @@ internal class ServiceDisplay(
             displacedTimeout = io.panelassistant.android.control.ConfigDisplacedScreenTimeout(config()),
             vendor = vendorScreen,
             resolveRoute = resolveRoute,
+            onDisplacedTimeoutRestored = { brightness.settlePortalStandbyAfterWake(config()) },
         )
         autoBright = AutoBrightnessController(
             service, brightness, config(), screen::actuateBrightnessIfOn,
@@ -400,6 +415,10 @@ internal class ServiceDisplay(
             runCatching { service.contentResolver.unregisterContentObserver(observer) }
             screenOffTimeoutObserver = null
         }
+        portalSleepTimeoutObserver?.let { observer ->
+            runCatching { service.contentResolver.unregisterContentObserver(observer) }
+            portalSleepTimeoutObserver = null
+        }
     }
 
     fun closeHaAmbientAndSleep(closeOwner: (String, () -> Unit) -> Unit, closeOwnerResult: (String, () -> Boolean) -> Unit, deadline: MonotonicDeadline) {
@@ -508,9 +527,23 @@ internal class ServiceDisplay(
         )
         brightnessObserver = observer
         // A timeout changed in Android's own settings reaches Home Assistant now, not at the next pass.
+        // On Meta Portal, also watch for Portal OS's one-time vendor-dream reset (5m ambient / 15m standby).
+        val isPortal = io.panelassistant.android.control.MetaPortalSupport.isMetaPortalProfile(profile().id)
+        val recoverPortalReset = {
+            if (isPortal && !teardownBoundary.isStopping) {
+                scope.launch(brightnessObserverLane) {
+                    if (!teardownBoundary.isStopping &&
+                        brightness.recoverPortalVendorDreamResetIfNeeded(config(), isHeld = { screen.heldSleepRecord() != null })
+                    ) {
+                        runCatching { core.reconcile("screen_off_timeout") }
+                    }
+                }
+            }
+        }
         val timeoutObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean) {
                 runCatching { core.reconcile("screen_off_timeout") }
+                recoverPortalReset()
             }
         }
         service.contentResolver.registerContentObserver(
@@ -519,6 +552,23 @@ internal class ServiceDisplay(
             timeoutObserver,
         )
         screenOffTimeoutObserver = timeoutObserver
+        if (isPortal) {
+            val portalObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean) {
+                    recoverPortalReset()
+                }
+            }
+            runCatching {
+                service.contentResolver.registerContentObserver(
+                    Settings.Secure.getUriFor(
+                        io.panelassistant.android.control.PortalSleepTimeoutCustody.SLEEP_TIMEOUT_CHARGING,
+                    ),
+                    false,
+                    portalObserver,
+                )
+                portalSleepTimeoutObserver = portalObserver
+            }.onFailure { Log.w(TAG, "could not observe Portal sleep_timeout_charging", it) }
+        }
     }
 
     fun refreshAdaptiveBrightnessInputs(restartSource: Boolean = true) {

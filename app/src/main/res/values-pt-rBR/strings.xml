@@ -17,6 +17,7 @@
     <string name="admin_launcher_activity_label">Iniciador do painel</string>
     <string name="settings">Configurações</string>
     <string name="bluetooth_permissions">Permissões do Bluetooth</string>
+    <string name="developer_options">Developer options</string>
     <string name="back_to_dashboard">Voltar ao dashboard</string>
     <string name="review_approvals">Revisar aprovações</string>
     <string name="pending_approvals">Aprovações pendentes</string>

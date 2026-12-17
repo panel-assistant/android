@@ -99,7 +99,7 @@ internal fun applyLiveSetting(
     // whether or not the write lands.
     val kioskOff = key == "kiosk_lock" && SettingValue.parseBool(value) == false
     val actuationOwnsPersistence = key == "navbar_mode" || key == "network_adb" || key == "voice_enabled" ||
-        key == "kiosk_lock" || key == SettingsRegistry.HA_TIME_SYNC_KEY
+        key == "kiosk_lock" || key == SettingsRegistry.HA_TIME_SYNC_KEY || key == "usb_adb_persist"
     if (kioskOff) {
         config.storeKioskOffAhead()
     } else if (!spec.transient && !actuationOwnsPersistence &&

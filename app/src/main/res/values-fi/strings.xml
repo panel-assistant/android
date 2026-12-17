@@ -17,6 +17,7 @@
     <string name="admin_launcher_activity_label">Paneelin sovelluskäynnistin</string>
     <string name="settings">Asetukset</string>
     <string name="bluetooth_permissions">Bluetooth-käyttöoikeudet</string>
+    <string name="developer_options">Developer options</string>
     <string name="back_to_dashboard">Takaisin kojelaudalle</string>
     <string name="review_approvals">Tarkista hyväksyntäpyynnöt</string>
     <string name="pending_approvals">Hyväksyntää odottavat pyynnöt</string>

@@ -17,6 +17,7 @@
     <string name="admin_launcher_activity_label">Spouštěč panelu</string>
     <string name="settings">Nastavení</string>
     <string name="bluetooth_permissions">Oprávnění Bluetooth</string>
+    <string name="developer_options">Developer options</string>
     <string name="back_to_dashboard">Zpět na ovládací panel</string>
     <string name="review_approvals">Zkontrolovat schválení</string>
     <string name="pending_approvals">Čekající schválení</string>

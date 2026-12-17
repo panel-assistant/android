@@ -1081,6 +1081,7 @@ class BundledProfileParityTest {
         ResolutionFixture("Portal+ 15.6 inch first generation (aloha)", DeviceFacts("portal+", "aloha", "", hardware = "aloha"), "meta-portal-plus-gen1"),
         ResolutionFixture("Portal 10.1 inch first generation (ohana)", DeviceFacts("portal", "aloha", "", hardware = "ohana"), "meta-portal-10-gen1"),
         ResolutionFixture("Portal 1st gen without ro.hardware stays in family fallback", DeviceFacts("portal", "aloha", ""), "meta-portal"),
+        ResolutionFixture("Portal+ 2nd gen", DeviceFacts("portal+", "cipher", ""), "meta-portal"),
         ResolutionFixture("Portal Mini", DeviceFacts("portal mini", "omni", ""), "meta-portal"),
         ResolutionFixture("Portal+ 1st gen without ro.hardware stays in family fallback", DeviceFacts("portal+", "aloha", ""), "meta-portal"),
         ResolutionFixture("Portal TV has no screen", DeviceFacts("portaltv", "ripley", ""), "generic"),
@@ -1299,11 +1300,11 @@ class BundledProfileParityTest {
         )
         val EXPECTED_BUNDLED_SHA256 = mapOf(
             "generic.yaml" to "16088624128aa375bc28fb747e535f93aa43c65881b5041a6fedc3ce4de056d2",
-            "meta-portal.yaml" to "b000e52fd8e643fc4bffc5c85558688124b107cb54410ecf885605ca8f686a60",
+            "meta-portal.yaml" to "8d25dc8aa9e5512a8ccc2761376cb2b80ae253b6a4f13406c22cd3f4ddd0c2ff",
             "meta-portal-10-gen1.yaml" to "d4995e89219a9fc548e037fbb712941cd75c8af396502fa7058c4af7ca6897f3",
-            "meta-portal-10-gen2.yaml" to "fc990d8849c41f6a9add76d2fcba42c45332c38b2f588b01fb26f9bc97936dd5",
+            "meta-portal-10-gen2.yaml" to "7255cf5e1d12504e080a6dcbcd92edb14158946170aa31eaa3faf591046a13c7",
             "meta-portal-plus-gen1.yaml" to "54dc80ffc6b92181c7c0487829b3a96c41d14fe519831f3e247f4878a62371e4",
-            "meta-portal-go.yaml" to "6259b51e1fca07d7877bab72db02f05275935ba8625a1cb43a0932725318ff18",
+            "meta-portal-go.yaml" to "ca0d4274f402eb55d61f2b0973a49d279ace8aed10f29fe8cf1896b44171e141",
             "nspanel-pro.yaml" to "f9add03365b668b66f0f6efbc7fa050cc305195eeb36c0ce468471af17122d39",
             "nspanel-pro-gen2.yaml" to "1e11ef2d65656cc3bf2ce06a08dd0555f7eb5c4f2e14cb2c448196759f1b7395",
             "s9e.yaml" to "93076b408f615f7494768d8502c51361d3e09ffaf6df13375d9a2df925134c3a",

@@ -22,8 +22,8 @@ class SettingsCatalogueContractTest {
             if (spec.promotedHelp.isNotEmpty()) expected[spec.promotedHelpKey] = spec.promotedHelp
         }
 
-        assertEquals(96, SettingsRegistry.SPECS.size)
-        assertEquals(260, expected.size)
+        assertEquals(97, SettingsRegistry.SPECS.size)
+        assertEquals(263, expected.size)
         val settings = catalogue.strings.filterKeys { it.startsWith("settings.") }
         assertEquals("Settings must remain an exact independently-owned subset", expected.keys, settings.keys)
         expected.forEach { (key, text) ->

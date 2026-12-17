@@ -164,6 +164,8 @@ class ScreenController(
     private val accessibility: AccessibilityActions = PanelAccessibilityService,
     /** Re-evaluates the declared route on package replacement and before each sleep. */
     private val resolveRoute: () -> ScreenOff = { route },
+    /** Called after a displaced `SCREEN_OFF_TIMEOUT` is restored, so Portal standby custody can re-settle. */
+    private val onDisplacedTimeoutRestored: () -> Unit = {},
 ) {
     @Volatile private var currentRoute: ScreenOff = route
     private val route: ScreenOff get() = currentRoute
@@ -1126,12 +1128,18 @@ class ScreenController(
             else Log.w(TAG, "could not restore $STAY_ON_SETTING ($stayOn); will retry on the next wake")
         }
         val displaced = displacedTimeout.displacedMs
+        var restored = false
         if (displaced > 0) {
-            if (power.setScreenOffTimeoutMs(displaced)) displacedTimeout.displacedMs = -1
-            else Log.w(TAG, "could not restore the screen timeout ($displaced ms); will retry on the next wake")
+            if (power.setScreenOffTimeoutMs(displaced)) {
+                displacedTimeout.displacedMs = -1
+                restored = true
+            } else {
+                Log.w(TAG, "could not restore the screen timeout ($displaced ms); will retry on the next wake")
+            }
         }
         // Only now: until the restore attempt has ended, the live setting can still be the short one.
         setTimeoutDisplaced(false)
+        if (restored) runCatching(onDisplacedTimeoutRestored)
     }
 
     /** Best-effort wake injection; the caller's wakelock pulse is the actual guarantee. */

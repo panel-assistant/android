@@ -21,6 +21,7 @@
 
     <string name="settings">Settings</string>
     <string name="bluetooth_permissions">Bluetooth permissions</string>
+    <string name="developer_options">Developer options</string>
     <string name="back_to_dashboard">Back to dashboard</string>
     <string name="review_approvals">Review approvals</string>
     <string name="pending_approvals">Pending approvals</string>

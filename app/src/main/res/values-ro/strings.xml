@@ -17,6 +17,7 @@
     <string name="admin_launcher_activity_label">Lansatorul panoului</string>
     <string name="settings">Configurare</string>
     <string name="bluetooth_permissions">Permisiuni Bluetooth</string>
+    <string name="developer_options">Developer options</string>
     <string name="back_to_dashboard">Înapoi la tabloul de bord</string>
     <string name="review_approvals">Examinează cererile de aprobare</string>
     <string name="pending_approvals">Cereri de aprobare în așteptare</string>

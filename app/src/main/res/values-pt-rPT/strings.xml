@@ -17,6 +17,7 @@
     <string name="admin_launcher_activity_label">Menu de aplicações do painel</string>
     <string name="settings">Definições</string>
     <string name="bluetooth_permissions">Permissões de Bluetooth</string>
+    <string name="developer_options">Developer options</string>
     <string name="back_to_dashboard">Voltar ao painel de controlo</string>
     <string name="review_approvals">Rever pedidos de aprovação</string>
     <string name="pending_approvals">Aprovações pendentes</string>

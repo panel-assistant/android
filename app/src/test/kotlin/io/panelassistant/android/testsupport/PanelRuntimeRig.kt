@@ -267,6 +267,7 @@ internal abstract class PanelRuntimeRig {
         kioskRecover: (Boolean) -> Boolean = { true },
         /** The identify overlay; a test records the names it was asked to show. */
         identify: (String) -> Boolean = { false },
+        applyUsbAdbPersist: (Boolean) -> ControlApplyOutcome = { ControlApplyOutcome.UNAVAILABLE },
         /** The panel's Back routes; by default neither root nor an accessibility service is there. */
         navigation: io.panelassistant.android.control.InteractiveController = io.panelassistant.android.control.InteractiveController(
             canSu = false,
@@ -483,6 +484,7 @@ internal abstract class PanelRuntimeRig {
             onAutoSleepConfigChanged = { autoSleepConfigChanges.incrementAndGet() },
             onAutoSleepInputsChanged = { autoSleepInputChanges.incrementAndGet() },
             haAreaAssigned = haAreaAssigned,
+            applyUsbAdbPersist = applyUsbAdbPersist,
             onZigbeeExplicitRetry = onZigbeeExplicitRetry,
             onBluetoothProxyChanged = onBluetoothProxyChanged,
             onExternalSettingApplied = onExternalSettingApplied,

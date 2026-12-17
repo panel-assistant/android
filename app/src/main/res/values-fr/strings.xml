@@ -19,6 +19,7 @@
 
     <string name="settings">Paramètres</string>
     <string name="bluetooth_permissions">Autorisations Bluetooth</string>
+    <string name="developer_options">Developer options</string>
     <string name="back_to_dashboard">Retour au tableau de bord</string>
     <string name="review_approvals">Examiner les approbations</string>
     <string name="pending_approvals">Approbations en attente</string>
