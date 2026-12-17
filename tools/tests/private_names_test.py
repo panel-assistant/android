@@ -29,9 +29,13 @@ PATTERN = re.compile(
 )
 
 
-def tracked_text_files():
+def tracked_names():
     names = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z"], capture_output=True, check=True)
-    for name in filter(None, names.stdout.decode().split("\0")):
+    return [name for name in names.stdout.decode().split("\0") if name]
+
+
+def tracked_text_files():
+    for name in tracked_names():
         path = ROOT / name
         if not path.is_file() or path.is_symlink():
             continue
@@ -50,10 +54,11 @@ class PrivateNamesTest(unittest.TestCase):
         for sample in ["hcrypt", "label specs", "LabelSpec", "Lab Test", "dashboard-1", "gitea", "specs/", "spec 6"]:
             self.assertNotRegex(sample, PATTERN)
 
-    def test_no_tracked_file_carries_a_private_name(self):
-        hits = [f"{name}:{n}: {line.strip()[:120]}"
-                for name, text in tracked_text_files()
-                for n, line in enumerate(text.splitlines(), 1) if PATTERN.search(line)]
+    def test_no_tracked_path_or_file_carries_a_private_name(self):
+        hits = [name for name in tracked_names() if PATTERN.search(name)]
+        hits += [f"{name}:{n}: {line.strip()[:120]}"
+                 for name, text in tracked_text_files()
+                 for n, line in enumerate(text.splitlines(), 1) if PATTERN.search(line)]
         self.assertEqual([], hits, "rename these to what they check:\n" + "\n".join(hits))
 
 
