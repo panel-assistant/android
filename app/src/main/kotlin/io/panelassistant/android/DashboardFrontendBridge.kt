@@ -43,6 +43,9 @@ private data class V2BridgeDocument(
     val generation: Long,
     val session: ExternalBusController.Session,
     val filterLease: EntityFilterTelemetry.Lease?,
+    var committed: Boolean = false,
+    var loaded: Boolean = false,
+    var recoveryShown: Boolean = false,
 )
 
 private class ObserverBridgeDocument(
@@ -94,6 +97,10 @@ internal class DashboardFrontendBridge(
         fun routeCurrent(): Boolean
         fun currentWeb(): WebView?
         fun frontendConnected(): Boolean
+        /** A native loading screen covers the page, so the frontend may drop its own splash. */
+        val hasSplashscreen: Boolean get() = false
+        fun onFrontendRecovery() {}
+        fun onFrontendLoaded(generation: Long, session: ExternalBusController.Session) {}
         /** Read at document start, never captured: the activity replaces its lease as the filter changes. */
         fun entityFilterLease(): EntityFilterTelemetry.Lease?
         /** Only before an explicit navigation, on the WebView whose filter is already registered. */
@@ -282,7 +289,13 @@ internal class DashboardFrontendBridge(
     }
 
     fun commitDocument(generation: Long) {
-        session?.takeIf { current(generation, it) }?.let(v2Handshake::commit)
+        val document = v2BridgeDocument ?: return
+        if (!current(generation, document.session) || document.committed) return
+        v2Handshake.commit(document.session)
+        document.committed = true
+        host.currentWeb()?.evaluateJavascript(
+            DashboardLaunchHandoff.commit(document.session.documentEpoch, host.hasSplashscreen), null,
+        )
     }
 
     fun finishDocument(generation: Long) {
@@ -334,48 +347,20 @@ internal class DashboardFrontendBridge(
         runCatching { WebViewCompat.removeWebMessageListener(view, EXTERNAL_APP_V2) }
         runCatching { WebViewCompat.removeWebMessageListener(view, HaPaneldV2Protocol.OBJECT_NAME) }
         WebViewCompat.addWebMessageListener(view, EXTERNAL_APP_V2, allowedOrigins) {
-                callbackView, message, sourceOrigin, isMainFrame, _ ->
-            val document = v2BridgeDocument ?: return@addWebMessageListener
-            if (!v2CallbackCurrent(callbackView, document, sourceOrigin.toString(), isMainFrame)) {
-                return@addWebMessageListener
-            }
-            when (val incoming = ExternalAppV2Protocol.parse(message.data)) {
-                is ExternalAppV2Protocol.Incoming.GetExternalAuth -> {
-                    if (enqueueV2Auth(document, incoming.payload)) markV2Observed(document.session)
-                }
-                is ExternalAppV2Protocol.Incoming.RevokeExternalAuth -> {
-                    val reply = ExternalAuthProtocol.revokeReply(incoming.payload)
-                    if (reply != null) markV2Observed(document.session)
-                    evaluateBridgeReply(reply, document.generation, document.session)
-                }
-                is ExternalAppV2Protocol.Incoming.ExternalBus -> {
-                    val bus = ExternalBusProtocol.parse(incoming.payload)
-                    if (bus !is ExternalBusProtocol.Incoming.Malformed) markV2Observed(document.session)
-                    handleExternalBus(bus, document.generation, document.session)
-                }
-                is ExternalAppV2Protocol.Incoming.Malformed ->
-                    Log.w(TAG, "ignored malformed externalAppV2 envelope (${incoming.reason})")
-                is ExternalAppV2Protocol.Incoming.Unknown -> Unit
+                callbackView, message, sourceOrigin, isMainFrame, proxy ->
+            onExternalMessage(callbackView, message.data, sourceOrigin.toString(), isMainFrame) {
+                proxy.postMessage(it)
             }
         }
         try {
             WebViewCompat.addWebMessageListener(view, HaPaneldV2Protocol.OBJECT_NAME, allowedOrigins) {
                     callbackView, message, sourceOrigin, isMainFrame, _ ->
-                val document = v2BridgeDocument ?: return@addWebMessageListener
-                if (!v2CallbackCurrent(callbackView, document, sourceOrigin.toString(), isMainFrame)) {
-                    return@addWebMessageListener
-                }
-                handleHaPaneldV2(
-                    HaPaneldV2Protocol.parse(message.data),
-                    document.config,
-                    document.generation,
-                    document.session,
-                    document.filterLease,
-                )
+                onPanelMessage(callbackView, message.data, sourceOrigin.toString(), isMainFrame)
             }
             v2ListenerView = view
         } catch (error: Throwable) {
             runCatching { WebViewCompat.removeWebMessageListener(view, EXTERNAL_APP_V2) }
+            runCatching { WebViewCompat.removeWebMessageListener(view, HaPaneldV2Protocol.OBJECT_NAME) }
             throw error
         }
     }
@@ -510,6 +495,48 @@ internal class DashboardFrontendBridge(
         document.view = null
     }
 
+    internal fun onExternalMessage(
+        callbackView: WebView,
+        raw: String?,
+        sourceOrigin: String?,
+        isMainFrame: Boolean,
+        reply: (String) -> Unit,
+    ) {
+        val document = v2BridgeDocument ?: return
+        if (!v2CallbackCurrent(callbackView, document, sourceOrigin, isMainFrame)) return
+        when (val incoming = ExternalAppV2Protocol.parse(raw)) {
+            is ExternalAppV2Protocol.Incoming.GetExternalAuth -> {
+                if (enqueueV2Auth(document, incoming.payload)) markV2Observed(document.session)
+            }
+            is ExternalAppV2Protocol.Incoming.RevokeExternalAuth -> {
+                val reply = ExternalAuthProtocol.revokeReply(incoming.payload)
+                if (reply != null) markV2Observed(document.session)
+                evaluateBridgeReply(reply, document.generation, document.session)
+            }
+            is ExternalAppV2Protocol.Incoming.ExternalBus -> {
+                val bus = ExternalBusProtocol.parse(incoming.payload)
+                if (bus == ExternalBusProtocol.Incoming.FrontendLoaded) {
+                    // Only the sending JS object gets this reply, even across a same-origin reload.
+                    reply(DashboardLaunchHandoff.LOADED)
+                    return
+                }
+                if (bus !is ExternalBusProtocol.Incoming.Malformed) markV2Observed(document.session)
+                handleExternalBus(bus, document.generation, document.session)
+            }
+            is ExternalAppV2Protocol.Incoming.Malformed ->
+                Log.w(TAG, "ignored malformed externalAppV2 envelope (${incoming.reason})")
+            is ExternalAppV2Protocol.Incoming.Unknown -> Unit
+        }
+    }
+
+    internal fun onPanelMessage(callbackView: WebView, raw: String?, sourceOrigin: String?, isMainFrame: Boolean) {
+        val document = v2BridgeDocument ?: return
+        if (!v2CallbackCurrent(callbackView, document, sourceOrigin, isMainFrame)) return
+        handleHaPaneldV2(
+            HaPaneldV2Protocol.parse(raw), document.config, document.generation, document.session, document.filterLease,
+        )
+    }
+
     private fun markV2Observed(session: ExternalBusController.Session) {
         if (!externalBus.owns(session)) return
         v2Handshake.observe(session)
@@ -610,6 +637,18 @@ internal class DashboardFrontendBridge(
                 if (forwarded) incoming.uri?.let {
                     host.onNavigateChosen(it)
                     navigate(it, replace = false)
+                }
+            }
+            is HaPaneldV2Protocol.Incoming.Launch -> {
+                val document = v2BridgeDocument ?: return
+                if (!document.committed || document.loaded || incoming.epoch != session.documentEpoch) return
+                if (incoming.loaded) {
+                    document.loaded = true
+                    markV2Observed(session)
+                    handleExternalBus(ExternalBusProtocol.Incoming.FrontendLoaded, generation, session)
+                } else if (!document.recoveryShown) {
+                    document.recoveryShown = true
+                    host.onFrontendRecovery()
                 }
             }
             HaPaneldV2Protocol.Incoming.EntityFilterSubscriptionModified -> {
@@ -742,14 +781,21 @@ internal class DashboardFrontendBridge(
         when (incoming) {
             is ExternalBusProtocol.Incoming.ConfigGet ->
                 host.currentWeb()?.evaluateJavascript(
-                    ExternalBusProtocol.configResult(incoming.id, appVersion(), host.nativeAssist()),
+                    ExternalBusProtocol.configResult(
+                        incoming.id,
+                        appVersion(),
+                        hasAssist = host.nativeAssist(),
+                        hasSplashscreen = host.hasSplashscreen,
+                    ),
                     null,
                 )
             ExternalBusProtocol.Incoming.ConfigScreenShow -> runCatching { host.openConfigScreen() }
             is ExternalBusProtocol.Incoming.ConnectionStatus ->
                 host.onConnectionStatus(incoming.event, generation, session)
-            ExternalBusProtocol.Incoming.FrontendLoaded ->
+            ExternalBusProtocol.Incoming.FrontendLoaded -> {
                 dispatch(externalBus.onFrontendLoaded(session))
+                host.onFrontendLoaded(generation, session)
+            }
             ExternalBusProtocol.Incoming.ThemeUpdate -> host.onThemeUpdate(generation, session)
             // Only a page told the panel takes the button may hand it a press.
             is ExternalBusProtocol.Incoming.AssistShow -> if (host.nativeAssist()) host.showAssist(incoming)

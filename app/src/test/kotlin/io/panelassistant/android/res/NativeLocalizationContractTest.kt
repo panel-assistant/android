@@ -103,6 +103,7 @@ class NativeLocalizationContractTest {
         val catalogue = baseStrings()
         val supplemental = stringsIn(File("src/main/res/values/proximity_wizard.xml")) +
             stringsIn(File("src/main/res/values/ha_lifecycle.xml")) +
+            stringsIn(File("src/main/res/values/dashboard_loading.xml")) +
             stringsIn(File("src/main/res/values/notice.xml"))
         val kotlinReferences = productionKotlin.values.flatMap { source ->
             Regex("(?<!android\\.)R\\.string\\.([A-Za-z0-9_]+)").findAll(source).map { it.groupValues[1] }.toList()
