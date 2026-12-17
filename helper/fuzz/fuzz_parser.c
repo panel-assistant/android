@@ -443,15 +443,20 @@ static void run_companion_fixture(uint8_t flags, const uint8_t *data, size_t siz
     size_t deliver = (flags & 64u) && total > 0 ? total - 1 : total;
     int extra = (flags & 64u) && total == 0;
 
+    char db_arg[24], sess_arg[24], integ_arg[24];
+    if (db_len) snprintf(db_arg, sizeof db_arg, "%zu", db_len); else snprintf(db_arg, sizeof db_arg, "-");
+    if (sess_len) snprintf(sess_arg, sizeof sess_arg, "%zu", sess_len); else snprintf(sess_arg, sizeof sess_arg, "-");
+    if (integ_len) snprintf(integ_arg, sizeof integ_arg, "%zu", integ_len); else snprintf(integ_arg, sizeof integ_arg, "-");
+
     char header[512];
     if (flags & 4u) {
         if (flags & 8u) db_sha[0] = (db_sha[0] == '0') ? '1' : '0';
         const char *expect_wal = (flags & 128u) ? wal_sha : "-";
-        snprintf(header, sizeof header, "COMPANIONRESTORE %s %zu %zu %zu EXPECT %s %s\n",
-                 pkg, db_len, sess_len, integ_len, db_sha, expect_wal);
+        snprintf(header, sizeof header, "COMPANIONRESTORE %s %s %s %s EXPECT %s %s\n",
+                 pkg, db_arg, sess_arg, integ_arg, db_sha, expect_wal);
     } else {
-        snprintf(header, sizeof header, "COMPANIONRESTORE %s %zu %zu %zu\n",
-                 pkg, db_len, sess_len, integ_len);
+        snprintf(header, sizeof header, "COMPANIONRESTORE %s %s %s %s\n",
+                 pkg, db_arg, sess_arg, integ_arg);
     }
     serve_interactive(header, data + pos, deliver, extra);
 }

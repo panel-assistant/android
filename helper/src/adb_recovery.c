@@ -2,6 +2,7 @@
 #include "adb_recovery.h"
 #include "identity.h"
 #include "props.h"
+#include "util.h"
 #include "version.h"
 #include <errno.h>
 #include <dirent.h>
@@ -22,6 +23,7 @@
 #include <inttypes.h>
 #include <pthread.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/vfs.h>
 #include <sys/un.h>
 #include <sys/wait.h>
@@ -134,12 +136,7 @@ static int read_line(int fd, char *out, size_t capacity) {
 static int peer_allowed(int fd) {
     struct ucred peer; socklen_t size = sizeof peer;
     if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &size)) return 0;
-    if (!peer.uid) return 1;
-    for (size_t i = 0; i < HELPER_APP_PACKAGE_COUNT; i++) {
-        struct stat st;
-        if (!stat(HELPER_APP_PACKAGES[i].data_dir, &st) && st.st_uid == peer.uid) return 1;
-    }
-    return 0;
+    return helper_resolve_caller(peer.uid) != HELPER_CALLER_NONE;
 }
 /* The lifecycle owner forks executors, so it must never create a reaper thread.
  * A stuck killed child occupies a bounded slot until a later tick reaps it. */
@@ -361,6 +358,9 @@ static int nonce_valid(const char *nonce) {
     for (size_t i = 0; i < 64; i++) if (!((nonce[i] >= '0' && nonce[i] <= '9') || (nonce[i] >= 'a' && nonce[i] <= 'f'))) return 0;
     return 1;
 }
+/* SHELL runs the caller's bytes as a root shell program. It is the one place in the helper where
+ * request bytes reach a shell: admission is only the kernel peer uid (root or the app), not a fixed
+ * command grammar. */
 static int execute_shell(int fd, unsigned timeout, size_t bytes, const unsigned char *prefix, size_t prefix_len) {
     char *command = malloc(bytes + 1);
     if (!command) return -1;
@@ -381,8 +381,9 @@ static void close_child_descriptors(int keep) {
     if (!directory) _exit(1);
     struct dirent *entry;
     while ((entry = readdir(directory))) {
-        char *end; long fd = strtol(entry->d_name, &end, 10);
-        if (!*end && fd > 2 && fd <= INT_MAX && fd != keep && fd != dirfd(directory)) close((int)fd);
+        uint64_t fd = 0;
+        if (parse_u64(entry->d_name, 3, INT_MAX, &fd) == 0 && (int)fd != keep && (int)fd != dirfd(directory))
+            close((int)fd);
     }
     closedir(directory);
 }
@@ -589,8 +590,8 @@ static int stale_processes(const struct stat *old) {
         errno = 0;
         entry = readdir(proc);
         if (!entry) { if (errno) found = -1; break; }
-        char *end; long pid = strtol(entry->d_name, &end, 10);
-        if (!entry->d_name[0] || *end || pid <= 0) continue;
+        uint64_t pid = 0;
+        if (parse_u64(entry->d_name, 1, INT_MAX, &pid) != 0) continue;
         int process = openat(dirfd(proc), entry->d_name, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
         if (process < 0) {
             if (errno == ENOENT || errno == ESRCH || errno == ENOTDIR) continue;
@@ -616,6 +617,52 @@ static int stale_processes(const struct stat *old) {
     closedir(proc); return found;
 }
 #define REPLACEMENT_RETIRING ".replacement-retiring"
+#define REPLACEMENT_RETIRING_TMP ".replacement-retiring.tmp"
+#ifndef RENAME_NOREPLACE
+#define RENAME_NOREPLACE 1U
+#endif
+static int rename_retiring_noreplace(int directory, const char *tmp) {
+#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 28))
+    return renameat2(directory, tmp, directory, REPLACEMENT_RETIRING, RENAME_NOREPLACE);
+#elif defined(SYS_renameat2)
+    return (int)syscall(SYS_renameat2, directory, tmp, directory, REPLACEMENT_RETIRING, RENAME_NOREPLACE);
+#else
+    (void)directory; (void)tmp;
+    errno = ENOSYS;
+    return -1;
+#endif
+}
+static int publish_retiring_tmp(int directory, const char *tmp) {
+    if (!rename_retiring_noreplace(directory, tmp)) return 0;
+    if (errno != ENOSYS && errno != EINVAL) return -1;
+    if (linkat(directory, tmp, directory, REPLACEMENT_RETIRING, 0)) return -1;
+    (void)unlinkat(directory, tmp, 0);
+    return 0;
+}
+/* Finish an interrupted fallback linkat(tmp, .replacement-retiring) before unlinkat(tmp).
+ * Only unlinks a sibling matching our own temp name and exact (dev, ino); any foreign link
+ * leaves st_nlink != 1 so retiring_inode still fails closed. */
+static void reap_retiring_tmp_link(int directory, const struct stat *metadata) {
+    int duplicate = openat(directory, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (duplicate < 0) return;
+    DIR *stream = fdopendir(duplicate);
+    if (!stream) { close(duplicate); return; }
+    static const char prefix[] = REPLACEMENT_RETIRING_TMP ".";
+    int unlinked = 0;
+    struct dirent *entry;
+    while ((entry = readdir(stream)) != NULL) {
+        if (strncmp(entry->d_name, prefix, sizeof prefix - 1) != 0) continue;
+        uint64_t pid = 0;
+        if (parse_u64(entry->d_name + sizeof prefix - 1, 1, INT_MAX, &pid) != 0) continue;
+        struct stat st;
+        if (fstatat(directory, entry->d_name, &st, AT_SYMLINK_NOFOLLOW) == 0 &&
+            st.st_dev == metadata->st_dev && st.st_ino == metadata->st_ino &&
+            unlinkat(directory, entry->d_name, 0) == 0)
+            unlinked = 1;
+    }
+    closedir(stream);
+    if (unlinked) (void)fsync(directory);
+}
 /* This is only the inode still owed a drain, not a process id or permission to signal.
  * A durable receipt prevents a failed launcher from losing custody after its owner exits. */
 static int retiring_inode(int directory, struct stat *old, struct stat *receipt) {
@@ -624,7 +671,12 @@ static int retiring_inode(int directory, struct stat *old, struct stat *receipt)
     struct stat metadata;
     char text[128], expected[128]; uintmax_t device, inode; char extra;
     if (fstat(fd, &metadata) || !S_ISREG(metadata.st_mode) || metadata.st_uid || metadata.st_gid ||
-        metadata.st_nlink != 1 || (metadata.st_mode & 07777) != 0600) { close(fd); return -1; }
+        (metadata.st_mode & 07777) != 0600) { close(fd); return -1; }
+    if (metadata.st_nlink == 2) {
+        reap_retiring_tmp_link(directory, &metadata);
+        if (fstat(fd, &metadata)) { close(fd); return -1; }
+    }
+    if (metadata.st_nlink != 1) { close(fd); return -1; }
     ssize_t n = read(fd, text, sizeof text - 1);
     close(fd);
     if (n <= 0 || metadata.st_size != n) return -1;
@@ -652,16 +704,24 @@ static int record_retiring_inode(int directory, const struct stat *old) {
         if (fd >= 0 && close(fd)) failed = 1;
         return failed || fsync(directory) ? -1 : 0;
     }
-    int fd = openat(directory, REPLACEMENT_RETIRING, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    char tmp[64];
+    snprintf(tmp, sizeof tmp, REPLACEMENT_RETIRING_TMP ".%ld", (long)getpid());
+    (void)unlinkat(directory, tmp, 0);
+    int fd = openat(directory, tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (fd < 0) return -1;
     struct stat metadata;
     char text[128];
     int count = snprintf(text, sizeof text, "RETIRING 1 %ju %ju\n", (uintmax_t)old->st_dev, (uintmax_t)old->st_ino);
-    int failed = fstat(fd, &metadata) || !S_ISREG(metadata.st_mode) || metadata.st_uid || metadata.st_gid ||
+    int failed = count <= 0 || (size_t)count >= sizeof text ||
+        fstat(fd, &metadata) || !S_ISREG(metadata.st_mode) || metadata.st_uid || metadata.st_gid ||
         metadata.st_nlink != 1 || (metadata.st_mode & 07777) != 0600 ||
         write(fd, text, (size_t)count) != count || fsync(fd);
     if (close(fd)) failed = 1;
-    return failed || fsync(directory) ? -1 : 0;
+    if (failed || publish_retiring_tmp(directory, tmp)) {
+        (void)unlinkat(directory, tmp, 0);
+        return -1;
+    }
+    return fsync(directory) ? -1 : 0;
 }
 static int drain_retiring_inode(int directory, const struct stat *old, long long deadline) {
     struct stat recorded, receipt, current;
@@ -709,7 +769,7 @@ static int recovery_image(const char *executable) {
 static int ensure_startup_current(int directory);
 static int ensure_wait(int fd, short events, long long deadline);
 static int connect_bounded(int fd, const struct sockaddr *address, socklen_t length, long long deadline) {
-    if (deadline <= 0) return connect(fd, address, length);
+    if (deadline <= 0) deadline = now_ms() + 5000;
     if (!connect(fd, address, length)) return 0;
     if (errno != EINPROGRESS || ensure_wait(fd, POLLOUT, deadline)) return -1;
     int error = 0; socklen_t size = sizeof error;
@@ -718,10 +778,11 @@ static int connect_bounded(int fd, const struct sockaddr *address, socklen_t len
 /* 1: already current; 0: safely retired; -1: refuse. RECOVER is supported by shipped daemons. */
 static int replace_incumbent(const struct sockaddr_un *address, socklen_t length, int directory,
                              pid_t expected_owner, long long deadline) {
-    int flags = SOCK_STREAM | SOCK_CLOEXEC | (deadline > 0 ? SOCK_NONBLOCK : 0);
+    long long io_deadline = deadline > 0 ? deadline : now_ms() + 5000;
+    int flags = SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK;
     int fd = socket(AF_UNIX, flags, 0), process = -1, result = -1;
     if (fd < 0) return -1;
-    if (connect_bounded(fd, (const struct sockaddr *)address, length, deadline)) goto done;
+    if (connect_bounded(fd, (const struct sockaddr *)address, length, io_deadline)) goto done;
     struct timeval timeout = { .tv_sec = deadline > 0 ? 2 : 5 };
     (void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout);
     struct ucred peer; socklen_t size = sizeof peer;
@@ -741,7 +802,7 @@ static int replace_incumbent(const struct sockaddr_un *address, socklen_t length
         (old.st_mode & 07777) != 0700 || old.st_nlink > 1 ||
         process_state(process, &state, &started) || state == 'Z') goto done;
     char response[160], build[65], extra; int managed, hold, security;
-    read_deadline = deadline > 0 ? deadline : now_ms() + 5000;
+    read_deadline = io_deadline;
     if (write_all(fd, "STATUS\n", 7) || read_line(fd, response, sizeof response) ||
         sscanf(response, "READY 1 %64s %d %d %d %c", build, &managed, &hold, &security, &extra) != 4 ||
         !nonce_valid(build) || managed < 0 || managed > 1 || hold < 0 || hold > 1 || security < 0 || security > 1) goto done;
@@ -752,10 +813,10 @@ static int replace_incumbent(const struct sockaddr_un *address, socklen_t length
     if ((expected_owner > 1 && !ensure_startup_current(directory)) ||
         existing < 0 || (existing && (recorded.st_dev != old.st_dev || recorded.st_ino != old.st_ino))) goto done;
     close(fd); fd = socket(AF_UNIX, flags, 0);
-    if (fd < 0 || connect_bounded(fd, (const struct sockaddr *)address, length, deadline) ||
+    if (fd < 0 || connect_bounded(fd, (const struct sockaddr *)address, length, io_deadline) ||
         getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &size) || peer.uid || peer.pid != owner) goto done;
     (void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout);
-    read_deadline = deadline > 0 ? deadline : now_ms() + 5000;
+    read_deadline = io_deadline;
     const char *recover = "RECOVER 0000000000000000000000000000000000000000000000000000000000000000\n";
     if (write_all(fd, recover, strlen(recover)) || read_line(fd, response, sizeof response) || strcmp(response, "OK")) goto done;
     char service[32];
@@ -1397,6 +1458,20 @@ static int effective_managed(void) {
         (unsigned)((unsigned)now_ms() - atomic_load(&lease->renewed)) < ADB_RECOVERY_LEASE_MS &&
         !property("init.svc.adbd", service, sizeof service) && !strcmp(service, "stopped") && tcp_listener(0) == 0;
 }
+static int parse_shell_header(const char *line, unsigned *timeout, size_t *bytes) {
+    if (strncmp(line, "SHELL ", 6) != 0) return 0;
+    const char *p = line + 6;
+    const char *sp = strchr(p, ' ');
+    if (!sp || sp == p || (size_t)(sp - p) >= 16 || strchr(sp + 1, ' ') != NULL) return 0;
+    char tbuf[16];
+    memcpy(tbuf, p, (size_t)(sp - p));
+    tbuf[sp - p] = '\0';
+    uint32_t t = 0, b = 0;
+    if (parse_u32(tbuf, 1, 180000u, &t) != 0 || parse_u32(sp + 1, 1, COMMAND_LIMIT, &b) != 0) return 0;
+    *timeout = t;
+    *bytes = b;
+    return 1;
+}
 static void owner_request(int fd, const char *line, const unsigned char *prefix, size_t prefix_len) {
     struct timeval wait = { .tv_sec = 2 };
     (void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &wait, sizeof wait);
@@ -1465,7 +1540,7 @@ static void owner_request(int fd, const char *line, const unsigned char *prefix,
                 else { note_recovery_cause(2); recovery_pending = 1; }
             }
             (void)write_all(fd, reply, strlen(reply));
-        } else if (sscanf(line, "SHELL %u %zu %c", &timeout, &bytes, &extra) == 2 && timeout >= 1 && timeout <= 180000 && bytes >= 1 && bytes <= COMMAND_LIMIT) {
+        } else if (parse_shell_header(line, &timeout, &bytes)) {
             int slot = 0; while (slot < MAX_EXECUTORS && workers[slot] > 0) slot++;
             if (slot == MAX_EXECUTORS) (void)write_all(fd, "BUSY\n", 5);
             else {

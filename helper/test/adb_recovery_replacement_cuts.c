@@ -68,7 +68,8 @@ int __wrap_fsync(int descriptor) {
         if (n >= 0) {
             target[n] = 0;
             const char *name = strrchr(target, '/');
-            if (name && !strcmp(name, "/.replacement-retiring")) { errno = EIO; return -1; }
+            if (name && (!strcmp(name, "/.replacement-retiring") ||
+                         !strncmp(name, "/.replacement-retiring.tmp.", 27))) { errno = EIO; return -1; }
         }
     }
 #ifdef RECOVERY_REPLACEMENT_TEST_ROOT
@@ -76,6 +77,27 @@ int __wrap_fsync(int descriptor) {
     if (handled) return result;
 #endif
     return __real_fsync(descriptor);
+}
+
+int __real_renameat2(int olddir, const char *oldname, int newdir, const char *newname, unsigned int flags);
+int __wrap_renameat2(int olddir, const char *oldname, int newdir, const char *newname, unsigned int flags) {
+    if ((getenv("RECOVERY_REPLACEMENT_FALLBACK_LINK_CUT") || NEW_MARKER("fallback-link-cut")) &&
+        newname && !strcmp(newname, ".replacement-retiring")) {
+        errno = ENOSYS;
+        return -1;
+    }
+    return __real_renameat2(olddir, oldname, newdir, newname, flags);
+}
+
+int __real_linkat(int olddir, const char *oldname, int newdir, const char *newname, int flags);
+int __wrap_linkat(int olddir, const char *oldname, int newdir, const char *newname, int flags) {
+    int result = __real_linkat(olddir, oldname, newdir, newname, flags);
+    if (!result && (getenv("RECOVERY_REPLACEMENT_FALLBACK_LINK_CUT") || NEW_MARKER("fallback-link-cut")) &&
+        newname && !strcmp(newname, ".replacement-retiring")) {
+        /* Cut strictly after the fallback link publishes .replacement-retiring and before unlinkat(tmp). */
+        _exit(99);
+    }
+    return result;
 }
 
 #ifdef RECOVERY_REPLACEMENT_TEST_ROOT

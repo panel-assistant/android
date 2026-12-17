@@ -25,6 +25,7 @@ static int peer_auth_test_stat(const char *path, struct stat *st) {
 #define SOCK_NAME "hapaneld-helper-peer-auth-test"
 #define stat(path, st) peer_auth_test_stat((path), (st))
 #define main hapaneld_helper_main_for_peer_auth_test
+#include "../src/identity.c"
 #include "../src/main.c"
 #undef main
 #undef stat

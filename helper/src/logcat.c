@@ -190,12 +190,9 @@ static int send_until(int fd, const char *bytes, size_t size, long long deadline
 }
 
 void cmd_logcatdump(conn_ctx *ctx, const char *args) {
-    // Exactly one decimal count, 1..LOGCAT_DUMP_LINES_MAX. The width bound stops a long digit run
-    // from overflowing; a fifth digit, sign or any trailing byte lands in `extra` and is refused.
-    unsigned lines = 0;
-    char extra;
-    if (args[0] < '0' || args[0] > '9' || sscanf(args, "%4u%c", &lines, &extra) != 1 ||
-        lines < 1 || lines > LOGCAT_DUMP_LINES_MAX) {
+    // Exactly one canonical decimal count, 1..LOGCAT_DUMP_LINES_MAX.
+    uint32_t lines = 0;
+    if (parse_u32(args, 1, LOGCAT_DUMP_LINES_MAX, &lines) != 0) {
         reply(ctx->fd, "ERR\n");
         return;
     }

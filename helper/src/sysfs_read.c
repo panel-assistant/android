@@ -16,18 +16,6 @@
 
 static int whitespace(unsigned char c) { return c == ' ' || (c >= '\t' && c <= '\r'); }
 static char state(int n) { return n < 0 ? '?' : (char)('0' + n); }
-static int decimal(const char *s, unsigned maximum, unsigned *out) {
-    if (!*s || (*s == '0' && s[1])) return 0;
-    unsigned n = 0;
-    for (; *s; s++) {
-        if (*s < '0' || *s > '9') return 0;
-        unsigned digit = (unsigned)(*s - '0');
-        if (n > maximum / 10 || (n == maximum / 10 && digit > maximum % 10)) return 0;
-        n = n * 10 + digit;
-    }
-    *out = n;
-    return 1;
-}
 // Complete finite reads only; sysfs class/device symlinks are legitimate kernel layouts.
 static int scalar(int dirfd, const char *name, const char *zero, const char *one) {
     int fd = openat(dirfd, name, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
@@ -75,8 +63,8 @@ static int relay_count(const char *path) {
         struct dirent *entry = readdir(dir);
         if (!entry) { if (errno) goto done; break; }
         if (++entries > DIRECTORY_ENTRIES) goto done;
-        unsigned n;
-        if (!strncmp(entry->d_name, "relay", 5) && decimal(entry->d_name + 5, 17, &n) && n >= 1)
+        uint32_t n = 0;
+        if (!strncmp(entry->d_name, "relay", 5) && parse_u32(entry->d_name + 5, 1, 17, &n) == 0)
             present |= 1u << (n - 1);
     }
     unsigned count = 0;
@@ -98,9 +86,9 @@ void cmd_relayread(conn_ctx *ctx, const char *args) {
             selector = classes[i].selector; directory = classes[i].directory; value = args + length + 1; break;
         }
     }
-    unsigned index = 0;
+    uint32_t index = 0;
     int count = value && !strcmp(value, "COUNT");
-    if (!selector || (!count && (!decimal(value, 16, &index) || index < 1))) { reply(ctx->fd, "ERR\n"); return; }
+    if (!selector || (!count && parse_u32(value, 1, 16, &index) != 0)) { reply(ctx->fd, "ERR\n"); return; }
     char path[sizeof SYSFS_READ_CLASS_ROOT + 32], response[64];
     snprintf(path, sizeof path, "%s/%s", SYSFS_READ_CLASS_ROOT, directory);
     if (count) {
@@ -116,8 +104,8 @@ void cmd_relayread(conn_ctx *ctx, const char *args) {
     reply(ctx->fd, response);
 }
 void cmd_gpioread(conn_ctx *ctx, const char *args) {
-    unsigned pin;
-    if (!decimal(args, 65535, &pin)) { reply(ctx->fd, "ERR\n"); return; }
+    uint32_t pin = 0;
+    if (parse_u32(args, 0, 65535, &pin) != 0) { reply(ctx->fd, "ERR\n"); return; }
     char path[sizeof SYSFS_READ_CLASS_ROOT + 32], response[64];
     snprintf(path, sizeof path, "%s/gpio/gpio%u", SYSFS_READ_CLASS_ROOT, pin);
     int fd = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NONBLOCK);

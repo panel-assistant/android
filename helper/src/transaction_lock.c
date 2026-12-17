@@ -162,9 +162,11 @@ static int helper_transaction_lock_abandoned(int dir, const struct stat *dir_sta
         empty = errno == ENOENT;
     struct timespec now;
     if (!empty || clock_gettime(CLOCK_REALTIME, &now) != 0) return 0;
-    int64_t age = ((int64_t)now.tv_sec - (int64_t)dir_stat->st_mtim.tv_sec) * 1000000000LL +
-        (now.tv_nsec - dir_stat->st_mtim.tv_nsec);
-    return age >= (int64_t)HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS * 1000000000LL;
+    if (now.tv_sec < dir_stat->st_mtim.tv_sec) return 0;
+    uint64_t sec_diff = (uint64_t)(int64_t)now.tv_sec - (uint64_t)(int64_t)dir_stat->st_mtim.tv_sec;
+    if (sec_diff > (uint64_t)HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS) return 1;
+    if (sec_diff < (uint64_t)HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS) return 0;
+    return now.tv_nsec >= dir_stat->st_mtim.tv_nsec;
 }
 
 /* Called with the reclaim flock held, which every reclaimer (shell and native) takes, so nothing but the

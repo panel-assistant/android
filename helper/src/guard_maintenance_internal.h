@@ -300,7 +300,6 @@ int stale_replacement_custody_exact(int parent, int dir, const guard_replacement
     const struct stat *journal, const char *boot);
 int stale_replacement_namespace_exact(int dir);
 int stat_identity_unchanged_strict(const struct stat *before, const struct stat *after);
-int parse_u64(const char *text, uint64_t minimum, uint64_t maximum, uint64_t *value);
 int acquire_helper_transaction_lock(helper_transaction_lock *lock);
 int release_helper_transaction_lock(helper_transaction_lock *lock);
 int store_replacement_at(int dir, const guard_replacement *replacement);

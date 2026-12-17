@@ -546,6 +546,34 @@ static void test_replacement_shared_lock_admission(void) {
         }
     }
 
+    /* Extreme clock skew (>292 years in the past, or in the future) must not overflow ns math. */
+    if (sizeof(time_t) >= 8) {
+        setup();
+        write_file_mode(HELPER_LIVE, old_helper, sizeof old_helper - 1, 0700);
+        write_file_mode(HELPER_STAGE, new_helper, sizeof new_helper - 1, 0700);
+        CHECK(mkdir(SHARED_LOCK, 0700) == 0, "create ancient empty lock fixture\n");
+        struct timespec ancient[2] = { { .tv_sec = (time_t)-8000000000LL, .tv_nsec = 0 } };
+        ancient[1] = ancient[0];
+        if (utimensat(AT_FDCWD, SHARED_LOCK, ancient, AT_SYMLINK_NOFOLLOW) == 0) {
+            dispatch_once(command, reply, sizeof reply);
+            CHECK(strcmp(reply, "ERR HOLD replacement\n") == 0 && access(SHARED_LOCK, F_OK) != 0,
+                  "ancient (>292y) empty lock is reclaimed without timestamp overflow (got %s)\n", reply);
+        } else {
+            (void)rmdir(SHARED_LOCK);
+        }
+    }
+    setup();
+    write_file_mode(HELPER_LIVE, old_helper, sizeof old_helper - 1, 0700);
+    write_file_mode(HELPER_STAGE, new_helper, sizeof new_helper - 1, 0700);
+    CHECK(mkdir(SHARED_LOCK, 0700) == 0, "create future-mtime empty lock fixture\n");
+    struct timespec future[2] = { { .tv_sec = time(NULL) + 3600, .tv_nsec = 0 } };
+    future[1] = future[0];
+    CHECK(utimensat(AT_FDCWD, SHARED_LOCK, future, AT_SYMLINK_NOFOLLOW) == 0, "set future mtime\n");
+    dispatch_once(command, reply, sizeof reply);
+    CHECK(strcmp(reply, "ERR HOLD replacement\n") == 0 && access(SHARED_LOCK, F_OK) == 0,
+          "future-mtime empty lock is kept (got %s)\n", reply);
+    (void)rmdir(SHARED_LOCK);
+
     /* A reclaim in progress elsewhere (shell or native) holds the reclaim flock: wait, never remove. */
     setup();
     write_file_mode(HELPER_LIVE, old_helper, sizeof old_helper - 1, 0700);
