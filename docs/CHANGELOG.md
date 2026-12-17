@@ -4,7 +4,47 @@ The full notes for every release and pre-release, from 1.0.0 on, are on [panel-a
 
 ## v1.1.0-rc1
 
+## v1.0.10 - 2026-12-16
+
+Fixes for problems owners reported with 1.0.9, above all setup and updates on rooted panels: setup finishes on more rooted panels, and an app update replaces an older recovery helper instead of leaving it running. The dashboard now opens behind one themed loading screen, an entity created after setup is found on a panel that never sleeps, Zigbee Request join on stock NSPanel Pro 4.x shows what the radio did, and an update on a panel without root that nobody is there to confirm now fails at once and says what to do. On Shelly Wall Displays, Shelly's own launcher no longer dims the screen behind the app. Hardware profiles are updated for the Smatek S9E, Tuya TPA10, SMT1019, ZX-SMT156, Sunworld P76S01 and the Shelly Wall Displays.
+
+[Full release notes](https://panel-assistant.io/go/release-notes?v=1.0.10&component=panel-app)
+
+## v1.0.9 - 2026-12-14
+
+Fixes for problems owners reported with 1.0.8: Zigbee pairing on NSPanel Pro, the entity list when Home Assistant cannot list its states, a panel that kept going back to its home page while in use, ADB recovery on Magisk-rooted panels and WebView updates on panels whose root helper predates 1.0. It also brings updated support for the Shelly Wall Display X2i and the Meta Portal family, now including Portal Go and Portal+ (2nd gen).
+
+[Full release notes](https://panel-assistant.io/go/release-notes?v=1.0.9&component=panel-app)
+
+## v1.0.8 - 2026-12-11
+
+This update gives the network wait screen a way to Android's network settings, cuts false wake words after an Assist turn, fixes Zigbee joins on stock 4.x Sonoff firmware, stops brightness changes flickering, and makes Auto sleep ask Home Assistant less often. Pairs with Panel Assistant 1.0.8, which offers each panel the update.
+
+[Full release notes](https://panel-assistant.io/go/release-notes?v=1.0.8&component=panel-app)
+
+## v1.0.7 - 2026-12-03
+
+This update lets the panel send its own report to the developer, switches the Shelly Wall Display X2 relay, brings the Zigbee card back on Sonoff panels, keeps the accessibility service on when something else turns it off, keeps an NSPanel Pro Gen2's proximity setup through a profile change, and opens the dashboard on beta and release-candidate Home Assistant. Pairs with Panel Assistant 1.0.7, which offers each panel the update.
+
+[Full release notes](https://panel-assistant.io/go/release-notes?v=1.0.7&component=panel-app)
+
+## v1.0.6 - 2026-11-26
+
+This update fixes delayed keyboard taps, dashboard reconnects and settings imports. Configure keeps its place when you change a setting and is easier to use with enlarged text (#211). Thanks to @jpbaril for reporting the keyboard delay and the scroll jump.
+
+[Full release notes](https://panel-assistant.io/go/release-notes?v=1.0.6&component=panel-app)
+
+## v1.0.5 - 2026-11-25
+
+With the new Keep ADB off setting you decide whether network debugging stays on. A new panel can also find Home Assistant at its other local addresses. The NSPanel Pro Gen2 gets its own profile with both relays, thanks to @cyraxx (#215), and the Electron SMT97T's two relays and the light strip on some Electron WF1589T panels are now supported, thanks to @GrisuBerlin (panel-assistant/ha-integration#37, panel-assistant/ha-integration#42). Saying the wake word again straight after a reply now starts a new question, thanks to @Ste05 (#221). Pairs with Panel Assistant 1.0.5, which offers each panel the update.
+
+[Full release notes](https://panel-assistant.io/go/release-notes?v=1.0.5&component=panel-app)
+
 ## v1.0.3 - 2026-11-13
+
+An update for panels on a separate network, such as a VLAN or an IoT network: the panel says which address it cannot reach, its Network ADB switch gives you a way back when it loses Home Assistant, and it can take its WebView update from Home Assistant when it has no internet. Pairs with Panel Assistant 1.0.3, which offers each panel the update.
+
+[Full release notes](https://panel-assistant.io/go/release-notes?v=1.0.3&component=panel-app)
 
 ## v1.0.2 - 2026-11-11
 
