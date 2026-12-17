@@ -798,6 +798,13 @@ class Config private constructor(
         durableCommit { stage(this, requireNotNull(SettingsRegistry.spec("adb_keep_off")), on.toString()) }
     }
 
+    /** Owner opt-in on Meta Portal: restore USB debugging (`adb_enabled=1`) on boot and via ContentObserver. */
+    val usbAdbPersist: Boolean
+        get() = boolPref("usb_adb_persist")
+    fun setUsbAdbPersist(on: Boolean): Boolean = synchronized(CONFIG_LOCK) {
+        durableCommit { putBoolean("usb_adb_persist", on) }
+    }
+
     /**
      * The owner's Network ADB On while Keep ADB off is already Off: record that Off as this panel's own whenever an
      * All panels record says otherwise, so a pending All panels On cannot close ADB after it. Only this path claims a
@@ -1234,6 +1241,59 @@ class Config private constructor(
         set(v) {
             prefs.edit().putBoolean(PREVENT_IDLE_DIM_APPLIED_PREF, v).commit()
         }
+
+    // Prior Portal OS two-stage standby timeout values captured before custody sets them to -1 / 0.
+    // Stored as nullable (absent key = not captured, -1 = valid captured never-sleep) and committed
+    // via [durableCommit] (publishOnlyWhenDurable=true) before any Secure write.
+    private fun optionalIntPref(key: String): Int? =
+        if (prefs.contains(key)) prefs.getInt(key, 0) else null
+
+    val savedPortalSleepTimeoutCharging: Int?
+        get() = optionalIntPref("saved_portal_sleep_timeout_charging")
+
+    val savedPortalSleepTimeoutDischarging: Int?
+        get() = optionalIntPref("saved_portal_sleep_timeout_discharging")
+
+    val savedPortalBatteryOptimization: Int?
+        get() = optionalIntPref("saved_portal_battery_optimization")
+
+    val savedPortalSleepTimeoutEffective: Int?
+        get() = optionalIntPref("saved_portal_sleep_timeout_effective")
+
+    val portalSleepTimeoutMode: String
+        get() = prefs.getString("portal_sleep_timeout_mode", null)
+            ?: if (prefs.getBoolean("portal_sleep_timeout_applied", false)) "prevent_idle_dim" else "none"
+
+    val portalExplicitAmbientTimeoutMs: Int
+        get() = prefs.getInt("portal_explicit_ambient_timeout_ms", -1)
+
+    val portalSleepTimeoutApplied: Boolean
+        get() = portalSleepTimeoutMode != "none"
+
+    fun commitPortalSleepTimeoutBaselines(
+        charging: Int?,
+        discharging: Int?,
+        batteryOpt: Int?,
+        effective: Int?,
+    ): Boolean = durableCommit {
+        if (charging != null) putInt("saved_portal_sleep_timeout_charging", charging)
+        else remove("saved_portal_sleep_timeout_charging")
+        if (discharging != null) putInt("saved_portal_sleep_timeout_discharging", discharging)
+        else remove("saved_portal_sleep_timeout_discharging")
+        if (batteryOpt != null) putInt("saved_portal_battery_optimization", batteryOpt)
+        else remove("saved_portal_battery_optimization")
+        if (effective != null) putInt("saved_portal_sleep_timeout_effective", effective)
+        else remove("saved_portal_sleep_timeout_effective")
+    }
+
+    fun commitPortalSleepTimeoutState(
+        mode: String,
+        explicitAmbientMs: Int = portalExplicitAmbientTimeoutMs,
+    ): Boolean = durableCommit {
+        putString("portal_sleep_timeout_mode", mode)
+        putInt("portal_explicit_ambient_timeout_ms", explicitAmbientMs)
+        putBoolean("portal_sleep_timeout_applied", mode != "none")
+    }
 
     /**
      * Whether a boot-chime silence has succeeded since the last restore, so startup leaves the ring and

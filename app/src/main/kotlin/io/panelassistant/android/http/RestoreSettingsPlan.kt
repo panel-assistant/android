@@ -42,7 +42,10 @@ internal fun unavailableRestoreSettings(values: Map<String, String>, capabilitie
     values.filter { (key, value) ->
         SettingsRegistry.spec(key)?.let {
             it.liveApply && it.renderer == io.panelassistant.android.config.RendererApply.NONE &&
-                !it.canApplyValue(value, capabilities)
+                !it.canApplyValue(value, capabilities) &&
+                // Restoring the off/default state of Meta Portal's opt-in USB ADB setting is a safe
+                // no-op on non-Portal panels; only an ON ("true") choice requires Portal + permission.
+                !(key == "usb_adb_persist" && value == "false")
         } == true
     }.keys.toList()
 
@@ -61,6 +64,10 @@ internal fun RestoreConfigPlan.withAvailableLiveSettings(
         if (values["adb_keep_off"] == "false") {
             skippedReasons["adb_keep_off"] = "adb_keep_off: skipped to preserve Keep ADB off"
         }
+    }
+    val restoringKeepOff = values["adb_keep_off"] == "true" && "adb_keep_off" !in skippedReasons
+    if (values["usb_adb_persist"] == "true" && (keepAdbOff || restoringKeepOff)) {
+        skippedReasons["usb_adb_persist"] = "usb_adb_persist: skipped because Keep ADB off is enabled"
     }
     if (skippedReasons.isEmpty()) return this
     return copy(

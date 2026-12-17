@@ -20,6 +20,7 @@
     <string name="settings">设置</string>
     <string name="webview_provider">WebView</string>
     <string name="bluetooth_permissions">蓝牙权限</string>
+    <string name="developer_options">Developer options</string>
     <string name="back_to_dashboard">返回仪表盘</string>
     <string name="review_approvals">审查批准请求</string>
     <string name="pending_approvals">待批准请求</string>

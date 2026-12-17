@@ -37,6 +37,10 @@ interface SystemEnv {
     /** The launchable component ("pkg/cls") for [pkg], or null if it has no launcher activity. */
     fun launchComponent(pkg: String): String?
 
+    /** The component ("pkg/cls") for stock Android Settings (`com.android.settings`), falling back to
+     *  resolving `Settings.ACTION_SETTINGS` inside `com.android.settings` when the ROM omits a launcher icon. */
+    fun androidSettingsComponent(): String? = launchComponent("com.android.settings")
+
     /** All activities registered for `CATEGORY_HOME` (real launchers + kiosk apps that declare HOME). */
     fun homeActivities(): List<ActivityRef>
 
@@ -71,7 +75,10 @@ interface SystemEnv {
 }
 
 /** Real [SystemEnv] over the Android PackageManager + Context. */
-class AndroidSystemEnv(private val context: Context) : SystemEnv {
+class AndroidSystemEnv(
+    private val context: Context,
+    private val preferStockAndroidSettings: Boolean = false,
+) : SystemEnv {
     private val pm get() = context.packageManager
     private fun homeIntent() = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
 
@@ -87,6 +94,25 @@ class AndroidSystemEnv(private val context: Context) : SystemEnv {
 
     override fun launchComponent(pkg: String): String? =
         pm.getLaunchIntentForPackage(pkg)?.component?.flattenToShortString()
+
+    override fun androidSettingsComponent(): String? = resolveAndroidSettingsComponent(
+        preferStockAndroidSettings = preferStockAndroidSettings,
+        resolveExplicit = {
+            val explicit = Intent(android.provider.Settings.ACTION_SETTINGS)
+                .setClassName("com.android.settings", "com.android.settings.Settings")
+            pm.resolveActivity(explicit, 0)?.activityInfo?.let {
+                ComponentName(it.packageName, it.name).flattenToShortString()
+            }
+        },
+        resolvePackaged = {
+            val packaged = Intent(android.provider.Settings.ACTION_SETTINGS)
+                .setPackage("com.android.settings")
+            pm.resolveActivity(packaged, 0)?.activityInfo?.let {
+                ComponentName(it.packageName, it.name).flattenToShortString()
+            }
+        },
+        launchPackage = { launchComponent("com.android.settings") },
+    )
 
     override fun homeActivities(): List<ActivityRef> =
         pm.queryIntentActivities(homeIntent(), 0).map { ActivityRef(it.activityInfo.packageName, it.activityInfo.name) }
@@ -123,4 +149,21 @@ class AndroidSystemEnv(private val context: Context) : SystemEnv {
     override fun startDashboardHome(): Boolean = runCatching { context.startActivity(dashboardHomeIntent()) }.isSuccess
 
     override fun backgroundStartsAllowed(): Boolean = Settings.canDrawOverlays(context)
+}
+
+/**
+ * Resolve the Android Settings activity component for [SystemController.launchAndroidSettings].
+ *
+ * Non-Portal panels keep the exact `launchComponent("com.android.settings")` behavior with no
+ * extra fallback. Meta Portal profiles (`preferStockAndroidSettings = true`) target stock
+ * `com.android.settings/.Settings` first so a package launcher entry cannot hijack the route.
+ */
+internal fun resolveAndroidSettingsComponent(
+    preferStockAndroidSettings: Boolean,
+    resolveExplicit: () -> String?,
+    resolvePackaged: () -> String?,
+    launchPackage: () -> String?,
+): String? {
+    if (!preferStockAndroidSettings) return launchPackage()
+    return resolveExplicit() ?: resolvePackaged() ?: launchPackage()
 }

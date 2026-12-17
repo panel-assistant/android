@@ -164,6 +164,10 @@ class ScreenController(
     private val accessibility: AccessibilityActions = PanelAccessibilityService,
     /** Re-evaluates the declared route on package replacement and before each sleep. */
     private val resolveRoute: () -> ScreenOff = { route },
+    /** Null refuses displacement. Otherwise undo a fresh capture only if the short write is refused. */
+    private val beforeTimeoutDisplaced: (DisplacedScreenTimeout) -> (() -> Unit)? = { {} },
+    /** Called after a displaced `SCREEN_OFF_TIMEOUT` is restored, so Portal standby custody can re-settle. */
+    private val onDisplacedTimeoutRestored: () -> Unit = {},
 ) {
     @Volatile private var currentRoute: ScreenOff = route
     private val route: ScreenOff get() = currentRoute
@@ -1068,23 +1072,24 @@ class ScreenController(
         // the sleep when Panel Assistant granted WRITE_SECURE_SETTINGS; otherwise refuse at once.
         val stayOn = power.stayOnWhilePluggedInMask()
         if (stayOn > 0 && !power.canWriteSecureSettings()) return REFUSAL_STAY_ON
-        if (displacedTimeout.displacedMs <= 0) {
-            val current = power.screenOffTimeoutMs()
-            if (current <= 0) return "the current screen timeout could not be read"
-            displacedTimeout.displacedMs = current
-        }
+        val current = displacedTimeout.displacedMs.takeIf { it > 0 } ?: power.screenOffTimeoutMs()
+        if (current <= 0) return "the current screen timeout could not be read"
+        val onRejected = beforeTimeoutDisplaced(displacedTimeout) ?: return "the standby timeout could not be saved"
+        if (displacedTimeout.displacedMs <= 0) displacedTimeout.displacedMs = current
         if (stayOn > 0 && displacedTimeout.displacedStayOnMask <= 0) {
             displacedTimeout.displacedStayOnMask = stayOn
         }
         // Publish both originals before either temporary write can notify a settings observer.
         setTimeoutDisplaced(true)
         if (stayOn > 0 && !power.setStayOnWhilePluggedInMask(0)) {
+            onRejected()
             restoreDisplacedTimeout()
             return "$STAY_ON_SETTING could not be cleared"
         }
         val touchesBefore = touchCount()
         BuiltinDashboard.releaseKeepScreenOn(true)
         val outcome = if (!power.setScreenOffTimeoutMs(SLEEP_TIMEOUT_MS)) {
+            onRejected()
             "the short screen timeout could not be written"
         } else {
             var waited = 0L
@@ -1126,12 +1131,19 @@ class ScreenController(
             else Log.w(TAG, "could not restore $STAY_ON_SETTING ($stayOn); will retry on the next wake")
         }
         val displaced = displacedTimeout.displacedMs
+        var restored = false
         if (displaced > 0) {
-            if (power.setScreenOffTimeoutMs(displaced)) displacedTimeout.displacedMs = -1
-            else Log.w(TAG, "could not restore the screen timeout ($displaced ms); will retry on the next wake")
+            // A displacement from an older build may predate standby custody.
+            if (beforeTimeoutDisplaced(displacedTimeout) != null && power.setScreenOffTimeoutMs(displaced)) {
+                displacedTimeout.displacedMs = -1
+                restored = true
+            } else {
+                Log.w(TAG, "could not restore the screen timeout ($displaced ms); will retry on the next wake")
+            }
         }
         // Only now: until the restore attempt has ended, the live setting can still be the short one.
         setTimeoutDisplaced(false)
+        if (restored) runCatching(onDisplacedTimeoutRestored)
     }
 
     /** Best-effort wake injection; the caller's wakelock pulse is the actual guarantee. */

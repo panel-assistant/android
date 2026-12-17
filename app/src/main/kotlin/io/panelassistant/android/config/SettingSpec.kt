@@ -105,6 +105,8 @@ data class Capabilities(
     val zigbeePresent: Boolean = false,
     val cpuGovernors: Boolean = false,
     val networkAdb: Boolean = false,
+    /** Meta Portal profile with `WRITE_SECURE_SETTINGS` granted, able to restore `adb_enabled=1`. */
+    val canPersistUsbAdb: Boolean = false,
     val relays: Int = 0,
     val buttonLeds: Int = 0,
     // Android 10+ ships a system-wide dark/light setting; panels that have it follow the OS and hide

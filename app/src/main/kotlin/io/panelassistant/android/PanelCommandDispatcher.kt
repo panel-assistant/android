@@ -118,6 +118,9 @@ internal class PanelCommandDispatcher(
     private val haAreaAssigned: () -> Boolean = { false },
     // The Bluetooth proxy follows its persisted switch; told after each committed change.
     private val onBluetoothProxyChanged: (offerPermissions: Boolean) -> Unit = {},
+    private val applyUsbAdbPersist: (Boolean) -> io.panelassistant.android.control.ControlApplyOutcome = {
+        io.panelassistant.android.control.ControlApplyOutcome.UNAVAILABLE
+    },
     // The named operations the HTTP routes register (protocol section 20.3), served by [manage].
     manageTable: ManageTable = ManageTable(),
     manageFamilies: Map<String, ManageFamily> = ManageFamilies.DEFAULT,
@@ -831,6 +834,13 @@ internal class PanelCommandDispatcher(
             }
             core.reconcile("network_adb")
         }
+    }
+
+    override fun handleUsbAdbPersist(on: Boolean) {
+        requireControlApplied("usb_adb_persist", applyUsbAdbPersist(on)) {
+            "USB ADB persistence transition failed"
+        }
+        core.reconcile("diag_usb_debugging")
     }
 
     /** A one-shot panel approval binds to the origin that requested camera activation. */

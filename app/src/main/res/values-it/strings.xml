@@ -20,6 +20,7 @@
     <string name="settings">Impostazioni</string>
     <string name="webview_provider">WebView</string>
     <string name="bluetooth_permissions">Autorizzazioni Bluetooth</string>
+    <string name="developer_options">Developer options</string>
     <string name="back_to_dashboard">Torna alla plancia</string>
     <string name="review_approvals">Esamina approvazioni</string>
     <string name="pending_approvals">Approvazioni in attesa</string>

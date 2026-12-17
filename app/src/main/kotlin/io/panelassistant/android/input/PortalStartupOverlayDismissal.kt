@@ -79,7 +79,7 @@ internal class PortalStartupOverlayDismissal(
         const val SWITCH_ID = "android:id/switch_widget"
         const val BOOT_WINDOW_MS = 30_000L
         const val BOOT_KEY = "portal_overlay_observed_boot"
-        fun supportsProfile(id: String): Boolean = id == "meta-portal" || id == "meta-portal-10-gen2" || id == "meta-portal-go" ||
-            id == "meta-portal-10-gen1" || id == "meta-portal-plus-gen1"
+        fun supportsProfile(id: String): Boolean =
+            io.panelassistant.android.control.MetaPortalSupport.isMetaPortalProfile(id)
     }
 }

@@ -30,6 +30,7 @@ internal enum class LiveSettingEffectOwner(val settingKey: String) {
     MICROPHONE_MUTE("microphone_mute"),
     NETWORK_ADB("network_adb"),
     ADB_KEEP_OFF("adb_keep_off"),
+    USB_ADB_PERSIST("usb_adb_persist"),
     ZIGBEE("zigbee_router"),
     BLUETOOTH_PROXY("bluetooth_proxy"),
     AUTO_BRIGHTNESS_MINIMUM("auto_brightness_minimum_percent"),
@@ -143,6 +144,7 @@ internal interface LiveSettingHandlers {
     fun handleMicrophoneMute(on: Boolean)
     fun handleNetAdb(on: Boolean)
     fun handleAdbKeepOff(on: Boolean, previousValue: String? = null)
+    fun handleUsbAdbPersist(on: Boolean)
     fun handleZigbee(on: Boolean)
     fun handleAutoBrightnessMaximum(percent: Int)
     fun handleAutoBrightnessMinimum(percent: Int)
@@ -223,6 +225,7 @@ internal fun dispatchLiveSetting(
         LiveSettingEffectOwner.MICROPHONE_MUTE -> handlers.handleMicrophoneMute(on())
         LiveSettingEffectOwner.NETWORK_ADB -> handlers.handleNetAdb(on())
         LiveSettingEffectOwner.ADB_KEEP_OFF -> handlers.handleAdbKeepOff(on(), previousValue)
+        LiveSettingEffectOwner.USB_ADB_PERSIST -> handlers.handleUsbAdbPersist(on())
         LiveSettingEffectOwner.ZIGBEE -> handlers.handleZigbee(on())
         LiveSettingEffectOwner.BLUETOOTH_PROXY -> handlers.handleBluetoothProxy(on())
         LiveSettingEffectOwner.AUTO_BRIGHTNESS_MINIMUM -> handlers.handleAutoBrightnessMinimum(integer())
