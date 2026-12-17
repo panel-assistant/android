@@ -231,7 +231,7 @@ class DashboardActivity private constructor(
         override fun frontendConnected() = this@DashboardActivity.frontendConnected
         override fun entityFilterLease() = entityGate.entityFilterLease
         override fun prepareObserverDocument(view: DashboardSurface, lease: EntityFilterTelemetry.Lease?) =
-            entityGate.prepareObserverDocument(view.asWebView, lease)
+            entityGate.prepareObserverDocument(view, lease)
         override fun onConnectionStatus(
             event: ExternalBusProtocol.ConnectionEvent,
             generation: Long,

@@ -165,7 +165,7 @@ class DashboardObserverActivityFactoryTest {
             set(gate, "registerDocumentStart", registration)
         }
 
-        fun install() = gate.installDocumentStartFilter(DashboardRendererRig.allocate(WebView::class.java), config, ORIGINS)
+        fun install() = gate.installDocumentStartFilter(DashboardRendererRig.allocate(SystemDashboardSurface::class.java), config, ORIGINS)
         override fun close() { gate.stopLease(); rig.close() }
     }
 

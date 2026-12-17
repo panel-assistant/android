@@ -69,8 +69,7 @@ internal fun createDashboardWebView(
     setBackgroundColor(if (forcedThemeDark == false) android.graphics.Color.rgb(250, 250, 250) else DashboardActivity.BG_DARK)
     runCatching {
         if (webViewFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            androidx.webkit.WebViewCompat.addDocumentStartJavaScript(
-                this,
+            addDocumentStartScript(
                 InjectionScript.lifecycleNoticeJs(
                     haLifecycleNoticeState(
                         io.panelassistant.android.sensors.HaLifecycleRuntime.snapshot(),
@@ -89,8 +88,7 @@ internal fun createDashboardWebView(
     activity.applyDashboardForceDark(this, forcedThemeDark)
     runCatching {
         if (webViewFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            androidx.webkit.WebViewCompat.addDocumentStartJavaScript(
-                this,
+            addDocumentStartScript(
                 InjectionScript.rejectionLoggingJs(),
                 documentStartOrigins,
             )
@@ -106,8 +104,7 @@ internal fun createDashboardWebView(
         if (webViewFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
             // Each document reads the owner's microphone mute as it starts; a later change is pushed to it.
             addJavascriptInterface(PageMicrophoneState { config.microphoneMute }, PAGE_MICROPHONE_STATE)
-            androidx.webkit.WebViewCompat.addDocumentStartJavaScript(
-                this,
+            addDocumentStartScript(
                 resources.assets.open(PAGE_MEDIA_ASSET).bufferedReader().use { it.readText() },
                 documentStartOrigins,
             )
@@ -126,8 +123,7 @@ internal fun createDashboardWebView(
     BuiltinDashboard.setAppliedThemeSignature(activityOwner, themeSignature)
     runCatching {
         if (webViewFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            androidx.webkit.WebViewCompat.addDocumentStartJavaScript(
-                this,
+            addDocumentStartScript(
                 ExternalAuthProtocol.dashboardThemePolicyJs(forcedThemeDark),
                 documentStartOrigins,
             )
@@ -146,8 +142,7 @@ internal fun createDashboardWebView(
     // leaves dark_mode's meaning unchanged.
     if (android.os.Build.VERSION.SDK_INT < 29 && forcedThemeDark == null) runCatching {
         if (webViewFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            androidx.webkit.WebViewCompat.addDocumentStartJavaScript(
-                this,
+            addDocumentStartScript(
                 ExternalAuthProtocol.selectedThemeJs(config.darkMode, onlyIfAbsent = true),
                 documentStartOrigins,
             )
@@ -159,8 +154,7 @@ internal fun createDashboardWebView(
     // so seed them once (self-gated by a localStorage sentinel), then leave them user-changeable.
     runCatching {
         if (webViewFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            androidx.webkit.WebViewCompat.addDocumentStartJavaScript(
-                this,
+            addDocumentStartScript(
                 ExternalAuthProtocol.panelDefaultsJs(),
                 documentStartOrigins,
             )
@@ -178,8 +172,7 @@ internal fun createDashboardWebView(
                     put(it, strings.get("dashboard.notification.$it"))
                 }
             }
-            androidx.webkit.WebViewCompat.addDocumentStartJavaScript(
-                this,
+            addDocumentStartScript(
                 "if(window.top===window){window.__panelNotificationStrings=$labels;" +
                     // The published mark the compact notice leads with, as the native CompactNotice does.
                     "window.__panelNotificationMark=${org.json.JSONObject.quote(mark)};}\n" +
@@ -194,8 +187,7 @@ internal fun createDashboardWebView(
     // (see dashboardThemeSocketJs). Under Follow nothing is installed.
     if (forcedThemeDark != null) runCatching {
         if (webViewFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            androidx.webkit.WebViewCompat.addDocumentStartJavaScript(
-                this,
+            addDocumentStartScript(
                 ExternalAuthProtocol.dashboardThemeSocketJs(forcedThemeDark, config.haEffectiveUrl, documentStartOrigins),
                 documentStartOrigins,
             )

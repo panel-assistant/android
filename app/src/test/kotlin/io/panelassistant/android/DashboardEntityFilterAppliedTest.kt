@@ -21,7 +21,7 @@ class DashboardEntityFilterAppliedTest {
     private fun gate(
         authority: ((EntityFilterTelemetry.Lease) -> EntityFilterAppliedAuthority?)? = null,
         supported: Boolean = true,
-        register: (WebView, String, Set<String>) -> Unit = { _, _, _ -> },
+        register: (DashboardSurface, String, Set<String>) -> Unit = { _, _, _ -> },
     ) = DashboardEntityGate(
         activity = EntityHoldRig.allocate(AppCompatActivity::class.java),
         main = EntityHoldRig.allocate(Handler::class.java),
@@ -45,7 +45,7 @@ class DashboardEntityFilterAppliedTest {
     )).instance)
 
     private fun install(gate: DashboardEntityGate, config: Config = config()) =
-        gate.installDocumentStartFilter(EntityHoldRig.allocate(WebView::class.java), config, origins)
+        gate.installDocumentStartFilter(EntityHoldRig.allocate(SystemDashboardSurface::class.java), config, origins)
 
     @Test fun missingIndependentAuthorityNeverPublishesEvenAfterSuccessfulRegistration() {
         val gate = gate()
@@ -203,7 +203,7 @@ class DashboardEntityFilterAppliedTest {
             val config = config()
             gate.configureEntityFilter(config, preparation)
             val lease = gate.entityFilterLease
-            val view = EntityHoldRig.allocate(WebView::class.java)
+            val view = EntityHoldRig.allocate(SystemDashboardSurface::class.java)
             val old = requireNotNull(gate.captureObserverApplied(lease))
             assertFalse(gate.prepareObserverDocument(view, lease))
             assertNull(old())
@@ -234,10 +234,10 @@ class DashboardEntityFilterAppliedTest {
         val config = config()
         gate.configureEntityFilter(config, prepared)
         val oldLease = gate.entityFilterLease
-        val view = EntityHoldRig.allocate(WebView::class.java)
+        val view = EntityHoldRig.allocate(SystemDashboardSurface::class.java)
         gate.installDocumentStartFilter(view, config, origins)
         val capture = requireNotNull(gate.captureObserverApplied(oldLease))
-        assertFalse(gate.prepareObserverDocument(EntityHoldRig.allocate(WebView::class.java), oldLease))
+        assertFalse(gate.prepareObserverDocument(EntityHoldRig.allocate(SystemDashboardSurface::class.java), oldLease))
         assertFalse(gate.prepareObserverDocument(view, null))
         assertEquals(prepared.hash, capture()?.hash)
 
@@ -264,7 +264,7 @@ class DashboardEntityFilterAppliedTest {
             val config = config(automatic)
             gate.configureEntityFilter(config, if (automatic) prepared else PreparedEntityFilter("unknown"))
             val lease = gate.entityFilterLease
-            val view = EntityHoldRig.allocate(WebView::class.java)
+            val view = EntityHoldRig.allocate(SystemDashboardSurface::class.java)
             val capture = requireNotNull(gate.captureObserverApplied(lease))
             if (automatic) {
                 assertThrows(EntityFilterInterceptorUnavailable::class.java) { gate.installDocumentStartFilter(view, config, origins) }

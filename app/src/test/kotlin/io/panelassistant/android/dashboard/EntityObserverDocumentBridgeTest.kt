@@ -6,6 +6,8 @@ import androidx.appcompat.app.AppCompatActivity
 import io.panelassistant.android.Config
 import io.panelassistant.android.DashboardEntityGate
 import io.panelassistant.android.DashboardStatusScreens
+import io.panelassistant.android.DashboardSurface
+import io.panelassistant.android.SystemDashboardSurface
 import io.panelassistant.android.EntityHoldRig
 import io.panelassistant.android.HaAuthOwner
 import io.panelassistant.android.PreparedEntityFilter
@@ -744,7 +746,7 @@ class EntityObserverDocumentBridgeTest {
 
     private fun gate(
         authority: ((EntityFilterTelemetry.Lease) -> EntityFilterAppliedAuthority?)? = { EntityFilterAppliedAuthority("server", PENDING) },
-        register: (WebView, String, Set<String>) -> Unit = { _, _, _ -> },
+        register: (DashboardSurface, String, Set<String>) -> Unit = { _, _, _ -> },
     ) = DashboardEntityGate(
         activity = EntityHoldRig.allocate(AppCompatActivity::class.java),
         main = EntityHoldRig.allocate(Handler::class.java),
@@ -764,7 +766,7 @@ class EntityObserverDocumentBridgeTest {
     private fun gateConfig() = Config(fakePreferences(initial = mapOf("dashboard_entity_learning" to false)).instance)
 
     private fun install(gate: DashboardEntityGate) = gate.installDocumentStartFilter(
-        EntityHoldRig.allocate(WebView::class.java), gateConfig(), ORIGINS,
+        EntityHoldRig.allocate(SystemDashboardSurface::class.java), gateConfig(), ORIGINS,
     )
 
     /** Entered by the cold catalog fixture, inside its Android SQLite adapter class loader. */
@@ -791,7 +793,7 @@ class EntityObserverDocumentBridgeTest {
             )
             val gate = gate(authority = runtime::appliedAuthority)
             gate.configureEntityFilter(config, gate.prepareEntityFilter(config))
-            val view = EntityHoldRig.allocate(WebView::class.java)
+            val view = EntityHoldRig.allocate(SystemDashboardSurface::class.java)
             fun document() = requireNotNull(EntityObserverDocumentBridge.create(gate, gate.entityFilterLease, rig.owner::createFilterObserver))
             val old = document()
             gate.installDocumentStartFilter(view, config, setOf(config.haUrl))

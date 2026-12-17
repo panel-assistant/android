@@ -470,7 +470,7 @@ class DashboardObserverReloadTest {
                 .invoke(rig.activity) as DashboardEntityGate
             rig.set("entityGate", gate)
             set(gate, "documentStartSupported", { true })
-            val register: (WebView, String, Set<String>) -> Unit = { _, _, _ -> filterRegistrations++ }
+            val register: (DashboardSurface, String, Set<String>) -> Unit = { _, _, _ -> filterRegistrations++ }
             set(gate, "registerDocumentStart", register)
             @Suppress("UNCHECKED_CAST")
             val factory = DashboardActivity::class.java.getDeclaredMethod("createObserverFactory").apply { isAccessible = true }
@@ -484,7 +484,7 @@ class DashboardObserverReloadTest {
                     override fun frontendConnected() = true
                     override fun entityFilterLease() = gate.entityFilterLease
                     override fun prepareObserverDocument(view: DashboardSurface, lease: EntityFilterTelemetry.Lease?) =
-                        gate.prepareObserverDocument(view as WebView, lease)
+                        gate.prepareObserverDocument(view, lease)
                     override fun onConnectionStatus(event: ExternalBusProtocol.ConnectionEvent, generation: Long, session: ExternalBusController.Session) {}
                     override fun onThemeUpdate(generation: Long, session: ExternalBusController.Session) {}
                     override fun onAuthRejected(generation: Long) {}
