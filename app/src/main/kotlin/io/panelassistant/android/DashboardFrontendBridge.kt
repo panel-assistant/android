@@ -97,9 +97,10 @@ internal class DashboardFrontendBridge(
         fun routeCurrent(): Boolean
         fun currentWeb(): WebView?
         fun frontendConnected(): Boolean
-        val hasSplashscreen: Boolean
-        fun onFrontendRecovery()
-        fun onFrontendLoaded(generation: Long, session: ExternalBusController.Session)
+        /** A native loading screen covers the page, so the frontend may drop its own splash. */
+        val hasSplashscreen: Boolean get() = false
+        fun onFrontendRecovery() {}
+        fun onFrontendLoaded(generation: Long, session: ExternalBusController.Session) {}
         /** Read at document start, never captured: the activity replaces its lease as the filter changes. */
         fun entityFilterLease(): EntityFilterTelemetry.Lease?
         /** Only before an explicit navigation, on the WebView whose filter is already registered. */
