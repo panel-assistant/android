@@ -16,6 +16,7 @@
     <string name="dashboard_activity_label">Home Assistantin kojelauta</string>
     <string name="admin_launcher_activity_label">Paneelin sovelluskäynnistin</string>
     <string name="settings">Asetukset</string>
+    <string name="webview_provider">WebView</string>
     <string name="bluetooth_permissions">Bluetooth-käyttöoikeudet</string>
     <string name="back_to_dashboard">Takaisin kojelaudalle</string>
     <string name="review_approvals">Tarkista hyväksyntäpyynnöt</string>

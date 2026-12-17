@@ -194,6 +194,13 @@ class AdminLauncherActivity : AppCompatActivity() {
         add(Tile(getString(R.string.settings), appIcon("com.android.settings"), "⚙") {
             startSafely(Intent(Settings.ACTION_SETTINGS))
         })
+        webViewSettingsAction { action ->
+            runCatching { packageManager.resolveActivity(Intent(action), 0) != null }.getOrDefault(false)
+        }?.let { action ->
+            add(Tile(getString(R.string.webview_provider), appIcon("com.android.webview") ?: appIcon("com.android.settings"), "WV") {
+                startSafely(Intent(action))
+            })
+        }
         // ha-paneld's own front-door screen (wordmark + config URL/QR + dashboard/config buttons).
         add(Tile("Panel Assistant", appIcon(packageName), "cfg") {
             startSafely(Intent(this@AdminLauncherActivity, MainActivity::class.java).apply {
@@ -328,3 +335,13 @@ class AdminLauncherActivity : AppCompatActivity() {
 
 /** The admin launcher's lock-up height. */
 private const val ADMIN_BRAND_HEIGHT_DP = 32
+
+/** Android settings screen that switches between installed System WebView providers (e.g. Shelly 2.8.5+). */
+internal const val ACTION_WEBVIEW_SETTINGS = "android.settings.WEBVIEW_SETTINGS"
+
+/**
+ * Returns [ACTION_WEBVIEW_SETTINGS] when the platform resolves an activity for it, or null on
+ * firmware that exposes no WebView provider picker so the drawer never shows a dead tile.
+ */
+internal fun webViewSettingsAction(canResolve: (String) -> Boolean): String? =
+    ACTION_WEBVIEW_SETTINGS.takeIf(canResolve)

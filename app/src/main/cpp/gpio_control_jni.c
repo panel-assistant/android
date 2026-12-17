@@ -1,5 +1,4 @@
-// Relays on reviewed Electron/Zhicai boards (SMT1019 / ZX-SMT156 indices 3=IN1, 2=IN2; digital
-// IO-1/IO-2 on 0/1; ZX-SMT97T indices 4/5), switched through the vendor kernel's /dev/gpio_control.
+// GpioControlRelays selects the reviewed indices for the live board and firmware.
 // The argument is a pointer to an int holding the GPIO index. Write: cmd 0x40000000 | value (0 or 1).
 // Read: cmd 0x80000000. Across vendor kernel builds, two read-back conventions are reported:
 //   (A) ioctl returns the level directly (0 or 1) and leaves *arg equal to the input index;

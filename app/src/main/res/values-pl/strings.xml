@@ -16,6 +16,7 @@
     <string name="dashboard_activity_label">Pulpit Home Assistant</string>
     <string name="admin_launcher_activity_label">Launcher panelu</string>
     <string name="settings">Ustawienia</string>
+    <string name="webview_provider">WebView</string>
     <string name="bluetooth_permissions">Uprawnienia Bluetooth</string>
     <string name="back_to_dashboard">Powrót do pulpitu</string>
     <string name="review_approvals">Przejrzyj zatwierdzenia</string>
