@@ -328,6 +328,10 @@ internal class ServiceSystemControls(
         // re-assert it after a delay if it was enabled. The delay leaves an unlocked window each boot so
         // an admin is never stranded; skipped if it was turned off (corner gesture / :8888 / HA) meanwhile.
         if (config().kioskLock || !kioskRecoveredAtStartup) scheduleKioskReassert()
+        // A rootless update that gives up on its confirmation leaves Android's dead prompt in front.
+        io.panelassistant.android.util.ConfirmedSelfInstaller.configuredSurface = {
+            if (!teardownBoundary.isStopping) returnToConfiguredSurface()
+        }
         // Boot recovery gives a durable interrupted-OFF marker priority over the older persisted
         // ownership bit; only a marker-free ON intent may re-enable TCP. See AdbController.reassert.
         runCatching { adb.reassert() }
@@ -341,9 +345,7 @@ internal class ServiceSystemControls(
             .forService(
                 service,
                 profile().vendorService,
-                returnSurface = {
-                    system.returnAfterVendorStart(config().launcherPackage, config().dashboardPackage, config().builtInRendererReady())
-                },
+                returnSurface = ::returnToConfiguredSurface,
                 stopping = { teardownBoundary.isStopping },
                 onUp = { vendorUp() },
                 allowLaunch = { candidate ->
@@ -357,6 +359,9 @@ internal class ServiceSystemControls(
                 },
             ).also { it.request() }
     }
+
+    private fun returnToConfiguredSurface(): () -> Boolean =
+        system.returnToConfiguredSurface(config().launcherPackage, config().dashboardPackage, config().builtInRendererReady())
 
     fun warmUpRelay() {
         // Issue #93: read-only button-LED GPIO proof in its own coroutine, not queued behind prewarm().

@@ -43,6 +43,7 @@ class SelfInstallQuiescenceTest {
                     canPressItself = { true },
                     abandon = {},
                     sessionExists = { false },
+                    returnScreen = {},
                     timeoutMs = 10_000,
                 )
             }
@@ -79,6 +80,7 @@ class SelfInstallQuiescenceTest {
                     canPressItself = { true },
                     abandon = {},
                     sessionExists = { false },
+                    returnScreen = {},
                     timeoutMs = 10_000,
                 )
             }
@@ -161,6 +163,7 @@ class SelfInstallQuiescenceTest {
                                 if (lookupFailed.compareAndSet(false, true)) throw IllegalStateException("system server busy")
                                 !sessionGone.get()
                             },
+                            returnScreen = {},
                             timeoutMs = ending.timeoutMs,
                         )
                     }
