@@ -1,4 +1,4 @@
-"""Tracked files carry no private review labels or private research-spec names.
+"""Tracked files carry no private review, research or infrastructure names.
 
 Tests are named for what they check. Labels from a private review list or a private research
 workspace mean nothing to a reader of the public repository, so they never appear in a tracked
@@ -20,6 +20,8 @@ PATTERN = re.compile(
         LAB + r"[- ]?specs?\b",
         LAB + r"specs?\d",
         LAB + r"1\d",
+        r"\b" + "DA" + r"SH-\d",
+        "gitea" + "-runner",
     ]),
     re.IGNORECASE,
 )
@@ -41,9 +43,9 @@ class PrivateNamesTest(unittest.TestCase):
     def test_pattern_matches_each_form(self):
         for sample in ["H" + "CR-12: x", "test_" + "h" + "cr10_y", "Firmware" + "Lab" + "Test",
                        "firmware" + "-" + LAB + " spec", LAB + "-specs-11", "Lab" + "Specs11To13",
-                       "Match" + "Lab" + "12"]:
+                       "Match" + "Lab" + "12", "DA" + "SH-01: x", "gitea" + "-runner exec"]:
             self.assertRegex(sample, PATTERN)
-        for sample in ["hcrypt", "label specs", "LabelSpec", "Lab Test"]:
+        for sample in ["hcrypt", "label specs", "LabelSpec", "Lab Test", "dashboard-1", "gitea"]:
             self.assertNotRegex(sample, PATTERN)
 
     def test_no_tracked_file_carries_a_private_name(self):
