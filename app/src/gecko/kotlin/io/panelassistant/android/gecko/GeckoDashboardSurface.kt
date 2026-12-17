@@ -1,0 +1,363 @@
+package io.panelassistant.android.gecko
+
+import android.content.Context
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import android.view.View
+import io.panelassistant.android.DashboardActivity
+import io.panelassistant.android.DashboardSurface
+import io.panelassistant.android.DashboardSurfaceEvents
+import io.panelassistant.android.PageMicrophoneState
+import io.panelassistant.android.PanelNotificationAdmission
+import io.panelassistant.android.SurfaceHistory
+import io.panelassistant.android.SurfaceMessageListener
+import io.panelassistant.android.SurfaceScript
+import org.json.JSONArray
+import org.json.JSONObject
+import org.mozilla.geckoview.AllowOrDeny
+import org.mozilla.geckoview.GeckoResult
+import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.GeckoView
+import org.mozilla.geckoview.WebExtension
+import org.mozilla.geckoview.WebRequestError
+import java.net.URI
+import java.util.UUID
+
+/**
+ * A dashboard surface drawn by the bundled GeckoView.
+ *
+ * GeckoView has no per-view document-start scripts or message objects. The surface keeps the ordered
+ * scripts and listeners it is given and, before each load it starts, registers them as one ordered set
+ * with the bridge extension (registration is runtime-wide, so the set carries its own id). The set's
+ * first script, the prelude, gives the page the objects the system WebView would, and tags every message
+ * with the set id. A document that started under an older set is reloaded once the current one is in
+ * place, so no document runs with a set the app has since changed.
+ *
+ * Messages arrive over each document's own native port; its sender says the frame's address and whether
+ * it is top level, which is what the system WebView's listener reports too.
+ */
+internal class GeckoDashboardSurface(
+    private val context: Context,
+    private val events: DashboardSurfaceEvents,
+) : DashboardSurface {
+    private val main = Handler(Looper.getMainLooper())
+    private val id = "surface-" + UUID.randomUUID()
+    private val session = GeckoSession()
+    private val geckoView = GeckoView(context)
+    override val view: View get() = geckoView
+
+    private class Script(val source: String, val origins: Set<String>)
+    private class Listener(val origins: Set<String>, val listener: SurfaceMessageListener)
+
+    private val scripts = mutableListOf<Script>()
+    private val listeners = linkedMapOf<String, Listener>()
+    private var microphone: PageMicrophoneState? = null
+
+    /** The set the bridge extension has registered for this surface, and whether ours has changed since. */
+    private var committedSet: String? = null
+    private var changed = true
+    private var committing: String? = null
+    private val afterCommit = mutableListOf<() -> Unit>()
+
+    private var extension: WebExtension? = null
+    private var url: String? = null
+    private var historyList = SurfaceHistory(emptyList(), -1)
+    private var topPort: WebExtension.Port? = null
+    private val evaluations = mutableMapOf<Int, (String?) -> Unit>()
+    private var nextEvaluation = 0
+    private var destroyed = false
+
+    init {
+        session.navigationDelegate = navigation()
+        session.progressDelegate = progress()
+        session.contentDelegate = content()
+        session.historyDelegate = historyDelegate()
+        session.promptDelegate = prompts()
+        session.open(BundledGeckoRuntime.get(context))
+        geckoView.setSession(session)
+        GeckoBridgeExtension.whenReady(context) { installed ->
+            if (destroyed) return@whenReady
+            extension = installed
+            session.webExtensionController.setMessageDelegate(installed, pageDelegate, "page")
+        }
+    }
+
+    // --- Document-start scripts and message objects, committed as one set before a load -------------
+
+    override fun addDocumentStartScript(source: String, origins: Set<String>): SurfaceScript {
+        val script = Script(source, origins.toSet())
+        scripts += script
+        changed = true
+        return SurfaceScript {
+            if (scripts.remove(script)) changed = true
+        }
+    }
+
+    override fun addMessageListener(name: String, origins: Set<String>, listener: SurfaceMessageListener) {
+        check(name !in listeners) { "listener $name already added" }
+        listeners[name] = Listener(origins.toSet(), listener)
+        changed = true
+    }
+
+    override fun removeMessageListener(name: String) {
+        if (listeners.remove(name) != null) changed = true
+    }
+
+    override fun removeJavascriptInterface(name: String) = Unit
+
+    override fun supports(feature: String) = GeckoDashboardEngine.features.supports(feature)
+
+    override fun exposeMicrophoneState(state: PageMicrophoneState) {
+        microphone = state
+        changed = true
+    }
+
+    /** The admission's synchronous calls have no Gecko equivalent yet: notifications stay off. */
+    override fun exposeNotificationAdmission(admission: PanelNotificationAdmission) = false
+
+    /** Run [action] with this surface's current set registered, registering it first when it changed. */
+    private fun committed(action: () -> Unit) {
+        if (destroyed) return
+        if (!changed && committedSet != null && committing == null) { action(); return }
+        afterCommit += action
+        if (committing == null) commit()
+    }
+
+    private fun commit() {
+        val set = UUID.randomUUID().toString()
+        committing = set
+        changed = false
+        val allOrigins = (scripts.flatMap { it.origins } + listeners.values.flatMap { it.origins }).toSortedSet()
+        val prelude = context.assets.open("panel-gecko/prelude.js").bufferedReader().use { it.readText() }
+            .replace("__SET__", JSONObject.quote(set))
+            .replace("__ORIGINS__", JSONArray(allOrigins).toString())
+            .replace("__LISTENERS__", JSONObject().apply {
+                listeners.forEach { (name, entry) -> put(name, JSONArray(entry.origins.sorted())) }
+            }.toString())
+            .replace("__MUTED__", microphone?.muted()?.toString() ?: "null")
+        val codes = listOf(prelude) + scripts.map { script ->
+            // WebView runs a script only for its own origins; a set's match patterns cannot name a port.
+            "if(window.__panelGeckoSet!==${JSONObject.quote(set)}||" +
+                "${JSONArray(script.origins.sorted())}.indexOf(location.origin)<0)throw 0;\n${script.source}"
+        }
+        val matches = allOrigins.mapNotNull { origin ->
+            runCatching { URI(origin).let { "${it.scheme}://${it.host}/*" } }.getOrNull()
+        }.distinct()
+        GeckoBridgeExtension.whenReady(context) {
+            GeckoBridgeExtension.register(id, set, matches, if (matches.isEmpty()) emptyList() else codes) { done, error ->
+                if (done != committing) return@register
+                committing = null
+                if (error != null) Log.e(TAG, "dashboard scripts not registered: $error")
+                else committedSet = set
+                if (changed) commit() else afterCommit.toList().also { afterCommit.clear() }.forEach { it() }
+            }
+        }
+    }
+
+    // --- Page messages ---------------------------------------------------------------------------------
+
+    private val pageDelegate = object : WebExtension.MessageDelegate {
+        override fun onConnect(port: WebExtension.Port) {
+            port.setDelegate(object : WebExtension.PortDelegate {
+                override fun onPortMessage(message: Any, port: WebExtension.Port) {
+                    val line = (message as? JSONObject)?.optString("m") ?: return
+                    main.post { receive(line, port) }
+                }
+
+                override fun onDisconnect(port: WebExtension.Port) {
+                    main.post {
+                        if (topPort === port) {
+                            topPort = null
+                            evaluations.values.toList().also { evaluations.clear() }.forEach { it(null) }
+                        }
+                    }
+                }
+            })
+        }
+    }
+
+    private var reloadingStale = false
+
+    private fun receive(line: String, port: WebExtension.Port) {
+        if (destroyed) return
+        val message = runCatching { JSONObject(line) }.getOrNull() ?: return
+        val sender = port.sender
+        val topLevel = sender.isTopLevel
+        val origin = originOf(sender.url) ?: return
+        if (message.optString("s") != committedSet) {
+            // Started under a set this surface has since replaced: never answer it, and reload the
+            // top-level document once the current set is registered.
+            if (topLevel && !reloadingStale) {
+                reloadingStale = true
+                committed { reloadingStale = false; session.reload() }
+            }
+            return
+        }
+        when {
+            message.has("h") -> if (topLevel) topPort = port
+            message.has("x") -> if (port === topPort) evaluations.remove(message.optInt("x"))?.invoke(message.optString("r"))
+            message.has("n") -> {
+                val name = message.optString("n")
+                val entry = listeners[name] ?: return
+                if (origin !in entry.origins) return
+                entry.listener.onMessage(this, message.optString("m"), Uri.parse(origin), topLevel) { reply ->
+                    port.postMessage(JSONObject().put("reply", JSONObject().put("n", name).put("r", reply).toString()))
+                }
+            }
+        }
+    }
+
+    private fun originOf(url: String?): String? = runCatching {
+        val uri = URI(requireNotNull(url))
+        val port = if (uri.port == -1) "" else ":${uri.port}"
+        "${uri.scheme.lowercase()}://${uri.host.lowercase()}$port"
+    }.getOrNull()
+
+    override fun evaluate(js: String, result: ((String?) -> Unit)?) {
+        val port = topPort
+        if (port == null) {
+            result?.invoke(null)
+            return
+        }
+        val id = nextEvaluation++
+        result?.let { evaluations[id] = it }
+        port.postMessage(JSONObject().put("reply", JSONObject().put("e", id).put("src", js).toString()))
+    }
+
+    // --- Navigation ------------------------------------------------------------------------------------
+
+    override fun getUrl(): String? = url
+
+    override fun loadUrl(url: String) = committed { session.loadUri(url) }
+
+    override fun reload() = committed { session.reload() }
+
+    override fun showHtml(html: String) {
+        topPort = null
+        session.load(GeckoSession.Loader().data(html, "text/html"))
+    }
+
+    override fun clearHistory() = session.purgeHistory()
+
+    override fun history(): SurfaceHistory = historyList
+
+    /** GeckoView draws at the display's density, which is the dashboard's default zoom; other zooms
+     *  are not applied yet. */
+    override fun setInitialScale(scaleInPercent: Int) {
+        val density = (context.resources.displayMetrics.density * 100).toInt()
+        if (scaleInPercent != density) Log.w(TAG, "GeckoView dashboard zoom $scaleInPercent% not applied")
+    }
+
+    override fun onPause() = session.setActive(false)
+
+    override fun onResume() = session.setActive(true)
+
+    override fun pauseTimers() = session.setActive(false)
+
+    override fun resumeTimers() = session.setActive(true)
+
+    override fun destroy() {
+        if (destroyed) return
+        destroyed = true
+        afterCommit.clear()
+        evaluations.clear()
+        GeckoBridgeExtension.unregister(id)
+        extension?.let { runCatching { session.webExtensionController.setMessageDelegate(it, null, "page") } }
+        runCatching { geckoView.releaseSession() }
+        runCatching { session.close() }
+    }
+
+    private fun navigation() = object : GeckoSession.NavigationDelegate {
+        override fun onLoadRequest(session: GeckoSession, request: GeckoSession.NavigationDelegate.LoadRequest): GeckoResult<AllowOrDeny> {
+            // The app's own loads were decided before they started; the system WebView asks only for others.
+            if (request.isDirectNavigation) return GeckoResult.allow()
+            if (!events.loadAllowed(this@GeckoDashboardSurface, request.uri, mainFrame = true)) return GeckoResult.deny()
+            // A load the page starts uses the registered set; register the current one first.
+            if (!changed && committing == null) return GeckoResult.allow()
+            val decision = GeckoResult<AllowOrDeny>()
+            committed { decision.complete(AllowOrDeny.ALLOW) }
+            return decision
+        }
+
+        override fun onLocationChange(
+            session: GeckoSession,
+            url: String?,
+            perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>,
+            hasUserGesture: Boolean,
+        ) {
+            this@GeckoDashboardSurface.url = url
+            if (url != null) events.historyChanged(this@GeckoDashboardSurface, url)
+        }
+
+        override fun onLoadError(session: GeckoSession, uri: String?, error: WebRequestError): GeckoResult<String>? {
+            events.loadFailed(this@GeckoDashboardSurface, "error ${error.category}/${error.code}")
+            return null
+        }
+    }
+
+    private fun progress() = object : GeckoSession.ProgressDelegate {
+        override fun onPageStart(session: GeckoSession, url: String) {
+            this@GeckoDashboardSurface.url = url
+            events.pageStarted(this@GeckoDashboardSurface, url)
+        }
+
+        override fun onPageStop(session: GeckoSession, success: Boolean) = events.pageFinished(this@GeckoDashboardSurface)
+    }
+
+    private fun content() = object : GeckoSession.ContentDelegate {
+        /** The new document's first paint: the previous page is no longer drawn. */
+        override fun onFirstContentfulPaint(session: GeckoSession) {
+            url?.let { events.pageShown(this@GeckoDashboardSurface, it) }
+        }
+
+        override fun onCrash(session: GeckoSession) = gone(crashed = true)
+
+        override fun onKill(session: GeckoSession) = gone(crashed = false)
+    }
+
+    private fun gone(crashed: Boolean) {
+        events.gone(this, crashed) {
+            (geckoView.parent as? android.view.ViewGroup)?.removeView(geckoView)
+            destroy()
+        }
+    }
+
+    private fun historyDelegate() = object : GeckoSession.HistoryDelegate {
+        override fun onHistoryStateChange(session: GeckoSession, history: GeckoSession.HistoryDelegate.HistoryList) {
+            historyList = SurfaceHistory(history.map { it.uri }, history.currentIndex)
+        }
+    }
+
+    private fun prompts() = object : GeckoSession.PromptDelegate {
+        override fun onAlertPrompt(
+            session: GeckoSession,
+            prompt: GeckoSession.PromptDelegate.AlertPrompt,
+        ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+            val result = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+            events.alert(this@GeckoDashboardSurface, prompt.message.orEmpty()) { result.complete(prompt.dismiss()) }
+            return result
+        }
+
+        override fun onButtonPrompt(
+            session: GeckoSession,
+            prompt: GeckoSession.PromptDelegate.ButtonPrompt,
+        ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+            val result = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+            events.confirm(this@GeckoDashboardSurface, prompt.message.orEmpty()) { ok ->
+                result.complete(
+                    prompt.confirm(
+                        if (ok) GeckoSession.PromptDelegate.ButtonPrompt.Type.POSITIVE
+                        else GeckoSession.PromptDelegate.ButtonPrompt.Type.NEGATIVE,
+                    ),
+                )
+            }
+            return result
+        }
+    }
+
+    private companion object {
+        const val TAG = DashboardActivity.TAG
+    }
+}

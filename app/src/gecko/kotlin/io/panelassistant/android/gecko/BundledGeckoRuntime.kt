@@ -3,6 +3,7 @@ package io.panelassistant.android.gecko
 import android.content.Context
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoRuntimeSettings
+import java.io.File
 
 /**
  * The single GeckoView runtime of the bundled-renderer build. GeckoView allows one runtime per process,
@@ -11,10 +12,26 @@ import org.mozilla.geckoview.GeckoRuntimeSettings
 internal object BundledGeckoRuntime {
     @Volatile private var runtime: GeckoRuntime? = null
 
+    /**
+     * Preferences a touchless wall panel needs: camera and intercom streams start, with sound, without a
+     * tap, and a Home Assistant reached over plain HTTP on the owner's network can still ask for the
+     * microphone. Read from a path the app sets, which GeckoView honours in any build.
+     */
+    private const val PREFS = """prefs:
+  media.autoplay.default: 0
+  media.autoplay.block-webaudio: false
+  media.devices.insecure.enabled: true
+  media.getusermedia.insecure.enabled: true
+"""
+
     fun get(context: Context): GeckoRuntime = runtime ?: synchronized(this) {
-        runtime ?: GeckoRuntime.create(
-            context.applicationContext,
-            GeckoRuntimeSettings.Builder().build(),
-        ).also { runtime = it }
+        runtime ?: run {
+            val config = File(context.applicationContext.filesDir, "geckoview-config.yaml")
+            if (!config.exists() || config.readText() != PREFS) config.writeText(PREFS)
+            GeckoRuntime.create(
+                context.applicationContext,
+                GeckoRuntimeSettings.Builder().configFilePath(config.absolutePath).build(),
+            )
+        }.also { runtime = it }
     }
 }
