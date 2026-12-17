@@ -36,6 +36,7 @@ static int own_app(const char *package) {
 static int critical(const char *package) {
     static const char *const packages[] = {
         "android", "com.android.systemui", "com.android.settings", "com.android.phone",
+        "com.android.webview", "com.google.android.webview", "com.android.providers.settings",
     };
     for (size_t i = 0; i < sizeof packages / sizeof packages[0]; i++)
         if (!strcmp(package, packages[i])) return 1;

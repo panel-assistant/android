@@ -183,7 +183,7 @@ replacement-shard-check:
 # --wrap=read also injects short reads and errors for fixed governor nodes.
 # --wrap=open/ioctl lets tests provide a fake evdev node and capture requested exclusive grabs while
 # preserving the existing ledjni ioctl assertions; --wrap=write forces deterministic stream edge cases.
-$(BUILD)/unit: $(CORE_SRCS) $(STUB) test/unit.c test/unit_pa_commands.c test/unit_grant.c | $(BUILD)
+$(BUILD)/unit: $(CORE_SRCS) $(STUB) test/unit.c test/unit_pa_commands.c test/unit_grant.c test/unit_hardening.c | $(BUILD)
 	$(SHARED_CC) $(TEST_CFLAGS) -DHAPANELD_TEST $(UNIT_TMP) -DPA_ADMIN_TIMEOUT_MS=1000U -DPA_FRAMEWORK_TIMEOUT_MS=500U -I$(SRC_DIR) $(CORE_SRCS) $(STUB) test/unit.c $(LDLIBS) -Wl,--wrap=open -Wl,--wrap=ioctl -Wl,--wrap=write -Wl,--wrap=read -Wl,--wrap=__read_chk -o $@
 
 # The typed-command allowlist as JSON, compared with test/pa-typed-allowlist.json by value.
@@ -235,7 +235,7 @@ $(BUILD)/sysexec-platform-wrapper: $(SRC_DIR)/sysexec.c test/sysexec_platform_wr
 # production implementation and opens a real listener for credential checks with inert module stubs.
 peer-auth-test: run-peer-auth
 $(BUILD)/peer-auth: test/peer_auth.c $(SRC_DIR)/main.c $(SRC_DIR)/adb_recovery.c $(SRC_DIR)/props.c $(SRC_DIR)/version.c $(SRC_DIR)/util.c $(SRC_DIR)/identity.c | $(BUILD)
-	$(CC) $(CFLAGS) -I$(SRC_DIR) test/peer_auth.c $(SRC_DIR)/adb_recovery.c $(SRC_DIR)/props.c $(SRC_DIR)/version.c $(SRC_DIR)/util.c $(SRC_DIR)/identity.c $(LDLIBS) -o $@
+	$(CC) $(CFLAGS) -I$(SRC_DIR) test/peer_auth.c $(SRC_DIR)/adb_recovery.c $(SRC_DIR)/props.c $(SRC_DIR)/version.c $(SRC_DIR)/util.c $(LDLIBS) -o $@
 
 request-timeout-test: run-request-timeout
 

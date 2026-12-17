@@ -54,6 +54,7 @@
 #include "identity.h"
 #include "server.h"
 #include "sysexec.h"
+#include "util.h"
 #include "version.h"
 
 // Abstract-namespace UNIX socket name (leading NUL added at bind time). Must match the app's
@@ -89,13 +90,7 @@
 // daemon can outlive an app uninstall, and Android may later reuse the former numeric app uid.
 
 static enum helper_caller resolve_caller(uid_t uid) {
-    if (uid == 0) return HELPER_CALLER_ROOT;
-    for (size_t i = 0; i < HELPER_APP_PACKAGE_COUNT; i++) {
-        struct stat st;
-        if (stat(HELPER_APP_PACKAGES[i].data_dir, &st) != 0) continue;  // absent pre-install/after uninstall
-        if (uid == st.st_uid) return HELPER_APP_PACKAGES[i].caller;
-    }
-    return HELPER_CALLER_NONE;
+    return helper_resolve_caller(uid);
 }
 
 static int set_cloexec(int fd) {
@@ -117,15 +112,13 @@ static int replaced_helper_processes(int signal_number) {
     int found = 0;
     struct dirent *entry;
     while ((entry = readdir(proc)) != NULL) {
-        char *end = NULL;
-        long parsed = strtol(entry->d_name, &end, 10);
-        if (!entry->d_name[0] || !end || *end != '\0' || parsed <= 0 || parsed > INT_MAX ||
-                (pid_t)parsed == getpid()) {
+        uint64_t parsed = 0;
+        if (parse_u64(entry->d_name, 1, INT_MAX, &parsed) != 0 || (pid_t)parsed == getpid()) {
             continue;
         }
 
         char path[64];
-        if (snprintf(path, sizeof path, "/proc/%ld/comm", parsed) >= (int)sizeof path) continue;
+        if (snprintf(path, sizeof path, "/proc/%ld/comm", (long)parsed) >= (int)sizeof path) continue;
         FILE *comm_file = fopen(path, "r");
         if (!comm_file) continue;
         char comm[32];
@@ -135,7 +128,7 @@ static int replaced_helper_processes(int signal_number) {
         comm[strcspn(comm, "\r\n")] = '\0';
         if (strcmp(comm, "hapaneld-helper") != 0) continue;
 
-        if (snprintf(path, sizeof path, "/proc/%ld/exe", parsed) >= (int)sizeof path) continue;
+        if (snprintf(path, sizeof path, "/proc/%ld/exe", (long)parsed) >= (int)sizeof path) continue;
         struct stat executable;
         if (stat(path, &executable) != 0) continue;
         if (executable.st_dev == self_executable.st_dev && executable.st_ino == self_executable.st_ino) {

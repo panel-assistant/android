@@ -19,15 +19,15 @@ Newline-terminated ASCII on the abstract UNIX socket `@hapaneld-helper`. Ordinar
 | --- | --- | --- |
 | `VERSION` | read the helper identity without touching hardware | `HELPER version=1.21.0 proto=1.21` / `ERR` when arguments are supplied |
 | `BUILDID` | read the compiled helper binary build SHA-256 identity without touching hardware | `BUILDID <64-hex>` / `ERR` when arguments are supplied |
-| `RGB <r> <g> <b>` | set LED colour (each 0..255) | `OK` / `ERR` |
+| `RGB <r> <g> <b>` | set LED colour (strict canonical decimal 0..255 each, no extra arguments) | `OK` / `ERR` |
 | `OFF` | LED off | `OK` / `ERR` |
-| `BTN <0..255>` | button-backlight brightness | `OK` / `ERR` |
+| `BTN <0..255>` | button-backlight brightness (strict canonical decimal 0..255) | `OK` / `ERR` |
 | `LEDPROBE` | which RGB-LED backend this panel has (so the app gates the LED entity on a reachable node) | `ledjni` / `sysfs` / `none` |
-| `SCREEN ON` / `SCREEN OFF` | screen backlight power (`bl_power` 0/4) | `OK` / `ERR` |
+| `SCREEN ON` / `SCREEN OFF` | screen backlight power (`bl_power` 0/4; exact `ON` or `OFF` only) | `OK` / `ERR` |
 | `KEYEVENT SLEEP` / `KEYEVENT WAKEUP` | Android screen power for panels with no `/sys/class/backlight` device, by injecting the named key. Named keys only — there is no numeric form, so no caller or profile can select another keycode. `input` is an app_process wrapper and can wedge instead of failing, so the injection runs under a deadline; at it, the wrapper's whole process group is killed and reaped rather than holding the connection | `OK` (the request ran) / `ERR` |
 | `BLPOWER` | read physical screen-backlight power (`bl_power`) | `0`–`4` / `ERR` |
 | `BLREAD` | read effective and maximum backlight brightness | `<actual> <max>` / `ERR` |
-| `BLSET <n>` | set hardware backlight brightness, clamped to its maximum | `OK` / `ERR` |
+| `BLSET <n>` | set hardware backlight brightness (strict canonical decimal 0..1000000, clamped to hardware maximum) | `OK` / `ERR` |
 | `SCREENCAP` | capture the screen as PNG | raw PNG bytes, then EOF |
 | `LOGCATCAPS` | probe the authenticated full-system log stream; older helpers return `ERR` | `LOGCATCAPS 1` / `ERR` for arguments |
 | `LOGCAT` | follow all Android log buffers from the current time using fixed `logcat -b all -T 1 -v long -v epoch` arguments; the client closes the socket to stop the stream | `OK`, then raw long-format lines including blank entry separators / `ERR` for arguments or start failure |
@@ -69,8 +69,8 @@ Newline-terminated ASCII on the abstract UNIX socket `@hapaneld-helper`. Ordinar
 | `GPIORESET` | clear the GPIO watch table before configuring a new sensor runtime; independent of evdev `WATCHRESET` | `OK`, or `ERR` while any GPIO subscriber is active / when arguments are supplied |
 | `GPIOWATCH <n>` | hold and watch the already-exported `/sys/class/gpio/gpio<n>/value`, with `n` restricted to 0–65535 and at most eight distinct watches | `OK` only after the initial open/read and reader start succeed; otherwise `ERR` |
 | `GPIOSUBSCRIBE` | stream current, changed, and unavailable GPIO status independently of evdev subscribers | `OK`, then `GPIO <n> <0\|1>` or `GPIOUNAVAILABLE <n>` records until disconnect; `ERR` on subscriber overflow / arguments |
-| `DENSITY` / `DENSITY <n>\|reset` | get display density / set it (`wm density`) | `PHYS=<n> OVER=<n\|->` / `ERR` (get) · `OK` / `ERR` (set) |
-| `FONTSCALE` / `FONTSCALE <n>\|reset` | get system font scale / set it (`settings system font_scale`) | `SCALE=<n\|null>` / `ERR` (get) · `OK` / `ERR` (set) |
+| `DENSITY` / `DENSITY <80..640>\|reset` | get display density / set it (`wm density`, bounded 80..640 dpi or `reset`) | `PHYS=<n> OVER=<n\|->` / `ERR` (get) · `OK` / `ERR` (set) |
+| `FONTSCALE` / `FONTSCALE <0.5..1.5>\|reset` | get system font scale / set it (`settings system font_scale`, bounded canonical decimal 0.5..1.5 or `reset`) | `SCALE=<n\|null>` / `ERR` (get) · `OK` / `ERR` (set) |
 | `BOOTCHIME SILENCE` / `BOOTCHIME RESTORE <ring-spk> <ring> <notif> <ring-stream> <notif-stream>` | silence or restore Android ring/notification audio stream volumes around unattended reboots | `OK` / `ERR` |
 | `GOVREAD CURRENT` / `GOVREAD AVAILABLE` | read the fixed cpu0 scaling governor / available governors directly, without subprocesses (protocol 1.5) | `GOVREAD <tokens>` / `ERR` |
 | `GOV <name>` | set the CPU scaling governor on all cores | `OK` / `ERR` |
@@ -96,7 +96,7 @@ Newline-terminated ASCII on the abstract UNIX socket `@hapaneld-helper`. Ordinar
 | `EZSPSTATUS` | passive non-blocking snapshot of the native EZSP router state (uses `lstat` + fail-closed `/proc` holder scan without opening `/dev/ttyS5` while stopped), network parameters (`pan`/`epan`), join outcome + `join_seq`, and ASH frame counters (protocol 1.21) | single-line `EZSPSTATUS state=… … pan=… epan=… join=… join_seq=… rx=… tx=… errors=…` / `ERR` |
 | `STKI2C` | bounded read-only atomic 3-byte `I2C_RDWR` read of Sensortek `STK3a5x` (`0x46`) or `STK3x3x` (`0x47`) regs `0x10..0x12` on `/dev/i2c-2` via `I2C_SLAVE_FORCE`; never writes config registers or unbinds kernel drivers (protocol 1.21) | `ADDR=0x46 READY=1 RAW=<uint16>` / `ADDR=0x46 READY=0` / `ERR` |
 | `PERFDUMP` / `PERFDUMP BRIDGE <uid>` | CPU/load/temp/gpu/process snapshot (for sandbox-walled apps); `BRIDGE <uid>` adds bounded Zigbee bridge process rows for that Termux uid | marker-delimited stream, then EOF |
-| `CHT8305` | room temp/humidity from exact allowlisted input layouts (`temperature`/`humidity` or ZX-SMT156 `sun-ths`/`sun-hum`) | `T=<centi> H=<centi>` / `ERR` |
+| `CHT8305` | room temp/humidity from exact allowlisted input layouts (`temperature`/`humidity` or ZX-SMT156 `sun-ths`/`sun-hum`), coherent hwmon temp+humidity pair, or fixed S9E device-tree path | `T=<centi> H=<centi>` / `ERR` |
 | `VI530X` | bounded Time-of-Flight proximity measurement from `/dev/vi530x` via fixed ioctl sequence (no exec) | `D=<mm> S=<status> C=<confidence>` / `ERR` |
 | `REBOOT` / `REBOOT AWAIT` | reboot the panel through every mechanism in turn rather than trusting a zero exit status. Each mechanism gets a fixed window: it runs in its own process group under that window as a hard deadline, the whole group is killed and reaped if it has not returned by then (so a wrapper's forked worker dies with it), and any unused remainder is waited out, so a wedged actuator costs the same as a fast one and never blocks the mechanisms behind it. `REBOOT` accepts first and then goes down; `REBOOT AWAIT` answers only when the reboot demonstrably did not happen, so the client's EOF is the success signal | `OK` (then down) · `ERR` when every mechanism ran and the panel is still up, or the argument is not `AWAIT` |
 | `GRANT <pkg> <capability>` | apply one grant from a fixed table to the app's own package: `NOTIFICATIONS`, `MICROPHONE`, `CAMERA` (runtime permissions, granted only when Android proves them denied and no flag records a decision: a denial flagged `USER_SET`, `USER_FIXED` or `POLICY_FIXED` is kept and answered `ERR`), `WRITESETTINGS`, `OVERLAY` (app-ops, set to allow only while unset or `default`; an explicit mode such as the owner's deny is kept and answered `ERR`), `BATTERY` (deviceidle whitelist, `cmd` with a `dumpsys` fallback), `ACCESSIBILITY` (append the panel service to the shared secure setting and enable accessibility, idempotently). No free-form permission, app-op or setting name is accepted, and no other package | `OK` / `ERR` |

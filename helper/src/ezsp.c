@@ -458,17 +458,15 @@ static int ezsp_has_external_holder(dev_t target_rdev) {
     int found = 0, incomplete = 0;
     struct dirent *de;
     while (!found && (de = readdir(proc)) != NULL) {
-        if (de->d_name[0] < '0' || de->d_name[0] > '9') continue;
-        char *end = NULL;
-        unsigned long pid_ul = strtoul(de->d_name, &end, 10);
-        if (!end || *end != '\0' || pid_ul == 0 || (pid_t)pid_ul == self) continue;
+        uint64_t pid_u64 = 0;
+        if (parse_u64(de->d_name, 1, INT_MAX, &pid_u64) != 0 || (pid_t)pid_u64 == self) continue;
         char path[PATH_MAX];
-        int n = snprintf(path, sizeof path, "%s/%lu/fd", proc_root, pid_ul);
+        int n = snprintf(path, sizeof path, "%s/%llu/fd", proc_root, (unsigned long long)pid_u64);
         if (n < 0 || (size_t)n >= sizeof path) { incomplete = 1; continue; }
         ezsp_scan_fd_dir(path, target_rdev, &found, &incomplete);
         if (found) break;
 
-        n = snprintf(path, sizeof path, "%s/%lu/task", proc_root, pid_ul);
+        n = snprintf(path, sizeof path, "%s/%llu/task", proc_root, (unsigned long long)pid_u64);
         if (n < 0 || (size_t)n >= sizeof path) { incomplete = 1; continue; }
         DIR *tasks = opendir(path);
         if (!tasks) {
@@ -477,11 +475,10 @@ static int ezsp_has_external_holder(dev_t target_rdev) {
         }
         struct dirent *te;
         while (!found && (te = readdir(tasks)) != NULL) {
-            if (te->d_name[0] < '0' || te->d_name[0] > '9') continue;
-            char *tend = NULL;
-            unsigned long tid_ul = strtoul(te->d_name, &tend, 10);
-            if (!tend || *tend != '\0' || tid_ul == 0 || tid_ul == pid_ul) continue;
-            n = snprintf(path, sizeof path, "%s/%lu/task/%lu/fd", proc_root, pid_ul, tid_ul);
+            uint64_t tid_u64 = 0;
+            if (parse_u64(te->d_name, 1, INT_MAX, &tid_u64) != 0 || tid_u64 == pid_u64) continue;
+            n = snprintf(path, sizeof path, "%s/%llu/task/%llu/fd", proc_root,
+                         (unsigned long long)pid_u64, (unsigned long long)tid_u64);
             if (n < 0 || (size_t)n >= sizeof path) { incomplete = 1; continue; }
             ezsp_scan_fd_dir(path, target_rdev, &found, &incomplete);
         }

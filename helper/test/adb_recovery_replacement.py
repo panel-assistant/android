@@ -612,7 +612,9 @@ else:
                     seen = status()
                     assert OLD in seen, f'refused handoff: incumbent alive but STATUS answered {seen!r}'
                     if case=='foreign-owner' or staged_foreign: assert not opened(), 'foreign owner was sent RECOVER'
-                    if case=='receipt-sync-fails': assert opened(), 'failed custody persistence must leave recovery open'
+                    if case=='receipt-sync-fails':
+                        assert opened(), 'failed custody persistence must leave recovery open'
+                        assert not (live/'.replacement-retiring').exists(), 'failed custody sync must not leave an un-synced receipt behind'
                     if case=='unproven-open': assert opened(), 'RECOVER must establish actual route while probe refuses publication'
                     if case=='failed-open':
                         (p/'fail-open').unlink()

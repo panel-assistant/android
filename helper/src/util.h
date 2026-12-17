@@ -35,6 +35,12 @@ void first_line(const char *path, char *dst, size_t dstsz);
 // a failed socket write shuts down the connection.
 int cat_to(int out, const char *path);
 
+// Strict canonical unsigned decimal parsers: reject empty strings, signs, whitespace, leading
+// zeros (except bare "0"), overflow, and values outside [minimum, maximum]. Return 0 on success,
+// -1 on failure. Shared across all wire handlers and /proc readers.
+int  parse_u64(const char *text, uint64_t minimum, uint64_t maximum, uint64_t *value);
+int  parse_u32(const char *text, uint32_t minimum, uint32_t maximum, uint32_t *value);
+
 // Argument validators — request-derived values remain typed and are passed only as argv fields or
 // direct filesystem values; they are never interpolated into shell programs.
 int  valid_pkg(const char *s);        // Android package: [A-Za-z0-9._]+
@@ -42,10 +48,8 @@ int  valid_component(const char *s);  // pkg/class component: package chars plus
 int  valid_num(const char *s);        // non-empty decimal digits only
 int  valid_decimal(const char *s);    // decimal with at most one dot, >=1 digit (e.g. "1.15")
 int  valid_gov(const char *s);        // CPU governor name: [a-z0-9_]+
-int  is_critical_pkg(const char *s);  // never-stop/disable backstop (systemui/settings/both our ids/…)
-int  valid_gbl_path(const char *s);   // absolute path, no '..', no "'", ends with ".gbl"
+int  is_critical_pkg(const char *s);  // never-stop/disable backstop (systemui/settings/webview/both our ids/…)
 int  valid_apk_path(const char *s);   // .apk under either known package's data dir, no '..', no "'"
-int  valid_hex_dataset(const char *s); // even-length hex string, max 508 chars (254 dataset bytes)
 
 // Longest component the typed Panel Assistant commands accept, so a request header stays short.
 #define VALID_COMPONENT_MAX 127

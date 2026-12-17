@@ -80,13 +80,14 @@ static int start_component(const char *comp) {
     return command_ok(sysexec_run_argv_timeout("/system/bin/am", argv, 1, HAPANELD_FRAMEWORK_TIMEOUT_MS, NULL)) ? 0 : -1;
 }
 
-// Forced display density (dpi) via `wm density`; arg = a number, or "reset" for the physical default.
+// Forced display density (dpi) via `wm density`; arg = 80..640, or "reset" for the physical default.
 static int set_density(const char *arg) {
     if (strcmp(arg, "reset") == 0) {
         const char *const argv[] = { "wm", "density", "reset", NULL };
         return command_ok(sysexec_run_argv_timeout("/system/bin/wm", argv, 1, HAPANELD_FRAMEWORK_TIMEOUT_MS, NULL)) ? 0 : -1;
     }
-    if (!valid_num(arg)) return -1;
+    uint32_t dpi = 0;
+    if (parse_u32(arg, 80, 640, &dpi) != 0) return -1;
     const char *const argv[] = { "wm", "density", arg, NULL };
     return command_ok(sysexec_run_argv_timeout("/system/bin/wm", argv, 1, HAPANELD_FRAMEWORK_TIMEOUT_MS, NULL)) ? 0 : -1;
 }
@@ -107,7 +108,28 @@ static int get_density(char *out, size_t outsz) {
     return 0;
 }
 
-// System font scale (text size) via `settings system font_scale`; arg = a decimal, or "reset" to
+// Pure-integer canonical decimal check for font_scale in [0.5, 1.5] (matches DensityController):
+// single whole digit '0' or '1', optional '.' followed by 1..7 digits (Float.toString() range).
+static int valid_font_scale(const char *s) {
+    if (!s || (s[0] != '0' && s[0] != '1')) return 0;
+    if (s[1] == '\0') return s[0] == '1';
+    if (s[1] != '.') return 0;
+    const char *frac = s + 2;
+    size_t len = strlen(frac);
+    if (len < 1 || len > 7) return 0;
+    for (size_t i = 0; i < len; i++) {
+        if (frac[i] < '0' || frac[i] > '9') return 0;
+    }
+    if (s[0] == '0') return frac[0] >= '5';
+    if (frac[0] < '5') return 1;
+    if (frac[0] > '5') return 0;
+    for (size_t i = 1; i < len; i++) {
+        if (frac[i] != '0') return 0;
+    }
+    return 1;
+}
+
+// System font scale (text size) via `settings system font_scale`; arg = 0.5..1.5, or "reset" to
 // clear the override. Root-only on sandbox-walled panels (the app can't put a system setting there),
 // so it's routed here — the daemon counterpart of the su-direct `settings put system font_scale`.
 static int set_fontscale(const char *arg) {
@@ -115,7 +137,7 @@ static int set_fontscale(const char *arg) {
         const char *const argv[] = { "settings", "delete", "system", "font_scale", NULL };
         return command_ok(sysexec_run_argv_timeout("/system/bin/settings", argv, 1, HAPANELD_FRAMEWORK_TIMEOUT_MS, NULL)) ? 0 : -1;
     }
-    if (!valid_decimal(arg)) return -1;
+    if (!valid_font_scale(arg)) return -1;
     const char *const argv[] = { "settings", "put", "system", "font_scale", arg, NULL };
     return command_ok(sysexec_run_argv_timeout("/system/bin/settings", argv, 1, HAPANELD_FRAMEWORK_TIMEOUT_MS, NULL)) ? 0 : -1;
 }
@@ -123,15 +145,8 @@ static int set_fontscale(const char *arg) {
 #define BOOTCHIME_MAX_VALUE 100U
 
 static int valid_bootchime_value(const char *value) {
-    if (!value || value[0] == '\0') return 0;
-    unsigned parsed = 0;
-    for (const unsigned char *cursor = (const unsigned char *)value; *cursor; cursor++) {
-        if (*cursor < '0' || *cursor > '9') return 0;
-        unsigned digit = (unsigned)(*cursor - '0');
-        if (parsed > (BOOTCHIME_MAX_VALUE - digit) / 10U) return 0;
-        parsed = parsed * 10U + digit;
-    }
-    return 1;
+    uint32_t parsed = 0;
+    return parse_u32(value, 0, BOOTCHIME_MAX_VALUE, &parsed) == 0;
 }
 
 static int valid_bootchime_setting(const char *value) {
@@ -490,21 +505,17 @@ void cmd_appstate(conn_ctx *ctx, const char *args) {
 }
 
 void cmd_density(conn_ctx *ctx, const char *args) {
-    char arg[16] = "";
-    sscanf(args, "%15s", arg);
-    if (arg[0] == '\0') {
+    if (*args == '\0') {
         char out[48];
         reply(ctx->fd, get_density(out, sizeof out) == 0 ? out : "ERR\n");    // get -> "PHYS=.. OVER=.."
-    } else reply(ctx->fd, set_density(arg) == 0 ? "OK\n" : "ERR\n");        // set <n>|reset
+    } else reply(ctx->fd, set_density(args) == 0 ? "OK\n" : "ERR\n");       // set <80..640>|reset
 }
 
 void cmd_fontscale(conn_ctx *ctx, const char *args) {
-    char arg[16] = "";
-    sscanf(args, "%15s", arg);
-    if (arg[0] == '\0') {
+    if (*args == '\0') {
         char out[48];
         reply(ctx->fd, get_fontscale(out, sizeof out) == 0 ? out : "ERR\n");  // get -> "SCALE=.."
-    } else reply(ctx->fd, set_fontscale(arg) == 0 ? "OK\n" : "ERR\n");      // set <scale>|reset
+    } else reply(ctx->fd, set_fontscale(args) == 0 ? "OK\n" : "ERR\n");     // set <0.5..1.5>|reset
 }
 
 void cmd_bootchime(conn_ctx *ctx, const char *args) {
@@ -1039,9 +1050,8 @@ static const char *verify_install_stage(uint64_t install_deadline, int *companio
     strcpy(sdk, "26"); // Host fixtures have no Android property area.
 #else
     if (props_get("ro.build.version.sdk", sdk, sizeof sdk) != 0) return "FAIL VERIFY_UNAVAILABLE\n";
-    char *end = NULL;
-    long value = strtol(sdk, &end, 10);
-    if (!end || *end || value < 26 || value > 99) return "FAIL VERIFY_UNAVAILABLE\n";
+    uint32_t value = 0;
+    if (parse_u32(sdk, 26, 99, &value) != 0) return "FAIL VERIFY_UNAVAILABLE\n";
 #endif
     if (!framework_remaining(install_deadline) || stage_install_verifier() != 0)
         return "FAIL VERIFY_UNAVAILABLE\n";
@@ -1079,14 +1089,7 @@ void cmd_install(conn_ctx *ctx, const char *args) {
 }
 
 static int parse_install_stream_size(const char *args, uint64_t *size) {
-    if (!args || !*args) return -1;
-    errno = 0;
-    char *end = NULL;
-    unsigned long long value = strtoull(args, &end, 10);
-    if (errno != 0 || end == args || *end != '\0' || value == 0 || value > MAX_INSTALL_STREAM_BYTES)
-        return -1;
-    *size = (uint64_t)value;
-    return 0;
+    return parse_u64(args, 1, MAX_INSTALL_STREAM_BYTES, size);
 }
 
 static const char *write_install_chunk(int fd, const char *buf, size_t count) {

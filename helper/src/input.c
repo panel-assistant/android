@@ -443,9 +443,10 @@ int input_watch(const char *path, int grab) {
 }
 
 void cmd_watch(conn_ctx *ctx, const char *args) {
-    char path[128] = "", extra = '\0'; int grab = -1;
-    int fields = sscanf(args, "%127s %d %c", path, &grab, &extra);
-    int ok = fields == 2 && input_watch(path, grab) == 0;
+    char path[128] = "", grabs[16] = "", extra = '\0';
+    uint32_t grab = 0;
+    int fields = sscanf(args, "%127s %15s %c", path, grabs, &extra);
+    int ok = fields == 2 && parse_u32(grabs, 0, 1, &grab) == 0 && input_watch(path, (int)grab) == 0;
     reply(ctx->fd, ok ? "OK\n" : "ERR\n");
 }
 

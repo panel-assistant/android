@@ -873,6 +873,8 @@ static void malformed_request_tests(void) {
         {"SHELL 0 %zu\n",n,n,program,"ERR"}, {"SHELL 180001 %zu\n",n,n,program,"ERR"},
         {"SHELL 1000 0\n",0,n,program,"ERR"}, {"SHELL 1000 65537\n",0,n,program,"ERR"},
         {"SHELL 1000 %zu x\n",n,n,program,"ERR"}, {"SHELL 1000\n",0,n,program,"ERR"},
+        {"SHELL +1000 %zu\n",n,n,program,"ERR"}, {"SHELL 01000 %zu\n",n,n,program,"ERR"},
+        {"SHELL 1000 0%zu\n",n,n,program,"ERR"}, {"SHELL 1000  %zu\n",n,n,program,"ERR"},
         {"shell 1000 %zu\n",n,n,program,"ERR"}, {"SHELLX 1000 %zu\n",n,n,program,"ERR"},
         {"SHELL 1000 %zu\n",n,n-1,program,""}, {"SHELL 1000 %zu\n",n+2,n+2,with_nul,""},
         {"SHELL 1000 %zu\r\n",n,n,program,""}, {"SHELL\t1000\t%zu\x01\n",n,n,program,""},

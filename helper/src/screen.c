@@ -4,6 +4,7 @@
 
 #include <dirent.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 // Resolved at startup: the first /sys/class/backlight/<dev>/ directory (empty if none).
@@ -11,7 +12,13 @@ static char bl_dir[240];
 static char bl_power_path[256];
 
 void screen_init(void) {
+    bl_dir[0] = '\0';
+    bl_power_path[0] = '\0';
     const char *dir = "/sys/class/backlight";
+#ifdef HAPANELD_TEST
+    const char *override = getenv("HAPANELD_BACKLIGHT_DIR");
+    if (override && *override) dir = override;
+#endif
     DIR *d = opendir(dir);
     if (!d) return;
     struct dirent *e;
@@ -44,9 +51,10 @@ static int set_screen(int on) {
 }
 
 void cmd_screen(conn_ctx *ctx, const char *args) {
-    char w[8] = "";
-    sscanf(args, "%7s", w);
-    int on = strcasecmp(w, "OFF") != 0;  // anything but OFF -> on
+    int on;
+    if (strcmp(args, "ON") == 0) on = 1;
+    else if (strcmp(args, "OFF") == 0) on = 0;
+    else { reply(ctx->fd, "ERR\n"); return; }
     reply(ctx->fd, set_screen(on) == 0 ? "OK\n" : "ERR\n");
 }
 
@@ -115,13 +123,13 @@ void cmd_blread(conn_ctx *ctx, const char *args) {
 // BLSET <n> — write the hardware brightness node (0..max, clamped; bounded parse). Lets the app
 // drive the real backlight past a firmware idle-dim on panels where it has no su.
 void cmd_blset(conn_ctx *ctx, const char *args) {
-    int v = -1;
-    if (sscanf(args, "%7d", &v) != 1 || v < 0) { reply(ctx->fd, "ERR\n"); return; }
+    uint32_t v = 0;
+    if (parse_u32(args, 0, 1000000u, &v) != 0) { reply(ctx->fd, "ERR\n"); return; }
     int max = read_bl_int("max_brightness");
     if (max <= 0 || bl_dir[0] == '\0') { reply(ctx->fd, "ERR\n"); return; }
-    if (v > max) v = max;
+    if (v > (uint32_t)max) v = (uint32_t)max;
     char path[256], buf[16];
     snprintf(path, sizeof path, "%s/brightness", bl_dir);
-    snprintf(buf, sizeof buf, "%d\n", v);
+    snprintf(buf, sizeof buf, "%u\n", v);
     reply(ctx->fd, write_node(path, buf) == 0 ? "OK\n" : "ERR\n");
 }

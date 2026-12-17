@@ -68,7 +68,8 @@ int __wrap_fsync(int descriptor) {
         if (n >= 0) {
             target[n] = 0;
             const char *name = strrchr(target, '/');
-            if (name && !strcmp(name, "/.replacement-retiring")) { errno = EIO; return -1; }
+            if (name && (!strcmp(name, "/.replacement-retiring") ||
+                         !strncmp(name, "/.replacement-retiring.tmp.", 27))) { errno = EIO; return -1; }
         }
     }
 #ifdef RECOVERY_REPLACEMENT_TEST_ROOT

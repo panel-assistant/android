@@ -239,7 +239,15 @@ class HandBackHomePolicyTest {
     fun `every untouchable package is ineligible for the home role`() {
         // The eligibility rule defers to TamePackagePolicy.isCritical rather than keeping its own list.
         // This pins that: a second copy would drift from it.
-        for (critical in listOf("android", "com.android.systemui", "com.android.settings", "com.android.phone")) {
+        for (critical in listOf(
+            "android",
+            "com.android.systemui",
+            "com.android.settings",
+            "com.android.phone",
+            "com.android.webview",
+            "com.google.android.webview",
+            "com.android.providers.settings",
+        )) {
             assertEquals(
                 "$critical must never receive the HOME role",
                 HandBackHomePolicy.Refusal.NO_REPLACEMENT_HOME,

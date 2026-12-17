@@ -886,6 +886,30 @@ static void test_admission_and_file_guards(void) {
         CHECK(atomic_load(&ncp.saw_any_rx_byte) == rx_before,
               "incomplete /proc fd fstatat failure transmits zero UART bytes");
         ezsp_test_set_proc_root(clean_proc_root);
+        command("EZSPSTOP", out, sizeof out);
+
+        // Non-canonical or >INT_MAX numeric directory names under /proc are not valid Linux PIDs and
+        // must be ignored rather than misparsed or treated as incomplete scan errors.
+        char nonpid_proc[256], over_dir[300], over_fd[320], lead_dir[300], lead_fd[320];
+        snprintf(nonpid_proc, sizeof nonpid_proc, "%s/proc-nonpid", HAPANELD_TEST_TMP);
+        mkdir(nonpid_proc, 0700);
+        snprintf(over_dir, sizeof over_dir, "%s/4294967296", nonpid_proc);
+        mkdir(over_dir, 0700);
+        snprintf(over_fd, sizeof over_fd, "%s/fd", over_dir);
+        int of = open(over_fd, O_CREAT | O_TRUNC | O_WRONLY, 0600);
+        CHECK(of >= 0, "over-INT_MAX /proc fixture created");
+        if (of >= 0) close(of);
+        snprintf(lead_dir, sizeof lead_dir, "%s/00099991", nonpid_proc);
+        mkdir(lead_dir, 0700);
+        snprintf(lead_fd, sizeof lead_fd, "%s/fd", lead_dir);
+        int lf = open(lead_fd, O_CREAT | O_TRUNC | O_WRONLY, 0600);
+        CHECK(lf >= 0, "leading-zero /proc fixture created");
+        if (lf >= 0) close(lf);
+        ezsp_test_set_proc_root(nonpid_proc);
+        command("EZSPSTATUS", out, sizeof out);
+        check_diag(strstr(out, "EZSPSTATUS state=stopped ") != NULL,
+                   "EZSPSTATUS ignores non-canonical and >INT_MAX /proc directory entries", out);
+        ezsp_test_set_proc_root(clean_proc_root);
     }
     mock_ncp_stop(&ncp);
 

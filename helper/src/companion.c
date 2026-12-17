@@ -863,12 +863,7 @@ static int parse_size(const char *text, uint64_t max, uint64_t *size) {
         *size = 0;
         return 0;
     }
-    errno = 0;
-    char *end = NULL;
-    unsigned long long value = strtoull(text, &end, 10);
-    if (errno != 0 || end == text || *end != '\0' || value == 0 || value > max) return -1;
-    *size = (uint64_t)value;
-    return 0;
+    return parse_u64(text, 1, max, size);
 }
 
 static int prepare_live_entry(
