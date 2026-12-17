@@ -24,6 +24,7 @@ PATTERN = re.compile(
         "gitea" + "-runner",
         r"\bspe" + r"cs?/\d",
         r"\bspe" + r"c #\d",
+        r"\bspe" + r"cs? \d",
     ]),
     re.IGNORECASE,
 )
@@ -49,9 +50,9 @@ class PrivateNamesTest(unittest.TestCase):
     def test_pattern_matches_each_form(self):
         for sample in ["H" + "CR-12: x", "test_" + "h" + "cr10_y", "Firmware" + "Lab" + "Test",
                        "firmware" + "-" + LAB + " spec", LAB + "-specs-11", "Lab" + "Specs11To13",
-                       "Match" + "Lab" + "12", "DA" + "SH-01: x", "gitea" + "-runner exec", "(`spe" + "cs/26`)", "spe" + "c #6"]:
+                       "Match" + "Lab" + "12", "DA" + "SH-01: x", "gitea" + "-runner exec", "(`spe" + "cs/26`)", "spe" + "c #6", "Spe" + "c 13: x", "from spe" + "cs 9, 11"]:
             self.assertRegex(sample, PATTERN)
-        for sample in ["hcrypt", "label specs", "LabelSpec", "Lab Test", "dashboard-1", "gitea", "specs/", "spec 6"]:
+        for sample in ["hcrypt", "label specs", "LabelSpec", "Lab Test", "dashboard-1", "gitea", "specs/", "spec sheet"]:
             self.assertNotRegex(sample, PATTERN)
 
     def test_no_tracked_path_or_file_carries_a_private_name(self):
