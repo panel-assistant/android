@@ -80,6 +80,7 @@ internal object GeckoBridgeExtension {
     }
 
     fun unregister(surface: String) {
+        Log.d(TAG, "GeckoView surface ${surface.takeLast(8)} withdrawn")
         registered.remove(surface)
         post(JSONObject().put("op", "unregister").put("surface", surface))
     }

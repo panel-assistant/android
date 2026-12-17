@@ -181,6 +181,9 @@ internal class GeckoDashboardSurface(
 
     private var reloadingStale = false
 
+    /** The set a stale document was last reloaded for: a document still stale under it is not reloaded again. */
+    private var staleReloadedFor: String? = null
+
     private fun receive(line: String, port: WebExtension.Port) {
         if (destroyed) return
         val message = runCatching { JSONObject(line) }.getOrNull() ?: return
@@ -190,10 +193,17 @@ internal class GeckoDashboardSurface(
         if (message.has("h")) Log.d(TAG, "GeckoView page hello set=${message.optString("s").take(8)} current=${committedSet?.take(8)} top=$topLevel origin=$origin")
         if (message.optString("s") != committedSet) {
             // Started under a set this surface has since replaced: never answer it, and reload the
-            // top-level document once the current set is registered.
-            if (topLevel && !reloadingStale) {
+            // top-level document once the current set is registered. Once per set: a document that
+            // comes back stale under the same set is not this surface's to fix by reloading.
+            if (topLevel && !reloadingStale && staleReloadedFor != committedSet) {
                 reloadingStale = true
-                committed { reloadingStale = false; session.reload() }
+                committed {
+                    reloadingStale = false
+                    staleReloadedFor = committedSet
+                    session.reload()
+                }
+            } else if (topLevel && !reloadingStale) {
+                Log.w(TAG, "GeckoView document still runs another set's scripts after a reload")
             }
             return
         }
