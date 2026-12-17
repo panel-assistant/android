@@ -674,11 +674,12 @@ internal class PanelCommandDispatcher(
     // been CONFIGURED — we never disable a stock vendor gateway by our default. Slow lifecycle off-thread.
     fun reconcileZigbeeBoot() {
         if (!core.capabilityShape.current().live.zigbee || !config.zigbeeRouterConfigured) return
-        val running = zigbee.running() ?: return // An unreadable gateway is never proof of OFF.
+        val state = zigbee.state() ?: return // An unreadable gateway is never proof of OFF.
         // Read the intent after the slow read, beside its writers, so a stale snapshot never queues.
         synchronized(zigbeeIntentLock) {
             val want = config.zigbeeRouterEnabled
-            if (want == running) return // already in the desired state
+            if (want && state.running) return
+            if (!want && !state.running && !state.guardRunning) return
             admitZigbee(ZigbeeWant(want))
         }
     }
