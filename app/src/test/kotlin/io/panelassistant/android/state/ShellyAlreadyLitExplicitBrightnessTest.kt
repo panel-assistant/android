@@ -553,6 +553,30 @@ internal class ShellyAlreadyLitExplicitBrightnessTest : PanelRuntimeRig() {
                 assertEquals("setting must roll back to 153", 153, stargate.androidSetting)
                 assertTrue("panel must remain intendedOff for retry", rig.screen.isIntendedOff())
                 assertFalse("rejected 204 must never be published", states.any { it.optInt("brightness") == 204 })
+
+                // Sole readable 0 returned only on the pre-completeWake check (null through settle and
+                // initial explicit confirmation, then null inside completeWake): must fail wake, keep
+                // intendedOff, roll back to 153, and never publish 204.
+                stargate.refuseSetConfig = false
+                stargate.ignoreSetConfigHardwareWrite = true
+                stargate.rpcCalls.clear()
+                var readsAfterWrite = 0
+                var returnedFinalZero = false
+                stargate.customLevelRead = {
+                    if (stargate.androidSetting == 204) {
+                        readsAfterWrite += 1
+                        if (readsAfterWrite == 3) {
+                            returnedFinalZero = true
+                            0
+                        } else null
+                    } else null
+                }
+                val finalZeroResult = submitNative(rig, "screen", CommandValue.Light(on = true, brightness = 204))
+                assertTrue("sole readable 0 before completeWake must fail wake: $finalZeroResult", finalZeroResult is PanelAssistantCommandResult.Failed)
+                assertTrue("pre-completeWake zero sample was actually read", returnedFinalZero)
+                assertEquals("setting must roll back to 153", 153, stargate.androidSetting)
+                assertTrue("panel must remain intendedOff for retry", rig.screen.isIntendedOff())
+                assertFalse("rejected 204 must never be published", states.any { it.optInt("brightness") == 204 })
             } finally {
                 rig.close()
             }
