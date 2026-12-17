@@ -96,6 +96,8 @@ internal object GeckoBridgeExtension {
                     val reply = message as? JSONObject ?: return
                     main.post {
                         val surface = reply.optString("surface")
+                        Log.d(TAG, "GeckoView bridge ${reply.optString("op")} ${surface.takeLast(8)} set=${reply.optString("set").take(8)} active=${reply.optInt("active", -1)}")
+                        if (reply.optString("op") == "withdrawn") return@post
                         val error = if (reply.optString("op") == "failed") reply.optString("error") else null
                         registered[surface]?.invoke(reply.optString("set"), error)
                     }

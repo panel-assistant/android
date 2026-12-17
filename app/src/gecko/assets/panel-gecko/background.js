@@ -24,10 +24,11 @@ async function handle(port, msg) {
         world: "MAIN",
       });
       if (previous) await previous.unregister();
-      port.postMessage({ op: "registered", surface: msg.surface, set: msg.set });
+      port.postMessage({ op: "registered", surface: msg.surface, set: msg.set, active: Object.keys(sets).length });
     } else if (msg.op === "unregister") {
       delete sets[msg.surface];
       if (previous) await previous.unregister();
+      port.postMessage({ op: "withdrawn", surface: msg.surface, active: Object.keys(sets).length });
     }
   } catch (error) {
     port.postMessage({ op: "failed", surface: msg.surface, set: msg.set, error: String(error) });

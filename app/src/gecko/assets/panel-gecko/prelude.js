@@ -4,6 +4,7 @@
 (function () {
   "use strict";
   var SET = __SET__, LISTENERS = __LISTENERS__, MUTED = __MUTED__, ORIGINS = __ORIGINS__;
+  (window.__panelGeckoSetsSeen = window.__panelGeckoSetsSeen || []).push(SET);
   if (window.__panelGeckoSet !== undefined) return;
   Object.defineProperty(window, "__panelGeckoSet", { value: SET });
   var origin = location.origin;

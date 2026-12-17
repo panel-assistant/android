@@ -81,6 +81,7 @@ internal class GeckoDashboardSurface(
             if (destroyed) return@whenReady
             extension = installed
             session.webExtensionController.setMessageDelegate(installed, pageDelegate, "page")
+            Log.d(TAG, "GeckoView surface ${id.takeLast(8)} bridge attached")
         }
     }
 
@@ -150,7 +151,7 @@ internal class GeckoDashboardSurface(
                 if (done != committing) return@register
                 committing = null
                 if (error != null) Log.e(TAG, "dashboard scripts not registered: $error")
-                else committedSet = set.also { Log.d(TAG, "GeckoView set ${it.take(8)} registered: ${codes.size} scripts, listeners ${listeners.keys}") }
+                else committedSet = set.also { Log.d(TAG, "GeckoView surface ${id.takeLast(8)} set ${it.take(8)} registered: ${codes.size} scripts, listeners ${listeners.keys}") }
                 if (changed) commit() else afterCommit.toList().also { afterCommit.clear() }.forEach { it() }
             }
         }
@@ -160,7 +161,7 @@ internal class GeckoDashboardSurface(
 
     private val pageDelegate = object : WebExtension.MessageDelegate {
         override fun onConnect(port: WebExtension.Port) {
-            Log.d(TAG, "GeckoView page port from ${port.sender.url} top=${port.sender.isTopLevel}")
+            Log.d(TAG, "GeckoView surface ${id.takeLast(8)} page port from ${port.sender.url} top=${port.sender.isTopLevel} destroyed=$destroyed")
             port.setDelegate(object : WebExtension.PortDelegate {
                 override fun onPortMessage(message: Any, port: WebExtension.Port) {
                     val line = (message as? JSONObject)?.optString("m") ?: return
