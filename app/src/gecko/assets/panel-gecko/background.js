@@ -4,7 +4,7 @@
 // registration still pending when its surface is withdrawn would otherwise outlive the surface and run
 // in every later document.
 "use strict";
-var sets = {}, queue = Promise.resolve();
+var sets = {}, withdrawn = {}, queue = Promise.resolve();
 function connect() {
   var port = browser.runtime.connectNative("background");
   port.onMessage.addListener(function (msg) {
@@ -16,6 +16,8 @@ async function handle(port, msg) {
   var previous = sets[msg.surface];
   try {
     if (msg.op === "register") {
+      // A surface withdrawn before its registration was handled never registers again.
+      if (withdrawn[msg.surface]) return;
       sets[msg.surface] = msg.codes.length === 0 ? null : await browser.contentScripts.register({
         matches: msg.matches,
         js: msg.codes.map(function (code) { return { code: code }; }),
@@ -26,6 +28,7 @@ async function handle(port, msg) {
       if (previous) await previous.unregister();
       port.postMessage({ op: "registered", surface: msg.surface, set: msg.set, active: Object.keys(sets).length });
     } else if (msg.op === "unregister") {
+      withdrawn[msg.surface] = true;
       delete sets[msg.surface];
       if (previous) await previous.unregister();
       port.postMessage({ op: "withdrawn", surface: msg.surface, active: Object.keys(sets).length });

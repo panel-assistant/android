@@ -69,21 +69,6 @@ internal class GeckoDashboardSurface(
     private var nextEvaluation = 0
     private var destroyed = false
 
-    init {
-        session.navigationDelegate = navigation()
-        session.progressDelegate = progress()
-        session.contentDelegate = content()
-        session.historyDelegate = historyDelegate()
-        session.promptDelegate = prompts()
-        session.open(BundledGeckoRuntime.get(context))
-        geckoView.setSession(session)
-        GeckoBridgeExtension.whenReady(context) { installed ->
-            if (destroyed) return@whenReady
-            extension = installed
-            session.webExtensionController.setMessageDelegate(installed, pageDelegate, "page")
-            Log.d(TAG, "GeckoView surface ${id.takeLast(8)} bridge attached")
-        }
-    }
 
     // --- Document-start scripts and message objects, committed as one set before a load -------------
 
@@ -147,6 +132,7 @@ internal class GeckoDashboardSurface(
             runCatching { URI(origin).let { "${it.scheme}://${it.host}/*" } }.getOrNull()
         }.distinct()
         GeckoBridgeExtension.whenReady(context) {
+            if (destroyed) return@whenReady
             GeckoBridgeExtension.register(id, set, matches, if (matches.isEmpty()) emptyList() else codes) { done, error ->
                 if (done != committing) return@register
                 committing = null
@@ -161,22 +147,24 @@ internal class GeckoDashboardSurface(
 
     private val pageDelegate = object : WebExtension.MessageDelegate {
         override fun onConnect(port: WebExtension.Port) {
-            Log.d(TAG, "GeckoView surface ${id.takeLast(8)} page port from ${port.sender.url} top=${port.sender.isTopLevel} destroyed=$destroyed")
-            port.setDelegate(object : WebExtension.PortDelegate {
-                override fun onPortMessage(message: Any, port: WebExtension.Port) {
-                    val line = (message as? JSONObject)?.optString("m") ?: return
-                    main.post { receive(line, port) }
-                }
+            Log.d(TAG, "GeckoView surface ${id.takeLast(8)} page port from ${port.sender.url} top=${port.sender.isTopLevel}")
+            port.setDelegate(portDelegate)
+        }
+    }
 
-                override fun onDisconnect(port: WebExtension.Port) {
-                    main.post {
-                        if (topPort === port) {
-                            topPort = null
-                            evaluations.values.toList().also { evaluations.clear() }.forEach { it(null) }
-                        }
-                    }
+    private val portDelegate = object : WebExtension.PortDelegate {
+        override fun onPortMessage(message: Any, port: WebExtension.Port) {
+            val line = (message as? JSONObject)?.optString("m") ?: return
+            main.post { receive(line, port) }
+        }
+
+        override fun onDisconnect(port: WebExtension.Port) {
+            main.post {
+                if (topPort === port) {
+                    topPort = null
+                    evaluations.values.toList().also { evaluations.clear() }.forEach { it(null) }
                 }
-            })
+            }
         }
     }
 
@@ -368,6 +356,24 @@ internal class GeckoDashboardSurface(
                 )
             }
             return result
+        }
+    }
+
+    // Last, so every delegate it hands GeckoView is initialised: an installed extension runs the
+    // callback at once.
+    init {
+        session.navigationDelegate = navigation()
+        session.progressDelegate = progress()
+        session.contentDelegate = content()
+        session.historyDelegate = historyDelegate()
+        session.promptDelegate = prompts()
+        session.open(BundledGeckoRuntime.get(context))
+        geckoView.setSession(session)
+        GeckoBridgeExtension.whenReady(context) { installed ->
+            if (destroyed) return@whenReady
+            extension = installed
+            session.webExtensionController.setMessageDelegate(installed, pageDelegate, "page")
+            Log.d(TAG, "GeckoView surface ${id.takeLast(8)} bridge attached")
         }
     }
 
