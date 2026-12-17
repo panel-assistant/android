@@ -155,6 +155,13 @@ internal class PortalSleepTimeoutCustody(
         return saved.commitBaselines(charging, discharging, batteryOpt, effective)
     }
 
+    /** A refused write needs no rollback only if firmware left both timeouts alone. */
+    fun discardUnchangedCapture(saved: PortalSleepTimeoutSavedState, before: Int, after: Int) {
+        if (before > 0 && before == after && store.readSecureInt(SLEEP_TIMEOUT) == saved.savedSleepTimeoutEffective) {
+            saved.commitBaselines(null, null, null, null)
+        }
+    }
+
     fun applyStandby(
         keepAwake: Boolean,
         saved: PortalSleepTimeoutSavedState,
@@ -237,7 +244,9 @@ internal class PortalSleepTimeoutCustody(
         keepAwakeRequested: Boolean,
         saved: PortalSleepTimeoutSavedState,
     ): PortalStandbyOutcome {
-        if (saved.standbyMode == PortalStandbyMode.PENDING_RELEASE) {
+        if (saved.standbyMode == PortalStandbyMode.PENDING_RELEASE ||
+            (!keepAwakeRequested && saved.needsPreventIdleDimRelease())
+        ) {
             return applyStandby(keepAwake = false, saved = saved)
         }
         val targetMode = when {

@@ -486,6 +486,89 @@ internal class PortalSleepTimeoutCustodyTest : PanelRuntimeRig() {
         assertEquals(-1, rig.store.secure[PortalSleepTimeoutCustody.SLEEP_TIMEOUT])
     }
 
+    @Test fun `OFF after failed first capture leaves unowned ambient and standby untouched`() {
+        val rig = Rig()
+        rig.store.secure[PortalSleepTimeoutCustody.SLEEP_TIMEOUT] = 1_800_000
+        rig.prefs.failNextPortalBaselineCommit = true
+        assertFalse(rig.brightness.applyPreventIdleDim(true, rig.config).effective)
+        rig.config.setPreventIdleDim(false)
+        assertTrue(rig.brightness.applyPreventIdleDim(false, rig.config).effective)
+        assertTrue(rig.writeLog.isEmpty())
+        assertEquals(300_000, rig.systemTimeoutMs)
+        assertEquals(1_800_000, rig.store.secure[PortalSleepTimeoutCustody.SLEEP_TIMEOUT])
+    }
+
+    @Test fun `rejected unchanged ambient write cannot replay a stale snapshot on restart`() {
+        for (explicit in listOf(false, true)) {
+            val rig = Rig(acceptSystemTimeoutWrite = false)
+            rig.config.setPreventIdleDim(false)
+            if (explicit) assertFalse(rig.brightness.setScreenOffTimeout(600_000, null))
+            else assertFalse(rig.brightness.applyPreventIdleDim(true, rig.config).writeAccepted)
+            rig.store.secure[PortalSleepTimeoutCustody.SLEEP_TIMEOUT] = 1_800_000
+            rig.store.secure[PortalSleepTimeoutCustody.SLEEP_TIMEOUT_CHARGING] = 900_000
+            rig.acceptSystemTimeoutWrite = true
+            rig.brightness.applyPreventIdleDimAtStart(rig.config)
+            assertEquals(900_000, rig.store.secure[PortalSleepTimeoutCustody.SLEEP_TIMEOUT_CHARGING])
+            assertEquals(1_800_000, rig.store.secure[PortalSleepTimeoutCustody.SLEEP_TIMEOUT])
+        }
+    }
+
+    private class PortalPower(private val rig: Rig) : ScreenPower {
+        var interactive = true
+        override fun isInteractive(): Boolean = interactive
+        override fun pulseWake() { interactive = true }
+        override fun isDeviceSecure(): Boolean = false
+        override fun isDeviceAdminActive(): Boolean = false
+        override fun lockNow(): Boolean = false
+        override fun canWriteSystemSettings(): Boolean = true
+        override fun canWriteSecureSettings(): Boolean = true
+        override fun screenOffTimeoutMs(): Int = rig.systemTimeoutMs
+        override fun setScreenOffTimeoutMs(ms: Int): Boolean {
+            rig.systemTimeoutMs = ms
+            // Simulate Portal OS recomputing sleep_timeout from sleep_timeout_charging on ambient change.
+            rig.store.secure[PortalSleepTimeoutCustody.SLEEP_TIMEOUT] =
+                rig.store.secure[PortalSleepTimeoutCustody.SLEEP_TIMEOUT_CHARGING] ?: 1_200_000
+            if (ms <= 10_000) interactive = false
+            return true
+        }
+        override fun stayOnWhilePluggedInMask(): Int = 0
+        override fun setStayOnWhilePluggedInMask(mask: Int): Boolean = true
+    }
+
+    @Test fun `ordinary screen sleep and wake preserve distinct standby without a timeout override`() {
+        for (scenario in listOf("ordinary", "repeat OFF", "legacy")) {
+            val legacyDisplacement = scenario == "legacy"
+            val rig = Rig(initialSystemTimeoutMs = if (legacyDisplacement) 10_000 else 300_000)
+            rig.config.setPreventIdleDim(false)
+            rig.store.secure[PortalSleepTimeoutCustody.SLEEP_TIMEOUT] = 1_800_000
+            val displaced = ConfigDisplacedScreenTimeout(rig.config)
+            // A prior release could save only the ambient timeout before an interrupted sleep.
+            if (legacyDisplacement) displaced.displacedMs = 300_000
+            val screen = ScreenController(
+                backlight = rig.brightness,
+                power = PortalPower(rig),
+                route = ScreenOff.SCREEN_TIMEOUT,
+                nap = {},
+                displacedTimeout = displaced,
+                beforeTimeoutDisplaced = rig.brightness::preparePortalStandbyForSleep,
+                onDisplacedTimeoutRestored = { rig.brightness.settlePortalStandbyAfterWake(rig.config) },
+            )
+            if (!legacyDisplacement) {
+                assertEquals(SleepOutcome.APPLIED, screen.sleep())
+                assertEquals(1_800_000, rig.config.savedPortalSleepTimeoutEffective)
+                // Repeating OFF must not replace the ordinary wake target with a fallback.
+                if (scenario == "repeat OFF") {
+                    assertTrue(rig.brightness.applyPreventIdleDim(false, rig.config).effective)
+                }
+                assertTrue(screen.wake())
+            }
+            assertEquals(-1, displaced.displacedMs)
+            assertEquals(300_000, rig.systemTimeoutMs)
+            assertEquals(1_800_000, rig.store.secure[PortalSleepTimeoutCustody.SLEEP_TIMEOUT])
+            assertNull(rig.config.savedPortalSleepTimeoutEffective)
+        }
+    }
+
     @Test fun `held screen-timeout OFF defers standby release until wake so ambient recompute preserves distinct effective baseline`() {
         for (originalEffective in listOf(-1, 1_800_000)) {
             val rig = Rig(isBatteryPortal = false, initialSystemTimeoutMs = 60_000)
@@ -501,27 +584,7 @@ internal class PortalSleepTimeoutCustodyTest : PanelRuntimeRig() {
 
             // 2. Real ScreenController.sleep() via ScreenOff.SCREEN_TIMEOUT holds ambient in displacedMs.
             val displaced = ConfigDisplacedScreenTimeout(rig.config)
-            var interactive = true
-            val power = object : ScreenPower {
-                override fun isInteractive(): Boolean = interactive
-                override fun pulseWake() { interactive = true }
-                override fun isDeviceSecure(): Boolean = false
-                override fun isDeviceAdminActive(): Boolean = false
-                override fun lockNow(): Boolean = false
-                override fun canWriteSystemSettings(): Boolean = true
-                override fun canWriteSecureSettings(): Boolean = true
-                override fun screenOffTimeoutMs(): Int = rig.systemTimeoutMs
-                override fun setScreenOffTimeoutMs(ms: Int): Boolean {
-                    rig.systemTimeoutMs = ms
-                    // Simulate Portal OS recomputing sleep_timeout from sleep_timeout_charging on ambient change.
-                    rig.store.secure[PortalSleepTimeoutCustody.SLEEP_TIMEOUT] =
-                        rig.store.secure[PortalSleepTimeoutCustody.SLEEP_TIMEOUT_CHARGING] ?: 1_200_000
-                    if (ms <= 10_000) interactive = false
-                    return true
-                }
-                override fun stayOnWhilePluggedInMask(): Int = 0
-                override fun setStayOnWhilePluggedInMask(mask: Int): Boolean = true
-            }
+            val power = PortalPower(rig)
             val screen = ScreenController(
                 backlight = rig.brightness,
                 power = power,
@@ -531,7 +594,7 @@ internal class PortalSleepTimeoutCustodyTest : PanelRuntimeRig() {
                 onDisplacedTimeoutRestored = { rig.brightness.settlePortalStandbyAfterWake(rig.config) },
             )
             assertEquals(SleepOutcome.APPLIED, screen.sleep())
-            assertFalse(interactive)
+            assertFalse(power.interactive)
             assertEquals(NEVER_SCREEN_TIMEOUT_MS, displaced.displacedMs)
 
             // 3. Owner turns prevent_idle_dim OFF while asleep.
@@ -546,7 +609,7 @@ internal class PortalSleepTimeoutCustodyTest : PanelRuntimeRig() {
             // 4. First wake via ScreenController.wake() writes the deferred ambient timeout (triggering Portal OS's
             // recompute) and runs onDisplacedTimeoutRestored to finish restoring both charging and distinct effective.
             assertTrue(screen.wake())
-            assertTrue(interactive)
+            assertTrue(power.interactive)
 
             assertEquals(60_000, rig.systemTimeoutMs)
             assertEquals(-1, displaced.displacedMs)

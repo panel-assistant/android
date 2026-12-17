@@ -164,6 +164,7 @@ class ScreenController(
     private val accessibility: AccessibilityActions = PanelAccessibilityService,
     /** Re-evaluates the declared route on package replacement and before each sleep. */
     private val resolveRoute: () -> ScreenOff = { route },
+    private val beforeTimeoutDisplaced: () -> Boolean = { true },
     /** Called after a displaced `SCREEN_OFF_TIMEOUT` is restored, so Portal standby custody can re-settle. */
     private val onDisplacedTimeoutRestored: () -> Unit = {},
 ) {
@@ -1070,11 +1071,10 @@ class ScreenController(
         // the sleep when Panel Assistant granted WRITE_SECURE_SETTINGS; otherwise refuse at once.
         val stayOn = power.stayOnWhilePluggedInMask()
         if (stayOn > 0 && !power.canWriteSecureSettings()) return REFUSAL_STAY_ON
-        if (displacedTimeout.displacedMs <= 0) {
-            val current = power.screenOffTimeoutMs()
-            if (current <= 0) return "the current screen timeout could not be read"
-            displacedTimeout.displacedMs = current
-        }
+        val current = displacedTimeout.displacedMs.takeIf { it > 0 } ?: power.screenOffTimeoutMs()
+        if (current <= 0) return "the current screen timeout could not be read"
+        if (!beforeTimeoutDisplaced()) return "the standby timeout could not be saved"
+        if (displacedTimeout.displacedMs <= 0) displacedTimeout.displacedMs = current
         if (stayOn > 0 && displacedTimeout.displacedStayOnMask <= 0) {
             displacedTimeout.displacedStayOnMask = stayOn
         }
@@ -1130,7 +1130,8 @@ class ScreenController(
         val displaced = displacedTimeout.displacedMs
         var restored = false
         if (displaced > 0) {
-            if (power.setScreenOffTimeoutMs(displaced)) {
+            // A displacement from an older build may predate standby custody.
+            if (beforeTimeoutDisplaced() && power.setScreenOffTimeoutMs(displaced)) {
                 displacedTimeout.displacedMs = -1
                 restored = true
             } else {

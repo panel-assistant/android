@@ -38,6 +38,7 @@ internal class ScreenTimeoutController(
         savedTimeoutMs: Int,
         displaced: DisplacedScreenTimeout? = null,
         captureBaseline: Boolean = true,
+        onRejected: (() -> Unit)? = null,
         rememberTimeout: (Int) -> Unit,
     ): ScreenTimeoutApplyResult {
         // While the screen-timeout screen-off has the panel asleep, the live value is its short timeout
@@ -58,7 +59,7 @@ internal class ScreenTimeoutController(
         } else {
             savedTimeoutMs.takeIf { it > 0 } ?: DEFAULT_SCREEN_TIMEOUT_MS
         }
-        val accepted = write(target)
+        val accepted = tryWrite(target, onRejected)
         return ScreenTimeoutApplyResult(enabled, target, read(), accepted)
     }
 
@@ -68,12 +69,23 @@ internal class ScreenTimeoutController(
      * Set the timeout to [ms]. While a screen-timeout sleep has the panel asleep, [held] is the value its
      * wake restores, so that is what changes; otherwise the live value, proved by reading it back.
      */
-    fun set(ms: Int, held: DisplacedScreenTimeout?): Boolean {
+    fun set(ms: Int, held: DisplacedScreenTimeout?, onRejected: (() -> Unit)? = null): Boolean {
         if (held != null) {
             held.displacedMs = ms
             return true
         }
-        return write(ms) && read() == ms
+        return tryWrite(ms, onRejected) && read() == ms
+    }
+
+    private fun tryWrite(ms: Int, onRejected: (() -> Unit)?): Boolean {
+        val accepted = try {
+            write(ms)
+        } catch (denied: SecurityException) {
+            onRejected?.invoke()
+            throw denied
+        }
+        if (!accepted) onRejected?.invoke()
+        return accepted
     }
 }
 
@@ -309,10 +321,17 @@ class BrightnessController internal constructor(
         val displaced = ConfigDisplacedScreenTimeout(config)
         val heldBefore = displaced.displacedMs > 0
         val savedPortal = portalSavedState ?: ConfigPortalSleepTimeoutSavedState(config)
-        val ambientResult = if (on && portalSleepTimeout?.prepare(savedPortal) == false) {
-            ScreenTimeoutApplyResult(true, NEVER_SCREEN_TIMEOUT_MS, screenOffTimeoutMs(), writeAccepted = false)
+        // An ordinary screen sleep owns the displaced timeout, not the dim switch.
+        val unownedOff = !on && portalSleepTimeout != null && !config.preventIdleDimApplied &&
+            !savedPortal.standbyApplied && (heldBefore || !savedPortal.hasSavedBaselines)
+        val onRejected = discardNewCaptureOnRejection(savedPortal)
+        val ambientResult = if (unownedOff) {
+            val current = configuredScreenOffTimeoutMs(displaced)
+            ScreenTimeoutApplyResult(false, current, current, writeAccepted = false, standbyOk = current > 0)
+        } else if (portalSleepTimeout?.prepare(savedPortal) == false) {
+            ScreenTimeoutApplyResult(on, NEVER_SCREEN_TIMEOUT_MS, screenOffTimeoutMs(), writeAccepted = false, standbyOk = false)
         } else {
-            screenTimeout.apply(on, config.savedScreenOffTimeout, displaced, captureBaseline = captureBaseline) {
+            screenTimeout.apply(on, config.savedScreenOffTimeout, displaced, captureBaseline, onRejected) {
                 config.savedScreenOffTimeout = it
             }
         }
@@ -320,7 +339,8 @@ class BrightnessController internal constructor(
         // matches the target; on a held-screen OFF, defer Secure release until wake performs the
         // deferred ambient write so Portal OS's recompute cannot overwrite a distinct effective value.
         val standbyOutcome = when {
-            portalSleepTimeout == null -> PortalStandbyOutcome.APPLIED
+            !ambientResult.standbyOk -> PortalStandbyOutcome.FAILED
+            portalSleepTimeout == null || unownedOff -> PortalStandbyOutcome.APPLIED
             !on && heldBefore && ambientResult.ambientEffective && ambientResult.writeAccepted ->
                 portalSleepTimeout.deferReleaseUntilWake(savedPortal)
             ambientResult.ambientEffective && ambientResult.writeAccepted -> portalSleepTimeout.applyStandby(on, savedPortal)
@@ -332,7 +352,8 @@ class BrightnessController internal constructor(
         val result = ambientResult.copy(standbyOk = standbyOk)
         // Record whether ambient "never" is held; a failed OFF leaves it set on Portal so restart retries.
         config.preventIdleDimApplied = if (on) {
-            ambientResult.ambientEffective
+            ambientResult.ambientEffective && (portalSleepTimeout == null || ambientResult.writeAccepted ||
+                config.preventIdleDimApplied)
         } else {
             portalSleepTimeout != null && !ambientResult.ambientEffective
         }
@@ -451,6 +472,18 @@ class BrightnessController internal constructor(
         }
     }
 
+    private fun discardNewCaptureOnRejection(saved: PortalSleepTimeoutSavedState): (() -> Unit)? {
+        val portal = portalSleepTimeout ?: return null
+        if (saved.standbyApplied || saved.hasSavedBaselines) return null
+        val before = screenOffTimeoutMs()
+        return { portal.discardUnchangedCapture(saved, before, screenOffTimeoutMs()) }
+    }
+
+    internal fun preparePortalStandbyForSleep(): Boolean = synchronized(timeoutCustodyLock) {
+        val portal = portalSleepTimeout ?: return@synchronized true
+        portal.prepare(portalSavedState ?: return@synchronized false)
+    }
+
     /**
      * Wake hook after [ScreenController] restores a displaced `screen_off_timeout`: confirm Portal
      * standby remains disabled when keep-awake or an explicit timeout hold owns it.
@@ -472,7 +505,8 @@ class BrightnessController internal constructor(
             val portal = portalSleepTimeout
             val savedPortal = portalSavedState
             if (portal == null || savedPortal == null) return@runCatching screenTimeout.set(ms, held)
-            portal.prepare(savedPortal) && screenTimeout.set(ms, held) &&
+            val onRejected = discardNewCaptureOnRejection(savedPortal)
+            portal.prepare(savedPortal) && screenTimeout.set(ms, held, onRejected) &&
                 portal.applyAlongsideExplicitTimeout(ms, savedPortal) != PortalStandbyOutcome.FAILED
         }.getOrDefault(false)
     }

@@ -220,6 +220,7 @@ internal class ServiceDisplay(
             displacedTimeout = io.panelassistant.android.control.ConfigDisplacedScreenTimeout(config()),
             vendor = vendorScreen,
             resolveRoute = resolveRoute,
+            beforeTimeoutDisplaced = brightness::preparePortalStandbyForSleep,
             onDisplacedTimeoutRestored = { brightness.settlePortalStandbyAfterWake(config()) },
         )
         autoBright = AutoBrightnessController(
