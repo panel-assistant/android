@@ -320,7 +320,7 @@ static void test_screen_and_blset_bounds(void) {
 }
 
 static void test_part4_overflow_and_bounds(void) {
-    // (perf.c): 64-bit unsigned jiffies handle sums above INT64_MAX cleanly and reject u64 wrap.
+    // perf.c: 64-bit unsigned jiffies handle sums above INT64_MAX cleanly and reject u64 wrap.
     uint64_t j = 0, rss = 0;
     const char *above_i64 =
         "8 (p) S 1 2 3 4 5 6 7 8 9 10 9223372036854775807 1 0 0 20 0 1 0 999 123456 42\n";
