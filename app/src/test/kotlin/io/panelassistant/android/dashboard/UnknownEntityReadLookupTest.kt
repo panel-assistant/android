@@ -305,6 +305,20 @@ class UnknownEntityReadLookupTest {
         assertEquals(emptyList<Long>(), panel.syncsAt)
     }
 
+    @Test fun verificationDuringDebounceKeepsTheTimerAndBothKindsOfRead() = runTest {
+        val panel = Panel(this)
+        val legacy = panel.target
+        panel.lookup.onUnknownReads(setOf("calendar.first"), legacy)
+        panel.instance = "verified"
+        panel.lookup.rekey(legacy, panel.target)
+        panel.lookup.onUnknownReads(setOf("calendar.second"), panel.target)
+        // A batch admitted under the origin key before verification is flushed during the same wait.
+        panel.lookup.onUnknownReads(setOf("calendar.delayed"), legacy)
+        advanceTimeBy(DEBOUNCE); runCurrent()
+        assertEquals(listOf(DEBOUNCE), panel.syncsAt)
+        assertEquals(setOf("calendar.first", "calendar.second", "calendar.delayed"), panel.syncSucceeded(1))
+    }
+
     private companion object {
         const val HOUR = 3_600_000L
         const val SPACING = 300_000L
