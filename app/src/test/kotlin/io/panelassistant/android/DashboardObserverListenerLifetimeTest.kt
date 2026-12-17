@@ -2,8 +2,6 @@ package io.panelassistant.android
 
 import android.os.Handler
 import android.webkit.WebView
-import androidx.webkit.ScriptHandler
-import androidx.webkit.WebViewCompat
 import io.panelassistant.android.dashboard.EntityFilterTelemetry
 import io.panelassistant.android.dashboard.EntityObserverDocumentBridge
 import io.panelassistant.android.panelassistant.PanelAssistantFilterLoadOwner
@@ -128,7 +126,7 @@ class DashboardObserverListenerLifetimeTest {
                     override fun currentWeb() = view
                     override fun frontendConnected() = true
                     override fun entityFilterLease(): EntityFilterTelemetry.Lease? = null
-                    override fun prepareObserverDocument(view: WebView, lease: EntityFilterTelemetry.Lease?) = true
+                    override fun prepareObserverDocument(view: DashboardSurface, lease: EntityFilterTelemetry.Lease?) = true
                     override fun onConnectionStatus(event: ExternalBusProtocol.ConnectionEvent, generation: Long, session: ExternalBusController.Session) {}
                     override fun onThemeUpdate(generation: Long, session: ExternalBusController.Session) {}
                     override fun onAuthRejected(generation: Long) {}
@@ -159,7 +157,7 @@ class DashboardObserverListenerLifetimeTest {
         override fun close() { bridge.teardown(); loads.close(); scope.cancel() }
     }
 
-    private class Registration : ScriptHandler {
+    private class Registration : SurfaceScript {
         var removed = false
         override fun remove() { removed = true }
     }
@@ -170,21 +168,21 @@ class DashboardObserverListenerLifetimeTest {
         var listenerAttempts = 0
         var removals = 0
         var assetReads = 0
-        val listeners = mutableListOf<WebViewCompat.WebMessageListener>()
+        val listeners = mutableListOf<SurfaceMessageListener>()
         val scripts = mutableListOf<Registration>()
         val lateRegistryChanges = mutableListOf<String>()
         override fun supported(feature: String) = true
         // Source-text reason: execute the packaged module through the real bootstrap source builder.
-        override fun source(view: WebView, asset: String): String { assetReads++; return File("src/main/assets/$asset").readText() }
-        override fun listener(view: WebView, origins: Set<String>, listener: WebViewCompat.WebMessageListener) {
+        override fun source(view: DashboardSurface, asset: String): String { assetReads++; return File("src/main/assets/$asset").readText() }
+        override fun listener(view: DashboardSurface, origins: Set<String>, listener: SurfaceMessageListener) {
             listenerAttempts++
             if (loaded) lateRegistryChanges += "add"
             assertEquals(setOf("https://ha.example"), origins)
             check(!failListener) { "provider registration refused" }
             listeners += listener
         }
-        override fun removeListener(view: WebView) { removals++; if (loaded) lateRegistryChanges += "remove" }
-        override fun script(view: WebView, source: String, origins: Set<String>): ScriptHandler {
+        override fun removeListener(view: DashboardSurface) { removals++; if (loaded) lateRegistryChanges += "remove" }
+        override fun script(view: DashboardSurface, source: String, origins: Set<String>): SurfaceScript {
             assertEquals(setOf("https://ha.example"), origins)
             assertTrue(source.isNotBlank())
             return Registration().also { scripts += it }

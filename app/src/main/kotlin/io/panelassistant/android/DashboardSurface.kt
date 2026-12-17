@@ -1,8 +1,10 @@
 package io.panelassistant.android
 
 import android.content.Context
+import android.net.Uri
 import android.view.View
 import android.webkit.WebView
+import androidx.webkit.WebViewCompat
 
 /**
  * The page host the dashboard shows Home Assistant in. The system WebView is one; a build with a bundled
@@ -41,6 +43,35 @@ internal interface DashboardSurface {
     fun resumeTimers()
 
     fun destroy()
+
+    /**
+     * Run [source] at the start of every document from [origins], in every frame, before the page's own scripts,
+     * after the scripts added before it. Takes effect from the next document; [SurfaceScript.remove] likewise.
+     */
+    fun addDocumentStartScript(source: String, origins: Set<String>): SurfaceScript
+
+    /**
+     * Give pages from [origins] a global object [name] whose `postMessage` reaches [listener], with a reply
+     * channel back to that document. Takes effect from the next document.
+     */
+    fun addMessageListener(name: String, origins: Set<String>, listener: SurfaceMessageListener)
+
+    fun removeMessageListener(name: String)
+
+    /** Withdraw an object an earlier owner of this engine may have given pages under [name]. */
+    fun removeJavascriptInterface(name: String)
+}
+
+internal fun interface SurfaceScript {
+    fun remove()
+}
+
+internal fun interface SurfaceReply {
+    fun postMessage(message: String)
+}
+
+internal fun interface SurfaceMessageListener {
+    fun onMessage(surface: DashboardSurface, data: String?, sourceOrigin: Uri, isMainFrame: Boolean, reply: SurfaceReply)
 }
 
 internal data class SurfaceHistory(val urls: List<String>, val currentIndex: Int)
@@ -57,4 +88,15 @@ internal open class SystemDashboardSurface(context: Context) : WebView(context),
     override fun history(): SurfaceHistory = copyBackForwardList().let { list ->
         SurfaceHistory((0 until list.size).map { list.getItemAtIndex(it).url }, list.currentIndex)
     }
+
+    override fun addDocumentStartScript(source: String, origins: Set<String>): SurfaceScript =
+        WebViewCompat.addDocumentStartJavaScript(this, source, origins).let { handler -> SurfaceScript { handler.remove() } }
+
+    // One listener per name on this WebView, so the callback's view is always this surface.
+    override fun addMessageListener(name: String, origins: Set<String>, listener: SurfaceMessageListener) =
+        WebViewCompat.addWebMessageListener(this, name, origins) { _, message, sourceOrigin, isMainFrame, reply ->
+            listener.onMessage(this, message.data, sourceOrigin, isMainFrame) { reply.postMessage(it) }
+        }
+
+    override fun removeMessageListener(name: String) = WebViewCompat.removeWebMessageListener(this, name)
 }

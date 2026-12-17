@@ -227,11 +227,11 @@ class DashboardActivity private constructor(
     private val bridge = DashboardFrontendBridge(main, activityScope, object : DashboardFrontendBridge.Host {
         override fun rendererCurrent(generation: Long) = this@DashboardActivity.rendererCurrent(generation)
         override fun routeCurrent() = rendererRoute?.let { HaConnectionRoutes.isCurrent(activityConfig, it) } == true
-        override fun currentWeb() = systemWeb
+        override fun currentWeb() = web
         override fun frontendConnected() = this@DashboardActivity.frontendConnected
         override fun entityFilterLease() = entityGate.entityFilterLease
-        override fun prepareObserverDocument(view: WebView, lease: EntityFilterTelemetry.Lease?) =
-            entityGate.prepareObserverDocument(view, lease)
+        override fun prepareObserverDocument(view: DashboardSurface, lease: EntityFilterTelemetry.Lease?) =
+            entityGate.prepareObserverDocument(view.asWebView, lease)
         override fun onConnectionStatus(
             event: ExternalBusProtocol.ConnectionEvent,
             generation: Long,
@@ -685,7 +685,7 @@ class DashboardActivity private constructor(
         customViewCallback = null
         web?.let { w ->
             if (!BuiltinDashboard.ownedByAnother(activityOwner)) runCatching { w.resumeTimers() }
-            bridge.retireView(w.asWebView)
+            bridge.retireView(w)
             runCatching { w.loadUrl("about:blank") }
             (w.view.parent as? ViewGroup)?.removeView(w.view)
             runCatching { w.destroy() }
@@ -701,7 +701,7 @@ class DashboardActivity private constructor(
             rendererGate.owns(generation) && (view == null || web === view)
 
     private fun rotateBusDocument(view: DashboardSurface, config: Config, generation: Long): Boolean = try {
-        bridge.openDocumentForNavigation(view.asWebView, config, generation)
+        bridge.openDocumentForNavigation(view, config, generation)
         true
     } catch (error: ExternalV2BridgeUnavailable) {
         Log.e(TAG, "secure V2 listener attachment failed", error)
@@ -1245,7 +1245,7 @@ class DashboardActivity private constructor(
     private fun renderAuthLatchPage() {
         if (!authLatched) return
         pacer.disarmWatchdog()
-        systemWeb?.let(bridge::suspend)
+        web?.let(bridge::suspend)
         // Panel Assistant's own screen, and for the sharpest reason on any of them: the line names Home
         // Assistant, the browser behind it normally shows Home Assistant, and the decision being reported —
         // stop retrying — is entirely the panel's.
@@ -1578,7 +1578,7 @@ class DashboardActivity private constructor(
     private fun drawReconnecting(detail: String) {
         statusScreens.clearReloadNotice() // the reconnecting screen says it better
         lastInterstitialDetail = detail
-        systemWeb?.let(bridge::suspend)
+        web?.let(bridge::suspend)
         // Whatever was on screen is being replaced by a page that is not Home Assistant; until this one is
         // drawn and reported, a retry must not trust an earlier Home Assistant page as the one showing.
         shownPage.forget()
@@ -2558,7 +2558,7 @@ class DashboardActivity private constructor(
                     // Native recovery/auth-latch documents are intentionally bridge-free. Their
                     // loadData navigation also reaches this callback, so never let the redirect
                     // backstop reattach either V2 object to an opaque/local document.
-                    bridge.suspend(view)
+                    bridge.suspend(this@apply)
                     return
                 }
                 if (expected == url) return
@@ -2569,7 +2569,7 @@ class DashboardActivity private constructor(
                 if (observedDashboardNavigationIsForeign(url)) noteDeliberateDashboardNavigation()
                 // Rotate only the typed document context here; both listeners were attached before the
                 // first load and remain installed throughout this navigation.
-                runCatching { bridge.beginDocument(view, config, generation) }
+                runCatching { bridge.beginDocument(this@apply, config, generation) }
                     .onSuccess { pacer.loadStarted() }
                     .onFailure {
                         Log.e(TAG, "secure V2 document rotation failed", it)

@@ -62,7 +62,7 @@ class EntityObserverHostSourceTest {
             try {
                 bridge.openDocumentForCreate(config, 1)
                 assertEquals(expected, bridge.legacyEntityLearningScript(config, origins, false))
-                bridge.installObserver(DashboardRendererRig.allocate(WebView::class.java), config) { error("default must not read assets") }
+                bridge.installObserver(DashboardRendererRig.allocate(SystemDashboardSurface::class.java), config) { error("default must not read assets") }
                 assertEquals(expected, bridge.legacyEntityLearningScript(config, origins, false))
             } finally { bridge.abandonCreate(); scope.cancel() }
         }
