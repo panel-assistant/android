@@ -1,5 +1,6 @@
 package io.panelassistant.android.util
 
+import android.app.ActivityManager
 import android.app.PendingIntent
 import android.app.admin.DevicePolicyManager
 import android.content.BroadcastReceiver
@@ -12,6 +13,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.provider.Settings
 import android.util.Log
 import java.io.File
 import kotlinx.coroutines.NonCancellable
@@ -108,6 +110,7 @@ internal object ConfirmedSelfInstaller {
         onAwaitingConfirmation: () -> Unit,
         successConfirmed: () -> Boolean,
         canPressItself: () -> Boolean,
+        promptReachable: () -> Boolean = { true },
         timeoutMs: Long = CONFIRMATION_TIMEOUT_MS,
     ): InstallOutcome {
         var asked = false
@@ -124,6 +127,10 @@ internal object ConfirmedSelfInstaller {
                     }
                     is Step.Confirm -> {
                         if (!asked) serviceConnected = runCatching(canPressItself).getOrDefault(false)
+                        // Android would drop the start without an error: say so now rather than wait for a press.
+                        if (!runCatching(promptReachable).getOrDefault(true)) {
+                            return@withTimeoutOrNull InstallOutcome.Retryable(PROMPT_UNREACHABLE)
+                        }
                         beforeConfirmation()
                         if (!showConfirmation(step.confirmation)) {
                             return@withTimeoutOrNull InstallOutcome.Retryable(
@@ -151,6 +158,31 @@ internal object ConfirmedSelfInstaller {
         }
     }
 
+    /**
+     * Whether Android lets this app put the confirmation on screen from where it stands. From Android 10 a start
+     * from an app in the background is dropped without an error unless the app shows a window, holds the
+     * "Display over other apps" grant, or its accessibility service is bound (all measured on an Android 10
+     * emulator: the abort, the overlay exemption, the bound-service exemption and the visible dashboard).
+     * Anything not known to be blocked counts as reachable, so the prompt is never withheld from a person who
+     * could have seen it.
+     */
+    internal fun promptReachable(sdkInt: Int, appVisible: Boolean, overlayGranted: Boolean, serviceConnected: Boolean): Boolean =
+        sdkInt < Build.VERSION_CODES.Q || appVisible || overlayGranted || serviceConnected
+
+    /** Android would not show the prompt, so nobody could have pressed it. */
+    internal const val PROMPT_UNREACHABLE =
+        "update not confirmed: the panel could not show Android's install prompt, because another app is on its " +
+            "screen and Android 10 and later only let Panel Assistant open the prompt while Panel Assistant is on " +
+            "the screen or its accessibility service is on. Turn on Panel Assistant in the panel's Accessibility " +
+            "settings, or open Panel Assistant on the panel, then start the update again."
+
+    /** Whether one of this app's activities is visible: Android ranks its process as foreground only then. */
+    private fun appVisible(context: Context): Boolean = runCatching {
+        val state = ActivityManager.RunningAppProcessInfo()
+        ActivityManager.getMyMemoryState(state)
+        state.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+    }.getOrDefault(true)
+
     /** A confirmation nobody pressed, which nothing on the panel could press while nobody stood at it. */
     internal val UNATTENDED_WITHOUT_SERVICE =
         "update not confirmed on the panel in time: the panel asked Android to show its install prompt and no " +
@@ -175,11 +207,15 @@ internal object ConfirmedSelfInstaller {
         canPressItself: () -> Boolean,
         abandon: () -> Unit,
         sessionExists: () -> Boolean,
+        promptReachable: () -> Boolean = { true },
         timeoutMs: Long = CONFIRMATION_TIMEOUT_MS,
     ): InstallOutcome {
         var outcome: InstallOutcome? = null
         try {
-            outcome = follow(reports, beforeConfirmation, showConfirmation, onAwaitingConfirmation, successConfirmed, canPressItself, timeoutMs)
+            outcome = follow(
+                reports, beforeConfirmation, showConfirmation, onAwaitingConfirmation, successConfirmed, canPressItself,
+                promptReachable, timeoutMs,
+            )
             return outcome
         } finally {
             if (outcome != InstallOutcome.Succeeded) abandonAndAwaitEnd(abandon, sessionExists)
@@ -361,6 +397,14 @@ internal object ConfirmedSelfInstaller {
                 canPressItself = { io.panelassistant.android.input.PanelAccessibilityService.connected() },
                 abandon = { installer.abandonSession(sessionId) },
                 sessionExists = { installer.getSessionInfo(sessionId) != null },
+                promptReachable = {
+                    promptReachable(
+                        Build.VERSION.SDK_INT,
+                        appVisible(context),
+                        Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context),
+                        io.panelassistant.android.input.PanelAccessibilityService.connected(),
+                    )
+                },
             )
             if (outcome is InstallOutcome.Failure) {
                 Log.w(TAG, "confirmed install: ${outcome.message} (prompt requested from ${requestedFrom ?: "no installer"}; accessibility: ${unpressedPrompt ?: "nothing unpressed seen"})")
