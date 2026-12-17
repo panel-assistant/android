@@ -156,11 +156,10 @@ internal class PortalSleepTimeoutCustody(
     }
 
     /** A refused write needs no rollback only if firmware left both timeouts alone. */
-    fun discardUnchangedCapture(saved: PortalSleepTimeoutSavedState, before: Int, after: Int) {
-        if (before > 0 && before == after && store.readSecureInt(SLEEP_TIMEOUT) == saved.savedSleepTimeoutEffective) {
+    fun discardUnchangedCapture(saved: PortalSleepTimeoutSavedState, before: Int, after: Int): Boolean =
+        !saved.standbyApplied && before > 0 && before == after &&
+            saved.savedSleepTimeoutEffective != null && store.readSecureInt(SLEEP_TIMEOUT) == saved.savedSleepTimeoutEffective &&
             saved.commitBaselines(null, null, null, null)
-        }
-    }
 
     fun applyStandby(
         keepAwake: Boolean,

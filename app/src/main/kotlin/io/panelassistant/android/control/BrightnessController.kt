@@ -472,17 +472,29 @@ class BrightnessController internal constructor(
         }
     }
 
-    private fun discardNewCaptureOnRejection(saved: PortalSleepTimeoutSavedState): (() -> Unit)? {
+    private fun discardNewCaptureOnRejection(
+        saved: PortalSleepTimeoutSavedState,
+        displaced: DisplacedScreenTimeout? = null,
+    ): (() -> Unit)? {
         val portal = portalSleepTimeout ?: return null
-        if (saved.standbyApplied || saved.hasSavedBaselines) return null
+        if (saved.standbyApplied || saved.hasSavedBaselines || (displaced?.displacedMs ?: -1) > 0) return null
         val before = screenOffTimeoutMs()
-        return { portal.discardUnchangedCapture(saved, before, screenOffTimeoutMs()) }
+        return {
+            synchronized(timeoutCustodyLock) {
+                if ((displaced == null || displaced.displacedMs == before) &&
+                    portal.discardUnchangedCapture(saved, before, screenOffTimeoutMs())
+                ) displaced?.displacedMs = -1
+            }
+        }
     }
 
-    internal fun preparePortalStandbyForSleep(): Boolean = synchronized(timeoutCustodyLock) {
-        val portal = portalSleepTimeout ?: return@synchronized true
-        portal.prepare(portalSavedState ?: return@synchronized false)
-    }
+    internal fun preparePortalStandbyForSleep(displaced: DisplacedScreenTimeout): (() -> Unit)? =
+        synchronized(timeoutCustodyLock) {
+            val portal = portalSleepTimeout ?: return@synchronized {}
+            val saved = portalSavedState ?: return@synchronized null
+            val onRejected = discardNewCaptureOnRejection(saved, displaced)
+            if (portal.prepare(saved)) onRejected ?: {} else null
+        }
 
     /**
      * Wake hook after [ScreenController] restores a displaced `screen_off_timeout`: confirm Portal

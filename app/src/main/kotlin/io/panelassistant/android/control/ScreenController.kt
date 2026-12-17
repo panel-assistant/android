@@ -164,7 +164,8 @@ class ScreenController(
     private val accessibility: AccessibilityActions = PanelAccessibilityService,
     /** Re-evaluates the declared route on package replacement and before each sleep. */
     private val resolveRoute: () -> ScreenOff = { route },
-    private val beforeTimeoutDisplaced: () -> Boolean = { true },
+    /** Null refuses displacement. Otherwise undo a fresh capture only if the short write is refused. */
+    private val beforeTimeoutDisplaced: (DisplacedScreenTimeout) -> (() -> Unit)? = { {} },
     /** Called after a displaced `SCREEN_OFF_TIMEOUT` is restored, so Portal standby custody can re-settle. */
     private val onDisplacedTimeoutRestored: () -> Unit = {},
 ) {
@@ -1073,7 +1074,7 @@ class ScreenController(
         if (stayOn > 0 && !power.canWriteSecureSettings()) return REFUSAL_STAY_ON
         val current = displacedTimeout.displacedMs.takeIf { it > 0 } ?: power.screenOffTimeoutMs()
         if (current <= 0) return "the current screen timeout could not be read"
-        if (!beforeTimeoutDisplaced()) return "the standby timeout could not be saved"
+        val onRejected = beforeTimeoutDisplaced(displacedTimeout) ?: return "the standby timeout could not be saved"
         if (displacedTimeout.displacedMs <= 0) displacedTimeout.displacedMs = current
         if (stayOn > 0 && displacedTimeout.displacedStayOnMask <= 0) {
             displacedTimeout.displacedStayOnMask = stayOn
@@ -1081,12 +1082,14 @@ class ScreenController(
         // Publish both originals before either temporary write can notify a settings observer.
         setTimeoutDisplaced(true)
         if (stayOn > 0 && !power.setStayOnWhilePluggedInMask(0)) {
+            onRejected()
             restoreDisplacedTimeout()
             return "$STAY_ON_SETTING could not be cleared"
         }
         val touchesBefore = touchCount()
         BuiltinDashboard.releaseKeepScreenOn(true)
         val outcome = if (!power.setScreenOffTimeoutMs(SLEEP_TIMEOUT_MS)) {
+            onRejected()
             "the short screen timeout could not be written"
         } else {
             var waited = 0L
@@ -1131,7 +1134,7 @@ class ScreenController(
         var restored = false
         if (displaced > 0) {
             // A displacement from an older build may predate standby custody.
-            if (beforeTimeoutDisplaced() && power.setScreenOffTimeoutMs(displaced)) {
+            if (beforeTimeoutDisplaced(displacedTimeout) != null && power.setScreenOffTimeoutMs(displaced)) {
                 displacedTimeout.displacedMs = -1
                 restored = true
             } else {

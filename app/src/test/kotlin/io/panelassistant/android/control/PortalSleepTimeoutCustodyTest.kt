@@ -513,7 +513,7 @@ internal class PortalSleepTimeoutCustodyTest : PanelRuntimeRig() {
         }
     }
 
-    private class PortalPower(private val rig: Rig) : ScreenPower {
+    private class PortalPower(private val rig: Rig, val partialWrite: Boolean = false) : ScreenPower {
         var interactive = true
         override fun isInteractive(): Boolean = interactive
         override fun pulseWake() { interactive = true }
@@ -524,6 +524,10 @@ internal class PortalSleepTimeoutCustodyTest : PanelRuntimeRig() {
         override fun canWriteSecureSettings(): Boolean = true
         override fun screenOffTimeoutMs(): Int = rig.systemTimeoutMs
         override fun setScreenOffTimeoutMs(ms: Int): Boolean {
+            if (!rig.acceptSystemTimeoutWrite) {
+                if (partialWrite && ms <= 10_000) rig.systemTimeoutMs = ms
+                return false
+            }
             rig.systemTimeoutMs = ms
             // Simulate Portal OS recomputing sleep_timeout from sleep_timeout_charging on ambient change.
             rig.store.secure[PortalSleepTimeoutCustody.SLEEP_TIMEOUT] =
@@ -533,6 +537,44 @@ internal class PortalSleepTimeoutCustodyTest : PanelRuntimeRig() {
         }
         override fun stayOnWhilePluggedInMask(): Int = 0
         override fun setStayOnWhilePluggedInMask(mask: Int): Boolean = true
+    }
+
+    @Test fun `refused sleep leaves no stale timeouts to replay over later owner edits`() =
+        restartAfterRefusal(partialWrite = false)
+
+    @Test fun `a short timeout applied despite refusal still needs restoring`() =
+        restartAfterRefusal(partialWrite = true)
+
+    private fun restartAfterRefusal(partialWrite: Boolean) {
+        val rig = Rig(acceptSystemTimeoutWrite = false)
+        rig.config.setPreventIdleDim(false)
+        rig.store.secure[PortalSleepTimeoutCustody.SLEEP_TIMEOUT] = 1_800_000
+        fun screen() = ScreenController(
+            backlight = rig.brightness,
+            power = PortalPower(rig, partialWrite),
+            route = ScreenOff.SCREEN_TIMEOUT,
+            nap = {},
+            displacedTimeout = ConfigDisplacedScreenTimeout(rig.config),
+            beforeTimeoutDisplaced = rig.brightness::preparePortalStandbyForSleep,
+            onDisplacedTimeoutRestored = { rig.brightness.settlePortalStandbyAfterWake(rig.config) },
+        )
+        screen().sleep()
+        rig.acceptSystemTimeoutWrite = true
+        if (partialWrite) {
+            assertTrue(rig.systemTimeoutMs <= 10_000)
+            screen()
+            assertEquals(300_000, rig.systemTimeoutMs)
+            assertEquals(1_800_000, rig.store.secure[PortalSleepTimeoutCustody.SLEEP_TIMEOUT])
+            return
+        }
+        rig.systemTimeoutMs = 420_000
+        rig.store.secure[PortalSleepTimeoutCustody.SLEEP_TIMEOUT_CHARGING] = 900_000
+        rig.store.secure[PortalSleepTimeoutCustody.SLEEP_TIMEOUT] = 2_400_000
+        screen()
+        rig.brightness.applyPreventIdleDimAtStart(rig.config)
+        assertEquals(420_000, rig.systemTimeoutMs)
+        assertEquals(900_000, rig.store.secure[PortalSleepTimeoutCustody.SLEEP_TIMEOUT_CHARGING])
+        assertEquals(2_400_000, rig.store.secure[PortalSleepTimeoutCustody.SLEEP_TIMEOUT])
     }
 
     @Test fun `ordinary screen sleep and wake preserve distinct standby without a timeout override`() {
