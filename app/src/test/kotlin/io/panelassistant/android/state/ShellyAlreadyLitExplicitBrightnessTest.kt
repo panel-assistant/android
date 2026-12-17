@@ -42,6 +42,7 @@ internal class ShellyAlreadyLitExplicitBrightnessTest : PanelRuntimeRig() {
         @Volatile var ignoreSetConfigHardwareWrite: Boolean = false
         @Volatile var sysfsReadable: Boolean = true
         @Volatile var hideSysfsAfterSetConfig: Boolean = false
+        @Volatile var hideSysfsOnSettingWrite: Boolean = false
         @Volatile var truncatePercentToSysfs: Boolean = false
         @Volatile var fixedSysfsAfterSetConfig: Int? = null
 
@@ -113,6 +114,7 @@ internal class ShellyAlreadyLitExplicitBrightnessTest : PanelRuntimeRig() {
                     androidSetting = value
                     if (androidDrivesSysfs) sysfs = value
                 }
+                if (hideSysfsOnSettingWrite) sysfsReadable = false
                 return true
             }
         }
@@ -454,6 +456,78 @@ internal class ShellyAlreadyLitExplicitBrightnessTest : PanelRuntimeRig() {
                 stargate.refuseSetConfig = false
                 assertTrue(rig.screen.applyExplicitBrightness(1) { stargate.setting.write(it) })
                 assertEquals("1% relight lights physical node to 3 (>0, within ±2 of 1)", 3, stargate.sysfs)
+            } finally {
+                rig.close()
+            }
+        }
+    }
+
+    @Test fun alreadyLitExplicitOnFailsAndRollsBackWhenSysfsVanishesOnSettingsWrite() {
+        LoopbackStargate(initialSysfs = 153, initialSetting = 153).use { stargate ->
+            val rig = rig(
+                screenOff = ScreenOff.VENDOR_RPC,
+                brightnessSetting = stargate.setting,
+                screenVendor = stargate.vendorScreen(),
+            )
+            try {
+                val states = startAndCollectScreenStates(rig)
+                assertEquals(153, states.last().getInt("brightness"))
+                stargate.ignoreSetConfigHardwareWrite = true
+                stargate.hideSysfsOnSettingWrite = true
+
+                val result = submitNative(rig, "screen", CommandValue.Light(on = true, brightness = 204))
+                assertTrue("vanishing sysfs on Settings write after reading 153 must fail: $result", result is PanelAssistantCommandResult.Failed)
+                assertEquals(153, stargate.sysfs)
+                assertEquals("setting must roll back to 153", 153, stargate.androidSetting)
+                assertFalse("unconfirmed 204 must never be published", states.any { it.optInt("brightness") == 204 })
+
+                // Once sysfs is readable again, local sync and bare ON still report 153, never 204.
+                stargate.hideSysfsOnSettingWrite = false
+                stargate.sysfsReadable = true
+                rig.core.requestLocalObservation { true }
+                drainStatePump()
+                assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "screen", CommandValue.Light(on = true)))
+                assertEquals(153, states.last().getInt("brightness"))
+                assertFalse(states.any { it.optInt("brightness") == 204 })
+            } finally {
+                rig.close()
+            }
+        }
+    }
+
+    @Test fun darkWakeExplicitOnFailsAndRollsBackWhenInitialRelightLeavesLampDarkAndSysfsVanishes() {
+        LoopbackStargate(initialSysfs = 153, initialSetting = 153).use { stargate ->
+            val rig = rig(
+                screenOff = ScreenOff.VENDOR_RPC,
+                brightnessSetting = stargate.setting,
+                screenVendor = stargate.vendorScreen(),
+            )
+            try {
+                val states = startAndCollectScreenStates(rig)
+                assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "screen", CommandValue.Light(on = false)))
+                assertEquals(0, stargate.sysfs)
+
+                // Overlay flag false -> Ui.Screen.Set(on=true) is a no-op leaving sysfs 0;
+                // initial Ui.SetConfig returns 200 without lighting the lamp and sysfs disappears.
+                stargate.overlayVisible = false
+                stargate.ignoreSetConfigHardwareWrite = true
+                stargate.hideSysfsAfterSetConfig = true
+
+                val result = submitNative(rig, "screen", CommandValue.Light(on = true, brightness = 204))
+                assertTrue("dark wake with unconfirmed relight and vanishing sysfs must fail: $result", result is PanelAssistantCommandResult.Failed)
+                assertEquals(0, stargate.sysfs)
+                assertEquals("setting must roll back to prior 153", 153, stargate.androidSetting)
+                assertTrue("panel must remain intendedOff after unconfirmed dark wake", rig.screen.isIntendedOff())
+                assertFalse("unconfirmed 204 must never be published", states.any { it.optInt("brightness") == 204 })
+
+                // Later external relight at 153 reconciles at 153, never rejected 204.
+                stargate.hideSysfsAfterSetConfig = false
+                stargate.sysfsReadable = true
+                stargate.sysfs = 153
+                rig.core.requestLocalObservation { true }
+                drainStatePump()
+                assertEquals(153, states.last().getInt("brightness"))
+                assertFalse(states.any { it.optInt("brightness") == 204 })
             } finally {
                 rig.close()
             }
