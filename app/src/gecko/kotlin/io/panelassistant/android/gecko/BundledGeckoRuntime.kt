@@ -30,7 +30,7 @@ internal object BundledGeckoRuntime {
             if (!config.exists() || config.readText() != PREFS) config.writeText(PREFS)
             GeckoRuntime.create(
                 context.applicationContext,
-                GeckoRuntimeSettings.Builder().configFilePath(config.absolutePath).build(),
+                GeckoRuntimeSettings.Builder().configFilePath(config.absolutePath).consoleOutput(true).build(),
             )
         }.also { runtime = it }
     }

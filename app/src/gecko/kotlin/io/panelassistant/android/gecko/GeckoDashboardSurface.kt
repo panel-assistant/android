@@ -150,7 +150,7 @@ internal class GeckoDashboardSurface(
                 if (done != committing) return@register
                 committing = null
                 if (error != null) Log.e(TAG, "dashboard scripts not registered: $error")
-                else committedSet = set
+                else committedSet = set.also { Log.d(TAG, "GeckoView set ${it.take(8)} registered: ${codes.size} scripts, listeners ${listeners.keys}") }
                 if (changed) commit() else afterCommit.toList().also { afterCommit.clear() }.forEach { it() }
             }
         }
@@ -186,6 +186,7 @@ internal class GeckoDashboardSurface(
         val sender = port.sender
         val topLevel = sender.isTopLevel
         val origin = originOf(sender.url) ?: return
+        if (message.has("h")) Log.d(TAG, "GeckoView page hello set=${message.optString("s").take(8)} current=${committedSet?.take(8)} top=$topLevel origin=$origin")
         if (message.optString("s") != committedSet) {
             // Started under a set this surface has since replaced: never answer it, and reload the
             // top-level document once the current set is registered.
@@ -200,8 +201,8 @@ internal class GeckoDashboardSurface(
             message.has("x") -> if (port === topPort) evaluations.remove(message.optInt("x"))?.invoke(message.optString("r"))
             message.has("n") -> {
                 val name = message.optString("n")
-                val entry = listeners[name] ?: return
-                if (origin !in entry.origins) return
+                val entry = listeners[name] ?: return Unit.also { Log.d(TAG, "GeckoView message for unknown listener $name") }
+                if (origin !in entry.origins) return Unit.also { Log.d(TAG, "GeckoView message for $name from $origin refused") }
                 entry.listener.onMessage(this, message.optString("m"), Uri.parse(origin), topLevel) { reply ->
                     port.postMessage(JSONObject().put("reply", JSONObject().put("n", name).put("r", reply).toString()))
                 }
@@ -218,6 +219,7 @@ internal class GeckoDashboardSurface(
     override fun evaluate(js: String, result: ((String?) -> Unit)?) {
         val port = topPort
         if (port == null) {
+            Log.d(TAG, "GeckoView evaluation dropped: no top-level document bridge")
             result?.invoke(null)
             return
         }
