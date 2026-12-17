@@ -137,7 +137,7 @@ internal class GeckoDashboardSurface(
                 if (done != committing) return@register
                 committing = null
                 if (error != null) Log.e(TAG, "dashboard scripts not registered: $error")
-                else committedSet = set.also { Log.d(TAG, "GeckoView surface ${id.takeLast(8)} set ${it.take(8)} registered: ${codes.size} scripts, listeners ${listeners.keys}") }
+                else committedSet = set.also { knownSets += it }.also { Log.d(TAG, "GeckoView surface ${id.takeLast(8)} set ${it.take(8)} registered: ${codes.size} scripts, listeners ${listeners.keys}") }
                 if (changed) commit() else afterCommit.toList().also { afterCommit.clear() }.forEach { it() }
             }
         }
@@ -170,6 +170,12 @@ internal class GeckoDashboardSurface(
 
     private var reloadingStale = false
 
+    /**
+     * Every set this surface has registered. A set is replaced for the documents that start after it,
+     * as a system WebView's scripts are: a document already running under an earlier one stays live.
+     */
+    private val knownSets = mutableSetOf<String>()
+
     /** The set a stale document was last reloaded for: a document still stale under it is not reloaded again. */
     private var staleReloadedFor: String? = null
 
@@ -180,10 +186,10 @@ internal class GeckoDashboardSurface(
         val topLevel = sender.isTopLevel
         val origin = originOf(sender.url) ?: return
         if (message.has("h")) Log.d(TAG, "GeckoView page hello set=${message.optString("s").take(8)} current=${committedSet?.take(8)} top=$topLevel origin=$origin")
-        if (message.optString("s") != committedSet) {
-            // Started under a set this surface has since replaced: never answer it, and reload the
+        if (message.optString("s") !in knownSets) {
+            // Started under scripts this surface never registered: never answer it, and reload the
             // top-level document once the current set is registered. Once per set: a document that
-            // comes back stale under the same set is not this surface's to fix by reloading.
+            // comes back under foreign scripts again is not this surface's to fix by reloading.
             if (topLevel && !reloadingStale && staleReloadedFor != committedSet) {
                 reloadingStale = true
                 committed {
@@ -192,7 +198,7 @@ internal class GeckoDashboardSurface(
                     session.reload()
                 }
             } else if (topLevel && !reloadingStale) {
-                Log.w(TAG, "GeckoView document still runs another set's scripts after a reload")
+                Log.w(TAG, "GeckoView document still runs another surface's scripts after a reload")
             }
             return
         }
