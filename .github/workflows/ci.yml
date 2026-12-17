@@ -743,11 +743,11 @@ jobs:
             test "$HELPER_RESULT" = success
           fi
 
-  # The Release workflow's package jobs use the open-source basic cache provider and only read it. Basic
-  # caching keys one Gradle home by the build files and never updates an entry, so this job writes that
-  # entry from main when none exists yet for the current build files: the first push after a build-file
-  # change. Every later push restores it and stops. Tag runs can read main's entries; pull requests
-  # cannot write them, and this job runs only for pushes to main of the public repository.
+  # Saves the Gradle home the Release package jobs and the CodeQL java-kotlin build restore, once per set of
+  # build files, from the first push to main after they change. It is saved only after the release and
+  # analysis tasks built with it, so an exact entry holds every dependency they resolve and readers build
+  # offline. Tag runs can read main's entries; pull requests cannot write them, and this job runs only for
+  # pushes to main of the public repository.
   release-cache:
     name: Release Gradle cache
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'panel-assistant/android'
@@ -758,13 +758,21 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Look up the release Gradle home
+        id: home
+        uses: ./.github/actions/release-gradle-home
+        with:
+          mode: lookup
+
       - name: Set up JDK 17
+        if: steps.home.outputs.cache-hit != 'true'
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '17'
 
       - name: Set up Android SDK
+        if: steps.home.outputs.cache-hit != 'true'
         uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
         with:
           # The action's default package list includes the retired `tools` package, which sdkmanager
@@ -772,22 +780,32 @@ jobs:
           packages: platform-tools
 
       - name: Install Android build toolchain
+        if: steps.home.outputs.cache-hit != 'true'
         run: .github/scripts/install-android-sdk.sh "platforms;android-37.0" "build-tools;36.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
 
       - name: Set up Gradle
+        if: steps.home.outputs.cache-hit != 'true'
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
           cache-provider: basic
+          cache-disabled: true
 
-      - name: Build the release APK into the Gradle home
+      # The release package jobs' tasks, then the CodeQL java-kotlin build's.
+      - name: Build the release and analysis tasks into the Gradle home
+        if: steps.home.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
-          if [ -d "${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2" ]; then
-            echo "A release Gradle home for these build files is already cached; nothing to write."
-            exit 0
-          fi
           ./gradlew :app:assembleRelease -x lintVitalRelease --stacktrace
           ./gradlew :app:cyclonedxDirectBom --stacktrace
+          ./gradlew :app:compileDebugKotlin :app:compileDebugJavaWithJavac --no-build-cache --stacktrace \
+            -x :app:verifyBundledRootHelperBuildIdentity -x :app:compileCdpRelay
+
+      - name: Save the release Gradle home
+        if: steps.home.outputs.cache-hit != 'true'
+        uses: ./.github/actions/release-gradle-home
+        with:
+          mode: save
+          key: ${{ steps.home.outputs.key }}
 
   # Warns, never fails, when this push to main has taken longer than the workflow's budget in
   # .github/ci-budget.json, or when one of its set-up steps took longer than the per-step budget, so a

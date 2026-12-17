@@ -1143,7 +1143,7 @@ collect_step="$(extract_named_step 'Collect unsigned release inputs')"
 ordering_step="$(extract_named_step 'Verify shipped updaters find no installable APK')"
 package_apk_job="$(awk '/^  package-apk:$/ { in_job=1 } /^  seal:$/ { exit } in_job' "$WORKFLOW")"
 
-if grep -Fqx './gradlew :app:assembleRelease -x lintVitalRelease --stacktrace' <<<"$build_step" && \
+if grep -Fqx './gradlew ${GRADLE_OFFLINE:+--offline} :app:assembleRelease -x lintVitalRelease --stacktrace' <<<"$build_step" && \
    ! grep -Fq 'appIdentity' "$WORKFLOW" && \
    ! grep -Eq '^    strategy:|matrix' <<<"$package_apk_job" && \
    [ "$(grep -Fxc '          path: release-build/' <<<"$package_job")" -eq 1 ] && \
@@ -1172,14 +1172,16 @@ else
   fail_test "publication is followed by the no-APK-asset check and no step names a .apk asset"
 fi
 
-# The release jobs restore the basic Gradle cache CI writes on main and never write one. Full lint runs
-# on every push to main, never on tags, so the verify gate finds a finished "Android lint" check for the
-# exact commit instead of waiting on a run the tag started.
+# The release jobs restore the Gradle home CI saves on main and never save one: setup-gradle caches
+# nothing, and the release-gradle-home action runs only in its default read mode. Full lint runs on every
+# push to main, never on tags, so the verify gate finds a finished "Android lint" check for the exact
+# commit instead of waiting on a run the tag started.
 LINT_WORKFLOW="${RELEASE_LINT_WORKFLOW_UNDER_TEST:-$ROOT/.github/workflows/lint.yml}"
 if [ "$(grep -Fc 'uses: gradle/actions/setup-gradle@' "$WORKFLOW")" -eq 2 ] && \
    [ "$(grep -Fxc '          cache-provider: basic' "$WORKFLOW")" -eq 2 ] && \
-   [ "$(grep -Fxc '          cache-read-only: true' "$WORKFLOW")" -eq 2 ] && \
-   ! grep -Fq 'cache-write-only' "$WORKFLOW" && \
+   [ "$(grep -Fxc '          cache-disabled: true' "$WORKFLOW")" -eq 2 ] && \
+   [ "$(grep -Fxc '        uses: ./.github/actions/release-gradle-home' "$WORKFLOW")" -eq 2 ] && \
+   ! grep -Eq 'cache-write-only|mode: (save|lookup)|actions/cache/save@' "$WORKFLOW" && \
    grep -Fqx '    name: Android lint' "$LINT_WORKFLOW" && \
    [ "$(grep -Fxc '    branches: [main]' "$LINT_WORKFLOW")" -eq 2 ] && \
    ! grep -Eq '^[[:space:]]+tags:' "$LINT_WORKFLOW"; then
