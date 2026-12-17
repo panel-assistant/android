@@ -163,6 +163,31 @@ class HardwareProfileRefreshTest {
         }
     }
 
+    @Test fun unverifiedSmt156FirmwareKeepsTheProfileWithoutTouchingGpio() {
+        val forbidden = object : GpioControl {
+            override fun available(): Boolean = error("unexpected GPIO probe")
+            override fun read(gpio: Int): Boolean? = error("unexpected GPIO read")
+            override fun write(gpio: Int, on: Boolean): Boolean = error("unexpected GPIO write")
+        }
+        for (display in listOf(
+            "ZX-SMT156-R128V1.2B-15.6-GG-J4.79U-20250926",
+            "ZX-SMT156-R128V1.2A",
+            "ZX-SMT156-R128V1.2A-15.6-J4.58-20260416",
+            SMT156_EXACT.buildDisplay + "-other",
+        )) {
+            val facts = SMT156_EXACT.copy(buildDisplay = display)
+            val profile = resolve(facts).profile
+            assertEquals(display, "zx-smt156", profile.id)
+            val relay = RelayController(profile, FakeRootShell(), gpioControl = forbidden,
+                buildDisplay = { display }, buildDevice = { facts.device })
+            assertEquals(display, 0, relay.count())
+            for (channel in 1..2) {
+                assertNull(display, relay.read(channel))
+                assertFalse(display, relay.set(channel, true))
+            }
+        }
+    }
+
     @Test fun smt1019RelaysFailClosedOnWrongBoardAndPinIsRefusedElsewhere() {
         val smt1019Profile = resolve(SMT1019).profile
         // Unreviewed wf2489-containing names, generic RK3576, and cross-profile SMT156 boards all fail closed.
@@ -422,6 +447,6 @@ class HardwareProfileRefreshTest {
 
     private companion object {
         val SMT1019 = DeviceFacts("rk3576_u", "WF2489T", "", "UQ1A.240205.004.B1")
-        val SMT156_EXACT = DeviceFacts("rk3566_t", "rk3566_t", "", "ZX-SMT156-R128V1.2B-15.6-GG-J4.79U-20250926")
+        val SMT156_EXACT = DeviceFacts("rk3566_t", "rk3566_t", "", "ZX-SMT156-R128V1.2A-15.6-J4.58-20260415")
     }
 }
