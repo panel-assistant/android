@@ -1314,7 +1314,7 @@ class BundledProfileParityTest {
             "shelly-wall-display-x1i.yaml" to "7b48d01a568636f91a7108424f4a7d33e612b44830106fb32bcadb8b795893f7",
             "shelly-wall-display-x2.yaml" to "bc2dc72cd1f68e4babdab69277d1e02330b17e95b93184d333c152defc7807ba",
             "shelly-wall-display-xl.yaml" to "18b5a68b1e692d6bc0e4f8dbd1ae1d53daea57d3388a7561f88aa729515d70b9",
-            "shelly-wall-display-x2i.yaml" to "f79489d92c9f26729c8344b44f8ad8abc24176915cbdb36cdb100c17fade1bda",
+            "shelly-wall-display-x2i.yaml" to "f82bad3412802e4b7be9507014713d60d4bd3bc1f743794b6a9c666526952bc8",
             "shelly-wall-display.yaml" to "8e9b5db87620de5756888198c7232d16b33f1fe345c57dff7d830e4f0680c4f7",
             "smatek-t6e-s6e.yaml" to "4d0d5946f6af74a40a397a31d42c187a49ab20fbb1acb8ed252f0846af9963c3",
             "smt1019.yaml" to "59f2694919a30ebdeb60b0a5321a09416b5f5ba09967647877497ebcf882a76b",
