@@ -67,9 +67,10 @@ static void test_display_and_fontscale_bounds(void) {
     }
 
     static const char *const good_scale[] = {
-        "FONTSCALE 0.5", "FONTSCALE 0.50", "FONTSCALE 0.85", "FONTSCALE 0.9999999",
-        "FONTSCALE 1", "FONTSCALE 1.0", "FONTSCALE 1.15", "FONTSCALE 1.4999999",
-        "FONTSCALE 1.5", "FONTSCALE 1.50", "FONTSCALE reset",
+        "FONTSCALE 0.5", "FONTSCALE 0.50", "FONTSCALE 0.50000006", "FONTSCALE 0.85",
+        "FONTSCALE 0.9999999", "FONTSCALE 1", "FONTSCALE 1.0", "FONTSCALE 1.00000000",
+        "FONTSCALE 1.15", "FONTSCALE 1.4999999", "FONTSCALE 1.5", "FONTSCALE 1.50",
+        "FONTSCALE 1.50000000", "FONTSCALE reset",
     };
     for (size_t i = 0; i < sizeof good_scale / sizeof good_scale[0]; i++) {
         sysexec_stub_reset();
@@ -78,10 +79,10 @@ static void test_display_and_fontscale_bounds(void) {
         CHECK(sysexec_stub_count_argv_calls() == 1, "%s runs settings once\n", good_scale[i]);
     }
     static const char *const bad_scale[] = {
-        "FONTSCALE 0", "FONTSCALE 0.49", "FONTSCALE 0.4999999",
-        "FONTSCALE 1.51", "FONTSCALE 1.5000001", "FONTSCALE 1.6", "FONTSCALE 2.0",
-        "FONTSCALE .5", "FONTSCALE 1.", "FONTSCALE 00.5", "FONTSCALE 01.0",
-        "FONTSCALE +1.0", "FONTSCALE -1.0", "FONTSCALE 1.00000000",
+        "FONTSCALE 0", "FONTSCALE 0.49", "FONTSCALE 0.4999999", "FONTSCALE 0.49999997",
+        "FONTSCALE 1.51", "FONTSCALE 1.5000001", "FONTSCALE 1.50000006", "FONTSCALE 1.6",
+        "FONTSCALE 2.0", "FONTSCALE .5", "FONTSCALE 1.", "FONTSCALE 00.5", "FONTSCALE 01.0",
+        "FONTSCALE +1.0", "FONTSCALE -1.0",
         "FONTSCALE 1.0 extra", "FONTSCALE reset extra",
     };
     for (size_t i = 0; i < sizeof bad_scale / sizeof bad_scale[0]; i++) {

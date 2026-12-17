@@ -79,6 +79,27 @@ int __wrap_fsync(int descriptor) {
     return __real_fsync(descriptor);
 }
 
+int __real_renameat2(int olddir, const char *oldname, int newdir, const char *newname, unsigned int flags);
+int __wrap_renameat2(int olddir, const char *oldname, int newdir, const char *newname, unsigned int flags) {
+    if ((getenv("RECOVERY_REPLACEMENT_FALLBACK_LINK_CUT") || NEW_MARKER("fallback-link-cut")) &&
+        newname && !strcmp(newname, ".replacement-retiring")) {
+        errno = ENOSYS;
+        return -1;
+    }
+    return __real_renameat2(olddir, oldname, newdir, newname, flags);
+}
+
+int __real_linkat(int olddir, const char *oldname, int newdir, const char *newname, int flags);
+int __wrap_linkat(int olddir, const char *oldname, int newdir, const char *newname, int flags) {
+    int result = __real_linkat(olddir, oldname, newdir, newname, flags);
+    if (!result && (getenv("RECOVERY_REPLACEMENT_FALLBACK_LINK_CUT") || NEW_MARKER("fallback-link-cut")) &&
+        newname && !strcmp(newname, ".replacement-retiring")) {
+        /* Cut strictly after the fallback link publishes .replacement-retiring and before unlinkat(tmp). */
+        _exit(99);
+    }
+    return result;
+}
+
 #ifdef RECOVERY_REPLACEMENT_TEST_ROOT
 #include <fcntl.h>
 #include <stdint.h>

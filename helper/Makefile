@@ -81,14 +81,14 @@ TEST_BINS := $(BUILD)/actuator-exec $(BUILD)/actuator-exec-signed $(BUILD)/adb-r
 REPLACEMENT_LONG_SHARDS := \
 	ensure:timeout-retry: direct:timeout-retry+staggered: ensure:readiness-faults:wrong+malformed ensure:readiness-faults:stall \
 	ensure:superseded: ensure:unproven-open+foreign-owner: ensure:symlink-custody+fifo-custody: ensure:scan-error+failed-open: \
-	ensure:malformed-custody+receipt-sync-fails: ensure:stage-short+stage-upper: ensure:stage-nested+stage-live:
+	ensure:malformed-custody+receipt-sync-fails: ensure:fallback-link-retry: ensure:stage-short+stage-upper: ensure:stage-nested+stage-live:
 REPLACEMENT_SHORT_SHARDS := \
 	ensure:locked-fresh+stale: ensure:matching+concurrent: ensure:staggered: \
 	ensure:fresh+reaper-failure: ensure:lost-ack+source-pinned: ensure:source-bound: \
 	ensure:unsafe-target: ensure:publication-faults: \
 	ensure:stage-owner+ensure-stage-owner+stage-matching: \
 	direct:locked-fresh+stale+matching+failed-open+unproven-open+foreign-owner: \
-	direct:scan-error+concurrent+malformed-custody+symlink-custody+fifo-custody+receipt-sync-fails: \
+	direct:scan-error+concurrent+malformed-custody+symlink-custody+fifo-custody+receipt-sync-fails+fallback-link-retry: \
 	direct:stage-owner+ensure-stage-owner+stage-matching+stage-short+stage-upper+stage-nested+stage-live:
 REPLACEMENT_SHARDS := $(REPLACEMENT_LONG_SHARDS) $(REPLACEMENT_SHORT_SHARDS)
 comma := ,

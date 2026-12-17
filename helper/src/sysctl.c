@@ -109,14 +109,15 @@ static int get_density(char *out, size_t outsz) {
 }
 
 // Pure-integer canonical decimal check for font_scale in [0.5, 1.5] (matches DensityController):
-// single whole digit '0' or '1', optional '.' followed by 1..7 digits (Float.toString() range).
+// single whole digit '0' or '1', optional '.' followed by one or more digits (MAX_LINE bounds total
+// length, so every IEEE-754 Float.toString() value in [0.5, 1.5] such as 0.50000006 is accepted).
 static int valid_font_scale(const char *s) {
     if (!s || (s[0] != '0' && s[0] != '1')) return 0;
     if (s[1] == '\0') return s[0] == '1';
     if (s[1] != '.') return 0;
     const char *frac = s + 2;
     size_t len = strlen(frac);
-    if (len < 1 || len > 7) return 0;
+    if (len < 1) return 0;
     for (size_t i = 0; i < len; i++) {
         if (frac[i] < '0' || frac[i] > '9') return 0;
     }

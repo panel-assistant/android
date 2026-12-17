@@ -1244,6 +1244,7 @@ static void bootstrap_retires_stale_launch_test(void) {
         {1, "ready-custody-denied", 0, 0, "a setup launch whose own cgroup custody is denied never retires a READY older recovery build"},
         {1, "ready-corrupt-receipt", 0, 0, "a setup launch refuses to replace an older recovery build over a corrupt retiring receipt"},
         {1, "ready-foreign-receipt", 0, 0, "a setup launch refuses to replace an older recovery build over a foreign retiring receipt"},
+        {1, "ready-foreign-hardlink-receipt", 0, 0, "a setup launch refuses to replace an older recovery build over a foreign hardlinked retiring receipt"},
         {1, "ready-superseded", 0, 0, "a superseded setup launch never touches an armed older recovery build"},
         {1, "ready-superseded-mid", 0, 0, "a setup launch superseded before RECOVER never mutates an armed older recovery build"},
         {1, "refused-corrupt-receipt", 0, 0, "a setup launch refuses to retire a stale launch over a corrupt retiring receipt"},
@@ -1259,6 +1260,7 @@ static void bootstrap_retires_stale_launch_test(void) {
                                  !strcmp(cases[i].mode, "ready-custody-denied") ||
                                  !strcmp(cases[i].mode, "ready-corrupt-receipt") ||
                                  !strcmp(cases[i].mode, "ready-foreign-receipt") ||
+                                 !strcmp(cases[i].mode, "ready-foreign-hardlink-receipt") ||
                                  !strcmp(cases[i].mode, "ready-superseded") ||
                                  !strcmp(cases[i].mode, "ready-superseded-mid") ? "ready" :
                                  !strcmp(cases[i].mode, "refused-corrupt-receipt") ? "refused" : cases[i].mode;
@@ -1281,6 +1283,7 @@ static void bootstrap_retires_stale_launch_test(void) {
                              !strcmp(cases[i].mode, "ready-custody-denied") ||
                              !strcmp(cases[i].mode, "ready-corrupt-receipt") ||
                              !strcmp(cases[i].mode, "ready-foreign-receipt") ||
+                             !strcmp(cases[i].mode, "ready-foreign-hardlink-receipt") ||
                              !strcmp(cases[i].mode, "ready-superseded") ||
                              !strcmp(cases[i].mode, "ready-superseded-mid");
         if (!strcmp(cases[i].mode, "ready-armed") || preserve_armed) {
@@ -1301,6 +1304,16 @@ static void bootstrap_retires_stale_launch_test(void) {
         if (!strcmp(cases[i].mode, "ready-foreign-receipt")) {
             int rfd = open(fixture_path("helper/.replacement-retiring"), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0600);
             if (rfd < 0 || write(rfd, "RETIRING 1 999999 999999\n", 25) != 25 || close(rfd)) abort();
+        }
+        if (!strcmp(cases[i].mode, "ready-foreign-hardlink-receipt")) {
+            char exe_path[64], body[128];
+            struct stat inc_exe;
+            snprintf(exe_path, sizeof exe_path, "/proc/%ld/exe", (long)incumbent);
+            if (stat(exe_path, &inc_exe)) abort();
+            int len = snprintf(body, sizeof body, "RETIRING 1 %ju %ju\n", (uintmax_t)inc_exe.st_dev, (uintmax_t)inc_exe.st_ino);
+            int rfd = open(fixture_path("helper/.replacement-retiring"), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0600);
+            if (rfd < 0 || write(rfd, body, (size_t)len) != len || close(rfd)) abort();
+            if (link(fixture_path("helper/.replacement-retiring"), fixture_path("helper/foreign-hardlink"))) abort();
         }
         if (!strcmp(cases[i].mode, "ready-superseded")) put("superseded", "yes");
         if (!strcmp(cases[i].mode, "ready-superseded-mid")) put("superseded-mid", "yes");
@@ -1362,6 +1375,7 @@ static void bootstrap_retires_stale_launch_test(void) {
         unlink(fixture_path("superseded-mid"));
         unlink(fixture_path("loopback-only"));
         unlink(fixture_path("helper/.replacement-retiring"));
+        unlink(fixture_path("helper/foreign-hardlink"));
         kill_lifecycle(&incumbent); clear_custody_receipts();
         for (int wait = 0; wait < 200 && custody_lock_held(); wait++) usleep(10000);
     }

@@ -621,15 +621,47 @@ static int stale_processes(const struct stat *old) {
 #ifndef RENAME_NOREPLACE
 #define RENAME_NOREPLACE 1U
 #endif
-static int publish_retiring_tmp(int directory, const char *tmp) {
-#ifdef SYS_renameat2
-    if (!syscall(SYS_renameat2, directory, tmp, directory, REPLACEMENT_RETIRING, RENAME_NOREPLACE))
-        return 0;
-    if (errno != ENOSYS && errno != EINVAL) return -1;
+static int rename_retiring_noreplace(int directory, const char *tmp) {
+#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 28))
+    return renameat2(directory, tmp, directory, REPLACEMENT_RETIRING, RENAME_NOREPLACE);
+#elif defined(SYS_renameat2)
+    return (int)syscall(SYS_renameat2, directory, tmp, directory, REPLACEMENT_RETIRING, RENAME_NOREPLACE);
+#else
+    (void)directory; (void)tmp;
+    errno = ENOSYS;
+    return -1;
 #endif
+}
+static int publish_retiring_tmp(int directory, const char *tmp) {
+    if (!rename_retiring_noreplace(directory, tmp)) return 0;
+    if (errno != ENOSYS && errno != EINVAL) return -1;
     if (linkat(directory, tmp, directory, REPLACEMENT_RETIRING, 0)) return -1;
     (void)unlinkat(directory, tmp, 0);
     return 0;
+}
+/* Finish an interrupted fallback linkat(tmp, .replacement-retiring) before unlinkat(tmp).
+ * Only unlinks a sibling matching our own temp name and exact (dev, ino); any foreign link
+ * leaves st_nlink != 1 so retiring_inode still fails closed. */
+static void reap_retiring_tmp_link(int directory, const struct stat *metadata) {
+    int duplicate = openat(directory, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (duplicate < 0) return;
+    DIR *stream = fdopendir(duplicate);
+    if (!stream) { close(duplicate); return; }
+    static const char prefix[] = REPLACEMENT_RETIRING_TMP ".";
+    int unlinked = 0;
+    struct dirent *entry;
+    while ((entry = readdir(stream)) != NULL) {
+        if (strncmp(entry->d_name, prefix, sizeof prefix - 1) != 0) continue;
+        uint64_t pid = 0;
+        if (parse_u64(entry->d_name + sizeof prefix - 1, 1, INT_MAX, &pid) != 0) continue;
+        struct stat st;
+        if (fstatat(directory, entry->d_name, &st, AT_SYMLINK_NOFOLLOW) == 0 &&
+            st.st_dev == metadata->st_dev && st.st_ino == metadata->st_ino &&
+            unlinkat(directory, entry->d_name, 0) == 0)
+            unlinked = 1;
+    }
+    closedir(stream);
+    if (unlinked) (void)fsync(directory);
 }
 /* This is only the inode still owed a drain, not a process id or permission to signal.
  * A durable receipt prevents a failed launcher from losing custody after its owner exits. */
@@ -639,7 +671,12 @@ static int retiring_inode(int directory, struct stat *old, struct stat *receipt)
     struct stat metadata;
     char text[128], expected[128]; uintmax_t device, inode; char extra;
     if (fstat(fd, &metadata) || !S_ISREG(metadata.st_mode) || metadata.st_uid || metadata.st_gid ||
-        metadata.st_nlink != 1 || (metadata.st_mode & 07777) != 0600) { close(fd); return -1; }
+        (metadata.st_mode & 07777) != 0600) { close(fd); return -1; }
+    if (metadata.st_nlink == 2) {
+        reap_retiring_tmp_link(directory, &metadata);
+        if (fstat(fd, &metadata)) { close(fd); return -1; }
+    }
+    if (metadata.st_nlink != 1) { close(fd); return -1; }
     ssize_t n = read(fd, text, sizeof text - 1);
     close(fd);
     if (n <= 0 || metadata.st_size != n) return -1;
