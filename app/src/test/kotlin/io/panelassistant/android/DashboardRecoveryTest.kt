@@ -298,6 +298,16 @@ class DashboardRecoveryTest {
             expect(arm(),1,'frame arm');
             frameProgress.webkitDecodedFrameCount=1;
             expect(inspect(),0,'frame progress');
+            const geckoPlaying=makeVideo({mozPaintedFrames:5,getVideoPlaybackQuality(){return {totalVideoFrames:0};}});
+            document=makeRoot([geckoPlaying]);
+            expect(arm(),1,'painted-frame arm');
+            geckoPlaying.mozPaintedFrames=6;
+            expect(inspect(),0,'painted frames progress while the playback-quality counter stays at zero');
+            const geckoFrozen=makeVideo({mozPaintedFrames:5,getVideoPlaybackQuality(){return {totalVideoFrames:0};}});
+            document=makeRoot([geckoFrozen]);
+            expect(arm(),1,'frozen painted-frame arm');
+            geckoFrozen.currentTime=1;
+            expect(inspect(),1,'flat painted frames under an advancing clock is stalled');
             const counterLost=makeVideo();
             document=makeRoot([counterLost]);
             expect(arm(),1,'counter-loss arm');
