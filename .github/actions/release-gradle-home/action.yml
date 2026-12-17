@@ -48,7 +48,7 @@ runs:
         path: |
           ~/.gradle/caches
           ~/.gradle/wrapper/dists
-        key: release-gradle-home-v1-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts', 'gradle.properties', 'gradle/libs.versions.toml', 'gradle/verification-metadata.xml', 'gradle/wrapper/gradle-wrapper.properties') }}
+        key: release-gradle-home-v1-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts', 'gradle.properties', 'gradle/libs.versions.toml', '**/gradle.lockfile', 'settings-gradle.lockfile', 'gradle/verification-metadata.xml', 'gradle/wrapper/gradle-wrapper.properties') }}
         restore-keys: ${{ inputs.mode == 'read' && format('release-gradle-home-v1-{0}-', runner.os) || '' }}
         lookup-only: ${{ inputs.mode == 'lookup' }}
 
