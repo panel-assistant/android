@@ -45,6 +45,7 @@ internal class ShellyAlreadyLitExplicitBrightnessTest : PanelRuntimeRig() {
         @Volatile var hideSysfsOnSettingWrite: Boolean = false
         @Volatile var truncatePercentToSysfs: Boolean = false
         @Volatile var fixedSysfsAfterSetConfig: Int? = null
+        @Volatile var customLevelRead: (() -> Int?)? = null
 
         val rpcCalls: MutableList<String> = Collections.synchronizedList(mutableListOf())
         val setConfigPayloads: MutableList<JSONObject> = Collections.synchronizedList(mutableListOf())
@@ -124,7 +125,10 @@ internal class ShellyAlreadyLitExplicitBrightnessTest : PanelRuntimeRig() {
             val rpc = LocalRpcVendorScreen(port, config.vendorBrightnessCustody())
             return object : VendorScreen {
                 override fun set(on: Boolean): Boolean = rpc.set(on)
-                override fun level(): Int? = if (sysfsReadable) sysfs else null
+                override fun level(): Int? {
+                    val custom = customLevelRead
+                    return if (custom != null) custom() else if (sysfsReadable) sysfs else null
+                }
                 override fun holdBrightness(): Boolean = rpc.holdBrightness()
                 override fun holdBrightness(whileHeld: () -> Unit): Boolean = rpc.holdBrightness(whileHeld)
                 override fun autoBrightness(): Boolean? = rpc.autoBrightness()
@@ -528,6 +532,27 @@ internal class ShellyAlreadyLitExplicitBrightnessTest : PanelRuntimeRig() {
                 drainStatePump()
                 assertEquals(153, states.last().getInt("brightness"))
                 assertFalse(states.any { it.optInt("brightness") == 204 })
+
+                // Sole readable 0 returned only on the post-relight-refusal check (null before and after):
+                // must retain that 0, fail the wake, keep intendedOff, roll back to 153, and never publish 204.
+                assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "screen", CommandValue.Light(on = false)))
+                assertEquals(0, stargate.sysfs)
+                stargate.overlayVisible = false
+                stargate.refuseSetConfig = true
+                stargate.rpcCalls.clear()
+                var returnedSoleZero = false
+                stargate.customLevelRead = {
+                    if (!returnedSoleZero && stargate.rpcCalls.any { it.startsWith("Ui.SetConfig") }) {
+                        returnedSoleZero = true
+                        0
+                    } else null
+                }
+                val soleZeroResult = submitNative(rig, "screen", CommandValue.Light(on = true, brightness = 204))
+                assertTrue("sole readable 0 on relight refusal must fail wake: $soleZeroResult", soleZeroResult is PanelAssistantCommandResult.Failed)
+                assertTrue("sole zero sample was actually read", returnedSoleZero)
+                assertEquals("setting must roll back to 153", 153, stargate.androidSetting)
+                assertTrue("panel must remain intendedOff for retry", rig.screen.isIntendedOff())
+                assertFalse("rejected 204 must never be published", states.any { it.optInt("brightness") == 204 })
             } finally {
                 rig.close()
             }

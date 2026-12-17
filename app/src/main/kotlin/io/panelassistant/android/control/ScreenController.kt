@@ -896,7 +896,9 @@ class ScreenController(
             }
             ScreenOff.VENDOR_RPC -> {
                 val targetLevel = explicitLevel?.coerceIn(1, 255) ?: savedLevel.coerceAtLeast(MIN_ON)
-                var lastReadable: Int? = initialVendorLevel ?: vendor.level()
+                var lastReadable: Int? = initialVendorLevel
+                fun readNode(): Int? = vendor.level()?.also { lastReadable = it }
+                readNode()
                 val answered = vendor.set(true)
                 if (!answered && vendor.reachable()) {
                     // The vendor is still reachable and did not confirm its screen-off overlay
@@ -912,7 +914,7 @@ class ScreenController(
                 if (answered && !relit) {
                     if (vendor.relight(targetLevel)) {
                         relit = awaitVendorLit(true) { lastReadable = it }
-                    } else if (vendor.lit() == null) {
+                    } else if (readNode() == null) {
                         // Unreadable sysfs cannot prove Ui.Screen.Set(on=true) was not a no-op,
                         // and Ui.SetConfig was refused: never publish ON without confirmation.
                         Log.w(TAG, "vendor screen RPC relight refused on unreadable sysfs; refusing to report ON")
@@ -931,7 +933,7 @@ class ScreenController(
                             return false
                         }
                     } else {
-                        val node = vendor.level()
+                        val node = readNode()
                         if (answered && node != null && !vendorLevelMatches(node, settledLevel)) {
                             vendor.relight(settledLevel)
                         }
@@ -940,10 +942,10 @@ class ScreenController(
                 // Known dark, or unanswered and unknown: a vendor still enforcing its off may hold the
                 // node at zero. Keep a consuming touch that retries this wake, so a person is
                 // never left with a dark panel and no way back.
-                val finalLit = vendor.lit()
+                val finalLit = readNode()?.let { it > 0 }
                 val woke = completeWake(if (relit) "screen -> on (vendor rpc)" else "screen -> on (brightness; the vendor screen RPC did not relight it)")
                 if (!woke && explicitLevel != null) {
-                    val rollback = (vendor.level() ?: lastReadable)?.takeIf { it > 0 } ?: priorCommanded
+                    val rollback = (readNode() ?: lastReadable)?.takeIf { it > 0 } ?: priorCommanded
                     if (rollback != null && rollback != backlight.getCommanded()) {
                         backlight.setBrightnessRaw(rollback.coerceIn(1, 255))
                     }
