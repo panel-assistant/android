@@ -40,6 +40,8 @@ internal class ShellyAlreadyLitExplicitBrightnessTest : PanelRuntimeRig() {
         @Volatile var androidDrivesSysfs: Boolean = false
         @Volatile var refuseSetConfig: Boolean = false
         @Volatile var ignoreSetConfigHardwareWrite: Boolean = false
+        @Volatile var sysfsReadable: Boolean = true
+        @Volatile var hideSysfsAfterSetConfig: Boolean = false
         @Volatile var truncatePercentToSysfs: Boolean = false
         @Volatile var fixedSysfsAfterSetConfig: Int? = null
 
@@ -83,6 +85,7 @@ internal class ShellyAlreadyLitExplicitBrightnessTest : PanelRuntimeRig() {
             "Ui.SetConfig" -> {
                 val decoded = URLDecoder.decode(rawQuery.substringAfter("config=", ""), "UTF-8")
                 val json = JSONObject(decoded)
+                if (hideSysfsAfterSetConfig) sysfsReadable = false
                 if (refuseSetConfig) {
                     200 to """{"code":-1,"message":"refused"}"""
                 } else {
@@ -119,7 +122,7 @@ internal class ShellyAlreadyLitExplicitBrightnessTest : PanelRuntimeRig() {
             val rpc = LocalRpcVendorScreen(port, config.vendorBrightnessCustody())
             return object : VendorScreen {
                 override fun set(on: Boolean): Boolean = rpc.set(on)
-                override fun level(): Int = sysfs
+                override fun level(): Int? = if (sysfsReadable) sysfs else null
                 override fun holdBrightness(): Boolean = rpc.holdBrightness()
                 override fun holdBrightness(whileHeld: () -> Unit): Boolean = rpc.holdBrightness(whileHeld)
                 override fun autoBrightness(): Boolean? = rpc.autoBrightness()
@@ -394,6 +397,108 @@ internal class ShellyAlreadyLitExplicitBrightnessTest : PanelRuntimeRig() {
                 assertFalse(rig.screen.applyExplicitBrightness(204) { stargate.setting.write(it) })
                 assertEquals("must not write Settings while intentionally off", writesBefore, stargate.settingWrites)
                 assertTrue("must not issue vendor RPC while intentionally off", stargate.rpcCalls.isEmpty())
+                assertEquals(0, stargate.sysfs)
+            } finally {
+                rig.close()
+            }
+        }
+    }
+
+    @Test fun missingConfirmationAfterInitialMismatchRetainsLastReadableLevelFailsAndRollsBack() {
+        LoopbackStargate(initialSysfs = 153, initialSetting = 153).use { stargate ->
+            val rig = rig(
+                screenOff = ScreenOff.VENDOR_RPC,
+                brightnessSetting = stargate.setting,
+                screenVendor = stargate.vendorScreen(),
+            )
+            try {
+                val states = startAndCollectScreenStates(rig)
+                stargate.ignoreSetConfigHardwareWrite = true
+                stargate.hideSysfsAfterSetConfig = true
+
+                val result = submitNative(rig, "screen", CommandValue.Light(on = true, brightness = 204))
+                assertTrue("vanishing readback after mismatch must fail: $result", result is PanelAssistantCommandResult.Failed)
+                assertEquals("setting rolls back to last readable physical 153", 153, stargate.androidSetting)
+                assertFalse("unconfirmed 204 must never be published", states.any { it.optInt("brightness") == 204 })
+
+                // Same on dark wake: overlay dismisses to 153, Ui.SetConfig readback vanishes -> fail & roll back.
+                stargate.sysfsReadable = true
+                stargate.hideSysfsAfterSetConfig = false
+                assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "screen", CommandValue.Light(on = false)))
+                assertEquals(0, stargate.sysfs)
+                stargate.configuredLevelPct = 60 // overlay dismissal restores 153, mismatching requested 204
+                stargate.hideSysfsAfterSetConfig = true
+                val wakeResult = submitNative(rig, "screen", CommandValue.Light(on = true, brightness = 204))
+                assertTrue("wake with vanishing confirmation after mismatch must fail: $wakeResult", wakeResult is PanelAssistantCommandResult.Failed)
+                assertEquals("wake rolls back to last readable physical 153", 153, stargate.androidSetting)
+                assertFalse(states.any { it.optInt("brightness") == 204 })
+            } finally {
+                rig.close()
+            }
+        }
+    }
+
+    @Test fun refusedExplicitChangeRollsBackSubFloorPhysicalLevelWithoutClamping() {
+        LoopbackStargate(initialSysfs = 1, initialSetting = 1).use { stargate ->
+            stargate.refuseSetConfig = true
+            val rig = rig(
+                screenOff = ScreenOff.VENDOR_RPC,
+                brightnessSetting = stargate.setting,
+                screenVendor = stargate.vendorScreen(),
+                minBrightness = 5, // U1 profile floor
+            )
+            try {
+                val states = startAndCollectScreenStates(rig)
+                assertEquals(1, states.last().getInt("brightness"))
+
+                val refused = submitNative(rig, "screen", CommandValue.Light(on = true, brightness = 5))
+                assertTrue("refused explicit 5 at physical 1 must fail: $refused", refused is PanelAssistantCommandResult.Failed)
+                assertEquals(1, stargate.sysfs)
+                assertEquals("rollback must preserve physical 1 without clamping to floor 5", 1, stargate.androidSetting)
+                assertFalse("rejected 5 must never be published", states.any { it.optInt("brightness") == 5 })
+
+                // Subsequent bare ON must publish 1, never the rejected 5.
+                assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "screen", CommandValue.Light(on = true)))
+                assertEquals(1, states.last().getInt("brightness"))
+                assertFalse(states.any { it.optInt("brightness") == 5 })
+            } finally {
+                rig.close()
+            }
+        }
+    }
+
+    @Test fun physicalZeroNeverSatisfiesLowTargetTolerance() {
+        LoopbackStargate(initialSysfs = 153, initialSetting = 153).use { stargate ->
+            val rig = rig(
+                screenOff = ScreenOff.VENDOR_RPC,
+                brightnessSetting = stargate.setting,
+                screenVendor = stargate.vendorScreen(),
+                minBrightness = 1, // XL profile floor
+            )
+            try {
+                val states = startAndCollectScreenStates(rig)
+                assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "screen", CommandValue.Light(on = false)))
+                assertEquals(0, stargate.sysfs)
+                stargate.overlayVisible = false
+                stargate.refuseSetConfig = true
+
+                for (lowTarget in listOf(1, 2)) {
+                    val result = submitNative(rig, "screen", CommandValue.Light(on = true, brightness = lowTarget))
+                    assertTrue("physical 0 must never satisfy target $lowTarget: $result", result is PanelAssistantCommandResult.Failed)
+                    assertEquals(0, stargate.sysfs)
+                    assertEquals(153, stargate.androidSetting)
+                    assertFalse(states.any { it.optInt("brightness") == lowTarget })
+                }
+
+                // Direct already-lit applyExplicitBrightness with physical 0 must also reject targets 1..2.
+                stargate.refuseSetConfig = false
+                assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "screen", CommandValue.Light(on = true, brightness = 1)))
+                assertEquals("1% relight lights physical node to 3 (>0, within ±2 of 1)", 3, stargate.sysfs)
+                assertEquals(1, states.last().getInt("brightness"))
+
+                stargate.sysfs = 0
+                stargate.refuseSetConfig = true
+                assertFalse("already-lit applyExplicitBrightness must reject physical 0 for target 1", rig.screen.applyExplicitBrightness(1) { stargate.setting.write(it) })
                 assertEquals(0, stargate.sysfs)
             } finally {
                 rig.close()
