@@ -103,25 +103,32 @@ CORPUS_BINARIES := $(patsubst %,$(CORPUS_OUT)/%/fuzz_smoke,$(CORPUS_TARGETS))
 
 UNIT_RUNS := $(foreach s,$(REPLACEMENT_LONG_SHARDS),run-$(call shard_name,$(s))) $(CORPUS_RUNS) run-adb-recovery run-uninstall-supervisor \
 	run-adb-recovery-retirement $(foreach s,$(REPLACEMENT_SHORT_SHARDS),run-$(call shard_name,$(s))) \
-	run-unit run-lifecycle-reap run-adb-exec run-wifi-exec run-zigbee-role-exec run-actuator-exec \
-	run-logcat-boundary run-bounded-exec run-gfxinfo-exec run-socket-framing run-guard-maintenance-boundary \
+	run-unit run-lifecycle-reap run-adb-exec run-wifi-exec run-zigbee-role-exec \
+	run-logcat-boundary run-gfxinfo-exec run-socket-framing run-guard-maintenance-boundary \
 	run-zigbee-boundary run-ezsp-boundary run-sysexec-platform-wrapper run-cdprelay-resource-test run-guard-maintenance-gates \
 	run-replacement-lease run-replacement-adb-choice run-request-timeout run-replacement-identity run-companion-boundary run-version \
 	run-sysfs-read-boundary run-stk-i2c-boundary run-stale-replacement-cli run-post-replacement-supervisor run-cdp-state-boundary run-peer-auth \
 	run-sysexec-fd-boundary run-wifi-boundary run-gfxinfo-boundary run-adb-ensure-boundary run-adb-state-boundary \
 	run-pa-allowlist run-shared-cc run-verb-coverage
 
-.PHONY: replacement-shard-check $(UNIT_RUNS) peer-auth-test request-timeout-test bounded-exec-test actuator-exec-test replacement-identity-test cdprelay-resource-test adb-recovery-test adb-recovery-retirement-test socket-framing-test lifecycle-reap-test
+# These two assert wall-clock deadlines of a few tens of milliseconds, so they run one at a time after the
+# parallel pool: beside fifteen other test processes on a small runner their margins are gone.
+TIMING_RUNS := run-actuator-exec run-bounded-exec
+
+.PHONY: replacement-shard-check test-timing $(TIMING_RUNS) $(UNIT_RUNS) peer-auth-test request-timeout-test bounded-exec-test actuator-exec-test replacement-identity-test cdprelay-resource-test adb-recovery-test adb-recovery-retirement-test socket-framing-test lifecycle-reap-test
 test:
 	@started=$$(date +%s); status=0; \
 	$(MAKE) --no-print-directory -j$(TEST_JOBS) test-binaries && \
 	$(MAKE) --no-print-directory -k -j$(TEST_JOBS) --output-sync=target test-units || status=$$?; \
+	$(MAKE) --no-print-directory -k -j1 test-timing || status=$$?; \
 	echo "helper unit tests: $$(( $$(date +%s) - started )) s, exit $$status"; exit $$status
 
 test-units: replacement-shard-check $(UNIT_RUNS)
 
+test-timing: $(TIMING_RUNS)
+
 # A binary test: a fresh fixture root, then the binary.
-UNIT_BINARY_RUNS := $(filter-out $(REPLACEMENT_RUNS) $(CORPUS_RUNS) run-pa-allowlist run-shared-cc run-verb-coverage run-adb-recovery run-adb-recovery-retirement run-replacement-lease run-replacement-identity run-version run-cdprelay-resource-test,$(UNIT_RUNS))
+UNIT_BINARY_RUNS := $(filter-out $(REPLACEMENT_RUNS) $(CORPUS_RUNS) run-pa-allowlist run-shared-cc run-verb-coverage run-adb-recovery run-adb-recovery-retirement run-replacement-lease run-replacement-identity run-version run-cdprelay-resource-test,$(UNIT_RUNS) $(TIMING_RUNS))
 $(TEST_BINS) $(patsubst run-%,$(BUILD)/%,$(UNIT_BINARY_RUNS)): $(VERIFIER_JAR)
 $(UNIT_BINARY_RUNS): run-%: $(BUILD)/%
 	@$(call fresh_root,$*)
