@@ -230,6 +230,11 @@ android {
     lint {
         // Translations follow English in a planned pass, so a new string without them is reported, never a failed build.
         warning += "MissingTranslation"
+        // Lint reads the app's own sources only. Analysing the 1,120 unit-test files took longer than the 750
+        // app files and reported one warning; the whole lint task took 468 s with it and 229 s without, on
+        // four cores (2026-12-18). With it the job ran up to 9.3 minutes on a busy runner, against a
+        // 10-minute limit. A resource used only by tests is now reported as unused, which it is in the app.
+        ignoreTestSources = true
     }
 
     packaging {
