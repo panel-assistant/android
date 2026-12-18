@@ -50,6 +50,7 @@ class HaPaneldApp : Application() {
     override fun onCreate() {
         super.onCreate()
         observeWallClockSteps()
+        io.panelassistant.android.util.ConfirmedSelfInstaller.watchActivities(this)
         // Guard DB recovery returns before Config may open the protected database. Its UI and foreground
         // notification still need the last selected language, so restore it from the pre-database settings
         // file before taking that early return.

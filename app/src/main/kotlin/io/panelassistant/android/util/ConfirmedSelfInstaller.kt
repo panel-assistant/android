@@ -1,6 +1,8 @@
 package io.panelassistant.android.util
 
+import android.app.Activity
 import android.app.ActivityManager
+import android.app.Application
 import android.app.PendingIntent
 import android.app.admin.DevicePolicyManager
 import android.content.BroadcastReceiver
@@ -11,8 +13,10 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.PowerManager
 import android.provider.Settings
 import android.util.Log
 import java.io.File
@@ -133,7 +137,8 @@ internal object ConfirmedSelfInstaller {
                     is Step.Confirm -> {
                         if (!asked) serviceConnected = runCatching(canPressItself).getOrDefault(false)
                         // Android would drop the start without an error: say so now rather than wait for a press.
-                        if (!runCatching(promptReachable).getOrDefault(true)) {
+                        // Asked on the first request only: by a later one the prompt itself covers this app.
+                        if (!asked && !runCatching(promptReachable).getOrDefault(true)) {
                             return@withTimeoutOrNull InstallOutcome.Retryable(PROMPT_UNREACHABLE)
                         }
                         beforeConfirmation()
@@ -174,18 +179,52 @@ internal object ConfirmedSelfInstaller {
     internal fun promptReachable(sdkInt: Int, appVisible: Boolean, overlayGranted: Boolean, serviceConnected: Boolean): Boolean =
         sdkInt < Build.VERSION_CODES.Q || appVisible || overlayGranted || serviceConnected
 
+    /**
+     * A screen that went to sleep on this app still counts as showing it: Android 10 then starts the prompt, and
+     * it is on screen at wake. Asleep behind another app the start is dropped, as it is awake (both measured).
+     */
+    internal fun onScreen(foreground: Boolean, interactive: Boolean, stoppedBySleep: Boolean): Boolean =
+        foreground || (!interactive && stoppedBySleep)
+
+    /** Whether this app's last activity to leave the screen left because the screen slept, not for another app. */
+    @Volatile
+    private var stoppedBySleep = false
+
+    /** Record why this app's activities leave the screen; called once, from the application. */
+    fun watchActivities(app: Application) {
+        val power = app.getSystemService(PowerManager::class.java)
+        app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
+            private var started = 0
+            override fun onActivityStarted(activity: Activity) {
+                started++
+                stoppedBySleep = false
+            }
+            override fun onActivityStopped(activity: Activity) {
+                if (--started <= 0) stoppedBySleep = power?.isInteractive == false
+            }
+            override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
+            override fun onActivityResumed(activity: Activity) = Unit
+            override fun onActivityPaused(activity: Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) = Unit
+            override fun onActivityDestroyed(activity: Activity) = Unit
+        })
+    }
+
     /** Android would not show the prompt, so nobody could have pressed it. */
     internal const val PROMPT_UNREACHABLE =
-        "update not confirmed: the panel could not show Android's install prompt, because another app is on its " +
-            "screen and Android 10 and later only let Panel Assistant open the prompt while Panel Assistant is on " +
-            "the screen or its accessibility service is on. Turn on Panel Assistant in the panel's Accessibility " +
-            "settings, or open Panel Assistant on the panel, then start the update again."
+        "update not confirmed: Android's install prompt was not opened, because Panel Assistant was not on the " +
+            "panel's screen. Turn on Panel Assistant in the panel's Accessibility settings, or open Panel Assistant " +
+            "on the panel, then start the update again."
 
-    /** Whether one of this app's activities is visible: Android ranks its process as foreground only then. */
+    /** Whether one of this app's activities is visible (Android ranks its process as foreground only then) or was when the screen slept. */
     private fun appVisible(context: Context): Boolean = runCatching {
         val state = ActivityManager.RunningAppProcessInfo()
         ActivityManager.getMyMemoryState(state)
-        state.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+        onScreen(
+            state.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND,
+            context.getSystemService(PowerManager::class.java).isInteractive,
+            stoppedBySleep,
+        )
     }.getOrDefault(true)
 
     /** A confirmation nobody pressed, which nothing on the panel could press while nobody stood at it. */
