@@ -957,13 +957,14 @@ browserTest('Auto-sleep status changes cannot move a settled chart', async (t) =
   }, configureVisualFixture);
   const browser = await chromium.launch({ executablePath: chrome, headless: true });
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-  page.setDefaultTimeout(2_000);
+  page.setDefaultTimeout(5_000);
   t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
   await page.goto(harness.url, { waitUntil: 'domcontentloaded', timeout: 5_000 });
   const sourceRow = page.locator('.auto-sleep-lane.source').first();
   await sourceRow.waitFor();
   await page.addStyleTag({ content: ':root{font-size:24px!important}' });
-  await page.waitForTimeout(250);
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  await page.getByText('Reason: Source active', { exact: true }).waitFor();
 
   const panel = await page.locator('#auto-sleep-status').elementHandle();
   const chart = await page.locator('#auto-sleep-chart').elementHandle();
@@ -1015,10 +1016,16 @@ browserTest('Auto-sleep status changes cannot move a settled chart', async (t) =
     requestAnimationFrame(sample);
   });
 
-  await sourceRow.press('Enter');
-  await page.waitForFunction(() => window.__autoSleepSummaryGeometry.frames >= 2 && document.querySelector('#auto-sleep-summary').textContent.includes('All sources unavailable'));
+  await page.waitForFunction(() => window.__autoSleepSummaryGeometry.frames >= 2);
+  await Promise.all([
+    page.waitForRequest((req) => new URL(req.url()).pathname === '/api/v1/auto-sleep/history'),
+    sourceRow.press('Enter'),
+  ]);
+  await page.waitForFunction(() => document.querySelector('#auto-sleep-summary').textContent.includes('All sources unavailable'));
   assert.equal(historyCalls, 2);
-  await page.waitForTimeout(100);
+  // Keep sampling through two paints of the changed status, even on a slow compositor.
+  const changed = await page.evaluate(() => window.__autoSleepSummaryGeometry.frames);
+  await page.waitForFunction((start) => window.__autoSleepSummaryGeometry.frames >= start + 2, changed);
   await page.evaluate(() => { window.__autoSleepSummaryGeometry.active = false; });
 
   assert.equal(await page.locator('#auto-sleep-summary-announcement').textContent(),
@@ -1044,7 +1051,7 @@ browserTest('Auto-sleep status changes cannot move a settled chart', async (t) =
       `${key} moved by ${geometry.max[key] - geometry.min[key]}px`);
   });
   await page.setViewportSize({ width: 320, height: 800 });
-  await page.waitForTimeout(100);
+  await page.waitForFunction(() => window.innerWidth === 320);
   for (const index of [0, 1, 2, 3, 4]) {
     assert.equal(await page.locator('.auto-sleep-summary-line').nth(index).evaluate((line) => line.scrollWidth <= line.clientWidth + 1), true);
   }

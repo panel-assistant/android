@@ -1296,13 +1296,19 @@ browserTest('OAuth, auto-brightness and proximity journeys use their bounded loc
   });
   const browser = await chromium.launch({ executablePath: chrome, headless: true });
   const page = await browser.newPage();
-  page.setDefaultTimeout(1_500);
+  page.setDefaultTimeout(5_000);
   t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
+  // History loads independently of both button journeys.
+  const history = page.waitForRequest((req) => new URL(req.url()).pathname === '/api/v1/auto-brightness/history');
   await page.goto(harness.url, { waitUntil: 'domcontentloaded', timeout: 5_000 });
-  await page.getByRole('button', { name: 'Connect' }).click();
+  await Promise.all([history, page.getByRole('button', { name: 'Connect' }).click()]);
   await assert.doesNotReject(page.getByText('Sign-in link ready. Open it normally or copy it into a private window.').waitFor());
   await assert.doesNotReject(page.getByRole('link', { name: 'Open sign-in' }).getAttribute('href').then((href) => assert.match(href, /state=opaque/)));
-  await page.getByRole('button', { name: 'Set up proximity on panel' }).click();
+  await page.getByText('Proximity is ready', { exact: true }).waitFor();
+  // Headless Chromium can stop delivering animation frames after OAuth's
+  // scroll. Use native keyboard activation so this endpoint journey does not
+  // depend on compositor stability polling.
+  await page.getByRole('button', { name: 'Set up proximity on panel' }).press('Enter');
   await assert.doesNotReject(page.getByText('Ready to begin on the panel').waitFor());
   assert.ok(calls.includes('POST /api/v1/ha/oauth/start'));
   assert.ok(calls.includes('GET /api/v1/auto-brightness'));
@@ -2500,10 +2506,14 @@ for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
     const maximum = page.locator('#cfg-auto_brightness_maximum_percent input');
     await page.waitForFunction(() => document.querySelector('#cfg-auto_brightness_maximum_percent input')?.disabled === false);
     const preview = page.waitForRequest((request) => new URL(request.url()).searchParams.get('maximum_percent') === '70');
-    const committed = page.waitForResponse((response) => response.url().endsWith('/api/v1/config') && response.request().method() === 'POST');
-    await maximum.fill('70'); await maximum.press('Enter');
+    // Observe the debounced preview before committing. Saving also requests history.
+    await maximum.fill('70');
     assert.equal(new URL((await preview).url()).searchParams.get('minimum_percent'), '12');
-    await committed;
+    assert.deepEqual(posts, []);
+    await Promise.all([
+      page.waitForResponse((response) => response.url().endsWith('/api/v1/config') && response.request().method() === 'POST'),
+      maximum.press('Enter'),
+    ]);
     assert.deepEqual(posts, [{ auto_brightness_maximum_percent: '70' }]);
     for (const width of [320, 768, 1200]) {
       await page.setViewportSize({ width, height: 600 });
@@ -2519,21 +2529,21 @@ for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
     await maximum.fill('12'); await maximum.press('Enter');
     const refusal = 'Not saved: auto_brightness_maximum_percent: must be above the minimum level';
     await page.locator('#cfg-auto_brightness_maximum_percent .cfg-row-message').getByText(refusal, { exact: true }).waitFor();
-    await page.waitForFunction((text) => document.getElementById('cfg-msg').textContent === text, refusal);
+    await page.waitForFunction((text) => document.getElementById('cfg-msg').textContent === text, refusal, { polling: 50 });
     assert.equal(await maximum.inputValue(), '70');
     assert.deepEqual(posts, [{ auto_brightness_maximum_percent: '70' }, { auto_brightness_maximum_percent: '12' }]);
     // An out-of-range maximum is never sent: the row names the rule and the stored maximum comes back.
     await maximum.fill('101'); await maximum.press('Enter');
     const rule = 'Maximum level must be a whole number between 5 and 100.';
     await page.locator('#cfg-auto_brightness_maximum_percent .cfg-row-message').getByText(rule, { exact: true }).waitFor();
-    await page.waitForFunction((text) => document.getElementById('cfg-msg').textContent === text, rule);
+    await page.waitForFunction((text) => document.getElementById('cfg-msg').textContent === text, rule, { polling: 50 });
     assert.equal(await maximum.inputValue(), '70');
     assert.equal(posts.length, 2);
     const sent = page.waitForResponse((response) => response.url().endsWith('/api/v1/config') && response.request().method() === 'POST');
     await maximum.fill('60'); await maximum.press('Enter');
     await sent;
     assert.deepEqual(posts.at(-1), { auto_brightness_maximum_percent: '60' });
-    await page.waitForFunction(() => !document.querySelector('#cfg-auto_brightness_maximum_percent .cfg-row-message'));
+    await settled(page, () => !document.querySelector('#cfg-auto_brightness_maximum_percent .cfg-row-message'));
     await page.reload({ waitUntil: 'domcontentloaded' });
     assert.equal(await maximum.inputValue(), '60');
   });

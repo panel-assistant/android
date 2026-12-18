@@ -16,6 +16,7 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
@@ -150,29 +151,39 @@ class FirstRunSignInInstrumentedTest {
                 while (!socket.isClosed) {
                     socket.accept().use { client ->
                         client.soTimeout = 5_000
-                        val input = client.getInputStream().bufferedReader()
-                        val request = requireNotNull(input.readLine())
-                        while (true) {
-                            val line = input.readLine() ?: break
-                            if (line.isEmpty()) break
-                        }
-                        val authorization = request.startsWith("GET /auth/authorize?")
-                        if (authorization) authorizations.incrementAndGet()
-                        val body = if (authorization) {
-                            "<!doctype html><html><body><h1>$MARKER</h1><label>User<input></label></body></html>"
-                        } else ""
-                        val bytes = body.toByteArray(Charsets.UTF_8)
-                        val status = if (authorization) "200 OK" else "404 Not Found"
-                        client.getOutputStream().apply {
-                            write(("HTTP/1.1 $status\r\nContent-Type: text/html; charset=utf-8\r\n" +
-                                "Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n").toByteArray(Charsets.US_ASCII))
-                            write(bytes)
-                            flush()
+                        try {
+                            respond(client)
+                        } catch (_: SocketException) {
+                            // A WebView reload can close this connection mid-response. Keep serving the next one.
+                        } catch (_: SocketTimeoutException) {
+                            // A speculative connection may never send a request.
                         }
                     }
                 }
             } catch (error: Throwable) {
                 if (error !is SocketException || !socket.isClosed) failure.set(error)
+            }
+        }
+
+        private fun respond(client: Socket) {
+            val input = client.getInputStream().bufferedReader()
+            val request = input.readLine() ?: return
+            while (true) {
+                val line = input.readLine() ?: return
+                if (line.isEmpty()) break
+            }
+            val authorization = request.startsWith("GET /auth/authorize?")
+            if (authorization) authorizations.incrementAndGet()
+            val body = if (authorization) {
+                "<!doctype html><html><body><h1>$MARKER</h1><label>User<input></label></body></html>"
+            } else ""
+            val bytes = body.toByteArray(Charsets.UTF_8)
+            val status = if (authorization) "200 OK" else "404 Not Found"
+            client.getOutputStream().apply {
+                write(("HTTP/1.1 $status\r\nContent-Type: text/html; charset=utf-8\r\n" +
+                    "Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n").toByteArray(Charsets.US_ASCII))
+                write(bytes)
+                flush()
             }
         }
 
