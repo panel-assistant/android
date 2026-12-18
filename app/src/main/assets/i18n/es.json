@@ -6389,9 +6389,9 @@
       "state": "machine-cross-checked"
     },
     "install.apk.security_future_auth": {
-      "sourceHash": "56e615ce71344c71a91105c99eb7f66925d8af8316ec1938f60eba17238be309",
+      "sourceHash": "cedd7af866e68e00127d10096e9689ca190473b8c77b56be6c5da6ca1f9cf88a",
       "state": "machine-cross-checked",
-      "text": "Actualmente, el acceso al panel está limitado a la red LAN; se prevé añadir acceso autenticado en una versión posterior."
+      "text": "El acceso directo a la interfaz web del panel por LAN no requiere iniciar sesión. El acceso a través de Home Assistant usa tu sesión actual de Home Assistant."
     },
     "install.apk.security_title": {
       "sourceHash": "a1ac876477c082d29fe65395e2b030bc26158edf67a218cb4bc5e95e911fb92f",
@@ -6399,9 +6399,9 @@
       "text": "Seguridad:"
     },
     "install.apk.security_warning": {
-      "sourceHash": "80705f000b7eea37fd3ac7d2a71bd56b067ab318ecef4b6eeff8af9f6b8bfdb3",
+      "sourceHash": "9ffe36ac1ef1c8b6a174df635f9a12bc014f951017172057d990da9f9ab04165",
       "state": "machine-cross-checked",
-      "text": "Esta función instala con acceso root cualquier APK que elijas mediante la interfaz web no autenticada del panel en la red LAN. Instala únicamente APK de confianza."
+      "text": "Esta función puede instalar archivos APK con privilegios de root. Instala solo archivos APK en los que confíes."
     },
     "install.apk.title": {
       "sourceHash": "f2cca01cdf3f8a3350968f38c63fc602cd8aaddf08ac2f183f8f20f8380b9c55",
@@ -11789,14 +11789,14 @@
       "state": "machine-cross-checked"
     },
     "setup.identity.lead": {
-      "sourceHash": "acc139244fe4230509a2b21f2ad451c65787d637f60920f7d98f76afe9c14c2d",
+      "sourceHash": "a2f754de64b7359d28499e9119a97fc33674c33c27448ea06b21a85fb69e4049",
       "state": "machine-cross-checked",
-      "text": "Un nombre, tu servidor de Home Assistant y el inicio de sesión, y el panel de control que mostrar: después habrás terminado. Puedes parar y volver sin perder nada."
+      "text": "Elige un nombre para este panel. Selecciona «Guardar y continuar» antes de salir de esta página. Los cambios sin guardar podrían perderse."
     },
     "setup.identity.panel_id.consequence": {
-      "sourceHash": "11391c9e4db33e3d19c5a78512029ed387422d250909887f45dc4564c19d14a4",
+      "sourceHash": "a3850be0670432fb689f423a1efcd1c5b9d3af0d77487bda71d88259f0e792f8",
       "state": "machine-cross-checked",
-      "text": "Puedes cambiarlo más tarde, pero se renombrarán todas esas entidades y también tendrás que actualizar todo lo que las use (automatizaciones, paneles de control y scripts). Lo habitual es definirlo aquí una sola vez."
+      "text": "Puedes cambiar el ID del panel más adelante. Comprueba los ID reales de las entidades en Home Assistant antes de usarlos en automatizaciones, paneles de control o scripts."
     },
     "setup.identity.panel_id.help": {
       "sourceHash": "6b8a1893b1ff302f07af0482468ae3e77a15d0b326a7d1ff3c970b231d48cdea",
@@ -11809,9 +11809,9 @@
       "text": "ID del panel"
     },
     "setup.identity.preview_intro": {
-      "sourceHash": "e7f49c706a6165932f89dfca00f5e5860835e3ac7a7152aba9652ba9a08be786",
+      "sourceHash": "c97fb733929ced6fc32356c6be92cefb901308c6f267e4f3226b52a304748c55",
       "state": "machine-cross-checked",
-      "text": "Home Assistant lo usará para nombrar todo lo que haya en este panel:"
+      "text": "Ejemplos de ID de entidades con este ID del panel:"
     },
     "setup.identity.title": {
       "sourceHash": "42054cbac53831e343a3982e3c7326fdeb206ef490271d88aaed7b799f5951d4",
@@ -12354,8 +12354,8 @@
       "text": "Listo. Este panel vuelve a tener su propia pantalla de inicio."
     },
     "install.tame.hand_back.failed": {
-      "text": "La pantalla de inicio no se ha restaurado. No se ha cambiado nada.",
-      "sourceHash": "6c9f87a31f1499cbf6a865211a7ee725207affa224f4257af92b067cbeab8118",
+      "text": "No se pudo confirmar la restauración de la pantalla de inicio. Puede que se hayan hecho cambios.",
+      "sourceHash": "e4f7c0ae62fd608afbba9209fcf1ffefd011d4673926f96775e01cdcee85e150",
       "state": "machine-cross-checked"
     },
     "install.tame.hand_back.scope": {
@@ -12369,8 +12369,8 @@
       "text": "Restaurar la pantalla de inicio de este panel"
     },
     "install.tame.hand_back.warning": {
-      "text": "Haz esto antes de eliminar Panel Assistant. Si no, el panel se quedará sin pantalla de inicio.",
-      "sourceHash": "8b16c4d51ccdd47fca4d075d3bd39208e6edb450a07bec2cd4c90dbfea65b867",
+      "text": "Restaura la pantalla de inicio antes de eliminar Panel Assistant. De lo contrario, el panel podría quedarse sin pantalla de inicio.",
+      "sourceHash": "1dff886343307a9f2f7b5b651e1331165d477e448833a08a961012e2067a367e",
       "state": "machine-cross-checked"
     },
     "configure.auto_sleep.fixed_delay": {

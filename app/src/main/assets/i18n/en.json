@@ -21207,15 +21207,16 @@
       "hardMaxChars": 352
     },
     "install.apk.security_future_auth": {
-      "text": "Panel access is LAN-only today; authenticated access is planned for a later release.",
-      "sourceHash": "56e615ce71344c71a91105c99eb7f66925d8af8316ec1938f60eba17238be309",
+      "text": "Direct access to the panel’s web interface over the LAN does not require signing in. Access through Home Assistant uses your Home Assistant session.",
+      "sourceHash": "cedd7af866e68e00127d10096e9689ca190473b8c77b56be6c5da6ca1f9cf88a",
       "surface": "install",
       "context": "Static panel administration interface copy.",
       "risk": "consequential",
       "siblings": [],
       "placeholders": [],
       "frozen": [
-        "LAN"
+        "LAN",
+        "Home Assistant"
       ],
       "softMaxChars": 168,
       "hardMaxChars": 336
@@ -21233,8 +21234,8 @@
       "hardMaxChars": 36
     },
     "install.apk.security_warning": {
-      "text": "This root-installs any APK you choose over the panel's unauthenticated LAN web UI. Only install APKs you trust.",
-      "sourceHash": "80705f000b7eea37fd3ac7d2a71bd56b067ab318ecef4b6eeff8af9f6b8bfdb3",
+      "text": "This can install APKs with root privileges. Only install APKs you trust.",
+      "sourceHash": "9ffe36ac1ef1c8b6a174df635f9a12bc014f951017172057d990da9f9ab04165",
       "surface": "install",
       "context": "Static panel administration interface copy.",
       "risk": "consequential",
@@ -21242,8 +21243,7 @@
       "placeholders": [],
       "frozen": [
         "APK",
-        "root",
-        "LAN"
+        "root"
       ],
       "softMaxChars": 222,
       "hardMaxChars": 444
@@ -25671,8 +25671,8 @@
       "hardMaxChars": 94
     },
     "install.tame.hand_back.failed": {
-      "text": "The home screen was not restored. Nothing was changed.",
-      "sourceHash": "6c9f87a31f1499cbf6a865211a7ee725207affa224f4257af92b067cbeab8118",
+      "text": "Could not confirm that the home screen was restored. Some changes may have been made.",
+      "sourceHash": "e4f7c0ae62fd608afbba9209fcf1ffefd011d4673926f96775e01cdcee85e150",
       "surface": "install",
       "context": "Static panel administration interface copy.",
       "risk": "consequential",
@@ -25707,8 +25707,8 @@
       "hardMaxChars": 72
     },
     "install.tame.hand_back.warning": {
-      "text": "Do this before you remove Panel Assistant. Otherwise the panel has no home screen.",
-      "sourceHash": "8b16c4d51ccdd47fca4d075d3bd39208e6edb450a07bec2cd4c90dbfea65b867",
+      "text": "Restore the home screen before removing Panel Assistant. Otherwise the panel may be left without a home screen.",
+      "sourceHash": "1dff886343307a9f2f7b5b651e1331165d477e448833a08a961012e2067a367e",
       "surface": "install",
       "context": "Static panel administration interface copy.",
       "risk": "consequential",
@@ -38879,8 +38879,8 @@
       "hardMaxChars": 40
     },
     "setup.identity.lead": {
-      "text": "A name, your Home Assistant server and sign-in, and the dashboard to show — and you’re done. You can stop and come back; nothing is lost.",
-      "sourceHash": "acc139244fe4230509a2b21f2ad451c65787d637f60920f7d98f76afe9c14c2d",
+      "text": "Choose a name for this panel. Use Save and continue before leaving this page. Unsaved changes may be lost.",
+      "sourceHash": "a2f754de64b7359d28499e9119a97fc33674c33c27448ea06b21a85fb69e4049",
       "surface": "setup",
       "context": "Setup wizard panel identity step; introductory guidance.",
       "risk": "setup",
@@ -38889,15 +38889,13 @@
         "setup.identity.title"
       ],
       "placeholders": [],
-      "frozen": [
-        "Home Assistant"
-      ],
+      "frozen": [],
       "softMaxChars": 220,
       "hardMaxChars": 300
     },
     "setup.identity.panel_id.consequence": {
-      "text": "You can change this later, but it renames every one of those entities, so anything already pointing at them (automations, dashboards, scripts) would need updating too. Most people set it once, here.",
-      "sourceHash": "11391c9e4db33e3d19c5a78512029ed387422d250909887f45dc4564c19d14a4",
+      "text": "You can change the panel ID later. Check the actual entity IDs in Home Assistant before using them in automations, dashboards or scripts.",
+      "sourceHash": "a3850be0670432fb689f423a1efcd1c5b9d3af0d77487bda71d88259f0e792f8",
       "surface": "setup",
       "context": "Setup wizard panel identity step; user-visible copy.",
       "risk": "setup",
@@ -38906,7 +38904,9 @@
         "setup.identity.panel_id.label"
       ],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Home Assistant"
+      ],
       "softMaxChars": 320,
       "hardMaxChars": 440
     },
@@ -38943,8 +38943,8 @@
       "hardMaxChars": 40
     },
     "setup.identity.preview_intro": {
-      "text": "Home Assistant will name everything on this panel from it:",
-      "sourceHash": "e7f49c706a6165932f89dfca00f5e5860835e3ac7a7152aba9652ba9a08be786",
+      "text": "Example entity IDs using this panel ID:",
+      "sourceHash": "c97fb733929ced6fc32356c6be92cefb901308c6f267e4f3226b52a304748c55",
       "surface": "setup",
       "context": "Setup wizard panel identity step; user-visible copy.",
       "risk": "setup",
@@ -38953,9 +38953,7 @@
         "setup.identity.title"
       ],
       "placeholders": [],
-      "frozen": [
-        "Home Assistant"
-      ],
+      "frozen": [],
       "softMaxChars": 100,
       "hardMaxChars": 140
     },

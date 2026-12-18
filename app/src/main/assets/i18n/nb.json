@@ -7119,9 +7119,9 @@
       "state": "machine-cross-checked"
     },
     "install.apk.security_future_auth": {
-      "text": "Panel access is LAN-only today; authenticated access is planned for a later release.",
-      "sourceHash": "56e615ce71344c71a91105c99eb7f66925d8af8316ec1938f60eba17238be309",
-      "state": "english-fallback"
+      "text": "Direkte tilgang til panelets nettgrensesnitt via LAN krever ikke pålogging. Tilgang via Home Assistant bruker den aktive Home Assistant-økten din.",
+      "sourceHash": "cedd7af866e68e00127d10096e9689ca190473b8c77b56be6c5da6ca1f9cf88a",
+      "state": "machine-cross-checked"
     },
     "install.apk.security_title": {
       "text": "Sikkerhet:",
@@ -7129,9 +7129,9 @@
       "state": "machine-cross-checked"
     },
     "install.apk.security_warning": {
-      "text": "This root-installs any APK you choose over the panel's unauthenticated LAN web UI. Only install APKs you trust.",
-      "sourceHash": "80705f000b7eea37fd3ac7d2a71bd56b067ab318ecef4b6eeff8af9f6b8bfdb3",
-      "state": "english-fallback"
+      "text": "Denne funksjonen kan installere APK-er med root-rettigheter. Installer bare APK-er du stoler på.",
+      "sourceHash": "9ffe36ac1ef1c8b6a174df635f9a12bc014f951017172057d990da9f9ab04165",
+      "state": "machine-cross-checked"
     },
     "install.apk.title": {
       "text": "Installer en APK",
@@ -8759,9 +8759,9 @@
       "state": "machine-cross-checked"
     },
     "install.tame.hand_back.failed": {
-      "text": "The home screen was not restored. Nothing was changed.",
-      "sourceHash": "6c9f87a31f1499cbf6a865211a7ee725207affa224f4257af92b067cbeab8118",
-      "state": "english-fallback"
+      "text": "Kunne ikke bekrefte at startskjermen ble gjenopprettet. Enkelte endringer kan ha blitt gjort.",
+      "sourceHash": "e4f7c0ae62fd608afbba9209fcf1ffefd011d4673926f96775e01cdcee85e150",
+      "state": "machine-cross-checked"
     },
     "install.tame.hand_back.scope": {
       "text": "No other app is changed. You can run this more than once.",
@@ -8774,9 +8774,9 @@
       "state": "machine-cross-checked"
     },
     "install.tame.hand_back.warning": {
-      "text": "Do this before you remove Panel Assistant. Otherwise the panel has no home screen.",
-      "sourceHash": "8b16c4d51ccdd47fca4d075d3bd39208e6edb450a07bec2cd4c90dbfea65b867",
-      "state": "english-fallback"
+      "text": "Gjenopprett startskjermen før du fjerner Panel Assistant. Ellers kan panelet bli stående uten startskjerm.",
+      "sourceHash": "1dff886343307a9f2f7b5b651e1331165d477e448833a08a961012e2067a367e",
+      "state": "machine-cross-checked"
     },
     "install.tame.locked_empty": {
       "text": "Leverandørapper som panelet kan skjule, ville blitt vist her.",
@@ -12744,14 +12744,14 @@
       "state": "machine-cross-checked"
     },
     "setup.identity.lead": {
-      "text": "A name, your Home Assistant server and sign-in, and the dashboard to show — and you’re done. You can stop and come back; nothing is lost.",
-      "sourceHash": "acc139244fe4230509a2b21f2ad451c65787d637f60920f7d98f76afe9c14c2d",
-      "state": "english-fallback"
+      "text": "Velg et navn på panelet. Velg «Lagre og fortsett» før du forlater denne siden. Ulagrede endringer kan gå tapt.",
+      "sourceHash": "a2f754de64b7359d28499e9119a97fc33674c33c27448ea06b21a85fb69e4049",
+      "state": "machine-cross-checked"
     },
     "setup.identity.panel_id.consequence": {
-      "text": "You can change this later, but it renames every one of those entities, so anything already pointing at them (automations, dashboards, scripts) would need updating too. Most people set it once, here.",
-      "sourceHash": "11391c9e4db33e3d19c5a78512029ed387422d250909887f45dc4564c19d14a4",
-      "state": "english-fallback"
+      "text": "Du kan endre panel-ID-en senere. Sjekk de faktiske entitets-ID-ene i Home Assistant før du bruker dem i automatiseringer, dashbord eller skript.",
+      "sourceHash": "a3850be0670432fb689f423a1efcd1c5b9d3af0d77487bda71d88259f0e792f8",
+      "state": "machine-cross-checked"
     },
     "setup.identity.panel_id.help": {
       "text": "Velg noe du kjenner igjen i en lang liste, gjerne stedet panelet står. Bruk små bokstaver, tall og understreker.",
@@ -12764,9 +12764,9 @@
       "state": "machine-cross-checked"
     },
     "setup.identity.preview_intro": {
-      "text": "Home Assistant will name everything on this panel from it:",
-      "sourceHash": "e7f49c706a6165932f89dfca00f5e5860835e3ac7a7152aba9652ba9a08be786",
-      "state": "english-fallback"
+      "text": "Eksempler på entitets-ID-er med denne panel-ID-en:",
+      "sourceHash": "c97fb733929ced6fc32356c6be92cefb901308c6f267e4f3226b52a304748c55",
+      "state": "machine-cross-checked"
     },
     "setup.identity.title": {
       "text": "Gi panelet et navn",

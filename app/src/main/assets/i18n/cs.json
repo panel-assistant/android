@@ -6369,8 +6369,8 @@
       "state": "machine-cross-checked"
     },
     "install.apk.security_future_auth": {
-      "text": "Přístup k panelu je dnes možný pouze v LAN; ověřený přístup je plánován pro pozdější verzi.",
-      "sourceHash": "56e615ce71344c71a91105c99eb7f66925d8af8316ec1938f60eba17238be309",
+      "text": "Přímý přístup k webovému rozhraní panelu přes LAN nevyžaduje přihlášení. Přístup přes Home Assistant využívá vaši stávající relaci v Home Assistant.",
+      "sourceHash": "cedd7af866e68e00127d10096e9689ca190473b8c77b56be6c5da6ca1f9cf88a",
       "state": "machine-cross-checked"
     },
     "install.apk.security_title": {
@@ -6379,8 +6379,8 @@
       "state": "machine-cross-checked"
     },
     "install.apk.security_warning": {
-      "text": "Tímto nainstalujete s oprávněním root libovolný soubor APK přes neověřované webové rozhraní panelu v LAN. Instalujte pouze soubory APK, kterým důvěřujete.",
-      "sourceHash": "80705f000b7eea37fd3ac7d2a71bd56b067ab318ecef4b6eeff8af9f6b8bfdb3",
+      "text": "Tato funkce může instalovat soubory APK s oprávněními root. Instalujte pouze soubory APK, kterým důvěřujete.",
+      "sourceHash": "9ffe36ac1ef1c8b6a174df635f9a12bc014f951017172057d990da9f9ab04165",
       "state": "machine-cross-checked"
     },
     "install.apk.title": {
@@ -8009,8 +8009,8 @@
       "state": "machine-cross-checked"
     },
     "install.tame.hand_back.failed": {
-      "text": "Domovská obrazovka nebyla obnovena. Nic se nezměnilo.",
-      "sourceHash": "6c9f87a31f1499cbf6a865211a7ee725207affa224f4257af92b067cbeab8118",
+      "text": "Obnovení domovské obrazovky se nepodařilo potvrdit. Některé změny mohly proběhnout.",
+      "sourceHash": "e4f7c0ae62fd608afbba9209fcf1ffefd011d4673926f96775e01cdcee85e150",
       "state": "machine-cross-checked"
     },
     "install.tame.hand_back.scope": {
@@ -8024,8 +8024,8 @@
       "state": "machine-cross-checked"
     },
     "install.tame.hand_back.warning": {
-      "text": "Proveďte to před odinstalováním Panel Assistant. Jinak panel nebude mít domovskou obrazovku.",
-      "sourceHash": "8b16c4d51ccdd47fca4d075d3bd39208e6edb450a07bec2cd4c90dbfea65b867",
+      "text": "Před odebráním Panel Assistant obnovte domovskou obrazovku. Jinak může panel zůstat bez domovské obrazovky.",
+      "sourceHash": "1dff886343307a9f2f7b5b651e1331165d477e448833a08a961012e2067a367e",
       "state": "machine-cross-checked"
     },
     "install.tame.locked_empty": {
@@ -11819,13 +11819,13 @@
       "state": "machine-cross-checked"
     },
     "setup.identity.lead": {
-      "text": "Název, váš server Home Assistant a přihlášení, a ovládací panel k zobrazení — a máte hotovo. Můžete přestat a vrátit se; nic se neztratí.",
-      "sourceHash": "acc139244fe4230509a2b21f2ad451c65787d637f60920f7d98f76afe9c14c2d",
+      "text": "Zvolte název tohoto panelu. Před opuštěním stránky vyberte „Uložit a pokračovat“. Neuložené změny se mohou ztratit.",
+      "sourceHash": "a2f754de64b7359d28499e9119a97fc33674c33c27448ea06b21a85fb69e4049",
       "state": "machine-cross-checked"
     },
     "setup.identity.panel_id.consequence": {
-      "text": "Toto nastavení můžete později změnit, ale přejmenuje všechny tyto entity. Vše, co na ně odkazuje (automatizace, ovládací panely, skripty), pak také vyžaduje aktualizaci. Většina lidí jej nastaví jednou, zde.",
-      "sourceHash": "11391c9e4db33e3d19c5a78512029ed387422d250909887f45dc4564c19d14a4",
+      "text": "ID panelu můžete později změnit. Než ID entit použijete v automatizacích, na ovládacích panelech nebo ve skriptech, ověřte jejich skutečné hodnoty v Home Assistant.",
+      "sourceHash": "a3850be0670432fb689f423a1efcd1c5b9d3af0d77487bda71d88259f0e792f8",
       "state": "machine-cross-checked"
     },
     "setup.identity.panel_id.help": {
@@ -11839,8 +11839,8 @@
       "state": "machine-cross-checked"
     },
     "setup.identity.preview_intro": {
-      "text": "Home Assistant podle něj pojmenuje vše na tomto panelu:",
-      "sourceHash": "e7f49c706a6165932f89dfca00f5e5860835e3ac7a7152aba9652ba9a08be786",
+      "text": "Příklady ID entit s tímto ID panelu:",
+      "sourceHash": "c97fb733929ced6fc32356c6be92cefb901308c6f267e4f3226b52a304748c55",
       "state": "machine-cross-checked"
     },
     "setup.identity.title": {
