@@ -35,13 +35,44 @@ static uint64_t now_ms(void) {
     return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)(ts.tv_nsec / 1000000L);
 }
 
-static void command(const char *line, char *out, size_t capacity) {
+static void dispatch_command(const char *line, char *out, size_t capacity) {
     int pair[2];
     CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0, "EZSP dispatch socket opens");
     conn_ctx ctx = { .fd = pair[0], .caller = HELPER_CALLER_SUCCESSOR };
     char input[256];
     snprintf(input, sizeof input, "%s", line);
     dispatch(&ctx, input);
+    shutdown(pair[0], SHUT_WR);
+    size_t used = 0;
+    while (used + 1 < capacity) {
+        ssize_t n = read(pair[1], out + used, capacity - 1 - used);
+        if (n <= 0) break;
+        used += (size_t)n;
+    }
+    out[used] = 0;
+    close(pair[0]);
+    close(pair[1]);
+}
+
+// Active verbs (EZSPSTATUS, EZSPSTOP) always go through dispatch(). Retained internal engine
+// handlers (EZSPPROBE, EZSPSTART, EZSPJOIN — removed from commands.def for 1.1.0) are invoked
+// directly here so the mock-NCP protocol engine tests continue to verify them; dispatch rejection
+// of those three verbs is explicitly pinned in test_admission_and_file_guards().
+static void command(const char *line, char *out, size_t capacity) {
+    int pair[2];
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0, "EZSP dispatch socket opens");
+    conn_ctx ctx = { .fd = pair[0], .caller = HELPER_CALLER_SUCCESSOR };
+    if (strncmp(line, "EZSPPROBE", 9) == 0 && (line[9] == '\0' || line[9] == ' ')) {
+        cmd_ezspprobe(&ctx, line[9] == ' ' ? line + 10 : "");
+    } else if (strncmp(line, "EZSPSTART", 9) == 0 && (line[9] == '\0' || line[9] == ' ')) {
+        cmd_ezspstart(&ctx, line[9] == ' ' ? line + 10 : "");
+    } else if (strncmp(line, "EZSPJOIN", 8) == 0 && (line[8] == '\0' || line[8] == ' ')) {
+        cmd_ezspjoin(&ctx, line[8] == ' ' ? line + 9 : "");
+    } else {
+        char input[256];
+        snprintf(input, sizeof input, "%s", line);
+        dispatch(&ctx, input);
+    }
     shutdown(pair[0], SHUT_WR);
     size_t used = 0;
     while (used + 1 < capacity) {
@@ -720,6 +751,21 @@ static void test_admission_and_file_guards(void) {
     mock_ncp_t ncp = { .protocol_version = 14u, .stack_version = 0x8020u };
     CHECK(mock_ncp_start(&ncp) == 0, "mock PTY starts for symlink test");
     ezsp_test_set_uart_path(ncp.slave_path);
+    // EZSPPROBE, EZSPSTART, and EZSPJOIN are not dispatched in commands.def (1.1.0); dispatch()
+    // must reject all three with ERR and zero UART bytes even when a live PTY is present.
+    const char *removed[] = {
+        "EZSPPROBE 115200_XON", "EZSPPROBE AUTO",
+        "EZSPSTART 115200_XON", "EZSPSTART AUTO",
+        "EZSPJOIN",
+    };
+    for (size_t i = 0; i < sizeof removed / sizeof removed[0]; i++) {
+        dispatch_command(removed[i], out, sizeof out);
+        check_diag(strcmp(out, "ERR\n") == 0,
+                   "dispatch rejects removed native-router verb with ERR", out);
+    }
+    CHECK(atomic_load(&ncp.saw_any_rx_byte) == 0,
+          "removed EZSPPROBE/EZSPSTART/EZSPJOIN verbs transmit zero UART bytes through dispatch");
+    command("EZSPSTOP", out, sizeof out);
     command("EZSPSTATUS", out, sizeof out);
     check_diag(strstr(out, "EZSPSTATUS state=stopped ") != NULL && atomic_load(&ncp.saw_any_rx_byte) == 0,
                "passive EZSPSTATUS reports stopped on free PTY without touching UART", out);

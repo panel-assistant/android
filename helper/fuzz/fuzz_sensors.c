@@ -467,12 +467,18 @@ static int sf_ioctl(int fd, unsigned long req, ...) {
                 sensor_violation("stki2c-readonly");
             const struct i2c_msg *m0 = &rdwr->msgs[0];
             const struct i2c_msg *m1 = &rdwr->msgs[1];
+            int is_sample = (m0->buf && m0->buf[0] == STK_I2C_REG_FLAG && m1->len == STK_I2C_READ_LEN);
+            int is_pdt_id = (m0->buf && m0->buf[0] == STK_I2C_REG_PDT_ID && m1->len == STK_I2C_PDT_ID_LEN);
             if ((m0->addr != STK_I2C_ADDR_STK3A5X && m0->addr != STK_I2C_ADDR_STK3X3X) ||
-                m0->flags != 0 || m0->len != 1 || !m0->buf || m0->buf[0] != STK_I2C_REG_FLAG ||
-                m1->addr != m0->addr || m1->flags != I2C_M_RD || m1->len != STK_I2C_READ_LEN || !m1->buf)
+                m0->flags != 0 || m0->len != 1 || !m0->buf || (!is_sample && !is_pdt_id) ||
+                m1->addr != m0->addr || m1->flags != I2C_M_RD || !m1->buf)
                 sensor_violation("stki2c-readonly");
             uint8_t idx = stk_call_idx++ & 3u;
-            memcpy(m1->buf, stk_rx_frames[idx], STK_I2C_READ_LEN);
+            if (is_pdt_id) {
+                m1->buf[0] = stk_rx_frames[idx][0];
+            } else {
+                memcpy(m1->buf, stk_rx_frames[idx], STK_I2C_READ_LEN);
+            }
             int rc = stk_rdwr_rc[idx];
             if (rc < 0) errno = EIO;
             return rc;
