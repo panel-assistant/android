@@ -49,6 +49,28 @@
     return interpolate(translated == null ? fallback : translated, values);
   }
 
+  var locale = typeof payload.locale === "string" ? payload.locale : "en";
+  var languages = payload.languages || {};
+  var cardinalRules;
+  try { cardinalRules = new Intl.PluralRules(locale); } catch (_) {}
+
+  function pluralKey(stem, count) {
+    var category = cardinalRules ? cardinalRules.select(Number(count)) : Number(count) === 1 ? "one" : "other";
+    var key = stem + "." + category;
+    var genericKey = stem + ".other";
+    if (hasLocaleText(key)) return key;
+    return hasLocaleText(genericKey) ? genericKey : null;
+  }
+
+  function hasLocaleText(key) {
+    return translatedText(key) != null && (locale === "en" || languages[key] === locale);
+  }
+
+  function plural(stem, count, oneFallback, otherFallback, values) {
+    var key = pluralKey(stem, count);
+    return key ? t(key, null, values) : interpolate(Number(count) === 1 ? oneFallback : otherFallback, values);
+  }
+
   function text(node, key, englishFallback, values) {
     var value = t(key, englishFallback, values);
     if (node) node.textContent = value;
@@ -91,7 +113,9 @@
   }
 
   root.HaI18n = Object.freeze({
-    locale: typeof payload.locale === "string" ? payload.locale : "en",
+    locale: locale,
+    pluralKey: pluralKey,
+    plural: plural,
     // Locales whose ?lang the pages carry on their own links.
     locales: Object.freeze(Array.isArray(payload.locales) ? payload.locales.slice() : []),
     t: t,

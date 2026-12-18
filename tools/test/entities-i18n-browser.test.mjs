@@ -45,7 +45,7 @@ function issue(overrides = {}) {
   };
 }
 
-function html() {
+function html(pageProjection = projection) {
   const issues = [
     issue({ fingerprint: 'fixed', presentation_code: 'template-selector', rule_summary: 'RAW fixed summary' }),
     issue({ fingerprint: 'mixed', presentation_code: 'selector-broad', rule_summary: 'RAW mixed selector evidence', view_title_index: 2, card_title_hacs_kiosk: true }),
@@ -62,8 +62,8 @@ function html() {
   const bootstrap = `window.__owned=0;window.__polls=[];window.__setTimeout=window.setTimeout;window.setTimeout=function(fn,ms){if(ms===5000){window.__polls[0]=fn;return 0}return window.__setTimeout.apply(window,arguments)};window.__status=${JSON.stringify(status)};window.__issues=${JSON.stringify(issues)};window.fetch=async(url,options={})=>{if((options.method||'GET')==='POST')return{ok:true,status:200,json:async()=>({stream_changed:false,entity_count:4}),text:async()=>''};if(url.includes('/entities/issues'))return{ok:true,status:200,json:async()=>({items:window.__issues,dashboard_issue_count:window.__issues.length,blocking_issue_count:window.__issues.length,ignored_issue_count:0,dynamic_expressions:[]})};if(url.includes('/entities?'))return{ok:true,status:200,json:async()=>({items:[],total:0})};return{ok:true,status:200,json:async()=>window.__status,text:async()=>''}};
     // The page transport reads a Response; the fake answers above become one.
     window.__fakeFetch=window.fetch;window.fetch=async(url,options={})=>{var r=await window.__fakeFetch(String(url),options),b='';if(r.json){try{b=JSON.stringify(await r.json())}catch(e){b=''}}else if(r.text)b=await r.text();return new Response(b,{status:r.status||200,headers:{'content-type':'application/json'}})};`;
-  return `<!doctype html><html lang="de"><body>
-    <script id="ha-i18n" type="application/json">${JSON.stringify(projection)}</script>
+  return `<!doctype html><html lang="${pageProjection.locale}"><body>
+    <script id="ha-i18n" type="application/json">${JSON.stringify(pageProjection)}</script>
     <script>${i18nSource.replaceAll('</script>', '<\\/script>')}</script><script>${bootstrap.replaceAll('</script>', '<\\/script>')}</script><script>${transportSource.replaceAll('</script>', '<\\/script>')}</script>
     <div id="entity-status"></div><input id="entity-search"><div id="entity-search-status"></div>
     <button id="entity-sync"></button><button id="entity-activate"></button><button id="entity-reset"></button><div id="entity-action-result"></div>
@@ -121,4 +121,18 @@ test('Entities uses typed presentation metadata and exact safe fallback boundari
   } finally {
     await browser.close();
   }
+});
+
+test('Entities selects Czech few independently of the adjacent catalogue total', { skip: !fs.existsSync(chrome) }, async (t) => {
+  const strings = {
+    'entities.status.stream.few': 'few subscribed {count}',
+    'entities.status.catalogued.other': 'generic catalogued {count}',
+  };
+  const languages = Object.fromEntries(Object.keys(strings).map(key => [key, 'cs']));
+  const browser = await chromium.launch({ executablePath: chrome, headless: true, args: ['--no-sandbox'] });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.setContent(html({ locale: 'cs', strings, languages }), { waitUntil: 'load' });
+  await page.waitForFunction(() => document.querySelector('#entity-status').textContent.includes('few subscribed 4'));
+  assert.match(await page.locator('#entity-status').textContent(), /generic catalogued 9/);
 });

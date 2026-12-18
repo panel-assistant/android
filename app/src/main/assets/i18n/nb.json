@@ -3883,11 +3883,6 @@
       "sourceHash": "7d2a3e8e8db5f55f008dcd361b641663d406588f505f18d559eec33473ccee9b",
       "state": "machine-cross-checked"
     },
-    "dashboard.camera.watchers.many": {
-      "text": "{count} klienter",
-      "sourceHash": "e24f8a5e7a214a3d03428892622c755fed0bf51840c925fa0bc5c244ba147a25",
-      "state": "machine-cross-checked"
-    },
     "dashboard.camera.watchers.none": {
       "text": "ingen ser på",
       "sourceHash": "0423798ddfc186bd693d4beac49de719162a89bb78b51ce9abfd776da79944b6",
@@ -3896,6 +3891,11 @@
     "dashboard.camera.watchers.one": {
       "text": "{count} klient",
       "sourceHash": "f6ae85d9ce781a95153ffe8cbfbbfcc4c3bd347e96729f4a7eb1ac0b05c92c38",
+      "state": "machine-cross-checked"
+    },
+    "dashboard.camera.watchers.other": {
+      "text": "{count} klienter",
+      "sourceHash": "e24f8a5e7a214a3d03428892622c755fed0bf51840c925fa0bc5c244ba147a25",
       "state": "machine-cross-checked"
     },
     "dashboard.camera.watchers.streaming": {

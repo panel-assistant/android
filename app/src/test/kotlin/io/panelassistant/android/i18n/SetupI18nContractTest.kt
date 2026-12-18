@@ -21,7 +21,9 @@ class SetupI18nContractTest {
 
     @Test fun `Setup consumer keys exactly equal its source catalogue slice`() {
         val sourceKeys = sourceCatalogue.strings.keys.filterTo(sortedSetOf()) { it.startsWith("setup.") }
-        val browserKeys = literalSetupKeys(setupJs)
+        val pluralBindings = setupPluralBindings()
+        val browserKeys = literalSetupKeys(setupJs) - pluralBindings.map { it.first.substringBeforeLast('.') }.toSet() +
+            pluralBindings.map { it.first }
         val frameKeys = literalSetupKeys(serverSource)
         val consumed = browserKeys + frameKeys
 
@@ -49,7 +51,6 @@ class SetupI18nContractTest {
             require(arguments.size >= 2) { "i18nText call has no fallback: $arguments" }
             val keyExpression = arguments[0].trim()
             val fallbackExpression = arguments[1].trim()
-            val literalKeys = literalSetupKeys(keyExpression)
 
             when {
                 isJsString(keyExpression) -> {
@@ -64,21 +65,6 @@ class SetupI18nContractTest {
                 keyExpression == "reasonCopy[0]" && fallbackExpression == "reasonCopy[1]" -> {
                     tupleConsumerCount++
                 }
-                literalKeys.isNotEmpty() -> {
-                    require(keyExpression.contains("pluralCategory(")) {
-                        "Unrecognised dynamic Setup key expression: $keyExpression"
-                    }
-                    require(
-                        literalKeys.size == 2 &&
-                            literalKeys.any { it.endsWith(".one") } &&
-                            literalKeys.any { it.endsWith(".other") },
-                    ) { "Plural Setup key expression must expose one and other branches: $keyExpression" }
-                    require(isJsString(fallbackExpression)) {
-                        "Plural Setup call must retain one literal English fallback: $keyExpression"
-                    }
-                    val fallback = decodeJsString(fallbackExpression)
-                    literalKeys.forEach { key -> bindings += key to fallback }
-                }
                 keyExpression.contains("setup.") -> error("Unrecognised Setup i18n call: $arguments")
             }
         }
@@ -91,6 +77,7 @@ class SetupI18nContractTest {
         assertEquals("Discovery's key/fallback tuples need exactly one deliberate dynamic consumer", 1, tupleConsumerCount)
         assertTrue("The finite discovery-reason tuple table must not disappear", tupleBindings.isNotEmpty())
         bindings += tupleBindings
+        bindings += setupPluralBindings()
 
         assertEquals(
             "Every browser Setup key must retain an audited authored-English fallback",
@@ -105,6 +92,16 @@ class SetupI18nContractTest {
             )
         }
     }
+
+    private fun setupPluralBindings(): List<Pair<String, String>> =
+        jsCalls(setupJs, "HaI18n.plural").flatMap { arguments ->
+            require(arguments.size == 5) { "Setup plural call must provide a stem, count and both fallbacks: $arguments" }
+            val stem = decodeJsString(arguments[0])
+            require(stem.startsWith("setup.")) { "Setup plural stem must be owned by setup: $stem" }
+            val one = decodeJsString(arguments[2])
+            val other = decodeJsString(arguments[3])
+            listOf("$stem.one" to one, "$stem.few" to other, "$stem.many" to other, "$stem.other" to other)
+        }
 
     private fun literalSetupKeys(source: String): Set<String> =
         Regex("[\\\"'](setup(?:\\.[a-z0-9][a-z0-9_-]*)+)[\\\"']")
