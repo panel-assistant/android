@@ -276,6 +276,65 @@ class PanelAssistantFilterLoadOwnerTransportTest {
         } finally { rig.owner.close() }
     }
 
+    @Test fun `a session reset resumes its grant life on the successor session`() = runTest {
+        val dropped = Socket("dropped", answerContexts = true)
+        val successor = Socket("successor", answerContexts = true)
+        val rig = rig(dropped, successor)
+        try {
+            rig.owner.replaceDemand(DEMAND)
+            runCurrent()
+            val life = rig.loads.grantLife()!!
+            val before = rig.loads.begin("lovelace", "main", APPLIED, life)!!
+            dropped.inbound.close()
+            runCurrent()
+            assertNull("no session holds the grant", rig.loads.grantLife())
+            assertNull(rig.loads.begin("lovelace", "main", APPLIED, life))
+            advanceTimeBy(RECONNECT_MS)
+            runCurrent()
+            assertEquals(life, rig.loads.grantLife())
+            assertFalse("a receipt never outlives its session", rig.loads.capture(before.handle, SOURCE))
+            val after = rig.loads.begin("lovelace", "main", APPLIED, life)!!
+            assertEquals("successor", successor.contexts().single().getString("session"))
+            assertTrue(rig.loads.capture(after.handle, SOURCE))
+        } finally { rig.owner.close() }
+    }
+
+    @Test fun `a grant that does not return unchanged starts a new life`() = runTest {
+        // Each case: what replaces the first granted session, then a granted session again.
+        val cases = mapOf<String, (Rig) -> Unit>(
+            "another route" to { it.owner.replaceDemand(DEMAND.copy(routeEpoch = 1)) },
+            "a stop" to { it.owner.replaceDemand(null); it.owner.replaceDemand(DEMAND) },
+        )
+        for ((name, replace) in cases) {
+            val rig = rig(Socket("first"), Socket("second"))
+            try {
+                rig.owner.replaceDemand(DEMAND)
+                runCurrent()
+                val life = rig.loads.grantLife()!!
+                replace(rig)
+                advanceTimeBy(RECONNECT_MS)
+                runCurrent()
+                assertNotEquals(name, life, rig.loads.grantLife()!!)
+            } finally { rig.owner.close(); runCurrent() }
+        }
+        val first = Socket("first")
+        val ungranted = Socket("ungranted", capabilities = emptyList())
+        val rig = rig(first, ungranted, Socket("third"))
+        try {
+            rig.owner.replaceDemand(DEMAND)
+            runCurrent()
+            val life = rig.loads.grantLife()!!
+            first.inbound.close()
+            advanceTimeBy(RECONNECT_MS)
+            runCurrent()
+            assertNull(rig.loads.grantLife())
+            ungranted.inbound.close()
+            advanceTimeBy(RECONNECT_MS)
+            runCurrent()
+            assertNotEquals("a session without the capability", life, rig.loads.grantLife()!!)
+        } finally { rig.owner.close() }
+    }
+
     private data class Rig(val owner: PanelAssistantTransportOwner, val loads: PanelAssistantFilterLoadOwner)
 
     private fun TestScope.rig(vararg sockets: Socket): Rig {
@@ -340,6 +399,8 @@ class PanelAssistantFilterLoadOwnerTransportTest {
         private val CREDENTIAL = HaAuthOwner("https://ha.example", "refresh", "client", "")
         private val DEMAND = PanelAssistantTransportDemand(CREDENTIAL, PanelAssistantHelloIdentity("a".repeat(32), "1.1.0", 1))
         private val APPLIED = PanelAssistantFilterReporter.Applied()
+        /** Past the first reconnect delay; the dashboard reload tests wait the same. */
+        private const val RECONNECT_MS = 1_100L
         private val SOURCE = PanelAssistantFilterLoadOwner.SourceIdentity("pa-lovelace-source-v1", "c".repeat(64))
         private fun JSONArray.strings() = (0 until length()).map(::getString)
         private fun result(id: Long, success: Boolean, body: JSONObject) = JSONObject().put("id", id).put("type", "result")

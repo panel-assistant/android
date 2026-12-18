@@ -54,6 +54,8 @@ internal class PanelAssistantFilterLoadOwner(
     private val lifetimePrefix = UUID.randomUUID().toString()
     private var lifetimeSequence = 0L
     private var life: String? = null
+    // The life of a grant whose session ended while its demand stayed: the successor session resumes it.
+    private var resumable: String? = null
     private var current: Attempt? = null
     private var pending: Attempt? = null
     private var lost = 0L
@@ -81,7 +83,8 @@ internal class PanelAssistantFilterLoadOwner(
         require(session.length in 1..128 && scalarString(session))
         closeLocked()
         check(lifetimeSequence < MAX_SAFE)
-        life = "$lifetimePrefix-${++lifetimeSequence}"
+        life = resumable ?: "$lifetimePrefix-${++lifetimeSequence}"
+        resumable = null
         this.session = session
     }
 
@@ -89,9 +92,14 @@ internal class PanelAssistantFilterLoadOwner(
         retireGrant()
     }
 
-    /** Returns whether this call ended an admitted grant. */
-    fun retireGrant(): Boolean = synchronized(lock) {
+    /**
+     * Returns whether this call ended an admitted grant. [sessionEnded] keeps the life for the next
+     * [open], so documents captured under it are admitted again instead of needing a new navigation;
+     * every other end retires it for good.
+     */
+    fun retireGrant(sessionEnded: Boolean = false): Boolean = synchronized(lock) {
         val wasGranted = life != null
+        resumable = if (sessionEnded) life ?: resumable else null
         closeLocked()
         wasGranted
     }

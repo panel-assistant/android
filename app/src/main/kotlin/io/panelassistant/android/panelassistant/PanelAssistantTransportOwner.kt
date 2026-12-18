@@ -452,8 +452,9 @@ internal class PanelAssistantTransportOwner(
         if (generation.get() == run && !stopped) report()
     }
 
-    private fun closeFilterGrant() {
-        val wasGranted = filterLoads?.retireGrant() == true
+    /** [sessionEnded]: this demand's session ended and its successor may resume the same grant. */
+    private fun closeFilterGrant(sessionEnded: Boolean = false) {
+        val wasGranted = filterLoads?.retireGrant(sessionEnded) == true
         filterReporter?.close()
         if (wasGranted) onFilterGrantChanged()
     }
@@ -641,7 +642,7 @@ internal class PanelAssistantTransportOwner(
                                         speaking, streaming, demand, session, helloId,
                                     )
                                 } finally {
-                                    closeFilterGrant()
+                                    closeFilterGrant(sessionEnded = true)
                                     publish(run, PanelAssistantTransportStatus(PanelAssistantTransportPhase.WAITING, attempt))
                                     logs?.disconnect()
                                     wakeClips?.disconnect()
@@ -730,7 +731,7 @@ internal class PanelAssistantTransportOwner(
                 if (!answeredUnknown) filterRecovery?.pause()
                 // A known-ended session cannot authorize updates while bounded socket cleanup waits.
                 // This also covers an accepted hello whose setup failed before holdSession began.
-                closeFilterGrant()
+                closeFilterGrant(sessionEnded = true)
                 publish(run, PanelAssistantTransportStatus(PanelAssistantTransportPhase.WAITING, attempt))
                 connection?.let { open ->
                     withContext(NonCancellable) {
@@ -972,7 +973,7 @@ internal class PanelAssistantTransportOwner(
             // A report handed over without an answer may or may not have been stored; the owner sees an error.
             reportAnswers.values.forEach { it.complete(null) }
             // Retire capture authority before coroutineScope waits for a cancelled socket reader.
-            closeFilterGrant()
+            closeFilterGrant(sessionEnded = true)
             logs?.disconnect()
             bluetooth?.disconnect()
             notifying?.close()
