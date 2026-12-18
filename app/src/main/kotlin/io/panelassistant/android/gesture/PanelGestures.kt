@@ -48,17 +48,21 @@ internal object PanelGestures {
     private val DEFAULTS = mapOf(EDGE_TOP to RELOAD)
 
     /** Panel-side actions with no target. */
-    val PANEL_ACTIONS: Set<String> = setOf(
-        "back", "next_view", "previous_view", "default_dashboard", RELOAD, "search", WAKE, "screen_off",
-        "screensaver", "brightness_up", "brightness_down", "navbar", "settings", "launcher", "lock", "guide",
-        "assist", "assist_stop", "play_pause",
+    private val PANEL_ACTIONS = setOf(
+        "back", "next_view", "previous_view", "default_dashboard", RELOAD, WAKE, "screen_off",
+        "brightness_up", "brightness_down", "navbar", "settings", "launcher", "lock", "assist",
     )
+    private val ACCEPTED_ONLY = setOf("search", "screensaver", "guide", "assist_stop", "play_pause")
 
     const val DASHBOARD_PREFIX = "dashboard:"
     private const val CAMERA_PREFIX = "camera:"
     private const val SCRIPT_PREFIX = "script:"
     private const val AUTOMATION_PREFIX = "automation:"
     private val HOME_ASSISTANT_ACTIONS = setOf("area:lights_off", "area:lights_on", "event")
+
+    /** Fixed actions and target prefixes the dispatcher runs or forwards to Panel Assistant. */
+    val performedActions = PANEL_ACTIONS.toList() + HOME_ASSISTANT_ACTIONS +
+        listOf(DASHBOARD_PREFIX, SCRIPT_PREFIX, AUTOMATION_PREFIX)
 
     // Home Assistant's own shapes: a Lovelace url_path, and an object id after the domain.
     private val URL_PATH = Regex("^[a-z0-9_-]+$")
@@ -68,7 +72,7 @@ internal object PanelGestures {
 
     /** Whether [action] is one this build knows, including those it accepts and does not perform yet. */
     fun supported(action: String): Boolean = action == NONE || action == IGNORE || action in PANEL_ACTIONS ||
-        action in HOME_ASSISTANT_ACTIONS ||
+        action in ACCEPTED_ONLY || action in HOME_ASSISTANT_ACTIONS ||
         target(action, DASHBOARD_PREFIX, null)?.let(URL_PATH::matches) == true ||
         target(action, CAMERA_PREFIX, "camera.") != null ||
         target(action, SCRIPT_PREFIX, "script.") != null ||

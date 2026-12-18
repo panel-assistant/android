@@ -60,6 +60,7 @@
       haAuth: ["ha_auth", function (v) { return v || {}; }],
       haAreaUserOverride: ["ha_area_user_override", function (v) { return v === true; }],
       applyPending: ["apply_pending", function (v) { return v || {}; }],
+      gestureActions: ["gesture_actions", function (v) { return Array.isArray(v) ? v : []; }],
       applyStalled: ["apply_stalled", stalledMap],
       networkAdbManaged: ["network_adb_managed", function (v) { return v === true; }],
       networkAdbExternal: ["network_adb_external", function (v) { return v === true; }],
