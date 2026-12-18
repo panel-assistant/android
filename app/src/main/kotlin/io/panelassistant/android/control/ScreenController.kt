@@ -259,6 +259,7 @@ class ScreenController(
     private var intendedOffOrder = 0L
     @Volatile private var observedDarkGeneration = 0L
     private var rendererAsleep = false // guarded by this transition monitor
+    private var pendingExplicitVendorLevel: Int? = null // guarded by this transition monitor; carried from ensureOn(target) to applyExplicitBrightness
     @Volatile private var automaticOffGeneration = 0L
     private val admissionClosed = AtomicBoolean(false)
     private val visibleHolds = Collections.newSetFromMap(IdentityHashMap<Any, Boolean>())
@@ -532,6 +533,7 @@ class ScreenController(
         currentRoute = resolveRoute()
         val repeatsVendorOff = intendedOff && appliedOffRoute == ScreenOff.VENDOR_RPC
         intendedOffGeneration = stateGeneration.incrementAndGet()
+        pendingExplicitVendorLevel = null
         intendedOffOrder = PanelEventOrder.next()
         automaticOffGeneration = if (automatic) intendedOffGeneration else 0L
         observedDarkGeneration = 0L
@@ -858,7 +860,7 @@ class ScreenController(
      * on, and Stargate's own level (25) replaced it within 2 s. Assumes the node and the setting share a
      * scale, as on the Shelly profiles (identity transfer: setting 151 drives node 151).
      */
-    private fun settleAtAppLevel(level: Int) {
+    private fun settleAtAppLevel(level: Int, onNodeRead: (Int) -> Unit = {}) {
         stepSettingTo(level)
         var waited = 0L
         // The first step always runs (fail-open); corrections stop once the controller is closing.
@@ -867,6 +869,7 @@ class ScreenController(
             waited += VENDOR_SETTLE_POLL_MS
             if (admissionClosed.get()) return
             val node = vendor.level() ?: return
+            onNodeRead(node)
             // The newest commanded level: a slider moved during the hold is followed, never overwritten.
             val target = backlight.getCommanded().takeIf { it > 0 } ?: level
             if (node != target) stepSettingTo(target)
@@ -887,15 +890,92 @@ class ScreenController(
         backlight.setBrightness(level)
     }
 
-    private fun awaitVendorLit(expected: Boolean): Boolean {
+    private fun awaitVendorLit(expected: Boolean, onNodeRead: (Int) -> Unit = {}): Boolean {
         var waited = 0L
         while (true) {
-            val lit = vendor.lit() ?: return false
-            if (lit == expected) return true
+            val node = vendor.level() ?: return false
+            onNodeRead(node)
+            if ((node > 0) == expected) return true
             if (waited >= VENDOR_CONFIRM_MS) return false
             nap(KEYEVENT_POLL_MS)
             waited += KEYEVENT_POLL_MS
         }
+    }
+
+    private fun vendorLevelMatches(node: Int, target: Int): Boolean =
+        node > 0 && kotlin.math.abs(node - target) <= VENDOR_LEVEL_TOLERANCE
+
+    private fun awaitVendorLevelNear(target: Int, fallback: Int): Int {
+        var waited = 0L
+        var last = fallback
+        while (true) {
+            val node = vendor.level()
+            if (node != null) {
+                last = node
+                if (vendorLevelMatches(node, target)) return node
+            }
+            if (waited >= VENDOR_CONFIRM_MS || admissionClosed.get()) return last
+            nap(KEYEVENT_POLL_MS)
+            waited += KEYEVENT_POLL_MS
+        }
+    }
+
+    /**
+     * Single confirmation decision for explicit ON brightness on [ScreenOff.VENDOR_RPC] (shared by
+     * [applyExplicitBrightness] and [wake]). Keeps [lastReadable] whenever sysfs disappears after an
+     * earlier read so an unconfirmed write after a mismatch can never succeed; when the observed
+     * node does not positively match [target] within [VENDOR_LEVEL_TOLERANCE], drives
+     * [VendorScreen.relight] when [canRelight] and requires positive readback confirmation. On
+     * failure, rolls back through [Backlight.setBrightnessRaw] so sub-floor physical levels are
+     * preserved verbatim.
+     */
+    private fun confirmVendorExplicitLevel(
+        target: Int,
+        lastReadable: Int?,
+        canRelight: Boolean,
+        priorCommanded: Int?,
+        initialObserved: Int? = vendor.level(),
+    ): Boolean {
+        var observed = initialObserved ?: lastReadable ?: return true
+        if (canRelight && !vendorLevelMatches(observed, target)) {
+            observed = if (vendor.relight(target)) {
+                awaitVendorLevelNear(target, observed)
+            } else {
+                vendor.level() ?: observed
+            }
+        }
+        if (!vendorLevelMatches(observed, target)) {
+            val rollback = observed.takeIf { it > 0 } ?: priorCommanded
+            if (rollback != null && rollback != backlight.getCommanded()) {
+                backlight.setBrightnessRaw(rollback.coerceIn(1, 255))
+            }
+            Log.w(TAG, "vendor explicit brightness left backlight at $observed instead of requested $target")
+            return false
+        }
+        return true
+    }
+
+    /**
+     * Apply an explicit ON brightness [level] through [writeSetting]. On [ScreenOff.VENDOR_RPC],
+     * retains the last readable physical node across [ensureOn] and [writeSetting] and delegates to
+     * [confirmVendorExplicitLevel], so an unconfirmed or refused change fails and rolls back raw.
+     */
+    @Synchronized
+    fun applyExplicitBrightness(level: Int, writeSetting: (Int) -> Boolean): Boolean {
+        val carriedReadable = pendingExplicitVendorLevel.also { pendingExplicitVendorLevel = null }
+        if (admissionClosed.get()) return false
+        val target = level.coerceIn(1, 255)
+        if (route != ScreenOff.VENDOR_RPC) return writeSetting(target)
+        if (intendedOff) return false
+        val priorCommanded = backlight.getCommanded().takeIf { it > 0 } ?: savedLevel.takeIf { it > 0 }
+        val lastReadableBefore = vendor.level() ?: carriedReadable
+        if (!writeSetting(target)) return false
+        return confirmVendorExplicitLevel(
+            target = target,
+            lastReadable = lastReadableBefore,
+            canRelight = true,
+            priorCommanded = priorCommanded,
+        )
     }
 
     private fun automaticEpochOrNull(): AutomaticOffEpoch? =
@@ -919,10 +999,20 @@ class ScreenController(
      */
     @Synchronized
     fun ensureOn(targetLevel: Int? = null): WakeOutcome {
+        pendingExplicitVendorLevel = null
         accessibility.endDream { Log.i(TAG, it) }
-        if (!intendedOff && power.isInteractive() && observedLit() == true) return WakeOutcome.ALREADY_ON
+        val initialVendorLevel = if (!intendedOff && observationRoute() == ScreenOff.VENDOR_RPC) vendor.level() else null
+        val alreadyLit = if (observationRoute() == ScreenOff.VENDOR_RPC) {
+            initialVendorLevel != null && initialVendorLevel > 0 && power.isInteractive()
+        } else {
+            power.isInteractive() && observedLit() == true
+        }
+        if (!intendedOff && alreadyLit) {
+            if (targetLevel != null && route == ScreenOff.VENDOR_RPC) pendingExplicitVendorLevel = initialVendorLevel
+            return WakeOutcome.ALREADY_ON
+        }
         return runCatching {
-            if (wake(targetLevel)) WakeOutcome.WOKEN else WakeOutcome.ACTUATION_FAILED
+            if (wakeInternal(targetLevel, initialVendorLevel)) WakeOutcome.WOKEN else WakeOutcome.ACTUATION_FAILED
         }.getOrElse {
             Log.e(TAG, "explicit wake failed", it)
             WakeOutcome.ACTUATION_FAILED
@@ -930,7 +1020,10 @@ class ScreenController(
     }
 
     @Synchronized
-    fun wake(explicitLevel: Int? = null): Boolean {
+    fun wake(explicitLevel: Int? = null): Boolean = wakeInternal(explicitLevel, initialVendorLevel = null)
+
+    private fun wakeInternal(explicitLevel: Int?, initialVendorLevel: Int?): Boolean {
+        pendingExplicitVendorLevel = null
         // Before the pulse: a wake under the short timeout would fall asleep again moments later.
         restoreDisplacedTimeout()
         val wakingRoute = appliedOffRoute ?: route
@@ -963,7 +1056,10 @@ class ScreenController(
                 return completeWake("screen -> on (wakelock pulse; ${wakingRoute.yamlName})")
             }
             ScreenOff.VENDOR_RPC -> {
-                val targetLevel = (explicitLevel ?: savedLevel).coerceAtLeast(MIN_ON)
+                val targetLevel = explicitLevel?.coerceIn(1, 255) ?: savedLevel.coerceAtLeast(MIN_ON)
+                var lastReadable: Int? = initialVendorLevel
+                fun readNode(): Int? = vendor.level()?.also { lastReadable = it }
+                readNode()
                 val answered = vendor.set(true)
                 if (!answered && vendor.reachable()) {
                     // The vendor is still reachable and did not confirm its screen-off overlay
@@ -973,13 +1069,13 @@ class ScreenController(
                     Log.w(TAG, "vendor screen RPC refused wake while reachable; keeping OFF owner for retry")
                     return false
                 }
-                var relit = answered && awaitVendorLit(true)
+                var relit = answered && awaitVendorLit(true) { lastReadable = it }
                 // Ui.Screen.Set(on=true) is a no-op when Stargate's overlay flag is false;
                 // Ui.SetConfig writes the backlight unconditionally regardless of that flag.
                 if (answered && !relit) {
                     if (vendor.relight(targetLevel)) {
-                        relit = awaitVendorLit(true)
-                    } else if (vendor.lit() == null) {
+                        relit = awaitVendorLit(true) { lastReadable = it }
+                    } else if (readNode() == null) {
                         // Unreadable sysfs cannot prove Ui.Screen.Set(on=true) was not a no-op,
                         // and Ui.SetConfig was refused: never publish ON without confirmation.
                         Log.w(TAG, "vendor screen RPC relight refused on unreadable sysfs; refusing to report ON")
@@ -990,33 +1086,41 @@ class ScreenController(
                 // leaves the node at the 0 it wrote; either way the app's level goes back on,
                 // and stays on through a late vendor write.
                 val priorCommanded = backlight.getCommanded().takeIf { it > 0 } ?: savedLevel.takeIf { it > 0 }
-                settleAtAppLevel(targetLevel)
-                // Single postcondition for VENDOR_RPC wake: if Stargate dismissed its overlay to an
-                // older level and Android setting writes did not move sysfs to settledLevel, write
-                // it via Ui.SetConfig; if an explicit level was requested and the readable node
-                // still does not match (whether answered or lost-reply, positive or zero), restore
-                // the commanded setting to the physical node (or prior setting when node is 0) and
-                // fail the wake so neither immediate publication nor later reconciliation can
-                // report an unapplied brightness.
+                settleAtAppLevel(targetLevel) { lastReadable = it }
                 val settledLevel = backlight.getCommanded().takeIf { it > 0 } ?: targetLevel
-                if (!admissionClosed.get()) {
-                    var node = vendor.level()
-                    if (answered && node != null && kotlin.math.abs(node - settledLevel) > 2) {
+                if (explicitLevel == null && !admissionClosed.get()) {
+                    val node = readNode()
+                    if (answered && node != null && !vendorLevelMatches(node, settledLevel)) {
                         vendor.relight(settledLevel)
-                        node = vendor.level()
-                    }
-                    if (explicitLevel != null && node != null && kotlin.math.abs(node - settledLevel) > 2) {
-                        val rollback = node.takeIf { it > 0 } ?: priorCommanded
-                        if (rollback != null) backlight.setBrightness(rollback)
-                        Log.w(TAG, "vendor screen wake left backlight at $node instead of requested $settledLevel")
-                        return false
                     }
                 }
                 // Known dark, or unanswered and unknown: a vendor still enforcing its off may hold the
                 // node at zero. Keep a consuming touch that retries this wake, so a person is
                 // never left with a dark panel and no way back.
-                val finalLit = vendor.lit()
-                val woke = completeWake(if (relit) "screen -> on (vendor rpc)" else "screen -> on (brightness; the vendor screen RPC did not relight it)")
+                var finalLit = if (explicitLevel == null) readNode()?.let { it > 0 } else null
+                var confirmationRan = false
+                val woke = completeWake(
+                    message = if (relit) "screen -> on (vendor rpc)" else "screen -> on (brightness; the vendor screen RPC did not relight it)",
+                    confirmVendorLevel = if (explicitLevel != null) { completionNode ->
+                        confirmationRan = true
+                        if (completionNode != null) lastReadable = completionNode
+                        val confirmed = confirmVendorExplicitLevel(
+                            target = settledLevel,
+                            lastReadable = lastReadable,
+                            canRelight = answered && !admissionClosed.get(),
+                            priorCommanded = priorCommanded,
+                            initialObserved = completionNode,
+                        )
+                        if (confirmed && lastReadable != null) finalLit = true
+                        confirmed
+                    } else null,
+                )
+                if (!woke && explicitLevel != null && !confirmationRan) {
+                    val rollback = (readNode() ?: lastReadable)?.takeIf { it > 0 } ?: priorCommanded
+                    if (rollback != null && rollback != backlight.getCommanded()) {
+                        backlight.setBrightnessRaw(rollback.coerceIn(1, 255))
+                    }
+                }
                 if (!intendedOff && (finalLit == false || (!answered && finalLit == null)) && !admissionClosed.get() && wakeTap.canArm()) {
                     val generation = stateGeneration.get()
                     wakeTap.arm { retryVendorWake(generation) }
@@ -1254,6 +1358,7 @@ class ScreenController(
             if (vendor.lit() == false) return false
         }
         stateGeneration.incrementAndGet()
+        pendingExplicitVendorLevel = null
         intendedOffGeneration = 0L
         observedDarkGeneration = 0L
         automaticOffGeneration = 0L
@@ -1335,9 +1440,21 @@ class ScreenController(
     }
 
     /** Publish renderer wake only after the physical wake path and wakelock pulse have completed. */
-    private fun completeWake(message: String): Boolean {
+    private fun completeWake(
+        message: String,
+        confirmVendorLevel: ((Int?) -> Boolean)? = null,
+    ): Boolean {
         power.pulseWake()
-        if (!awaitInteractive(true, LOCK_CONFIRM_MS) || observedLit() == false || observedDark() == true) {
+        if (!awaitInteractive(true, LOCK_CONFIRM_MS)) {
+            Log.w(TAG, "screen wake was not confirmed")
+            return false
+        }
+        if (confirmVendorLevel != null) {
+            if (!confirmVendorLevel(vendor.level())) {
+                Log.w(TAG, "screen wake was not confirmed")
+                return false
+            }
+        } else if (observedLit() == false || observedDark() == true) {
             Log.w(TAG, "screen wake was not confirmed")
             return false
         }
@@ -1456,5 +1573,7 @@ class ScreenController(
         /** The 2.8.2 overwrite landed within 2 s of the wake; hold a margin beyond it. */
         private const val VENDOR_SETTLE_MS = 3_000L
         private const val VENDOR_SETTLE_POLL_MS = 250L
+        /** Max 0..255 <-> 1..100% Stargate Ui.SetConfig rounding delta (floor, round or ceil). */
+        private const val VENDOR_LEVEL_TOLERANCE = 2
     }
 }

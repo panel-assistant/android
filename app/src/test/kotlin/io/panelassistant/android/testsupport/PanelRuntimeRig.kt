@@ -238,6 +238,7 @@ internal abstract class PanelRuntimeRig {
         screenWakeTap: io.panelassistant.android.platform.WakeTap = FakeWakeTap(),
         screenRoot: RootShell = FakeRootShell(),
         screenDaemon: io.panelassistant.android.platform.Daemon = FakeDaemon(),
+        screenVendor: io.panelassistant.android.platform.VendorScreen = io.panelassistant.android.platform.NoVendorScreen,
         /** Boot-chime hardware; null keeps the inert controller. When given, the controller persists its
          *  setting in this rig's Config, as production does. */
         bootChimeHardware: BootChimeHardware? = null,
@@ -316,6 +317,7 @@ internal abstract class PanelRuntimeRig {
             screenOff, nap = {}, accessibility = io.panelassistant.android.control.FakeDreamAccessibility(false),
             // The service's durable store: a rig built over the same Config is the replacing process.
             displacedTimeout = io.panelassistant.android.control.ConfigDisplacedScreenTimeout(config),
+            vendor = screenVendor,
         )
         val companion = "io.homeassistant.companion.android.minimal"
         val system = SystemController(
