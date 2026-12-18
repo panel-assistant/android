@@ -1,0 +1,6 @@
+<resources>
+    <string name="dashboard_opening_home">正在開啟 Home Assistant</string>
+    <string name="dashboard_connecting_home">正在連線至 Home Assistant</string>
+    <string name="dashboard_connection_advice">請確認 Home Assistant 正在執行，且此面板已連線至網路。面板會持續重試。</string>
+    <string name="dashboard_powered_by">由 Panel Assistant 用 ❤️ 提供支援</string>
+</resources>

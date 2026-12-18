@@ -1,0 +1,6 @@
+<resources>
+    <string name="dashboard_opening_home">Åbner Home Assistant</string>
+    <string name="dashboard_connecting_home">Forbinder til Home Assistant</string>
+    <string name="dashboard_connection_advice">Tjek, at Home Assistant kører, og at dette panel er på netværket. Panelet bliver ved med at prøve.</string>
+    <string name="dashboard_powered_by">Drevet med ❤️ af Panel Assistant</string>
+</resources>
