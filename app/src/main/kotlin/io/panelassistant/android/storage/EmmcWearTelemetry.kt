@@ -145,6 +145,8 @@ internal data class EmmcWearSnapshot(
 }
 
 private val MMC_USER_DEVICE = Regex("""^mmcblk[0-9]{1,4}$""")
+private val DM_DEVICE = Regex("""^dm-[0-9]{1,6}$""")
+private val MMC_BASE_FROM_DEV = Regex("""^(mmcblk[0-9]{1,4})(?:p[0-9]{1,4})?$""")
 private val DATA_BLOCK_DEVICE = Regex("""^(dm-[0-9]{1,6}|mmcblk[0-9]{1,4}p[0-9]{1,4})$""")
 private val HEX_TOKEN = Regex("""^(?:0[xX])?([0-9a-fA-F]{1,8})$""")
 private val SAFE_TOKEN = Regex("""^[A-Za-z0-9._-]{1,32}$""")
@@ -153,6 +155,8 @@ private val WHITESPACE = Regex("""\s+""")
 private const val MAX_SCALAR_BYTES = 64
 private const val MAX_STAT_BYTES = 256
 private const val MAX_MOUNTS_BYTES = 65_536
+private const val MAX_DM_SLAVE_DEPTH = 4
+private const val MAX_DIRECTORY_ENTRIES = 256
 
 /** Parse an ASCII hex byte with optional `0x`/`0X` prefix (Linux 4.4 bare hex vs 4.19/6.1 `0x`). */
 internal fun parseHexByte(raw: String?): Int? {
@@ -350,7 +354,10 @@ internal class EmmcWearCollector(
                 val merged = mergeReadings(primary = helper, fallback = direct)
                 when {
                     !merged.hasWearTelemetry() -> merged to EmmcWearSource.NONE
-                    helper.hasTelemetryBeyond(direct) || !direct.hasWearTelemetry() -> merged to EmmcWearSource.HELPER
+                    helper.hasTelemetryBeyond(direct) ||
+                        !direct.hasWearTelemetry() ||
+                        (helper.mmcDevice != null && direct.mmcDevice != null && helper.mmcDevice != direct.mmcDevice) ->
+                        merged to EmmcWearSource.HELPER
                     else -> merged to EmmcWearSource.DIRECT
                 }
             } else if (direct.hasWearTelemetry()) {
@@ -403,27 +410,37 @@ internal class EmmcWearCollector(
         snapshot
     }
 
-    private fun mergeReadings(primary: EmmcRawReading, fallback: EmmcRawReading): EmmcRawReading =
-        EmmcRawReading(
-            mmcDevice = primary.mmcDevice ?: fallback.mmcDevice,
-            name = primary.name ?: fallback.name,
-            manfid = primary.manfid ?: fallback.manfid,
-            lifeTimeTypeA = primary.lifeTimeTypeA ?: fallback.lifeTimeTypeA,
-            lifeTimeTypeB = primary.lifeTimeTypeB ?: fallback.lifeTimeTypeB,
-            preEolInfo = primary.preEolInfo ?: fallback.preEolInfo,
+    private fun mergeReadings(primary: EmmcRawReading, fallback: EmmcRawReading): EmmcRawReading {
+        val mmcFallback = if (
+            primary.mmcDevice != null &&
+            fallback.mmcDevice != null &&
+            primary.mmcDevice != fallback.mmcDevice
+        ) {
+            null
+        } else {
+            fallback
+        }
+        return EmmcRawReading(
+            mmcDevice = primary.mmcDevice ?: mmcFallback?.mmcDevice,
+            name = primary.name ?: mmcFallback?.name,
+            manfid = primary.manfid ?: mmcFallback?.manfid,
+            lifeTimeTypeA = primary.lifeTimeTypeA ?: mmcFallback?.lifeTimeTypeA,
+            lifeTimeTypeB = primary.lifeTimeTypeB ?: mmcFallback?.lifeTimeTypeB,
+            preEolInfo = primary.preEolInfo ?: mmcFallback?.preEolInfo,
             dataBlockDevice = primary.dataBlockDevice ?: fallback.dataBlockDevice,
             dataFilesystem = primary.dataFilesystem ?: fallback.dataFilesystem,
             dataDirsync = primary.dataDirsync ?: fallback.dataDirsync,
             ext4LifetimeWriteKbytes = primary.ext4LifetimeWriteKbytes ?: fallback.ext4LifetimeWriteKbytes,
             ext4SessionWriteKbytes = primary.ext4SessionWriteKbytes ?: fallback.ext4SessionWriteKbytes,
-            mmcWrittenSectors = primary.mmcWrittenSectors ?: fallback.mmcWrittenSectors,
+            mmcWrittenSectors = primary.mmcWrittenSectors ?: mmcFallback?.mmcWrittenSectors,
         )
+    }
 
     private fun readDirect(): EmmcRawReading {
-        val mmc = readDirectMmc()
         val mount = readBoundedText(procMounts, MAX_MOUNTS_BYTES)?.let {
             parseProcMountsDataEntry(it, resolveSymlink)
         }
+        val mmc = readDirectMmc(resolveDataBackingMmc(mount?.blockDevice))
         var ext4LifeKb: Long? = null
         var ext4SessKb: Long? = null
         if (mount != null && mount.filesystem == "ext4" && mount.blockDevice != null) {
@@ -449,15 +466,95 @@ internal class EmmcWearCollector(
         )
     }
 
-    private fun readDirectMmc(): EmmcRawReading? {
+    private fun resolveDataBackingMmc(dataBlockDevice: String?): String? {
+        if (dataBlockDevice.isNullOrEmpty()) return null
+        MMC_BASE_FROM_DEV.matchEntire(dataBlockDevice)?.let { return it.groupValues[1] }
+        if (!DM_DEVICE.matches(dataBlockDevice)) return null
+
+        val visited = HashSet<String>(MAX_DM_SLAVE_DEPTH)
+        var current: String = dataBlockDevice
+        repeat(MAX_DM_SLAVE_DEPTH) {
+            if (!visited.add(current)) return null
+            val slavesDir = sysBlockRoot.resolve(current).resolve("slaves")
+            val entries = try {
+                if (!Files.isDirectory(slavesDir)) return null
+                Files.newDirectoryStream(slavesDir).use { stream ->
+                    val names = ArrayList<String>()
+                    for (entry in stream) {
+                        if (names.size >= MAX_DIRECTORY_ENTRIES) return null
+                        names.add(entry.fileName.toString())
+                    }
+                    names
+                }
+            } catch (_: IOException) {
+                return null
+            } catch (_: DirectoryIteratorException) {
+                return null
+            } catch (_: SecurityException) {
+                return null
+            }
+
+            var foundMmc: String? = null
+            var nextDm: String? = null
+            var dmAmbiguous = false
+            for (name in entries) {
+                val mmc = MMC_BASE_FROM_DEV.matchEntire(name)?.groupValues?.get(1)
+                if (mmc != null) {
+                    if (foundMmc == null) foundMmc = mmc
+                    else if (foundMmc != mmc) return null
+                } else if (DM_DEVICE.matches(name)) {
+                    if (nextDm == null) nextDm = name
+                    else if (nextDm != name) dmAmbiguous = true
+                }
+            }
+            if (foundMmc != null) {
+                return if (nextDm != null) null else foundMmc
+            }
+            if (nextDm == null || dmAmbiguous) return null
+            current = nextDm
+        }
+        return null
+    }
+
+    private fun probeDirectMmc(dev: String): EmmcRawReading? {
+        val devDir = sysBlockRoot.resolve(dev).resolve("device")
+        val name = readBoundedText(devDir.resolve("name"), MAX_SCALAR_BYTES)
+            ?.trim()?.takeIf { SAFE_TOKEN.matches(it) }
+        val manfid = readBoundedText(devDir.resolve("manfid"), MAX_SCALAR_BYTES)
+            ?.trim()?.takeIf { HEX_TOKEN.matches(it) }
+        val lifeTime = parseLifeTime(readBoundedText(devDir.resolve("life_time"), MAX_SCALAR_BYTES))
+        val preEol = parsePreEolInfo(readBoundedText(devDir.resolve("pre_eol_info"), MAX_SCALAR_BYTES))
+        val wrSec = parseMmcStatWrittenSectors(
+            readBoundedText(sysBlockRoot.resolve(dev).resolve("stat"), MAX_STAT_BYTES),
+        )
+        if (name == null && manfid == null && lifeTime == null && preEol == null && wrSec == null) return null
+        return EmmcRawReading(
+            mmcDevice = dev,
+            name = name,
+            manfid = manfid,
+            lifeTimeTypeA = lifeTime?.first,
+            lifeTimeTypeB = lifeTime?.second,
+            preEolInfo = preEol,
+            mmcWrittenSectors = wrSec,
+        )
+    }
+
+    private fun readDirectMmc(preferredMmc: String?): EmmcRawReading? {
+        if (preferredMmc != null) {
+            return probeDirectMmc(preferredMmc)
+        }
         val candidates = try {
             if (!Files.isDirectory(sysBlockRoot)) return null
             Files.newDirectoryStream(sysBlockRoot).use { stream ->
-                stream.asSequence()
-                    .map { it.fileName.toString() }
-                    .filter { MMC_USER_DEVICE.matches(it) }
-                    .sorted()
-                    .toList()
+                val found = ArrayList<String>()
+                var count = 0
+                for (entry in stream) {
+                    if (++count > MAX_DIRECTORY_ENTRIES) break
+                    val name = entry.fileName.toString()
+                    if (MMC_USER_DEVICE.matches(name)) found.add(name)
+                }
+                found.sort()
+                found
             }
         } catch (_: IOException) {
             return null
@@ -466,29 +563,17 @@ internal class EmmcWearCollector(
         } catch (_: SecurityException) {
             return null
         }
+        var best: EmmcRawReading? = null
+        var bestRank = 0
         for (dev in candidates) {
-            val devDir = sysBlockRoot.resolve(dev).resolve("device")
-            val name = readBoundedText(devDir.resolve("name"), MAX_SCALAR_BYTES)
-                ?.trim()?.takeIf { SAFE_TOKEN.matches(it) }
-            val manfid = readBoundedText(devDir.resolve("manfid"), MAX_SCALAR_BYTES)
-                ?.trim()?.takeIf { HEX_TOKEN.matches(it) }
-            val lifeTime = parseLifeTime(readBoundedText(devDir.resolve("life_time"), MAX_SCALAR_BYTES))
-            val preEol = parsePreEolInfo(readBoundedText(devDir.resolve("pre_eol_info"), MAX_SCALAR_BYTES))
-            val wrSec = parseMmcStatWrittenSectors(
-                readBoundedText(sysBlockRoot.resolve(dev).resolve("stat"), MAX_STAT_BYTES),
-            )
-            if (name == null && manfid == null && lifeTime == null && preEol == null && wrSec == null) continue
-            return EmmcRawReading(
-                mmcDevice = dev,
-                name = name,
-                manfid = manfid,
-                lifeTimeTypeA = lifeTime?.first,
-                lifeTimeTypeB = lifeTime?.second,
-                preEolInfo = preEol,
-                mmcWrittenSectors = wrSec,
-            )
+            val cand = probeDirectMmc(dev) ?: continue
+            val rank = if (cand.lifeTimeTypeA != null || cand.lifeTimeTypeB != null) 2 else 1
+            if (rank > bestRank) {
+                best = cand
+                bestRank = rank
+            }
         }
-        return null
+        return best
     }
 
     private fun readBoundedText(path: Path, maxBytes: Int): String? = try {

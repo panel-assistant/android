@@ -31,6 +31,7 @@
 #define STAT_BYTES 256u
 #define MOUNTS_BYTES 65536u
 #define DIRECTORY_ENTRIES 256u
+#define DM_SLAVE_MAX_DEPTH 4u
 
 static int whitespace(unsigned char c) { return c == ' ' || (c >= '\t' && c <= '\r'); }
 static char state(int n) { return n < 0 ? '?' : (char)('0' + n); }
@@ -186,18 +187,41 @@ static int is_mmc_user_dev(const char *name) {
     return digits >= 1u && digits <= 4u;
 }
 
+static int is_dm_dev(const char *name) {
+    if (!name || strncmp(name, "dm-", 3) != 0) return 0;
+    const char *p = name + 3;
+    size_t digits = 0;
+    while (*p) {
+        if (*p < '0' || *p > '9') return 0;
+        digits++;
+        p++;
+    }
+    return digits >= 1u && digits <= 6u;
+}
+
+static int extract_mmc_base(const char *name, char out[16]) {
+    if (!name || strncmp(name, "mmcblk", 6) != 0) return 0;
+    const char *p = name + 6;
+    size_t digits = 0;
+    while (*p >= '0' && *p <= '9') { digits++; p++; }
+    if (digits < 1u || digits > 4u) return 0;
+    if (*p != '\0') {
+        if (*p != 'p') return 0;
+        p++;
+        size_t pdigits = 0;
+        while (*p >= '0' && *p <= '9') { pdigits++; p++; }
+        if (pdigits < 1u || pdigits > 4u || *p != '\0') return 0;
+    }
+    size_t base_len = 6u + digits;
+    if (base_len >= 16u) return 0;
+    memcpy(out, name, base_len);
+    out[base_len] = '\0';
+    return 1;
+}
+
 static int is_data_block_dev(const char *name) {
     if (!name || !*name) return 0;
-    if (strncmp(name, "dm-", 3) == 0) {
-        const char *p = name + 3;
-        size_t digits = 0;
-        while (*p) {
-            if (*p < '0' || *p > '9') return 0;
-            digits++;
-            p++;
-        }
-        return digits >= 1u && digits <= 6u;
-    }
+    if (is_dm_dev(name)) return 1;
     if (strncmp(name, "mmcblk", 6) == 0) {
         const char *p = name + 6;
         size_t d1 = 0, d2 = 0;
@@ -358,87 +382,173 @@ static void resolve_data_mount(char data_dev[32], char fstype[20], int *dirsync_
     free(buf);
 }
 
-void cmd_emmcstat(conn_ctx *ctx, const char *args) {
-    if (*args != '\0') { reply(ctx->fd, "ERR\n"); return; }
+typedef struct {
+    char dev[16];
+    char name[36];
+    char manfid[20];
+    char life_time[24];
+    char pre_eol[16];
+    char wr_sec[24];
+} mmc_candidate;
 
-    char mmc_dev[16] = "";
-    char mmc_name[36] = "";
-    char manfid[20] = "";
-    char life_time[24] = "";
-    char pre_eol[16] = "";
-    char mmc_wr_sec[24] = "";
+static void resolve_data_mmc(const char *data_dev, char out[16]) {
+    out[0] = '\0';
+    if (!data_dev || !*data_dev) return;
+    if (extract_mmc_base(data_dev, out)) return;
+    if (!is_dm_dev(data_dev)) return;
 
-    int bfd = open(SYSFS_READ_BLOCK_ROOT, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NONBLOCK);
-    if (bfd >= 0) {
-        DIR *dir = fdopendir(bfd);
-        if (!dir) {
-            close(bfd);
-        } else {
-            unsigned entries = 0;
-            for (;;) {
-                errno = 0;
-                struct dirent *entry = readdir(dir);
-                if (!entry) break;
-                if (++entries > DIRECTORY_ENTRIES) break;
-                if (!is_mmc_user_dev(entry->d_name)) continue;
-                if (mmc_dev[0] != '\0' && strcmp(entry->d_name, mmc_dev) >= 0) continue;
+    char visited[DM_SLAVE_MAX_DEPTH][16];
+    size_t visited_count = 0;
+    char cur[16];
+    if (snprintf(cur, sizeof cur, "%s", data_dev) >= (int)sizeof cur) return;
 
-                char cand_name[36] = "";
-                char cand_manfid[20] = "";
-                char cand_life[24] = "";
-                char cand_eol[16] = "";
-                char cand_wr[24] = "";
+    for (unsigned depth = 0; depth < DM_SLAVE_MAX_DEPTH; depth++) {
+        snprintf(visited[visited_count++], sizeof visited[0], "%s", cur);
+        char slaves_path[sizeof SYSFS_READ_BLOCK_ROOT + 40];
+        int sn = snprintf(slaves_path, sizeof slaves_path, "%s/%s/slaves", SYSFS_READ_BLOCK_ROOT, cur);
+        if (sn <= 0 || (size_t)sn >= sizeof slaves_path) return;
+        int sfd = open(slaves_path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NONBLOCK);
+        if (sfd < 0) return;
+        DIR *dir = fdopendir(sfd);
+        if (!dir) { close(sfd); return; }
 
-                char dev_dir_path[sizeof SYSFS_READ_BLOCK_ROOT + 64];
-                int n = snprintf(dev_dir_path, sizeof dev_dir_path, "%s/%s/device",
-                                 SYSFS_READ_BLOCK_ROOT, entry->d_name);
-                if (n > 0 && (size_t)n < sizeof dev_dir_path) {
-                    int dfd = open(dev_dir_path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NONBLOCK);
-                    if (dfd >= 0) {
-                        char tmp[SCALAR_BYTES + 1u];
-                        if (read_trimmed_file(dfd, "name", tmp, sizeof tmp, SCALAR_BYTES) == 0 &&
-                            is_safe_token(tmp, 32u))
-                            snprintf(cand_name, sizeof cand_name, "%s", tmp);
-                        if (read_trimmed_file(dfd, "manfid", tmp, sizeof tmp, SCALAR_BYTES) == 0 &&
-                            is_hex_token(tmp, 8u))
-                            snprintf(cand_manfid, sizeof cand_manfid, "%s", tmp);
-                        if (read_trimmed_file(dfd, "life_time", tmp, sizeof tmp, SCALAR_BYTES) == 0)
-                            (void)format_life_time(tmp, cand_life, sizeof cand_life);
-                        if (read_trimmed_file(dfd, "pre_eol_info", tmp, sizeof tmp, SCALAR_BYTES) == 0 &&
-                            is_hex_token(tmp, 2u))
-                            snprintf(cand_eol, sizeof cand_eol, "%s", tmp);
-                        close(dfd);
-                    }
-                }
-
-                char stat_path[sizeof SYSFS_READ_BLOCK_ROOT + 64];
-                char stat_buf[STAT_BYTES + 1u];
-                uint64_t wr_sec = 0;
-                int sn = snprintf(stat_path, sizeof stat_path, "%s/%s/stat",
-                                  SYSFS_READ_BLOCK_ROOT, entry->d_name);
-                if (sn > 0 && (size_t)sn < sizeof stat_path &&
-                    read_trimmed_file(AT_FDCWD, stat_path, stat_buf, sizeof stat_buf, STAT_BYTES) == 0 &&
-                    parse_stat_written_sectors(stat_buf, &wr_sec) == 0)
-                    snprintf(cand_wr, sizeof cand_wr, "%" PRIu64, wr_sec);
-
-                if (!cand_name[0] && !cand_manfid[0] && !cand_life[0] && !cand_eol[0] && !cand_wr[0])
-                    continue;
-
-                snprintf(mmc_dev, sizeof mmc_dev, "%s", entry->d_name);
-                snprintf(mmc_name, sizeof mmc_name, "%s", cand_name);
-                snprintf(manfid, sizeof manfid, "%s", cand_manfid);
-                snprintf(life_time, sizeof life_time, "%s", cand_life);
-                snprintf(pre_eol, sizeof pre_eol, "%s", cand_eol);
-                snprintf(mmc_wr_sec, sizeof mmc_wr_sec, "%s", cand_wr);
+        char found_mmc[16] = "";
+        char next_dm[16] = "";
+        int ambiguous = 0;
+        int dm_ambiguous = 0;
+        int scan_failed = 0;
+        unsigned entries = 0;
+        for (;;) {
+            errno = 0;
+            struct dirent *entry = readdir(dir);
+            if (!entry) { if (errno) scan_failed = 1; break; }
+            if (++entries > DIRECTORY_ENTRIES) { scan_failed = 1; break; }
+            if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) continue;
+            char mmc[16];
+            if (extract_mmc_base(entry->d_name, mmc)) {
+                if (!found_mmc[0]) snprintf(found_mmc, sizeof found_mmc, "%s", mmc);
+                else if (strcmp(found_mmc, mmc) != 0) ambiguous = 1;
+            } else if (is_dm_dev(entry->d_name)) {
+                if (!next_dm[0]) snprintf(next_dm, sizeof next_dm, "%s", entry->d_name);
+                else if (strcmp(next_dm, entry->d_name) != 0) dm_ambiguous = 1;
             }
-            closedir(dir);
+        }
+        closedir(dir);
+
+        if (scan_failed || ambiguous) return;
+        if (found_mmc[0]) {
+            if (next_dm[0]) return;
+            snprintf(out, 16u, "%s", found_mmc);
+            return;
+        }
+        if (!next_dm[0] || dm_ambiguous) return;
+        for (size_t i = 0; i < visited_count; i++) {
+            if (strcmp(visited[i], next_dm) == 0) return;
+        }
+        snprintf(cur, sizeof cur, "%s", next_dm);
+    }
+}
+
+static int probe_mmc_device(const char *dev, mmc_candidate *out) {
+    memset(out, 0, sizeof *out);
+
+    char cand_name[36] = "";
+    char cand_manfid[20] = "";
+    char cand_life[24] = "";
+    char cand_eol[16] = "";
+    char cand_wr[24] = "";
+
+    char dev_dir_path[sizeof SYSFS_READ_BLOCK_ROOT + 64];
+    int n = snprintf(dev_dir_path, sizeof dev_dir_path, "%s/%s/device",
+                     SYSFS_READ_BLOCK_ROOT, dev);
+    if (n > 0 && (size_t)n < sizeof dev_dir_path) {
+        int dfd = open(dev_dir_path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NONBLOCK);
+        if (dfd >= 0) {
+            char tmp[SCALAR_BYTES + 1u];
+            if (read_trimmed_file(dfd, "name", tmp, sizeof tmp, SCALAR_BYTES) == 0 &&
+                is_safe_token(tmp, 32u))
+                snprintf(cand_name, sizeof cand_name, "%s", tmp);
+            if (read_trimmed_file(dfd, "manfid", tmp, sizeof tmp, SCALAR_BYTES) == 0 &&
+                is_hex_token(tmp, 8u))
+                snprintf(cand_manfid, sizeof cand_manfid, "%s", tmp);
+            if (read_trimmed_file(dfd, "life_time", tmp, sizeof tmp, SCALAR_BYTES) == 0)
+                (void)format_life_time(tmp, cand_life, sizeof cand_life);
+            if (read_trimmed_file(dfd, "pre_eol_info", tmp, sizeof tmp, SCALAR_BYTES) == 0 &&
+                is_hex_token(tmp, 2u))
+                snprintf(cand_eol, sizeof cand_eol, "%s", tmp);
+            close(dfd);
         }
     }
+
+    char stat_path[sizeof SYSFS_READ_BLOCK_ROOT + 64];
+    char stat_buf[STAT_BYTES + 1u];
+    uint64_t wr_sec = 0;
+    int sn = snprintf(stat_path, sizeof stat_path, "%s/%s/stat",
+                      SYSFS_READ_BLOCK_ROOT, dev);
+    if (sn > 0 && (size_t)sn < sizeof stat_path &&
+        read_trimmed_file(AT_FDCWD, stat_path, stat_buf, sizeof stat_buf, STAT_BYTES) == 0 &&
+        parse_stat_written_sectors(stat_buf, &wr_sec) == 0)
+        snprintf(cand_wr, sizeof cand_wr, "%" PRIu64, wr_sec);
+
+    if (!cand_name[0] && !cand_manfid[0] && !cand_life[0] && !cand_eol[0] && !cand_wr[0])
+        return 0;
+
+    snprintf(out->dev, sizeof out->dev, "%s", dev);
+    snprintf(out->name, sizeof out->name, "%s", cand_name);
+    snprintf(out->manfid, sizeof out->manfid, "%s", cand_manfid);
+    snprintf(out->life_time, sizeof out->life_time, "%s", cand_life);
+    snprintf(out->pre_eol, sizeof out->pre_eol, "%s", cand_eol);
+    snprintf(out->wr_sec, sizeof out->wr_sec, "%s", cand_wr);
+    return 1;
+}
+
+void cmd_emmcstat(conn_ctx *ctx, const char *args) {
+    if (*args != '\0') { reply(ctx->fd, "ERR\n"); return; }
 
     char data_dev[32] = "";
     char fstype[20] = "";
     int dirsync = -1;
     resolve_data_mount(data_dev, fstype, &dirsync);
+
+    char preferred_mmc[16] = "";
+    resolve_data_mmc(data_dev, preferred_mmc);
+
+    mmc_candidate best;
+    memset(&best, 0, sizeof best);
+    int have_best = 0;
+
+    if (preferred_mmc[0] != '\0') {
+        have_best = probe_mmc_device(preferred_mmc, &best);
+    } else {
+        int bfd = open(SYSFS_READ_BLOCK_ROOT, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NONBLOCK);
+        if (bfd >= 0) {
+            DIR *dir = fdopendir(bfd);
+            if (!dir) {
+                close(bfd);
+            } else {
+                int best_rank = 0;
+                unsigned entries = 0;
+                for (;;) {
+                    errno = 0;
+                    struct dirent *entry = readdir(dir);
+                    if (!entry) break;
+                    if (++entries > DIRECTORY_ENTRIES) break;
+                    if (!is_mmc_user_dev(entry->d_name)) continue;
+
+                    mmc_candidate cand;
+                    if (!probe_mmc_device(entry->d_name, &cand)) continue;
+                    int cand_rank = cand.life_time[0] ? 2 : 1;
+                    if (!have_best || cand_rank > best_rank ||
+                        (cand_rank == best_rank && strcmp(cand.dev, best.dev) < 0)) {
+                        best = cand;
+                        best_rank = cand_rank;
+                        have_best = 1;
+                    }
+                }
+                closedir(dir);
+            }
+        }
+    }
 
     char ext4_life_kb[24] = "";
     char ext4_sess_kb[24] = "";
@@ -464,16 +574,16 @@ void cmd_emmcstat(conn_ctx *ctx, const char *args) {
     char response[384];
     snprintf(response, sizeof response,
              "EMMCSTAT mmc=%s name=%s manfid=%s life_time=%s pre_eol=%s data_dev=%s fstype=%s dirsync=%c ext4_life_kb=%s ext4_sess_kb=%s mmc_wr_sec=%s\n",
-             mmc_dev[0] ? mmc_dev : "?",
-             mmc_name[0] ? mmc_name : "?",
-             manfid[0] ? manfid : "?",
-             life_time[0] ? life_time : "?",
-             pre_eol[0] ? pre_eol : "?",
+             best.dev[0] ? best.dev : "?",
+             best.name[0] ? best.name : "?",
+             best.manfid[0] ? best.manfid : "?",
+             best.life_time[0] ? best.life_time : "?",
+             best.pre_eol[0] ? best.pre_eol : "?",
              data_dev[0] ? data_dev : "?",
              fstype[0] ? fstype : "?",
              state(dirsync),
              ext4_life_kb[0] ? ext4_life_kb : "?",
              ext4_sess_kb[0] ? ext4_sess_kb : "?",
-             mmc_wr_sec[0] ? mmc_wr_sec : "?");
+             best.wr_sec[0] ? best.wr_sec : "?");
     reply(ctx->fd, response);
 }

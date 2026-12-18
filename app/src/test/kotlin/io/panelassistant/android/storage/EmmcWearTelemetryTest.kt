@@ -509,6 +509,127 @@ class EmmcWearTelemetryTest {
         }
     }
 
+    @Test fun sdCardAtLowerMmcIndexDoesNotHideEmmcBackingDataOrExposingLifeTime() {
+        val root = scratchDirectory("emmc-sd-vs-emmc")
+        try {
+            val block = root.resolve("sys/block")
+            val ext4 = root.resolve("sys/fs/ext4")
+            val mounts = root.resolve("proc/mounts")
+
+            // SD card at mmcblk0 (no life_time), eMMC at mmcblk1 (has life_time).
+            block.resolve("mmcblk0/device/name").writeText("SD32G\n")
+            block.resolve("mmcblk0/device/manfid").writeText("0x000003\n")
+            block.resolve("mmcblk0/stat").writeText("1 2 3 4 5 6 11111 8 0 9 10\n")
+
+            block.resolve("mmcblk1/device/name").writeText("CJNB4R\n")
+            block.resolve("mmcblk1/device/manfid").writeText("0x000015\n")
+            block.resolve("mmcblk1/device/life_time").writeText("0x01 0x02\n")
+            block.resolve("mmcblk1/device/pre_eol_info").writeText("0x01\n")
+            block.resolve("mmcblk1/stat").writeText("1 2 3 4 5 6 987654 8 0 9 10\n")
+
+            // Case 1: direct /data partition on mmcblk1p20 selects mmcblk1 over SD card mmcblk0.
+            mounts.writeText("/dev/block/mmcblk1p20 /data f2fs rw,noatime 0 0\n")
+            val directPartition = EmmcWearCollector(
+                sysBlockRoot = block,
+                sysExt4Root = ext4,
+                procMounts = mounts,
+                helperReader = { error("direct complete read must not call helper") },
+                nowMs = { 10_000L },
+            ).snapshot()
+            assertEquals(EmmcWearSource.DIRECT, directPartition.source)
+            assertEquals("mmcblk1", directPartition.mmcDevice)
+            assertEquals("CJNB4R", directPartition.name)
+            assertEquals(1, directPartition.lifeTimeTypeA)
+            assertEquals(2, directPartition.lifeTimeTypeB)
+            assertEquals(987_654L, directPartition.mmcWrittenSectors)
+
+            // Case 2: stacked dm-42 -> dm-10 -> mmcblk1p20 selects mmcblk1 even when mmcblk0 has life_time
+            // and mmcblk1 has no life_time.
+            Files.createDirectories(block.resolve("dm-42/slaves"))
+            Files.createDirectories(block.resolve("dm-10/slaves"))
+            Files.createSymbolicLink(block.resolve("dm-42/slaves/dm-10"), block.resolve("dm-10"))
+            Files.createSymbolicLink(block.resolve("dm-10/slaves/mmcblk1p20"), block.resolve("mmcblk1"))
+            block.resolve("mmcblk0/device/life_time").writeText("0x04 0x05\n")
+            Files.delete(block.resolve("mmcblk1/device/life_time"))
+            mounts.writeText("/dev/block/dm-42 /data ext4 rw,noatime,dirsync 0 0\n")
+            ext4.resolve("dm-42/lifetime_write_kbytes").writeText("4000\n")
+            ext4.resolve("dm-42/session_write_kbytes").writeText("500\n")
+
+            val dmBacked = EmmcWearCollector(
+                sysBlockRoot = block,
+                sysExt4Root = ext4,
+                procMounts = mounts,
+                helperReader = { null },
+                nowMs = { 20_000L },
+            ).snapshot()
+            assertEquals("mmcblk1", dmBacked.mmcDevice)
+            assertEquals("CJNB4R", dmBacked.name)
+            assertNull(dmBacked.lifeTimeTypeA)
+            assertEquals(987_654L, dmBacked.mmcWrittenSectors)
+
+            // Case 3: cyclic dm slaves fail soft to life_time preference without looping.
+            Files.delete(block.resolve("mmcblk0/device/life_time"))
+            block.resolve("mmcblk1/device/life_time").writeText("0x01 0x02\n")
+            Files.delete(block.resolve("dm-10/slaves/mmcblk1p20"))
+            Files.createSymbolicLink(block.resolve("dm-10/slaves/dm-42"), block.resolve("dm-42"))
+            val lifeTimeFallback = EmmcWearCollector(
+                sysBlockRoot = block,
+                sysExt4Root = ext4,
+                procMounts = mounts,
+                helperReader = { error("direct complete read must not call helper") },
+                nowMs = { 30_000L },
+            ).snapshot()
+            assertEquals(EmmcWearSource.DIRECT, lifeTimeFallback.source)
+            assertEquals("mmcblk1", lifeTimeFallback.mmcDevice)
+            assertEquals("CJNB4R", lifeTimeFallback.name)
+            assertEquals(1, lifeTimeFallback.lifeTimeTypeA)
+
+            // Case 4: known /data backing device (mmcblk2p1) unreadable directly must not substitute SD card mmcblk0;
+            // delegates cleanly to helper.
+            mounts.writeText("/dev/block/mmcblk2p1 /data f2fs rw,noatime 0 0\n")
+            val helperCalls = AtomicInteger()
+            val helperBacked = EmmcWearCollector(
+                sysBlockRoot = block,
+                sysExt4Root = ext4,
+                procMounts = mounts,
+                helperReader = {
+                    helperCalls.incrementAndGet()
+                    "EMMCSTAT mmc=mmcblk2 name=EMMC2 manfid=0x000015 life_time=0x02,0x02 pre_eol=0x01 " +
+                        "data_dev=mmcblk2p1 fstype=f2fs dirsync=0 ext4_life_kb=? ext4_sess_kb=? mmc_wr_sec=44444"
+                },
+                nowMs = { 40_000L },
+            ).snapshot()
+            assertEquals(1, helperCalls.get())
+            assertEquals(EmmcWearSource.HELPER, helperBacked.source)
+            assertEquals("mmcblk2", helperBacked.mmcDevice)
+            assertEquals("EMMC2", helperBacked.name)
+            assertEquals(44_444L, helperBacked.mmcWrittenSectors)
+
+            // Case 5: if direct read saw SD card mmcblk0 (no life_time, no dm slaves) and helper returns eMMC mmcblk1
+            // with missing name/stat, merge must not copy SD card fields onto mmcblk1.
+            Files.delete(block.resolve("mmcblk1/device/life_time"))
+            mounts.writeText("/dev/block/dm-42 /data ext4 rw,noatime 0 0\n")
+            val mergedNoCrossContam = EmmcWearCollector(
+                sysBlockRoot = block,
+                sysExt4Root = ext4,
+                procMounts = mounts,
+                helperReader = {
+                    "EMMCSTAT mmc=mmcblk1 name=? manfid=0x000015 life_time=0x03,0x03 pre_eol=0x01 " +
+                        "data_dev=? fstype=? dirsync=? ext4_life_kb=? ext4_sess_kb=? mmc_wr_sec=?"
+                },
+                nowMs = { 50_000L },
+            ).snapshot()
+            assertEquals(EmmcWearSource.HELPER, mergedNoCrossContam.source)
+            assertEquals("mmcblk1", mergedNoCrossContam.mmcDevice)
+            assertNull("must not leak SD card mmcblk0 name onto mmcblk1", mergedNoCrossContam.name)
+            assertNull("must not leak SD card mmcblk0 sectors onto mmcblk1", mergedNoCrossContam.mmcWrittenSectors)
+            assertEquals("dm-42", mergedNoCrossContam.dataBlockDevice)
+            assertEquals(4_000L, mergedNoCrossContam.ext4LifetimeWriteKbytes)
+        } finally {
+            root.toFile().deleteRecursively()
+        }
+    }
+
     @Test fun storageUsageJsonConformsToClosedOpenApiSchemaForBothSupportedAndUnsupportedEmmc() {
         // Source-text reason: openapi.json is the published API schema contract.
         val openApi = JSONObject(TestSources.asset("openapi.json").readText())
