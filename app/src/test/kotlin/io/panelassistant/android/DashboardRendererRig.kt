@@ -204,7 +204,7 @@ internal class DashboardRendererRig(
 }
 
 /** A WebView that records what the renderer asks of it. */
-internal class RecordingWebView(
+internal open class RecordingWebView(
     private val pageUrl: String?,
     /** Answer each script at once, as a live page's JavaScript thread does, so work queued behind it runs. */
     private val answerScripts: Boolean = false,

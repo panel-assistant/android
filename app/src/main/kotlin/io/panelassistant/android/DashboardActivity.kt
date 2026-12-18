@@ -1982,8 +1982,8 @@ class DashboardActivity private constructor(
         val panelHost = panelSignInHost(localIpv4())
         lateinit var signIn: PanelHaSignInClient
         signIn = PanelHaSignInClient(haUrl, activityConfig.httpPort, object : PanelHaSignInClient.Host {
-            override fun isCurrent(view: WebView) = rendererCurrent(generation, view)
-            override fun retryLater(view: WebView, delayMs: Long) {
+            override fun isCurrent(view: DashboardSurface) = rendererCurrent(generation, view)
+            override fun retryLater(view: DashboardSurface, delayMs: Long) {
                 main.postDelayed({
                     if (rendererCurrent(generation, view) && !destroyed) view.loadUrl(signIn.startUrl())
                 }, delayMs)
@@ -1993,7 +1993,7 @@ class DashboardActivity private constructor(
                 getString(R.string.ha_sign_in_page_failed_detail),
                 AdmissionOutcome.SIGN_IN_PAGE_UNREACHABLE,
             )
-            override fun onSignedIn(view: WebView) {
+            override fun onSignedIn(view: DashboardSurface) {
                 // The sign-in covered the setup wizard; if a question is still open, the dashboard's
                 // setup-question screen takes the panel straight back to it rather than waiting for a tap.
                 SetupWizardResume.arm()
@@ -2007,7 +2007,11 @@ class DashboardActivity private constructor(
                 }, 750L)
             }
         }, panelHost)
-        val view = SystemDashboardSurface(this).apply {
+        // A build with a bundled engine signs in on it too: the panel's own WebView may be too old for the page.
+        val view: DashboardSurface = DashboardEngine.bundled?.createSurface(this, signIn.surfaceEvents())?.also {
+            signIn.reportFrom(it)
+            it.view.setBackgroundColor(BG_DARK)
+        } ?: SystemDashboardSurface(this).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.allowContentAccess = false
@@ -2020,7 +2024,7 @@ class DashboardActivity private constructor(
         web = view
         val content = FrameLayout(this).apply {
             setBackgroundColor(BG_DARK)
-            addView(view, FrameLayout.LayoutParams(
+            addView(view.view, FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT,
             ))
