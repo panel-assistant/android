@@ -411,10 +411,11 @@ internal class EmmcWearCollector(
     }
 
     private fun mergeReadings(primary: EmmcRawReading, fallback: EmmcRawReading): EmmcRawReading {
+        val authoritativeMmc = primary.mmcDevice ?: resolveDataBackingMmc(primary.dataBlockDevice)
         val mmcFallback = if (
-            primary.mmcDevice != null &&
+            authoritativeMmc != null &&
             fallback.mmcDevice != null &&
-            primary.mmcDevice != fallback.mmcDevice
+            authoritativeMmc != fallback.mmcDevice
         ) {
             null
         } else {

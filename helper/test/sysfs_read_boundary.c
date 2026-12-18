@@ -430,6 +430,13 @@ static void emmcstat_device_selection(void) {
         "EMMCSTAT mmc=mmcblk1 name=CJNB4R manfid=0x000015 life_time=0x01,0x02 pre_eol=0x01 data_dev=? fstype=? dirsync=? ext4_life_kb=? ext4_sess_kb=? mmc_wr_sec=987654\n",
         "EMMCSTAT prefers mmcblk with life_time when /proc/mounts is absent");
 
+    // 5b. Out-of-range JEDEC life_time (0x0c > 0x0b) on mmcblk0 is rejected so valid mmcblk1 still wins.
+    text(SYSFS_READ_BLOCK_ROOT "/mmcblk0/device/life_time", "0x0c 0x01\n");
+    expect_emmc("EMMCSTAT",
+        "EMMCSTAT mmc=mmcblk1 name=CJNB4R manfid=0x000015 life_time=0x01,0x02 pre_eol=0x01 data_dev=? fstype=? dirsync=? ext4_life_kb=? ext4_sess_kb=? mmc_wr_sec=987654\n",
+        "EMMCSTAT rejects out-of-range life_time above 0x0b so it cannot outrank valid eMMC");
+    CHECK(unlink(SYSFS_READ_BLOCK_ROOT "/mmcblk0/device/life_time") == 0, "remove invalid mmcblk0 life_time fixture");
+
     // 6. Ambiguous dm slaves across two physical mmcblk devices fail soft to life_time preference.
     CHECK(unlink(SYSFS_READ_BLOCK_ROOT "/dm-10/slaves/dm-42") == 0, "remove cyclic dm slave");
     CHECK(symlink("../../mmcblk0", SYSFS_READ_BLOCK_ROOT "/dm-10/slaves/mmcblk0p1") == 0, "add mmcblk0 slave");

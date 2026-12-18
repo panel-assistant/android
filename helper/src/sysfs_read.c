@@ -258,6 +258,20 @@ static int is_hex_token(const char *s, size_t max_digits) {
     return digits >= 1u && digits <= max_digits;
 }
 
+static int is_hex_byte_max(const char *s, unsigned max_val) {
+    if (!is_hex_token(s, 2u)) return 0;
+    if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) s += 2;
+    unsigned val = 0;
+    while (*s) {
+        unsigned char c = (unsigned char)*s++;
+        unsigned d = (c >= '0' && c <= '9') ? (unsigned)(c - '0')
+                   : (c >= 'a' && c <= 'f') ? (unsigned)(c - 'a' + 10)
+                   : (unsigned)(c - 'A' + 10);
+        val = (val << 4) | d;
+    }
+    return val <= max_val;
+}
+
 static int format_life_time(const char *raw, char *out, size_t cap) {
     const char *p = raw;
     char a[16], b[16];
@@ -274,7 +288,7 @@ static int format_life_time(const char *raw, char *out, size_t cap) {
     }
     b[blen] = '\0';
     while (*p && whitespace((unsigned char)*p)) p++;
-    if (*p != '\0' || !is_hex_token(a, 2u) || !is_hex_token(b, 2u)) return -1;
+    if (*p != '\0' || !is_hex_byte_max(a, 0x0bu) || !is_hex_byte_max(b, 0x0bu)) return -1;
     int n = snprintf(out, cap, "%s,%s", a, b);
     return (n > 0 && (size_t)n < cap) ? 0 : -1;
 }

@@ -630,6 +630,90 @@ class EmmcWearTelemetryTest {
         }
     }
 
+    @Test fun helperKnownDataPartitionWithMissingMmcDropsDirectSdCardAndPreservesExt4() {
+        val root = scratchDirectory("emmc-asymmetric-partition")
+        try {
+            val block = root.resolve("sys/block")
+            val ext4 = root.resolve("sys/fs/ext4")
+            val mounts = root.resolve("proc/mounts")
+
+            // Direct read cannot resolve /dev/block/by-name/userdata (SELinux denied) and sees SD card mmcblk0.
+            block.resolve("mmcblk0/device/name").writeText("SD32G\n")
+            block.resolve("mmcblk0/device/manfid").writeText("0x000003\n")
+            block.resolve("mmcblk0/stat").writeText("1 2 3 4 5 6 11111 8 0 9 10\n")
+            mounts.writeText("/dev/block/by-name/userdata /data f2fs rw,noatime 0 0\n")
+
+            // Case 1 (f2fs): helper resolves data_dev=mmcblk2p1 with mmc=? -> SD mmcblk0 must be dropped,
+            // leaving UNSUPPORTED/NONE instead of reporting SD card sectors as supported eMMC wear.
+            val f2fsSnap = EmmcWearCollector(
+                sysBlockRoot = block,
+                sysExt4Root = ext4,
+                procMounts = mounts,
+                resolveSymlink = { null },
+                helperReader = {
+                    "EMMCSTAT mmc=? name=? manfid=? life_time=? pre_eol=? " +
+                        "data_dev=mmcblk2p1 fstype=f2fs dirsync=0 ext4_life_kb=? ext4_sess_kb=? mmc_wr_sec=?"
+                },
+                nowMs = { 10_000L },
+            ).snapshot()
+            assertEquals(EmmcWearStatus.UNSUPPORTED, f2fsSnap.status)
+            assertEquals(EmmcWearSource.NONE, f2fsSnap.source)
+            assertNull("must not fall back to SD card mmcblk0", f2fsSnap.mmcDevice)
+            assertNull("must not leak SD card name", f2fsSnap.name)
+            assertNull("must not leak SD card written sectors", f2fsSnap.mmcWrittenSectors)
+            assertEquals("mmcblk2p1", f2fsSnap.dataBlockDevice)
+            assertEquals("f2fs", f2fsSnap.dataFilesystem)
+
+            // Case 2 (ext4): helper resolves data_dev=mmcblk2p1 and ext4 counters with mmc=? -> SD mmcblk0 is
+            // dropped while ext4 lifetime/session counters and mount flags are preserved.
+            mounts.writeText("/dev/block/by-name/userdata /data ext4 rw,noatime,dirsync 0 0\n")
+            val ext4Snap = EmmcWearCollector(
+                sysBlockRoot = block,
+                sysExt4Root = ext4,
+                procMounts = mounts,
+                resolveSymlink = { null },
+                helperReader = {
+                    "EMMCSTAT mmc=? name=? manfid=? life_time=? pre_eol=? " +
+                        "data_dev=mmcblk2p1 fstype=ext4 dirsync=1 ext4_life_kb=4194304 ext4_sess_kb=100000 mmc_wr_sec=?"
+                },
+                nowMs = { 20_000L },
+            ).snapshot()
+            assertEquals(EmmcWearStatus.SUPPORTED, ext4Snap.status)
+            assertEquals(EmmcWearSource.HELPER, ext4Snap.source)
+            assertNull("must not fall back to SD card mmcblk0", ext4Snap.mmcDevice)
+            assertNull("must not leak SD card written sectors", ext4Snap.mmcWrittenSectors)
+            assertEquals("mmcblk2p1", ext4Snap.dataBlockDevice)
+            assertEquals("ext4", ext4Snap.dataFilesystem)
+            assertEquals(true, ext4Snap.dataDirsync)
+            assertEquals(4_194_304L, ext4Snap.ext4LifetimeWriteKbytes)
+            assertEquals(100_000L, ext4Snap.ext4SessionWriteKbytes)
+
+            // Case 3 (direct ext4 preserved): direct read ext4 via dm-42 + SD mmcblk0, helper resolves
+            // data_dev=mmcblk2p1 with mmc=? and ext4=? -> SD mmcblk0 is dropped while direct ext4 survives.
+            mounts.writeText("/dev/block/dm-42 /data ext4 rw,noatime,dirsync 0 0\n")
+            ext4.resolve("dm-42/lifetime_write_kbytes").writeText("8192\n")
+            ext4.resolve("dm-42/session_write_kbytes").writeText("512\n")
+            val directExt4Preserved = EmmcWearCollector(
+                sysBlockRoot = block,
+                sysExt4Root = ext4,
+                procMounts = mounts,
+                helperReader = {
+                    "EMMCSTAT mmc=? name=? manfid=? life_time=? pre_eol=? " +
+                        "data_dev=mmcblk2p1 fstype=ext4 dirsync=1 ext4_life_kb=? ext4_sess_kb=? mmc_wr_sec=?"
+                },
+                nowMs = { 30_000L },
+            ).snapshot()
+            assertEquals(EmmcWearStatus.SUPPORTED, directExt4Preserved.status)
+            assertNull("must not leak SD card mmcblk0", directExt4Preserved.mmcDevice)
+            assertNull("must not leak SD card sectors", directExt4Preserved.mmcWrittenSectors)
+            assertEquals("mmcblk2p1", directExt4Preserved.dataBlockDevice)
+            assertEquals(8_192L, directExt4Preserved.ext4LifetimeWriteKbytes)
+            assertEquals(512L, directExt4Preserved.ext4SessionWriteKbytes)
+        } finally {
+            root.toFile().deleteRecursively()
+        }
+    }
+
     @Test fun storageUsageJsonConformsToClosedOpenApiSchemaForBothSupportedAndUnsupportedEmmc() {
         // Source-text reason: openapi.json is the published API schema contract.
         val openApi = JSONObject(TestSources.asset("openapi.json").readText())
