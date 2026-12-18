@@ -1,5 +1,6 @@
 package io.panelassistant.android.control
 
+import io.panelassistant.android.LiveSettingRequestOutcome
 import io.panelassistant.android.testsupport.scratchDirectory
 
 import io.panelassistant.android.platform.RootShell
@@ -12,13 +13,35 @@ import org.junit.Test
 
 class KioskPolicyRecoveryTest {
     @Test fun failedEnableAttemptsCleanupWithoutAcknowledgingLocalEnforcement() {
-        val events = mutableListOf<String>()
+        val directory = scratchDirectory("kiosk-policy-test").toFile()
+        try {
+            val root = RecordingRoot(result = { false })
+            val marker = DurableRecoveryMarker(directory.resolve("immersive.pending"))
+            val recovery = KioskPolicyRecovery(
+                root, DurableRecoveryMarker(directory.resolve("status.pending")), marker,
+                DurableRecoveryMarker(directory.resolve("migration.complete")),
+            )
+            assertEquals(LiveSettingRequestOutcome.KIOSK_POLICY, recovery.enable())
+            assertEquals(listOf(KioskPolicyRecovery.IMMERSIVE_ON, KioskPolicyRecovery.IMMERSIVE_OFF), root.commands)
+            assertTrue(marker.isArmed())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
 
-        assertFalse(acquireKioskPolicy(
-            enable = { events += "enable"; false },
-            cleanup = { events += "cleanup"; false },
-        ))
-        assertEquals(listOf("enable", "cleanup"), events)
+    @Test fun recoveryFileFailureRefusesTheLockBeforeChangingAndroid() {
+        val file = Files.createTempFile("kiosk", ".file").toFile()
+        try {
+            val root = RecordingRoot(result = { true })
+            val recovery = KioskPolicyRecovery(
+                root, DurableRecoveryMarker(file.resolve("status")), DurableRecoveryMarker(file.resolve("immersive")),
+                DurableRecoveryMarker(file.resolve("migration")),
+            )
+            assertEquals(LiveSettingRequestOutcome.KIOSK_MARKER, recovery.enable())
+            assertTrue(root.commands.isEmpty())
+        } finally {
+            file.delete()
+        }
     }
 
     @Test fun enableArmsImmersiveBeforeMutationAndDisableClearsOnlyAfterPositiveRecovery() {
@@ -37,9 +60,10 @@ class KioskPolicyRecoveryTest {
                 DurableRecoveryMarker(statusFile),
                 DurableRecoveryMarker(immersiveFile),
                 DurableRecoveryMarker(directory.resolve("migration.complete")),
+                persistentPolicyEligible = false, // ZX-SMT156 installation hint, live direct root available
             )
 
-            assertTrue(recovery.enable())
+            assertEquals(null, recovery.enable())
             assertFalse(statusFile.exists())
             assertTrue(immersiveFile.isFile)
             assertTrue(recovery.disable())
@@ -155,7 +179,7 @@ class KioskPolicyRecoveryTest {
             val statusFile = directory.resolve("status.pending")
             val immersiveFile = directory.resolve("immersive.pending")
             val migrationFile = directory.resolve("migration.complete")
-            val root = RecordingRoot(result = { false })
+            val root = RecordingRoot(availableResult = { false }, result = { false })
             val recovery = KioskPolicyRecovery(
                 root,
                 DurableRecoveryMarker(statusFile),
@@ -164,8 +188,10 @@ class KioskPolicyRecoveryTest {
                 persistentPolicyEligible = false,
             )
 
+            assertTrue(recovery.shouldDiscardLegacyLock())
             assertTrue(recovery.recover(legacyMayBeActive = true))
-            assertFalse(recovery.enable())
+            assertFalse(recovery.shouldDiscardLegacyLock())
+            assertEquals(LiveSettingRequestOutcome.KIOSK_ROOT, recovery.enable())
             assertTrue(migrationFile.isFile)
             assertFalse(statusFile.exists())
             assertFalse(immersiveFile.exists())
@@ -215,7 +241,7 @@ class KioskPolicyRecoveryTest {
             )
 
             assertTrue(recovery.recover(legacyMayBeActive = true))
-            assertFalse(recovery.enable())
+            assertEquals(LiveSettingRequestOutcome.KIOSK_ROOT, recovery.enable())
             assertFalse(migrationFile.exists())
             assertFalse(statusFile.exists())
             assertFalse(immersiveFile.exists())

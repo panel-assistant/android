@@ -440,8 +440,8 @@ internal class ServiceSystemControls(
         if (!liveSettingAuthority().discard("kiosk_lock")) {
             Log.w(TAG, "could not discard stale kiosk live-setting journal")
         }
-        if (config().kioskLock && !kiosk.isPersistentPolicyEligible()) {
-            Log.w(TAG, "kiosk lock is unavailable on this profile; clearing stale desired state")
+        if (config().kioskLock && kiosk.shouldDiscardLegacyLock()) {
+            Log.w(TAG, "clearing a legacy kiosk lock without platform ownership")
             if (!config().commitKioskLock(false)) {
                 Log.w(TAG, "could not durably clear unsupported kiosk setting")
             }

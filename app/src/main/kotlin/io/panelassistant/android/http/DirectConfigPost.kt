@@ -306,6 +306,7 @@ internal class DirectConfigPost(
         val liveApplied = ArrayList<String>()
         val livePending = ArrayList<String>()
         val liveRejected = ArrayList<String>()
+        var lockFailure: String? = null
         var ambientSourceValidationStale = false
         var autoSleepPrerequisiteStale = false
         var directAdmissionStale = false
@@ -482,6 +483,7 @@ internal class DirectConfigPost(
                             !io.panelassistant.android.control.liveOwnerDoor(config, key, value) -> null
                             else -> applySetting(key, value)
                         }
+                        if (key == "kiosk_lock") lockFailure = outcome?.reason
                         if (outcome == null) {
                             liveRejected += key
                             return@dispatchDirectConfigLiveSettings
@@ -607,7 +609,9 @@ internal class DirectConfigPost(
                 liveApplied,
                 livePending,
                 liveRejected,
-                failureMessage,
+                lockFailure?.let { reason ->
+                    if (nothingSaved && liveRejected.size == 1) reason else "$failureMessage $reason"
+                } ?: failureMessage,
                 HttpStatusCode.InternalServerError,
             )
             return

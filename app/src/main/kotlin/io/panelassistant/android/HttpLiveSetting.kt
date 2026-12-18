@@ -65,7 +65,7 @@ internal fun requestKioskSetting(
         // Queued behind a running command: it runs in order, and an unlock is already stored.
         application?.initial == LiveSettingApplyResult.DEFERRED && application.hasLateCompletion ->
             LiveSettingRequestOutcome.DEFERRED
-        on -> LiveSettingRequestOutcome.REJECTED
+        on -> application?.refusal ?: LiveSettingRequestOutcome.REJECTED
         else -> {
             runCatching(unlock)
             if (config.kioskLock) LiveSettingRequestOutcome.REJECTED else LiveSettingRequestOutcome.APPLIED

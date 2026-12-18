@@ -13,6 +13,11 @@ import io.panelassistant.android.LiveSettingRequestOutcome
 import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.ConfigBundle
 import io.panelassistant.android.config.SettingsRegistry
+import io.panelassistant.android.control.KioskRefused
+import io.ktor.client.request.accept
+import io.ktor.client.request.forms.submitForm
+import io.ktor.http.ContentType
+import io.ktor.http.Parameters
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
@@ -26,6 +31,30 @@ import kotlin.test.assertTrue
 
 /** Complete HTTP import, production kiosk admission and durable Config readback. */
 internal class ConfigImportCapabilitiesTest : io.panelassistant.android.testsupport.PanelRuntimeRig() {
+    @Test fun configureReportsTheLockRefusalWithoutSavingIt() = withRealConfigFixture { config, fixture ->
+        val runtime = rig(sharedConfig = config, kioskApply = { throw KioskRefused(LiveSettingRequestOutcome.KIOSK_ROOT) })
+        try {
+            field(fixture.server, "applySetting", { key: String, value: String ->
+                check(key == "kiosk_lock")
+                requestKioskSetting(config, { runtime.commands }, value) { false }
+            })
+            capabilities(fixture, Capabilities(appCanSu = false, networkAdb = true))
+            testApplication {
+                application { fixture.mount(this) }
+                val response = client.submitForm("/api/v1/config", Parameters.build {
+                    append("kiosk_lock", "true")
+                }) { accept(ContentType.Application.Json) }
+                val receipt = JSONObject(response.bodyAsText())
+                assertEquals(HttpStatusCode.InternalServerError, response.status)
+                assertEquals(listOf("kiosk_lock"), strings(receipt, "rejected"))
+                assertTrue(receipt.getString("message").contains("direct root"), receipt.getString("message"))
+                assertFalse(config.kioskLock)
+            }
+        } finally {
+            runtime.close()
+        }
+    }
+
     @Test fun aLaterRefusalKeepsEarlierPendingWorkOutOfTheAppliedReceipt() = withRealConfigFixture { config, fixture ->
         capabilities(fixture, Capabilities(appCanSu = true, networkAdb = true))
         val called = mutableListOf<String>()
@@ -259,7 +288,7 @@ internal class ConfigImportCapabilitiesTest : io.panelassistant.android.testsupp
             withRealConfigFixture { config, fixture ->
                 config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Before")
                 assertTrue(config.commitKioskLock(false))
-                val available = eligible && directSu
+                val available = directSu
                 var actuated = false
                 val coordinator = kioskSetting(
                     canEnable = { available }, actuate = { actuated = true; true }, persist = config::commitKioskLock,

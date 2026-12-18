@@ -85,6 +85,7 @@ internal enum class LiveSettingApplyResult {
  * outlived the bounded response wait. */
 internal class LiveSettingApplication(
     val initial: LiveSettingApplyResult,
+    val refusal: LiveSettingRequestOutcome? = null,
     private val lateCompletion: (((LiveSettingApplyResult) -> Unit) -> Unit)? = null,
 ) {
     val hasLateCompletion: Boolean get() = lateCompletion != null
@@ -98,11 +99,15 @@ internal class LiveSettingApplication(
 }
 
 /** Request-level disposition after the desired value has (or has not) entered durable ownership. */
-internal enum class LiveSettingRequestOutcome {
+internal enum class LiveSettingRequestOutcome(val reason: String? = null) {
     APPLIED,
     DEFERRED,
     FAILED_PENDING,
-    REJECTED;
+    REJECTED,
+    KIOSK_STOPPING("Panel Assistant is restarting. Try locking the dashboard again in a moment."),
+    KIOSK_ROOT("Locking the dashboard requires direct root access. Check Root (su) under Capabilities."),
+    KIOSK_MARKER("Panel Assistant could not save the recovery file needed to unlock Android safely."),
+    KIOSK_POLICY("Android did not accept the immersive mode command for the dashboard lock.");
 
     val legacyAcknowledged: Boolean get() = this == APPLIED || this == DEFERRED
     val pending: Boolean get() = this == DEFERRED || this == FAILED_PENDING

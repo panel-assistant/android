@@ -16,6 +16,7 @@ import io.panelassistant.android.control.BuiltinDashboard
 import io.panelassistant.android.control.ControlApplyOutcome
 import io.panelassistant.android.control.CpuController
 import io.panelassistant.android.control.DeviceCredentialRebootRefusalException
+import io.panelassistant.android.control.KioskRefused
 import io.panelassistant.android.control.LedCommandPolicy
 import io.panelassistant.android.control.NavbarController
 import io.panelassistant.android.control.NavbarModeApplyOutcome
@@ -1021,6 +1022,7 @@ internal class PanelCommandDispatcher(
         if (key !in APPLY_SETTING_KEYS) return LiveSettingApplication.immediate(LiveSettingApplyResult.FAILED)
         if (!lifecycle.isOpen()) return LiveSettingApplication.immediate(LiveSettingApplyResult.DEFERRED)
         var started = false
+        var refusal: LiveSettingRequestOutcome? = null
         // Written on the dispatcher thread by the handler below, read by this caller and by the late
         // completion observer, so it must be published across both.
         val unavailable = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -1046,6 +1048,7 @@ internal class PanelCommandDispatcher(
                 cost.outcome(FeatureCostOutcome.FAILURE)
                 throw e
             } catch (e: Exception) {
+                if (e is KioskRefused) refusal = e.outcome
                 cost.outcome(FeatureCostOutcome.FAILURE)
                 throw e
             } finally {
@@ -1065,6 +1068,9 @@ internal class PanelCommandDispatcher(
             FeatureCostOperation.COMMAND_DISPATCH,
             queue.pendingCount(),
         )
+        if (result.execution == CommandQueue.Execution.FAILED && refusal != null) {
+            return LiveSettingApplication(LiveSettingApplyResult.FAILED, refusal)
+        }
         return liveSettingApplication(result, unavailable::get)
     }
 
@@ -1445,7 +1451,7 @@ internal fun applyAcknowledgedKioskSetting(
     reconcile: () -> Unit,
 ): Boolean {
     if (on) {
-        if (!runCatching { actuate(true) }.getOrDefault(false)) return false
+        if (!actuate(true)) return false
         if (!runCatching { persist(true) }.getOrDefault(false)) {
             // Actuation owns a durable recovery marker. Roll back local enforcement and retry
             // uncertain platform cleanup without ever acknowledging an ON that config did not commit.

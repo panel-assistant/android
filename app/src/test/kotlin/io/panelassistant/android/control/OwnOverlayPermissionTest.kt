@@ -134,12 +134,13 @@ class OwnOverlayPermissionTest {
             TestContext(),
             allocate(SystemController::class.java),
             allocate(Config::class.java),
-            persistentPolicyEligible = true,
+            persistentPolicyEligible = false, // ZX-SMT156 with live direct root
             root = root,
             overlayHeld = { false },
         )
         try {
             assertTrue(kiosk.apply(true))
+            assertFalse(kiosk.shouldDiscardLegacyLock())
         } finally {
             kiosk.apply(false)
         }
