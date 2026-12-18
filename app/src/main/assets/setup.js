@@ -281,7 +281,7 @@
       var s = slug(v) || "panel";
       preview.textContent = "";
       preview.appendChild(document.createTextNode(i18nText("setup.identity.preview_intro",
-        "Home Assistant will name everything on this panel from it:")));
+        "Example entity IDs using this panel ID:")));
       ["sensor." + s + "_temperature", "light." + s + "_screen", "button." + s + "_restart"]
         .forEach(function (entityId) {
           preview.appendChild(el("br"));
@@ -291,9 +291,7 @@
     }
     paint(id);
     var body = card(i18nText("setup.identity.title", "Name this panel"),
-      // Matches the real journey (the dots above): name, what the screen shows, the sign-in and the
-      // dashboard. No count: a Companion-app renderer skips steps.
-      i18nText("setup.identity.lead", "A name, your Home Assistant server and sign-in, and the dashboard to show — and you’re done. You can stop and come back; nothing is lost."), [
+      i18nText("setup.identity.lead", "Choose a name for this panel. Use Save and continue before leaving this page. Unsaved changes may be lost."), [
       el("fieldset", { id: "wiz-fs", style: "border:0;padding:0;margin:0" }, [
         field("panel_id", i18nText("setup.identity.panel_id.label", "Panel ID"),
           i18nText("setup.identity.panel_id.help", "Pick something you’ll recognise in a long list — where it is, usually. Lowercase letters, digits and underscores."),
@@ -305,7 +303,7 @@
             oninputExtra: function (e) { paint(e.target.value); },
           }),
         preview,
-        el("p", { class: "wiz-consequence", text: i18nText("setup.identity.panel_id.consequence", "You can change this later, but it renames every one of those entities, so anything already pointing at them (automations, dashboards, scripts) would need updating too. Most people set it once, here.") }),
+        el("p", { class: "wiz-consequence", text: i18nText("setup.identity.panel_id.consequence", "You can change the panel ID later. Check the actual entity IDs in Home Assistant before using them in automations, dashboards or scripts.") }),
         field("friendly_name", i18nText("setup.identity.friendly_name.label", "Friendly name"), i18nText("setup.identity.friendly_name.help", "Just the label in Home Assistant. Safe to change any time."),
           { value: typed.friendly_name !== undefined ? typed.friendly_name : (journey.panel && journey.panel.name || "") }),
         primary(i18nText("setup.action.save_continue", "Save and continue"), saveIdentity),

@@ -10569,13 +10569,13 @@
    "state": "machine-cross-checked"
   },
   "setup.identity.lead": {
-   "text": "Nazwa, twój serwer Home Assistant i logowanie, a potem pulpit do wyświetlania — i gotowe. Możesz przerwać i wrócić później; nic nie przepadnie.",
-   "sourceHash": "acc139244fe4230509a2b21f2ad451c65787d637f60920f7d98f76afe9c14c2d",
+   "text": "Wybierz nazwę tego panelu. Zanim opuścisz tę stronę, wybierz „Zapisz i kontynuuj”. Niezapisane zmiany mogą zostać utracone.",
+   "sourceHash": "a2f754de64b7359d28499e9119a97fc33674c33c27448ea06b21a85fb69e4049",
    "state": "machine-cross-checked"
   },
   "setup.identity.panel_id.consequence": {
-   "text": "Możesz to później zmienić, ale zmieni to nazwy wszystkich tych encji, więc wszystko, co już się do nich odwołuje (automatyzacje, pulpity, skrypty), też trzeba będzie zaktualizować. Większość osób ustawia to raz, właśnie tutaj.",
-   "sourceHash": "11391c9e4db33e3d19c5a78512029ed387422d250909887f45dc4564c19d14a4",
+   "text": "ID panelu możesz zmienić później. Sprawdź rzeczywiste ID encji w Home Assistant, zanim użyjesz ich w automatyzacjach, na pulpitach lub w skryptach.",
+   "sourceHash": "a3850be0670432fb689f423a1efcd1c5b9d3af0d77487bda71d88259f0e792f8",
    "state": "machine-cross-checked"
   },
   "setup.identity.panel_id.help": {
@@ -10589,8 +10589,8 @@
    "state": "machine-cross-checked"
   },
   "setup.identity.preview_intro": {
-   "text": "Home Assistant na tej podstawie nazwie wszystko na tym panelu:",
-   "sourceHash": "e7f49c706a6165932f89dfca00f5e5860835e3ac7a7152aba9652ba9a08be786",
+   "text": "Przykładowe ID encji z tym ID panelu:",
+   "sourceHash": "c97fb733929ced6fc32356c6be92cefb901308c6f267e4f3226b52a304748c55",
    "state": "machine-cross-checked"
   },
   "setup.identity.title": {
@@ -11299,8 +11299,8 @@
    "state": "machine-cross-checked"
   },
   "install.apk.security_future_auth": {
-   "text": "Dostęp do panelu jest obecnie możliwy tylko w sieci LAN; dostęp z uwierzytelnianiem planujemy w późniejszej wersji.",
-   "sourceHash": "56e615ce71344c71a91105c99eb7f66925d8af8316ec1938f60eba17238be309",
+   "text": "Bezpośredni dostęp do interfejsu WWW panelu przez sieć LAN nie wymaga logowania. Dostęp przez Home Assistant korzysta z Twojej bieżącej sesji Home Assistant.",
+   "sourceHash": "cedd7af866e68e00127d10096e9689ca190473b8c77b56be6c5da6ca1f9cf88a",
    "state": "machine-cross-checked"
   },
   "install.apk.security_title": {
@@ -11309,8 +11309,8 @@
    "state": "machine-cross-checked"
   },
   "install.apk.security_warning": {
-   "text": "To instaluje z uprawnieniami root dowolny wybrany przez ciebie plik APK przez nieuwierzytelniony interfejs WWW panelu w sieci LAN. Instaluj tylko pliki APK, którym ufasz.",
-   "sourceHash": "80705f000b7eea37fd3ac7d2a71bd56b067ab318ecef4b6eeff8af9f6b8bfdb3",
+   "text": "Ta funkcja może instalować pliki APK z uprawnieniami root. Instaluj tylko pliki APK, którym ufasz.",
+   "sourceHash": "9ffe36ac1ef1c8b6a174df635f9a12bc014f951017172057d990da9f9ab04165",
    "state": "machine-cross-checked"
   },
   "install.apk.title": {
@@ -12334,8 +12334,8 @@
    "state": "machine-cross-checked"
   },
   "install.tame.hand_back.failed": {
-   "text": "Ekran główny nie został przywrócony. Nie wprowadzono żadnych zmian.",
-   "sourceHash": "6c9f87a31f1499cbf6a865211a7ee725207affa224f4257af92b067cbeab8118",
+   "text": "Nie udało się potwierdzić przywrócenia ekranu głównego. Niektóre zmiany mogły zostać wprowadzone.",
+   "sourceHash": "e4f7c0ae62fd608afbba9209fcf1ffefd011d4673926f96775e01cdcee85e150",
    "state": "machine-cross-checked"
   },
   "install.tame.hand_back.scope": {
@@ -12349,8 +12349,8 @@
    "state": "machine-cross-checked"
   },
   "install.tame.hand_back.warning": {
-   "text": "Należy to wykonać przed usunięciem aplikacji „Panel Assistant”. W przeciwnym razie panel nie będzie posiadał ekranu głównego.",
-   "sourceHash": "8b16c4d51ccdd47fca4d075d3bd39208e6edb450a07bec2cd4c90dbfea65b867",
+   "text": "Przywróć ekran główny przed usunięciem Panel Assistant. W przeciwnym razie panel może pozostać bez ekranu głównego.",
+   "sourceHash": "1dff886343307a9f2f7b5b651e1331165d477e448833a08a961012e2067a367e",
    "state": "machine-cross-checked"
   },
   "configure.auto_sleep.fixed_delay": {

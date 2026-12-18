@@ -102,8 +102,6 @@ private val CLASS_C_SOURCE_HOLDS = mapOf(
     "entities.scan.still_running" to "51b0e7bee9d55f665313c9c424bfa6f481d09d04cba3f63c144a1990111a0d1f",
     "entities.table.review.note" to "96035cee159d53cfff753798302c0d73e6ff3552be2aca08d4003359264efbbe",
     "install.apk.dynamic.start_failed" to "dc0f7e1538e7e57b8ca4f6f0955123148d7d27999fb76ffbfd197f6d2f10c1f0",
-    "install.apk.security_future_auth" to "56e615ce71344c71a91105c99eb7f66925d8af8316ec1938f60eba17238be309",
-    "install.apk.security_warning" to "80705f000b7eea37fd3ac7d2a71bd56b067ab318ecef4b6eeff8af9f6b8bfdb3",
     "install.audit.description" to "1f0badfb07dade0f2e55b2e777f6b2f670f8fb38c5e9fa1445fed2f0fb5b800e",
     "install.backup.dynamic.export_downloaded_secrets" to "ae37ceaa873c24a5a3c68d5b18cab8d6eee930d43ef2d924224163f1dc31a3b3",
     "install.backup.dynamic.form_failed" to "0f9e7ca0d08107ef88aedb80e715ab09e5dda9b112b46c38465003c2f23f3aa1",
@@ -114,9 +112,7 @@ private val CLASS_C_SOURCE_HOLDS = mapOf(
     "install.progress.companion_repair_started" to "4276c988935676d019df70392456fdc509504aeec1ce065aff7c24fdfa85f09c",
     "install.progress.start_failed" to "9103311cc720bc97d955427612ff27b35a1f903804906cd576e5bd7155170d8d",
     "install.tame.hand_back.description" to "e27d15826d370f6cfd6bc1466f8e32e4d3ad4cba7c9cb667272e159113943990",
-    "install.tame.hand_back.failed" to "6c9f87a31f1499cbf6a865211a7ee725207affa224f4257af92b067cbeab8118",
     "install.tame.hand_back.scope" to "b9cb065b203403ed171a476f9f380cbd0a71dfc58adf14536b66ca4c3cd75d7d",
-    "install.tame.hand_back.warning" to "8b16c4d51ccdd47fca4d075d3bd39208e6edb450a07bec2cd4c90dbfea65b867",
     "install.uninstall.dynamic.confirm" to "7a0a791ef3c4ca2a78a7daadfbc80fb864e90f34ddd590d076f7100f6f122e77",
     "install.uninstall.dynamic.request_failed" to "794548f29d319b9d3ed5f813f3af7385c7844e8226ff9db9f440fa992a21f08f",
     "oauth.callback.stale" to "453e015499c34d971376e4670845e3b60943c834fdd580b9731ff407b4352467",
@@ -142,9 +138,6 @@ private val CLASS_C_SOURCE_HOLDS = mapOf(
     "settings.voice_wake_clips_until.summary" to "28b8f1170f961ef7550a367f56e2fdad3c55ccb8ac2801e27a8c4a77af24d3b4",
     "settings.wake_on_wave.help" to "71dd28fb047a8aae73292b1975f5d7b6cbe3ccf7ec49d6c32bc992e4b7596bf7",
     "setup.dashboard.path.unknown" to "e371a4824fa6f48df44ac47f2b2a6d4b9f7e16cffb36ccb5fe803d6dfe1dd816",
-    "setup.identity.lead" to "acc139244fe4230509a2b21f2ad451c65787d637f60920f7d98f76afe9c14c2d",
-    "setup.identity.panel_id.consequence" to "11391c9e4db33e3d19c5a78512029ed387422d250909887f45dc4564c19d14a4",
-    "setup.identity.preview_intro" to "e7f49c706a6165932f89dfca00f5e5860835e3ac7a7152aba9652ba9a08be786",
     "setup.renderer.failure.explanation" to "89457edb6167b9b02c6b64d12b9b1816eb9f7fec76ba11facc009ebd59d1d9fa",
     "shell.dashboard_substitute.detail" to "1b33b87eed8112b692093bb12c893c73a31240400c3723a583c424a796b6f221",
     "shell.new_version.installed" to "ba41dd76206c00c1648a9704b306fe5c3904d846b8bed0954010aa897f185f47",
@@ -212,7 +205,11 @@ class ReleaseReadinessContractTest {
     }
 
     @Test fun `reviewed early access requires reviewed text or a current source hold`() {
-        val held = source.strings.getValue("setup.identity.lead")
+        val lead = source.strings.getValue("setup.identity.lead")
+        val leadFallback = TargetString(lead.key, lead.text, lead.sourceHash, TranslationState.ENGLISH_FALLBACK)
+        assertFalse(releaseReady("da", lead.key, leadFallback))
+
+        val held = source.strings.getValue("setup.dashboard.path.unknown")
         val fallback = TargetString(held.key, held.text, held.sourceHash, TranslationState.ENGLISH_FALLBACK)
         val rest = source.strings.getValue("settings.rest_api.label")
         val legacyFallback = TargetString(rest.key, rest.text, rest.sourceHash, TranslationState.ENGLISH_FALLBACK)

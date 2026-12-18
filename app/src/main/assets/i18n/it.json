@@ -6389,9 +6389,9 @@
       "text": "L’installazione di un APK qualsiasi richiede root o il daemon helper, che non sono disponibili su questo pannello."
     },
     "install.apk.security_future_auth": {
-      "sourceHash": "56e615ce71344c71a91105c99eb7f66925d8af8316ec1938f60eba17238be309",
+      "sourceHash": "cedd7af866e68e00127d10096e9689ca190473b8c77b56be6c5da6ca1f9cf88a",
       "state": "machine-cross-checked",
-      "text": "Attualmente l’accesso al pannello è limitato alla LAN; l’accesso autenticato è previsto per una versione futura."
+      "text": "L’accesso diretto all’interfaccia web del pannello tramite LAN non richiede di effettuare il login. L’accesso tramite Home Assistant usa la tua sessione Home Assistant attiva."
     },
     "install.apk.security_title": {
       "sourceHash": "a1ac876477c082d29fe65395e2b030bc26158edf67a218cb4bc5e95e911fb92f",
@@ -6399,9 +6399,9 @@
       "text": "Sicurezza:"
     },
     "install.apk.security_warning": {
-      "sourceHash": "80705f000b7eea37fd3ac7d2a71bd56b067ab318ecef4b6eeff8af9f6b8bfdb3",
+      "sourceHash": "9ffe36ac1ef1c8b6a174df635f9a12bc014f951017172057d990da9f9ab04165",
       "state": "machine-cross-checked",
-      "text": "Questa funzione installa con privilegi root qualsiasi APK scelto tramite l’interfaccia web LAN non autenticata del pannello. Installa solo APK attendibili."
+      "text": "Questa funzione può installare APK con privilegi di root. Installa solo APK di cui ti fidi."
     },
     "install.apk.title": {
       "sourceHash": "f2cca01cdf3f8a3350968f38c63fc602cd8aaddf08ac2f183f8f20f8380b9c55",
@@ -11789,14 +11789,14 @@
       "state": "machine-cross-checked"
     },
     "setup.identity.lead": {
-      "sourceHash": "acc139244fe4230509a2b21f2ad451c65787d637f60920f7d98f76afe9c14c2d",
+      "sourceHash": "a2f754de64b7359d28499e9119a97fc33674c33c27448ea06b21a85fb69e4049",
       "state": "machine-cross-checked",
-      "text": "Un nome, il server Home Assistant e l’accesso, e poi la plancia da mostrare: poi hai finito. Puoi interrompere e riprendere senza perdere nulla."
+      "text": "Scegli un nome per questo pannello. Seleziona «Salva e continua» prima di lasciare questa pagina. Le modifiche non salvate potrebbero andare perse."
     },
     "setup.identity.panel_id.consequence": {
-      "sourceHash": "11391c9e4db33e3d19c5a78512029ed387422d250909887f45dc4564c19d14a4",
+      "sourceHash": "a3850be0670432fb689f423a1efcd1c5b9d3af0d77487bda71d88259f0e792f8",
       "state": "machine-cross-checked",
-      "text": "Puoi cambiarlo in seguito, ma così rinomineresti tutte quelle entità e dovresti aggiornare anche automazioni, plance e script che già le usano. In genere lo si imposta una sola volta, qui."
+      "text": "Puoi modificare l’ID del pannello in seguito. Verifica gli ID effettivi delle entità in Home Assistant prima di usarli nelle automazioni, nelle plance o negli script."
     },
     "setup.identity.panel_id.help": {
       "sourceHash": "6b8a1893b1ff302f07af0482468ae3e77a15d0b326a7d1ff3c970b231d48cdea",
@@ -11809,9 +11809,9 @@
       "text": "ID pannello"
     },
     "setup.identity.preview_intro": {
-      "sourceHash": "e7f49c706a6165932f89dfca00f5e5860835e3ac7a7152aba9652ba9a08be786",
+      "sourceHash": "c97fb733929ced6fc32356c6be92cefb901308c6f267e4f3226b52a304748c55",
       "state": "machine-cross-checked",
-      "text": "Home Assistant userà questo valore per nominare ogni elemento del pannello:"
+      "text": "Esempi di ID delle entità con questo ID del pannello:"
     },
     "setup.identity.title": {
       "sourceHash": "42054cbac53831e343a3982e3c7326fdeb206ef490271d88aaed7b799f5951d4",
@@ -12354,9 +12354,9 @@
       "text": "Fatto. Questo pannello ha di nuovo la sua schermata iniziale."
     },
     "install.tame.hand_back.failed": {
-      "sourceHash": "6c9f87a31f1499cbf6a865211a7ee725207affa224f4257af92b067cbeab8118",
+      "sourceHash": "e4f7c0ae62fd608afbba9209fcf1ffefd011d4673926f96775e01cdcee85e150",
       "state": "machine-cross-checked",
-      "text": "La schermata iniziale non è stata ripristinata. Non è stato modificato nulla."
+      "text": "Ripristino della schermata iniziale non confermato. Potrebbero essere state apportate modifiche."
     },
     "install.tame.hand_back.scope": {
       "sourceHash": "b9cb065b203403ed171a476f9f380cbd0a71dfc58adf14536b66ca4c3cd75d7d",
@@ -12369,9 +12369,9 @@
       "text": "Ripristina la schermata iniziale di questo pannello"
     },
     "install.tame.hand_back.warning": {
-      "sourceHash": "8b16c4d51ccdd47fca4d075d3bd39208e6edb450a07bec2cd4c90dbfea65b867",
+      "sourceHash": "1dff886343307a9f2f7b5b651e1331165d477e448833a08a961012e2067a367e",
       "state": "machine-cross-checked",
-      "text": "Fallo prima di rimuovere Panel Assistant. Altrimenti il pannello non avrà una schermata iniziale."
+      "text": "Ripristina la schermata iniziale prima di rimuovere Panel Assistant. Altrimenti il pannello potrebbe restare senza schermata iniziale."
     },
     "configure.auto_sleep.fixed_delay": {
       "text": "Lo schermo si spegne dopo {count} secondi senza tocchi.",
