@@ -69,18 +69,25 @@ export function installEntityObserverLoad(options) {
     const tries = load.tries = (load.tries ?? 0) + 1;
     if (tries & (tries - 1)) return;
     const lost = load.owner;
-    const ready = await bounded(native.begin({request: load.request, dashboard: load.dashboard, view: load.view}));
-    if (!clean(load) || load.owner !== lost) return;
-    if (ready?.request !== load.request || typeof ready.handle !== 'string' || !ready.handle || ready.handle.length > 256 ||
-        typeof ready.nonce !== 'string' || !ready.nonce || ready.nonce.length > 256) return;
-    const result = await bounded(native.capture({handle: ready.handle, source: load.source}));
-    if (!clean(load) || load.owner !== lost) return;
-    if (lost) superseded.add(lost);
+    let ready, result;
+    // The successor's refusal or failure is not this page's fault: the load stays unbound and a later flush asks again.
+    try {
+      ready = await bounded(native.begin({request: load.request, dashboard: load.dashboard, view: load.view}));
+      if (!clean(load) || load.owner !== lost) return;
+      if (ready?.request !== load.request || typeof ready.handle !== 'string' || !ready.handle || ready.handle.length > 256 ||
+          typeof ready.nonce !== 'string' || !ready.nonce || ready.nonce.length > 256) return;
+      result = await bounded(native.capture({handle: ready.handle, source: load.source}));
+    } catch { return; }
+    if (!active || !clean(load) || load.owner !== lost) return;
     load.ready = Object.freeze({handle: ready.handle, nonce: ready.nonce, life: ready.life});
     if (result?.accepted !== true || result.handle !== ready.handle) {
-      load.owner = null; retire(load, 'rebind_source_refused');
+      // One refusal can be a receipt that expired with its session; a second running is a source Panel
+      // Assistant no longer serves.
+      if ((load.refusals = (load.refusals ?? 0) + 1) > 1) { load.owner = null; retire(load, 'rebind_source_refused'); }
       return;
     }
+    if (lost) superseded.add(lost);
+    load.refusals = 0;
     load.lost = null; load.tries = 0; load.rebound = true;
     load.owner = Object.freeze({handle: ready.handle, nonce: ready.nonce, life: ready.life,
       dashboard: load.dashboard, view: load.view, source: load.source, audit_eligible: false, complete: false});
@@ -456,8 +463,8 @@ export function installEntityObserverLoad(options) {
       queued++;
       drain = drain.then(async () => {
         try {
-          if (!clean(load)) throw Error('Queued callback owner ended');
           if (load.owner !== bin.owner) return;
+          if (!clean(load)) throw Error('Queued callback owner ended');
           const result = await bounded(native.callback({handle: bin.owner.handle, raw}));
           if (!clean(load)) throw Error('Callback late');
           if (result?.accepted !== true) { load.lost = bin.owner; await rebind(load); }
@@ -525,8 +532,9 @@ export function installEntityObserverLoad(options) {
               const source = Object.freeze({version: identity.version, hash: identity.hash});
               if (load.ready) {
                 const result = await native.capture({handle: load.ready.handle, source});
-                if (!clean(load) || result?.accepted !== true || result.handle !== load.ready.handle) throw Error('Captured source refused');
-                load.owner = Object.freeze({handle: load.ready.handle, nonce: load.ready.nonce, life: load.ready.life,
+                if (!clean(load)) throw Error('Late captured source');
+                if (result?.accepted !== true || result.handle !== load.ready.handle) load.refusals = 1;
+                else load.owner = Object.freeze({handle: load.ready.handle, nonce: load.ready.nonce, life: load.ready.life,
                   dashboard: load.dashboard, view: load.view, source, audit_eligible: false, complete: false});
               }
               load.source = source;

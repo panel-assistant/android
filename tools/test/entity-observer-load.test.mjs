@@ -729,10 +729,12 @@ test('a callback refused while no native session exists asks again at the next r
   f.port.stop();
 });
 
-test('a rebind whose source is refused retires the load and the next Core load is observed', async () => {
-  const {f, state, report} = resettable(state => state.captures.length !== 2);
+test('a source refused twice running retires the load and the next Core load is observed', async () => {
+  const {f, state, report} = resettable(state => ![2, 3].includes(state.captures.length));
   await f.panel._fetchConfig();
   state.session = 2;
+  await report('sensor.lost');
+  assert.deepEqual(f.retired, []);
   await report('sensor.lost');
   assert.equal(f.port.active, true);
   assert.deepEqual(f.retired, [{handle: 's2-entity-load-1', error: 'rebind_source_refused'}]);
@@ -818,5 +820,51 @@ test('a batch mixing an unowned gap read with a read under the new session leave
   assert.equal(f.callbacks.length, 0);
   const message = await report('sensor.needed');
   assert.deepEqual(f.callbacks, [{handle: 's2-entity-load-1', raw: message}]);
+  f.port.stop();
+});
+
+test('a receipt that expires between begin and capture leaves the load to be bound at a flush', async () => {
+  for (const expired of [1, 2]) {
+    const {f, state, report} = resettable(state => state.captures.length !== expired);
+    if (expired === 2) { await f.panel._fetchConfig(); f.config = {title: 'C'}; }
+    await f.panel._fetchConfig(expired === 2);
+    assert.equal(f.port.active, true, `capture ${expired}`);
+    await report('sensor.lost');
+    assert.deepEqual(f.retired.filter(entry => entry.error !== 'new_config_load'), []);
+    const message = await report('sensor.needed');
+    assert.deepEqual(f.callbacks.at(-1), {handle: `s1-entity-load-${expired}`, raw: message});
+    f.port.stop();
+  }
+});
+
+test('callbacks queued behind a rebind that retires the load are dropped and the next Core load is observed', async () => {
+  const {f, state, report} = resettable(state => ![2, 3].includes(state.captures.length));
+  await f.panel._fetchConfig();
+  state.session = 2;
+  const owner = f.owners.at(-1);
+  for (const id of ['sensor.a', 'sensor.b', 'sensor.c']) { f.port.read(owner, id, false); f.port.flush(raw({}, [id])); }
+  await f.port.settled();
+  assert.deepEqual(f.retired, [{handle: 's2-entity-load-1', error: 'rebind_source_refused'}]);
+  assert.equal(f.port.active, true);
+  f.config = {title: 'C'};
+  await f.panel._fetchConfig(true);
+  const message = await report('sensor.needed');
+  assert.deepEqual(f.callbacks.at(-1), {handle: 's2-entity-load-2', raw: message});
+  f.port.stop();
+});
+
+test('a successor session that fails to answer a rebind leaves the observer armed', async () => {
+  let failing = false;
+  const {f, state, report} = resettable();
+  const begin = f.native.begin;
+  f.native.begin = async input => { if (failing) throw Error('timeout'); return begin(input); };
+  await f.panel._fetchConfig();
+  state.session = 2; failing = true;
+  await report('sensor.lost');
+  assert.equal(f.port.active, true);
+  failing = false;
+  await report('sensor.lost');
+  const message = await report('sensor.needed');
+  assert.deepEqual(f.callbacks.at(-1), {handle: 's2-entity-load-1', raw: message});
   f.port.stop();
 });
