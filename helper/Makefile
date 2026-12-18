@@ -298,7 +298,7 @@ $(BUILD)/cdprelay-test: cdprelay.c | $(BUILD)
 # Real UNIX-socket composition fixture: production server/dispatch core with the no-exec host stub.
 socket-test-server: $(BUILD)/socket-test-server $(BUILD)/adb-recovery
 $(BUILD)/socket-test-server: $(CORE_SRCS) $(STUB) test/socket_server.c $(SRC_DIR)/commands.def test/zigbee_paths.h $(VERIFIER_JAR) | $(BUILD)
-	$(CC) $(CFLAGS) -DHAPANELD_TEST -DHAPANELD_BUILD_ID='"$(TEST_BUILD_ID)"' -DCDP_PROC_ROOT='"$(abspath $(BUILD)/cdp-state-socket-fixture)"' -DSYSFS_READ_CLASS_ROOT='"$(abspath $(BUILD)/sysfs-read-socket-fixture)"' -DZIGBEE_TEST_ROOT='"$(abspath $(BUILD)/zigbee-socket-fixture)"' -include test/zigbee_paths.h -I$(SRC_DIR) -Itest $(CORE_SRCS) $(STUB) test/socket_server.c $(LDLIBS) -Wl,--wrap=open -Wl,--wrap=write -Wl,--wrap=adb_recovery_ensure -o $@
+	$(CC) $(CFLAGS) -DHAPANELD_TEST -DHAPANELD_BUILD_ID='"$(TEST_BUILD_ID)"' -DCDP_PROC_ROOT='"$(abspath $(BUILD)/cdp-state-socket-fixture)"' -DSYSFS_READ_CLASS_ROOT='"$(abspath $(BUILD)/sysfs-read-socket-fixture)"' -DSYSFS_READ_BLOCK_ROOT='"$(abspath $(BUILD)/sysfs-read-socket-fixture/block)"' -DSYSFS_READ_EXT4_ROOT='"$(abspath $(BUILD)/sysfs-read-socket-fixture/ext4)"' -DSYSFS_READ_PROC_MOUNTS='"$(abspath $(BUILD)/sysfs-read-socket-fixture/mounts)"' -DSYSFS_READ_DEV_BLOCK_ROOT='"$(abspath $(BUILD)/sysfs-read-socket-fixture/devblock)"' -DZIGBEE_TEST_ROOT='"$(abspath $(BUILD)/zigbee-socket-fixture)"' -include test/zigbee_paths.h -I$(SRC_DIR) -Itest $(CORE_SRCS) $(STUB) test/socket_server.c $(LDLIBS) -Wl,--wrap=open -Wl,--wrap=write -Wl,--wrap=adb_recovery_ensure -o $@
 
 # App<->daemon verb-contract cross-check: every verb the app sends must exist in commands.def.
 contract:
@@ -391,9 +391,9 @@ $(BUILD)/adb-state-boundary: $(CORE_SRCS) $(STUB) test/adb_state_boundary.c | $(
 $(BUILD)/adb-exec: $(SRC_DIR)/sysexec.c test/adb_exec.c | $(BUILD)
 	$(CC) $(CFLAGS) -I$(SRC_DIR) test/adb_exec.c $(SRC_DIR)/sysexec.c $(LDLIBS) -Wl,--wrap=execve -o $@
 
-# Fixed sysfs paths are substituted only for dispatch fixtures; production remains /sys/class.
+# Fixed sysfs paths are substituted only for dispatch fixtures; production remains /sys/class, /sys/block, /sys/fs/ext4, /proc/mounts.
 $(BUILD)/sysfs-read-boundary: $(CORE_SRCS) $(STUB) test/sysfs_read_boundary.c | $(BUILD)
-	$(SHARED_CC) $(TEST_CFLAGS) -DHAPANELD_TEST $(UNIT_TMP) -DSYSFS_READ_CLASS_ROOT='"$(abspath $(BUILD)/sysfs-read-fixture)"' -I$(SRC_DIR) -Itest $(CORE_SRCS) $(STUB) test/sysfs_read_boundary.c $(LDLIBS) -Wl,--wrap=readdir -Wl,--wrap=read -Wl,--wrap=__read_chk -Wl,--wrap=faccessat -Wl,--wrap=openat -Wl,--wrap=open -o $@
+	$(SHARED_CC) $(TEST_CFLAGS) -DHAPANELD_TEST $(UNIT_TMP) -DSYSFS_READ_CLASS_ROOT='"$(abspath $(BUILD)/sysfs-read-fixture)"' -DSYSFS_READ_BLOCK_ROOT='"$(abspath $(BUILD)/sysfs-read-fixture/block)"' -DSYSFS_READ_EXT4_ROOT='"$(abspath $(BUILD)/sysfs-read-fixture/ext4)"' -DSYSFS_READ_PROC_MOUNTS='"$(abspath $(BUILD)/sysfs-read-fixture/mounts)"' -DSYSFS_READ_DEV_BLOCK_ROOT='"$(abspath $(BUILD)/sysfs-read-fixture/devblock)"' -I$(SRC_DIR) -Itest $(CORE_SRCS) $(STUB) test/sysfs_read_boundary.c $(LDLIBS) -Wl,--wrap=readdir -Wl,--wrap=read -Wl,--wrap=__read_chk -Wl,--wrap=faccessat -Wl,--wrap=openat -Wl,--wrap=open -o $@
 
 $(BUILD)/stk-i2c-boundary: $(CORE_SRCS) $(STUB) test/stk_i2c_boundary.c | $(BUILD)
 	$(SHARED_CC) $(TEST_CFLAGS) -DHAPANELD_TEST $(UNIT_TMP) -I$(SRC_DIR) -Itest $(CORE_SRCS) $(STUB) test/stk_i2c_boundary.c $(LDLIBS) -o $@

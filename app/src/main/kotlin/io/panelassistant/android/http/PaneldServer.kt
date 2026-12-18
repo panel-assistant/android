@@ -783,6 +783,7 @@ class PaneldServer internal constructor(
                         config.voiceSensitivity, config.voiceMicGainDb, effective.stopWord,
                     )
                 },
+                emmcWear = storageUsage.snapshot()?.emmc,
             )
         },
         scope = scope,

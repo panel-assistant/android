@@ -17,7 +17,7 @@ Newline-terminated ASCII on the abstract UNIX socket `@hapaneld-helper`. Ordinar
 
 | Command | Effect | Reply |
 | --- | --- | --- |
-| `VERSION` | read the helper identity without touching hardware | `HELPER version=1.21.0 proto=1.21` / `ERR` when arguments are supplied |
+| `VERSION` | read the helper identity without touching hardware | `HELPER version=1.22.0 proto=1.22` / `ERR` when arguments are supplied |
 | `BUILDID` | read the compiled helper binary build SHA-256 identity without touching hardware | `BUILDID <64-hex>` / `ERR` when arguments are supplied |
 | `RGB <r> <g> <b>` | set LED colour (strict canonical decimal 0..255 each, no extra arguments) | `OK` / `ERR` |
 | `OFF` | LED off | `OK` / `ERR` |
@@ -92,6 +92,7 @@ Newline-terminated ASCII on the abstract UNIX socket `@hapaneld-helper`. Ordinar
 | `EZSPSTOP` | stop the native EZSP worker thread and release `/dev/ttyS5` idempotently (protocol 1.20+) | `OK` / `ERR` |
 | `EZSPSTATUS` | passive non-blocking snapshot of the native EZSP router state (uses `lstat` + fail-closed `/proc` holder scan without opening `/dev/ttyS5` while stopped), network parameters (`pan`/`epan`), join outcome + `join_seq`, and ASH frame counters (protocol 1.21) | single-line `EZSPSTATUS state=… … pan=… epan=… join=… join_seq=… rx=… tx=… errors=…` / `ERR` |
 | `STKI2C` | bounded read-only atomic `I2C_RDWR` read of Sensortek `STK3a5x` (`0x46`) or `STK3x3x` (`0x47`) regs `0x10..0x12` on `/dev/i2c-2` via `I2C_SLAVE_FORCE` after verifying reg `0x3E` (`PDT_ID`) matches a Sensortek `0x51..0x5F` chip before caching; never writes config registers or unbinds kernel drivers (protocol 1.21) | `ADDR=0x46 READY=1 RAW=<uint16>` / `ADDR=0x46 READY=0` / `ERR` |
+| `EMMCSTAT` | argument-free bounded read-only JEDEC eMMC health (`/sys/block/mmcblk[0-9]/device/{name,manfid,life_time,pre_eol_info}`, `stat`) and `/proc/mounts`-resolved `/data` ext4 write counters (`/sys/fs/ext4/<dev>/{lifetime,session}_write_kbytes`) (protocol 1.22) | single-line `EMMCSTAT mmc=… name=… manfid=… life_time=… pre_eol=… data_dev=… fstype=… dirsync=… ext4_life_kb=… ext4_sess_kb=… mmc_wr_sec=…` / `ERR` |
 | `PERFDUMP` / `PERFDUMP BRIDGE <uid>` | CPU/load/temp/gpu/process snapshot (for sandbox-walled apps); `BRIDGE <uid>` adds bounded Zigbee bridge process rows for that Termux uid | marker-delimited stream, then EOF |
 | `CHT8305` | room temp/humidity from exact allowlisted input layouts (`temperature`/`humidity` or ZX-SMT156 `sun-ths`/`sun-hum`), coherent hwmon temp+humidity pair, or fixed S9E device-tree path | `T=<centi> H=<centi>` / `ERR` |
 | `VI530X` | bounded Time-of-Flight proximity measurement from `/dev/vi530x` via fixed ioctl sequence (no exec) | `D=<mm> S=<status> C=<confidence>` / `ERR` |
@@ -350,6 +351,8 @@ from ADB recovery and does not change recovery actions.
 `RELAYREAD` accepts only the exact class selectors `RELAY`, `ST_RELAY`, and `STRELAY`, mapped internally to `/sys/class/relay`, `/sys/class/st_relay`, and `/sys/class/strelay`. `COUNT` completes a bounded directory scan (at most 256 entries, including `.` and `..`) and counts consecutive names `relay1` through `relay16`, independently of their values. A missing class is known zero; failed, overflowing or incomplete scans are unknown. Seventeen consecutive names are unsupported and unknown. Gaps end the count. Numeric selectors are canonical decimal 1..16 and read the fixed `relayN` node directly. Both response forms echo the admitted selector and end in one newline.
 
 `GPIOREAD` accepts only a canonical decimal pin 0..65535 and observes `/sys/class/gpio/gpioN/value` and `direction`. Values are independent of output preparation: `VALUE` accepts only trimmed `0` or `1`; `PREPARED` is one only when trimmed direction is `out` and the fixed value node passes `W_OK`. Direction `in` or an established missing/denied/read-only value node proves preparation zero. Otherwise malformed or unavailable direction/access evidence remains unknown. Value read failure does not erase independent preparation evidence; inability to open the GPIO directory for reading alone does not prove that its value node is unwritable. Each scalar must be a regular file, fully read within 64 raw bytes plus an overflow probe, contain no NUL, and match exactly after ASCII whitespace trimming. Replies are at most 64 bytes, echo the canonical pin, and terminate with one newline. Unknown fields use `?`.
+
+`EMMCSTAT` takes no arguments and performs purely read-only bounded reads of `/sys/block/mmcblk[0-9]/device/{name,manfid,life_time,pre_eol_info}` (skipping `boot0`/`boot1`/`rpmb` pseudo-devices), `/sys/block/mmcblk[0-9]/stat` sector writes, and `/proc/mounts`-resolved `/data` filesystem type, `dirsync` flag, and `/sys/fs/ext4/<dev>/{lifetime_write_kbytes,session_write_kbytes}` for `dm-*` or `mmcblk*p*` block devices. Unknown or inaccessible fields use `?`.
 
 These observations follow legitimate kernel sysfs class/device symlinks. They never export GPIOs, write values or directions, configure edges, start watchers, or execute commands. Caller paths, arbitrary classes, noncanonical integers, and extra arguments are rejected with `ERR`.
 

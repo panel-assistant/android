@@ -73,5 +73,36 @@ provisioning:
       providers:
         - com.facebook.portal.webview
   display: {}
-  packages: []
+  # Keep-list: leave com.android.camera2, com.facebook.alohasdk.virtualcameramanager,
+  # com.facebook.alohaapps.settings, com.facebook.aloha.deviceidentity, and
+  # com.facebook.alohaservices.alohausers enabled so Panel Assistant camera/mic and Meta's
+  # account, Settings, and ADB toggle remain usable.
+  packages:
+  - package: com.facebook.portal.aiservice
+    desired_state: disabled
+    importance: recommended
+    tags:
+      - vendor
+      - ai
+      - camera
+      - cpu
+    note: >-
+      Meta WorldModel background camera/AI pipeline (CameraService on Camera ID 1) consuming roughly
+      two CPU cores continuously on Portal OS 1.47.4 (high off-dock battery drain on Portal Go).
+      Keep com.android.camera2, com.facebook.alohasdk.virtualcameramanager,
+      com.facebook.alohaapps.settings, com.facebook.aloha.deviceidentity, and
+      com.facebook.alohaservices.alohausers enabled so camera, mic, account, and ADB settings stay
+      intact.
+  - package: com.facebook.alohaservices.presence
+    desired_state: disabled
+    importance: optional
+    tags:
+      - vendor
+      - presence
+      - boot
+    note: >-
+      Optional boot launcher for Meta's WorldModel CameraService presence pipeline on Portal OS
+      1.47.4. Keep com.facebook.alohaapps.settings, com.facebook.aloha.deviceidentity, and
+      com.facebook.alohaservices.alohausers enabled so Meta account and ADB settings remain
+      accessible.
   recipes: []

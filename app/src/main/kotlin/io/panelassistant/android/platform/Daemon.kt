@@ -52,6 +52,9 @@ interface Daemon {
     fun relayRead(relayClass: HelperRelayClass, relay: Int): Boolean? = null
     fun gpioRead(pin: Int, timeoutMs: Long = 1_500L): HelperGpioState? = null
 
+    /** Fixed bounded eMMC JEDEC health and /data ext4 write counters (helper protocol 1.22+). */
+    fun emmcStat(): String? = null
+
     /** Send one command; return the exact printable reply line without its LF, or null if unreachable/malformed. */
     fun send(cmd: String): String?
 

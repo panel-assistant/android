@@ -22,6 +22,7 @@ import io.panelassistant.android.metrics.PanelMetrics
 import io.panelassistant.android.platform.AndroidVendorSoftwareStore
 import io.panelassistant.android.platform.PublicVendorMetadata
 import io.panelassistant.android.platform.VendorSoftwareState
+import io.panelassistant.android.storage.EmmcWearSnapshot
 import io.panelassistant.android.storage.StorageHealthSnapshot
 import io.panelassistant.android.util.CompanionInstaller
 import io.panelassistant.android.util.HelperClient
@@ -302,6 +303,7 @@ object DiagReader {
         vendorService: String? = null,
         /** The `[voice]` line ([io.panelassistant.android.http.voiceDiagnosticLine]), if built. */
         voice: String? = null,
+        emmcWear: EmmcWearSnapshot? = null,
     ): String {
         val deadline = MonotonicDeadline(DUMP_TIMEOUT_MS)
         val vendorSoftware = AndroidVendorSoftwareStore.readState(ctx)
@@ -370,6 +372,7 @@ object DiagReader {
         voice?.let { appendLine(it) }
         zigbee?.let { appendLine(it.diagnosticLine()) }
         appendLine(HealthAudit.storage(storage).diagnosticLine())
+        emmcWear?.let { appendLine("[storage wear] ${it.diagnosticSummary()}") }
         powerSafety?.let { appendLine(PowerSafetyPresentation.diagnosticLine(it)) }
         evdevRequestDescription(profile)?.let { requested ->
             appendLine("[evdev] requested=$requested state=${evdev.state.name.lowercase()} mode=${evdev.mode?.name?.lowercase() ?: "none"} error=${evdev.lastError ?: "-"}")

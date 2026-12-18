@@ -1295,11 +1295,11 @@ class BundledProfileParityTest {
         )
         val EXPECTED_BUNDLED_SHA256 = mapOf(
             "generic.yaml" to "16088624128aa375bc28fb747e535f93aa43c65881b5041a6fedc3ce4de056d2",
-            "meta-portal.yaml" to "8d25dc8aa9e5512a8ccc2761376cb2b80ae253b6a4f13406c22cd3f4ddd0c2ff",
+            "meta-portal.yaml" to "2ea15bb298b4533cafa1cf96c9a58c26112499d88d77bb1117348a3cc5d3e411",
             "meta-portal-10-gen1.yaml" to "d4995e89219a9fc548e037fbb712941cd75c8af396502fa7058c4af7ca6897f3",
-            "meta-portal-10-gen2.yaml" to "7255cf5e1d12504e080a6dcbcd92edb14158946170aa31eaa3faf591046a13c7",
+            "meta-portal-10-gen2.yaml" to "01380565ca5cef5da56ea719572f127fe4b846dfeedd78cf0f5790bc297765ed",
             "meta-portal-plus-gen1.yaml" to "54dc80ffc6b92181c7c0487829b3a96c41d14fe519831f3e247f4878a62371e4",
-            "meta-portal-go.yaml" to "ca0d4274f402eb55d61f2b0973a49d279ace8aed10f29fe8cf1896b44171e141",
+            "meta-portal-go.yaml" to "414a13248292791f32e257ab442e6d5240c54ea4820f184154ecbc24e5a34e54",
             "nspanel-pro.yaml" to "595dcbc2e9499b5ddb305c3331c86777d4e2e3428f1b4e1b6b0c8e81ba8d824a",
             "nspanel-pro-gen2.yaml" to "ce93d84541a3b9d62a0d4bac6a247123c248666b6e83d0d608b32315c600921d",
             "s9e.yaml" to "93076b408f615f7494768d8502c51361d3e09ffaf6df13375d9a2df925134c3a",
@@ -1310,7 +1310,7 @@ class BundledProfileParityTest {
             "shelly-wall-display-x1i.yaml" to "7b48d01a568636f91a7108424f4a7d33e612b44830106fb32bcadb8b795893f7",
             "shelly-wall-display-x2.yaml" to "bc2dc72cd1f68e4babdab69277d1e02330b17e95b93184d333c152defc7807ba",
             "shelly-wall-display-xl.yaml" to "18b5a68b1e692d6bc0e4f8dbd1ae1d53daea57d3388a7561f88aa729515d70b9",
-            "shelly-wall-display-x2i.yaml" to "f82bad3412802e4b7be9507014713d60d4bd3bc1f743794b6a9c666526952bc8",
+            "shelly-wall-display-x2i.yaml" to "173bcf52fa9d594b9aa729800708f57e64e26fad0fb104ea75234e11c3f129de",
             "shelly-wall-display.yaml" to "8e9b5db87620de5756888198c7232d16b33f1fe345c57dff7d830e4f0680c4f7",
             "smatek-t6e-s6e.yaml" to "4d0d5946f6af74a40a397a31d42c187a49ab20fbb1acb8ed252f0846af9963c3",
             "smt1019.yaml" to "59f2694919a30ebdeb60b0a5321a09416b5f5ba09967647877497ebcf882a76b",
