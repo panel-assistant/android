@@ -111,3 +111,6 @@ COMMAND(EZSPSTATUS, cmd_ezspstatus)
 
 // Bounded read-only Sensortek STK3a5x/STK3x3x proximity I2C_RDWR read on /dev/i2c-2 (protocol 1.21).
 COMMAND(STKI2C,     cmd_stki2c)
+
+// Bounded read-only eMMC JEDEC health and /data ext4 write-counter telemetry (protocol 1.22).
+COMMAND(EMMCSTAT,   cmd_emmcstat)

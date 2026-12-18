@@ -7,6 +7,7 @@ import io.panelassistant.android.camera.CameraPresentation
 import io.panelassistant.android.control.PowerSafetyAssessment
 import io.panelassistant.android.control.ZigbeeHealthSnapshot
 import io.panelassistant.android.device.DeviceProfile
+import io.panelassistant.android.storage.EmmcWearSnapshot
 import io.panelassistant.android.storage.StorageHealthSnapshot
 import io.panelassistant.android.sensors.HaNetworkPathRuntime
 import io.panelassistant.android.sensors.PathProbeRuntime
@@ -24,6 +25,7 @@ internal fun managementDiagnosticReport(
     termux: () -> TermuxBridgeProbe.State,
     english: AppStrings,
     voice: String? = null,
+    emmcWear: EmmcWearSnapshot? = null,
 ): String =
     DiagReader.dump(
         appContext,
@@ -48,4 +50,5 @@ internal fun managementDiagnosticReport(
         termuxBridge = termux(),
         vendorService = io.panelassistant.android.control.VendorServiceStarter.diagnosticLine(),
         voice = voice,
+        emmcWear = emmcWear,
     )
