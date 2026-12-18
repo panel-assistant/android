@@ -117,10 +117,12 @@ class KioskController(
      * build may have owned kiosk state before durable ownership markers existed.
      */
     fun recoverPersistentState(legacyMayBeActive: Boolean): Boolean = synchronized(applyLock) {
-        policyRecovery.recover(legacyMayBeActive)
+        policyRecovery.recover(legacyMayBeActive) {
+            val saved = config.commitKioskLock(false)
+            if (!saved) Log.w(TAG, "could not durably clear legacy kiosk lock; migration pending")
+            saved
+        }
     }
-
-    fun shouldDiscardLegacyLock(): Boolean = policyRecovery.shouldDiscardLegacyLock()
 
     /** Close future ON admission immediately; durable OFF cleanup remains available to teardown. */
     fun closeAdmission() {
@@ -283,13 +285,12 @@ internal class KioskPolicyRecovery(
         return statusBar && immersive
     }
 
-    fun recover(legacyMayBeActive: Boolean): Boolean {
+    fun recover(legacyMayBeActive: Boolean, discardLegacyLock: () -> Boolean = { false }): Boolean {
         if (!legacyMigrationComplete.isArmed()) {
-            val hasRecoveryEvidence = hasRecoveryEvidence()
-            if (!hasRecoveryEvidence && legacyMayBeActive) {
-                // Profile declarations are not proof of current root. A raw persisted setting may be
-                // retried later, but it cannot publish platform ownership until a live preflight passes.
-                if (!persistentPolicyEligible) return legacyMigrationComplete.arm()
+            if (legacyMayBeActive && !statusBarMarker.isArmed() && !immersiveMarker.isArmed()) {
+                // These profiles could never own the old policy. Until OFF is durable, completing
+                // migration would let a later retry with live root enforce the stale ON.
+                if (!persistentPolicyEligible) return discardLegacyLock() && legacyMigrationComplete.arm()
                 if (!root.available()) return true
                 // Older builds could leave these two mutations active without markers. Publish both
                 // recovery obligations before touching either platform setting so a crash remains safe.
@@ -302,13 +303,6 @@ internal class KioskPolicyRecovery(
         }
         return disable()
     }
-
-    // Before migration only, a profile without su could never have acquired the old policy.
-    // Keep a saved lock through boot even if su needs time to start before delayed reassertion.
-    fun shouldDiscardLegacyLock(): Boolean =
-        !persistentPolicyEligible && !legacyMigrationComplete.isArmed() && !hasRecoveryEvidence()
-
-    fun hasRecoveryEvidence(): Boolean = statusBarMarker.isArmed() || immersiveMarker.isArmed()
 
     companion object {
         internal const val STATUS_BAR_OFF = "cmd statusbar disable-for-setup false"

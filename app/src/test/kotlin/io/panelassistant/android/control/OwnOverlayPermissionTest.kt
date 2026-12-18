@@ -6,6 +6,8 @@ import android.content.Intent
 import android.view.WindowManager
 import io.panelassistant.android.camera.CameraIndicator
 import io.panelassistant.android.Config
+import io.panelassistant.android.fakePreferences
+import io.panelassistant.android.recoverAndMaybeEnableKiosk
 import io.panelassistant.android.platform.RootShell
 import io.panelassistant.android.testsupport.scratchDirectory
 import java.io.File
@@ -129,6 +131,36 @@ class OwnOverlayPermissionTest {
         overlayRoot = root,
     )
 
+    @Test fun failedLegacyDiscardBlocksStartupAndDelayedLockUntilOffIsDurable() {
+        val prefs = fakePreferences(mapOf("kiosk_lock" to true), commitSucceeds = false)
+        val config = Config(prefs.instance)
+        val root = FakeRoot(null)
+        val kiosk = KioskController(
+            TestContext(), allocate(SystemController::class.java), config,
+            persistentPolicyEligible = false, root = root, overlayHeld = { true },
+        )
+        fun recover() = kiosk.recoverPersistentState(config.kioskLock)
+        fun retry() = recoverAndMaybeEnableKiosk(
+            escapeDelayMs = 0, retryDelayMs = 0, maxAttempts = 2, shouldContinue = { true },
+            recover = ::recover, enabled = { config.kioskLock }, enable = { kiosk.apply(true) },
+        )
+
+        assertFalse(recover())
+        assertFalse(retry())
+        assertTrue(config.kioskLock)
+        assertTrue(root.commands.isEmpty())
+
+        prefs.commitsSucceed.set(true)
+        assertTrue(retry())
+        assertFalse(config.kioskLock)
+        assertTrue(root.commands.isEmpty())
+
+        // A later explicit ON must survive the next recovery.
+        assertTrue(config.commitKioskLock(true))
+        assertTrue(recover())
+        assertTrue(config.kioskLock)
+    }
+
     private fun lockAndUnlock(root: FakeRoot) {
         val kiosk = KioskController(
             TestContext(),
@@ -140,7 +172,6 @@ class OwnOverlayPermissionTest {
         )
         try {
             assertTrue(kiosk.apply(true))
-            assertFalse(kiosk.shouldDiscardLegacyLock())
         } finally {
             kiosk.apply(false)
         }

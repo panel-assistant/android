@@ -188,9 +188,10 @@ class KioskPolicyRecoveryTest {
                 persistentPolicyEligible = false,
             )
 
-            assertTrue(recovery.shouldDiscardLegacyLock())
-            assertTrue(recovery.recover(legacyMayBeActive = true))
-            assertFalse(recovery.shouldDiscardLegacyLock())
+            assertTrue(recovery.recover(legacyMayBeActive = true) {
+                assertFalse(migrationFile.exists())
+                true
+            })
             assertEquals(LiveSettingRequestOutcome.KIOSK_ROOT, recovery.enable())
             assertTrue(migrationFile.isFile)
             assertFalse(statusFile.exists())
@@ -217,7 +218,9 @@ class KioskPolicyRecoveryTest {
                 persistentPolicyEligible = false,
             )
 
-            assertFalse(recovery.recover(legacyMayBeActive = true))
+            assertFalse(recovery.recover(legacyMayBeActive = true) {
+                error("owned lock must not be discarded")
+            })
             assertTrue(immersiveFile.isFile)
             assertEquals(listOf(KioskPolicyRecovery.IMMERSIVE_OFF), root.commands)
         } finally {

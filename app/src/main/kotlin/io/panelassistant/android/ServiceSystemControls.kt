@@ -440,12 +440,6 @@ internal class ServiceSystemControls(
         if (!liveSettingAuthority().discard("kiosk_lock")) {
             Log.w(TAG, "could not discard stale kiosk live-setting journal")
         }
-        if (config().kioskLock && kiosk.shouldDiscardLegacyLock()) {
-            Log.w(TAG, "clearing a legacy kiosk lock without platform ownership")
-            if (!config().commitKioskLock(false)) {
-                Log.w(TAG, "could not durably clear unsupported kiosk setting")
-            }
-        }
         val kioskRecoveredAtStartup = kiosk.recoverPersistentState(config().kioskLock)
         if (!kioskRecoveredAtStartup) {
             Log.w(TAG, "pending kiosk platform state could not be recovered; continuing unlocked")
