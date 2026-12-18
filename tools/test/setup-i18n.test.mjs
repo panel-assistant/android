@@ -145,7 +145,8 @@ function requestBody(request) {
 
 function fixture(translations, locale, withHelper, withStyles) {
   const strings = withHelper ? translations : {};
-  return `<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${withStyles ? '<link rel="stylesheet" href="/info.css">' : ''}${i18nBridge({ locale, strings })}</head><body>
+  const languages = Object.fromEntries(Object.keys(strings).map(key => [key, locale]));
+  return `<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${withStyles ? '<link rel="stylesheet" href="/info.css">' : ''}${i18nBridge({ locale, strings, languages })}</head><body>
     <div class="wiz" id="wiz"><ol class="wiz-dots" id="wiz-dots"></ol><div id="wiz-step" class="wiz-step"></div>
     <p class="wiz-escape"><a href="/configure">escape</a></p></div>
     <script src="/setup.js"></script>
@@ -431,6 +432,21 @@ for (const [engine, browserType] of [['Chromium', chromium], ['WebKit', webkit]]
     assert.doesNotMatch(await rig.page.locator('#hd-area').textContent(), /Local override/);
   });
 }
+
+browserTest('Setup reading progress selects Romanian few and keeps the translated generic form', async (t) => {
+  const reading = (scanned) => journey('render_proof', {
+    statuses: { render_proof: { status: 'in_flight' } },
+    entity_filter: { relevant: true, enabled: true, learning: { scanned, applied: false } },
+  });
+  const translations = {
+    'setup.proof.milestone.reading.few': 'few read so far {count}',
+    'setup.proof.milestone.reading.other': 'generic read so far {count}',
+  };
+  const rig = await openRig(t, { initialJourney: reading(3), translations, locale: 'ro' });
+  assert.equal(await rig.page.locator('.wiz-milestone').first().textContent(), 'few read so far 3');
+  await reloadJourney(rig, reading(22));
+  assert.equal(await rig.page.locator('.wiz-milestone').first().textContent(), 'generic read so far 22');
+});
 
 browserTest('Setup localizes representative cards and stable state tokens with an English identity fallback', async (t) => {
   const translations = {
