@@ -22,9 +22,6 @@ internal fun releaseReady(locale: String, key: String, translated: TargetString)
     TranslationState.ENGLISH_FALLBACK -> if (key in setOf("install.apk.panel_confirmation", "install.apk.awaiting_panel_tap")) {
         // Attended APK upload copy awaits the next planned translation pass.
         true
-    } else if (key == OWNER_ONLY_PENDING_TRANSLATION) {
-        // Where an owner-only Configure row is changed; awaits its translation pass in every locale.
-        true
     } else if (locale in AppLocale.REVIEWED_EARLY_ACCESS_LOCALES) {
         approvedClassCSourceHold(locale, key, translated)
     } else {
@@ -165,8 +162,6 @@ internal val REST_API_PENDING_TRANSLATION = setOf(
     // The API Explorer's network note, reworded when REST became off by default.
     "api.intro.network",
 )
-/** The line under an owner-only Configure row opened from another device; the translation pass removes this. */
-private const val OWNER_ONLY_PENDING_TRANSLATION = "configure.owner_only.change_elsewhere"
 /** Keep wake clips on the Voice card; the translation pass that reviews these removes this set. */
 private val WAKE_CLIPS_PENDING_TRANSLATION = listOf("configure.voice.wake_clips.", "settings.voice_wake_clips_until.")
 /** English records the Built-in renderer card's All panels lines added; the translation pass removes this. */

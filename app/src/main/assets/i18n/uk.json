@@ -1314,9 +1314,9 @@
    "state": "machine-cross-checked"
   },
   "configure.owner_only.change_elsewhere": {
-   "text": "Change this on the panel itself, or on this panel's Configure page in Panel Assistant.",
+   "text": "Змініть цей параметр безпосередньо на панелі або на сторінці «Налаштування» цієї панелі в Panel Assistant.",
    "sourceHash": "10475b5b95f86995f9ad96b41a6fc2c50f68b09a5a97ee4bfb764b3c9da24c11",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "configure.package.auto_detect": {
    "text": "Автоматичне виявлення",
