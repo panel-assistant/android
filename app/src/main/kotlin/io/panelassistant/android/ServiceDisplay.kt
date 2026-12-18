@@ -477,9 +477,8 @@ internal class ServiceDisplay(
                     io.panelassistant.android.sensors.lightPickerRows(answer)
                 }.getOrNull()
             }
-            return io.panelassistant.android.http.roomLightsJson(
-                selection, config().presenceLightSources(), owner?.liveStates().orEmpty(), candidates,
-            )
+            val (live, streamLive) = owner?.liveReading() ?: (emptyMap<String, String>() to false)
+            return io.panelassistant.android.http.roomLightsJson(selection, config().presenceLightSources(), live, streamLive, candidates)
         }
         override fun setLightSources(entityIds: List<String>): io.panelassistant.android.sensors.HaPresenceSourceUpdate {
             if (!config().setPresenceLightSources(entityIds)) return io.panelassistant.android.sensors.HaPresenceSourceUpdate.COMMIT_FAILED

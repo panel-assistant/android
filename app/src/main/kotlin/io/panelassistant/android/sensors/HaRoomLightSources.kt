@@ -89,15 +89,21 @@ internal class HaRoomLightSources(
     }
 
     /** The live state of each demanded light now, `on`, `off` or `unavailable`. */
-    fun liveStates(): Map<String, String> {
-        val snapshot = latest ?: return emptyMap()
+    fun liveStates(): Map<String, String> = liveReading().first
+
+    /**
+     * [liveStates] with whether they come from a hydrated, live stream (until then every light reads
+     * `unavailable`), both from one snapshot so a state never travels with another snapshot's liveness.
+     */
+    fun liveReading(): Pair<Map<String, String>, Boolean> {
+        val snapshot = latest ?: return emptyMap<String, String>() to false
         return snapshot.sourceIds.associateWith { id ->
             if (!snapshot.live) "unavailable" else when (snapshot.states[id]) {
                 HaPresenceValue.ON -> "on"
                 HaPresenceValue.OFF -> "off"
                 else -> "unavailable"
             }
-        }
+        } to snapshot.live
     }
 
     /** Puts the counted lights on the stream and restates the request when its inputs changed. */
