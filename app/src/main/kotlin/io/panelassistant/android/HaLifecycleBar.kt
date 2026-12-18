@@ -61,7 +61,8 @@ internal enum class HaRestartStep { STOPPING, STARTING, RELOADING }
  *
  * @property step the current step, or null for an outage nothing explained (no track is shown)
  * @property fills each step's fill, out of [HA_LIFECYCLE_PROGRESS_MAX]
- * @property remainingMs time left to the measured usual time; null when not measured, overdue or ready
+ * @property remainingMs time left to the measured usual time while stopping or starting; null when not
+ *   measured, overdue, reloading or ready
  * @property overdueMs how far past the usual time; null unless overdue
  * @property usualMs the measured usual time
  * @property restartedInMs once Home Assistant is ready and the dashboard is still catching up, how long
@@ -89,14 +90,21 @@ internal const val HA_LIFECYCLE_PROGRESS_MAX = 10_000
  * closes when Home Assistant is ready. Only if the dashboard has not reconnected by then does Reloading
  * continue over the back-online window.
  *
- * The track is ONE timeline: elapsed ÷ usual time, spread evenly across the three parts, so every panel
- * shows the same position at the same moment. Nothing this panel alone knows moves it: an earlier
- * version filled each step from when this panel showed it, and another forced a finished step full when
- * this panel's dashboard reconnected, and in both panels watching the same restart disagreed. Only the
- * whole restart is measured, not each step, so the fill can run ahead of or behind this panel's step; the
- * pill and the bold step name say which step it is in. The track is full past the usual time (progress
+ * The track is ONE timeline, elapsed ÷ usual time spread evenly across the three parts, with one floor:
+ * every part behind this panel's step is full. Only the whole restart is measured, not each step, so the
+ * timeline can lag a restart that beats the usual time; without the floor the pill said "Reloading" over a
+ * bar still in the middle part (maintainer, 2026-12-18). The card on one panel never contradicts itself,
+ * and that wins over panels agreeing: panels watching one restart show the same timeline, but one whose
+ * dashboard has reconnected fills the Starting part ahead of one whose has not. The current part still
+ * follows the timeline, so panels in the same step agree. The track is full past the usual time (progress
  * is capped there) and once Home Assistant is ready, and never runs backwards. With no measurement there
- * is no timeline: no countdown, and the track only marks the steps already behind it.
+ * is no timeline, so the floor alone marks the steps behind.
+ *
+ * Only Stopping and Starting count down. Reloading shows the step word instead: the countdown is to the
+ * whole restart's usual time, and a dashboard already redrawing has either beaten it or is about to, so a
+ * clock still counting there read as frozen. Keying it to the step rather than to the timeline means the
+ * hero never flips from the word back to a clock when the timeline catches up. Past the usual time every
+ * step counts up instead.
  *
  * @param dashboardConnected whether this panel's dashboard is connected to Home Assistant right now
  * @param dashboardLostMs how long this panel's dashboard has been disconnected, or null
@@ -125,9 +133,7 @@ internal fun haLifecycleCard(
         step == null -> listOf(0, 0, 0)
         // Ready is reported to every panel at once, so a full track is the same everywhere too.
         ready -> listOf(max, max, max)
-        measured -> List(3) { i -> (progress * 3 - i * max).coerceIn(0, max) }
-        // Without a measurement there is no timeline; the track only marks the steps already behind it.
-        else -> List(3) { i -> if (i < step.ordinal) max else 0 }
+        else -> List(3) { i -> if (i < step.ordinal) max else (progress * 3 - i * max).coerceIn(0, max) }
     }
     val restartedIn = if (ready && elapsed != null) {
         val sinceBack = backOnlineWindowMs - (snap?.backOnlineRemainingMs ?: 0L).coerceIn(0L, backOnlineWindowMs)
@@ -136,7 +142,7 @@ internal fun haLifecycleCard(
     return HaLifecycleCard(
         step = step,
         fills = fills,
-        remainingMs = if (measured && !overdue && !ready && step != null) expected!! - elapsed!! else null,
+        remainingMs = if (measured && !overdue && step != null && step != HaRestartStep.RELOADING) expected!! - elapsed!! else null,
         overdueMs = if (overdue) elapsed!! - expected!! else null,
         usualMs = expected,
         restartedInMs = restartedIn,

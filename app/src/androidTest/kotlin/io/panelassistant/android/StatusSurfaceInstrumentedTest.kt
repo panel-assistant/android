@@ -564,7 +564,7 @@ class StatusSurfaceInstrumentedTest {
             Case("offline", HaLifecycleState.CONNECTION_LOST, null, null, R.string.ha_offline),
             Case("stopping unmeasured", HaLifecycleState.SHUTTING_DOWN, null, null, R.string.ha_not_measured),
             Case("starting unmeasured", HaLifecycleState.STARTING, null, null, R.string.ha_not_measured),
-            Case("dashboard connected during startup", HaLifecycleState.STARTING, 80_000L, 100_000L, R.string.ha_reloading_detail, "0:20", connected = true, expectedTrack = listOf(10_000, 10_000, 4_000)),
+            Case("dashboard connected during startup", HaLifecycleState.STARTING, 80_000L, 100_000L, R.string.ha_reloading_detail, connected = true, expectedTrack = listOf(10_000, 10_000, 4_000)),
         )
         val failures = mutableListOf<String>()
         try {
