@@ -41,6 +41,8 @@ class EmmcWearTelemetryTest {
         assertEquals(2 to 10, parseLifeTime("02 0a"))
         assertEquals(8 to 0, parseLifeTime("0x08,0x00"))
         assertEquals(0 to 11, parseLifeTime("00 0b"))
+        assertEquals(11 to 0, parseLifeTime("0x0b 0x00"))
+        assertEquals(11 to 11, parseLifeTime("0x0b,0x0b"))
 
         assertEquals("0-10%", wearPercentBand(1, 0))
         assertEquals("10-20%", wearPercentBand(1, 2))
@@ -54,7 +56,7 @@ class EmmcWearTelemetryTest {
         assertTrue(isWearWarning(preEolInfo = 2, lifeTimeTypeA = 1, lifeTimeTypeB = 1))
         assertTrue(isWearWarning(preEolInfo = 3, lifeTimeTypeA = null, lifeTimeTypeB = null))
 
-        for (invalid in listOf(null, "", "0x01", "0x01 0x02 0x03", "0x0c 0x01", "0x01 zz")) {
+        for (invalid in listOf(null, "", "0x01", "0x01 0x02 0x03", "0x0c 0x01", "0x01 0x0c", "0x01 zz")) {
             assertNull("expected invalid life_time to be rejected: $invalid", parseLifeTime(invalid))
         }
     }
@@ -709,6 +711,157 @@ class EmmcWearTelemetryTest {
             assertEquals("mmcblk2p1", directExt4Preserved.dataBlockDevice)
             assertEquals(8_192L, directExt4Preserved.ext4LifetimeWriteKbytes)
             assertEquals(512L, directExt4Preserved.ext4SessionWriteKbytes)
+        } finally {
+            root.toFile().deleteRecursively()
+        }
+    }
+
+    @Test fun ufsOrSdaDataWithSdCardPresentFollowsDataAndNeverReportsSdCard() {
+        val root = scratchDirectory("emmc-ufs-sda")
+        try {
+            val block = root.resolve("sys/block")
+            val ext4 = root.resolve("sys/fs/ext4")
+            val mounts = root.resolve("proc/mounts")
+            fun probe(
+                resolve: (String) -> String? = { null },
+                helper: () -> String? = { null },
+            ) = EmmcWearCollector(block, ext4, mounts, resolve, helper, nowMs = { 10_000L }).snapshot()
+
+            // SD card at mmcblk0 (even with life_time) must never be reported when /data sits on UFS/sd*.
+            block.resolve("mmcblk0/device/name").writeText("SD32G\n")
+            block.resolve("mmcblk0/device/manfid").writeText("0x000003\n")
+            block.resolve("mmcblk0/device/life_time").writeText("0x01 0x01\n")
+            block.resolve("mmcblk0/device/pre_eol_info").writeText("0x01\n")
+            block.resolve("mmcblk0/stat").writeText("1 2 3 4 5 6 11111 8 0 9 10\n")
+
+            // Case 1: direct /data on sda20 (ext4) reads ext4 counters from sda20 and skips SD card mmcblk0.
+            ext4.resolve("sda20/lifetime_write_kbytes").writeText("777777\n")
+            ext4.resolve("sda20/session_write_kbytes").writeText("8888\n")
+            mounts.writeText("/dev/block/sda20 /data ext4 rw,noatime,dirsync 0 0\n")
+            val directExt4 = probe()
+            assertEquals(EmmcWearStatus.SUPPORTED, directExt4.status)
+            assertEquals(EmmcWearSource.DIRECT, directExt4.source)
+            assertNull("direct UFS ext4 must not report SD card mmcblk0", directExt4.mmcDevice)
+            assertNull("direct UFS ext4 must not report SD card sectors", directExt4.mmcWrittenSectors)
+            assertEquals("sda20", directExt4.dataBlockDevice)
+            assertEquals("ext4", directExt4.dataFilesystem)
+            assertEquals(true, directExt4.dataDirsync)
+            assertEquals(777_777L, directExt4.ext4LifetimeWriteKbytes)
+            assertEquals(8_888L, directExt4.ext4SessionWriteKbytes)
+
+            // Case 2: symlinked by-name/userdata -> sde38 (f2fs) degrades cleanly to UNSUPPORTED without reporting SD card.
+            mounts.writeText("/dev/block/platform/soc/1d84000.ufshc/by-name/userdata /data f2fs rw,noatime 0 0\n")
+            val symlinkF2fs = probe(resolve = { "/dev/block/sde38" })
+            assertEquals(EmmcWearStatus.UNSUPPORTED, symlinkF2fs.status)
+            assertEquals(EmmcWearSource.NONE, symlinkF2fs.source)
+            assertNull(symlinkF2fs.mmcDevice)
+            assertNull(symlinkF2fs.mmcWrittenSectors)
+            assertEquals("sde38", symlinkF2fs.dataBlockDevice)
+            assertEquals("f2fs", symlinkF2fs.dataFilesystem)
+
+            // Case 3: stacked dm-30 -> dm-31 -> sda20 (ext4) follows /data without reporting SD card.
+            Files.createDirectories(block.resolve("dm-30/slaves"))
+            Files.createDirectories(block.resolve("dm-31/slaves"))
+            Files.createSymbolicLink(block.resolve("dm-30/slaves/dm-31"), block.resolve("dm-31"))
+            Files.createSymbolicLink(block.resolve("dm-31/slaves/sda20"), block.resolve("dm-31"))
+            ext4.resolve("dm-30/lifetime_write_kbytes").writeText("444444\n")
+            ext4.resolve("dm-30/session_write_kbytes").writeText("5555\n")
+            mounts.writeText("/dev/block/dm-30 /data ext4 rw,noatime,dirsync 0 0\n")
+            val dmOverUfs = probe()
+            assertEquals(EmmcWearStatus.SUPPORTED, dmOverUfs.status)
+            assertEquals(EmmcWearSource.DIRECT, dmOverUfs.source)
+            assertNull(dmOverUfs.mmcDevice)
+            assertNull(dmOverUfs.mmcWrittenSectors)
+            assertEquals("dm-30", dmOverUfs.dataBlockDevice)
+            assertEquals(444_444L, dmOverUfs.ext4LifetimeWriteKbytes)
+            assertEquals(5_555L, dmOverUfs.ext4SessionWriteKbytes)
+
+            // Case 4 (asymmetric SELinux): direct cannot resolve by-name/userdata (sees SD card mmcblk0 without life_time),
+            // helper resolves data_dev=sda20 with mmc=? -> merge drops SD card cleanly.
+            Files.delete(block.resolve("mmcblk0/device/life_time"))
+            Files.delete(block.resolve("mmcblk0/device/pre_eol_info"))
+            mounts.writeText("/dev/block/by-name/userdata /data f2fs rw,noatime 0 0\n")
+            val asymmetricSda = probe(helper = {
+                "EMMCSTAT mmc=? name=? manfid=? life_time=? pre_eol=? " +
+                    "data_dev=sda20 fstype=f2fs dirsync=0 ext4_life_kb=? ext4_sess_kb=? mmc_wr_sec=?"
+            })
+            assertEquals(EmmcWearStatus.UNSUPPORTED, asymmetricSda.status)
+            assertEquals(EmmcWearSource.NONE, asymmetricSda.source)
+            assertNull("asymmetric helper sda20 must drop direct SD card", asymmetricSda.mmcDevice)
+            assertNull(asymmetricSda.mmcWrittenSectors)
+            assertEquals("sda20", asymmetricSda.dataBlockDevice)
+
+            // Case 5 (asymmetric dm slaves): app cannot read dm-99/slaves (sees SD card mmcblk0), helper resolves
+            // dm-99 -> sda20 and returns mmc=? data_dev=dm-99 -> merge drops direct SD card and preserves ext4.
+            mounts.writeText("/dev/block/dm-99 /data ext4 rw,noatime,dirsync 0 0\n")
+            ext4.resolve("dm-99/lifetime_write_kbytes").writeText("9000\n")
+            ext4.resolve("dm-99/session_write_kbytes").writeText("300\n")
+            val asymmetricDm = probe(helper = {
+                "EMMCSTAT mmc=? name=? manfid=? life_time=? pre_eol=? " +
+                    "data_dev=dm-99 fstype=ext4 dirsync=1 ext4_life_kb=? ext4_sess_kb=? mmc_wr_sec=?"
+            })
+            assertEquals(EmmcWearStatus.SUPPORTED, asymmetricDm.status)
+            assertNull("asymmetric helper dm-99 with mmc=? must drop direct SD card", asymmetricDm.mmcDevice)
+            assertNull(asymmetricDm.mmcWrittenSectors)
+            assertEquals("dm-99", asymmetricDm.dataBlockDevice)
+            assertEquals(9_000L, asymmetricDm.ext4LifetimeWriteKbytes)
+            assertEquals(300L, asymmetricDm.ext4SessionWriteKbytes)
+        } finally {
+            root.toFile().deleteRecursively()
+        }
+    }
+
+    @Test fun dmSlaveResolutionEnforcesMixedTwoDmCapAndFourHopBoundaries() {
+        val root = scratchDirectory("emmc-dm-boundaries")
+        try {
+            val block = root.resolve("sys/block")
+            val ext4 = root.resolve("sys/fs/ext4")
+            val mounts = root.resolve("proc/mounts")
+            fun probe(helper: () -> String? = { error("direct complete read must not call helper") }) =
+                EmmcWearCollector(block, ext4, mounts, helperReader = helper, nowMs = { 10_000L }).snapshot()
+
+            block.resolve("mmcblk0/device/name").writeText("SD32G\n")
+            block.resolve("mmcblk0/stat").writeText("1 2 3 4 5 6 11111 8 0 9 10\n")
+            block.resolve("mmcblk1/device/name").writeText("CJNB4R\n")
+            block.resolve("mmcblk1/device/life_time").writeText("0x01 0x02\n")
+            block.resolve("mmcblk1/device/pre_eol_info").writeText("0x01\n")
+            block.resolve("mmcblk1/stat").writeText("1 2 3 4 5 6 987654 8 0 9 10\n")
+
+            // 1. Mixed mmc + dm slaves fall back to life_time preference (mmcblk1).
+            Files.createDirectories(block.resolve("dm-42/slaves"))
+            Files.createDirectories(block.resolve("dm-10/slaves"))
+            Files.createSymbolicLink(block.resolve("dm-42/slaves/mmcblk0p1"), block.resolve("mmcblk0"))
+            Files.createSymbolicLink(block.resolve("dm-42/slaves/dm-10"), block.resolve("dm-10"))
+            mounts.writeText("/dev/block/dm-42 /data f2fs rw,noatime 0 0\n")
+            assertEquals("mmcblk1", probe().mmcDevice)
+
+            // 2. Two dm slaves (both pointing to mmcblk0p1) fall back to life_time preference (mmcblk1).
+            Files.delete(block.resolve("dm-42/slaves/mmcblk0p1"))
+            Files.createDirectories(block.resolve("dm-11/slaves"))
+            Files.createSymbolicLink(block.resolve("dm-42/slaves/dm-11"), block.resolve("dm-11"))
+            Files.createSymbolicLink(block.resolve("dm-10/slaves/mmcblk0p1"), block.resolve("mmcblk0"))
+            Files.createSymbolicLink(block.resolve("dm-11/slaves/mmcblk0p1"), block.resolve("mmcblk0"))
+            assertEquals("mmcblk1", probe().mmcDevice)
+
+            // 3. Slave directory entry cap: 256 partitions accepted (mmcblk0); 257th falls back to mmcblk1.
+            Files.delete(block.resolve("dm-42/slaves/dm-10"))
+            Files.delete(block.resolve("dm-42/slaves/dm-11"))
+            for (i in 1..256) Files.createSymbolicLink(block.resolve("dm-42/slaves/mmcblk0p$i"), block.resolve("mmcblk0"))
+            assertEquals("mmcblk0", probe(helper = { null }).mmcDevice)
+            Files.createSymbolicLink(block.resolve("dm-42/slaves/mmcblk0p257"), block.resolve("mmcblk0"))
+            assertEquals("mmcblk1", probe().mmcDevice)
+
+            // 4. Depth boundary: 4-hop chain resolves to mmcblk0; 5-hop chain falls back to mmcblk1.
+            val hops = listOf("dm-19", "dm-20", "dm-21", "dm-22", "dm-23")
+            for (h in hops) Files.createDirectories(block.resolve("$h/slaves"))
+            for (i in 0 until 4) {
+                Files.createSymbolicLink(block.resolve("${hops[i]}/slaves/${hops[i + 1]}"), block.resolve(hops[i + 1]))
+            }
+            Files.createSymbolicLink(block.resolve("dm-23/slaves/mmcblk0p1"), block.resolve("mmcblk0"))
+            mounts.writeText("/dev/block/dm-20 /data f2fs rw,noatime 0 0\n")
+            assertEquals("4-hop dm chain must resolve to mmcblk0", "mmcblk0", probe(helper = { null }).mmcDevice)
+            mounts.writeText("/dev/block/dm-19 /data f2fs rw,noatime 0 0\n")
+            assertEquals("5-hop dm chain must exceed depth cap and fall back to mmcblk1", "mmcblk1", probe().mmcDevice)
         } finally {
             root.toFile().deleteRecursively()
         }

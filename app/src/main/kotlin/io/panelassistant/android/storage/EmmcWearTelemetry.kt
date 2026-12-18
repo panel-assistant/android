@@ -146,8 +146,9 @@ internal data class EmmcWearSnapshot(
 
 private val MMC_USER_DEVICE = Regex("""^mmcblk[0-9]{1,4}$""")
 private val DM_DEVICE = Regex("""^dm-[0-9]{1,6}$""")
+private val SD_BLOCK_DEVICE = Regex("""^sd[a-z]{1,2}[0-9]{0,4}$""")
 private val MMC_BASE_FROM_DEV = Regex("""^(mmcblk[0-9]{1,4})(?:p[0-9]{1,4})?$""")
-private val DATA_BLOCK_DEVICE = Regex("""^(dm-[0-9]{1,6}|mmcblk[0-9]{1,4}p[0-9]{1,4})$""")
+private val DATA_BLOCK_DEVICE = Regex("""^(dm-[0-9]{1,6}|mmcblk[0-9]{1,4}p[0-9]{1,4}|sd[a-z]{1,2}[0-9]{0,4})$""")
 private val HEX_TOKEN = Regex("""^(?:0[xX])?([0-9a-fA-F]{1,8})$""")
 private val SAFE_TOKEN = Regex("""^[A-Za-z0-9._-]{1,32}$""")
 private val WHITESPACE = Regex("""\s+""")
@@ -217,8 +218,8 @@ internal fun jedecManufacturerName(manfid: String?): String? {
 }
 
 /**
- * Resolve `/data`'s backing block device basename (`dm-*` or `mmcblk*p*`), filesystem type, and
- * `dirsync` mount flag from `/proc/mounts` contents.
+ * Resolve `/data`'s backing block device basename (`dm-*`, `mmcblk*p*`, or `sd*`), filesystem type,
+ * and `dirsync` mount flag from `/proc/mounts` contents.
  */
 internal fun parseProcMountsDataEntry(
     mountsText: String,
@@ -410,16 +411,19 @@ internal class EmmcWearCollector(
         snapshot
     }
 
+    private sealed interface DataBacking {
+        data class Mmc(val device: String) : DataBacking
+        data object NonMmc : DataBacking
+        data object Unknown : DataBacking
+    }
+
     private fun mergeReadings(primary: EmmcRawReading, fallback: EmmcRawReading): EmmcRawReading {
-        val authoritativeMmc = primary.mmcDevice ?: resolveDataBackingMmc(primary.dataBlockDevice)
-        val mmcFallback = if (
-            authoritativeMmc != null &&
-            fallback.mmcDevice != null &&
-            authoritativeMmc != fallback.mmcDevice
-        ) {
-            null
-        } else {
-            fallback
+        val primaryBacking = primary.mmcDevice?.let(DataBacking::Mmc)
+            ?: resolveDataBacking(primary.dataBlockDevice)
+        val mmcFallback = when (primaryBacking) {
+            is DataBacking.Mmc -> fallback.takeIf { it.mmcDevice == primaryBacking.device }
+            DataBacking.NonMmc -> null
+            DataBacking.Unknown -> fallback.takeIf { primary.dataBlockDevice == null }
         }
         return EmmcRawReading(
             mmcDevice = primary.mmcDevice ?: mmcFallback?.mmcDevice,
@@ -441,7 +445,7 @@ internal class EmmcWearCollector(
         val mount = readBoundedText(procMounts, MAX_MOUNTS_BYTES)?.let {
             parseProcMountsDataEntry(it, resolveSymlink)
         }
-        val mmc = readDirectMmc(resolveDataBackingMmc(mount?.blockDevice))
+        val mmc = readDirectMmc(resolveDataBacking(mount?.blockDevice))
         var ext4LifeKb: Long? = null
         var ext4SessKb: Long? = null
         if (mount != null && mount.filesystem == "ext4" && mount.blockDevice != null) {
@@ -467,54 +471,61 @@ internal class EmmcWearCollector(
         )
     }
 
-    private fun resolveDataBackingMmc(dataBlockDevice: String?): String? {
-        if (dataBlockDevice.isNullOrEmpty()) return null
-        MMC_BASE_FROM_DEV.matchEntire(dataBlockDevice)?.let { return it.groupValues[1] }
-        if (!DM_DEVICE.matches(dataBlockDevice)) return null
+    private fun resolveDataBacking(dataBlockDevice: String?): DataBacking {
+        if (dataBlockDevice.isNullOrEmpty()) return DataBacking.Unknown
+        MMC_BASE_FROM_DEV.matchEntire(dataBlockDevice)?.let { return DataBacking.Mmc(it.groupValues[1]) }
+        if (SD_BLOCK_DEVICE.matches(dataBlockDevice)) return DataBacking.NonMmc
+        if (!DM_DEVICE.matches(dataBlockDevice)) return DataBacking.Unknown
 
         val visited = HashSet<String>(MAX_DM_SLAVE_DEPTH)
         var current: String = dataBlockDevice
         repeat(MAX_DM_SLAVE_DEPTH) {
-            if (!visited.add(current)) return null
+            if (!visited.add(current)) return DataBacking.Unknown
             val slavesDir = sysBlockRoot.resolve(current).resolve("slaves")
             val entries = try {
-                if (!Files.isDirectory(slavesDir)) return null
+                if (!Files.isDirectory(slavesDir)) return DataBacking.Unknown
                 Files.newDirectoryStream(slavesDir).use { stream ->
                     val names = ArrayList<String>()
                     for (entry in stream) {
-                        if (names.size >= MAX_DIRECTORY_ENTRIES) return null
+                        if (names.size >= MAX_DIRECTORY_ENTRIES) return DataBacking.Unknown
                         names.add(entry.fileName.toString())
                     }
                     names
                 }
             } catch (_: IOException) {
-                return null
+                return DataBacking.Unknown
             } catch (_: DirectoryIteratorException) {
-                return null
+                return DataBacking.Unknown
             } catch (_: SecurityException) {
-                return null
+                return DataBacking.Unknown
             }
 
             var foundMmc: String? = null
+            var foundNonMmc = false
             var nextDm: String? = null
             var dmAmbiguous = false
             for (name in entries) {
                 val mmc = MMC_BASE_FROM_DEV.matchEntire(name)?.groupValues?.get(1)
                 if (mmc != null) {
                     if (foundMmc == null) foundMmc = mmc
-                    else if (foundMmc != mmc) return null
+                    else if (foundMmc != mmc) return DataBacking.Unknown
+                } else if (SD_BLOCK_DEVICE.matches(name)) {
+                    foundNonMmc = true
                 } else if (DM_DEVICE.matches(name)) {
                     if (nextDm == null) nextDm = name
                     else if (nextDm != name) dmAmbiguous = true
                 }
             }
             if (foundMmc != null) {
-                return if (nextDm != null) null else foundMmc
+                return if (nextDm != null || foundNonMmc) DataBacking.Unknown else DataBacking.Mmc(foundMmc)
             }
-            if (nextDm == null || dmAmbiguous) return null
+            if (foundNonMmc) {
+                return if (nextDm != null) DataBacking.Unknown else DataBacking.NonMmc
+            }
+            if (nextDm == null || dmAmbiguous) return DataBacking.Unknown
             current = nextDm
         }
-        return null
+        return DataBacking.Unknown
     }
 
     private fun probeDirectMmc(dev: String): EmmcRawReading? {
@@ -540,9 +551,11 @@ internal class EmmcWearCollector(
         )
     }
 
-    private fun readDirectMmc(preferredMmc: String?): EmmcRawReading? {
-        if (preferredMmc != null) {
-            return probeDirectMmc(preferredMmc)
+    private fun readDirectMmc(backing: DataBacking): EmmcRawReading? {
+        when (backing) {
+            is DataBacking.Mmc -> return probeDirectMmc(backing.device)
+            DataBacking.NonMmc -> return null
+            DataBacking.Unknown -> Unit
         }
         val candidates = try {
             if (!Files.isDirectory(sysBlockRoot)) return null
