@@ -374,9 +374,10 @@
   }
 
   // What a draw shows. A read, or a save, that changes none of it draws nothing, so the list, the pop-up menu
-  // and keyboard focus stay as the owner has them.
+  // and keyboard focus stay as the owner has them. stream_live only decides whether to read again.
   function roomLightsShown() {
-    return JSON.stringify([cfg.autoSleepRoomLights, cfg.autoSleepRoomLightsError, !!cfg.autoSleepRoomLightsSaving]);
+    return JSON.stringify([cfg.autoSleepRoomLights, cfg.autoSleepRoomLightsError, !!cfg.autoSleepRoomLightsSaving],
+      function (key, value) { return key === "stream_live" ? undefined : value; });
   }
 
   function rerenderRoomLights() {

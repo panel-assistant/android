@@ -119,10 +119,10 @@ async function holdRoomLightMenu(box) {
 }
 
 for (const engine of ['Chromium', 'WebKit']) {
-  const list = (lamp, streamLive) => ({
+  const list = (lamp, streamLive, ceiling = streamLive ? 'on' : 'unavailable') => ({
     phase: 'counting', mode: 'area', area_name: 'Kitchen', chosen: [], missing: [], candidates_available: true, stream_live: streamLive,
     lights: [
-      { entity_id: 'light.kitchen_ceiling', name: 'Ceiling', area_name: 'Kitchen', included: true, state: streamLive ? 'on' : 'unavailable' },
+      { entity_id: 'light.kitchen_ceiling', name: 'Ceiling', area_name: 'Kitchen', included: true, state: ceiling },
       { entity_id: 'light.kitchen_lamp', name: 'Lamp', area_name: 'Kitchen', included: true, state: lamp },
     ],
     candidates: [{ entity_id: 'light.hall', name: 'Hall', area_name: 'Hall' }],
@@ -139,6 +139,27 @@ for (const engine of ['Chromium', 'WebKit']) {
     assert.deepEqual(await menu(), { kept: true, focused: true });
   });
 
+  browserTest(`Room lights keep the menu and focus when the stream goes live with nothing new to show in ${engine}`, async (t) => {
+    let reads = 0;
+    let live = false;
+    let liveReads = 0;
+    const box = await openRoomLights(t, await roomLightsHarness(() => {
+      reads++;
+      if (live) liveReads++;
+      return list('unavailable', live, 'unavailable');
+    }), engine);
+    await box.getByText('Lamp · Unavailable').waitFor();
+    const menu = await holdRoomLightMenu(box);
+    live = true;
+    const deadline = Date.now() + 5_000;
+    while (!liveReads && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(liveReads, 1, 'the list was read once more after the stream went live');
+    // Longer than the wait the backoff had reached (at most 2 s here), so a further read would have come.
+    await new Promise((resolve) => setTimeout(resolve, 2_500));
+    assert.equal(liveReads, 1, 'a live list is settled');
+    assert.deepEqual(await menu(), { kept: true, focused: true });
+  });
+
   browserTest(`Room lights keep the menu and focus across unchanged reads, then draw the change in ${engine}`, async (t) => {
     let reads = 0;
     let live = false;
@@ -146,7 +167,9 @@ for (const engine of ['Chromium', 'WebKit']) {
     await box.getByText('Lamp · Unavailable').waitFor();
     const menu = await holdRoomLightMenu(box);
     const held = reads;
-    while (reads < held + 2) await new Promise((resolve) => setTimeout(resolve, 100));
+    const deadline = Date.now() + 8_000;
+    while (reads < held + 2 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.ok(reads >= held + 2, 'the list kept being read while the stream was not live');
     assert.deepEqual(await menu(), { kept: true, focused: true }, 'reads that change nothing draw nothing');
     live = true;
     await box.getByText('Lamp · Off').waitFor({ timeout: 5_000 });
