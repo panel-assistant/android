@@ -191,6 +191,10 @@ internal class PortalSleepTimeoutCustody(
      */
     fun applyStandbyOnlyAtStart(saved: PortalSleepTimeoutSavedState): PortalStandbyOutcome {
         if (saved.standbyMode == PortalStandbyMode.PREVENT_IDLE_DIM) return PortalStandbyOutcome.APPLIED
+        if (!store.canWriteSecureSettings()) {
+            logMissingPermissionOnce()
+            return PortalStandbyOutcome.NO_PERMISSION
+        }
         if (!prepare(saved)) return PortalStandbyOutcome.FAILED
         return applyStandby(keepAwake = true, saved = saved)
     }

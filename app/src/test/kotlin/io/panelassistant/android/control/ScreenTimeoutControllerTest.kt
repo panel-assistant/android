@@ -11,7 +11,7 @@ class ScreenTimeoutControllerTest {
         var saved = -1
         val controller = ScreenTimeoutController(read = { timeout }, write = { timeout = it; true })
 
-        val result = controller.apply(enabled = true, savedTimeoutMs = saved) { saved = it }
+        val result = controller.apply(enabled = true, savedTimeoutMs = saved) { saved = it; true }
 
         assertEquals(60_000, saved)
         assertEquals(NEVER_SCREEN_TIMEOUT_MS, timeout)
@@ -22,7 +22,7 @@ class ScreenTimeoutControllerTest {
     @Test fun rejectedWriteIsReportedAsIneffective() {
         val controller = ScreenTimeoutController(read = { 60_000 }, write = { false })
 
-        val result = controller.apply(enabled = true, savedTimeoutMs = -1) { }
+        val result = controller.apply(enabled = true, savedTimeoutMs = -1) { true }
 
         assertFalse(result.writeAccepted)
         assertFalse(result.effective)
@@ -32,7 +32,7 @@ class ScreenTimeoutControllerTest {
     @Test fun rejectedRedundantWriteIsStillEffectiveWhenReadbackAlreadyMatches() {
         val controller = ScreenTimeoutController(read = { NEVER_SCREEN_TIMEOUT_MS }, write = { false })
 
-        val result = controller.apply(enabled = true, savedTimeoutMs = 60_000) { }
+        val result = controller.apply(enabled = true, savedTimeoutMs = 60_000) { true }
 
         assertFalse(result.writeAccepted)
         assertTrue(result.effective)
@@ -42,7 +42,7 @@ class ScreenTimeoutControllerTest {
     @Test fun acceptedWriteWithMismatchingReadbackIsReportedAsIneffective() {
         val controller = ScreenTimeoutController(read = { 60_000 }, write = { true })
 
-        val result = controller.apply(enabled = true, savedTimeoutMs = -1) { }
+        val result = controller.apply(enabled = true, savedTimeoutMs = -1) { true }
 
         assertTrue(result.writeAccepted)
         assertFalse(result.effective)
@@ -58,13 +58,13 @@ class ScreenTimeoutControllerTest {
         val displaced = InMemoryDisplacedScreenTimeout(120_000)
         val controller = ScreenTimeoutController(read = { timeout }, write = { timeout = it; true })
 
-        val on = controller.apply(enabled = true, savedTimeoutMs = saved, displaced = displaced) { saved = it }
+        val on = controller.apply(enabled = true, savedTimeoutMs = saved, displaced = displaced) { saved = it; true }
         assertEquals("the real timeout is remembered, not the short one", 120_000, saved)
         assertEquals(NEVER_SCREEN_TIMEOUT_MS, displaced.displacedMs)
         assertEquals("the sleeping panel's live timeout is left alone", 1_000, timeout)
         assertTrue(on.effective)
 
-        controller.apply(enabled = false, savedTimeoutMs = saved, displaced = displaced) { saved = it }
+        controller.apply(enabled = false, savedTimeoutMs = saved, displaced = displaced) { saved = it; true }
         assertEquals("turning it off while asleep restores the saved default on wake", 120_000, displaced.displacedMs)
         assertEquals(120_000, saved)
         assertEquals(1_000, timeout)
@@ -74,9 +74,9 @@ class ScreenTimeoutControllerTest {
         var timeout = NEVER_SCREEN_TIMEOUT_MS
         val controller = ScreenTimeoutController(read = { timeout }, write = { timeout = it; true })
 
-        assertEquals(120_000, controller.apply(false, 120_000) { }.observedMs)
+        assertEquals(120_000, controller.apply(false, 120_000) { true }.observedMs)
         timeout = NEVER_SCREEN_TIMEOUT_MS
-        assertEquals(60_000, controller.apply(false, -1) { }.observedMs)
+        assertEquals(60_000, controller.apply(false, -1) { true }.observedMs)
     }
 
     @Test fun diagnosticsDistinguishEffectiveMismatchAndDisabledState() {
