@@ -128,7 +128,13 @@ internal interface CaptureRequest {
 
 /** An engine bundled with this build, which draws the dashboard in place of the system WebView. */
 internal interface BundledDashboardEngine {
-    /** The engine and its version, as status and logs report it. */
+    /** The engine's short name, as Panel Assistant's status names it: `gecko`. */
+    val engine: String
+
+    /** The engine's own version: for GeckoView, the Firefox version it was built from. */
+    val version: String
+
+    /** The engine and its version, as the panel's pages and logs name it. */
     val description: String
 
     /** What this engine offers, answered without the system WebView. */

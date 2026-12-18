@@ -21,6 +21,7 @@ import io.panelassistant.android.SurfaceScript
 import org.json.JSONArray
 import org.json.JSONObject
 import org.mozilla.geckoview.AllowOrDeny
+import org.mozilla.geckoview.GeckoPreferenceController
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSession.PermissionDelegate.MediaSource
@@ -28,6 +29,7 @@ import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.WebExtension
 import org.mozilla.geckoview.WebRequestError
 import java.net.URI
+import java.util.Locale
 import java.util.UUID
 
 /**
@@ -145,17 +147,27 @@ internal class GeckoDashboardSurface(
                 if (done != committing) return@register
                 committing = null
                 if (error != null) Log.e(TAG, "dashboard scripts not registered: $error")
-                else committedSet = set.also { knownSets += it }.also { Log.d(TAG, "GeckoView surface ${id.takeLast(8)} set ${it.take(8)} registered: ${codes.size} scripts, listeners ${listeners.keys}") }
+                else committedSet = set.also { knownSets += it }
                 if (changed) commit() else afterCommit.toList().also { afterCommit.clear() }.forEach { it() }
             }
         }
+    }
+
+    /** The bridge's background page started again with nothing registered: register, then start the page under it. */
+    private fun bridgeRestarted() {
+        if (destroyed) return
+        committedSet = null
+        committing = null
+        changed = true
+        topPort = null
+        evaluations.values.toList().also { evaluations.clear() }.forEach { it(null) }
+        committed { if (url != null) session.reload() }
     }
 
     // --- Page messages ---------------------------------------------------------------------------------
 
     private val pageDelegate = object : WebExtension.MessageDelegate {
         override fun onConnect(port: WebExtension.Port) {
-            Log.d(TAG, "GeckoView surface ${id.takeLast(8)} page port from ${port.sender.url} top=${port.sender.isTopLevel}")
             port.setDelegate(portDelegate)
         }
     }
@@ -193,7 +205,6 @@ internal class GeckoDashboardSurface(
         val sender = port.sender
         val topLevel = sender.isTopLevel
         val origin = originOf(sender.url) ?: return
-        if (message.has("h")) Log.d(TAG, "GeckoView page hello set=${message.optString("s").take(8)} current=${committedSet?.take(8)} top=$topLevel origin=$origin")
         if (message.optString("s") !in knownSets) {
             // Started under scripts this surface never registered: never answer it, and reload the
             // top-level document once the current set is registered. Once per set: a document that
@@ -233,7 +244,6 @@ internal class GeckoDashboardSurface(
     override fun evaluate(js: String, result: ((String?) -> Unit)?) {
         val port = topPort
         if (port == null) {
-            Log.d(TAG, "GeckoView evaluation dropped: no top-level document bridge")
             result?.invoke(null)
             return
         }
@@ -259,11 +269,15 @@ internal class GeckoDashboardSurface(
 
     override fun history(): SurfaceHistory = historyList
 
-    /** GeckoView draws at the display's density, which is the dashboard's default zoom; other zooms
-     *  are not applied yet. */
+    /**
+     * The system WebView's initial scale is device pixels per CSS pixel, in percent. GeckoView takes the
+     * same ratio as a preference, for every surface of the runtime; the reload that follows a change of
+     * zoom lays the page out with it. Set on the default branch, so nothing outlives the process.
+     */
     override fun setInitialScale(scaleInPercent: Int) {
-        val density = (context.resources.displayMetrics.density * 100).toInt()
-        if (scaleInPercent != density) Log.w(TAG, "GeckoView dashboard zoom $scaleInPercent% not applied")
+        val ratio = String.format(Locale.US, "%.2f", scaleInPercent / 100.0)
+        GeckoPreferenceController.setGeckoPref("layout.css.devPixelsPerPx", ratio, GeckoPreferenceController.PREF_BRANCH_DEFAULT)
+            .accept({ }, { error -> Log.w(TAG, "GeckoView dashboard zoom $scaleInPercent% not applied", error) })
     }
 
     override fun onPause() = session.setActive(false)
@@ -441,12 +455,12 @@ internal class GeckoDashboardSurface(
         session.promptDelegate = prompts()
         session.permissionDelegate = permissions()
         session.open(BundledGeckoRuntime.get(context))
+        GeckoBridgeExtension.onRestart(id, ::bridgeRestarted)
         geckoView.setSession(session)
         GeckoBridgeExtension.whenReady(context) { installed ->
             if (destroyed) return@whenReady
             extension = installed
             session.webExtensionController.setMessageDelegate(installed, pageDelegate, "page")
-            Log.d(TAG, "GeckoView surface ${id.takeLast(8)} bridge attached")
         }
     }
 

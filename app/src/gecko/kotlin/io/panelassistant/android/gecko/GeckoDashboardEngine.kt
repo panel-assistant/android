@@ -15,7 +15,9 @@ import org.mozilla.geckoview.WebExtension
 
 /** GeckoView as the dashboard's engine. */
 internal object GeckoDashboardEngine : BundledDashboardEngine {
-    override val description = "GeckoView ${org.mozilla.geckoview.BuildConfig.MOZILLA_VERSION}"
+    override val engine = "gecko"
+    override val version: String = org.mozilla.geckoview.BuildConfig.MOZILLA_VERSION
+    override val description = "GeckoView $version"
 
     /** The two capabilities the dashboard needs, which GeckoView always provides through its bridge. */
     override val features = WebViewFeatureProbe {
@@ -41,6 +43,14 @@ internal object GeckoBridgeExtension {
     private val waiting = mutableListOf<(WebExtension) -> Unit>()
     private val pendingBackground = mutableListOf<JSONObject>()
     private val registered = mutableMapOf<String, (set: String, error: String?) -> Unit>()
+    private val restarted = mutableMapOf<String, () -> Unit>()
+    private var connectedBefore = false
+
+    /**
+     * Tell [surface] when the extension's background page starts again. Its registrations died with the
+     * old page, and an answer still owed for one will never come, so each surface registers its set afresh.
+     */
+    fun onRestart(surface: String, action: () -> Unit) { restarted[surface] = action }
 
     /** Run [action] once the extension is installed. */
     fun whenReady(context: Context, action: (WebExtension) -> Unit) {
@@ -80,8 +90,8 @@ internal object GeckoBridgeExtension {
     }
 
     fun unregister(surface: String) {
-        Log.d(TAG, "GeckoView surface ${surface.takeLast(8)} withdrawn")
         registered.remove(surface)
+        restarted.remove(surface)
         post(JSONObject().put("op", "unregister").put("surface", surface))
     }
 
@@ -96,7 +106,6 @@ internal object GeckoBridgeExtension {
                     val reply = message as? JSONObject ?: return
                     main.post {
                         val surface = reply.optString("surface")
-                        Log.d(TAG, "GeckoView bridge ${reply.optString("op")} ${surface.takeLast(8)} set=${reply.optString("set").take(8)}")
                         if (reply.optString("op") == "withdrawn") return@post
                         val error = if (reply.optString("op") == "failed") reply.optString("error") else null
                         registered[surface]?.invoke(reply.optString("set"), error)
@@ -109,7 +118,14 @@ internal object GeckoBridgeExtension {
             })
             main.post {
                 background = port
+                if (connectedBefore) {
+                    Log.w(TAG, "GeckoView dashboard bridge restarted; registering ${restarted.size} surface(s) again")
+                    // What was queued for the old page is superseded by each surface's fresh registration.
+                    pendingBackground.removeAll { it.optString("op") == "register" }
+                }
                 pendingBackground.toList().also { pendingBackground.clear() }.forEach(port::postMessage)
+                if (connectedBefore) restarted.values.toList().forEach { it() }
+                connectedBefore = true
             }
         }
     }

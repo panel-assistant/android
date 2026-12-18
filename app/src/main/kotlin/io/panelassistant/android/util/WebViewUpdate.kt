@@ -1,5 +1,6 @@
 package io.panelassistant.android.util
 
+import io.panelassistant.android.DashboardEngine
 import io.panelassistant.android.device.WebViewPolicy
 import io.panelassistant.android.device.WebViewSpec
 import io.panelassistant.android.panelassistant.PanelAssistantBlobs
@@ -573,6 +574,8 @@ internal class WebViewUpdate(
                 .put("version_name", observed.versionName ?: JSONObject.NULL).put("version_code", observed.versionCode ?: JSONObject.NULL)
                 .put("signer_sha256", JSONArray(observed.signers.toList())).put("installer_package", observed.installerPackage ?: JSONObject.NULL)
                 .put("play_managed", observed.playManaged ?: JSONObject.NULL).put("engine_version", observed.engineVersion ?: JSONObject.NULL))
+            // The engine that draws the dashboard when this build bundles one; null while the provider above does.
+            .put("renderer", DashboardEngine.bundled?.let { JSONObject().put("engine", it.engine).put("version", it.version) } ?: JSONObject.NULL)
             .put("process_provider", JSONObject().put("package", observed.boundPackage ?: JSONObject.NULL)
                 .put("version_name", observed.boundVersionName ?: JSONObject.NULL).put("version_code", observed.boundVersionCode ?: JSONObject.NULL)
                 .put("source", "process_default_user_agent"))

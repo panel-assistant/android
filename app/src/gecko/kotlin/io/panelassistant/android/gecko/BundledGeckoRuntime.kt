@@ -41,7 +41,7 @@ internal object BundledGeckoRuntime {
             GeckoUdpReceiveBuffers.start()
             GeckoRuntime.create(
                 context.applicationContext,
-                GeckoRuntimeSettings.Builder().configFilePath(config.absolutePath).consoleOutput(true)
+                GeckoRuntimeSettings.Builder().configFilePath(config.absolutePath)
                     .remoteDebuggingEnabled(debugging).build(),
             )
         }.also { runtime = it }

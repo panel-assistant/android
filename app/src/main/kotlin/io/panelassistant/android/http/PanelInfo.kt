@@ -170,6 +170,10 @@ object PanelInfo {
         val pkg = provider.display
         val pkgMajor = PanelHealth.chromiumMajor(pkg)
         val playManaged = provider.packageName?.let { isPlayManaged(context, it) } == true
+        // A bundled engine draws the dashboard, so the system WebView's age no longer decides what the owner sees.
+        io.panelassistant.android.DashboardEngine.bundled?.let {
+            return WebViewStatus(bundledRendererDisplay(it.description, pkg), false, pkgMajor, playManaged = playManaged)
+        }
         // Fast path: unknown or already ≥ threshold — trust it, don't load the WebView provider.
         if (pkgMajor == null || pkgMajor >= PanelHealth.MIN_CHROMIUM) {
             return WebViewStatus(pkg, false, pkgMajor, playManaged = playManaged)
@@ -187,6 +191,8 @@ object PanelInfo {
             playManaged = playManaged,
         )
     }
+
+    internal fun bundledRendererDisplay(engine: String, packageSummary: String) = "$engine bundled renderer · $packageSummary"
 
     /** Keep effective rendering capability in Panel information and return any deliberately retained
      *  package-version stamp separately for the diagnostic-context card. */
