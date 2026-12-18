@@ -62,6 +62,8 @@ case "$sub" in
         cat <<'PROPS'
 [ro.product.model]: [TestPanel86]
 [ro.serialno]: [SN123456789]
+[ro.ril.imei]: [351234567890123]
+[persist.radio.meid]: [A1000012345678]
 [dhcp.wlan0.gateway]: [192.168.42.1]
 [net.dns1]: [8.8.4.4]
 [net.dns2]: [1.1.1.1]
@@ -71,7 +73,10 @@ case "$sub" in
 PROPS
         ;;
       'cat /proc/cmdline')
-        echo "console=ttyS0 androidboot.serialno=SN123456789 ip=192.168.42.99 serverip=192.168.42.1 bootnote=192.168.99.5 ethaddr=11:22:33:44:55:66"
+        echo "console=ttyS0 androidboot.serialno=SN123456789 androidboot.imei=351234567890123 modem.meid=A1000012345678 ril.iccid=89014103211118510720 ip=192.168.42.99 serverip=192.168.42.1 bootnote=192.168.99.5 ethaddr=11:22:33:44:55:66"
+        ;;
+      'cat /proc/cpuinfo')
+        printf 'Hardware\t: MockSoC\nSerial\t\t: 0123456789abcdef\n'
         ;;
       'uname -a') echo "Linux mock 5.10.0 aarch64" ;;
       'cat /proc/version') echo "Linux version 5.10.0" ;;
@@ -167,6 +172,10 @@ class DumpAndroidFirmwareTest(unittest.TestCase):
         # 3. Inspect every text probe + devicetree.tar.gz inside the finished archive
         forbidden = [
             "SN123456789",
+            "351234567890123",
+            "A1000012345678",
+            "89014103211118510720",
+            "0123456789abcdef",
             "192.168.42.1",
             "8.8.4.4",
             "1.1.1.1",
@@ -181,25 +190,14 @@ class DumpAndroidFirmwareTest(unittest.TestCase):
         ]
         saw_props = False
         saw_cmdline = False
+        saw_cpuinfo = False
         saw_dt = False
         with tarfile.open(tars[0], "r") as tf:
             for member in tf.getmembers():
                 if not member.isfile():
                     continue
                 raw = tf.extractfile(member).read()
-                if member.name.endswith("/probe/getprop.txt"):
-                    saw_props = True
-                    text = raw.decode("utf-8", errors="replace")
-                    self.assertIn("[ro.product.model]: [TestPanel86]", text)
-                    for secret in forbidden:
-                        self.assertNotIn(secret, text, f"leaked {secret} in getprop.txt")
-                elif member.name.endswith("/probe/proc_cmdline.txt"):
-                    saw_cmdline = True
-                    text = raw.decode("utf-8", errors="replace")
-                    self.assertIn("console=ttyS0", text)
-                    for secret in forbidden:
-                        self.assertNotIn(secret, text, f"leaked {secret} in proc_cmdline.txt")
-                elif member.name.endswith("/probe/devicetree.tar.gz"):
+                if member.name.endswith("/probe/devicetree.tar.gz"):
                     saw_dt = True
                     with tarfile.open(fileobj=gzip.GzipFile(fileobj=tf.extractfile(member)), mode="r:") as dt_tf:
                         dt_names = [m.name for m in dt_tf.getmembers()]
@@ -207,7 +205,26 @@ class DumpAndroidFirmwareTest(unittest.TestCase):
                         self.assertFalse(any("serial" in n.lower() for n in dt_names), dt_names)
                         self.assertFalse(any("bootargs" in n.lower() for n in dt_names), dt_names)
                         self.assertFalse(any("mac" in n.lower() for n in dt_names), dt_names)
-        self.assertTrue(saw_props and saw_cmdline and saw_dt)
+                        for m in dt_tf.getmembers():
+                            if m.isfile():
+                                dt_text = dt_tf.extractfile(m).read().decode("utf-8", errors="replace")
+                                for secret in forbidden:
+                                    self.assertNotIn(secret, dt_text, f"leaked {secret} in {m.name}")
+                    continue
+                if "/probe/" in member.name:
+                    text = raw.decode("utf-8", errors="replace")
+                    for secret in forbidden:
+                        self.assertNotIn(secret, text, f"leaked {secret} in {member.name}")
+                    if member.name.endswith("/probe/getprop.txt"):
+                        saw_props = True
+                        self.assertIn("[ro.product.model]: [TestPanel86]", text)
+                    elif member.name.endswith("/probe/proc_cmdline.txt"):
+                        saw_cmdline = True
+                        self.assertIn("console=ttyS0", text)
+                    elif member.name.endswith("/probe/proc_cpuinfo.txt"):
+                        saw_cpuinfo = True
+                        self.assertIn("MockSoC", text)
+        self.assertTrue(saw_props and saw_cmdline and saw_cpuinfo and saw_dt)
 
     def test_fails_closed_when_system_exec_out_fails(self) -> None:
         res, out_dir, _ = self.run_dump(fail_mode="exec-out-error")
