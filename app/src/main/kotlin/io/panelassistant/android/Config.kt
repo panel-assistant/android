@@ -8,6 +8,7 @@ import android.os.Build
 import android.provider.Settings
 import android.util.Log
 import java.security.SecureRandom
+import io.panelassistant.android.assist.CentralVoice
 import io.panelassistant.android.camera.CameraResolution
 import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.Migrations
@@ -962,25 +963,34 @@ class Config private constructor(
         capabilities: Collection<String>,
         peers: Collection<java.net.InetAddress>,
         fallbackKey: String?,
+        integrationVersion: String? = null,
     ): (SharedPreferences.Editor.() -> Unit)? {
         val currentKey = prefs.getString(REST_API_FALLBACK_KEY_PREF, null)
         val previousGrant = restApiVerifier() != null
-        val key = fallbackKey?.takeIf {
-            PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL in capabilities &&
-                decodeRestApiVerifier(it) != null
-        }
+        val grantsRest = PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL in capabilities
+        val key = fallbackKey?.takeIf { grantsRest && decodeRestApiVerifier(it) != null }
         val granted = key != null
-        val activate = !hasManagedRestApiPolicy() && (granted || previousGrant)
+        // Shared settings are a panel offer, not an echoed grant. Only 1.0 without REST is a
+        // rollback: a missing verifier or an incomplete 1.1 hello must not release either policy.
+        val rollback = !grantsRest && integrationVersion?.startsWith("1.0.") == true
+        val managed = hasManagedRestApiPolicy()
+        val activate = !managed && !rollback && (granted || previousGrant)
+        val release = rollback && (managed || prefs.contains(CentralVoice.PREF))
         val address = peers.map { it.hostAddress.orEmpty().substringBefore('%') }.filter(String::isNotEmpty).distinct()
             .joinToString(",").ifEmpty { haSessionPeer.takeIf { previousGrant }.orEmpty() }
         if (granted == prefs.getBoolean(REST_API_OPTIONAL_GRANTED_PREF, false) &&
-            address == haSessionPeer && key == currentKey && !activate &&
+            address == haSessionPeer && key == currentKey && !activate && !release &&
             !prefs.contains(MANAGED_READD_PROOF_PREF)
         ) return null
         return {
             remove(MANAGED_READD_PROOF_PREF)
             remove(MANAGED_READD_ARMED_PREF)
             if (activate) putBoolean(REST_API_MANAGED_PREF, true)
+            if (release) {
+                remove(REST_API_MANAGED_PREF)
+                // A missing voice record asks the next 1.1 session to resend even the same revision.
+                remove(CentralVoice.PREF)
+            }
             putBoolean(REST_API_OPTIONAL_GRANTED_PREF, granted)
             if (key == null) remove(REST_API_FALLBACK_KEY_PREF) else putString(REST_API_FALLBACK_KEY_PREF, key)
             if (address.isEmpty()) remove(HA_SESSION_PEER_PREF) else putString(HA_SESSION_PEER_PREF, address)

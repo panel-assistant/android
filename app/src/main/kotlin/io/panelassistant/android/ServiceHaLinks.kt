@@ -125,7 +125,9 @@ internal fun bindAcceptedHello(
     val bound = config.synchronizedTransaction {
         if (!HaConnectionRoutes.isCurrent(config, route)) return@synchronizedTransaction false
         val connection = accepted.connection
-        val updateRest = config.restApiSessionUpdate(accepted.capabilities, peers, accepted.restApiFallbackKey)
+        val updateRest = config.restApiSessionUpdate(
+            accepted.capabilities, peers, accepted.restApiFallbackKey, accepted.integrationVersion,
+        )
         val previousEntry = if (whileFilterSessionCurrent != null) HaConnectionRoutes.panelAssistantEntryId(config) else null
         val recorded = if (connection != null) {
             HaConnectionRoutes.learn(config, route, connection, accepted.entryId, update = updateRest)

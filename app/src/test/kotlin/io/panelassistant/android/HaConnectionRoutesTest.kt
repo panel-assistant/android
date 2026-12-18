@@ -2,6 +2,9 @@ package io.panelassistant.android
 
 import android.content.SharedPreferences
 import com.sun.net.httpserver.HttpServer
+import io.panelassistant.android.assist.CentralVoice
+import io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsRevision
+import io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsStore
 import io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore
 import io.panelassistant.android.sensors.DashboardHaApiSessionProvider
 import io.panelassistant.android.util.HaTransportFault
@@ -311,6 +314,52 @@ class HaConnectionRoutesTest {
         assertNull(restarted.fallbackKey)
         assertTrue(config.commitRaw(config.specOf("rest_api"), "false"))
         assertTrue(Config(preferences(values, true)).restApiAuthorization().off)
+    }
+
+    @Test fun acceptedHellosReturnControlToStableAndReapplyTheSameVoiceRevisionOnUpgrade() {
+        val stable = PanelAssistantSession(protocol = 5, token = "opaque", integrationVersion = "1.0.10",
+            capabilities = listOf("management"))
+        val managed = stable.copy(integrationVersion = "1.1.0-rc1",
+            capabilities = stable.capabilities + PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL,
+            restApiFallbackKey = verifierHex)
+        val revision = PanelAssistantSharedSettingsRevision("fleet", 1)
+        val voice = CentralVoice(listOf("hey_jarvis"), emptyMap(), true)
+        data class Step(val hello: PanelAssistantSession?, val restOff: Boolean, val holdsVoice: Boolean, val applyVoice: Boolean = false)
+        val upgrade = Step(managed, true, true, applyVoice = true)
+        val rollback = Step(stable, false, false)
+        val removed = Step(null, false, true)
+        val noKey = Step(managed.copy(restApiFallbackKey = null), true, true)
+        val noGrant = Step(stable.copy(integrationVersion = managed.integrationVersion), true, true)
+        val restOnly = Step(managed.copy(integrationVersion = stable.integrationVersion, restApiFallbackKey = null), true, true)
+        val sequences = listOf(
+            listOf(upgrade, rollback), listOf(rollback, upgrade),
+            listOf(upgrade, rollback, upgrade, rollback, upgrade),
+            listOf(upgrade, removed), listOf(upgrade, noKey, noGrant, restOnly, rollback),
+            listOf(noKey.copy(restOff = false, applyVoice = true), rollback),
+        )
+        for (sequence in sequences) {
+            val (config, values) = config("http://original.invalid:8123")
+            val store = PanelAssistantSharedSettingsStore.of(config)
+            for ((hello, restOff, holdsVoice, applyVoice) in sequence) {
+                val route = HaConnectionRoutes.current(config)
+                if (hello == null) {
+                    assertTrue(releaseRemovedEntry(config, route))
+                } else {
+                    assertTrue(bindAcceptedHello(config, route, hello) { emptyList() })
+                    if (applyVoice) {
+                        assertNull(store.applied())
+                        assertTrue(store.record(revision, emptyMap(), voice = voice))
+                    }
+                }
+                val restarted = Config(preferences(values, true))
+                val label = "$sequence at $hello"
+                assertEquals(label, restOff, restarted.restApiAuthorization().off)
+                assertFalse(label, restarted.restApi)
+                assertEquals(label, if (holdsVoice) revision else null, store.applied())
+                val change = mapOf("voice_wake_words" to "ok_nabu")
+                assertEquals(label, holdsVoice, CentralVoice.refusedKeys(restarted, change).isNotEmpty())
+            }
+        }
     }
 
     @Test fun previouslyVerifiedPolicySurvivesLegacyMigrationAndFallbackLoss() {
