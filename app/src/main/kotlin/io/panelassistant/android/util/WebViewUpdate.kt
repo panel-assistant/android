@@ -643,13 +643,14 @@ internal class WebViewUpdate(
             activePolicy: WebViewPolicy = WebViewPolicy.EMPTY,
             currentProviderPackage: () -> String? = { null },
             observe: () -> WebViewObservation? = { null },
+            observePackage: (String) -> WebViewObservation? = { null },
         ): GenericWebViewDecision {
             val activeProvider = runCatching { currentProviderPackage() }.getOrNull()
             if (!targetsProvider(candidate.pkg, activeProvider, activePolicy)) {
                 return GenericWebViewDecision.NotWebView
             }
             val observed = runCatching { observe() }.getOrNull()
-            val refusal = genericCandidateRefusal(candidate, observed, activePolicy, activeProvider)
+            val refusal = genericCandidateRefusal(candidate, observed, activePolicy, activeProvider, observePackage)
             return if (refusal != null) GenericWebViewDecision.Refused(refusal)
             else GenericWebViewDecision.AdmittedUpgrade
         }
@@ -661,35 +662,46 @@ internal class WebViewUpdate(
          */
         private fun genericCandidateRefusal(
             candidate: GenericWebViewCandidate,
-            observed: WebViewObservation?,
+            active: WebViewObservation?,
             activePolicy: WebViewPolicy,
             activeProvider: String?,
+            observePackage: (String) -> WebViewObservation?,
         ): WebViewSafetyRefusal? {
-            if (observed == null) {
+            if (active == null) {
                 return WebViewSafetyRefusal("provider_unknown", "installed WebView provider could not be observed")
             }
-            if (activeProvider != null && observed.providerPackage != activeProvider) {
+            if (activeProvider != null && active.providerPackage != activeProvider) {
                 return WebViewSafetyRefusal(
                     "different_provider",
-                    "installed WebView provider changed from $activeProvider to ${observed.providerPackage ?: "unknown"}",
+                    "installed WebView provider changed from $activeProvider to ${active.providerPackage ?: "unknown"}",
                 )
             }
-            if (!activePolicy.admitsPackage(candidate.pkg) || observed.providerPackage != candidate.pkg) {
+            // A provider the profile names may be installed beside the active one. Its signer, Play ownership and
+            // version bounds are then that package's own installed facts, or none on a first install.
+            val listedInactive = active.providerPackage != null && active.providerPackage != candidate.pkg &&
+                candidate.pkg in activePolicy.providers
+            if (!listedInactive && (!activePolicy.admitsPackage(candidate.pkg) || active.providerPackage != candidate.pkg)) {
                 return WebViewSafetyRefusal(
                     "different_provider",
                     "WebView candidate ${candidate.pkg} does not match the panel's allowed installed provider",
                 )
             }
-            if (observed.playManaged == true) {
-                return WebViewSafetyRefusal("play_managed", "installed WebView provider is managed by Google Play")
-            }
-            if (observed.playManaged == null) {
-                return WebViewSafetyRefusal("installer_unknown", "installed WebView installer ownership could not be verified")
-            }
-            val observedSigners = observed.signers.mapTo(hashSetOf()) { it.lowercase() }
-            val candidateSigners = candidate.signers.mapTo(hashSetOf()) { it.lowercase() }
-            if (observedSigners.isEmpty() || candidateSigners.isEmpty() || candidateSigners != observedSigners) {
-                return WebViewSafetyRefusal("signer_mismatch", "WebView candidate signer does not match the installed provider")
+            val observed = if (!listedInactive) active else runCatching { observePackage(candidate.pkg) }.getOrNull()
+                ?.takeIf { it.providerPackage == null || it.providerPackage == candidate.pkg }
+                ?: return WebViewSafetyRefusal("provider_unknown", "installed WebView package ${candidate.pkg} could not be observed")
+            val firstInstall = observed.providerPackage == null
+            if (!firstInstall) {
+                if (observed.playManaged == true) {
+                    return WebViewSafetyRefusal("play_managed", "installed WebView provider is managed by Google Play")
+                }
+                if (observed.playManaged == null) {
+                    return WebViewSafetyRefusal("installer_unknown", "installed WebView installer ownership could not be verified")
+                }
+                val observedSigners = observed.signers.mapTo(hashSetOf()) { it.lowercase() }
+                val candidateSigners = candidate.signers.mapTo(hashSetOf()) { it.lowercase() }
+                if (observedSigners.isEmpty() || candidateSigners.isEmpty() || candidateSigners != observedSigners) {
+                    return WebViewSafetyRefusal("signer_mismatch", "WebView candidate signer does not match the installed provider")
+                }
             }
             if (candidate.minSdk == null || observed.sdk < candidate.minSdk) {
                 return WebViewSafetyRefusal(
@@ -714,6 +726,7 @@ internal class WebViewUpdate(
                     "WebView candidate ABIs do not cover the panel's required ABIs",
                 )
             }
+            if (firstInstall) return null
             if (observed.versionCode == null || candidate.versionCode <= 0L || observed.engineVersion == null) {
                 return WebViewSafetyRefusal("version_unknown", "WebView candidate or installed version could not be proven")
             }

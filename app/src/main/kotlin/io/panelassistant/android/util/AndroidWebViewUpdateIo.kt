@@ -84,13 +84,16 @@ internal class AndroidWebViewUpdateIo(private val context: Context, private val 
         internal fun currentWebViewPackage(): String? =
             runCatching { WebView.getCurrentWebViewPackage()?.packageName }.getOrNull()
 
-        /** Observe the panel's active WebView provider without mutating state. */
+        /**
+         * Observe the panel's active WebView provider without mutating state. With [pkg], the installed facts
+         * are that package's instead (none when it is not installed) and its own version stands for the engine.
+         */
         @Suppress("DEPRECATION")
-        internal fun observe(context: Context, profileId: String = ""): WebViewObservation {
+        internal fun observe(context: Context, profileId: String = "", pkg: String? = null): WebViewObservation {
             // This process's default UA binds the provider. Installed package facts are read separately below.
-            val engine = PanelInfo.engineVersion(context)
+            val engine = if (pkg == null) PanelInfo.engineVersion(context) else null
             val bound = runCatching { WebView.getCurrentWebViewPackage() }.getOrNull()
-            val installed = bound?.packageName?.let { packageInfo(context, it) }
+            val installed = (pkg ?: bound?.packageName)?.let { packageInfo(context, it) }
             val installer = installed?.let { info -> runCatching {
                 if (Build.VERSION.SDK_INT >= 30) context.packageManager.getInstallSourceInfo(info.packageName).installingPackageName
                 else context.packageManager.getInstallerPackageName(info.packageName)
@@ -100,7 +103,7 @@ internal class AndroidWebViewUpdateIo(private val context: Context, private val 
                 profileId, Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS.toSet(), PROCESS_ID, Process.myPid(), Process.getStartElapsedRealtime(),
                 installed?.packageName, installed?.versionName, installed?.let(::versionCode), installed?.let(::signers).orEmpty(),
                 installer?.getOrNull(), installer?.takeIf { it.isSuccess }?.let { it.getOrNull() == "com.android.vending" },
-                engine, when { Su.observedUsable() -> "su"; HelperClient.available() -> "helper"; else -> "none" },
+                if (pkg == null) engine else installed?.versionName, when { Su.observedUsable() -> "su"; HelperClient.available() -> "helper"; else -> "none" },
                 bound?.packageName, bound?.versionName, bound?.let(::versionCode),
                 data?.availableBytes, data?.totalBytes,
                 providerLastUpdateMs = installed?.lastUpdateTime, providerSourcePath = installed?.applicationInfo?.sourceDir,

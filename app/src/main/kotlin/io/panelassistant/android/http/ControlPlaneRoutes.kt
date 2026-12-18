@@ -121,6 +121,11 @@ internal data class ApkUploadRouteDependencies(
     val currentWebViewPackage: () -> String? = { null },
     /** Full WebView provider observation invoked only when a candidate targets the panel's WebView provider. */
     val observeWebView: () -> WebViewObservation? = { null },
+    /**
+     * Installed facts of one named WebView package, read only for a provider the profile lists that is not
+     * the active one. A null package in the answer means it is not installed; null means it could not be read.
+     */
+    val observeWebViewPackage: (String) -> WebViewObservation? = { null },
 )
 
 /**
@@ -453,6 +458,7 @@ internal suspend fun stageInspect(
             dependencies.webViewPolicy(),
             dependencies.currentWebViewPackage,
             dependencies.observeWebView,
+            dependencies.observeWebViewPackage,
         )
         if (webViewDecision is GenericWebViewDecision.Refused) {
             return refused(HttpStatusCode.UnprocessableEntity, webViewDecision.refusal.httpError)
