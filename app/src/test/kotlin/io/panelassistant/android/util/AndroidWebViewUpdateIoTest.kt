@@ -221,6 +221,9 @@ class AndroidWebViewUpdateIoTest {
                 assertNull(absent.playManaged)
                 assertEquals(AppInstaller.WEBVIEW_PKG, absent.boundPackage)
                 assertEquals(sdk, absent.sdk)
+                fixture.pm.othersUnreadable = true
+                assertTrue("An unreadable package is not an absent one", runCatching { AndroidWebViewUpdateIo.observe(fixture.context, pkg = google) }.isFailure)
+                fixture.pm.othersUnreadable = false
                 fixture.pm.others[google] = packageInfo(source, sdk >= 28, 77L).apply { packageName = google; versionName = "126.0.6478.122" }
                 val present = AndroidWebViewUpdateIo.observe(fixture.context, pkg = google)
                 assertEquals(google, present.providerPackage)
@@ -642,6 +645,10 @@ class AndroidWebViewUpdateIoTest {
                 )
                 assertTrue(runBlocking { installListed("unlisted-google.apk", nspanelPolicy) } is InstallOutcome.Rejected)
                 assertTrue(listedCommands.isEmpty())
+                fixture.pm.othersUnreadable = true
+                assertTrue(runBlocking { installListed("unreadable-google.apk") } is InstallOutcome.Rejected)
+                assertTrue("An unreadable listed provider is never treated as a first install", listedCommands.isEmpty())
+                fixture.pm.othersUnreadable = false
                 assertEquals(InstallOutcome.Succeeded, runBlocking { installListed("listed-google.apk") })
                 assertEquals(listOf("pm install -S ${dualAbiBytes.size} -r 2>&1"), listedCommands)
                 fixture.pm.others[google] = packageInfo(nonAospSource, modern = false, code = 720406301L).apply {
@@ -704,6 +711,7 @@ class AndroidWebViewUpdateIoTest {
     private class ScriptedPackages : MockPackageManager() {
         var installed: PackageInfo? = null
         lateinit var others: MutableMap<String, PackageInfo>
+        var othersUnreadable = false
         var archive: PackageInfo? = null
         var installer: String? = null
         var installerFailure = false
@@ -725,7 +733,10 @@ class AndroidWebViewUpdateIoTest {
         lateinit var archiveFlags: MutableList<Int>
         override fun getPackageInfo(packageName: String, flags: Int): PackageInfo {
             installedFlags += flags
-            if (packageName != AppInstaller.WEBVIEW_PKG) return others[packageName] ?: throw PackageManager.NameNotFoundException(packageName)
+            if (packageName != AppInstaller.WEBVIEW_PKG) {
+                if (othersUnreadable) throw SecurityException("package unavailable")
+                return others[packageName] ?: throw PackageManager.NameNotFoundException(packageName)
+            }
             return installed ?: throw PackageManager.NameNotFoundException(packageName)
         }
         override fun getPackageArchiveInfo(archiveFilePath: String, flags: Int): PackageInfo? {

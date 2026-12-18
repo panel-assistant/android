@@ -87,13 +87,15 @@ internal class AndroidWebViewUpdateIo(private val context: Context, private val 
         /**
          * Observe the panel's active WebView provider without mutating state. With [pkg], the installed facts
          * are that package's instead (none when it is not installed) and its own version stands for the engine.
+         * A named lookup that fails for any other reason throws: an unreadable package is not an absent one.
          */
         @Suppress("DEPRECATION")
         internal fun observe(context: Context, profileId: String = "", pkg: String? = null): WebViewObservation {
             // This process's default UA binds the provider. Installed package facts are read separately below.
             val engine = if (pkg == null) PanelInfo.engineVersion(context) else null
             val bound = runCatching { WebView.getCurrentWebViewPackage() }.getOrNull()
-            val installed = (pkg ?: bound?.packageName)?.let { packageInfo(context, it) }
+            val installed = if (pkg == null) bound?.packageName?.let { packageInfo(context, it) }
+            else try { readPackageInfo(context, pkg) } catch (_: PackageManager.NameNotFoundException) { null }
             val installer = installed?.let { info -> runCatching {
                 if (Build.VERSION.SDK_INT >= 30) context.packageManager.getInstallSourceInfo(info.packageName).installingPackageName
                 else context.packageManager.getInstallerPackageName(info.packageName)
@@ -121,9 +123,11 @@ internal class AndroidWebViewUpdateIo(private val context: Context, private val 
         }
 
         @Suppress("DEPRECATION")
-        private fun packageInfo(context: Context, pkg: String): PackageInfo? = runCatching {
+        private fun packageInfo(context: Context, pkg: String): PackageInfo? = runCatching { readPackageInfo(context, pkg) }.getOrNull()
+
+        @Suppress("DEPRECATION")
+        private fun readPackageInfo(context: Context, pkg: String): PackageInfo =
             context.packageManager.getPackageInfo(pkg, if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES)
-        }.getOrNull()
 
         @Suppress("DEPRECATION")
         private fun signers(info: PackageInfo): Set<String> {
