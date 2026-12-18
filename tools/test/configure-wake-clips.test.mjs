@@ -23,8 +23,8 @@ const RELAY_STUB = (stored) => `<script>window.wakeClipOps=[];window.played=[];(
     return Promise.resolve({outcome:"applied",result:r});
   };})();</script>`;
 
-function fixture(embedded = false, clipCount = 7, strings = {}) {
-  const stored = `<script>try{localStorage.setItem('ha-paneld.configure.view.v1',${JSON.stringify(JSON.stringify({ advanced: true }))})}catch(e){}</script>`;
+function fixture(embedded = false, clipCount = 7, strings = {}, advanced = true) {
+  const stored = `<script>try{localStorage.setItem('ha-paneld.configure.view.v1',${JSON.stringify(JSON.stringify({ advanced }))})}catch(e){}</script>`;
   return () => `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/info.css">${i18nBridge({ locale: 'en', strings })}</head><body>
     ${embedded ? '<script>document.body.setAttribute("data-embedded","")</script>' + RELAY_STUB(clipCount) : ''}
     <button id="tab-basic"></button><button id="tab-adv"></button>
@@ -50,7 +50,7 @@ async function body(request) {
 const ELSEWHERE = "Change this on the panel itself, or on this panel's Configure page in Panel Assistant.";
 
 // [locked] is the schema's answer for a viewer the panel refuses; [refuse] is the panel refusing a save anyway.
-async function open(t, { until, clips, embedded = false, stored = 7, launcher = chromium, locked = false, refuse = false, strings = {} }) {
+async function open(t, { until, clips, embedded = false, stored = 7, launcher = chromium, locked = false, refuse = false, strings = {}, advanced = true }) {
   const posts = [];
   const relayed = [];
   const harness = await startHarnessWith(async (path, request) => {
@@ -71,13 +71,13 @@ async function open(t, { until, clips, embedded = false, stored = 7, launcher = 
     if (path === '/api/v1/apps') return json({ apps: [] });
     if (path === '/api/v1/radio' || path === '/api/v1/proximity') return json({ present: false });
     if (path === '/health') return { body: 'ok cfg=test' };
-  }, fixture(embedded, stored, strings));
+  }, fixture(embedded, stored, strings, advanced));
   const browser = await launcher.launch(launcher === chromium ? { executablePath: chrome, headless: true } : { headless: true });
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   page.setDefaultTimeout(3_000);
   t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
   await page.goto(harness.url, { waitUntil: 'domcontentloaded', timeout: 5_000 });
-  await page.locator('#cfg-voice_wake_clips_until').waitFor();
+  await page.locator(advanced ? '#cfg-voice_wake_clips_until' : '#cfg-voice_enabled').waitFor();
   return { page, posts, relayed };
 }
 
@@ -142,6 +142,16 @@ for (const engine of engines) {
     await page.waitForTimeout(600);
     assert.equal(await toggle.getAttribute('aria-checked'), 'true');
     assert.deepEqual(posts, [], 'nothing was sent');
+  });
+
+  engineTest(`${engine.name}: opened from another device in Basic, the notice that clips are kept says where to stop them`, async (t) => {
+    const until = Date.now() + 3_600_000;
+    const { page, posts } = await open(t, { launcher: engine.type, locked: true, advanced: false, until, clips: { available: true, until, collecting: true, queued: 0, max: 25, paused: null, last_handover: null } });
+    const notice = voice(page).locator('[role="status"]').filter({ hasText: /Keeping the sound of each wake until/ });
+    await notice.getByText(ELSEWHERE, { exact: true }).waitFor();
+    assert.equal(await page.locator('#cfg-voice_wake_clips_until').isVisible(), false, 'the setting\'s own row is Advanced');
+    assert.equal(await voice(page).getByRole('button', { name: 'Stop', exact: true }).count(), 0);
+    assert.deepEqual(posts, []);
   });
 
   engineTest(`${engine.name}: on the panel itself the two rows change as before and carry no such line`, async (t) => {
