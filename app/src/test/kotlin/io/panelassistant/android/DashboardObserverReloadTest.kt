@@ -149,7 +149,7 @@ class DashboardObserverReloadTest {
         mountedDashboardOnSuccessorGrant("/lovelace", initiallyGranted = false)
     }
 
-    @Test fun mountedVerifiedAutoDashboardReloadsOnNativeReconnectAndRevokesOldHandle() = runTest {
+    @Test fun mountedServerManagedDashboardKeepsItsPageWhenTheGrantReturnsAfterASessionReset() = runTest {
         mountedDashboardOnSuccessorGrant("", initiallyGranted = true, serverManaged = true)
     }
 
@@ -328,6 +328,24 @@ class DashboardObserverReloadTest {
                 assertTrue("the native grant must post to the renderer thread", f.view.calls.isEmpty())
                 SystemClock.advanceSensorTest(0)
 
+                if (initialDocument != null && initialHandle != null && serverManaged) {
+                    // The same Home Assistant granted the filter again: the page and what plays on it stay.
+                    assertTrue("a reset whose grant returns must keep the page: ${f.view.calls}", f.view.calls.isEmpty())
+                    assertSame(initialRegistration, f.platform.active.single())
+                    assertEquals(documentCount, f.documents.size)
+                    val stale = rpc(initialDocument, 4, "callback", callback(initialHandle, "light.retired"))
+                    assertFalse(stale.getJSONObject("result").getBoolean("accepted"))
+                    // The kept document's next Core load is observed on the successor session.
+                    val resumed = beginAndCapture(initialDocument, FRESH_SOURCE, firstId = 5)
+                    assertNotEquals(initialHandle, resumed)
+                    val received = rpc(initialDocument, 7, "callback", callback(resumed, "light.named"))
+                    assertTrue(received.getJSONObject("result").getBoolean("accepted"))
+                    runCurrent()
+                    assertEquals("lovelace", successor.contexts.single().getString("dashboard"))
+                    val report = successor.reports.single { it.getJSONArray("read").length() > 0 }
+                    assertEquals("light.named", report.getJSONArray("read").getString(0))
+                    return@use
+                }
                 // The pacer's load-start path resumes the owner's timers and arms the handshake watchdog.
                 assertEquals(listOf("reload", "resumeTimers"), f.view.calls)
                 assertTrue(initialRegistration.removed)
@@ -371,13 +389,13 @@ class DashboardObserverReloadTest {
         }
     }
 
-    private suspend fun beginAndCapture(document: EntityObserverDocumentBridge, hash: String): String {
-        val handle = rpc(document, 1, "begin", JSONObject()
+    private suspend fun beginAndCapture(document: EntityObserverDocumentBridge, hash: String, firstId: Long = 1): String {
+        val handle = rpc(document, firstId, "begin", JSONObject()
             .put("request", "core-request")
             .put("dashboard", "lovelace")
             .put("view", "main"))
             .getJSONObject("result").getString("handle")
-        val captured = rpc(document, 2, "capture", JSONObject().put("handle", handle)
+        val captured = rpc(document, firstId + 1, "capture", JSONObject().put("handle", handle)
             .put("source", JSONObject().put("version", SOURCE_VERSION).put("hash", hash)))
         assertTrue(captured.getJSONObject("result").getBoolean("accepted"))
         return handle
