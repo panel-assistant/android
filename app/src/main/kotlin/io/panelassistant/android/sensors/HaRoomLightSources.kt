@@ -88,6 +88,9 @@ internal class HaRoomLightSources(
         return HaRoomLightSelection(phase, result, result.lights, counted, skipped.intersect(result.lights.map { it.entityId }.toSet()))
     }
 
+    /** Whether [liveStates] comes from a hydrated, live stream; until then every light reads `unavailable`. */
+    fun streamLive(): Boolean = latest?.live == true
+
     /** The live state of each demanded light now, `on`, `off` or `unavailable`. */
     fun liveStates(): Map<String, String> {
         val snapshot = latest ?: return emptyMap()

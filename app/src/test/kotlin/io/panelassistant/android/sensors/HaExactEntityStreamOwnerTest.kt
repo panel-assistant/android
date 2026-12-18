@@ -303,6 +303,7 @@ class HaExactEntityStreamOwnerTest {
             PanelAssistantStated.Held(PanelAssistantLightsResult("0".repeat(32), area, area, mode, ids.map(::light), emptyList(), null))
 
         assertEquals(HaRoomLightsPhase.OFF, sources.selection().phase)
+        assertEquals(false, sources.streamLive())
         requested = true
         assertEquals(HaRoomLightsPhase.PENDING, sources.selection().phase)
         stated = PanelAssistantStated.Unsupported
@@ -326,6 +327,7 @@ class HaExactEntityStreamOwnerTest {
         assertEquals(setOf("light.ceiling"), transport.subscriptions.last())
         assertEquals(1, restated)
         assertEquals(mapOf("light.ceiling" to "on"), sources.liveStates())
+        assertEquals(true, sources.streamLive())
 
         // Excluding the last counted light empties the demand: Auto sleep hears no lights at once, before any socket.
         stated = result("area", "kitchen", "light.lamp")

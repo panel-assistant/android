@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chromium } from 'playwright-core';
+import { chromium, webkit } from 'playwright-core';
 import { browserTest, chrome, deferred, json, root } from './fixtures/browser-harness.mjs';
 import { requestBody } from './fixtures/dashboard-screenshot.mjs';
 import { autoSleepHistory, configureVisualFixture, fixture, settled, startHarness } from './fixtures/configure-page.mjs';
@@ -1499,8 +1499,8 @@ function roomLightsHarness(lightSources) {
   });
 }
 
-async function openRoomLights(t, harness) {
-  const browser = await chromium.launch({ executablePath: chrome, headless: true });
+async function openRoomLights(t, harness, engine = 'Chromium') {
+  const browser = await (engine === 'WebKit' ? webkit.launch({ headless: true }) : chromium.launch({ executablePath: chrome, headless: true }));
   const page = await browser.newPage();
   page.setDefaultTimeout(2_000);
   t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
@@ -1515,7 +1515,7 @@ browserTest('Room lights follow Panel Assistant and the stream past a pending or
     const base = { mode: 'area', area_name: 'Kitchen', chosen: [], missing: [], candidates_available: false, candidates: [] };
     if (reads === 1) return { ...base, phase: 'pending', lights: [] };
     const state = reads === 2 ? 'unavailable' : 'on';
-    return { ...base, phase: 'counting', lights: [{ entity_id: 'light.kitchen_ceiling', name: 'Ceiling', area_name: 'Kitchen', included: true, state }] };
+    return { ...base, phase: 'counting', stream_live: reads > 2, lights: [{ entity_id: 'light.kitchen_ceiling', name: 'Ceiling', area_name: 'Kitchen', included: true, state }] };
   });
   const box = await openRoomLights(t, harness);
   await box.getByText('Waiting for Panel Assistant to list this panel’s lights…').waitFor();
@@ -1525,6 +1525,54 @@ browserTest('Room lights follow Panel Assistant and the stream past a pending or
   await new Promise((resolve) => setTimeout(resolve, 2_500));
   assert.equal(reads, settled, 'a settled list owns no timer');
 });
+
+// The owner's place in the list: the pop-up menu node they may have open, and keyboard focus on it.
+async function holdRoomLightMenu(box) {
+  const select = box.locator('select');
+  await select.waitFor();
+  await select.focus();
+  await select.evaluate((node) => { window.roomLightMenu = node; });
+  return () => select.page().evaluate(() => ({
+    kept: document.querySelector('#auto-sleep-lights select') === window.roomLightMenu,
+    focused: document.activeElement === window.roomLightMenu,
+  }));
+}
+
+for (const engine of ['Chromium', 'WebKit']) {
+  const list = (lamp, streamLive) => ({
+    phase: 'counting', mode: 'area', area_name: 'Kitchen', chosen: [], missing: [], candidates_available: true, stream_live: streamLive,
+    lights: [
+      { entity_id: 'light.kitchen_ceiling', name: 'Ceiling', area_name: 'Kitchen', included: true, state: streamLive ? 'on' : 'unavailable' },
+      { entity_id: 'light.kitchen_lamp', name: 'Lamp', area_name: 'Kitchen', included: true, state: lamp },
+    ],
+    candidates: [{ entity_id: 'light.hall', name: 'Hall', area_name: 'Hall' }],
+  });
+
+  browserTest(`Room lights leave a light Home Assistant reports unavailable alone in ${engine}`, async (t) => {
+    let reads = 0;
+    const box = await openRoomLights(t, await roomLightsHarness(() => { reads++; return list('unavailable', true); }), engine);
+    await box.getByText('Lamp · Unavailable').waitFor();
+    const menu = await holdRoomLightMenu(box);
+    // Longer than the first two waits of the readiness backoff (1 s, then 1.5 s).
+    await new Promise((resolve) => setTimeout(resolve, 3_000));
+    assert.equal(reads, 1, 'a live stream with an unavailable light is settled and is not read again');
+    assert.deepEqual(await menu(), { kept: true, focused: true });
+  });
+
+  browserTest(`Room lights keep the menu and focus across unchanged reads, then draw the change in ${engine}`, async (t) => {
+    let reads = 0;
+    let live = false;
+    const box = await openRoomLights(t, await roomLightsHarness(() => { reads++; return list(live ? 'off' : 'unavailable', live); }), engine);
+    await box.getByText('Lamp · Unavailable').waitFor();
+    const menu = await holdRoomLightMenu(box);
+    const held = reads;
+    while (reads < held + 2) await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.deepEqual(await menu(), { kept: true, focused: true }, 'reads that change nothing draw nothing');
+    live = true;
+    await box.getByText('Lamp · Off').waitFor({ timeout: 5_000 });
+    await box.getByText('Ceiling · On').waitFor();
+  });
+}
 
 browserTest('Room-light picker groups Areas named like object properties', async (t) => {
   const harness = await roomLightsHarness(() => ({

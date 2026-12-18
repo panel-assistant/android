@@ -140,7 +140,7 @@ class AutoSleepRoutesTest {
             override suspend fun prerequisite() = HaPanelAreaPrerequisite(HaPanelAreaPrerequisitePhase.ASSIGNED, "Kitchen", "ok")
             override fun setSourceIncluded(areaKey: String, sourceKey: String, included: Boolean) = HaPresenceSourceUpdate.UPDATED
             override fun noteAreaChanged() = Unit
-            override suspend fun lightSourcesJson() = roomLightsJson(selection, emptyList(), mapOf("light.ceiling" to "on"),
+            override suspend fun lightSourcesJson() = roomLightsJson(selection, emptyList(), mapOf("light.ceiling" to "on"), true,
                 listOf(RoomLightPickerRow("light.hall", "Hall", "Hall")))
             override fun setLightSources(entityIds: List<String>): HaPresenceSourceUpdate { chosen = entityIds; return outcome }
             override fun setLightIncluded(entityId: String, included: Boolean): HaPresenceSourceUpdate {
@@ -162,6 +162,7 @@ class AutoSleepRoutesTest {
         assertEquals("counting", listed.getString("phase"))
         assertEquals("area", listed.getString("mode"))
         assertEquals("Kitchen", listed.getString("area_name"))
+        assertEquals(true, listed.getBoolean("stream_live"))
         val rows = listed.getJSONArray("lights")
         assertEquals("on", rows.getJSONObject(0).getString("state"))
         assertEquals(true, rows.getJSONObject(0).getBoolean("included"))
