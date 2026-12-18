@@ -117,8 +117,12 @@ class FirmwareDrivenBacklightTest {
             .map { it.document.id }
             .toSet()
         // Measured on 2026-12-09 for the NSPanel 86, TPA10 and WF1589T; the Gen2 from its owner's report; Portal+
-        // Gen 1 from a firmware reading of its 60 hardware floor with Android software dimming below it.
-        assertEquals(setOf("meta-portal-plus-gen1", "nspanel-pro", "nspanel-pro-gen2", "tpa10", "wf1589t"), declared)
+        // Gen 1 from a firmware reading of its 60 hardware floor with Android software dimming below it; the Fire HD 10
+        // (trona) from a firmware reading: no /sys/class/backlight node, Settings.System brightness 3..255.
+        assertEquals(
+            setOf("amazon-fire-hd-10-trona", "meta-portal-plus-gen1", "nspanel-pro", "nspanel-pro-gen2", "tpa10", "wf1589t"),
+            declared,
+        )
         for (id in declared) {
             val panel = Panel(start = 255)
             val brightness = brightnessFor(id, panel)
