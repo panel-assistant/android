@@ -6,6 +6,7 @@ import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.control.SCREEN_OFF_TIMEOUT_MAX_S
 import io.panelassistant.android.control.SCREEN_OFF_TIMEOUT_MIN_S
 import io.panelassistant.android.control.ZigbeeHealthState
+import io.panelassistant.android.sensors.BatteryTelemetry
 import io.panelassistant.android.state.SoftwareComponent
 import io.panelassistant.android.storage.StorageHealthSeverity
 import org.json.JSONArray
@@ -182,6 +183,20 @@ internal object PanelAssistantChannelCatalog {
     /** A value set whose state payloads are already the codes. */
     private fun sameAsCode(codes: List<String>) = codes.map { ChannelOption(it, it) }
 
+    private fun batteryMeasurement(channel: String, deviceClass: String, unit: String) =
+        PanelAssistantChannelDescriptor(
+            channel = channel, platform = "sensor", translationKey = channel, uniqueSuffix = channel,
+            kind = PanelAssistantValueKind.NUMBER, entityCategory = "diagnostic",
+            deviceClass = deviceClass, unit = unit, stateClass = "measurement",
+        )
+
+    private fun batteryEnum(channel: String, codes: Collection<String>) =
+        PanelAssistantChannelDescriptor(
+            channel = channel, platform = "sensor", translationKey = channel, uniqueSuffix = channel,
+            kind = PanelAssistantValueKind.OPTION, entityCategory = "diagnostic",
+            deviceClass = "enum", choices = sameAsCode(codes.toList()),
+        )
+
     private val HAND_WRITTEN: Map<String, PanelAssistantChannelDescriptor> = listOf(
         PanelAssistantChannelDescriptor(
             channel = "diag_usb_debugging", platform = "binary_sensor", translationKey = "usb_debugging",
@@ -256,6 +271,19 @@ internal object PanelAssistantChannelCatalog {
             channel = "zigbee_gateway_health", platform = "sensor", translationKey = "zigbee_gateway_health",
             uniqueSuffix = "zigbee_gateway_health", kind = PanelAssistantValueKind.OPTION,
             entityCategory = "diagnostic", choices = sameAsCode(ZigbeeHealthState.entries.map { it.wireValue }),
+        ),
+        batteryMeasurement("battery_level", "battery", "%"),
+        batteryMeasurement("battery_temperature", "temperature", "°C"),
+        batteryMeasurement("battery_voltage", "voltage", "V"),
+        batteryMeasurement("battery_current", "current", "mA"),
+        batteryMeasurement("battery_power", "power", "W"),
+        batteryEnum("battery_status", BatteryTelemetry.statusCodes.values),
+        batteryEnum("battery_health", BatteryTelemetry.healthCodes.values),
+        batteryEnum("power_source", listOf("ac", "usb", "wireless", "none", "other")),
+        PanelAssistantChannelDescriptor(
+            channel = "external_power", platform = "binary_sensor", translationKey = "external_power",
+            uniqueSuffix = "external_power", kind = PanelAssistantValueKind.BOOLEAN,
+            entityCategory = "diagnostic", deviceClass = "plug",
         ),
         buttonDescriptor(),
         wireOnly("watchdog", "switch"),
