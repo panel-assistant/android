@@ -23,7 +23,8 @@ import java.util.concurrent.TimeoutException
  *   request, so N connections converge on one `reauthorization required` state instead of N retry
  *   loops replaying a refused credential. A new generation (sign-in, changed client id or URL) clears
  *   it, and so does [forgetRefusal], the operator's explicit retry. A managed user's sign-in can be
- *   refused by one ingress and still work through another, so those refusals stay on the route.
+ *   denied by one ingress and still work through another, so a denial stays on the route; a grant
+ *   Home Assistant no longer holds is gone at every address, and is the same terminal refusal.
  *
  * Nothing here opens, closes or notifies a socket: each connection asks when it opens or reconnects,
  * so a refresh made for one consumer never recycles another's healthy connection. A static long-lived
@@ -54,6 +55,11 @@ internal object HaCredentialManager {
         if (!stillCurrent()) return NOT_ATTEMPTED
         val snapshot = config.haAuthSnapshot()
         val owner = snapshot.stableOwner()
+        // Checked before any address is tried: a refused sign-in stays refused while Home Assistant
+        // is down, and nothing is sent anywhere on its behalf.
+        if (snapshot.url.isNotBlank() && snapshot.refreshToken.isNotBlank() && isRefused(owner)) {
+            return DashboardAuth.Result(null, rejected = true)
+        }
         val resolution = HaConnectionRoutes.resolve(config, tls)
         val route = resolution.route ?: run {
             if (!stillCurrent() || config.haAuthSnapshot().stableOwner() != owner) return NOT_ATTEMPTED
@@ -70,9 +76,6 @@ internal object HaCredentialManager {
         }
         if (route.owner != owner || !stillCurrent()) return NOT_ATTEMPTED
         val managed = HaConnectionRoutes.isManaged(config, owner)
-        if (snapshot.url.isNotBlank() && snapshot.refreshToken.isNotBlank() && !managed && isRefused(owner)) {
-            return DashboardAuth.Result(null, rejected = true)
-        }
         var refreshOutcome: Outcome? = null
         val result = DashboardAuth.resolve(
             snapshot.url, snapshot.accessToken, snapshot.refreshToken, snapshot.tokenExpiry, nowSec, force,
@@ -100,8 +103,7 @@ internal object HaCredentialManager {
     fun signInRejected(config: Config): Boolean {
         val snapshot = config.haAuthSnapshot()
         val owner = snapshot.stableOwner()
-        return snapshot.url.isNotBlank() && snapshot.refreshToken.isNotBlank() &&
-            !HaConnectionRoutes.isManaged(config, owner) && isRefused(owner)
+        return snapshot.url.isNotBlank() && snapshot.refreshToken.isNotBlank() && isRefused(owner)
     }
 
     private fun isRefused(owner: HaAuthOwner): Boolean = synchronized(lock) { refused == owner }
@@ -117,7 +119,7 @@ internal object HaCredentialManager {
         val owner = snapshot.stableOwner()
         val future = CompletableFuture<Outcome>()
         val running = synchronized(lock) {
-            if (!managed && refused == owner) return Outcome(HaLink.Refresh.Rejected, committed = true)
+            if (refused == owner) return Outcome(HaLink.Refresh.Rejected, committed = true)
             inFlight.putIfAbsent(owner, future)
         }
         // Joined outside the lock: the request's owner needs it to finish.
@@ -137,15 +139,17 @@ internal object HaCredentialManager {
                         nowSec + fresh.tokens.expiresInSec,
                     ),
                 )
-                HaLink.Refresh.Rejected -> {
-                    if (managed || route.url != owner.url) {
-                        // One ingress can refuse a valid local-only grant even at the configured
-                        // URL. The caller's reconnect can select another proved origin.
+                HaLink.Refresh.Rejected, HaLink.Refresh.Denied -> {
+                    // One ingress can deny a valid local-only grant even at the configured URL, and
+                    // the caller's reconnect can select another proved origin. A managed route has
+                    // proved its Home Assistant, so a grant unknown there is unknown at every address.
+                    val onRoute = if (managed) fresh == HaLink.Refresh.Denied else route.url != owner.url
+                    if (onRoute) {
                         HaConnectionRoutes.failed(config, route)
                         Outcome(HaLink.Refresh.Transient("Home Assistant connection refused sign-in"), committed = true)
                     } else {
                         synchronized(lock) { refused = owner }
-                        Outcome(fresh, committed = true)
+                        Outcome(HaLink.Refresh.Rejected, committed = true)
                     }
                 }
                 is HaLink.Refresh.Transient -> {

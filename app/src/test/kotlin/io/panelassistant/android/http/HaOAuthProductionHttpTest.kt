@@ -9,7 +9,11 @@ import io.panelassistant.android.control.FakeDaemon
 import io.panelassistant.android.control.FakeRootShell
 import io.panelassistant.android.control.FakeSystemEnv
 import io.panelassistant.android.control.SystemController
+import io.panelassistant.android.HaConnectionRoutes
+import io.panelassistant.android.haAuthSnapshot
 import io.panelassistant.android.haRefreshToken
+import io.panelassistant.android.setHaRefreshToken
+import io.panelassistant.android.stableOwner
 import io.panelassistant.android.haToken
 import io.panelassistant.android.haUrl
 import io.panelassistant.android.haUrlHandover
@@ -116,6 +120,41 @@ class HaOAuthProductionHttpTest {
             assertNotEquals(first, retry)
             assertEquals(HttpStatusCode.Found, open(retry).status)
             assertEquals("original", fixture.config.haToken)
+        }
+    }
+
+    // The way back for a panel whose managed sign-in Home Assistant no longer holds: with REST off the LAN
+    // cannot start a sign-in, and the panel's own screen can. Completing it replaces the managed credential.
+    @Test fun `REST off the panel's own sign-in replaces a managed sign-in`() = withOAuth(
+        exchangeResult = HaLink.AuthorizationCodeExchange.Success(HaLink.OAuthTokens("fixture", "fixture-refresh", 3600)),
+    ) { fixture, _ ->
+        assertTrue(fixture.config.setHaConnection("https://ha.example", "managed-access"))
+        fixture.config.setHaRefreshToken("managed-refresh")
+        fixture.values[HaConnectionRoutes.MANAGED_REFRESH_KEY] = HaConnectionRoutes.refreshFingerprint("managed-refresh")
+        assertTrue(HaConnectionRoutes.isManaged(fixture.config, fixture.config.haAuthSnapshot().stableOwner()))
+        activateRestOff(fixture.config)
+        testApplication {
+            application { fixture.server.mount(this) { "127.0.0.1" } }
+            startApplication()
+            val browser = createClient { followRedirects = false }
+            val signIn = PanelHaSignInClient("https://ha.example", 8888, object : PanelHaSignInClient.Host {
+                override fun isCurrent(view: android.webkit.WebView) = true
+                override fun retryLater(view: android.webkit.WebView, delayMs: Long) = Unit
+                override fun showUnreachable() = Unit
+                override fun onSignedIn(view: android.webkit.WebView) = Unit
+            })
+            val started = browser.get(signIn.startUrl().removePrefix("http://127.0.0.1:8888")) {
+                header(HttpHeaders.Host, "127.0.0.1:8888")
+            }
+            assertEquals(HttpStatusCode.Found, started.status)
+            val state = Url(requireNotNull(started.headers[HttpHeaders.Location])).parameters["state"]
+            val callback = client.get("/api/v1/ha/oauth/callback?state=$state&code=fixture-code") {
+                header(HttpHeaders.Host, "127.0.0.1:8888")
+            }
+            assertEquals(callback.bodyAsText(), HttpStatusCode.OK, callback.status)
+            assertEquals("fixture-refresh", fixture.config.haRefreshToken)
+            assertEquals("fixture", fixture.config.haToken)
+            assertFalse(HaConnectionRoutes.isManaged(fixture.config, fixture.config.haAuthSnapshot().stableOwner()))
         }
     }
 

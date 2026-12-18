@@ -96,7 +96,7 @@ internal object DashboardAuth {
                 )
             // Terminal server refusal: the refresh token or its OAuth client identity is invalid. Fail
             // closed and surface setup repair instead of retrying the unchanged request forever.
-            is HaLink.Refresh.Rejected -> Result(null, rejected = true)
+            is HaLink.Refresh.Rejected, is HaLink.Refresh.Denied -> Result(null, rejected = true)
             // Transient (HA down / network blip): says nothing about the token. On a forced refresh the
             // cached token was rejected — re-handing it just loops, so fail closed (but NOT terminally rejected — the
             // frontend will re-ask and a recovered network can still succeed). On a non-forced
