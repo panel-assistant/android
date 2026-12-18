@@ -151,7 +151,7 @@ class ZigbeeController(
         }
         val ok = alreadyRunning || when (layout) {
             ZigbeeGatewayLayout.MANAGED -> root.run("sh $dir/run_guard_process.sh")
-            ZigbeeGatewayLayout.VENDOR_NATIVE -> root.run("nohup sh $dir/guard_process.sh >/dev/null 2>&1 &")
+            ZigbeeGatewayLayout.VENDOR_NATIVE -> root.runSingleAttempt("nohup sh $dir/guard_process.sh >/dev/null 2>&1 &")
             // run.sh sleeps while it starts the broker and gateway; wait for it once before role control.
             // Its console output is the only record of what the radio does: keep it in a fresh root-owned file,
             // appended so it can be cut, and start the gateway without it when that file cannot be made.

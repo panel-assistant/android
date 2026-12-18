@@ -208,6 +208,18 @@ class ZigbeeControllerTest {
         assertEquals(listOf("ZIGBEECONTAIN"), daemon.effects.sent)
     }
 
+    @Test fun stockGuardLaunchIsNotReplayedWhenItsReplyIsLost() {
+        val daemon = GatewayDaemon(state(nativeFiles))
+        // The guard started, but the shell never confirmed the launch.
+        val root = FakeRootShell(runResult = false, onRun = { daemon.state = state(nativeFiles, guard = true) })
+        val controller = ZigbeeController(fakeProfile(zigbeeGatewayDir = dir), root, daemon)
+
+        assertFalse(controller.reconcile(desiredOn = true))
+        assertTrue(controller.reconcile(desiredOn = true))
+        assertEquals(listOf("nohup sh $dir/guard_process.sh >/dev/null 2>&1 &"), root.ran)
+        assertEquals(root.ran, root.singleAttempts)
+    }
+
     @Test fun guardStartupInFlightNeverSpawnsASecondSupervisor() {
         val daemon = GatewayDaemon(state(nativeFiles, guard = true))
         val root = FakeRootShell()
