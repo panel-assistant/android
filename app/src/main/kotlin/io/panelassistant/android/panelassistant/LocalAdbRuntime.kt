@@ -564,7 +564,13 @@ internal class LocalAdbRuntime(
             val main = android.os.Handler(android.os.Looper.getMainLooper())
             val leaseDiagnostics = LocalAdbLeaseDiagnostics()
             LocalAdbLeaseDiagnosticHolder.install(leaseDiagnostics)
-            return LocalAdbRuntime(scope, RootLocalAdbEndpoint(daemon, leaseDiagnostics::custody), { config.hardenedSecurityEnabled }, staging::prepare, {
+            return LocalAdbRuntime(scope, RootLocalAdbEndpoint(daemon, leaseDiagnostics::custody), { config.hardenedSecurityEnabled }, {
+                prepareLocalAdbAsset(
+                    currentHelperServing = { daemon.supportsAdbRecovery() },
+                    ensureBundledHelper = { io.panelassistant.android.util.BundledHelperInstaller.ensureCurrent(context) },
+                    stageAsset = staging::prepare,
+                )
+            }, {
                 daemon.supportsAdbRecovery()
             }, dispatcher = dispatcher, authorize = { payload, pending, admitted ->
                 io.panelassistant.android.http.awaitSessionApproval(
@@ -589,6 +595,16 @@ internal class LocalAdbRuntime(
 
 internal const val LOCAL_ADB_CACHE_DIRECTORY = "adb-recovery"
 internal const val LOCAL_ADB_PUBLICATION_STAGE = ".helper-publish.tmp"
+
+/** Refresh a direct-root app helper before staging recovery when the current build is not yet serving. */
+internal fun prepareLocalAdbAsset(
+    currentHelperServing: () -> Boolean,
+    ensureBundledHelper: () -> Unit,
+    stageAsset: () -> JSONObject,
+): JSONObject {
+    if (!currentHelperServing()) runCatching { ensureBundledHelper() }
+    return stageAsset()
+}
 
 internal class LocalAdbAsset(
     private val cacheDirectory: () -> File,

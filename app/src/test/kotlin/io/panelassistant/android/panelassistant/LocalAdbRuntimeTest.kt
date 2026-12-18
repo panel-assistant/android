@@ -180,6 +180,40 @@ class LocalAdbRuntimeTest {
         assertEquals(0, bootstraps)
     }
 
+    @Test fun prepareLocalAdbAssetRefreshesAppHelperOnlyWhenCurrentBuildIsNotServing() = runTest {
+        val events = mutableListOf<String>()
+        var serving = false
+        var failEnsure = false
+        val runtime = LocalAdbRuntime(backgroundScope, Endpoint(), { false }, {
+            prepareLocalAdbAsset(
+                currentHelperServing = { events += "check"; serving },
+                ensureBundledHelper = {
+                    events += "ensure"
+                    if (failEnsure) throw IllegalStateException("root unavailable")
+                },
+                stageAsset = { events += "stage"; JSONObject().put("path", "staged-$serving-$failEnsure") },
+            )
+        }, { false }, StandardTestDispatcher(testScheduler), { it() }, keepOff = { true })
+        runtime.session("granted", true); runCurrent()
+
+        val staleReply = runtime.request("adb.prepare", JSONObject(), { true })
+        assertEquals("applied", staleReply.outcome)
+        assertEquals("staged-false-false", (staleReply.result as JSONObject).getString("path"))
+        assertEquals(listOf("check", "ensure", "stage"), events)
+
+        events.clear(); serving = true
+        val currentReply = runtime.request("adb.prepare", JSONObject(), { true })
+        assertEquals("applied", currentReply.outcome)
+        assertEquals("staged-true-false", (currentReply.result as JSONObject).getString("path"))
+        assertEquals(listOf("check", "stage"), events)
+
+        events.clear(); serving = false; failEnsure = true
+        val fallbackReply = runtime.request("adb.prepare", JSONObject(), { true })
+        assertEquals("applied", fallbackReply.outcome)
+        assertEquals("staged-false-true", (fallbackReply.result as JSONObject).getString("path"))
+        assertEquals(listOf("check", "ensure", "stage"), events)
+    }
+
     @Test fun readyPreservesTheLegacyShapeUnlessBuildIdentityIsExplicitlyRequested() = runTest {
         val endpoint = Endpoint().apply { status = LocalAdbState(true, true, buildId = "0".repeat(64)) }
         val runtime = LocalAdbRuntime(backgroundScope, endpoint, { false }, { JSONObject() }, { false }, StandardTestDispatcher(testScheduler), { it() }, keepOff = { true })
