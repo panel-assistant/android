@@ -1,5 +1,10 @@
 package io.panelassistant.android.control
 
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.PackageManager
+import io.panelassistant.android.ServiceSystemControls
+import io.panelassistant.android.ServiceTeardownBoundary
 import io.panelassistant.android.LiveSettingApplyResult
 import io.panelassistant.android.LiveSettingUnavailableException
 import io.panelassistant.android.config.Capabilities
@@ -7,6 +12,9 @@ import io.panelassistant.android.config.Scope
 import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.config.Tier
 import io.panelassistant.android.testsupport.PanelRuntimeRig
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -303,6 +311,68 @@ internal class PortalUsbAdbRestorerTest : PanelRuntimeRig() {
         registration.close()
         stopping = false
         assertNull(registration.open { makeHandle() })
+    }
+
+    @Test fun `refused live USB reconciliation rolls back only a new opt in`() {
+        val registration = PortalUsbAdbRegistration { false }
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        lateinit var controls: ServiceSystemControls
+        val runtime = rig(applyUsbAdbPersist = { controls.applyUsbAdbPersist(it) })
+        val config = runtime.config
+        val context = object : ContextWrapper(null) {
+            override fun getApplicationContext(): Context = this
+            override fun checkSelfPermission(permission: String) = PackageManager.PERMISSION_GRANTED
+        }
+        controls = ServiceSystemControls(
+            service = context, scope = scope, teardownBoundary = ServiceTeardownBoundary(),
+            config = { config }, profile = { fakeProfile(id = MetaPortalSupport.PROFILE_10_GEN2) },
+            runtime = { error("no network") }, runtimeInstalled = { false },
+            liveSettingAuthority = { error("unused") }, server = { error("unused") },
+            mainHandler = { error("unused") }, brightness = { error("unused") },
+            autoBright = { error("unused") }, sensors = { error("unused") },
+            announceRestart = { _, _, _ -> }, vendorUp = {}, portalUsbAdbRegistration = registration,
+        )
+        fun request(on: Boolean) = runtime.commands.applySetting("usb_adb_persist", on.toString())
+        val store = FakeUsbAdbStore(adbEnabled = null)
+        var closed = 0
+        fun observe() = requireNotNull(registration.open {
+            val restorer = PortalUsbAdbRestorer(
+                store, { config.usbAdbPersist }, { config.adbKeepOff },
+                schedule = { _, check -> check(); {} },
+            )
+            PortalUsbAdbRestorer.Handle(restorer) { restorer.close(); closed++ }
+        })
+        try {
+            runtime.start()
+            observe()
+            assertEquals(LiveSettingApplyResult.FAILED, request(true))
+            assertFalse(config.usbAdbPersist)
+            assertEquals(1, closed)
+
+            val existing = observe()
+            store.adbEnabled = true
+            assertEquals(LiveSettingApplyResult.APPLIED, request(true))
+            store.adbEnabled = null
+            assertEquals(LiveSettingApplyResult.FAILED, request(true))
+            assertTrue(config.usbAdbPersist)
+            assertEquals(1, closed)
+            assertEquals(0, store.writes)
+
+            store.adbEnabled = false
+            existing.restorer.onChange()
+            assertEquals(listOf(true), store.writeValues)
+            config.setAdbKeepOff(true)
+            store.adbEnabled = false
+            assertEquals(LiveSettingApplyResult.FAILED, request(true))
+            assertEquals(listOf(true), store.writeValues)
+            assertEquals(LiveSettingApplyResult.APPLIED, request(false))
+            assertFalse(config.usbAdbPersist)
+            assertEquals(2, closed)
+        } finally {
+            controls.closeUsbAdbPersistence()
+            scope.cancel()
+            runtime.close()
+        }
     }
 
     @Test fun `dispatcher routes usb_adb_persist through live handler and propagates unavailability`() {

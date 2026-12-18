@@ -14,6 +14,7 @@ import io.panelassistant.android.control.KioskController
 import io.panelassistant.android.control.LedEffectController
 import io.panelassistant.android.control.NavbarController
 import io.panelassistant.android.control.NavigateController
+import io.panelassistant.android.control.PortalUsbAdbRegistration
 import io.panelassistant.android.control.PrivilegeRoute
 import io.panelassistant.android.control.PrivilegedRouteObservation
 import io.panelassistant.android.control.RelayController
@@ -89,6 +90,9 @@ internal class ServiceSystemControls(
     private val sensors: () -> SensorReporter,
     private val announceRestart: (String, String, Long) -> Unit,
     private val vendorUp: () -> Unit,
+    private val portalUsbAdbRegistration: PortalUsbAdbRegistration = PortalUsbAdbRegistration(
+        isStopping = { teardownBoundary.isStopping },
+    ),
 ) {
     private val core: PanelStateCore get() = runtime().current().core
     private val launcherHomePolicyGeneration = java.util.concurrent.atomic.AtomicLong()
@@ -134,9 +138,6 @@ internal class ServiceSystemControls(
     private var usbDebuggingFeedback: io.panelassistant.android.control.UsbDebuggingFeedback? = null
 
     private val accessibilityRestore = io.panelassistant.android.platform.AccessibilityRestoreRegistration(
-        isStopping = { teardownBoundary.isStopping },
-    )
-    private val portalUsbAdbRegistration = io.panelassistant.android.control.PortalUsbAdbRegistration(
         isStopping = { teardownBoundary.isStopping },
     )
     private val portalUsbAdbLock = Any()
@@ -241,17 +242,14 @@ internal class ServiceSystemControls(
             if (!io.panelassistant.android.control.AndroidUsbAdbStore(service).canWriteSecureSettings()) {
                 return@synchronized io.panelassistant.android.control.ControlApplyOutcome.UNAVAILABLE
             }
-            // Persist opt-in before reconcileNow so the observer's optInEnabled() sees true; roll back on failure.
-            if (!config().setUsbAdbPersist(true)) {
+            // The observer needs opt-in before reconciliation. Only roll back a choice made by this request.
+            val alreadyEnabled = config().usbAdbPersist
+            if (!alreadyEnabled && !config().setUsbAdbPersist(true)) {
                 return@synchronized io.panelassistant.android.control.ControlApplyOutcome.FAILED
             }
-            val handle = openPortalUsbAdbObserver()
-            if (handle == null) {
-                config().setUsbAdbPersist(false)
-                return@synchronized io.panelassistant.android.control.ControlApplyOutcome.FAILED
-            }
-            val outcome = handle.restorer.reconcileNow()
-            if (outcome != io.panelassistant.android.control.ControlApplyOutcome.APPLIED) {
+            val outcome = openPortalUsbAdbObserver()?.restorer?.reconcileNow()
+                ?: io.panelassistant.android.control.ControlApplyOutcome.FAILED
+            if (!alreadyEnabled && outcome != io.panelassistant.android.control.ControlApplyOutcome.APPLIED) {
                 config().setUsbAdbPersist(false)
                 portalUsbAdbRegistration.stop()
             }
