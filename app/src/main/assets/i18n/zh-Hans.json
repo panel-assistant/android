@@ -11084,19 +11084,19 @@
       "state": "machine-cross-checked"
     },
     "settings.usb_adb_persist.help": {
-      "text": "**Optional:** off by default. On Meta Portal devices, vendor services can turn USB debugging off at startup or during background sync.\n\n**What it does:** while enabled, Panel Assistant restores Android's USB debugging setting (`adb_enabled`) at startup and when it is turned off, using the `WRITE_SECURE_SETTINGS` permission granted at install.\n\n**USB only:** network (TCP) ADB cannot be persisted across restarts by an ordinary app; only USB debugging is restored.\n\n**Turning it off:** stops restoring USB debugging and leaves its current Android state as it is.",
+      "text": "**可选：** 此选项默认关闭。在 Meta Portal 设备上，厂商服务可能会在启动时或后台同步期间关闭 USB 调试。\n\n**作用：** 此选项开启时，每当设备启动或 Android 的 USB 调试设置（`adb_enabled`）被关闭，Panel Assistant 都会使用安装时授予的 `WRITE_SECURE_SETTINGS` 权限，重新开启这项设置。\n\n**仅限 USB：** 普通应用无法在设备重启后让网络 ADB（TCP）保持开启，此选项只恢复 USB 调试。\n\n**关闭此选项：** 不再恢复 USB 调试，Android 中这项设置的当前状态保持不变。",
       "sourceHash": "077a36d0c82f684ac8b58ccdd47c557fa36581ec1bc9f923c9ec9fcdc4edc235",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.usb_adb_persist.label": {
-      "text": "Keep USB ADB on",
+      "text": "保持 USB ADB 开启",
       "sourceHash": "0948506e8e487beda82e2abc69ed890532737a1b582fdcfb95e877b482f9ac29",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.usb_adb_persist.summary": {
-      "text": "Restore USB debugging after restart or vendor resets on Meta Portal.",
+      "text": "在 Meta Portal 重启或厂商服务关闭 USB 调试后，重新开启该设置。",
       "sourceHash": "0f5883d719d5c9faa6ce27a818814ab39fc7a4b01a4243a75c8a9c0005e02e58",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.voice_audio_source.label": {
       "sourceHash": "f6479eb15e423313ae0db8583d077b47191a41c16bc97a9d85dec35f16ad5431",

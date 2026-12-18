@@ -18,7 +18,7 @@
     <string name="settings">Beállítások</string>
     <string name="webview_provider">WebView</string>
     <string name="bluetooth_permissions">Bluetooth-engedélyek</string>
-    <string name="developer_options">Developer options</string>
+    <string name="developer_options">Fejlesztői beállítások</string>
     <string name="back_to_dashboard">Vissza az irányítópultra</string>
     <string name="review_approvals">Jóváhagyási kérelmek áttekintése</string>
     <string name="pending_approvals">Függőben lévő jóváhagyások</string>

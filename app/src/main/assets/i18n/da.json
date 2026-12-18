@@ -11979,19 +11979,19 @@
       "state": "machine-cross-checked"
     },
     "settings.usb_adb_persist.help": {
-      "text": "**Optional:** off by default. On Meta Portal devices, vendor services can turn USB debugging off at startup or during background sync.\n\n**What it does:** while enabled, Panel Assistant restores Android's USB debugging setting (`adb_enabled`) at startup and when it is turned off, using the `WRITE_SECURE_SETTINGS` permission granted at install.\n\n**USB only:** network (TCP) ADB cannot be persisted across restarts by an ordinary app; only USB debugging is restored.\n\n**Turning it off:** stops restoring USB debugging and leaves its current Android state as it is.",
+      "text": "**Valgfrit:** slået fra som standard. På Meta Portal-enheder kan producentens tjenester slå USB-fejlfinding fra ved opstart eller under synkronisering i baggrunden.\n\n**Sådan virker det:** når funktionen er slået til, gendanner Panel Assistant Android-indstillingen for USB-fejlfinding (`adb_enabled`) ved opstart og hver gang fejlfindingen slås fra. Det sker med tilladelsen `WRITE_SECURE_SETTINGS`, som blev givet ved installationen.\n\n**Kun USB:** en almindelig app kan ikke holde ADB via netværket (TCP) slået til efter en genstart. Kun USB-fejlfinding gendannes.\n\n**Når du slår funktionen fra:** USB-fejlfinding gendannes ikke længere, og dens aktuelle tilstand i Android bevares.",
       "sourceHash": "077a36d0c82f684ac8b58ccdd47c557fa36581ec1bc9f923c9ec9fcdc4edc235",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.usb_adb_persist.label": {
-      "text": "Keep USB ADB on",
+      "text": "Hold USB-ADB slået til",
       "sourceHash": "0948506e8e487beda82e2abc69ed890532737a1b582fdcfb95e877b482f9ac29",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.usb_adb_persist.summary": {
-      "text": "Restore USB debugging after restart or vendor resets on Meta Portal.",
+      "text": "Gendan USB-fejlfinding på Meta Portal efter genstart, eller hvis producenten slår den fra.",
       "sourceHash": "0f5883d719d5c9faa6ce27a818814ab39fc7a4b01a4243a75c8a9c0005e02e58",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.voice_audio_source.label": {
       "text": "Lydkilde",

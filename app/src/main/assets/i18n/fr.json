@@ -11084,19 +11084,19 @@
       "state": "machine-cross-checked"
     },
     "settings.usb_adb_persist.help": {
-      "text": "**Optional:** off by default. On Meta Portal devices, vendor services can turn USB debugging off at startup or during background sync.\n\n**What it does:** while enabled, Panel Assistant restores Android's USB debugging setting (`adb_enabled`) at startup and when it is turned off, using the `WRITE_SECURE_SETTINGS` permission granted at install.\n\n**USB only:** network (TCP) ADB cannot be persisted across restarts by an ordinary app; only USB debugging is restored.\n\n**Turning it off:** stops restoring USB debugging and leaves its current Android state as it is.",
+      "text": "**Facultatif :** désactivé par défaut. Sur les appareils Meta Portal, les services du fabricant peuvent désactiver le débogage USB au démarrage ou pendant une synchronisation en arrière-plan.\n\n**Fonctionnement :** tant que cette option est activée, Panel Assistant réactive le débogage USB dans Android (`adb_enabled`) au démarrage et chaque fois que le débogage est désactivé. Pour cela, il utilise l’autorisation `WRITE_SECURE_SETTINGS` accordée à l’installation.\n\n**USB uniquement :** une application ordinaire ne peut pas maintenir ADB actif sur le réseau (TCP) après un redémarrage. Seul le débogage USB est rétabli.\n\n**Désactivation :** le débogage USB cesse d’être rétabli et conserve son état actuel dans Android.",
       "sourceHash": "077a36d0c82f684ac8b58ccdd47c557fa36581ec1bc9f923c9ec9fcdc4edc235",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.usb_adb_persist.label": {
-      "text": "Keep USB ADB on",
+      "text": "Garder ADB via USB actif",
       "sourceHash": "0948506e8e487beda82e2abc69ed890532737a1b582fdcfb95e877b482f9ac29",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.usb_adb_persist.summary": {
-      "text": "Restore USB debugging after restart or vendor resets on Meta Portal.",
+      "text": "Rétablit le débogage USB au redémarrage de Meta Portal ou si le fabricant le désactive.",
       "sourceHash": "0f5883d719d5c9faa6ce27a818814ab39fc7a4b01a4243a75c8a9c0005e02e58",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.voice_audio_source.label": {
       "sourceHash": "f6479eb15e423313ae0db8583d077b47191a41c16bc97a9d85dec35f16ad5431",

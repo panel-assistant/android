@@ -18,7 +18,7 @@
     <string name="settings">Configurações</string>
     <string name="webview_provider">WebView</string>
     <string name="bluetooth_permissions">Permissões do Bluetooth</string>
-    <string name="developer_options">Developer options</string>
+    <string name="developer_options">Opções do desenvolvedor</string>
     <string name="back_to_dashboard">Voltar ao dashboard</string>
     <string name="review_approvals">Revisar aprovações</string>
     <string name="pending_approvals">Aprovações pendentes</string>

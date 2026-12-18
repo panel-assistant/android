@@ -23,9 +23,7 @@ internal fun releaseReady(locale: String, key: String, translated: TargetString)
         // Attended APK upload copy awaits the next planned translation pass.
         true
     } else if (locale in AppLocale.REVIEWED_EARLY_ACCESS_LOCALES) {
-        approvedClassCSourceHold(locale, key, translated) ||
-            // Keep USB ADB on is English everywhere until its translation pass.
-            key in PORTAL_USB_ADB_PENDING_TRANSLATION
+        approvedClassCSourceHold(locale, key, translated)
     } else {
         (locale to key) in APPROVED_PROFILES_ENGLISH_FALLBACKS ||
             // The REST API setting has explicit English fallback records pending its translation pass.
@@ -39,7 +37,6 @@ internal fun releaseReady(locale: String, key: String, translated: TargetString)
             key.startsWith(RENDERER_CENTRAL_PENDING_TRANSLATION) ||
             // The System card's Keep ADB off note; the translation pass that reviews it removes this.
             key.startsWith(SYSTEM_CENTRAL_PENDING_TRANSLATION) ||
-            key in PORTAL_USB_ADB_PENDING_TRANSLATION ||
             EarlyAccessReviewHold.holds(locale, key, translated)
     }
 }
@@ -171,12 +168,6 @@ private val WAKE_CLIPS_PENDING_TRANSLATION = listOf("configure.voice.wake_clips.
 private const val RENDERER_CENTRAL_PENDING_TRANSLATION = "configure.renderer.central."
 /** English records the System card's All panels lines added; the translation pass removes this. */
 private const val SYSTEM_CENTRAL_PENDING_TRANSLATION = "configure.system.central."
-/** English for the Meta Portal opt-in USB ADB persistence setting; the translation pass that reviews them removes this set. */
-private val PORTAL_USB_ADB_PENDING_TRANSLATION = setOf(
-    "settings.usb_adb_persist.label",
-    "settings.usb_adb_persist.summary",
-    "settings.usb_adb_persist.help",
-)
 
 class ReleaseReadinessContractTest {
     // Source-text reason: loads the shipped i18n catalogues as input data.

@@ -11979,19 +11979,19 @@
       "state": "machine-cross-checked"
     },
     "settings.usb_adb_persist.help": {
-      "text": "**Optional:** off by default. On Meta Portal devices, vendor services can turn USB debugging off at startup or during background sync.\n\n**What it does:** while enabled, Panel Assistant restores Android's USB debugging setting (`adb_enabled`) at startup and when it is turned off, using the `WRITE_SECURE_SETTINGS` permission granted at install.\n\n**USB only:** network (TCP) ADB cannot be persisted across restarts by an ordinary app; only USB debugging is restored.\n\n**Turning it off:** stops restoring USB debugging and leaves its current Android state as it is.",
+      "text": "**Választható:** alapértelmezés szerint ki van kapcsolva. A Meta Portal eszközökön a gyártó szolgáltatásai indításkor vagy háttérszinkronizáláskor kikapcsolhatják az USB-hibakeresést.\n\n**Működés:** ha ez a beállítás be van kapcsolva, a Panel Assistant indításkor, illetve az USB-hibakeresés kikapcsolásakor újra engedélyezi ezt az Android-beállítást (`adb_enabled`). Ehhez a telepítéskor megadott `WRITE_SECURE_SETTINGS` engedélyt használja.\n\n**Csak USB:** egy átlagos alkalmazás nem tudja újraindítás után is bekapcsolva tartani a hálózati (TCP) ADB-t. Csak az USB-hibakeresés áll vissza.\n\n**A beállítás kikapcsolása:** az USB-hibakeresés visszaállítása leáll, az Android rendszerben pedig változatlan marad a hibakeresés aktuális állapota.",
       "sourceHash": "077a36d0c82f684ac8b58ccdd47c557fa36581ec1bc9f923c9ec9fcdc4edc235",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.usb_adb_persist.label": {
-      "text": "Keep USB ADB on",
+      "text": "USB-s ADB bekapcsolva tartása",
       "sourceHash": "0948506e8e487beda82e2abc69ed890532737a1b582fdcfb95e877b482f9ac29",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.usb_adb_persist.summary": {
-      "text": "Restore USB debugging after restart or vendor resets on Meta Portal.",
+      "text": "USB-hibakeresés visszaállítása a Meta Portal újraindítása vagy gyártói kikapcsolás után.",
       "sourceHash": "0f5883d719d5c9faa6ce27a818814ab39fc7a4b01a4243a75c8a9c0005e02e58",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.voice_audio_source.label": {
       "text": "Hangforrás",
