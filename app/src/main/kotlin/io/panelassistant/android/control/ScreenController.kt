@@ -774,8 +774,9 @@ class ScreenController(
         lastReadable: Int?,
         canRelight: Boolean,
         priorCommanded: Int?,
+        initialObserved: Int? = vendor.level(),
     ): Boolean {
-        var observed = vendor.level() ?: lastReadable ?: return true
+        var observed = initialObserved ?: lastReadable ?: return true
         if (canRelight && !vendorLevelMatches(observed, target)) {
             observed = if (vendor.relight(target)) {
                 awaitVendorLevelNear(target, observed)
@@ -927,31 +928,34 @@ class ScreenController(
                 val priorCommanded = backlight.getCommanded().takeIf { it > 0 } ?: savedLevel.takeIf { it > 0 }
                 settleAtAppLevel(targetLevel) { lastReadable = it }
                 val settledLevel = backlight.getCommanded().takeIf { it > 0 } ?: targetLevel
-                if (!admissionClosed.get()) {
-                    if (explicitLevel != null) {
-                        if (!confirmVendorExplicitLevel(settledLevel, lastReadable, canRelight = answered, priorCommanded = priorCommanded)) {
-                            return false
-                        }
-                    } else {
-                        val node = readNode()
-                        if (answered && node != null && !vendorLevelMatches(node, settledLevel)) {
-                            vendor.relight(settledLevel)
-                        }
+                if (explicitLevel == null && !admissionClosed.get()) {
+                    val node = readNode()
+                    if (answered && node != null && !vendorLevelMatches(node, settledLevel)) {
+                        vendor.relight(settledLevel)
                     }
                 }
                 // Known dark, or unanswered and unknown: a vendor still enforcing its off may hold the
                 // node at zero. Keep a consuming touch that retries this wake, so a person is
                 // never left with a dark panel and no way back.
-                val finalNode = readNode()
-                var finalLit = finalNode?.let { it > 0 }
-                if (explicitLevel != null && finalNode != null && !vendorLevelMatches(finalNode, settledLevel)) {
-                    if (!confirmVendorExplicitLevel(settledLevel, finalNode, canRelight = answered && !admissionClosed.get(), priorCommanded = priorCommanded)) {
-                        return false
-                    }
-                    finalLit = true
-                }
-                val woke = completeWake(if (relit) "screen -> on (vendor rpc)" else "screen -> on (brightness; the vendor screen RPC did not relight it)")
-                if (!woke && explicitLevel != null) {
+                var finalLit = if (explicitLevel == null) readNode()?.let { it > 0 } else null
+                var confirmationRan = false
+                val woke = completeWake(
+                    message = if (relit) "screen -> on (vendor rpc)" else "screen -> on (brightness; the vendor screen RPC did not relight it)",
+                    confirmVendorLevel = if (explicitLevel != null) { completionNode ->
+                        confirmationRan = true
+                        if (completionNode != null) lastReadable = completionNode
+                        val confirmed = confirmVendorExplicitLevel(
+                            target = settledLevel,
+                            lastReadable = lastReadable,
+                            canRelight = answered && !admissionClosed.get(),
+                            priorCommanded = priorCommanded,
+                            initialObserved = completionNode,
+                        )
+                        if (confirmed && lastReadable != null) finalLit = true
+                        confirmed
+                    } else null,
+                )
+                if (!woke && explicitLevel != null && !confirmationRan) {
                     val rollback = (readNode() ?: lastReadable)?.takeIf { it > 0 } ?: priorCommanded
                     if (rollback != null && rollback != backlight.getCommanded()) {
                         backlight.setBrightnessRaw(rollback.coerceIn(1, 255))
@@ -1257,9 +1261,21 @@ class ScreenController(
     }
 
     /** Publish renderer wake only after the physical wake path and wakelock pulse have completed. */
-    private fun completeWake(message: String): Boolean {
+    private fun completeWake(
+        message: String,
+        confirmVendorLevel: ((Int?) -> Boolean)? = null,
+    ): Boolean {
         power.pulseWake()
-        if (!awaitInteractive(true, LOCK_CONFIRM_MS) || observedLit() == false || observedDark() == true) {
+        if (!awaitInteractive(true, LOCK_CONFIRM_MS)) {
+            Log.w(TAG, "screen wake was not confirmed")
+            return false
+        }
+        if (confirmVendorLevel != null) {
+            if (!confirmVendorLevel(vendor.level())) {
+                Log.w(TAG, "screen wake was not confirmed")
+                return false
+            }
+        } else if (observedLit() == false || observedDark() == true) {
             Log.w(TAG, "screen wake was not confirmed")
             return false
         }

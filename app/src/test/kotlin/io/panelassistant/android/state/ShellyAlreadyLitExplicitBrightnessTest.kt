@@ -3,6 +3,7 @@ package io.panelassistant.android.state
 import com.sun.net.httpserver.HttpServer
 import io.panelassistant.android.Config
 import io.panelassistant.android.control.BrightnessSetting
+import io.panelassistant.android.control.FakeScreenPower
 import io.panelassistant.android.device.ScreenOff
 import io.panelassistant.android.fakePreferences
 import io.panelassistant.android.panelassistant.CommandValue
@@ -553,30 +554,80 @@ internal class ShellyAlreadyLitExplicitBrightnessTest : PanelRuntimeRig() {
                 assertEquals("setting must roll back to 153", 153, stargate.androidSetting)
                 assertTrue("panel must remain intendedOff for retry", rig.screen.isIntendedOff())
                 assertFalse("rejected 204 must never be published", states.any { it.optInt("brightness") == 204 })
+            } finally {
+                rig.close()
+            }
+        }
+    }
 
-                // Sole readable 0 returned only on the pre-completeWake check (null through settle and
-                // initial explicit confirmation, then null inside completeWake): must fail wake, keep
-                // intendedOff, roll back to 153, and never publish 204.
-                stargate.refuseSetConfig = false
+    @Test fun darkWakeExplicitOnConfirmsSoleCompletionSampleBeforeClearingOff() {
+        LoopbackStargate(initialSysfs = 153, initialSetting = 153).use { stargate ->
+            val power = FakeScreenPower()
+            val rig = rig(
+                screenOff = ScreenOff.VENDOR_RPC,
+                brightnessSetting = stargate.setting,
+                screenPower = power,
+                screenVendor = stargate.vendorScreen(),
+            )
+            try {
+                val states = startAndCollectScreenStates(rig)
+                assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "screen", CommandValue.Light(on = false)))
+                assertEquals(0, stargate.sysfs)
+
+                stargate.overlayVisible = false
                 stargate.ignoreSetConfigHardwareWrite = true
-                stargate.rpcCalls.clear()
-                var readsAfterWrite = 0
-                var returnedFinalZero = false
+
+                // Sole readable 153 arriving only at completeWake (null before pulseWake and null after):
+                // must not collapse 153 to boolean lit; must fail, retain OFF, roll back to 153, never publish 204.
+                var pulsesBefore = power.pulses
+                var returnedCompletion153 = false
                 stargate.customLevelRead = {
-                    if (stargate.androidSetting == 204) {
-                        readsAfterWrite += 1
-                        if (readsAfterWrite == 3) {
-                            returnedFinalZero = true
-                            0
-                        } else null
+                    if (!returnedCompletion153 && power.pulses > pulsesBefore) {
+                        returnedCompletion153 = true
+                        153
                     } else null
                 }
-                val finalZeroResult = submitNative(rig, "screen", CommandValue.Light(on = true, brightness = 204))
-                assertTrue("sole readable 0 before completeWake must fail wake: $finalZeroResult", finalZeroResult is PanelAssistantCommandResult.Failed)
-                assertTrue("pre-completeWake zero sample was actually read", returnedFinalZero)
+                val mismatchedResult = submitNative(rig, "screen", CommandValue.Light(on = true, brightness = 204))
+                drainStatePump()
+                assertTrue("sole completion sample 153 for requested 204 must fail wake: $mismatchedResult", mismatchedResult is PanelAssistantCommandResult.Failed)
+                assertTrue("completion sample 153 was actually read", returnedCompletion153)
                 assertEquals("setting must roll back to 153", 153, stargate.androidSetting)
                 assertTrue("panel must remain intendedOff for retry", rig.screen.isIntendedOff())
                 assertFalse("rejected 204 must never be published", states.any { it.optInt("brightness") == 204 })
+
+                // Sole readable 0 arriving only at completeWake (null before pulseWake and null after):
+                // must fail, retain OFF, roll back to 153, and never publish 204.
+                pulsesBefore = power.pulses
+                var returnedCompletionZero = false
+                stargate.customLevelRead = {
+                    if (!returnedCompletionZero && power.pulses > pulsesBefore) {
+                        returnedCompletionZero = true
+                        0
+                    } else null
+                }
+                val darkResult = submitNative(rig, "screen", CommandValue.Light(on = true, brightness = 204))
+                drainStatePump()
+                assertTrue("sole completion sample 0 must fail wake: $darkResult", darkResult is PanelAssistantCommandResult.Failed)
+                assertTrue("completion sample 0 was actually read", returnedCompletionZero)
+                assertEquals("setting must roll back to 153", 153, stargate.androidSetting)
+                assertTrue("panel must remain intendedOff for retry", rig.screen.isIntendedOff())
+                assertFalse("rejected 204 must never be published", states.any { it.optInt("brightness") == 204 })
+
+                // Positive control: readable 204 arriving at completeWake matches target and publishes 204.
+                pulsesBefore = power.pulses
+                var returnedCompletion204 = false
+                stargate.customLevelRead = {
+                    if (power.pulses > pulsesBefore) {
+                        returnedCompletion204 = true
+                        204
+                    } else null
+                }
+                val matchingResult = submitNative(rig, "screen", CommandValue.Light(on = true, brightness = 204))
+                drainStatePump()
+                assertEquals(PanelAssistantCommandResult.Applied, matchingResult)
+                assertTrue("completion sample 204 was actually read", returnedCompletion204)
+                assertFalse("panel must clear intendedOff on confirmed matching wake", rig.screen.isIntendedOff())
+                assertEquals(204, states.last().getInt("brightness"))
             } finally {
                 rig.close()
             }
