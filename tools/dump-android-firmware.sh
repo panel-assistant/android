@@ -330,10 +330,11 @@ EOF
   echo "      ADB mode:   root=${ROOT_MODE} (dump mode=${MODE})"
   echo "      Privacy:    /data, /sdcard, user apps, and ID/DRM/calibration partitions are EXCLUDED."
 
-  # Sanitizer to strip serial numbers, DSNs, MAC addresses, and IP/network identifiers from text dumps.
-  # Uses mawk/BSD-awk compatible regexes (no {m,n} interval expressions).
+  # Single sensitive-key pattern shared across getprop and /proc/cmdline (mawk/BSD-awk safe: no {m,n}).
+  local SENSITIVE_KEY_RE='(serialno|serial|dsn|usid|imei|meid|imsi|iccid|esn|mac|ethaddr|bssid|ssid|ipaddress|ip_?addr|ipv4|ipv6|gateway|dns|dhcp\.|net\.dns|wifi\.interface|wifimac|btmac|bt_?addr|bt_?address|nfsroot|hostname|android_id|device_id|serverip)'
+
   sanitize_props() {
-    awk '
+    awk -v key_re="$SENSITIVE_KEY_RE" '
       function redact_macs(s) {
         gsub(/[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]/, "<REDACTED_MAC>", s)
         return s
@@ -345,8 +346,7 @@ EOF
           key = substr(line, 2, sep - 2)
           val = substr(line, sep + 4)
           sub(/\]$/, "", val)
-          lkey = tolower(key)
-          if (lkey ~ /(serialno|serial|dsn|usid|imei|meid|mac|bssid|ssid|ipaddress|ip_?addr|ipv4|ipv6|gateway|dns|dhcp\.|net\.dns|wifi\.interface|hostname|android_id|device_id|bt_?addr|serverip)/) {
+          if (tolower(key) ~ key_re) {
             print "[" key "]: [<REDACTED>]"
             next
           }
@@ -363,7 +363,7 @@ EOF
   }
 
   sanitize_cmdline() {
-    awk '
+    awk -v key_re="$SENSITIVE_KEY_RE" '
       {
         out = ""
         for (i = 1; i <= NF; i++) {
@@ -373,7 +373,7 @@ EOF
             k = substr(tok, 1, eq - 1)
             v = substr(tok, eq + 1)
             lk = tolower(k)
-            if (lk ~ /(serialno|serial|dsn|usid|mac|ethaddr|ipaddr|serverip|gateway|dns|nfsroot|hostname|wifimac|btmac)/ || lk == "ip" || lk ~ /^androidboot\.(serial|wifi|bt|mac|dsn|usid|ip|gateway|dns)/) {
+            if (lk ~ key_re || lk == "ip" || lk ~ /^androidboot\.(serial|wifi|bt|mac|dsn|usid|imei|meid|imsi|iccid|esn|ip|gateway|dns)/) {
               tok = k "=<REDACTED>"
             } else {
               gsub(/[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]/, "<REDACTED_MAC>", v)
@@ -396,7 +396,7 @@ EOF
   adb_sh 'getprop' | sanitize_props > "${BUNDLE_DIR}/probe/getprop.txt" || true
   adb_sh 'uname -a' > "${BUNDLE_DIR}/probe/uname.txt" || true
   adb_sh 'cat /proc/version' > "${BUNDLE_DIR}/probe/proc_version.txt" || true
-  adb_sh 'cat /proc/cpuinfo' > "${BUNDLE_DIR}/probe/proc_cpuinfo.txt" || true
+  adb_sh 'cat /proc/cpuinfo' | sed -E 's/^([Ss]erial[[:space:]]*:[[:space:]]*).*/\1<REDACTED>/' > "${BUNDLE_DIR}/probe/proc_cpuinfo.txt" || true
   adb_sh 'cat /proc/meminfo' > "${BUNDLE_DIR}/probe/proc_meminfo.txt" || true
   adb_sh 'cat /proc/cmdline' | sanitize_cmdline > "${BUNDLE_DIR}/probe/proc_cmdline.txt" || true
   adb_sh 'cat /proc/partitions' > "${BUNDLE_DIR}/probe/proc_partitions.txt" || true
@@ -447,6 +447,9 @@ done
       dt_list=\$(find /sys/firmware/devicetree/base -type f \
         ! -name 'serial-number' ! -name 'bootargs' \
         ! -name '*serial*' ! -name '*SERIAL*' \
+        ! -name '*imei*' ! -name '*IMEI*' \
+        ! -name '*meid*' ! -name '*MEID*' \
+        ! -name '*dsn*' ! -name '*DSN*' \
         ! -name '*mac*' ! -name '*MAC*' \
         ! -name '*ethaddr*' ! -name '*ETHADDR*' 2>/dev/null)
       if [ -n \"\$dt_list\" ]; then
