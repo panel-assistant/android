@@ -81,7 +81,7 @@ export function installEntityObserverLoad(options) {
       load.owner = null; retire(load, 'rebind_source_refused');
       return;
     }
-    load.lost = null; load.tries = 0;
+    load.lost = null; load.tries = 0; load.rebound = true;
     load.owner = Object.freeze({handle: ready.handle, nonce: ready.nonce, life: ready.life,
       dashboard: load.dashboard, view: load.view, source: load.source, audit_eligible: false, complete: false});
   }
@@ -441,7 +441,8 @@ export function installEntityObserverLoad(options) {
           accessed: add(losses.accessed, entries.reduce((sum, [, count]) => sum + count, 0)),
           missing: add(losses.missing, missing.size),
           last: Object.freeze({reason: qualified ? 'superseded_load_reads' : 'unqualified_read_ownership', ...projection})});
-        if (!stale && current?.owner && batch.some(bin => bin.owner === current.owner)) retire(current, 'unqualified_read_ownership');
+        // A rebound load already has reads no session saw, so a batch it cannot attribute is only a loss.
+        if (!stale && current?.owner && !current.rebound && batch.some(bin => bin.owner === current.owner)) retire(current, 'unqualified_read_ownership');
         else if (!loadBoundary && queued < 8) {
           const load = current;
           queued++;

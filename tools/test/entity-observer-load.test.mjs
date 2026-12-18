@@ -802,3 +802,21 @@ test('a load that cannot be bound is asked for at the 1st, 2nd, 4th and 8th flus
   assert.equal(f.port.active, true);
   f.port.stop();
 });
+
+test('a batch mixing an unowned gap read with a read under the new session leaves the rebound load in place', async () => {
+  const {f, state, report} = resettable();
+  state.session = 0;
+  await f.panel._fetchConfig();
+  state.session = 2;
+  const owner = f.owners.at(-1);
+  f.port.read(owner, 'sensor.first', false); f.port.flush(raw({}, ['sensor.first']));
+  f.port.read(owner, 'sensor.gap', false);
+  await f.port.settled();
+  f.port.read(owner, 'sensor.after', false);
+  f.port.flush(raw({}, ['sensor.gap', 'sensor.after'])); await f.port.settled();
+  assert.deepEqual(f.retired, []);
+  assert.equal(f.callbacks.length, 0);
+  const message = await report('sensor.needed');
+  assert.deepEqual(f.callbacks, [{handle: 's2-entity-load-1', raw: message}]);
+  f.port.stop();
+});
