@@ -735,7 +735,7 @@ test('a rebind whose source is refused retires the load and the next Core load i
   state.session = 2;
   await report('sensor.lost');
   assert.equal(f.port.active, true);
-  assert.deepEqual(f.retired, [{handle: 's1-entity-load-1', error: 'rebind_source_refused'}]);
+  assert.deepEqual(f.retired, [{handle: 's2-entity-load-1', error: 'rebind_source_refused'}]);
   const calls = f.callbacks.length, begins = state.begins;
   await report('sensor.unowned');
   assert.equal(f.callbacks.length, calls);
@@ -759,11 +759,46 @@ test('batches read under the ended session are losses once the load is rebound',
   await f.port.settled();
   assert.deepEqual(f.callbacks.map(call => call.handle), ['s1-entity-load-1']);
   assert.equal(state.begins, 2);
-  f.port.flush(raw({}, ['sensor.binned'])); await f.port.settled();
+  // One collector batch can hold reads from before and after the rebind: a loss that leaves the new owner in place.
+  f.port.read(owner, 'sensor.after', false);
+  f.port.flush(raw({}, ['sensor.binned', 'sensor.after'])); await f.port.settled();
   assert.equal(f.callbacks.length, 1);
   assert.equal(f.port.losses.last.reason, 'unqualified_read_ownership');
+  assert.deepEqual(f.retired, []);
   const message = await report('sensor.needed');
   assert.deepEqual(f.callbacks.at(-1), {handle: 's2-entity-load-1', raw: message});
+  assert.equal(f.port.active, true);
+  f.port.stop();
+});
+
+test('a Core load begun while no native session exists is bound once one returns', async () => {
+  const {f, state, report} = resettable();
+  state.session = 0;
+  await f.panel._fetchConfig();
+  assert.equal(f.port.active, true);
+  assert.deepEqual(state.captures, []);
+  await report('sensor.lost');
+  assert.equal(f.callbacks.length, 0);
+  state.session = 2;
+  await report('sensor.lost');
+  assert.deepEqual(state.captures, [{handle: 's2-entity-load-1', source: source('c')}]);
+  const message = await report('sensor.needed');
+  assert.deepEqual(f.callbacks, [{handle: 's2-entity-load-1', raw: message}]);
+  f.config = {title: 'C'};
+  await f.panel._fetchConfig(true);
+  const next = await report('sensor.next');
+  assert.deepEqual(f.callbacks.at(-1), {handle: 's2-entity-load-2', raw: next});
+  assert.equal(f.port.active, true);
+  f.port.stop();
+});
+
+test('a load that cannot be bound is asked for at the 1st, 2nd, 4th and 8th flush only', async () => {
+  const {f, state, report} = resettable();
+  await f.panel._fetchConfig();
+  state.session = 0;
+  for (let flush = 1; flush <= 8; flush++) await report('sensor.lost');
+  assert.equal(state.begins, 1 + 4);
+  assert.equal(f.callbacks.length, 1);
   assert.equal(f.port.active, true);
   f.port.stop();
 });
