@@ -5,7 +5,6 @@ import io.panelassistant.android.testsupport.scratchDirectory
 
 import io.panelassistant.android.platform.RootShell
 import io.panelassistant.android.util.DurableRecoveryMarker
-import java.nio.file.Files
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -21,7 +20,7 @@ class KioskPolicyRecoveryTest {
                 root, DurableRecoveryMarker(directory.resolve("status.pending")), marker,
                 DurableRecoveryMarker(directory.resolve("migration.complete")),
             )
-            assertEquals(LiveSettingRequestOutcome.KIOSK_POLICY, recovery.enable())
+            assertEquals(LiveSettingRequestOutcome.KIOSK_POLICY, recovery.enable(legacyMayBeActive = false))
             assertEquals(listOf(KioskPolicyRecovery.IMMERSIVE_ON, KioskPolicyRecovery.IMMERSIVE_OFF), root.commands)
             assertTrue(marker.isArmed())
         } finally {
@@ -30,17 +29,18 @@ class KioskPolicyRecoveryTest {
     }
 
     @Test fun recoveryFileFailureRefusesTheLockBeforeChangingAndroid() {
-        val file = Files.createTempFile("kiosk", ".file").toFile()
+        val directory = scratchDirectory("kiosk-policy-test").toFile()
         try {
+            val file = directory.resolve("blocked").apply { createNewFile() }
             val root = RecordingRoot(result = { true })
             val recovery = KioskPolicyRecovery(
                 root, DurableRecoveryMarker(file.resolve("status")), DurableRecoveryMarker(file.resolve("immersive")),
-                DurableRecoveryMarker(file.resolve("migration")),
+                DurableRecoveryMarker(directory.resolve("migration")),
             )
-            assertEquals(LiveSettingRequestOutcome.KIOSK_MARKER, recovery.enable())
+            assertEquals(LiveSettingRequestOutcome.KIOSK_MARKER, recovery.enable(legacyMayBeActive = false))
             assertTrue(root.commands.isEmpty())
         } finally {
-            file.delete()
+            directory.deleteRecursively()
         }
     }
 
@@ -63,7 +63,7 @@ class KioskPolicyRecoveryTest {
                 persistentPolicyEligible = false, // ZX-SMT156 installation hint, live direct root available
             )
 
-            assertEquals(null, recovery.enable())
+            assertEquals(null, recovery.enable(legacyMayBeActive = false))
             assertFalse(statusFile.exists())
             assertTrue(immersiveFile.isFile)
             assertTrue(recovery.disable())
@@ -192,7 +192,7 @@ class KioskPolicyRecoveryTest {
                 assertFalse(migrationFile.exists())
                 true
             })
-            assertEquals(LiveSettingRequestOutcome.KIOSK_ROOT, recovery.enable())
+            assertEquals(LiveSettingRequestOutcome.KIOSK_ROOT, recovery.enable(legacyMayBeActive = false))
             assertTrue(migrationFile.isFile)
             assertFalse(statusFile.exists())
             assertFalse(immersiveFile.exists())
@@ -244,7 +244,7 @@ class KioskPolicyRecoveryTest {
             )
 
             assertTrue(recovery.recover(legacyMayBeActive = true))
-            assertEquals(LiveSettingRequestOutcome.KIOSK_ROOT, recovery.enable())
+            assertEquals(LiveSettingRequestOutcome.KIOSK_ROOT, recovery.enable(legacyMayBeActive = false))
             assertFalse(migrationFile.exists())
             assertFalse(statusFile.exists())
             assertFalse(immersiveFile.exists())

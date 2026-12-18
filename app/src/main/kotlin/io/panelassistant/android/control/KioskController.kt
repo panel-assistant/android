@@ -84,7 +84,7 @@ class KioskController(
     fun apply(on: Boolean): Boolean = synchronized(applyLock) {
         if (on) {
             if (admissionClosed.get()) throw KioskRefused(LiveSettingRequestOutcome.KIOSK_STOPPING)
-            policyRecovery.enable()?.let { throw KioskRefused(it) }
+            policyRecovery.enable(config.kioskLock, ::discardLegacyLock)?.let { throw KioskRefused(it) }
             // apply() is explicitly off-main; grant before posting view-only overlay work so a slow or
             // wedged root shell can never block the Android UI looper.
             ensureOverlayPerm()
@@ -117,11 +117,13 @@ class KioskController(
      * build may have owned kiosk state before durable ownership markers existed.
      */
     fun recoverPersistentState(legacyMayBeActive: Boolean): Boolean = synchronized(applyLock) {
-        policyRecovery.recover(legacyMayBeActive) {
-            val saved = config.commitKioskLock(false)
-            if (!saved) Log.w(TAG, "could not durably clear legacy kiosk lock; migration pending")
-            saved
-        }
+        policyRecovery.recover(legacyMayBeActive, ::discardLegacyLock)
+    }
+
+    private fun discardLegacyLock(): Boolean {
+        val saved = config.commitKioskLock(false)
+        if (!saved) Log.w(TAG, "could not durably clear legacy kiosk lock; migration pending")
+        return saved
     }
 
     /** Close future ON admission immediately; durable OFF cleanup remains available to teardown. */
@@ -264,8 +266,15 @@ internal class KioskPolicyRecovery(
     private val persistentPolicyEligible: Boolean = true,
 ) {
     /** Only live direct root authorizes a new lock. The profile hint applies to legacy migration. */
-    fun enable(): LiveSettingRequestOutcome? {
+    fun enable(legacyMayBeActive: Boolean, discardLegacyLock: () -> Boolean = { false }): LiveSettingRequestOutcome? {
         if (!root.available()) return LiveSettingRequestOutcome.KIOSK_ROOT
+        // OFF at shutdown clears platform ownership. Only completed migration distinguishes
+        // a new ON from an unowned legacy setting on the next boot.
+        if (!legacyMigrationComplete.isArmed()) {
+            if (!recover(legacyMayBeActive, discardLegacyLock) || !legacyMigrationComplete.isArmed()) {
+                return LiveSettingRequestOutcome.KIOSK_MIGRATION
+            }
+        }
         if (!immersiveMarker.arm()) return LiveSettingRequestOutcome.KIOSK_MARKER
         if (root.run(IMMERSIVE_ON)) return null
         // A failed command may still have changed Android. Retain ownership until OFF is verified.

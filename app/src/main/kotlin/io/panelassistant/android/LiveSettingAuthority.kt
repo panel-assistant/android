@@ -106,6 +106,7 @@ internal enum class LiveSettingRequestOutcome(val reason: String? = null) {
     REJECTED,
     KIOSK_STOPPING("Panel Assistant is restarting. Try locking the dashboard again in a moment."),
     KIOSK_ROOT("Locking the dashboard requires direct root access. Check Root (su) under Capabilities."),
+    KIOSK_MIGRATION("Panel Assistant could not finish recovering the previous dashboard lock. Try again in a moment."),
     KIOSK_MARKER("Panel Assistant could not save the recovery file needed to unlock Android safely."),
     KIOSK_POLICY("Android did not accept the immersive mode command for the dashboard lock.");
 

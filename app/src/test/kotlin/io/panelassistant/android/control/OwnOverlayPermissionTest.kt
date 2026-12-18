@@ -6,6 +6,9 @@ import android.content.Intent
 import android.view.WindowManager
 import io.panelassistant.android.camera.CameraIndicator
 import io.panelassistant.android.Config
+import io.panelassistant.android.LiveSettingRequestOutcome
+import io.panelassistant.android.ServiceSystemControls
+import io.panelassistant.android.applyAcknowledgedKioskSetting
 import io.panelassistant.android.fakePreferences
 import io.panelassistant.android.recoverAndMaybeEnableKiosk
 import io.panelassistant.android.platform.RootShell
@@ -16,6 +19,7 @@ import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -135,10 +139,7 @@ class OwnOverlayPermissionTest {
         val prefs = fakePreferences(mapOf("kiosk_lock" to true), commitSucceeds = false)
         val config = Config(prefs.instance)
         val root = FakeRoot(null)
-        val kiosk = KioskController(
-            TestContext(), allocate(SystemController::class.java), config,
-            persistentPolicyEligible = false, root = root, overlayHeld = { true },
-        )
+        val kiosk = kiosk(config, root)
         fun recover() = kiosk.recoverPersistentState(config.kioskLock)
         fun retry() = recoverAndMaybeEnableKiosk(
             escapeDelayMs = 0, retryDelayMs = 0, maxAttempts = 2, shouldContinue = { true },
@@ -147,6 +148,8 @@ class OwnOverlayPermissionTest {
 
         assertFalse(recover())
         assertFalse(retry())
+        val refusal = assertThrows(KioskRefused::class.java) { kiosk.apply(true) }
+        assertEquals(LiveSettingRequestOutcome.KIOSK_MIGRATION, refusal.outcome)
         assertTrue(config.kioskLock)
         assertTrue(root.commands.isEmpty())
 
@@ -161,15 +164,58 @@ class OwnOverlayPermissionTest {
         assertTrue(config.kioskLock)
     }
 
+    @Test fun freshOnAfterFailedMigrationSurvivesServiceRestart() {
+        val prefs = fakePreferences(mapOf("kiosk_lock" to true), commitSucceeds = false)
+        val config = Config(prefs.instance)
+        val root = FakeRoot(null)
+        val kiosk = kiosk(config, root)
+        assertFalse(kiosk.recoverPersistentState(config.kioskLock))
+        prefs.commitsSucceed.set(true)
+        fun set(on: Boolean) = applyAcknowledgedKioskSetting(on, kiosk::apply, config::commitKioskLock) {}
+        assertTrue(set(false))
+        try {
+            assertTrue(set(true))
+            assertTrue(config.kioskLock)
+        } finally {
+            kiosk.closeAdmission()
+            val controls = controls(kiosk, config)
+            root.immersiveReadback = "immersive.full=*"
+            assertFalse(controls.proveKioskSafe())
+            root.immersiveReadback = "null"
+            assertTrue(controls.proveKioskSafe())
+        }
+        val restarted = Config(prefs.instance)
+        assertTrue(kiosk(restarted, root).recoverPersistentState(restarted.kioskLock))
+        assertTrue(restarted.kioskLock)
+    }
+
+    @Test fun shutdownChecksPlatformCleanupEvenWhenLegacyWritesAreFrozen() {
+        val prefs = fakePreferences(mapOf("kiosk_lock" to true), commitSucceeds = false)
+        val config = Config(prefs.instance)
+        val root = FakeRoot(null)
+        val kiosk = kiosk(config, root)
+        assertFalse(kiosk.recoverPersistentState(config.kioskLock))
+        kiosk.closeAdmission()
+        assertTrue(controls(kiosk, config).proveKioskSafe())
+        assertTrue(root.commands.isEmpty())
+        assertTrue(config.kioskLock)
+    }
+
+    private fun controls(kiosk: KioskController, config: Config): ServiceSystemControls {
+        val controls = allocate(ServiceSystemControls::class.java)
+        ServiceSystemControls::class.java.getDeclaredField("kiosk").apply { isAccessible = true }.set(controls, kiosk)
+        ServiceSystemControls::class.java.getDeclaredField("config").apply { isAccessible = true }.set(controls, { config })
+        return controls
+    }
+
+    private fun kiosk(config: Config, root: FakeRoot) = KioskController(
+        TestContext(), allocate(SystemController::class.java), config,
+        persistentPolicyEligible = false, // ZX-SMT156 with live direct root
+        root = root, overlayHeld = { false },
+    )
+
     private fun lockAndUnlock(root: FakeRoot) {
-        val kiosk = KioskController(
-            TestContext(),
-            allocate(SystemController::class.java),
-            allocate(Config::class.java),
-            persistentPolicyEligible = false, // ZX-SMT156 with live direct root
-            root = root,
-            overlayHeld = { false },
-        )
+        val kiosk = kiosk(Config(fakePreferences().instance), root)
         try {
             assertTrue(kiosk.apply(true))
         } finally {
@@ -188,6 +234,7 @@ class OwnOverlayPermissionTest {
 
     private class FakeRoot(private val answer: String?, private val onSet: () -> Unit = {}) : RootShell {
         val commands = mutableListOf<String>()
+        var immersiveReadback = "null"
         override fun available(): Boolean = true
         override fun run(cmd: String): Boolean {
             commands += cmd
@@ -198,7 +245,7 @@ class OwnOverlayPermissionTest {
             commands += cmd
             return when (cmd) {
                 GET -> answer
-                KioskPolicyRecovery.IMMERSIVE_READBACK -> "null"
+                KioskPolicyRecovery.IMMERSIVE_READBACK -> immersiveReadback
                 else -> null
             }
         }

@@ -566,7 +566,8 @@ internal class ServiceSystemControls(
     /** Finalizer proof: kiosk policy off and its platform state recovered (true when never built). */
     fun proveKioskSafe(): Boolean {
         return if (!::kiosk.isInitialized) true else runCatching {
-            kiosk.apply(false) && kiosk.recoverPersistentState(config().kioskLock)
+            // AppState writes are frozen. OFF verifies owned platform cleanup without migrating preferences.
+            kiosk.apply(false)
         }
             .onFailure { Log.e(TAG, "kiosk policy cleanup before process restart failed", it) }
             .getOrDefault(false)
