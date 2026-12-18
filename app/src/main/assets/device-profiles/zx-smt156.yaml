@@ -1,6 +1,6 @@
 schema: 2
 id: zx-smt156
-version: 3.2.0
+version: 3.2.1
 display_name: ZX-SMT156 / RK3566_T
 soc_class: Rockchip rk3566
 soc:
@@ -26,7 +26,9 @@ metadata:
     - >-
       Room climate is an optional enhanced capability; its scaling is evidence-backed but still awaits
       reporter comparison with the vendor UI.
-    - Relay control is available only on ZX-SMT156-R128V1.2A-15.6-J4.58-20260415. The terminal order has not been verified on other firmware.
+    - >-
+      Relay terminal order (index 3 = Relay 1, index 2 = Relay 2) comes from one owner report
+      (J4.58) and is swapped only on a new report.
     - Without the root helper, the optional room-climate reader needs locally approved enhanced access.
     - >-
       The reported installation had no app-accessible su; USB adb-root, vendor engineering, and persistent
@@ -70,7 +72,8 @@ hardware:
   screen_off: brightness-zero
   has_button_backlight: false
   # Two relays on /dev/gpio_control: index 3 = Relay 1 (IN1), index 2 = Relay 2 (IN2); indices 0 and 1 are
-  # digital IO-1/IO-2. GpioControlRelays checks the live device and exact firmware before use.
+  # digital IO-1/IO-2, kept distinct from mains relays. Driven across ZX-SMT156-* (rk3566_t) using the
+  # single owner-reported order (Android #236); swapped only on a new report.
   relay_count: 2
   relay_gpio_control:
     - 3
