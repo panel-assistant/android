@@ -343,7 +343,7 @@ class HelperSocketCompositionTest {
             WireTranscript("EZSPJOIN extra", "ERR"),
             WireTranscript("EZSPSTOP extra", "ERR"),
             WireTranscript("EZSPSTATUS extra", "ERR"),
-            WireTranscript("EZSPJOIN", "EZSPJOIN state=stopped seq=0"),
+            WireTranscript("EZSPJOIN", "ERR"),
             WireTranscript("EZSPSTOP", "OK"),
             WireTranscript("VERSION unexpected", "ERR"),
             WireTranscript("PINGEXTRA", "ERR"),
@@ -377,7 +377,7 @@ class HelperSocketCompositionTest {
                 ezsp?.state == io.panelassistant.android.platform.HelperEzspState.STOPPED,
             "passive EZSPSTATUS without /dev/ttyS5 reports unavailable (or stopped if host has ttyS5), got ${ezsp?.state}",
         )
-        assertEquals(io.panelassistant.android.platform.HelperEzspJoinReply("stopped", 0L), daemon.ezspJoin())
+        assertEquals(null, daemon.ezspJoin())
         assertTrue(daemon.ezspStop())
         assertEquals("OK", daemon.zigbeeContain())
         assertEquals(true, daemon.relayRead(HelperRelayClass.STRELAY, 1))
