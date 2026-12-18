@@ -677,3 +677,93 @@ test('replacing the root hass object or root element refuses the old immutable r
     assert.deepEqual(f.retired, [{handle: 'entity-load-1', error: 'load_lifetime_changed'}]);
   }
 });
+
+// The native session behind a load ends when Panel Assistant's socket resets; the page and its load stay.
+function resettable(captureAccepted = () => true) {
+  const state = {session: 1, begins: 0, captures: []};
+  const f = fixture({native: {
+    async begin(input) {
+      state.begins++;
+      return state.session ? {...input, handle: `s${state.session}-${input.request}`, nonce: `n${state.session}`, life: 1} : null;
+    },
+    async capture(input) { state.captures.push(input); return {accepted: captureAccepted(state), handle: input.handle}; },
+    async callback(input) { f.callbacks.push(input); return {accepted: input.handle.startsWith(`s${state.session}-`)}; },
+  }});
+  const report = async id => {
+    f.port.read(f.owners.at(-1), id, false);
+    const message = raw({}, [id]);
+    f.port.flush(message); await f.port.settled();
+    return message;
+  };
+  return {f, state, report};
+}
+
+test('a refused callback rebinds the same load to the successor native session without a Core request', async () => {
+  const {f, state, report} = resettable();
+  await f.panel._fetchConfig();
+  state.session = 2;
+  await report('sensor.lost');
+  assert.equal(f.port.active, true);
+  assert.equal(f.requestCount, 1);
+  assert.deepEqual(state.captures, [{handle: 's1-entity-load-1', source: source('c')}, {handle: 's2-entity-load-1', source: source('c')}]);
+  const message = await report('sensor.needed');
+  assert.deepEqual(f.callbacks.at(-1), {handle: 's2-entity-load-1', raw: message});
+  assert.equal(f.callbacks.length, 2);
+  assert.equal(f.port.active, true);
+  f.port.stop();
+});
+
+test('a callback refused while no native session exists asks again at the next refusal', async () => {
+  const {f, state, report} = resettable();
+  await f.panel._fetchConfig();
+  state.session = 0;
+  await report('sensor.lost');
+  assert.equal(f.port.active, true);
+  assert.equal(state.captures.length, 1);
+  state.session = 2;
+  await report('sensor.lost');
+  assert.equal(state.captures.length, 2);
+  const message = await report('sensor.needed');
+  assert.deepEqual(f.callbacks.at(-1), {handle: 's2-entity-load-1', raw: message});
+  assert.equal(f.requestCount, 1);
+  f.port.stop();
+});
+
+test('a rebind whose source is refused retires the load and the next Core load is observed', async () => {
+  const {f, state, report} = resettable(state => state.captures.length !== 2);
+  await f.panel._fetchConfig();
+  state.session = 2;
+  await report('sensor.lost');
+  assert.equal(f.port.active, true);
+  assert.deepEqual(f.retired, [{handle: 's1-entity-load-1', error: 'rebind_source_refused'}]);
+  const calls = f.callbacks.length, begins = state.begins;
+  await report('sensor.unowned');
+  assert.equal(f.callbacks.length, calls);
+  assert.equal(state.begins, begins);
+  f.config = {title: 'C'};
+  await f.panel._fetchConfig(true);
+  assert.equal(f.requestCount, 2);
+  const message = await report('sensor.needed');
+  assert.deepEqual(f.callbacks.at(-1), {handle: 's2-entity-load-2', raw: message});
+  f.port.stop();
+});
+
+test('batches read under the ended session are losses once the load is rebound', async () => {
+  const {f, state, report} = resettable();
+  await f.panel._fetchConfig();
+  state.session = 2;
+  const owner = f.owners.at(-1);
+  f.port.read(owner, 'sensor.first', false); f.port.flush(raw({}, ['sensor.first']));
+  f.port.read(owner, 'sensor.queued', false); f.port.flush(raw({}, ['sensor.queued']));
+  f.port.read(owner, 'sensor.binned', false);
+  await f.port.settled();
+  assert.deepEqual(f.callbacks.map(call => call.handle), ['s1-entity-load-1']);
+  assert.equal(state.begins, 2);
+  f.port.flush(raw({}, ['sensor.binned'])); await f.port.settled();
+  assert.equal(f.callbacks.length, 1);
+  assert.equal(f.port.losses.last.reason, 'unqualified_read_ownership');
+  const message = await report('sensor.needed');
+  assert.deepEqual(f.callbacks.at(-1), {handle: 's2-entity-load-1', raw: message});
+  assert.equal(f.port.active, true);
+  f.port.stop();
+});

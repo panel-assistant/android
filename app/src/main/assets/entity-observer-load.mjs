@@ -58,6 +58,26 @@ export function installEntityObserverLoad(options) {
     });
   }
   const fail = error => stop(error instanceof Error ? error.message : 'observer_error');
+  // The native session behind a load's handle ends when Panel Assistant's socket resets, while the page
+  // and its load stay. A refused callback asks the successor session to observe the same load: the source
+  // captured at the load must still be the one Panel Assistant serves, and no Core request is claimed.
+  // With no session yet the next refusal asks again; each refused batch is a loss, as in any outage.
+  const superseded = new WeakSet();
+  async function rebind(load, lost) {
+    const ready = await bounded(native.begin({request: load.request, dashboard: load.dashboard, view: load.view}));
+    if (!clean(load) || load.owner !== lost) throw Error('Late rebind');
+    if (ready?.request !== load.request || typeof ready.handle !== 'string' || !ready.handle || ready.handle.length > 256 ||
+        typeof ready.nonce !== 'string' || !ready.nonce || ready.nonce.length > 256) return;
+    const result = await bounded(native.capture({handle: ready.handle, source: load.source}));
+    if (!clean(load) || load.owner !== lost) throw Error('Late rebind');
+    superseded.add(lost);
+    if (result?.accepted !== true || result.handle !== ready.handle) {
+      load.owner = null; retire(load, 'rebind_source_refused');
+      return;
+    }
+    load.ready = Object.freeze({handle: ready.handle, nonce: ready.nonce, life: ready.life});
+    load.owner = Object.freeze({...lost, handle: ready.handle, nonce: ready.nonce, life: ready.life});
+  }
   async function bounded(value) {
     let timer;
     try {
@@ -405,7 +425,7 @@ export function installEntityObserverLoad(options) {
       const projection = Object.freeze({raw, utf8Bytes: encoder.encode(raw).length, owners: projections,
         audit_eligible: false, complete: false});
       onProjection(projection);
-      const qualified = batch.length === 1 && batch[0].owner && batch[0].eligible;
+      const qualified = batch.length === 1 && batch[0].owner && batch[0].eligible && !superseded.has(batch[0].owner);
       if (loadBoundary || !qualified) {
         const add = (left, right) => Math.min(Number.MAX_SAFE_INTEGER, left + right);
         // Retain one bounded raw receipt; cumulative counters also account for replaced receipts.
@@ -423,8 +443,10 @@ export function installEntityObserverLoad(options) {
       drain = drain.then(async () => {
         try {
           if (!clean(load)) throw Error('Queued callback owner ended');
+          if (load.owner !== bin.owner) return;
           const result = await bounded(native.callback({handle: bin.owner.handle, raw}));
-          if (!clean(load) || result?.accepted !== true) throw Error('Callback refused or late');
+          if (!clean(load)) throw Error('Callback late');
+          if (result?.accepted !== true) await rebind(load, bin.owner);
         } catch (error) { fail(error); }
         finally { queued--; }
       });
