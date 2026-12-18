@@ -627,6 +627,7 @@ internal class WebViewUpdate(
             AppInstaller.WEBVIEW_PKG,
             WebViewPolicy.GOOGLE_WEBVIEW_PACKAGE,
             "com.facebook.portal.webview",
+            "com.amazon.webview.chromium",
         )
 
         internal fun targetsProvider(

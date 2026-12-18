@@ -234,6 +234,7 @@ class WebViewRecommendationTest {
 
     @Test fun `profiles using WebView policy fields require 1_1_0-rc1 and are refused by 1_0_8 cores`() {
         val updated = listOf(
+            BundledProfileFixtures.bundledById.getValue("amazon-fire-hd-10-trona"),
             BundledProfileFixtures.bundledById.getValue("tpa10"),
             BundledProfileFixtures.bundledById.getValue("s9e"),
             BundledProfileFixtures.bundledById.getValue("nspanel-pro"),
@@ -305,6 +306,17 @@ class WebViewRecommendationTest {
                 io.panelassistant.android.http.webViewUpdateSteps(portalId, portal),
             )
         }
+        val fireHd10 = BundledProfileFixtures.profile("amazon-fire-hd-10-trona").webViewPolicy
+        assertEquals(WebViewPolicy.ProviderRegime.LOCKED_VENDOR, fireHd10.providerRegime)
+        assertEquals(setOf("arm64-v8a", "armeabi-v7a"), fireHd10.abis)
+        assertEquals(setOf("com.amazon.webview.chromium"), fireHd10.providers)
+        assertFalse("Fire HD 10 must refuse AOSP com.android.webview", fireHd10.admitsPackage("com.android.webview"))
+        assertFalse("Fire HD 10 must refuse Google WebView", fireHd10.admitsPackage("com.google.android.webview"))
+        assertTrue(fireHd10.admitsPackage("com.amazon.webview.chromium"))
+        assertEquals(
+            "https://panel-assistant.io/go/update-webview#vendor-locked-panels",
+            io.panelassistant.android.http.webViewUpdateSteps("amazon-fire-hd-10-trona", fireHd10),
+        )
         assertEquals("meta-portal-go", resolve(DeviceFacts("Portal", "terry", "")).profile.id)
         for (codename in listOf("aloha", "ohana", "cipher")) {
             assertEquals("meta-portal", resolve(DeviceFacts("Portal", codename, "")).profile.id)

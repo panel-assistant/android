@@ -101,7 +101,7 @@ class BundledProfileParityTest {
 
     @Test fun onlyBatteryBackedProfilesDeclareARealBattery() {
         assertEquals(
-            setOf("meta-portal-go"),
+            setOf("amazon-fire-hd-10-trona", "meta-portal-go"),
             bundled.filter { it.document.hardware.batteryDeclared == true }.map { it.document.id }.toSet(),
         )
         assertNull(bundledById.getValue("generic").document.hardware.batteryDeclared)
@@ -1082,6 +1082,8 @@ class BundledProfileParityTest {
         ResolutionFixture("Portal TV has no screen", DeviceFacts("portaltv", "ripley", ""), "generic"),
         ResolutionFixture("Portal codename under another model name stays in the family", DeviceFacts("unrelated", "omni", ""), "meta-portal"),
         ResolutionFixture("Portal model name on another device", DeviceFacts("portal", "unrelated", ""), "generic"),
+        ResolutionFixture("Amazon Fire HD 10 (11th Gen, trona / KFTRWI)", DeviceFacts("KFTRWI", "trona", ""), "amazon-fire-hd-10-trona"),
+        ResolutionFixture("Amazon Fire HD 10 Plus (KFTRPWI) does not match KFTRWI", DeviceFacts("KFTRPWI", "trona", ""), "generic"),
         ResolutionFixture("unknown fallback", DeviceFacts("mysterypanel", "unknowndev", ""), "generic"),
         ResolutionFixture("collision: exact codename over broad reference SoC", DeviceFacts("PX30_EVB", "Jenna", ""), "shelly-wall-display-x2i"),
         ResolutionFixture("collision: exact device over vendor firmware", DeviceFacts("tpa10", "tpa10", "s9_android_1.1.0"), "tpa10"),
@@ -1266,6 +1268,7 @@ class BundledProfileParityTest {
         val CORE_VERSION: String = BuildConfig.VERSION_NAME
         val OFF_CENTRE_LENS_IDS = setOf("meta-portal-10-gen2")
         val EXPECTED_BUNDLED_IDS = setOf(
+            "amazon-fire-hd-10-trona",
             "generic",
             "meta-portal",
             "meta-portal-10-gen1",
@@ -1294,6 +1297,7 @@ class BundledProfileParityTest {
             "zx-smt97",
         )
         val EXPECTED_BUNDLED_SHA256 = mapOf(
+            "amazon-fire-hd-10-trona.yaml" to "52bbcd8baaaf2772446d991e97e1b53a5b8c9647f565d6796a36c2b4a5a6a519",
             "generic.yaml" to "16088624128aa375bc28fb747e535f93aa43c65881b5041a6fedc3ce4de056d2",
             "meta-portal.yaml" to "2ea15bb298b4533cafa1cf96c9a58c26112499d88d77bb1117348a3cc5d3e411",
             "meta-portal-10-gen1.yaml" to "d4995e89219a9fc548e037fbb712941cd75c8af396502fa7058c4af7ca6897f3",
