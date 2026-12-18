@@ -1,5 +1,6 @@
 // Keep wake clips on the panel's own Configure page: a menu of end times, the status lines at the top of the
-// Voice card while clips are kept (and why saving is paused), the queue on this panel and no clip list.
+// Voice card while clips are kept (and why saving is paused), the queue on this panel and no clip list. Opened from
+// another device, where the panel refuses a change to an owner-only setting, that row and REST API are read-only.
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import test from 'node:test';
@@ -22,9 +23,9 @@ const RELAY_STUB = (stored) => `<script>window.wakeClipOps=[];window.played=[];(
     return Promise.resolve({outcome:"applied",result:r});
   };})();</script>`;
 
-function fixture(embedded = false, clipCount = 7) {
-  const stored = `<script>try{localStorage.setItem('ha-paneld.configure.view.v1',${JSON.stringify(JSON.stringify({ advanced: true }))})}catch(e){}</script>`;
-  return () => `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/info.css">${i18nBridge({ locale: 'en', strings: {} })}</head><body>
+function fixture(embedded = false, clipCount = 7, strings = {}, advanced = true) {
+  const stored = `<script>try{localStorage.setItem('ha-paneld.configure.view.v1',${JSON.stringify(JSON.stringify({ advanced }))})}catch(e){}</script>`;
+  return () => `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/info.css">${i18nBridge({ locale: 'en', strings })}</head><body>
     ${embedded ? '<script>document.body.setAttribute("data-embedded","")</script>' + RELAY_STUB(clipCount) : ''}
     <button id="tab-basic"></button><button id="tab-adv"></button>
     <p id="cfg-msg"></p><p id="cfg-status"></p><div id="cfg-groups"></div>
@@ -46,31 +47,37 @@ async function body(request) {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-async function open(t, { until, clips, embedded = false, stored = 7, launcher = chromium }) {
+const ELSEWHERE = "Change this on the panel itself, or on this panel's Configure page in Panel Assistant.";
+
+// [locked] is the schema's answer for a viewer the panel refuses; [refuse] is the panel refusing a save anyway.
+async function open(t, { until, clips, embedded = false, stored = 7, launcher = chromium, locked = false, refuse = false, strings = {}, advanced = true }) {
   const posts = [];
   const relayed = [];
   const harness = await startHarnessWith(async (path, request) => {
-    if (path === '/api/v1/config/schema') return json(SCHEMA);
+    if (path === '/api/v1/config/schema') {
+      return json(SCHEMA.map((f) => ({ ...f, lockedForViewer: locked })).concat({ key: 'rest_api', type: 'BOOL', group: 'System', tier: 'ADVANCED',
+        available: true, label: 'REST API', summary: "The panel's HTTP API for your own scripts.", lockedForViewer: locked }));
+    }
     if (path === '/api/v1/config') {
       if (request.method === 'POST') {
         const text = await body(request);
         posts.push(text.trim().startsWith('{') ? JSON.parse(text) : Object.fromEntries(new URLSearchParams(text)));
-        return json({});
+        return refuse ? json({ ok: false, error: 'owner-only-setting', rejected: Object.keys(posts.at(-1)) }, 403) : json({});
       }
-      return json({ settings: { voice_enabled: 'true', voice_wake_clips_until: String(until) }, ha_expose: {}, ha_auth: {} });
+      return json({ settings: { voice_enabled: 'true', voice_wake_clips_until: String(until), rest_api: 'true' }, ha_expose: {}, ha_auth: {} });
     }
     if (path === '/api/v1/voice/microphone') return json({ presence: 'proven', check: 'not_run', detail: null, muted: false, wake_clips: clips });
     if (path.startsWith('/api/v1/voice/wake_clips')) { relayed.push(path); return json({ error: 'unknown' }, 404); }
     if (path === '/api/v1/apps') return json({ apps: [] });
     if (path === '/api/v1/radio' || path === '/api/v1/proximity') return json({ present: false });
     if (path === '/health') return { body: 'ok cfg=test' };
-  }, fixture(embedded, stored));
+  }, fixture(embedded, stored, strings, advanced));
   const browser = await launcher.launch(launcher === chromium ? { executablePath: chrome, headless: true } : { headless: true });
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   page.setDefaultTimeout(3_000);
   t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
   await page.goto(harness.url, { waitUntil: 'domcontentloaded', timeout: 5_000 });
-  await page.locator('#cfg-voice_wake_clips_until').waitFor();
+  await page.locator(advanced ? '#cfg-voice_wake_clips_until' : '#cfg-voice_enabled').waitFor();
   return { page, posts, relayed };
 }
 
@@ -111,6 +118,57 @@ for (const engine of engines) {
     await voice(page).getByRole('button', { name: 'Stop', exact: true }).click();
     for (let i = 0; i < 30 && !posts.length; i++) await page.waitForTimeout(100);
     assert.equal(posts.at(-1)?.voice_wake_clips_until, '0');
+  });
+
+  engineTest(`${engine.name}: opened from another device, the two owner-only rows show their value and where to change it`, async (t) => {
+    const until = Date.now() + 3_600_000;
+    const { page, posts } = await open(t, { launcher: engine.type, locked: true, until, clips: { available: true, until, collecting: true, queued: 0, max: 25, paused: null, last_handover: null } });
+    const clips = page.locator('#cfg-voice_wake_clips_until'), rest = page.locator('#cfg-rest_api');
+    for (const row of [clips, rest]) assert.equal(await row.locator('small.managed-status').textContent(), ELSEWHERE);
+    assert.equal(await clips.locator('select').isDisabled(), true);
+    assert.equal(await clips.locator('select').inputValue(), 'on', 'the value still shows');
+    await clips.getByText(/^On until /).waitFor();
+    const toggle = rest.getByRole('switch', { name: 'REST API' });
+    assert.equal(await toggle.getAttribute('aria-disabled'), 'true');
+    assert.equal(await toggle.getAttribute('aria-checked'), 'true', 'the value still shows');
+    for (const control of [clips.locator('select'), toggle]) {
+      const described = (await control.getAttribute('aria-describedby')).split(' ').at(-1);
+      assert.equal(await page.locator(`[id="${described}"]`).textContent(), ELSEWHERE, 'the control is described by the line');
+    }
+    await toggle.click({ force: true });
+    await toggle.press('Enter');
+    await voice(page).getByText(/Keeping the sound of each wake until/).waitFor();
+    assert.equal(await voice(page).getByRole('button', { name: 'Stop', exact: true }).count(), 0, 'no Stop the panel would refuse');
+    await page.waitForTimeout(600);
+    assert.equal(await toggle.getAttribute('aria-checked'), 'true');
+    assert.deepEqual(posts, [], 'nothing was sent');
+  });
+
+  engineTest(`${engine.name}: opened from another device in Basic, the notice that clips are kept says where to stop them`, async (t) => {
+    const until = Date.now() + 3_600_000;
+    const { page, posts } = await open(t, { launcher: engine.type, locked: true, advanced: false, until, clips: { available: true, until, collecting: true, queued: 0, max: 25, paused: null, last_handover: null } });
+    const notice = voice(page).locator('[role="status"]').filter({ hasText: /Keeping the sound of each wake until/ });
+    await notice.getByText(ELSEWHERE, { exact: true }).waitFor();
+    assert.equal(await page.locator('#cfg-voice_wake_clips_until').isVisible(), false, 'the setting\'s own row is Advanced');
+    assert.equal(await voice(page).getByRole('button', { name: 'Stop', exact: true }).count(), 0);
+    assert.deepEqual(posts, []);
+  });
+
+  engineTest(`${engine.name}: on the panel itself the two rows change as before and carry no such line`, async (t) => {
+    const { page, posts } = await open(t, { launcher: engine.type, until: 0, clips: { available: true, until: 0, collecting: false, queued: 0, max: 25, paused: null, last_handover: null } });
+    assert.equal(await page.locator('small.managed-status').count(), 0);
+    assert.equal(await page.locator('#cfg-voice_wake_clips_until select').isDisabled(), false);
+    await page.locator('#cfg-rest_api').getByRole('switch', { name: 'REST API' }).click();
+    for (let i = 0; i < 30 && !posts.length; i++) await page.waitForTimeout(100);
+    assert.equal(posts.at(-1)?.rest_api, 'false');
+  });
+
+  engineTest(`${engine.name}: a refused owner-only change is explained in the page's language`, async (t) => {
+    const { page } = await open(t, { launcher: engine.type, refuse: true, until: 0, strings: { 'configure.owner_only.change_elsewhere': 'Ändern Sie dies am Panel.', 'configure.save.refused': 'Nicht gespeichert: {reason}' },
+      clips: { available: true, until: 0, collecting: false, queued: 0, max: 25, paused: null, last_handover: null } });
+    await page.locator('#cfg-rest_api').getByRole('switch', { name: 'REST API' }).click();
+    await page.locator('#cfg-rest_api .cfg-row-message').getByText('Nicht gespeichert: Ändern Sie dies am Panel.', { exact: true }).waitFor();
+    assert.equal(await page.locator('#cfg-rest_api').getByRole('switch', { name: 'REST API' }).getAttribute('aria-checked'), 'true', 'the panel\'s value shows again');
   });
 
   engineTest(`${engine.name}: in Panel Assistant the newest five clips play and delete, and Delete all asks first`, async (t) => {

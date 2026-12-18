@@ -5338,6 +5338,20 @@
       "softMaxChars": 20,
       "hardMaxChars": 28
     },
+    "configure.owner_only.change_elsewhere": {
+      "text": "Change this on the panel itself, or on this panel's Configure page in Panel Assistant.",
+      "sourceHash": "10475b5b95f86995f9ad96b41a6fc2c50f68b09a5a97ee4bfb764b3c9da24c11",
+      "surface": "configure",
+      "context": "Configure: shown under REST API and Keep wake clips when the page is opened from another device on the network, where these two settings cannot be changed; also the reason after \"Not saved:\" if such a change is tried.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [
+        "Panel Assistant"
+      ],
+      "softMaxChars": 112,
+      "hardMaxChars": 138
+    },
     "configure.package.auto_detect": {
       "text": "Auto-detect",
       "sourceHash": "89ebfb7a88ca8e6cafba752d40719e9ebdbf1d4250b0b3a275566a9b7c00b5c4",

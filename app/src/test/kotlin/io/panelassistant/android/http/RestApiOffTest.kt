@@ -596,12 +596,12 @@ class RestApiOffTest {
     private fun restSetting(config: Config, enabled: Boolean) =
         assertTrue(config.commitRaw(requireNotNull(SettingsRegistry.spec("rest_api")), enabled.toString()))
 
-    private suspend fun ApplicationTestBuilder.socketSettings(values: Map<String, Any>): JSONObject {
+    private suspend fun ApplicationTestBuilder.socketSettings(values: Map<String, Any>, op: String = "settings"): JSONObject {
         val client = createClient { install(WebSockets) }
         lateinit var answer: JSONObject
         client.webSocket("/ui", request = { header(HttpHeaders.Host, "localhost") }) {
             val id = UUID.randomUUID().toString()
-            send(Frame.Text(settingsEvent(id, values).toString()))
+            send(Frame.Text(settingsEvent(id, values, op).toString()))
             answer = withTimeout(20_000) {
                 var frame: JSONObject
                 do frame = JSONObject((incoming.receive() as Frame.Text).readText())
@@ -612,10 +612,12 @@ class RestApiOffTest {
         return answer
     }
 
-    private fun settingsEvent(id: String, values: Map<String, Any>) =
-        JSONObject().put("kind", "manage").put("command_id", id).put("op", "settings").put("args", JSONObject(values))
+    private fun settingsEvent(id: String, values: Map<String, Any>, op: String = "settings") =
+        JSONObject().put("kind", "manage").put("command_id", id).put("op", op).put("args", JSONObject(values))
 
-    private suspend fun relaySettings(fixture: PaneldServerHttpFixture, values: Map<String, Any>): JSONObject = coroutineScope {
+    private suspend fun relaySettings(
+        fixture: PaneldServerHttpFixture, values: Map<String, Any>, op: String = "settings",
+    ): JSONObject = coroutineScope {
         val session = "settings-relay-session"
         val requests = PanelAssistantManagementRequests(
             this,
@@ -625,7 +627,7 @@ class RestApiOffTest {
         )
         try {
             val id = UUID.randomUUID().toString()
-            val event = settingsEvent(id, values).put("session", session).put(
+            val event = settingsEvent(id, values, op).put("session", session).put(
                 "origin", JSONObject().put("user", "0123456789abcdef0123456789abcdef").put("connection", "sidebar-1"),
             )
             val frame = JSONObject().put("id", 1).put("type", "event").put("event", event)
@@ -736,6 +738,42 @@ class RestApiOffTest {
             assertEquals(if (row.allowed) until else 0L, config.voiceWakeClipsUntil, row.writer)
         }
         assertTrue(key in SettingsRegistry.ownerOnlyKeys)
+    }
+
+    /** What the Configure page reads decides what it offers, so the flag must match the save's own answer per door. */
+    @Test fun `the schema locks the owner-only settings for exactly the viewers whose change is refused`() = served { config, fixture, peer ->
+        restSetting(config, true)
+        val key = "voice_wake_clips_until"
+        class Viewer(
+            val name: String, val locked: Boolean, val address: String?,
+            val schema: suspend () -> JSONArray, val save: suspend (Map<String, Any>) -> Boolean,
+        )
+        val viewers = listOf(
+            Viewer("LAN HTTP", true, lan, { JSONArray(read("/api/v1/config/schema").bodyAsText()) }) { post(it).status == HttpStatusCode.OK },
+            Viewer("LAN /ui socket", true, lan, { socketSettings(emptyMap(), "config.schema").getJSONArray("result") }) {
+                socketSettings(it).getString("outcome") == "applied"
+            },
+            Viewer("loopback HTTP", false, "127.0.0.1", { JSONArray(read("/api/v1/config/schema").bodyAsText()) }) {
+                post(it).status == HttpStatusCode.OK
+            },
+            Viewer("loopback /ui socket", false, "127.0.0.1", { socketSettings(emptyMap(), "config.schema").getJSONArray("result") }) {
+                socketSettings(it).getString("outcome") == "applied"
+            },
+            Viewer("authenticated sidebar relay", false, null, { relaySettings(fixture, emptyMap(), "config.schema").getJSONArray("result") }) {
+                relaySettings(fixture, it).getString("outcome") == "applied"
+            },
+        )
+        for (viewer in viewers) {
+            viewer.address?.let(peer)
+            val schema = viewer.schema()
+            val locked = (0 until schema.length()).map(schema::getJSONObject)
+                .filter { it.getBoolean("lockedForViewer") }.map { it.getString("key") }.toSet()
+            assertEquals(if (viewer.locked) SettingsRegistry.ownerOnlyKeys else emptySet(), locked, viewer.name)
+            assertTrue(config.commitRaw(requireNotNull(SettingsRegistry.spec(key)), "0"))
+            val until = System.currentTimeMillis() + 3_600_000L
+            assertEquals(!viewer.locked, viewer.save(mapOf(key to until)), viewer.name)
+            assertEquals(if (viewer.locked) 0L else until, config.voiceWakeClipsUntil, viewer.name)
+        }
     }
 
     @Test fun `a live LAN socket loses write and export access when the owner turns REST off`() = served { config, _, peer ->

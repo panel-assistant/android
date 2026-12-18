@@ -252,6 +252,8 @@ internal class ConfigValueProjection(
         hints: Map<String, String>,
         manufacturer: String?,
         model: String?,
+        /** Whether the viewer is one whose change to an owner-only setting is refused (a page opened from another device). */
+        ownerOnlyLocked: Boolean,
         /** The panel's own page address; the camera help names its stream at this host, wherever the page is shown. */
         panelUrl: String? = null,
     ): String {
@@ -326,6 +328,7 @@ internal class ConfigValueProjection(
                 "\"secret\":${spec.secret}," +
                 "\"readOnly\":${spec.readOnly}," +
                 "\"available\":$available," +
+                "\"lockedForViewer\":${ownerOnlyLocked && spec.key in SettingsRegistry.ownerOnlyKeys}," +
                 "\"displaySizingAvailable\":$displaySizing," +
                 cameraPanelUrl +
                 "\"options\":[$opts]," +

@@ -688,8 +688,12 @@
   function voiceWakeClipsNotes() {
     var until = wakeClipsUntil(), status = wakeClipStatus();
     if (!until) return [];
-    var stop = cfg.el("button", { type: "button", class: "pbtn", text: cfg.i18nText("configure.voice.wake_clips.stop_link", "Stop") });
-    stop.addEventListener("click", function () { setWakeClipsUntil(0); });
+    // Where the panel would refuse Stop, the line says where to stop instead: the setting's own row is Advanced.
+    var locked = cfg.schema.some(function (f) { return f.key === "voice_wake_clips_until" && f.lockedForViewer; });
+    var stop = locked ?
+      cfg.el("span", { text: cfg.i18nText("configure.owner_only.change_elsewhere", "Change this on the panel itself, or on this panel's Configure page in Panel Assistant.") })
+    : cfg.el("button", { type: "button", class: "pbtn", text: cfg.i18nText("configure.voice.wake_clips.stop_link", "Stop") });
+    if (!locked) stop.addEventListener("click", function () { setWakeClipsUntil(0); });
     var notes = [cfg.el("div", { class: "camera-unavailable", role: "status" }, [
       cfg.el("span", { text: cfg.i18nText("configure.voice.wake_clips.keeping", "Keeping the sound of each wake until {time}.", { time: wakeClipTime(until) }) + " " }),
       stop

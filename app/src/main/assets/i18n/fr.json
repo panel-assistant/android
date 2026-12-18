@@ -1498,6 +1498,11 @@
       "sourceHash": "e2b9e9791e874c4492bfb91dd1846a5fdcae2b1cf5055b427a39fd201e2f670e",
       "state": "machine-cross-checked"
     },
+    "configure.owner_only.change_elsewhere": {
+      "text": "Change this on the panel itself, or on this panel's Configure page in Panel Assistant.",
+      "sourceHash": "10475b5b95f86995f9ad96b41a6fc2c50f68b09a5a97ee4bfb764b3c9da24c11",
+      "state": "english-fallback"
+    },
     "configure.package.auto_detect": {
       "text": "Détection automatique",
       "sourceHash": "89ebfb7a88ca8e6cafba752d40719e9ebdbf1d4250b0b3a275566a9b7c00b5c4",

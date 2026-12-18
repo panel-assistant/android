@@ -524,13 +524,14 @@ class PaneldServer internal constructor(
                         config = config,
                         values = ::configValues,
                         requestStrings = ::requestStrings,
-                        schemaJson = { strings ->
+                        schemaJson = { strings, ownerOnlyLocked ->
                             configValues().schemaJson(
                                 strings,
                                 liveCapabilities(managementObservations.snapStaleOk().caps), // learned eligibility is fail-closed and live
                                 dashboardAutoHints(system, strings), // what blank ("auto") package fields resolve to → field placeholder
                                 profile.manufacturer,
                                 profile.model,
+                                ownerOnlyLocked,
                                 LocalAdminEndpoint.externalUrl(localIpv4(), localIpv6(), config.httpPort),
                             )
                         },
