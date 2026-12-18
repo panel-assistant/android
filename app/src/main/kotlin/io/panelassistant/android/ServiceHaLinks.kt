@@ -109,7 +109,8 @@ internal fun bindAcceptedHello(
     route: HaConnectionRoute?,
     accepted: io.panelassistant.android.panelassistant.PanelAssistantSession,
     onBound: () -> Unit = {},
-    whileFilterSessionCurrent: ((() -> Unit) -> Unit)? = null,
+    whileCurrent: (() -> Unit) -> Unit = { it() },
+    whileFilterSessionCurrent: ((() -> Unit) -> Unit)? = whileCurrent.takeIf { BuildConfig.ENTITY_FILTER_CENTRAL_ONLY },
     resolvedFilterHome: ResolvedFilterHome? = null,
     /** Captures setter authority in the same transaction that learns the accepted binding. */
     onBinding: (HaConnectionRoute) -> Unit = {},
@@ -122,7 +123,7 @@ internal fun bindAcceptedHello(
     val peers = sessionPeers(accepted.connectedPeer, route.url, resolve)
     var filterRoute: HaConnectionRoute? = null
     val home = config.homeDashboard
-    val bound = config.synchronizedTransaction {
+    fun recordBinding() = config.synchronizedTransaction {
         if (!HaConnectionRoutes.isCurrent(config, route)) return@synchronizedTransaction false
         val connection = accepted.connection
         val updateRest = config.restApiSessionUpdate(
@@ -141,6 +142,9 @@ internal fun bindAcceptedHello(
         if (recorded) onBinding(HaConnectionRoutes.current(config))
         recorded
     }
+    // Peer lookup can outlive this session even when its successor uses the same route.
+    var bound = false
+    whileCurrent { bound = recordBinding() }
     if (!bound) return false
     filterRoute?.let { learned ->
         whileFilterSessionCurrent?.invoke {
@@ -540,7 +544,7 @@ internal class ServiceHaLinks(
                     config, session.route, accepted,
                     resolvedFilterHome = resolved,
                     onBinding = { timeBinding = it },
-                    whileFilterSessionCurrent = whileCurrent.takeIf { BuildConfig.ENTITY_FILTER_CENTRAL_ONLY },
+                    whileCurrent = whileCurrent,
                     onBound = {
                         scope.launch {
                             if (teardownBoundary.isStopping) return@launch

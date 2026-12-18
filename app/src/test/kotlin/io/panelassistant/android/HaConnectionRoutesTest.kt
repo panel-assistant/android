@@ -362,6 +362,31 @@ class HaConnectionRoutesTest {
         }
     }
 
+    @Test fun aHelloRetiredDuringPeerLookupCannotReleaseItsSuccessorsPolicyOnTheSameRoute() {
+        val (config, values) = config("http://original.invalid:8123")
+        val route = HaConnectionRoutes.current(config)
+        val stable = PanelAssistantSession(protocol = 5, token = "old", integrationVersion = "1.0.10",
+            capabilities = listOf("management"), connectedPeer = InetAddress.getByName("192.0.2.6"))
+        val successor = stable.copy(token = "new", integrationVersion = "1.1.0",
+            capabilities = stable.capabilities + PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL,
+            restApiFallbackKey = verifierHex)
+        val voice = CentralVoice(listOf("hey_jarvis"), emptyMap(), true)
+        var current = true
+        val bound = bindAcceptedHello(config, route, stable, whileCurrent = { if (current) it() }) {
+            current = false
+            assertTrue(bindAcceptedHello(config, route, successor) { emptyList() })
+            assertTrue(PanelAssistantSharedSettingsStore.of(config).record(
+                PanelAssistantSharedSettingsRevision("fleet", 1), emptyMap(), voice = voice,
+            ))
+            emptyList()
+        }
+        val restarted = Config(preferences(values, true))
+        assertTrue(restarted.restApiAuthorization().off)
+        assertTrue(restarted.restApiOptionalGranted)
+        assertEquals(voice, CentralVoice.of(restarted))
+        assertFalse(bound)
+    }
+
     @Test fun previouslyVerifiedPolicySurvivesLegacyMigrationAndFallbackLoss() {
         val capability = listOf(PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL)
         val legacyCases: List<Pair<String, (Config) -> Boolean>> = listOf(
@@ -824,7 +849,9 @@ class HaConnectionRoutesTest {
             jitter = { bound -> bound },
             log = {},
             observeForHello = { true },
-            onConnection = { session, accepted, _ -> bindAcceptedHello(config, session.route, accepted, onBound = onBound) },
+            onConnection = { session, accepted, whileCurrent ->
+                bindAcceptedHello(config, session.route, accepted, onBound = onBound, whileCurrent = whileCurrent)
+            },
             onEntryRemoved = { session, proof -> releaseRemovedEntry(config, session.route, proof) },
             onTransportFailure = { route -> HaConnectionRoutes.failed(config, route) },
         )
