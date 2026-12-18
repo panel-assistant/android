@@ -687,7 +687,6 @@ internal class WebViewUpdate(
                 )
             }
             val observed = if (!listedInactive) active else runCatching { observePackage(candidate.pkg) }.getOrNull()
-                ?.takeIf { it.providerPackage == null || it.providerPackage == candidate.pkg }
                 ?: return WebViewSafetyRefusal("provider_unknown", "installed WebView package ${candidate.pkg} could not be observed")
             val firstInstall = observed.providerPackage == null
             if (!firstInstall) {
