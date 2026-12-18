@@ -80,10 +80,12 @@ internal class ServiceVoiceAudio(
         private set
     lateinit var roomNoise: io.panelassistant.android.audio.RoomNoiseMonitor
         private set
-    // The panel's own sounds, which the room noise reading leaves out and which gate wake-word capture
-    // on panels without armed platform AEC.
+    // The panel's own sounds, which the room noise reading leaves out. Replies and notification sounds
+    // also gate wake-word capture on panels without armed platform AEC; music from the media player
+    // does not, so the wake word works over it.
     private val playbackActivity = io.panelassistant.android.audio.PlaybackActivity(
         recent = { io.panelassistant.android.assist.VoiceAttention.chime },
+        listenedOver = setOf("media"),
     )
     // Any change of the panel volume is the owner's or Home Assistant's: adaptive volume never sets it.
     private val volumeChangeReceiver = object : android.content.BroadcastReceiver() {
@@ -292,7 +294,7 @@ internal class ServiceVoiceAudio(
             log = { Log.i(TAG, it) },
             wakeClips = wakeClips,
             platformAecArmed = { captureRoute()?.active?.aec == io.panelassistant.android.audio.AecState.ARMED },
-            playbackActive = playbackActivity::isActive,
+            playbackActive = playbackActivity::gatesWake,
         )
         roomNoise = io.panelassistant.android.audio.RoomNoiseMonitor(
             enabled = { config().roomNoiseSensor },

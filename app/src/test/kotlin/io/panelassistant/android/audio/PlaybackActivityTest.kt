@@ -35,4 +35,15 @@ class PlaybackActivityTest {
         assertTrue(players.playedSince(since))
         assertFalse(players.playedSince(clock))
     }
+
+    @Test fun musicIsRoomSoundToTheNoiseReadingButDoesNotGateTheWakeWord() {
+        val panel = PlaybackActivity(now = { clock }, listenedOver = setOf("media"))
+        panel.set("media", true)
+        assertFalse(panel.gatesWake)
+        assertTrue("the noise reading still leaves the music out", panel.playedSince(clock))
+        panel.set("announcement", true)
+        assertTrue(panel.gatesWake)
+        panel.set("announcement", false)
+        assertFalse(panel.gatesWake)
+    }
 }
