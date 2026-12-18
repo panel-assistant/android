@@ -697,7 +697,7 @@ EOF
     split -b "$SPLIT_BYTES" "$FINAL_TAR" "${FINAL_TAR}.part-"
     rm -f "$FINAL_TAR"
     ls -lh "${FINAL_TAR}".part-*
-    sha256_run "${FINAL_TAR}".part-* > "${FINAL_TAR}.parts.sha256"
+    (CDPATH= cd -- "$OUT_BASE" && sha256_run "${TAG_NAME}".part-*) > "${FINAL_TAR}.parts.sha256"
     echo ""
     echo "Send ALL ${TAG}.tar.part-* files plus ${TAG}.tar.parts.sha256."
     echo "Recipient reassembly command:"
