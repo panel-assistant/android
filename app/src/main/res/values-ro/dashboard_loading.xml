@@ -2,5 +2,5 @@
     <string name="dashboard_opening_home">Se deschide Home Assistant</string>
     <string name="dashboard_connecting_home">Se conectează la Home Assistant</string>
     <string name="dashboard_connection_advice">Verificați dacă Home Assistant rulează și dacă acest panou este conectat la rețea. Panoul continuă să încerce.</string>
-    <string name="dashboard_powered_by">Rulează cu ❤️ datorită Panel Assistant</string>
+    <string name="dashboard_powered_by">Funcționează prin Panel Assistant, cu ❤️</string>
 </resources>
