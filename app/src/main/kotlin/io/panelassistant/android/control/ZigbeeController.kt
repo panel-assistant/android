@@ -52,7 +52,7 @@ internal data class ZigbeeObservation(
  *     is uninstalled. Start/stop via `run_guard_process.sh [stop]`.
  *   - **vendor-native** — stock firmware ships `guard_process.sh` (a while-true supervisor), no
  *     managed launcher or `package_version`. Boot-started by a vendor hook (reparented to init). It has
- *     **no stop argument**, so disable = kill the guard (so it can't respawn) then `zgateway`.
+ *     **no stop argument**, so the helper stops the guard and gateway.
  *     (Note: on 120P/3.7.1 the vendor guard has a CPU-spin defect — disabling it is a real win.)
  *   - **vendor-native 4.x** — `run.sh` starts a broker and gateway without a persistent guard. The
  *     script has no stop argument. Stop uses the helper's exact-path process containment.
@@ -307,8 +307,8 @@ class ZigbeeController(
 
     /**
      * Stop the gateway, freeing the radio (and, on the buggy vendor guard, the CPU). NSPPT-managed:
-     * `run_guard_process.sh stop`. Vendor-native has no stop arg → kill the guard first (so it can't
-     * respawn zgateway) then zgateway itself.
+     * `run_guard_process.sh stop`. Stock firmware's shell cannot always signal the gateway,
+     * so both vendor layouts require confirmed helper containment.
      */
     fun disable(): Boolean = state()?.let(::disable) ?: false
 
@@ -317,19 +317,9 @@ class ZigbeeController(
         val layout = ZigbeeGatewayLayout.fromFiles(state.files)
         if (layout == ZigbeeGatewayLayout.UNKNOWN) return false
         endJoinLook()
-        // NSPPT-managed: the clean stop script. Vendor-native (no stop arg): kill the guard — it's the
-        // supervisor + CPU hog + respawner, and it's killable (shell domain). Match it by full cmdline via
-        // ps, EXCLUDING our own su/sh shells (`-c`) and grep, so we don't kill the shell running this (the
-        // bug pkill -f had: its cmdline contains "guard_process.sh"). Then best-effort SIGKILL the radio —
-        // but on stock firmware zgateway runs in the init domain and the vendor `su` returns EPERM, so this
-        // is a no-op there and the radio persists until reboot (a firmware limit surfaced in status).
         return when (layout) {
             ZigbeeGatewayLayout.MANAGED -> root.run("sh $dir/run_guard_process.sh stop")
-            ZigbeeGatewayLayout.VENDOR_NATIVE -> root.run(
-                "for p in \$(ps -A -o PID=,ARGS= 2>/dev/null | grep guard_process.sh | grep -v ' -c ' | " +
-                    "grep -v grep | awk '{print \$1}'); do kill -9 \$p 2>/dev/null; done; " +
-                    "killall -9 zgateway 2>/dev/null; true",
-            )
+            ZigbeeGatewayLayout.VENDOR_NATIVE,
             ZigbeeGatewayLayout.VENDOR_4X -> daemon.zigbeeContain() == "OK"
             ZigbeeGatewayLayout.UNKNOWN -> false
         }

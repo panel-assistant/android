@@ -1,6 +1,7 @@
 package io.panelassistant.android.control
 
 import io.panelassistant.android.platform.Daemon
+import io.panelassistant.android.platform.DaemonLongResult
 import io.panelassistant.android.platform.HelperZigbeeState
 import io.panelassistant.android.platform.HelperZigbeeStateRead
 import io.panelassistant.android.util.assertNoZigbeeRootReads
@@ -101,7 +102,8 @@ class ZigbeeControllerTest {
                 }
                 nativeFiles -> {
                     assertTrue(root.ran.any { "nohup sh $dir/guard_process.sh" in it })
-                    assertTrue(root.ran.any { "killall -9 zgateway" in it })
+                    assertEquals(listOf("ZIGBEECONTAIN"), daemon.effects.sent)
+                    assertFalse(root.ran.any { "kill" in it })
                 }
                 else -> {
                     assertTrue(root.ran.any { "sh $dir/run.sh" in it })
@@ -179,6 +181,23 @@ class ZigbeeControllerTest {
         assertFalse(controller.reconcile(true, requestJoin = true))
         assertEquals(listOf(search), root.ran)
         assertEquals(ZigbeeJoinOutcome.SEND_FAILED, controller.lastJoin?.outcome)
+    }
+
+    @Test fun stockGatewayOffRequiresConfirmedHelperContainment() {
+        for (reply in listOf(
+            DaemonLongResult.Reply("FAILED"), DaemonLongResult.NotSubmitted,
+            DaemonLongResult.Indeterminate, DaemonLongResult.Reply("OK"),
+        )) {
+            val effects = FakeDaemon(longOutcomes = mapOf("ZIGBEECONTAIN" to reply))
+            val daemon = GatewayDaemon(state(nativeFiles, running = true, guard = true), effects = effects)
+            val root = FakeRootShell()
+            val controller = ZigbeeController(fakeProfile(zigbeeGatewayDir = dir), root, daemon)
+
+            assertEquals(reply == DaemonLongResult.Reply("OK"), controller.reconcile(false), reply.toString())
+            assertEquals(listOf("ZIGBEECONTAIN"), effects.sent)
+            assertEquals(listOf(10_000L), effects.longTimeouts)
+            assertTrue(root.ran.isEmpty())
+        }
     }
 
     @Test fun anOffReconcileIgnoresAJoinRequest() {
