@@ -31,6 +31,7 @@ internal fun controlPlaneDependencies(
     webViewPolicy: () -> WebViewPolicy = { WebViewPolicy.EMPTY },
     currentWebViewPackage: () -> String? = AndroidWebViewUpdateIo::currentWebViewPackage,
     observeWebView: () -> WebViewObservation? = { AndroidWebViewUpdateIo.observe(appContext) },
+    observeWebViewPackage: (String) -> WebViewObservation? = { AndroidWebViewUpdateIo.observe(appContext, pkg = it) },
 ): ControlPlaneRouteDependencies = ControlPlaneRouteDependencies(
     playAudio = playAudio,
     installComponent = onInstallComponent,
@@ -71,6 +72,7 @@ internal fun controlPlaneDependencies(
         webViewPolicy = webViewPolicy,
         currentWebViewPackage = currentWebViewPackage,
         observeWebView = observeWebView,
+        observeWebViewPackage = observeWebViewPackage,
         startInstall = { claimed, progress ->
             val apk = claimed.file
             val job = scope.launch {
@@ -81,6 +83,7 @@ internal fun controlPlaneDependencies(
                             apk = file,
                             webViewPolicy = webViewPolicy,
                             observeWebView = observeWebView,
+                            observeWebViewPackage = observeWebViewPackage,
                             currentWebViewPackage = currentWebViewPackage,
                         )
                     }
