@@ -225,6 +225,7 @@ internal abstract class PanelRuntimeRig {
         commitsSucceed: () -> Boolean = { true },
         /** The SCREEN_OFF_TIMEOUT setting prevent_idle_dim writes; null keeps Android's, which is an inert stub here. */
         screenOffTimeout: io.panelassistant.android.control.ScreenTimeoutController? = null,
+        brightnessController: BrightnessController? = null,
         brightnessSetting: io.panelassistant.android.control.BrightnessSetting? = null,
         minBrightness: Int = BrightnessController.MIN_VISIBLE,
         relayController: RelayController? = null,
@@ -306,7 +307,7 @@ internal abstract class PanelRuntimeRig {
             sysfs,
             sysfs.observations(),
         )
-        val brightness = if (brightnessSetting != null) {
+        val brightness = brightnessController ?: if (brightnessSetting != null) {
             BrightnessController(context, FakeDaemon(), setting = brightnessSetting, minVisible = minBrightness)
         } else screenOffTimeout?.let { BrightnessController(context, FakeDaemon(), screenTimeout = it, minVisible = minBrightness) }
             ?: BrightnessController(context, FakeDaemon(), minVisible = minBrightness)

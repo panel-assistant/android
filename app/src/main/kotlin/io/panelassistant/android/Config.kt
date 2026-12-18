@@ -1231,6 +1231,9 @@ class Config private constructor(
             prefs.edit().putInt("saved_screen_off_timeout", v).apply()
         }
 
+    internal fun commitPortalAmbientTimeout(ms: Int): Boolean =
+        durableCommit { putInt("saved_screen_off_timeout", ms) }
+
     // Whether prevent_idle_dim's "never" timeout has been applied on this panel, so startup leaves
     // SCREEN_OFF_TIMEOUT alone afterwards. Android keeps the value across reboots, and an owner may change
     // it in Android settings; only a transition (or the first run with the default on) writes it.

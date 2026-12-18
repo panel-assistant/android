@@ -56,6 +56,8 @@ internal class PortalSleepTimeoutCustodyTest : PanelRuntimeRig() {
     private class DurableTrackingPreferences(
         private val delegate: MemoryPreferences = MemoryPreferences(),
     ) : SharedPreferences by delegate, DurableVisibilityPreferences {
+        var holdAmbientApply = false
+        var failAmbientWrite = false
         var failNextPortalBaselineCommit = false
         var failNextPortalStateCommit = false
         val durableEvents = mutableListOf<String>()
@@ -67,7 +69,7 @@ internal class PortalSleepTimeoutCustodyTest : PanelRuntimeRig() {
             return object : SharedPreferences.Editor by inner {
                 override fun putInt(key: String, value: Int): SharedPreferences.Editor {
                     if (key.startsWith("saved_portal_") || key.startsWith("portal_")) touched += "$key=$value"
-                    inner.putInt(key, value)
+                    if (!holdAmbientApply || key != "saved_screen_off_timeout") inner.putInt(key, value)
                     return this
                 }
 
@@ -110,6 +112,7 @@ internal class PortalSleepTimeoutCustodyTest : PanelRuntimeRig() {
                 override fun apply() = Unit
             }
             staging.mutation()
+            if (failAmbientWrite && "saved_screen_off_timeout" in staged) return false
             val isBaselineWrite = staged.keys.any { it.startsWith("saved_portal_") }
             val isStateWrite = staged.keys.any { it == "portal_sleep_timeout_mode" }
             if (isBaselineWrite && failNextPortalBaselineCommit) {
@@ -148,8 +151,9 @@ internal class PortalSleepTimeoutCustodyTest : PanelRuntimeRig() {
         portalEnabled: Boolean = true,
         var acceptSystemTimeoutWrite: Boolean = true,
         var throwOnSystemTimeoutWrite: Boolean = false,
+        val afterAmbientWrite: () -> Unit = {},
+        val prefs: DurableTrackingPreferences = DurableTrackingPreferences(),
     ) {
-        val prefs = DurableTrackingPreferences()
         val context = FakeContext(scratchDirectory("portal-sleep-timeout").toFile(), prefs)
         val config = newConfig(prefs, context.contentResolver)
         val writeLog = mutableListOf<String>()
@@ -184,12 +188,46 @@ internal class PortalSleepTimeoutCustodyTest : PanelRuntimeRig() {
                     // Simulate Portal OS's AlohaSystemTimeoutManager mirroring charging/discharging on change.
                     store.secure[PortalSleepTimeoutCustody.SLEEP_TIMEOUT] =
                         store.secure[PortalSleepTimeoutCustody.SLEEP_TIMEOUT_CHARGING] ?: 1_200_000
+                    afterAmbientWrite()
                     true
                 },
             ),
             portalSleepTimeout = custody,
             portalSavedState = savedState,
         )
+    }
+
+    private fun Rig.command(on: Boolean) {
+        val runtime = rig(sharedConfig = config, brightnessController = brightness)
+        try {
+            runtime.commands.handlePreventIdleDim(on)
+        } finally {
+            runtime.close()
+        }
+    }
+
+    @Test fun `failed ambient commit refuses ON without changing either timeout`() {
+        val first = Rig()
+        first.prefs.failAmbientWrite = true
+        val attempt = runCatching { first.command(true) }
+        assertTrue(attempt.exceptionOrNull() is IllegalStateException)
+        assertTrue(first.writeLog.isEmpty())
+        assertEquals(-1, first.config.savedScreenOffTimeout)
+        assertNull(first.config.savedPortalSleepTimeoutEffective)
+    }
+
+    @Test fun `process loss at the ambient write preserves the original through restart and repeated ON`() {
+        val stopped = RuntimeException()
+        val first = Rig(afterAmbientWrite = { throw stopped })
+        first.prefs.holdAmbientApply = true
+        assertEquals(stopped, runCatching { first.command(true) }.exceptionOrNull())
+        assertEquals(NEVER_SCREEN_TIMEOUT_MS, first.systemTimeoutMs)
+        val replacement = Rig(initialSystemTimeoutMs = first.systemTimeoutMs, prefs = first.prefs)
+        replacement.store.secure.putAll(first.store.secure)
+        replacement.brightness.applyPreventIdleDimAtStart(replacement.config)
+        replacement.command(true)
+        replacement.command(false)
+        assertEquals(300_000, replacement.systemTimeoutMs)
     }
 
     @Test fun `ac portal uses durableCommit before writing standby keys and restores both on off`() {
