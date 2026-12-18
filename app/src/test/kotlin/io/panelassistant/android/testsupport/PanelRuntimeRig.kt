@@ -225,6 +225,7 @@ internal abstract class PanelRuntimeRig {
         commitsSucceed: () -> Boolean = { true },
         /** The SCREEN_OFF_TIMEOUT setting prevent_idle_dim writes; null keeps Android's, which is an inert stub here. */
         screenOffTimeout: io.panelassistant.android.control.ScreenTimeoutController? = null,
+        brightnessController: BrightnessController? = null,
         brightnessSetting: io.panelassistant.android.control.BrightnessSetting? = null,
         minBrightness: Int = BrightnessController.MIN_VISIBLE,
         relayController: RelayController? = null,
@@ -237,6 +238,7 @@ internal abstract class PanelRuntimeRig {
         screenWakeTap: io.panelassistant.android.platform.WakeTap = FakeWakeTap(),
         screenRoot: RootShell = FakeRootShell(),
         screenDaemon: io.panelassistant.android.platform.Daemon = FakeDaemon(),
+        screenVendor: io.panelassistant.android.platform.VendorScreen = io.panelassistant.android.platform.NoVendorScreen,
         /** Boot-chime hardware; null keeps the inert controller. When given, the controller persists its
          *  setting in this rig's Config, as production does. */
         bootChimeHardware: BootChimeHardware? = null,
@@ -267,6 +269,7 @@ internal abstract class PanelRuntimeRig {
         kioskRecover: (Boolean) -> Boolean = { true },
         /** The identify overlay; a test records the names it was asked to show. */
         identify: (String) -> Boolean = { false },
+        applyUsbAdbPersist: (Boolean) -> ControlApplyOutcome = { ControlApplyOutcome.UNAVAILABLE },
         /** The panel's Back routes; by default neither root nor an accessibility service is there. */
         navigation: io.panelassistant.android.control.InteractiveController = io.panelassistant.android.control.InteractiveController(
             canSu = false,
@@ -305,7 +308,7 @@ internal abstract class PanelRuntimeRig {
             sysfs,
             sysfs.observations(),
         )
-        val brightness = if (brightnessSetting != null) {
+        val brightness = brightnessController ?: if (brightnessSetting != null) {
             BrightnessController(context, FakeDaemon(), setting = brightnessSetting, minVisible = minBrightness)
         } else screenOffTimeout?.let { BrightnessController(context, FakeDaemon(), screenTimeout = it, minVisible = minBrightness) }
             ?: BrightnessController(context, FakeDaemon(), minVisible = minBrightness)
@@ -314,6 +317,7 @@ internal abstract class PanelRuntimeRig {
             screenOff, nap = {}, accessibility = io.panelassistant.android.control.FakeDreamAccessibility(false),
             // The service's durable store: a rig built over the same Config is the replacing process.
             displacedTimeout = io.panelassistant.android.control.ConfigDisplacedScreenTimeout(config),
+            vendor = screenVendor,
         )
         val companion = "io.homeassistant.companion.android.minimal"
         val system = SystemController(
@@ -483,6 +487,7 @@ internal abstract class PanelRuntimeRig {
             onAutoSleepConfigChanged = { autoSleepConfigChanges.incrementAndGet() },
             onAutoSleepInputsChanged = { autoSleepInputChanges.incrementAndGet() },
             haAreaAssigned = haAreaAssigned,
+            applyUsbAdbPersist = applyUsbAdbPersist,
             onZigbeeExplicitRetry = onZigbeeExplicitRetry,
             onBluetoothProxyChanged = onBluetoothProxyChanged,
             onExternalSettingApplied = onExternalSettingApplied,

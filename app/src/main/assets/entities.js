@@ -7,29 +7,11 @@
   function t(key,fallback,values){return i18n.t(key,fallback,values)}
   function localized(key){return locale==='en'||languageMap[key]===locale||typeof i18n.hasLocalized==='function'&&i18n.hasLocalized(key)}
   function n(value){var number=Number(value)||0;try{return new Intl.NumberFormat(locale).format(number)}catch(ignore){return String(number)}}
-  function plural(value){try{return new Intl.PluralRules(locale).select(Number(value))==='one'?'one':'other'}catch(ignore){return Number(value)===1?'one':'other'}}
-  var pluralKeys={
-    'entities.search.section.current':{one:'entities.search.section.current.one',other:'entities.search.section.current.other'},
-    'entities.search.section.suggested':{one:'entities.search.section.suggested.one',other:'entities.search.section.suggested.other'},
-    'entities.search.section.review':{one:'entities.search.section.review.one',other:'entities.search.section.review.other'},
-    'entities.status.stream':{one:'entities.status.stream.one',other:'entities.status.stream.other'},
-    'entities.status.catalogued':{one:'entities.status.catalogued.one',other:'entities.status.catalogued.other'},
-    'entities.status.suggested':{one:'entities.status.suggested.one',other:'entities.status.suggested.other'},
-    'entities.status.blocking':{one:'entities.status.blocking.one',other:'entities.status.blocking.other'},
-    'entities.status.ignored':{one:'entities.status.ignored.one',other:'entities.status.ignored.other'},
-    'entities.status.unresolved':{one:'entities.status.unresolved.one',other:'entities.status.unresolved.other'},
-    'entities.issue.potential':{one:'entities.issue.potential.one',other:'entities.issue.potential.other'},
-    'entities.issues.summary.blocking':{one:'entities.issues.summary.blocking.one',other:'entities.issues.summary.blocking.other'},
-    'entities.issues.summary.blocking_allowed':{one:'entities.issues.summary.blocking_allowed.one',other:'entities.issues.summary.blocking_allowed.other'},
-    'entities.issues.summary.allowed':{one:'entities.issues.summary.allowed.one',other:'entities.issues.summary.allowed.other'},
-    'entities.issues.summary.notes':{one:'entities.issues.summary.notes.one',other:'entities.issues.summary.notes.other'},
-    'entities.scan.blocked':{one:'entities.scan.blocked.one',other:'entities.scan.blocked.other'},
-    'entities.bulk.exclude_all_confirm':{one:'entities.bulk.exclude_all_confirm.one',other:'entities.bulk.exclude_all_confirm.other'},
-    'entities.bulk.exclude_selected_confirm':{one:'entities.bulk.exclude_selected_confirm.one',other:'entities.bulk.exclude_selected_confirm.other'},
-    'entities.bulk.pin_all_confirm':{one:'entities.bulk.pin_all_confirm.one',other:'entities.bulk.pin_all_confirm.other'},
-    'entities.bulk.pin_selected_confirm':{one:'entities.bulk.pin_selected_confirm.one',other:'entities.bulk.pin_selected_confirm.other'}
-  };
-  function tp(prefix,value,fallbackOne,fallbackOther,values){var count=Number(value)||0,category=plural(count),pair=pluralKeys[prefix],key=pair?pair[category]:prefix+'.'+category,args=Object.assign({count:n(count)},values||{});return t(key,category==='one'?fallbackOne:fallbackOther,args)}
+  function tp(stem,value,fallbackOne,fallbackOther,values){
+    var count=Number(value)||0,args=Object.assign({count:n(count)},values||{});
+    if(typeof i18n.plural==='function')return i18n.plural(stem,count,fallbackOne,fallbackOther,args);
+    return t(stem+(count===1?'.one':'.other'),count===1?fallbackOne:fallbackOther,args);
+  }
   function list(values){try{return new Intl.ListFormat(locale,{style:'short',type:'unit'}).format(values)}catch(ignore){return values.join(' \u00b7 ')}}
   function clear(node){if(!node)return;node.textContent='';while(node.firstChild)node.removeChild(node.firstChild)}
   function textNode(parent,text,className,lang,tag){var node=document.createElement(tag||'span');if(className)node.className=className;if(lang)node.setAttribute('lang',lang);node.textContent=String(text==null?'':text);parent.appendChild(node);return node}

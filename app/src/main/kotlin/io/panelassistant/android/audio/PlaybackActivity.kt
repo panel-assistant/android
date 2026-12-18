@@ -17,19 +17,25 @@ class PlaybackActivity(
     private val tailNs: Long = 500_000_000L,
     /** A sound timed by its owner, such as the wake chime: its start and end, or empty. */
     private val recent: () -> LongRange = { LongRange.EMPTY },
+    /** Sources the wake word listens over, such as the media player's music. */
+    private val listenedOver: Set<String> = emptySet(),
 ) {
     private val playing = mutableSetOf<String>()
-    @Volatile private var active = false
+    @Volatile private var gating = false
     @Volatile private var lastActiveNs = Long.MIN_VALUE
 
-    /** True while any local playback source (media or announcement) is currently active. Lock-free read. */
-    val isActive: Boolean get() = active
+    /**
+     * True while a sound the wake word must not hear plays: a spoken reply or a notification sound, which
+     * would otherwise wake the panel with its own voice. Music from a [listenedOver] source does not count,
+     * so the wake word still works over it and the turn it starts pauses the music. Lock-free read.
+     */
+    val gatesWake: Boolean get() = gating
 
     /** [source] started ([on]) or stopped playing. */
     @Synchronized
     fun set(source: String, on: Boolean) {
         val changed = if (on) playing.add(source) else playing.remove(source)
-        active = playing.isNotEmpty()
+        gating = playing.any { it !in listenedOver }
         if (changed || on) lastActiveNs = now()
     }
 

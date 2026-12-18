@@ -140,9 +140,53 @@ class DeviceProfileParityGapsTest {
             x2i.metadata.limitations.none { "since firmware 2.8.0" in it },
         )
         assertTrue(
-            "2.8.6+ HOME lockdown note should be present",
-            x2i.metadata.limitations.any { "2.8.6" in it && "HOME" in it },
+            "2.8.6+ HOME lockdown note should distinguish WallDisplayV2 from Gen 1 DeviceAdminBridge stub",
+            x2i.metadata.limitations.any {
+                "2.8.6" in it && "HOME" in it && "WallDisplayV2" in it && "DeviceAdminBridge" in it
+            },
         )
+    }
+
+    @Test fun metaPortalProfilesDeclareAiserviceTamingWithKeepListNotes() {
+        val keepListPackages = setOf(
+            "com.android.camera2",
+            "com.facebook.alohasdk.virtualcameramanager",
+            "com.facebook.alohaapps.settings",
+            "com.facebook.aloha.deviceidentity",
+            "com.facebook.alohaservices.alohausers",
+        )
+        for (id in listOf("meta-portal-10-gen2", "meta-portal-go", "meta-portal")) {
+            val doc = bundledById.getValue(id).document
+            val byPkg = doc.provisioning.packages.associateBy { it.packageName }
+
+            val aiservice = requireNotNull(byPkg["com.facebook.portal.aiservice"]) {
+                "$id must declare com.facebook.portal.aiservice"
+            }
+            assertEquals("$id aiservice desired_state", ProfilePackageDesiredState.DISABLED, aiservice.desiredState)
+            assertEquals("$id aiservice importance", ProfileProvisioningImportance.RECOMMENDED, aiservice.importance)
+            for (kept in keepListPackages) {
+                assertFalse("$id must not disable keep-list package $kept", kept in byPkg)
+                assertTrue("$id aiservice note must document keep-list package $kept", kept in aiservice.note)
+            }
+
+            val presence = requireNotNull(byPkg["com.facebook.alohaservices.presence"]) {
+                "$id must declare optional com.facebook.alohaservices.presence"
+            }
+            assertEquals("$id presence desired_state", ProfilePackageDesiredState.DISABLED, presence.desiredState)
+            assertEquals("$id presence importance", ProfileProvisioningImportance.OPTIONAL, presence.importance)
+            assertTrue(
+                "$id presence note must preserve settings/account/ADB keep-list packages",
+                "com.facebook.alohaapps.settings" in presence.note &&
+                    "com.facebook.aloha.deviceidentity" in presence.note &&
+                    "com.facebook.alohaservices.alohausers" in presence.note,
+            )
+
+            assertEquals(
+                "$id must validate cleanly with no issues",
+                emptyList<ProfileIssue>(),
+                ProfileValidator.validate(doc, BuildConfig.VERSION_NAME, bundled = true),
+            )
+        }
     }
 
     @Test fun s9eTpa10AndCommunitySunworldParityFieldsValidateCleanly() {

@@ -53,6 +53,10 @@ const helper_app_package *helper_app_package_for(enum helper_caller caller);
 // verb's target is the app's own package.
 int helper_known_package(const char *package);
 
+// Resolve the peer's role from SO_PEERCRED uid: uid 0 is ROOT, the live owner of a known package
+// data dir is that app caller, and anything else (including Android shell uid 2000) is NONE.
+enum helper_caller helper_resolve_caller(uid_t uid);
+
 // Only ENOENT at both canonical addresses proves removal. Permission/IO errors retain the helper.
 int helper_app_data_absent(void);
 

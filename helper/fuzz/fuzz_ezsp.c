@@ -421,6 +421,10 @@ static int ezsp_fuzz_pthread_join(pthread_t tid, void **retval) {
     return 0;
 }
 
+#define reply ezsp_util_reply
+#include "util.c" /* real parse_u64/parse_u32 for ezsp_has_external_holder */
+#undef reply
+
 #define clock_gettime  ezsp_fuzz_clock_gettime
 #define lstat          ezsp_fuzz_lstat
 #define open           ezsp_fuzz_open

@@ -14,6 +14,7 @@ import io.panelassistant.android.control.KioskController
 import io.panelassistant.android.control.LedEffectController
 import io.panelassistant.android.control.NavbarController
 import io.panelassistant.android.control.NavigateController
+import io.panelassistant.android.control.PortalUsbAdbRegistration
 import io.panelassistant.android.control.PrivilegeRoute
 import io.panelassistant.android.control.PrivilegedRouteObservation
 import io.panelassistant.android.control.RelayController
@@ -89,6 +90,9 @@ internal class ServiceSystemControls(
     private val sensors: () -> SensorReporter,
     private val announceRestart: (String, String, Long) -> Unit,
     private val vendorUp: () -> Unit,
+    private val portalUsbAdbRegistration: PortalUsbAdbRegistration = PortalUsbAdbRegistration(
+        isStopping = { teardownBoundary.isStopping },
+    ),
 ) {
     private val core: PanelStateCore get() = runtime().current().core
     private val launcherHomePolicyGeneration = java.util.concurrent.atomic.AtomicLong()
@@ -136,6 +140,9 @@ internal class ServiceSystemControls(
     private val accessibilityRestore = io.panelassistant.android.platform.AccessibilityRestoreRegistration(
         isStopping = { teardownBoundary.isStopping },
     )
+    private val portalUsbAdbLock = Any()
+    private val portalVolumeLock = Any()
+    private var portalVolumeReceiver: android.content.BroadcastReceiver? = null
 
     /** Closed first in onDestroy, before any early return, so even a partly built service releases it. */
     fun closeUsbDebuggingFeedback() {
@@ -145,6 +152,146 @@ internal class ServiceSystemControls(
     /** Closed in onDestroy beside the USB feedback, before any early return. */
     fun closeAccessibilityRestore() {
         accessibilityRestore.close()
+    }
+
+    /** Closed in onDestroy beside the USB feedback, before any early return. */
+    fun closeUsbAdbPersistence() {
+        portalUsbAdbRegistration.close()
+    }
+
+    /** Closed in onDestroy beside the USB feedback, before any early return. */
+    fun closePortalVolumeObserver() {
+        synchronized(portalVolumeLock) {
+            portalVolumeReceiver?.let { receiver ->
+                runCatching { service.unregisterReceiver(receiver) }
+                    .onFailure { Log.w(TAG, "could not release Portal volume observer", it) }
+            }
+            portalVolumeReceiver = null
+        }
+    }
+
+    private fun openPortalUsbAdbObserver(): io.panelassistant.android.control.PortalUsbAdbRestorer.Handle? =
+        portalUsbAdbRegistration.open {
+            val competingPolicy = {
+                config().adbKeepOff || io.panelassistant.android.control.ManagedNetworkAdb.managed
+            }
+            io.panelassistant.android.control.PortalUsbAdbRestorer.observe(
+                context = service,
+                optInEnabled = { config().usbAdbPersist },
+                blocked = {
+                    teardownBoundary.isStopping ||
+                        !io.panelassistant.android.util.GuardDbProcessAdmission.ordinaryMutationsAllowed() ||
+                        competingPolicy()
+                },
+                competingPolicyBlocked = competingPolicy,
+                schedule = { delayMs, check ->
+                    val job = scope.launch(Dispatchers.IO) {
+                        kotlinx.coroutines.delay(delayMs)
+                        check()
+                    }
+                    val cancel: () -> Unit = { job.cancel() }
+                    cancel
+                },
+                onRestored = {
+                    if (runtimeInstalled() && !teardownBoundary.isStopping) {
+                        runCatching { core.reconcile("diag_usb_debugging") }
+                    }
+                },
+            )
+        }
+
+    /**
+     * Runtime lane, startup / BOOT_COMPLETED: on Meta Portal, restore `Settings.Global.adb_enabled=1`
+     * and watch it via ContentObserver when the owner explicitly opted in via `usb_adb_persist`.
+     */
+    fun startUsbAdbPersistence() {
+        if (!io.panelassistant.android.control.MetaPortalSupport.isMetaPortalProfile(profile().id)) return
+        val handle = synchronized(portalUsbAdbLock) {
+            if (!config().usbAdbPersist) return
+            openPortalUsbAdbObserver() ?: return
+        }
+        scope.launch(Dispatchers.IO) {
+            runCatching { handle.restorer.reconcileNow() }
+                .onFailure { Log.w(TAG, "startup USB ADB restore failed", it) }
+        }
+    }
+
+    /** Live-setting owner for `usb_adb_persist` (explicit owner opt-in on Meta Portal). */
+    fun applyUsbAdbPersist(on: Boolean): io.panelassistant.android.control.ControlApplyOutcome =
+        synchronized(portalUsbAdbLock) {
+            if (!on) {
+                // Stop and join any in-flight restorer BEFORE committing opt-out so no provider
+                // write can land after usb_adb_persist=false becomes effective.
+                portalUsbAdbRegistration.stop()
+                val committed = config().setUsbAdbPersist(false)
+                if (!committed && config().usbAdbPersist) {
+                    openPortalUsbAdbObserver()
+                }
+                return@synchronized if (committed) {
+                    io.panelassistant.android.control.ControlApplyOutcome.APPLIED
+                } else {
+                    io.panelassistant.android.control.ControlApplyOutcome.FAILED
+                }
+            }
+            if (!io.panelassistant.android.control.MetaPortalSupport.isMetaPortalProfile(profile().id)) {
+                return@synchronized io.panelassistant.android.control.ControlApplyOutcome.UNAVAILABLE
+            }
+            if (config().adbKeepOff || io.panelassistant.android.control.ManagedNetworkAdb.managed) {
+                return@synchronized io.panelassistant.android.control.ControlApplyOutcome.FAILED
+            }
+            if (!io.panelassistant.android.control.AndroidUsbAdbStore(service).canWriteSecureSettings()) {
+                return@synchronized io.panelassistant.android.control.ControlApplyOutcome.UNAVAILABLE
+            }
+            // The observer needs opt-in before reconciliation. Only roll back a choice made by this request.
+            val alreadyEnabled = config().usbAdbPersist
+            if (!alreadyEnabled && !config().setUsbAdbPersist(true)) {
+                return@synchronized io.panelassistant.android.control.ControlApplyOutcome.FAILED
+            }
+            val outcome = openPortalUsbAdbObserver()?.restorer?.reconcileNow()
+                ?: io.panelassistant.android.control.ControlApplyOutcome.FAILED
+            if (!alreadyEnabled && outcome != io.panelassistant.android.control.ControlApplyOutcome.APPLIED) {
+                config().setUsbAdbPersist(false)
+                portalUsbAdbRegistration.stop()
+            }
+            outcome
+        }
+
+    /**
+     * Runtime lane, startup: mirror Android volume broadcasts to Home Assistant on Meta Portal panels.
+     * On `omni`/`terry`/`cipher` (`ro.audio.volume_alias=portal_sd`), Meta's quick-controls slider
+     * adjusts `STREAM_SYSTEM_ENFORCED` (stream 7), which aliases to `STREAM_MUSIC` (stream 3); on
+     * `aloha` without `portal_sd`, stream 7 maps to ring and is ignored.
+     */
+    fun startPortalVolumeObserver() {
+        if (!io.panelassistant.android.control.MetaPortalSupport.isMetaPortalProfile(profile().id)) return
+        val portalSdAlias = io.panelassistant.android.control.PortalVolumeAlias.isPortalSdVolumeAlias(
+            io.panelassistant.android.control.PortalVolumeAlias.readVolumeAliasProperty(),
+        )
+        synchronized(portalVolumeLock) {
+            if (portalVolumeReceiver != null || teardownBoundary.isStopping) return
+            val receiver = object : android.content.BroadcastReceiver() {
+                override fun onReceive(ctx: Context, intent: android.content.Intent) {
+                    if (teardownBoundary.isStopping || !runtimeInstalled()) return
+                    val stream = intent.getIntExtra(
+                        io.panelassistant.android.control.PortalVolumeAlias.EXTRA_VOLUME_STREAM_TYPE,
+                        -1,
+                    )
+                    if (io.panelassistant.android.control.PortalVolumeAlias.affectsMediaVolume(stream, portalSdAlias)) {
+                        runCatching { core.publishVolume() }
+                    }
+                }
+            }
+            val filter = android.content.IntentFilter(VOLUME_CHANGED_ACTION)
+            runCatching {
+                @Suppress("UnspecifiedRegisterReceiverFlag")
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                    service.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+                } else {
+                    service.registerReceiver(receiver, filter)
+                }
+                portalVolumeReceiver = receiver
+            }.onFailure { Log.w(TAG, "could not register Portal volume observer", it) }
+        }
     }
 
     /** Runtime lane, startup: put this app's accessibility service back if something removes it. */
@@ -179,7 +326,14 @@ internal class ServiceSystemControls(
     }
 
     fun buildSystem() {
-        system = SystemController(AndroidSystemEnv(service), vendorHomePackages = profile().vendorHomePackages, isDeviceSecure = AndroidScreenPower(service)::isDeviceSecure, beforeReboot = {
+        system = SystemController(
+            AndroidSystemEnv(
+                service,
+                preferStockAndroidSettings = io.panelassistant.android.control.MetaPortalSupport.isMetaPortalProfile(profile().id),
+            ),
+            vendorHomePackages = profile().vendorHomePackages,
+            isDeviceSecure = AndroidScreenPower(service)::isDeviceSecure,
+            beforeReboot = {
             announceRestart("panel", "reboot", 120_000L)
         }, homeDashboard = { config().homeDashboard }, onCompanionHome = { pkg, home ->
             val generation = companionHomeReturnGeneration.incrementAndGet()
@@ -247,11 +401,7 @@ internal class ServiceSystemControls(
         zigbee = ZigbeeController(profile())
         zigbeeHealth = ZigbeeHealthMonitor(
             configuredOn = { config().zigbeeRouterConfigured && config().zigbeeRouterEnabled },
-            source = AndroidZigbeeGatewayHealthSource(
-                dir = profile().zigbeeGatewayDir,
-                controller = zigbee,
-                ezspMode = profile().ezspMode,
-            ),
+            source = AndroidZigbeeGatewayHealthSource(profile().zigbeeGatewayDir, zigbee),
             onContain = {
                 config().setZigbeeRouterEnabled(false)
                 runCatching { core.publishZigbeeRouterState() }
@@ -318,6 +468,11 @@ internal class ServiceSystemControls(
     }
 
     fun startZigbeeHealth() {
+        // On every panel, not only one with a router: an earlier build may have left the helper's native
+        // EZSP router holding the radio, and this build never starts or controls it.
+        Thread({ runCatching { zigbee.releaseNativeRouter() } }, "zigbee-native-release")
+            .apply { isDaemon = true }
+            .start()
         if (profile().hasZigbeeRadio) zigbeeHealth.start()
     }
 
@@ -328,6 +483,10 @@ internal class ServiceSystemControls(
         // re-assert it after a delay if it was enabled. The delay leaves an unlocked window each boot so
         // an admin is never stranded; skipped if it was turned off (corner gesture / :8888 / HA) meanwhile.
         if (config().kioskLock || !kioskRecoveredAtStartup) scheduleKioskReassert()
+        // A rootless update that gives up on its confirmation leaves Android's dead prompt in front.
+        io.panelassistant.android.util.ConfirmedSelfInstaller.configuredSurface = {
+            if (!teardownBoundary.isStopping) returnToConfiguredSurface()
+        }
         // Boot recovery gives a durable interrupted-OFF marker priority over the older persisted
         // ownership bit; only a marker-free ON intent may re-enable TCP. See AdbController.reassert.
         runCatching { adb.reassert() }
@@ -341,9 +500,7 @@ internal class ServiceSystemControls(
             .forService(
                 service,
                 profile().vendorService,
-                returnSurface = {
-                    system.returnAfterVendorStart(config().launcherPackage, config().dashboardPackage, config().builtInRendererReady())
-                },
+                returnSurface = ::returnToConfiguredSurface,
                 stopping = { teardownBoundary.isStopping },
                 onUp = { vendorUp() },
                 allowLaunch = { candidate ->
@@ -357,6 +514,9 @@ internal class ServiceSystemControls(
                 },
             ).also { it.request() }
     }
+
+    private fun returnToConfiguredSurface(): () -> Boolean =
+        system.returnToConfiguredSurface(config().launcherPackage, config().dashboardPackage, config().builtInRendererReady())
 
     fun warmUpRelay() {
         // Issue #93: read-only button-LED GPIO proof in its own coroutine, not queued behind prewarm().
@@ -496,6 +656,7 @@ internal class ServiceSystemControls(
         const val KIOSK_RECOVERY_RETRY_MS = 1_000L
         const val KIOSK_RECOVERY_ATTEMPTS = 3
         const val KIOSK_CANCEL_JOIN_MS = 500L
+        private const val VOLUME_CHANGED_ACTION = "android.media.VOLUME_CHANGED_ACTION"
     }
 }
 

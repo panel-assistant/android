@@ -1313,6 +1313,11 @@
    "sourceHash": "e2b9e9791e874c4492bfb91dd1846a5fdcae2b1cf5055b427a39fd201e2f670e",
    "state": "machine-cross-checked"
   },
+  "configure.owner_only.change_elsewhere": {
+   "text": "Змініть цей параметр безпосередньо на панелі або на сторінці «Налаштування» цієї панелі в Panel Assistant.",
+   "sourceHash": "10475b5b95f86995f9ad96b41a6fc2c50f68b09a5a97ee4bfb764b3c9da24c11",
+   "state": "machine-cross-checked"
+  },
   "configure.package.auto_detect": {
    "text": "Автоматичне виявлення",
    "sourceHash": "89ebfb7a88ca8e6cafba752d40719e9ebdbf1d4250b0b3a275566a9b7c00b5c4",
@@ -2828,11 +2833,6 @@
    "sourceHash": "7d2a3e8e8db5f55f008dcd361b641663d406588f505f18d559eec33473ccee9b",
    "state": "machine-cross-checked"
   },
-  "dashboard.camera.watchers.many": {
-   "text": "клієнтів: {count}",
-   "sourceHash": "e24f8a5e7a214a3d03428892622c755fed0bf51840c925fa0bc5c244ba147a25",
-   "state": "machine-cross-checked"
-  },
   "dashboard.camera.watchers.none": {
    "text": "ніхто не дивиться",
    "sourceHash": "0423798ddfc186bd693d4beac49de719162a89bb78b51ce9abfd776da79944b6",
@@ -2841,6 +2841,11 @@
   "dashboard.camera.watchers.one": {
    "text": "{count} клієнт",
    "sourceHash": "f6ae85d9ce781a95153ffe8cbfbbfcc4c3bd347e96729f4a7eb1ac0b05c92c38",
+   "state": "machine-cross-checked"
+  },
+  "dashboard.camera.watchers.other": {
+   "text": "клієнтів: {count}",
+   "sourceHash": "e24f8a5e7a214a3d03428892622c755fed0bf51840c925fa0bc5c244ba147a25",
    "state": "machine-cross-checked"
   },
   "dashboard.camera.watchers.streaming": {
@@ -9851,6 +9856,21 @@
   "settings.ui_language.summary": {
    "text": "Мова власного інтерфейсу «Panel Assistant».",
    "sourceHash": "418c4cdcba9bff721a8d140afd395307d6ea40701b2b43b3ea53b021729d3bbf",
+   "state": "machine-cross-checked"
+  },
+  "settings.usb_adb_persist.help": {
+   "text": "**Необов’язково:** вимкнено за замовчуванням. На пристроях Meta Portal служби виробника можуть вимкнути налагодження USB під час запуску або фонової синхронізації.\n\n**Що робить параметр:** доки цей параметр увімкнено, Panel Assistant знову вмикає налагодження USB в Android (`adb_enabled`) під час запуску й щоразу, коли налагодження вимикається. Для цього застосунок використовує дозвіл `WRITE_SECURE_SETTINGS`, наданий під час встановлення.\n\n**Лише USB:** звичайний застосунок не може залишити ADB через мережу (TCP) увімкненим після перезапуску. Відновлюється лише налагодження USB.\n\n**Вимкнення:** налагодження USB більше не відновлюється, а його поточний стан в Android залишається без змін.",
+   "sourceHash": "077a36d0c82f684ac8b58ccdd47c557fa36581ec1bc9f923c9ec9fcdc4edc235",
+   "state": "machine-cross-checked"
+  },
+  "settings.usb_adb_persist.label": {
+   "text": "Тримати ADB через USB увімкненим",
+   "sourceHash": "0948506e8e487beda82e2abc69ed890532737a1b582fdcfb95e877b482f9ac29",
+   "state": "machine-cross-checked"
+  },
+  "settings.usb_adb_persist.summary": {
+   "text": "Відновлює налагодження USB на Meta Portal після перезапуску чи вимкнення виробником.",
+   "sourceHash": "0f5883d719d5c9faa6ce27a818814ab39fc7a4b01a4243a75c8a9c0005e02e58",
    "state": "machine-cross-checked"
   },
   "settings.voice_audio_source.label": {

@@ -93,6 +93,7 @@ internal class LocalAdbRuntime(
     private val pressWaitMs: Long = 5_000L,
     private val recoveryAsset: LocalAdbAsset? = null,
     private val hasExecutableSu: () -> Boolean = { true },
+    private val beforePrepare: () -> Unit = {},
 ) : PanelAssistantLocalAdb, ManagedNetworkAdb.Owner {
     private val generation = AtomicLong()
     // One queue for everything that changes ADB: the lease's own requests and the owner's presses. Nothing decides
@@ -618,8 +619,12 @@ internal class LocalAdbRuntime(
                     val result = when (op) {
                         "adb.prepare" -> if (leasedPrepare) {
                             val asset = recoveryAsset ?: return@withEffects refused("unknown_command")
+                            beforePrepare()
                             asset.prepareLeased() ?: return@withEffects refused()
-                        } else prepare()
+                        } else {
+                            beforePrepare()
+                            prepare()
+                        }
                         "adb.release" -> {
                             val asset = recoveryAsset ?: return@withEffects refused("unknown_command")
                             asset.release(requireNotNull(release)) {
@@ -695,10 +700,24 @@ internal class LocalAdbRuntime(
                 leaseCustody = AdbLeaseCustody(context.applicationContext.noBackupFilesDir),
                 recoveryAsset = staging,
                 // Stock firmware can report EACCES from PATH lookup even when no su is executable.
-                hasExecutableSu = { suSearchPath().any { File(it, "su").canExecute() } })
+                hasExecutableSu = { suSearchPath().any { File(it, "su").canExecute() } },
+                beforePrepare = {
+                    refreshDirectRootHelperBeforePrepare(
+                        currentHelperServing = { daemon.supportsAdbRecovery() },
+                        ensureBundledHelper = { io.panelassistant.android.util.BundledHelperInstaller.ensureCurrent(context) },
+                    )
+                })
                 .also { ManagedNetworkAdb.owner = it }
         }
     }
+}
+
+/** Refresh a direct-root app helper before staging recovery when the current build is not yet serving. */
+internal fun refreshDirectRootHelperBeforePrepare(
+    currentHelperServing: () -> Boolean,
+    ensureBundledHelper: () -> Unit,
+) {
+    if (!currentHelperServing()) runCatching { ensureBundledHelper() }
 }
 
 private val UNAVAILABLE = Regex("UNAVAILABLE ([a-z][a-z_]{0,31})")

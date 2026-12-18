@@ -1313,6 +1313,11 @@
    "sourceHash": "e2b9e9791e874c4492bfb91dd1846a5fdcae2b1cf5055b427a39fd201e2f670e",
    "state": "machine-cross-checked"
   },
+  "configure.owner_only.change_elsewhere": {
+   "text": "Wijzig deze instelling op het paneel zelf of op de pagina ‘Configureren’ van dit paneel in Panel Assistant.",
+   "sourceHash": "10475b5b95f86995f9ad96b41a6fc2c50f68b09a5a97ee4bfb764b3c9da24c11",
+   "state": "machine-cross-checked"
+  },
   "configure.package.auto_detect": {
    "text": "Automatisch detecteren",
    "sourceHash": "89ebfb7a88ca8e6cafba752d40719e9ebdbf1d4250b0b3a275566a9b7c00b5c4",
@@ -2828,11 +2833,6 @@
    "sourceHash": "7d2a3e8e8db5f55f008dcd361b641663d406588f505f18d559eec33473ccee9b",
    "state": "machine-cross-checked"
   },
-  "dashboard.camera.watchers.many": {
-   "text": "{count} clients",
-   "sourceHash": "e24f8a5e7a214a3d03428892622c755fed0bf51840c925fa0bc5c244ba147a25",
-   "state": "machine-cross-checked"
-  },
   "dashboard.camera.watchers.none": {
    "text": "niemand kijkt mee",
    "sourceHash": "0423798ddfc186bd693d4beac49de719162a89bb78b51ce9abfd776da79944b6",
@@ -2841,6 +2841,11 @@
   "dashboard.camera.watchers.one": {
    "text": "{count} client",
    "sourceHash": "f6ae85d9ce781a95153ffe8cbfbbfcc4c3bd347e96729f4a7eb1ac0b05c92c38",
+   "state": "machine-cross-checked"
+  },
+  "dashboard.camera.watchers.other": {
+   "text": "{count} clients",
+   "sourceHash": "e24f8a5e7a214a3d03428892622c755fed0bf51840c925fa0bc5c244ba147a25",
    "state": "machine-cross-checked"
   },
   "dashboard.camera.watchers.streaming": {
@@ -9851,6 +9856,21 @@
   "settings.ui_language.summary": {
    "text": "Taal van de interface van Panel Assistant zelf.",
    "sourceHash": "418c4cdcba9bff721a8d140afd395307d6ea40701b2b43b3ea53b021729d3bbf",
+   "state": "machine-cross-checked"
+  },
+  "settings.usb_adb_persist.help": {
+   "text": "**Optioneel:** staat standaard uit. Op Meta Portal-apparaten kunnen diensten van de fabrikant USB-foutopsporing uitschakelen bij het opstarten of tijdens synchronisatie op de achtergrond.\n\n**Wat deze optie doet:** zolang deze optie aanstaat, schakelt Panel Assistant USB-foutopsporing in Android (`adb_enabled`) opnieuw in bij het opstarten en wanneer die wordt uitgeschakeld. Hiervoor gebruikt de app de bij installatie verleende machtiging `WRITE_SECURE_SETTINGS`.\n\n**Alleen USB:** een gewone app kan ADB via het netwerk (TCP) niet ingeschakeld houden na een herstart. Alleen USB-foutopsporing wordt hersteld.\n\n**Uitschakelen:** het herstel van USB-foutopsporing stopt en de huidige instelling in Android blijft ongewijzigd.",
+   "sourceHash": "077a36d0c82f684ac8b58ccdd47c557fa36581ec1bc9f923c9ec9fcdc4edc235",
+   "state": "machine-cross-checked"
+  },
+  "settings.usb_adb_persist.label": {
+   "text": "ADB via USB ingeschakeld houden",
+   "sourceHash": "0948506e8e487beda82e2abc69ed890532737a1b582fdcfb95e877b482f9ac29",
+   "state": "machine-cross-checked"
+  },
+  "settings.usb_adb_persist.summary": {
+   "text": "Herstelt USB-foutopsporing op Meta Portal na herstart of uitschakeling door de fabrikant.",
+   "sourceHash": "0f5883d719d5c9faa6ce27a818814ab39fc7a4b01a4243a75c8a9c0005e02e58",
    "state": "machine-cross-checked"
   },
   "settings.voice_audio_source.label": {

@@ -1,0 +1,6 @@
+<resources>
+    <string name="dashboard_opening_home">Home Assistant megnyitása</string>
+    <string name="dashboard_connecting_home">Csatlakozás a Home Assistant szolgáltatáshoz</string>
+    <string name="dashboard_connection_advice">Ellenőrizze, hogy a Home Assistant fut-e, és ez a panel csatlakozik-e a hálózathoz. A panel tovább próbálkozik.</string>
+    <string name="dashboard_powered_by">A Panel Assistant működteti ❤️</string>
+</resources>

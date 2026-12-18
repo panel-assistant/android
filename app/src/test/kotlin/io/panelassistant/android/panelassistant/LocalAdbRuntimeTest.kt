@@ -180,6 +180,73 @@ class LocalAdbRuntimeTest {
         assertEquals(0, bootstraps)
     }
 
+    @Test fun adbPrepareRefreshesDirectRootHelperOnlyWhenCurrentBuildIsNotServing() = runTest {
+        val cache = java.nio.file.Files.createTempDirectory("adb-prepare-refresh-").toFile()
+        try {
+            val events = mutableListOf<String>()
+            var serving = false
+            var failEnsure = false
+            val asset = LocalAdbAsset({ cache }, { events += "stage-leased"; "helper-bytes".toByteArray() }) { file, mode ->
+                java.nio.file.Files.setAttribute(file.toPath(), "unix:mode", mode)
+            }
+            val runtime = LocalAdbRuntime(
+                backgroundScope, Endpoint(),
+                prepare = { events += "stage-plain"; JSONObject().put("path", "staged-$serving-$failEnsure") },
+                bootstrap = { false },
+                dispatcher = StandardTestDispatcher(testScheduler),
+                securityTransition = { it() },
+                keepOff = { true },
+                recoveryAsset = asset,
+                beforePrepare = {
+                    refreshDirectRootHelperBeforePrepare(
+                        currentHelperServing = { events += "check"; serving },
+                        ensureBundledHelper = {
+                            events += "ensure"
+                            if (failEnsure) throw IllegalStateException("root unavailable")
+                        },
+                    )
+                },
+            )
+            runtime.session("granted", true); runCurrent()
+
+            val stalePlain = runtime.request("adb.prepare", JSONObject(), { true })
+            assertEquals("applied", stalePlain.outcome)
+            assertEquals("staged-false-false", (stalePlain.result as JSONObject).getString("path"))
+            assertEquals(listOf("check", "ensure", "stage-plain"), events)
+
+            events.clear()
+            val staleLeased = runtime.request("adb.prepare", JSONObject().put("leased", true), { true })
+            assertEquals("applied", staleLeased.outcome)
+            assertTrue((staleLeased.result as JSONObject).optString("path").contains("/adb-recovery/"))
+            assertEquals(listOf("check", "ensure", "stage-leased"), events)
+
+            events.clear(); serving = true
+            val currentPlain = runtime.request("adb.prepare", JSONObject(), { true })
+            assertEquals("applied", currentPlain.outcome)
+            assertEquals(listOf("check", "stage-plain"), events)
+
+            events.clear(); serving = false; failEnsure = true
+            val fallbackPlain = runtime.request("adb.prepare", JSONObject(), { true })
+            assertEquals("applied", fallbackPlain.outcome)
+            assertEquals("staged-false-true", (fallbackPlain.result as JSONObject).getString("path"))
+            assertEquals(listOf("check", "ensure", "stage-plain"), events)
+
+            events.clear(); failEnsure = false
+            val noAssetRuntime = LocalAdbRuntime(
+                backgroundScope, Endpoint(), { JSONObject() }, { false },
+                StandardTestDispatcher(testScheduler), { it() }, keepOff = { true },
+                beforePrepare = { events += "unexpected" },
+            )
+            noAssetRuntime.session("granted", true); runCurrent()
+            val refusedLeased = noAssetRuntime.request("adb.prepare", JSONObject().put("leased", true), { true })
+            assertEquals("refused", refusedLeased.outcome)
+            assertEquals("unknown_command", refusedLeased.code)
+            assertTrue(events.isEmpty())
+        } finally {
+            cache.deleteRecursively()
+        }
+    }
+
     @Test fun readyPreservesTheLegacyShapeUnlessBuildIdentityIsExplicitlyRequested() = runTest {
         val endpoint = Endpoint().apply { status = LocalAdbState(true, true, buildId = "0".repeat(64)) }
         val runtime = LocalAdbRuntime(backgroundScope, endpoint, { JSONObject() }, { false }, StandardTestDispatcher(testScheduler), { it() }, keepOff = { true })

@@ -16,7 +16,9 @@
     <string name="dashboard_activity_label">Betjeningspanel til Home Assistant</string>
     <string name="admin_launcher_activity_label">Panelets appstarter</string>
     <string name="settings">Indstillinger</string>
+    <string name="webview_provider">WebView</string>
     <string name="bluetooth_permissions">Bluetooth-tilladelser</string>
+    <string name="developer_options">Indstillinger for udviklere</string>
     <string name="back_to_dashboard">Tilbage til betjeningspanelet</string>
     <string name="review_approvals">Gennemgå godkendelser</string>
     <string name="pending_approvals">Afventende godkendelser</string>

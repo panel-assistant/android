@@ -84,8 +84,17 @@ class RuntimeLocalizationContractTest {
         )
     }
 
-    private fun literalRuntimeKeys(text: String): Set<String> =
-        Regex("[\\\"'](runtime(?:\\.[a-z0-9_-]+)+)[\\\"']")
+    private fun literalRuntimeKeys(text: String): Set<String> {
+        val pluralStems = Regex(""""stem":"(runtime(?:\.[a-z0-9_-]+)+)","selector":"[a-z_]+"""")
             .findAll(text)
-            .mapTo(sortedSetOf()) { it.groupValues[1] }
+            .mapTo(mutableSetOf()) { it.groupValues[1] }
+        return Regex("""["'](runtime(?:\.[a-z0-9_-]+)+)["']""")
+            .findAll(text)
+            .flatMap { match ->
+                val key = match.groupValues[1]
+                if (key in pluralStems) sequenceOf("$key.one", "$key.few", "$key.many", "$key.other")
+                else sequenceOf(key)
+            }
+            .toSortedSet()
+    }
 }

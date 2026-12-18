@@ -142,9 +142,9 @@ object CdpRelay {
 
     internal fun start(ctx: Context, rootAvailable: () -> Boolean): String {
         // Outside the gate and this monitor: a slow first su check must not hold up other transitions.
-        val rooted = rootAvailable()
+        // A refusal publishes no transition: one would replace a debug-off seal committed while the reading ran.
+        if (!rootAvailable()) return "needs-root"
         return RemoteDebugSecurityTransitionGate.mutate { synchronized(this) {
-            if (!rooted) return@mutate "needs-root"
             val name = socketName(ctx) ?: return@mutate "no-socket" // WebView debugging not enabled
             val bin = extractBinary(ctx) ?: return@mutate "no-binary"
             if (!stopLocked()) return@mutate "failed" // clear and prove away any stale instance first

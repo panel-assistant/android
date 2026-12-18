@@ -9,6 +9,7 @@ import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.SettingType
 import io.panelassistant.android.config.SettingSpec
 import io.panelassistant.android.config.SettingsRegistry
+import io.panelassistant.android.gesture.PanelGestures
 import io.panelassistant.android.haRefreshToken
 import io.panelassistant.android.haToken
 import io.panelassistant.android.util.Json
@@ -127,6 +128,7 @@ internal class ConfigValueProjection(
         val adb = adbState()
         val live = configLiveValues()
         return "{\"settings\":${settingsValuesJson(withAdb(live, adb))}," +
+            "\"gesture_actions\":${jarr(PanelGestures.performedActions)}," +
             "\"ha_expose\":${haExposeJson()}," +
             "\"ha_auth\":${haAuthJson()}," +
             "\"ha_area_user_override\":${config.haAreaUserOverride}," +
@@ -231,6 +233,7 @@ internal class ConfigValueProjection(
             "\"power_safety\":${powerAdvisory}," +
             // Registry-driven current values + per-key HA-exposure flags for the Configure form.
             "\"settings\":${settingsValuesJson(withAdb(renderedLiveValues(), adb))}," +
+            "\"gesture_actions\":${jarr(PanelGestures.performedActions)}," +
             "\"ha_expose\":${haExposeJson()}," +
             centralStatusJson() +
             haAreaCatalogJson()?.let { "\"ha_area_catalog\":$it," }.orEmpty() +
@@ -249,6 +252,8 @@ internal class ConfigValueProjection(
         hints: Map<String, String>,
         manufacturer: String?,
         model: String?,
+        /** Whether the viewer is one whose change to an owner-only setting is refused (a page opened from another device). */
+        ownerOnlyLocked: Boolean,
         /** The panel's own page address; the camera help names its stream at this host, wherever the page is shown. */
         panelUrl: String? = null,
     ): String {
@@ -323,6 +328,7 @@ internal class ConfigValueProjection(
                 "\"secret\":${spec.secret}," +
                 "\"readOnly\":${spec.readOnly}," +
                 "\"available\":$available," +
+                "\"lockedForViewer\":${ownerOnlyLocked && spec.key in SettingsRegistry.ownerOnlyKeys}," +
                 "\"displaySizingAvailable\":$displaySizing," +
                 cameraPanelUrl +
                 "\"options\":[$opts]," +

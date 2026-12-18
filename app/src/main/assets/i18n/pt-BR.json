@@ -1488,6 +1488,11 @@
       "sourceHash": "e2b9e9791e874c4492bfb91dd1846a5fdcae2b1cf5055b427a39fd201e2f670e",
       "state": "machine-cross-checked"
     },
+    "configure.owner_only.change_elsewhere": {
+      "text": "Altere esta configuração no próprio painel ou na página “Configurar” deste painel no Panel Assistant.",
+      "sourceHash": "10475b5b95f86995f9ad96b41a6fc2c50f68b09a5a97ee4bfb764b3c9da24c11",
+      "state": "machine-cross-checked"
+    },
     "configure.package.auto_detect": {
       "text": "Detectar automaticamente",
       "sourceHash": "89ebfb7a88ca8e6cafba752d40719e9ebdbf1d4250b0b3a275566a9b7c00b5c4",
@@ -3178,11 +3183,6 @@
       "sourceHash": "7d2a3e8e8db5f55f008dcd361b641663d406588f505f18d559eec33473ccee9b",
       "state": "machine-cross-checked"
     },
-    "dashboard.camera.watchers.many": {
-      "text": "{count} clientes",
-      "sourceHash": "e24f8a5e7a214a3d03428892622c755fed0bf51840c925fa0bc5c244ba147a25",
-      "state": "machine-cross-checked"
-    },
     "dashboard.camera.watchers.none": {
       "text": "ninguém está assistindo",
       "sourceHash": "0423798ddfc186bd693d4beac49de719162a89bb78b51ce9abfd776da79944b6",
@@ -3191,6 +3191,11 @@
     "dashboard.camera.watchers.one": {
       "text": "{count} cliente",
       "sourceHash": "f6ae85d9ce781a95153ffe8cbfbbfcc4c3bd347e96729f4a7eb1ac0b05c92c38",
+      "state": "machine-cross-checked"
+    },
+    "dashboard.camera.watchers.other": {
+      "text": "{count} clientes",
+      "sourceHash": "e24f8a5e7a214a3d03428892622c755fed0bf51840c925fa0bc5c244ba147a25",
       "state": "machine-cross-checked"
     },
     "dashboard.camera.watchers.streaming": {
@@ -11146,6 +11151,21 @@
     "settings.ui_language.summary": {
       "text": "Idioma da interface do Panel Assistant.",
       "sourceHash": "418c4cdcba9bff721a8d140afd395307d6ea40701b2b43b3ea53b021729d3bbf",
+      "state": "machine-cross-checked"
+    },
+    "settings.usb_adb_persist.help": {
+      "text": "**Opcional:** desativada por padrão. Em dispositivos Meta Portal, serviços do fabricante podem desativar a depuração USB durante a inicialização ou a sincronização em segundo plano.\n\n**O que faz:** enquanto a opção estiver ativa, o Panel Assistant reativa a depuração USB do Android (`adb_enabled`) na inicialização e sempre que a depuração for desativada. Para isso, ele usa a permissão `WRITE_SECURE_SETTINGS`, concedida na instalação.\n\n**Somente USB:** um aplicativo comum não consegue manter o ADB pela rede (TCP) ativo após reiniciar o dispositivo. Só a depuração USB é restaurada.\n\n**Ao desativar:** a depuração USB deixa de ser restaurada, e o estado atual dessa configuração no Android é mantido.",
+      "sourceHash": "077a36d0c82f684ac8b58ccdd47c557fa36581ec1bc9f923c9ec9fcdc4edc235",
+      "state": "machine-cross-checked"
+    },
+    "settings.usb_adb_persist.label": {
+      "text": "Manter o ADB via USB ativado",
+      "sourceHash": "0948506e8e487beda82e2abc69ed890532737a1b582fdcfb95e877b482f9ac29",
+      "state": "machine-cross-checked"
+    },
+    "settings.usb_adb_persist.summary": {
+      "text": "Restaura a depuração USB no Meta Portal após reinício ou se o fabricante a desativar.",
+      "sourceHash": "0f5883d719d5c9faa6ce27a818814ab39fc7a4b01a4243a75c8a9c0005e02e58",
       "state": "machine-cross-checked"
     },
     "settings.voice_audio_source.label": {

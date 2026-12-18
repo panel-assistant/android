@@ -24,7 +24,7 @@ NEW = '2' * 64
 THIRD = '3' * 64
 CASE_WAIT = 8
 ENSURE_TIMEOUT = 28
-DIRECT_CASES = tuple('locked-fresh,stale,matching,failed-open,unproven-open,foreign-owner,scan-error,concurrent,staggered,timeout-retry,malformed-custody,symlink-custody,fifo-custody,receipt-sync-fails,stage-owner,ensure-stage-owner,stage-matching,stage-short,stage-upper,stage-nested,stage-live'.split(','))
+DIRECT_CASES = tuple('locked-fresh,stale,matching,failed-open,unproven-open,foreign-owner,scan-error,concurrent,staggered,timeout-retry,malformed-custody,symlink-custody,fifo-custody,receipt-sync-fails,fallback-link-retry,stage-owner,ensure-stage-owner,stage-matching,stage-short,stage-upper,stage-nested,stage-live'.split(','))
 # Pre-3.18 kernels swap names on rename-over: the replaced owner's exe then reads as the
 # launcher's stage name. Values: (path under the directory, unlinked, accepted).
 STAGED = {'stage-owner': ('.stage-' + '0123456789abcdef' * 2 + '/helper', True, True),
@@ -66,7 +66,7 @@ def selection(environ=os.environ):
             runs += [('ensure', case, variant) for variant in variants]
     return legs, cases, runs
 
-WRAPS = ('kill', 'fstatat', 'fopen', 'usleep', 'fsync', 'write', 'renameat', 'execve', 'pthread_create')
+WRAPS = ('kill', 'fstatat', 'fopen', 'usleep', 'fsync', 'write', 'renameat', 'renameat2', 'linkat', 'execve', 'pthread_create')
 
 # A minimal entry keeps ordinary-host startup away from Guard paths. Both paths run real core:
 # the ordinary bounded socket accumulator/dispatch, and the retained independent recovery engine.
@@ -382,13 +382,14 @@ else:
             stage=live/'stage'
             shutil.copyfile(binaries[build],stage); stage.chmod(0o700)
             stage.replace(live/'helper')
-        def launch_direct(executable=None, scan_error=False, hide_listener=False, slow_guardian=False, block_guardian=False, receipt_sync_error=False):
+        def launch_direct(executable=None, scan_error=False, hide_listener=False, slow_guardian=False, block_guardian=False, receipt_sync_error=False, fallback_link_cut=False):
             return owned.add(subprocess.Popen([str(executable or live/'helper'),'--adb-recovery'],start_new_session=True,
                                     env={**os.environ, **({'RECOVERY_REPLACEMENT_SCAN_ERROR':'1'} if scan_error else {}),
                                          **({'RECOVERY_REPLACEMENT_HIDE_LISTENER':'1'} if hide_listener else {}),
                                          **({'RECOVERY_REPLACEMENT_SLOW_GUARDIAN':'1'} if slow_guardian else {}),
                                          **({'RECOVERY_REPLACEMENT_GUARDIAN_BLOCK':str(p/'guardian-block')} if block_guardian else {}),
-                                         **({'RECOVERY_REPLACEMENT_RECEIPT_SYNC_ERROR':'1'} if receipt_sync_error else {})}))
+                                         **({'RECOVERY_REPLACEMENT_RECEIPT_SYNC_ERROR':'1'} if receipt_sync_error else {}),
+                                         **({'RECOVERY_REPLACEMENT_FALLBACK_LINK_CUT':'1'} if fallback_link_cut else {})}))
         def ordinary_start(build=NEW, padded_size=None):
             executable = p/('ordinary-live-' + build[0])
             shutil.copyfile(ordinary_binaries[build], executable); executable.chmod(0o700)
@@ -475,7 +476,7 @@ else:
                 assert elapsed <= ENSURE_TIMEOUT + .5, 'ENSURE exceeded its one bounded operation deadline'
         def launch_contender(**faults):
             if leg == 'direct': return launch_direct(**faults)
-            for key, marker in (('scan_error','scan-error'), ('hide_listener','hide-listener'), ('receipt_sync_error','receipt-sync-error')):
+            for key, marker in (('scan_error','scan-error'), ('hide_listener','hide-listener'), ('receipt_sync_error','receipt-sync-error'), ('fallback_link_cut','fallback-link-cut')):
                 if faults.get(key): (p/marker).touch()
             return EnsureAttempt(ensure)
         def cleanup(contenders):
@@ -497,7 +498,7 @@ else:
                 if custody.is_file() and not custody.is_symlink(): receipts['replacement-retiring'] = custody.read_text()
                 print('RECEIPTS', json.dumps(receipts), flush=True)
                 owned.cleanup()
-                for marker in ('ensure-spawns', 'ensure-signals', 'ensure-exec-contract', 'scan-error', 'hide-listener', 'receipt-sync-error',
+                for marker in ('ensure-spawns', 'ensure-signals', 'ensure-exec-contract', 'scan-error', 'hide-listener', 'receipt-sync-error', 'fallback-link-cut',
                                'ensure-copy-error', 'ensure-file-sync-error', 'ensure-dir-sync-error',
                                'ensure-exec-error', 'ensure-before-exec-block.entered', 'ensure-fsync',
                                'ensure-reaper-error', 'ensure-reaper-refused'):
@@ -577,7 +578,27 @@ else:
                 if leg != 'ensure' or case != 'matching': install(NEW)
                 staged_foreign = case in STAGED and not STAGED[case][2]
                 if case=='failed-open': (p/'fail-open').touch()
-                contenders=[launch_contender(scan_error=case=='scan-error',hide_listener=case=='unproven-open',receipt_sync_error=case=='receipt-sync-fails') for _ in range(2 if case=='concurrent' else 1)]
+                contenders=[launch_contender(scan_error=case=='scan-error',hide_listener=case=='unproven-open',receipt_sync_error=case=='receipt-sync-fails',fallback_link_cut=case=='fallback-link-retry') for _ in range(2 if case=='concurrent' else 1)]
+                if case=='fallback-link-retry':
+                    wait(lambda: contenders[0].poll() is not None, 'interrupted fallback-link launcher did not exit')
+                    assert contenders[0].returncode != 0, 'interrupted fallback-link launcher reported success'
+                    assert incumbent.poll() is None, 'interrupted fallback-link launcher killed incumbent before retry'
+                    assert opened(), 'interrupted fallback-link handoff must retain open recovery'
+                    receipt = live/'.replacement-retiring'
+                    assert receipt.is_file() and not receipt.is_symlink(), 'fallback-link cut did not publish .replacement-retiring'
+                    assert os.lstat(receipt).st_nlink == 2, f'fallback-link cut expected 2-link receipt, got {os.lstat(receipt).st_nlink}'
+                    assert len(list(live.glob('.replacement-retiring.tmp.*'))) == 1, 'fallback-link cut did not retain sibling temp link'
+                    (p/'fallback-link-cut').unlink(missing_ok=True)
+                    contenders.append(launch_contender())
+                    wait(lambda: NEW in status(), 'retry did not recover interrupted 2-link retiring receipt')
+                    wait(lambda: incumbent.poll() is not None, 'old socket owner survived fallback-link retry')
+                    assert not receipt.exists(), 'successful fallback-link retry left .replacement-retiring behind'
+                    assert not list(live.glob('.replacement-retiring.tmp.*')), 'successful fallback-link retry left temp receipt link behind'
+                    if leg == 'ensure':
+                        assert contenders[-1].wait() == 0, 'fallback-link retry ENSURE did not report readiness'
+                        ready_proof()
+                    print('PASS',leg,case,flush=True)
+                    continue
                 if case in ('staggered', 'timeout-retry'):
                     wait(lambda: incumbent.poll() is not None, 'old owner did not exit for staggered handoff')
                     wait(lambda: (p/'guardian-block.entered').exists(), 'old guardian did not enter controlled drain')
@@ -612,7 +633,9 @@ else:
                     seen = status()
                     assert OLD in seen, f'refused handoff: incumbent alive but STATUS answered {seen!r}'
                     if case=='foreign-owner' or staged_foreign: assert not opened(), 'foreign owner was sent RECOVER'
-                    if case=='receipt-sync-fails': assert opened(), 'failed custody persistence must leave recovery open'
+                    if case=='receipt-sync-fails':
+                        assert opened(), 'failed custody persistence must leave recovery open'
+                        assert not (live/'.replacement-retiring').exists(), 'failed custody sync must not leave an un-synced receipt behind'
                     if case=='unproven-open': assert opened(), 'RECOVER must establish actual route while probe refuses publication'
                     if case=='failed-open':
                         (p/'fail-open').unlink()
@@ -653,6 +676,7 @@ else:
                 # Independent cases must not inherit a deliberately refused drain's receipt.
                 # Retry custody is exercised and preserved within the timeout-retry case.
                 (live/'.replacement-retiring').unlink(missing_ok=True)
+                for leftover in live.glob('.replacement-retiring.tmp.*'): leftover.unlink(missing_ok=True)
 
         def reset_live():
             if live.is_symlink(): live.unlink()

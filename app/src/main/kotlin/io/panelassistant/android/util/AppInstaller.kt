@@ -290,6 +290,7 @@ object AppInstaller {
         webViewPolicy: WebViewPolicy = WebViewPolicy.EMPTY,
         currentWebViewPackage: () -> String? = { null },
         observeWebView: () -> WebViewObservation? = { null },
+        observeWebViewPackage: (String) -> WebViewObservation? = { null },
         checkWebViewSafety: Boolean = true,
         decideCurrentCompatibility: (DatabaseCompatibilityApkContract.Boundary) -> String?,
     ): String? {
@@ -306,7 +307,7 @@ object AppInstaller {
         if (checkWebViewSafety) {
             val decision = WebViewUpdate.evaluateGenericCandidate(
                 GenericWebViewCandidate(info.pkg, info.version, info.versionCode, info.signerSha256s, info.minSdk, info.abis),
-                webViewPolicy, currentWebViewPackage, observeWebView,
+                webViewPolicy, currentWebViewPackage, observeWebView, observeWebViewPackage,
             )
             if (decision is GenericWebViewDecision.Refused) return decision.refusal.detail
         }
@@ -358,10 +359,12 @@ object AppInstaller {
         apk: File,
         webViewPolicy: () -> WebViewPolicy,
         observeWebView: () -> WebViewObservation? = { AndroidWebViewUpdateIo.observe(context) },
+        observeWebViewPackage: (String) -> WebViewObservation? = { AndroidWebViewUpdateIo.observe(context, pkg = it) },
         currentWebViewPackage: () -> String? = AndroidWebViewUpdateIo::currentWebViewPackage,
     ): InstallOutcome = installLocalApkAdmitted(
         context, apk, component = "apk", reviewedUpload = true,
-        webViewPolicy = webViewPolicy, observeWebView = observeWebView, currentWebViewPackage = currentWebViewPackage,
+        webViewPolicy = webViewPolicy, observeWebView = observeWebView, observeWebViewPackage = observeWebViewPackage,
+        currentWebViewPackage = currentWebViewPackage,
     )
 
     /** The provider caller owns the pinned stage and fresh no-downgrade admission at submission. */
@@ -386,6 +389,7 @@ object AppInstaller {
         beforeStrictSubmit: (() -> InstallOutcome.Failure?)? = null,
         webViewPolicy: () -> WebViewPolicy = { WebViewPolicy.EMPTY },
         observeWebView: () -> WebViewObservation? = { AndroidWebViewUpdateIo.observe(context) },
+        observeWebViewPackage: (String) -> WebViewObservation? = { AndroidWebViewUpdateIo.observe(context, pkg = it) },
         currentWebViewPackage: () -> String? = AndroidWebViewUpdateIo::currentWebViewPackage,
         hasSu: () -> Boolean = Su::available,
         hasDaemon: () -> Boolean = HelperClient::available,
@@ -420,6 +424,7 @@ object AppInstaller {
             webViewPolicy = webViewPolicy(),
             currentWebViewPackage = currentWebViewPackage,
             observeWebView = observeWebView,
+            observeWebViewPackage = observeWebViewPackage,
             checkWebViewSafety = !strictUpgrade,
         ) { exactBoundary ->
             // Database/recovery state can change while an APK is staged. Re-observe
@@ -468,7 +473,7 @@ object AppInstaller {
             {
                 when (val decision = WebViewUpdate.evaluateGenericCandidate(
                     GenericWebViewCandidate(info.pkg, info.version, info.versionCode, info.signerSha256s, info.minSdk, info.abis),
-                    webViewPolicy(), currentWebViewPackage, observeWebView,
+                    webViewPolicy(), currentWebViewPackage, observeWebView, observeWebViewPackage,
                 )) {
                     GenericWebViewDecision.NotWebView -> { admittedWebViewUpgrade = false; null }
                     GenericWebViewDecision.AdmittedUpgrade -> { admittedWebViewUpgrade = true; null }

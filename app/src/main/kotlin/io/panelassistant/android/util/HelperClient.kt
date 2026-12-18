@@ -694,8 +694,15 @@ internal class IdentityAdmittingHelperClient(
         return HelperGpioState(relayFlag(match.groupValues[1]), relayFlag(match.groupValues[2]))
     }
 
-    private fun relayLine(bytes: ByteArray?): String? {
-        if (bytes == null || bytes.isEmpty() || bytes.size > 64 || bytes.last() != 10.toByte() ||
+    override fun emmcStat(): String? {
+        val line = asciiLine(readVersioned("EMMCSTAT", 22, 384, 2_000L), 384) ?: return null
+        return line.takeIf { it.startsWith("EMMCSTAT ") }
+    }
+
+    private fun relayLine(bytes: ByteArray?): String? = asciiLine(bytes, 64)
+
+    private fun asciiLine(bytes: ByteArray?, maxBytes: Int): String? {
+        if (bytes == null || bytes.isEmpty() || bytes.size > maxBytes || bytes.last() != 10.toByte() ||
             bytes.dropLast(1).any { (it.toInt() and 255) !in 32..126 }
         ) return null
         return String(bytes, 0, bytes.size - 1, StandardCharsets.US_ASCII)

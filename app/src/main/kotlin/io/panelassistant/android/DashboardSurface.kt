@@ -38,6 +38,9 @@ internal interface DashboardSurface {
 
     fun setInitialScale(scaleInPercent: Int)
 
+    /** Run [done] once the document as it now stands can be drawn, so a cover lifted then shows it. */
+    fun whenDrawable(done: () -> Unit)
+
     /** Stop rendering while the screen is dark; [onResume] starts it again. */
     fun onPause()
 
@@ -182,6 +185,11 @@ internal open class SystemDashboardSurface(context: Context) : WebView(context),
         }
 
     override fun removeMessageListener(name: String) = WebViewCompat.removeWebMessageListener(this, name)
+
+    override fun whenDrawable(done: () -> Unit) =
+        postVisualStateCallback(0, object : VisualStateCallback() {
+            override fun onComplete(requestId: Long) = done()
+        })
 
     override fun supports(feature: String) = webViewFeatureSupported(feature)
 

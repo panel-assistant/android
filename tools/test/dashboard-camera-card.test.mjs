@@ -8,8 +8,8 @@ import { browserTest, chrome, json, startHarness } from './fixtures/browser-harn
 // it was asked for — so these cover what it says when it does not know yet, when it does, and when
 // the facts go away. A verdict that survives a gap in the facts is the defect they exist to catch.
 
-function cameraFixture(translations = {}) {
-  return `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/info.css">${i18nBridge({ strings: translations })}</head>
+function cameraFixture(translations = {}, locale = 'en', languages = {}) {
+  return `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/info.css">${i18nBridge({ locale, strings: translations, languages })}</head>
     <body data-hydrate="0">
     <canvas id="perfchart" width="600" height="96"></canvas><canvas id="respchart" width="600" height="150"></canvas>
     <table id="perf"></table><table id="smtbl"></table><table id="streamtbl"></table><table id="topproc"></table>
@@ -109,6 +109,28 @@ const cameraHeader = (page) => page.evaluate(() => document.getElementById('camh
 const untilCamera = (page, needle) => page.waitForFunction(
   (text) => document.getElementById('camtbl').textContent.includes(text), needle, { timeout: 20_000 },
 );
+
+browserTest('Camera watcher counts use the selected form, translated generic text and the explicit zero state', async (t) => {
+  const stem = 'dashboard.camera.watchers';
+  const strings = {
+    [stem + '.few']: 'few watchers {count}',
+    [stem + '.many']: '{count} clients',
+    [stem + '.none']: 'zero watchers',
+    [stem + '.other']: 'generic watchers {count}',
+    [stem + '.streaming']: '{watching}; streaming {count}',
+  };
+  const languages = Object.fromEntries(Object.keys(strings).map((key) => [key, 'pl']));
+  languages[stem + '.many'] = 'en';
+  const { page, state } = await startCameraHarness(t, cameraStatus({ clients: 22, stream_clients: 2 }),
+    () => cameraFixture(strings, 'pl', languages));
+  await untilCamera(page, 'few watchers 22; streaming 2');
+
+  state.payload = cameraStatus({ clients: 12, stream_clients: 1 });
+  await untilCamera(page, 'generic watchers 12; streaming 1');
+
+  state.payload = cameraIdle;
+  await untilCamera(page, 'zero watchers');
+});
 
 browserTest('Camera runtime rows render the selected catalogue instead of stale English', async (t) => {
   const translations = {

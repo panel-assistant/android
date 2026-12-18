@@ -427,6 +427,7 @@ internal class DashboardStatusScreens(
             state = RendererAdmissionState.CHECKING,
             nowElapsedMs = android.os.SystemClock.elapsedRealtime(),
         )
+        if (host.root is DashboardLoadingScreen) return
         showV2CompatibilityScreen(activity.getString(title), activity.getString(detail), null, AdmissionRetryClass.MANUAL_ONLY, null, activity.getString(hero), activity.getString(line))
     }
 

@@ -50,25 +50,6 @@ static int test_pm_process_state, test_app_autonomous_profile;
 int guard_test_use_real_pm_path;
 #endif
 
-int parse_u64(const char *text, uint64_t minimum, uint64_t maximum, uint64_t *value) {
-    if (!text || !*text) return -1;
-    if (text[0] == '0' && text[1] != '\0') return -1;
-    for (const char *p = text; *p; p++) if (*p < '0' || *p > '9') return -1;
-    errno = 0;
-    char *end = NULL;
-    unsigned long long parsed = strtoull(text, &end, 10);
-    if (errno != 0 || !end || *end != '\0' || parsed < minimum || parsed > maximum) return -1;
-    *value = (uint64_t)parsed;
-    return 0;
-}
-
-static int parse_u32(const char *text, uint32_t minimum, uint32_t maximum, uint32_t *value) {
-    uint64_t parsed;
-    if (parse_u64(text, minimum, maximum, &parsed) != 0) return -1;
-    *value = (uint32_t)parsed;
-    return 0;
-}
-
 static int split_tokens(const char *args, char storage[513], char *tokens[], size_t capacity) {
     if (!args || strlen(args) > 512) return -1;
     size_t length = strlen(args);

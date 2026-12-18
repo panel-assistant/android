@@ -5338,6 +5338,20 @@
       "softMaxChars": 20,
       "hardMaxChars": 28
     },
+    "configure.owner_only.change_elsewhere": {
+      "text": "Change this on the panel itself, or on this panel's Configure page in Panel Assistant.",
+      "sourceHash": "10475b5b95f86995f9ad96b41a6fc2c50f68b09a5a97ee4bfb764b3c9da24c11",
+      "surface": "configure",
+      "context": "Configure: shown under REST API and Keep wake clips when the page is opened from another device on the network, where these two settings cannot be changed; also the reason after \"Not saved:\" if such a change is tried.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [
+        "Panel Assistant"
+      ],
+      "softMaxChars": 112,
+      "hardMaxChars": 138
+    },
     "configure.package.auto_detect": {
       "text": "Auto-detect",
       "sourceHash": "89ebfb7a88ca8e6cafba752d40719e9ebdbf1d4250b0b3a275566a9b7c00b5c4",
@@ -10499,14 +10513,32 @@
       "softMaxChars": 19,
       "hardMaxChars": 26
     },
+    "dashboard.camera.watchers.few": {
+      "text": "{count} clients",
+      "sourceHash": "e24f8a5e7a214a3d03428892622c755fed0bf51840c925fa0bc5c244ba147a25",
+      "surface": "dashboard",
+      "context": "Camera diagnostics connected-client summary; preserve count placeholders and the distinction between watching and streaming clients. Use this entry only for the few plural category.",
+      "risk": "ordinary",
+      "siblings": [
+        "dashboard.camera.watchers.one",
+        "dashboard.camera.watchers.other"
+      ],
+      "placeholders": [
+        "{count}"
+      ],
+      "frozen": [],
+      "softMaxChars": 21,
+      "hardMaxChars": 30
+    },
     "dashboard.camera.watchers.many": {
       "text": "{count} clients",
       "sourceHash": "e24f8a5e7a214a3d03428892622c755fed0bf51840c925fa0bc5c244ba147a25",
       "surface": "dashboard",
-      "context": "Camera diagnostics connected-client summary; preserve count placeholders and the distinction between watching and streaming clients.",
+      "context": "Camera diagnostics connected-client summary; preserve count placeholders and the distinction between watching and streaming clients. Use this entry only for the many plural category.",
       "risk": "ordinary",
       "siblings": [
-        "dashboard.camera.watchers.one"
+        "dashboard.camera.watchers.one",
+        "dashboard.camera.watchers.other"
       ],
       "placeholders": [
         "{count}"
@@ -10534,7 +10566,7 @@
       "context": "Camera diagnostics connected-client summary; preserve count placeholders and the distinction between watching and streaming clients.",
       "risk": "ordinary",
       "siblings": [
-        "dashboard.camera.watchers.many"
+        "dashboard.camera.watchers.other"
       ],
       "placeholders": [
         "{count}"
@@ -10542,6 +10574,22 @@
       "frozen": [],
       "softMaxChars": 20,
       "hardMaxChars": 28
+    },
+    "dashboard.camera.watchers.other": {
+      "text": "{count} clients",
+      "sourceHash": "e24f8a5e7a214a3d03428892622c755fed0bf51840c925fa0bc5c244ba147a25",
+      "surface": "dashboard",
+      "context": "Camera diagnostics connected-client summary; preserve count placeholders and the distinction between watching and streaming clients.",
+      "risk": "ordinary",
+      "siblings": [
+        "dashboard.camera.watchers.one"
+      ],
+      "placeholders": [
+        "{count}"
+      ],
+      "frozen": [],
+      "softMaxChars": 21,
+      "hardMaxChars": 30
     },
     "dashboard.camera.watchers.streaming": {
       "text": "{watching}, {count} streaming",
@@ -16227,6 +16275,40 @@
       "surface": "entities",
       "text": "Auto selected"
     },
+    "entities.bulk.exclude_all_confirm.few": {
+      "context": "entities.js.bulk: complete action, confirmation, or result sentence; do not translate as a fragment. Use this entry only for the few plural category.",
+      "frozen": [],
+      "hardMaxChars": 171,
+      "placeholders": [
+        "{count}"
+      ],
+      "risk": "consequential",
+      "siblings": [
+        "entities.bulk.exclude_all_confirm.one",
+        "entities.bulk.exclude_all_confirm.other"
+      ],
+      "softMaxChars": 100,
+      "sourceHash": "f71967c93e9b393036ab0e5c4e0d5189d27764b34014e3998bd9d529ca305ae5",
+      "surface": "entities",
+      "text": "Exclude all {count} suggested entities? This can break dashboard cards."
+    },
+    "entities.bulk.exclude_all_confirm.many": {
+      "context": "entities.js.bulk: complete action, confirmation, or result sentence; do not translate as a fragment. Use this entry only for the many plural category.",
+      "frozen": [],
+      "hardMaxChars": 171,
+      "placeholders": [
+        "{count}"
+      ],
+      "risk": "consequential",
+      "siblings": [
+        "entities.bulk.exclude_all_confirm.one",
+        "entities.bulk.exclude_all_confirm.other"
+      ],
+      "softMaxChars": 100,
+      "sourceHash": "f71967c93e9b393036ab0e5c4e0d5189d27764b34014e3998bd9d529ca305ae5",
+      "surface": "entities",
+      "text": "Exclude all {count} suggested entities? This can break dashboard cards."
+    },
     "entities.bulk.exclude_all_confirm.one": {
       "context": "entities.js.bulk: complete action, confirmation, or result sentence; do not translate as a fragment.",
       "frozen": [],
@@ -16277,6 +16359,40 @@
       "surface": "entities",
       "text": "Exclude selected"
     },
+    "entities.bulk.exclude_selected_confirm.few": {
+      "context": "entities.js.bulk: complete action, confirmation, or result sentence; do not translate as a fragment. Use this entry only for the few plural category.",
+      "frozen": [],
+      "hardMaxChars": 159,
+      "placeholders": [
+        "{count}"
+      ],
+      "risk": "consequential",
+      "siblings": [
+        "entities.bulk.exclude_selected_confirm.one",
+        "entities.bulk.exclude_selected_confirm.other"
+      ],
+      "softMaxChars": 93,
+      "sourceHash": "a4d9e3e4433232a4693d7b385710a5641b8b1352ea5e80a956edce2e14bd0bba",
+      "surface": "entities",
+      "text": "Exclude {count} selected entities? This can break dashboard cards."
+    },
+    "entities.bulk.exclude_selected_confirm.many": {
+      "context": "entities.js.bulk: complete action, confirmation, or result sentence; do not translate as a fragment. Use this entry only for the many plural category.",
+      "frozen": [],
+      "hardMaxChars": 159,
+      "placeholders": [
+        "{count}"
+      ],
+      "risk": "consequential",
+      "siblings": [
+        "entities.bulk.exclude_selected_confirm.one",
+        "entities.bulk.exclude_selected_confirm.other"
+      ],
+      "softMaxChars": 93,
+      "sourceHash": "a4d9e3e4433232a4693d7b385710a5641b8b1352ea5e80a956edce2e14bd0bba",
+      "surface": "entities",
+      "text": "Exclude {count} selected entities? This can break dashboard cards."
+    },
     "entities.bulk.exclude_selected_confirm.one": {
       "context": "entities.js.bulk: complete action, confirmation, or result sentence; do not translate as a fragment.",
       "frozen": [],
@@ -16326,6 +16442,40 @@
       "sourceHash": "36941e6910702fea428a60ceeeed35583842648c0bba0264ae63a77bcfec913f",
       "surface": "entities",
       "text": "Bulk override failed"
+    },
+    "entities.bulk.pin_all_confirm.few": {
+      "context": "entities.js.bulk: complete action, confirmation, or result sentence; do not translate as a fragment. Use this entry only for the few plural category.",
+      "frozen": [],
+      "hardMaxChars": 128,
+      "placeholders": [
+        "{count}"
+      ],
+      "risk": "consequential",
+      "siblings": [
+        "entities.bulk.pin_all_confirm.one",
+        "entities.bulk.pin_all_confirm.other"
+      ],
+      "softMaxChars": 64,
+      "sourceHash": "9ca6f7bc0cc669c9a4df740064cdbbf4a00b7e2c9224a26dc64f17b5f9a919a5",
+      "surface": "entities",
+      "text": "Pin all {count} suggested entities?"
+    },
+    "entities.bulk.pin_all_confirm.many": {
+      "context": "entities.js.bulk: complete action, confirmation, or result sentence; do not translate as a fragment. Use this entry only for the many plural category.",
+      "frozen": [],
+      "hardMaxChars": 128,
+      "placeholders": [
+        "{count}"
+      ],
+      "risk": "consequential",
+      "siblings": [
+        "entities.bulk.pin_all_confirm.one",
+        "entities.bulk.pin_all_confirm.other"
+      ],
+      "softMaxChars": 64,
+      "sourceHash": "9ca6f7bc0cc669c9a4df740064cdbbf4a00b7e2c9224a26dc64f17b5f9a919a5",
+      "surface": "entities",
+      "text": "Pin all {count} suggested entities?"
     },
     "entities.bulk.pin_all_confirm.one": {
       "context": "entities.js.bulk: complete action, confirmation, or result sentence; do not translate as a fragment.",
@@ -16394,6 +16544,40 @@
       "sourceHash": "22e545df141030fca49a2c765d0ce073e24ec243cd67b1f5fe6dba63e26085b2",
       "surface": "entities",
       "text": "Pin selected"
+    },
+    "entities.bulk.pin_selected_confirm.few": {
+      "context": "entities.js.bulk: complete action, confirmation, or result sentence; do not translate as a fragment. Use this entry only for the few plural category.",
+      "frozen": [],
+      "hardMaxChars": 128,
+      "placeholders": [
+        "{count}"
+      ],
+      "risk": "consequential",
+      "siblings": [
+        "entities.bulk.pin_selected_confirm.one",
+        "entities.bulk.pin_selected_confirm.other"
+      ],
+      "softMaxChars": 64,
+      "sourceHash": "14bec6aa4ecbb15d7e6e772a1a3482d38a7c2d6e7421f08064c189c53de1fbec",
+      "surface": "entities",
+      "text": "Pin {count} selected entities?"
+    },
+    "entities.bulk.pin_selected_confirm.many": {
+      "context": "entities.js.bulk: complete action, confirmation, or result sentence; do not translate as a fragment. Use this entry only for the many plural category.",
+      "frozen": [],
+      "hardMaxChars": 128,
+      "placeholders": [
+        "{count}"
+      ],
+      "risk": "consequential",
+      "siblings": [
+        "entities.bulk.pin_selected_confirm.one",
+        "entities.bulk.pin_selected_confirm.other"
+      ],
+      "softMaxChars": 64,
+      "sourceHash": "14bec6aa4ecbb15d7e6e772a1a3482d38a7c2d6e7421f08064c189c53de1fbec",
+      "surface": "entities",
+      "text": "Pin {count} selected entities?"
     },
     "entities.bulk.pin_selected_confirm.one": {
       "context": "entities.js.bulk: complete action, confirmation, or result sentence; do not translate as a fragment.",
@@ -17735,6 +17919,40 @@
       "surface": "entities",
       "text": "Map person locations may depend on more zones than the per-selector safety limit"
     },
+    "entities.issue.potential.few": {
+      "context": "entities.js.loadIssues: visible Entities page copy. Use this entry only for the few plural category.",
+      "frozen": [],
+      "hardMaxChars": 58,
+      "placeholders": [
+        "{count}"
+      ],
+      "risk": "setup",
+      "siblings": [
+        "entities.issue.potential.one",
+        "entities.issue.potential.other"
+      ],
+      "softMaxChars": 39,
+      "sourceHash": "7a260af11075e3860a3e8fe30c1b4a9ec6c00af5216b3052f8957541ba070d4e",
+      "surface": "entities",
+      "text": "{count} potential entities"
+    },
+    "entities.issue.potential.many": {
+      "context": "entities.js.loadIssues: visible Entities page copy. Use this entry only for the many plural category.",
+      "frozen": [],
+      "hardMaxChars": 58,
+      "placeholders": [
+        "{count}"
+      ],
+      "risk": "setup",
+      "siblings": [
+        "entities.issue.potential.one",
+        "entities.issue.potential.other"
+      ],
+      "softMaxChars": 39,
+      "sourceHash": "7a260af11075e3860a3e8fe30c1b4a9ec6c00af5216b3052f8957541ba070d4e",
+      "surface": "entities",
+      "text": "{count} potential entities"
+    },
     "entities.issue.potential.one": {
       "context": "entities.js.loadIssues: visible Entities page copy.",
       "frozen": [],
@@ -18244,6 +18462,40 @@
       "surface": "entities",
       "text": "Re-scan after editing dashboard"
     },
+    "entities.issues.summary.allowed.few": {
+      "context": "entities.js.loadIssues: visible Entities page copy. Use this entry only for the few plural category.",
+      "frozen": [],
+      "hardMaxChars": 204,
+      "placeholders": [
+        "{count}"
+      ],
+      "risk": "setup",
+      "siblings": [
+        "entities.issues.summary.allowed.one",
+        "entities.issues.summary.allowed.other"
+      ],
+      "softMaxChars": 119,
+      "sourceHash": "c1ae8bdbc66f37d9f6dd17b0a62a2c2fd4d232f6bf8109e8c81e13dc577fb3b8",
+      "surface": "entities",
+      "text": "{count} previously allowed checks. Entity discovery is active; no action is required."
+    },
+    "entities.issues.summary.allowed.many": {
+      "context": "entities.js.loadIssues: visible Entities page copy. Use this entry only for the many plural category.",
+      "frozen": [],
+      "hardMaxChars": 204,
+      "placeholders": [
+        "{count}"
+      ],
+      "risk": "setup",
+      "siblings": [
+        "entities.issues.summary.allowed.one",
+        "entities.issues.summary.allowed.other"
+      ],
+      "softMaxChars": 119,
+      "sourceHash": "c1ae8bdbc66f37d9f6dd17b0a62a2c2fd4d232f6bf8109e8c81e13dc577fb3b8",
+      "surface": "entities",
+      "text": "{count} previously allowed checks. Entity discovery is active; no action is required."
+    },
     "entities.issues.summary.allowed.one": {
       "context": "entities.js.loadIssues: visible Entities page copy.",
       "frozen": [],
@@ -18276,6 +18528,40 @@
       "surface": "entities",
       "text": "{count} previously allowed checks. Entity discovery is active; no action is required."
     },
+    "entities.issues.summary.blocking.few": {
+      "context": "entities.js.loadIssues: visible Entities page copy. Use this entry only for the few plural category.",
+      "frozen": [],
+      "hardMaxChars": 353,
+      "placeholders": [
+        "{count}"
+      ],
+      "risk": "setup",
+      "siblings": [
+        "entities.issues.summary.blocking.one",
+        "entities.issues.summary.blocking.other"
+      ],
+      "softMaxChars": 206,
+      "sourceHash": "0e6a436a7951f68a9e48943e5c0fa5174c889d4bbac1b837f8edb99e9bf4a45e",
+      "surface": "entities",
+      "text": "{count} checks require review before automatic updates can change the entity subscription. The dashboard and current subscription continue working."
+    },
+    "entities.issues.summary.blocking.many": {
+      "context": "entities.js.loadIssues: visible Entities page copy. Use this entry only for the many plural category.",
+      "frozen": [],
+      "hardMaxChars": 353,
+      "placeholders": [
+        "{count}"
+      ],
+      "risk": "setup",
+      "siblings": [
+        "entities.issues.summary.blocking.one",
+        "entities.issues.summary.blocking.other"
+      ],
+      "softMaxChars": 206,
+      "sourceHash": "0e6a436a7951f68a9e48943e5c0fa5174c889d4bbac1b837f8edb99e9bf4a45e",
+      "surface": "entities",
+      "text": "{count} checks require review before automatic updates can change the entity subscription. The dashboard and current subscription continue working."
+    },
     "entities.issues.summary.blocking.one": {
       "context": "entities.js.loadIssues: visible Entities page copy.",
       "frozen": [],
@@ -18307,6 +18593,42 @@
       "sourceHash": "0e6a436a7951f68a9e48943e5c0fa5174c889d4bbac1b837f8edb99e9bf4a45e",
       "surface": "entities",
       "text": "{count} checks require review before automatic updates can change the entity subscription. The dashboard and current subscription continue working."
+    },
+    "entities.issues.summary.blocking_allowed.few": {
+      "context": "entities.js.loadIssues: visible Entities page copy. Use this entry only for the few plural category.",
+      "frozen": [],
+      "hardMaxChars": 428,
+      "placeholders": [
+        "{count}",
+        "{allowed}"
+      ],
+      "risk": "setup",
+      "siblings": [
+        "entities.issues.summary.blocking_allowed.one",
+        "entities.issues.summary.blocking_allowed.other"
+      ],
+      "softMaxChars": 250,
+      "sourceHash": "f2a1fd998a48a160086d8fa2e5914f6332e5d946e87caeb217abba365bffada3",
+      "surface": "entities",
+      "text": "{count} checks require review before automatic updates can change the entity subscription · {allowed} previously allowed. The dashboard and current subscription continue working."
+    },
+    "entities.issues.summary.blocking_allowed.many": {
+      "context": "entities.js.loadIssues: visible Entities page copy. Use this entry only for the many plural category.",
+      "frozen": [],
+      "hardMaxChars": 428,
+      "placeholders": [
+        "{count}",
+        "{allowed}"
+      ],
+      "risk": "setup",
+      "siblings": [
+        "entities.issues.summary.blocking_allowed.one",
+        "entities.issues.summary.blocking_allowed.other"
+      ],
+      "softMaxChars": 250,
+      "sourceHash": "f2a1fd998a48a160086d8fa2e5914f6332e5d946e87caeb217abba365bffada3",
+      "surface": "entities",
+      "text": "{count} checks require review before automatic updates can change the entity subscription · {allowed} previously allowed. The dashboard and current subscription continue working."
     },
     "entities.issues.summary.blocking_allowed.one": {
       "context": "entities.js.loadIssues: visible Entities page copy.",
@@ -18358,6 +18680,40 @@
       "sourceHash": "05a5b6f12c6303c5122d17dc97804b4228a70a7a6555cd25d60b1cc1eb81b2da",
       "surface": "entities",
       "text": "No entity-discovery compatibility notes detected by the last scan."
+    },
+    "entities.issues.summary.notes.few": {
+      "context": "entities.js.loadIssues: visible Entities page copy. Use this entry only for the few plural category.",
+      "frozen": [],
+      "hardMaxChars": 190,
+      "placeholders": [
+        "{count}"
+      ],
+      "risk": "ordinary",
+      "siblings": [
+        "entities.issues.summary.notes.one",
+        "entities.issues.summary.notes.other"
+      ],
+      "softMaxChars": 111,
+      "sourceHash": "775b6fcf34eb4399555f7a7bfa0af748c17adb8f14527f1e4b04c2cffe98aba6",
+      "surface": "entities",
+      "text": "{count} compatibility notes. Entity discovery is active; no action is required."
+    },
+    "entities.issues.summary.notes.many": {
+      "context": "entities.js.loadIssues: visible Entities page copy. Use this entry only for the many plural category.",
+      "frozen": [],
+      "hardMaxChars": 190,
+      "placeholders": [
+        "{count}"
+      ],
+      "risk": "ordinary",
+      "siblings": [
+        "entities.issues.summary.notes.one",
+        "entities.issues.summary.notes.other"
+      ],
+      "softMaxChars": 111,
+      "sourceHash": "775b6fcf34eb4399555f7a7bfa0af748c17adb8f14527f1e4b04c2cffe98aba6",
+      "surface": "entities",
+      "text": "{count} compatibility notes. Entity discovery is active; no action is required."
     },
     "entities.issues.summary.notes.one": {
       "context": "entities.js.loadIssues: visible Entities page copy.",
@@ -18842,6 +19198,46 @@
       "surface": "entities",
       "text": "Showing {start}–{end} of {total}"
     },
+    "entities.scan.blocked.few": {
+      "context": "entities.js.syncButton: visible Entities page copy. Use this entry only for the few plural category.",
+      "frozen": [
+        "Home Assistant"
+      ],
+      "hardMaxChars": 483,
+      "placeholders": [
+        "{blocking}",
+        "{stream_count}"
+      ],
+      "risk": "consequential",
+      "siblings": [
+        "entities.scan.blocked.one",
+        "entities.scan.blocked.other"
+      ],
+      "softMaxChars": 272,
+      "sourceHash": "c7d400c1aba614c65e828a9c8b803646f29cf74f2475a1258f70874d6f387891",
+      "surface": "entities",
+      "text": "Scan complete: {blocking} entity-discovery safety checks need a choice. Home Assistant and the dashboard are still available; the previous live subscription was retained (entity count: {stream_count})."
+    },
+    "entities.scan.blocked.many": {
+      "context": "entities.js.syncButton: visible Entities page copy. Use this entry only for the many plural category.",
+      "frozen": [
+        "Home Assistant"
+      ],
+      "hardMaxChars": 483,
+      "placeholders": [
+        "{blocking}",
+        "{stream_count}"
+      ],
+      "risk": "consequential",
+      "siblings": [
+        "entities.scan.blocked.one",
+        "entities.scan.blocked.other"
+      ],
+      "softMaxChars": 272,
+      "sourceHash": "c7d400c1aba614c65e828a9c8b803646f29cf74f2475a1258f70874d6f387891",
+      "surface": "entities",
+      "text": "Scan complete: {blocking} entity-discovery safety checks need a choice. Home Assistant and the dashboard are still available; the previous live subscription was retained (entity count: {stream_count})."
+    },
     "entities.scan.blocked.one": {
       "context": "entities.js.syncButton: visible Entities page copy.",
       "frozen": [
@@ -19147,6 +19543,40 @@
       "surface": "entities",
       "text": "Searching…"
     },
+    "entities.search.section.current.few": {
+      "context": "entities.js.finishQuery: visible Entities page copy. Use this entry only for the few plural category.",
+      "frozen": [],
+      "hardMaxChars": 48,
+      "placeholders": [
+        "{count}"
+      ],
+      "risk": "ordinary",
+      "siblings": [
+        "entities.search.section.current.one",
+        "entities.search.section.current.other"
+      ],
+      "softMaxChars": 24,
+      "sourceHash": "d384ac45ce0f2b125e013adc71bfb7122ed67ebcea3e4ce68b9677b5589fdc14",
+      "surface": "entities",
+      "text": "Current: {count}"
+    },
+    "entities.search.section.current.many": {
+      "context": "entities.js.finishQuery: visible Entities page copy. Use this entry only for the many plural category.",
+      "frozen": [],
+      "hardMaxChars": 48,
+      "placeholders": [
+        "{count}"
+      ],
+      "risk": "ordinary",
+      "siblings": [
+        "entities.search.section.current.one",
+        "entities.search.section.current.other"
+      ],
+      "softMaxChars": 24,
+      "sourceHash": "d384ac45ce0f2b125e013adc71bfb7122ed67ebcea3e4ce68b9677b5589fdc14",
+      "surface": "entities",
+      "text": "Current: {count}"
+    },
     "entities.search.section.current.one": {
       "context": "entities.js.finishQuery: visible Entities page copy.",
       "frozen": [],
@@ -19179,6 +19609,40 @@
       "surface": "entities",
       "text": "Current: {count}"
     },
+    "entities.search.section.review.few": {
+      "context": "entities.js.finishQuery: visible Entities page copy. Use this entry only for the few plural category.",
+      "frozen": [],
+      "hardMaxChars": 51,
+      "placeholders": [
+        "{count}"
+      ],
+      "risk": "ordinary",
+      "siblings": [
+        "entities.search.section.review.one",
+        "entities.search.section.review.other"
+      ],
+      "softMaxChars": 35,
+      "sourceHash": "eac19c77161713b1492321e03c87ee4fb7c6454630bf1c9c750f4a493877e672",
+      "surface": "entities",
+      "text": "Stale or noisy: {count}"
+    },
+    "entities.search.section.review.many": {
+      "context": "entities.js.finishQuery: visible Entities page copy. Use this entry only for the many plural category.",
+      "frozen": [],
+      "hardMaxChars": 51,
+      "placeholders": [
+        "{count}"
+      ],
+      "risk": "ordinary",
+      "siblings": [
+        "entities.search.section.review.one",
+        "entities.search.section.review.other"
+      ],
+      "softMaxChars": 35,
+      "sourceHash": "eac19c77161713b1492321e03c87ee4fb7c6454630bf1c9c750f4a493877e672",
+      "surface": "entities",
+      "text": "Stale or noisy: {count}"
+    },
     "entities.search.section.review.one": {
       "context": "entities.js.finishQuery: visible Entities page copy.",
       "frozen": [],
@@ -19210,6 +19674,40 @@
       "sourceHash": "eac19c77161713b1492321e03c87ee4fb7c6454630bf1c9c750f4a493877e672",
       "surface": "entities",
       "text": "Stale or noisy: {count}"
+    },
+    "entities.search.section.suggested.few": {
+      "context": "entities.js.finishQuery: visible Entities page copy. Use this entry only for the few plural category.",
+      "frozen": [],
+      "hardMaxChars": 48,
+      "placeholders": [
+        "{count}"
+      ],
+      "risk": "ordinary",
+      "siblings": [
+        "entities.search.section.suggested.one",
+        "entities.search.section.suggested.other"
+      ],
+      "softMaxChars": 27,
+      "sourceHash": "4da5692994ee5ab2bba5a0f6577aead078a33e0e7a651f20ad010440427bca1e",
+      "surface": "entities",
+      "text": "Suggested: {count}"
+    },
+    "entities.search.section.suggested.many": {
+      "context": "entities.js.finishQuery: visible Entities page copy. Use this entry only for the many plural category.",
+      "frozen": [],
+      "hardMaxChars": 48,
+      "placeholders": [
+        "{count}"
+      ],
+      "risk": "ordinary",
+      "siblings": [
+        "entities.search.section.suggested.one",
+        "entities.search.section.suggested.other"
+      ],
+      "softMaxChars": 27,
+      "sourceHash": "4da5692994ee5ab2bba5a0f6577aead078a33e0e7a651f20ad010440427bca1e",
+      "surface": "entities",
+      "text": "Suggested: {count}"
     },
     "entities.search.section.suggested.one": {
       "context": "entities.js.finishQuery: visible Entities page copy.",
@@ -19291,6 +19789,40 @@
       "surface": "entities",
       "text": "0 selected"
     },
+    "entities.status.blocking.few": {
+      "context": "entities.js.loadStatus: live entity-learning status; unknown wire values remain exact fallbacks. Use this entry only for the few plural category.",
+      "frozen": [],
+      "hardMaxChars": 100,
+      "placeholders": [
+        "{count}"
+      ],
+      "risk": "setup",
+      "siblings": [
+        "entities.status.blocking.one",
+        "entities.status.blocking.other"
+      ],
+      "softMaxChars": 68,
+      "sourceHash": "2df4c15d7988abf1fa67cf9b39e6b2828948e33f5311e77028c60a926226c5db",
+      "surface": "entities",
+      "text": "{count} entity-discovery checks need a choice"
+    },
+    "entities.status.blocking.many": {
+      "context": "entities.js.loadStatus: live entity-learning status; unknown wire values remain exact fallbacks. Use this entry only for the many plural category.",
+      "frozen": [],
+      "hardMaxChars": 100,
+      "placeholders": [
+        "{count}"
+      ],
+      "risk": "setup",
+      "siblings": [
+        "entities.status.blocking.one",
+        "entities.status.blocking.other"
+      ],
+      "softMaxChars": 68,
+      "sourceHash": "2df4c15d7988abf1fa67cf9b39e6b2828948e33f5311e77028c60a926226c5db",
+      "surface": "entities",
+      "text": "{count} entity-discovery checks need a choice"
+    },
     "entities.status.blocking.one": {
       "context": "entities.js.loadStatus: live entity-learning status; unknown wire values remain exact fallbacks.",
       "frozen": [],
@@ -19322,6 +19854,40 @@
       "sourceHash": "2df4c15d7988abf1fa67cf9b39e6b2828948e33f5311e77028c60a926226c5db",
       "surface": "entities",
       "text": "{count} entity-discovery checks need a choice"
+    },
+    "entities.status.catalogued.few": {
+      "context": "entities.js.loadStatus: live entity-learning status; unknown wire values remain exact fallbacks. Use this entry only for the few plural category.",
+      "frozen": [],
+      "hardMaxChars": 60,
+      "placeholders": [
+        "{count}"
+      ],
+      "risk": "ordinary",
+      "siblings": [
+        "entities.status.catalogued.one",
+        "entities.status.catalogued.other"
+      ],
+      "softMaxChars": 41,
+      "sourceHash": "beb4ecc4010756bf5df4da04a2dedafeec7bea7be812c94d9919f568b74b6856",
+      "surface": "entities",
+      "text": "{count} catalogued entities"
+    },
+    "entities.status.catalogued.many": {
+      "context": "entities.js.loadStatus: live entity-learning status; unknown wire values remain exact fallbacks. Use this entry only for the many plural category.",
+      "frozen": [],
+      "hardMaxChars": 60,
+      "placeholders": [
+        "{count}"
+      ],
+      "risk": "ordinary",
+      "siblings": [
+        "entities.status.catalogued.one",
+        "entities.status.catalogued.other"
+      ],
+      "softMaxChars": 41,
+      "sourceHash": "beb4ecc4010756bf5df4da04a2dedafeec7bea7be812c94d9919f568b74b6856",
+      "surface": "entities",
+      "text": "{count} catalogued entities"
     },
     "entities.status.catalogued.one": {
       "context": "entities.js.loadStatus: live entity-learning status; unknown wire values remain exact fallbacks.",
@@ -19375,6 +19941,40 @@
       "sourceHash": "ef7d5592d195b8a7e08f7058952b3e905071ec3fcb182b607fa508481bd834b1",
       "surface": "entities",
       "text": "DB {size}"
+    },
+    "entities.status.ignored.few": {
+      "context": "entities.js.loadStatus: live entity-learning status; unknown wire values remain exact fallbacks. Use this entry only for the few plural category.",
+      "frozen": [],
+      "hardMaxChars": 64,
+      "placeholders": [
+        "{count}"
+      ],
+      "risk": "setup",
+      "siblings": [
+        "entities.status.ignored.one",
+        "entities.status.ignored.other"
+      ],
+      "softMaxChars": 44,
+      "sourceHash": "870bd8ae5103ec2ef878612baf57627816ff56cbb8b26c0b327f848213d9a81b",
+      "surface": "entities",
+      "text": "{count} safety checks ignored"
+    },
+    "entities.status.ignored.many": {
+      "context": "entities.js.loadStatus: live entity-learning status; unknown wire values remain exact fallbacks. Use this entry only for the many plural category.",
+      "frozen": [],
+      "hardMaxChars": 64,
+      "placeholders": [
+        "{count}"
+      ],
+      "risk": "setup",
+      "siblings": [
+        "entities.status.ignored.one",
+        "entities.status.ignored.other"
+      ],
+      "softMaxChars": 44,
+      "sourceHash": "870bd8ae5103ec2ef878612baf57627816ff56cbb8b26c0b327f848213d9a81b",
+      "surface": "entities",
+      "text": "{count} safety checks ignored"
     },
     "entities.status.ignored.one": {
       "context": "entities.js.loadStatus: live entity-learning status; unknown wire values remain exact fallbacks.",
@@ -19575,6 +20175,40 @@
       "surface": "entities",
       "text": "strategy dashboard: entities outside the subscription have no cards"
     },
+    "entities.status.stream.few": {
+      "context": "entities.js.loadStatus: live entity-learning status; unknown wire values remain exact fallbacks. Use this entry only for the few plural category.",
+      "frozen": [],
+      "hardMaxChars": 80,
+      "placeholders": [
+        "{count}"
+      ],
+      "risk": "setup",
+      "siblings": [
+        "entities.status.stream.one",
+        "entities.status.stream.other"
+      ],
+      "softMaxChars": 54,
+      "sourceHash": "9250b45af2f1f5d7621031270cf48938c21e3405dd745198d1393dab7f8ff74f",
+      "surface": "entities",
+      "text": "{count} entities actively subscribed"
+    },
+    "entities.status.stream.many": {
+      "context": "entities.js.loadStatus: live entity-learning status; unknown wire values remain exact fallbacks. Use this entry only for the many plural category.",
+      "frozen": [],
+      "hardMaxChars": 80,
+      "placeholders": [
+        "{count}"
+      ],
+      "risk": "setup",
+      "siblings": [
+        "entities.status.stream.one",
+        "entities.status.stream.other"
+      ],
+      "softMaxChars": 54,
+      "sourceHash": "9250b45af2f1f5d7621031270cf48938c21e3405dd745198d1393dab7f8ff74f",
+      "surface": "entities",
+      "text": "{count} entities actively subscribed"
+    },
     "entities.status.stream.one": {
       "context": "entities.js.loadStatus: live entity-learning status; unknown wire values remain exact fallbacks.",
       "frozen": [],
@@ -19606,6 +20240,40 @@
       "sourceHash": "9250b45af2f1f5d7621031270cf48938c21e3405dd745198d1393dab7f8ff74f",
       "surface": "entities",
       "text": "{count} entities actively subscribed"
+    },
+    "entities.status.suggested.few": {
+      "context": "entities.js.loadStatus: live entity-learning status; unknown wire values remain exact fallbacks. Use this entry only for the few plural category.",
+      "frozen": [],
+      "hardMaxChars": 58,
+      "placeholders": [
+        "{count}"
+      ],
+      "risk": "ordinary",
+      "siblings": [
+        "entities.status.suggested.one",
+        "entities.status.suggested.other"
+      ],
+      "softMaxChars": 39,
+      "sourceHash": "6cc58f9eab9d7af7c25bf336f59c7e59f43ad133b312e93047f81718c989d718",
+      "surface": "entities",
+      "text": "{count} suggested entities"
+    },
+    "entities.status.suggested.many": {
+      "context": "entities.js.loadStatus: live entity-learning status; unknown wire values remain exact fallbacks. Use this entry only for the many plural category.",
+      "frozen": [],
+      "hardMaxChars": 58,
+      "placeholders": [
+        "{count}"
+      ],
+      "risk": "ordinary",
+      "siblings": [
+        "entities.status.suggested.one",
+        "entities.status.suggested.other"
+      ],
+      "softMaxChars": 39,
+      "sourceHash": "6cc58f9eab9d7af7c25bf336f59c7e59f43ad133b312e93047f81718c989d718",
+      "surface": "entities",
+      "text": "{count} suggested entities"
     },
     "entities.status.suggested.one": {
       "context": "entities.js.loadStatus: live entity-learning status; unknown wire values remain exact fallbacks.",
@@ -19672,6 +20340,40 @@
       "sourceHash": "4caa06bd0e89b1695f9533cb586443232dad216ffd525dcc1a628c844b9e80a4",
       "surface": "entities",
       "text": "unfiltered"
+    },
+    "entities.status.unresolved.few": {
+      "context": "entities.js.loadStatus: live entity-learning status; unknown wire values remain exact fallbacks. Use this entry only for the few plural category.",
+      "frozen": [],
+      "hardMaxChars": 117,
+      "placeholders": [
+        "{count}"
+      ],
+      "risk": "ordinary",
+      "siblings": [
+        "entities.status.unresolved.one",
+        "entities.status.unresolved.other"
+      ],
+      "softMaxChars": 80,
+      "sourceHash": "fa1b0937dbba2a47e90b136e8fc590c885db91b38e54d326969ef92d51c32b79",
+      "surface": "entities",
+      "text": "{count} dynamic expressions not statically resolvable"
+    },
+    "entities.status.unresolved.many": {
+      "context": "entities.js.loadStatus: live entity-learning status; unknown wire values remain exact fallbacks. Use this entry only for the many plural category.",
+      "frozen": [],
+      "hardMaxChars": 117,
+      "placeholders": [
+        "{count}"
+      ],
+      "risk": "ordinary",
+      "siblings": [
+        "entities.status.unresolved.one",
+        "entities.status.unresolved.other"
+      ],
+      "softMaxChars": 80,
+      "sourceHash": "fa1b0937dbba2a47e90b136e8fc590c885db91b38e54d326969ef92d51c32b79",
+      "surface": "entities",
+      "text": "{count} dynamic expressions not statically resolvable"
     },
     "entities.status.unresolved.one": {
       "context": "entities.js.loadStatus: live entity-learning status; unknown wire values remain exact fallbacks.",
@@ -21421,6 +22123,42 @@
       "softMaxChars": 132,
       "hardMaxChars": 264
     },
+    "install.backup.preview_files.few": {
+      "text": "{package} ({count} files)",
+      "sourceHash": "007cdfe27ca4b2548adec165b46a9e8a92d243d21265a3dacabee99a8ddfda33",
+      "surface": "install",
+      "context": "Install operation result shown to the panel administrator. Use this entry only for the few plural category.",
+      "risk": "ordinary",
+      "siblings": [
+        "install.backup.preview_files.one",
+        "install.backup.preview_files.other"
+      ],
+      "placeholders": [
+        "{package}",
+        "{count}"
+      ],
+      "frozen": [],
+      "softMaxChars": 25,
+      "hardMaxChars": 45
+    },
+    "install.backup.preview_files.many": {
+      "text": "{package} ({count} files)",
+      "sourceHash": "007cdfe27ca4b2548adec165b46a9e8a92d243d21265a3dacabee99a8ddfda33",
+      "surface": "install",
+      "context": "Install operation result shown to the panel administrator. Use this entry only for the many plural category.",
+      "risk": "ordinary",
+      "siblings": [
+        "install.backup.preview_files.one",
+        "install.backup.preview_files.other"
+      ],
+      "placeholders": [
+        "{package}",
+        "{count}"
+      ],
+      "frozen": [],
+      "softMaxChars": 25,
+      "hardMaxChars": 45
+    },
     "install.backup.preview_files.one": {
       "text": "{package} ({count} file)",
       "sourceHash": "9ff7fb9b7b88fc94010ff7fd055dd1d1efd32b34a26f466917f9cfc447513a65",
@@ -21574,6 +22312,46 @@
       ],
       "softMaxChars": 31,
       "hardMaxChars": 56
+    },
+    "install.companion.urls_repaired.few": {
+      "text": "repaired {count} servers — internal URL set to the external URL; Home Assistant Companion relaunched",
+      "sourceHash": "1c1dddc8e2952fdcd5bf4e55fb24974c77d7db64cc12946a835b2975db6d6662",
+      "surface": "install",
+      "context": "Home Assistant Companion repair/restore outcome shown in the Install page. Use this entry only for the few plural category.",
+      "risk": "setup",
+      "siblings": [
+        "install.companion.urls_repaired.one",
+        "install.companion.urls_repaired.other"
+      ],
+      "placeholders": [
+        "{count}"
+      ],
+      "frozen": [
+        "URL",
+        "Home Assistant"
+      ],
+      "softMaxChars": 85,
+      "hardMaxChars": 153
+    },
+    "install.companion.urls_repaired.many": {
+      "text": "repaired {count} servers — internal URL set to the external URL; Home Assistant Companion relaunched",
+      "sourceHash": "1c1dddc8e2952fdcd5bf4e55fb24974c77d7db64cc12946a835b2975db6d6662",
+      "surface": "install",
+      "context": "Home Assistant Companion repair/restore outcome shown in the Install page. Use this entry only for the many plural category.",
+      "risk": "setup",
+      "siblings": [
+        "install.companion.urls_repaired.one",
+        "install.companion.urls_repaired.other"
+      ],
+      "placeholders": [
+        "{count}"
+      ],
+      "frozen": [
+        "URL",
+        "Home Assistant"
+      ],
+      "softMaxChars": 85,
+      "hardMaxChars": 153
     },
     "install.companion.urls_repaired.one": {
       "text": "repaired {count} server — internal URL set to the external URL; Home Assistant Companion relaunched",
@@ -22216,6 +22994,40 @@
       "frozen": [],
       "softMaxChars": 20,
       "hardMaxChars": 40
+    },
+    "install.import.changed.few": {
+      "text": "Import will change {count} settings:",
+      "sourceHash": "f64d6122a6863eeb7e92750b10ec10aa95bbd839ce976fe59ee4ec41fec7aca7",
+      "surface": "install",
+      "context": "Install operation result shown to the panel administrator. Use this entry only for the few plural category.",
+      "risk": "ordinary",
+      "siblings": [
+        "install.import.changed.one",
+        "install.import.changed.other"
+      ],
+      "placeholders": [
+        "{count}"
+      ],
+      "frozen": [],
+      "softMaxChars": 36,
+      "hardMaxChars": 65
+    },
+    "install.import.changed.many": {
+      "text": "Import will change {count} settings:",
+      "sourceHash": "f64d6122a6863eeb7e92750b10ec10aa95bbd839ce976fe59ee4ec41fec7aca7",
+      "surface": "install",
+      "context": "Install operation result shown to the panel administrator. Use this entry only for the many plural category.",
+      "risk": "ordinary",
+      "siblings": [
+        "install.import.changed.one",
+        "install.import.changed.other"
+      ],
+      "placeholders": [
+        "{count}"
+      ],
+      "frozen": [],
+      "softMaxChars": 36,
+      "hardMaxChars": 65
     },
     "install.import.changed.one": {
       "text": "Import will change {count} setting:",
@@ -24328,6 +25140,40 @@
       "softMaxChars": 104,
       "hardMaxChars": 208
     },
+    "install.restore.state_values.few": {
+      "text": "Restore completed ({count} panel-state values restored)",
+      "sourceHash": "882f5a25b20ebede1a5e18886df93e4d9568aa19ab67e4d21b8e5cc443aa6070",
+      "surface": "install",
+      "context": "Backup restore result or refusal shown in the Install page; preserve the exact safety meaning. Use this entry only for the few plural category.",
+      "risk": "consequential",
+      "siblings": [
+        "install.restore.state_values.one",
+        "install.restore.state_values.other"
+      ],
+      "placeholders": [
+        "{count}"
+      ],
+      "frozen": [],
+      "softMaxChars": 55,
+      "hardMaxChars": 99
+    },
+    "install.restore.state_values.many": {
+      "text": "Restore completed ({count} panel-state values restored)",
+      "sourceHash": "882f5a25b20ebede1a5e18886df93e4d9568aa19ab67e4d21b8e5cc443aa6070",
+      "surface": "install",
+      "context": "Backup restore result or refusal shown in the Install page; preserve the exact safety meaning. Use this entry only for the many plural category.",
+      "risk": "consequential",
+      "siblings": [
+        "install.restore.state_values.one",
+        "install.restore.state_values.other"
+      ],
+      "placeholders": [
+        "{count}"
+      ],
+      "frozen": [],
+      "softMaxChars": 55,
+      "hardMaxChars": 99
+    },
     "install.restore.state_values.one": {
       "text": "Restore completed ({count} panel-state value restored)",
       "sourceHash": "706097a0c28ba85557497af9ba9f404cf40d5f38c7e2511c977c0ff3c9e6bf53",
@@ -24491,6 +25337,46 @@
       "frozen": [],
       "softMaxChars": 20,
       "hardMaxChars": 40
+    },
+    "install.status.companion_url_missing.few": {
+      "text": "⚠ Home Assistant Companion has no internal URL for {count} servers — the dashboard can fail with “Missing 'Host' header”. Repair them on the Install tab.",
+      "sourceHash": "0e438c28f54290449d21614ea11cf55a5fee35079ca10181de7174535f670dc5",
+      "surface": "install",
+      "context": "Install status warning; semantic presentation replaces the same ordered legacy warning when available. Use this entry only for the few plural category.",
+      "risk": "setup",
+      "siblings": [
+        "install.status.companion_url_missing.one",
+        "install.status.companion_url_missing.other"
+      ],
+      "placeholders": [
+        "{count}"
+      ],
+      "frozen": [
+        "Home Assistant",
+        "URL"
+      ],
+      "softMaxChars": 153,
+      "hardMaxChars": 276
+    },
+    "install.status.companion_url_missing.many": {
+      "text": "⚠ Home Assistant Companion has no internal URL for {count} servers — the dashboard can fail with “Missing 'Host' header”. Repair them on the Install tab.",
+      "sourceHash": "0e438c28f54290449d21614ea11cf55a5fee35079ca10181de7174535f670dc5",
+      "surface": "install",
+      "context": "Install status warning; semantic presentation replaces the same ordered legacy warning when available. Use this entry only for the many plural category.",
+      "risk": "setup",
+      "siblings": [
+        "install.status.companion_url_missing.one",
+        "install.status.companion_url_missing.other"
+      ],
+      "placeholders": [
+        "{count}"
+      ],
+      "frozen": [
+        "Home Assistant",
+        "URL"
+      ],
+      "softMaxChars": 153,
+      "hardMaxChars": 276
     },
     "install.status.companion_url_missing.one": {
       "text": "⚠ Home Assistant Companion has no internal URL for {count} server — the dashboard can fail with “Missing 'Host' header”. Repair it on the Install tab.",
@@ -31356,6 +32242,40 @@
       "softMaxChars": 80,
       "hardMaxChars": 120
     },
+    "runtime.mdns.attempts.few": {
+      "text": "{attempts} recovery attempts",
+      "sourceHash": "6de553f3ae5b9afd0c2a996801834dfce7e3e828a7ff89c44966dccc22161a56",
+      "surface": "install",
+      "context": "Install status warning; semantic presentation replaces the same ordered legacy warning when available. Use this entry only for the few plural category.",
+      "risk": "setup",
+      "siblings": [
+        "runtime.mdns.attempts.one",
+        "runtime.mdns.attempts.other"
+      ],
+      "placeholders": [
+        "{attempts}"
+      ],
+      "frozen": [],
+      "softMaxChars": 28,
+      "hardMaxChars": 51
+    },
+    "runtime.mdns.attempts.many": {
+      "text": "{attempts} recovery attempts",
+      "sourceHash": "6de553f3ae5b9afd0c2a996801834dfce7e3e828a7ff89c44966dccc22161a56",
+      "surface": "install",
+      "context": "Install status warning; semantic presentation replaces the same ordered legacy warning when available. Use this entry only for the many plural category.",
+      "risk": "setup",
+      "siblings": [
+        "runtime.mdns.attempts.one",
+        "runtime.mdns.attempts.other"
+      ],
+      "placeholders": [
+        "{attempts}"
+      ],
+      "frozen": [],
+      "softMaxChars": 28,
+      "hardMaxChars": 51
+    },
     "runtime.mdns.attempts.one": {
       "text": "{attempts} recovery attempt",
       "sourceHash": "ae389f31914ab8bdb2d6e1105a60446aab9793e605e54f41742eea4de1e288ed",
@@ -31431,6 +32351,46 @@
       "frozen": [],
       "softMaxChars": 146,
       "hardMaxChars": 263
+    },
+    "runtime.mdns.unresponsive.few": {
+      "text": "⚠ Panel discovery (mDNS) is unresponsive — automatic recovery stopped after {attempts} attempts ({reason_code}). Reconnect the panel to the network or restart Panel Assistant.",
+      "sourceHash": "09a443043b7c68887964adec02d812d20ae28e65149626da789193609f60e2b2",
+      "surface": "install",
+      "context": "Install status warning; semantic presentation replaces the same ordered legacy warning when available. Use this entry only for the few plural category.",
+      "risk": "setup",
+      "siblings": [
+        "runtime.mdns.unresponsive.one",
+        "runtime.mdns.unresponsive.other"
+      ],
+      "placeholders": [
+        "{attempts}",
+        "{reason_code}"
+      ],
+      "frozen": [
+        "Panel Assistant"
+      ],
+      "softMaxChars": 169,
+      "hardMaxChars": 305
+    },
+    "runtime.mdns.unresponsive.many": {
+      "text": "⚠ Panel discovery (mDNS) is unresponsive — automatic recovery stopped after {attempts} attempts ({reason_code}). Reconnect the panel to the network or restart Panel Assistant.",
+      "sourceHash": "09a443043b7c68887964adec02d812d20ae28e65149626da789193609f60e2b2",
+      "surface": "install",
+      "context": "Install status warning; semantic presentation replaces the same ordered legacy warning when available. Use this entry only for the many plural category.",
+      "risk": "setup",
+      "siblings": [
+        "runtime.mdns.unresponsive.one",
+        "runtime.mdns.unresponsive.other"
+      ],
+      "placeholders": [
+        "{attempts}",
+        "{reason_code}"
+      ],
+      "frozen": [
+        "Panel Assistant"
+      ],
+      "softMaxChars": 169,
+      "hardMaxChars": 305
     },
     "runtime.mdns.unresponsive.one": {
       "text": "⚠ Panel discovery (mDNS) is unresponsive — automatic recovery stopped after {attempts} attempt ({reason_code}). Reconnect the panel to the network or restart Panel Assistant.",
@@ -35435,6 +36395,66 @@
       "softMaxChars": 70,
       "hardMaxChars": 90
     },
+    "settings.usb_adb_persist.help": {
+      "text": "**Optional:** off by default. On Meta Portal devices, vendor services can turn USB debugging off at startup or during background sync.\n\n**What it does:** while enabled, Panel Assistant restores Android's USB debugging setting (`adb_enabled`) at startup and when it is turned off, using the `WRITE_SECURE_SETTINGS` permission granted at install.\n\n**USB only:** network (TCP) ADB cannot be persisted across restarts by an ordinary app; only USB debugging is restored.\n\n**Turning it off:** stops restoring USB debugging and leaves its current Android state as it is.",
+      "sourceHash": "077a36d0c82f684ac8b58ccdd47c557fa36581ec1bc9f923c9ec9fcdc4edc235",
+      "surface": "settings",
+      "context": "Configure > System > Keep USB ADB on: supporting help for the usb_adb_persist opt-in setting on Meta Portal. Keep the four paragraphs and Markdown bold lead-ins.",
+      "risk": "consequential",
+      "siblings": [
+        "settings.usb_adb_persist.label",
+        "settings.usb_adb_persist.summary"
+      ],
+      "placeholders": [],
+      "frozen": [
+        "Panel Assistant",
+        "Meta Portal",
+        "Android",
+        "USB",
+        "ADB",
+        "TCP",
+        "adb_enabled",
+        "WRITE_SECURE_SETTINGS"
+      ],
+      "softMaxChars": 750,
+      "hardMaxChars": 1000
+    },
+    "settings.usb_adb_persist.label": {
+      "text": "Keep USB ADB on",
+      "sourceHash": "0948506e8e487beda82e2abc69ed890532737a1b582fdcfb95e877b482f9ac29",
+      "surface": "settings",
+      "context": "Configure > System: label for the usb_adb_persist setting, an explicit owner opt-in on Meta Portal that restores USB debugging after restart or vendor resets.",
+      "risk": "ordinary",
+      "siblings": [
+        "settings.usb_adb_persist.summary",
+        "settings.usb_adb_persist.help"
+      ],
+      "placeholders": [],
+      "frozen": [
+        "USB",
+        "ADB"
+      ],
+      "softMaxChars": 32,
+      "hardMaxChars": 32
+    },
+    "settings.usb_adb_persist.summary": {
+      "text": "Restore USB debugging after restart or vendor resets on Meta Portal.",
+      "sourceHash": "0f5883d719d5c9faa6ce27a818814ab39fc7a4b01a4243a75c8a9c0005e02e58",
+      "surface": "settings",
+      "context": "Configure > System: one-line summary shown under the usb_adb_persist setting's label. Plain text, one line.",
+      "risk": "ordinary",
+      "siblings": [
+        "settings.usb_adb_persist.label",
+        "settings.usb_adb_persist.help"
+      ],
+      "placeholders": [],
+      "frozen": [
+        "USB",
+        "Meta Portal"
+      ],
+      "softMaxChars": 90,
+      "hardMaxChars": 90
+    },
     "settings.voice_audio_source.label": {
       "text": "Audio source",
       "sourceHash": "f6479eb15e423313ae0db8583d077b47191a41c16bc97a9d85dec35f16ad5431",
@@ -38155,6 +39175,44 @@
       "softMaxChars": 24,
       "hardMaxChars": 40
     },
+    "setup.proof.milestone.entities_read_count.few": {
+      "text": "✓ Entities read ({count})",
+      "sourceHash": "cae6b70b078df3414f2bedd7117beea5f09754226b276d9f18ab3cd8ddac5270",
+      "surface": "setup",
+      "context": "Setup wizard dashboard proof or user attestation step; completion evidence. Use this entry only for the few plural category.",
+      "risk": "setup",
+      "siblings": [
+        "setup.proof.milestone.entities_read_count.one",
+        "setup.proof.milestone.entities_read_count.other"
+      ],
+      "placeholders": [
+        "{count}"
+      ],
+      "frozen": [
+        "✓"
+      ],
+      "softMaxChars": 40,
+      "hardMaxChars": 64
+    },
+    "setup.proof.milestone.entities_read_count.many": {
+      "text": "✓ Entities read ({count})",
+      "sourceHash": "cae6b70b078df3414f2bedd7117beea5f09754226b276d9f18ab3cd8ddac5270",
+      "surface": "setup",
+      "context": "Setup wizard dashboard proof or user attestation step; completion evidence. Use this entry only for the many plural category.",
+      "risk": "setup",
+      "siblings": [
+        "setup.proof.milestone.entities_read_count.one",
+        "setup.proof.milestone.entities_read_count.other"
+      ],
+      "placeholders": [
+        "{count}"
+      ],
+      "frozen": [
+        "✓"
+      ],
+      "softMaxChars": 40,
+      "hardMaxChars": 64
+    },
     "setup.proof.milestone.entities_read_count.one": {
       "text": "✓ Entities read ({count})",
       "sourceHash": "cae6b70b078df3414f2bedd7117beea5f09754226b276d9f18ab3cd8ddac5270",
@@ -38210,6 +39268,44 @@
       ],
       "softMaxChars": 150,
       "hardMaxChars": 210
+    },
+    "setup.proof.milestone.reading.few": {
+      "text": "● Reading your entities — {count} so far",
+      "sourceHash": "0011d951542a81e43c8ad7173cf89c470caa42b2bbded3b697decd6b5c6cc856",
+      "surface": "setup",
+      "context": "Setup wizard dashboard proof or user attestation step; completion evidence. Use this entry only for the few plural category.",
+      "risk": "setup",
+      "siblings": [
+        "setup.proof.milestone.reading.one",
+        "setup.proof.milestone.reading.other"
+      ],
+      "placeholders": [
+        "{count}"
+      ],
+      "frozen": [
+        "●"
+      ],
+      "softMaxChars": 62,
+      "hardMaxChars": 89
+    },
+    "setup.proof.milestone.reading.many": {
+      "text": "● Reading your entities — {count} so far",
+      "sourceHash": "0011d951542a81e43c8ad7173cf89c470caa42b2bbded3b697decd6b5c6cc856",
+      "surface": "setup",
+      "context": "Setup wizard dashboard proof or user attestation step; completion evidence. Use this entry only for the many plural category.",
+      "risk": "setup",
+      "siblings": [
+        "setup.proof.milestone.reading.one",
+        "setup.proof.milestone.reading.other"
+      ],
+      "placeholders": [
+        "{count}"
+      ],
+      "frozen": [
+        "●"
+      ],
+      "softMaxChars": 62,
+      "hardMaxChars": 89
     },
     "setup.proof.milestone.reading.one": {
       "text": "● Reading your entities — {count} so far",

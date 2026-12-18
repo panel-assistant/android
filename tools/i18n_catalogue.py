@@ -362,7 +362,7 @@ UNCHANGED_TARGET_EXCEPTIONS = {
     ("nl", "dashboard.camera.label.camera"): "Camera",
     ("nl", "dashboard.camera.label.encoder"): "Encoder",
     ("nl", "dashboard.camera.session.open"): "open",
-    ("nl", "dashboard.camera.watchers.many"): "{count} clients",
+    ("nl", "dashboard.camera.watchers.other"): "{count} clients",
     ("nl", "dashboard.camera.watchers.one"): "{count} client",
     ("nl", "dashboard.camera.watchers.streaming"): "{watching}, {count} streaming",
     ("nl", "dashboard.capability.root_su"): "Root (su)",

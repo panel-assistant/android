@@ -58,6 +58,40 @@ export function installEntityObserverLoad(options) {
     });
   }
   const fail = error => stop(error instanceof Error ? error.message : 'observer_error');
+  // The native session behind a load's handle ends when Panel Assistant's socket resets, while the page
+  // and its load stay; a load can also begin while no session exists. Such a load is bound to the next
+  // session without a Core request: begin, then capture the source this load already loaded, which must
+  // still be the one Panel Assistant serves. Until then each batch is a loss, as in any outage. The flushes
+  // that ask are the 1st, 2nd, 4th, 8th and so on, so a server that keeps refusing is asked ever less often.
+  const superseded = new WeakSet();
+  async function rebind(load) {
+    if (!active || !load?.source || !clean(load) || (load.owner && load.owner !== load.lost)) return;
+    const tries = load.tries = (load.tries ?? 0) + 1;
+    if (tries & (tries - 1)) return;
+    const lost = load.owner;
+    let ready, result;
+    // The successor's refusal or failure is not this page's fault: the load stays unbound and a later flush asks again.
+    try {
+      ready = await bounded(native.begin({request: load.request, dashboard: load.dashboard, view: load.view}));
+      if (!clean(load) || load.owner !== lost) return;
+      if (ready?.request !== load.request || typeof ready.handle !== 'string' || !ready.handle || ready.handle.length > 256 ||
+          typeof ready.nonce !== 'string' || !ready.nonce || ready.nonce.length > 256) return;
+      result = await bounded(native.capture({handle: ready.handle, source: load.source}));
+    } catch { return; }
+    if (!active || !clean(load) || load.owner !== lost) return;
+    load.ready = Object.freeze({handle: ready.handle, nonce: ready.nonce, life: ready.life});
+    if (result?.accepted !== true || result.handle !== ready.handle) {
+      // One refusal can be a receipt that expired with its session; a second running is a source Panel
+      // Assistant no longer serves.
+      if ((load.refusals = (load.refusals ?? 0) + 1) > 1) { load.owner = null; retire(load, 'rebind_source_refused'); }
+      return;
+    }
+    if (lost) superseded.add(lost);
+    load.refusals = 0;
+    load.lost = null; load.tries = 0; load.rebound = true;
+    load.owner = Object.freeze({handle: ready.handle, nonce: ready.nonce, life: ready.life,
+      dashboard: load.dashboard, view: load.view, source: load.source, audit_eligible: false, complete: false});
+  }
   async function bounded(value) {
     let timer;
     try {
@@ -405,7 +439,8 @@ export function installEntityObserverLoad(options) {
       const projection = Object.freeze({raw, utf8Bytes: encoder.encode(raw).length, owners: projections,
         audit_eligible: false, complete: false});
       onProjection(projection);
-      const qualified = batch.length === 1 && batch[0].owner && batch[0].eligible;
+      const stale = batch.some(bin => bin.owner && (superseded.has(bin.owner) || bin.owner === current?.lost));
+      const qualified = batch.length === 1 && batch[0].owner && batch[0].eligible && !stale;
       if (loadBoundary || !qualified) {
         const add = (left, right) => Math.min(Number.MAX_SAFE_INTEGER, left + right);
         // Retain one bounded raw receipt; cumulative counters also account for replaced receipts.
@@ -413,7 +448,13 @@ export function installEntityObserverLoad(options) {
           accessed: add(losses.accessed, entries.reduce((sum, [, count]) => sum + count, 0)),
           missing: add(losses.missing, missing.size),
           last: Object.freeze({reason: qualified ? 'superseded_load_reads' : 'unqualified_read_ownership', ...projection})});
-        if (current?.owner && batch.some(bin => bin.owner === current.owner)) retire(current, 'unqualified_read_ownership');
+        // A rebound load already has reads no session saw, so a batch it cannot attribute is only a loss.
+        if (!stale && current?.owner && !current.rebound && batch.some(bin => bin.owner === current.owner)) retire(current, 'unqualified_read_ownership');
+        else if (!loadBoundary && queued < 8) {
+          const load = current;
+          queued++;
+          drain = drain.then(() => rebind(load)).catch(fail).finally(() => { queued--; });
+        }
         return;
       }
       const bin = batch[0];
@@ -422,9 +463,11 @@ export function installEntityObserverLoad(options) {
       queued++;
       drain = drain.then(async () => {
         try {
+          if (load.owner !== bin.owner) return;
           if (!clean(load)) throw Error('Queued callback owner ended');
           const result = await bounded(native.callback({handle: bin.owner.handle, raw}));
-          if (!clean(load) || result?.accepted !== true) throw Error('Callback refused or late');
+          if (!clean(load)) throw Error('Callback late');
+          if (result?.accepted !== true) { load.lost = bin.owner; await rebind(load); }
         } catch (error) { fail(error); }
         finally { queued--; }
       });
@@ -454,6 +497,7 @@ export function installEntityObserverLoad(options) {
             const begin = Promise.resolve(native.begin({request: load.request, dashboard: load.dashboard, view: load.view})).then(ready => {
               if (typeof ready?.handle === 'string' && ready.handle.length > 0 && ready.handle.length <= 256) load.ready = {handle: ready.handle};
               if (!clean(load)) { retire(load, 'late_begin'); throw Error('Late begin result'); }
+              if (ready == null) return null;
               if (ready?.request !== load.request || typeof ready.handle !== 'string' || !ready.handle ||
                   ready.handle.length > 256 || typeof ready.nonce !== 'string' || !ready.nonce || ready.nonce.length > 256 ||
                   !(Number.isSafeInteger(ready.life) && ready.life >= 0 || typeof ready.life === 'string' && ready.life.length > 0 && ready.life.length <= 256) ||
@@ -475,9 +519,9 @@ export function installEntityObserverLoad(options) {
         if (active) {
           try {
             await bounded((async () => {
-              if (!clean(load) || !load.ready) throw Error('Source capture without ownership');
+              if (!clean(load)) throw Error('Source capture without ownership');
               load.raw = raw;
-              if (load.ready.readPolicy === readPolicy && typeof native.cohort === 'function') {
+              if (load.ready?.readPolicy === readPolicy && typeof native.cohort === 'function') {
                 const rawSlot = raw?.views?.[0]?.cards?.[0];
                 const device = deviceSelector(rawSlot);
                 if (device) { load.rawSlot = rawSlot; load.device = device; }
@@ -486,11 +530,14 @@ export function installEntityObserverLoad(options) {
               const identity = await codec(raw);
               if (!sourceValid(identity) || !clean(load)) throw Error('Invalid or late captured source');
               const source = Object.freeze({version: identity.version, hash: identity.hash});
-              const result = await native.capture({handle: load.ready.handle, source});
-              if (!clean(load) || result?.accepted !== true || result.handle !== load.ready.handle) throw Error('Captured source refused');
+              if (load.ready) {
+                const result = await native.capture({handle: load.ready.handle, source});
+                if (!clean(load)) throw Error('Late captured source');
+                if (result?.accepted !== true || result.handle !== load.ready.handle) load.refusals = 1;
+                else load.owner = Object.freeze({handle: load.ready.handle, nonce: load.ready.nonce, life: load.ready.life,
+                  dashboard: load.dashboard, view: load.view, source, audit_eligible: false, complete: false});
+              }
               load.source = source;
-              load.owner = Object.freeze({handle: load.ready.handle, nonce: load.ready.nonce, life: load.ready.life,
-                dashboard: load.dashboard, view: load.view, source, audit_eligible: false, complete: false});
               if (!raw || typeof raw !== 'object' || responses.has(raw)) throw Error('Ambiguous config response');
               responses.set(raw, load);
             })());

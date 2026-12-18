@@ -1,6 +1,6 @@
 schema: 2
 id: tpa10
-version: 2.1.3
+version: 2.1.4
 display_name: Tuya TPA10
 soc_class: rk3566
 soc:
@@ -31,7 +31,6 @@ requires:
     - input.button-backlight
     - input.evdev
     - led.sysfs-daemon
-    - radio.ezsp-daemon
     - screen.daemon-blpower
     - sensor.android
     - sensor.cht8305-daemon
@@ -75,7 +74,6 @@ hardware:
   microphone: true
   has_button_backlight: true
   touch_click_gain: 0.12
-  ezsp_mode: AUTO
   # KC_CTL1/KC_CTL2 are exported as sysfs GPIOs on some builds, but no wired relay load is established
   # on the base SKU (ro.tuya.rom.relayswitch is commented out), so they are intentionally omitted.
 sensors:

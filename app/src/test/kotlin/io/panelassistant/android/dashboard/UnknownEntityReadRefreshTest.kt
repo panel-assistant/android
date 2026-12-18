@@ -1,6 +1,9 @@
 package io.panelassistant.android.dashboard
 
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -104,6 +107,43 @@ class UnknownEntityReadRefreshTest {
         assertEquals(setOf("calendar.computed"), policy.replayAfter(1, adopted) { it == adopted || it == other })
         assertEquals("another target's reads were not re-keyed", setOf("calendar.elsewhere"),
             policy.replayAfter(1, other) { it == other })
+    }
+
+    @Test fun aVerifiedMetricBeforeDrainKeepsTheOneShotRendererMiss() = runTest {
+        val policy = refresh()
+        val stable = TARGET.copy(instance = "verified")
+        val buffer = EntityTelemetryAccumulator(8)
+        val missing = EntityLearningProtocol.parseAccessBatch("""{"missing":["calendar.mealie"]}""")
+        val metrics = EntityLearningProtocol.parseMetricEnvelope("""{"sensor.room":[3,120]}""").metrics
+        val votes = mutableSetOf<String>()
+        val pipeline = EntityTelemetryPipeline(
+            scope = this,
+            accumulator = buffer,
+            hasPending = { it.size() > 0 },
+            dispatcher = StandardTestDispatcher(testScheduler),
+            drain = {
+                val batch = checkNotNull(buffer.drain())
+                assertEquals(stable, batch.target)
+                assertEquals(metrics, batch.metrics)
+                assertEquals(DEBOUNCE, policy.admit(batch.missing, 0))
+                policy.started(DEBOUNCE, stable, launchesBefore = 0)
+                votes += policy.replayAfter(1, stable) { it == stable }
+            },
+        )
+        fun send(block: (EntityTelemetryAccumulator) -> EntityTelemetryAdmission) =
+            pipeline.admit({ assertEquals(0L, block(it).dropped) }, { error("closed") })
+        send { it.admit(TARGET, missing.first, missing.second, emptyMap()) }
+        buffer.rekey(TARGET, stable)
+        send { it.admit(stable, emptyMap(), emptySet(), metrics) }
+        // A producer that captured the URL before verification can arrive last.
+        send { it.admit(TARGET, mapOf("light.lamp" to 1L), emptySet(), emptyMap()) }
+        testScheduler.advanceUntilIdle()
+        assertEquals(setOf("calendar.mealie"), votes)
+        for (other in listOf(stable.copy(path = "/other"), stable.copy(generation = 6), stable.copy(instance = "other"))) {
+            buffer.admit(TARGET, missing.first, missing.second, emptyMap())
+            assertEquals(1L, buffer.admit(other, emptyMap(), emptySet(), metrics).dropped)
+            assertTrue(checkNotNull(buffer.drain()).missing.isEmpty())
+        }
     }
 
     private companion object {

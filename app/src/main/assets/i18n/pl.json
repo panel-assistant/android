@@ -1313,6 +1313,11 @@
    "sourceHash": "e2b9e9791e874c4492bfb91dd1846a5fdcae2b1cf5055b427a39fd201e2f670e",
    "state": "machine-cross-checked"
   },
+  "configure.owner_only.change_elsewhere": {
+   "text": "Zmień to ustawienie bezpośrednio na panelu lub na stronie „Konfiguracja” tego panelu w Panel Assistant.",
+   "sourceHash": "10475b5b95f86995f9ad96b41a6fc2c50f68b09a5a97ee4bfb764b3c9da24c11",
+   "state": "machine-cross-checked"
+  },
   "configure.package.auto_detect": {
    "text": "Automatyczne wykrywanie",
    "sourceHash": "89ebfb7a88ca8e6cafba752d40719e9ebdbf1d4250b0b3a275566a9b7c00b5c4",
@@ -2828,11 +2833,6 @@
    "sourceHash": "7d2a3e8e8db5f55f008dcd361b641663d406588f505f18d559eec33473ccee9b",
    "state": "machine-cross-checked"
   },
-  "dashboard.camera.watchers.many": {
-   "text": "klienci: {count}",
-   "sourceHash": "e24f8a5e7a214a3d03428892622c755fed0bf51840c925fa0bc5c244ba147a25",
-   "state": "machine-cross-checked"
-  },
   "dashboard.camera.watchers.none": {
    "text": "nikt tego nie ogląda",
    "sourceHash": "0423798ddfc186bd693d4beac49de719162a89bb78b51ce9abfd776da79944b6",
@@ -2841,6 +2841,11 @@
   "dashboard.camera.watchers.one": {
    "text": "{count} klient",
    "sourceHash": "f6ae85d9ce781a95153ffe8cbfbbfcc4c3bd347e96729f4a7eb1ac0b05c92c38",
+   "state": "machine-cross-checked"
+  },
+  "dashboard.camera.watchers.other": {
+   "text": "klienci: {count}",
+   "sourceHash": "e24f8a5e7a214a3d03428892622c755fed0bf51840c925fa0bc5c244ba147a25",
    "state": "machine-cross-checked"
   },
   "dashboard.camera.watchers.streaming": {
@@ -9851,6 +9856,21 @@
   "settings.ui_language.summary": {
    "text": "Język interfejsu użytkownika aplikacji „Panel Assistant”.",
    "sourceHash": "418c4cdcba9bff721a8d140afd395307d6ea40701b2b43b3ea53b021729d3bbf",
+   "state": "machine-cross-checked"
+  },
+  "settings.usb_adb_persist.help": {
+   "text": "**Opcjonalne:** domyślnie wyłączone. Na urządzeniach Meta Portal usługi producenta mogą wyłączyć debugowanie USB podczas uruchamiania lub synchronizacji w tle.\n\n**Działanie:** gdy ta opcja jest włączona, Panel Assistant ponownie włącza debugowanie USB w systemie Android (`adb_enabled`) przy uruchamianiu oraz za każdym razem, gdy debugowanie zostanie wyłączone. Używa do tego uprawnienia `WRITE_SECURE_SETTINGS` przyznanego podczas instalacji.\n\n**Tylko USB:** zwykła aplikacja nie może utrzymać ADB przez sieć (TCP) po ponownym uruchomieniu. Przywracane jest tylko debugowanie USB.\n\n**Wyłączenie:** debugowanie USB nie jest już przywracane, a jego obecny stan w systemie Android nie zmienia się.",
+   "sourceHash": "077a36d0c82f684ac8b58ccdd47c557fa36581ec1bc9f923c9ec9fcdc4edc235",
+   "state": "machine-cross-checked"
+  },
+  "settings.usb_adb_persist.label": {
+   "text": "Pozostaw ADB przez USB włączone",
+   "sourceHash": "0948506e8e487beda82e2abc69ed890532737a1b582fdcfb95e877b482f9ac29",
+   "state": "machine-cross-checked"
+  },
+  "settings.usb_adb_persist.summary": {
+   "text": "Przywraca debugowanie USB na Meta Portal po restarcie lub gdy producent je wyłączy.",
+   "sourceHash": "0f5883d719d5c9faa6ce27a818814ab39fc7a4b01a4243a75c8a9c0005e02e58",
    "state": "machine-cross-checked"
   },
   "settings.voice_audio_source.label": {

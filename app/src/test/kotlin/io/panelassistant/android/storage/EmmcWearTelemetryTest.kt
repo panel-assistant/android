@@ -1,0 +1,636 @@
+package io.panelassistant.android.storage
+
+import io.panelassistant.android.testsupport.TestSources
+import io.panelassistant.android.testsupport.scratchDirectory
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class EmmcWearTelemetryTest {
+
+    @Test fun preEolInfoAcceptsBoth0xPrefixedAndBareHexAcrossKernels() {
+        // Linux 4.4 (Sonoff Android 8.1) emits bare hex; Linux 4.19/6.1 (TPA10, WF1589T) emits 0x-prefixed.
+        assertEquals(1, parsePreEolInfo("01"))
+        assertEquals(1, parsePreEolInfo("1"))
+        assertEquals(1, parsePreEolInfo("0x01\n"))
+        assertEquals(1, parsePreEolInfo("0X01"))
+        assertEquals(2, parsePreEolInfo("02"))
+        assertEquals(2, parsePreEolInfo("0x02"))
+        assertEquals(3, parsePreEolInfo("03\n"))
+        assertEquals(3, parsePreEolInfo("0x03"))
+
+        assertEquals("normal", preEolStateLabel(parsePreEolInfo("01")))
+        assertEquals("warning", preEolStateLabel(parsePreEolInfo("0x02")))
+        assertEquals("urgent", preEolStateLabel(parsePreEolInfo("0x03")))
+
+        for (invalid in listOf(null, "", "   ", "0", "00", "0x00", "04", "0x04", "0xff", "normal", "-1", "0x100")) {
+            assertNull("expected invalid pre_eol_info to be rejected: $invalid", parsePreEolInfo(invalid))
+        }
+    }
+
+    @Test fun lifeTimeParsingHandles0xBareHexCommaFormAndWearWarningThresholds() {
+        assertEquals(1 to 2, parseLifeTime("0x01 0x02\n"))
+        assertEquals(2 to 10, parseLifeTime("02 0a"))
+        assertEquals(8 to 0, parseLifeTime("0x08,0x00"))
+        assertEquals(0 to 11, parseLifeTime("00 0b"))
+
+        assertEquals("0-10%", wearPercentBand(1, 0))
+        assertEquals("10-20%", wearPercentBand(1, 2))
+        assertEquals("70-80%", wearPercentBand(8, 2))
+        assertEquals("90-100%", wearPercentBand(2, 10))
+        assertEquals(">100%", wearPercentBand(0, 11))
+        assertNull(wearPercentBand(0, 0))
+
+        assertFalse(isWearWarning(preEolInfo = 1, lifeTimeTypeA = 7, lifeTimeTypeB = 6))
+        assertTrue(isWearWarning(preEolInfo = 1, lifeTimeTypeA = 8, lifeTimeTypeB = 1))
+        assertTrue(isWearWarning(preEolInfo = 2, lifeTimeTypeA = 1, lifeTimeTypeB = 1))
+        assertTrue(isWearWarning(preEolInfo = 3, lifeTimeTypeA = null, lifeTimeTypeB = null))
+
+        for (invalid in listOf(null, "", "0x01", "0x01 0x02 0x03", "0x0c 0x01", "0x01 zz")) {
+            assertNull("expected invalid life_time to be rejected: $invalid", parseLifeTime(invalid))
+        }
+    }
+
+    @Test fun procMountsResolvesDmAndMmcblkDataDevicesSymlinksDirsyncAndRejectsTraversal() {
+        // Android 14 metadata-encrypted /data on dm-42 with dirsync.
+        val dmMounts = """
+            /dev/block/dm-0 / ext4 ro,seclabel,relatime 0 0
+            /dev/block/dm-42 /data ext4 rw,seclabel,nosuid,nodev,noatime,dirsync,inlinecrypt 0 0
+            tmpfs /data_mirror tmpfs rw,nosuid 0 0
+        """.trimIndent()
+        val dm = requireNotNull(parseProcMountsDataEntry(dmMounts))
+        assertEquals("dm-42", dm.blockDevice)
+        assertEquals("ext4", dm.filesystem)
+        assertTrue(dm.dirsync)
+
+        // Direct mmcblk*p* mount with nodirsync (must not falsely match dirsync).
+        val mmcMounts = "/dev/block/mmcblk1p20 /data ext4 rw,noatime,nodirsync,discard 0 0\n"
+        val mmc = requireNotNull(parseProcMountsDataEntry(mmcMounts))
+        assertEquals("mmcblk1p20", mmc.blockDevice)
+        assertEquals("ext4", mmc.filesystem)
+        assertFalse(mmc.dirsync)
+
+        // Symlinked /dev/block/platform/.../by-name/userdata -> /dev/block/mmcblk2p16.
+        val symlinkMounts = "/dev/block/platform/ff0f0000.dwmmc/by-name/userdata /data ext4 rw,noatime,dirsync 0 0\n"
+        val resolved = requireNotNull(
+            parseProcMountsDataEntry(symlinkMounts) { path ->
+                if (path == "/dev/block/platform/ff0f0000.dwmmc/by-name/userdata") "/dev/block/mmcblk2p16" else null
+            },
+        )
+        assertEquals("mmcblk2p16", resolved.blockDevice)
+        assertEquals("ext4", resolved.filesystem)
+        assertTrue(resolved.dirsync)
+
+        // Traversal attempt in /proc/mounts must yield null blockDevice.
+        val traversal = parseProcMountsDataEntry("/dev/block/../../etc/passwd /data ext4 rw,noatime 0 0\n")
+        assertNull(traversal?.blockDevice)
+    }
+
+    @Test fun collectorReadsDirectSysfsSkipsBootPseudoDevicesAndComputesDailyBurnRate() {
+        val root = scratchDirectory("emmc-direct")
+        try {
+            val block = root.resolve("sys/block")
+            val ext4 = root.resolve("sys/fs/ext4")
+            val mounts = root.resolve("proc/mounts")
+
+            // boot0/boot1/rpmb pseudo-devices sort ahead of mmcblk1 and must still be skipped.
+            block.resolve("mmcblk0boot0/device/name").writeText("BOOT0\n")
+            block.resolve("mmcblk0boot1/device/name").writeText("BOOT1\n")
+            block.resolve("mmcblk0rpmb/device/name").writeText("RPMB\n")
+            block.resolve("mmcblk1/device/name").writeText("8GTF4R\n")
+            block.resolve("mmcblk1/device/manfid").writeText("0x000015\n")
+            block.resolve("mmcblk1/device/life_time").writeText("0x02 0x03\n")
+            block.resolve("mmcblk1/device/pre_eol_info").writeText("01\n")
+            block.resolve("mmcblk1/stat").writeText("10 2 30 4 50 6 204800 8 0 9 10\n")
+
+            ext4.resolve("dm-42/lifetime_write_kbytes").writeText("4194304\n")
+            ext4.resolve("dm-42/session_write_kbytes").writeText("100000\n")
+            mounts.writeText("/dev/block/dm-42 /data ext4 rw,noatime,dirsync,inlinecrypt 0 0\n")
+
+            val helperCalls = AtomicInteger()
+            val clock = AtomicLong(1_000L)
+            val collector = EmmcWearCollector(
+                sysBlockRoot = block,
+                sysExt4Root = ext4,
+                procMounts = mounts,
+                helperReader = { helperCalls.incrementAndGet(); null },
+                nowMs = clock::get,
+            )
+
+            val first = collector.snapshot()
+            assertEquals(EmmcWearStatus.SUPPORTED, first.status)
+            assertEquals(EmmcWearSource.DIRECT, first.source)
+            assertEquals("mmcblk1", first.mmcDevice)
+            assertEquals("8GTF4R", first.name)
+            assertEquals("Samsung", first.manufacturer)
+            assertEquals(2, first.lifeTimeTypeA)
+            assertEquals(3, first.lifeTimeTypeB)
+            assertEquals("20-30%", first.wearPercentBand)
+            assertEquals(1, first.preEolInfo)
+            assertEquals("normal", first.preEolState)
+            assertEquals("dm-42", first.dataBlockDevice)
+            assertEquals("ext4", first.dataFilesystem)
+            assertEquals(true, first.dataDirsync)
+            assertEquals(4_194_304L, first.ext4LifetimeWriteKbytes)
+            assertEquals(100_000L, first.ext4SessionWriteKbytes)
+            assertEquals(204_800L, first.mmcWrittenSectors)
+            assertNull("first read has no prior baseline for daily burn rate", first.dailyWriteKbytes)
+            assertFalse(first.wearWarning)
+            assertEquals("direct read must not invoke helper", 0, helperCalls.get())
+
+            // Within the 6-hour interval, cached snapshot is returned without re-reading updated sysfs.
+            ext4.resolve("dm-42/session_write_kbytes").writeText("200000\n")
+            clock.addAndGet(60_000L)
+            assertEquals(100_000L, collector.snapshot().ext4SessionWriteKbytes)
+
+            // After 6 hours (quarter day), +100,000 KiB yields 400,000 KiB/day.
+            clock.set(1_000L + EmmcWearCollector.POLL_INTERVAL_MS)
+            val second = collector.snapshot()
+            assertEquals(200_000L, second.ext4SessionWriteKbytes)
+            assertEquals(400_000L, second.dailyWriteKbytes)
+
+            // Negative session delta (e.g. counter reset across reboot) produces null burn rate rather than negative.
+            ext4.resolve("dm-42/session_write_kbytes").writeText("5000\n")
+            clock.addAndGet(EmmcWearCollector.POLL_INTERVAL_MS)
+            val afterReset = collector.snapshot()
+            assertEquals(5_000L, afterReset.ext4SessionWriteKbytes)
+            assertNull(afterReset.dailyWriteKbytes)
+        } finally {
+            root.toFile().deleteRecursively()
+        }
+    }
+
+    @Test fun collectorDelegatesToHelperWhenDirectSysfsIsDeniedAndSkipsExt4OnF2fs() {
+        val root = scratchDirectory("emmc-helper")
+        try {
+            val emptyBlock = root.resolve("empty-block")
+            val emptyExt4 = root.resolve("empty-ext4")
+            val missingMounts = root.resolve("missing-mounts")
+            val helperCalls = AtomicInteger()
+
+            val collector = EmmcWearCollector(
+                sysBlockRoot = emptyBlock,
+                sysExt4Root = emptyExt4,
+                procMounts = missingMounts,
+                helperReader = {
+                    helperCalls.incrementAndGet()
+                    "EMMCSTAT mmc=mmcblk0 name=8GTF4R manfid=0x000015 life_time=0x08,0x02 pre_eol=0x02 " +
+                        "data_dev=mmcblk0p65 fstype=ext4 dirsync=1 ext4_life_kb=999000 ext4_sess_kb=12345 mmc_wr_sec=654321"
+                },
+                nowMs = { 10_000L },
+            )
+
+            val snap = collector.snapshot()
+            assertEquals(1, helperCalls.get())
+            assertEquals(EmmcWearStatus.SUPPORTED, snap.status)
+            assertEquals(EmmcWearSource.HELPER, snap.source)
+            assertEquals("mmcblk0", snap.mmcDevice)
+            assertEquals("8GTF4R", snap.name)
+            assertEquals("Samsung", snap.manufacturer)
+            assertEquals("70-80%", snap.wearPercentBand)
+            assertEquals(2, snap.preEolInfo)
+            assertEquals("warning", snap.preEolState)
+            assertEquals("mmcblk0p65", snap.dataBlockDevice)
+            assertEquals("ext4", snap.dataFilesystem)
+            assertEquals(true, snap.dataDirsync)
+            assertEquals(999_000L, snap.ext4LifetimeWriteKbytes)
+            assertEquals(12_345L, snap.ext4SessionWriteKbytes)
+            assertEquals(654_321L, snap.mmcWrittenSectors)
+            assertTrue(snap.wearWarning)
+
+            // f2fs skips /sys/fs/ext4 even when files happen to exist there, preserving JEDEC + sector writes.
+            val f2fsBlock = root.resolve("f2fs/block")
+            val f2fsExt4 = root.resolve("f2fs/ext4")
+            val f2fsMounts = root.resolve("f2fs/mounts")
+            f2fsBlock.resolve("mmcblk0/device/name").writeText("8GTF4R\n")
+            f2fsBlock.resolve("mmcblk0/device/life_time").writeText("0x01 0x01\n")
+            f2fsBlock.resolve("mmcblk0/device/pre_eol_info").writeText("0x01\n")
+            f2fsBlock.resolve("mmcblk0/stat").writeText("1 2 3 4 5 6 77777 8 0 9 10\n")
+            f2fsExt4.resolve("mmcblk0p20/lifetime_write_kbytes").writeText("999999\n")
+            f2fsMounts.writeText("/dev/block/mmcblk0p20 /data f2fs rw,noatime,discard 0 0\n")
+
+            val f2fsSnap = EmmcWearCollector(
+                sysBlockRoot = f2fsBlock,
+                sysExt4Root = f2fsExt4,
+                procMounts = f2fsMounts,
+                helperReader = { null },
+                nowMs = { 20_000L },
+            ).snapshot()
+            assertEquals(EmmcWearStatus.SUPPORTED, f2fsSnap.status)
+            assertEquals("f2fs", f2fsSnap.dataFilesystem)
+            assertNull("f2fs must not read /sys/fs/ext4 counters", f2fsSnap.ext4LifetimeWriteKbytes)
+            assertEquals(77_777L, f2fsSnap.mmcWrittenSectors)
+        } finally {
+            root.toFile().deleteRecursively()
+        }
+    }
+
+    @Test fun rootlessEnforcingPanelDegradesCleanlyToStatFsOnlyAndCachesUnsupportedProbe() {
+        val root = scratchDirectory("emmc-unsupported")
+        try {
+            val helperCalls = AtomicInteger()
+            val clock = AtomicLong(1_000L)
+            val collector = EmmcWearCollector(
+                sysBlockRoot = root.resolve("denied-block"),
+                sysExt4Root = root.resolve("denied-ext4"),
+                procMounts = root.resolve("denied-mounts"),
+                helperReader = { helperCalls.incrementAndGet(); null },
+                nowMs = clock::get,
+            )
+
+            val first = collector.snapshot()
+            assertEquals(EmmcWearStatus.UNSUPPORTED, first.status)
+            assertEquals(EmmcWearSource.NONE, first.source)
+            assertFalse(first.wearWarning)
+            assertEquals(1, helperCalls.get())
+
+            // Within the 6-hour poll interval, denied probe stays cached without retrying helper/sysfs.
+            clock.addAndGet(EmmcWearCollector.POLL_INTERVAL_MS - 1L)
+            val cached = collector.snapshot()
+            assertEquals(EmmcWearStatus.UNSUPPORTED, cached.status)
+            assertEquals("must not retry denied helper/sysfs probes inside poll interval", 1, helperCalls.get())
+
+            // PanelStorageUsage preserves StatFs headroom alongside the unsupported eMMC status.
+            val paths = StorageUsagePaths(
+                apk = emptyList(),
+                compiledCode = null,
+                database = root.resolve("db/ha-paneld.db"),
+                data = root,
+                cache = root.resolve("cache"),
+                files = root.resolve("files"),
+                noBackup = root.resolve("no_backup"),
+            )
+            val usageJson = measurePanelStorage(
+                paths = paths,
+                measuredAtMs = 42L,
+                availableBytes = 3_900_000_000L,
+                totalBytes = 6_700_000_000L,
+                nowMs = { 0L },
+                emmc = first,
+            ).json()
+            assertEquals(3_900_000_000L, usageJson.getLong("available_bytes"))
+            assertEquals(6_700_000_000L, usageJson.getLong("total_bytes"))
+            val emmcJson = usageJson.getJSONObject("emmc")
+            assertEquals("unsupported", emmcJson.getString("status"))
+            assertEquals("none", emmcJson.getString("source"))
+            assertFalse(emmcJson.getBoolean("wear_warning"))
+        } finally {
+            root.toFile().deleteRecursively()
+        }
+    }
+
+    @Test fun readableWriteCounterStillFallsBackToHelperForDeniedJedecHealth() {
+        val root = scratchDirectory("emmc-partial-direct")
+        try {
+            val block = root.resolve("sys/block")
+            val ext4 = root.resolve("sys/fs/ext4")
+            val mounts = root.resolve("proc/mounts")
+
+            // Direct sysfs exposes /data ext4 write counters and block stat sectors,
+            // while JEDEC life_time and pre_eol_info are SELinux-denied (missing here).
+            block.resolve("mmcblk0/device/name").writeText("8GTF4R\n")
+            block.resolve("mmcblk0/stat").writeText("1 2 3 4 5 6 204800 8 0 9 10\n")
+            ext4.resolve("dm-42/lifetime_write_kbytes").writeText("4194304\n")
+            ext4.resolve("dm-42/session_write_kbytes").writeText("100000\n")
+            mounts.writeText("/dev/block/dm-42 /data ext4 rw,noatime,dirsync,inlinecrypt 0 0\n")
+
+            val helperCalls = AtomicInteger()
+            val helperReply = AtomicReference<String?>(null)
+            val clock = AtomicLong(1_000L)
+            val collector = EmmcWearCollector(
+                sysBlockRoot = block,
+                sysExt4Root = ext4,
+                procMounts = mounts,
+                helperReader = {
+                    helperCalls.incrementAndGet()
+                    helperReply.get()
+                },
+                nowMs = clock::get,
+            )
+
+            // Transient helper absence keeps the readable partial direct fields rather than discarding them.
+            val partial = collector.snapshot()
+            assertEquals("must attempt helper when direct JEDEC files are missing", 1, helperCalls.get())
+            assertEquals(EmmcWearStatus.SUPPORTED, partial.status)
+            assertEquals(EmmcWearSource.DIRECT, partial.source)
+            assertNull(partial.preEolInfo)
+            assertNull(partial.lifeTimeTypeA)
+            assertEquals(4_194_304L, partial.ext4LifetimeWriteKbytes)
+            assertEquals(100_000L, partial.ext4SessionWriteKbytes)
+            assertEquals(204_800L, partial.mmcWrittenSectors)
+
+            // Once the helper answers with JEDEC health, the next poll merges helper JEDEC with direct write counters.
+            helperReply.set(
+                "EMMCSTAT mmc=mmcblk0 name=8GTF4R manfid=0x000015 life_time=0x08,0x02 pre_eol=0x02 " +
+                    "data_dev=? fstype=? dirsync=? ext4_life_kb=? ext4_sess_kb=? mmc_wr_sec=?",
+            )
+            clock.addAndGet(EmmcWearCollector.POLL_INTERVAL_MS)
+            val merged = collector.snapshot()
+            assertEquals(2, helperCalls.get())
+            assertEquals(EmmcWearStatus.SUPPORTED, merged.status)
+            assertEquals(EmmcWearSource.HELPER, merged.source)
+            assertEquals(8, merged.lifeTimeTypeA)
+            assertEquals(2, merged.lifeTimeTypeB)
+            assertEquals("70-80%", merged.wearPercentBand)
+            assertEquals(2, merged.preEolInfo)
+            assertEquals("warning", merged.preEolState)
+            assertTrue(merged.wearWarning)
+            assertEquals("Samsung", merged.manufacturer)
+            assertEquals("dm-42", merged.dataBlockDevice)
+            assertEquals("ext4", merged.dataFilesystem)
+            assertEquals(true, merged.dataDirsync)
+            assertEquals(4_194_304L, merged.ext4LifetimeWriteKbytes)
+            assertEquals(100_000L, merged.ext4SessionWriteKbytes)
+            assertEquals(204_800L, merged.mmcWrittenSectors)
+        } finally {
+            root.toFile().deleteRecursively()
+        }
+    }
+
+    @Test fun transientHelperTimeoutDoesNotPermanentlySuppressLifetimeHealth() {
+        val root = scratchDirectory("emmc-helper-recovery")
+        try {
+            val helperCalls = AtomicInteger()
+            val helperReply = AtomicReference<String?>(
+                "EMMCSTAT mmc=mmcblk0 name=8GTF4R manfid=0x000015 life_time=0x02,0x03 pre_eol=0x01 " +
+                    "data_dev=dm-7 fstype=ext4 dirsync=1 ext4_life_kb=2000000 ext4_sess_kb=100000 mmc_wr_sec=50000",
+            )
+            val clock = AtomicLong(1_000L)
+            val collector = EmmcWearCollector(
+                sysBlockRoot = root.resolve("denied-block"),
+                sysExt4Root = root.resolve("denied-ext4"),
+                procMounts = root.resolve("denied-mounts"),
+                helperReader = {
+                    helperCalls.incrementAndGet()
+                    helperReply.get()
+                },
+                nowMs = clock::get,
+            )
+
+            // Sample 1: good helper sample.
+            val good = collector.snapshot()
+            assertEquals(EmmcWearStatus.SUPPORTED, good.status)
+            assertEquals(EmmcWearSource.HELPER, good.source)
+            assertEquals(1, good.preEolInfo)
+            assertEquals(100_000L, good.ext4SessionWriteKbytes)
+
+            // Sample 2: transient helper timeout after the poll interval.
+            helperReply.set(null)
+            clock.addAndGet(EmmcWearCollector.POLL_INTERVAL_MS)
+            val timedOut = collector.snapshot()
+            assertEquals(EmmcWearStatus.UNSUPPORTED, timedOut.status)
+            assertEquals(EmmcWearSource.NONE, timedOut.source)
+            assertEquals(2, helperCalls.get())
+
+            // Sample 3: helper recovers on the next poll; lifetime health is restored instead of permanently suppressed.
+            helperReply.set(
+                "EMMCSTAT mmc=mmcblk0 name=8GTF4R manfid=0x000015 life_time=0x03,0x03 pre_eol=0x02 " +
+                    "data_dev=dm-7 fstype=ext4 dirsync=1 ext4_life_kb=2200000 ext4_sess_kb=300000 mmc_wr_sec=75000",
+            )
+            clock.addAndGet(EmmcWearCollector.POLL_INTERVAL_MS)
+            val recovered = collector.snapshot()
+            assertEquals(3, helperCalls.get())
+            assertEquals(EmmcWearStatus.SUPPORTED, recovered.status)
+            assertEquals(EmmcWearSource.HELPER, recovered.source)
+            assertEquals(3, recovered.lifeTimeTypeA)
+            assertEquals(2, recovered.preEolInfo)
+            assertEquals("warning", recovered.preEolState)
+            assertTrue(recovered.wearWarning)
+            // +200,000 KiB over 12 hours (2 poll intervals) -> 400,000 KiB/day.
+            assertEquals(400_000L, recovered.dailyWriteKbytes)
+        } finally {
+            root.toFile().deleteRecursively()
+        }
+    }
+
+    @Test fun readableLifetimeWithDeniedSessionCounterStillFallsBackToHelperForDailyBurnRate() {
+        val root = scratchDirectory("emmc-ext4-partial-session")
+        try {
+            val block = root.resolve("sys/block")
+            val ext4 = root.resolve("sys/fs/ext4")
+            val mounts = root.resolve("proc/mounts")
+
+            // Direct sysfs exposes JEDEC health + ext4 lifetime_write_kbytes, while session_write_kbytes is denied.
+            block.resolve("mmcblk0/device/name").writeText("8GTF4R\n")
+            block.resolve("mmcblk0/device/life_time").writeText("0x02 0x03\n")
+            block.resolve("mmcblk0/device/pre_eol_info").writeText("0x01\n")
+            ext4.resolve("dm-42/lifetime_write_kbytes").writeText("4194304\n")
+            mounts.writeText("/dev/block/dm-42 /data ext4 rw,noatime,dirsync 0 0\n")
+
+            val helperCalls = AtomicInteger()
+            val helperSessionKb = AtomicLong(100_000L)
+            val clock = AtomicLong(1_000L)
+            val collector = EmmcWearCollector(
+                sysBlockRoot = block,
+                sysExt4Root = ext4,
+                procMounts = mounts,
+                helperReader = {
+                    helperCalls.incrementAndGet()
+                    "EMMCSTAT mmc=mmcblk0 name=8GTF4R manfid=0x000015 life_time=0x02,0x03 pre_eol=0x01 " +
+                        "data_dev=dm-42 fstype=ext4 dirsync=1 ext4_life_kb=4194304 ext4_sess_kb=${helperSessionKb.get()} mmc_wr_sec=?"
+                },
+                nowMs = clock::get,
+            )
+
+            val first = collector.snapshot()
+            assertEquals("must consult helper when ext4 session_write_kbytes is denied directly", 1, helperCalls.get())
+            assertEquals(EmmcWearStatus.SUPPORTED, first.status)
+            assertEquals(EmmcWearSource.HELPER, first.source)
+            assertEquals(4_194_304L, first.ext4LifetimeWriteKbytes)
+            assertEquals(100_000L, first.ext4SessionWriteKbytes)
+
+            helperSessionKb.set(200_000L)
+            clock.addAndGet(EmmcWearCollector.POLL_INTERVAL_MS)
+            val second = collector.snapshot()
+            assertEquals(2, helperCalls.get())
+            assertEquals(200_000L, second.ext4SessionWriteKbytes)
+            assertEquals(400_000L, second.dailyWriteKbytes)
+        } finally {
+            root.toFile().deleteRecursively()
+        }
+    }
+
+    @Test fun missingDeviceNameOrDeviceDirStillReadsIndependentStatSectorsForF2fsFallback() {
+        val root = scratchDirectory("emmc-no-device-name")
+        try {
+            val block = root.resolve("sys/block")
+            val ext4 = root.resolve("sys/fs/ext4")
+            val mounts = root.resolve("proc/mounts")
+
+            // Case 1: device/name is absent while JEDEC and stat are readable on f2fs.
+            block.resolve("mmcblk0/device/life_time").writeText("0x01 0x02\n")
+            block.resolve("mmcblk0/device/pre_eol_info").writeText("0x01\n")
+            block.resolve("mmcblk0/stat").writeText("1 2 3 4 5 6 77777 8 0 9 10\n")
+            mounts.writeText("/dev/block/mmcblk0p20 /data f2fs rw,noatime,discard 0 0\n")
+
+            val helperCalls = AtomicInteger()
+            val withJedec = EmmcWearCollector(
+                sysBlockRoot = block,
+                sysExt4Root = ext4,
+                procMounts = mounts,
+                helperReader = { helperCalls.incrementAndGet(); null },
+                nowMs = { 10_000L },
+            ).snapshot()
+            assertEquals(EmmcWearStatus.SUPPORTED, withJedec.status)
+            assertEquals(EmmcWearSource.DIRECT, withJedec.source)
+            assertEquals("mmcblk0", withJedec.mmcDevice)
+            assertNull(withJedec.name)
+            assertEquals(1, withJedec.preEolInfo)
+            assertEquals(77_777L, withJedec.mmcWrittenSectors)
+            assertEquals("complete f2fs JEDEC+stat read must not require device/name or helper", 0, helperCalls.get())
+
+            // Case 2: device/ directory is completely absent while stat sectors remain readable on f2fs.
+            val statOnlyBlock = root.resolve("stat-only/block")
+            statOnlyBlock.resolve("mmcblk0/stat").writeText("1 2 3 4 5 6 88888 8 0 9 10\n")
+            val statOnly = EmmcWearCollector(
+                sysBlockRoot = statOnlyBlock,
+                sysExt4Root = ext4,
+                procMounts = mounts,
+                helperReader = { null },
+                nowMs = { 20_000L },
+            ).snapshot()
+            assertEquals(EmmcWearStatus.SUPPORTED, statOnly.status)
+            assertEquals(EmmcWearSource.DIRECT, statOnly.source)
+            assertEquals("mmcblk0", statOnly.mmcDevice)
+            assertNull(statOnly.name)
+            assertNull(statOnly.preEolInfo)
+            assertEquals("f2fs", statOnly.dataFilesystem)
+            assertEquals(88_888L, statOnly.mmcWrittenSectors)
+        } finally {
+            root.toFile().deleteRecursively()
+        }
+    }
+
+    @Test fun storageUsageJsonConformsToClosedOpenApiSchemaForBothSupportedAndUnsupportedEmmc() {
+        // Source-text reason: openapi.json is the published API schema contract.
+        val openApi = JSONObject(TestSources.asset("openapi.json").readText())
+        val schemas = openApi.getJSONObject("components").getJSONObject("schemas")
+        val storageUsageSchema = schemas.getJSONObject("StorageUsage")
+
+        assertFalse(
+            "StorageUsage must remain a closed schema",
+            storageUsageSchema.getBoolean("additionalProperties"),
+        )
+        val emmcRef = storageUsageSchema.getJSONObject("properties").getJSONObject("emmc").getString("\$ref")
+        assertEquals("#/components/schemas/EmmcWear", emmcRef)
+        val emmcSchema = schemas.getJSONObject("EmmcWear")
+        assertFalse(
+            "EmmcWear must be a closed schema",
+            emmcSchema.getBoolean("additionalProperties"),
+        )
+
+        val supportedSnapshot = EmmcWearSnapshot(
+            status = EmmcWearStatus.SUPPORTED,
+            source = EmmcWearSource.HELPER,
+            mmcDevice = "mmcblk0",
+            name = "8GTF4R",
+            manfid = "0x000015",
+            manufacturer = "Samsung",
+            lifeTimeTypeA = 8,
+            lifeTimeTypeB = 2,
+            wearPercentBand = "70-80%",
+            preEolInfo = 2,
+            preEolState = "warning",
+            dataBlockDevice = "dm-42",
+            dataFilesystem = "ext4",
+            dataDirsync = true,
+            ext4LifetimeWriteKbytes = 4_194_304L,
+            ext4SessionWriteKbytes = 123_456L,
+            mmcWrittenSectors = 654_321L,
+            dailyWriteKbytes = 400_000L,
+            wearWarning = true,
+        )
+        val unsupportedSnapshot = EmmcWearSnapshot(
+            status = EmmcWearStatus.UNSUPPORTED,
+            source = EmmcWearSource.NONE,
+            dataFilesystem = "ext4",
+            dataDirsync = false,
+        )
+
+        for (emmc in listOf(supportedSnapshot, unsupportedSnapshot, null)) {
+            val payload = StorageUsageSample(
+                measuredAtMs = 1_700_000_000_000L,
+                availableBytes = 3_900_000_000L,
+                totalBytes = 6_700_000_000L,
+                categories = emptyMap(),
+                emmc = emmc,
+            ).json()
+            assertObjectMatchesSchema(payload, storageUsageSchema, schemas)
+        }
+    }
+
+    private fun assertObjectMatchesSchema(
+        obj: JSONObject,
+        schema: JSONObject,
+        schemas: JSONObject,
+    ) {
+        val properties = schema.getJSONObject("properties")
+        val declaredKeys = properties.keys().asSequence().toSet()
+        val actualKeys = obj.keys().asSequence().toSet()
+        if (!schema.optBoolean("additionalProperties", true)) {
+            val extra = actualKeys - declaredKeys
+            assertTrue("unexpected undeclared properties: $extra", extra.isEmpty())
+        }
+        val required = schema.optJSONArray("required")
+        if (required != null) {
+            for (i in 0 until required.length()) {
+                val key = required.getString(i)
+                assertTrue("missing required property: $key", obj.has(key))
+            }
+        }
+        for (key in actualKeys) {
+            val rawProp = properties.getJSONObject(key)
+            val prop = if (rawProp.has("\$ref")) {
+                val refName = rawProp.getString("\$ref").removePrefix("#/components/schemas/")
+                schemas.getJSONObject(refName)
+            } else {
+                rawProp
+            }
+            val value = obj.get(key)
+            if (value == JSONObject.NULL) {
+                assertTrue("property $key is null but schema is not nullable", prop.optBoolean("nullable", false))
+                val enumValues = prop.optJSONArray("enum")
+                if (enumValues != null) {
+                    val allowed = (0 until enumValues.length()).map { enumValues.get(it) }.toSet()
+                    assertTrue("property $key=null not in enum $allowed", JSONObject.NULL in allowed)
+                }
+                continue
+            }
+            when (val type = prop.getString("type")) {
+                "object" -> {
+                    assertTrue("property $key must be object", value is JSONObject)
+                    assertObjectMatchesSchema(value as JSONObject, prop, schemas)
+                }
+                "string" -> {
+                    assertTrue("property $key must be string", value is String)
+                    val enumValues = prop.optJSONArray("enum")
+                    if (enumValues != null) {
+                        val allowed = (0 until enumValues.length()).map { enumValues.get(it) }.toSet()
+                        assertTrue("property $key=$value not in enum $allowed", value in allowed)
+                    }
+                }
+                "integer" -> {
+                    assertTrue("property $key must be integer", value is Int || value is Long)
+                    val number = (value as Number).toLong()
+                    if (prop.has("minimum")) assertTrue("property $key=$number < minimum", number >= prop.getLong("minimum"))
+                    if (prop.has("maximum")) assertTrue("property $key=$number > maximum", number <= prop.getLong("maximum"))
+                }
+                "boolean" -> assertTrue("property $key must be boolean", value is Boolean)
+                else -> error("unsupported schema type $type for $key")
+            }
+        }
+    }
+
+    private fun Path.writeText(text: String) {
+        Files.createDirectories(parent)
+        Files.writeString(this, text)
+    }
+}

@@ -81,7 +81,7 @@ elif [[ "$TARGET" == recovery ]]; then
     (cd "$HELPER" && "$COMPILER" "${FLAGS[@]}" "${RECOVERY_SRCS[@]}" test/sysexec_stub.c \
         "$HERE/sandbox.c" "$HERE/oracles.c" "$HERE/fuzz_recovery.c" -lpthread "${LINK[@]}" -o "$BINARY")
 elif [[ "$TARGET" == ezsp ]]; then
-    (cd "$HELPER" && "$COMPILER" "${FLAGS[@]}" "$HERE/fuzz_ezsp.c" -lpthread -o "$BINARY")
+    (cd "$HELPER" && "$COMPILER" "${FLAGS[@]}" src/identity.c "$HERE/fuzz_ezsp.c" -lpthread -o "$BINARY")
 elif [[ "$TARGET" == sensors ]]; then
     (cd "$HELPER" && "$COMPILER" "${FLAGS[@]}" src/identity.c test/sysexec_stub.c "$HERE/fuzz_sensors.c" -lpthread -o "$BINARY")
 else

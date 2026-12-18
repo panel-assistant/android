@@ -373,9 +373,16 @@
     return box;
   }
 
+  // What a draw shows. A read, or a save, that changes none of it draws nothing, so the list, the pop-up menu
+  // and keyboard focus stay as the owner has them. stream_live only decides whether to read again.
+  function roomLightsShown() {
+    return JSON.stringify([cfg.autoSleepRoomLights, cfg.autoSleepRoomLightsError, !!cfg.autoSleepRoomLightsSaving],
+      function (key, value) { return key === "stream_live" ? undefined : value; });
+  }
+
   function rerenderRoomLights() {
     var box = document.getElementById("auto-sleep-lights");
-    if (box) renderRoomLights(box);
+    if (box && box.roomLightsShown !== roomLightsShown()) renderRoomLights(box);
   }
 
   function invalidateRoomLights() {
@@ -407,11 +414,11 @@
   }
 
   // A list still waiting for Panel Assistant or the light stream is read again on the page's readiness backoff
-  // (1 s, +0.5 s a time, at most 5 s); a settled list owns no timer.
+  // (1 s, +0.5 s a time, at most 5 s); a settled list owns no timer. A light Home Assistant itself reports
+  // unavailable is settled: only the app saying its stream is not live yet keeps the list waiting.
   function roomLightsSettling(data) {
-    return !!data && (data.phase === "pending" || (Array.isArray(data.lights) && data.lights.some(function (row) {
-      return row.included && row.state === "unavailable";
-    })));
+    return !!data && (data.phase === "pending" || (data.stream_live === false && Array.isArray(data.lights) &&
+      data.lights.some(function (row) { return row.included; })));
   }
 
   function scheduleRoomLightsRefresh() {
@@ -463,6 +470,7 @@
   }
 
   function renderRoomLights(box) {
+    box.roomLightsShown = roomLightsShown();
     box.textContent = "";
     var data = cfg.autoSleepRoomLights;
     box.appendChild(cfg.el("strong", { text: cfg.i18nText("configure.auto_sleep.lights_heading", "Counted lights") }));

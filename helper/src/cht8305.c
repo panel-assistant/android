@@ -2,6 +2,7 @@
 #include "util.h"
 
 #include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <linux/input.h>
@@ -165,7 +166,11 @@ struct hwmon_reading {
 // humidity pair is a candidate, and more than one full pair is ambiguous ⇒ fail. temp1_input/humidity1_input
 // are milli-units and the protocol is centi-units, so centi = round(milli / 10) (round-half-away-from-zero).
 static long milli_to_centi(long milli) {
-    return milli >= 0 ? (milli + 5) / 10 : -((-milli + 5) / 10);
+    long q = milli / 10;
+    long r = milli % 10;
+    if (r >= 5) return q + 1;
+    if (r <= -5) return q - 1;
+    return q;
 }
 
 static int resolve_hwmon_climate(const struct hwmon_reading *readings, size_t count,
@@ -192,10 +197,13 @@ static int read_hwmon_milli(const char *dir, const char *leaf, long *out) {
     if (snprintf(path, sizeof path, "%s/%s", dir, leaf) >= (int)sizeof path) return 0;
     char buf[32];
     first_line(path, buf, sizeof buf);
-    if (buf[0] == '\0') return 0;
+    const char *p = buf;
+    if (*p == '-') p++;
+    if (*p < '0' || *p > '9') return 0;
+    errno = 0;
     char *end = NULL;
     long value = strtol(buf, &end, 10);
-    if (end == buf || *end != '\0') return 0;
+    if (errno == ERANGE || end == buf || *end != '\0') return 0;
     *out = value;
     return 1;
 }

@@ -209,6 +209,29 @@ class AndroidWebViewUpdateIoTest {
                 val failed = fixture.io.observe()
                 assertNull(failed.installerPackage)
                 assertNull("A failed installer lookup is unknown", failed.playManaged)
+
+                // A named package is read in place of the active provider; its own version stands for the engine.
+                val google = "com.google.android.webview"
+                fixture.pm.installerFailure = false
+                fixture.pm.installer = "com.android.vending"
+                val absent = AndroidWebViewUpdateIo.observe(fixture.context, pkg = google)
+                assertNull("A package that is not installed has no installed facts", absent.providerPackage)
+                assertNull(absent.versionCode)
+                assertEquals(emptySet<String>(), absent.signers)
+                assertNull(absent.playManaged)
+                assertEquals(AppInstaller.WEBVIEW_PKG, absent.boundPackage)
+                assertEquals(sdk, absent.sdk)
+                fixture.pm.othersUnreadable = true
+                assertTrue("An unreadable package is not an absent one", runCatching { AndroidWebViewUpdateIo.observe(fixture.context, pkg = google) }.isFailure)
+                fixture.pm.othersUnreadable = false
+                fixture.pm.others[google] = packageInfo(source, sdk >= 28, 77L).apply { packageName = google; versionName = "126.0.6478.122" }
+                val present = AndroidWebViewUpdateIo.observe(fixture.context, pkg = google)
+                assertEquals(google, present.providerPackage)
+                assertEquals(77L, present.versionCode)
+                assertEquals("126.0.6478.122", present.engineVersion)
+                assertEquals(setOf(certificateHash), present.signers)
+                assertEquals(true, present.playManaged)
+                assertEquals(AppInstaller.WEBVIEW_PKG, present.boundPackage)
             }
         } finally {
             factory.set(null, previous)
@@ -602,6 +625,41 @@ class AndroidWebViewUpdateIoTest {
                 assertEquals(2, providerLookups)
                 assertEquals("pm install -S ${dualAbiBytes.size} -r 2>&1", suCommands.last())
 
+                // 4c. A provider the profile lists beside the active one installs through the production package
+                //     lookup: a first install is submitted without `-d`, and once installed its own version bounds it.
+                val google = "com.google.android.webview"
+                val smt1019Policy = BundledProfileFixtures.profile("smt1019").webViewPolicy
+                fixture.pm.archive = packageInfo(nonAospSource, modern = false, code = 720406301L).apply {
+                    packageName = google
+                    versionName = "138.0.7204.63"
+                    applicationInfo!!.minSdkVersion = 26
+                }
+                val listedCommands = mutableListOf<String>()
+                suspend fun installListed(name: String, policy: WebViewPolicy = smt1019Policy) = AppInstaller.installLocalApkAdmitted(
+                    context = fixture.context, apk = File(fixture.root, name).apply { writeBytes(dualAbiBytes) },
+                    component = "apk", reviewedUpload = true,
+                    webViewPolicy = { policy }, observeWebView = ::liveObservation,
+                    currentWebViewPackage = AndroidWebViewUpdateIo::currentWebViewPackage,
+                    hasSu = { true }, hasDaemon = { false }, canConfirm = { false },
+                    runSuInstall = { command, _ -> listedCommands += command; "Success" },
+                )
+                assertTrue(runBlocking { installListed("unlisted-google.apk", nspanelPolicy) } is InstallOutcome.Rejected)
+                assertTrue(listedCommands.isEmpty())
+                fixture.pm.othersUnreadable = true
+                assertTrue(runBlocking { installListed("unreadable-google.apk") } is InstallOutcome.Rejected)
+                assertTrue("An unreadable listed provider is never treated as a first install", listedCommands.isEmpty())
+                fixture.pm.othersUnreadable = false
+                assertEquals(InstallOutcome.Succeeded, runBlocking { installListed("listed-google.apk") })
+                assertEquals(listOf("pm install -S ${dualAbiBytes.size} -r 2>&1"), listedCommands)
+                fixture.pm.others[google] = packageInfo(nonAospSource, modern = false, code = 720406301L).apply {
+                    packageName = google
+                    versionName = "138.0.7204.63"
+                }
+                assertTrue(runBlocking { installListed("listed-google-again.apk") } is InstallOutcome.Rejected)
+                assertEquals(1, listedCommands.size)
+                fixture.pm.others.clear()
+                fixture.pm.archive = prevArchive
+
                 // 5. Ordinary third-party APK (no native libs, different package/signer) is preserved WITH `-d`
                 //    and triggers zero full WebView observations across staging and commit.
                 val observeBeforeOrdinary = observationCalls
@@ -639,6 +697,7 @@ class AndroidWebViewUpdateIoTest {
         val pm = unsafe.allocateInstance(ScriptedPackages::class.java) as ScriptedPackages
         pm.archiveFlags = mutableListOf()
         pm.installedFlags = mutableListOf()
+        pm.others = mutableMapOf()
         val context = object : ContextWrapper(null) {
             override fun getFilesDir(): File = root
             override fun getPackageManager(): PackageManager = pm
@@ -651,6 +710,8 @@ class AndroidWebViewUpdateIoTest {
 
     private class ScriptedPackages : MockPackageManager() {
         var installed: PackageInfo? = null
+        lateinit var others: MutableMap<String, PackageInfo>
+        var othersUnreadable = false
         var archive: PackageInfo? = null
         var installer: String? = null
         var installerFailure = false
@@ -671,8 +732,11 @@ class AndroidWebViewUpdateIoTest {
         lateinit var installedFlags: MutableList<Int>
         lateinit var archiveFlags: MutableList<Int>
         override fun getPackageInfo(packageName: String, flags: Int): PackageInfo {
-            check(packageName == AppInstaller.WEBVIEW_PKG)
             installedFlags += flags
+            if (packageName != AppInstaller.WEBVIEW_PKG) {
+                if (othersUnreadable) throw SecurityException("package unavailable")
+                return others[packageName] ?: throw PackageManager.NameNotFoundException(packageName)
+            }
             return installed ?: throw PackageManager.NameNotFoundException(packageName)
         }
         override fun getPackageArchiveInfo(archiveFilePath: String, flags: Int): PackageInfo? {

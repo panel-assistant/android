@@ -61,7 +61,9 @@ async function open(t, { launcher = chromium, overrides, catalogue = CATALOGUE, 
         posts.push(text.trim().startsWith('{') ? JSON.parse(text) : Object.fromEntries(new URLSearchParams(text)));
         return json({});
       }
-      return json({ settings: { gesture_overrides: JSON.stringify(overrides) }, ha_expose: {}, ha_auth: {} });
+      return json({ settings: { gesture_overrides: JSON.stringify(overrides) }, ha_expose: {}, ha_auth: {},
+        gesture_actions: ['back', 'next_view', 'previous_view', 'reload', 'dashboard:', 'wake', 'lock', 'assist',
+          'script:', 'automation:', 'area:lights_on', 'event'] });
     }
     if (path === '/api/v1/config/gestures') {
       const now = typeof catalogue === 'function' ? await catalogue() : catalogue;
@@ -107,7 +109,7 @@ browserTest('an override is its own Configure row with the This panel pill, the 
   // The menu is grouped in the All panels card's order, after Off (left to the dashboard) and Nothing
   // (caught and ignored).
   assert.deepEqual(await row.locator('select optgroup').evaluateAll((groups) => groups.map((g) => g.label)),
-    ['Navigation', 'Dashboards', 'Screen', 'Panel', 'Cameras', 'Assist', 'Scripts', 'Automations', "This panel's area", 'Home Assistant', 'Media']);
+    ['Navigation', 'Dashboards', 'Screen', 'Panel', 'Assist', 'Scripts', 'Automations', "This panel's area", 'Home Assistant']);
   assert.deepEqual(await row.locator('select > option').allTextContents(), ['Off', 'Nothing']);
 
   // Changing the menu writes the whole map; a long target name is shown in full under the label.
@@ -295,6 +297,23 @@ async function savedOverride(page) {
 }
 
 for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
+  browserTest(`Only performed gestures can be chosen or copied from All panels in ${engine}`, async (t) => {
+    const { page, posts } = await open(t, { launcher, overrides: { two_up: 'play_pause' },
+      catalogue: { ...CATALOGUE, fleet: { ...DEFAULTS, two_left: 'camera:camera.front' } } });
+    await card(page).locator('.cfg-more').waitFor();
+    const menu = card(page).locator('#cfg-gesture_overrides-two_up select');
+    assert.equal(await menu.inputValue(), 'play_pause');
+    assert.equal(await menu.locator('option:checked').isDisabled(), true);
+    assert.deepEqual(await menu.locator('option:enabled').evaluateAll((items) => items.map(o => o.value)),
+      ['none', 'ignore', 'back', 'next_view', 'previous_view', 'reload', 'dashboard:lovelace', 'wake', 'lock', 'assist',
+        'script:script.goodnight', 'script:script.bedtime', 'automation:automation.morning', 'area:lights_on', 'event']);
+    assert.deepEqual(posts, []);
+    const save = savedOverride(page);
+    await addGesture(page, 'two_left');
+    await save;
+    assert.deepEqual(lastWritten(posts), { two_up: 'play_pause', two_left: 'reload' });
+  });
+
   for (const fails of [false, true]) {
     browserTest(`Fleet changes before a ${fails ? '503' : '200'} in ${engine}`, async (t) => {
       let loaded = CATALOGUE;

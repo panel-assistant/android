@@ -114,21 +114,30 @@ static void setup(void) {
     text(SYSFS_READ_CLASS_ROOT "/gpio/export", "not-exported\n");
     sysexec_stub_reset();
 }
-static void command(const char *line, char out[128]) {
+static void command_sized(const char *line, char *out, size_t cap) {
     int pair[2]; CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0, "Sysfs read dispatch socket opens");
     conn_ctx ctx = { .fd = pair[0] }; char input[256]; snprintf(input, sizeof input, "%s", line);
     dispatch(&ctx, input); shutdown(pair[0], SHUT_WR);
     size_t used = 0;
-    while (used + 1 < 128) {
-        ssize_t n = read(pair[1], out + used, 127 - used);
+    while (used + 1 < cap) {
+        ssize_t n = read(pair[1], out + used, cap - 1 - used);
         if (n <= 0) break;
         used += (size_t)n;
     }
     out[used] = 0; close(pair[0]); close(pair[1]);
 }
+static void command(const char *line, char out[128]) { command_sized(line, out, 128); }
 static void expect(const char *request, const char *response, const char *assertion) {
     char out[128]; command(request, out); CHECK(!strcmp(out, response), assertion);
     CHECK(strlen(out) <= 64, "Sysfs read frames stay inside the exact wire bound");
+}
+static void expect_emmc(const char *request, const char *response, const char *assertion) {
+    char out[512]; command_sized(request, out, sizeof out);
+    if (strcmp(out, response) != 0) {
+        printf("EMMCSTAT MISMATCH: expected '%s' got '%s'\n", response, out);
+    }
+    CHECK(!strcmp(out, response), assertion);
+    CHECK(strlen(out) < 384, "EMMCSTAT frames stay inside the exact wire bound");
 }
 static void gpio(void) {
     directory(SYSFS_READ_CLASS_ROOT "/gpio/gpio147");
@@ -274,8 +283,98 @@ static void gpio_values_and_preparation(void) {
         sysexec_stub_count_argv_calls() == 0, "Sysfs read uses only fixed read and writable checks without command or mutation");
 }
 
+static void emmcstat_contract(void) {
+    setup();
+    expect_emmc("EMMCSTAT extra", "ERR\n", "EMMCSTAT rejects unexpected arguments");
+    expect_emmc("EMMCSTAT 0", "ERR\n", "EMMCSTAT rejects numeric arguments");
+    expect_emmc("EMMCSTAT",
+        "EMMCSTAT mmc=? name=? manfid=? life_time=? pre_eol=? data_dev=? fstype=? dirsync=? ext4_life_kb=? ext4_sess_kb=? mmc_wr_sec=?\n",
+        "EMMCSTAT reports all unknown when sysfs and mounts are absent");
+
+    // Populate boot0/boot1/rpmb pseudo-devices ahead of mmcblk1 ("mmcblk0boot0" < "mmcblk1")
+    // and Android 14 dm-42 ext4 mount.
+    directory(SYSFS_READ_BLOCK_ROOT);
+    directory(SYSFS_READ_BLOCK_ROOT "/mmcblk0boot0");
+    directory(SYSFS_READ_BLOCK_ROOT "/mmcblk0boot0/device");
+    text(SYSFS_READ_BLOCK_ROOT "/mmcblk0boot0/device/name", "FAKEBOOT\n");
+    directory(SYSFS_READ_BLOCK_ROOT "/mmcblk0rpmb");
+    directory(SYSFS_READ_BLOCK_ROOT "/mmcblk0rpmb/device");
+    text(SYSFS_READ_BLOCK_ROOT "/mmcblk0rpmb/device/name", "FAKERPMB\n");
+    directory(SYSFS_READ_BLOCK_ROOT "/mmcblk1");
+    directory(SYSFS_READ_BLOCK_ROOT "/mmcblk1/device");
+    text(SYSFS_READ_BLOCK_ROOT "/mmcblk1/device/name", "CJNB4R\n");
+    text(SYSFS_READ_BLOCK_ROOT "/mmcblk1/device/manfid", "0x000015\n");
+    text(SYSFS_READ_BLOCK_ROOT "/mmcblk1/device/life_time", "0x01 0x02\n");
+    text(SYSFS_READ_BLOCK_ROOT "/mmcblk1/device/pre_eol_info", "0x01\n");
+    text(SYSFS_READ_BLOCK_ROOT "/mmcblk1/stat", " 100 20 300 40 50 60 987654 80 0 90 100\n");
+
+    directory(SYSFS_READ_EXT4_ROOT);
+    directory(SYSFS_READ_EXT4_ROOT "/dm-42");
+    text(SYSFS_READ_EXT4_ROOT "/dm-42/lifetime_write_kbytes", "12345678\n");
+    text(SYSFS_READ_EXT4_ROOT "/dm-42/session_write_kbytes", "23456\n");
+    text(SYSFS_READ_PROC_MOUNTS,
+        "/dev/block/dm-0 / ext4 ro,relatime 0 0\n"
+        "/dev/block/dm-42 /data ext4 rw,seclabel,nosuid,nodev,noatime,dirsync,inlinecrypt 0 0\n");
+
+    expect_emmc("EMMCSTAT",
+        "EMMCSTAT mmc=mmcblk1 name=CJNB4R manfid=0x000015 life_time=0x01,0x02 pre_eol=0x01 data_dev=dm-42 fstype=ext4 dirsync=1 ext4_life_kb=12345678 ext4_sess_kb=23456 mmc_wr_sec=987654\n",
+        "EMMCSTAT reads mmcblk1 (skipping boot0/rpmb) and resolves dm-42 ext4 with dirsync");
+
+    // Kernel 4.4 bare hex pre_eol_info + symlinked by-name/userdata -> mmcblk1p20 + nodirsync.
+    text(SYSFS_READ_BLOCK_ROOT "/mmcblk1/device/life_time", "02 03\n");
+    text(SYSFS_READ_BLOCK_ROOT "/mmcblk1/device/pre_eol_info", "02\n");
+    directory(SYSFS_READ_DEV_BLOCK_ROOT);
+    directory(SYSFS_READ_DEV_BLOCK_ROOT "/by-name");
+    text(SYSFS_READ_DEV_BLOCK_ROOT "/mmcblk1p20", "");
+    CHECK(symlink("../mmcblk1p20", SYSFS_READ_DEV_BLOCK_ROOT "/by-name/userdata") == 0, "userdata symlink fixture links");
+    directory(SYSFS_READ_EXT4_ROOT "/mmcblk1p20");
+    text(SYSFS_READ_EXT4_ROOT "/mmcblk1p20/lifetime_write_kbytes", "55555\n");
+    text(SYSFS_READ_EXT4_ROOT "/mmcblk1p20/session_write_kbytes", "1111\n");
+    text(SYSFS_READ_PROC_MOUNTS,
+        "/dev/block/by-name/userdata /data ext4 rw,noatime,nodirsync,discard 0 0\n");
+
+    expect_emmc("EMMCSTAT",
+        "EMMCSTAT mmc=mmcblk1 name=CJNB4R manfid=0x000015 life_time=02,03 pre_eol=02 data_dev=mmcblk1p20 fstype=ext4 dirsync=0 ext4_life_kb=55555 ext4_sess_kb=1111 mmc_wr_sec=987654\n",
+        "EMMCSTAT supports bare hex, symlinked by-name userdata, and exact dirsync option match");
+
+    // f2fs skips /sys/fs/ext4 while preserving JEDEC and block stat sector writes.
+    text(SYSFS_READ_PROC_MOUNTS,
+        "/dev/block/mmcblk1p20 /data f2fs rw,noatime,discard 0 0\n");
+    expect_emmc("EMMCSTAT",
+        "EMMCSTAT mmc=mmcblk1 name=CJNB4R manfid=0x000015 life_time=02,03 pre_eol=02 data_dev=mmcblk1p20 fstype=f2fs dirsync=0 ext4_life_kb=? ext4_sess_kb=? mmc_wr_sec=987654\n",
+        "EMMCSTAT skips ext4 counters on f2fs while keeping JEDEC and sector write count");
+
+    // Path traversal in /proc/mounts (even targeting a valid block basename) is rejected without resolving ..
+    text(SYSFS_READ_DEV_BLOCK_ROOT "/dm-42", "");
+    text(SYSFS_READ_PROC_MOUNTS,
+        "/dev/block/by-name/../dm-42 /data ext4 rw,noatime 0 0\n");
+    expect_emmc("EMMCSTAT",
+        "EMMCSTAT mmc=mmcblk1 name=CJNB4R manfid=0x000015 life_time=02,03 pre_eol=02 data_dev=? fstype=ext4 dirsync=0 ext4_life_kb=? ext4_sess_kb=? mmc_wr_sec=987654\n",
+        "EMMCSTAT rejects path traversal in /proc/mounts");
+
+    // Missing device/name (or even missing device/ dir) must still report independent stat sectors (e.g. f2fs write-volume fallback).
+    CHECK(unlink(SYSFS_READ_BLOCK_ROOT "/mmcblk1/device/name") == 0, "remove device/name fixture");
+    text(SYSFS_READ_PROC_MOUNTS,
+        "/dev/block/mmcblk1p20 /data f2fs rw,noatime,discard 0 0\n");
+    expect_emmc("EMMCSTAT",
+        "EMMCSTAT mmc=mmcblk1 name=? manfid=0x000015 life_time=02,03 pre_eol=02 data_dev=mmcblk1p20 fstype=f2fs dirsync=0 ext4_life_kb=? ext4_sess_kb=? mmc_wr_sec=987654\n",
+        "EMMCSTAT keeps JEDEC and stat sectors when device/name is absent");
+
+    CHECK(unlink(SYSFS_READ_BLOCK_ROOT "/mmcblk1/device/manfid") == 0, "remove device/manfid fixture");
+    CHECK(unlink(SYSFS_READ_BLOCK_ROOT "/mmcblk1/device/life_time") == 0, "remove device/life_time fixture");
+    CHECK(unlink(SYSFS_READ_BLOCK_ROOT "/mmcblk1/device/pre_eol_info") == 0, "remove device/pre_eol_info fixture");
+    CHECK(rmdir(SYSFS_READ_BLOCK_ROOT "/mmcblk1/device") == 0, "remove device dir fixture");
+    expect_emmc("EMMCSTAT",
+        "EMMCSTAT mmc=mmcblk1 name=? manfid=? life_time=? pre_eol=? data_dev=mmcblk1p20 fstype=f2fs dirsync=0 ext4_life_kb=? ext4_sess_kb=? mmc_wr_sec=987654\n",
+        "EMMCSTAT keeps stat sectors even when device/ directory is absent");
+
+    CHECK(!write_opens && sysexec_stub_count_run("") == 0 && sysexec_stub_count_argv_calls() == 0,
+        "EMMCSTAT performs zero write opens and zero command executions");
+}
+
 int main(void) {
     admission(); relay_topology(); relay_scan_bound(); relay_values(); gpio_values_and_preparation();
+    emmcstat_contract();
     clean();
     if (failures) return 1;
     puts("SYSFS READ BOUNDARY OK"); return 0;

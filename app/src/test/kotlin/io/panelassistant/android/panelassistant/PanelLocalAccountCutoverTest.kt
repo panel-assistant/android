@@ -446,6 +446,51 @@ class PanelLocalAccountCutoverTest {
             }
         }
 
+    // Core 2026.8.3 answers 400 `invalid_grant` to a refresh for a grant it does not hold, whichever way
+    // it went: the token revoked or expired, its user deleted or deactivated, an older store restored.
+    @Test fun `a managed grant Home Assistant no longer holds is refused once and never sent again`() {
+        // The panel was online with an expired token, or came back holding one that still looks valid
+        // and is told to refresh by the first socket Home Assistant turns away.
+        for (wasOffline in listOf(false, true)) withCutover { configured, _, config, oldRoute, reopened ->
+            val cutover = PanelLocalAccountCutover(config, configured.trust) {}
+            assertTrue(cutover.accept(oldRoute, INSTANCE, PANEL_USER, CANDIDATE, CLIENT) { true })
+            if (!wasOffline) assertTrue(config.setHaRefreshedTokenIfOwned(config.haAuthSnapshot(), "expired-managed-access", 1))
+            Endpoint(tlsFiles).use { peer ->
+                assertTrue(HaConnectionRoutes.learn(config, HaConnectionRoutes.current(config),
+                    HaConnectionAdvertisement(INSTANCE, PANEL_USER, listOf(peer.url))))
+                val restored = reopened()
+                val provider = DashboardHaApiSessionProvider(restored, tls = configured.trust)
+                val sent = configured.tokenArguments.size
+                configured.tokenStatus = HttpStatusCode.BadRequest
+                try {
+                    val refused = provider.resolve(force = wasOffline)
+                    assertEquals(null, refused.accessToken)
+                    assertTrue("the owner is told the sign-in was refused, not that Home Assistant is unreachable",
+                        refused.rejected)
+                    assertTrue(HaCredentialManager.signInRejected(restored))
+                    // Every connection asks again on its own schedule, and while Home Assistant is down.
+                    repeat(3) { assertTrue(provider.resolve(force = it % 2 == 0).rejected) }
+                    configured.instance = "d".repeat(32)
+                    assertTrue(provider.resolve(force = true).rejected)
+                    configured.instance = INSTANCE
+                    assertEquals("the refused token is sent once", sent + 1, configured.tokenArguments.size)
+                    assertTrue("and is not carried to another address", peer.tokenArguments.isEmpty())
+
+                    // Signing in again is a new credential, and it is put to Home Assistant.
+                    configured.tokenStatus = HttpStatusCode.OK
+                    assertTrue(restored.applyBatch { restored.setHaRefreshToken("signed-in-again") })
+                    val again = reopened()
+                    assertFalse(HaCredentialManager.signInRejected(again))
+                    assertEquals(CANDIDATE_ACCESS,
+                        DashboardHaApiSessionProvider(again, tls = configured.trust).resolve(force = true).accessToken)
+                    assertEquals("refresh_token" to "signed-in-again", configured.tokenArguments.last().first())
+                } finally {
+                    HaCredentialManager.forgetRefusal()
+                }
+            }
+        }
+    }
+
     private fun withCutover(
         origin: (Endpoint) -> String = Endpoint::url,
         block: suspend (Endpoint, JdbcStatePersistence, Config, HaConnectionRoute, () -> Config) -> Unit,

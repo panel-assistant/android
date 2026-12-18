@@ -10,6 +10,8 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <inttypes.h>
+#include <limits.h>
 #include <linux/input.h>
 #include <poll.h>
 #include <pthread.h>
@@ -42,6 +44,7 @@
 #include "guard_maintenance.h"
 #include "led.h"
 #include "perf.h"
+#include "screen.h"
 #include "sysexec_stub.h"
 #include "util.h"
 #include "version.h"
@@ -103,6 +106,8 @@ static int govread_enabled, govread_open_error, govread_open_count[2], govread_f
 static char govread_fixtures[2][128];
 static int govread_steps[8];
 static size_t govread_step_count, govread_step_index;
+static int led_fixture_enabled, led_anim_open_count, led_btn_open_count;
+static char led_anim_fixture[128], led_btn_fixture[128];
 ssize_t __real_read(int fd, void *buf, size_t count);
 
 // Script only the fd returned for a fixed governor node; transport and other readers stay real.
@@ -236,7 +241,13 @@ int __wrap_open(const char *path, int flags, ...) {
         return -1;
     }
     const char *selected = path;
-    if (govread_enabled &&
+    if (led_fixture_enabled && strcmp(path, "/sys/class/leds/avs-pwm-led/avsux_animation") == 0) {
+        led_anim_open_count++;
+        selected = led_anim_fixture;
+    } else if (led_fixture_enabled && strcmp(path, "/sys/class/leds/button-backlight/brightness") == 0) {
+        led_btn_open_count++;
+        selected = led_btn_fixture;
+    } else if (govread_enabled &&
         (strcmp(path, "/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor") == 0 ||
          strcmp(path, "/sys/devices/system/cpu/cpu0/cpufreq/scaling_available_governors") == 0)) {
         int index = strstr(path, "scaling_available_governors") != NULL;
@@ -353,6 +364,7 @@ int __wrap_ioctl(int fd, unsigned long req, ...) {
 static void dispatch_reply_as(enum helper_caller caller, const char *line, char *out, size_t outsz) {
     int sv[2];
     socketpair(AF_UNIX, SOCK_STREAM, 0, sv);
+    shutdown(sv[1], SHUT_WR);
     char tmp[MAX_LINE + 1];
     snprintf(tmp, sizeof tmp, "%s", line);
     conn_ctx ctx = { .fd = sv[0], .subscribed = 0, .caller = caller };
@@ -470,26 +482,6 @@ static void test_validators(void) {
     CHECK(!valid_gov("PERF;reboot"), "valid_gov rejects uppercase + ';'\n");
     CHECK(!valid_gov(""), "valid_gov rejects empty\n");
 
-    // valid_hex_dataset: even-length hex, max 508 chars (254 bytes), hex digits only.
-    CHECK(valid_hex_dataset("0e080000000000010000"), "valid_hex_dataset accepts even hex\n");
-    CHECK(valid_hex_dataset("aAbBcCdDeEfF0123456789"), "valid_hex_dataset accepts mixed case\n");
-    CHECK(!valid_hex_dataset(""), "valid_hex_dataset rejects empty\n");
-    CHECK(!valid_hex_dataset("abc"), "valid_hex_dataset rejects odd length\n");
-    CHECK(!valid_hex_dataset("gg"), "valid_hex_dataset rejects non-hex char\n");
-    CHECK(!valid_hex_dataset("0e 0f"), "valid_hex_dataset rejects whitespace\n");
-    // 510-char string (255 bytes) exceeds the 508-char limit
-    { char big[511]; memset(big, '0', 510); big[510] = '\0';
-      CHECK(!valid_hex_dataset(big), "valid_hex_dataset rejects >508 chars\n"); }
-
-    // valid_gbl_path: absolute, no '..', no single-quote, ends in ".gbl".
-    CHECK(valid_gbl_path("/data/local/tmp/efr32.gbl"), "valid_gbl_path accepts a normal path\n");
-    CHECK(valid_gbl_path("/data/user/0/io.panelassistant.android/cache/efr32.gbl"), "valid_gbl_path accepts app cache path\n");
-    CHECK(!valid_gbl_path(""), "valid_gbl_path rejects empty\n");
-    CHECK(!valid_gbl_path("relative/path.gbl"), "valid_gbl_path rejects non-absolute\n");
-    CHECK(!valid_gbl_path("/data/../etc/passwd.gbl"), "valid_gbl_path rejects traversal\n");
-    CHECK(!valid_gbl_path("/data/local/tmp/efr32.bin"), "valid_gbl_path rejects wrong extension\n");
-    CHECK(!valid_gbl_path("/data/local/tmp/it'squoted.gbl"), "valid_gbl_path rejects single-quote\n");
-
     // valid_apk_path: an .apk under the app's own data dir, in either the legacy (/data/data) or
     // multi-user (/data/user/0) form.
     CHECK(valid_apk_path("/data/data/io.panelassistant.android/cache/update.apk"),
@@ -509,7 +501,6 @@ static void test_validators(void) {
           "valid_apk_path rejects a non-apk extension\n");
     CHECK(!valid_apk_path("/data/data/io.panelassistant.android/cache/it'squoted.apk"),
           "valid_apk_path rejects single-quote\n");
-    CHECK(!valid_gbl_path("/data/local/tmp/"), "valid_gbl_path rejects path ending in slash\n");
 }
 
 static void test_clamp(void) {
@@ -535,12 +526,12 @@ static void test_stat_jiffies(void) {
     // malformed: no parens -> -1.
     CHECK(stat_jiffies("garbage with no parens", NULL, 0) == -1, "stat_jiffies rejects no-paren\n");
 
-    long process_jiffies = -1, rss_pages = -1;
+    uint64_t process_jiffies = 0, rss_pages = 0;
     const char *full = "8 (resident proc) S 1 2 3 4 5 6 7 8 9 10 100 200 0 0 20 0 1 0 999 123456 777\n";
     CHECK(stat_process_metrics(full, comm, sizeof comm, &process_jiffies, &rss_pages) == 0,
           "stat_process_metrics accepts a complete process stat\n");
-    CHECK(process_jiffies == 300, "stat_process_metrics sums CPU jiffies (got %ld)\n", process_jiffies);
-    CHECK(rss_pages == 777, "stat_process_metrics extracts RSS pages (got %ld)\n", rss_pages);
+    CHECK(process_jiffies == 300, "stat_process_metrics sums CPU jiffies (got %" PRIu64 ")\n", process_jiffies);
+    CHECK(rss_pages == 777, "stat_process_metrics extracts RSS pages (got %" PRIu64 ")\n", rss_pages);
     CHECK(strcmp(comm, "resident proc") == 0, "stat_process_metrics extracts comm (got '%s')\n", comm);
     CHECK(stat_process_metrics(s, comm, sizeof comm, &process_jiffies, &rss_pages) == -1,
           "stat_process_metrics rejects a stat line truncated before RSS\n");
@@ -632,10 +623,10 @@ static void test_perfdump_bridge_protocol(void) {
 
 static void test_dispatch_exact_match(void) {
     char out[64];
-    CHECK(strcmp(helper_identity(), "HELPER version=1.21.0 proto=1.21") == 0,
+    CHECK(strcmp(helper_identity(), "HELPER version=1.22.0 proto=1.22") == 0,
           "helper identity is stable (got '%s')\n", helper_identity());
     dispatch_reply("VERSION", out, sizeof out);
-    CHECK(strcmp(out, "HELPER version=1.21.0 proto=1.21\n") == 0,
+    CHECK(strcmp(out, "HELPER version=1.22.0 proto=1.22\n") == 0,
           "VERSION -> machine-readable identity (got '%s')\n", out);
     dispatch_reply("VERSION extra", out, sizeof out);
     CHECK(strcmp(out, "ERR\n") == 0, "VERSION rejects arguments (got '%s')\n", out);
@@ -2854,6 +2845,7 @@ static void test_grant_accessibility(void) {
 
 #include "unit_pa_commands.c"
 #include "unit_grant.c"
+#include "unit_hardening.c"
 
 
 int main(int argc, char **argv) {
@@ -2914,6 +2906,12 @@ int main(int argc, char **argv) {
     test_grant_keeps_owner_permissions();
     test_grant_unlisted_permission_on_old_android();
     test_grant_keeps_owner_app_ops();
+    test_critical_pkg_hardening();
+    test_display_and_fontscale_bounds();
+    test_wire_numeric_hardening();
+    test_parse_u64_u32();
+    test_screen_and_blset_bounds();
+    test_part4_overflow_and_bounds();
 
     if (failures) { printf("UNIT FAILED: %d assertion(s)\n", failures); return 1; }
     printf("UNIT OK\n");

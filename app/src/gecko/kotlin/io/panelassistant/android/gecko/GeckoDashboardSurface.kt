@@ -100,6 +100,9 @@ internal class GeckoDashboardSurface(
 
     override fun supports(feature: String) = GeckoDashboardEngine.features.supports(feature)
 
+    /** GeckoView offers no per-document draw callback; the next frame of the view is the nearest. */
+    override fun whenDrawable(done: () -> Unit) { view.post(done) }
+
     override fun exposeMicrophoneState(state: PageMicrophoneState) {
         microphone = state
         changed = true

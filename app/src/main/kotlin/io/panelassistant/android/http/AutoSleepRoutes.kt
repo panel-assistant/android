@@ -193,7 +193,7 @@ internal interface AutoSleepHttpApi {
      * The room lights that count, why none do, their live state and, when Panel Assistant can list them, every light
      * the owner may choose. Never fails: an older Panel Assistant is a phase the page explains.
      */
-    suspend fun lightSourcesJson(): String = roomLightsJson(null, null, emptyMap(), null)
+    suspend fun lightSourcesJson(): String = roomLightsJson(null, null, emptyMap(), false, null)
 
     /** Replaces the owner's chosen lights; an empty list returns to the lights in the panel's Area. */
     fun setLightSources(entityIds: List<String>): HaPresenceSourceUpdate = HaPresenceSourceUpdate.UNAVAILABLE
@@ -227,12 +227,15 @@ internal data class RoomLightPickerRow(val entityId: String, val name: String, v
 
 /**
  * The Auto-sleep page's lights: [selection] null when no room-light owner runs, [chosen] the owner's chosen ids,
- * [live] each demanded light's state now, [candidates] null when Panel Assistant could not list lights.
+ * [live] each demanded light's state now from a stream that is [streamLive], [candidates] null when Panel
+ * Assistant could not list lights. The reply's `stream_live` is false while a counted light's state is still to
+ * arrive (the stream is not live, or it does not carry a light counted a moment ago); the page reads again only then.
  */
 internal fun roomLightsJson(
     selection: io.panelassistant.android.sensors.HaRoomLightSelection?,
     chosen: List<String>?,
     live: Map<String, String>,
+    streamLive: Boolean,
     candidates: List<RoomLightPickerRow>?,
 ): String {
     val phase = selection?.phase ?: io.panelassistant.android.sensors.HaRoomLightsPhase.OFF
@@ -244,6 +247,7 @@ internal fun roomLightsJson(
         .put("phase", phase.name.lowercase())
         .put("mode", result?.mode ?: if (chosen.isNullOrEmpty()) "area" else "chosen")
         .put("area_name", result?.areaName ?: "")
+        .put("stream_live", streamLive && live.keys.containsAll(counted))
         .put("lights", JSONArray().apply {
             selection?.listed.orEmpty().forEach { light ->
                 put(JSONObject().put("entity_id", light.entityId).put("name", light.name)

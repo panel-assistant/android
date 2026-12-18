@@ -31,6 +31,8 @@ internal class EntityTelemetryAccumulator(private val maxIds: Int) {
     init { require(maxIds > 0) }
 
     private var target: EntityTelemetryTarget? = null
+    /** The last in-place re-key: a batch bound to its old key can still arrive after it. */
+    private var rekeyed: Pair<EntityTelemetryTarget, EntityTelemetryTarget>? = null
     private val ids = linkedSetOf<String>()
     private val accessed = linkedMapOf<String, Long>()
     private val missing = linkedSetOf<String>()
@@ -44,11 +46,13 @@ internal class EntityTelemetryAccumulator(private val maxIds: Int) {
         newMetrics: Map<String, Pair<Long, Long>>,
     ): EntityTelemetryAdmission {
         var dropped = 0L
-        if (target != null && target != admittedTarget) {
+        // A producer may have bound its batch to the origin key before the same HA was re-keyed in place.
+        val incoming = rekeyed?.takeIf { (from, _) -> from == admittedTarget }?.second ?: admittedTarget
+        if (target != null && target != incoming) {
             dropped += ids.size
             clear()
         }
-        target = admittedTarget
+        target = incoming
         val coalesced = if (ids.isNotEmpty() &&
             (newAccessed.isNotEmpty() || newMissing.isNotEmpty() || newMetrics.isNotEmpty())) 1L else 0L
 
@@ -93,7 +97,9 @@ internal class EntityTelemetryAccumulator(private val maxIds: Int) {
 
     /** The same HA was re-keyed in place: reads queued under [from] are kept under [to], not dropped. */
     @Synchronized fun rekey(from: EntityTelemetryTarget, to: EntityTelemetryTarget) {
-        if (target == from && to.isInPlaceRekeyOf(from)) target = to
+        if (!to.isInPlaceRekeyOf(from)) return
+        rekeyed = from to to
+        if (target == from) target = to
     }
 
     @Synchronized fun discard(): Int = ids.size.also { clear() }

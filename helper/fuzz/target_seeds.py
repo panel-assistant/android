@@ -146,9 +146,10 @@ elif target == "sensors":
     meas_ok = struct.pack("<3i10I", 120, 0, 95, *([0] * 10))[:32]
     meas_neg = struct.pack("<3i10I", -2147483648, 2147483647, -1, *([0xFFFFFFFF] * 10))[:32]
     seeds = [
-        # Mode 0: STKI2C (ready, not ready, error+reprobe, extra arg)
-        b"\x00\x01\x02\x00\x80\x01\x23\x00\x00\x45\x67\x06\x80\xFF\xFF",
-        b"\x00\x02\x01\x00\x80\x00\x01extra",
+        # Mode 0: STKI2C (valid PDT_ID 0x5F -> ready/not-ready/reprobe, non-STK PDT_ID 0x42, extra arg)
+        b"\x00\x01\x02\x00\x5f\x00\x00\x00\x80\x01\x23\x00\x00\x45\x67\x06\x80\xFF\xFF",
+        b"\x00\x02\x01\x00\x51\x00\x00\x00\x80\x00\x01extra",
+        b"\x00\x01\x01\x00\x42\x00\x00\x00\x00\x00\x00",
         b"\x00\x07\x02\x07\x00\x00\x00",
         # Mode 1: VI530X (cold start + cached read, retry after error, extreme signed measurements)
         b"\x01\x00\x02" + meas_ok + meas_neg,

@@ -310,7 +310,7 @@ function cameraCard(tbl,hdr){
  function watchers(d){
   var c=n(d.clients)||0,s=n(d.stream_clients)||0;
   if(!c)return i18nText('dashboard.camera.watchers.none','nobody is watching');
-  var watching=c===1?i18nText('dashboard.camera.watchers.one','{count} client',{count:c}):i18nText('dashboard.camera.watchers.many','{count} clients',{count:c});
+  var watching=window.HaI18n.plural('dashboard.camera.watchers',c,'{count} client','{count} clients',{count:c});
   return s?i18nText('dashboard.camera.watchers.streaming','{watching}, {count} streaming',{watching:watching,count:s}):watching;
  }
  function session(d){

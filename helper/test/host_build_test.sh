@@ -6,4 +6,4 @@ trap 'rm -rf -- "$work"' EXIT
 export ANDROID_SDK_ROOT="$work/no-sdk" ANDROID_HOME="$work/no-sdk"
 cd "$(dirname "$0")/.."
 make BUILD="$work/build"
-test "$("$work/build/hapaneld-helper" --version)" = "HELPER version=1.21.0 proto=1.21"
+test "$("$work/build/hapaneld-helper" --version)" = "HELPER version=1.22.0 proto=1.22"

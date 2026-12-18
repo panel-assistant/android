@@ -45,7 +45,11 @@ object HaLink {
      */
     sealed class Refresh {
         data class Success(val tokens: TokenSet) : Refresh()
+        /** Home Assistant holds no such grant (HTTP 400): the same answer whichever address carried it. */
         object Rejected : Refresh()
+        /** This request was refused (HTTP 401 or 403), as a local-only user's is through a remote
+         *  address; another address of the same Home Assistant can still accept the grant. */
+        object Denied : Refresh()
         /** [detail] names the transport failure (certificate, DNS, timeout, HTTP 5xx) so an admission
          *  screen can point at the real fault instead of blaming the credential. It is the raw server
          *  or platform text and stays ON the panel; [evidence] is the same failure classified from the
@@ -161,11 +165,15 @@ object HaLink {
         } else Refresh.Success(TokenSet(access, seconds.toLong()))
     } catch (e: HttpError) {
         Log.i(TAG, "refresh failed: HTTP ${e.code}")
-        // Home Assistant uses 400 for invalid refresh requests, including a wrong required client id,
-        // and 403 for an inactive user. These unchanged requests cannot recover by retrying; 5xx from a
-        // restart or proxy and 404 from a wrong endpoint remain transient/configuration evidence.
-        if (e.code in intArrayOf(400, 401, 403)) {
+        // Home Assistant uses 400 for a refresh token it does not hold (revoked, expired, its user
+        // deleted or deactivated, a restored older store) and for a wrong required client id, and 403
+        // for a user it will not serve from this address. These unchanged requests cannot recover by
+        // retrying; 5xx from a restart or proxy and 404 from a wrong endpoint remain
+        // transient/configuration evidence.
+        if (e.code == 400) {
             Refresh.Rejected
+        } else if (e.code == 401 || e.code == 403) {
+            Refresh.Denied
         } else {
             Refresh.Transient(
                 "token refresh failed: HTTP ${e.code}",

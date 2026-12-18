@@ -104,12 +104,13 @@ COMMAND(SHELL, cmd_adb_recovery)
 // An exact-build client can extend a lease without reasserting adbd settings.
 COMMAND(RENEW, cmd_adb_recovery)
 
-// Native zero-flash ASHv2/EZSP Zigbee router (protocol 1.20).
-COMMAND(EZSPPROBE,  cmd_ezspprobe)
-COMMAND(EZSPSTART,  cmd_ezspstart)
-COMMAND(EZSPJOIN,   cmd_ezspjoin)
+// Native zero-flash ASHv2/EZSP Zigbee router status and stop (protocol 1.20/1.21;
+// EZSPPROBE/EZSPSTART/EZSPJOIN are not dispatched in 1.1.0 while the native router is inactive).
 COMMAND(EZSPSTOP,   cmd_ezspstop)
 COMMAND(EZSPSTATUS, cmd_ezspstatus)
 
 // Bounded read-only Sensortek STK3a5x/STK3x3x proximity I2C_RDWR read on /dev/i2c-2 (protocol 1.21).
 COMMAND(STKI2C,     cmd_stki2c)
+
+// Bounded read-only eMMC JEDEC health and /data ext4 write-counter telemetry (protocol 1.22).
+COMMAND(EMMCSTAT,   cmd_emmcstat)

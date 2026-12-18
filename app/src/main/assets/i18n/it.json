@@ -1498,6 +1498,11 @@
       "state": "machine-cross-checked",
       "text": "auto ({value})"
     },
+    "configure.owner_only.change_elsewhere": {
+      "text": "Modifica l’impostazione sul pannello stesso o nella pagina «Configura» di questo pannello in Panel Assistant.",
+      "sourceHash": "10475b5b95f86995f9ad96b41a6fc2c50f68b09a5a97ee4bfb764b3c9da24c11",
+      "state": "machine-cross-checked"
+    },
     "configure.package.auto_detect": {
       "sourceHash": "89ebfb7a88ca8e6cafba752d40719e9ebdbf1d4250b0b3a275566a9b7c00b5c4",
       "state": "machine-cross-checked",
@@ -3188,11 +3193,6 @@
       "state": "machine-cross-checked",
       "text": "Flusso fotocamera"
     },
-    "dashboard.camera.watchers.many": {
-      "sourceHash": "e24f8a5e7a214a3d03428892622c755fed0bf51840c925fa0bc5c244ba147a25",
-      "state": "machine-cross-checked",
-      "text": "{count} client"
-    },
     "dashboard.camera.watchers.none": {
       "sourceHash": "0423798ddfc186bd693d4beac49de719162a89bb78b51ce9abfd776da79944b6",
       "state": "machine-cross-checked",
@@ -3200,6 +3200,11 @@
     },
     "dashboard.camera.watchers.one": {
       "sourceHash": "f6ae85d9ce781a95153ffe8cbfbbfcc4c3bd347e96729f4a7eb1ac0b05c92c38",
+      "state": "machine-cross-checked",
+      "text": "{count} client"
+    },
+    "dashboard.camera.watchers.other": {
+      "sourceHash": "e24f8a5e7a214a3d03428892622c755fed0bf51840c925fa0bc5c244ba147a25",
       "state": "machine-cross-checked",
       "text": "{count} client"
     },
@@ -11081,6 +11086,21 @@
     "settings.ui_language.summary": {
       "text": "Lingua dell'interfaccia di Panel Assistant.",
       "sourceHash": "418c4cdcba9bff721a8d140afd395307d6ea40701b2b43b3ea53b021729d3bbf",
+      "state": "machine-cross-checked"
+    },
+    "settings.usb_adb_persist.help": {
+      "text": "**Facoltativo:** disattivato per impostazione predefinita. Sui dispositivi Meta Portal, i servizi del produttore possono disattivare il debug USB all’avvio o durante la sincronizzazione in background.\n\n**Come funziona:** finché l’opzione è attiva, Panel Assistant riattiva il debug USB di Android (`adb_enabled`) all’avvio e ogni volta che viene disattivato, usando l’autorizzazione `WRITE_SECURE_SETTINGS` concessa durante l’installazione.\n\n**Solo USB:** una normale app non può mantenere attivo ADB via rete (TCP) dopo il riavvio. Viene riattivato solo il debug USB.\n\n**Disattivazione dell’opzione:** il debug USB non viene più riattivato e conserva lo stato corrente in Android.",
+      "sourceHash": "077a36d0c82f684ac8b58ccdd47c557fa36581ec1bc9f923c9ec9fcdc4edc235",
+      "state": "machine-cross-checked"
+    },
+    "settings.usb_adb_persist.label": {
+      "text": "Mantieni attivo ADB via USB",
+      "sourceHash": "0948506e8e487beda82e2abc69ed890532737a1b582fdcfb95e877b482f9ac29",
+      "state": "machine-cross-checked"
+    },
+    "settings.usb_adb_persist.summary": {
+      "text": "Riattiva il debug USB se Meta Portal si riavvia o il produttore lo disattiva.",
+      "sourceHash": "0f5883d719d5c9faa6ce27a818814ab39fc7a4b01a4243a75c8a9c0005e02e58",
       "state": "machine-cross-checked"
     },
     "settings.voice_audio_source.label": {

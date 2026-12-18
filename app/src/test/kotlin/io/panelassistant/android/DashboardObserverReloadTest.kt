@@ -147,12 +147,16 @@ class DashboardObserverReloadTest {
         mountedDashboardOnSuccessorGrant("/lovelace", initiallyGranted = false)
     }
 
-    @Test fun mountedVerifiedAutoDashboardReloadsOnNativeReconnectAndRevokesOldHandle() = runTest {
+    @Test fun mountedServerManagedDashboardKeepsItsPageWhenTheGrantReturnsAfterASessionReset() = runTest {
         mountedDashboardOnSuccessorGrant("", initiallyGranted = true, serverManaged = true)
     }
 
     @Test fun mountedLocalDashboardRestoresItsLearnerOnGrantLossAndRecapturesOnReconnect() = runTest {
         mountedDashboardOnSuccessorGrant("/lovelace", initiallyGranted = true)
+    }
+
+    @Test fun mountedLocalDashboardKeepsItsPageWhenLossAndReturnReachTheRendererTogether() = runTest {
+        mountedDashboardOnSuccessorGrant("/lovelace", initiallyGranted = true, coalesced = true)
     }
 
     @Test fun mountedDashboardWithLearningOffDoesNotReloadForAFilterGrant() = runTest {
@@ -241,9 +245,12 @@ class DashboardObserverReloadTest {
         initiallyGranted: Boolean,
         serverManaged: Boolean = false,
         learningEnabled: Boolean = true,
+        coalesced: Boolean = false,
     ) {
         val initial = NativeSocket(initiallyGranted, ORIGINAL_SOURCE)
-        val successor = NativeSocket(granted = true, source = FRESH_SOURCE)
+        // A kept page loaded nothing new, so Panel Assistant still serves the source it captured.
+        val kept = initiallyGranted && (serverManaged || coalesced)
+        val successor = NativeSocket(granted = true, source = if (kept) ORIGINAL_SOURCE else FRESH_SOURCE)
         val sockets = ArrayDeque(listOf(initial, successor))
         val reporter = PanelAssistantFilterReporter()
         val loads = PanelAssistantFilterLoadOwner(reporter, monotonicMillis = { testScheduler.currentTime })
@@ -297,6 +304,14 @@ class DashboardObserverReloadTest {
                 // Drop only the Panel Assistant socket. The dashboard WebView, Core route and panel identity stay put.
                 initial.disconnect()
                 runCurrent()
+                if (coalesced) {
+                    // The renderer thread was busy through the reset and sees only the grant that returned.
+                    advanceTimeBy(1_100)
+                    runCurrent()
+                    SystemClock.advanceSensorTest(0)
+                    assertKeptAndRebound(f, initialDocument!!, initialHandle!!, initialRegistration, documentCount, successor)
+                    return@use
+                }
                 SystemClock.advanceSensorTest(0)
                 val localFallback = initiallyGranted && !serverManaged
                 val afterLoss = f.platform.active.single()
@@ -326,6 +341,10 @@ class DashboardObserverReloadTest {
                 assertTrue("the native grant must post to the renderer thread", f.view.calls.isEmpty())
                 SystemClock.advanceSensorTest(0)
 
+                if (initialDocument != null && initialHandle != null && serverManaged) {
+                    assertKeptAndRebound(f, initialDocument, initialHandle, initialRegistration, documentCount, successor)
+                    return@use
+                }
                 // The pacer's load-start path resumes the owner's timers and arms the handshake watchdog.
                 assertEquals(listOf("reload", "resumeTimers"), f.view.calls)
                 assertTrue(initialRegistration.removed)
@@ -369,13 +388,38 @@ class DashboardObserverReloadTest {
         }
     }
 
-    private suspend fun beginAndCapture(document: EntityObserverDocumentBridge, hash: String): String {
-        val handle = rpc(document, 1, "begin", JSONObject()
+    /** The same Home Assistant granted the filter again: the page stays and its script rebinds the load. */
+    private suspend fun TestScope.assertKeptAndRebound(
+        f: Fixture,
+        document: EntityObserverDocumentBridge,
+        lostHandle: String,
+        registration: Registration,
+        documentCount: Int,
+        successor: NativeSocket,
+    ) {
+        assertTrue("a reset whose grant returns must keep the page: ${f.view.calls}", f.view.calls.isEmpty())
+        assertSame(registration, f.platform.active.single())
+        assertEquals(documentCount, f.documents.size)
+        val stale = rpc(document, 5, "callback", callback(lostHandle, "light.retired"))
+        assertFalse(stale.getJSONObject("result").getBoolean("accepted"))
+        // As entity-observer-load.mjs does on that refusal: begin and capture again with the source it loaded.
+        val rebound = beginAndCapture(document, ORIGINAL_SOURCE, firstId = 6)
+        assertNotEquals(lostHandle, rebound)
+        val received = rpc(document, 8, "callback", callback(rebound, "light.named"))
+        assertTrue(received.getJSONObject("result").getBoolean("accepted"))
+        runCurrent()
+        assertEquals("lovelace", successor.contexts.single().getString("dashboard"))
+        val report = successor.reports.single { it.getJSONArray("read").length() > 0 }
+        assertEquals("light.named", report.getJSONArray("read").getString(0))
+    }
+
+    private suspend fun beginAndCapture(document: EntityObserverDocumentBridge, hash: String, firstId: Long = 1): String {
+        val handle = rpc(document, firstId, "begin", JSONObject()
             .put("request", "core-request")
             .put("dashboard", "lovelace")
             .put("view", "main"))
             .getJSONObject("result").getString("handle")
-        val captured = rpc(document, 2, "capture", JSONObject().put("handle", handle)
+        val captured = rpc(document, firstId + 1, "capture", JSONObject().put("handle", handle)
             .put("source", JSONObject().put("version", SOURCE_VERSION).put("hash", hash)))
         assertTrue(captured.getJSONObject("result").getBoolean("accepted"))
         return handle

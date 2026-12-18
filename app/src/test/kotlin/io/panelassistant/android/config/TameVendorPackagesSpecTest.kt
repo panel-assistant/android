@@ -31,7 +31,7 @@ class TameVendorPackagesSpecTest {
         assertEquals("com.vendor.one com.vendor.two", value.normalized)
         val protected = SettingValue.validate(
             spec,
-            "com.vendor.one com.android.systemui android com.vendor.two",
+            "com.vendor.one com.android.systemui android com.android.webview com.google.android.webview com.amazon.webview.chromium com.android.providers.settings com.vendor.two",
         ) as Validation.Ok
         assertEquals(
             "preview must exactly match the safely persisted selection",

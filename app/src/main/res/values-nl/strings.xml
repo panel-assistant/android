@@ -16,7 +16,9 @@
     <string name="dashboard_activity_label">Home Assistant-dashboard</string>
     <string name="admin_launcher_activity_label">Paneellauncher</string>
     <string name="settings">Instellingen</string>
+    <string name="webview_provider">WebView</string>
     <string name="bluetooth_permissions">Bluetooth-machtigingen</string>
+    <string name="developer_options">Ontwikkelaarsopties</string>
     <string name="back_to_dashboard">Terug naar het dashboard</string>
     <string name="review_approvals">Goedkeuringen controleren</string>
     <string name="pending_approvals">Openstaande goedkeuringen</string>

@@ -41,7 +41,11 @@ class VerbCoverageGateTest(unittest.TestCase):
         self.assertIn('verb coverage OK', result.stdout)
         self.assertIn('| `PING` |', result.stdout)
         self.assertIn('| `STKI2C` |', result.stdout)
-        self.assertIn('| `EZSPPROBE` |', result.stdout)
+        self.assertIn('| `EZSPSTATUS` |', result.stdout)
+        self.assertIn('| `EZSPSTOP` |', result.stdout)
+        self.assertNotIn('| `EZSPPROBE` |', result.stdout)
+        self.assertNotIn('| `EZSPSTART` |', result.stdout)
+        self.assertNotIn('| `EZSPJOIN` |', result.stdout)
 
     def test_uncovered_verb_fails_fuzz_unit_and_readme_checks(self):
         with tempfile.TemporaryDirectory() as tmp:

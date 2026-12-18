@@ -1,6 +1,6 @@
 schema: 2
 id: shelly-wall-display-x2i
-version: 2.8.1
+version: 2.8.2
 display_name: Shelly Wall Display X2i
 soc_class: rk3326
 logging:
@@ -30,9 +30,10 @@ metadata:
     - Recents is declared absent because the firmware ignores the Recents key from both a foreground app and Settings; only Back and Home are offered.
     - On-board relays at /sys/class/strelay are offered only when the app can read and write their nodes. The tested unit has permissive SELinux; an enforcing build may refuse access despite writable node modes.
     - Relay terminals are inert while the panel is powered over USB instead of mains.
-    - Evidence comes from one unit, exercised on factory firmware 2.5.4, again after updating it to 2.7.4, and for selected operations on 2.8.2 and 2.8.3. The measured 2.7.4 update installed a Shelly device-owner policy and left the launcher, sensors and adb posture unchanged; the vendor launcher was a protected package that could not be disabled on either tested firmware.
-    - Shelly firmware 2.8.6 and later removed the Uninstall all updates menu and unconditionally pin Stargate as persistent HOME whenever MainActivity starts; ha-paneld skips auto-launching Stargate MainActivity on firmware 2.8.6+.
+    - Evidence comes from one unit, exercised on factory firmware 2.5.4, again after updating it to 2.7.4, and for selected operations on 2.8.2, 2.8.3 and 2.8.5. The measured 2.7.4 update installed a Shelly device-owner policy and left the launcher, sensors and adb posture unchanged; the vendor launcher was a protected package that could not be disabled on tested firmware.
+    - Shelly WallDisplayV2 firmware 2.8.6 and later (X2i, X1i, U1, D1, XL) removed the Uninstall all updates menu and unconditionally pin Stargate as Device Owner persistent HOME whenever MainActivity starts; ha-paneld skips auto-launching Stargate MainActivity on firmware 2.8.6+. Gen 1 (WallDisplay) compiles a no-op DeviceAdminBridge stub and omits ShellyDeviceAdminReceiver and PreferredActivityReceiver.
     - Screen-off asks Shelly's launcher to switch the backlight off over its local RPC on port 8021, with no root; Android stays awake, and the first touch on the dark screen wakes it without reaching the dashboard, which needs the draw-over-apps grant. When the launcher does not answer, Android's own screen timeout turns the display off, which needs Panel Assistant to grant WRITE_SECURE_SETTINGS because the firmware keeps the screen on while plugged in; without either, screen-off dims.
+    - Firmware 2.8.5 exposes WebView provider switching through android.settings.WEBVIEW_SETTINGS and supports modern Chromium WebView releases above 127.
     - While Shelly's launcher runs, the app switches its automatic brightness off through the same local RPC, so the brightness Home Assistant sets is the one shown; it does so again whenever it finds the launcher running.
     - The recommended density of 216 renders the dashboard as the factory density of 240 does at a 90 % renderer zoom, the setting chosen on this unit because text was too large at 240.
     - Home Assistant's Shelly integration reaches Shelly's own launcher on port 8021, which listens only after its main screen has been created once. While Panel Assistant is Home, the app creates it once after each boot beneath a full-screen cover and returns to the dashboard; this needs the draw-over-apps grant, and without it the Shelly integration stays unavailable until Shelly's launcher is opened.

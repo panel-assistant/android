@@ -101,7 +101,7 @@ class BundledProfileParityTest {
 
     @Test fun onlyBatteryBackedProfilesDeclareARealBattery() {
         assertEquals(
-            setOf("meta-portal-go"),
+            setOf("amazon-fire-hd-10-trona", "meta-portal-go"),
             bundled.filter { it.document.hardware.batteryDeclared == true }.map { it.document.id }.toSet(),
         )
         assertNull(bundledById.getValue("generic").document.hardware.batteryDeclared)
@@ -296,34 +296,29 @@ class BundledProfileParityTest {
         assertEquals(shelly, reparsed)
     }
 
-    @Test fun ezspModeIsAllowlistedDescribedRoundTrippedAndDeclaredOnVerifiedEfr32Panels() {
+    @Test fun ezspModeIsAllowlistedDescribedAndRoundTrippedButNoBundledProfileDeclaresIt() {
         val descriptor = ProfileMetadata.schema.fields.singleOrNull { it.path == "hardware.ezsp_mode" }
         assertNotNull("hardware.ezsp_mode must be described to the profile editor", descriptor)
         assertEquals("enum", descriptor!!.type)
         assertFalse(descriptor.required)
         assertEquals(listOf("115200_XON", "115200_RTS", "57600_XON", "AUTO"), descriptor.enumValues)
 
+        // The Zigbee router drives the vendor gateway; no bundled profile arms the native EZSP router.
+        bundled.forEach { assertNull("${it.document.id} declares ezsp_mode", it.document.hardware.ezspMode) }
         val nspanel = bundledById.getValue("nspanel-pro").profile()
-        assertEquals(io.panelassistant.android.platform.EzspSerialMode.MODE_115200_RTS, nspanel.ezspMode)
         assertTrue(nspanel.hasZigbeeRadio)
-        assertTrue(nspanel.usesDaemon)
+        assertEquals("/vendor/bin/siliconlabs_host", nspanel.zigbeeGatewayDir)
+        assertFalse(bundledById.getValue("nspanel-pro-gen2").profile().hasZigbeeRadio)
+        assertFalse(bundledById.getValue("tpa10").profile().hasZigbeeRadio)
 
-        val gen2 = bundledById.getValue("nspanel-pro-gen2").profile()
-        assertEquals(io.panelassistant.android.platform.EzspSerialMode.MODE_115200_XON, gen2.ezspMode)
-        assertTrue(gen2.hasZigbeeRadio)
-        assertTrue(gen2.usesDaemon)
-        assertNull(gen2.zigbeeGatewayDir)
-
-        val tpa10 = bundledById.getValue("tpa10").profile()
-        assertEquals(io.panelassistant.android.platform.EzspSerialMode.AUTO, tpa10.ezspMode)
-        assertTrue(tpa10.hasZigbeeRadio)
-        assertNull(tpa10.zigbeeGatewayDir)
-
-        assertNull(bundledById.getValue("generic").profile().ezspMode)
-
-        val reparsed = requireNotNull(ProfileYaml.parse(ProfileYaml.serialize(bundledById.getValue("tpa10").document)).document)
+        // A stored profile that still declares it parses, keeps the value, and gains no router from it.
+        val declared = bundledById.getValue("tpa10").document.let {
+            it.copy(hardware = it.hardware.copy(ezspMode = "AUTO"))
+        }
+        val reparsed = requireNotNull(ProfileYaml.parse(ProfileYaml.serialize(declared)).document)
         assertEquals("AUTO", reparsed.hardware.ezspMode)
-        assertEquals(bundledById.getValue("tpa10").document, reparsed)
+        assertEquals(declared, reparsed)
+        assertFalse(DataDeviceProfile(reparsed, productVersion = "", revision = "stored", trustedBundledContent = false).hasZigbeeRadio)
 
         val bad = bundledById.getValue("tpa10").document.let {
             it.copy(hardware = it.hardware.copy(ezspMode = "9600_NONE"))
@@ -1081,11 +1076,14 @@ class BundledProfileParityTest {
         ResolutionFixture("Portal+ 15.6 inch first generation (aloha)", DeviceFacts("portal+", "aloha", "", hardware = "aloha"), "meta-portal-plus-gen1"),
         ResolutionFixture("Portal 10.1 inch first generation (ohana)", DeviceFacts("portal", "aloha", "", hardware = "ohana"), "meta-portal-10-gen1"),
         ResolutionFixture("Portal 1st gen without ro.hardware stays in family fallback", DeviceFacts("portal", "aloha", ""), "meta-portal"),
+        ResolutionFixture("Portal+ 2nd gen", DeviceFacts("portal+", "cipher", ""), "meta-portal"),
         ResolutionFixture("Portal Mini", DeviceFacts("portal mini", "omni", ""), "meta-portal"),
         ResolutionFixture("Portal+ 1st gen without ro.hardware stays in family fallback", DeviceFacts("portal+", "aloha", ""), "meta-portal"),
         ResolutionFixture("Portal TV has no screen", DeviceFacts("portaltv", "ripley", ""), "generic"),
         ResolutionFixture("Portal codename under another model name stays in the family", DeviceFacts("unrelated", "omni", ""), "meta-portal"),
         ResolutionFixture("Portal model name on another device", DeviceFacts("portal", "unrelated", ""), "generic"),
+        ResolutionFixture("Amazon Fire HD 10 (11th Gen, trona / KFTRWI)", DeviceFacts("KFTRWI", "trona", ""), "amazon-fire-hd-10-trona"),
+        ResolutionFixture("Amazon Fire HD 10 Plus (KFTRPWI) does not match KFTRWI", DeviceFacts("KFTRPWI", "trona", ""), "generic"),
         ResolutionFixture("unknown fallback", DeviceFacts("mysterypanel", "unknowndev", ""), "generic"),
         ResolutionFixture("collision: exact codename over broad reference SoC", DeviceFacts("PX30_EVB", "Jenna", ""), "shelly-wall-display-x2i"),
         ResolutionFixture("collision: exact device over vendor firmware", DeviceFacts("tpa10", "tpa10", "s9_android_1.1.0"), "tpa10"),
@@ -1270,6 +1268,7 @@ class BundledProfileParityTest {
         val CORE_VERSION: String = BuildConfig.VERSION_NAME
         val OFF_CENTRE_LENS_IDS = setOf("meta-portal-10-gen2")
         val EXPECTED_BUNDLED_IDS = setOf(
+            "amazon-fire-hd-10-trona",
             "generic",
             "meta-portal",
             "meta-portal-10-gen1",
@@ -1298,14 +1297,15 @@ class BundledProfileParityTest {
             "zx-smt97",
         )
         val EXPECTED_BUNDLED_SHA256 = mapOf(
+            "amazon-fire-hd-10-trona.yaml" to "52bbcd8baaaf2772446d991e97e1b53a5b8c9647f565d6796a36c2b4a5a6a519",
             "generic.yaml" to "16088624128aa375bc28fb747e535f93aa43c65881b5041a6fedc3ce4de056d2",
-            "meta-portal.yaml" to "b000e52fd8e643fc4bffc5c85558688124b107cb54410ecf885605ca8f686a60",
+            "meta-portal.yaml" to "2ea15bb298b4533cafa1cf96c9a58c26112499d88d77bb1117348a3cc5d3e411",
             "meta-portal-10-gen1.yaml" to "d4995e89219a9fc548e037fbb712941cd75c8af396502fa7058c4af7ca6897f3",
-            "meta-portal-10-gen2.yaml" to "fc990d8849c41f6a9add76d2fcba42c45332c38b2f588b01fb26f9bc97936dd5",
+            "meta-portal-10-gen2.yaml" to "01380565ca5cef5da56ea719572f127fe4b846dfeedd78cf0f5790bc297765ed",
             "meta-portal-plus-gen1.yaml" to "54dc80ffc6b92181c7c0487829b3a96c41d14fe519831f3e247f4878a62371e4",
-            "meta-portal-go.yaml" to "6259b51e1fca07d7877bab72db02f05275935ba8625a1cb43a0932725318ff18",
-            "nspanel-pro.yaml" to "f9add03365b668b66f0f6efbc7fa050cc305195eeb36c0ce468471af17122d39",
-            "nspanel-pro-gen2.yaml" to "1e11ef2d65656cc3bf2ce06a08dd0555f7eb5c4f2e14cb2c448196759f1b7395",
+            "meta-portal-go.yaml" to "414a13248292791f32e257ab442e6d5240c54ea4820f184154ecbc24e5a34e54",
+            "nspanel-pro.yaml" to "595dcbc2e9499b5ddb305c3331c86777d4e2e3428f1b4e1b6b0c8e81ba8d824a",
+            "nspanel-pro-gen2.yaml" to "ce93d84541a3b9d62a0d4bac6a247123c248666b6e83d0d608b32315c600921d",
             "s9e.yaml" to "93076b408f615f7494768d8502c51361d3e09ffaf6df13375d9a2df925134c3a",
             "shelly-wall-display-d1.yaml" to "226c2c075b07f451fd44dc97c605c071227565fa44a1b150452c6e58048a5eeb",
             "shelly-wall-display-u1.yaml" to "2349728d86bacb814eff65244f8de4296ca334de92e16997e59eeac94a282228",
@@ -1314,15 +1314,15 @@ class BundledProfileParityTest {
             "shelly-wall-display-x1i.yaml" to "7b48d01a568636f91a7108424f4a7d33e612b44830106fb32bcadb8b795893f7",
             "shelly-wall-display-x2.yaml" to "bc2dc72cd1f68e4babdab69277d1e02330b17e95b93184d333c152defc7807ba",
             "shelly-wall-display-xl.yaml" to "18b5a68b1e692d6bc0e4f8dbd1ae1d53daea57d3388a7561f88aa729515d70b9",
-            "shelly-wall-display-x2i.yaml" to "f79489d92c9f26729c8344b44f8ad8abc24176915cbdb36cdb100c17fade1bda",
+            "shelly-wall-display-x2i.yaml" to "173bcf52fa9d594b9aa729800708f57e64e26fad0fb104ea75234e11c3f129de",
             "shelly-wall-display.yaml" to "8e9b5db87620de5756888198c7232d16b33f1fe345c57dff7d830e4f0680c4f7",
             "smatek-t6e-s6e.yaml" to "4d0d5946f6af74a40a397a31d42c187a49ab20fbb1acb8ed252f0846af9963c3",
             "smt1019.yaml" to "59f2694919a30ebdeb60b0a5321a09416b5f5ba09967647877497ebcf882a76b",
             "sunworld-p76s01.yaml" to "7eca6a4e1e280ea6c1d3860e0de2740d256dc25704ff6469f640032d22234ef1",
             "sznaner-px30.yaml" to "b62f1f7f91099cc6b569b57f2a675e8663237e721b2753d01e62158ea5b5f52d",
-            "tpa10.yaml" to "f8aa929d12ae83a2ca28eb1eef833023fc8a0206179334567b98d3c7504e2f68",
+            "tpa10.yaml" to "2e7835251e3a7e79c91a2189c5c4d58b2f580d90f23df09f89fbb7dd130a99f6",
             "wf1589t.yaml" to "d899f9fce75bcd5dc55f10a546896a0164642ba3e4b93aec0300bbb217bfd0a2",
-            "zx-smt156.yaml" to "c1124468a7a0e04735c81a04697648d54df5795a646a6209f4e3a99112af7184",
+            "zx-smt156.yaml" to "444d23336d7d0f551ed32296db400f3113fd40644f7165baa27c434103e6ae33",
             "zx-smt97.yaml" to "376d9fcde08908daf0d7d7f52c4f0cf279ca08247e2fa619d6b69c4d02482eee",
         )
         val EXPECTED_UNOFFICIAL_IDS = setOf(

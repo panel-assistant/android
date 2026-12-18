@@ -27,16 +27,21 @@ internal class PanelStorageUsage(
     measure: () -> StorageUsageSample,
     nowMs: () -> Long = Cached.MONOTONIC_MS,
 ) {
-    constructor(context: Context, scope: CoroutineScope, stopping: () -> Boolean) :
-        this(scope, stopping, {
-            val measuredAtMs = System.currentTimeMillis()
-            try {
-                measurePanelStorage(context, measuredAtMs)
-            } catch (_: RuntimeException) {
-                // Credential storage or package metadata may be unavailable during startup.
-                StorageUsageSample(measuredAtMs, null, null, emptyMap())
-            }
-        })
+    constructor(
+        context: Context,
+        scope: CoroutineScope,
+        emmcCollector: EmmcWearCollector = EmmcWearCollector(),
+        stopping: () -> Boolean,
+    ) : this(scope, stopping, {
+        val measuredAtMs = System.currentTimeMillis()
+        val emmc = runCatching { emmcCollector.snapshot() }.getOrNull()
+        try {
+            measurePanelStorage(context, measuredAtMs, emmc)
+        } catch (_: RuntimeException) {
+            // Credential storage or package metadata may be unavailable during startup.
+            StorageUsageSample(measuredAtMs, null, null, emptyMap(), emmc)
+        }
+    })
 
     private val sample = Cached(SAMPLE_TTL_MS, nowMs, measure)
     private val refreshing = AtomicBoolean()
@@ -59,6 +64,7 @@ internal data class StorageUsageSample(
     val availableBytes: Long?,
     val totalBytes: Long?,
     val categories: Map<String, Long?>,
+    val emmc: EmmcWearSnapshot? = null,
 ) {
     fun json(): JSONObject = JSONObject()
         .put("measured_at_ms", measuredAtMs)
@@ -67,6 +73,9 @@ internal data class StorageUsageSample(
         .put("categories", JSONObject().apply {
             STORAGE_CATEGORIES.forEach { category -> put(category, categories[category] ?: JSONObject.NULL) }
         })
+        .apply {
+            if (emmc != null) put("emmc", emmc.json())
+        }
 }
 
 private val STORAGE_CATEGORIES = listOf(
@@ -74,7 +83,11 @@ private val STORAGE_CATEGORIES = listOf(
     "screenshots", "logs", "transient_stages",
 )
 
-private fun measurePanelStorage(context: Context, measuredAtMs: Long): StorageUsageSample {
+private fun measurePanelStorage(
+    context: Context,
+    measuredAtMs: Long,
+    emmc: EmmcWearSnapshot? = null,
+): StorageUsageSample {
     val info = context.applicationInfo
     val data = context.dataDir.toPath()
     val apk = info.sourceDir?.let { File(it).toPath() }
@@ -94,7 +107,7 @@ private fun measurePanelStorage(context: Context, measuredAtMs: Long): StorageUs
     } catch (_: SecurityException) {
         null
     }
-    return measurePanelStorage(paths, measuredAtMs, filesystem?.availableBytes, filesystem?.totalBytes)
+    return measurePanelStorage(paths, measuredAtMs, filesystem?.availableBytes, filesystem?.totalBytes, emmc = emmc)
 }
 
 internal data class StorageUsagePaths(
@@ -114,6 +127,7 @@ internal fun measurePanelStorage(
     totalBytes: Long?,
     nowMs: () -> Long = Cached.MONOTONIC_MS,
     maxEntries: Int = 8192,
+    emmc: EmmcWearSnapshot? = null,
 ): StorageUsageSample {
     val started = nowMs()
     val reader = StorageMetadata { nowMs() - started < 200L }
@@ -160,7 +174,7 @@ internal fun measurePanelStorage(
         "screenshots" to screenshots,
         "logs" to logs,
         "transient_stages" to stages,
-    ))
+    ), emmc)
 }
 
 private fun sumKnown(vararg components: Long?): Long? {

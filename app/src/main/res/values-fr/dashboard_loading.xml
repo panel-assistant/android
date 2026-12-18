@@ -1,0 +1,6 @@
+<resources>
+    <string name="dashboard_opening_home">Ouverture de Home Assistant</string>
+    <string name="dashboard_connecting_home">Connexion à Home Assistant en cours</string>
+    <string name="dashboard_connection_advice">Vérifiez que Home Assistant fonctionne et que ce panneau est connecté au réseau. Le panneau continue d’essayer.</string>
+    <string name="dashboard_powered_by">Propulsé avec ❤️ par Panel Assistant</string>
+</resources>

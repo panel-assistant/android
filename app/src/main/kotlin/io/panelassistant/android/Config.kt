@@ -8,6 +8,7 @@ import android.os.Build
 import android.provider.Settings
 import android.util.Log
 import java.security.SecureRandom
+import io.panelassistant.android.assist.CentralVoice
 import io.panelassistant.android.camera.CameraResolution
 import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.Migrations
@@ -798,6 +799,13 @@ class Config private constructor(
         durableCommit { stage(this, requireNotNull(SettingsRegistry.spec("adb_keep_off")), on.toString()) }
     }
 
+    /** Owner opt-in on Meta Portal: restore USB debugging (`adb_enabled=1`) on boot and via ContentObserver. */
+    val usbAdbPersist: Boolean
+        get() = boolPref("usb_adb_persist")
+    fun setUsbAdbPersist(on: Boolean): Boolean = synchronized(CONFIG_LOCK) {
+        durableCommit { putBoolean("usb_adb_persist", on) }
+    }
+
     /**
      * The owner's Network ADB On while Keep ADB off is already Off: record that Off as this panel's own whenever an
      * All panels record says otherwise, so a pending All panels On cannot close ADB after it. Only this path claims a
@@ -955,25 +963,34 @@ class Config private constructor(
         capabilities: Collection<String>,
         peers: Collection<java.net.InetAddress>,
         fallbackKey: String?,
+        integrationVersion: String? = null,
     ): (SharedPreferences.Editor.() -> Unit)? {
         val currentKey = prefs.getString(REST_API_FALLBACK_KEY_PREF, null)
         val previousGrant = restApiVerifier() != null
-        val key = fallbackKey?.takeIf {
-            PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL in capabilities &&
-                decodeRestApiVerifier(it) != null
-        }
+        val grantsRest = PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL in capabilities
+        val key = fallbackKey?.takeIf { grantsRest && decodeRestApiVerifier(it) != null }
         val granted = key != null
-        val activate = !hasManagedRestApiPolicy() && (granted || previousGrant)
+        // Shared settings are a panel offer, not an echoed grant. Only 1.0 without REST is a
+        // rollback: a missing verifier or an incomplete 1.1 hello must not release either policy.
+        val rollback = !grantsRest && integrationVersion?.startsWith("1.0.") == true
+        val managed = hasManagedRestApiPolicy()
+        val activate = !managed && !rollback && (granted || previousGrant)
+        val release = rollback && (managed || prefs.contains(CentralVoice.PREF))
         val address = peers.map { it.hostAddress.orEmpty().substringBefore('%') }.filter(String::isNotEmpty).distinct()
             .joinToString(",").ifEmpty { haSessionPeer.takeIf { previousGrant }.orEmpty() }
         if (granted == prefs.getBoolean(REST_API_OPTIONAL_GRANTED_PREF, false) &&
-            address == haSessionPeer && key == currentKey && !activate &&
+            address == haSessionPeer && key == currentKey && !activate && !release &&
             !prefs.contains(MANAGED_READD_PROOF_PREF)
         ) return null
         return {
             remove(MANAGED_READD_PROOF_PREF)
             remove(MANAGED_READD_ARMED_PREF)
             if (activate) putBoolean(REST_API_MANAGED_PREF, true)
+            if (release) {
+                remove(REST_API_MANAGED_PREF)
+                // A missing voice record asks the next 1.1 session to resend even the same revision.
+                remove(CentralVoice.PREF)
+            }
             putBoolean(REST_API_OPTIONAL_GRANTED_PREF, granted)
             if (key == null) remove(REST_API_FALLBACK_KEY_PREF) else putString(REST_API_FALLBACK_KEY_PREF, key)
             if (address.isEmpty()) remove(HA_SESSION_PEER_PREF) else putString(HA_SESSION_PEER_PREF, address)
@@ -1224,6 +1241,15 @@ class Config private constructor(
             prefs.edit().putInt("saved_screen_off_timeout", v).apply()
         }
 
+    // A crash can separate the System write from the applied marker. Old saved timeouts
+    // survive OFF, so only an unsettled capture can identify an interrupted ON.
+    internal val portalAmbientPending: Boolean get() = prefs.getBoolean(PORTAL_AMBIENT_PENDING, false)
+
+    internal fun commitPortalAmbientTimeout(ms: Int): Boolean = durableCommit {
+        putInt("saved_screen_off_timeout", ms)
+        putBoolean(PORTAL_AMBIENT_PENDING, true)
+    }
+
     // Whether prevent_idle_dim's "never" timeout has been applied on this panel, so startup leaves
     // SCREEN_OFF_TIMEOUT alone afterwards. Android keeps the value across reboots, and an owner may change
     // it in Android settings; only a transition (or the first run with the default on) writes it.
@@ -1232,8 +1258,61 @@ class Config private constructor(
     var preventIdleDimApplied: Boolean
         get() = settleMarker(PREVENT_IDLE_DIM_APPLIED_PREF)
         set(v) {
-            prefs.edit().putBoolean(PREVENT_IDLE_DIM_APPLIED_PREF, v).commit()
+            prefs.edit().putBoolean(PREVENT_IDLE_DIM_APPLIED_PREF, v).remove(PORTAL_AMBIENT_PENDING).commit()
         }
+
+    // Prior Portal OS two-stage standby timeout values captured before custody sets them to -1 / 0.
+    // Stored as nullable (absent key = not captured, -1 = valid captured never-sleep) and committed
+    // via [durableCommit] (publishOnlyWhenDurable=true) before any Secure write.
+    private fun optionalIntPref(key: String): Int? =
+        if (prefs.contains(key)) prefs.getInt(key, 0) else null
+
+    val savedPortalSleepTimeoutCharging: Int?
+        get() = optionalIntPref("saved_portal_sleep_timeout_charging")
+
+    val savedPortalSleepTimeoutDischarging: Int?
+        get() = optionalIntPref("saved_portal_sleep_timeout_discharging")
+
+    val savedPortalBatteryOptimization: Int?
+        get() = optionalIntPref("saved_portal_battery_optimization")
+
+    val savedPortalSleepTimeoutEffective: Int?
+        get() = optionalIntPref("saved_portal_sleep_timeout_effective")
+
+    val portalSleepTimeoutMode: String
+        get() = prefs.getString("portal_sleep_timeout_mode", null)
+            ?: if (prefs.getBoolean("portal_sleep_timeout_applied", false)) "prevent_idle_dim" else "none"
+
+    val portalExplicitAmbientTimeoutMs: Int
+        get() = prefs.getInt("portal_explicit_ambient_timeout_ms", -1)
+
+    val portalSleepTimeoutApplied: Boolean
+        get() = portalSleepTimeoutMode != "none"
+
+    fun commitPortalSleepTimeoutBaselines(
+        charging: Int?,
+        discharging: Int?,
+        batteryOpt: Int?,
+        effective: Int?,
+    ): Boolean = durableCommit {
+        if (charging != null) putInt("saved_portal_sleep_timeout_charging", charging)
+        else remove("saved_portal_sleep_timeout_charging")
+        if (discharging != null) putInt("saved_portal_sleep_timeout_discharging", discharging)
+        else remove("saved_portal_sleep_timeout_discharging")
+        if (batteryOpt != null) putInt("saved_portal_battery_optimization", batteryOpt)
+        else remove("saved_portal_battery_optimization")
+        if (effective != null) putInt("saved_portal_sleep_timeout_effective", effective)
+        else remove("saved_portal_sleep_timeout_effective")
+    }
+
+    fun commitPortalSleepTimeoutState(
+        mode: String,
+        explicitAmbientMs: Int = portalExplicitAmbientTimeoutMs,
+    ): Boolean = durableCommit {
+        putString("portal_sleep_timeout_mode", mode)
+        putInt("portal_explicit_ambient_timeout_ms", explicitAmbientMs)
+        putBoolean("portal_sleep_timeout_applied", mode != "none")
+    }
 
     /**
      * Whether a boot-chime silence has succeeded since the last restore, so startup leaves the ring and
@@ -2130,6 +2209,7 @@ class Config private constructor(
         // Start-time settle markers: device-local, never exported or restored, because they describe this
         // panel's hardware and not a choice. See migrateStartupSettleMarkers.
         private const val STARTUP_SETTLE_MIGRATION_PREF = "device_local_startup_settle_migrated_v1"
+        private const val PORTAL_AMBIENT_PENDING = "device_local_portal_ambient_pending"
         private const val PREVENT_IDLE_DIM_APPLIED_PREF = "device_local_prevent_idle_dim_applied"
         private const val BOOT_CHIME_SILENCED_PREF = "device_local_boot_chime_silenced"
         private const val TOUCH_SOUND_SETTLED_PREF = "device_local_touch_sound_settled"

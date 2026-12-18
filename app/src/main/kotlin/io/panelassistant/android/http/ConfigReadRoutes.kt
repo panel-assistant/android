@@ -80,7 +80,8 @@ internal fun Route.configReadRoutes(
     config: Config,
     values: () -> ConfigValueProjection,
     requestStrings: (OpCall) -> Strings,
-    schemaJson: (Strings) -> String,
+    /** The localized schema; the flag says the viewer cannot change the owner-only settings. */
+    schemaJson: (Strings, Boolean) -> String,
     homeDashboards: suspend () -> HomeDashboardCatalog,
     gestures: suspend () -> String,
     discover: () -> ConfigDiscoverySuggestions,
@@ -93,7 +94,7 @@ internal fun Route.configReadRoutes(
         },
         localizedSchema = { call ->
             val strings = requestStrings(call)
-            LocalizedConfigSchema(schemaJson(strings), strings.languages(setOf("settings.")))
+            LocalizedConfigSchema(schemaJson(strings, !call.origin.canChangeOwnerOnlySettings), strings.languages(setOf("settings.")))
         },
     )
     ops {

@@ -1,9 +1,14 @@
 package io.panelassistant.android.util
 
 import android.content.pm.PackageInstaller
+import io.panelassistant.android.control.FakeDaemon
+import io.panelassistant.android.control.FakeRootShell
+import io.panelassistant.android.control.FakeSystemEnv
+import io.panelassistant.android.control.SystemController
 import io.panelassistant.android.util.ConfirmedSelfInstaller.SessionReport
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -128,12 +133,32 @@ class ConfirmedSelfInstallerTest {
         assertEquals(false, announced)
         // Panel Assistant reports a failed update only for the message prefixes it knows; "update not confirmed" is one.
         assertEquals(
-            "update not confirmed: the panel could not show Android's install prompt, because another app is on its " +
-                "screen and Android 10 and later only let Panel Assistant open the prompt while Panel Assistant is on " +
-                "the screen or its accessibility service is on. Turn on Panel Assistant in the panel's Accessibility " +
-                "settings, or open Panel Assistant on the panel, then start the update again.",
+            "update not confirmed: Android's install prompt was not opened, because Panel Assistant was not on the " +
+                "panel's screen. Turn on Panel Assistant in the panel's Accessibility settings, or open Panel Assistant " +
+                "on the panel, then start the update again.",
             (outcome as InstallOutcome.Retryable).message,
         )
+    }
+
+    @Test fun aPromptAlreadyShownIsNotWithdrawnWhenAndroidAsksAgain() = runTest {
+        // Once the prompt is up, the installer covers this app, so a second request finds it in the background.
+        val reachable = ArrayDeque(listOf(true, false))
+        var shown = 0
+        val outcome = ConfirmedSelfInstaller.follow(
+            reports(
+                SessionReport(PackageInstaller.STATUS_PENDING_USER_ACTION, null),
+                SessionReport(PackageInstaller.STATUS_PENDING_USER_ACTION, null),
+                SessionReport(PackageInstaller.STATUS_SUCCESS, null),
+            ),
+            beforeConfirmation = {},
+            showConfirmation = { shown++; true },
+            onAwaitingConfirmation = {},
+            successConfirmed = { true },
+            canPressItself = { false },
+            promptReachable = { reachable.removeFirstOrNull() ?: false },
+        )
+        assertEquals(InstallOutcome.Succeeded, outcome)
+        assertEquals(2, shown)
     }
 
     @Test fun androidBlocksThePromptOnlyFromTheBackgroundWithNoExemption() {
@@ -147,6 +172,15 @@ class ConfirmedSelfInstallerTest {
             assertTrue(reachable(sdk, overlay = true))
             assertTrue(reachable(sdk, service = true))
         }
+    }
+
+    @Test fun aScreenThatSleptOnThisAppStillCountsAsShowingIt() {
+        assertTrue(ConfirmedSelfInstaller.onScreen(foreground = true, interactive = true, stoppedBySleep = false))
+        assertTrue(ConfirmedSelfInstaller.onScreen(foreground = false, interactive = false, stoppedBySleep = true))
+        // Behind another app, asleep or awake; and awake again after a sleep that began on this app.
+        assertEquals(false, ConfirmedSelfInstaller.onScreen(foreground = false, interactive = false, stoppedBySleep = false))
+        assertEquals(false, ConfirmedSelfInstaller.onScreen(foreground = false, interactive = true, stoppedBySleep = false))
+        assertEquals(false, ConfirmedSelfInstaller.onScreen(foreground = false, interactive = true, stoppedBySleep = true))
     }
 
     @Test fun androidNeverAskingIsNotReportedAsNobodyTapping() = runTest {
@@ -164,6 +198,94 @@ class ConfirmedSelfInstallerTest {
             "update not started: Android never asked the panel to confirm the install",
             (outcome as InstallOutcome.Retryable).message,
         )
+    }
+
+    /**
+     * Android leaves an abandoned session's prompt on screen, where Install can no longer install anything.
+     * Only a shown prompt the session ends without answering sends the screen back, and only once the
+     * session has gone; a final report means the prompt closed itself and the person who answered stays put.
+     */
+    @Test fun onlyAPromptLeftWaitingSendsTheScreenBackOnceTheSessionHasGone() = runTest {
+        val ask = SessionReport(PackageInstaller.STATUS_PENDING_USER_ACTION, null)
+        class Ending(
+            val name: String,
+            val shown: Boolean,
+            val returns: Boolean,
+            val cancelAfterMs: Long? = null,
+            val send: (Channel<SessionReport>) -> Unit,
+        )
+        val endings = listOf(
+            Ending("nobody pressed Install in time", shown = true, returns = true) { it.trySend(ask) },
+            Ending("the installer stopped reporting", shown = true, returns = true) { it.trySend(ask); it.close() },
+            Ending("the wait was cancelled", shown = true, returns = true, cancelAfterMs = 500L) { it.trySend(ask) },
+            Ending("Cancel pressed on the panel", shown = true, returns = false) {
+                it.trySend(ask); it.trySend(SessionReport(PackageInstaller.STATUS_FAILURE_ABORTED, "user"))
+            },
+            Ending("the install failed after Install", shown = true, returns = false) {
+                it.trySend(ask); it.trySend(SessionReport(PackageInstaller.STATUS_FAILURE, "failed"))
+            },
+            Ending("installed", shown = true, returns = false) {
+                it.trySend(ask); it.trySend(SessionReport(PackageInstaller.STATUS_SUCCESS, null))
+            },
+            Ending("the prompt could not be shown", shown = false, returns = false) { it.trySend(ask) },
+            Ending("Android never asked", shown = false, returns = false) {},
+        )
+        for (ending in endings) {
+            val events = mutableListOf<String>()
+            val following = suspend {
+                ConfirmedSelfInstaller.followCommitted(
+                    Channel<SessionReport>(Channel.UNLIMITED).also(ending.send),
+                    beforeConfirmation = {},
+                    showConfirmation = { ending.shown },
+                    onAwaitingConfirmation = {},
+                    successConfirmed = { true },
+                    canPressItself = { true },
+                    abandon = { events += "abandon" },
+                    sessionExists = { events += "session gone"; false },
+                    returnScreen = { events += "return" },
+                    timeoutMs = 1_000L,
+                )
+            }
+            runCatching { ending.cancelAfterMs?.let { withTimeout(it) { following() } } ?: following() }
+            if (ending.returns) {
+                assertEquals(ending.name, listOf("abandon", "session gone", "return"), events)
+            } else {
+                assertEquals(ending.name, false, "return" in events)
+            }
+        }
+    }
+
+    /** The screen goes back to the surface the panel is configured to show, through the panel's own launcher. */
+    @Test fun aPromptNobodyPressedHandsTheScreenToTheConfiguredSurface() = runTest {
+        val own = "io.panelassistant.android"
+        val external = "org.example.dashboard"
+        class Owner(val name: String, val launcher: String, val dashboard: String, val builtinReady: Boolean, val started: String)
+        for (owner in listOf(
+            Owner("external dashboard", "", external, builtinReady = false, started = "$external/.Main"),
+            Owner("Panel admin as launcher", own, "", builtinReady = true, started = "$own/.AdminLauncherActivity"),
+            Owner("ready built-in dashboard", "", "", builtinReady = true, started = "$own/.DashboardActivity"),
+            Owner("built-in dashboard not set up", "", "", builtinReady = false, started = "$own/.AdminLauncherActivity"),
+        )) {
+            val env = FakeSystemEnv(ownPackage = own, launchers = mapOf(external to "$external/.Main"))
+            val system = SystemController(
+                env = env,
+                root = FakeRootShell(available = false, runResult = false),
+                daemon = FakeDaemon(available = false),
+            )
+            ConfirmedSelfInstaller.followCommitted(
+                reports(SessionReport(PackageInstaller.STATUS_PENDING_USER_ACTION, null)),
+                beforeConfirmation = {},
+                showConfirmation = { true },
+                onAwaitingConfirmation = {},
+                successConfirmed = { true },
+                canPressItself = { true },
+                abandon = {},
+                sessionExists = { false },
+                returnScreen = { system.returnToConfiguredSurface(owner.launcher, owner.dashboard, owner.builtinReady) },
+                timeoutMs = 1_000L,
+            )
+            assertEquals(owner.name, listOf(owner.started), env.directStarts)
+        }
     }
 
     @Test fun storageBlockedAndUnknownFailuresStayRetryable() {

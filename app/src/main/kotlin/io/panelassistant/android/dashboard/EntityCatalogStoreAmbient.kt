@@ -1,6 +1,5 @@
 package io.panelassistant.android.dashboard
 
-import android.database.sqlite.SQLiteDatabase
 import io.panelassistant.android.control.AmbientHistoryMinute
 import io.panelassistant.android.control.AmbientMinuteAggregate
 import io.panelassistant.android.dashboard.EntityCatalogStore.Companion.MINUTE_MS
@@ -59,7 +58,7 @@ internal fun EntityCatalogStore.recordAmbientHistory(
                     statement.executeUpdateDelete()
                 }
         } finally { statement.close() }
-        pruneAmbientHistory(db, oldestMinute, activeContextId, activeSourceId)
+        pruneAmbientHistory(db::execSQL, nowMinute, activeContextId, activeSourceId)
         db.setTransactionSuccessful()
     } finally { db.endTransaction() }
 }
@@ -109,7 +108,7 @@ internal fun EntityCatalogStore.seedAmbientHistory(samples: List<AmbientMinuteAg
                 }
         } finally { statement.close() }
         val active = samples.last().key
-        pruneAmbientHistory(db, oldestMinute, active.contextId, active.sourceId)
+        pruneAmbientHistory(db::execSQL, nowMinute, active.contextId, active.sourceId)
         db.setTransactionSuccessful()
     } finally { db.endTransaction() }
 }
@@ -141,14 +140,14 @@ internal fun EntityCatalogStore.ambientHistory(
  * cannot tell real history from rows a fast clock wrote, and deleting would lose irreplaceable panel
  * evidence for good. Readers stop at the current minute, so rows ahead of the clock stay hidden until
  * it reaches them. */
-private fun pruneAmbientHistory(
-    db: SQLiteDatabase,
-    oldestMinute: Long,
+internal fun pruneAmbientHistory(
+    execute: (String, Array<Any>) -> Unit,
+    nowMinute: Long,
     activeContextId: String,
     activeSourceId: String,
 ) {
-    db.execSQL("DELETE FROM ambient_lux_minute WHERE minute<?", arrayOf(oldestMinute))
-    db.execSQL(
+    execute("DELETE FROM ambient_lux_minute WHERE minute<?", arrayOf(ambientOldestMinute(nowMinute)))
+    execute(
         """DELETE FROM ambient_lux_minute WHERE rowid IN (
            SELECT rowid FROM ambient_lux_minute
            ORDER BY CASE

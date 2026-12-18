@@ -60,6 +60,7 @@
       haAuth: ["ha_auth", function (v) { return v || {}; }],
       haAreaUserOverride: ["ha_area_user_override", function (v) { return v === true; }],
       applyPending: ["apply_pending", function (v) { return v || {}; }],
+      gestureActions: ["gesture_actions", function (v) { return Array.isArray(v) ? v : []; }],
       applyStalled: ["apply_stalled", stalledMap],
       networkAdbManaged: ["network_adb_managed", function (v) { return v === true; }],
       networkAdbExternal: ["network_adb_external", function (v) { return v === true; }],
@@ -175,7 +176,10 @@
   }
 
   function refusal(reply, body) {
-    var reason = (typeof reply.result === "string" && reply.result.trim()) || (typeof body.message === "string" && body.message.trim()) ||
+    // A page that did not know the row was locked (opened before its origin changed) still gets the reason in its language.
+    var reason = body.error === "owner-only-setting" ?
+      cfg.i18nText("configure.owner_only.change_elsewhere", "Change this on the panel itself, or on this panel's Configure page in Panel Assistant.") :
+      (typeof reply.result === "string" && reply.result.trim()) || (typeof body.message === "string" && body.message.trim()) ||
       (typeof body.error === "string" ? body.error + (body.reason ? " (" + body.reason + ")" : "") : "");
     return reason
       ? cfg.i18nText("configure.save.refused", "Not saved: {reason}", { reason: reason })

@@ -81,14 +81,14 @@ TEST_BINS := $(BUILD)/actuator-exec $(BUILD)/actuator-exec-signed $(BUILD)/adb-r
 REPLACEMENT_LONG_SHARDS := \
 	ensure:timeout-retry: direct:timeout-retry+staggered: ensure:readiness-faults:wrong+malformed ensure:readiness-faults:stall \
 	ensure:superseded: ensure:unproven-open+foreign-owner: ensure:symlink-custody+fifo-custody: ensure:scan-error+failed-open: \
-	ensure:malformed-custody+receipt-sync-fails: ensure:stage-short+stage-upper: ensure:stage-nested+stage-live:
+	ensure:malformed-custody+receipt-sync-fails: ensure:fallback-link-retry: ensure:stage-short+stage-upper: ensure:stage-nested+stage-live:
 REPLACEMENT_SHORT_SHARDS := \
 	ensure:locked-fresh+stale: ensure:matching+concurrent: ensure:staggered: \
 	ensure:fresh+reaper-failure: ensure:lost-ack+source-pinned: ensure:source-bound: \
 	ensure:unsafe-target: ensure:publication-faults: \
 	ensure:stage-owner+ensure-stage-owner+stage-matching: \
 	direct:locked-fresh+stale+matching+failed-open+unproven-open+foreign-owner: \
-	direct:scan-error+concurrent+malformed-custody+symlink-custody+fifo-custody+receipt-sync-fails: \
+	direct:scan-error+concurrent+malformed-custody+symlink-custody+fifo-custody+receipt-sync-fails+fallback-link-retry: \
 	direct:stage-owner+ensure-stage-owner+stage-matching+stage-short+stage-upper+stage-nested+stage-live:
 REPLACEMENT_SHARDS := $(REPLACEMENT_LONG_SHARDS) $(REPLACEMENT_SHORT_SHARDS)
 comma := ,
@@ -103,25 +103,32 @@ CORPUS_BINARIES := $(patsubst %,$(CORPUS_OUT)/%/fuzz_smoke,$(CORPUS_TARGETS))
 
 UNIT_RUNS := $(foreach s,$(REPLACEMENT_LONG_SHARDS),run-$(call shard_name,$(s))) $(CORPUS_RUNS) run-adb-recovery run-uninstall-supervisor \
 	run-adb-recovery-retirement $(foreach s,$(REPLACEMENT_SHORT_SHARDS),run-$(call shard_name,$(s))) \
-	run-unit run-lifecycle-reap run-adb-exec run-wifi-exec run-zigbee-role-exec run-actuator-exec \
-	run-logcat-boundary run-bounded-exec run-gfxinfo-exec run-socket-framing run-guard-maintenance-boundary \
+	run-unit run-lifecycle-reap run-adb-exec run-wifi-exec run-zigbee-role-exec \
+	run-logcat-boundary run-gfxinfo-exec run-socket-framing run-guard-maintenance-boundary \
 	run-zigbee-boundary run-ezsp-boundary run-sysexec-platform-wrapper run-cdprelay-resource-test run-guard-maintenance-gates \
 	run-replacement-lease run-replacement-adb-choice run-request-timeout run-replacement-identity run-companion-boundary run-version \
 	run-sysfs-read-boundary run-stk-i2c-boundary run-stale-replacement-cli run-post-replacement-supervisor run-cdp-state-boundary run-peer-auth \
 	run-sysexec-fd-boundary run-wifi-boundary run-gfxinfo-boundary run-adb-ensure-boundary run-adb-state-boundary \
 	run-pa-allowlist run-shared-cc run-verb-coverage
 
-.PHONY: replacement-shard-check $(UNIT_RUNS) peer-auth-test request-timeout-test bounded-exec-test actuator-exec-test replacement-identity-test cdprelay-resource-test adb-recovery-test adb-recovery-retirement-test socket-framing-test lifecycle-reap-test
+# These two assert wall-clock deadlines of a few tens of milliseconds, so they run one at a time after the
+# parallel pool: beside fifteen other test processes on a small runner their margins are gone.
+TIMING_RUNS := run-actuator-exec run-bounded-exec
+
+.PHONY: replacement-shard-check test-timing $(TIMING_RUNS) $(UNIT_RUNS) peer-auth-test request-timeout-test bounded-exec-test actuator-exec-test replacement-identity-test cdprelay-resource-test adb-recovery-test adb-recovery-retirement-test socket-framing-test lifecycle-reap-test
 test:
 	@started=$$(date +%s); status=0; \
 	$(MAKE) --no-print-directory -j$(TEST_JOBS) test-binaries && \
 	$(MAKE) --no-print-directory -k -j$(TEST_JOBS) --output-sync=target test-units || status=$$?; \
+	$(MAKE) --no-print-directory -k -j1 test-timing || status=$$?; \
 	echo "helper unit tests: $$(( $$(date +%s) - started )) s, exit $$status"; exit $$status
 
 test-units: replacement-shard-check $(UNIT_RUNS)
 
+test-timing: $(TIMING_RUNS)
+
 # A binary test: a fresh fixture root, then the binary.
-UNIT_BINARY_RUNS := $(filter-out $(REPLACEMENT_RUNS) $(CORPUS_RUNS) run-pa-allowlist run-shared-cc run-verb-coverage run-adb-recovery run-adb-recovery-retirement run-replacement-lease run-replacement-identity run-version run-cdprelay-resource-test,$(UNIT_RUNS))
+UNIT_BINARY_RUNS := $(filter-out $(REPLACEMENT_RUNS) $(CORPUS_RUNS) run-pa-allowlist run-shared-cc run-verb-coverage run-adb-recovery run-adb-recovery-retirement run-replacement-lease run-replacement-identity run-version run-cdprelay-resource-test,$(UNIT_RUNS) $(TIMING_RUNS))
 $(TEST_BINS) $(patsubst run-%,$(BUILD)/%,$(UNIT_BINARY_RUNS)): $(VERIFIER_JAR)
 $(UNIT_BINARY_RUNS): run-%: $(BUILD)/%
 	@$(call fresh_root,$*)
@@ -183,7 +190,7 @@ replacement-shard-check:
 # --wrap=read also injects short reads and errors for fixed governor nodes.
 # --wrap=open/ioctl lets tests provide a fake evdev node and capture requested exclusive grabs while
 # preserving the existing ledjni ioctl assertions; --wrap=write forces deterministic stream edge cases.
-$(BUILD)/unit: $(CORE_SRCS) $(STUB) test/unit.c test/unit_pa_commands.c test/unit_grant.c | $(BUILD)
+$(BUILD)/unit: $(CORE_SRCS) $(STUB) test/unit.c test/unit_pa_commands.c test/unit_grant.c test/unit_hardening.c | $(BUILD)
 	$(SHARED_CC) $(TEST_CFLAGS) -DHAPANELD_TEST $(UNIT_TMP) -DPA_ADMIN_TIMEOUT_MS=1000U -DPA_FRAMEWORK_TIMEOUT_MS=500U -I$(SRC_DIR) $(CORE_SRCS) $(STUB) test/unit.c $(LDLIBS) -Wl,--wrap=open -Wl,--wrap=ioctl -Wl,--wrap=write -Wl,--wrap=read -Wl,--wrap=__read_chk -o $@
 
 # The typed-command allowlist as JSON, compared with test/pa-typed-allowlist.json by value.
@@ -235,7 +242,7 @@ $(BUILD)/sysexec-platform-wrapper: $(SRC_DIR)/sysexec.c test/sysexec_platform_wr
 # production implementation and opens a real listener for credential checks with inert module stubs.
 peer-auth-test: run-peer-auth
 $(BUILD)/peer-auth: test/peer_auth.c $(SRC_DIR)/main.c $(SRC_DIR)/adb_recovery.c $(SRC_DIR)/props.c $(SRC_DIR)/version.c $(SRC_DIR)/util.c $(SRC_DIR)/identity.c | $(BUILD)
-	$(CC) $(CFLAGS) -I$(SRC_DIR) test/peer_auth.c $(SRC_DIR)/adb_recovery.c $(SRC_DIR)/props.c $(SRC_DIR)/version.c $(SRC_DIR)/util.c $(SRC_DIR)/identity.c $(LDLIBS) -o $@
+	$(CC) $(CFLAGS) -I$(SRC_DIR) test/peer_auth.c $(SRC_DIR)/adb_recovery.c $(SRC_DIR)/props.c $(SRC_DIR)/version.c $(SRC_DIR)/util.c $(LDLIBS) -o $@
 
 request-timeout-test: run-request-timeout
 
@@ -249,7 +256,7 @@ actuator-exec-test: run-actuator-exec
 # The deadline cases want an install deadline short enough to watch expire (900 ms). The signed-APK cases
 # (verifier/test.sh) start a real JVM to verify each upload inside that same deadline, and on a busy runner
 # the JVM alone outlasts 900 ms, so they use a second build that keeps the production install deadline.
-ACTUATOR_EXEC_BUILD = $(SHARED_CC) $(TEST_CFLAGS) -DHAPANELD_TEST $(UNIT_TMP) -DHAPANELD_FRAMEWORK_TIMEOUT_MS=200U $(1) -DHAPANELD_INSTALL_DRAIN_TIMEOUT_MS=1000U -DHAPANELD_STREAM_TIMEOUT_MS=250U -DGUARD_PM_PATH_TIMEOUT_MS=200U -I$(SRC_DIR) -Itest $(CORE_SRCS) $(SRC_DIR)/sysexec.c test/actuator_exec.c $(LDLIBS) -Wl,--wrap=execve -Wl,--wrap=statvfs -Wl,--wrap=fsync -Wl,--wrap=write -Wl,--wrap=poll -o $@
+ACTUATOR_EXEC_BUILD = $(SHARED_CC) $(TEST_CFLAGS) -DHAPANELD_TEST $(UNIT_TMP) -DHAPANELD_FRAMEWORK_TIMEOUT_MS=600U $(1) -DHAPANELD_INSTALL_DRAIN_TIMEOUT_MS=1000U -DHAPANELD_STREAM_TIMEOUT_MS=250U -DGUARD_PM_PATH_TIMEOUT_MS=200U -I$(SRC_DIR) -Itest $(CORE_SRCS) $(SRC_DIR)/sysexec.c test/actuator_exec.c $(LDLIBS) -Wl,--wrap=execve -Wl,--wrap=statvfs -Wl,--wrap=fsync -Wl,--wrap=write -Wl,--wrap=poll -o $@
 $(BUILD)/actuator-exec: $(CORE_SRCS) $(SRC_DIR)/sysexec.c test/actuator_exec.c | $(BUILD)
 	$(call ACTUATOR_EXEC_BUILD,-DHAPANELD_INSTALL_TIMEOUT_MS=900U)
 $(BUILD)/actuator-exec-signed: UNIT_NAME = actuator-exec
@@ -291,7 +298,7 @@ $(BUILD)/cdprelay-test: cdprelay.c | $(BUILD)
 # Real UNIX-socket composition fixture: production server/dispatch core with the no-exec host stub.
 socket-test-server: $(BUILD)/socket-test-server $(BUILD)/adb-recovery
 $(BUILD)/socket-test-server: $(CORE_SRCS) $(STUB) test/socket_server.c $(SRC_DIR)/commands.def test/zigbee_paths.h $(VERIFIER_JAR) | $(BUILD)
-	$(CC) $(CFLAGS) -DHAPANELD_TEST -DHAPANELD_BUILD_ID='"$(TEST_BUILD_ID)"' -DCDP_PROC_ROOT='"$(abspath $(BUILD)/cdp-state-socket-fixture)"' -DSYSFS_READ_CLASS_ROOT='"$(abspath $(BUILD)/sysfs-read-socket-fixture)"' -DZIGBEE_TEST_ROOT='"$(abspath $(BUILD)/zigbee-socket-fixture)"' -include test/zigbee_paths.h -I$(SRC_DIR) -Itest $(CORE_SRCS) $(STUB) test/socket_server.c $(LDLIBS) -Wl,--wrap=open -Wl,--wrap=write -Wl,--wrap=adb_recovery_ensure -o $@
+	$(CC) $(CFLAGS) -DHAPANELD_TEST -DHAPANELD_BUILD_ID='"$(TEST_BUILD_ID)"' -DCDP_PROC_ROOT='"$(abspath $(BUILD)/cdp-state-socket-fixture)"' -DSYSFS_READ_CLASS_ROOT='"$(abspath $(BUILD)/sysfs-read-socket-fixture)"' -DSYSFS_READ_BLOCK_ROOT='"$(abspath $(BUILD)/sysfs-read-socket-fixture/block)"' -DSYSFS_READ_EXT4_ROOT='"$(abspath $(BUILD)/sysfs-read-socket-fixture/ext4)"' -DSYSFS_READ_PROC_MOUNTS='"$(abspath $(BUILD)/sysfs-read-socket-fixture/mounts)"' -DSYSFS_READ_DEV_BLOCK_ROOT='"$(abspath $(BUILD)/sysfs-read-socket-fixture/devblock)"' -DZIGBEE_TEST_ROOT='"$(abspath $(BUILD)/zigbee-socket-fixture)"' -include test/zigbee_paths.h -I$(SRC_DIR) -Itest $(CORE_SRCS) $(STUB) test/socket_server.c $(LDLIBS) -Wl,--wrap=open -Wl,--wrap=write -Wl,--wrap=adb_recovery_ensure -o $@
 
 # App<->daemon verb-contract cross-check: every verb the app sends must exist in commands.def.
 contract:
@@ -384,9 +391,9 @@ $(BUILD)/adb-state-boundary: $(CORE_SRCS) $(STUB) test/adb_state_boundary.c | $(
 $(BUILD)/adb-exec: $(SRC_DIR)/sysexec.c test/adb_exec.c | $(BUILD)
 	$(CC) $(CFLAGS) -I$(SRC_DIR) test/adb_exec.c $(SRC_DIR)/sysexec.c $(LDLIBS) -Wl,--wrap=execve -o $@
 
-# Fixed sysfs paths are substituted only for dispatch fixtures; production remains /sys/class.
+# Fixed sysfs paths are substituted only for dispatch fixtures; production remains /sys/class, /sys/block, /sys/fs/ext4, /proc/mounts.
 $(BUILD)/sysfs-read-boundary: $(CORE_SRCS) $(STUB) test/sysfs_read_boundary.c | $(BUILD)
-	$(SHARED_CC) $(TEST_CFLAGS) -DHAPANELD_TEST $(UNIT_TMP) -DSYSFS_READ_CLASS_ROOT='"$(abspath $(BUILD)/sysfs-read-fixture)"' -I$(SRC_DIR) -Itest $(CORE_SRCS) $(STUB) test/sysfs_read_boundary.c $(LDLIBS) -Wl,--wrap=readdir -Wl,--wrap=read -Wl,--wrap=__read_chk -Wl,--wrap=faccessat -Wl,--wrap=openat -Wl,--wrap=open -o $@
+	$(SHARED_CC) $(TEST_CFLAGS) -DHAPANELD_TEST $(UNIT_TMP) -DSYSFS_READ_CLASS_ROOT='"$(abspath $(BUILD)/sysfs-read-fixture)"' -DSYSFS_READ_BLOCK_ROOT='"$(abspath $(BUILD)/sysfs-read-fixture/block)"' -DSYSFS_READ_EXT4_ROOT='"$(abspath $(BUILD)/sysfs-read-fixture/ext4)"' -DSYSFS_READ_PROC_MOUNTS='"$(abspath $(BUILD)/sysfs-read-fixture/mounts)"' -DSYSFS_READ_DEV_BLOCK_ROOT='"$(abspath $(BUILD)/sysfs-read-fixture/devblock)"' -I$(SRC_DIR) -Itest $(CORE_SRCS) $(STUB) test/sysfs_read_boundary.c $(LDLIBS) -Wl,--wrap=readdir -Wl,--wrap=read -Wl,--wrap=__read_chk -Wl,--wrap=faccessat -Wl,--wrap=openat -Wl,--wrap=open -o $@
 
 $(BUILD)/stk-i2c-boundary: $(CORE_SRCS) $(STUB) test/stk_i2c_boundary.c | $(BUILD)
 	$(SHARED_CC) $(TEST_CFLAGS) -DHAPANELD_TEST $(UNIT_TMP) -I$(SRC_DIR) -Itest $(CORE_SRCS) $(STUB) test/stk_i2c_boundary.c $(LDLIBS) -o $@

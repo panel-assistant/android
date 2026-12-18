@@ -688,8 +688,12 @@
   function voiceWakeClipsNotes() {
     var until = wakeClipsUntil(), status = wakeClipStatus();
     if (!until) return [];
-    var stop = cfg.el("button", { type: "button", class: "pbtn", text: cfg.i18nText("configure.voice.wake_clips.stop_link", "Stop") });
-    stop.addEventListener("click", function () { setWakeClipsUntil(0); });
+    // Where the panel would refuse Stop, the line says where to stop instead: the setting's own row is Advanced.
+    var locked = cfg.schema.some(function (f) { return f.key === "voice_wake_clips_until" && f.lockedForViewer; });
+    var stop = locked ?
+      cfg.el("span", { text: cfg.i18nText("configure.owner_only.change_elsewhere", "Change this on the panel itself, or on this panel's Configure page in Panel Assistant.") })
+    : cfg.el("button", { type: "button", class: "pbtn", text: cfg.i18nText("configure.voice.wake_clips.stop_link", "Stop") });
+    if (!locked) stop.addEventListener("click", function () { setWakeClipsUntil(0); });
     var notes = [cfg.el("div", { class: "camera-unavailable", role: "status" }, [
       cfg.el("span", { text: cfg.i18nText("configure.voice.wake_clips.keeping", "Keeping the sound of each wake until {time}.", { time: wakeClipTime(until) }) + " " }),
       stop
@@ -968,6 +972,12 @@
     return found || value;
   }
 
+  function gesturePerformed(action) {
+    if (action === "ignore") return true;
+    var kind = action.split(":")[0];
+    return (cfg.gestureActions || ["reload"]).indexOf(GESTURE_TARGET_GROUP[kind] ? kind + ":" : action) >= 0;
+  }
+
   function gestureActionSelect(value, trigger) {
     var select = cfg.el("select", { class: "pkgsel" });
     select.appendChild(cfg.el("option", { value: "none", text: gestureActionName("none") }));
@@ -976,8 +986,14 @@
     gestureMenuWith(value).forEach(function (g) {
       if (!g[2].length) return;
       var parent = g[1] ? cfg.el("optgroup", { label: g[1] }) : select;
-      g[2].forEach(function (o) { parent.appendChild(cfg.el("option", { value: o[0], text: o[1] })); });
-      if (parent !== select) select.appendChild(parent);
+      g[2].forEach(function (o) {
+        var offered = gesturePerformed(o[0]);
+        if (!offered && o[0] !== value) return;
+        var option = cfg.el("option", { value: o[0], text: o[1] });
+        option.disabled = !offered;
+        parent.appendChild(option);
+      });
+      if (parent !== select && parent.firstChild) select.appendChild(parent);
     });
     select.value = value;
     return select;
@@ -1075,7 +1091,7 @@
       // Only an add still waiting for its trigger writes: once the trigger has a choice (an earlier add
       // landed, or the owner picked an action), a late answer must not overwrite it.
       if (gestureEpoch(trigger) !== epoch || Object.prototype.hasOwnProperty.call(next, trigger)) return;
-      next[trigger] = typeof fleet === "string" && fleet && fleet !== "none" ? fleet : "reload";
+      next[trigger] = typeof fleet === "string" && fleet && gesturePerformed(fleet) ? fleet : "reload";
       writeGestureOverrides(f, next);
     };
     window.PaneldTransport.request("config.gestures").then(function (r) {

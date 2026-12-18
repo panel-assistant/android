@@ -217,6 +217,7 @@ internal fun DashboardSurface.installDashboardDocument(
     }.onFailure { Log.w(TAG, "dashboard theme cannot beat a theme saved in Home Assistant", it) }
     try {
         bridge.installListeners(this, config)
+        addDocumentStartScript(DashboardLaunchHandoff.start, documentStartOrigins)
     } catch (error: Throwable) {
         runCatching { destroy() }
         throw ExternalV2BridgeUnavailable(error)

@@ -118,6 +118,9 @@ internal class PanelCommandDispatcher(
     private val haAreaAssigned: () -> Boolean = { false },
     // The Bluetooth proxy follows its persisted switch; told after each committed change.
     private val onBluetoothProxyChanged: (offerPermissions: Boolean) -> Unit = {},
+    private val applyUsbAdbPersist: (Boolean) -> io.panelassistant.android.control.ControlApplyOutcome = {
+        io.panelassistant.android.control.ControlApplyOutcome.UNAVAILABLE
+    },
     // The named operations the HTTP routes register (protocol section 20.3), served by [manage].
     manageTable: ManageTable = ManageTable(),
     manageFamilies: Map<String, ManageFamily> = ManageFamilies.DEFAULT,
@@ -414,7 +417,7 @@ internal class PanelCommandDispatcher(
         val delivered = io.panelassistant.android.control.ScreenCommandPolicy.executeOn(
             command,
             ensureOn = { screen.ensureOn(command.brightness) },
-            setBrightness = brightness::trySetBrightness,
+            setBrightness = { level -> screen.applyExplicitBrightness(level, brightness::trySetBrightness) },
             commandedLevel = brightness::getCommanded,
             // An explicit level is the owner's and always kept; a bare ON's reading yields to an off that overtook it.
             noteLevel = if (command.brightness != null) screen::noteLevel else screen::noteObservedLevel,
@@ -632,14 +635,13 @@ internal class PanelCommandDispatcher(
         if (!applied) throw LiveSettingUnavailableException("buttons")
     }
 
-    // Zigbee router toggle (EFR32 panels such as NSPanel Pro and TPA10). ON drives the helper's
-    // native zero-flash ASHv2/EZSP router (containing any boot-started vendor zgateway first);
-    // OFF calls EZSPSTOP and contains any vendor gateway, freeing /dev/ttyS5.
+    // Zigbee router toggle (Sonoff NSPanel Pro). ON starts the guard supervisor (→ mosquitto +
+    // zgateway, ensures Repeater role); OFF stops the guard + zstack, freeing the radio.
     //
-    // Start/stop can still take several seconds (serial open, vendor stop/contain, network join),
-    // so it must NOT run on the command worker thread. We publish the commanded state optimistically,
-    // then reconcile to the real running state on a background thread so HA ends up correct without
-    // stalling the command worker.
+    // The vendor lifecycle is slow — OFF blocks ~8s in the stop script, and ON's gateway spawns on the
+    // guard's ~30s timer (tens of seconds before it answers) — so it must NOT run on the command worker
+    // thread. We publish the commanded state optimistically, then reconcile to the real running state
+    // on a background thread (polling for the slow ON) so HA ends up correct without stalling the command worker.
     override fun handleZigbee(on: Boolean) {
         if (on) onZigbeeExplicitRetry()
         synchronized(zigbeeIntentLock) {
@@ -675,11 +677,12 @@ internal class PanelCommandDispatcher(
     // been CONFIGURED — we never disable a stock vendor gateway by our default. Slow lifecycle off-thread.
     fun reconcileZigbeeBoot() {
         if (!core.capabilityShape.current().live.zigbee || !config.zigbeeRouterConfigured) return
-        val alreadyDesired = zigbee.readDesiredMatcher() ?: return // An unreadable gateway is never proof of OFF.
+        val state = zigbee.state() ?: return // An unreadable gateway is never proof of OFF.
         // Read the intent after the slow read, beside its writers, so a stale snapshot never queues.
         synchronized(zigbeeIntentLock) {
             val want = config.zigbeeRouterEnabled
-            if (alreadyDesired(want)) return // already in the desired state
+            if (want && state.running) return
+            if (!want && !state.running && !state.guardRunning) return
             admitZigbee(ZigbeeWant(want))
         }
     }
@@ -831,6 +834,13 @@ internal class PanelCommandDispatcher(
             }
             core.reconcile("network_adb")
         }
+    }
+
+    override fun handleUsbAdbPersist(on: Boolean) {
+        requireControlApplied("usb_adb_persist", applyUsbAdbPersist(on)) {
+            "USB ADB persistence transition failed"
+        }
+        core.reconcile("diag_usb_debugging")
     }
 
     /** A one-shot panel approval binds to the origin that requested camera activation. */
@@ -1138,12 +1148,7 @@ internal class PanelCommandDispatcher(
         return outcome.get()
     }
 
-    /**
-     * Close admission, cancel queued commands, then drain the running handler and Zigbee worker.
-     * Intentionally leaves any running helper-side native EZSP router alive so app service restarts
-     * or upgrades do not drop the Zigbee mesh router; explicit OFF, containment, or helper shutdown
-     * releases `/dev/ttyS5`.
-     */
+    /** Close admission, cancel queued commands, then drain the running handler and Zigbee worker. */
     fun stop(deadline: MonotonicDeadline): Boolean {
         lifecycle.closeAdmission()
         operations.stop()

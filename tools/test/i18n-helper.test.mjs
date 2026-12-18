@@ -6,13 +6,13 @@ import vm from 'node:vm';
 
 const asset = join(process.cwd(), '..', '..', 'app', 'src', 'main', 'assets', 'i18n.js');
 
-async function load(rawPayload) {
+async function load(rawPayload, intl = Intl) {
   const source = await readFile(asset, 'utf8');
   const script = rawPayload == null ? null : { textContent: rawPayload };
   const window = {
     document: { getElementById: (id) => id === 'ha-i18n' ? script : null },
   };
-  vm.runInNewContext(source, { window, JSON, Object, Array, String });
+  vm.runInNewContext(source, { window, JSON, Object, Array, String, Intl: intl });
   return window.HaI18n;
 }
 
@@ -64,4 +64,31 @@ test('text helper assigns textContent and malformed input fails safely to Englis
   const malformed = await load('{not-json');
   assert.equal(malformed.locale, 'en');
   assert.equal(malformed.t('warning', 'English remains available'), 'English remains available');
+});
+
+test('counted text uses locale categories and sensible English grammar without a translation', async () => {
+  const strings = {
+    'items.one': 'one {count}', 'items.few': 'few {count}', 'items.many': 'many {count}', 'items.other': 'other {count}',
+  };
+  for (const [locale, cases] of [
+    ['pl', [[1, 'one'], [22, 'few'], [12, 'many'], [21, 'many']]],
+    ['uk', [[21, 'one'], [22, 'few'], [12, 'many']]],
+    ['cs', [[3, 'few'], [22, 'other']]],
+    ['ro', [[0, 'few'], [22, 'other']]],
+  ]) {
+    const languages = Object.fromEntries(Object.keys(strings).map((key) => [key, locale]));
+    const i18n = await load(JSON.stringify({ locale, strings, languages }));
+    for (const [count, category] of cases) {
+      assert.equal(i18n.plural('items', count, '{count} item', '{count} items', { count }), category + ' ' + count);
+    }
+  }
+
+  const englishProjection = await load(JSON.stringify({
+    locale: 'uk', strings: { 'items.one': '{count} item' }, languages: { 'items.one': 'en' },
+  }));
+  assert.equal(englishProjection.plural('items', 21, '{count} item', '{count} items', { count: 21 }), '21 items');
+
+  const noPluralRules = await load(JSON.stringify({}), {});
+  assert.equal(noPluralRules.plural('items', 1, '{count} item', '{count} items', { count: 1 }), '1 item');
+  assert.equal(noPluralRules.plural('items', 2, '{count} item', '{count} items', { count: 2 }), '2 items');
 });

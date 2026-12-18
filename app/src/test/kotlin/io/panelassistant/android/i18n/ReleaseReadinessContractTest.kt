@@ -168,6 +168,7 @@ private val WAKE_CLIPS_PENDING_TRANSLATION = listOf("configure.voice.wake_clips.
 private const val RENDERER_CENTRAL_PENDING_TRANSLATION = "configure.renderer.central."
 /** English records the System card's All panels lines added; the translation pass removes this. */
 private const val SYSTEM_CENTRAL_PENDING_TRANSLATION = "configure.system.central."
+
 class ReleaseReadinessContractTest {
     // Source-text reason: loads the shipped i18n catalogues as input data.
     private val sourceJson = TestSources.asset("i18n/en.json").readText()
@@ -195,6 +196,7 @@ class ReleaseReadinessContractTest {
             source.strings.filterKeys(owns).mapNotNull { (key, english) ->
                 val translated = target.strings[key]
                 when {
+                    translated == null && isOptionalPluralKey(key, source.strings.keys) -> null
                     translated == null -> "$slice: $locale is missing $key"
                     translated.sourceHash != english.sourceHash -> "$slice: $locale has stale source text for $key"
                     !releaseReady(locale, key, translated) -> "$slice: $locale $key is ${translated.state} and not release-ready"

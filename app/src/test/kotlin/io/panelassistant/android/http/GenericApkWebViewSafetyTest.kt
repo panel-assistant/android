@@ -187,6 +187,109 @@ class GenericApkWebViewSafetyTest {
     }
 
     @Test
+    fun apkUploadAndUrlAdmitAnInactiveProviderOnlyWhenTheProfileListsIt() = testApplication {
+        val google = WebViewPolicy.GOOGLE_WEBVIEW_PACKAGE
+        val googleSigner = "b".repeat(64)
+        var policy: WebViewPolicy = BundledProfileFixtures.profile("smt1019").webViewPolicy
+        var observed = baseObservation().copy(profileId = "smt1019", sdk = 34, abis = setOf("arm64-v8a", "armeabi-v7a"))
+        // The listed provider's own installed facts; a null package means it is not installed.
+        fun inactive(code: Long? = null, signers: Set<String> = setOf(googleSigner), play: Boolean? = false) = observed.copy(
+            providerPackage = google.takeIf { code != null }, versionName = code?.let { "126.0.6478.122" }, versionCode = code,
+            signers = if (code == null) emptySet() else signers, playManaged = play.takeIf { code != null },
+            engineVersion = code?.let { "126.0.6478.122" },
+        )
+        var other: WebViewObservation? = inactive()
+        val asked = mutableListOf<String>()
+        fun candidate(
+            pkg: String = google, version: String = "138.0.7204.63", code: Long = 720406301L, abis: Set<String> = setOf("arm64-v8a"),
+        ) = UploadedApkIdentity(pkg, version, googleSigner, setOf(googleSigner), code, minSdk = 26, abis = abis)
+        var identity = candidate()
+        val started = mutableListOf<PendingUploadStore.Entry>()
+        val pending = PendingUploadStore { "wv-token" }.apply { open() }
+        val upload = ApkUploadRouteDependencies(
+            enabled = { true },
+            rootAvailable = { true },
+            ownPackage = AppInstaller.HA_PANELD.pkg,
+            directSuAvailable = { true },
+            pending = pending,
+            createStagingFile = { temporary.newFile("multi-${System.nanoTime()}.apk") },
+            inspect = { identity },
+            startInstall = { entry, progress ->
+                started += entry
+                InstallProgress.finish(progress, "installed")
+            },
+            fetch = { _, dest, _, _ ->
+                dest.writeBytes("apk".toByteArray())
+                AppInstaller.DownloadResult.Succeeded
+            },
+            webViewPolicy = { policy },
+            currentWebViewPackage = { observed.providerPackage },
+            observeWebView = { observed },
+            observeWebViewPackage = { asked += it; other },
+        )
+        application { routing { controlPlaneRoutes(routeDependencies(upload)) } }
+        val url = "https://example.test/candidate.apk"
+        val accepted = """{"ok":true,"token":"wv-token","package":"$google","version":"138.0.7204.63","signer":"$googleSigner"}"""
+        suspend fun assertAdmitted() {
+            assertUpload("apk", HttpStatusCode.OK, accepted)
+            assertFetch(url, HttpStatusCode.OK, accepted.dropLast(1) + "$OWNER}")
+        }
+        suspend fun assertRefused(error: String) {
+            assertUpload("apk", HttpStatusCode.UnprocessableEntity, """{"ok":false,"error":"$error"}""")
+            assertNull(pending.pendingSummary())
+            assertFetch(url, HttpStatusCode.UnprocessableEntity, """{"ok":false,"error":"$error"$OWNER}""")
+            assertNull(pending.pendingSummary())
+        }
+
+        // SMT1019 lists both providers and com.android.webview is active: Google WebView is a first install.
+        assertAdmitted()
+        assertEquals(setOf(google), asked.toSet())
+        assertCommit("wv-token", HttpStatusCode.OK, """{"status":"started"}""")
+        assertEquals(1, started.size)
+        started.last().file.delete()
+
+        // Installed but inactive: a newer build from the same signer updates it.
+        other = inactive(code = 647812201L)
+        assertAdmitted()
+        pending.clear()
+
+        // The inactive package's own signer, Play ownership and version bound the update, not the active provider's.
+        other = inactive(code = 647812201L, signers = setOf("c".repeat(64)))
+        assertRefused("webview-signer-mismatch")
+        other = inactive(code = 647812201L, play = true)
+        assertRefused("webview-play-managed")
+        other = inactive(code = 647812201L, play = null)
+        assertRefused("webview-installer-unknown")
+        other = inactive(code = 720406301L)
+        assertRefused("webview-downgrade")
+        other = null
+        assertRefused("webview-provider-unknown")
+
+        // The panel's ABI and Chromium ceiling apply to a first install too.
+        other = inactive()
+        identity = candidate(abis = setOf("armeabi-v7a"))
+        assertRefused("webview-unsupported-abi")
+        policy = BundledProfileFixtures.profile("shelly-wall-display-x1").webViewPolicy
+        observed = observed.copy(profileId = "shelly-wall-display-x1", sdk = 26, abis = setOf("armeabi-v7a"))
+        other = inactive()
+        identity = candidate(version = "120.0.6099.230", code = 609923001L, abis = setOf("armeabi-v7a"))
+        assertRefused("webview-unsupported-sdk")
+
+        // A package the profile does not list stays refused, as does any switch when the profile lists none.
+        asked.clear()
+        policy = BundledProfileFixtures.profile("smt1019").webViewPolicy
+        identity = candidate(pkg = "com.facebook.portal.webview")
+        assertRefused("webview-different-provider")
+        policy = BundledProfileFixtures.profile("s9e").webViewPolicy
+        identity = candidate()
+        assertRefused("webview-different-provider")
+        policy = WebViewPolicy.EMPTY
+        assertRefused("webview-different-provider")
+        assertEquals(emptyList<String>(), asked)
+        assertEquals(1, started.size)
+    }
+
+    @Test
     fun sessionInstallApkEnforcesWebViewSafetyBoundsAndPreservesOrdinaryApks() {
         val served = mutableMapOf<String, ByteArray>()
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
@@ -206,6 +309,7 @@ class GenericApkWebViewSafetyTest {
             val blobs = PanelAssistantBlobs({ HaApiSession("http://127.0.0.1:${server.address.port}", "token") })
             var installed = baseObservation()
             val s9ePolicy = BundledProfileFixtures.profile("s9e").webViewPolicy
+            var sessionPolicy = s9ePolicy
             val pending = PendingUploadStore { "session-token" }.apply { open() }
             var sessionObserveCalls = 0
             var candidate = UploadedApkIdentity(
@@ -222,9 +326,10 @@ class GenericApkWebViewSafetyTest {
                     createStagingFile = { temporary.newFile("session-${System.nanoTime()}.apk") },
                     inspect = { candidate },
                     startInstall = { _, progress -> InstallProgress.finish(progress, "installed") },
-                    webViewPolicy = { s9ePolicy },
+                    webViewPolicy = { sessionPolicy },
                     currentWebViewPackage = { installed.providerPackage },
                     observeWebView = { sessionObserveCalls++; installed },
+                    observeWebViewPackage = { installed.copy(providerPackage = null) },
                 ),
             )
             fun sendBlob(token: String, bytes: ByteArray) = runBlocking {
@@ -276,6 +381,23 @@ class GenericApkWebViewSafetyTest {
             assertEquals("webview-downgrade", (equalEngine.result as JSONObject).optString("error"))
             assertNull(pending.pendingSummary())
             installed = baseObservation()
+
+            // A provider the profile lists but that is not the active one installs over the session too.
+            sessionPolicy = BundledProfileFixtures.profile("smt1019").webViewPolicy
+            candidate = UploadedApkIdentity(
+                WebViewPolicy.GOOGLE_WEBVIEW_PACKAGE, "138.0.7204.63", "b".repeat(64), setOf("b".repeat(64)), 720406301L,
+                minSdk = 26, abis = setOf("arm64-v8a"),
+            )
+            val listed = sendBlob("wv-listed-token-0002d", "apk".toByteArray())
+            assertEquals("applied", listed.outcome)
+            assertEquals(WebViewPolicy.GOOGLE_WEBVIEW_PACKAGE, (listed.result as JSONObject).optString("package"))
+            pending.clear()
+            candidate = candidate.copy(pkg = "com.facebook.portal.webview")
+            val unlisted = sendBlob("wv-unlisted-token-0002e", "apk".toByteArray())
+            assertEquals("refused", unlisted.outcome)
+            assertEquals("webview-different-provider", (unlisted.result as JSONObject).optString("error"))
+            assertNull(pending.pendingSummary())
+            sessionPolicy = s9ePolicy
 
             val observeBeforeOrdinary = sessionObserveCalls
             candidate = UploadedApkIdentity("org.example.ordinary", "2.0", null, emptySet(), 2L)

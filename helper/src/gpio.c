@@ -556,13 +556,8 @@ void cmd_gpiov1(conn_ctx *ctx, const char *args) {
 }
 
 void cmd_gpiowatch(conn_ctx *ctx, const char *args) {
-    char number[16] = "";
-    char extra = '\0';
-    int fields = sscanf(args, "%15s %c", number, &extra);
-    errno = 0;
-    int valid = fields == 1 && valid_num(number);
-    unsigned long parsed = valid ? strtoul(number, NULL, 10) : 0;
-    int ok = valid && errno == 0 && parsed <= GPIO_MAX_NUMBER && gpio_watch((unsigned)parsed) == 0;
+    uint32_t parsed = 0;
+    int ok = parse_u32(args, 0, GPIO_MAX_NUMBER, &parsed) == 0 && gpio_watch(parsed) == 0;
     reply(ctx->fd, ok ? "OK\n" : "ERR\n");
 }
 

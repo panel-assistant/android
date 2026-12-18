@@ -3,6 +3,7 @@ package io.panelassistant.android.control
 import android.content.ContextWrapper
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -20,6 +21,46 @@ class CdpRelayStateTest {
         assertEquals("needs-root", result)
         assertEquals(listOf(true), gateFree)
         assertEquals(listOf(false), relayMonitorHeld)
+    }
+
+    @Test fun debugOffSealCommittedDuringTheRootReadingSurvivesTheRefusal() = withAuthorityStore {
+        val result = CdpRelay.start(ContextWrapper(null)) {
+            // The debug-off authority is sealed while the reading runs with the gate free.
+            RemoteDebugSecurityTransitionGate.mutate { Unit }
+            assertTrue(RemoteDebugSecurityTransitionGate.sealDebugOff())
+            false
+        }
+        assertEquals("needs-root", result)
+        assertNotNull(RemoteDebugSecurityTransitionGate.debugOffAuthorityEpoch())
+    }
+
+    @Test fun steadyNeedsRootRefusalKeepsTheSeal() = withAuthorityStore {
+        RemoteDebugSecurityTransitionGate.mutate { Unit }
+        assertTrue(RemoteDebugSecurityTransitionGate.sealDebugOff())
+        val sealed = RemoteDebugSecurityTransitionGate.debugOffAuthorityEpoch()
+        assertNotNull(sealed)
+        assertEquals("needs-root", CdpRelay.start(ContextWrapper(null)) { false })
+        assertEquals(sealed, RemoteDebugSecurityTransitionGate.debugOffAuthorityEpoch())
+    }
+
+    private fun withAuthorityStore(body: () -> Unit) {
+        val gate = RemoteDebugSecurityTransitionGate::class.java
+        val storeField = gate.getDeclaredField("authorityStore").apply { isAccessible = true }
+        val epochField = gate.getDeclaredField("epoch").apply { isAccessible = true }
+        val savedStore = storeField.get(null)
+        val savedEpoch = epochField.getLong(null)
+        val directory = kotlin.io.path.createTempDirectory("cdp-seal").toFile()
+        try {
+            var serial = 700L
+            storeField.set(null, RemoteDebugSecurityAuthorityStore(directory,
+                nextEpoch = { ++serial }, validRegularFile = { it.isFile },
+                chmod0600 = { true }, syncDirectory = { true }))
+            body()
+        } finally {
+            storeField.set(null, savedStore)
+            epochField.setLong(null, savedEpoch)
+            directory.deleteRecursively()
+        }
     }
 
     @Test fun acceptedLaunchIsNotRunningWhenChildProbeFails() {

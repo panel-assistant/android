@@ -34,7 +34,6 @@ import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ProgressBar
-import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
@@ -229,6 +228,10 @@ class DashboardActivity private constructor(
         override fun routeCurrent() = rendererRoute?.let { HaConnectionRoutes.isCurrent(activityConfig, it) } == true
         override fun currentWeb() = web
         override fun frontendConnected() = this@DashboardActivity.frontendConnected
+        override val hasSplashscreen get() = loadingScreen != null
+        override fun onFrontendLoaded(generation: Long, session: ExternalBusController.Session) =
+            revealDashboard(generation, session)
+        override fun onFrontendRecovery() { loadingScreen?.dismiss() }
         override fun entityFilterLease() = entityGate.entityFilterLease
         override fun prepareObserverDocument(view: DashboardSurface, lease: EntityFilterTelemetry.Lease?) =
             entityGate.prepareObserverDocument(view, lease)
@@ -352,6 +355,16 @@ class DashboardActivity private constructor(
      */
     private var phase = RendererPhase.NONE
     private var themeObservationEpoch = 0L
+    // The loading surface sits immediately above the WebView, below lifecycle and network notices.
+    private val loadingScreen get() = (swipe?.parent as? ViewGroup)?.getChildAt(1) as? DashboardLoadingScreen
+
+    private fun revealDashboard(generation: Long, session: ExternalBusController.Session) {
+        val screen = loadingScreen ?: return
+        val view = web ?: return
+        // The bus message can precede the compositor. Only uncover this document once it can draw.
+        view.whenDrawable { if (bridge.current(generation, session) && screen === loadingScreen) screen.reveal() }
+    }
+
     private fun on(event: RendererEvent) {
         val was = phase
         val value = was.after(event)
@@ -360,6 +373,7 @@ class DashboardActivity private constructor(
         // runtime clears its effective-theme observation, or the stale result can republish it.
         if (value != RendererPhase.CONNECTED) themeObservationEpoch++
         phase = value
+        if (value != RendererPhase.LOADING && value != RendererPhase.CONNECTED) loadingScreen?.dismiss()
         if (RendererAdmissionRuntime.setFrontendConnected(activityOwner, value == RendererPhase.CONNECTED, event, phase = value) && !destroyed) {
             redrawLifecycleBar()
         }
@@ -488,10 +502,6 @@ class DashboardActivity private constructor(
         // Home stays put on Back: Android 11 finished this task root, dropping the panel onto Shelly's Stargate.
         onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) { override fun handleOnBackPressed() = Unit })
         supportActionBar?.hide()
-        setContentView(TextView(this).apply {
-            setText(R.string.preparing_dashboard)
-            gravity = android.view.Gravity.CENTER
-        })
         // Android 14's HOME role resolves at package granularity when one package exposes multiple HOME
         // activities: set-home-activity can report success for AdminLauncherActivity yet still resolve
         // DashboardActivity. Route an actual HOME intent according to the explicit Launcher app policy;
@@ -549,6 +559,11 @@ class DashboardActivity private constructor(
                 fallbackToFirstRunSurface()
                 return
             }
+        }
+        if (config.builtInRendererReady()) {
+            val launch = DashboardLoadingScreen(this, config)
+            root = launch
+            setContentView(launch)
         }
         var filterEpoch = entityGate.filterPreparationEpoch
         var prepared = entityGate.prepareEntityFilter(config)
@@ -692,8 +707,8 @@ class DashboardActivity private constructor(
         }
         web = null
         shownPage.forget()
-        swipe = null
         on(RendererEvent.TORN_DOWN)
+        swipe = null
     }
 
     private fun rendererCurrent(generation: Long, view: Any? = null): Boolean =
@@ -1075,10 +1090,21 @@ class DashboardActivity private constructor(
         override fun rendererCurrent(generation: Long, view: DashboardSurface): Boolean = this@DashboardActivity.rendererCurrent(generation, view)
         override fun loadStarting() {
             on(RendererEvent.LOAD_STARTED)
+            val container = swipe?.parent as? ViewGroup
+            if (phase == RendererPhase.LOADING && container != null) {
+                val screen = loadingScreen ?: DashboardLoadingScreen(this@DashboardActivity, activityConfig)
+                    .also { container.addView(it, 1) }
+                screen.opening(pacer.screenAwake)
+            }
             embodiment.loadStarted(rendererValues { it == RendererApply.RELOAD })
             clearedThisLoad = false
         }
-        override fun screenChanged(awake: Boolean) { entityGate.onScreenChanged(awake); webCover.screenChanged(awake); statusScreens.screenChanged(awake) }
+        override fun screenChanged(awake: Boolean) {
+            entityGate.onScreenChanged(awake)
+            webCover.screenChanged(awake)
+            statusScreens.screenChanged(awake)
+            (loadingScreen ?: root as? DashboardLoadingScreen)?.screenChanged(awake)
+        }
         override fun woke() { lastTouchAt = SystemClock.elapsedRealtime() }
         override fun handshakeTimedOut(): Boolean = bridge.handshakeTimedOut()
         override fun blockHandshakeMissed() {
@@ -1154,6 +1180,7 @@ class DashboardActivity private constructor(
         if (!bridge.current(generation, session)) return
         if (event == ExternalBusProtocol.ConnectionEvent.CONNECTED) {
             on(RendererEvent.CONNECTED)
+            loadingScreen?.connected()
             embodiment.connected()
             publishPendingSettings()
             activityConfig.synchronizedTransaction {
@@ -2150,7 +2177,7 @@ class DashboardActivity private constructor(
         }
         // Not a renderer CHECKING: compatibility already admitted this renderer, and recording CHECKING here
         // outlived the dashboard it loaded (status `checking` while rendered, after every launch-cache miss).
-        if (provisionalPath == null) statusScreens.showV2CompatibilityScreen(
+        if (provisionalPath == null && root !is DashboardLoadingScreen) statusScreens.showV2CompatibilityScreen(
             getString(R.string.selecting_ha_dashboard), getString(R.string.selecting_ha_dashboard_detail), null,
             AdmissionRetryClass.MANUAL_ONLY, null, getString(R.string.notice_hero_finding_dashboards), getString(R.string.notice_line_ha_dashboard),
         )
@@ -2445,8 +2472,10 @@ class DashboardActivity private constructor(
             setBackgroundColor(BG_DARK)
             addView(refresh, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         }
+        val launch = root as? DashboardLoadingScreen
         root = container
         setContentView(container)
+        if (launch != null && !authLatched) container.addView(launch, 1)
         statusScreens.clearRerender()
         noteDeliberateDashboardNavigation()
         // Attached to the same frame the fullscreen-video view uses, so the dashboard keeps rendering
@@ -2660,6 +2689,7 @@ class DashboardActivity private constructor(
             // Native recovery/auth-latch documents are intentionally bridge-free. Their
             // loadData navigation also reaches this callback, so never let the redirect
             // backstop reattach either V2 object to an opaque/local document.
+            loadingScreen?.dismiss()
             bridge.suspend(surface)
             return
         }
@@ -2691,6 +2721,7 @@ class DashboardActivity private constructor(
     private fun surfacePageShown(surface: DashboardSurface, config: Config, generation: Long, url: String) {
         if (!rendererCurrent(generation, surface)) return
         shownPage.onCommitVisible(url)
+        loadingScreen?.committed()
         // Non-HA documents (the reconnecting page) suspended the bus session in surfacePageStarted, so
         // only a Home Assistant document can commit here.
         bridge.commitDocument(generation)
@@ -2762,6 +2793,7 @@ class DashboardActivity private constructor(
     private fun surfaceHttpError(surface: DashboardSurface, generation: Long, status: Int) {
         if (!rendererCurrent(generation, surface)) return
         swipe?.isRefreshing = false
+        loadingScreen?.dismiss()
         Log.w(TAG, "main-frame HTTP $status")
     }
 

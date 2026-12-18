@@ -143,6 +143,9 @@ typedef struct {
 static sf_evdev_t sf_evdevs[SF_MAX_EVDEV];
 static size_t sf_evdev_count;
 static int sf_evdev_open[SF_MAX_EVDEV];
+static uint8_t cht_hwmon_temp[40], cht_hwmon_hum[40];
+static size_t cht_hwmon_temp_len, cht_hwmon_hum_len;
+static int cht_hwmon_present;
 
 static void sf_reset_state(enum sf_mode mode, const char *verb) {
     cur_mode = mode;
@@ -180,6 +183,8 @@ static void sf_reset_state(enum sf_mode mode, const char *verb) {
     relay_dir_count = 0;
     sf_evdev_count = 0;
     memset(sf_evdev_open, 0, sizeof sf_evdev_open);
+    cht_hwmon_present = 0;
+    cht_hwmon_temp_len = cht_hwmon_hum_len = 0;
 }
 
 static int sf_stat(const char *path, struct stat *st) {
@@ -277,6 +282,22 @@ static int sf_open(const char *path, int flags, ...) {
                     return SF_FD_EVDEV_BASE + (int)i;
                 }
             }
+        }
+        if (strcmp(path, "/sys/class/hwmon/hwmon0/temp1_input") == 0 ||
+            strcmp(path, "/sys/devices/platform/twi.1/i2c-1/1-0040/temp1_input") == 0) {
+            if (cht_hwmon_temp_len == 0) { errno = ENOENT; return -1; }
+            cur_sysfs_buf = cht_hwmon_temp;
+            cur_sysfs_len = cht_hwmon_temp_len;
+            cur_sysfs_pos = 0;
+            return SF_FD_SYSFS_FILE;
+        }
+        if (strcmp(path, "/sys/class/hwmon/hwmon0/humidity1_input") == 0 ||
+            strcmp(path, "/sys/devices/platform/twi.1/i2c-1/1-0040/humidity1_input") == 0) {
+            if (cht_hwmon_hum_len == 0) { errno = ENOENT; return -1; }
+            cur_sysfs_buf = cht_hwmon_hum;
+            cur_sysfs_len = cht_hwmon_hum_len;
+            cur_sysfs_pos = 0;
+            return SF_FD_SYSFS_FILE;
         }
         errno = ENOENT;
         return -1;
@@ -446,12 +467,18 @@ static int sf_ioctl(int fd, unsigned long req, ...) {
                 sensor_violation("stki2c-readonly");
             const struct i2c_msg *m0 = &rdwr->msgs[0];
             const struct i2c_msg *m1 = &rdwr->msgs[1];
+            int is_sample = (m0->buf && m0->buf[0] == STK_I2C_REG_FLAG && m1->len == STK_I2C_READ_LEN);
+            int is_pdt_id = (m0->buf && m0->buf[0] == STK_I2C_REG_PDT_ID && m1->len == STK_I2C_PDT_ID_LEN);
             if ((m0->addr != STK_I2C_ADDR_STK3A5X && m0->addr != STK_I2C_ADDR_STK3X3X) ||
-                m0->flags != 0 || m0->len != 1 || !m0->buf || m0->buf[0] != STK_I2C_REG_FLAG ||
-                m1->addr != m0->addr || m1->flags != I2C_M_RD || m1->len != STK_I2C_READ_LEN || !m1->buf)
+                m0->flags != 0 || m0->len != 1 || !m0->buf || (!is_sample && !is_pdt_id) ||
+                m1->addr != m0->addr || m1->flags != I2C_M_RD || !m1->buf)
                 sensor_violation("stki2c-readonly");
             uint8_t idx = stk_call_idx++ & 3u;
-            memcpy(m1->buf, stk_rx_frames[idx], STK_I2C_READ_LEN);
+            if (is_pdt_id) {
+                m1->buf[0] = stk_rx_frames[idx][0];
+            } else {
+                memcpy(m1->buf, stk_rx_frames[idx], STK_I2C_READ_LEN);
+            }
             int rc = stk_rdwr_rc[idx];
             if (rc < 0) errno = EIO;
             return rc;
@@ -552,6 +579,14 @@ static DIR *sf_opendir(const char *path) {
         d->count = sf_evdev_count;
         for (size_t i = 0; i < sf_evdev_count; i++)
             snprintf(d->names[i], sizeof d->names[i], "%s", sf_evdevs[i].node);
+        return dir;
+    }
+    if (cur_mode == SF_MODE_CHT8305 && path && strcmp(path, "/sys/class/hwmon") == 0 && cht_hwmon_present) {
+        DIR *dir = sf_alloc_vdir();
+        if (!dir) return NULL;
+        sf_vdir_t *d = (sf_vdir_t *)dir;
+        d->count = 1;
+        snprintf(d->names[0], sizeof d->names[0], "hwmon0");
         return dir;
     }
     errno = ENOENT;
@@ -850,23 +885,48 @@ static void run_cht8305(const uint8_t *data, size_t size) {
         pos += 4u;
     }
 
+    // Populate hwmon / direct sysfs string fixtures from remaining bytes so cmd_cht8305 exercises
+    // read_hwmon_milli + milli_to_centi on unbounded strings when evdev fails closed.
+    if (pos + 2u <= size) {
+        uint8_t hflags = data[pos++];
+        cht_hwmon_present = (hflags & 1u) != 0;
+        size_t tlen = data[pos++] % (sizeof cht_hwmon_temp);
+        if (tlen > size - pos) tlen = size - pos;
+        memcpy(cht_hwmon_temp, data + pos, tlen);
+        cht_hwmon_temp_len = tlen;
+        pos += tlen;
+        if (pos < size) {
+            size_t hlen = data[pos++] % (sizeof cht_hwmon_hum);
+            if (hlen > size - pos) hlen = size - pos;
+            memcpy(cht_hwmon_hum, data + pos, hlen);
+            cht_hwmon_hum_len = hlen;
+            pos += hlen;
+        }
+    }
+
     conn_ctx ctx = { .fd = 1 };
     cmd_cht8305(&ctx, "");
     if (reply_count != 1) sensor_violation("sensors-reply-line");
 
-    // Also exercise hwmon/direct resolvers across realistic signed ranges (unbounded sysfs
-    // string parsing joins this harness once milli_to_centi overflow is fixed in the helper release).
-    if (pos + 4u <= size) {
+    // Also exercise hwmon/direct resolvers across the full signed long range including extremes.
+    if (pos + 2u <= size) {
+        static const long extremes[] = { LONG_MAX, LONG_MIN, LONG_MAX - 5L, LONG_MIN + 5L, -5L, 5L, 0L };
         struct cht8305_test_hwmon instances[4];
         size_t n = 0;
-        for (; n < 4u && pos + 3u <= size; n++) {
+        for (; n < 4u && pos + 2u <= size; n++) {
             uint8_t f = data[pos++];
-            int16_t tm = (int16_t)((uint16_t)data[pos] | ((uint16_t)data[pos + 1u] << 8));
-            pos += 2u;
+            long tm = 0, hm = 0;
+            if ((f & 4u) || pos + 2u * sizeof(long) > size) {
+                tm = extremes[data[pos++] % (sizeof extremes / sizeof extremes[0])];
+                hm = extremes[(f >> 3) % (sizeof extremes / sizeof extremes[0])];
+            } else {
+                memcpy(&tm, data + pos, sizeof(long)); pos += sizeof(long);
+                memcpy(&hm, data + pos, sizeof(long)); pos += sizeof(long);
+            }
             instances[n].has_temp = (f & 1u) != 0;
             instances[n].has_humidity = (f & 2u) != 0;
-            instances[n].temp_milli = (long)tm * 10L;
-            instances[n].humidity_milli = (long)(tm & 0x7FFF) * 3L;
+            instances[n].temp_milli = tm;
+            instances[n].humidity_milli = hm;
         }
         long t = 0, h = 0;
         (void)cht8305_test_resolve_hwmon(instances, n, &t, &h);

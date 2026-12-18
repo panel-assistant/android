@@ -638,15 +638,16 @@ internal class DirectConfigPost(
     }
 
     /**
-     * The panel itself and authenticated sidebar users can change the REST API switch. Every origin may submit
+     * Only the panel itself and authenticated sidebar users change an owner-only setting. Every origin may submit
      * its unchanged value with other settings. Compare with the baseline the commit rechecks before writing.
+     * The page words the refusal from its catalogue (`configure.owner_only.change_elsewhere`), by the error code.
      */
     private suspend fun rejectOwnerOnlySettings(
         call: OpCall,
         posted: Map<String, String>,
         admissionBaseline: Map<String, String>,
     ): Boolean {
-        if (call.origin.isLoopback || call.origin.isUser) return false
+        if (call.origin.canChangeOwnerOnlySettings) return false
         val changed = SettingsRegistry.ownerOnlyKeys.filter { key ->
             val value = posted[key] ?: return@filter false
             val spec = SettingsRegistry.spec(key) ?: return@filter false
@@ -654,7 +655,7 @@ internal class DirectConfigPost(
         }
         if (changed.isEmpty()) return false
         call.respondText(
-            """{"ok":false,"error":"owner-only-setting","rejected":["${changed.joinToString("\",\"")}"],"message":"${if (changed == listOf("rest_api")) "The REST API setting" else "This setting"} changes only in the panel's settings page, on the panel or from Home Assistant's sidebar."}""",
+            """{"ok":false,"error":"owner-only-setting","rejected":["${changed.joinToString("\",\"")}"]}""",
             ContentType.Application.Json,
             HttpStatusCode.Forbidden,
         )
