@@ -133,12 +133,32 @@ class ConfirmedSelfInstallerTest {
         assertEquals(false, announced)
         // Panel Assistant reports a failed update only for the message prefixes it knows; "update not confirmed" is one.
         assertEquals(
-            "update not confirmed: the panel could not show Android's install prompt, because another app is on its " +
-                "screen and Android 10 and later only let Panel Assistant open the prompt while Panel Assistant is on " +
-                "the screen or its accessibility service is on. Turn on Panel Assistant in the panel's Accessibility " +
-                "settings, or open Panel Assistant on the panel, then start the update again.",
+            "update not confirmed: Android's install prompt was not opened, because Panel Assistant was not on the " +
+                "panel's screen. Turn on Panel Assistant in the panel's Accessibility settings, or open Panel Assistant " +
+                "on the panel, then start the update again.",
             (outcome as InstallOutcome.Retryable).message,
         )
+    }
+
+    @Test fun aPromptAlreadyShownIsNotWithdrawnWhenAndroidAsksAgain() = runTest {
+        // Once the prompt is up, the installer covers this app, so a second request finds it in the background.
+        val reachable = ArrayDeque(listOf(true, false))
+        var shown = 0
+        val outcome = ConfirmedSelfInstaller.follow(
+            reports(
+                SessionReport(PackageInstaller.STATUS_PENDING_USER_ACTION, null),
+                SessionReport(PackageInstaller.STATUS_PENDING_USER_ACTION, null),
+                SessionReport(PackageInstaller.STATUS_SUCCESS, null),
+            ),
+            beforeConfirmation = {},
+            showConfirmation = { shown++; true },
+            onAwaitingConfirmation = {},
+            successConfirmed = { true },
+            canPressItself = { false },
+            promptReachable = { reachable.removeFirstOrNull() ?: false },
+        )
+        assertEquals(InstallOutcome.Succeeded, outcome)
+        assertEquals(2, shown)
     }
 
     @Test fun androidBlocksThePromptOnlyFromTheBackgroundWithNoExemption() {
@@ -152,6 +172,15 @@ class ConfirmedSelfInstallerTest {
             assertTrue(reachable(sdk, overlay = true))
             assertTrue(reachable(sdk, service = true))
         }
+    }
+
+    @Test fun aScreenThatSleptOnThisAppStillCountsAsShowingIt() {
+        assertTrue(ConfirmedSelfInstaller.onScreen(foreground = true, interactive = true, stoppedBySleep = false))
+        assertTrue(ConfirmedSelfInstaller.onScreen(foreground = false, interactive = false, stoppedBySleep = true))
+        // Behind another app, asleep or awake; and awake again after a sleep that began on this app.
+        assertEquals(false, ConfirmedSelfInstaller.onScreen(foreground = false, interactive = false, stoppedBySleep = false))
+        assertEquals(false, ConfirmedSelfInstaller.onScreen(foreground = false, interactive = true, stoppedBySleep = false))
+        assertEquals(false, ConfirmedSelfInstaller.onScreen(foreground = false, interactive = true, stoppedBySleep = true))
     }
 
     @Test fun androidNeverAskingIsNotReportedAsNobodyTapping() = runTest {
