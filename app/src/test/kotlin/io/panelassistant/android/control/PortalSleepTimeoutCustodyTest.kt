@@ -216,7 +216,7 @@ internal class PortalSleepTimeoutCustodyTest : PanelRuntimeRig() {
         assertNull(first.config.savedPortalSleepTimeoutEffective)
     }
 
-    @Test fun `process loss at the ambient write preserves the original through restart and repeated ON`() {
+    private fun restartAfterInterruptedOn(): Rig {
         val stopped = RuntimeException()
         val first = Rig(afterAmbientWrite = { throw stopped })
         first.prefs.holdAmbientApply = true
@@ -224,6 +224,31 @@ internal class PortalSleepTimeoutCustodyTest : PanelRuntimeRig() {
         assertEquals(NEVER_SCREEN_TIMEOUT_MS, first.systemTimeoutMs)
         val replacement = Rig(initialSystemTimeoutMs = first.systemTimeoutMs, prefs = first.prefs)
         replacement.store.secure.putAll(first.store.secure)
+        return replacement
+    }
+
+    @Test fun `refused startup retry after interrupted ON still restores ambient on direct OFF`() {
+        val replacement = restartAfterInterruptedOn()
+        replacement.acceptSystemTimeoutWrite = false
+        val retry = replacement.brightness.applyPreventIdleDimAtStart(replacement.config)
+        assertEquals(false, retry?.writeAccepted)
+        replacement.acceptSystemTimeoutWrite = true
+        replacement.command(false)
+        assertEquals(300_000, replacement.systemTimeoutMs)
+    }
+
+    @Test fun `startup with OFF already committed releases interrupted ON only once`() {
+        val replacement = restartAfterInterruptedOn()
+        replacement.config.setPreventIdleDim(false)
+        replacement.brightness.applyPreventIdleDimAtStart(replacement.config)
+        assertEquals(300_000, replacement.systemTimeoutMs)
+        replacement.systemTimeoutMs = NEVER_SCREEN_TIMEOUT_MS
+        replacement.command(false)
+        assertEquals(NEVER_SCREEN_TIMEOUT_MS, replacement.systemTimeoutMs)
+    }
+
+    @Test fun `process loss at the ambient write preserves the original through restart and repeated ON`() {
+        val replacement = restartAfterInterruptedOn()
         replacement.brightness.applyPreventIdleDimAtStart(replacement.config)
         replacement.command(true)
         replacement.command(false)
@@ -559,7 +584,7 @@ internal class PortalSleepTimeoutCustodyTest : PanelRuntimeRig() {
         override fun isDeviceAdminActive(): Boolean = false
         override fun lockNow(): Boolean = false
         override fun canWriteSystemSettings(): Boolean = true
-        override fun canWriteSecureSettings(): Boolean = true
+        override fun canWriteSecureSettings(): Boolean = rig.store.canWriteSecure
         override fun screenOffTimeoutMs(): Int = rig.systemTimeoutMs
         override fun setScreenOffTimeoutMs(ms: Int): Boolean {
             if (!rig.acceptSystemTimeoutWrite) {
@@ -616,10 +641,14 @@ internal class PortalSleepTimeoutCustodyTest : PanelRuntimeRig() {
     }
 
     @Test fun `ordinary screen sleep and wake preserve distinct standby without a timeout override`() {
-        for (scenario in listOf("ordinary", "repeat OFF", "legacy")) {
+        for (scenario in listOf("ordinary", "repeat OFF", "legacy", "pending standby")) {
             val legacyDisplacement = scenario == "legacy"
             val rig = Rig(initialSystemTimeoutMs = if (legacyDisplacement) 10_000 else 300_000)
             rig.config.setPreventIdleDim(false)
+            if (scenario == "pending standby") {
+                rig.store.canWriteSecure = false
+                rig.config.savedScreenOffTimeout = 120_000 // Earlier, completed dim cycle.
+            }
             rig.store.secure[PortalSleepTimeoutCustody.SLEEP_TIMEOUT] = 1_800_000
             val displaced = ConfigDisplacedScreenTimeout(rig.config)
             // A prior release could save only the ambient timeout before an interrupted sleep.
@@ -643,6 +672,16 @@ internal class PortalSleepTimeoutCustodyTest : PanelRuntimeRig() {
                 assertTrue(screen.wake())
             }
             assertEquals(-1, displaced.displacedMs)
+            if (scenario == "pending standby") {
+                assertEquals(300_000, rig.systemTimeoutMs)
+                val retry = runCatching { rig.command(false) }
+                assertEquals(300_000, rig.systemTimeoutMs)
+                assertTrue(retry.exceptionOrNull() is IllegalStateException)
+                assertEquals(1_800_000, rig.config.savedPortalSleepTimeoutEffective)
+                rig.store.canWriteSecure = true
+                rig.command(false)
+                assertFalse(rig.writeLog.any { it.startsWith("system:") })
+            }
             assertEquals(300_000, rig.systemTimeoutMs)
             assertEquals(1_800_000, rig.store.secure[PortalSleepTimeoutCustody.SLEEP_TIMEOUT])
             assertNull(rig.config.savedPortalSleepTimeoutEffective)

@@ -1231,8 +1231,14 @@ class Config private constructor(
             prefs.edit().putInt("saved_screen_off_timeout", v).apply()
         }
 
-    internal fun commitPortalAmbientTimeout(ms: Int): Boolean =
-        durableCommit { putInt("saved_screen_off_timeout", ms) }
+    // A crash can separate the System write from the applied marker. Old saved timeouts
+    // survive OFF, so only an unsettled capture can identify an interrupted ON.
+    internal val portalAmbientPending: Boolean get() = prefs.getBoolean(PORTAL_AMBIENT_PENDING, false)
+
+    internal fun commitPortalAmbientTimeout(ms: Int): Boolean = durableCommit {
+        putInt("saved_screen_off_timeout", ms)
+        putBoolean(PORTAL_AMBIENT_PENDING, true)
+    }
 
     // Whether prevent_idle_dim's "never" timeout has been applied on this panel, so startup leaves
     // SCREEN_OFF_TIMEOUT alone afterwards. Android keeps the value across reboots, and an owner may change
@@ -1242,7 +1248,7 @@ class Config private constructor(
     var preventIdleDimApplied: Boolean
         get() = settleMarker(PREVENT_IDLE_DIM_APPLIED_PREF)
         set(v) {
-            prefs.edit().putBoolean(PREVENT_IDLE_DIM_APPLIED_PREF, v).commit()
+            prefs.edit().putBoolean(PREVENT_IDLE_DIM_APPLIED_PREF, v).remove(PORTAL_AMBIENT_PENDING).commit()
         }
 
     // Prior Portal OS two-stage standby timeout values captured before custody sets them to -1 / 0.
@@ -2193,6 +2199,7 @@ class Config private constructor(
         // Start-time settle markers: device-local, never exported or restored, because they describe this
         // panel's hardware and not a choice. See migrateStartupSettleMarkers.
         private const val STARTUP_SETTLE_MIGRATION_PREF = "device_local_startup_settle_migrated_v1"
+        private const val PORTAL_AMBIENT_PENDING = "device_local_portal_ambient_pending"
         private const val PREVENT_IDLE_DIM_APPLIED_PREF = "device_local_prevent_idle_dim_applied"
         private const val BOOT_CHIME_SILENCED_PREF = "device_local_boot_chime_silenced"
         private const val TOUCH_SOUND_SETTLED_PREF = "device_local_touch_sound_settled"
