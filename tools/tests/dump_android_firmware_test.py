@@ -143,11 +143,13 @@ class DumpAndroidFirmwareTest(unittest.TestCase):
         td = Path(tempfile.mkdtemp(prefix="dump-fw-test-"))
         self.addCleanup(lambda: subprocess.run(["python3", "-c", f"import shutil; shutil.rmtree({str(td)!r}, ignore_errors=True)"]))
         bin_dir = td / "bin"
-        out_dir = td / "out"
+        out_dir = td / 'out" dir'
         fake_root = td / "device"
         bin_dir.mkdir()
         out_dir.mkdir()
         make_fake_device_tree(fake_root)
+        if extra_args and "--split-mb" in extra_args:
+            (fake_root / "system/payload").write_bytes(os.urandom(2 * 1024 * 1024))
         log_file = td / "adb.log"
         make_mock_adb(bin_dir, log_file, fake_root, fail_mode=fail_mode)
 
@@ -156,6 +158,21 @@ class DumpAndroidFirmwareTest(unittest.TestCase):
         cmd = ["bash", str(SCRIPT), "-o", str(out_dir), "--no-split", *(extra_args or [])]
         res = subprocess.run(cmd, env=env, capture_output=True, text=True, check=False)
         return res, out_dir, log_file
+
+    def test_split_manifest_verifies_at_receiver(self) -> None:
+        res, sender, _ = self.run_dump(extra_args=["--split-mb", "1"])
+        self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+        receiver = sender.parent / "receiver"
+        receiver.mkdir()
+        parts = sorted(sender.glob("*.tar.part-*"))
+        self.assertGreater(len(parts), 1)
+        (manifest,) = sender.glob("*.tar.parts.sha256")
+        for path in [*parts, manifest]:
+            path.rename(receiver / path.name)
+        self.assertEqual(list(sender.iterdir()), [])
+        subprocess.run(["sha256sum", "-c", manifest.name], cwd=receiver, check=True)
+        entries = (receiver / manifest.name).read_text().splitlines()
+        self.assertEqual([line.split()[1] for line in entries], [p.name for p in parts])
 
     def test_redacts_ips_macs_serials_and_excludes_dt_ids_without_calling_adb_root(self) -> None:
         res, out_dir, log_file = self.run_dump()
