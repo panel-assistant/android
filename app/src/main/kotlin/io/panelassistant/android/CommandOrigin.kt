@@ -46,6 +46,9 @@ internal data class CommandOrigin private constructor(
     /** The settings and recovery callers authorized to replace a managed panel's Home Assistant sign-in. */
     val canChangeHaBinding: Boolean get() = isLoopback || isUser || isPanelAssistant
 
+    /** Whether this caller may change the owner-only settings (`SettingsRegistry.ownerOnlyKeys`). */
+    val canChangeOwnerOnlySettings: Boolean get() = isLoopback || isUser
+
     /**
      * Who owns a subscription (protocol section 20.9 check 4): the connection when there is one, so two tabs
      * from one address hold, cap and close their own; the approval principal otherwise.

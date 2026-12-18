@@ -47,10 +47,17 @@
         : cfg.i18nText("configure.network_adb.external", "The panel reports ADB as on for the network, but not through Network ADB. Anyone on your network may be able to use it. Keep ADB off below can close it."))
       : null;
     var managedNote = adbNoteText ? cfg.el("small", { id: "cfg-" + f.key + "-managed", class: "managed-status", text: adbNoteText }) : null;
+    // An owner-only setting on a page opened from another device (the schema's lockedForViewer): the row shows
+    // its value and says where it is changed, in place of a control whose every change the panel refuses.
+    var lockedNote = f.lockedForViewer ? cfg.el("small", {
+      id: "cfg-" + f.key + "-elsewhere", class: "managed-status",
+      text: cfg.i18nText("configure.owner_only.change_elsewhere", "Change this on the panel itself, or on this panel's Configure page in Panel Assistant.")
+    }) : null;
     var label = cfg.el("div", { class: "flabel" }, [
       labelText,
       summary,
       secretNote,
+      lockedNote,
       managedNote,
       // An ADB row's state note already accounts for a queued value, so it is the row's one state line.
       !(managedNote && (f.key === "network_adb" || f.key === "adb_keep_off")) && Object.prototype.hasOwnProperty.call(cfg.applyPending, f.key) ?
@@ -67,6 +74,10 @@
       valueControl.setAttribute("lang", f.labelLanguage);
       if (secretNote) valueControl.setAttribute("aria-describedby", ((valueControl.getAttribute("aria-describedby") || "") + " " + secretNote.id).trim());
       if (managedNote) valueControl.setAttribute("aria-describedby", ((valueControl.getAttribute("aria-describedby") || "") + " " + managedNote.id).trim());
+      if (lockedNote) {
+        valueControl.setAttribute("aria-describedby", ((valueControl.getAttribute("aria-describedby") || "") + " " + lockedNote.id).trim());
+        if ("disabled" in valueControl) valueControl.disabled = true;   // a switch is locked where it is built
+      }
     }
     var ctl = cfg.el("div", { class: "fctl" }, f.readOnly ? [cfg.pip(f)] : [cfg.pip(f), valueControl]);
     // Anchor id so dashboard "edit" icons can deep-link straight to this setting.

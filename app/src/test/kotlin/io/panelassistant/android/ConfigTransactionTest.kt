@@ -156,7 +156,7 @@ class ConfigTransactionTest {
         val strings = CatalogueLoader { path ->
             File(BundledProfileFixtures.assetsDirectory.parentFile, path).readText()
         }.strings("en")
-        val schema = JSONArray(profileProjection(config).schemaJson(strings, Capabilities(), emptyMap(), null, null))
+        val schema = JSONArray(profileProjection(config).schemaJson(strings, Capabilities(), emptyMap(), null, null, false))
         val settings = (0 until schema.length()).map(schema::getJSONObject).associateBy { it.getString("key") }
         for ((key, expected) in listOf("auto_brightness_minimum_percent" to minimum, "auto_brightness_maximum_percent" to maximum)) {
             assertEquals(expected.toString(), config.effectiveDefault(SettingsRegistry.spec(key)!!))
@@ -183,7 +183,7 @@ class ConfigTransactionTest {
             File(BundledProfileFixtures.assetsDirectory.parentFile, path).readText()
         }.strings("en")
         val schema = JSONArray(projection.schemaJson(
-            strings, Capabilities(), emptyMap(), null, null,
+            strings, Capabilities(), emptyMap(), null, null, false,
         ))
         val zoom = (0 until schema.length()).map(schema::getJSONObject).single { it.getString("key") == "dashboard_zoom" }
         assertEquals("85", zoom.getString("default"))

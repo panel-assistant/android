@@ -175,7 +175,10 @@
   }
 
   function refusal(reply, body) {
-    var reason = (typeof reply.result === "string" && reply.result.trim()) || (typeof body.message === "string" && body.message.trim()) ||
+    // A page that did not know the row was locked (opened before its origin changed) still gets the reason in its language.
+    var reason = body.error === "owner-only-setting" ?
+      cfg.i18nText("configure.owner_only.change_elsewhere", "Change this on the panel itself, or on this panel's Configure page in Panel Assistant.") :
+      (typeof reply.result === "string" && reply.result.trim()) || (typeof body.message === "string" && body.message.trim()) ||
       (typeof body.error === "string" ? body.error + (body.reason ? " (" + body.reason + ")" : "") : "");
     return reason
       ? cfg.i18nText("configure.save.refused", "Not saved: {reason}", { reason: reason })
