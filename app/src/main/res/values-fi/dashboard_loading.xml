@@ -2,5 +2,5 @@
     <string name="dashboard_opening_home">Avataan Home Assistant</string>
     <string name="dashboard_connecting_home">Yhdistetään Home Assistant -palveluun</string>
     <string name="dashboard_connection_advice">Tarkista, että Home Assistant on käynnissä ja tämä paneeli on verkossa. Paneeli yrittää edelleen.</string>
-    <string name="dashboard_powered_by">Voimanlähteenä Panel Assistant ❤️</string>
+    <string name="dashboard_powered_by">Toimii Panel Assistant -sovelluksella ❤️</string>
 </resources>
