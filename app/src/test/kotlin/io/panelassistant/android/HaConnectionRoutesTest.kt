@@ -116,6 +116,57 @@ class HaConnectionRoutesTest {
         assertEquals(listOf("/api/panel_assistant/instance", "/auth/token"), working.requests.map { it.path })
     }
 
+    @Test fun repeatedIdenticalRouteRefusalLogsOnceUntilReasonChangesOrRouteProvesItself() {
+        val candidate = server().also { it.status = 503 }
+        val (config, _) = config("http://unavailable.invalid:8123")
+        assertTrue(learn(config, candidate.url))
+        val logged = CopyOnWriteArrayList<String>()
+        val previousLogger = HaConnectionRoutes.logRefusal
+        HaConnectionRoutes.logRefusal = { logged += it }
+        try {
+            repeat(5) {
+                assertNull(DashboardHaApiSessionProvider(config).resolve(false).accessToken)
+            }
+            assertEquals(
+                "candidate must have been probed five times",
+                5,
+                candidate.requests.count { it.path == "/api/panel_assistant/instance" },
+            )
+            assertEquals(
+                "identical refusal on the same route must log once: $logged",
+                1,
+                logged.count { it == "Home Assistant route ${candidate.url} did not prove itself: HTTP 503" },
+            )
+
+            // A different refusal reason logs once.
+            candidate.status = 404
+            repeat(3) {
+                assertNull(DashboardHaApiSessionProvider(config).resolve(false).accessToken)
+            }
+            assertEquals(
+                "changed refusal reason must log once: $logged",
+                1,
+                logged.count { it == "Home Assistant route ${candidate.url} did not prove itself: HTTP 404" },
+            )
+
+            // Proving the route clears the suppression so a later failure logs again.
+            candidate.status = 200
+            assertEquals("fresh", DashboardHaApiSessionProvider(config).resolve(false).accessToken)
+            candidate.status = 404
+            candidate.tokenStatus = 503
+            val (config2, _) = config("http://unavailable.invalid:8123")
+            assertTrue(learn(config2, candidate.url))
+            assertNull(DashboardHaApiSessionProvider(config2).resolve(false).accessToken)
+            assertEquals(
+                "failure after a successful proof must log again: $logged",
+                2,
+                logged.count { it == "Home Assistant route ${candidate.url} did not prove itself: HTTP 404" },
+            )
+        } finally {
+            HaConnectionRoutes.logRefusal = previousLogger
+        }
+    }
+
     @Test fun alternateRefusalRecoversOnConfiguredRouteWithoutAnotherSignIn() {
         val configured = server().also { it.status = 503 }
         val alternate = server().also { it.tokenStatus = 403 }

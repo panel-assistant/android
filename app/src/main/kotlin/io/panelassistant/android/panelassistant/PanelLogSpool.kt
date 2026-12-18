@@ -220,13 +220,17 @@ internal class PanelLogSpool(
     }
 
     companion object {
-        // Sized to hold the backlog of a long Home Assistant outage. On one Android 14 panel every overflow burst from
-        // 2026-11-25 to 12-02 followed one; the longest on the current build (12-01, about two hours with no
-        // route answering) captured about 5,800 records, of which 3,233 fitted the old 1 MiB (about 325 bytes a
-        // record, so bytes bound first) and 2,563 were lost. 2 MiB holds about 6,450 such records, about 140
-        // minutes at the 46 a minute measured then, before the Codec2 counters were collapsed; 8,192 keeps the
-        // count above the byte bound. The journal holds one snapshot (payload plus about 30 bytes of framing a
-        // record, so at most about 2.25 MiB) and leaves about 1.75 MiB of appends between compactions.
+        // Hard storage and memory bound (always enforced at any rate): <= 2 MiB resident payload, <= 8,192 records,
+        // <= 4 MiB journal (<= 8 MiB temporary peak during atomic compaction), protected pending batch, newest records
+        // kept and every eviction reported in spool_overflow.
+        //
+        // Zero-overflow retention envelope: covers 90-120 minute outages on a healthy panel under the default policy
+        // (app WARNING+, system off: 6.6-32.5 KiB / 90 min measured across seven panels, >100 h headroom) and under
+        // quiet diagnostic VERBOSE/VERBOSE (0.08-1.31 MiB, 414-5,863 records / 90 min; 0.11-1.75 MiB / 2 h) once
+        // repeated outage reconnect/route-proof logs are suppressed. Excludes multi-hour collector delivery stalls
+        // (>2 h) and unbounded third-party or OS DEBUG/VERBOSE storms, where eviction + spool_overflow is the bound
+        // operating as designed. The journal holds one snapshot (payload plus ~30 B framing/record, <= ~2.25 MiB)
+        // and leaves ~1.75 MiB of appends between compactions.
         const val PAYLOAD_BYTES = 2_097_152
         const val COUNT_LIMIT = 8_192
         private const val FILE_LIMIT = 4_194_304L

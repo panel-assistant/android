@@ -2762,4 +2762,72 @@ class PanelAssistantTransportOwnerTest : PanelAssistantTransportOwnerFixtures() 
             harness.owner.close()
         }
     }
+
+    @Test fun repeatedIdenticalOutageAttemptsLogWaitingAndFailureOnceUntilReasonChangesOrRecovery() = runTest {
+        val logged = mutableListOf<String>()
+        var failureMessage = "network unreachable"
+        var allowConnect = false
+        val first = FakeConnection(Ha.accepting())
+        val recovered = FakeConnection(Ha.accepting())
+        val harness = harness(
+            first,
+            repeating = {
+                if (allowConnect) recovered else throw IOException(failureMessage)
+            },
+            log = { logged += it },
+        )
+        harness.owner.replaceDemand(DEMAND)
+        runCurrent()
+        assertEquals(PanelAssistantTransportPhase.CONNECTED, harness.owner.status.phase)
+        logged.clear()
+
+        // Drop session and hold down across ~20 identical failure retries.
+        first.inbound.close(IOException("gateway removed"))
+        runCurrent()
+        advanceTimeBy(20L * 60_000L)
+        runCurrent()
+        assertTrue("multiple retries must have run: ${harness.connector.times.size}", harness.connector.times.size >= 15)
+        assertEquals(
+            "identical attempt failure must log once: $logged",
+            1,
+            logged.count { it == "native transport attempt failed: IOException: network unreachable" },
+        )
+        assertEquals(
+            "identical waiting refusal must log once: $logged",
+            1,
+            logged.count { it.startsWith("native transport waiting ") && it.contains("refusal=transport_failure") },
+        )
+
+        // Changing the failure reason logs the new failure once.
+        failureMessage = "host unreachable"
+        advanceTimeBy(5L * 60_000L)
+        runCurrent()
+        assertEquals(
+            "changed failure reason must log once: $logged",
+            1,
+            logged.count { it == "native transport attempt failed: IOException: host unreachable" },
+        )
+
+        // Recovering resets suppression so a subsequent outage logs again.
+        allowConnect = true
+        advanceTimeBy(60_000L)
+        runCurrent()
+        assertEquals(PanelAssistantTransportPhase.CONNECTED, harness.owner.status.phase)
+        allowConnect = false
+        recovered.inbound.close(IOException("second outage"))
+        runCurrent()
+        advanceTimeBy(60_000L)
+        runCurrent()
+        assertEquals(
+            "failure after recovery must log again: $logged",
+            2,
+            logged.count { it == "native transport attempt failed: IOException: host unreachable" },
+        )
+        assertEquals(
+            "waiting refusal after recovery must log again: $logged",
+            2,
+            logged.count { it.startsWith("native transport waiting ") && it.contains("refusal=transport_failure") },
+        )
+        harness.owner.close()
+    }
 }
