@@ -12,7 +12,7 @@
 #   - Automatically redacts serial numbers (ro.serialno/dsn/usid/imei/meid), MAC addresses, and
 #     IP addresses from getprop and /proc/cmdline.
 #   - Local-only by default: uploads NOTHING unless --upload-key or --upload-url is explicitly passed.
-#   - Works with BOTH standard non-root ADB (uid=2000 shell) and rooted ADB (su / userdebug).
+#   - Works with BOTH standard non-root ADB (uid=2000 shell) and rooted ADB (uid=0 or su).
 #   - Runs on Linux, macOS, and Windows (Git Bash / WSL).
 #
 # One-liner usage (Linux / macOS / Windows Git Bash):
@@ -31,6 +31,13 @@ export MSYS_NO_PATHCONV=1
 export MSYS2_ARG_CONV_EXCL="*"
 
 set -euo pipefail
+
+_PA_DUMP_WORK_DIR=""
+cleanup() {
+  if [ -n "${_PA_DUMP_WORK_DIR:-}" ]; then
+    rm -rf -- "$_PA_DUMP_WORK_DIR"
+  fi
+}
 
 # Wrap entire script in main() so a truncated `curl | bash` stream never partially executes.
 main() {
@@ -258,7 +265,7 @@ EOF
     "${ADB[@]}" shell "$1" | tr -d '\r'
   }
 
-  # Detect privilege level (read-only; never mutates device state).
+  # Detect privilege level (strictly read-only; never restarts adbd or calls adb root).
   local ROOT_MODE="none"
   local UID_NOW
   UID_NOW="$(adb_sh 'id -u' 2>/dev/null || echo 2000)"
@@ -268,13 +275,6 @@ EOF
     ROOT_MODE="su0"
   elif [ "$(adb_sh 'su -c "id -u" 2>/dev/null || true')" = "0" ]; then
     ROOT_MODE="suc"
-  elif [ "$(adb_sh 'getprop ro.debuggable' 2>/dev/null || echo 0)" = "1" ]; then
-    echo "      userdebug build detected; checking adb root..."
-    "${ADB[@]}" root >/dev/null 2>&1 || true
-    "${ADB[@]}" wait-for-device >/dev/null 2>&1 || true
-    if [ "$(adb_sh 'id -u' 2>/dev/null || echo 2000)" = "0" ]; then
-      ROOT_MODE="direct"
-    fi
   fi
 
   # Binary-safe remote execution via adb exec-out.
@@ -319,27 +319,76 @@ EOF
 
   TAG="fw-${BRAND:-android}-${DEVICE:-unknown}-${BUILD_ID:-unknown}-${MODE}-${STAMP}"
   WORK_DIR="$(mktemp -d "${OUT_BASE%/}/.${TAG}.XXXXXX")"
+  _PA_DUMP_WORK_DIR="$WORK_DIR"
   BUNDLE_DIR="${WORK_DIR}/${TAG}"
   mkdir -p "${BUNDLE_DIR}/probe" "${BUNDLE_DIR}/fs"
 
-  trap 'rm -rf "'"$WORK_DIR"'"' EXIT
+  trap cleanup EXIT
 
   echo "      Device:     ${BRAND:-unknown} ${MODEL:-unknown} (device=${DEVICE:-unknown}, Android ${ANDROID_VER:-?} / API ${SDK_VER:-?}, ABI=${ABIS:-?})"
   echo "      Build ID:   ${BUILD_ID:-unknown}"
   echo "      ADB mode:   root=${ROOT_MODE} (dump mode=${MODE})"
   echo "      Privacy:    /data, /sdcard, user apps, and ID/DRM/calibration partitions are EXCLUDED."
 
-  # Sanitizer to strip serial numbers, DSNs, MAC addresses, and IP addresses from text dumps.
+  # Sanitizer to strip serial numbers, DSNs, MAC addresses, and IP/network identifiers from text dumps.
+  # Uses mawk/BSD-awk compatible regexes (no {m,n} interval expressions).
   sanitize_props() {
-    sed -E \
-      -e 's/(\[[^]]*(serialno|serial|dsn|usid|imei|meid|wifimac|btmac|macaddr|bt_address|ipaddress|dhcp\.[^]]*ip|wifi\.interface\.ip|hostname|android_id)[^]]*\]: \[)[^]]*(\])/\1<REDACTED>\3/Ig' \
-      -e 's/([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}/<REDACTED_MAC>/g'
+    awk '
+      function redact_macs(s) {
+        gsub(/[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]/, "<REDACTED_MAC>", s)
+        return s
+      }
+      {
+        line = $0
+        if (match(line, /^\[[^]]+\]: \[/)) {
+          sep = index(line, "]: [")
+          key = substr(line, 2, sep - 2)
+          val = substr(line, sep + 4)
+          sub(/\]$/, "", val)
+          lkey = tolower(key)
+          if (lkey ~ /(serialno|serial|dsn|usid|imei|meid|mac|bssid|ssid|ipaddress|ip_?addr|ipv4|ipv6|gateway|dns|dhcp\.|net\.dns|wifi\.interface|hostname|android_id|device_id|bt_?addr|serverip)/) {
+            print "[" key "]: [<REDACTED>]"
+            next
+          }
+          if (val ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+(\/[0-9]+)?$/ || val ~ /^[0-9A-Fa-f:]*:[0-9A-Fa-f:]*:[0-9A-Fa-f:]*(\/[0-9]+)?$/) {
+            print "[" key "]: [<REDACTED_IP>]"
+            next
+          }
+          print "[" key "]: [" redact_macs(val) "]"
+          next
+        }
+        print redact_macs(line)
+      }
+    '
   }
 
   sanitize_cmdline() {
-    sed -E \
-      -e 's/(androidboot\.(serialno|wifimacaddr|btmacaddr|dsn)=)[^ ]+/\1<REDACTED>/Ig' \
-      -e 's/([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}/<REDACTED_MAC>/g'
+    awk '
+      {
+        out = ""
+        for (i = 1; i <= NF; i++) {
+          tok = $i
+          eq = index(tok, "=")
+          if (eq > 1) {
+            k = substr(tok, 1, eq - 1)
+            v = substr(tok, eq + 1)
+            lk = tolower(k)
+            if (lk ~ /(serialno|serial|dsn|usid|mac|ethaddr|ipaddr|serverip|gateway|dns|nfsroot|hostname|wifimac|btmac)/ || lk == "ip" || lk ~ /^androidboot\.(serial|wifi|bt|mac|dsn|usid|ip|gateway|dns)/) {
+              tok = k "=<REDACTED>"
+            } else {
+              gsub(/[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]/, "<REDACTED_MAC>", v)
+              gsub(/[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/, "<REDACTED_IP>", v)
+              tok = k "=" v
+            }
+          } else {
+            gsub(/[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]/, "<REDACTED_MAC>", tok)
+            gsub(/[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/, "<REDACTED_IP>", tok)
+          }
+          out = (i == 1 ? tok : out " " tok)
+        }
+        print out
+      }
+    '
   }
 
   # 2. Collect hardware & OS probes (small text files, works with or without root).
@@ -391,10 +440,28 @@ done
     adb_sh "dumpsys ${svc} 2>/dev/null" > "${BUNDLE_DIR}/probe/dumpsys_${svc}.txt" || true
   done
 
-  # Capture Device Tree if readable.
+  # Capture Device Tree if readable, excluding raw serial, MAC, and bootargs entries.
   if adb_text 'test -r /sys/firmware/devicetree/base/compatible && echo yes' | grep -q yes; then
-    echo "      Capturing /sys/firmware/devicetree/base..."
-    adb_exec 'tar -cf - /sys/firmware/devicetree/base 2>/dev/null' | gzip -6 > "${BUNDLE_DIR}/probe/devicetree.tar.gz" || rm -f "${BUNDLE_DIR}/probe/devicetree.tar.gz"
+    echo "      Capturing /sys/firmware/devicetree/base (excluding serial/MAC/bootargs)..."
+    if ! adb_exec "
+      dt_list=\$(find /sys/firmware/devicetree/base -type f \
+        ! -name 'serial-number' ! -name 'bootargs' \
+        ! -name '*serial*' ! -name '*SERIAL*' \
+        ! -name '*mac*' ! -name '*MAC*' \
+        ! -name '*ethaddr*' ! -name '*ETHADDR*' 2>/dev/null)
+      if [ -n \"\$dt_list\" ]; then
+        set -f
+        IFS='
+'
+        set -- \$dt_list
+        tar -cf - \"\$@\" 2>/dev/null
+      fi
+    " | gzip -6 > "${BUNDLE_DIR}/probe/devicetree.tar.gz"; then
+      rm -f "${BUNDLE_DIR}/probe/devicetree.tar.gz"
+      echo "      Warning: skipped devicetree capture (read error)." >&2
+    elif [ ! -s "${BUNDLE_DIR}/probe/devicetree.tar.gz" ] || ! gzip -t "${BUNDLE_DIR}/probe/devicetree.tar.gz" 2>/dev/null; then
+      rm -f "${BUNDLE_DIR}/probe/devicetree.tar.gz"
+    fi
   fi
 
   # 3. Root-only raw boot-chain partition dumps (strict safe allowlist — never userdata/idme/nvram/persist/frp/calibration).
@@ -440,11 +507,20 @@ done
   if command -v zstd >/dev/null 2>&1; then
     COMP_EXT="tar.zst"
     compress_stream() { zstd -T0 -6 -q; }
+    verify_archive() { zstd -t -q "$1" && zstd -dc -q "$1" | tar -tf - >/dev/null; }
   else
     compress_stream() { gzip -6; }
+    verify_archive() { gzip -t "$1" && tar -tzf "$1" >/dev/null; }
   fi
 
-  local part out_file sz
+  local part out_file sz tar_rc_guard
+  if [ "$ROOT_MODE" = "none" ]; then
+    # Non-root tar may return 1 when skipping root-only files inside a readable tree.
+    tar_rc_guard='rc=$?; [ "$rc" -le 1 ]'
+  else
+    tar_rc_guard='rc=$?; [ "$rc" -eq 0 ]'
+  fi
+
   for part in "${PART_LIST[@]}"; do
     # Skip missing directories and symlinks (e.g. /vendor -> /system/vendor on legacy layouts).
     if ! adb_text "[ ! -L '/${part}' ] && [ -d '/${part}' ] && echo yes" | grep -q yes; then
@@ -455,7 +531,7 @@ done
 
     if [ "$MODE" = "lite" ]; then
       echo "      Capturing /${part} (lite subset)..."
-      adb_exec "
+      if ! adb_exec "
         cd / &&
         list=\$(
           find '${part}' -maxdepth 2 -name '*.prop' 2>/dev/null
@@ -476,22 +552,34 @@ done
               -o -iname '*aqara*' -o -iname '*lumi*' -o -iname '*sonoff*' -o -iname '*alexa*' \
             \\) 2>/dev/null
           done
-        ) &&
+        )
         if [ -n \"\$list\" ]; then
           set -f
           IFS='
 '
           set -- \$list
-          tar -cf - \"\$@\" 2>/dev/null || true
+          tar -cf - \"\$@\" 2>/dev/null; ${tar_rc_guard}
         fi
-      " | compress_stream > "$out_file" || true
+      " | compress_stream > "$out_file"; then
+        rm -f "$out_file"
+        echo "ERROR: Failed while capturing /${part} (lite mode). Aborting before packaging/upload." >&2
+        exit 1
+      fi
     else
       echo "      Capturing /${part} (full read-only tree)..."
-      adb_exec "cd / && tar -cf - '${part}' 2>/dev/null || true" | compress_stream > "$out_file" || true
+      if ! adb_exec "cd / && tar -cf - '${part}' 2>/dev/null; ${tar_rc_guard}" | compress_stream > "$out_file"; then
+        rm -f "$out_file"
+        echo "ERROR: Failed while capturing /${part}. Aborting before packaging/upload." >&2
+        exit 1
+      fi
     fi
 
     if [ ! -s "$out_file" ] || [ "$(file_size "$out_file")" -lt 64 ]; then
       rm -f "$out_file"
+    elif ! verify_archive "$out_file" 2>/dev/null; then
+      rm -f "$out_file"
+      echo "ERROR: Captured archive for /${part} is corrupt or truncated. Aborting before packaging/upload." >&2
+      exit 1
     else
       sz="$(du -h "$out_file" | awk '{print $1}')"
       echo "        -> ${part}.${COMP_EXT} (${sz})"
@@ -547,10 +635,10 @@ EOF
 
   # Optional upload (explicit opt-in via --upload-key or --upload-url).
   if [ -n "$UPLOAD_KEY" ] || [ -n "$UPLOAD_URL" ]; then
-    # R2 / S3 single-PUT limit is 5 GiB (5120 MiB).
-    if [ "$FINAL_BYTES" -gt 5368709120 ]; then
+    # R2 single-PUT limit is 5 GiB minus 5 MiB (5,363,466,240 bytes).
+    if [ "$FINAL_BYTES" -gt 5363466240 ]; then
       echo ""
-      echo "ERROR: Archive (${FINAL_MIB} MiB) exceeds the 5 GiB single-upload limit." >&2
+      echo "ERROR: Archive (${FINAL_MIB} MiB) exceeds the 5 GiB minus 5 MiB single-upload limit." >&2
       echo "Re-run with --lite, or share the local file directly." >&2
       exit 1
     fi
