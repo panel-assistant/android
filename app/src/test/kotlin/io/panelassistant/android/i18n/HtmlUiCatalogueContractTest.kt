@@ -53,18 +53,16 @@ class HtmlUiCatalogueContractTest {
 
     @Test fun `release target HTML UI slices including Install and API are complete current and promoted`() {
         val source = SourceCatalogue.parse(File(assets, "i18n/en.json").readText())
-        val promotedSurfaces = setOf("shell", "dashboard", "configure", "profiles", "entities", "install", "api")
-        val expected = source.strings.filterKeys { key ->
-            catalogue.getJSONObject(key).getString("surface") in promotedSurfaces
-        }
+        val sourceKeys = source.strings.keys
+        val optionalPluralKeys = sourceKeys.filterTo(mutableSetOf()) { isOptionalPluralKey(it, sourceKeys) }
 
-        assertTrue("the source catalogue must not shrink", source.strings.size >= 2435) // 2026-10-08 broker removed: setup step, broker, setup-progress and runtime keys removed
+        assertTrue("the source catalogue must not shrink", sourceKeys.size >= 2435) // 2026-10-08 broker removed: setup step, broker, setup-progress and runtime keys removed
         releaseTargetLocales.forEach { locale ->
             val target = TargetCatalogue.parse(File(assets, "i18n/$locale.json").readText(), source)
             assertEquals(
-                "$locale target keys must exactly match the reviewed English source catalogue",
-                source.strings.keys,
-                target.strings.keys,
+                "$locale target must provide every required catalogue key and contain no unknown keys",
+                sourceKeys - optionalPluralKeys,
+                target.strings.keys - optionalPluralKeys,
             )
         }
     }
@@ -301,4 +299,10 @@ class HtmlUiCatalogueContractTest {
         return strings.getJSONObject(key).getString("text")
     }
 
+}
+
+internal fun isOptionalPluralKey(key: String, sourceKeys: Set<String>): Boolean {
+    val stem = key.substringBeforeLast('.')
+    return key.substringAfterLast('.') in setOf("few", "many") &&
+        "$stem.one" in sourceKeys && "$stem.other" in sourceKeys
 }

@@ -426,6 +426,39 @@ browserTest('Install warning overlay localizes valid entries and preserves exact
   assert.equal(await page.locator('#audit-out i').count(), 1, 'legacy fallback retains its byte-compatible server HTML path');
 });
 
+browserTest('Install plural warnings use approved variants and preserve untranslated compatibility text', async (t) => {
+  const mDns = 'runtime.mdns.unresponsive';
+  const companion = 'install.status.companion_url_missing';
+  const setupCase = (attempts) => ({ code: 'status-mdns-unresponsive', params: { attempts, reason_code: 'timeout' } });
+  const status = {
+    warnings: ['legacy 22', 'legacy 12', 'legacy 21', '<b>Exact compatibility text</b>'],
+    warning_presentations: [setupCase('22'), setupCase('12'), setupCase('21'),
+      { code: 'status-companion-url-missing', params: { count: '22' } }],
+  };
+  const strings = {
+    [mDns + '.one']: 'one {attempts} {reason_code}',
+    [mDns + '.few']: 'few {attempts} {reason_code}',
+    [mDns + '.many']: 'English fallback {attempts} {reason_code}',
+    [mDns + '.other']: 'generic {attempts} {reason_code}',
+    [companion + '.few']: 'English fallback {count}',
+  };
+  const languages = {
+    [mDns + '.one']: 'uk', [mDns + '.few']: 'uk', [mDns + '.many']: 'en', [mDns + '.other']: 'uk',
+    [companion + '.few']: 'en',
+  };
+  for (const engine of ['Chromium', 'WebKit']) {
+    await t.test(engine, async (subtest) => {
+      const { page } = await rig(subtest, { engine, status, projection: { locale: 'uk', strings, languages } });
+      await page.evaluate(() => healthAudit({ disabled: false }));
+      await page.waitForFunction(() => document.querySelectorAll('#audit-out .notice').length === 4);
+      const rows = page.locator('#audit-out .notice-text');
+      assert.deepEqual(await rows.allTextContents(), ['few 22 timeout', 'generic 12 timeout', 'one 21 timeout', 'Exact compatibility text']);
+      assert.equal(await rows.nth(3).getAttribute('lang'), 'en');
+      assert.equal(await rows.nth(3).locator('b').textContent(), 'Exact compatibility text');
+    });
+  }
+});
+
 browserTest('Install power warnings require matching typed advisory state and retain its dynamic prose as exact evidence', async (t) => {
   const typed = {
     state: 'caution', warning: true,

@@ -36,11 +36,6 @@
     catch (_) { return Number(value).toLocaleString(); }
   }
 
-  function pluralCategory(value) {
-    try { return new Intl.PluralRules(requestedLocale()).select(Number(value)); }
-    catch (_) { return Number(value) === 1 ? "one" : "other"; }
-  }
-
   /* Authored links stay in the request locale. Opaque external OAuth and discovered URLs never pass
    * through this helper. Fragment-only links already retain the current query by browser semantics. */
   function internalHref(path) {
@@ -492,15 +487,15 @@
     var expected = typeof l.expected_total === "number" && Number.isInteger(l.expected_total) && l.expected_total > 0 ? l.expected_total : null;
     if (l.scanned >= 0) {
       steps.push(expected ? i18nText("setup.proof.milestone.reading_total", "● Reading your entities — {count} of about {total}", { count: localizedNumber(l.scanned), total: localizedNumber(expected) }) :
-        i18nText(pluralCategory(l.scanned) === "one" ? "setup.proof.milestone.reading.one" : "setup.proof.milestone.reading.other", "● Reading your entities — {count} so far", { count: localizedNumber(l.scanned) }));
+        window.HaI18n.plural("setup.proof.milestone.reading", l.scanned, "● Reading your entities — {count} so far", "● Reading your entities — {count} so far", { count: localizedNumber(l.scanned) }));
       steps.push(i18nText("setup.proof.milestone.build_pending", "○ Build the filtered set"));
       steps.push(i18nText("setup.proof.milestone.apply_pending", "○ Apply it — the dashboard will reload"));
     } else if (!l.applied) {
-      steps.push(l.catalog >= 0 ? i18nText(pluralCategory(l.catalog) === "one" ? "setup.proof.milestone.entities_read_count.one" : "setup.proof.milestone.entities_read_count.other", "✓ Entities read ({count})", { count: localizedNumber(l.catalog) }) : i18nText("setup.proof.milestone.entities_read", "✓ Entities read"));
+      steps.push(l.catalog >= 0 ? window.HaI18n.plural("setup.proof.milestone.entities_read_count", l.catalog, "✓ Entities read ({count})", "✓ Entities read ({count})", { count: localizedNumber(l.catalog) }) : i18nText("setup.proof.milestone.entities_read", "✓ Entities read"));
       steps.push(i18nText("setup.proof.milestone.building", "● Building the filtered set…"));
       steps.push(i18nText("setup.proof.milestone.apply_pending", "○ Apply it — the dashboard will reload"));
     } else {
-      steps.push(l.catalog >= 0 ? i18nText(pluralCategory(l.catalog) === "one" ? "setup.proof.milestone.entities_read_count.one" : "setup.proof.milestone.entities_read_count.other", "✓ Entities read ({count})", { count: localizedNumber(l.catalog) }) : i18nText("setup.proof.milestone.entities_read", "✓ Entities read"));
+      steps.push(l.catalog >= 0 ? window.HaI18n.plural("setup.proof.milestone.entities_read_count", l.catalog, "✓ Entities read ({count})", "✓ Entities read ({count})", { count: localizedNumber(l.catalog) }) : i18nText("setup.proof.milestone.entities_read", "✓ Entities read"));
       steps.push(i18nText("setup.proof.milestone.applied", "✓ Filtered set applied"));
       steps.push(i18nText("setup.proof.milestone.loading", "● Loading the dashboard — it may reload once or twice more as the panel fine-tunes"));
     }

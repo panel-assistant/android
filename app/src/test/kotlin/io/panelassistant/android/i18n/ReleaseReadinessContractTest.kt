@@ -196,6 +196,7 @@ class ReleaseReadinessContractTest {
             source.strings.filterKeys(owns).mapNotNull { (key, english) ->
                 val translated = target.strings[key]
                 when {
+                    translated == null && isOptionalPluralKey(key, source.strings.keys) -> null
                     translated == null -> "$slice: $locale is missing $key"
                     translated.sourceHash != english.sourceHash -> "$slice: $locale has stale source text for $key"
                     !releaseReady(locale, key, translated) -> "$slice: $locale $key is ${translated.state} and not release-ready"

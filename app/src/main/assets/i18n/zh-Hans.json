@@ -3168,11 +3168,6 @@
       "state": "machine-cross-checked",
       "text": "摄像头视频流"
     },
-    "dashboard.camera.watchers.many": {
-      "sourceHash": "e24f8a5e7a214a3d03428892622c755fed0bf51840c925fa0bc5c244ba147a25",
-      "state": "machine-cross-checked",
-      "text": "{count} 个客户端"
-    },
     "dashboard.camera.watchers.none": {
       "sourceHash": "0423798ddfc186bd693d4beac49de719162a89bb78b51ce9abfd776da79944b6",
       "state": "machine-cross-checked",
@@ -3180,6 +3175,11 @@
     },
     "dashboard.camera.watchers.one": {
       "sourceHash": "f6ae85d9ce781a95153ffe8cbfbbfcc4c3bd347e96729f4a7eb1ac0b05c92c38",
+      "state": "machine-cross-checked",
+      "text": "{count} 个客户端"
+    },
+    "dashboard.camera.watchers.other": {
+      "sourceHash": "e24f8a5e7a214a3d03428892622c755fed0bf51840c925fa0bc5c244ba147a25",
       "state": "machine-cross-checked",
       "text": "{count} 个客户端"
     },
