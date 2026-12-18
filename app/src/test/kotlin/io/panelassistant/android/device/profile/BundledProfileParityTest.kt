@@ -1181,7 +1181,7 @@ class BundledProfileParityTest {
             "smt1019.yaml" to "cf9939a8fc4cc3618e9a8d6da22fcb5e2dfa713283e1aaffc202f935c51fc0f6",
             "tpa10.yaml" to "c71b8fdda1104e970a87f8d4b31b804959bc62d33a69602b3accad83c7591d21",
             "wf1589t.yaml" to "d899f9fce75bcd5dc55f10a546896a0164642ba3e4b93aec0300bbb217bfd0a2",
-            "zx-smt156.yaml" to "7429d59e56d8375fb61e93f9e1706f9cf6517f89a5e9f665a8f0b76851e77557",
+            "zx-smt156.yaml" to "1b58d6112f117731586142b8b5b4377b7ed2c79c8f03a0ffce70671224622a78",
             "zx-smt97.yaml" to "376d9fcde08908daf0d7d7f52c4f0cf279ca08247e2fa619d6b69c4d02482eee",
         )
         val EXPECTED_UNOFFICIAL_IDS = setOf(

@@ -65,70 +65,71 @@ class HardwareProfileRefreshTest {
         assertTrue(gpio.writes.none { it.first in GpioControlRelays.SMT_DIGITAL_IO_GPIOS })
     }
 
-    @Test fun smt156DrivesRelaysAtIndices3And2OnlyOnMatchingSmt156Build() {
-        val resolved = resolve(SMT156_EXACT)
-        assertEquals("zx-smt156", resolved.profile.id)
-        assertEquals(listOf(3, 2), resolved.profile.relayGpioControl)
-        assertEquals(2, resolved.profile.relayCount)
-
-        val gpio = FakeGpio()
-        val relay = RelayController(
-            resolved.profile,
-            FakeRootShell(),
-            gpioControl = gpio,
-            buildDisplay = { SMT156_EXACT.buildDisplay },
-            buildDevice = { SMT156_EXACT.device },
+    @Test fun smt156DrivesRelaysAtIndices3And2AcrossSmt156FirmwareAndDocumentsOwnerReportedOrder() {
+        val shipped = BundledProfileFixtures.bundledById.getValue("zx-smt156")
+        assertTrue(
+            shipped.document.metadata.limitations.any {
+                "two owner reports" in it && "swapped only on a new report" in it
+            },
         )
-        assertEquals(2, relay.count())
-        assertTrue(relay.set(1, true))
-        assertTrue(relay.set(2, true))
-        assertEquals(listOf(3 to true, 2 to true), gpio.writes)
-        gpio.state[2] = false
-        assertEquals(false, relay.read(2))
 
-        // Near-miss, unreviewed, or cross-profile boards (SMT97, ZX-SMT1560, WF2489T) fail closed.
-        for ((device, display) in listOf(
-            "rk3566_t" to "ZX-SMT97-R128V1.2A-GG-9.7-J4.62-20250106",
-            "rk3566_t" to "ZX-SMT1560-R128V1.0",
-            "rk3566_t" to "",
-            "wf1589t" to SMT156_EXACT.buildDisplay,
-            "WF2489T" to SMT1019.buildDisplay,
+        for (display in listOf(
+            SMT156_EXACT.buildDisplay,
+            "ZX-SMT156-R128V1.2A-GG-15.6-J4.16-20240817",
+            "ZX-SMT156-R128V1.2B-15.6-GG-J4.79U-20250926",
+            "ZX-SMT156-R128V1.2A",
+            "zx-smt156-r128v1.2b",
         )) {
-            val guardedGpio = FakeGpio()
-            val guarded = RelayController(
+            val facts = SMT156_EXACT.copy(buildDisplay = display)
+            val resolved = resolve(facts)
+            assertEquals(display, "zx-smt156", resolved.profile.id)
+            assertEquals(display, listOf(3, 2), resolved.profile.relayGpioControl)
+            assertEquals(display, 2, resolved.profile.relayCount)
+
+            val gpio = FakeGpio()
+            val relay = RelayController(
                 resolved.profile,
                 FakeRootShell(),
-                gpioControl = guardedGpio,
+                gpioControl = gpio,
                 buildDisplay = { display },
-                buildDevice = { device },
+                buildDevice = { facts.device },
             )
-            assertEquals("$device/$display", 0, guarded.count())
-            assertFalse("$device/$display", guarded.set(1, true))
-            assertTrue(guardedGpio.writes.isEmpty())
+            assertEquals(display, 2, relay.count())
+            assertTrue(display, relay.set(1, true))
+            assertTrue(display, relay.set(2, true))
+            assertFalse(display, relay.set(3, true))
+            assertEquals(display, listOf(3 to true, 2 to true), gpio.writes)
+            gpio.state[3] = true
+            gpio.state[2] = false
+            assertEquals(display, true, relay.read(1))
+            assertEquals(display, false, relay.read(2))
+            // Digital IO-1/IO-2 (indices 0 and 1) stay distinct from mains relays and are never driven.
+            assertEquals(listOf(0, 1), GpioControlRelays.SMT_DIGITAL_IO_GPIOS)
+            assertTrue(display, gpio.writes.none { it.first in GpioControlRelays.SMT_DIGITAL_IO_GPIOS })
         }
     }
 
-    @Test fun unverifiedSmt156FirmwareKeepsTheProfileWithoutTouchingGpio() {
+    @Test fun nonSmt156OrNearMissFirmwareFailsClosedWithoutTouchingGpio() {
         val forbidden = object : GpioControl {
             override fun available(): Boolean = error("unexpected GPIO probe")
             override fun read(gpio: Int): Boolean? = error("unexpected GPIO read")
             override fun write(gpio: Int, on: Boolean): Boolean = error("unexpected GPIO write")
         }
-        for (display in listOf(
-            "ZX-SMT156-R128V1.2B-15.6-GG-J4.79U-20250926",
-            "ZX-SMT156-R128V1.2A",
-            "ZX-SMT156-R128V1.2A-15.6-J4.58-20260416",
-            SMT156_EXACT.buildDisplay + "-other",
+        val profile = resolve(SMT156_EXACT).profile
+        for ((device, display) in listOf(
+            "rk3566_t" to "ZX-SMT97-R128V1.2A-GG-9.7-J4.62-20250106",
+            "rk3566_t" to "ZX-SMT1560-R128V1.0",
+            "rk3566_t" to "ZX-SMT156",
+            "rk3566_t" to "",
+            "wf1589t" to SMT156_EXACT.buildDisplay,
+            "WF2489T" to SMT1019.buildDisplay,
         )) {
-            val facts = SMT156_EXACT.copy(buildDisplay = display)
-            val profile = resolve(facts).profile
-            assertEquals(display, "zx-smt156", profile.id)
             val relay = RelayController(profile, FakeRootShell(), gpioControl = forbidden,
-                buildDisplay = { display }, buildDevice = { facts.device })
-            assertEquals(display, 0, relay.count())
+                buildDisplay = { display }, buildDevice = { device })
+            assertEquals("$device/$display", 0, relay.count())
             for (channel in 1..2) {
-                assertNull(display, relay.read(channel))
-                assertFalse(display, relay.set(channel, true))
+                assertNull("$device/$display", relay.read(channel))
+                assertFalse("$device/$display", relay.set(channel, true))
             }
         }
     }
