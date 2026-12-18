@@ -1,5 +1,10 @@
 package io.panelassistant.android.gesture
 
+import io.ktor.client.request.get
+import io.ktor.client.statement.bodyAsText
+import io.ktor.server.testing.testApplication
+import io.panelassistant.android.http.PaneldServerHttpFixture
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -33,20 +38,31 @@ class PanelGestureDispatcherTest {
         return calls.toList()
     }
 
-    @Test fun panelSideActionsRunTheirPrimitive() {
-        val expected = mapOf(
+    @Test fun advertisedGesturesRunTheirPrimitiveOrReportToHomeAssistant() {
+        val expected = mutableMapOf(
+            "next_view" to "view(1)", "previous_view" to "view(-1)",
             "back" to "back", "default_dashboard" to "defaultDashboard", "reload" to "reload", "wake" to "wake",
             "screen_off" to "screenOff", "brightness_up" to "brightness(true)", "brightness_down" to "brightness(false)",
             "navbar" to "navbar", "settings" to "settings", "launcher" to "launcher", "lock" to "lock", "assist" to "assist",
             "dashboard:lovelace" to "dashboard(lovelace)", "dashboard:dashboard-energy" to "dashboard(dashboard-energy)",
         )
-        expected.forEach { (action, primitive) -> assertEquals(action, listOf(primitive), run(action)) }
-    }
-
-    @Test fun homeAssistantActionsReportTheTriggerOnTheGestureChannel() {
         listOf("script:script.goodnight", "automation:automation.hall", "area:lights_off", "area:lights_on", "event").forEach {
-            assertEquals(it, listOf("report(hold_top_left,$it)"), run(it))
+            expected[it] = "report(hold_top_left,$it)"
         }
+        PaneldServerHttpFixture().use { fixture ->
+            fixture.enablePages()
+            fixture.enableConfigurePage()
+            testApplication {
+                application { fixture.mount(this) }
+                val actions = JSONObject(client.get("/api/v1/config/values").bodyAsText()).getJSONArray("gesture_actions")
+                val advertised = (0 until actions.length()).map(actions::getString)
+                val performed = expected.keys.map { action ->
+                    if (':' in action && !action.startsWith("area:")) action.substringBefore(':') + ":" else action
+                }
+                assertEquals(performed.toSet(), advertised.toSet())
+            }
+        }
+        expected.forEach { (action, primitive) -> assertEquals(action, listOf(primitive), run(action)) }
     }
 
     @Test fun actionsOfALaterBuildAndNothingRunNothing() {

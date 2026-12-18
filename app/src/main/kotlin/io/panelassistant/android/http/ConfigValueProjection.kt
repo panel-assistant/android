@@ -9,6 +9,7 @@ import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.SettingType
 import io.panelassistant.android.config.SettingSpec
 import io.panelassistant.android.config.SettingsRegistry
+import io.panelassistant.android.gesture.PanelGestures
 import io.panelassistant.android.haRefreshToken
 import io.panelassistant.android.haToken
 import io.panelassistant.android.util.Json
@@ -127,6 +128,7 @@ internal class ConfigValueProjection(
         val adb = adbState()
         val live = configLiveValues()
         return "{\"settings\":${settingsValuesJson(withAdb(live, adb))}," +
+            "\"gesture_actions\":${jarr(PanelGestures.performedActions)}," +
             "\"ha_expose\":${haExposeJson()}," +
             "\"ha_auth\":${haAuthJson()}," +
             "\"ha_area_user_override\":${config.haAreaUserOverride}," +
@@ -231,6 +233,7 @@ internal class ConfigValueProjection(
             "\"power_safety\":${powerAdvisory}," +
             // Registry-driven current values + per-key HA-exposure flags for the Configure form.
             "\"settings\":${settingsValuesJson(withAdb(renderedLiveValues(), adb))}," +
+            "\"gesture_actions\":${jarr(PanelGestures.performedActions)}," +
             "\"ha_expose\":${haExposeJson()}," +
             centralStatusJson() +
             haAreaCatalogJson()?.let { "\"ha_area_catalog\":$it," }.orEmpty() +
