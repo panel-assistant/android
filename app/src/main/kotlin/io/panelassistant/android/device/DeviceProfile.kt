@@ -200,8 +200,11 @@ interface DeviceProfile {
     /** Allowlisted serial mode for the helper-backed zero-flash EZSP Zigbee router on `/dev/ttyS5`, or null. */
     val ezspMode: EzspSerialMode? get() = null
 
-    /** True when this profile declares a Zigbee radio (native EZSP and/or legacy vendor gateway dir). */
-    val hasZigbeeRadio: Boolean get() = ezspMode != null || zigbeeGatewayDir != null
+    /**
+     * True when this profile has a Zigbee router the app drives: the vendor gateway in [zigbeeGatewayDir].
+     * [ezspMode] alone is not one; the app never starts the helper's native EZSP router.
+     */
+    val hasZigbeeRadio: Boolean get() = zigbeeGatewayDir != null
 
     /** Base of the relay sysfs class for on-board relays, or null if none. */
     val relayBase: String?

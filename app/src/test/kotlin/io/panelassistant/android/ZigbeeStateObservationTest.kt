@@ -44,6 +44,13 @@ internal class ZigbeeStateObservationTest : PanelRuntimeRig() {
             wire.missing = false
             wire.replies["ZIGBEESTATE"] = zigbeeStateWire()
             assertEquals(Observation.Known("OFF"), observed())
+            // A supervisor can already be up before it launches the gateway.
+            wire.replies["ZIGBEESTATE"] = zigbeeStateWire(guardRunning = true)
+            rig.commands.reconcileZigbeeBoot()
+            assertTrue(
+                awaitCondition { ArrayList(root.ran).any { "run_guard_process.sh stop" in it } },
+                "saved OFF must stop the guard before it starts the gateway",
+            )
             assertNoZigbeeRootReads(root)
         } finally { rig.close() }
     }

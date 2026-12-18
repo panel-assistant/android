@@ -403,11 +403,7 @@ internal class ServiceSystemControls(
         zigbee = ZigbeeController(profile())
         zigbeeHealth = ZigbeeHealthMonitor(
             configuredOn = { config().zigbeeRouterConfigured && config().zigbeeRouterEnabled },
-            source = AndroidZigbeeGatewayHealthSource(
-                dir = profile().zigbeeGatewayDir,
-                controller = zigbee,
-                ezspMode = profile().ezspMode,
-            ),
+            source = AndroidZigbeeGatewayHealthSource(profile().zigbeeGatewayDir, zigbee),
             onContain = {
                 config().setZigbeeRouterEnabled(false)
                 runCatching { core.publishZigbeeRouterState() }
@@ -474,6 +470,11 @@ internal class ServiceSystemControls(
     }
 
     fun startZigbeeHealth() {
+        // On every panel, not only one with a router: an earlier build may have left the helper's native
+        // EZSP router holding the radio, and this build never starts or controls it.
+        Thread({ runCatching { zigbee.releaseNativeRouter() } }, "zigbee-native-release")
+            .apply { isDaemon = true }
+            .start()
         if (profile().hasZigbeeRadio) zigbeeHealth.start()
     }
 
