@@ -227,8 +227,9 @@ internal data class RoomLightPickerRow(val entityId: String, val name: String, v
 
 /**
  * The Auto-sleep page's lights: [selection] null when no room-light owner runs, [chosen] the owner's chosen ids,
- * [live] each demanded light's state now, [streamLive] false while those states are still to arrive (the page
- * reads again only then), [candidates] null when Panel Assistant could not list lights.
+ * [live] each demanded light's state now from a stream that is [streamLive], [candidates] null when Panel
+ * Assistant could not list lights. The reply's `stream_live` is false while a counted light's state is still to
+ * arrive (the stream is not live, or it does not carry a light counted a moment ago); the page reads again only then.
  */
 internal fun roomLightsJson(
     selection: io.panelassistant.android.sensors.HaRoomLightSelection?,
@@ -246,7 +247,7 @@ internal fun roomLightsJson(
         .put("phase", phase.name.lowercase())
         .put("mode", result?.mode ?: if (chosen.isNullOrEmpty()) "area" else "chosen")
         .put("area_name", result?.areaName ?: "")
-        .put("stream_live", streamLive)
+        .put("stream_live", streamLive && live.keys.containsAll(counted))
         .put("lights", JSONArray().apply {
             selection?.listed.orEmpty().forEach { light ->
                 put(JSONObject().put("entity_id", light.entityId).put("name", light.name)

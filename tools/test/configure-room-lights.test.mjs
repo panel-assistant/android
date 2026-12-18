@@ -16,10 +16,10 @@ browserTest('Room lights list the Area’s counted lights with their state and s
     { key: 'room_lights_presence', label: 'Room lights count as presence', summary: 'Keep the screen on while a light in this room is on.', group: 'Behaviour', type: 'BOOL', available: true },
   ];
   const lights = (lampIncluded) => ({
-    phase: 'counting', mode: 'area', area_name: 'Kitchen', chosen: [], missing: [], candidates_available: true,
+    phase: 'counting', mode: 'area', area_name: 'Kitchen', chosen: [], missing: [], candidates_available: true, stream_live: !lampIncluded || loads > 2,
     lights: [
       { entity_id: 'light.kitchen_ceiling', name: 'Ceiling', area_name: 'Kitchen', included: true, state: 'on' },
-      { entity_id: 'light.kitchen_lamp', name: 'Lamp', area_name: 'Kitchen', included: lampIncluded, state: 'unavailable' },
+      { entity_id: 'light.kitchen_lamp', name: 'Lamp', area_name: 'Kitchen', included: lampIncluded, state: loads > 2 ? 'off' : 'unavailable' },
     ],
     candidates: [{ entity_id: 'light.hall', name: 'Hall', area_name: 'Hall' }],
   });
@@ -58,6 +58,8 @@ browserTest('Room lights list the Area’s counted lights with their state and s
   await box.getByText('Lamp · Unavailable').waitFor();
   assert.deepEqual(includes, [{ entity_id: 'light.kitchen_lamp', included: true }]);
   assert.equal(loads, 2, 'a choice reloads the list exactly once');
+  // The light just counted is not on the stream yet, so the list is read again until its state arrives.
+  await box.getByText('Lamp · Off').waitFor({ timeout: 5_000 });
   assert.equal(maxInFlight, 1, 'one read at a time');
 });
 

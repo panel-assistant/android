@@ -163,6 +163,9 @@ class AutoSleepRoutesTest {
         assertEquals("area", listed.getString("mode"))
         assertEquals("Kitchen", listed.getString("area_name"))
         assertEquals(true, listed.getBoolean("stream_live"))
+        // A light counted a moment ago is not on the stream yet, and a stream that is not live carries nothing to trust.
+        assertEquals(false, JSONObject(roomLightsJson(selection, emptyList(), emptyMap(), true, null)).getBoolean("stream_live"))
+        assertEquals(false, JSONObject(roomLightsJson(selection, emptyList(), mapOf("light.ceiling" to "unavailable"), false, null)).getBoolean("stream_live"))
         val rows = listed.getJSONArray("lights")
         assertEquals("on", rows.getJSONObject(0).getString("state"))
         assertEquals(true, rows.getJSONObject(0).getBoolean("included"))
