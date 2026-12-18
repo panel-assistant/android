@@ -715,7 +715,7 @@ class BundledHelperFreshInstallTest {
             writeExecutable(File(bin, "date"), """
                 #!/bin/sh
                 : > '${waiting.absolutePath}'
-                while [ ! -e '${go.absolutePath}' ]; do sleep 0.05; done
+                while [ ! -e '${go.absolutePath}' ] && [ -d '${fixture.root.absolutePath}' ]; do sleep 0.05; done
                 exec ${'$'}(command -v -p date) "${'$'}@"
             """.trimIndent() + "\n", 700)
             val install = ProcessBuilder("bash", "-c", bundledFreshHelperInstallCommand(
@@ -723,27 +723,27 @@ class BundledHelperFreshInstallTest {
             )).redirectErrorStream(true).apply {
                 environment()["PATH"] = "${bin.absolutePath}:${System.getenv("PATH")}"
             }.start()
-            // A second writer reclaims the same lock and keeps it while the install is paused.
-            val acquired = File(fixture.root, "other-acquired")
-            val other = ProcessBuilder("bash", "-c", "lock='${lock.absolutePath}'\n" +
-                helperTransactionLockAcquireShell() + "\n: > '${acquired.absolutePath}'\nsleep 30")
-                .redirectErrorStream(true).start()
             try {
-                val deadline = System.currentTimeMillis() + 20_000
-                while (!waiting.exists() && System.currentTimeMillis() < deadline) Thread.sleep(20)
+                // Start the contender only once the installer holds the reclaim flock, and require a
+                // refusal before releasing it. A slow contender must not turn this into a serial test.
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
+                while (!waiting.exists() && install.isAlive && System.nanoTime() < deadline) Thread.sleep(20)
                 assertTrue("the install never reached its reclaim", waiting.exists())
-                while (!acquired.exists() && other.isAlive && System.currentTimeMillis() < deadline) Thread.sleep(20)
+                val other = ProcessBuilder("bash", "-c", "lock='${lock.absolutePath}'\n" +
+                    helperTransactionLockAcquireShell()).redirectErrorStream(true).start()
+                try {
+                    assertTrue("the contender blocked on reclaim", other.waitFor(10, TimeUnit.SECONDS))
+                    assertEquals("the contender must refuse the held lock", 75, other.exitValue())
+                } finally {
+                    other.destroyForcibly().waitFor(10, TimeUnit.SECONDS)
+                }
                 assertTrue(go.createNewFile())
                 assertTrue("the install did not end", install.waitFor(30, TimeUnit.SECONDS))
-                val otherOwns = acquired.exists()
-                // Exactly one owner: the other writer was refused while the install's reclaim was in progress.
-                assertFalse("both writers took the lock", otherOwns && install.exitValue() == 0)
-                assertFalse(otherOwns)
                 assertEquals(0, install.exitValue())
                 assertEquals(fixture.candidateBytes, fixture.live.readText())
             } finally {
+                go.createNewFile()
                 install.destroyForcibly().waitFor(10, TimeUnit.SECONDS)
-                other.destroyForcibly().waitFor(10, TimeUnit.SECONDS)
             }
         }
     }
