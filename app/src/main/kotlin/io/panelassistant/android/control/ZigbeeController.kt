@@ -183,7 +183,7 @@ class ZigbeeController(
      */
     private fun search(dir: String, join: JoinRun, stillWanted: () -> Boolean): Boolean {
         val (generation, requestedAt) = join
-        if (!stillWanted()) {
+        if (!isNewest(generation) || !stillWanted()) {
             Log.i(TAG, "zigbee join: cancelled before the search (router off or app stopping)")
             record(generation, ZigbeeJoinAttempt(requestedAt, ZigbeeJoinOutcome.CANCELLED))
             return true
@@ -194,8 +194,8 @@ class ZigbeeController(
         val offsets = root.runOutputIsolatedBounded(offsetsCommand(), READ_MAX_BYTES, READ_TIMEOUT_MS)?.lines()
         val offset = offsets?.getOrNull(0)?.trim()?.toLongOrNull()
         val capture = Capture.parse(offsets?.getOrNull(1))
-        // Both reads block; an OFF, a stop or a newer runtime during them still cancels the search.
-        if (!stillWanted()) {
+        // Both reads block; an OFF (even followed by ON), a stop or a newer runtime during them still cancels the search.
+        if (!isNewest(generation) || !stillWanted()) {
             Log.i(TAG, "zigbee join: cancelled before the search (router off or app stopping)")
             record(generation, ZigbeeJoinAttempt(requestedAt, ZigbeeJoinOutcome.CANCELLED, ready))
             return true

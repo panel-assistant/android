@@ -539,4 +539,65 @@ internal class ZigbeeJoinRequestTest : PanelRuntimeRig() {
             rig.close()
         }
     }
+
+    private fun assertOffThenOnCancelsInFlightJoin(pauseCommand: (String) -> Boolean, label: String) {
+        val readEntered = CountDownLatch(1)
+        val releaseRead = CountDownLatch(1)
+        val pauseOnce = AtomicBoolean(true)
+        val fake = FakeRootShell()
+        val root = object : io.panelassistant.android.platform.RootShell by fake {
+            override fun runOutputIsolatedBounded(cmd: String, maxBytes: Long, timeoutMs: Long): String? {
+                if (pauseCommand(cmd) && pauseOnce.getAndSet(false)) {
+                    readEntered.countDown()
+                    releaseRead.await(20, TimeUnit.SECONDS)
+                }
+                return when {
+                    "zigbee/system/availability" in cmd -> """{"online":true}"""
+                    cmd.startsWith("{ wc -c") -> "100"
+                    else -> ""
+                }
+            }
+        }
+        val wire = ZigbeeReadFixture().apply {
+            replies["ZIGBEESTATE"] = zigbeeStateWire(files = setOf("run.sh", "zgateway", "mosquitto"), running = true)
+            replies["ZIGBEEROLE"] = zigbeeRoleWire("""{"role":"Repeater"}""")
+        }
+        val controller = ZigbeeController(
+            fakeProfile(zigbeeGatewayDir = dir), root, wire.client,
+            observeLater = {},
+        )
+        val rig = rig()
+        for (owner in listOf(rig.core, rig.commands)) {
+            owner.javaClass.getDeclaredField("zigbee").apply { isAccessible = true }.set(owner, controller)
+        }
+        try {
+            rig.start()
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "zigbee_router", "ON"))
+            assertTrue(awaitCondition { ArrayList(wire.bytes).count { it.second == "ZIGBEEROLE" } >= 1 }, "initial ON ran ($label)")
+            assertTrue(rig.commands.requestZigbeeJoin(), "initial join accepted ($label)")
+            assertTrue(readEntered.await(20, TimeUnit.SECONDS), "join paused in bounded read ($label)")
+            // OFF ends the join look (advancing joinGeneration) and ON restores the enabled Boolean before the read resumes.
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "zigbee_router", "OFF"))
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "zigbee_router", "ON"))
+            releaseRead.countDown()
+            // Wait for the coalesced ON to run after the paused join returns, confirming the cancelled join sent zero pair commands.
+            assertTrue(awaitCondition { ArrayList(wire.bytes).count { it.second == "ZIGBEEROLE" } >= 3 }, "coalesced ON ran ($label)")
+            assertEquals(0, fake.searches(), "cancelled join must send zero pair commands ($label)")
+            // A fresh explicit request sends exactly one pair command.
+            assertTrue(rig.commands.requestZigbeeJoin(), "fresh join accepted ($label)")
+            assertTrue(awaitCondition { fake.searches() >= 1 }, "fresh join published pair command ($label)")
+            assertEquals(1, fake.searches(), "fresh explicit join sends exactly one pair command ($label)")
+        } finally {
+            releaseRead.countDown()
+            rig.close()
+        }
+    }
+
+    @Test fun anOffThenOnWhileReadingAvailabilityCancelsThePendingJoin() {
+        assertOffThenOnCancelsInFlightJoin({ "zigbee/system/availability" in it }, "availability")
+    }
+
+    @Test fun anOffThenOnWhileReadingLogOffsetsCancelsThePendingJoin() {
+        assertOffThenOnCancelsInFlightJoin({ it.startsWith("{ wc -c") }, "offsets")
+    }
 }
