@@ -603,7 +603,7 @@ class DashboardObserverReloadTest {
         val active get() = registrations.filter { !it.removed }
         var assetReads = 0
         var failRegistration = false
-        override fun supported(feature: String) = true
+        override fun supported(view: DashboardSurface, feature: String) = true
         // Source-text reason: exercise the actual packaged host source through the production builder.
         override fun source(view: DashboardSurface, asset: String): String {
             assetReads++

@@ -171,7 +171,7 @@ class DashboardObserverListenerLifetimeTest {
         val listeners = mutableListOf<SurfaceMessageListener>()
         val scripts = mutableListOf<Registration>()
         val lateRegistryChanges = mutableListOf<String>()
-        override fun supported(feature: String) = true
+        override fun supported(view: DashboardSurface, feature: String) = true
         // Source-text reason: execute the packaged module through the real bootstrap source builder.
         override fun source(view: DashboardSurface, asset: String): String { assetReads++; return File("src/main/assets/$asset").readText() }
         override fun listener(view: DashboardSurface, origins: Set<String>, listener: SurfaceMessageListener) {

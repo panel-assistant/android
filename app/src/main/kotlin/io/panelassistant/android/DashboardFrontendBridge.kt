@@ -61,7 +61,7 @@ private class ViewListenerRegistration(val view: DashboardSurface, val origins: 
 
 /** Android registration boundary, shared by initial creation and prospective navigation. */
 internal open class ObserverWebView {
-    open fun supported(feature: String) = webViewFeatureSupported(feature, DashboardEngine.features)
+    open fun supported(view: DashboardSurface, feature: String) = view.supports(feature)
     open fun source(view: DashboardSurface, asset: String): String =
         view.view.resources.assets.open(asset).bufferedReader().use { it.readText() }
     open fun script(view: DashboardSurface, source: String, origins: Set<String>): SurfaceScript =
@@ -373,7 +373,7 @@ internal class DashboardFrontendBridge(
     fun installLegacyLearning(view: DashboardSurface, config: Config) {
         retireLegacyLearning()
         try {
-            if (observerWebView.supported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            if (observerWebView.supported(view, WebViewFeature.DOCUMENT_START_SCRIPT)) {
                 val origins = dashboardDocumentStartOrigins(config.haEffectiveUrl, allowHttpsUpgrade = !HaConnectionRoutes.hasLearned(config))
                 legacyEntityLearningScript(config, origins, BuildConfig.FEATURE_COSTS_ENABLED)?.let { source ->
                     legacyLearningScript = observerWebView.script(view, source, origins)
@@ -406,8 +406,8 @@ internal class DashboardFrontendBridge(
         if (!registration.observerAttempted) {
             registration.observerAttempted = true
             check(v2ListenerView === view)
-            check(observerWebView.supported(WebViewFeature.WEB_MESSAGE_LISTENER) &&
-                observerWebView.supported(WebViewFeature.DOCUMENT_START_SCRIPT))
+            check(observerWebView.supported(view, WebViewFeature.WEB_MESSAGE_LISTENER) &&
+                observerWebView.supported(view, WebViewFeature.DOCUMENT_START_SCRIPT))
             observerWebView.listener(view, registration.origins) {
                     callbackView, message, sourceOrigin, isMainFrame, reply ->
                 val document = observerDocument ?: return@listener

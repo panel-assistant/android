@@ -165,7 +165,7 @@ class DashboardRendererGoneObserverCleanupTest {
         val events = mutableListOf<String>()
         val violations = mutableListOf<String>()
         var active = 0
-        override fun supported(feature: String) = true
+        override fun supported(view: DashboardSurface, feature: String) = true
         // Source-text reason: run the packaged host source through its actual production builder.
         override fun source(view: DashboardSurface, asset: String) = File("src/main/assets/$asset").readText()
         override fun script(view: DashboardSurface, source: String, origins: Set<String>): SurfaceScript {
