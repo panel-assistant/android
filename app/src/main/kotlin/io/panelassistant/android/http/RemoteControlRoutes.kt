@@ -72,6 +72,7 @@ internal class RemoteControlRoutes(
                         launch = { system.endDream(); system.launchHome(it) },
                         reload = { system.endDream(); system.reloadDashboard(it) },
                         shown = { system.dashboardState(it) == AppState.FG },
+                        home = { system.endDream(); system.returnDashboardHome(it) },
                     )
                 ) true else when (command.name) {
                     "back" -> interactive.back()

@@ -246,6 +246,18 @@ object BuiltinDashboard {
     // commands (the intent's own load, a cold start or rebuild) also satisfies the requests it saw
     // (recordLoadStart); a refresh of the page already shown (low memory, pull-to-refresh, the watchdog)
     // satisfies none, so a newer reload still reaches home through its own intent.
+    /** Whether the built-in page is connected to Home Assistant, as DashboardActivity last saw it. */
+    @Volatile var pageConnected = false
+
+    // The Dashboard button pressed while a connected page is in front: the next intent sends the page back to
+    // its home dashboard over the bus, keeping the frontend, its websocket and its camera streams (about 0.1 s
+    // where a reload took 4 s to cards and up to 10 s to cameras on a test panel, 2026-12-18).
+    @Volatile private var homeReturnRequested = false
+
+    fun requestHomeReturn() { homeReturnRequested = true }
+
+    @Synchronized fun consumeHomeReturn(): Boolean = homeReturnRequested.also { homeReturnRequested = false }
+
     @Volatile private var reloadRequested = false
     /** Counts accepted reload requests, so a load satisfies only the requests it saw when it chose its page. */
     @Volatile private var reloadRequests = 0L

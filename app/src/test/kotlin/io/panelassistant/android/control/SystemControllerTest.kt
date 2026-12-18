@@ -1191,6 +1191,28 @@ class SystemControllerTest {
         BuiltinDashboard.recordLoadStart(3_000L)
     }
 
+    @Test fun dashboardButtonInFrontSendsAConnectedPageHomeAndReloadsOneThatIsNot() {
+        try {
+            BuiltinDashboard.pageConnected = true
+            val (c, _, d) = sc(FakeSystemEnv(), daemon = mapOf("RELOAD $BUILTIN" to "OK"))
+            assertTrue(c.returnDashboardHome(BUILTIN))
+            assertTrue("relaunch via START", d.sent.contains("START $OWN/io.panelassistant.android.DashboardActivity"))
+            assertTrue("a connected page is sent home", BuiltinDashboard.consumeHomeReturn())
+            assertFalse("and not reloaded", BuiltinDashboard.consumeReloadRequest())
+
+            BuiltinDashboard.pageConnected = false
+            val (c2, _, _) = sc(FakeSystemEnv(), daemon = mapOf("RELOAD $BUILTIN" to "OK"))
+            assertTrue(c2.returnDashboardHome(BUILTIN))
+            assertFalse("a page that is not connected is not sent home", BuiltinDashboard.consumeHomeReturn())
+            assertTrue("it is reloaded", BuiltinDashboard.consumeReloadRequest())
+        } finally {
+            BuiltinDashboard.pageConnected = false
+            BuiltinDashboard.consumeHomeReturn()
+            BuiltinDashboard.consumeReloadRequest()
+            BuiltinDashboard.consumeReloadReason()
+        }
+    }
+
     @Test fun builtinReloadRelaunchesActivity() {
         // No force-stop / monkey for builtin — a singleTask relaunch is the reload (onNewIntent).
         val (c, root, d) = sc(FakeSystemEnv(), daemon = mapOf("RELOAD $BUILTIN" to "OK"))

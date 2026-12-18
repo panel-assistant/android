@@ -367,6 +367,7 @@ class DashboardActivity private constructor(
         // runtime clears its effective-theme observation, or the stale result can republish it.
         if (value != RendererPhase.CONNECTED) themeObservationEpoch++
         phase = value
+        BuiltinDashboard.pageConnected = value == RendererPhase.CONNECTED
         if (value != RendererPhase.LOADING && value != RendererPhase.CONNECTED) loadingScreen?.dismiss()
         if (RendererAdmissionRuntime.setFrontendConnected(activityOwner, value == RendererPhase.CONNECTED, event, phase = value) && !destroyed) {
             redrawLifecycleBar()
@@ -929,6 +930,7 @@ class DashboardActivity private constructor(
         val navTake = BuiltinDashboard.takeNavPath()
         val nav = navTake.path
         val reloadReason = BuiltinDashboard.consumeReloadReason()
+        val homeReturn = BuiltinDashboard.consumeHomeReturn()
         if (reload) statusScreens.announceDeliberateRestart(reloadReason)
         val w = web
         val healthy = w != null && phase == RendererPhase.CONNECTED
@@ -937,6 +939,14 @@ class DashboardActivity private constructor(
             // A plain foreground intent superseded preparation. Explicit reload/navigation instead
             // keeps the normal announcement and retry-consent path below.
             buildCompatibleAndLoad(config, rendererCreateHomePath!!)
+            return
+        }
+        if (homeReturn && nav == null && !reload && healthy) {
+            // The Dashboard button on a connected page: back to its home dashboard over the bus, no reload.
+            resolvedHomeDashboard(config)?.let { home ->
+                Log.i(TAG, "dashboard button -> /$home (bus)")
+                sendBusNavigate(home, replace = false)
+            }
             return
         }
         if (nav == null && !reload && healthy) return   // foreground-only: page is fine, nothing to do

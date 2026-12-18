@@ -180,6 +180,16 @@ class SystemController(
         else -> RendererResolver.resolveControlPackage(pkg)
     }
 
+    /** The Dashboard button with the dashboard already in front. A connected built-in page goes back to its home
+     *  dashboard over the bus, which keeps the frontend live; a page that is not connected, and any other
+     *  dashboard app, is reloaded as before. */
+    fun returnDashboardHome(dashboardPkg: String): Boolean {
+        val pkg = resolveDashboard(dashboardPkg)
+        if (!isBuiltin(pkg) || !BuiltinDashboard.pageConnected) return reloadDashboard(dashboardPkg)
+        BuiltinDashboard.requestHomeReturn()
+        return startBuiltin().also { started -> if (!started) BuiltinDashboard.consumeHomeReturn() }
+    }
+
     /** Force-stop the dashboard and relaunch it. [reason], when given, is announced on the panel first
      *  so a deliberate reset can never be mistaken for a crash. */
     fun reloadDashboard(dashboardPkg: String, reason: String = ""): Boolean {
