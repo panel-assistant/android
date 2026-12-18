@@ -17,10 +17,54 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # One job compiles the release and debug classes both shards need, and the shards take them from the shared
+  # build cache (the project runner's HTTP cache; a runner without one compiles in each shard as before). Each
+  # shard compiled them itself before: a version-code bump changes the release BuildConfig, so the release Kotlin
+  # compiled cold in both shards at once and shard 1 took 9m14 of its ten minutes privately (2026-12-18).
+  compile:
+    name: Android release unit tests compile
+    if: github.repository == 'panel-assistant/android'
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !endsWith(github.actor, '[bot]') && !endsWith(github.triggering_actor, '[bot]') && vars.CI_RUNNER == 'blacksmith' && (vars.CI_BLACKSMITH_HEAVY_RUNNER || 'blacksmith-4vcpu-ubuntu-2404') || 'ubuntu-24.04' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          # The action's default package list includes the retired `tools` package, which sdkmanager
+          # from cmdline-tools 20.0 can no longer find, so the step failed before doing any work.
+          packages: platform-tools
+
+      - name: Install Android build toolchain
+        run: .github/scripts/install-android-sdk.sh "platforms;android-37.0" "build-tools;36.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-provider: enhanced
+
+      # The debug unit-test classes are for the caller tests shard 1 runs (testWebViewCaller, testHaWebSocketTls).
+      - name: Compile the unit-test classes
+        run: |
+          ./gradlew :app:compileReleaseUnitTestJavaWithJavac :app:compileDebugUnitTestJavaWithJavac \
+            --configuration-cache \
+            --no-daemon \
+            --stacktrace
+
   # Two shards (app/build.gradle.kts, hapaneld.testShard): the whole suite took up to 9.2 minutes on a
   # standard runner, at the ten-minute limit every CI job keeps.
   release-unit-tests:
     name: Android release unit tests ${{ matrix.shard }}/2
+    needs: compile
     if: github.repository == 'panel-assistant/android'
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !endsWith(github.actor, '[bot]') && !endsWith(github.triggering_actor, '[bot]') && vars.CI_RUNNER == 'blacksmith' && (vars.CI_BLACKSMITH_HEAVY_RUNNER || 'blacksmith-4vcpu-ubuntu-2404') || 'ubuntu-24.04' }}
     timeout-minutes: 10
@@ -68,3 +112,12 @@ jobs:
               --configuration-cache \
               --no-daemon \
               --stacktrace
+
+      # Each shard's JUnit results, so a run shows which test classes it ran and how many tests passed.
+      - name: Upload the JUnit results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-unit-test-results-${{ matrix.shard }}
+          path: app/build/test-results
+          retention-days: 7
