@@ -200,7 +200,7 @@ class VendorServiceStarterTest {
                 adminForeground = { focused("$own/.AdminLauncherActivity") },
             )
             override fun bringDashboardBack() {
-                restored = controller.returnAfterVendorStart(launcher, dashboard, builtinReady)
+                restored = controller.returnToConfiguredSurface(launcher, dashboard, builtinReady)
             }
             override fun dashboardInFront() = restored()
         }

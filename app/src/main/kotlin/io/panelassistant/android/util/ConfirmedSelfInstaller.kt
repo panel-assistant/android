@@ -81,6 +81,7 @@ internal object ConfirmedSelfInstaller {
      * Android asked at all. On success Android usually replaces this process before the report arrives.
      * A reported success counts only when [successConfirmed] sees the new version installed, so a report
      * that did not come from a finished install can never hold the caller's success-only state.
+     * [onAnswered] hears the session's final report, after which Android's prompt is no longer waiting.
      */
     internal suspend fun follow(
         reports: ReceiveChannel<SessionReport>,
@@ -89,18 +90,22 @@ internal object ConfirmedSelfInstaller {
         successConfirmed: () -> Boolean,
         canPressItself: () -> Boolean,
         timeoutMs: Long = CONFIRMATION_TIMEOUT_MS,
+        onAnswered: () -> Unit = {},
     ): InstallOutcome {
         var asked = false
         var serviceConnected = true
         return withTimeoutOrNull(timeoutMs) {
             for (report in reports) {
                 when (val step = classify(report)) {
-                    is Step.Done -> return@withTimeoutOrNull if (
-                        step.outcome == InstallOutcome.Succeeded && !runCatching(successConfirmed).getOrDefault(false)
-                    ) {
-                        InstallOutcome.Retryable("install reported success but the new version is not installed")
-                    } else {
-                        step.outcome
+                    is Step.Done -> {
+                        onAnswered()
+                        return@withTimeoutOrNull if (
+                            step.outcome == InstallOutcome.Succeeded && !runCatching(successConfirmed).getOrDefault(false)
+                        ) {
+                            InstallOutcome.Retryable("install reported success but the new version is not installed")
+                        } else {
+                            step.outcome
+                        }
                     }
                     is Step.Confirm -> {
                         if (!asked) serviceConnected = runCatching(canPressItself).getOrDefault(false)
@@ -129,6 +134,47 @@ internal object ConfirmedSelfInstaller {
             InstallOutcome.Retryable("update not started: Android never asked the panel to confirm the install")
         }
     }
+
+    /**
+     * Follow a committed session to its end and abandon it unless it installed.
+     *
+     * Android leaves an abandoned session's prompt on screen, where Install can no longer install anything.
+     * When the session ends with its shown prompt still unanswered (timeout, failure or cancellation), the
+     * screen goes back through [returnScreen] after the abandon. It brings the configured surface forward
+     * and closes nothing, so a prompt another app shows stays where it is.
+     */
+    internal suspend fun followCommitted(
+        reports: ReceiveChannel<SessionReport>,
+        showConfirmation: (Intent?) -> Boolean,
+        onAwaitingConfirmation: () -> Unit,
+        successConfirmed: () -> Boolean,
+        canPressItself: () -> Boolean,
+        abandon: () -> Unit,
+        returnScreen: () -> Unit,
+        timeoutMs: Long = CONFIRMATION_TIMEOUT_MS,
+    ): InstallOutcome {
+        var outcome: InstallOutcome? = null
+        var promptWaiting = false
+        try {
+            outcome = follow(
+                reports = reports,
+                showConfirmation = { confirmation -> showConfirmation(confirmation).also { if (it) promptWaiting = true } },
+                onAwaitingConfirmation = onAwaitingConfirmation,
+                successConfirmed = successConfirmed,
+                canPressItself = canPressItself,
+                timeoutMs = timeoutMs,
+                onAnswered = { promptWaiting = false },
+            )
+            return outcome
+        } finally {
+            if (outcome != InstallOutcome.Succeeded) runCatching(abandon)
+            if (promptWaiting) runCatching(returnScreen).onFailure { Log.w(TAG, "could not return to the configured surface", it) }
+        }
+    }
+
+    /** Brings the panel's configured surface (dashboard or Panel admin) back in front; set by the service. */
+    @Volatile
+    internal var configuredSurface: () -> Unit = {}
 
     /** A confirmation nobody pressed, which nothing on the panel could press while nobody stood at it. */
     internal val UNATTENDED_WITHOUT_SERVICE =
@@ -249,7 +295,7 @@ internal object ConfirmedSelfInstaller {
                     return refusal
                 }
             }
-            val outcome = follow(
+            val outcome = followCommitted(
                 reports,
                 showConfirmation = { confirmation ->
                     confirmation != null && runCatching {
@@ -274,11 +320,12 @@ internal object ConfirmedSelfInstaller {
                     installedAtLeast(installed, expectedVersionCode)
                 },
                 canPressItself = { io.panelassistant.android.input.PanelAccessibilityService.connected() },
+                abandon = { installer.abandonSession(sessionId) },
+                returnScreen = { configuredSurface() },
             )
             if (outcome is InstallOutcome.Failure) {
                 Log.w(TAG, "confirmed install: ${outcome.message} (prompt requested from ${requestedFrom ?: "no installer"}; accessibility: ${unpressedPrompt ?: "nothing unpressed seen"})")
             }
-            if (outcome !is InstallOutcome.Succeeded) runCatching { installer.abandonSession(sessionId) }
             return outcome
         } catch (e: Exception) {
             runCatching { installer.abandonSession(sessionId) }
