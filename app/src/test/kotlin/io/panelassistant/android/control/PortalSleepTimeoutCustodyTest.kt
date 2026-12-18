@@ -883,6 +883,56 @@ internal class PortalSleepTimeoutCustodyTest : PanelRuntimeRig() {
         assertEquals(1_200_000, rig.store.secure[PortalSleepTimeoutCustody.SLEEP_TIMEOUT])
     }
 
+    private fun legacyOwnerWithoutSecure(): Rig {
+        val legacy = Rig(canWriteSecure = false, initialSystemTimeoutMs = NEVER_SCREEN_TIMEOUT_MS)
+        legacy.config.setPreventIdleDim(true)
+        legacy.config.savedScreenOffTimeout = 300_000
+        legacy.config.preventIdleDimApplied = true
+        legacy.brightness.applyPreventIdleDimAtStart(legacy.config)
+        assertTrue(legacy.writeLog.isEmpty())
+        return legacy
+    }
+
+    @Test fun `failed OFF preparation leaves a pending ambient capture available for retry`() {
+        val rig = Rig(initialSystemTimeoutMs = NEVER_SCREEN_TIMEOUT_MS)
+        assertTrue(rig.config.commitPortalAmbientTimeout(300_000))
+        rig.prefs.failNextPortalBaselineCommit = true
+        assertTrue(runCatching { rig.command(false) }.exceptionOrNull() is IllegalStateException)
+        assertTrue(rig.config.portalAmbientPending)
+        rig.command(false)
+        assertEquals(300_000, rig.systemTimeoutMs)
+        assertFalse(rig.config.portalAmbientPending)
+    }
+
+    @Test fun `failed OFF preparation retains legacy ambient ownership across restart and grant`() {
+        val legacy = legacyOwnerWithoutSecure()
+        legacy.prefs.failNextPortalBaselineCommit = true
+        assertTrue(runCatching { legacy.command(false) }.exceptionOrNull() is IllegalStateException)
+        assertTrue(legacy.writeLog.isEmpty())
+        assertFalse(legacy.config.preventIdleDim)
+
+        val granted = Rig(initialSystemTimeoutMs = legacy.systemTimeoutMs, prefs = legacy.prefs)
+        granted.brightness.applyPreventIdleDimAtStart(granted.config)
+        granted.command(false)
+        assertEquals(300_000, granted.systemTimeoutMs)
+        assertEquals(listOf("system:screen_off_timeout=300000"), granted.writeLog.filter { it.startsWith("system:") })
+    }
+
+    @Test fun `legacy ambient owner restores standby edits made before the Secure grant`() {
+        val legacy = legacyOwnerWithoutSecure()
+        legacy.store.secure[PortalSleepTimeoutCustody.SLEEP_TIMEOUT_CHARGING] = 900_000
+        legacy.store.secure[PortalSleepTimeoutCustody.SLEEP_TIMEOUT] = 1_800_000
+        val granted = Rig(initialSystemTimeoutMs = legacy.systemTimeoutMs, prefs = legacy.prefs)
+        granted.store.secure.putAll(legacy.store.secure)
+        granted.brightness.applyPreventIdleDimAtStart(granted.config)
+        assertEquals(-1, granted.store.secure[PortalSleepTimeoutCustody.SLEEP_TIMEOUT_CHARGING])
+        assertEquals(-1, granted.store.secure[PortalSleepTimeoutCustody.SLEEP_TIMEOUT])
+        granted.command(false)
+        assertEquals(900_000, granted.store.secure[PortalSleepTimeoutCustody.SLEEP_TIMEOUT_CHARGING])
+        assertEquals(1_800_000, granted.store.secure[PortalSleepTimeoutCustody.SLEEP_TIMEOUT])
+        assertEquals(300_000, granted.systemTimeoutMs)
+    }
+
     @Test fun `upgrade from prior release settles standby keys once without overwriting owner timeout`() {
         val rig = Rig(isBatteryPortal = false, initialSystemTimeoutMs = 180_000)
         rig.config.preventIdleDimApplied = true

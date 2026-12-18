@@ -353,12 +353,15 @@ class BrightnessController internal constructor(
         }
         val standbyOk = standbyOutcome != PortalStandbyOutcome.FAILED
         val result = ambientResult.copy(standbyOk = standbyOk)
-        // Record whether ambient "never" is held; a failed OFF leaves it set on Portal so restart retries.
-        config.preventIdleDimApplied = if (on) {
-            ambientResult.ambientEffective && (portalSleepTimeout == null || ambientResult.writeAccepted ||
-                config.preventIdleDimApplied || config.portalAmbientPending)
-        } else {
-            portalSleepTimeout != null && !ambientResult.ambientEffective
+        // Failed preparation never attempted the ambient change. Leave both ownership markers
+        // untouched. A later Secure failure still needs the actual ambient outcome recorded.
+        if (ambientResult.standbyOk) {
+            config.preventIdleDimApplied = if (on) {
+                ambientResult.ambientEffective && (portalSleepTimeout == null || ambientResult.writeAccepted ||
+                    config.preventIdleDimApplied || config.portalAmbientPending)
+            } else {
+                portalSleepTimeout != null && !ambientResult.ambientEffective
+            }
         }
         if (result.effective && result.writeAccepted) {
             Log.d(TAG, "prevent idle dim ${if (on) "ON" else "OFF"}: screen_off_timeout -> ${result.observedMs}")
