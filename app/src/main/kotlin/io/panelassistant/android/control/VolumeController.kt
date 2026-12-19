@@ -15,15 +15,14 @@ class VolumeController(context: Context) {
 
     fun getPercent(): Int {
         val max = am.getStreamMaxVolume(stream)
-        if (max <= 0) return 0
-        return (am.getStreamVolume(stream) * 100) / max
+        return percentOf(am.getStreamVolume(stream), max)
     }
 
     /** @param showUi when true, flash the system volume slider for visual feedback (navbar taps;
      *  HA-driven changes leave it false so they don't pop the dialog on every adjustment). */
     fun setPercent(pct: Int, showUi: Boolean = false) {
         val max = am.getStreamMaxVolume(stream)
-        val v = (pct.coerceIn(0, 100) * max) / 100
+        val v = indexFor(pct, max)
         try {
             am.setStreamVolume(stream, v, if (showUi) AudioManager.FLAG_SHOW_UI else 0)
             Log.d(TAG, "volume -> $pct% (raw $v/$max)")
@@ -62,5 +61,14 @@ class VolumeController(context: Context) {
 
     companion object {
         private const val TAG = "ha-paneld/volume"
+
+        /**
+         * The stream step nearest [pct], and the percent a step reads back as: both round, so a level read
+         * from the panel and set again lands on the same step. Truncating moved a restored 33% from step 5
+         * of 15 to step 4, which then read back as 26%.
+         */
+        internal fun indexFor(pct: Int, max: Int): Int = (pct.coerceIn(0, 100) * max + 50) / 100
+
+        internal fun percentOf(index: Int, max: Int): Int = if (max <= 0) 0 else (index * 200 + max) / (2 * max)
     }
 }
