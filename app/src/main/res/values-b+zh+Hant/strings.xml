@@ -175,4 +175,7 @@
     <string name="degraded_startup">功能受限 · 啟動失敗</string>
     <string name="dashboard_assist_unavailable">語音助理目前無法聆聽</string>
     <string name="dashboard_assist_other_assistant">此按鈕要求使用的助理與面板語音助理所用的助理不同</string>
+    <string name="identify_pill">Identify</string>
+    <string name="identify_line">This is the panel you picked in Panel Assistant.</string>
+    <string name="identify_done">Done · %1$s</string>
 </resources>

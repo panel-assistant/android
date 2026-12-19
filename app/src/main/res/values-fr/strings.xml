@@ -185,4 +185,7 @@
     <string name="degraded_startup">Dégradé · échec du démarrage</string>
     <string name="dashboard_assist_unavailable">L’assistant vocal ne peut pas écouter pour le moment</string>
     <string name="dashboard_assist_other_assistant">Ce bouton demande un assistant que l’assistant vocal du panneau n’utilise pas</string>
+    <string name="identify_pill">Identify</string>
+    <string name="identify_line">This is the panel you picked in Panel Assistant.</string>
+    <string name="identify_done">Done · %1$s</string>
 </resources>

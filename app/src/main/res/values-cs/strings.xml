@@ -175,4 +175,7 @@
     <string name="degraded_startup">Omezený provoz · spuštění selhalo</string>
     <string name="dashboard_assist_unavailable">Hlasový asistent právě nemůže poslouchat</string>
     <string name="dashboard_assist_other_assistant">Toto tlačítko požaduje asistenta, kterého hlasový asistent panelu nepoužívá</string>
+    <string name="identify_pill">Identify</string>
+    <string name="identify_line">This is the panel you picked in Panel Assistant.</string>
+    <string name="identify_done">Done · %1$s</string>
 </resources>

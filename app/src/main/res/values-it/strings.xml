@@ -185,4 +185,7 @@
     <string name="degraded_startup">Funzionamento degradato · avvio non riuscito</string>
     <string name="dashboard_assist_unavailable">Al momento l’assistente vocale non può ascoltare</string>
     <string name="dashboard_assist_other_assistant">Questo pulsante richiede un assistente che quello vocale del pannello non usa</string>
+    <string name="identify_pill">Identify</string>
+    <string name="identify_line">This is the panel you picked in Panel Assistant.</string>
+    <string name="identify_done">Done · %1$s</string>
 </resources>

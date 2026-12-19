@@ -175,4 +175,7 @@
     <string name="degraded_startup">Nedsatt funktion · starten misslyckades</string>
     <string name="dashboard_assist_unavailable">Röstassistenten kan inte lyssna just nu</string>
     <string name="dashboard_assist_other_assistant">Knappen begär en annan assistent än den som panelen använder.</string>
+    <string name="identify_pill">Identify</string>
+    <string name="identify_line">This is the panel you picked in Panel Assistant.</string>
+    <string name="identify_done">Done · %1$s</string>
 </resources>
