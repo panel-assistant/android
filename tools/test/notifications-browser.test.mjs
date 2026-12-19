@@ -20,9 +20,13 @@ const screenshot = async (page, engine, name) => {
   mkdirSync(process.env.NOTIFICATIONS_EVIDENCE_DIR, { recursive: true });
   await page.screenshot({ path: `${process.env.NOTIFICATIONS_EVIDENCE_DIR}/${engine}-${name}.png` });
 };
-async function synthetic(browser) {
-  const page = await browser.newPage({ viewport: { width: 480, height: 480 } });
-  await page.setContent('<home-assistant></home-assistant>');
+async function synthetic(browser, context = null) {
+  const page = await (context || browser).newPage({ viewport: { width: 480, height: 480 } });
+  if (context) {
+    // A real origin, so the document has the storage a rebuilt WebView shares with the one before it.
+    await page.route('http://ha.test/**', (route) => route.fulfill({ contentType: 'text/html', body: '<home-assistant></home-assistant>' }));
+    await page.goto('http://ha.test/');
+  } else await page.setContent('<home-assistant></home-assistant>');
   await page.evaluate(() => {
     const root = document.querySelector('home-assistant');
     root.attachShadow({ mode: 'open' }).innerHTML = '<style>home-assistant-main{position:fixed;inset:0;display:block}button{margin-top:80px;width:120px}</style><home-assistant-main><button id="dashboard-control" onclick="this.textContent=\'Kitchen\'">Overview</button></home-assistant-main>';
@@ -59,6 +63,47 @@ async function synthetic(browser) {
   return page;
 }
 for (const engine of Object.keys(engines)) {
+  test(`${engine}: a held card survives a rebuilt dashboard until it is closed, removed or times out`, async (t) => {
+    const browser = await launch(engine); t.after(() => browser.close());
+    const context = await browser.newContext();
+    const open = async (records) => {
+      const page = await synthetic(browser, context);
+      await page.evaluate((value) => { window.nativeRecords = value; }, records);
+      await page.addScriptTag({ content: asset });
+      await page.waitForFunction(() => window.notificationEvents.some((e) => e.payload?.ready === true));
+      return page;
+    };
+    const text = (page) => page.locator('#notification-message').textContent();
+    let page = await open({});
+    await queue(page, 'added', record('door', 'Someone is at the door.', 'Doorbell'));
+    assert.equal(await show(page, 'door', 'active'), true);
+    await queue(page, 'added', record('timed', 'Back in a second.', 'Short'));
+    assert.equal(await show(page, 'timed', 'passive', { timeout: 2 }), true);
+    await queue(page, 'added', record('closed', 'Closed already.', 'Gone'));
+    assert.equal(await show(page, 'closed', 'critical'), true);
+    await page.locator('#notification-close').click();
+    const records = await page.evaluate(() => window.nativeRecords);
+    await page.close();
+    // The theme changes at dusk and the dashboard is rebuilt: a new document, the same HA records.
+    await new Promise((resolve) => setTimeout(resolve, 2100));
+    page = await open(records);
+    await page.locator('#notification-arrival').waitFor();
+    assert.equal(await text(page), 'Someone is at the door.', 'the held card is back on the rebuilt dashboard');
+    await page.locator('#notification-close').click();
+    await hidden(page);
+    await page.close();
+    // Closed, timed out or gone from HA's list: nothing comes back.
+    page = await open(records);
+    await settle(page); await hidden(page);
+    await queue(page, 'added', record('late', 'Removed while away.', 'Later'));
+    assert.equal(await show(page, 'late', 'active'), true);
+    const kept = await page.evaluate(() => window.nativeRecords);
+    delete kept.late;
+    await page.close();
+    page = await open(kept);
+    await settle(page); await hidden(page);
+  });
+
   test(`${engine}: every arrival is a card held over the dashboard until it is closed, dismissed or times out`, async (t) => {
     const browser = await launch(engine); t.after(() => browser.close());
     const page = await synthetic(browser);

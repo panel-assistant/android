@@ -19,6 +19,16 @@
   var presentation = null, pendingTimer = null;
   // Held cards: bounded, keyed by the HA notification id, never outliving the HA record.
   var held = new Map(), MAX_HELD = 8;
+  // Held cards outlive the document: a theme change or reload rebuilds the dashboard, and a card nobody has closed
+  // must still be there. Kept in this origin's storage, which a rebuilt WebView shares.
+  var STORE = '__panelNotificationsHeld', unmounting = false;
+  function stored() {
+    try { var list = JSON.parse(window.localStorage.getItem(STORE) || '[]'); return Array.isArray(list) ? list : []; } catch (e) { return []; }
+  }
+  function keep(list) {
+    try { if (list.length) window.localStorage.setItem(STORE, JSON.stringify(list.slice(-MAX_HELD))); else window.localStorage.removeItem(STORE); } catch (e) {}
+  }
+  function forget(id) { keep(stored().filter(function (entry) { return entry && entry.id !== id; })); }
   var unsubscribe = null, rootObserver = null, bodyObserver = null, waitTimer = null, waitPoll = null;
   var stopped = false, ready = false, snapshotReceived = false, generation = 0;
   function label(key, fallback) { return typeof strings[key] === 'string' && strings[key] ? strings[key] : fallback; }
@@ -80,6 +90,7 @@
     var hold = held.get(id);
     if (!hold) return;
     held.delete(id);
+    if (!unmounting) forget(id);
     if (hold.timer !== null) window.clearTimeout(hold.timer);
     if (hold.settle !== null) window.clearTimeout(hold.settle);
     if (presentation && presentation.hold === hold) collapse();
@@ -237,11 +248,16 @@
     while (held.size >= MAX_HELD) release(held.keys().next().value);
     // The buttons belong to this exact HA record: any later revision under the same id releases them.
     var owned = {id: intent.id, record: records[intent.id], actions: intent.actions || [], image: intent.image, order: ++holdOrder, busy: false, timer: null, settle: null,
-      deadline: intent.timeout ? intent.receivedAt + intent.timeout * 1000 : null,
+      deadline: intent.restored ? (intent.deadlineWall ? performance.now() + (intent.deadlineWall - Date.now()) : null) : intent.timeout ? intent.receivedAt + intent.timeout * 1000 : null,
       // A quiet delivery is still a card: on a wall panel an arrival nobody sees is worth nothing.
       prominence: levels[intent.prominence] < levels.active ? 'active' : intent.prominence};
     held.set(intent.id, owned);
-    if (intent.timeout) {
+    if (!intent.restored) {
+      keep(stored().filter(function (entry) { return entry && entry.id !== owned.id; }).concat([{id: owned.id, prominence: owned.prominence,
+        actions: owned.actions, image: owned.image, deadlineWall: owned.deadline === null ? null : Date.now() + (owned.deadline - performance.now()),
+        message: owned.record.message, title: owned.record.title}]));
+    }
+    if (owned.deadline !== null) {
       var remaining = owned.deadline - performance.now();
       owned.timer = window.setTimeout(function () { owned.timer = null; release(owned.id); }, Math.max(0, remaining));
     }
@@ -389,6 +405,18 @@
         if (!record || record.message !== hold.record.message || record.title !== hold.record.title) release(hold.id);
         else hold.record = record;
       });
+      // A card held by an earlier document comes back while HA still lists it unchanged and its timeout has not run out.
+      stored().forEach(function (entry) {
+        var record = entry && records[entry.id];
+        if (!record || record.message !== entry.message || record.title !== entry.title || (entry.deadlineWall && entry.deadlineWall <= Date.now())) {
+          if (entry && !held.has(entry.id)) forget(entry.id);
+          return;
+        }
+        if (held.has(entry.id) || !Object.prototype.hasOwnProperty.call(levels, entry.prominence)) return;
+        remember(entry.id);
+        hold({id: entry.id, prominence: entry.prominence, actions: Array.isArray(entry.actions) ? entry.actions : [], image: entry.image,
+          deadlineWall: entry.deadlineWall || null, restored: true, receivedAt: performance.now()});
+      });
     } else if (event.type !== 'added' && event.type !== 'updated' && event.type !== 'removed') return;
     Object.keys(event.notifications).forEach(function (id) {
       if (event.type === 'removed') {
@@ -497,7 +525,7 @@
   }
   function disconnected() { report(false); clearTransient(); records = Object.create(null); snapshotReceived = false; }
   function unmount() {
-    generation++; report(false); clearTransient(); releaseAll();
+    generation++; report(false); clearTransient(); unmounting = true; releaseAll(); unmounting = false;
     if (actionObserver) actionObserver.disconnect();
     actionObserver = null;
     if (rootObserver) rootObserver.disconnect();
