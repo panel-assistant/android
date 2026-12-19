@@ -205,6 +205,7 @@ android {
         // Exactly one of these declares bundledDashboardEngine: GeckoView's, or the mainline's none.
         if (geckoRenderer) {
             getByName("main").kotlin.srcDir("src/gecko/kotlin")
+            getByName("test").kotlin.srcDir("src/geckoTest/kotlin")
             getByName("debug").assets.srcDir("src/gecko/assets")
             getByName("release").assets.srcDir("src/gecko/assets")
         } else {

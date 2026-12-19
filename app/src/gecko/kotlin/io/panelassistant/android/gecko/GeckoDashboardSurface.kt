@@ -18,6 +18,7 @@ import io.panelassistant.android.PanelNotificationAdmission
 import io.panelassistant.android.SurfaceHistory
 import io.panelassistant.android.SurfaceMessageListener
 import io.panelassistant.android.SurfaceScript
+import io.panelassistant.android.pageMicrophoneMuteJs
 import org.json.JSONArray
 import org.json.JSONObject
 import org.mozilla.geckoview.AllowOrDeny
@@ -71,9 +72,7 @@ internal class GeckoDashboardSurface(
     private var extension: WebExtension? = null
     private var url: String? = null
     private var historyList = SurfaceHistory(emptyList(), -1)
-    private var topPort: WebExtension.Port? = null
-    private val evaluations = mutableMapOf<Int, (String?) -> Unit>()
-    private var nextEvaluation = 0
+    private val questions = TopDocumentQuestions<WebExtension.Port>()
     private var destroyed = false
 
 
@@ -141,8 +140,17 @@ internal class GeckoDashboardSurface(
         val matches = allOrigins.mapNotNull { origin ->
             runCatching { URI(origin).let { "${it.scheme}://${it.host}/*" } }.getOrNull()
         }.distinct()
-        GeckoBridgeExtension.whenReady(context) {
+        GeckoBridgeExtension.whenReady(context) { installed ->
             if (destroyed) return@whenReady
+            if (installed == null) {
+                // No bridge, so no page can be started with its scripts: drop what waited for one and
+                // report the load as failed, which the owner retries as it does any failed load.
+                committing = null
+                changed = true
+                afterCommit.clear()
+                events.loadFailed(this, "the dashboard bridge is unavailable")
+                return@whenReady
+            }
             GeckoBridgeExtension.register(id, set, matches, if (matches.isEmpty()) emptyList() else codes) { done, error ->
                 if (done != committing) return@register
                 committing = null
@@ -159,8 +167,7 @@ internal class GeckoDashboardSurface(
         committedSet = null
         committing = null
         changed = true
-        topPort = null
-        evaluations.values.toList().also { evaluations.clear() }.forEach { it(null) }
+        questions.drop()
         committed { if (url != null) session.reload() }
     }
 
@@ -180,10 +187,7 @@ internal class GeckoDashboardSurface(
 
         override fun onDisconnect(port: WebExtension.Port) {
             main.post {
-                if (topPort === port) {
-                    topPort = null
-                    evaluations.values.toList().also { evaluations.clear() }.forEach { it(null) }
-                }
+                questions.lost(port)
             }
         }
     }
@@ -222,8 +226,11 @@ internal class GeckoDashboardSurface(
             return
         }
         when {
-            message.has("h") -> if (topLevel) topPort = port
-            message.has("x") -> if (port === topPort) evaluations.remove(message.optInt("x"))?.invoke(message.optString("r"))
+            message.has("h") -> if (topLevel) {
+                questions.attach(port)
+                pushMute()
+            }
+            message.has("x") -> questions.answer(port, message.optInt("x"), message.optString("r"))
             message.has("n") -> {
                 val name = message.optString("n")
                 val entry = listeners[name] ?: return Unit.also { Log.d(TAG, "GeckoView message for unknown listener $name") }
@@ -235,20 +242,23 @@ internal class GeckoDashboardSurface(
         }
     }
 
+    /**
+     * The registered set carries the mute as it was when registered, and a reload starts a document under
+     * the same set. So each top-level document is told the mute as it is now as soon as it announces
+     * itself, and again before a capture is granted: no track reaches a page that holds a stale mute.
+     */
+    private fun pushMute() {
+        val muted = microphone?.muted() ?: return
+        evaluate(pageMicrophoneMuteJs(muted), null)
+    }
+
     private fun originOf(url: String?): String? = runCatching {
         val uri = URI(requireNotNull(url))
         val port = if (uri.port == -1) "" else ":${uri.port}"
         "${uri.scheme.lowercase()}://${uri.host.lowercase()}$port"
     }.getOrNull()
 
-    override fun evaluate(js: String, result: ((String?) -> Unit)?) {
-        val port = topPort
-        if (port == null) {
-            result?.invoke(null)
-            return
-        }
-        val id = nextEvaluation++
-        result?.let { evaluations[id] = it }
+    override fun evaluate(js: String, result: ((String?) -> Unit)?) = questions.ask(result) { port, id ->
         port.postMessage(JSONObject().put("reply", JSONObject().put("e", id).put("src", js).toString()))
     }
 
@@ -261,7 +271,7 @@ internal class GeckoDashboardSurface(
     override fun reload() = committed { session.reload() }
 
     override fun showHtml(html: String) {
-        topPort = null
+        questions.drop()
         session.load(GeckoSession.Loader().data(html, "text/html"))
     }
 
@@ -292,7 +302,7 @@ internal class GeckoDashboardSurface(
         if (destroyed) return
         destroyed = true
         afterCommit.clear()
-        evaluations.clear()
+        questions.clear()
         GeckoBridgeExtension.unregister(id)
         extension?.let { runCatching { session.webExtensionController.setMessageDelegate(it, null, "page") } }
         runCatching { geckoView.releaseSession() }
@@ -397,6 +407,7 @@ internal class GeckoDashboardSurface(
                 ).toTypedArray()
                 override fun grant(resources: Array<String>) =
                     if (microphone != null && PermissionRequest.RESOURCE_AUDIO_CAPTURE in resources) {
+                        pushMute()
                         callback.grant(null as String?, microphone.id)
                     } else {
                         callback.reject()
@@ -458,7 +469,7 @@ internal class GeckoDashboardSurface(
         GeckoBridgeExtension.onRestart(id, ::bridgeRestarted)
         geckoView.setSession(session)
         GeckoBridgeExtension.whenReady(context) { installed ->
-            if (destroyed) return@whenReady
+            if (destroyed || installed == null) return@whenReady
             extension = installed
             session.webExtensionController.setMessageDelegate(installed, pageDelegate, "page")
         }

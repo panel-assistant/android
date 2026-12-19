@@ -37,10 +37,8 @@ internal object GeckoDashboardEngine : BundledDashboardEngine {
 internal object GeckoBridgeExtension {
     private const val TAG = DashboardActivity.TAG
     private val main = Handler(Looper.getMainLooper())
-    private var extension: WebExtension? = null
+    private val extension = MadeOnce<WebExtension>()
     private var background: WebExtension.Port? = null
-    private var installing = false
-    private val waiting = mutableListOf<(WebExtension) -> Unit>()
     private val pendingBackground = mutableListOf<JSONObject>()
     private val registered = mutableMapOf<String, (set: String, error: String?) -> Unit>()
     private val restarted = mutableMapOf<String, () -> Unit>()
@@ -52,30 +50,25 @@ internal object GeckoBridgeExtension {
      */
     fun onRestart(surface: String, action: () -> Unit) { restarted[surface] = action }
 
-    /** Run [action] once the extension is installed. */
-    fun whenReady(context: Context, action: (WebExtension) -> Unit) {
-        extension?.let { action(it); return }
-        waiting += action
-        if (installing) return
-        installing = true
+    /**
+     * Run [action] once the extension is installed, or with null when it could not be: nothing waits on
+     * an install that failed, and the next call tries again.
+     */
+    fun whenReady(context: Context, action: (WebExtension?) -> Unit) {
+        if (!extension.await(action)) return
         val runtime = BundledGeckoRuntime.get(context)
         runtime.webExtensionController
             .ensureBuiltIn("resource://android/assets/panel-gecko/", "dashboard@panelassistant.io")
             .accept({ installed ->
                 main.post {
-                    installing = false
-                    if (installed == null) {
-                        Log.e(TAG, "GeckoView dashboard bridge did not install")
-                        return@post
-                    }
-                    installed.setMessageDelegate(backgroundDelegate, "background")
-                    extension = installed
-                    waiting.toList().also { waiting.clear() }.forEach { it(installed) }
+                    if (installed == null) Log.e(TAG, "GeckoView dashboard bridge did not install")
+                    else installed.setMessageDelegate(backgroundDelegate, "background")
+                    extension.finished(installed)
                 }
             }, { error ->
                 main.post {
-                    installing = false
                     Log.e(TAG, "GeckoView dashboard bridge failed to install", error)
+                    extension.finished(null)
                 }
             })
     }
