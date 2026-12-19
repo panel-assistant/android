@@ -210,6 +210,11 @@ for (const engine of Object.keys(engines)) {
     assert.equal(await p.evaluate(() => window.objectUrls.created), 0, 'late completion creates nothing');
     await p.evaluate(() => window.release[1]());
     await p.waitForFunction(() => window.objectUrls.live.size === 1);
+    // Closing b brings back a, whose new fetch closing it aborts: nothing is left held.
+    await p.evaluate(() => document.querySelector('home-assistant').shadowRoot.querySelector('panel-assistant-notification-surface').shadowRoot.getElementById('notification-close').click());
+    await p.waitForFunction(() => window.objectUrls.live.size === 0);
+    await p.evaluate(() => document.querySelector('home-assistant').shadowRoot.querySelector('panel-assistant-notification-surface').shadowRoot.getElementById('notification-close').click());
+    assert.equal(await lastAborted(), true, 'closing the returned card aborts its fetch');
     // A fetch owner that ignores the abort (a token refresh, say) still cannot attach late.
     await p.evaluate(() => { window.ignoring = null; window.savedOverride = window.fetchOverride; window.fetchOverride = (path) => new Promise((resolve) => { window.ignoring = () => resolve(new Response(window.pngBytes)); }).then((r) => Object.defineProperty(r, 'url', { value: window.haOrigin + path })); });
     await add(p, 'g'); await show(p, 'g', '/g', 'critical');
@@ -230,7 +235,7 @@ for (const engine of Object.keys(engines)) {
     assert.equal(await lastAborted(), true, 'close aborts');
     // Expiry of the presentation.
     await p.clock.install();
-    await add(p, 'd'); await show(p, 'd', '/d', 'active');
+    await add(p, 'd'); await p.evaluate((v) => window.__panelNotifications.show(v), { id: 'd', prominence: 'active', image: '/d', timeout: 5 });
     await p.clock.fastForward(5001);
     assert.equal(await lastAborted(), true, 'expiry aborts');
     // Disconnect.

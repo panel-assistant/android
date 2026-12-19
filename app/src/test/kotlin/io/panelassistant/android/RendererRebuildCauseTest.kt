@@ -28,13 +28,6 @@ class RendererRebuildCauseTest {
         assertEquals(emptyList<RendererRebuildCause>(), causes(wanted))
     }
 
-    @Test fun changingNotificationEnablementRebuildsOnceWithoutReresolvingTheDashboard() {
-        val found = causes(wanted.copy(notifications = false), wanted.copy(notifications = true))
-        assertEquals(listOf(RendererRebuildCause.NOTIFICATIONS), found)
-        assertTrue(found.none { it.readmit || it.resolveHome })
-        assertEquals(emptyList<RendererRebuildCause>(), causes(wanted.copy(notifications = null), wanted.copy(notifications = true)))
-    }
-
     @Test fun whetherThePanelTakesTheAssistButtonRebuildsWithoutReadmitting() {
         val found = causes(wanted.copy(nativeAssist = false), wanted.copy(nativeAssist = true))
         assertEquals(listOf(RendererRebuildCause.NATIVE_ASSIST), found)

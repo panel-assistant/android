@@ -619,7 +619,7 @@ internal class DashboardFrontendBridge(
         when (incoming) {
             is HaPaneldV2Protocol.Incoming.NotificationRendererReady -> {
                 retireNotifications()
-                if (incoming.ready && config.notificationsEnabled) {
+                if (incoming.ready) {
                     val credential = config.haAuthSnapshot().stableOwner()
                     notificationAttachment = PanelNotificationRuntime.attach(credential) { notification, admit ->
                         deliverNotification(notification, config, generation, session, admit)
@@ -627,11 +627,10 @@ internal class DashboardFrontendBridge(
                 }
             }
             is HaPaneldV2Protocol.Incoming.NotificationActions -> {
-                if (config.notificationsEnabled && notificationAttachment != null) host.onNotificationActions(incoming.bounds)
+                if (notificationAttachment != null) host.onNotificationActions(incoming.bounds)
             }
             is HaPaneldV2Protocol.Incoming.NotificationCallback -> {
                 // Only the document that owns the renderer, signed in as the session's account, is heard.
-                if (!config.notificationsEnabled) return
                 val forwarded = PanelNotificationRuntime.callback(notificationAttachment, incoming.callback)
                 // The card opens a same-HA path through the frontend's own navigation, as any link would.
                 if (forwarded) incoming.uri?.let {
@@ -639,6 +638,8 @@ internal class DashboardFrontendBridge(
                     navigate(it, replace = false)
                 }
             }
+            is HaPaneldV2Protocol.Incoming.NotificationUnseen ->
+                Log.w(TAG, "notification not shown: it left before it reached the screen (timeout behind a more prominent card, or too many held)")
             is HaPaneldV2Protocol.Incoming.Launch -> {
                 val document = v2BridgeDocument ?: return
                 if (!document.committed || document.loaded || incoming.epoch != session.documentEpoch) return

@@ -112,7 +112,6 @@ internal data class PanelAssistantTransportDemand(
     val credential: HaAuthOwner,
     val identity: PanelAssistantHelloIdentity,
     val routeEpoch: Long = 0L,
-    val notificationAudioEnabled: Boolean = false,
     /** A newly selected dashboard needs an authenticated filter session scoped to it. */
     val filterDashboard: String? = null,
     /** Only a switch into or out of the built-in renderer can change the dashboard snapshot offer in hello. */
@@ -252,7 +251,8 @@ internal class PanelAssistantTransportOwner(
     private val blobs: PanelAssistantBlobs = PanelAssistantBlobs(auth),
     private val notifications: PanelNotificationSink? = null,
     private val notificationAudio: PanelNotificationAudioSink? = null,
-    private val notificationAudioAllowed: () -> Boolean = { true },
+    /** Panel notifications, read at each arrival: changing it never reopens the session. */
+    private val notificationsEnabled: () -> Boolean = { true },
     private val retireNotificationAudio: (Any) -> Unit = {},
     /** Where the applied shared-settings revision is kept; null serves no `shared_settings.apply` and makes no offer. */
     private val sharedSettings: PanelAssistantSharedSettingsStore? = null,
@@ -827,9 +827,9 @@ internal class PanelAssistantTransportOwner(
         val sharedSettingsOffer = sharedSettings?.let(PanelAssistantSharedSettings::offer)
         val bluetoothOffer = bluetooth?.hello()
         var helloOffered = offered
-        // The setting may have changed while this generation was authenticating.
-        var notificationAudioOffered = demand.notificationAudioEnabled && notificationAudio != null &&
-            PanelAssistantTransportProtocol.CAPABILITY_NOTIFICATION_RICH in offered && notificationAudioAllowed()
+        // Offered whatever Panel notifications says, so the switch takes effect on the live session.
+        var notificationAudioOffered = notificationAudio != null &&
+            PanelAssistantTransportProtocol.CAPABILITY_NOTIFICATION_RICH in offered
         var offerRestFallback = PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL in helloOffered
         fun hasLegacyExtensions() = logOffer?.opt("reliable") == 1 || CAPABILITY_ENTITY_FILTER in helloOffered
         val fallbackOffers = buildList {
@@ -941,6 +941,8 @@ internal class PanelAssistantTransportOwner(
                 sessionCurrent = { generation.get() == run },
                 retireAudio = retireNotificationAudio,
                 monotonicMillis = monotonicMillis,
+                enabled = notificationsEnabled,
+                log = log,
             )
         }
         val reader = launch {
