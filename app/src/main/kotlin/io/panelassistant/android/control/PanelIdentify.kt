@@ -1,18 +1,24 @@
 package io.panelassistant.android.control
 
 import android.content.Context
-import android.graphics.Canvas
-import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
+import android.util.DisplayMetrics
+import android.view.Gravity
 import android.view.MotionEvent
-import android.view.View
 import android.view.WindowManager
+import android.widget.FrameLayout
+import io.panelassistant.android.Config
+import io.panelassistant.android.Notice
+import io.panelassistant.android.NoticeForm
 import io.panelassistant.android.PanelTokens
+import io.panelassistant.android.R
+import io.panelassistant.android.statusPalette
 import io.panelassistant.android.hardware.LedEffects
 import io.panelassistant.android.platform.RootShell
 import java.util.concurrent.CountDownLatch
@@ -22,8 +28,8 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * The `identify` button: the panel shows its own name full screen with a pulsing border and blinks its
- * LED, so an owner standing in front of several panels can tell which one Panel Assistant means.
+ * The `identify` button: the panel shows its own name on a full-screen Notice card with a breathing edge and
+ * blinks its LED, so an owner standing in front of several panels can tell which one Panel Assistant means.
  *
  * One press starts an episode; a press during it only restarts the [durationMs] countdown. The episode
  * ends when the countdown runs out or when someone touches the panel, and the end puts back what the
@@ -53,6 +59,9 @@ internal class PanelIdentifySession(
         fun show(name: String, onTouch: () -> Unit): Boolean
 
         fun hide()
+
+        /** A press while it shows: the countdown it displays starts again. */
+        fun restartCountdown() {}
     }
 
     interface Led {
@@ -86,6 +95,7 @@ internal class PanelIdentifySession(
             running.cancel()
             running.generation = token
             running.cancel = timer.schedule(durationMs) { end { it.generation == token } }
+            runCatching { overlay.restartCountdown() }.onFailure { Log.w(TAG, "identify countdown restart failed", it) }
             return true
         }
         val wasDark = screen.wakeAndHold() ?: return false
@@ -143,6 +153,8 @@ internal class PanelIdentifier(
     storedLedFrame: () -> LedEffects.Frame?,
     publishScreenOn: () -> Unit,
     publishScreenOff: () -> Unit,
+    /** The panel's model for the card's footer, or null when it is not known yet. */
+    model: () -> String?,
     root: RootShell = Su,
 ) {
     private val executor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { runnable ->
@@ -151,7 +163,7 @@ internal class PanelIdentifier(
     private val led = IdentifyLedBlink(ledEffect, restoreLed, BLINK_STEP_MS, storedLedFrame)
     private val session = PanelIdentifySession(
         screen = ScreenSeam(screen, publishScreenOn, publishScreenOff),
-        overlay = IdentifyOverlayWindow(context, root),
+        overlay = IdentifyOverlayWindow(context, root, model, PanelIdentifySession.DURATION_MS),
         led = led,
         timer = object : PanelIdentifySession.Timer {
             override fun schedule(delayMs: Long, action: () -> Unit): () -> Unit {
@@ -208,29 +220,40 @@ internal class PanelIdentifier(
      * touch-to-wake overlays already use, so it covers whatever app is in front, not only the built-in
      * renderer. It takes touches, so the touch that ends identify does not also press the page under it.
      */
-    private class IdentifyOverlayWindow(private val context: Context, private val root: RootShell) : PanelIdentifySession.Overlay {
+    private class IdentifyOverlayWindow(
+        private val context: Context,
+        private val root: RootShell,
+        private val model: () -> String?,
+        private val durationMs: Long,
+    ) : PanelIdentifySession.Overlay {
         private val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         private val main = Handler(Looper.getMainLooper())
-        private var view: IdentifyView? = null
+        private var view: IdentifyCard? = null
 
         override fun show(name: String, onTouch: () -> Unit): Boolean {
             val canDraw = { Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context) }
             if (!OwnOverlayPermission.ensure(context.packageName, root, canDraw, TAG)) return false
+            val footer = runCatching(model).getOrNull()
             return attachOnMain(main::post, MAIN_TIMEOUT_MS, attach = {
                 removeShown()
-                val candidate = IdentifyView(context, name, onTouch)
-                val params = WindowManager.LayoutParams(
-                    WindowManager.LayoutParams.MATCH_PARENT,
-                    WindowManager.LayoutParams.MATCH_PARENT,
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-                    else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE,
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                    PixelFormat.TRANSLUCENT,
-                )
-                runCatching { wm.addView(candidate, params); view = candidate; candidate.startPulse(); true }
-                    .onFailure { Log.w(TAG, "identify overlay addView failed: ${it.javaClass.simpleName}") }
+                runCatching {
+                    val candidate = IdentifyCard(context, name, footer, durationMs, onTouch)
+                    val params = WindowManager.LayoutParams(
+                        WindowManager.LayoutParams.MATCH_PARENT,
+                        WindowManager.LayoutParams.MATCH_PARENT,
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                        else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE,
+                        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                        PixelFormat.OPAQUE,
+                    )
+                    wm.addView(candidate, params); view = candidate; candidate.start(); true
+                }.onFailure { Log.w(TAG, "identify overlay addView failed: ${it.javaClass.simpleName}") }
                     .getOrDefault(false)
             }, detach = ::removeShown)
+        }
+
+        override fun restartCountdown() {
+            main.post { view?.restartCountdown() }
         }
 
         override fun hide() {
@@ -239,59 +262,83 @@ internal class PanelIdentifier(
 
         /** Main thread only. */
         private fun removeShown() {
-            view?.let { it.stopPulse(); runCatching { wm.removeView(it) } }
+            view?.let { it.stop(); runCatching { wm.removeView(it) } }
             view = null
         }
     }
 
-    /** The panel's name, as large as fits, centred on a dark backdrop inside a stepped pulsing border. */
-    private class IdentifyView(context: Context, private val name: String, private val onTouch: () -> Unit) : View(context) {
-        private val density = context.resources.displayMetrics.density
-        private val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = PanelTokens.Overlay.VOICE_ATTENTION
-            style = Paint.Style.STROKE
-            strokeWidth = BORDER_DP * density
-        }
-        private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.WHITE
-            textAlign = Paint.Align.CENTER
-            isFakeBoldText = true
-        }
-        private var bright = true
+    /**
+     * The Notice card, full screen on the panel's own background: the pill says Identify, the panel's name is the
+     * hero, the model sits in the footer, and Done counts down the seconds left. The edge breathes so the panel
+     * is found from across a room. A touch anywhere ends it, Done included.
+     *
+     * It scales by the display's short edge alone, not capped at its density as other Notices are: it is read
+     * from across a room, and on a large low-density panel (a 1280x800 Meta Portal at density 1) the capped card
+     * filled a third of the width.
+     */
+    private class IdentifyCard(
+        context: Context,
+        name: String,
+        model: String?,
+        private val durationMs: Long,
+        private val onTouch: () -> Unit,
+    ) : FrameLayout(context) {
+        private val dark = runCatching { Config(context).dashboardThemeDark }.getOrNull() ?: true
+        private val notice = Notice(
+            context, backdropDark = dark, form = NoticeForm.FULL_SCREEN, scale = identifyScale(context.resources.displayMetrics),
+        )
         private var touched = false
-
-        // Two stepped levels rather than an animator: two redraws a second instead of one per frame.
-        private val pulse = object : Runnable {
+        private var endsAt = 0L
+        private var edge: android.animation.ValueAnimator? = null
+        private val done = notice.action(doneLabel(durationMs), primary = true) { end() }
+        private val tick = object : Runnable {
             override fun run() {
-                bright = !bright
-                invalidate()
-                postDelayed(this, BLINK_STEP_MS)
+                done.text = doneLabel(endsAt - SystemClock.uptimeMillis())
+                postDelayed(this, TICK_MS)
             }
         }
 
-        fun startPulse() { removeCallbacks(pulse); postDelayed(pulse, BLINK_STEP_MS) }
-
-        fun stopPulse() = removeCallbacks(pulse)
-
-        override fun onDraw(canvas: Canvas) {
-            canvas.drawColor(PanelTokens.Overlay.DASHBOARD_DARK)
-            border.alpha = if (bright) 255 else 70
-            val inset = border.strokeWidth / 2f
-            canvas.drawRect(inset, inset, width - inset, height - inset, border)
-            val room = width - 2f * (border.strokeWidth + MARGIN_DP * density)
-            text.textSize = height * 0.22f
-            val measured = text.measureText(name)
-            if (measured > room && measured > 0f) text.textSize *= room / measured
-            val baseline = height / 2f - (text.descent() + text.ascent()) / 2f
-            canvas.drawText(name, width / 2f, baseline, text)
+        init {
+            setBackgroundColor(android.graphics.Color.parseColor(statusPalette(dark).background))
+            notice.setPill(context.getString(R.string.identify_pill))
+            notice.setBody(
+                notice.hero(name, word = true),
+                notice.line(context.getString(R.string.identify_line)),
+                model?.takeIf { it.isNotBlank() }?.let(notice::footer),
+                notice.actions(done),
+            )
+            addView(notice.view, LayoutParams(notice.widthPx, LayoutParams.WRAP_CONTENT, Gravity.CENTER))
         }
 
-        @android.annotation.SuppressLint("ClickableViewAccessibility")
-        override fun onTouchEvent(event: MotionEvent): Boolean {
-            if (event.actionMasked == MotionEvent.ACTION_DOWN && !touched) {
-                touched = true
-                onTouch()
-            }
+        fun start() {
+            edge = notice.breatheEdge()
+            restartCountdown()
+        }
+
+        fun restartCountdown() {
+            endsAt = SystemClock.uptimeMillis() + durationMs
+            removeCallbacks(tick)
+            tick.run()
+        }
+
+        fun stop() {
+            removeCallbacks(tick)
+            edge?.cancel()
+            edge = null
+        }
+
+        private fun doneLabel(remainingMs: Long): String =
+            context.getString(R.string.identify_done, identifyCountdown(remainingMs))
+
+        private fun end() {
+            if (touched) return
+            touched = true
+            onTouch()
+        }
+
+        // Every touch ends it, so a press on the card or past it never reaches the page beneath.
+        override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) end()
             return true
         }
     }
@@ -302,9 +349,18 @@ internal class PanelIdentifier(
         /** Teardown waits for the LED worker at most two blink steps: one step's write and sleep, then its restore. */
         internal const val LED_DRAIN_MS = 2 * BLINK_STEP_MS
         private const val MAIN_TIMEOUT_MS = 1_000L
-        private const val BORDER_DP = 12
-        private const val MARGIN_DP = 24
+        private const val TICK_MS = 250L
     }
+}
+
+/** Identify's scale: the display's short edge over the 480 px baseline, uncapped by density (see IdentifyCard). */
+internal fun identifyScale(metrics: DisplayMetrics): Float =
+    minOf(metrics.widthPixels, metrics.heightPixels) / PanelTokens.BASELINE_EDGE_PX
+
+/** The Done button's countdown, as m:ss, never below 0:00 and rounded up so it shows 0:10 at the start. */
+internal fun identifyCountdown(remainingMs: Long): String {
+    val seconds = ((remainingMs.coerceAtLeast(0L) + 999L) / 1000L)
+    return "%d:%02d".format(seconds / 60, seconds % 60)
 }
 
 /**

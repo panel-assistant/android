@@ -185,4 +185,7 @@
     <string name="degraded_startup">降级运行 · 启动失败</string>
     <string name="dashboard_assist_unavailable">语音助手目前无法聆听</string>
     <string name="dashboard_assist_other_assistant">此按钮请求使用的助手并非面板语音助手所用的助手</string>
+    <string name="identify_pill">Identify</string>
+    <string name="identify_line">This is the panel you picked in Panel Assistant.</string>
+    <string name="identify_done">Done · %1$s</string>
 </resources>

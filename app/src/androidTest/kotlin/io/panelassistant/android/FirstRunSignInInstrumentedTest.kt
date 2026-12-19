@@ -16,6 +16,7 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
@@ -100,16 +101,19 @@ class FirstRunSignInInstrumentedTest {
     }
 
     private fun localServerListens(port: Int): Boolean {
-        val deadline = SystemClock.uptimeMillis() + 20_000
-        while (SystemClock.uptimeMillis() < deadline) {
+        // JmDNS can still be resolving the emulator address after 20 s, before HTTP binds.
+        // Leave room for the 30 s WebView check and teardown inside the 150 s method limit.
+        val deadline = SystemClock.uptimeMillis() + 60_000
+        while (true) {
+            val remaining = deadline - SystemClock.uptimeMillis()
+            if (remaining <= 0) return false
             try {
-                Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), 500) }
+                Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), minOf(500L, remaining).toInt()) }
                 return true
             } catch (_: IOException) {
-                SystemClock.sleep(200)
+                SystemClock.sleep((deadline - SystemClock.uptimeMillis()).coerceIn(0L, 200L))
             }
         }
-        return false
     }
 
     private fun freshConfig(): Pair<UiDevice, Config> {
@@ -150,29 +154,39 @@ class FirstRunSignInInstrumentedTest {
                 while (!socket.isClosed) {
                     socket.accept().use { client ->
                         client.soTimeout = 5_000
-                        val input = client.getInputStream().bufferedReader()
-                        val request = requireNotNull(input.readLine())
-                        while (true) {
-                            val line = input.readLine() ?: break
-                            if (line.isEmpty()) break
-                        }
-                        val authorization = request.startsWith("GET /auth/authorize?")
-                        if (authorization) authorizations.incrementAndGet()
-                        val body = if (authorization) {
-                            "<!doctype html><html><body><h1>$MARKER</h1><label>User<input></label></body></html>"
-                        } else ""
-                        val bytes = body.toByteArray(Charsets.UTF_8)
-                        val status = if (authorization) "200 OK" else "404 Not Found"
-                        client.getOutputStream().apply {
-                            write(("HTTP/1.1 $status\r\nContent-Type: text/html; charset=utf-8\r\n" +
-                                "Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n").toByteArray(Charsets.US_ASCII))
-                            write(bytes)
-                            flush()
+                        try {
+                            respond(client)
+                        } catch (_: SocketException) {
+                            // A WebView reload can close this connection mid-response. Keep serving the next one.
+                        } catch (_: SocketTimeoutException) {
+                            // A speculative connection may never send a request.
                         }
                     }
                 }
             } catch (error: Throwable) {
                 if (error !is SocketException || !socket.isClosed) failure.set(error)
+            }
+        }
+
+        private fun respond(client: Socket) {
+            val input = client.getInputStream().bufferedReader()
+            val request = input.readLine() ?: return
+            while (true) {
+                val line = input.readLine() ?: return
+                if (line.isEmpty()) break
+            }
+            val authorization = request.startsWith("GET /auth/authorize?")
+            if (authorization) authorizations.incrementAndGet()
+            val body = if (authorization) {
+                "<!doctype html><html><body><h1>$MARKER</h1><label>User<input></label></body></html>"
+            } else ""
+            val bytes = body.toByteArray(Charsets.UTF_8)
+            val status = if (authorization) "200 OK" else "404 Not Found"
+            client.getOutputStream().apply {
+                write(("HTTP/1.1 $status\r\nContent-Type: text/html; charset=utf-8\r\n" +
+                    "Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n").toByteArray(Charsets.US_ASCII))
+                write(bytes)
+                flush()
             }
         }
 

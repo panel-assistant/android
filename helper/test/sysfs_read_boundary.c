@@ -20,6 +20,8 @@
 #endif
 
 static int failures, scan_error, scan_seen, access_error, access_calls, access_bad, write_opens;
+static const char *scan_error_after;
+static int dm_slaves_opens;
 static const char *read_error_suffix;
 static const char *read_short_suffix, *read_interrupt_suffix;
 static int read_after_data, read_seen, read_interrupted;
@@ -56,9 +58,10 @@ ssize_t __wrap___read_chk(int fd, void *buffer, size_t size, size_t capacity) {
 
 struct dirent *__real_readdir(DIR *dir);
 struct dirent *__wrap_readdir(DIR *dir) {
-    if (scan_error && scan_seen) { errno = EIO; return NULL; }
+    if (scan_error && scan_seen) { scan_error = 0; errno = EIO; return NULL; }
     struct dirent *entry = __real_readdir(dir);
-    if (scan_error && entry && !strcmp(entry->d_name, "relay1")) scan_seen = 1;
+    const char *trigger = scan_error_after ? scan_error_after : "relay1";
+    if (scan_error && entry && !strcmp(entry->d_name, trigger)) scan_seen = 1;
     return entry;
 }
 
@@ -88,6 +91,10 @@ int __wrap_open(const char *path, int flags, ...) {
     if (gpio_open_error && !strcmp(path, SYSFS_READ_CLASS_ROOT "/gpio/gpio147")) {
         errno = gpio_open_error; return -1;
     }
+    size_t blen = strlen(SYSFS_READ_BLOCK_ROOT);
+    if (!strncmp(path, SYSFS_READ_BLOCK_ROOT "/", blen + 1) && strstr(path + blen + 1, "/slaves")) {
+        dm_slaves_opens++;
+    }
     return __real_open(path, flags, mode);
 }
 
@@ -107,6 +114,8 @@ static void text(const char *path, const char *value) { bytes(path, value, strle
 static void directory(const char *path) { CHECK(mkdir(path, 0700) == 0, "Sysfs read fixture directory opens"); }
 static void setup(void) {
     scan_error = scan_seen = access_error = access_calls = access_bad = write_opens = 0;
+    scan_error_after = NULL;
+    dm_slaves_opens = 0;
     read_error_suffix = read_short_suffix = read_interrupt_suffix = NULL;
     read_after_data = read_seen = read_interrupted = 0;
     read_short_size = 1; gpio_open_error = 0;
@@ -415,14 +424,17 @@ static void emmcstat_device_selection(void) {
         "EMMCSTAT mmc=mmcblk1 name=CJNB4R manfid=0x000015 life_time=? pre_eol=0x01 data_dev=dm-42 fstype=ext4 dirsync=1 ext4_life_kb=? ext4_sess_kb=? mmc_wr_sec=987654\n",
         "EMMCSTAT prefers /data backing device even when a lower-numbered device has life_time");
 
-    // 4. Cyclic dm slaves fail soft to life_time preference without looping.
+    // 4. Cyclic dm slaves fail soft to life_time preference without reopening already-visited slaves.
     CHECK(unlink(SYSFS_READ_BLOCK_ROOT "/mmcblk0/device/life_time") == 0, "remove mmcblk0 life_time fixture");
     text(SYSFS_READ_BLOCK_ROOT "/mmcblk1/device/life_time", "0x01 0x02\n");
     CHECK(unlink(SYSFS_READ_BLOCK_ROOT "/dm-10/slaves/mmcblk1p20") == 0, "remove dm-10 mmc slave");
     CHECK(symlink("../../dm-42", SYSFS_READ_BLOCK_ROOT "/dm-10/slaves/dm-42") == 0, "create cyclic dm slave");
+    dm_slaves_opens = 0;
     expect_emmc("EMMCSTAT",
         "EMMCSTAT mmc=mmcblk1 name=CJNB4R manfid=0x000015 life_time=0x01,0x02 pre_eol=0x01 data_dev=dm-42 fstype=ext4 dirsync=1 ext4_life_kb=? ext4_sess_kb=? mmc_wr_sec=987654\n",
         "EMMCSTAT breaks cyclic dm slaves and falls back to device with life_time");
+    CHECK(dm_slaves_opens == 2,
+        "EMMCSTAT stops cyclic dm walk on visited check without reopening slaves");
 
     // 5. Missing /proc/mounts still prefers mmcblk1 with life_time over SD card mmcblk0.
     CHECK(unlink(SYSFS_READ_PROC_MOUNTS) == 0, "remove mounts fixture");
@@ -430,12 +442,20 @@ static void emmcstat_device_selection(void) {
         "EMMCSTAT mmc=mmcblk1 name=CJNB4R manfid=0x000015 life_time=0x01,0x02 pre_eol=0x01 data_dev=? fstype=? dirsync=? ext4_life_kb=? ext4_sess_kb=? mmc_wr_sec=987654\n",
         "EMMCSTAT prefers mmcblk with life_time when /proc/mounts is absent");
 
-    // 5b. Out-of-range JEDEC life_time (0x0c > 0x0b) on mmcblk0 is rejected so valid mmcblk1 still wins.
+    // 5b. Out-of-range JEDEC life_time (0x0c > 0x0b in either byte) on mmcblk0 is rejected; exact 0x0b is accepted.
     text(SYSFS_READ_BLOCK_ROOT "/mmcblk0/device/life_time", "0x0c 0x01\n");
     expect_emmc("EMMCSTAT",
         "EMMCSTAT mmc=mmcblk1 name=CJNB4R manfid=0x000015 life_time=0x01,0x02 pre_eol=0x01 data_dev=? fstype=? dirsync=? ext4_life_kb=? ext4_sess_kb=? mmc_wr_sec=987654\n",
         "EMMCSTAT rejects out-of-range life_time above 0x0b so it cannot outrank valid eMMC");
-    CHECK(unlink(SYSFS_READ_BLOCK_ROOT "/mmcblk0/device/life_time") == 0, "remove invalid mmcblk0 life_time fixture");
+    text(SYSFS_READ_BLOCK_ROOT "/mmcblk0/device/life_time", "0x01 0x0c\n");
+    expect_emmc("EMMCSTAT",
+        "EMMCSTAT mmc=mmcblk1 name=CJNB4R manfid=0x000015 life_time=0x01,0x02 pre_eol=0x01 data_dev=? fstype=? dirsync=? ext4_life_kb=? ext4_sess_kb=? mmc_wr_sec=987654\n",
+        "EMMCSTAT rejects out-of-range life_time in second byte above 0x0b");
+    text(SYSFS_READ_BLOCK_ROOT "/mmcblk0/device/life_time", "0x0b 0x0b\n");
+    expect_emmc("EMMCSTAT",
+        "EMMCSTAT mmc=mmcblk0 name=SD32G manfid=0x000003 life_time=0x0b,0x0b pre_eol=? data_dev=? fstype=? dirsync=? ext4_life_kb=? ext4_sess_kb=? mmc_wr_sec=11111\n",
+        "EMMCSTAT accepts inclusive 0x0b JEDEC life_time upper bound");
+    CHECK(unlink(SYSFS_READ_BLOCK_ROOT "/mmcblk0/device/life_time") == 0, "remove mmcblk0 life_time fixture");
 
     // 6. Ambiguous dm slaves across two physical mmcblk devices fail soft to life_time preference.
     CHECK(unlink(SYSFS_READ_BLOCK_ROOT "/dm-10/slaves/dm-42") == 0, "remove cyclic dm slave");
@@ -454,6 +474,166 @@ static void emmcstat_device_selection(void) {
 
     CHECK(!write_opens && sysexec_stub_count_run("") == 0 && sysexec_stub_count_argv_calls() == 0,
         "EMMCSTAT device selection performs zero write opens and zero command executions");
+}
+
+static void emmcstat_ufs_and_dm_rules(void) {
+    setup();
+    directory(SYSFS_READ_BLOCK_ROOT);
+    directory(SYSFS_READ_BLOCK_ROOT "/mmcblk0");
+    directory(SYSFS_READ_BLOCK_ROOT "/mmcblk0/device");
+    text(SYSFS_READ_BLOCK_ROOT "/mmcblk0/device/name", "SD32G\n");
+    text(SYSFS_READ_BLOCK_ROOT "/mmcblk0/device/manfid", "0x000003\n");
+    text(SYSFS_READ_BLOCK_ROOT "/mmcblk0/stat", "1 2 3 4 5 6 11111 8 0 9 10\n");
+
+    directory(SYSFS_READ_BLOCK_ROOT "/mmcblk1");
+    directory(SYSFS_READ_BLOCK_ROOT "/mmcblk1/device");
+    text(SYSFS_READ_BLOCK_ROOT "/mmcblk1/device/name", "CJNB4R\n");
+    text(SYSFS_READ_BLOCK_ROOT "/mmcblk1/device/manfid", "0x000015\n");
+    text(SYSFS_READ_BLOCK_ROOT "/mmcblk1/device/life_time", "0x01 0x02\n");
+    text(SYSFS_READ_BLOCK_ROOT "/mmcblk1/device/pre_eol_info", "0x01\n");
+    text(SYSFS_READ_BLOCK_ROOT "/mmcblk1/stat", "1 2 3 4 5 6 987654 8 0 9 10\n");
+
+    // 1. Mixed mmc + dm slaves in one dm directory fail soft to life_time preference instead of accepting mmcblk0.
+    directory(SYSFS_READ_BLOCK_ROOT "/dm-42");
+    directory(SYSFS_READ_BLOCK_ROOT "/dm-42/slaves");
+    directory(SYSFS_READ_BLOCK_ROOT "/dm-10");
+    directory(SYSFS_READ_BLOCK_ROOT "/dm-10/slaves");
+    CHECK(symlink("../../mmcblk0", SYSFS_READ_BLOCK_ROOT "/dm-42/slaves/mmcblk0p1") == 0, "mixed mmc slave");
+    CHECK(symlink("../../dm-10", SYSFS_READ_BLOCK_ROOT "/dm-42/slaves/dm-10") == 0, "mixed dm slave");
+    text(SYSFS_READ_PROC_MOUNTS, "/dev/block/dm-42 /data ext4 rw,noatime 0 0\n");
+    expect_emmc("EMMCSTAT",
+        "EMMCSTAT mmc=mmcblk1 name=CJNB4R manfid=0x000015 life_time=0x01,0x02 pre_eol=0x01 data_dev=dm-42 fstype=ext4 dirsync=0 ext4_life_kb=? ext4_sess_kb=? mmc_wr_sec=987654\n",
+        "EMMCSTAT rejects mixed mmc and dm slaves and falls back to life_time preference");
+
+    // 2. Two distinct dm slaves in one directory fail soft regardless of readdir order.
+    CHECK(unlink(SYSFS_READ_BLOCK_ROOT "/dm-42/slaves/mmcblk0p1") == 0, "remove mixed mmc slave");
+    directory(SYSFS_READ_BLOCK_ROOT "/dm-11");
+    directory(SYSFS_READ_BLOCK_ROOT "/dm-11/slaves");
+    CHECK(symlink("../../dm-11", SYSFS_READ_BLOCK_ROOT "/dm-42/slaves/dm-11") == 0, "second dm slave");
+    CHECK(symlink("../../mmcblk0", SYSFS_READ_BLOCK_ROOT "/dm-10/slaves/mmcblk0p1") == 0, "dm-10 -> mmcblk0p1");
+    CHECK(symlink("../../mmcblk0", SYSFS_READ_BLOCK_ROOT "/dm-11/slaves/mmcblk0p1") == 0, "dm-11 -> mmcblk0p1");
+    expect_emmc("EMMCSTAT",
+        "EMMCSTAT mmc=mmcblk1 name=CJNB4R manfid=0x000015 life_time=0x01,0x02 pre_eol=0x01 data_dev=dm-42 fstype=ext4 dirsync=0 ext4_life_kb=? ext4_sess_kb=? mmc_wr_sec=987654\n",
+        "EMMCSTAT rejects two dm slaves and falls back to life_time preference");
+
+    // 3a. Mid-scan readdir EIO inside dm slaves discards partial mmcblk0 and falls back to life_time preference.
+    CHECK(unlink(SYSFS_READ_BLOCK_ROOT "/dm-42/slaves/dm-10") == 0, "remove dm-10");
+    CHECK(unlink(SYSFS_READ_BLOCK_ROOT "/dm-42/slaves/dm-11") == 0, "remove dm-11");
+    CHECK(symlink("../../mmcblk0", SYSFS_READ_BLOCK_ROOT "/dm-42/slaves/mmcblk0p1") == 0, "add mmcblk0p1 for scan error");
+    scan_error = 1; scan_seen = 0; scan_error_after = "mmcblk0p1";
+    expect_emmc("EMMCSTAT",
+        "EMMCSTAT mmc=mmcblk1 name=CJNB4R manfid=0x000015 life_time=0x01,0x02 pre_eol=0x01 data_dev=dm-42 fstype=ext4 dirsync=0 ext4_life_kb=? ext4_sess_kb=? mmc_wr_sec=987654\n",
+        "EMMCSTAT discards partial dm slave scan on readdir error");
+    scan_error = scan_seen = 0; scan_error_after = NULL;
+
+    // 3b. Exact 256-entry dm slave directory succeeds (254 partitions + . + ..); 257th entry overflows and fails soft.
+    for (unsigned i = 2; i <= 254; i++) {
+        char link_path[1024];
+        snprintf(link_path, sizeof link_path, "%s/dm-42/slaves/mmcblk0p%u", SYSFS_READ_BLOCK_ROOT, i);
+        CHECK(symlink("../../mmcblk0", link_path) == 0, "populate dm slave cap fixture");
+    }
+    expect_emmc("EMMCSTAT",
+        "EMMCSTAT mmc=mmcblk0 name=SD32G manfid=0x000003 life_time=? pre_eol=? data_dev=dm-42 fstype=ext4 dirsync=0 ext4_life_kb=? ext4_sess_kb=? mmc_wr_sec=11111\n",
+        "EMMCSTAT accepts dm slave directory at exact 256-entry bound");
+    CHECK(symlink("../../mmcblk0", SYSFS_READ_BLOCK_ROOT "/dm-42/slaves/mmcblk0p255") == 0, "add 257th dm slave entry");
+    expect_emmc("EMMCSTAT",
+        "EMMCSTAT mmc=mmcblk1 name=CJNB4R manfid=0x000015 life_time=0x01,0x02 pre_eol=0x01 data_dev=dm-42 fstype=ext4 dirsync=0 ext4_life_kb=? ext4_sess_kb=? mmc_wr_sec=987654\n",
+        "EMMCSTAT discards dm slave directory over 256-entry bound");
+
+    // 4. Depth boundary: 4-hop chain (dm-20 -> dm-21 -> dm-22 -> dm-23 -> mmcblk0p1) resolves; 5-hop exceeds cap.
+    const char *hops[] = { "dm-19", "dm-20", "dm-21", "dm-22", "dm-23" };
+    for (size_t i = 0; i < 5; i++) {
+        char dpath[1024], spath[1024];
+        snprintf(dpath, sizeof dpath, "%s/%s", SYSFS_READ_BLOCK_ROOT, hops[i]);
+        snprintf(spath, sizeof spath, "%s/%s/slaves", SYSFS_READ_BLOCK_ROOT, hops[i]);
+        directory(dpath); directory(spath);
+    }
+    for (size_t i = 0; i < 4; i++) {
+        char target[64], lpath[1024];
+        snprintf(target, sizeof target, "../../%s", hops[i + 1]);
+        snprintf(lpath, sizeof lpath, "%s/%s/slaves/%s", SYSFS_READ_BLOCK_ROOT, hops[i], hops[i + 1]);
+        CHECK(symlink(target, lpath) == 0, "link dm depth chain hop");
+    }
+    CHECK(symlink("../../mmcblk0", SYSFS_READ_BLOCK_ROOT "/dm-23/slaves/mmcblk0p1") == 0, "link depth chain leaf");
+    text(SYSFS_READ_PROC_MOUNTS, "/dev/block/dm-20 /data ext4 rw,noatime 0 0\n");
+    expect_emmc("EMMCSTAT",
+        "EMMCSTAT mmc=mmcblk0 name=SD32G manfid=0x000003 life_time=? pre_eol=? data_dev=dm-20 fstype=ext4 dirsync=0 ext4_life_kb=? ext4_sess_kb=? mmc_wr_sec=11111\n",
+        "EMMCSTAT resolves a 4-hop dm slave chain");
+    text(SYSFS_READ_PROC_MOUNTS, "/dev/block/dm-19 /data ext4 rw,noatime 0 0\n");
+    expect_emmc("EMMCSTAT",
+        "EMMCSTAT mmc=mmcblk1 name=CJNB4R manfid=0x000015 life_time=0x01,0x02 pre_eol=0x01 data_dev=dm-19 fstype=ext4 dirsync=0 ext4_life_kb=? ext4_sess_kb=? mmc_wr_sec=987654\n",
+        "EMMCSTAT stops dm slave walk past 4 hops and falls back to life_time preference");
+
+    // 5. UFS/sda /data with an SD card present (and even an mmcblk with life_time) never reports the SD card.
+    directory(SYSFS_READ_EXT4_ROOT);
+    directory(SYSFS_READ_EXT4_ROOT "/sda20");
+    text(SYSFS_READ_EXT4_ROOT "/sda20/lifetime_write_kbytes", "777777\n");
+    text(SYSFS_READ_EXT4_ROOT "/sda20/session_write_kbytes", "8888\n");
+    text(SYSFS_READ_PROC_MOUNTS, "/dev/block/sda20 /data ext4 rw,noatime,dirsync 0 0\n");
+    expect_emmc("EMMCSTAT",
+        "EMMCSTAT mmc=? name=? manfid=? life_time=? pre_eol=? data_dev=sda20 fstype=ext4 dirsync=1 ext4_life_kb=777777 ext4_sess_kb=8888 mmc_wr_sec=?\n",
+        "EMMCSTAT follows direct sda /data ext4 counters without reporting SD card");
+
+    // 5b. Symlinked UFS userdata (by-name/userdata -> sde38) and whole LUN (/dev/block/sda) on f2fs never report SD card.
+    directory(SYSFS_READ_DEV_BLOCK_ROOT);
+    directory(SYSFS_READ_DEV_BLOCK_ROOT "/by-name");
+    text(SYSFS_READ_DEV_BLOCK_ROOT "/sde38", "");
+    CHECK(symlink("../sde38", SYSFS_READ_DEV_BLOCK_ROOT "/by-name/userdata") == 0, "UFS userdata symlink fixture");
+    text(SYSFS_READ_PROC_MOUNTS, "/dev/block/by-name/userdata /data f2fs rw,noatime 0 0\n");
+    expect_emmc("EMMCSTAT",
+        "EMMCSTAT mmc=? name=? manfid=? life_time=? pre_eol=? data_dev=sde38 fstype=f2fs dirsync=0 ext4_life_kb=? ext4_sess_kb=? mmc_wr_sec=?\n",
+        "EMMCSTAT follows symlinked UFS sde38 /data without reporting SD card");
+    text(SYSFS_READ_PROC_MOUNTS, "/dev/block/sda /data f2fs rw,noatime 0 0\n");
+    expect_emmc("EMMCSTAT",
+        "EMMCSTAT mmc=? name=? manfid=? life_time=? pre_eol=? data_dev=sda fstype=f2fs dirsync=0 ext4_life_kb=? ext4_sess_kb=? mmc_wr_sec=?\n",
+        "EMMCSTAT follows whole-disk UFS sda /data without reporting SD card");
+
+    // 5c. Stacked dm over UFS (dm-30 -> dm-31 -> sda20) and multi-LUN UFS dm ({sda20, sdb1}) never report SD card.
+    directory(SYSFS_READ_BLOCK_ROOT "/dm-30");
+    directory(SYSFS_READ_BLOCK_ROOT "/dm-30/slaves");
+    directory(SYSFS_READ_BLOCK_ROOT "/dm-31");
+    directory(SYSFS_READ_BLOCK_ROOT "/dm-31/slaves");
+    CHECK(symlink("../../dm-31", SYSFS_READ_BLOCK_ROOT "/dm-30/slaves/dm-31") == 0, "dm-30 -> dm-31");
+    CHECK(symlink("../../sda", SYSFS_READ_BLOCK_ROOT "/dm-31/slaves/sda20") == 0, "dm-31 -> sda20");
+    directory(SYSFS_READ_EXT4_ROOT "/dm-30");
+    text(SYSFS_READ_EXT4_ROOT "/dm-30/lifetime_write_kbytes", "444444\n");
+    text(SYSFS_READ_EXT4_ROOT "/dm-30/session_write_kbytes", "5555\n");
+    text(SYSFS_READ_PROC_MOUNTS, "/dev/block/dm-30 /data ext4 rw,noatime,dirsync 0 0\n");
+    expect_emmc("EMMCSTAT",
+        "EMMCSTAT mmc=? name=? manfid=? life_time=? pre_eol=? data_dev=dm-30 fstype=ext4 dirsync=1 ext4_life_kb=444444 ext4_sess_kb=5555 mmc_wr_sec=?\n",
+        "EMMCSTAT follows stacked dm over UFS sda20 without reporting SD card");
+    CHECK(symlink("../../sdb", SYSFS_READ_BLOCK_ROOT "/dm-31/slaves/sdb1") == 0, "dm-31 -> sdb1");
+    expect_emmc("EMMCSTAT",
+        "EMMCSTAT mmc=? name=? manfid=? life_time=? pre_eol=? data_dev=dm-30 fstype=ext4 dirsync=1 ext4_life_kb=444444 ext4_sess_kb=5555 mmc_wr_sec=?\n",
+        "EMMCSTAT treats multi-partition UFS dm slaves as non-MMC without reporting SD card");
+
+    // 5d. Mixed UFS + dm or mixed mmc + UFS slaves fail soft to life_time preference.
+    CHECK(unlink(SYSFS_READ_BLOCK_ROOT "/dm-31/slaves/sdb1") == 0, "remove sdb1");
+    CHECK(symlink("../../dm-10", SYSFS_READ_BLOCK_ROOT "/dm-31/slaves/dm-10") == 0, "add mixed dm alongside sda20");
+    text(SYSFS_READ_PROC_MOUNTS, "/dev/block/dm-31 /data f2fs rw,noatime 0 0\n");
+    expect_emmc("EMMCSTAT",
+        "EMMCSTAT mmc=mmcblk1 name=CJNB4R manfid=0x000015 life_time=0x01,0x02 pre_eol=0x01 data_dev=dm-31 fstype=f2fs dirsync=0 ext4_life_kb=? ext4_sess_kb=? mmc_wr_sec=987654\n",
+        "EMMCSTAT rejects mixed UFS and dm slaves and falls back to life_time preference");
+    CHECK(unlink(SYSFS_READ_BLOCK_ROOT "/dm-31/slaves/dm-10") == 0, "remove mixed dm");
+    CHECK(symlink("../../mmcblk0", SYSFS_READ_BLOCK_ROOT "/dm-31/slaves/mmcblk0p1") == 0, "add mixed mmc alongside sda20");
+    expect_emmc("EMMCSTAT",
+        "EMMCSTAT mmc=mmcblk1 name=CJNB4R manfid=0x000015 life_time=0x01,0x02 pre_eol=0x01 data_dev=dm-31 fstype=f2fs dirsync=0 ext4_life_kb=? ext4_sess_kb=? mmc_wr_sec=987654\n",
+        "EMMCSTAT rejects mixed mmc and UFS slaves and falls back to life_time preference");
+
+    // 5e. Non-SCSI sd-like tokens (sdcard, sd1, sda12345) are rejected as data_dev.
+    const char *bad_sd[] = { "/dev/block/sd /data f2fs rw 0 0\n",
+        "/dev/block/sd1 /data f2fs rw 0 0\n",
+        "/dev/block/sdcard /data f2fs rw 0 0\n",
+        "/dev/block/sda12345 /data f2fs rw 0 0\n" };
+    for (size_t i = 0; i < sizeof bad_sd / sizeof bad_sd[0]; i++) {
+        text(SYSFS_READ_PROC_MOUNTS, bad_sd[i]);
+        expect_emmc("EMMCSTAT",
+            "EMMCSTAT mmc=mmcblk1 name=CJNB4R manfid=0x000015 life_time=0x01,0x02 pre_eol=0x01 data_dev=? fstype=f2fs dirsync=0 ext4_life_kb=? ext4_sess_kb=? mmc_wr_sec=987654\n",
+            "EMMCSTAT rejects invalid sd-like data_dev tokens");
+    }
+
+    CHECK(!write_opens && sysexec_stub_count_run("") == 0 && sysexec_stub_count_argv_calls() == 0,
+        "EMMCSTAT UFS and dm rules perform zero write opens and zero command executions");
 }
 
 static void emmcstat_hostile_inputs(void) {
@@ -591,7 +771,7 @@ static void emmcstat_hostile_inputs(void) {
 
 int main(void) {
     admission(); relay_topology(); relay_scan_bound(); relay_values(); gpio_values_and_preparation();
-    emmcstat_contract(); emmcstat_device_selection(); emmcstat_hostile_inputs();
+    emmcstat_contract(); emmcstat_device_selection(); emmcstat_ufs_and_dm_rules(); emmcstat_hostile_inputs();
     clean();
     if (failures) return 1;
     puts("SYSFS READ BOUNDARY OK"); return 0;

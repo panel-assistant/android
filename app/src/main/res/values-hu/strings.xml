@@ -175,4 +175,7 @@
     <string name="degraded_startup">Korlátozott működés · az indítás sikertelen</string>
     <string name="dashboard_assist_unavailable">A hangasszisztens most nem tud figyelni</string>
     <string name="dashboard_assist_other_assistant">Ez a gomb olyan asszisztenst kér, amelyet a panel hangasszisztense nem használ</string>
+    <string name="identify_pill">Identify</string>
+    <string name="identify_line">This is the panel you picked in Panel Assistant.</string>
+    <string name="identify_done">Done · %1$s</string>
 </resources>

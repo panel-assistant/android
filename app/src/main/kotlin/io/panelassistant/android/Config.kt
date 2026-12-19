@@ -2232,7 +2232,7 @@ class Config private constructor(
         )
         const val DEFAULT_PORT = 8888
         const val HTTP_PORT_REQUEST_PREF = "http_port_request"
-        const val VERSION = BuildConfig.VERSION_NAME
+        val VERSION = BuildConfig.VERSION_NAME
         const val MDNS_SERVICE_TYPE = "_ha-paneld._tcp.local."
     }
 }

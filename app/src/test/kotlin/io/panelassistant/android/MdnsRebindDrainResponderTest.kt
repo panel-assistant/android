@@ -11,12 +11,17 @@ import java.lang.reflect.Proxy
 import java.net.InetAddress
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.ReentrantLock
 import javax.jmdns.JmDNS
 import javax.jmdns.ServiceInfo
 import kotlin.concurrent.thread
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -53,7 +58,15 @@ class MdnsRebindDrainResponderTest {
         val adbd = JmDNS.create(InetAddress.getByName(OLD), "rebind-drain-adbd")
         val query = JmDNS.create(InetAddress.getByName(OLD), "rebind-drain-query")
         try {
-            val failures = rows.mapIndexedNotNull { index, row -> runRow(index, row, adbd, query)?.let { "${row.name}: $it" } }
+            // A single collision-renamed adbd service cannot teach a serial. Each independent panel
+            // still has its own resolver, drain budget and on-wire service name.
+            adbd.registerService(ServiceInfo.create(ADB_TYPE, "adb-REBIND$RUN (2)", 5555, ""))
+            val workers = Dispatchers.IO.limitedParallelism(3)
+            val failures = runBlocking {
+                rows.mapIndexed { index, row ->
+                    async(workers) { runRow(index, row, query)?.let { "${row.name}: $it" } }
+                }.awaitAll().filterNotNull()
+            }
             assertTrue(failures.joinToString("\n"), failures.isEmpty())
         } finally {
             runCatching { adbd.close() }
@@ -61,7 +74,7 @@ class MdnsRebindDrainResponderTest {
         }
     }
 
-    private fun runRow(index: Int, row: Row, adbd: JmDNS, query: JmDNS): String? {
+    private fun runRow(index: Int, row: Row, query: JmDNS): String? {
         val panel = "rebind-drain-$RUN-$index"
         val resolving = CountDownLatch(1)
         val release = CountDownLatch(1)
@@ -104,8 +117,6 @@ class MdnsRebindDrainResponderTest {
         try {
             topologyCallback(OLD)
             if (!advertiser.health().let { it.advertising && it.boundIp == OLD }) return "the first advertisement never started"
-            // A collision-renamed name is never learned as a serial, so the process-wide holder stays untouched.
-            adbd.registerService(ServiceInfo.create(ADB_TYPE, "adb-REBIND$RUN$index (2)", 5555, ""))
             // A query on the link makes the adbd answer, as another device's browse does on a panel's LAN.
             val heard = MonotonicDeadline(10_000).let { deadline ->
                 while (resolving.count > 0 && deadline.remainingMs() > 0) query.list(ADB_TYPE, 500)
@@ -172,7 +183,14 @@ class MdnsRebindDrainResponderTest {
             release.countDown()
 
             if (row.expected == null) {
-                Thread.sleep(3_000)
+                // Pass the running recovery on its single worker. Cancellation removes delayed
+                // retries from this queue, so even one scheduled far into the future is a failure.
+                val scheduler = MdnsAdvertiser::class.java.getDeclaredField("recoveryScheduler")
+                    .apply { isAccessible = true }.get(advertiser) as LatestScheduledTask
+                val worker = LatestScheduledTask::class.java.getDeclaredField("executor")
+                    .apply { isAccessible = true }.get(scheduler) as ScheduledThreadPoolExecutor
+                worker.submit {}.get(10, TimeUnit.SECONDS)
+                if (worker.queue.isNotEmpty()) return "recovery still queued after network loss"
                 val health = advertiser.health()
                 // The undrained old socket may stay open until the next network event (there is no network to hear it
                 // on); what must not happen is the retry for the superseded address bringing the advertisement back.
@@ -184,7 +202,7 @@ class MdnsRebindDrainResponderTest {
             return null
         } finally {
             release.countDown()
-            advertiser.stop()
+            check(advertiser.retire(MonotonicDeadline(10_000)).get(12, TimeUnit.SECONDS)) { "failed to retire $panel" }
         }
     }
 

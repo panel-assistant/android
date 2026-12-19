@@ -25,7 +25,9 @@ import io.panelassistant.android.panelassistant.RendererCentral
 import io.panelassistant.android.testsupport.PanelRuntimeRig
 import io.panelassistant.android.util.InstallProgress
 import io.panelassistant.android.state.StateConverger
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.job
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -47,7 +49,9 @@ internal class RendererCentralWritersTest : PanelRuntimeRig() {
     private val retryMax = PaneldServer.rendererRetryMaxMs
 
     @After fun tearDown() {
-        scope.cancel()
+        // The retry can publish its last value while still holding process-wide config admission.
+        // Wait for its finally block before the next test starts another panel.
+        runBlocking { withTimeout(10_000) { scope.coroutineContext.job.cancelAndJoin() } }
         PaneldServer.rendererRetryFirstMs = retryFirst
         PaneldServer.rendererRetryMaxMs = retryMax
         rigs.forEach { it.close() }

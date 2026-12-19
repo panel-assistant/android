@@ -175,4 +175,7 @@
     <string name="degraded_startup">Funcționare degradată · Pornirea a eșuat</string>
     <string name="dashboard_assist_unavailable">Asistentul vocal nu poate asculta momentan</string>
     <string name="dashboard_assist_other_assistant">Acest buton solicită un asistent pe care asistentul vocal al panoului nu îl folosește</string>
+    <string name="identify_pill">Identify</string>
+    <string name="identify_line">This is the panel you picked in Panel Assistant.</string>
+    <string name="identify_done">Done · %1$s</string>
 </resources>

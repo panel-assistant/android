@@ -1019,6 +1019,7 @@ class PaneldService internal constructor(
             storedLedFrame = { runCatching { runtime.current().core.storedLedFrame() }.getOrNull() },
             publishScreenOn = { runtime.current().core.publishScreenOn() },
             publishScreenOff = { runtime.current().core.publishScreenOff() },
+            model = { if (::profile.isInitialized) profile.displayName else null },
         )
     }
 
