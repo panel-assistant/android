@@ -176,6 +176,7 @@ internal abstract class PanelRuntimeRig {
         buttonKeys: io.panelassistant.android.device.PanelButtonKeys = io.panelassistant.android.device.PanelButtonKeys.UNKNOWN,
         hasHumidity: Boolean = true,
         hasCht8305: Boolean = false,
+        roomClimate: () -> io.panelassistant.android.metrics.RoomClimate? = { io.panelassistant.android.metrics.PanelMetrics.shared.roomClimate() },
         hasCamera: Boolean = false,
         cameraAvailability: () -> Boolean? = { hasCamera },
         learnedProximityState: () -> Boolean? = { null },
@@ -451,6 +452,7 @@ internal abstract class PanelRuntimeRig {
             learnedProximityEligibility = { true },
             learnedProximityState = learnedProximityState,
             battery = battery,
+            roomClimate = roomClimate,
         )
         val commands = io.panelassistant.android.PanelCommandDispatcher(
             config = config,

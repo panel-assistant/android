@@ -28,6 +28,7 @@ import io.panelassistant.android.control.ZigbeeHealthState
 import io.panelassistant.android.hardware.LedController
 import io.panelassistant.android.input.ButtonBus
 import io.panelassistant.android.metrics.PanelMetrics
+import io.panelassistant.android.metrics.RoomClimate
 import io.panelassistant.android.panelassistant.PanelAssistantChannelCatalog
 import io.panelassistant.android.panelassistant.PanelAssistantChannelShape
 import io.panelassistant.android.sensors.ProximityReportGate
@@ -118,6 +119,7 @@ internal class PanelStateCore(
     private val learnedProximityState: () -> Boolean? = { null },
     private val battery: AndroidBatteryTelemetry? = null,
     private val usbDebugging: () -> Observation.Reportable = { Observation.Unavailable },
+    private val roomClimate: () -> RoomClimate? = { PanelMetrics.shared.roomClimate() },
 ) {
     private val lifecycle = RetirableMutationGate()
     /** Notified when a local pass observed the capability probes; [CapabilityObservation.grew] means new channels. */
@@ -931,8 +933,8 @@ internal class PanelStateCore(
         // that dropout is exactly what they exist to report — so they are not WIFI_DIAGNOSTIC_KEYS.
         "diag_wifi_outages_24h" -> wifiOutages()?.last24h?.toString()
         // Room climate — apply the calibration offset to temperature; humidity is reported whole-percent.
-        "room_temp" -> PanelMetrics.shared.roomClimate()?.tempC?.let { String.format(java.util.Locale.US, "%.1f", it + config.roomTempOffsetC) }
-        "room_humidity" -> PanelMetrics.shared.roomClimate()?.humidityPct?.let { String.format(java.util.Locale.US, "%.0f", it) }
+        "room_temp" -> roomClimate()?.tempC?.let { String.format(java.util.Locale.US, "%.1f", it + config.roomTempOffsetC) }
+        "room_humidity" -> roomClimate()?.humidityPct?.let { String.format(java.util.Locale.US, "%.0f", it) }
         else -> null
     }
 

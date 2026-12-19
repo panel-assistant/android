@@ -1003,6 +1003,7 @@ class PaneldService internal constructor(
         usbDebugging = controls.usbDebugging::observation,
         bluetoothStatus = bluetoothProxy?.let { proxy -> proxy::status },
         battery = io.panelassistant.android.sensors.AndroidBatteryTelemetry(this, batteryDeclared = profile.batteryDeclared),
+        roomClimate = sensors::roomClimate,
     ).also { core ->
         core.addStateSink(panelAssistantReporter.bindShape(core::nativeChannelShape))
         core.addEventSink(panelAssistantReporter::event)
