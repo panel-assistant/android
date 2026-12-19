@@ -204,7 +204,7 @@ private class SchemaReader(private val issues: MutableList<ProfileIssue>) {
             root["sensors"],
             "sensors",
             setOf(
-                "proximity", "proximity_technology", "proximity_gpio", "light_technology", "cht8305", "vi530x", "ex_ctl_human", "room_temp_offset_c", "proximity_calibration",
+                "proximity", "proximity_technology", "proximity_gpio", "light_technology", "cht8305", "cht8305_android_fallback", "vi530x", "ex_ctl_human", "room_temp_offset_c", "proximity_calibration",
             ) + LEGACY_PROXIMITY_CLASSIFIER_KEYS,
         ).orEmpty()
         val identity = map(root["identity"], "identity", setOf("manufacturer", "model", "model_label_strategy")).orEmpty()
@@ -349,6 +349,7 @@ private class SchemaReader(private val issues: MutableList<ProfileIssue>) {
                 proximityGpio = integer(sensors, "proximity_gpio", "sensors"),
                 lightTechnology = string(sensors, "light_technology", "sensors"),
                 cht8305 = boolean(sensors, "cht8305", "sensors") ?: false,
+                cht8305AndroidFallback = boolean(sensors, "cht8305_android_fallback", "sensors") ?: false,
                 vi530x = boolean(sensors, "vi530x", "sensors") ?: false,
                 exCtlHuman = boolean(sensors, "ex_ctl_human", "sensors") ?: false,
                 roomTempOffsetC = float(sensors, "room_temp_offset_c", "sensors") ?: 0f,
@@ -910,6 +911,7 @@ internal fun ProfileDocument.toYamlMap(): Map<String, Any?> = linkedMapOf(
         },
         "light_technology" to sensors.lightTechnology,
         "cht8305" to sensors.cht8305,
+        "cht8305_android_fallback" to sensors.cht8305AndroidFallback.takeIf { it },
         "vi530x" to sensors.vi530x,
         "ex_ctl_human" to sensors.exCtlHuman.takeIf { it },
         "room_temp_offset_c" to sensors.roomTempOffsetC,

@@ -92,6 +92,7 @@ class DataDeviceProfile internal constructor(
     override val proximityKeys = document.input.proximityKeys
     override val lightTech = document.sensors.lightTechnology
     override val hasCht8305 = document.sensors.cht8305
+    override val hasCht8305AndroidFallback = document.sensors.cht8305AndroidFallback
     override val hasVi530x = document.sensors.vi530x
     override val hasExCtlHuman = document.sensors.exCtlHuman
     override val roomTempOffsetC = document.sensors.roomTempOffsetC

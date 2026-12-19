@@ -451,6 +451,9 @@ internal object ProfileValidator {
                 if (wave.maxInterWaveGapMs !in 300..10000) reject("$wavePath.max_inter_wave_gap_ms", "Inter-wave gap must be 300-10000 ms.")
             }
         }
+        if (document.sensors.cht8305AndroidFallback && !document.sensors.cht8305) {
+            reject("sensors.cht8305_android_fallback", "CHT8305 Android SensorManager fallback requires sensors.cht8305 to be true.")
+        }
         if (document.sensors.roomTempOffsetC !in -30f..30f) reject("sensors.room_temp_offset_c", "Offset must be between -30 and 30 °C.", "room-temperature-offset-range")
         boundedText(document.sensors.proximityTechnology, "sensors.proximity_technology")
         boundedText(document.sensors.lightTechnology, "sensors.light_technology")
@@ -653,7 +656,7 @@ internal object ProfileValidator {
         if (document.hardware.relayGpioControl.isNotEmpty()) add("relay.gpio-control")
         if (document.hardware.buttonLedGpioBase != null) add("relay.gpio-button-led")
         if (document.hardware.hasButtonBacklight) add("input.button-backlight")
-        if (document.sensors.proximityTechnology != null || document.sensors.lightTechnology != null) add("sensor.android")
+        if (document.sensors.proximityTechnology != null || document.sensors.lightTechnology != null || document.sensors.cht8305AndroidFallback) add("sensor.android")
         if (document.sensors.proximityGpio != null) add("sensor.gpio-proximity")
         if (document.sensors.cht8305) add("sensor.cht8305-daemon")
         if (document.sensors.vi530x) add("sensor.vi530x-daemon")

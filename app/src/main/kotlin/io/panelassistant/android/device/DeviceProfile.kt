@@ -253,6 +253,11 @@ interface DeviceProfile {
      *  cannot read `/dev/input`, so the reading comes through the helper. Gates the opt-in Room sensors and offset. */
     val hasCht8305: Boolean get() = false
 
+    /** True when the profile's CHT8305 sensor is also exposed directly through Android `SensorManager`
+     *  (`TYPE_AMBIENT_TEMPERATURE` / `TYPE_RELATIVE_HUMIDITY`), allowing `room_temp` / `room_humidity`
+     *  to fall back to SensorManager when `hapaneld-helper` is absent without creating duplicate entities. */
+    val hasCht8305AndroidFallback: Boolean get() = false
+
     /** Board carries a VI530x time-of-flight sensor reachable through the helper daemon. */
     val hasVi530x: Boolean get() = false
     val hasExCtlHuman: Boolean get() = false

@@ -1,6 +1,6 @@
 schema: 2
 id: tpa10
-version: 2.1.5
+version: 2.1.6
 display_name: Tuya TPA10
 soc_class: rk3566
 soc:
@@ -81,7 +81,12 @@ sensors:
   # SensorManager (TYPE_PROXIMITY); keep sensor.android rather than sensors.vi530x (/dev/vi530x).
   proximity_technology: Time-of-Flight (VI5300)
   light_technology: Ambient light
+  # CHT8305 (i2c3 0x40) is read through the root helper on rooted 2.6.8 builds, and is also exposed
+  # directly by sensors.rk30board.so via Android SensorManager (TYPE_AMBIENT_TEMPERATURE /
+  # TYPE_RELATIVE_HUMIDITY, 0.01-scaled) across 2.6.8-3.0.605; enable root-free SensorManager
+  # fallback when hapaneld-helper is absent (retail 2.9.604/3.0.605 user builds).
   cht8305: true
+  cht8305_android_fallback: true
   room_temp_offset_c: 0.0
 identity:
   manufacturer: Tuya

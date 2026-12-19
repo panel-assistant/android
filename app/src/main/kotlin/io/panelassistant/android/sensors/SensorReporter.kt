@@ -131,43 +131,6 @@ internal fun proximityNeedsHalLivenessProbe(
 ): Boolean = acquisition == ProximityAcquisition.ANDROID_HAL && !continuousCadenceConfirmed &&
     (onChangeHalLiveness || cadenceClassified)
 
-internal enum class EnvironmentalSensorUse {
-    ABSENT,
-    PUBLISH,
-    ACTIVATE_ONLY,
-}
-
-/** TPA10 room climate is published from the CHT8305 helper, but its vendor kernel driver only
- * refreshes the helper-facing input axes while Android has registered the corresponding sensors. */
-internal fun environmentalSensorUse(
-    hasCht8305: Boolean,
-    sensorPresent: Boolean,
-): EnvironmentalSensorUse = when {
-    !sensorPresent -> EnvironmentalSensorUse.ABSENT
-    hasCht8305 -> EnvironmentalSensorUse.ACTIVATE_ONLY
-    else -> EnvironmentalSensorUse.PUBLISH
-}
-
-internal fun environmentalSensorPublishes(use: EnvironmentalSensorUse): Boolean =
-    use == EnvironmentalSensorUse.PUBLISH
-
-internal fun environmentalEndpointJson(
-    use: EnvironmentalSensorUse,
-    androidValue: Float,
-    androidAgeSeconds: Long?,
-    helperValue: Double?,
-    activationState: ActivationRegistrationState?,
-): String {
-    if (use == EnvironmentalSensorUse.ACTIVATE_ONLY) {
-        val value = helperValue?.takeIf { it.isFinite() }?.let { String.format(Locale.ROOT, "%.2f", it) } ?: "null"
-        val state = (activationState ?: ActivationRegistrationState.IDLE).name.lowercase(Locale.ROOT)
-        return "\"present\":true,\"value\":$value,\"source\":\"helper\",\"activation\":\"$state\""
-    }
-    if (use == EnvironmentalSensorUse.ABSENT) return "\"present\":false"
-    val value = if (androidValue.isNaN()) "null" else formatSensorValue(androidValue)
-    return "\"present\":true,\"value\":$value,\"age_s\":${androidAgeSeconds ?: "null"},\"source\":\"android\""
-}
-
 /**
  * Reports standard Android environmental sensors and feeds every proximity source through one
  * hardware-neutral fixed calibration. Device-native proximity values never become HA state: HA sees only a
@@ -191,6 +154,7 @@ class SensorReporter internal constructor(
     private val stkI2cReader: StkI2cProximityReader = StkI2cProximityReader(),
     private val stkI2cNodePresent: () -> Boolean = { java.io.File("/dev/i2c-2").exists() },
     private val stkReadDispatcher: ((Long, () -> Unit) -> Unit)? = null,
+    private val readHelperRoomClimate: (() -> RoomClimate?)? = null,
 ) {
     /** True while the screen is intended off, so a touch is the tap that wakes it. Set by the service. */
     @Volatile var screenDark: () -> Boolean = { false }
@@ -218,6 +182,7 @@ class SensorReporter internal constructor(
     )
     private val proximitySensor: Sensor? = if (profile.proximityDeclared == false) null else sm.getDefaultSensor(Sensor.TYPE_PROXIMITY)
     private val hasCht8305: Boolean = profile.hasCht8305
+    private val cht8305AndroidFallback: Boolean = hasCht8305 && profile.hasCht8305AndroidFallback
     private val tempSensor: Sensor? = sm.getDefaultSensor(Sensor.TYPE_AMBIENT_TEMPERATURE)
     private val humiditySensor: Sensor? = sm.getDefaultSensor(Sensor.TYPE_RELATIVE_HUMIDITY)
     private val colourSensor: Sensor? = if (profile.id == "meta-portal-10-gen2") {
@@ -226,9 +191,13 @@ class SensorReporter internal constructor(
         }
     } else null
     private val colourTemperature = PortalColourTemperature(colourSensor != null)
-    private val tempUse = environmentalSensorUse(hasCht8305, tempSensor != null)
-    private val humidityUse = environmentalSensorUse(hasCht8305, humiditySensor != null)
-    private val roomClimateMetrics: PanelMetrics? = if (hasCht8305) PanelMetrics() else null
+    private val tempUse = environmentalSensorUse(hasCht8305, tempSensor != null, cht8305AndroidFallback)
+    private val humidityUse = environmentalSensorUse(hasCht8305, humiditySensor != null, cht8305AndroidFallback)
+    private val androidClimateFallbackEligible: Boolean =
+        cht8305AndroidFallback &&
+            tempUse == EnvironmentalSensorUse.ROOM_CLIMATE_FALLBACK &&
+            humidityUse == EnvironmentalSensorUse.ROOM_CLIMATE_FALLBACK
+    private val roomClimateMetrics: PanelMetrics? = if (hasCht8305 && readHelperRoomClimate == null) PanelMetrics() else null
     private val proximityGpio: Int? = profile.proximityGpio
     private var stkScalarPoller: StkScalarPoller? = null
     @Volatile private var activeScalarTier: ProximityAcquisitionTier = ProximityAcquisitionTier.ANDROID_BINARY
@@ -533,17 +502,37 @@ class SensorReporter internal constructor(
     /** Live readings for the panel UI. Raw proximity is diagnostic-only and never leaves this API. */
     fun roomClimateSnapshot(): RoomClimate? = roomClimateRefresh?.current()
 
+    /** Room climate for HA publication (`room_temp` / `room_humidity`): helper-first, falling back to
+     *  live Android SensorManager readings only on profiles that declare verified SensorManager scaling. */
+    fun roomClimate(): RoomClimate? {
+        if (!hasCht8305) return null
+        val helper = if (readHelperRoomClimate != null) readHelperRoomClimate.invoke() else PanelMetrics.shared.roomClimate()
+        return resolveRoomClimate(
+            helper = helper,
+            androidFallbackAllowed = androidClimateFallbackEligible && activeRun != null,
+            androidTempC = liveTemp,
+            androidHumidityPct = liveHumid,
+        )?.reading
+    }
+
     fun valuesJson(roomClimate: RoomClimate? = roomClimateSnapshot()): String {
         val now = SystemClock.elapsedRealtime()
         fun age(at: Long): Long? = if (at <= 0L) null else ((now - at).coerceAtLeast(0L) / 1000L)
         val light = if (!hasLight()) "\"present\":false" else
             "\"present\":true,\"lux\":${if (liveLux.isNaN()) "null" else fmtV(liveLux)},\"age_s\":${age(liveLuxAt) ?: "null"}"
         val proximity = proximityRuntime?.json(lastRaw, age(liveProximityAt)) ?: "{\"present\":false}"
+        val resolvedClimate = resolveRoomClimate(
+            helper = roomClimate,
+            androidFallbackAllowed = androidClimateFallbackEligible && activeRun != null,
+            androidTempC = liveTemp,
+            androidHumidityPct = liveHumid,
+        )
+        val androidFallback = resolvedClimate?.takeIf { it.source == RoomClimateSource.ANDROID }?.reading
         val temp = environmentalEndpointJson(
-            tempUse, liveTemp, age(liveTempAt), roomClimate?.tempC, tempActivation?.state,
+            tempUse, liveTemp, age(liveTempAt), roomClimate?.tempC, tempActivation?.state, androidFallback?.tempC,
         ).replace("\"value\":", "\"c\":")
         val humidity = environmentalEndpointJson(
-            humidityUse, liveHumid, age(liveHumidAt), roomClimate?.humidityPct, humidityActivation?.state,
+            humidityUse, liveHumid, age(liveHumidAt), roomClimate?.humidityPct, humidityActivation?.state, androidFallback?.humidityPct,
         ).replace("\"value\":", "\"pct\":")
         return "\"light\":{$light},\"proximity\":$proximity,\"temperature\":{$temp},\"humidity\":{$humidity},\"colour_temperature\":{${colourTemperature.json(now)}}"
     }
@@ -635,6 +624,10 @@ class SensorReporter internal constructor(
         }
         proximitySampleCount = 0
         proximityReceived = false
+        liveTemp = Float.NaN
+        liveTempAt = 0L
+        liveHumid = Float.NaN
+        liveHumidAt = 0L
         proximityTimestampGate.reset()
         cadenceClassified = proximityPolicy.sparseLearning
         continuousCadenceConfirmed = false
@@ -674,20 +667,20 @@ class SensorReporter internal constructor(
                         handleProximity(event.values[0], run, event.timestamp)
                     }
                     Sensor.TYPE_AMBIENT_TEMPERATURE -> {
-                        if (!environmentalSensorPublishes(tempUse)) return
+                        if (!environmentalSensorCapturesLive(tempUse)) return
                         val value = event.values[0]
                         val now = SystemClock.elapsedRealtime()
                         liveTemp = value
                         liveTempAt = now
-                        run.temperature(value, now)
+                        if (environmentalSensorPublishes(tempUse)) run.temperature(value, now)
                     }
                     Sensor.TYPE_RELATIVE_HUMIDITY -> {
-                        if (!environmentalSensorPublishes(humidityUse)) return
+                        if (!environmentalSensorCapturesLive(humidityUse)) return
                         val value = event.values[0]
                         val now = SystemClock.elapsedRealtime()
                         liveHumid = value
                         liveHumidAt = now
-                        run.humidity(value, now)
+                        if (environmentalSensorPublishes(humidityUse)) run.humidity(value, now)
                     }
                 }
             }
@@ -703,7 +696,7 @@ class SensorReporter internal constructor(
             }
             roomClimateExecutor = executor
             roomClimateRefresh = AsyncRoomClimateSnapshot(
-                read = { roomClimateMetrics?.roomClimate() },
+                read = { if (readHelperRoomClimate != null) readHelperRoomClimate.invoke() else roomClimateMetrics?.roomClimate() },
                 elapsedRealtime = SystemClock::elapsedRealtime,
                 schedule = { delayMs, refresh ->
                     val future = executor.schedule(refresh, delayMs, TimeUnit.MILLISECONDS)
@@ -979,7 +972,7 @@ class SensorReporter internal constructor(
             sm.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_NORMAL, handler)
             return null
         }
-        if (use != EnvironmentalSensorUse.ACTIVATE_ONLY) return null
+        if (use != EnvironmentalSensorUse.ACTIVATE_ONLY && use != EnvironmentalSensorUse.ROOM_CLIMATE_FALLBACK) return null
         return ActivationRegistrationLifecycle(
             register = {
                 val activeListener = listener
@@ -1161,6 +1154,10 @@ class SensorReporter internal constructor(
         roomClimateRefresh = null
         roomClimateExecutor?.shutdownNow()
         roomClimateExecutor = null
+        liveTemp = Float.NaN
+        liveTempAt = 0L
+        liveHumid = Float.NaN
+        liveHumidAt = 0L
         lightAvailability.stop()
         tempActivation?.stop()
         tempActivation = null

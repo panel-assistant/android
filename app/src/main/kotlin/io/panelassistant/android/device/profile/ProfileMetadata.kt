@@ -191,6 +191,7 @@ object ProfileMetadata {
             field("sensors.ex_ctl_human", "boolean", false, "Probe /sys/ex_ctl/human active-low digital presence input when present."),
             field("sensors.light_technology", "string", false, "Author-declared ambient light technology."),
             field("sensors.cht8305", "boolean", false, "Expose a supported authenticated room-climate input layout."),
+            field("sensors.cht8305_android_fallback", "boolean", false, "Fall back to Android SensorManager ambient temperature/humidity for room climate when the helper is absent."),
             field("sensors.room_temp_offset_c", "number", false, "Profile baseline temperature correction."),
             field("identity.manufacturer", "string", false, "Default HA manufacturer; null means infer."),
             field("identity.model", "string", false, "Default HA model; null means infer."),

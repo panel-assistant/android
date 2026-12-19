@@ -277,6 +277,11 @@ data class ProfileSensors(
     val proximityGpio: Int? = null,
     val lightTechnology: String? = null,
     val cht8305: Boolean = false,
+    /** Board exposes the same CHT8305 readings through Android SensorManager
+     *  (`TYPE_AMBIENT_TEMPERATURE` / `TYPE_RELATIVE_HUMIDITY`) with zero root privilege, so room
+     *  climate can fall back to SensorManager when `hapaneld-helper` is absent while keeping
+     *  helper-first priority on rooted builds. */
+    val cht8305AndroidFallback: Boolean = false,
     /** Board carries an Evisionics VI530x time-of-flight sensor the helper can start and read. It is a
      *  distinct fact from [proximityTechnology], which only names the technology for display: this one
      *  says the daemon route exists, because the driver reports nothing until it is started. */
