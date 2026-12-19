@@ -319,6 +319,7 @@ internal class PanelAssistantTransportOwner(
     @Volatile
     var status: PanelAssistantTransportStatus = PanelAssistantTransportStatus()
         private set
+    private var lastLoggedStatus: PanelAssistantTransportStatus? = null
 
     /**
      * A document-scoped observer for this owner's optional load binding. The trusted native caller
@@ -468,6 +469,7 @@ internal class PanelAssistantTransportOwner(
 
     private suspend fun runSource(run: Long, demand: PanelAssistantTransportDemand) {
         var attempt = 0
+        var lastAttemptFailure: String? = null
         var forceAuth = false
         var authRefreshed = false
         val rejectedRoutes = mutableSetOf<String>()
@@ -576,6 +578,7 @@ internal class PanelAssistantTransportOwner(
                                     session = outcome.session,
                                 ))
                                 hadSession = true
+                                lastAttemptFailure = null
                                 val reporting = reporter?.takeIf {
                                     PanelAssistantTransportProtocol.CAPABILITY_STATE in outcome.session.capabilities
                                 }
@@ -688,7 +691,11 @@ internal class PanelAssistantTransportOwner(
                 lifecycleCurrent(run, onLifecycleDisconnected)
                 if (!hadSession) attemptedRoute?.let(onTransportFailure)
                 Retry.Fast(REFUSAL_TRANSPORT).also {
-                    log("native transport attempt failed: ${cancelled.javaClass.simpleName}")
+                    val line = "native transport attempt failed: ${cancelled.javaClass.simpleName}"
+                    if (line != lastAttemptFailure) {
+                        lastAttemptFailure = line
+                        log(line)
+                    }
                 }
             } catch (rejected: HaAuthenticationException) {
                 val route = attemptedRoute
@@ -724,7 +731,11 @@ internal class PanelAssistantTransportOwner(
                             HaTransportFault.classify(failure) == HaTransportFault.TLS_TRUST
                     },
                 ).also {
-                    log("native transport attempt failed: ${failure.javaClass.simpleName}: ${failure.message.orEmpty()}")
+                    val line = "native transport attempt failed: ${failure.javaClass.simpleName}: ${failure.message.orEmpty()}"
+                    if (line != lastAttemptFailure) {
+                        lastAttemptFailure = line
+                        log(line)
+                    }
                 }
             } finally {
                 recoveryActive.set(false)
@@ -1292,14 +1303,23 @@ internal class PanelAssistantTransportOwner(
     private fun publish(run: Long, next: PanelAssistantTransportStatus) {
         val changed = synchronized(lock) {
             if (generation.get() != run) return
-            val previous = status
             status = next
-            // Attempts cycle through connecting and handshaking; only an outcome is worth a line.
-            next.phase != PanelAssistantTransportPhase.CONNECTING &&
-                next.phase != PanelAssistantTransportPhase.HANDSHAKING &&
-                (previous.refusal != next.refusal || previous.slowRetry != next.slowRetry ||
-                    previous.session != next.session || (previous.phase == PanelAssistantTransportPhase.STOPPED) !=
-                    (next.phase == PanelAssistantTransportPhase.STOPPED))
+            // Attempts cycle through connecting, handshaking and pre-close teardown; only an outcome is worth a line.
+            if (next.phase == PanelAssistantTransportPhase.CONNECTING ||
+                next.phase == PanelAssistantTransportPhase.HANDSHAKING
+            ) return@synchronized false
+            val previous = lastLoggedStatus ?: PanelAssistantTransportStatus()
+            if (next.phase == PanelAssistantTransportPhase.WAITING &&
+                next.refusal == null && !next.slowRetry &&
+                previous.phase == PanelAssistantTransportPhase.WAITING
+            ) return@synchronized false
+            val report = previous.refusal != next.refusal ||
+                previous.slowRetry != next.slowRetry ||
+                previous.session != next.session ||
+                (previous.phase == PanelAssistantTransportPhase.STOPPED) !=
+                (next.phase == PanelAssistantTransportPhase.STOPPED)
+            if (report) lastLoggedStatus = next
+            report
         }
         if (changed) log("native transport ${next.describe()}")
     }

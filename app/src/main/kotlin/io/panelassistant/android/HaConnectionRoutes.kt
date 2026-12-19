@@ -71,6 +71,8 @@ internal object HaConnectionRoutes {
     private var successes = 0
     private var failureOwner: HaAuthOwner? = null
     private val failures = LinkedHashMap<String, Long>()
+    private val loggedRefusals = LinkedHashMap<String, String>()
+    @Volatile internal var logRefusal: (String) -> Unit = { android.util.Log.i(TAG, it) }
 
     internal fun normalize(raw: String): String? = runCatching {
         if (raw.length > 2048 || raw != raw.trim()) return null
@@ -339,7 +341,7 @@ internal object HaConnectionRoutes {
         proofClient.newBuilder().sslSocketFactory(it.socketFactory, it.trustManager).build()
     } ?: proofClient
 
-    private data class Proof(
+    internal data class Proof(
         val matched: Boolean,
         val evidence: HaTransportEvidence = HaTransportEvidence.UNKNOWN,
         val retryable: Boolean = false,
@@ -353,7 +355,7 @@ internal object HaConnectionRoutes {
      * instant, and a concurrent proof can return another stale socket to the shared pool before the retry
      * takes one.
      */
-    private fun proveRoute(base: String, instance: String, client: okhttp3.OkHttpClient = proofClient): Proof {
+    internal fun proveRoute(base: String, instance: String, client: okhttp3.OkHttpClient = proofClient): Proof {
         val normalized = normalize(base) ?: return Proof(matched = false)
         val proof = prove(client, normalized, instance)
         if (!proof.retryable) return proof
@@ -374,8 +376,16 @@ internal object HaConnectionRoutes {
         reason: String,
         evidence: HaTransportEvidence = HaTransportEvidence.UNKNOWN,
         retryable: Boolean = false,
+        dedupKey: String = reason,
     ): Proof {
-        android.util.Log.i(TAG, "Home Assistant route $base did not prove itself: $reason")
+        val shouldLog = synchronized(selectionLock) {
+            if (loggedRefusals[base] == dedupKey) false else {
+                loggedRefusals[base] = dedupKey
+                while (loggedRefusals.size > 16) loggedRefusals.remove(loggedRefusals.keys.first())
+                true
+            }
+        }
+        if (shouldLog) logRefusal("Home Assistant route $base did not prove itself: $reason")
         return Proof(matched = false, evidence = evidence, retryable = retryable)
     }
 
@@ -391,13 +401,24 @@ internal object HaConnectionRoutes {
                 val matched = response.body.byteStream().use {
                     JSONObject(String(BoundedStreams.readBytes(it, 4096), Charsets.UTF_8)).opt("instance_id") == instance
                 }
-                if (matched) Proof(matched = true) else refused(base, "another instance")
+                if (matched) {
+                    synchronized(selectionLock) { loggedRefusals.remove(base) }
+                    Proof(matched = true)
+                } else refused(base, "another instance")
             }
         }
     } catch (failure: java.net.UnknownHostException) {
         refused(base, failure.javaClass.simpleName, HaTransportFault.evidenceOf(failure))
     } catch (failure: java.net.ConnectException) {
         refused(base, "${failure.javaClass.simpleName}: ${failure.message.orEmpty()}", HaTransportFault.evidenceOf(failure))
+    } catch (failure: java.net.SocketTimeoutException) {
+        refused(
+            base,
+            "${failure.javaClass.simpleName}: ${failure.message.orEmpty()}",
+            HaTransportFault.evidenceOf(failure),
+            retryable = true,
+            dedupKey = failure.javaClass.simpleName,
+        )
     } catch (failure: java.io.IOException) {
         refused(base, "${failure.javaClass.simpleName}: ${failure.message.orEmpty()}", HaTransportFault.evidenceOf(failure), retryable = true)
     } catch (failure: Exception) {
