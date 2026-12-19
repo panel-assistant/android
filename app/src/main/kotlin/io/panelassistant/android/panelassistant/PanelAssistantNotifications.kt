@@ -1,5 +1,6 @@
 package io.panelassistant.android.panelassistant
 
+import io.panelassistant.android.Config
 import io.panelassistant.android.HaAuthOwner
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -115,8 +116,7 @@ internal class PanelAssistantNotifications(
     private val audioSink: PanelNotificationAudioSink? = null,
     private val sessionCurrent: () -> Boolean = { true },
     private val retireAudio: (Any) -> Unit = {},
-    /** Panel notifications, read at each arrival. */
-    private val enabled: () -> Boolean = { true },
+    private val notificationConfig: Config? = null,
     private val log: (String) -> Unit = {},
     private val monotonicMillis: () -> Long,
 ) {
@@ -130,6 +130,11 @@ internal class PanelAssistantNotifications(
     private val answers = LinkedHashMap<String, Answer?>()
     private val outbox = ArrayDeque<Answer>()
     private val callbacks = ArrayDeque<PanelNotificationCallback>()
+    // Renderer reconnects may retry an arrival. Switching off permanently retires that set of arrivals.
+    @Volatile private var generation = Any()
+    private val setting = notificationConfig?.observeNotificationsOff { generation = Any() }
+    private fun enabled() = notificationConfig?.notificationsEnabled != false
+
     @Volatile private var closed = false
     @Volatile private var latestAudio: AudioReceipt? = null
     private val unbind = sink.bindCallbacks(credential) { callback ->
@@ -144,6 +149,9 @@ internal class PanelAssistantNotifications(
 
     fun onNotification(event: PanelAssistantSessionEvent.Notification) {
         val received = monotonicMillis()
+        val arrival = generation
+        val enabledAtReceipt = enabled()
+        fun allowed() = enabledAtReceipt && arrival === generation
         val notification: PanelNotification?
         val audio: AudioReceipt?
         val deadline = event.deadlineMs
@@ -161,7 +169,7 @@ internal class PanelAssistantNotifications(
             }
             answers[event.commandId] = null
             notification = PanelNotification.parse(event.notification, event.commandId)
-            audio = if (notification != null && deadline != null && enabled() && !event.relayed && session.notificationAudio &&
+            audio = if (notification != null && deadline != null && allowed() && !event.relayed && session.notificationAudio &&
                 audioSink != null && monotonicMillis() - received < deadline
             ) {
                 parseAudio(event.audio, notification.message != null, audioOrigin)
@@ -169,8 +177,8 @@ internal class PanelAssistantNotifications(
             if (audio != null) latestAudio = audio
         }
         val fresh = { deadline != null && monotonicMillis() - received < deadline }
-        val admit = { !closed && fresh() }
-        val audioEligible = { !closed && latestAudio === audio && job.isActive && sessionCurrent() }
+        val admit = { !closed && allowed() && fresh() }
+        val audioEligible = { !closed && allowed() && latestAudio === audio && job.isActive && sessionCurrent() }
         // Enter the shared announcement lane at receipt, before asynchronous renderer work.
         val audioSubmission = if (notification != null && audio != null && audioEligible() && fresh()) {
             try {
@@ -185,7 +193,7 @@ internal class PanelAssistantNotifications(
         scope.launch {
             val code = when {
                 notification == null || deadline == null || event.relayed -> "invalid_value"
-                !enabled() -> "hardware_unavailable"
+                !allowed() -> "hardware_unavailable"
                 !admit() -> if (speechQueued) null else "expired"
                 notification.message == null && event.audio != null -> when {
                     audio == null -> "invalid_value"
@@ -249,6 +257,7 @@ internal class PanelAssistantNotifications(
         try {
             retireAudio(this)
         } finally {
+            setting?.close()
             unbind()
             job.cancel()
         }

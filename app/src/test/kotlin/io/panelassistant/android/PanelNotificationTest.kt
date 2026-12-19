@@ -1,5 +1,8 @@
 package io.panelassistant.android
 
+import io.panelassistant.android.config.SettingsRegistry
+import io.panelassistant.android.http.JdbcStatePersistence
+import io.panelassistant.android.persistence.SqliteStatePreferences
 import io.panelassistant.android.panelassistant.PanelAssistantNotifications
 import io.panelassistant.android.panelassistant.PanelAssistantSession
 import io.panelassistant.android.panelassistant.PanelAssistantSessionEvent
@@ -8,6 +11,7 @@ import io.panelassistant.android.panelassistant.PanelNotification
 import io.panelassistant.android.panelassistant.PanelNotificationAudioSink
 import io.panelassistant.android.panelassistant.PanelNotificationCallback
 import io.panelassistant.android.panelassistant.PanelNotificationSink
+import java.util.concurrent.Executors
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runCurrent
@@ -256,6 +260,48 @@ class PanelNotificationTest {
             assertEquals(listOf(tap), taps)
         } finally {
             unbind(); PanelNotificationRuntime.detach(attached)
+        }
+    }
+
+    @Test fun `switching off retires pending cards even if enabled again before the retry`() = runTest {
+        val file = kotlin.io.path.createTempFile().toFile()
+        val writer = Executors.newSingleThreadExecutor()
+        val config = Config(SqliteStatePreferences(JdbcStatePersistence(file), writer))
+        val setting = SettingsRegistry.spec(SettingsRegistry.PANEL_NOTIFICATIONS_KEY)!!
+        val processor = PanelAssistantNotifications(
+            backgroundScope, PanelNotificationRuntime, session, owner, notificationConfig = config,
+        ) { testScheduler.currentTime }
+        val shown = mutableListOf<String>()
+        var connected = false
+        var attempts = 0
+        val attached = PanelNotificationRuntime.attach(owner) { notification, admit ->
+            attempts++
+            if (!connected || !admit()) "hardware_unavailable" else { shown += notification.id; null }
+        }
+        try {
+            assertTrue(config.commitRaw(setting, "true"))
+            processor.onNotification(event("waiting"))
+            runCurrent()
+            assertEquals(1, attempts)
+            assertNull(processor.next(1))
+            processor.onNotification(event("queued"))
+            assertTrue(config.commitRaw(setting, "false"))
+            processor.onNotification(event("disabled"))
+            assertTrue(config.commitRaw(setting, "true"))
+            connected = true
+            processor.onNotification(event("fresh"))
+            testScheduler.advanceTimeBy(600)
+            runCurrent()
+            assertEquals(listOf("fresh"), shown)
+            assertEquals(2, attempts)
+            val outcomes = (1L..4L).map { JSONObject(processor.next(it)!!).getString("outcome") }
+            assertEquals(3, outcomes.count { it == "refused" })
+            assertEquals(1, outcomes.count { it == "applied" })
+        } finally {
+            processor.close()
+            PanelNotificationRuntime.detach(attached)
+            writer.shutdownNow()
+            file.delete()
         }
     }
 

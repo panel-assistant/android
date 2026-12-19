@@ -1,10 +1,8 @@
 package io.panelassistant.android
 
-import android.content.SharedPreferences
 import android.os.Handler
 import android.util.Log
 import androidx.webkit.WebViewFeature
-import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.dashboard.EntityFilterProtocol
 import io.panelassistant.android.dashboard.EntityFilterTelemetry
 import io.panelassistant.android.dashboard.EntityLearningProtocol
@@ -125,20 +123,16 @@ internal class DashboardFrontendBridge(
         private set
     private var notificationAttachment: PanelNotificationRuntime.Attachment? = null
     val notificationAdmission = PanelNotificationAdmission()
-    private var notificationSetting: SharedPreferences.OnSharedPreferenceChangeListener? = null
+    private var notificationSetting: AutoCloseable? = null
     private var v2BridgeDocument: V2BridgeDocument? = null
         set(document) {
-            notificationSetting?.let { field?.config?.unregisterChangeListener(it) }
+            notificationSetting?.close()
             field = document
             // Observe the document even while HA is disconnected: held cards survive a new snapshot.
-            notificationSetting = document?.let {
-                SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-                    if (key == SettingsRegistry.PANEL_NOTIFICATIONS_KEY && !document.config.notificationsEnabled) {
-                        scope.launch {
-                            if (current(document.generation, document.session)) clearNotificationCards()
-                        }
-                    }
-                }.also(document.config::registerChangeListener)
+            notificationSetting = document?.config?.observeNotificationsOff {
+                scope.launch {
+                    if (current(document.generation, document.session)) clearNotificationCards()
+                }
             }
         }
     private var v2ListenerView: DashboardSurface? = null
@@ -698,7 +692,7 @@ internal class DashboardFrontendBridge(
 
     private fun clearNotificationCards() {
         notificationAdmission.revokeAll()
-        host.currentWeb()?.evaluateJavascript("window.__panelNotifications && window.__panelNotifications.clear()", null)
+        host.currentWeb()?.evaluate("window.__panelNotifications && window.__panelNotifications.clear()", null)
     }
 
     private fun retireNotifications() {

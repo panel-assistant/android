@@ -154,7 +154,7 @@ abstract class PanelAssistantTransportOwnerFixtures {
         logs: PanelAssistantLogs? = null,
         notifications: PanelNotificationSink? = null,
         notificationAudio: PanelNotificationAudioSink? = null,
-        notificationsEnabled: () -> Boolean = { true },
+        notificationConfig: Config? = null,
         retireNotificationAudio: (Any) -> Unit = {},
         filterReporter: PanelAssistantFilterReporter? = null,
         onEntryRemoved: (HaApiSession, String?) -> Unit = { _, _ -> },
@@ -198,7 +198,7 @@ abstract class PanelAssistantTransportOwnerFixtures {
             logs = logs,
             notifications = notifications,
             notificationAudio = notificationAudio,
-            notificationsEnabled = notificationsEnabled,
+            notificationConfig = notificationConfig,
             retireNotificationAudio = retireNotificationAudio,
             filterReporter = filterReporter,
         )

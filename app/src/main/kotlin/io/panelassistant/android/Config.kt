@@ -1118,6 +1118,14 @@ class Config private constructor(
 
     /** Owner opt-in for dashboard notification alerts and the native audio offer. */
     val notificationsEnabled: Boolean get() = boolPref(SettingsRegistry.PANEL_NOTIFICATIONS_KEY)
+
+    internal fun observeNotificationsOff(onOff: () -> Unit): AutoCloseable {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == SettingsRegistry.PANEL_NOTIFICATIONS_KEY && !notificationsEnabled) onOff()
+        }
+        registerChangeListener(listener)
+        return AutoCloseable { unregisterChangeListener(listener) }
+    }
     /** Visibility of the panel's dashboard network warning; diagnostic checks stay independent. */
     val dashboardNetworkWarning: Boolean get() = boolPref("dashboard_network_warning")
 

@@ -302,7 +302,7 @@ class PanelAssistantTransportOwnerTest : PanelAssistantTransportOwnerFixtures() 
             socket,
             notifications = PanelNotificationSink { notification, _, _ -> shown += notification.id; null },
             notificationAudio = PanelNotificationAudioSink { _, _, _, _, _ -> 1L },
-            notificationsEnabled = { config.notificationsEnabled },
+            notificationConfig = config,
             log = { logged += it },
         )
         fun refreshDemand() = harness.owner.replaceDemand(config.panelAssistantTransportDemand(IDENTITY))

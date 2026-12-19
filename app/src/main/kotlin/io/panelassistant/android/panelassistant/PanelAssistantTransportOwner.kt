@@ -2,6 +2,7 @@ package io.panelassistant.android.panelassistant
 
 import android.util.Log
 import io.panelassistant.android.BuildConfig
+import io.panelassistant.android.Config
 import io.panelassistant.android.HaAuthOwner
 import io.panelassistant.android.HaConnectionRoute
 import io.panelassistant.android.HaConnectionRoutes
@@ -251,8 +252,8 @@ internal class PanelAssistantTransportOwner(
     private val blobs: PanelAssistantBlobs = PanelAssistantBlobs(auth),
     private val notifications: PanelNotificationSink? = null,
     private val notificationAudio: PanelNotificationAudioSink? = null,
-    /** Panel notifications, read at each arrival: changing it never reopens the session. */
-    private val notificationsEnabled: () -> Boolean = { true },
+    /** The live notification session observes changes without reopening the transport. */
+    private val notificationConfig: Config? = null,
     private val retireNotificationAudio: (Any) -> Unit = {},
     /** Where the applied shared-settings revision is kept; null serves no `shared_settings.apply` and makes no offer. */
     private val sharedSettings: PanelAssistantSharedSettingsStore? = null,
@@ -941,7 +942,7 @@ internal class PanelAssistantTransportOwner(
                 sessionCurrent = { generation.get() == run },
                 retireAudio = retireNotificationAudio,
                 monotonicMillis = monotonicMillis,
-                enabled = notificationsEnabled,
+                notificationConfig = notificationConfig,
                 log = log,
             )
         }

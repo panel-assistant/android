@@ -488,7 +488,7 @@ internal class ServiceHaLinks(
                     submitNotificationAudio(owner, url, critical, fresh) { config.notificationsEnabled && eligible() }
                 } else null
             },
-            notificationsEnabled = { config.notificationsEnabled },
+            notificationConfig = config,
             retireNotificationAudio = cancelNotificationAudio,
             sharedSettings = io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsStore.of(config),
             onTransportFailure = { route -> HaConnectionRoutes.failed(config, route) },
