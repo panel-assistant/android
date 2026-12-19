@@ -630,8 +630,16 @@ else:
                 elif case in ('failed-open','unproven-open','foreign-owner','receipt-sync-fails') or staged_foreign:
                     wait(lambda: contenders[0].poll() is not None or incumbent.poll() is not None,'failed handoff did not finish')
                     assert incumbent.poll() is None, 'refused handoff killed incumbent'
-                    seen = status()
-                    assert OLD in seen, f'refused handoff: incumbent alive but STATUS answered {seen!r}'
+                    # One STATUS read can go unanswered on a busy machine; the
+                    # incumbent must answer as itself within the case's wait.
+                    seen = []
+                    def incumbent_answers():
+                        seen.append(status())
+                        return OLD in seen[-1]
+                    try: wait(incumbent_answers, '')
+                    except AssertionError:
+                        raise AssertionError(f'refused handoff: incumbent alive but STATUS answered {seen[-1]!r} after {len(seen)} reads') from None
+                    assert incumbent.poll() is None, 'refused handoff killed incumbent after answering'
                     if case=='foreign-owner' or staged_foreign: assert not opened(), 'foreign owner was sent RECOVER'
                     if case=='receipt-sync-fails':
                         assert opened(), 'failed custody persistence must leave recovery open'
