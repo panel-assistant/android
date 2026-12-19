@@ -116,7 +116,7 @@ internal class DashboardRendererRig(
     val statusScreens: DashboardStatusScreens get() = get("statusScreens") as DashboardStatusScreens
 
     /** Make [view] the activity's WebView, its listeners already installed (as after its first load). */
-    fun show(view: RecordingWebView, committed: String? = view.url) {
+    fun show(view: DashboardSurface, committed: String? = view.getUrl()) {
         set("web", view)
         DashboardFrontendBridge::class.java.getDeclaredField("v2ListenerView").apply { isAccessible = true }.set(bridge, view)
         committed?.let { (get("shownPage") as ShownPageTracker).onCommitVisible(it) }

@@ -108,15 +108,8 @@ class DashboardActivity private constructor(
     private lateinit var activityConfig: Config
     private var web: DashboardSurface? = null
 
-    /**
-     * The current surface as the system WebView, for the collaborators that still take one. Every surface is a
-     * WebView until a bundled engine's surface lands, and this accessor goes when the last of them takes a
-     * [DashboardSurface] instead.
-     */
-    private val systemWeb: WebView? get() = web?.asWebView
-
-    /** See [systemWeb]: the one place a surface is taken as the system WebView. */
-    private val DashboardSurface.asWebView: WebView get() = this as WebView
+    /** The surface as the system WebView, for WebView-only settings; null when a bundled engine draws it. */
+    private val DashboardSurface.asWebView: WebView? get() = this as? WebView
     private var swipe: SwipeRefreshLayout? = null
     private var root: FrameLayout? = null                       // holds the swipe layout + fullscreen video
     private var lifecycleBar: HaLifecycleBar? = null            // native HA outage bar, lives inside `root`
@@ -981,7 +974,7 @@ class DashboardActivity private constructor(
         // load — that store is what actually re-renders HA (see selectedThemeJs; force-dark alone is a
         // no-op on HA). The write must precede loadUrl: localStorage is synchronous and origin-scoped,
         // so the reloaded frontend boots straight into the new scheme.
-        applyDashboardForceDark(w.asWebView, DashboardTheme.forcedDark(config.dashboardThemeEffective))
+        w.asWebView?.let { applyDashboardForceDark(it, DashboardTheme.forcedDark(config.dashboardThemeEffective)) }
         val targetPath = nav ?: resolvedHomeDashboard(config)
             ?: return readmitForHomeDashboard(if (reload) "reload" else "relaunch")
         val url = ExternalAuthProtocol.dashboardUrl(config.haEffectiveUrl, targetPath)
@@ -1801,7 +1794,7 @@ class DashboardActivity private constructor(
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
         if (maintenanceFence.stop(this)) return
-        if (android.os.Build.VERSION.SDK_INT in 29..32) web?.let { applyDashboardForceDark(it.asWebView) }
+        if (android.os.Build.VERSION.SDK_INT in 29..32) web?.asWebView?.let { applyDashboardForceDark(it) }
         if (!::activityConfig.isInitialized) return
         statusScreens.onConfigurationChanged()
     }

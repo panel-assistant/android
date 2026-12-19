@@ -24,11 +24,16 @@ internal class DashboardButtonHomeReturnTest {
 
     /** [liveBus]: give the bridge a live bus session, so a navigation sent to the frontend is seen. The rig cannot run
      *  a full load on a live session (the new document's bus rotation needs resources), so only the bus case has one. */
-    private fun press(connected: Boolean, liveBus: Boolean = false, requests: () -> Unit): Outcome = DashboardRendererRig().use { rig ->
+    private fun press(
+        connected: Boolean,
+        liveBus: Boolean = false,
+        surface: (RecordingWebView) -> DashboardSurface = { it },
+        requests: () -> Unit,
+    ): Outcome = DashboardRendererRig().use { rig ->
         val page = RecordingWebView("${DashboardRendererRig.HA}/lovelace/other", answerScripts = true)
         // A bridge with a live bus session, so a navigation that reaches the frontend is seen as a script sent to it.
         val scripts = mutableListOf<String>()
-        val busView = object : android.webkit.WebView(android.content.ContextWrapper(null)) {
+        val busView = object : SystemDashboardSurface(android.content.ContextWrapper(null)) {
             override fun evaluateJavascript(script: String, resultCallback: android.webkit.ValueCallback<String>?) {
                 scripts += script
             }
@@ -50,7 +55,7 @@ internal class DashboardButtonHomeReturnTest {
         field("session").set(bridge, bus.beginDocument(rendererGeneration = 1L, kioskEnabled = false))
         if (liveBus) rig.set("bridge", bridge)
         rig.set("idleReturnLatch", DashboardIdleReturnPolicy.ReturnLatch())
-        rig.show(page)
+        rig.show(surface(page))
         rig.admitted(HOME)
         rig.phase = if (connected) RendererPhase.CONNECTED else RendererPhase.RECONNECTING
         requests()
@@ -91,6 +96,15 @@ internal class DashboardButtonHomeReturnTest {
         val out = press(connected = true) { BuiltinDashboard.requestExplicitReload("") }
         assertEquals(listOf(HOME), out.loads)
         assertTrue("a reload announces itself", out.notices > 0)
+    }
+
+    /** A bundled engine's surface is no WebView: the reload must not treat it as one. */
+    private class BundledEngineSurface(page: RecordingWebView) : DashboardSurface by page
+
+    @Test(timeout = 120_000)
+    fun aReloadLoadsHomeOnASurfaceThatIsNotAWebView() {
+        val out = press(connected = false, surface = ::BundledEngineSurface) { dashboardButton() }
+        assertEquals(listOf(HOME), out.loads)
     }
 
     private companion object {
