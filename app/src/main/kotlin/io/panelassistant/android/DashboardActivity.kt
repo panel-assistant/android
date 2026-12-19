@@ -927,9 +927,9 @@ class DashboardActivity private constructor(
         val reloadReason = BuiltinDashboard.consumeReloadReason()
         val w = web
         val healthy = w != null && phase == RendererPhase.CONNECTED
-        // The Dashboard button on a connected page: back to its home dashboard over the bus instead of a reload.
-        val busHome = if (reloadTake == true && nav == null && healthy) resolvedHomeDashboard(config) else null
-        val reload = reloadTake != null && busHome == null
+        // A press clears earlier navigation, so a queued path is newer and takes precedence over home.
+        val busTarget = if (reloadTake == true && healthy) nav ?: resolvedHomeDashboard(config) else null
+        val reload = reloadTake != null && busTarget == null
         if (reload) statusScreens.announceDeliberateRestart(reloadReason)
         if (healthy && !reload) bridge.updateKioskPreference(config.dashboardNativeKiosk)
         if (nav == null && !reload && w == null && rendererCreateHomePath != null) {
@@ -938,9 +938,9 @@ class DashboardActivity private constructor(
             buildCompatibleAndLoad(config, rendererCreateHomePath!!)
             return
         }
-        if (busHome != null) {
-            Log.i(TAG, "dashboard button -> /$busHome (bus)")
-            sendBusNavigate(busHome, replace = false)
+        if (busTarget != null) {
+            Log.i(TAG, "dashboard button -> /$busTarget (bus)")
+            sendBusNavigate(busTarget, replace = false)
             return
         }
         if (nav == null && !reload && healthy) return   // foreground-only: page is fine, nothing to do

@@ -20,7 +20,7 @@ internal class DashboardButtonHomeReturnTest {
         BuiltinDashboard.navPath = null
     }
 
-    private class Outcome(val loads: List<String>, val busSends: List<String>, val notices: Int)
+    private class Outcome(val loads: List<String>, val busSends: List<String>, val notices: List<String>)
 
     /** [liveBus]: give the bridge a live bus session, so a navigation sent to the frontend is seen. The rig cannot run
      *  a full load on a live session (the new document's bus rotation needs resources), so only the bus case has one. */
@@ -63,26 +63,49 @@ internal class DashboardButtonHomeReturnTest {
         Outcome(
             loads = page.calls.filter { it.startsWith("loadUrl ") }
                 .map { it.removePrefix("loadUrl ${DashboardRendererRig.HA}/").substringBefore('?') },
-            busSends = scripts.filter { "navigate" in it && HOME in it },
-            notices = rig.reloadNotices.size,
+            busSends = scripts.filter { "navigate" in it },
+            notices = rig.reloadNotices.toList(),
         )
     }
 
     private fun dashboardButton() = BuiltinDashboard.requestExplicitReload("", homeOverBus = true)
 
     @Test(timeout = 120_000)
+    fun aNewerDestinationWinsOverTheButtonOnAConnectedPage() {
+        val destination = "lovelace/kitchen"
+        val out = press(connected = true, liveBus = true) {
+            dashboardButton()
+            BuiltinDashboard.navPath = destination
+        }
+        assertEquals("no page load", emptyList<String>(), out.loads)
+        assertTrue(destination in out.busSends.single())
+        assertTrue(out.notices.isEmpty())
+    }
+
+    @Test(timeout = 120_000)
+    fun aPressKeepsThePendingLearningReloadReason() {
+        val out = press(connected = true) {
+            BuiltinDashboard.requestExplicitReload(BuiltinDashboard.LEARNING_RELOAD_REASON)
+            dashboardButton()
+        }
+        assertEquals(listOf(HOME), out.loads)
+        assertEquals(listOf(BuiltinDashboard.LEARNING_RELOAD_REASON), out.notices)
+    }
+
+    @Test(timeout = 120_000)
     fun aConnectedPageGoesHomeOverTheBusWithoutALoad() {
         val out = press(connected = true, liveBus = true) { dashboardButton() }
         assertEquals("no page load", emptyList<String>(), out.loads)
-        assertEquals("one navigation to home sent to the frontend", 1, out.busSends.size)
-        assertEquals("no restart notice", 0, out.notices)
+        assertEquals("one navigation sent to the frontend", 1, out.busSends.size)
+        assertTrue(HOME in out.busSends.single())
+        assertEquals("no restart notice", 0, out.notices.size)
     }
 
     @Test(timeout = 120_000)
     fun aPageThatIsNotConnectedIsReloadedHome() {
         val out = press(connected = false) { dashboardButton() }
         assertEquals(listOf(HOME), out.loads)
-        assertTrue("a reload announces itself", out.notices > 0)
+        assertTrue("a reload announces itself", out.notices.isNotEmpty())
     }
 
     @Test(timeout = 120_000)
@@ -95,7 +118,7 @@ internal class DashboardButtonHomeReturnTest {
     fun controlAReloadStillLoadsTheHomePage() {
         val out = press(connected = true) { BuiltinDashboard.requestExplicitReload("") }
         assertEquals(listOf(HOME), out.loads)
-        assertTrue("a reload announces itself", out.notices > 0)
+        assertTrue("a reload announces itself", out.notices.isNotEmpty())
     }
 
     /** A bundled engine's surface is no WebView: the reload must not treat it as one. */

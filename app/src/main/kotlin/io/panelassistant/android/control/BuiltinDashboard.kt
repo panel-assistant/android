@@ -264,14 +264,14 @@ object BuiltinDashboard {
      *  renderer earns a reputation for unreliability one report at a time). */
     @Synchronized
     fun requestExplicitReload(reason: String = "", homeOverBus: Boolean = false) {
-        // A press never softens a full reload already pending.
+        // A press never softens a pending full reload or replaces its explanation.
         reloadMayGoHome = homeOverBus && (!reloadRequested || reloadMayGoHome)
         rendererLatchedUntil = 0L
         rebuilds = 0
         rebuildWindowStart = 0L
         reloadRequested = true
         reloadRequests += 1
-        reloadReason = reason
+        if (!homeOverBus || reloadMayGoHome) reloadReason = reason
     }
 
     /** How many reload requests have been accepted so far; a caller choosing a page reads it first. */
