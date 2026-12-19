@@ -7,6 +7,11 @@ import android.webkit.WebView
 import io.panelassistant.android.DashboardRendererRig.Companion.HA
 import io.panelassistant.android.assist.DashboardAssist
 import io.panelassistant.android.assist.VoiceTestTrigger
+import io.panelassistant.android.config.SettingsRegistry
+import io.panelassistant.android.http.JdbcStatePersistence
+import io.panelassistant.android.persistence.SqliteStatePreferences
+import java.util.concurrent.Executors
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -124,11 +129,14 @@ class DashboardNativeAssistTest {
         override fun evaluateJavascript(script: String, resultCallback: ValueCallback<String>?) { scripts += script }
     }
 
-    private inner class Bridge(val takesAssist: Boolean) {
+    private inner class Bridge(
+        val takesAssist: Boolean,
+        config: Config = Config(fakePreferences(DashboardRendererRig.SIGNED_IN).instance),
+    ) {
         val page = ScriptRecordingWebView()
         val pressed = mutableListOf<ExternalBusProtocol.Incoming.AssistShow>()
         val bridge = DashboardFrontendBridge(
-            DashboardRendererRig.allocate(Handler::class.java), CoroutineScope(Job()),
+            DashboardRendererRig.allocate(Handler::class.java), CoroutineScope(Job() + Dispatchers.Unconfined),
             object : DashboardFrontendBridge.Host {
                 override fun rendererCurrent(generation: Long) = generation == 1L
                 override fun routeCurrent() = true
@@ -146,13 +154,34 @@ class DashboardNativeAssistTest {
             },
         )
         val session: ExternalBusController.Session = run {
-            bridge.openDocumentForCreate(Config(fakePreferences(DashboardRendererRig.SIGNED_IN).instance), 1L)
+            bridge.openDocumentForCreate(config, 1L)
             bridge.session!!
         }
 
         fun deliver(raw: String, generation: Long = 1L, to: ExternalBusController.Session = session) {
             DashboardFrontendBridge::class.java.declaredMethods.single { it.name == "handleExternalBus" }
                 .apply { isAccessible = true }.invoke(bridge, ExternalBusProtocol.parse(raw), generation, to)
+        }
+    }
+
+    @Test fun turningNotificationsOffClearsTheCurrentPageWithoutReplacingItsSession() {
+        val file = kotlin.io.path.createTempFile().toFile()
+        val writer = Executors.newSingleThreadExecutor()
+        try {
+            val config = Config(SqliteStatePreferences(JdbcStatePersistence(file), writer))
+            val setting = SettingsRegistry.spec("notifications_enabled")!!
+            assertTrue(config.commitRaw(setting, "true"))
+            val b = Bridge(false, config)
+            assertTrue(config.commitRaw(setting, "false"))
+            assertTrue(config.commitRaw(setting, "true"))
+            assertEquals(listOf("window.__panelNotifications && window.__panelNotifications.clear()"), b.page.scripts)
+            assertTrue(b.bridge.current(1L, b.session))
+            b.bridge.teardown()
+            assertTrue(config.commitRaw(setting, "false"))
+            assertEquals(1, b.page.scripts.size)
+        } finally {
+            writer.shutdownNow()
+            file.delete()
         }
     }
 

@@ -1,11 +1,13 @@
 package io.panelassistant.android
 
+import android.content.SharedPreferences
 import android.os.Handler
 import android.util.Log
 import android.webkit.WebView
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import androidx.webkit.ScriptHandler
+import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.dashboard.EntityFilterProtocol
 import io.panelassistant.android.dashboard.EntityFilterTelemetry
 import io.panelassistant.android.dashboard.EntityLearningProtocol
@@ -126,7 +128,22 @@ internal class DashboardFrontendBridge(
         private set
     private var notificationAttachment: PanelNotificationRuntime.Attachment? = null
     val notificationAdmission = PanelNotificationAdmission()
+    private var notificationSetting: SharedPreferences.OnSharedPreferenceChangeListener? = null
     private var v2BridgeDocument: V2BridgeDocument? = null
+        set(document) {
+            notificationSetting?.let { field?.config?.unregisterChangeListener(it) }
+            field = document
+            // Observe the document even while HA is disconnected: held cards survive a new snapshot.
+            notificationSetting = document?.let {
+                SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+                    if (key == SettingsRegistry.PANEL_NOTIFICATIONS_KEY && !document.config.notificationsEnabled) {
+                        scope.launch {
+                            if (current(document.generation, document.session)) clearNotificationCards()
+                        }
+                    }
+                }.also(document.config::registerChangeListener)
+            }
+        }
     private var v2ListenerView: WebView? = null
     private var viewListeners: ViewListenerRegistration? = null
     private var observerDocument: ObserverBridgeDocument? = null
@@ -620,6 +637,8 @@ internal class DashboardFrontendBridge(
             is HaPaneldV2Protocol.Incoming.NotificationRendererReady -> {
                 retireNotifications()
                 if (incoming.ready) {
+                    // A newly mounted page may have restored cards while this document was loading.
+                    if (!config.notificationsEnabled) clearNotificationCards()
                     val credential = config.haAuthSnapshot().stableOwner()
                     notificationAttachment = PanelNotificationRuntime.attach(credential) { notification, admit ->
                         deliverNotification(notification, config, generation, session, admit)
@@ -676,6 +695,11 @@ internal class DashboardFrontendBridge(
                 Log.w(TAG, "ignored malformed haPaneldV2 envelope (${incoming.reason})")
             is HaPaneldV2Protocol.Incoming.Unknown -> Unit
         }
+    }
+
+    private fun clearNotificationCards() {
+        notificationAdmission.revokeAll()
+        host.currentWeb()?.evaluateJavascript("window.__panelNotifications && window.__panelNotifications.clear()", null)
     }
 
     private fun retireNotifications() {

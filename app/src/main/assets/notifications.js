@@ -21,7 +21,7 @@
   var held = new Map(), MAX_HELD = 8;
   // Held cards outlive the document: a theme change or reload rebuilds the dashboard, and a card nobody has closed
   // must still be there. Kept in this origin's storage, which a rebuilt WebView shares.
-  var STORE = '__panelNotificationsHeld', unmounting = false;
+  var STORE = '__panelNotificationsHeld';
   function stored() {
     try { var list = JSON.parse(window.localStorage.getItem(STORE) || '[]'); return Array.isArray(list) ? list : []; } catch (e) { return []; }
   }
@@ -86,16 +86,17 @@
   }
   // Ends what is shown; a held card still pending takes its place.
   function collapse() { hide(); showHeld(); }
-  function release(id) {
+  function release(id, preserveStored) {
     var hold = held.get(id);
     if (!hold) return;
     held.delete(id);
-    if (!unmounting) forget(id);
+    if (!preserveStored) forget(id);
     if (hold.timer !== null) window.clearTimeout(hold.timer);
     if (hold.settle !== null) window.clearTimeout(hold.settle);
     if (presentation && presentation.hold === hold) collapse();
   }
-  function releaseAll() { Array.from(held.keys()).forEach(release); }
+  function releaseAll() { held.forEach(function (_, id) { release(id, true); }); }
+  function clear() { clearTransient(); releaseAll(); keep([]); }
   function clearTransient() {
     hide();
     pending.forEach(function (intent) { intent.resolve(false); }); pending.clear();
@@ -525,7 +526,7 @@
   }
   function disconnected() { report(false); clearTransient(); records = Object.create(null); snapshotReceived = false; }
   function unmount() {
-    generation++; report(false); clearTransient(); unmounting = true; releaseAll(); unmounting = false;
+    generation++; report(false); clearTransient(); releaseAll();
     if (actionObserver) actionObserver.disconnect();
     actionObserver = null;
     if (rootObserver) rootObserver.disconnect();
@@ -620,7 +621,7 @@
     document.removeEventListener('DOMContentLoaded', start);
     window.removeEventListener('resize', reportActions);
   }
-  window.__panelNotifications = {show: show, teardown: teardown};
+  window.__panelNotifications = {show: show, clear: clear, teardown: teardown};
   function start() {
     if (stopped) return;
     window.addEventListener('resize', relayout);

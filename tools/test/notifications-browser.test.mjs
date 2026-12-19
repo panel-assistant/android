@@ -63,6 +63,34 @@ async function synthetic(browser, context = null) {
   return page;
 }
 for (const engine of Object.keys(engines)) {
+  test(`${engine}: clearing panel cards cancels waiting arrivals and keeps HA delivery live`, async (t) => {
+    const browser = await launch(engine); t.after(() => browser.close());
+    const page = await synthetic(browser, await browser.newContext());
+    await page.addScriptTag({ content: asset });
+    await ready(page);
+    const records = { ...record('front', 'Front'), ...record('behind'), ...record('fresh', 'Fresh') };
+    await queue(page, 'added', records);
+    await show(page, 'front', 'critical');
+    assert.equal(await show(page, 'behind'), true);
+    await page.locator('#notification-arrival').waitFor();
+    assert.equal(await page.locator('#notification-message').textContent(), 'Front');
+    await page.evaluate(() => {
+      window.waiting = window.__panelNotifications.show({ id: 'late' });
+      window.__panelNotifications.clear?.();
+    });
+    await hidden(page);
+    await queue(page, 'added', record('late'));
+    assert.equal(await page.evaluate(() => window.waiting), false);
+    assert.deepEqual(await page.evaluate(() => [window.serviceCalls, window.subscriptionRemovals]), [[], 0]);
+    assert.equal(await show(page, 'fresh'), true);
+    assert.equal(await page.locator('#notification-message').textContent(), 'Fresh');
+    await page.locator('#notification-close').click();
+    await hidden(page);
+    await page.addScriptTag({ content: asset });
+    await settle(page);
+    await hidden(page);
+  });
+
   test(`${engine}: a held card survives a rebuilt dashboard until it is closed, removed or times out`, async (t) => {
     const browser = await launch(engine); t.after(() => browser.close());
     const context = await browser.newContext();
