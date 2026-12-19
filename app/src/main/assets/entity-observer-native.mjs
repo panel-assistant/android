@@ -49,6 +49,14 @@ export function createEntityObserverNativePort({document, post, timeoutMs = 1900
       printable(params.handle, 256) && (!Object.hasOwn(params, 'error') || scalar(params.error, 256));
     return false;
   }
+  function timeout(id) {
+    const entry = pending.get(id);
+    if (!entry) return;
+    if (entry.method !== 'begin') return close('timeout');
+    pending.delete(id);
+    clearTimeout(entry.timer);
+    entry.reject(error('timeout'));
+  }
   function call(method, params) {
     if (closed) return Promise.reject(error('closed'));
     if (pending.size >= 8) return Promise.reject(error('busy'));
@@ -62,8 +70,8 @@ export function createEntityObserverNativePort({document, post, timeoutMs = 1900
     } catch { return Promise.reject(error('invalid_request')); }
     sequence = id;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => close('timeout'), timeoutMs);
-      pending.set(id, {resolve, reject, timer});
+      const timer = setTimeout(() => timeout(id), timeoutMs);
+      pending.set(id, {method, resolve, reject, timer});
       try { Promise.resolve(post(raw)).catch(() => { if (pending.has(id)) close('failed'); }); }
       catch { close('failed'); }
     });
@@ -78,7 +86,11 @@ export function createEntityObserverNativePort({document, post, timeoutMs = 1900
       (reply.result === null || typeof reply.result === 'object' && !Array.isArray(reply.result));
     const refusal = exact(reply, ['v', 'document', 'id', 'error']) && errors.has(reply.error);
     if (reply.v !== 1 || !result && !refusal) { close('invalid_request'); return true; }
-    if (refusal) { close(reply.error); return true; }
+    if (refusal) {
+      if (reply.error === 'timeout') timeout(reply.id);
+      else close(reply.error);
+      return true;
+    }
     pending.delete(reply.id); clearTimeout(entry.timer); entry.resolve(reply.result);
     return true;
   }

@@ -22,6 +22,7 @@ import io.panelassistant.android.http.JdbcStatePersistence
 import io.panelassistant.android.panelassistant.PanelAssistantEntityFilterRuntime
 import io.panelassistant.android.panelassistant.PanelAssistantManagement
 import io.panelassistant.android.persistence.SqliteStatePreferences
+import io.panelassistant.android.testsupport.Node
 import io.panelassistant.android.servedEntityFilterState
 import io.panelassistant.android.panelassistant.PanelAssistantFilterLoadOwner
 import io.panelassistant.android.panelassistant.PanelAssistantFilterObserverFactory
@@ -419,6 +420,32 @@ class EntityObserverDocumentBridgeTest {
             assertFalse(rig.loads.snapshot().ready)
             assertTrue(rig.socket.dataReports().isEmpty())
             assertEquals(PanelAssistantTransportPhase.CONNECTED, rig.owner.status.phase)
+        } finally { bridge.close(); rig.owner.close(); runCurrent() }
+    }
+
+    @Test fun nativeBeginTimeoutLetsThePageBeginAgainOnTheSameDocument() = runTest {
+        Node.assumeAvailable()
+        val rig = rig(answerContexts = false)
+        val bridge = EntityObserverDocumentBridge.create(rig.owner) { APPLIED }!!
+        try {
+            val first = request(bridge, 1, "begin", beginParams("pending", "old"))
+            val timeout = bridge.receive(first)!!
+            assertEquals("timeout", JSONObject(timeout).getString("error"))
+            val (code, output) = Node.run("--input-type=module", "-e", """
+                import assert from 'node:assert/strict';
+                import {createEntityObserverNativePort} from './src/main/assets/entity-observer-native.mjs';
+                const {document, params} = JSON.parse(process.argv[1]);
+                const sent = [];
+                const port = createEntityObserverNativePort({document, post: raw => sent.push(JSON.parse(raw))});
+                const first = port.native.begin(params);
+                port.receive(process.argv[2]);
+                await assert.rejects(first, /entity_observer_timeout/);
+                const retry = port.native.begin({...params, request: 'retry'});
+                assert.deepEqual(sent.map(r => r.method), ['begin', 'begin']);
+                port.close();
+                await assert.rejects(retry, /entity_observer_closed/);
+            """.trimIndent(), first, timeout)
+            assertEquals(output, 0, code)
         } finally { bridge.close(); rig.owner.close(); runCurrent() }
     }
 

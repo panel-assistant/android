@@ -75,6 +75,25 @@ test('close rejects pending calls and posts exactly one disposal for its origina
   assert.equal(f.sent.length, 2);
 });
 
+for (const deadline of ['native', 'page']) {
+  test(`a ${deadline} timeout rejects only that begin and the document can begin again`, async t => {
+    t.mock.timers.enable({apis: ['setTimeout']});
+    const f = fixture(), expired = assert.rejects(f.native.begin(begin), /entity_observer_timeout/);
+    t.mock.timers.tick(100);
+    const other = f.native.callback({handle, raw: 'pending'});
+    if (deadline === 'native') f.receive(JSON.stringify({v: 1, document, id: 1, error: 'timeout'}));
+    else t.mock.timers.tick(1800);
+    await expired;
+    assert.equal(f.receive(result(f.request(1), {accepted: true})), true);
+    assert.deepEqual(await other, {accepted: true});
+    const retry = f.native.begin({...begin, request: 'retry'});
+    assert.equal(f.receive(result(f.request(0), {handle: 'late'})), false);
+    assert.equal(f.receive(result(f.request(2), {handle})), true);
+    assert.deepEqual(await retry, {handle});
+    f.close();
+  });
+}
+
 test('timeout fails closed using controlled time, while successful replies clear their timers', async t => {
   t.mock.timers.enable({apis: ['setTimeout']});
   const f = fixture({timeoutMs: 1900}), first = f.native.begin(begin), request = f.request(0);
