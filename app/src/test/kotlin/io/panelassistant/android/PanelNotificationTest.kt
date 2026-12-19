@@ -259,6 +259,34 @@ class PanelNotificationTest {
         }
     }
 
+    @Test fun `a card for a dark panel lights the screen and waits for the renderer to come back`() = runTest {
+        var wakes = 0
+        PanelNotificationRuntime.wake = { wakes++ }
+        val shown = mutableListOf<String>()
+        val processor = PanelAssistantNotifications(backgroundScope, PanelNotificationRuntime, session, owner) { testScheduler.currentTime }
+        var attached: PanelNotificationRuntime.Attachment? = null
+        try {
+            processor.onNotification(event(deadline = 10_000))
+            runCurrent()
+            assertEquals("the arrival lights the screen", 1, wakes)
+            assertNull("nothing is answered while the dashboard reconnects", processor.next(2))
+            testScheduler.advanceTimeBy(3_000)
+            attached = PanelNotificationRuntime.attach(owner) { notification, _ -> shown += notification.id; null }
+            runCurrent()
+            assertEquals(listOf("n1"), shown)
+            assertEquals("applied", JSONObject(processor.next(3)!!).getString("outcome"))
+            processor.onNotification(event(id = "n2", deadline = 1_000))
+            PanelNotificationRuntime.detach(attached)
+            testScheduler.advanceTimeBy(1_001)
+            runCurrent()
+            assertEquals("expired", JSONObject(processor.next(4)!!).getString("code"))
+        } finally {
+            processor.close()
+            PanelNotificationRuntime.detach(attached)
+            PanelNotificationRuntime.wake = {}
+        }
+    }
+
     @Test fun `session closure cancels pending admission and retains no answers`() = runTest {
         val execution = PanelNotificationAdmission()
         var token: String? = null
@@ -323,7 +351,8 @@ class PanelNotificationTest {
             PanelNotificationRuntime.detach(first)
             PanelNotificationRuntime.detach(second)
         }
-        assertEquals("hardware_unavailable", PanelNotificationRuntime.deliver(text, owner) { true })
+        assertNull("with no renderer it waits for one, within the caller's deadline",
+            kotlinx.coroutines.withTimeoutOrNull(1_000) { PanelNotificationRuntime.deliver(text, owner) { true } })
     }
 
     @Test fun `native queue arrival metadata preserves each explicit prominence and defaults quiet`() = runTest {

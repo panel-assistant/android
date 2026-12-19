@@ -59,7 +59,7 @@ async function synthetic(browser) {
   return page;
 }
 for (const engine of Object.keys(engines)) {
-  test(`${engine}: canonical content, ranked arrivals and automatic collapse preserve the dashboard`, async (t) => {
+  test(`${engine}: every arrival is a card held over the dashboard until it is closed, dismissed or times out`, async (t) => {
     const browser = await launch(engine); t.after(() => browser.close());
     const page = await synthetic(browser);
     const control = page.locator('#dashboard-control');
@@ -69,49 +69,50 @@ for (const engine of Object.keys(engines)) {
     assert.equal(await page.locator('#notification-toggle').count(), 0, 'no custom pending dot');
     await hidden(page);
     await unchanged(page, control, before, 'enabling empty does not reserve space');
+    // Panel Assistant sends a plain notify action as passive: nobody watches a wall panel, so it is a card.
     await queue(page, 'added', record('quiet'));
     assert.equal(await show(page, 'quiet'), true);
-    await hidden(page);
+    assert.equal(await page.locator('#notification-arrival').isVisible(), true, 'a plain send shows a card');
+    assert.equal(await page.locator('#notification-close').isVisible(), true);
+    assert.equal(await page.locator('#notification-dismiss').isVisible(), true);
+    await page.clock.fastForward(3_600_000);
+    assert.equal(await page.locator('#notification-message').textContent(), 'The washing machine has finished.', 'still there an hour later');
     await queue(page, 'added', record('active', '<img src=x onerror="window.unsafe=true">'));
     await control.focus();
     assert.equal(await show(page, 'active', 'active', { message: 'Untrusted duplicate text', title: 'Wrong title' }), true);
     assert.equal(await page.locator('#notification-message').textContent(), '<img src=x onerror="window.unsafe=true">');
     assert.equal(await page.evaluate(() => !!window.unsafe), false);
     assert.equal(await control.evaluate((node) => node.getRootNode().activeElement === node), true, 'arrival does not steal focus');
-    await unchanged(page, control, before, 'active arrival does not move dashboard or viewport');
-    await page.clock.fastForward(5001); await hidden(page);
-    assert.equal(await page.evaluate(() => !!window.nativeRecords.active), true, 'collapse does not dismiss');
+    await unchanged(page, control, before, 'an arrival does not move dashboard or viewport');
     await queue(page, 'added', record('critical', 'Someone is at the door.'));
     assert.equal(await show(page, 'critical', 'critical'), true);
-    await queue(page, 'added', record('lower'));
+    await queue(page, 'added', record('lower', 'A later, lower card.'));
     assert.equal(await show(page, 'lower', 'time-sensitive'), true);
-    assert.equal(await page.locator('#notification-arrival').getAttribute('data-prominence'), 'critical');
-    assert.equal(await page.locator('#notification-message').textContent(), 'Someone is at the door.');
+    assert.equal(await page.locator('#notification-arrival').getAttribute('data-prominence'), 'critical', 'a lower arrival waits behind a critical card');
     await queue(page, 'updated', record('critical', 'The caller has left.'));
     assert.equal(await page.locator('#notification-message').textContent(), 'The caller has left.');
     await unchanged(page, control, before, 'higher prominence and updates preserve geometry');
-    await page.clock.fastForward(20001); await hidden(page);
-    assert.equal(await page.evaluate(() => !!window.nativeRecords.critical), true);
-    await queue(page, 'added', record('banner'));
-    assert.equal(await show(page, 'banner', 'time-sensitive'), true);
-    assert.equal(await page.locator('#notification-arrival').getAttribute('data-prominence'), 'time-sensitive');
-    await page.clock.fastForward(10001); await hidden(page);
+    // Closing one shows the next, most prominent first, then newest: no card is lost behind another.
+    const order = [];
+    for (let i = 0; i < 4; i++) {
+      order.push(await page.locator('#notification-message').textContent());
+      await page.locator('#notification-close').click();
+    }
+    assert.deepEqual(order, ['The caller has left.', 'A later, lower card.', '<img src=x onerror="window.unsafe=true">', 'The washing machine has finished.']);
+    await hidden(page);
+    assert.equal(await page.evaluate(() => window.serviceCalls.length), 0, 'Close never calls dismissal');
+    assert.equal(await page.evaluate(() => Object.keys(window.nativeRecords).length), 4, 'Close keeps every Home Assistant record');
     await queue(page, 'added', record('long', 'Long reminder. '.repeat(600)));
     assert.equal(await show(page, 'long', 'critical'), true);
     const close = await page.locator('#notification-close').boundingBox();
     assert.ok(close.height >= 48 && close.y + close.height <= 480);
     await page.locator('#notification-close').click(); await hidden(page);
-    assert.equal(await page.evaluate(() => window.serviceCalls.length), 0, 'Close never calls dismissal');
-    // A routine toast is the compact notice: one close, and its text opens the shared list.
-    await queue(page, 'added', record('toast'));
-    await show(page, 'toast', 'active');
-    assert.equal(await page.locator('#notification-arrival').getAttribute('data-form'), 'compact');
-    assert.equal(await page.locator('#notification-dismiss').isVisible(), false);
-    assert.equal(await page.locator('#notification-view').isVisible(), false);
-    const x = await page.locator('#notification-close').boundingBox();
-    assert.ok(x.width >= 48 && x.height >= 48, 'compact close is a full touch target');
-    await page.locator('#notification-close').click(); await hidden(page);
-    assert.equal(await page.evaluate(() => window.serviceCalls.length), 0, 'the compact close never dismisses');
+    await queue(page, 'added', record('timed'));
+    assert.equal(await show(page, 'timed', 'active', { timeout: 30 }), true);
+    await page.clock.fastForward(29_000);
+    assert.equal(await page.locator('#notification-arrival').isVisible(), true);
+    await page.clock.fastForward(1_001); await hidden(page);
+    assert.equal(await page.evaluate(() => !!window.nativeRecords.timed), true, 'a timeout ends the card, not the record');
     await queue(page, 'added', record('dismiss'));
     await show(page, 'dismiss', 'time-sensitive');
     await page.locator('#notification-dismiss').click(); await hidden(page);
@@ -168,7 +169,8 @@ for (const engine of Object.keys(engines)) {
     await page.evaluate(() => window.connectionEvent('disconnected')); await hidden(page);
     assert.equal(await show(page, 'replacement', 'critical'), false);
     await queue(page, 'current', record('replacement'));
-    await ready(page); await hidden(page);
+    await page.locator('#notification-message').filter({ hasText: 'The washing machine has finished.' }).waitFor();
+    assert.ok(await page.evaluate(() => window.notificationEvents.some((e) => e.type === 'notificationRendererReady' && e.payload.ready)), 'ready again');
     await queue(page, 'added', record('old'));
     await show(page, 'old', 'critical');
     await queue(page, 'current', {}); await hidden(page);
@@ -222,10 +224,12 @@ for (const engine of Object.keys(engines)) {
     const remove = (id) => page.evaluate((id) => document.querySelector('home-assistant').hass.callService('persistent_notification', 'dismiss', { notification_id: id }), id);
     const nativeList = () => page.evaluate(() => document.querySelector('home-assistant').hass.callWS({ type: 'persistent_notification/get' }));
     const advisory = await create('advisory', 'Quiet advisory in the native pending list.');
-    assert.equal(await show(page, advisory), true); await hidden(page);
-    assert.ok((await nativeList()).some((item) => item.notification_id === advisory));
-    await unchanged(page, control, before, 'advisory uses only HA native indicator');
-    await screenshot(page, engine, 'advisory-native');
+    assert.equal(await show(page, advisory), true);
+    assert.equal(await page.locator('#notification-arrival').isVisible(), true, 'a quiet send is a card on a wall panel');
+    await unchanged(page, control, before, 'the card does not move the dashboard');
+    await screenshot(page, engine, 'advisory-card');
+    await page.locator('#notification-close').click(); await hidden(page);
+    assert.ok((await nativeList()).some((item) => item.notification_id === advisory), 'Close keeps the native item');
     await page.locator('ha-menu-button').click();
     await page.locator('#sidebar-notifications').click();
     await page.locator('notification-drawer').getByText('Quiet advisory in the native pending list.', { exact: true }).waitFor();
@@ -246,7 +250,9 @@ for (const engine of Object.keys(engines)) {
     await page.evaluate((id) => document.querySelector('home-assistant').hass.callService('persistent_notification', 'create', { notification_id: id, title: 'Laundry ready', message: 'The washing machine has finished.' }), active);
     await page.locator('#notification-message').filter({ hasText: 'The washing machine has finished.' }).waitFor();
     await screenshot(page, engine, 'active-display');
-    await page.clock.fastForward(5001); await hidden(page);
+    await page.clock.fastForward(60_000);
+    assert.equal(await page.locator('#notification-arrival').isVisible(), true, 'the card stays until it is closed');
+    await page.locator('#notification-close').click(); await hidden(page);
     assert.ok((await nativeList()).some((item) => item.notification_id === active));
     const critical = await create('critical', 'Someone is at the front door.');
     await show(page, critical, 'critical');
@@ -255,6 +261,8 @@ for (const engine of Object.keys(engines)) {
     await unchanged(page, control, before, 'critical card preserves real dashboard geometry');
     await screenshot(page, engine, 'critical');
     await remove(critical);
+    await page.locator('#notification-message').filter({ hasText: 'Canonical native message.' }).waitFor();
+    await remove(low);
     await page.locator('#notification-arrival').waitFor({ state: 'hidden' });
     const banner = await create('banner', 'A time-sensitive reminder.'); await show(page, banner, 'time-sensitive');
     await screenshot(page, engine, 'time-sensitive');
@@ -267,10 +275,8 @@ for (const engine of Object.keys(engines)) {
     const kiosk = await create('kiosk', 'Doorbell while the header is hidden.'); await show(page, kiosk, 'critical');
     await unchanged(page, control, kioskBefore, 'kiosk critical does not move controls');
     await screenshot(page, engine, 'kiosk-critical');
-    await page.locator('#notification-view').click();
-    await page.locator('notification-drawer').getByText('Doorbell while the header is hidden.', { exact: true }).waitFor();
-    assert.ok((await nativeList()).some((item) => item.notification_id === kiosk), 'View does not dismiss');
-    await page.keyboard.press('Escape'); await page.locator('notification-drawer').waitFor({ state: 'hidden' });
+    await page.locator('#notification-close').click(); await hidden(page);
+    assert.ok((await nativeList()).some((item) => item.notification_id === kiosk), 'Close does not dismiss');
     const colors = [];
     for (const dark of [false, true]) {
       await page.evaluate((dark) => { localStorage.selectedTheme = JSON.stringify({ theme: 'default', dark }); localStorage.notificationBrowserEnabled = 'false'; }, dark);

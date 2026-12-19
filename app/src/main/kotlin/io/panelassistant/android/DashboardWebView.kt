@@ -166,23 +166,21 @@ internal fun createDashboardWebView(
             )
         }
     }
-    if (config.notificationsEnabled) runCatching {
+    // Installed whatever Panel notifications says, so turning it on needs no reload: delivery reads the setting.
+    runCatching {
         if (webViewFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
             addJavascriptInterface(bridge.notificationAdmission, "__panelNotificationAdmission")
             val strings = io.panelassistant.android.i18n.CatalogueLoader.assets(activity).strings(
                 io.panelassistant.android.i18n.CatalogueLoader.nativeLocale(config.uiLanguage),
             )
-            val mark = resources.assets.open("icon.svg").bufferedReader().use { it.readText() }
             val labels = org.json.JSONObject().apply {
-                listOf("reminder", "close", "dismiss", "view", "time_sensitive", "critical").forEach {
+                listOf("reminder", "close", "dismiss", "time_sensitive", "critical").forEach {
                     put(it, strings.get("dashboard.notification.$it"))
                 }
             }
             androidx.webkit.WebViewCompat.addDocumentStartJavaScript(
                 this,
-                "if(window.top===window){window.__panelNotificationStrings=$labels;" +
-                    // The published mark the compact notice leads with, as the native CompactNotice does.
-                    "window.__panelNotificationMark=${org.json.JSONObject.quote(mark)};}\n" +
+                "if(window.top===window){window.__panelNotificationStrings=$labels;}\n" +
                     resources.assets.open("notifications.js").bufferedReader().use { it.readText() },
                 documentStartOrigins,
             )

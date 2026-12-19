@@ -47,13 +47,14 @@ const card = (p) => p.evaluate(() => {
     shown: !section.hidden, title: s.getElementById('notification-title').textContent,
     prominence: section.getAttribute('data-prominence'),
     actions: Array.from(s.querySelectorAll('.notification-action')).map((b) => ({ title: b.textContent, disabled: b.disabled })),
-    view: visible('notification-view'), close: visible('notification-close'), dismiss: visible('notification-dismiss'),
+    close: visible('notification-close'), dismiss: visible('notification-dismiss'),
   };
 });
 const click = (p, label) => p.evaluate((label) => {
   const s = document.querySelector('home-assistant').shadowRoot.querySelector('panel-assistant-notification-surface').shadowRoot;
   Array.from(s.querySelectorAll('button')).find((b) => b.textContent === label && !b.hidden).click();
 }, label);
+const closeCard = (p) => p.evaluate(() => document.querySelector('home-assistant').shadowRoot.querySelector('panel-assistant-notification-surface').shadowRoot.getElementById('notification-close').click());
 const taps = (p) => p.evaluate(() => window.bridged.filter((m) => m.type === 'notificationCallback').map((m) => m.payload));
 
 for (const engine of Object.keys(engines)) {
@@ -94,7 +95,6 @@ for (const engine of Object.keys(engines)) {
     let state = await card(p);
     assert.equal(state.shown, true); assert.equal(state.prominence, 'active');
     assert.deepEqual(state.actions, [{ title: 'Close it', disabled: false }, { title: 'Cameras', disabled: false }]);
-    assert.equal(state.view, false, 'View notifications would hide the buttons');
     assert.equal(state.close, false, 'Close would strand the buttons');
     assert.equal(state.dismiss, true);
     await p.clock.runFor(60_000);
@@ -128,15 +128,19 @@ for (const engine of Object.keys(engines)) {
     assert.equal((await card(p)).title, 'door');
     assert.equal((await card(p)).actions.length, 0);
     await p.clock.runFor(20_000);
+    assert.equal((await card(p)).title, 'door', 'a plain card stays until it is closed');
+    await closeCard(p);
     let state = await card(p);
-    assert.equal(state.title, 'garage', 'the held card returns when the arrival collapses');
+    assert.equal(state.title, 'garage', 'the held card returns when the arrival is closed');
     assert.equal(state.actions.length, 2);
     await add(p, 'washer'); await show(p, { id: 'washer', actions: [{ action: 'OK', title: 'OK' }] });
     assert.equal((await card(p)).title, 'washer');
     await remove(p, 'washer');
     assert.equal((await card(p)).title, 'garage', 'removing the newest shows the next still listed');
-    // A quiet plain arrival never displaces a held card.
+    // A quiet plain arrival is newer, so it shows; the held card returns when it is closed.
     await add(p, 'quiet'); await show(p, { id: 'quiet' });
+    assert.equal((await card(p)).title, 'quiet');
+    await closeCard(p);
     assert.equal((await card(p)).title, 'garage');
   });
 
@@ -226,7 +230,9 @@ for (const engine of Object.keys(engines)) {
     await add(p, 'unrelated');
     assert.equal((await card(p)).title, 'door', 'plain arrival not cut short');
     await p.clock.runFor(5_100);
-    assert.equal((await card(p)).title, 'garage', 'the held card returns when it collapses');
+    assert.equal((await card(p)).title, 'door', 'a plain card stays until it is closed');
+    await closeCard(p);
+    assert.equal((await card(p)).title, 'garage', 'the held card returns when it is closed');
     await add(p, 'links');
     assert.equal(await show(p, { id: 'links', actions: [{ action: 'URI', title: 'Cameras', uri: '/lovelace/cameras' }, { action: 'URI', title: 'Map', uri: '/map' }] }), true);
     assert.deepEqual((await card(p)).actions.map((a) => a.title), ['Cameras', 'Map']);
@@ -238,7 +244,9 @@ for (const engine of Object.keys(engines)) {
     const bare = await page(browser, { bridge: false });
     await add(bare, 'garage');
     assert.equal(await show(bare, { id: 'garage', actions: GARAGE }), true);
-    assert.equal((await card(bare)).shown, false, 'no route for a tap: quiet text only, as before');
+    const plain = await card(bare);
+    assert.equal(plain.shown, true, 'no route for a tap: the text is still a card');
+    assert.equal(plain.actions.length, 0, 'but without buttons');
     const p = await page(browser);
     for (const actions of [[], [{ action: 'A', title: 'A' }, { action: 'A', title: 'B' }], [{ action: 'URI', title: 'U' }],
       [{ action: 'URI', title: 'U', uri: 'https://example.org' }], [{ action: 'A', title: 'A', uri: '/x' }], [{ action: '', title: 'A' }],

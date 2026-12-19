@@ -7,11 +7,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SettingsRegistryPresentationTest {
-    @Test fun panelNotificationsAreOptionalDeviceLocalAndRebuildTheDocument() {
+    @Test fun panelNotificationsAreOptionalDeviceLocalAndApplyWithoutAReload() {
         val spec = SettingsRegistry.spec("notifications_enabled")!!
         assertEquals("false", spec.default)
         assertEquals(Scope.DEVICE, spec.scope)
-        assertEquals(RendererApply.REBUILD, spec.renderer)
+        assertEquals(RendererApply.LIVE, spec.renderer)
         assertFalse(spec.haExposedByDefault)
     }
 

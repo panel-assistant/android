@@ -61,7 +61,6 @@ import io.panelassistant.android.hardware.LedBackend
 import io.panelassistant.android.hardware.LedController
 import io.panelassistant.android.hardware.LedFactory
 import io.panelassistant.android.config.Capabilities
-import io.panelassistant.android.config.SettingsRegistry.PANEL_NOTIFICATIONS_KEY
 import io.panelassistant.android.config.presenceModeDefault
 import io.panelassistant.android.dashboard.EntityLearningManager
 import io.panelassistant.android.dashboard.EntityLearningRuntime
@@ -288,7 +287,7 @@ internal fun configOwnerRefreshPlan(changedKeys: Set<String>): ConfigOwnerRefres
         camera = "camera_enabled" in changedKeys,
         // The bias is read only when a capture request is built, so a live session must rebuild its request.
         cameraExposure = "camera_exposure" in changedKeys,
-        panelAssistantTransport = "http_port" in changedKeys || PANEL_NOTIFICATIONS_KEY in changedKeys ||
+        panelAssistantTransport = "http_port" in changedKeys ||
             "dashboard_package" in changedKeys ||
             (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY && ("home_dashboard" in changedKeys || "dashboard_launch_path" in changedKeys)) ||
             changedKeys.any(ha::contains),
@@ -1749,6 +1748,7 @@ class PaneldService internal constructor(
             if (teardownBoundary.isStopping) return@runtimeStart
             controls.reassertFeedback()
             sensors.prepare()
+            PanelNotificationRuntime.wake = gestures::wake
             approvalPrompt = ApprovalPrompt(
                 LocalApprovalBroker.instance,
                 wake = { displayPower.screen.ensureOn() },
@@ -2197,6 +2197,7 @@ class PaneldService internal constructor(
 
     override fun onDestroy() {
         teardownBoundary.markStopping()
+        PanelNotificationRuntime.wake = {}
         if (::haLinks.isInitialized) haLinks.closeFilterObserverAdmission()
         portalNameAccessibility.cancelPortalRename()
         controls.closeUsbDebuggingFeedback()

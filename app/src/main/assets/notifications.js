@@ -1,12 +1,12 @@
-/* Arrival presentation; Home Assistant owns the pending notification list. A card with
- * Companion-style actions is held, like a phone's notification shade, until it is dealt with. */
+/* Arrival presentation; Home Assistant owns the pending notification list. Nobody watches a wall
+ * panel, so every arrival is a card held over the dashboard until it is closed, dismissed, dealt
+ * with (a card with Companion-style actions) or its timeout ends. */
 (function () {
   'use strict';
   if (window.top !== window) return;
   if (window.__panelNotifications) window.__panelNotifications.teardown();
 
   var levels = {passive: 0, active: 1, 'time-sensitive': 2, critical: 3};
-  var durations = {active: 5000, 'time-sensitive': 10000, critical: 20000};
   var strings = window.__panelNotificationStrings || {};
   /* tokens:begin */
   // Generated from tools/tokens/tokens.json by tools/tokens/tokens.py; do not edit.
@@ -16,7 +16,7 @@
   /* tokens:end */
   var root = null, main = null, surface = null, shadow = null, connection = null;
   var records = Object.create(null), pending = new Map(), seen = new Set();
-  var presentation = null, collapseTimer = null, pendingTimer = null;
+  var presentation = null, pendingTimer = null;
   // Held cards: bounded, keyed by the HA notification id, never outliving the HA record.
   var held = new Map(), MAX_HELD = 8;
   var unsubscribe = null, rootObserver = null, bodyObserver = null, waitTimer = null, waitPoll = null;
@@ -61,8 +61,6 @@
     }
   }
   function hide() {
-    if (collapseTimer !== null) window.clearTimeout(collapseTimer);
-    collapseTimer = null;
     if (countTimer !== null) window.clearTimeout(countTimer);
     countTimer = null;
     stopTheme();
@@ -96,11 +94,12 @@
   function render() {
     if (!attached() || !presentation) return;
     var record = records[presentation.id];
-    if (!record) { if (presentation.hold) release(presentation.id); else collapse(); return; }
-    // A replaced HA record is a new revision: its old buttons and image are not its own.
+    if (!record) { release(presentation.id); return; }
+    // A replaced HA record is a new revision: its old buttons and image are not its own. A plain
+    // card shows the new text.
     if (record !== presentation.record) {
-      if (presentation.hold) { release(presentation.id); return; }
-      dropImage(presentation); presentation.record = record;
+      if (presentation.hold.actions.length) { release(presentation.id); return; }
+      dropImage(presentation); presentation.record = presentation.hold.record = record;
     }
     var card = shadow.getElementById('notification-arrival');
     paint(card, record);
@@ -109,8 +108,8 @@
     shadow.getElementById('notification-title').textContent = typeof record.title === 'string' ? record.title.slice(0, 1024) : label('reminder', 'Notification');
     shadow.getElementById('notification-message').textContent = typeof record.message === 'string' ? record.message.slice(0, 16384) : '';
     shadow.getElementById('notification-dismiss').disabled = presentation.dismissing;
-    shadow.getElementById('notification-view').hidden = !!presentation.hold;
-    shadow.getElementById('notification-close').hidden = !!presentation.hold;
+    // A card with actions is dealt with through them or Dismiss; a plain one can also be closed.
+    shadow.getElementById('notification-close').hidden = presentation.hold.actions.length > 0;
     Array.prototype.forEach.call(shadow.getElementById('notification-buttons').children, function (button) {
       button.disabled = presentation.dismissing || presentation.hold.busy;
     });
@@ -134,14 +133,12 @@
   }
   // The native Notice's language (Notice.kt): the card is inverted against the dashboard behind it, edged
   // in the backdrop's accent, or in the critical red for a critical card; severity is otherwise the pill's
-  // word and dot, never a fill. A routine toast with no picture is the compact notice: the mark, one line
-  // of detail and a single close.
+  // word and dot, never a fill.
   function paint(card, record) {
     var dark = backdropDark(), surface = dark ? NOTICE.light : NOTICE.dark, other = dark ? NOTICE.dark : NOTICE.light;
     paintedDark = dark;
     if (themeTimer === null) themeTimer = window.setInterval(followTheme, 200);
     var prominence = presentation.prominence;
-    var compact = !presentation.hold && prominence === 'active' && !presentation.path;
     var dot = prominence === 'critical' ? NOTICE_CRITICAL : prominence === 'time-sensitive' ? (dark ? NOTICE_WARN.light : NOTICE_WARN.dark) : surface.accent;
     var edge = prominence === 'critical' ? NOTICE_CRITICAL : other.accent;
     var host = surface === NOTICE.light ? 'light' : 'dark';
@@ -162,11 +159,6 @@
       card.style.setProperty('--s', String(scale()));
     }
     card.setAttribute('data-card', host);
-    card.setAttribute('data-form', compact ? 'compact' : 'card');
-    var content = card.querySelector('.content');
-    // The compact notice's text opens the shared list, so it is a button for keyboard and switch access.
-    if (compact) { content.setAttribute('role', 'button'); content.tabIndex = 0; }
-    else { content.removeAttribute('role'); content.removeAttribute('tabindex'); }
     shadow.getElementById('notification-pill').textContent = prominence === 'critical' ? label('critical', 'Critical')
       : prominence === 'time-sensitive' ? label('time_sensitive', 'Time-sensitive') : label('reminder', 'Notification');
   }
@@ -192,7 +184,7 @@
     row.classList.remove('stacked'); message.style.removeProperty('-webkit-line-clamp');
     if (row.scrollWidth > row.clientWidth + 1) row.classList.add('stacked');
     var over = content.scrollHeight - content.clientHeight;
-    if (over <= 1 || card.getAttribute('data-form') === 'compact') return;
+    if (over <= 1) return;
     var line = parseFloat(window.getComputedStyle(message).lineHeight) || 1;
     message.style.setProperty('-webkit-line-clamp', String(Math.max(1, Math.floor((message.clientHeight - over) / line))));
   }
@@ -225,16 +217,14 @@
       row.appendChild(button);
     });
   }
-  // The newest held card whose HA record is still listed, unless something ranked higher is showing.
-  // A held card returns when nothing ranked higher is showing. Only its own arrival may displace a
-  // plain arrival of equal rank; an unrelated HA update never cuts one short.
-  function showHeld(arriving) {
+  // The most prominent held card whose HA record is still listed, the newest among equals. One that
+  // goes returns the next, so a card is never lost behind a later one.
+  function outranks(a, b) { return levels[a.prominence] - levels[b.prominence] || a.order - b.order; }
+  function showHeld() {
     if (!attached() || !ready) return;
     var next = null;
-    held.forEach(function (hold) { if (records[hold.id] === hold.record && (!next || hold.order > next.order)) next = hold; });
-    if (!next || (presentation && presentation.hold === next)) return;
-    if (presentation && (presentation.hold ? presentation.hold.order > next.order
-      : next !== arriving || levels[presentation.prominence] > levels[next.prominence])) return;
+    held.forEach(function (hold) { if (records[hold.id] === hold.record && (!next || outranks(hold, next) > 0)) next = hold; });
+    if (!next || (presentation && (presentation.hold === next || outranks(presentation.hold, next) > 0))) return;
     hide();
     presentation = {id: next.id, prominence: next.prominence, dismissing: false, record: next.record, image: null, path: next.image, hold: next};
     paintActions(next);
@@ -246,16 +236,16 @@
     if (held.has(intent.id)) return;
     while (held.size >= MAX_HELD) release(held.keys().next().value);
     // The buttons belong to this exact HA record: any later revision under the same id releases them.
-    var owned = {id: intent.id, record: records[intent.id], actions: intent.actions, image: intent.image, order: ++holdOrder, busy: false, timer: null, settle: null,
+    var owned = {id: intent.id, record: records[intent.id], actions: intent.actions || [], image: intent.image, order: ++holdOrder, busy: false, timer: null, settle: null,
       deadline: intent.timeout ? intent.receivedAt + intent.timeout * 1000 : null,
-      // A card with buttons needs a surface: quiet delivery still shows the plain card.
+      // A quiet delivery is still a card: on a wall panel an arrival nobody sees is worth nothing.
       prominence: levels[intent.prominence] < levels.active ? 'active' : intent.prominence};
     held.set(intent.id, owned);
     if (intent.timeout) {
       var remaining = owned.deadline - performance.now();
       owned.timer = window.setTimeout(function () { owned.timer = null; release(owned.id); }, Math.max(0, remaining));
     }
-    showHeld(owned);
+    showHeld();
   }
   function token() {
     var bytes = new Uint8Array(12);
@@ -280,22 +270,10 @@
       if (held.get(owned.id) === owned) render();
     }, 1500);
   }
-  function arrive(intent) {
-    if (intent.actions) hold(intent);
-    else if (intent.prominence !== 'passive') present(intent);
-  }
-  function present(intent) {
-    if (!attached() || !ready || !records[intent.id]) return;
-    var duration = durations[intent.prominence];
-    if (intent.timeout) duration = Math.min(duration, intent.timeout * 1000);
-    var remaining = intent.receivedAt + duration - performance.now();
-    if (remaining <= 0 || (presentation && levels[presentation.prominence] > levels[intent.prominence])) return;
-    hide();
-    presentation = {id: intent.id, prominence: intent.prominence, dismissing: false, record: records[intent.id], image: null, path: intent.image, hold: null};
-    render();
-    collapseTimer = window.setTimeout(collapse, remaining);
-    if (intent.image) loadImage(presentation, intent.image);
-  }
+  function arrive(intent) { hold(intent); }
+  // Close takes a plain card off the wall; Home Assistant keeps the notification in its list. A card
+  // with actions has no Close: it waits for one of them or Dismiss.
+  function close() { if (presentation && !presentation.hold.actions.length) release(presentation.id); }
   var IMAGE_MAX_BYTES = 2 * 1024 * 1024, IMAGE_MAX_SIDE = 1024, IMAGE_DEADLINE_MS = 10000;
   function sameHaPath(path) {
     return typeof path === 'string' && path.length > 1 && path.length <= 2048 && path.charAt(0) === '/' &&
@@ -423,7 +401,11 @@
         if (record && typeof record === 'object') {
           records[id] = record;
           // A replacement is a new revision, shown or hidden: its old buttons must never act for it.
-          if (event.type !== 'current' && held.has(id) && held.get(id).record !== record) release(id);
+          var owned = held.get(id);
+          if (event.type !== 'current' && owned && owned.record !== record) {
+            if (owned.actions.length) release(id);
+            else if (!presentation || presentation.hold !== owned) owned.record = record;
+          }
         }
       }
     });
@@ -485,7 +467,7 @@
     if (!presentation || presentation.dismissing || !attached()) return;
     var owned = presentation, ownedGeneration = generation;
     owned.dismissing = true; render();
-    if (owned.hold) {
+    if (owned.hold.actions.length) {
       // As a swipe on a phone: Panel Assistant fires the cleared event and removes the record. If it
       // cannot (its record is gone), the HA record is still removed directly, without an event.
       if (post(owned.hold, null)) {
@@ -557,43 +539,18 @@
       'button:active{background:var(--n-pressed)}button.primary{font-weight:500;padding:0 ' + S(22) + ';border-color:transparent;background:var(--n-accent);color:var(--n-surface)}' +
       'button:focus-visible{outline:none;border-color:var(--n-accent);box-shadow:0 0 0 2px var(--n-accent)}button.primary:focus-visible{box-shadow:0 0 0 2px var(--n-surface),0 0 0 4px var(--n-text)}' +
       'button:disabled{background:var(--n-off);border-color:transparent;color:var(--n-muted);cursor:default}' +
-      '.mark,.x{display:none}.count{margin-inline-start:' + S(8) + ';font-variant-numeric:tabular-nums;color:var(--n-secondary)}' +
-      '#notification-arrival[data-form="compact"]{top:auto;bottom:' + S(16) + ';width:fit-content;flex-direction:row;align-items:center;gap:' + S(8) + ';padding:' + S(6) + ' 0 ' + S(6) + ' ' + S(10) + ';border-width:max(2px,' + S(2) + ');border-radius:' + S(12) + '}' +
-      '[data-form="compact"] .pill,[data-form="compact"] #notification-image,[data-form="compact"] #notification-view,[data-form="compact"] #notification-dismiss,[data-form="compact"] #notification-buttons,[data-form="compact"] .lbl{display:none}' +
-      '[data-form="compact"] .mark[src]{display:block;flex:none;width:' + S(43) + ';height:' + S(43) + '}' +
-      '[data-form="compact"] .content{gap:' + S(1) + ';cursor:pointer}' +
-      '[data-form="compact"] h2{font-size:' + S(17) + ';display:block;white-space:nowrap;text-overflow:ellipsis}' +
-      '[data-form="compact"] h2::before{content:"";display:inline-block;vertical-align:middle;margin-inline-end:' + S(6) + ';width:' + S(7) + ';height:' + S(7) + ';border-radius:50%;background:var(--n-dot)}' +
-      '[data-form="compact"] .content:focus-visible{outline:2px solid var(--n-accent);outline-offset:2px;border-radius:4px}' +
-      '[data-form="compact"] p{font-size:' + S(13) + ';-webkit-line-clamp:1}' +
-      '[data-form="compact"] .actions{gap:0}[data-form="compact"] #notification-close{width:max(48px,' + S(48) + ');padding:0;border:0;color:var(--n-secondary)}' +
-      '[data-form="compact"] .x{display:block;margin:auto;width:' + S(18) + ';height:' + S(18) + '}' +
-      '</style><section id="notification-arrival" hidden><img class="mark" alt=""><span class="pill"><span class="dot"></span><span id="notification-pill"></span></span>' +
+      '.count{margin-inline-start:' + S(8) + ';font-variant-numeric:tabular-nums;color:var(--n-secondary)}' +
+      '</style><section id="notification-arrival" hidden><span class="pill"><span class="dot"></span><span id="notification-pill"></span></span>' +
       '<div class="content"><div class="lead"><img id="notification-image" alt="" hidden><h2 id="notification-title"></h2></div><p id="notification-message"></p></div>' +
-      '<div class="actions" id="notification-actions"><span id="notification-buttons"></span><button type="button" id="notification-view"></button>' +
-      '<button type="button" id="notification-close"><svg class="x" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg><span class="lbl"></span></button>' +
+      '<div class="actions" id="notification-actions"><span id="notification-buttons"></span>' +
+      '<button type="button" id="notification-close"><span class="lbl"></span></button>' +
       '<button type="button" id="notification-dismiss"><span class="lbl"></span><span class="count" id="notification-count" aria-hidden="true" hidden></span></button></div></section>';
-    if (typeof window.__panelNotificationMark === 'string') shadow.querySelector('.mark').src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(window.__panelNotificationMark);
-    var openList = function () {
-      if (shadow.getElementById('notification-arrival').getAttribute('data-form') !== 'compact') return;
-      collapse();
-      main.dispatchEvent(new CustomEvent('hass-show-notifications', {bubbles: true, composed: true}));
-    };
-    shadow.querySelector('.content').addEventListener('click', openList);
-    shadow.querySelector('.content').addEventListener('keydown', function (e) {
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openList(); }
-    });
-    shadow.getElementById('notification-view').textContent = label('view', 'View notifications');
     shadow.querySelector('#notification-close .lbl').textContent = label('close', 'Close');
     shadow.getElementById('notification-close').setAttribute('aria-label', label('close', 'Close'));
     shadow.querySelector('#notification-dismiss .lbl').textContent = label('dismiss', 'Dismiss');
-    shadow.getElementById('notification-close').addEventListener('click', collapse);
+    shadow.getElementById('notification-close').addEventListener('click', close);
     shadow.getElementById('notification-dismiss').addEventListener('click', dismiss);
-    shadow.getElementById('notification-view').addEventListener('click', function () {
-      collapse();
-      main.dispatchEvent(new CustomEvent('hass-show-notifications', {bubbles: true, composed: true}));
-    });
-    surface.addEventListener('keydown', function (event) { if (event.key === 'Escape') { event.preventDefault(); collapse(); } });
+    surface.addEventListener('keydown', function (event) { if (event.key === 'Escape') { event.preventDefault(); close(); } });
     root.shadowRoot.appendChild(surface);
     actionObserver = new ResizeObserver(reportActions);
     actionObserver.observe(shadow.getElementById('notification-arrival'));

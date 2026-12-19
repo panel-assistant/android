@@ -13239,18 +13239,6 @@
       "softMaxChars": 24,
       "hardMaxChars": 48
     },
-    "dashboard.notification.view": {
-      "text": "View notifications",
-      "sourceHash": "f19cdfc25690f015cf404f30286b3515c1688c5d12e9d516334259053a1ddd86",
-      "surface": "dashboard",
-      "context": "Open Home Assistant's existing notification drawer; this does not dismiss pending notifications.",
-      "risk": "ordinary",
-      "siblings": [],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 48,
-      "hardMaxChars": 96
-    },
     "dashboard.open_in_ha.title": {
       "text": "Open Home Assistant (this panel's device page when known)",
       "sourceHash": "c1ebd660a6252ac9e9206b75eb08e9460c1207531d23e63f3f8cc137463f61c6",
@@ -35668,8 +35656,8 @@
       "hardMaxChars": 90
     },
     "settings.notifications_enabled.help": {
-      "text": "Show notifications over the dashboard and allow alert sounds. Dismiss messages from Home Assistant's Notifications list. Changing this reloads the dashboard.",
-      "sourceHash": "9adf030aba6f99080f92d1572c1936d85a2d2e5e1ad9c686db203a360c43ed7f",
+      "text": "Show notifications over the dashboard and allow alert sounds. Dismiss messages from Home Assistant's Notifications list.",
+      "sourceHash": "bae5186d6cdeedcb5e0ef9a32303a5a43a7c001a4d615f4eedd9522339c6cbec",
       "surface": "settings",
       "context": "Configure > System: help for the optional visual and audible panel notification alerts.",
       "risk": "ordinary",
