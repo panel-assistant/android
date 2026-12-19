@@ -1414,6 +1414,43 @@ class ScreenControllerTest {
         nap = nap, displacedTimeout = displaced, touchCount = { touches },
     )
 
+    @Test fun slowAndroidSleepIsConfirmedWithinFiftyMillisecondsAndRepeatedWakesRestoreKeepAwake() {
+        power.canWrite = true
+        power.shortTimeoutSleeps = false
+        power.timeoutMs = Int.MAX_VALUE
+        var elapsed = 0L
+        val sc = androidSleepController { ms ->
+            elapsed += ms
+            if (elapsed >= 10_001L) power.interactive = false
+        }
+
+        repeat(2) {
+            elapsed = 0L
+            assertEquals(SleepOutcome.APPLIED, sc.sleep())
+            assertTrue("confirmed after $elapsed ms", elapsed in 10_001L..10_051L)
+            power.interactive = true
+            assertEquals(WakeOutcome.WOKEN, sc.ensureOn())
+            assertEquals(Int.MAX_VALUE, power.timeoutMs)
+            assertFalse(BuiltinDashboard.keepScreenOnReleased)
+        }
+    }
+
+    @Test fun aTimeoutRestoreRefusedWhileAsleepGetsAnotherChanceWhenAndroidWakes() {
+        power.canWrite = true
+        power.timeoutMs = Int.MAX_VALUE
+        val sc = androidSleepController {
+            if (power.pulses > 0) {
+                power.interactive = true
+                power.canWrite = true
+            }
+        }
+        assertEquals(SleepOutcome.APPLIED, sc.sleep())
+        power.canWrite = false
+        assertEquals(WakeOutcome.WOKEN, sc.ensureOn())
+        assertEquals("the wake must not leave Android on the sleep timeout", Int.MAX_VALUE, power.timeoutMs)
+        assertEquals(-1, displaced.displacedMs)
+    }
+
     /** A touch while Android counts down means someone is using the panel. The off is cancelled: the
      *  panel stays awake at its brightness, the timeout goes back, and nothing locks or dims it. */
     @Test fun aTouchDuringTheScreenTimeoutWaitCancelsTheOffInsteadOfLockingOrDimming() {

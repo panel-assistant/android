@@ -1203,9 +1203,9 @@ class ScreenController(
                 if (waited >= TIMEOUT_CONFIRM_MS) break
                 // The renderer's WebView can take a view-level keep-screen-on of its own mid-wait
                 // (media playback); ask the renderer to drop it again on every tick.
-                BuiltinDashboard.reassertKeepScreenOnRelease()
-                nap(KEYEVENT_POLL_MS)
-                waited += KEYEVENT_POLL_MS
+                if (waited % KEYEVENT_POLL_MS == 0L) BuiltinDashboard.reassertKeepScreenOnRelease()
+                nap(TIMEOUT_POLL_MS)
+                waited += TIMEOUT_POLL_MS
             }
             if (touchCount() != touchesBefore) REFUSAL_TOUCHED
             else "the short screen timeout did not make Android noninteractive"
@@ -1449,6 +1449,9 @@ class ScreenController(
             Log.w(TAG, "screen wake was not confirmed")
             return false
         }
+        // A write refused while asleep can succeed once Android is interactive. Retry before
+        // reporting the wake so the short sleep timeout cannot immediately undo it.
+        if (displacedTimeout.displacedMs > 0) restoreDisplacedTimeout()
         if (confirmVendorLevel != null) {
             if (!confirmVendorLevel(vendor.level())) {
                 Log.w(TAG, "screen wake was not confirmed")
@@ -1562,6 +1565,8 @@ class ScreenController(
          */
         private const val DAEMON_CONFIRM_MS = 4_000L
         private const val KEYEVENT_POLL_MS = 100L
+        // Confirm sleep twice as often without doubling renderer view-tree scans.
+        private const val TIMEOUT_POLL_MS = KEYEVENT_POLL_MS / 2
         /** Written as the short timeout; Android raises it to its own minimum. */
         private const val SLEEP_TIMEOUT_MS = 1_000
         /** Android's minimum timeout (10 s on AOSP) plus its dim phase and slack. */
