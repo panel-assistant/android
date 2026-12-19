@@ -44,6 +44,14 @@ class RendererConfigEffectsTest {
     }
 
     /** Only a lone home change may wait for the setup question's answer; a credential with it still relaunches. */
+    @Test fun turningPanelNotificationsOnNeedsNoRendererWork() {
+        // Delivery reads the setting at each arrival, so the dashboard stays as it is.
+        val effects = RendererConfigEffects.between(mapOf("notifications_enabled" to "false"), mapOf("notifications_enabled" to "true"))
+        assertFalse(effects.reloadBuiltin)
+        assertFalse(effects.relaunchBuiltin)
+        assertFalse(effects.dashboardChanged)
+    }
+
     @Test fun aHomeChangeIsHomeOnlyUnlessSomethingElseNeedsTheRelaunch() {
         val home = RendererConfigEffects.between(mapOf("home_dashboard" to ""), mapOf("home_dashboard" to "/home"))
         assertTrue(home.relaunchBuiltin)
