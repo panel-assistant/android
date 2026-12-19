@@ -285,10 +285,16 @@ class HaAmbientLuxSubscriber internal constructor(
         validateEntityId(entityId)
         val session = resolveSession(force = false)
         val owner = session.owner ?: throw HaProtocolException("Home Assistant credentials changed during history retrieval")
-        // Asked at service start too, so it waits for the session to come up.
-        val answer = reads.read(
+        suspend fun readHistory() = reads.read(
             PanelAssistantHaReads.LUX_HISTORY, JSONObject().put("entity_id", entityId), HISTORY_READ_TIMEOUT_MS, waitForSession = true,
         )
+        val answer = try {
+            readHistory()
+        } catch (error: PanelAssistantReadException) {
+            // Startup descriptor changes can close the first session mid-read. Queue once for the next hello.
+            if (error.code != PanelAssistantHaReads.CODE_SESSION_CLOSED) throw error
+            readHistory()
+        }
         return HaAmbientHistorySeed(
             entityId = entityId,
             baseUrl = session.baseUrl.trim().trimEnd('/'),
