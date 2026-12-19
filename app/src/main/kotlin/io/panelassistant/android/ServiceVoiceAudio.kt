@@ -4,7 +4,6 @@ import android.app.NotificationManager
 import android.content.Context
 import android.media.AudioManager
 import android.util.Log
-import io.panelassistant.android.config.SettingsRegistry.PANEL_NOTIFICATIONS_KEY
 import io.panelassistant.android.device.DeviceProfile
 import io.panelassistant.android.media.AudioPlaybackCoordinator
 import io.panelassistant.android.media.NotificationAudioPolicy
@@ -449,7 +448,7 @@ internal fun serviceConfigurationListener(
     voiceSettingsChanged: () -> Unit,
 ): android.content.SharedPreferences.OnSharedPreferenceChangeListener =
     android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == HaConnectionRoutes.EPOCH_KEY || key == SETUP_EVER_COMPLETED_PREF || key == PANEL_NOTIFICATIONS_KEY ||
+        if (key == HaConnectionRoutes.EPOCH_KEY || key == SETUP_EVER_COMPLETED_PREF ||
             (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY && (key == "home_dashboard" || key == "dashboard_launch_path"))) {
             reconfigure(setOf(key))
         }

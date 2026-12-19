@@ -204,7 +204,6 @@ class DashboardNativeAssistTest {
         r.admitted()
         r.set("builtAuthOwner", r.config.haAuthSnapshot().stableOwner())
         r.set("dashboardThemePolicy", r.config.dashboardTheme)
-        r.set("dashboardNotificationsEnabled", r.config.notificationsEnabled)
         r.set("dashboardNativeAssist", built)
         r.phase = RendererPhase.CONNECTED
         page.calls.clear()
