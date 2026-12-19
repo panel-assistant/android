@@ -158,6 +158,17 @@ for (const engine of Object.keys(engines)) {
     assert.equal(await page.locator('#notification-arrival').isVisible(), true);
     await page.clock.fastForward(1_001); await hidden(page);
     assert.equal(await page.evaluate(() => !!window.nativeRecords.timed), true, 'a timeout ends the card, not the record');
+    const unseen = () => page.evaluate(() => window.notificationEvents.filter((e) => e.type === 'notificationUnseen').map((e) => e.payload.id));
+    assert.deepEqual(await unseen(), [], 'a card that was on screen is no miss');
+    // A timed card that runs out behind a more prominent one is never shown: the app is told, so the panel log says so.
+    await queue(page, 'added', record('door', 'Someone is at the door.'));
+    assert.equal(await show(page, 'door', 'critical'), true);
+    await queue(page, 'added', record('behind', 'A short reminder.'));
+    assert.equal(await show(page, 'behind', 'passive', { timeout: 1 }), true);
+    await page.clock.fastForward(1_001);
+    assert.deepEqual(await unseen(), ['behind']);
+    await page.locator('#notification-close').click(); await hidden(page);
+    assert.equal(await page.evaluate(() => !!window.nativeRecords.behind), true, 'the record stays in the list');
     await queue(page, 'added', record('dismiss'));
     await show(page, 'dismiss', 'time-sensitive');
     await page.locator('#notification-dismiss').click(); await hidden(page);

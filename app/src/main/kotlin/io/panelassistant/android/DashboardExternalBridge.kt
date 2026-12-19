@@ -350,6 +350,8 @@ internal object HaPaneldV2Protocol {
         data class NotificationActions(val bounds: Pair<Double, Double>?) : Incoming
         /** A tap on a held notification card; [uri] is a same-HA path the card opens. */
         data class NotificationCallback(val callback: PanelNotificationCallback, val uri: String?) : Incoming
+        /** A held card left before it was ever on screen. */
+        data class NotificationUnseen(val id: String) : Incoming
         data class Launch(val epoch: Long, val loaded: Boolean) : Incoming
         data object EntityFilterSubscriptionModified : Incoming
         data class EntityFilterTrafficMetrics(val payload: String) : Incoming
@@ -390,6 +392,9 @@ internal object HaPaneldV2Protocol {
             }
             "notificationCallback" -> notificationCallback(envelope.optJSONObject("payload"))
                 ?: Incoming.Malformed("invalid-notification-callback")
+            "notificationUnseen" -> envelope.optJSONObject("payload")?.opt("id")
+                ?.let { PanelNotification.plain(it, 128) }?.let(Incoming::NotificationUnseen)
+                ?: Incoming.Malformed("invalid-notification-unseen")
             "launchLoaded", "launchRecovery" -> (envelope.opt("epoch") as? String)?.toLongOrNull()
                 ?.let { Incoming.Launch(it, type == "launchLoaded") } ?: Incoming.Malformed("invalid-launch-epoch")
             "entityFilterSubscriptionModified" -> Incoming.EntityFilterSubscriptionModified
