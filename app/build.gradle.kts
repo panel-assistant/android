@@ -206,6 +206,9 @@ android {
             isPseudoLocalesEnabled = true
         }
         release {
+            // Keep the generated source stable across bumps. The running APK supplies both values.
+            buildConfigField("int", "VERSION_CODE", "ReleaseVersion.CODE")
+            buildConfigField("String", "VERSION_NAME", "ReleaseVersion.NAME")
             if (hasReleaseSigning) signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = false
             proguardFiles(
@@ -358,6 +361,22 @@ tasks.named<CyclonedxDirectTask>("cyclonedxDirectBom") {
     includeBuildSystem.set(false)
     jsonOutput.set(layout.buildDirectory.file("reports/cyclonedx-direct/bom.json"))
     xmlOutput.unsetConvention()
+}
+
+abstract class ReleaseIdentity : DefaultTask() {
+    @get:InputFile abstract val versionFile: RegularFileProperty
+    @get:OutputDirectory abstract val output: DirectoryProperty
+
+    @TaskAction fun copyVersion() {
+        versionFile.get().asFile.copyTo(output.file("panel-assistant-version.properties").get().asFile, overwrite = true)
+    }
+}
+
+androidComponents.onVariants(androidComponents.selector().withBuildType("release")) { variant ->
+    val identity = tasks.register<ReleaseIdentity>("prepareReleaseIdentity") {
+        versionFile.set(layout.projectDirectory.file("version.properties"))
+    }
+    requireNotNull(variant.sources.resources).addGeneratedSourceDirectory(identity, ReleaseIdentity::output)
 }
 
 // Compile the CDP relay (helper/cdprelay.c) into assets at build time for the fleet ABIs, using the
