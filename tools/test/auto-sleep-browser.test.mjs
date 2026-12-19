@@ -964,6 +964,7 @@ browserTest('Auto-sleep status changes cannot move a settled chart', async (t) =
   await sourceRow.waitFor();
   await page.addStyleTag({ content: ':root{font-size:24px!important}' });
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  await page.locator('#auto-sleep-prerequisite-status').getByText('Home Assistant Area: Office', { exact: true }).waitFor();
   await page.getByText('Reason: Source active', { exact: true }).waitFor();
 
   const panel = await page.locator('#auto-sleep-status').elementHandle();
