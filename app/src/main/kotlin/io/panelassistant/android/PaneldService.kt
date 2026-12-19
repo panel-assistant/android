@@ -1019,7 +1019,16 @@ class PaneldService internal constructor(
             storedLedFrame = { runCatching { runtime.current().core.storedLedFrame() }.getOrNull() },
             publishScreenOn = { runtime.current().core.publishScreenOn() },
             publishScreenOff = { runtime.current().core.publishScreenOff() },
-            model = { if (::profile.isInitialized) profile.displayName else null },
+            details = {
+                val wifi = if (::wifiDiagnostics.isInitialized) {
+                    runCatching { wifiDiagnostics.snapshot(WifiDiagnosticDemand(ssid = true)).ssid }.getOrNull()
+                } else null
+                listOfNotNull(
+                    if (::profile.isInitialized) profile.displayName else null,
+                    listOfNotNull(io.panelassistant.android.util.localIpv4(), wifi?.let { getString(R.string.identify_wifi, it) })
+                        .joinToString(" · ").takeIf { it.isNotEmpty() },
+                )
+            },
         )
     }
 
