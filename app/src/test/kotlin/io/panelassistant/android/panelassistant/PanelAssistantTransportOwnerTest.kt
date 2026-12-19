@@ -1753,9 +1753,14 @@ class PanelAssistantTransportOwnerTest : PanelAssistantTransportOwnerFixtures() 
                 override fun recover(nonce: String, submit: (() -> Unit) -> Boolean): Boolean? = true
                 override fun shell(command: ByteArray, timeoutMs: Int, submit: (() -> Unit) -> Boolean): JSONObject? = null
             }
+            val daemon = object : io.panelassistant.android.platform.Daemon by wire.client {
+                override fun available(): Boolean = !wire.missing &&
+                    io.panelassistant.android.util.parseHelperIdentity(wire.version)?.protocolMajor ==
+                    io.panelassistant.android.util.SUPPORTED_HELPER_PROTOCOL_MAJOR
+            }
             val runtime = LocalAdbRuntime(
                 backgroundScope, endpoint, { JSONObject() }, { false }, StandardTestDispatcher(testScheduler), { it() },
-                rootKnownUnusable = { rootKnownUnusable }, daemon = wire.client, keepOff = { true })
+                rootKnownUnusable = { rootKnownUnusable }, daemon = daemon, keepOff = { true })
             val management = object : PanelAssistantManagement by FakeManagement() {
                 override val localAdb: PanelAssistantLocalAdb = runtime
             }
@@ -1776,8 +1781,12 @@ class PanelAssistantTransportOwnerTest : PanelAssistantTransportOwnerFixtures() 
         assertTrue("the expected ordinary helper without a su route", "local_adb" in offeredWith(true, false, helper))
         assertEquals(listOf(1 to "VERSION", 1 to "BUILDID"), helper.commands)
         helper.build = "BUILDID ${"0".repeat(64)}"
-        assertFalse("a replaced helper must be admitted afresh", "local_adb" in offeredWith(true, false, helper))
-        assertTrue(helper.commands.none { it.second == "ADBRECOVERYENSURE" || it.second == "PING" })
+        assertTrue("an older compatible helper without su still offers local_adb so PA can upgrade it", "local_adb" in offeredWith(true, false, helper))
+        assertTrue(helper.commands.none { it.second == "ADBRECOVERYENSURE" })
+        helper.version = "HELPER version=2.0.0 proto=2.0"
+        assertFalse("an incompatible helper offers no local_adb", "local_adb" in offeredWith(true, false, helper))
+        helper.missing = true
+        assertFalse("a missing helper offers no local_adb", "local_adb" in offeredWith(true, false, helper))
         val bypassed = io.panelassistant.android.util.MainRecoveryWireFixture()
         assertTrue("root offer stays cheap", "local_adb" in offeredWith(false, false, bypassed))
         assertTrue("existing endpoint stays cheap", "local_adb" in offeredWith(true, true, bypassed))
