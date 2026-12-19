@@ -683,7 +683,7 @@ EOF
       echo "  ${FINAL_TAR}" >&2
       if [ -n "$UPLOAD_KEY" ]; then
         echo "Retry the upload without re-dumping using the same key:" >&2
-        echo "  curl -fsSL https://panel-assistant.io/go/dump-firmware | bash -s -- --retry-upload '${FINAL_TAR}' --upload-key '${UPLOAD_KEY}'" >&2
+        echo "  curl -fsSL https://panel-assistant.io/go/dump-firmware | bash -s -- --retry-upload '${FINAL_TAR}' --upload-key '<KEY>'" >&2
       else
         echo "Retry the upload directly without re-dumping:" >&2
         echo "  curl --fail --progress-bar -X PUT -T '${FINAL_TAR}' '<PRESIGNED_URL>'" >&2
