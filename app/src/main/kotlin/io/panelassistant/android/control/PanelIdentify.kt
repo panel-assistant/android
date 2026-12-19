@@ -45,6 +45,7 @@ internal class PanelIdentifySession(
     private val led: Led,
     private val timer: Timer,
     private val durationMs: Long = DURATION_MS,
+    private val sound: Sound = Sound {},
 ) {
     interface Screen {
         /** Wake the screen and keep it lit; whether it was dark before, or null when it could not be woken. */
@@ -71,6 +72,11 @@ internal class PanelIdentifySession(
         fun stopAndRestore()
     }
 
+    /** A press while it shows sounds, so a panel out of sight is found by ear: louder from the third press. */
+    fun interface Sound {
+        fun play(loud: Boolean)
+    }
+
     interface Timer {
         /** Run [action] after [delayMs] off the caller's thread; the result cancels it. */
         fun schedule(delayMs: Long, action: () -> Unit): () -> Unit
@@ -78,6 +84,7 @@ internal class PanelIdentifySession(
 
     private class Episode(val wasDark: Boolean, var generation: Long) {
         var cancel: () -> Unit = {}
+        var presses = 1
     }
 
     private val lock = Any()
@@ -96,6 +103,8 @@ internal class PanelIdentifySession(
             running.generation = token
             running.cancel = timer.schedule(durationMs) { end { it.generation == token } }
             runCatching { overlay.restartCountdown() }.onFailure { Log.w(TAG, "identify countdown restart failed", it) }
+            running.presses++
+            runCatching { sound.play(loud = running.presses >= LOUD_PRESS) }.onFailure { Log.w(TAG, "identify sound failed", it) }
             return true
         }
         val wasDark = screen.wakeAndHold() ?: return false
@@ -138,6 +147,8 @@ internal class PanelIdentifySession(
 
     companion object {
         const val DURATION_MS = 10_000L
+        /** The press, within one episode, from which the sound is loud: the first sounds nothing, the second softly. */
+        const val LOUD_PRESS = 3
         private const val TAG = "ha-paneld/identify"
     }
 }
@@ -153,8 +164,8 @@ internal class PanelIdentifier(
     storedLedFrame: () -> LedEffects.Frame?,
     publishScreenOn: () -> Unit,
     publishScreenOff: () -> Unit,
-    /** The panel's model for the card's footer, or null when it is not known yet. */
-    model: () -> String?,
+    /** The card's footer lines: the model, then the address and Wi-Fi network someone looking for the panel needs. */
+    details: () -> List<String>,
     root: RootShell = Su,
 ) {
     private val executor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { runnable ->
@@ -163,7 +174,7 @@ internal class PanelIdentifier(
     private val led = IdentifyLedBlink(ledEffect, restoreLed, BLINK_STEP_MS, storedLedFrame)
     private val session = PanelIdentifySession(
         screen = ScreenSeam(screen, publishScreenOn, publishScreenOff),
-        overlay = IdentifyOverlayWindow(context, root, model, PanelIdentifySession.DURATION_MS),
+        overlay = IdentifyOverlayWindow(context, root, details, PanelIdentifySession.DURATION_MS),
         led = led,
         timer = object : PanelIdentifySession.Timer {
             override fun schedule(delayMs: Long, action: () -> Unit): () -> Unit {
@@ -171,6 +182,7 @@ internal class PanelIdentifier(
                 return { future.cancel(false) }
             }
         },
+        sound = { loud -> IdentifyChime.play(loud, executor) },
     )
 
     fun identify(name: String): Boolean = session.identify(name)
@@ -223,7 +235,7 @@ internal class PanelIdentifier(
     private class IdentifyOverlayWindow(
         private val context: Context,
         private val root: RootShell,
-        private val model: () -> String?,
+        private val details: () -> List<String>,
         private val durationMs: Long,
     ) : PanelIdentifySession.Overlay {
         private val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -233,7 +245,7 @@ internal class PanelIdentifier(
         override fun show(name: String, onTouch: () -> Unit): Boolean {
             val canDraw = { Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context) }
             if (!OwnOverlayPermission.ensure(context.packageName, root, canDraw, TAG)) return false
-            val footer = runCatching(model).getOrNull()
+            val footer = runCatching(details).getOrNull().orEmpty()
             return attachOnMain(main::post, MAIN_TIMEOUT_MS, attach = {
                 removeShown()
                 runCatching {
@@ -269,7 +281,7 @@ internal class PanelIdentifier(
 
     /**
      * The Notice card, full screen on the panel's own background: the pill says Identify, the panel's name is the
-     * hero, the model sits in the footer, and Done counts down the seconds left. The edge breathes so the panel
+     * hero, the footer gives the model, the address and the Wi-Fi network, and Done counts down the seconds left. The edge breathes so the panel
      * is found from across a room. A touch anywhere ends it, Done included.
      *
      * It scales by the display's short edge alone, not capped at its density as other Notices are: it is read
@@ -279,7 +291,7 @@ internal class PanelIdentifier(
     private class IdentifyCard(
         context: Context,
         name: String,
-        model: String?,
+        details: List<String>,
         private val durationMs: Long,
         private val onTouch: () -> Unit,
     ) : FrameLayout(context) {
@@ -304,7 +316,7 @@ internal class PanelIdentifier(
             notice.setBody(
                 notice.hero(name, word = true),
                 notice.line(context.getString(R.string.identify_line)),
-                model?.takeIf { it.isNotBlank() }?.let(notice::footer),
+                *details.filter { it.isNotBlank() }.map(notice::footer).toTypedArray(),
                 notice.actions(done),
             )
             addView(notice.view, LayoutParams(notice.widthPx, LayoutParams.WRAP_CONTENT, Gravity.CENTER))

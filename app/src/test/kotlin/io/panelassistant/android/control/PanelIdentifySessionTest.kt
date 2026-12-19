@@ -70,7 +70,8 @@ internal class PanelIdentifySessionTest {
         }
     }
 
-    private fun session(panel: Panel, clock: Clock) = PanelIdentifySession(panel.screen, panel.overlay, panel.led, clock)
+    private fun session(panel: Panel, clock: Clock) =
+        PanelIdentifySession(panel.screen, panel.overlay, panel.led, clock, sound = { loud -> panel.calls += if (loud) "loud" else "soft" })
 
     @Test fun aDarkPanelWakesShowsItsNameAndGoesDarkAgainAfterTenSeconds() {
         val panel = Panel(dark = true)
@@ -120,7 +121,7 @@ internal class PanelIdentifySessionTest {
         clock.advance(8_000)
         assertTrue(session.identify("West"))
         assertEquals("a re-press neither wakes nor shows again", 1, panel.calls.count { it == "wake" })
-        assertEquals("the card's countdown starts again with it", "countdown", panel.calls.last())
+        assertTrue("the card's countdown starts again with it", "countdown" in panel.calls)
         clock.advance(9_999)
         assertTrue("the first countdown no longer ends it", session.active())
         clock.advance(1)
@@ -200,5 +201,18 @@ internal class PanelIdentifySessionTest {
     @Test fun identifyScalesByTheShortEdgeEvenOnALowDensityPanel() {
         val portal = android.util.DisplayMetrics().apply { widthPixels = 1280; heightPixels = 800; density = 1f }
         assertEquals(800f / 480f, identifyScale(portal), 0.0001f)
+    }
+
+    @Test fun repeatPressesSoundSoftlyThenLoudlyAndANewEpisodeStartsSilent() {
+        val panel = Panel(dark = false)
+        val clock = Clock()
+        val session = session(panel, clock)
+        repeat(4) { session.identify("Hall") }
+        assertEquals(listOf("soft", "loud", "loud"), panel.calls.filter { it == "soft" || it == "loud" })
+        clock.advance(PanelIdentifySession.DURATION_MS)
+        panel.calls.clear()
+        session.identify("Hall")
+        session.identify("Hall")
+        assertEquals("the first press of a new episode is silent and the second soft", listOf("soft"), panel.calls.filter { it == "soft" || it == "loud" })
     }
 }
