@@ -6,6 +6,7 @@ import io.panelassistant.android.sensors.HaApiSession
 import io.panelassistant.android.sensors.HaApiSessionProvider
 import io.panelassistant.android.state.StateConverger
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
@@ -229,6 +230,28 @@ class PanelAssistantFilterTransportOwnerTest {
             runCurrent()
             assertEquals(PanelAssistantTransportPhase.CONNECTED, owner.status.phase)
         } finally { owner.close(); runCurrent() }
+    }
+
+    @Test fun `filter ACK queued before the loop resumes past its deadline keeps the session alive`() = runTest {
+        val reporter = PanelAssistantFilterReporter()
+        val socket = Socket("queued", listOf("entity_filter"))
+        var now = 0L
+        socket.onFilter = { frame ->
+            socket.inbound.trySend(ack(frame.getLong("id")))
+            // Run after the reader queues the reply and before the yielding writer resumes.
+            launch { now = PanelAssistantFilterReporter.RESULT_TIMEOUT_MS + 1 }
+        }
+        val owner = owner(socket, filter = reporter, clock = { now })
+        try {
+            owner.replaceDemand(DEMAND)
+            runCurrent()
+            reporter.beginObservedLoad("lovelace", "main", PanelAssistantFilterReporter.Applied())!!
+            runCurrent()
+            assertTrue(now > PanelAssistantFilterReporter.RESULT_TIMEOUT_MS)
+            assertFalse(socket.closed)
+            assertTrue(reporter.snapshot().active)
+            assertFalse(reporter.snapshot().outstanding)
+        } finally { owner.close() }
     }
 
     @Test fun `wrong id cannot acknowledge filter evidence and its deadline retires the socket`() = runTest {
@@ -465,14 +488,14 @@ class PanelAssistantFilterTransportOwnerTest {
     private fun TestScope.owner(vararg sockets: Socket, state: PanelAssistantStateReporter? = null,
         filter: PanelAssistantFilterReporter? = null, loads: PanelAssistantFilterLoadOwner? = null,
         fullOffer: Boolean = false, logs: PanelAssistantLogs? = null,
-        requests: PanelAssistantSessionRequests? = null): PanelAssistantTransportOwner {
+        requests: PanelAssistantSessionRequests? = null, clock: () -> Long = { testScheduler.currentTime }): PanelAssistantTransportOwner {
         val remaining = sockets.toMutableList()
         return PanelAssistantTransportOwner(
             scope = backgroundScope,
             auth = HaApiSessionProvider { HaApiSession("https://ha.example", "token", owner = CREDENTIAL) },
             connector = PanelAssistantTransportConnector { _, _ -> remaining.removeFirstOrNull() ?: throw IOException("offline") },
             workerDispatcher = StandardTestDispatcher(testScheduler),
-            monotonicMillis = { testScheduler.currentTime }, jitter = { it }, log = {},
+            monotonicMillis = clock, jitter = { it }, log = {},
             reporter = state ?: if (fullOffer) PanelAssistantStateReporter(log = {}).also { it.bind { emptyList() } } else null,
             observeForHello = { true }, filterReporter = filter, filterLoads = loads, logs = logs,
             requests = requests,

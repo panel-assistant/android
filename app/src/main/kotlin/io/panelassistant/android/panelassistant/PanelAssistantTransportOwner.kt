@@ -1039,11 +1039,7 @@ internal class PanelAssistantTransportOwner(
                 throw PanelAssistantProtocolException("filter-enabled transport send was not completed")
             }
         }
-        while (true) {
-            // Even a continuously dirty producer yields to the reader, and queued ACKs win over sends.
-            if (filtering != null) yield()
-            val queued = if (filtering != null) frames.tryReceive().getOrNull() else null
-            val now = monotonicMillis()
+        fun checkAcknowledgements(now: Long) {
             if (loading?.expire(now) == true) {
                 throw PanelAssistantProtocolException("filter source context was not acknowledged")
             }
@@ -1056,6 +1052,17 @@ internal class PanelAssistantTransportOwner(
             if (bluetooth?.expire(now) == true) {
                 throw PanelAssistantProtocolException("Bluetooth batch was not acknowledged")
             }
+        }
+        var deferredCheck: Long? = null
+        while (true) {
+            // Check after dispatch, before another queued frame can postpone an unrelated timeout.
+            deferredCheck?.let { checkAcknowledgements(it) }
+            // Even a continuously dirty producer yields to the reader, and queued ACKs win over sends.
+            if (filtering != null) yield()
+            val queued = if (filtering != null) frames.tryReceive().getOrNull() else null
+            val now = monotonicMillis()
+            deferredCheck = if (queued != null) now else null
+            if (queued == null) checkAcknowledgements(now)
             wakeClips?.expire(now)
             if (queued == null) {
                 val notice = restart.get()
