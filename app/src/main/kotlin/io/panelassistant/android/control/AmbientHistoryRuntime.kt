@@ -157,6 +157,7 @@ internal class AmbientHistoryRuntime(
             }.onSuccess {
                 if (run == generation.get() && contextId == expectedContextId && sourceId == expectedSourceId) {
                     cached = it
+                    Log.i(TAG, "Home Assistant ambient history seed complete: ${samples.size} input minutes, ${it.rows.size} cached")
                     runCatching(onComplete)
                 }
             }.onFailure { Log.w(TAG, "ambient history seed failed", it) }
