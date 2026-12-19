@@ -114,9 +114,12 @@ internal class PanelBluetoothProxy private constructor(
         (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
 
     private fun locationOn(): Boolean = runCatching {
-        val manager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) manager.isLocationEnabled
-        else manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER) || manager.isProviderEnabled(LocationManager.GPS_PROVIDER)
+        fun manager() = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) manager().isLocationEnabled
+        else legacyLocationOn(
+            { Settings.Secure.getInt(context.contentResolver, Settings.Secure.LOCATION_MODE) },
+            { manager().isProviderEnabled(it) },
+        )
     }.getOrDefault(false)
 
     private fun conditions(startFailed: Boolean) = PanelBleConditions(
@@ -169,6 +172,12 @@ internal class PanelBluetoothProxy private constructor(
     }
 
     companion object {
+        // Some Android 8.1 panels have only fused and passive providers even with location on.
+        internal inline fun legacyLocationOn(readMode: () -> Int, enabled: (String) -> Boolean): Boolean =
+            runCatching { readMode() != Settings.Secure.LOCATION_MODE_OFF }.getOrElse {
+                enabled(LocationManager.NETWORK_PROVIDER) || enabled(LocationManager.GPS_PROVIDER)
+            }
+
         private const val TAG = "ha-paneld/bluetooth"
         private const val PREFS = "bluetooth_proxy"
         private const val KEY_SOURCE = "source"
