@@ -185,8 +185,8 @@
     <string name="degraded_startup">Eingeschränkt · Start fehlgeschlagen</string>
     <string name="dashboard_assist_unavailable">Der Sprachassistent kann gerade nicht zuhören</string>
     <string name="dashboard_assist_other_assistant">Diese Schaltfläche fordert einen Assistenten an, den der Sprachassistent des Panels nicht verwendet</string>
-    <string name="identify_pill">Identify</string>
-    <string name="identify_line">This is the panel you picked in Panel Assistant.</string>
-    <string name="identify_done">Done · %1$s</string>
+    <string name="identify_pill">Identifizieren</string>
+    <string name="identify_line">Das ist das Panel, das du in Panel Assistant ausgewählt hast.</string>
+    <string name="identify_done">Fertig · %1$s</string>
     <string name="identify_wifi">Wi-Fi %1$s</string>
 </resources>
