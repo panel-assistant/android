@@ -341,7 +341,7 @@ internal object HaConnectionRoutes {
         proofClient.newBuilder().sslSocketFactory(it.socketFactory, it.trustManager).build()
     } ?: proofClient
 
-    private data class Proof(
+    internal data class Proof(
         val matched: Boolean,
         val evidence: HaTransportEvidence = HaTransportEvidence.UNKNOWN,
         val retryable: Boolean = false,
@@ -355,7 +355,7 @@ internal object HaConnectionRoutes {
      * instant, and a concurrent proof can return another stale socket to the shared pool before the retry
      * takes one.
      */
-    private fun proveRoute(base: String, instance: String, client: okhttp3.OkHttpClient = proofClient): Proof {
+    internal fun proveRoute(base: String, instance: String, client: okhttp3.OkHttpClient = proofClient): Proof {
         val normalized = normalize(base) ?: return Proof(matched = false)
         val proof = prove(client, normalized, instance)
         if (!proof.retryable) return proof
@@ -376,10 +376,11 @@ internal object HaConnectionRoutes {
         reason: String,
         evidence: HaTransportEvidence = HaTransportEvidence.UNKNOWN,
         retryable: Boolean = false,
+        dedupKey: String = reason,
     ): Proof {
         val shouldLog = synchronized(selectionLock) {
-            if (loggedRefusals[base] == reason) false else {
-                loggedRefusals[base] = reason
+            if (loggedRefusals[base] == dedupKey) false else {
+                loggedRefusals[base] = dedupKey
                 while (loggedRefusals.size > 16) loggedRefusals.remove(loggedRefusals.keys.first())
                 true
             }
@@ -410,6 +411,14 @@ internal object HaConnectionRoutes {
         refused(base, failure.javaClass.simpleName, HaTransportFault.evidenceOf(failure))
     } catch (failure: java.net.ConnectException) {
         refused(base, "${failure.javaClass.simpleName}: ${failure.message.orEmpty()}", HaTransportFault.evidenceOf(failure))
+    } catch (failure: java.net.SocketTimeoutException) {
+        refused(
+            base,
+            "${failure.javaClass.simpleName}: ${failure.message.orEmpty()}",
+            HaTransportFault.evidenceOf(failure),
+            retryable = true,
+            dedupKey = failure.javaClass.simpleName,
+        )
     } catch (failure: java.io.IOException) {
         refused(base, "${failure.javaClass.simpleName}: ${failure.message.orEmpty()}", HaTransportFault.evidenceOf(failure), retryable = true)
     } catch (failure: Exception) {
