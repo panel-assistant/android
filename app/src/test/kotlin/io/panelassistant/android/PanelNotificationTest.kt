@@ -282,6 +282,16 @@ class PanelNotificationTest {
             runCurrent()
             assertEquals(3, tries)
             assertEquals(listOf("n1"), shown)
+            // Waking, the dashboard retires the renderer mid-delivery: it answers "expired" by its own check, and the
+            // card goes to the renderer that replaces it.
+            var retiring: PanelNotificationRuntime.Attachment? = null
+            retiring = PanelNotificationRuntime.attach(owner) { _, admit -> PanelNotificationRuntime.detach(retiring); if (admit()) null else "expired" }
+            val late = async { PanelNotificationRuntime.deliver(PanelNotification("n9", "Door", null), owner) { true } }
+            runCurrent()
+            attached = PanelNotificationRuntime.attach(owner) { notification, _ -> shown += notification.id; null }
+            runCurrent()
+            assertNull("a retired renderer's own expiry is not the caller's", late.await())
+            assertEquals(listOf("n1", "n9"), shown)
             assertEquals("applied", JSONObject(processor.next(3)!!).getString("outcome"))
             processor.onNotification(event(id = "n2", deadline = 1_000))
             PanelNotificationRuntime.detach(attached)

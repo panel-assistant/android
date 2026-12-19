@@ -53,7 +53,9 @@ internal object PanelNotificationRuntime : PanelNotificationSink {
             if (!admit()) return "expired"
             val result = target.deliver(notification) { attachment.value === target && admit() }
             if (result == null && attachment.value === target) return null
-            if (result != null && result != "hardware_unavailable") return result
+            // A renderer retired mid-delivery answers "expired" by its own check; only the caller's deadline is final.
+            if (!admit()) return "expired"
+            if (result == "failed" || result == "invalid_value") return result
             withTimeoutOrNull(RETRY_MS) { attachment.first { it !== target } }
         }
     }
