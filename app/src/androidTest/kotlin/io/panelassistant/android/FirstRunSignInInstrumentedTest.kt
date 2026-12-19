@@ -101,16 +101,19 @@ class FirstRunSignInInstrumentedTest {
     }
 
     private fun localServerListens(port: Int): Boolean {
-        val deadline = SystemClock.uptimeMillis() + 20_000
-        while (SystemClock.uptimeMillis() < deadline) {
+        // JmDNS can still be resolving the emulator address after 20 s, before HTTP binds.
+        // Leave room for the 30 s WebView check and teardown inside the 150 s method limit.
+        val deadline = SystemClock.uptimeMillis() + 60_000
+        while (true) {
+            val remaining = deadline - SystemClock.uptimeMillis()
+            if (remaining <= 0) return false
             try {
-                Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), 500) }
+                Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), minOf(500L, remaining).toInt()) }
                 return true
             } catch (_: IOException) {
-                SystemClock.sleep(200)
+                SystemClock.sleep((deadline - SystemClock.uptimeMillis()).coerceIn(0L, 200L))
             }
         }
-        return false
     }
 
     private fun freshConfig(): Pair<UiDevice, Config> {
