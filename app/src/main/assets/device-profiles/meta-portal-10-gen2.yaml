@@ -1,6 +1,6 @@
 schema: 2
 id: meta-portal-10-gen2
-version: 1.0.3
+version: 1.0.4
 display_name: Meta Portal 10" (2nd gen)
 soc_class: qcs605
 setting_defaults:
@@ -82,6 +82,11 @@ provisioning:
         - armeabi-v7a
       providers:
         - com.facebook.portal.webview
+    # Most preferred first. The firmware's own WebView cannot be replaced; on this panel it matched
+    # or beat GeckoView on camera video.
+    renderers:
+      - webview
+      - gecko
   # Native density 160 is kept: 140 matched the dashboard but made Android's own screens
   # (the admin launcher) blurry. Dashboard scale is set with the app's dashboard zoom instead.
   display: {}

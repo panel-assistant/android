@@ -218,6 +218,7 @@ object ProfileMetadata {
             field("provisioning.software.webview.abis", "string[]", false, "Android ABIs this panel's userspace requires a WebView APK to provide.", ProfileWebViewProvisioning.KNOWN_ABIS.sorted()),
             field("provisioning.software.webview.providers", "package-name[]", false, "WebView provider package names accepted by this firmware's config_webview_packages.xml."),
             field("provisioning.software.webview.max_major", "integer", false, "Maximum Chromium major version supported on this panel's OS/API level (for example 138 on Android 8.1 / API 27)."),
+            field("provisioning.software.renderers", "string[]", false, "Engines that may draw the dashboard, most preferred first; Panel Assistant uses the first it can achieve. Omitted means the system WebView.", ProfileProvisioningSoftware.KNOWN_RENDERERS),
             field("provisioning.software.companion.max_version", "version", false, "Newest known-good Companion version."),
             field("provisioning.display.density", "integer|strategy", false, "Recommended fixed dpi or nspanel-variant strategy."),
             field("provisioning.display.font_scale", "number", false, "Recommended WebView text scale."),

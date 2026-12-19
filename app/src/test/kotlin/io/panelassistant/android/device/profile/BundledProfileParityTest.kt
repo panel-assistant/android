@@ -404,7 +404,8 @@ class BundledProfileParityTest {
                 when {
                     source.document.provisioning.software.webView?.let {
                         it.abis.isNotEmpty() || it.providers.isNotEmpty() || it.maxMajor != null
-                    } == true || source.document.hardware.ezspMode != null -> "1.1.0-rc1"
+                    } == true || source.document.hardware.ezspMode != null ||
+                        source.document.provisioning.software.renderers.isNotEmpty() -> "1.1.0-rc1"
                     source.document.logging.knownNoise.isNotEmpty() ||
                         source.document.hardware.relayCount != null ||
                         source.document.match.any.any { group ->
@@ -1297,14 +1298,14 @@ class BundledProfileParityTest {
             "zx-smt97",
         )
         val EXPECTED_BUNDLED_SHA256 = mapOf(
-            "amazon-fire-hd-10-trona.yaml" to "52bbcd8baaaf2772446d991e97e1b53a5b8c9647f565d6796a36c2b4a5a6a519",
+            "amazon-fire-hd-10-trona.yaml" to "7fae391cdefadcb42dbc20b8765e8f2538e0c8691042bf03235a07712edfd7ce",
             "generic.yaml" to "16088624128aa375bc28fb747e535f93aa43c65881b5041a6fedc3ce4de056d2",
             "meta-portal.yaml" to "2ea15bb298b4533cafa1cf96c9a58c26112499d88d77bb1117348a3cc5d3e411",
-            "meta-portal-10-gen1.yaml" to "d4995e89219a9fc548e037fbb712941cd75c8af396502fa7058c4af7ca6897f3",
-            "meta-portal-10-gen2.yaml" to "01380565ca5cef5da56ea719572f127fe4b846dfeedd78cf0f5790bc297765ed",
+            "meta-portal-10-gen1.yaml" to "9cbd812ab15ff777dfecf8ef63ae350f58445cf08a353f8b58575f76f9b721e2",
+            "meta-portal-10-gen2.yaml" to "2927dfce784b9beb9ed30a9b82338297b648a7d73bcd4a0326d137941f52cd33",
             "meta-portal-plus-gen1.yaml" to "54dc80ffc6b92181c7c0487829b3a96c41d14fe519831f3e247f4878a62371e4",
             "meta-portal-go.yaml" to "414a13248292791f32e257ab442e6d5240c54ea4820f184154ecbc24e5a34e54",
-            "nspanel-pro.yaml" to "595dcbc2e9499b5ddb305c3331c86777d4e2e3428f1b4e1b6b0c8e81ba8d824a",
+            "nspanel-pro.yaml" to "229515a941c6c7531daa0a69b24c27cf206a41b510523e2237d0f830f6335843",
             "nspanel-pro-gen2.yaml" to "ce93d84541a3b9d62a0d4bac6a247123c248666b6e83d0d608b32315c600921d",
             "s9e.yaml" to "93076b408f615f7494768d8502c51361d3e09ffaf6df13375d9a2df925134c3a",
             "shelly-wall-display-d1.yaml" to "226c2c075b07f451fd44dc97c605c071227565fa44a1b150452c6e58048a5eeb",
@@ -1314,13 +1315,13 @@ class BundledProfileParityTest {
             "shelly-wall-display-x1i.yaml" to "7b48d01a568636f91a7108424f4a7d33e612b44830106fb32bcadb8b795893f7",
             "shelly-wall-display-x2.yaml" to "bc2dc72cd1f68e4babdab69277d1e02330b17e95b93184d333c152defc7807ba",
             "shelly-wall-display-xl.yaml" to "18b5a68b1e692d6bc0e4f8dbd1ae1d53daea57d3388a7561f88aa729515d70b9",
-            "shelly-wall-display-x2i.yaml" to "173bcf52fa9d594b9aa729800708f57e64e26fad0fb104ea75234e11c3f129de",
+            "shelly-wall-display-x2i.yaml" to "7065c4ec52c170262d86da7fe6cfbc8723288e53d038067d6ed2aaea9701fd73",
             "shelly-wall-display.yaml" to "8e9b5db87620de5756888198c7232d16b33f1fe345c57dff7d830e4f0680c4f7",
             "smatek-t6e-s6e.yaml" to "4d0d5946f6af74a40a397a31d42c187a49ab20fbb1acb8ed252f0846af9963c3",
             "smt1019.yaml" to "59f2694919a30ebdeb60b0a5321a09416b5f5ba09967647877497ebcf882a76b",
             "sunworld-p76s01.yaml" to "7eca6a4e1e280ea6c1d3860e0de2740d256dc25704ff6469f640032d22234ef1",
             "sznaner-px30.yaml" to "b62f1f7f91099cc6b569b57f2a675e8663237e721b2753d01e62158ea5b5f52d",
-            "tpa10.yaml" to "2e7835251e3a7e79c91a2189c5c4d58b2f580d90f23df09f89fbb7dd130a99f6",
+            "tpa10.yaml" to "517e7a5270a9374c6625188a07af2c42df9d14569db3817e93c40a9e7561bb23",
             "wf1589t.yaml" to "d899f9fce75bcd5dc55f10a546896a0164642ba3e4b93aec0300bbb217bfd0a2",
             "zx-smt156.yaml" to "444d23336d7d0f551ed32296db400f3113fd40644f7165baa27c434103e6ae33",
             "zx-smt97.yaml" to "376d9fcde08908daf0d7d7f52c4f0cf279ca08247e2fa619d6b69c4d02482eee",
