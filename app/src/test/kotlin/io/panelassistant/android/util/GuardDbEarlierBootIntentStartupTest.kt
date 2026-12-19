@@ -268,13 +268,21 @@ class GuardDbEarlierBootIntentStartupTest {
     @Test fun `a failed fresh resume stops the supervisor it spawned and releases the lock`() {
         val build = BundledHelperShellFixtures.stagedBuild
         val pidFile = File(temporary.root, "spawned-supervisor.pid")
-        // Rejects GUARDSELF after starting --supervise so the resume path must clean up its own spawn.
+        // Wait for --supervise to publish its PID atomically before GUARDSELF fails, so stop_spawned
+        // cannot race ahead of --supervise startup under load while polls=1 stays fast.
         val helper = BundledHelperShellFixtures.fakeHelper(build, candidate = true, starts = true)
             .replace("#!/bin/sh\n", """#!/bin/sh
                 if [ "${'$'}1" = --supervise ]; then
-                  echo ${'$'}${'$'} > '${pidFile.absolutePath}'
-                  sleep 30
-                  exit 0
+                  printf '%s\n' "${'$'}${'$'}" > '${pidFile.absolutePath}.tmp' &&
+                    mv '${pidFile.absolutePath}.tmp' '${pidFile.absolutePath}'
+                  exec sleep 30
+                fi
+                if [ "${'$'}1" = --request ] && [ "${'$'}2" = GUARDSELF ]; then
+                  waited=0
+                  while [ ! -s '${pidFile.absolutePath}' ] && [ "${'$'}waited" -lt 200 ]; do
+                    sleep 0.05
+                    waited=${'$'}((waited + 1))
+                  done
                 fi
                 exit 1
             """.trimIndent() + "\n")
@@ -286,13 +294,20 @@ class GuardDbEarlierBootIntentStartupTest {
             val command = bundledFreshHelperResumeCommand(
                 installedContext(System.currentTimeMillis()), identity, root, polls = 1,
             )
-            assertEquals(1, BundledHelperShellFixtures.runTakeoverCommand(command))
-            assertTrue("resume must have spawned --supervise before failing GUARDSELF", pidFile.isFile)
-            val spawnedPid = pidFile.readText().trim()
-            assertTrue(spawnedPid.isNotEmpty() && spawnedPid.all(Char::isDigit))
-            assertFalse("failed resume must stop its own spawned supervisor", File("/proc/$spawnedPid").isDirectory)
-            assertFalse("failed resume must release the helper transaction lock",
-                File(fixture.root, "dev/.hapaneld-helper-transaction.lock").exists())
+            var spawnedPid = ""
+            try {
+                assertEquals(1, BundledHelperShellFixtures.runTakeoverCommand(command))
+                assertTrue("resume must have spawned --supervise before failing GUARDSELF", pidFile.isFile)
+                spawnedPid = pidFile.readText().trim()
+                assertTrue(spawnedPid.isNotEmpty() && spawnedPid.all(Char::isDigit))
+                assertFalse("failed resume must stop its own spawned supervisor", File("/proc/$spawnedPid").isDirectory)
+                assertFalse("failed resume must release the helper transaction lock",
+                    File(fixture.root, "dev/.hapaneld-helper-transaction.lock").exists())
+            } finally {
+                if (spawnedPid.isNotEmpty() && spawnedPid.all(Char::isDigit)) {
+                    ProcessBuilder("kill", "-9", spawnedPid).start().waitFor()
+                }
+            }
         }
     }
 
@@ -304,10 +319,10 @@ class GuardDbEarlierBootIntentStartupTest {
         val helper = BundledHelperShellFixtures.fakeHelper(build, candidate = true, starts = true)
             .replace("#!/bin/sh\n", """#!/bin/sh
                 if [ "${'$'}1" = --supervise ]; then
-                  echo ${'$'}${'$'} > '${pidFile.absolutePath}'
+                  printf '%s\n' "${'$'}${'$'}" > '${pidFile.absolutePath}.tmp' &&
+                    mv '${pidFile.absolutePath}.tmp' '${pidFile.absolutePath}'
                   if [ -f '${allowReady.absolutePath}' ]; then exit 0; fi
-                  sleep 30
-                  exit 0
+                  exec sleep 30
                 fi
                 if [ ! -f '${allowReady.absolutePath}' ]; then
                   : > '${polling.absolutePath}'
@@ -329,6 +344,7 @@ class GuardDbEarlierBootIntentStartupTest {
                 while ((!pidFile.isFile || !polling.isFile) && System.nanoTime() < deadline) Thread.sleep(20)
                 assertTrue("resume must reach GUARDSELF polling", pidFile.isFile && polling.isFile)
                 val spawnedPid = pidFile.readText().trim()
+                assertTrue(spawnedPid.isNotEmpty() && spawnedPid.all(Char::isDigit))
                 assertTrue(File("/proc/$spawnedPid").isDirectory)
                 process.destroy() // SIGTERM
                 assertTrue(process.waitFor(10, TimeUnit.SECONDS))
@@ -353,10 +369,10 @@ class GuardDbEarlierBootIntentStartupTest {
         val helper = BundledHelperShellFixtures.fakeHelper(build, candidate = true, starts = true)
             .replace("#!/bin/sh\n", """#!/bin/sh
                 if [ "${'$'}1" = --supervise ]; then
-                  echo ${'$'}${'$'} > '${pidFile.absolutePath}'
+                  printf '%s\n' "${'$'}${'$'}" > '${pidFile.absolutePath}.tmp' &&
+                    mv '${pidFile.absolutePath}.tmp' '${pidFile.absolutePath}'
                   if [ -f '${allowReady.absolutePath}' ]; then exit 0; fi
-                  sleep 30
-                  exit 0
+                  exec sleep 30
                 fi
                 if [ ! -f '${allowReady.absolutePath}' ]; then
                   : > '${polling.absolutePath}'
@@ -380,7 +396,7 @@ class GuardDbEarlierBootIntentStartupTest {
                 rc=${'$'}?
                 if [ "${'$'}1" = -L ] && [ -f '${pidFile.absolutePath}' ]; then
                   sp=${'$'}(cat '${pidFile.absolutePath}')
-                  if [ -d "/proc/${'$'}sp" ]; then
+                  if [ -n "${'$'}sp" ] && [ -d "/proc/${'$'}sp" ]; then
                     ino=${'$'}(/usr/bin/stat -c '%d:%i' '${fixture.live.absolutePath}' 2>/dev/null) &&
                       printf '/proc/%s/exe %s\n' "${'$'}sp" "${'$'}ino"
                   fi
@@ -401,6 +417,7 @@ class GuardDbEarlierBootIntentStartupTest {
                 while ((!pidFile.isFile || !polling.isFile) && System.nanoTime() < deadline) Thread.sleep(20)
                 assertTrue("resume must reach GUARDSELF polling", pidFile.isFile && polling.isFile)
                 spawnedPid = pidFile.readText().trim()
+                assertTrue(spawnedPid.isNotEmpty() && spawnedPid.all(Char::isDigit))
                 assertTrue(File("/proc/$spawnedPid").isDirectory)
                 process.destroyForcibly().waitFor() // SIGKILL
                 assertTrue("SIGKILL leaves the lock for dead-PID reclaim",
