@@ -739,25 +739,20 @@ class EmmcWearTelemetryTest {
             ext4.resolve("sda20/session_write_kbytes").writeText("8888\n")
             mounts.writeText("/dev/block/sda20 /data ext4 rw,noatime,dirsync 0 0\n")
             val directExt4 = probe()
-            assertEquals(EmmcWearStatus.SUPPORTED, directExt4.status)
-            assertEquals(EmmcWearSource.DIRECT, directExt4.source)
+            assertEquals(EmmcWearStatus.SUPPORTED to EmmcWearSource.DIRECT, directExt4.status to directExt4.source)
             assertNull("direct UFS ext4 must not report SD card mmcblk0", directExt4.mmcDevice)
             assertNull("direct UFS ext4 must not report SD card sectors", directExt4.mmcWrittenSectors)
-            assertEquals("sda20", directExt4.dataBlockDevice)
-            assertEquals("ext4", directExt4.dataFilesystem)
+            assertEquals("sda20" to "ext4", directExt4.dataBlockDevice to directExt4.dataFilesystem)
             assertEquals(true, directExt4.dataDirsync)
-            assertEquals(777_777L, directExt4.ext4LifetimeWriteKbytes)
-            assertEquals(8_888L, directExt4.ext4SessionWriteKbytes)
+            assertEquals(777_777L to 8_888L, directExt4.ext4LifetimeWriteKbytes to directExt4.ext4SessionWriteKbytes)
 
             // Case 2: symlinked by-name/userdata -> sde38 (f2fs) degrades cleanly to UNSUPPORTED without reporting SD card.
             mounts.writeText("/dev/block/platform/soc/1d84000.ufshc/by-name/userdata /data f2fs rw,noatime 0 0\n")
             val symlinkF2fs = probe(resolve = { "/dev/block/sde38" })
-            assertEquals(EmmcWearStatus.UNSUPPORTED, symlinkF2fs.status)
-            assertEquals(EmmcWearSource.NONE, symlinkF2fs.source)
+            assertEquals(EmmcWearStatus.UNSUPPORTED to EmmcWearSource.NONE, symlinkF2fs.status to symlinkF2fs.source)
             assertNull(symlinkF2fs.mmcDevice)
             assertNull(symlinkF2fs.mmcWrittenSectors)
-            assertEquals("sde38", symlinkF2fs.dataBlockDevice)
-            assertEquals("f2fs", symlinkF2fs.dataFilesystem)
+            assertEquals("sde38" to "f2fs", symlinkF2fs.dataBlockDevice to symlinkF2fs.dataFilesystem)
 
             // Case 3: stacked dm-30 -> dm-31 -> sda20 (ext4) follows /data without reporting SD card.
             Files.createDirectories(block.resolve("dm-30/slaves"))
@@ -768,13 +763,11 @@ class EmmcWearTelemetryTest {
             ext4.resolve("dm-30/session_write_kbytes").writeText("5555\n")
             mounts.writeText("/dev/block/dm-30 /data ext4 rw,noatime,dirsync 0 0\n")
             val dmOverUfs = probe()
-            assertEquals(EmmcWearStatus.SUPPORTED, dmOverUfs.status)
-            assertEquals(EmmcWearSource.DIRECT, dmOverUfs.source)
+            assertEquals(EmmcWearStatus.SUPPORTED to EmmcWearSource.DIRECT, dmOverUfs.status to dmOverUfs.source)
             assertNull(dmOverUfs.mmcDevice)
             assertNull(dmOverUfs.mmcWrittenSectors)
             assertEquals("dm-30", dmOverUfs.dataBlockDevice)
-            assertEquals(444_444L, dmOverUfs.ext4LifetimeWriteKbytes)
-            assertEquals(5_555L, dmOverUfs.ext4SessionWriteKbytes)
+            assertEquals(444_444L to 5_555L, dmOverUfs.ext4LifetimeWriteKbytes to dmOverUfs.ext4SessionWriteKbytes)
 
             // Case 4 (asymmetric SELinux): direct cannot resolve by-name/userdata (sees SD card mmcblk0 without life_time),
             // helper resolves data_dev=sda20 with mmc=? -> merge drops SD card cleanly.
@@ -785,8 +778,7 @@ class EmmcWearTelemetryTest {
                 "EMMCSTAT mmc=? name=? manfid=? life_time=? pre_eol=? " +
                     "data_dev=sda20 fstype=f2fs dirsync=0 ext4_life_kb=? ext4_sess_kb=? mmc_wr_sec=?"
             })
-            assertEquals(EmmcWearStatus.UNSUPPORTED, asymmetricSda.status)
-            assertEquals(EmmcWearSource.NONE, asymmetricSda.source)
+            assertEquals(EmmcWearStatus.UNSUPPORTED to EmmcWearSource.NONE, asymmetricSda.status to asymmetricSda.source)
             assertNull("asymmetric helper sda20 must drop direct SD card", asymmetricSda.mmcDevice)
             assertNull(asymmetricSda.mmcWrittenSectors)
             assertEquals("sda20", asymmetricSda.dataBlockDevice)
@@ -800,12 +792,45 @@ class EmmcWearTelemetryTest {
                 "EMMCSTAT mmc=? name=? manfid=? life_time=? pre_eol=? " +
                     "data_dev=dm-99 fstype=ext4 dirsync=1 ext4_life_kb=? ext4_sess_kb=? mmc_wr_sec=?"
             })
-            assertEquals(EmmcWearStatus.SUPPORTED, asymmetricDm.status)
+            assertEquals(EmmcWearStatus.SUPPORTED to EmmcWearSource.DIRECT, asymmetricDm.status to asymmetricDm.source)
             assertNull("asymmetric helper dm-99 with mmc=? must drop direct SD card", asymmetricDm.mmcDevice)
             assertNull(asymmetricDm.mmcWrittenSectors)
             assertEquals("dm-99", asymmetricDm.dataBlockDevice)
-            assertEquals(9_000L, asymmetricDm.ext4LifetimeWriteKbytes)
-            assertEquals(300L, asymmetricDm.ext4SessionWriteKbytes)
+            assertEquals(9_000L to 300L, asymmetricDm.ext4LifetimeWriteKbytes to asymmetricDm.ext4SessionWriteKbytes)
+
+            // Case 6 (rework): direct proves NonMmc (sda20 f2fs/ext4) or Mmc(mmcblk2) while an unresolved/older helper
+            // returns data_dev=? with SD card mmc=mmcblk0 -> helper SD fields must be suppressed without losing ext4.
+            val staleSdHelper = "EMMCSTAT mmc=mmcblk0 name=SD32G manfid=0x000003 life_time=? pre_eol=? " +
+                "data_dev=? fstype=? dirsync=? ext4_life_kb=? ext4_sess_kb=? mmc_wr_sec=11111"
+            mounts.writeText("/dev/block/sda20 /data f2fs rw,noatime 0 0\n")
+            val sdaF2fsVsSdHelper = probe(helper = { staleSdHelper })
+            assertEquals(EmmcWearStatus.UNSUPPORTED to EmmcWearSource.NONE, sdaF2fsVsSdHelper.status to sdaF2fsVsSdHelper.source)
+            assertNull("direct sda20 f2fs must suppress unresolved helper SD card", sdaF2fsVsSdHelper.mmcDevice)
+            assertNull(sdaF2fsVsSdHelper.mmcWrittenSectors)
+            assertEquals("sda20", sdaF2fsVsSdHelper.dataBlockDevice)
+
+            mounts.writeText("/dev/block/sda20 /data ext4 rw,noatime,dirsync 0 0\n")
+            val sdaExt4VsSdHelper = probe(helper = { staleSdHelper })
+            assertEquals(EmmcWearStatus.SUPPORTED to EmmcWearSource.DIRECT, sdaExt4VsSdHelper.status to sdaExt4VsSdHelper.source)
+            assertNull("direct sda20 ext4 must suppress unresolved helper SD card", sdaExt4VsSdHelper.mmcDevice)
+            assertNull(sdaExt4VsSdHelper.mmcWrittenSectors)
+            assertEquals(777_777L to 8_888L, sdaExt4VsSdHelper.ext4LifetimeWriteKbytes to sdaExt4VsSdHelper.ext4SessionWriteKbytes)
+
+            Files.delete(ext4.resolve("sda20/lifetime_write_kbytes"))
+            Files.delete(ext4.resolve("sda20/session_write_kbytes"))
+            val sdaHelperExt4VsSd = probe(helper = {
+                "EMMCSTAT mmc=mmcblk0 name=SD32G manfid=0x000003 life_time=? pre_eol=? " +
+                    "data_dev=? fstype=ext4 dirsync=1 ext4_life_kb=777777 ext4_sess_kb=8888 mmc_wr_sec=11111"
+            })
+            assertEquals(EmmcWearStatus.SUPPORTED to EmmcWearSource.HELPER, sdaHelperExt4VsSd.status to sdaHelperExt4VsSd.source)
+            assertNull("direct sda20 must suppress helper SD card while preserving helper ext4", sdaHelperExt4VsSd.mmcDevice)
+            assertNull(sdaHelperExt4VsSd.mmcWrittenSectors)
+            assertEquals(777_777L to 8_888L, sdaHelperExt4VsSd.ext4LifetimeWriteKbytes to sdaHelperExt4VsSd.ext4SessionWriteKbytes)
+
+            mounts.writeText("/dev/block/mmcblk2p1 /data f2fs rw,noatime 0 0\n")
+            val otherMmcVsSdHelper = probe(helper = { staleSdHelper })
+            assertEquals(EmmcWearStatus.UNSUPPORTED to EmmcWearSource.NONE, otherMmcVsSdHelper.status to otherMmcVsSdHelper.source)
+            assertNull("direct mmcblk2p1 must suppress mismatched unresolved helper SD card", otherMmcVsSdHelper.mmcDevice)
         } finally {
             root.toFile().deleteRecursively()
         }

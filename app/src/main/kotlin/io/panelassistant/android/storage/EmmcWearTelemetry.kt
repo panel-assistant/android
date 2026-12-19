@@ -355,9 +355,9 @@ internal class EmmcWearCollector(
                 val merged = mergeReadings(primary = helper, fallback = direct)
                 when {
                     !merged.hasWearTelemetry() -> merged to EmmcWearSource.NONE
-                    helper.hasTelemetryBeyond(direct) ||
+                    merged.hasTelemetryBeyond(direct) ||
                         !direct.hasWearTelemetry() ||
-                        (helper.mmcDevice != null && direct.mmcDevice != null && helper.mmcDevice != direct.mmcDevice) ->
+                        (merged.mmcDevice != null && direct.mmcDevice != null && merged.mmcDevice != direct.mmcDevice) ->
                         merged to EmmcWearSource.HELPER
                     else -> merged to EmmcWearSource.DIRECT
                 }
@@ -418,26 +418,32 @@ internal class EmmcWearCollector(
     }
 
     private fun mergeReadings(primary: EmmcRawReading, fallback: EmmcRawReading): EmmcRawReading {
-        val primaryBacking = primary.mmcDevice?.let(DataBacking::Mmc)
-            ?: resolveDataBacking(primary.dataBlockDevice)
-        val mmcFallback = when (primaryBacking) {
-            is DataBacking.Mmc -> fallback.takeIf { it.mmcDevice == primaryBacking.device }
-            DataBacking.NonMmc -> null
-            DataBacking.Unknown -> fallback.takeIf { primary.dataBlockDevice == null }
+        val dataBacking = resolveDataBacking(primary.dataBlockDevice)
+            .takeUnless { it == DataBacking.Unknown }
+            ?: if (primary.dataBlockDevice == null) resolveDataBacking(fallback.dataBlockDevice) else DataBacking.Unknown
+        val (mmcPrimary, mmcFallback) = when (dataBacking) {
+            is DataBacking.Mmc -> primary.takeIf { it.mmcDevice == dataBacking.device } to
+                fallback.takeIf { it.mmcDevice == dataBacking.device }
+            DataBacking.NonMmc -> null to null
+            DataBacking.Unknown -> primary to when {
+                primary.mmcDevice != null -> fallback.takeIf { it.mmcDevice == primary.mmcDevice }
+                primary.dataBlockDevice != null -> null
+                else -> fallback
+            }
         }
         return EmmcRawReading(
-            mmcDevice = primary.mmcDevice ?: mmcFallback?.mmcDevice,
-            name = primary.name ?: mmcFallback?.name,
-            manfid = primary.manfid ?: mmcFallback?.manfid,
-            lifeTimeTypeA = primary.lifeTimeTypeA ?: mmcFallback?.lifeTimeTypeA,
-            lifeTimeTypeB = primary.lifeTimeTypeB ?: mmcFallback?.lifeTimeTypeB,
-            preEolInfo = primary.preEolInfo ?: mmcFallback?.preEolInfo,
+            mmcDevice = mmcPrimary?.mmcDevice ?: mmcFallback?.mmcDevice,
+            name = mmcPrimary?.name ?: mmcFallback?.name,
+            manfid = mmcPrimary?.manfid ?: mmcFallback?.manfid,
+            lifeTimeTypeA = mmcPrimary?.lifeTimeTypeA ?: mmcFallback?.lifeTimeTypeA,
+            lifeTimeTypeB = mmcPrimary?.lifeTimeTypeB ?: mmcFallback?.lifeTimeTypeB,
+            preEolInfo = mmcPrimary?.preEolInfo ?: mmcFallback?.preEolInfo,
             dataBlockDevice = primary.dataBlockDevice ?: fallback.dataBlockDevice,
             dataFilesystem = primary.dataFilesystem ?: fallback.dataFilesystem,
             dataDirsync = primary.dataDirsync ?: fallback.dataDirsync,
             ext4LifetimeWriteKbytes = primary.ext4LifetimeWriteKbytes ?: fallback.ext4LifetimeWriteKbytes,
             ext4SessionWriteKbytes = primary.ext4SessionWriteKbytes ?: fallback.ext4SessionWriteKbytes,
-            mmcWrittenSectors = primary.mmcWrittenSectors ?: mmcFallback?.mmcWrittenSectors,
+            mmcWrittenSectors = mmcPrimary?.mmcWrittenSectors ?: mmcFallback?.mmcWrittenSectors,
         )
     }
 
