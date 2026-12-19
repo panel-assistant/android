@@ -1,5 +1,7 @@
 package io.panelassistant.android.bluetooth
 
+import io.panelassistant.android.panelassistant.PanelBleConditions
+import io.panelassistant.android.panelassistant.PanelBleWire
 import io.panelassistant.android.panelassistant.PanelBleStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -20,6 +22,7 @@ class PanelBleScanLoopTest {
         val recorded = mutableListOf<String>()
         var permissionsHeld = true
         var bluetoothOn = true
+        var locationOn = true
         var startError: String? = null
         var closedOnWorker = false
         var discards = 0
@@ -40,14 +43,9 @@ class PanelBleScanLoopTest {
                 override fun stop(scan: PanelBleScan) { running -= scan }
             },
             status = { failed ->
-                when {
-                    !switchOn -> PanelBleStatus.OFF
-                    !permissionsHeld -> PanelBleStatus.PERMISSION_NEEDED
-                    !granted -> PanelBleStatus.NOT_GRANTED
-                    !bluetoothOn -> PanelBleStatus.BLUETOOTH_OFF
-                    failed -> PanelBleStatus.FAILED
-                    else -> PanelBleStatus.SCANNING
-                }
+                PanelBleWire.status(PanelBleConditions(
+                    switchOn, granted, permissionsHeld, locationOn, 27, bluetoothOn, failed,
+                ))
             },
             switchOn = { switchOn },
             record = { recorded += it },
@@ -69,6 +67,31 @@ class PanelBleScanLoopTest {
         }
 
         fun scanning(): PanelBleScan = running.single()
+    }
+
+    @Test fun `API 27 starts scanning with location enabled and only fused and passive providers`() {
+        val rig = Rig()
+        val providers = setOf("fused", "passive")
+        rig.locationOn = PanelBluetoothProxy.legacyLocationOn({ 3 }, providers::contains)
+        rig.loop.refresh(); rig.drain()
+        assertEquals(1, rig.running.size)
+    }
+
+    @Test fun `explicit location off stops scanning even if GPS reports enabled`() {
+        val rig = Rig()
+        rig.loop.refresh(); rig.drain()
+        rig.locationOn = PanelBluetoothProxy.legacyLocationOn({ 0 }) { it == "gps" }
+        rig.loop.refresh(); rig.drain()
+        assertEquals(PanelBleStatus.LOCATION_OFF, rig.loop.status())
+        assertTrue(rig.running.isEmpty())
+    }
+
+    @Test fun `unreadable location mode uses network or GPS only`() {
+        fun locationWith(provider: String) =
+            PanelBluetoothProxy.legacyLocationOn({ throw SecurityException() }) { it == provider }
+        assertTrue(locationWith("network"))
+        assertTrue(locationWith("gps"))
+        assertFalse(locationWith("passive"))
     }
 
     @Test fun `a refresh with the switch on and a grant starts one scan`() {

@@ -163,8 +163,8 @@ internal class SystemCentralWritersTest : PanelRuntimeRig() {
         assertEquals(emptySet<String>(), own(rig))
         // The interface language reaches the panel's own screens, as a Configure save does.
         assertEquals("the language change is handed to the main thread", 1, posted.size)
-        // Panel notifications reloads the built-in dashboard (RendererApply.REBUILD), as a Configure change does.
-        assertTrue("the dashboard was reloaded: $launches", launches.isNotEmpty())
+        // Panel notifications applies live (delivery reads it at each arrival), as a Configure change does.
+        assertEquals("the dashboard stays as it is", emptyList<String>(), launches)
         // Repeatable: a second pass (the service start after an update) writes nothing.
         posted.clear()
         launches.clear()
@@ -173,7 +173,7 @@ internal class SystemCentralWritersTest : PanelRuntimeRig() {
         assertEquals(emptyList<String>(), launches)
     }
 
-    @Test fun onlyPanelNotificationsReloadsTheDashboard() = runBlocking {
+    @Test fun noSystemSettingFromAllPanelsReloadsTheDashboard() = runBlocking {
         val rig = started()
         rig.config.setRaw(requireNotNull(SettingsRegistry.spec("dashboard_package")), SystemController.BUILTIN_DASHBOARD)
         val server = server(rig)
@@ -184,7 +184,7 @@ internal class SystemCentralWritersTest : PanelRuntimeRig() {
         assertEquals("the language and the network warning take effect without a reload", emptyList<String>(), launches)
         fleet(rig, 3, language = "de", warning = false, notifications = true)
         assertEquals(listOf(SystemCentral.NOTIFICATIONS), server.reconcileRendererFleet())
-        assertTrue("Panel notifications reloads the dashboard: $launches", launches.isNotEmpty())
+        assertEquals("Panel notifications takes effect without a reload", emptyList<String>(), launches)
     }
 
     /** An imported Keep ADB off is this panel's own, as any local write is, and a later reconcile leaves it alone. */

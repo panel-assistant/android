@@ -557,10 +557,10 @@ object SettingsRegistry {
         ),
         SettingSpec(
             key = PANEL_NOTIFICATIONS_KEY, type = SettingType.BOOL, group = "System",
-            renderer = RendererApply.REBUILD,
+            renderer = RendererApply.LIVE,
             tier = Tier.ADVANCED, summary = "Show and play panel notification alerts.",
             label = "Panel notifications", default = "false", scope = Scope.DEVICE,
-            help = "Show notifications over the dashboard and allow alert sounds. Dismiss messages from Home Assistant's Notifications list. Changing this reloads the dashboard.",
+            help = "Show notifications over the dashboard and allow alert sounds. Dismiss messages from Home Assistant's Notifications list.",
         ),
         SettingSpec(
             key = "dashboard_network_warning", type = SettingType.BOOL, group = "System",

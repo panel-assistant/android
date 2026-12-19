@@ -110,7 +110,7 @@ class PanelAssistantTransportOwnerTest : PanelAssistantTransportOwnerFixtures() 
         }
         fun result(id: String) = connection.sent.map(::JSONObject).lastOrNull { it.opt("command_id") == id }
         try {
-            harness.owner.replaceDemand(DEMAND.copy(notificationAudioEnabled = true))
+            harness.owner.replaceDemand(DEMAND)
             runCurrent()
             val hello = JSONObject(connection.sent.first())
             assertEquals(capabilities, hello.getJSONArray("capabilities").let { array ->
@@ -226,7 +226,7 @@ class PanelAssistantTransportOwnerTest : PanelAssistantTransportOwnerFixtures() 
         }
         fun receipt(id: String) = connection.sent.map(::JSONObject).single { it.opt("command_id") == id }
         try {
-            harness.owner.replaceDemand(DEMAND.copy(notificationAudioEnabled = true))
+            harness.owner.replaceDemand(DEMAND)
             runCurrent()
             sendChime("unavailable")
             val refused = receipt("unavailable")
@@ -266,7 +266,7 @@ class PanelAssistantTransportOwnerTest : PanelAssistantTransportOwnerFixtures() 
             filterReporter = PanelAssistantFilterReporter(),
         )
         try {
-            harness.owner.replaceDemand(DEMAND.copy(notificationAudioEnabled = true))
+            harness.owner.replaceDemand(DEMAND)
             runCurrent()
             val hellos = connection.sent.map(::JSONObject).filter { it.getString("type") == "panel_assistant/hello" }
             assertEquals(listOf(1L, 2L, 3L), hellos.map { it.getLong("id") })
@@ -292,16 +292,18 @@ class PanelAssistantTransportOwnerTest : PanelAssistantTransportOwnerFixtures() 
         }
     }
 
-    @Test fun `panel notification settings grant and withdraw the audio hello on a new socket`() = runTest {
+    @Test fun `turning panel notifications on reaches the live session without a new socket`() = runTest {
         val prefs = fakePreferences(mapOf("ha_url" to OWNER.url, "ha_refresh_token" to OWNER.refreshToken))
         val config = Config(prefs.instance)
-        val capabilities = listOf("notifications_v2", "notification_rich_v1")
-        val sockets = List(3) { FakeConnection(Ha.accepting(capabilities = capabilities)) }
+        val socket = FakeConnection(Ha.accepting(capabilities = listOf("notifications_v2", "notification_rich_v1")))
+        val shown = mutableListOf<String>()
+        val logged = mutableListOf<String>()
         val harness = harness(
-            *sockets.toTypedArray(),
-            notifications = PanelNotificationSink { _, _, _ -> null },
+            socket,
+            notifications = PanelNotificationSink { notification, _, _ -> shown += notification.id; null },
             notificationAudio = PanelNotificationAudioSink { _, _, _, _, _ -> 1L },
-            notificationAudioAllowed = { config.notificationsEnabled },
+            notificationsEnabled = { config.notificationsEnabled },
+            log = { logged += it },
         )
         fun refreshDemand() = harness.owner.replaceDemand(config.panelAssistantTransportDemand(IDENTITY))
         val listener = serviceConfigurationListener(reconfigure = { keys ->
@@ -312,29 +314,28 @@ class PanelAssistantTransportOwnerTest : PanelAssistantTransportOwnerFixtures() 
             listener.onSharedPreferenceChanged(prefs.instance, "notifications_enabled")
             runCurrent()
         }
-        fun hello(index: Int) = sockets[index].sent.map(::JSONObject).single {
-            it.opt("type") == "panel_assistant/hello"
+        fun send(id: String) {
+            socket.inbound.trySend(streamEvent(JSONObject().put("kind", "notification").put("command_id", id)
+                .put("session", "opaque-session").put("deadline_ms", 1_000)
+                .put("notification", JSONObject().put("id", id).put("message", "Laundry ready"))))
+            runCurrent()
         }
+        fun result(id: String) = socket.sent.map(::JSONObject).lastOrNull { it.opt("command_id") == id }
         try {
             refreshDemand()
             runCurrent()
-            assertFalse("the default-disabled panel must not offer audio", hello(0).has("notification_audio"))
-            assertFalse(harness.owner.status.session!!.notificationAudio)
+            val hello = socket.sent.map(::JSONObject).single { it.opt("type") == "panel_assistant/hello" }
+            assertTrue("audio is offered whatever the setting says", hello.getBoolean("notification_audio"))
+            send("before")
+            assertEquals("hardware_unavailable", result("before")!!.getString("code"))
+            assertTrue("a refusal is never silent", logged.any { it.startsWith("notification not shown: hardware_unavailable") })
             savePanelNotifications(true)
-            assertTrue(sockets[0].closed)
-            assertTrue(hello(1).getBoolean("notification_audio"))
-            assertTrue(harness.owner.status.session!!.notificationAudio)
+            send("after")
+            assertEquals("applied", result("after")!!.getString("outcome"))
+            assertEquals(listOf("after"), shown)
             savePanelNotifications(false)
-            assertTrue(sockets[1].closed)
-            assertFalse(hello(2).has("notification_audio"))
-            assertFalse(harness.owner.status.session!!.notificationAudio)
-            assertEquals(
-                List(3) { JSONArray(capabilities).toString() },
-                sockets.indices.map { hello(it).getJSONArray("capabilities").toString() },
-            )
-            savePanelNotifications(false)
-            assertEquals("an equal effective setting keeps the socket", 3, harness.connector.connects.size)
-            assertFalse(sockets[2].closed)
+            assertEquals("the switch never reopens the session", 1, harness.connector.connects.size)
+            assertFalse(socket.closed)
         } finally {
             harness.owner.close()
             runCurrent()
@@ -367,30 +368,6 @@ class PanelAssistantTransportOwnerTest : PanelAssistantTransportOwnerFixtures() 
             assertEquals(if (strict) 2 else 1, harness.connector.connects.size)
             assertFalse(sockets[if (strict) 1 else 0].closed)
             assertEquals(listOf("entity_filter"), harness.owner.status.session!!.capabilities)
-        } finally {
-            harness.owner.close()
-            runCurrent()
-        }
-    }
-
-    @Test fun `a pending audio-enabled demand cannot send an offer after the setting turns off`() = runTest {
-        val prefs = fakePreferences(mapOf(
-            "ha_url" to OWNER.url, "ha_refresh_token" to OWNER.refreshToken, "notifications_enabled" to true,
-        ))
-        val config = Config(prefs.instance)
-        val socket = FakeConnection(Ha.accepting(capabilities = listOf("notifications_v2", "notification_rich_v1")))
-        val harness = harness(
-            socket,
-            notifications = PanelNotificationSink { _, _, _ -> null },
-            notificationAudio = PanelNotificationAudioSink { _, _, _, _, _ -> 1L },
-            notificationAudioAllowed = { config.notificationsEnabled },
-        )
-        try {
-            harness.owner.replaceDemand(config.panelAssistantTransportDemand(IDENTITY))
-            assertTrue(prefs.instance.edit().putBoolean("notifications_enabled", false).commit())
-            runCurrent()
-            assertFalse(JSONObject(socket.sent.first()).has("notification_audio"))
-            assertFalse(harness.owner.status.session!!.notificationAudio)
         } finally {
             harness.owner.close()
             runCurrent()
@@ -2186,7 +2163,7 @@ class PanelAssistantTransportOwnerTest : PanelAssistantTransportOwnerFixtures() 
                 notificationAudio = PanelNotificationAudioSink { _, _, _, _, _ -> 1L },
             )
             try {
-                harness.owner.replaceDemand(DEMAND.copy(notificationAudioEnabled = true))
+                harness.owner.replaceDemand(DEMAND)
                 runCurrent()
                 val hellos = connection.sent.map(::JSONObject).filter { it.optString("type") == "panel_assistant/hello" }
                 assertEquals(expectedOffers, hellos.map(::offers))
@@ -2761,5 +2738,73 @@ class PanelAssistantTransportOwnerTest : PanelAssistantTransportOwnerFixtures() 
             assertEquals(code, harness.owner.status.refusal)
             harness.owner.close()
         }
+    }
+
+    @Test fun repeatedIdenticalOutageAttemptsLogWaitingAndFailureOnceUntilReasonChangesOrRecovery() = runTest {
+        val logged = mutableListOf<String>()
+        var failureMessage = "network unreachable"
+        var allowConnect = false
+        val first = FakeConnection(Ha.accepting())
+        val recovered = FakeConnection(Ha.accepting())
+        val harness = harness(
+            first,
+            repeating = {
+                if (allowConnect) recovered else throw IOException(failureMessage)
+            },
+            log = { logged += it },
+        )
+        harness.owner.replaceDemand(DEMAND)
+        runCurrent()
+        assertEquals(PanelAssistantTransportPhase.CONNECTED, harness.owner.status.phase)
+        logged.clear()
+
+        // Drop session and hold down across ~20 identical failure retries.
+        first.inbound.close(IOException("gateway removed"))
+        runCurrent()
+        advanceTimeBy(20L * 60_000L)
+        runCurrent()
+        assertTrue("multiple retries must have run: ${harness.connector.times.size}", harness.connector.times.size >= 15)
+        assertEquals(
+            "identical attempt failure must log once: $logged",
+            1,
+            logged.count { it == "native transport attempt failed: IOException: network unreachable" },
+        )
+        assertEquals(
+            "identical waiting refusal must log once: $logged",
+            1,
+            logged.count { it.startsWith("native transport waiting ") && it.contains("refusal=transport_failure") },
+        )
+
+        // Changing the failure reason logs the new failure once.
+        failureMessage = "host unreachable"
+        advanceTimeBy(5L * 60_000L)
+        runCurrent()
+        assertEquals(
+            "changed failure reason must log once: $logged",
+            1,
+            logged.count { it == "native transport attempt failed: IOException: host unreachable" },
+        )
+
+        // Recovering resets suppression so a subsequent outage logs again.
+        allowConnect = true
+        advanceTimeBy(60_000L)
+        runCurrent()
+        assertEquals(PanelAssistantTransportPhase.CONNECTED, harness.owner.status.phase)
+        allowConnect = false
+        recovered.inbound.close(IOException("second outage"))
+        runCurrent()
+        advanceTimeBy(60_000L)
+        runCurrent()
+        assertEquals(
+            "failure after recovery must log again: $logged",
+            2,
+            logged.count { it == "native transport attempt failed: IOException: host unreachable" },
+        )
+        assertEquals(
+            "waiting refusal after recovery must log again: $logged",
+            2,
+            logged.count { it.startsWith("native transport waiting ") && it.contains("refusal=transport_failure") },
+        )
+        harness.owner.close()
     }
 }

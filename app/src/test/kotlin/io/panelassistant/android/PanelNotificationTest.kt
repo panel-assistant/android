@@ -259,6 +259,52 @@ class PanelNotificationTest {
         }
     }
 
+    @Test fun `a card for a dark panel lights the screen and waits for the renderer to come back`() = runTest {
+        var wakes = 0
+        PanelNotificationRuntime.wake = { wakes++ }
+        val shown = mutableListOf<String>()
+        val processor = PanelAssistantNotifications(backgroundScope, PanelNotificationRuntime, session, owner) { testScheduler.currentTime }
+        var attached: PanelNotificationRuntime.Attachment? = null
+        try {
+            processor.onNotification(event(deadline = 10_000))
+            runCurrent()
+            assertEquals("the arrival lights the screen", 1, wakes)
+            assertNull("nothing is answered while the dashboard reconnects", processor.next(2))
+            testScheduler.advanceTimeBy(3_000)
+            // Back, but its frontend is still reconnecting to Home Assistant: it refuses twice, then shows.
+            var tries = 0
+            attached = PanelNotificationRuntime.attach(owner) { notification, _ ->
+                if (++tries < 3) "hardware_unavailable" else { shown += notification.id; null }
+            }
+            runCurrent()
+            assertNull("a refusal while the frontend reconnects is not the answer", processor.next(3))
+            testScheduler.advanceTimeBy(600)
+            runCurrent()
+            assertEquals(3, tries)
+            assertEquals(listOf("n1"), shown)
+            // Waking, the dashboard retires the renderer mid-delivery: it answers "expired" by its own check, and the
+            // card goes to the renderer that replaces it.
+            var retiring: PanelNotificationRuntime.Attachment? = null
+            retiring = PanelNotificationRuntime.attach(owner) { _, admit -> PanelNotificationRuntime.detach(retiring); if (admit()) null else "expired" }
+            val late = async { PanelNotificationRuntime.deliver(PanelNotification("n9", "Door", null), owner) { true } }
+            runCurrent()
+            attached = PanelNotificationRuntime.attach(owner) { notification, _ -> shown += notification.id; null }
+            runCurrent()
+            assertNull("a retired renderer's own expiry is not the caller's", late.await())
+            assertEquals(listOf("n1", "n9"), shown)
+            assertEquals("applied", JSONObject(processor.next(3)!!).getString("outcome"))
+            processor.onNotification(event(id = "n2", deadline = 1_000))
+            PanelNotificationRuntime.detach(attached)
+            testScheduler.advanceTimeBy(1_001)
+            runCurrent()
+            assertEquals("expired", JSONObject(processor.next(4)!!).getString("code"))
+        } finally {
+            processor.close()
+            PanelNotificationRuntime.detach(attached)
+            PanelNotificationRuntime.wake = {}
+        }
+    }
+
     @Test fun `session closure cancels pending admission and retains no answers`() = runTest {
         val execution = PanelNotificationAdmission()
         var token: String? = null
@@ -317,13 +363,15 @@ class PanelNotificationTest {
             second = PanelNotificationRuntime.attach(owner) { _, _ -> null }
             PanelNotificationRuntime.detach(first)
             proceed.complete(Unit)
-            assertEquals("hardware_unavailable", pending.await())
+            assertNull("the replaced renderer's refusal is tried again on the new one", pending.await())
+            assertEquals(1, calls)
             assertNull(PanelNotificationRuntime.deliver(text, owner) { true })
         } finally {
             PanelNotificationRuntime.detach(first)
             PanelNotificationRuntime.detach(second)
         }
-        assertEquals("hardware_unavailable", PanelNotificationRuntime.deliver(text, owner) { true })
+        assertNull("with no renderer it waits for one, within the caller's deadline",
+            kotlinx.coroutines.withTimeoutOrNull(1_000) { PanelNotificationRuntime.deliver(text, owner) { true } })
     }
 
     @Test fun `native queue arrival metadata preserves each explicit prominence and defaults quiet`() = runTest {

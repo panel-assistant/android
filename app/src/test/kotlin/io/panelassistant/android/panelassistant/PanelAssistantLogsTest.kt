@@ -954,6 +954,160 @@ class PanelAssistantLogsTest {
         } finally { restarted.close(); directory.deleteRecursively() }
     }
 
+    /**
+     * Holding the session down for 90 minutes at a measured busy-panel verbose rate (7,650 steady-state records,
+     * ~1.75 MiB) stays within the 8,192-record / 2 MiB spool bound with zero overflow once repeated identical
+     * reconnect logs are suppressed.
+     */
+    @Test fun ninetyMinuteDisconnectAtBusyVerboseRateStaysWithinSpoolBoundWithZeroOverflow() = runTest {
+        val directory = java.nio.file.Files.createTempDirectory("panel-logs-90m-fit").toFile()
+        val first = Connection(JSONObject().put("app", 2).put("system", 2), reliable = true)
+        val second = Connection(JSONObject().put("app", 2).put("system", 2), reliable = true)
+        val transportLogs = mutableListOf<String>()
+        var captureLogs = false
+        lateinit var fixture: Fixture
+        fixture = Fixture(
+            this,
+            first,
+            spoolDirectory = directory,
+            jitter = { bound -> bound / 2 },
+            log = { msg ->
+                if (!captureLogs) return@Fixture
+                transportLogs += msg
+                // Real Android logcat emits own-process INFO lines on both app and system captures.
+                fixture.emit(line("I", msg), settle = false)
+                fixture.emitSystem(systemLine("I", "PanelAssistantTransport", msg), "", settle = false)
+            },
+        )
+        try {
+            fixture.start()
+            captureLogs = true
+            fixture.emit(line("I", "before outage"))
+            while (first.reports.size > first.acked) {
+                first.ack(first.reports[first.acked])
+                runCurrent()
+            }
+            val emittedBeforeOutage = first.reports.flatMap { it.messages() }.size
+            assertTrue("baseline record must arrive before outage", emittedBeforeOutage >= 1)
+            // Drop the session and hold it down for 90 simulated minutes (~180 backoff attempts).
+            first.inbound.close(IOException("gateway removed"))
+            runCurrent()
+            val pad = "p".repeat(120)
+            var steadyEmitted = 0
+            for (minute in 1..90) {
+                // 85 records/min (~7,650 records, ~1.72 MiB over 90 min — a busy panel under VERBOSE/VERBOSE).
+                val batch = (1..85).map { idx -> line("D", "m$minute-$idx $pad") }
+                fixture.emit(*batch.toTypedArray(), timeoutSeconds = 10, settle = false)
+                steadyEmitted += batch.size
+                advanceTimeBy(60_000L)
+                runCurrent()
+            }
+            val journal = java.io.File(directory, "journal")
+            assertTrue("journal must stay within 4 MiB FILE_LIMIT: ${journal.length()}", journal.length() <= 4_194_304L)
+            // Restore connectivity and nudge immediately so ACK_TIMEOUT_MS does not elapse before draining.
+            captureLogs = false
+            fixture.enqueueConnection(second)
+            fixture.nudge()
+            runCurrent()
+            var steps = 0
+            while (steps < 200) {
+                while (second.reports.size > second.acked) {
+                    second.ack(second.reports[second.acked])
+                    runCurrent()
+                }
+                advanceTimeBy(1_000L)
+                runCurrent()
+                if (second.reports.size == second.acked && second.reports.flatMap { it.messages() }.size >= steadyEmitted) break
+                steps++
+            }
+            val overflow = second.reports.sumOf { it.optJSONObject("drops")?.optLong("spool_overflow") ?: 0L }
+            val delivered = second.reports.flatMap { it.messages() }
+            assertEquals("90-minute busy steady-state disconnect must not overflow the spool", 0L, overflow)
+            assertTrue(
+                "repeated outage transport logs must stay bounded across 90 minutes: ${transportLogs.size}",
+                transportLogs.size <= 10,
+            )
+            assertTrue("every steady-state record must be delivered (got ${delivered.size}, expected >= $steadyEmitted)", delivered.size >= steadyEmitted)
+            assertEquals(1, fixture.sender.hello().optInt("reliable"))
+        } finally { fixture.close(); directory.deleteRecursively() }
+    }
+
+    /**
+     * Holding the session down for 90 minutes under a verbose storm exceeding capacity (160 records/min ->
+     * 14,400 records / ~3.3 MiB) enforces the 2 MiB / 8,192-record / 4 MiB journal bounds, protects the
+     * in-flight pending batch, counts every eviction honestly in spool_overflow, and drains cleanly after reconnect.
+     */
+    @Test fun ninetyMinuteDisconnectUnderVerboseStormEnforcesDiskPayloadAndOverflowBounds() = runTest {
+        val directory = java.nio.file.Files.createTempDirectory("panel-logs-90m-storm").toFile()
+        val first = Connection(JSONObject().put("app", 2).put("system", 2), reliable = true)
+        val second = Connection(JSONObject().put("app", 2).put("system", 2), reliable = true)
+        val fixture = Fixture(this, first, spoolDirectory = directory, jitter = { bound -> bound / 2 })
+        try {
+            fixture.start()
+            fixture.emit(line("W", "protected pending before outage"))
+            val pendingBeforeOutage = first.reports.single()
+            // Leave pendingBeforeOutage unacknowledged when the session drops for 90 minutes.
+            first.inbound.close(IOException("gateway removed"))
+            runCurrent()
+            val pad = "s".repeat(120)
+            var offlineEmitted = 0
+            for (minute in 1..90) {
+                val batch = (1..160).map { idx -> line("D", "storm-${offlineEmitted + idx} $pad") }
+                fixture.emit(*batch.toTypedArray(), timeoutSeconds = 10, settle = false)
+                offlineEmitted += batch.size
+                advanceTimeBy(60_000L)
+                runCurrent()
+                val dirBytes = directory.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+                assertTrue("spool directory must stay within 8 MiB peak at minute $minute: $dirBytes", dirBytes <= 8_388_608L)
+            }
+            val journal = java.io.File(directory, "journal")
+            assertTrue("journal must stay within 4 MiB FILE_LIMIT after 90-min storm: ${journal.length()}", journal.length() <= 4_194_304L)
+            // Reconnect immediately via network nudge and drain pending + retained backfill.
+            fixture.enqueueConnection(second)
+            fixture.nudge()
+            runCurrent()
+            assertTrue("protected pending batch must replay first", second.reports.isNotEmpty())
+            val replayed = second.reports.first()
+            assertEquals(pendingBeforeOutage.getString("stream"), replayed.getString("stream"))
+            assertEquals(pendingBeforeOutage.getLong("sequence"), replayed.getLong("sequence"))
+            assertEquals(pendingBeforeOutage.getJSONArray("records").toString(), replayed.getJSONArray("records").toString())
+            var steps = 0
+            while (steps < 200) {
+                while (second.reports.size > second.acked) {
+                    second.ack(second.reports[second.acked])
+                    runCurrent()
+                }
+                advanceTimeBy(1_000L)
+                runCurrent()
+                if (second.reports.size == second.acked) {
+                    val countAfterPending = second.reports.drop(1).sumOf { it.getJSONArray("records").length() }
+                    val overflowNow = second.reports.sumOf { it.optJSONObject("drops")?.optLong("spool_overflow") ?: 0L }
+                    if (countAfterPending + overflowNow >= offlineEmitted) break
+                }
+                steps++
+            }
+            val retainedReports = second.reports.drop(1)
+            val retainedRecords = retainedReports.flatMap { report ->
+                report.getJSONArray("records").let { arr -> (0 until arr.length()).map { arr.getJSONObject(it) } }
+            }
+            val retainedBytes = retainedRecords.sumOf { it.toString().toByteArray(Charsets.UTF_8).size }
+            val overflow = second.reports.sumOf { it.optJSONObject("drops")?.optLong("spool_overflow") ?: 0L }
+            assertTrue("storm exceeding 2 MiB / 8,192 must report positive spool_overflow", overflow > 0L)
+            assertTrue("retained records must stay within COUNT_LIMIT: ${retainedRecords.size}", retainedRecords.size <= PanelLogSpool.COUNT_LIMIT)
+            assertTrue("retained payload must stay within PAYLOAD_BYTES: $retainedBytes", retainedBytes <= PanelLogSpool.PAYLOAD_BYTES)
+            assertEquals(
+                "every offline record must be either delivered or counted as spool_overflow",
+                offlineEmitted.toLong(),
+                retainedRecords.size.toLong() + overflow,
+            )
+            assertTrue(
+                "newest storm record must survive",
+                retainedRecords.last().getString("message").startsWith("storm-$offlineEmitted "),
+            )
+            assertEquals("spool must remain healthy after storm drain", 1, fixture.sender.hello().optInt("reliable"))
+        } finally { fixture.close(); directory.deleteRecursively() }
+    }
+
     private class Fixture(
         private val scope: TestScope,
         vararg connections: Connection,
@@ -965,6 +1119,8 @@ class PanelAssistantLogsTest {
         spoolSync: (java.io.FileOutputStream) -> Unit = { it.fd.sync() },
         /** Direct by default: the capture thread writes, so a test sees a record in the spool once emit returns. Null: production's writer thread. */
         spoolWriter: java.util.concurrent.Executor? = java.util.concurrent.Executor { it.run() },
+        jitter: (Long) -> Long = { 0 },
+        log: (String) -> Unit = {},
     ) : AutoCloseable {
         private val captureScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         private val input = Channel<Pair<List<String>, CompletableDeferred<Unit>>>(Channel.UNLIMITED)
@@ -993,9 +1149,9 @@ class PanelAssistantLogsTest {
             connector = PanelAssistantTransportConnector { _, _ -> pending.removeFirstOrNull() ?: throw IOException("offline") },
             workerDispatcher = StandardTestDispatcher(scope.testScheduler),
             monotonicMillis = { scope.testScheduler.currentTime },
-            jitter = { 0 },
+            jitter = jitter,
             observeForHello = { true },
-            log = {},
+            log = log,
             onConnection = { _, _, _ -> accepted = true; true },
             logs = sender,
             management = sharedSettings?.let {
@@ -1005,6 +1161,9 @@ class PanelAssistantLogsTest {
         )
 
         val status get() = owner.status
+
+        fun enqueueConnection(connection: Connection) { pending.addLast(connection) }
+        fun nudge() { owner.nudge() }
 
         fun start(expectAccepted: Boolean = true) {
             owner.replaceDemand(PanelAssistantTransportDemand(CREDENTIAL, IDENTITY))
@@ -1113,6 +1272,8 @@ class PanelAssistantLogsTest {
         val EVENT: Instant = Instant.now().minusSeconds(600).let { Instant.ofEpochMilli(it.toEpochMilli()) }
         val THREADTIME: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm:ss.SSS").withZone(ZoneId.systemDefault())
         fun line(priority: String, message: String) = "${THREADTIME.format(EVENT)}  123  456 $priority Example: $message"
+        fun systemLine(priority: String, tag: String, message: String) =
+            "[ ${EVENT.epochSecond}.${EVENT.nano.toString().padStart(9, '0')}  123: 456 $priority/$tag ]\n$message"
         fun JSONObject.messages(): List<String> = getJSONArray("records").let { records ->
             (0 until records.length()).map { records.getJSONObject(it).getString("message") }
         }

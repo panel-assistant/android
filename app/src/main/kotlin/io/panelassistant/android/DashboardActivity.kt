@@ -175,7 +175,6 @@ class DashboardActivity private constructor(
     // scripts cannot be replaced in an existing WebView, so a policy change rebuilds it (below).
     private var dashboardThemeSignature = DashboardTheme.DEFAULT
     private var dashboardThemePolicy: String? = null
-    private var dashboardNotificationsEnabled: Boolean? = null
     // Whether the live page was told the panel hosts its Assist button: the frontend asks once per load.
     private var dashboardNativeAssist: Boolean? = null
     private var dashboardAssistChanges: AutoCloseable? = null
@@ -869,7 +868,6 @@ class DashboardActivity private constructor(
                 filter = entityGate.preparedSignature.takeIf { dashboardBuilt },
                 theme = dashboardThemeSignature.takeIf { dashboardBuilt },
                 themePolicy = dashboardThemePolicy.takeIf { dashboardBuilt },
-                notifications = dashboardNotificationsEnabled.takeIf { dashboardBuilt },
                 nativeAssist = dashboardNativeAssist.takeIf { dashboardBuilt },
             ),
             wanted = RendererConfiguration(
@@ -879,7 +877,6 @@ class DashboardActivity private constructor(
                 filter = prepared.signature,
                 theme = config.dashboardThemeEffective,
                 themePolicy = config.dashboardTheme,
-                notifications = config.notificationsEnabled,
                 nativeAssist = io.panelassistant.android.assist.DashboardAssist.offered(),
             ),
         )
@@ -2523,7 +2520,6 @@ class DashboardActivity private constructor(
         val onThemeSignature: (String) -> Unit = {
             dashboardThemeSignature = it
             dashboardThemePolicy = config.dashboardTheme
-            dashboardNotificationsEnabled = config.notificationsEnabled
             dashboardNativeAssist = io.panelassistant.android.assist.DashboardAssist.offered()
         }
         DashboardEngine.bundled?.let { return createBundledSurface(it, config, generation, onThemeSignature) }

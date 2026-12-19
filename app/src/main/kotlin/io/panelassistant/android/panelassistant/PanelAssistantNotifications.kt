@@ -115,6 +115,9 @@ internal class PanelAssistantNotifications(
     private val audioSink: PanelNotificationAudioSink? = null,
     private val sessionCurrent: () -> Boolean = { true },
     private val retireAudio: (Any) -> Unit = {},
+    /** Panel notifications, read at each arrival. */
+    private val enabled: () -> Boolean = { true },
+    private val log: (String) -> Unit = {},
     private val monotonicMillis: () -> Long,
 ) {
     val wake = Channel<Unit>(Channel.CONFLATED)
@@ -158,7 +161,7 @@ internal class PanelAssistantNotifications(
             }
             answers[event.commandId] = null
             notification = PanelNotification.parse(event.notification, event.commandId)
-            audio = if (notification != null && deadline != null && !event.relayed && session.notificationAudio &&
+            audio = if (notification != null && deadline != null && enabled() && !event.relayed && session.notificationAudio &&
                 audioSink != null && monotonicMillis() - received < deadline
             ) {
                 parseAudio(event.audio, notification.message != null, audioOrigin)
@@ -182,6 +185,7 @@ internal class PanelAssistantNotifications(
         scope.launch {
             val code = when {
                 notification == null || deadline == null || event.relayed -> "invalid_value"
+                !enabled() -> "hardware_unavailable"
                 !admit() -> if (speechQueued) null else "expired"
                 notification.message == null && event.audio != null -> when {
                     audio == null -> "invalid_value"
@@ -202,6 +206,8 @@ internal class PanelAssistantNotifications(
                 }
             }
             val answer = Answer(event.commandId, if (code == null) "applied" else if (code == "failed") "failed" else "refused", code, monotonicMillis())
+            // Never dropped without a line: what came, and why it is not on the wall (no content).
+            if (code != null) log("notification not shown: $code${if (!enabled()) " (Panel notifications is off)" else ""}")
             synchronized(lock) {
                 if (closed) return@synchronized
                 remember(answer)

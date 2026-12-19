@@ -3,9 +3,11 @@ package io.panelassistant.android.sensors
 import io.panelassistant.android.HaAuthSnapshot
 import io.panelassistant.android.panelassistant.PanelAssistantHaReads
 import io.panelassistant.android.panelassistant.PanelAssistantReadException
+import io.panelassistant.android.panelassistant.PanelAssistantSessionRequests
 import io.panelassistant.android.stableOwner
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -131,6 +133,46 @@ class HaAmbientLuxSubscriberTest {
         subscriber.close()
     }
 
+    @Test fun `descriptors_changed interrupts the startup seed and the replacement hello resumes it once`() = runTest {
+        val requests = PanelAssistantSessionRequests(offer = { null })
+        val subscriber = subscriber(
+            StandardTestDispatcher(testScheduler), FakeTransport(FakeConnection()), mutableListOf(), mutableListOf(), requests,
+        )
+        val seed = async { subscriber.loadHistory(ENTITY) }
+        runCurrent()
+        requests.open("initial", null)
+        val first = JSONObject(checkNotNull(requests.next(1, "initial")))
+        assertEquals(PanelAssistantHaReads.LUX_HISTORY, first.getString("kind"))
+        assertEquals(ENTITY, first.getString("entity_id"))
+
+        // The transport closes the session on descriptors_changed with the read in flight.
+        requests.close()
+        runCurrent()
+        advanceTimeBy(5_000)
+        assertTrue(seed.isActive)
+        requests.open("replacement", null)
+        val retry = JSONObject(checkNotNull(requests.next(2, "replacement")))
+        assertEquals(PanelAssistantHaReads.LUX_HISTORY, retry.getString("kind"))
+        assertEquals(ENTITY, retry.getString("entity_id"))
+        val row = JSONArray(listOf(123, 600_000.0, 60_000, 5.0, 15.0, 12.0, 3, 120_000.0))
+        val history = JSONObject().put("entity_id", ENTITY).put("minutes", JSONArray().put(row))
+        assertTrue(requests.result(2, JSONObject().put("type", "result").put("success", true).put("result", history)))
+        assertEquals(123L, seed.await().minutes.single().minute)
+        subscriber.close()
+    }
+
+    @Test fun `a second session close ends the bootstrap`() = runTest {
+        val transport = FakeTransport(FakeConnection())
+        transport.reads.failure = PanelAssistantHaReads.CODE_SESSION_CLOSED
+        val subscriber = subscriber(StandardTestDispatcher(testScheduler), transport, mutableListOf(), mutableListOf())
+
+        val error = runCatching { subscriber.loadHistory(ENTITY) }.exceptionOrNull()
+
+        assertEquals(PanelAssistantHaReads.CODE_SESSION_CLOSED, (error as PanelAssistantReadException).code)
+        assertEquals(2, transport.reads.count)
+        subscriber.close()
+    }
+
     @Test fun `a refused seed read reaches the caller and no seed is made`() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val transport = FakeTransport(FakeConnection())
@@ -140,6 +182,7 @@ class HaAmbientLuxSubscriberTest {
         val error = runCatching { subscriber.loadHistory(ENTITY) }.exceptionOrNull()
 
         assertEquals(PanelAssistantHaReads.CODE_HISTORY_TRANSPORT, (error as PanelAssistantReadException).code)
+        assertEquals(1, transport.reads.count)
         subscriber.close()
     }
 
@@ -416,6 +459,7 @@ class HaAmbientLuxSubscriberTest {
         transport: FakeTransport,
         samples: MutableList<HaAmbientLuxSample>,
         statuses: MutableList<HaAmbientSourceStatus>,
+        reads: PanelAssistantHaReads = transport.reads,
     ): HaAmbientLuxSubscriber {
         val auth = HaApiSessionProvider { HaApiSession("https://ha.example", "token", owner = OWNER) }
         return HaAmbientLuxSubscriber(
@@ -427,7 +471,7 @@ class HaAmbientLuxSubscriberTest {
             onStatus = statuses::add,
             onCandidates = {},
             workerDispatcher = dispatcher,
-            reads = transport.reads,
+            reads = reads,
         )
     }
 

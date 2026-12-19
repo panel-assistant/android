@@ -24,6 +24,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.fail
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -159,6 +160,18 @@ class PaneldServiceStartupTest {
                 configOwnerRefreshPlan(keys),
             )
         }
+    }
+
+    @Test fun panelNotificationsArrivingFromAllPanelsReopenNothing() {
+        // The All panels value lands as a preference write; delivery reads it at each arrival, so neither the
+        // service listener nor the refresh plan may reopen the Panel Assistant session or restart voice.
+        serviceConfigurationListener(reconfigure = { keys -> fail("reconfigure $keys") }) { fail("voice restarted") }
+            .onSharedPreferenceChanged(null, "notifications_enabled")
+        assertFalse(configOwnerRefreshPlan(setOf("notifications_enabled")).panelAssistantTransport)
+        assertEquals(
+            ConfigOwnerRefreshPlan(false, false, false, false, false, false, false, false, false),
+            configOwnerRefreshPlan(setOf("notifications_enabled")),
+        )
     }
 
     @Test fun configOwnerRefreshesAreExplicitlyKeyed() {

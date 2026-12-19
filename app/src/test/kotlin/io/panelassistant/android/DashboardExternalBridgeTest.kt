@@ -516,6 +516,13 @@ class HaPaneldV2ProtocolTest {
         assertTrue(HaPaneldV2Protocol.parse("""{"type":"notificationActions","payload":{}}""") is HaPaneldV2Protocol.Incoming.Malformed)
     }
 
+    @Test fun `a card that left unseen names its notification`() {
+        fun parse(payload: String) = HaPaneldV2Protocol.parse("""{"type":"notificationUnseen","payload":$payload}""")
+        assertEquals(HaPaneldV2Protocol.Incoming.NotificationUnseen("n1"), parse("""{"id":"n1"}"""))
+        for (payload in listOf("{}", """{"id":""}""", """{"id":1}""", "null"))
+            assertTrue(payload, parse(payload) is HaPaneldV2Protocol.Incoming.Malformed)
+    }
+
     @Test fun `notification readiness requires typed supported renderer version`() {
         for (ready in listOf(true, false)) {
             assertEquals(HaPaneldV2Protocol.Incoming.NotificationRendererReady(ready),

@@ -205,7 +205,6 @@ internal fun Config.panelAssistantTransportDemand(identity: PanelAssistantHelloI
     val auth = haAuthSnapshot()
     return panelAssistantTransportDemand(auth.stableOwner(), auth.accessToken.isNotBlank(), identity)?.copy(
         routeEpoch = haRouteEpoch(),
-        notificationAudioEnabled = notificationsEnabled,
         builtinDashboard = RendererResolver.resolveControlPackage(dashboardPackage) == RendererResolver.BUILTIN,
         filterDashboard = if (!BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) null else if (DashboardPath.followsAccountDefault(homeDashboard)) {
             // A changed launch hint requests a new hello. Admission always repeats the authenticated read.
@@ -489,7 +488,7 @@ internal class ServiceHaLinks(
                     submitNotificationAudio(owner, url, critical, fresh) { config.notificationsEnabled && eligible() }
                 } else null
             },
-            notificationAudioAllowed = { config.notificationsEnabled },
+            notificationsEnabled = { config.notificationsEnabled },
             retireNotificationAudio = cancelNotificationAudio,
             sharedSettings = io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsStore.of(config),
             onTransportFailure = { route -> HaConnectionRoutes.failed(config, route) },

@@ -175,8 +175,8 @@
     <string name="degraded_startup">Rajoitettu toiminta · käynnistys epäonnistui</string>
     <string name="dashboard_assist_unavailable">Puheavustaja ei voi nyt kuunnella</string>
     <string name="dashboard_assist_other_assistant">Tämä painike pyytää avustajaa, jota paneelin puheavustaja ei käytä</string>
-    <string name="identify_pill">Identify</string>
-    <string name="identify_line">This is the panel you picked in Panel Assistant.</string>
-    <string name="identify_done">Done · %1$s</string>
+    <string name="identify_pill">Tunnista</string>
+    <string name="identify_line">Tämä on paneeli, jonka valitsit Panel Assistant -sovelluksessa.</string>
+    <string name="identify_done">Valmis · %1$s</string>
     <string name="identify_wifi">Wi-Fi %1$s</string>
 </resources>

@@ -3788,11 +3788,6 @@
     "sourceHash": "a3676111e52d93cbc55922deaf89c799332c6997e6ae4312d5b4b75b86d97d79",
     "state": "machine-cross-checked"
   },
-  "dashboard.notification.view": {
-    "text": "Meldingen bekijken",
-    "sourceHash": "f19cdfc25690f015cf404f30286b3515c1688c5d12e9d516334259053a1ddd86",
-    "state": "machine-cross-checked"
-  },
   "dashboard.open_in_ha.title": {
    "text": "Open Home Assistant (de apparaatpagina van dit paneel, indien bekend)",
    "sourceHash": "c1ebd660a6252ac9e9206b75eb08e9460c1207531d23e63f3f8cc137463f61c6",
@@ -9669,8 +9664,8 @@
    "state": "machine-cross-checked"
   },
   "settings.notifications_enabled.help": {
-    "text": "Toont meldingen over het dashboard heen en staat meldingsgeluiden toe. Sluit berichten via de meldingenlijst van Home Assistant. Bij een wijziging wordt het dashboard opnieuw geladen.",
-    "sourceHash": "9adf030aba6f99080f92d1572c1936d85a2d2e5e1ad9c686db203a360c43ed7f",
+    "text": "Toont meldingen over het dashboard heen en staat meldingsgeluiden toe. Sluit berichten via de meldingenlijst van Home Assistant.",
+    "sourceHash": "bae5186d6cdeedcb5e0ef9a32303a5a43a7c001a4d615f4eedd9522339c6cbec",
     "state": "machine-cross-checked"
   },
   "settings.notifications_enabled.label": {
