@@ -246,30 +246,26 @@ object BuiltinDashboard {
     // commands (the intent's own load, a cold start or rebuild) also satisfies the requests it saw
     // (recordLoadStart); a refresh of the page already shown (low memory, pull-to-refresh, the watchdog)
     // satisfies none, so a newer reload still reaches home through its own intent.
-    /** Whether the built-in page is connected to Home Assistant, as DashboardActivity last saw it. */
-    @Volatile var pageConnected = false
-
-    // The Dashboard button pressed while a connected page is in front: the next intent sends the page back to
-    // its home dashboard over the bus, keeping the frontend, its websocket and its camera streams (about 0.1 s
-    // where a reload took 4 s to cards and up to 10 s to cameras on a test panel, 2026-12-18).
-    @Volatile private var homeReturnRequested = false
-
-    fun requestHomeReturn() { homeReturnRequested = true }
-
-    @Synchronized fun consumeHomeReturn(): Boolean = homeReturnRequested.also { homeReturnRequested = false }
-
     @Volatile private var reloadRequested = false
     /** Counts accepted reload requests, so a load satisfies only the requests it saw when it chose its page. */
     @Volatile private var reloadRequests = 0L
 
     @Volatile private var reloadReason = ""
 
+    // The Overview's Dashboard button asks for a reload the page may answer by going home over the bus: the
+    // activity, which alone knows whether its page is connected, decides. It keeps the frontend, its websocket and
+    // its camera streams, where a reload took 4 s to cards and up to 10 s to cameras on a test panel (2026-12-18).
+    // It shares the reload slot, so every load or rebuild that satisfies a reload satisfies it too.
+    @Volatile private var reloadMayGoHome = false
+
     /** Deliberate user retry: atomically restore the renderer budget and make the next intent reload.
      *  [reason] is shown natively on the panel before the reset (maintainer rule: every deliberate
      *  dashboard restart announces itself, or on-purpose resets read as crashes and the built-in
      *  renderer earns a reputation for unreliability one report at a time). */
     @Synchronized
-    fun requestExplicitReload(reason: String = "") {
+    fun requestExplicitReload(reason: String = "", homeOverBus: Boolean = false) {
+        // A press never softens a full reload already pending.
+        reloadMayGoHome = homeOverBus && (!reloadRequested || reloadMayGoHome)
         rendererLatchedUntil = 0L
         rebuilds = 0
         rebuildWindowStart = 0L
@@ -284,7 +280,12 @@ object BuiltinDashboard {
     /** For [recordLoadStart]: a load that refreshes the page already shown and satisfies no reload request. */
     const val NO_RELOADS_SATISFIED = -1L
 
-    @Synchronized fun consumeReloadRequest(): Boolean = reloadRequested.also { reloadRequested = false }
+    @Synchronized fun consumeReloadRequest(): Boolean = takeReloadRequest() != null
+
+    /** One read of the pending reload: null when none, true when a connected page may go home over the bus
+     *  instead, false for a full reload. */
+    @Synchronized fun takeReloadRequest(): Boolean? =
+        if (!reloadRequested) null else reloadMayGoHome.also { reloadRequested = false; reloadMayGoHome = false }
 
     @Synchronized fun consumeReloadReason(): String = reloadReason.also { reloadReason = "" }
 
@@ -292,6 +293,7 @@ object BuiltinDashboard {
      *  or the next plain bring-to-foreground reloads the fresh page again and announces a second restart. */
     @Synchronized fun consumeSupersededReload(): String {
         reloadRequested = false
+        reloadMayGoHome = false
         return consumeReloadReason()
     }
 

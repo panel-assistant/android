@@ -367,7 +367,6 @@ class DashboardActivity private constructor(
         // runtime clears its effective-theme observation, or the stale result can republish it.
         if (value != RendererPhase.CONNECTED) themeObservationEpoch++
         phase = value
-        BuiltinDashboard.pageConnected = value == RendererPhase.CONNECTED
         if (value != RendererPhase.LOADING && value != RendererPhase.CONNECTED) loadingScreen?.dismiss()
         if (RendererAdmissionRuntime.setFrontendConnected(activityOwner, value == RendererPhase.CONNECTED, event, phase = value) && !destroyed) {
             redrawLifecycleBar()
@@ -926,14 +925,16 @@ class DashboardActivity private constructor(
         // taken after the reload was read is always the newer command. The load below satisfies only the reloads
         // counted here; one accepted later keeps its own relaunch.
         val observedReloads = BuiltinDashboard.reloadRequests()
-        val reload = BuiltinDashboard.consumeReloadRequest()
+        val reloadTake = BuiltinDashboard.takeReloadRequest()
         val navTake = BuiltinDashboard.takeNavPath()
         val nav = navTake.path
         val reloadReason = BuiltinDashboard.consumeReloadReason()
-        val homeReturn = BuiltinDashboard.consumeHomeReturn()
-        if (reload) statusScreens.announceDeliberateRestart(reloadReason)
         val w = web
         val healthy = w != null && phase == RendererPhase.CONNECTED
+        // The Dashboard button on a connected page: back to its home dashboard over the bus instead of a reload.
+        val busHome = if (reloadTake == true && nav == null && healthy) resolvedHomeDashboard(config) else null
+        val reload = reloadTake != null && busHome == null
+        if (reload) statusScreens.announceDeliberateRestart(reloadReason)
         if (healthy && !reload) bridge.updateKioskPreference(config.dashboardNativeKiosk)
         if (nav == null && !reload && w == null && rendererCreateHomePath != null) {
             // A plain foreground intent superseded preparation. Explicit reload/navigation instead
@@ -941,12 +942,9 @@ class DashboardActivity private constructor(
             buildCompatibleAndLoad(config, rendererCreateHomePath!!)
             return
         }
-        if (homeReturn && nav == null && !reload && healthy) {
-            // The Dashboard button on a connected page: back to its home dashboard over the bus, no reload.
-            resolvedHomeDashboard(config)?.let { home ->
-                Log.i(TAG, "dashboard button -> /$home (bus)")
-                sendBusNavigate(home, replace = false)
-            }
+        if (busHome != null) {
+            Log.i(TAG, "dashboard button -> /$busHome (bus)")
+            sendBusNavigate(busHome, replace = false)
             return
         }
         if (nav == null && !reload && healthy) return   // foreground-only: page is fine, nothing to do

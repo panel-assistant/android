@@ -1191,23 +1191,15 @@ class SystemControllerTest {
         BuiltinDashboard.recordLoadStart(3_000L)
     }
 
-    @Test fun dashboardButtonInFrontSendsAConnectedPageHomeAndReloadsOneThatIsNot() {
+    @Test fun dashboardButtonInFrontAsksTheActivityToGoHomeAndAPlainReloadDoesNot() {
         try {
-            BuiltinDashboard.pageConnected = true
             val (c, _, d) = sc(FakeSystemEnv(), daemon = mapOf("RELOAD $BUILTIN" to "OK"))
-            assertTrue(c.returnDashboardHome(BUILTIN))
+            assertTrue(c.reloadDashboard(BUILTIN, homeOverBus = true))
             assertTrue("relaunch via START", d.sent.contains("START $OWN/io.panelassistant.android.DashboardActivity"))
-            assertTrue("a connected page is sent home", BuiltinDashboard.consumeHomeReturn())
-            assertFalse("and not reloaded", BuiltinDashboard.consumeReloadRequest())
-
-            BuiltinDashboard.pageConnected = false
-            val (c2, _, _) = sc(FakeSystemEnv(), daemon = mapOf("RELOAD $BUILTIN" to "OK"))
-            assertTrue(c2.returnDashboardHome(BUILTIN))
-            assertFalse("a page that is not connected is not sent home", BuiltinDashboard.consumeHomeReturn())
-            assertTrue("it is reloaded", BuiltinDashboard.consumeReloadRequest())
+            assertEquals("the press may go home over the bus", true, BuiltinDashboard.takeReloadRequest())
+            assertTrue(c.reloadDashboard(BUILTIN))
+            assertEquals("a plain reload stays a reload", false, BuiltinDashboard.takeReloadRequest())
         } finally {
-            BuiltinDashboard.pageConnected = false
-            BuiltinDashboard.consumeHomeReturn()
             BuiltinDashboard.consumeReloadRequest()
             BuiltinDashboard.consumeReloadReason()
         }
