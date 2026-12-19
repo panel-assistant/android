@@ -74,6 +74,7 @@ for (const engine of Object.keys(engines)) {
       return page;
     };
     const text = (page) => page.locator('#notification-message').textContent();
+    const unseen = (p) => p.evaluate(() => window.notificationEvents.filter((e) => e.type === 'notificationUnseen').map((e) => e.payload.id));
     let page = await open({});
     await queue(page, 'added', record('door', 'Someone is at the door.', 'Doorbell'));
     assert.equal(await show(page, 'door', 'active'), true);
@@ -89,6 +90,7 @@ for (const engine of Object.keys(engines)) {
     page = await open(records);
     await page.locator('#notification-arrival').waitFor();
     assert.equal(await text(page), 'Someone is at the door.', 'the held card is back on the rebuilt dashboard');
+    assert.deepEqual(await unseen(page), [], 'a timed card that was on screen and ran out during the rebuild is no miss');
     await page.locator('#notification-close').click();
     await hidden(page);
     await page.close();
@@ -102,6 +104,23 @@ for (const engine of Object.keys(engines)) {
     await page.close();
     page = await open(kept);
     await settle(page); await hidden(page);
+    // A timed card waiting behind a critical one runs out while the dashboard is being rebuilt: the new document reports it, once.
+    await queue(page, 'added', record('bell', 'Someone is at the door.', 'Doorbell'));
+    assert.equal(await show(page, 'bell', 'critical'), true);
+    await queue(page, 'added', record('low', 'A short reminder.', 'Short'));
+    assert.equal(await show(page, 'low', 'passive', { timeout: 1 }), true);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    const both = await page.evaluate(() => window.nativeRecords);
+    await page.close();
+    await new Promise((resolve) => setTimeout(resolve, 1050));
+    page = await open(both);
+    await page.locator('#notification-arrival').waitFor();
+    assert.equal(await text(page), 'Someone is at the door.');
+    assert.deepEqual(await unseen(page), ['low']);
+    await page.close();
+    page = await open(both);
+    await page.locator('#notification-arrival').waitFor();
+    assert.deepEqual(await unseen(page), [], 'reported once');
   });
 
   test(`${engine}: every arrival is a card held over the dashboard until it is closed, dismissed or times out`, async (t) => {
