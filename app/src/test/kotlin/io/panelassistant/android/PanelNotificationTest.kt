@@ -271,8 +271,16 @@ class PanelNotificationTest {
             assertEquals("the arrival lights the screen", 1, wakes)
             assertNull("nothing is answered while the dashboard reconnects", processor.next(2))
             testScheduler.advanceTimeBy(3_000)
-            attached = PanelNotificationRuntime.attach(owner) { notification, _ -> shown += notification.id; null }
+            // Back, but its frontend is still reconnecting to Home Assistant: it refuses twice, then shows.
+            var tries = 0
+            attached = PanelNotificationRuntime.attach(owner) { notification, _ ->
+                if (++tries < 3) "hardware_unavailable" else { shown += notification.id; null }
+            }
             runCurrent()
+            assertNull("a refusal while the frontend reconnects is not the answer", processor.next(3))
+            testScheduler.advanceTimeBy(600)
+            runCurrent()
+            assertEquals(3, tries)
             assertEquals(listOf("n1"), shown)
             assertEquals("applied", JSONObject(processor.next(3)!!).getString("outcome"))
             processor.onNotification(event(id = "n2", deadline = 1_000))
@@ -345,7 +353,8 @@ class PanelNotificationTest {
             second = PanelNotificationRuntime.attach(owner) { _, _ -> null }
             PanelNotificationRuntime.detach(first)
             proceed.complete(Unit)
-            assertEquals("hardware_unavailable", pending.await())
+            assertNull("the replaced renderer's refusal is tried again on the new one", pending.await())
+            assertEquals(1, calls)
             assertNull(PanelNotificationRuntime.deliver(text, owner) { true })
         } finally {
             PanelNotificationRuntime.detach(first)

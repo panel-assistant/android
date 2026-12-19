@@ -5,6 +5,7 @@ import io.panelassistant.android.panelassistant.PanelNotificationCallback
 import io.panelassistant.android.panelassistant.PanelNotificationSink
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** A live document publishes its endpoint; no notification is retained while there is no renderer. */
 internal object PanelNotificationRuntime : PanelNotificationSink {
@@ -40,15 +41,22 @@ internal object PanelNotificationRuntime : PanelNotificationSink {
     }
 
     /**
-     * Nobody watches a wall panel, so a card lights a dark screen first. A frozen or reconnecting dashboard
-     * detaches its renderer, so this waits for one; the caller's deadline bounds the wait.
+     * Nobody watches a wall panel, so a card lights a dark screen first. Waking, the dashboard reconnects to Home
+     * Assistant and may reload, and its renderer refuses until it is back, so a refusal is tried again on the
+     * next renderer or after [RETRY_MS]. The caller's deadline bounds the wait.
      */
     override suspend fun deliver(notification: PanelNotification, credential: HaAuthOwner, admit: () -> Boolean): String? {
         wake()
-        val target = attachment.first { it != null }!!
-        if (target.credential != credential) return "hardware_unavailable"
-        if (!admit()) return "expired"
-        val result = target.deliver(notification) { attachment.value === target && admit() }
-        return if (attachment.value === target) result else "hardware_unavailable"
+        while (true) {
+            val target = attachment.first { it != null }!!
+            if (target.credential != credential) return "hardware_unavailable"
+            if (!admit()) return "expired"
+            val result = target.deliver(notification) { attachment.value === target && admit() }
+            if (result == null && attachment.value === target) return null
+            if (result != null && result != "hardware_unavailable") return result
+            withTimeoutOrNull(RETRY_MS) { attachment.first { it !== target } }
+        }
     }
+
+    private const val RETRY_MS = 250L
 }
