@@ -930,8 +930,6 @@ browserTest('Auto-sleep status changes cannot move a settled chart', async (t) =
     { key: 'auto_sleep', label: 'Auto sleep', group: 'Behaviour', type: 'BOOL', available: true },
     { key: 'friendly_name', label: 'Panel name', group: 'System', type: 'STRING', available: true },
   ];
-  // Resizing text after hydration can still be moving the cards when the source row appears.
-  const largeTextFixture = () => configureVisualFixture().replace('</head>', '<style>:root{font-size:24px!important}</style></head>');
   const harness = await startHarness((path, request) => {
     if (path === '/api/v1/config/schema') return json(schema);
     if (path === '/api/v1/config') return json({ settings: { auto_sleep: 'true', friendly_name: 'Panel' }, ha_expose: {}, ha_auth: { configured: true } });
@@ -956,7 +954,7 @@ browserTest('Auto-sleep status changes cannot move a settled chart', async (t) =
       historyCalls++;
       return historyCalls === 1 ? json(autoSleepHistory({ hours: 24 })) : replacementHistory.promise;
     }
-  }, largeTextFixture);
+  }, configureVisualFixture);
   const browser = await chromium.launch({ executablePath: chrome, headless: true });
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   page.setDefaultTimeout(5_000);
@@ -964,8 +962,12 @@ browserTest('Auto-sleep status changes cannot move a settled chart', async (t) =
   await page.goto(harness.url, { waitUntil: 'domcontentloaded', timeout: 5_000 });
   const sourceRow = page.locator('.auto-sleep-lane.source').first();
   await sourceRow.waitFor();
-  assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).fontSize), '24px');
+  await page.addStyleTag({ content: ':root{font-size:24px!important}' });
+  // The area check above the chart resolves independently. Its two-line placeholder
+  // shrinks to one line at this text size, even when the chart already has sources.
+  await page.locator('#auto-sleep-prerequisite-status').getByText('Home Assistant Area: Office', { exact: true }).waitFor();
   await page.getByText('Reason: Source active', { exact: true }).waitFor();
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
 
   const panel = await page.locator('#auto-sleep-status').elementHandle();
   const chart = await page.locator('#auto-sleep-chart').elementHandle();
@@ -982,14 +984,6 @@ browserTest('Auto-sleep status changes cannot move a settled chart', async (t) =
   for (const index of [0, 1, 2, 3, 4]) {
     assert.equal(await page.locator('.auto-sleep-summary-line').nth(index).evaluate((line) => line.scrollWidth <= line.clientWidth + 1), true);
   }
-  // Let the column alignment scheduled by font and card resizing run before
-  // recording the baseline. From here on every frame counts, including focus.
-  await page.waitForFunction(() => {
-    const resizing = document.fonts.status !== 'loaded' ||
-      document.getAnimations().some((animation) => animation.transitionProperty === 'font-size');
-    window.__settledFontFrames = resizing ? 0 : (window.__settledFontFrames || 0) + 1;
-    return window.__settledFontFrames >= 3;
-  });
   await page.evaluate(() => {
     const panelNode = document.querySelector('#auto-sleep-status');
     const summary = document.querySelector('#auto-sleep-summary');
