@@ -219,9 +219,21 @@ static int extract_mmc_base(const char *name, char out[16]) {
     return 1;
 }
 
+static int is_sd_block_dev(const char *name) {
+    if (!name || strncmp(name, "sd", 2) != 0) return 0;
+    const char *p = name + 2;
+    size_t letters = 0;
+    while (*p >= 'a' && *p <= 'z') { letters++; p++; }
+    if (letters < 1u || letters > 2u) return 0;
+    size_t digits = 0;
+    while (*p >= '0' && *p <= '9') { digits++; p++; }
+    return *p == '\0' && digits <= 4u;
+}
+
 static int is_data_block_dev(const char *name) {
     if (!name || !*name) return 0;
     if (is_dm_dev(name)) return 1;
+    if (is_sd_block_dev(name)) return 1;
     if (strncmp(name, "mmcblk", 6) == 0) {
         const char *p = name + 6;
         size_t d1 = 0, d2 = 0;
@@ -405,28 +417,36 @@ typedef struct {
     char wr_sec[24];
 } mmc_candidate;
 
-static void resolve_data_mmc(const char *data_dev, char out[16]) {
+enum data_backing {
+    DATA_BACKING_UNKNOWN = 0,
+    DATA_BACKING_MMC = 1,
+    DATA_BACKING_NON_MMC = 2,
+};
+
+static enum data_backing resolve_data_backing(const char *data_dev, char out[16]) {
     out[0] = '\0';
-    if (!data_dev || !*data_dev) return;
-    if (extract_mmc_base(data_dev, out)) return;
-    if (!is_dm_dev(data_dev)) return;
+    if (!data_dev || !*data_dev) return DATA_BACKING_UNKNOWN;
+    if (extract_mmc_base(data_dev, out)) return DATA_BACKING_MMC;
+    if (is_sd_block_dev(data_dev)) return DATA_BACKING_NON_MMC;
+    if (!is_dm_dev(data_dev)) return DATA_BACKING_UNKNOWN;
 
     char visited[DM_SLAVE_MAX_DEPTH][16];
     size_t visited_count = 0;
     char cur[16];
-    if (snprintf(cur, sizeof cur, "%s", data_dev) >= (int)sizeof cur) return;
+    if (snprintf(cur, sizeof cur, "%s", data_dev) >= (int)sizeof cur) return DATA_BACKING_UNKNOWN;
 
     for (unsigned depth = 0; depth < DM_SLAVE_MAX_DEPTH; depth++) {
         snprintf(visited[visited_count++], sizeof visited[0], "%s", cur);
         char slaves_path[sizeof SYSFS_READ_BLOCK_ROOT + 40];
         int sn = snprintf(slaves_path, sizeof slaves_path, "%s/%s/slaves", SYSFS_READ_BLOCK_ROOT, cur);
-        if (sn <= 0 || (size_t)sn >= sizeof slaves_path) return;
+        if (sn <= 0 || (size_t)sn >= sizeof slaves_path) return DATA_BACKING_UNKNOWN;
         int sfd = open(slaves_path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NONBLOCK);
-        if (sfd < 0) return;
+        if (sfd < 0) return DATA_BACKING_UNKNOWN;
         DIR *dir = fdopendir(sfd);
-        if (!dir) { close(sfd); return; }
+        if (!dir) { close(sfd); return DATA_BACKING_UNKNOWN; }
 
         char found_mmc[16] = "";
+        int found_non_mmc = 0;
         char next_dm[16] = "";
         int ambiguous = 0;
         int dm_ambiguous = 0;
@@ -442,6 +462,8 @@ static void resolve_data_mmc(const char *data_dev, char out[16]) {
             if (extract_mmc_base(entry->d_name, mmc)) {
                 if (!found_mmc[0]) snprintf(found_mmc, sizeof found_mmc, "%s", mmc);
                 else if (strcmp(found_mmc, mmc) != 0) ambiguous = 1;
+            } else if (is_sd_block_dev(entry->d_name)) {
+                found_non_mmc = 1;
             } else if (is_dm_dev(entry->d_name)) {
                 if (!next_dm[0]) snprintf(next_dm, sizeof next_dm, "%s", entry->d_name);
                 else if (strcmp(next_dm, entry->d_name) != 0) dm_ambiguous = 1;
@@ -449,18 +471,23 @@ static void resolve_data_mmc(const char *data_dev, char out[16]) {
         }
         closedir(dir);
 
-        if (scan_failed || ambiguous) return;
+        if (scan_failed || ambiguous) return DATA_BACKING_UNKNOWN;
         if (found_mmc[0]) {
-            if (next_dm[0]) return;
+            if (next_dm[0] || found_non_mmc) return DATA_BACKING_UNKNOWN;
             snprintf(out, 16u, "%s", found_mmc);
-            return;
+            return DATA_BACKING_MMC;
         }
-        if (!next_dm[0] || dm_ambiguous) return;
+        if (found_non_mmc) {
+            if (next_dm[0]) return DATA_BACKING_UNKNOWN;
+            return DATA_BACKING_NON_MMC;
+        }
+        if (!next_dm[0] || dm_ambiguous) return DATA_BACKING_UNKNOWN;
         for (size_t i = 0; i < visited_count; i++) {
-            if (strcmp(visited[i], next_dm) == 0) return;
+            if (strcmp(visited[i], next_dm) == 0) return DATA_BACKING_UNKNOWN;
         }
         snprintf(cur, sizeof cur, "%s", next_dm);
     }
+    return DATA_BACKING_UNKNOWN;
 }
 
 static int probe_mmc_device(const char *dev, mmc_candidate *out) {
@@ -525,15 +552,15 @@ void cmd_emmcstat(conn_ctx *ctx, const char *args) {
     resolve_data_mount(data_dev, fstype, &dirsync);
 
     char preferred_mmc[16] = "";
-    resolve_data_mmc(data_dev, preferred_mmc);
+    enum data_backing backing = resolve_data_backing(data_dev, preferred_mmc);
 
     mmc_candidate best;
     memset(&best, 0, sizeof best);
     int have_best = 0;
 
-    if (preferred_mmc[0] != '\0') {
+    if (backing == DATA_BACKING_MMC) {
         have_best = probe_mmc_device(preferred_mmc, &best);
-    } else {
+    } else if (backing == DATA_BACKING_UNKNOWN) {
         int bfd = open(SYSFS_READ_BLOCK_ROOT, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NONBLOCK);
         if (bfd >= 0) {
             DIR *dir = fdopendir(bfd);

@@ -263,15 +263,29 @@ for (const engine of engines) {
     const h = await open(engine, t, {
       onPost: async (form, { apply }) => { await new Promise((resolve) => { release = resolve; }); return apply(form); },
     });
+    // Observe the browser's settings reply, not just the fake panel applying the write.
+    await h.p.evaluate(() => {
+      const request = window.PaneldTransport.request;
+      window.PaneldTransport.request = (...args) => {
+        const reply = request(...args);
+        if (args[0] === 'settings') reply.then(() => { window.firstReplyReceived = true; });
+        return reply;
+      };
+    });
     const fps = h.p.locator('#cfg-camera_fps input');
     await fps.fill('16'); await fps.press('Tab');
     await until('the first value in flight', () => h.posts.length === 1);
+    // The new typing must overtake the step debounce regardless of runner load.
+    const now = Date.now();
+    await h.p.clock.install({ time: now });
+    await h.p.clock.pauseAt(now + 10000);
     await fps.focus();
     await h.p.keyboard.press('ArrowUp');
     release();
-    await until('the first value applied', () => h.state.settings.camera_fps === 16);
-    await h.p.waitForTimeout(100);
+    await until('the first reply processed', () => h.p.evaluate(() => window.firstReplyReceived));
+    assert.equal(h.state.settings.camera_fps, 16);
     await fps.fill('99'); await fps.press('Tab');
+    await h.p.clock.resume();
     await until('the range named on the row', async () => (await h.p.locator('#cfg-camera_fps .cfg-row-message').count()) === 1);
     assert.deepEqual(h.posts, [{ camera_fps: '16' }], 'the step was overtaken and the refused value never sent');
     h.state.settings.camera_fps = 22;
