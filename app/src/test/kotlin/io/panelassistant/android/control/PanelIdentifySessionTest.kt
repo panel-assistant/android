@@ -62,6 +62,7 @@ internal class PanelIdentifySessionTest {
             }
 
             override fun hide() { calls += "hide" }
+            override fun restartCountdown() { calls += "countdown" }
         }
         val led = object : PanelIdentifySession.Led {
             override fun startBlinking() { calls += "blink" }
@@ -119,6 +120,7 @@ internal class PanelIdentifySessionTest {
         clock.advance(8_000)
         assertTrue(session.identify("West"))
         assertEquals("a re-press neither wakes nor shows again", 1, panel.calls.count { it == "wake" })
+        assertEquals("the card's countdown starts again with it", "countdown", panel.calls.last())
         clock.advance(9_999)
         assertTrue("the first countdown no longer ends it", session.active())
         clock.advance(1)
@@ -186,5 +188,17 @@ internal class PanelIdentifySessionTest {
         clock.advance(20_000)
         assertFalse("no episode after teardown", session.identify("North"))
         assertEquals("teardown releases exactly once", 1, panel.calls.count { it == "release" })
+    }
+
+    @Test fun theDoneCountdownRoundsUpAndStopsAtZero() {
+        assertEquals("0:10", identifyCountdown(PanelIdentifySession.DURATION_MS))
+        assertEquals("0:09", identifyCountdown(8_001))
+        assertEquals("0:01", identifyCountdown(1))
+        assertEquals("0:00", identifyCountdown(-250))
+    }
+
+    @Test fun identifyScalesByTheShortEdgeEvenOnALowDensityPanel() {
+        val portal = android.util.DisplayMetrics().apply { widthPixels = 1280; heightPixels = 800; density = 1f }
+        assertEquals(800f / 480f, identifyScale(portal), 0.0001f)
     }
 }
