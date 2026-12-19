@@ -20,11 +20,13 @@ internal fun executeRemoteDashboardAction(
     launch: (String) -> Unit,
     reload: (String) -> Unit,
     shown: (String) -> Boolean = { false },
+    home: (String) -> Unit = reload,
 ): Boolean = when (action) {
     "dashboard" -> { launch(dashboardPackage); true }
     "reload" -> { reload(dashboardPackage); true }
-    // Panel Assistant's one Dashboard button: bring the dashboard forward, or reload it when it is already in front.
-    "dashboard_or_reload" -> { if (shown(dashboardPackage)) reload(dashboardPackage) else launch(dashboardPackage); true }
+    // Panel Assistant's one Dashboard button: bring the dashboard forward, or, when it is already in front, send it
+    // home (a connected built-in page without a reload; anything else reloads).
+    "dashboard_or_reload" -> { if (shown(dashboardPackage)) home(dashboardPackage) else launch(dashboardPackage); true }
     else -> false
 }
 

@@ -95,7 +95,7 @@ class RemoteDashboardActionContractTest {
         assertTrue("Companion data ownership must suppress both foreground and reload effects", root.ran.isEmpty())
     }
 
-    @Test fun oneDashboardButtonShowsTheDashboardOrReloadsItWhenAlreadyInFront() = testApplication {
+    @Test fun oneDashboardButtonShowsTheDashboardOrSendsItHomeWhenAlreadyInFront() = testApplication {
         var front = false
         val system = SystemController(FakeSystemEnv(), FakeRootShell(), FakeDaemon(available = false), builtinForeground = { front })
         val ran = mutableListOf<String>()
@@ -109,6 +109,7 @@ class RemoteDashboardActionContractTest {
                             launch = { ran += "launch" },
                             reload = { ran += "reload" },
                             shown = { system.dashboardState(it) == io.panelassistant.android.control.AppState.FG },
+                            home = { ran += "home" },
                         ))
                         call.respondText("queued\n", status = HttpStatusCode.Accepted)
                     }
@@ -119,7 +120,7 @@ class RemoteDashboardActionContractTest {
         assertAccepted("dashboard_or_reload")
         front = true
         assertAccepted("dashboard_or_reload")
-        assertEquals("behind something else it is brought forward; in front it is reloaded", listOf("launch", "reload"), ran)
+        assertEquals("behind something else it is brought forward; in front it is sent home", listOf("launch", "home"), ran)
     }
 
     private fun controller(env: FakeSystemEnv, root: FakeRootShell) =
