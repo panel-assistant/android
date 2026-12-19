@@ -124,7 +124,7 @@ class DashboardNativeAssistTest {
 
     // ---- the frontend bus -------------------------------------------------------------------------
 
-    private class ScriptRecordingWebView : WebView(ContextWrapper(null)) {
+    private class ScriptRecordingWebView : SystemDashboardSurface(ContextWrapper(null)) {
         val scripts = mutableListOf<String>()
         override fun evaluateJavascript(script: String, resultCallback: ValueCallback<String>?) { scripts += script }
     }

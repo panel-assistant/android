@@ -406,7 +406,17 @@ data class ProfileProvisioning(
 data class ProfileProvisioningSoftware(
     val webView: ProfileWebViewProvisioning? = null,
     val companion: ProfileCompanionProvisioning? = null,
-)
+    /**
+     * The engines that may draw this panel's dashboard, most preferred first. Panel Assistant uses the
+     * first one it can achieve on the panel. Empty means the system WebView alone.
+     */
+    val renderers: List<String> = emptyList(),
+) {
+    companion object {
+        /** `webview` is the panel's system WebView; `gecko` is the GeckoView engine a build can bundle. */
+        val KNOWN_RENDERERS: List<String> = listOf("webview", "gecko")
+    }
+}
 
 data class ProfileWebViewProvisioning(
     /** Core-owned artifact id; profile files never define APK URLs or signer trust roots. */

@@ -26,7 +26,7 @@ private const val TAG = DashboardActivity.TAG
 
 /**
  * A new dashboard WebView with its settings and every document-start script, installed in the order the
- * frontend needs them, and the frontend bridge's listeners attached. [DashboardActivity] adds its own
+ * frontend needs them, and the frontend bridge's listeners attached (see [installDashboardDocument]). [DashboardActivity] adds its own
  * clients and loads the page. Throws [EntityFilterInterceptorUnavailable] or [ExternalV2BridgeUnavailable],
  * after destroying the view, when the renderer must not open.
  */
@@ -41,7 +41,7 @@ internal fun createDashboardWebView(
     bridge: DashboardFrontendBridge,
     /** Whether this WebView's pages run the page media script, so the owner's microphone mute reaches them. */
     onPageMedia: (Boolean) -> Unit,
-): WebView = WebView(
+): SystemDashboardSurface = SystemDashboardSurface(
     // CSS media queries (including HA's loading screen) do not use the JavaScript matchMedia shim.
     // AppCompat themes set both its own isLightTheme (read by WebView before Android 10) and the
     // framework attribute. A framework-only theme leaves the inherited app attribute unchanged.
@@ -52,9 +52,6 @@ internal fun createDashboardWebView(
         null -> activity
     },
 ).apply {
-    val themeSignature = config.dashboardThemeEffective
-    val forcedThemeDark = DashboardTheme.forcedDark(themeSignature)
-    val documentStartOrigins = dashboardDocumentStartOrigins(config.haEffectiveUrl, allowHttpsUpgrade = !HaConnectionRoutes.hasLearned(config))
     settings.javaScriptEnabled = true
     settings.domStorageEnabled = true
     settings.allowContentAccess = false
@@ -66,11 +63,35 @@ internal fun createDashboardWebView(
     // Camera cards / live feeds must start without a tap — the default (require user gesture) leaves
     // every stream paused on a touchless panel. (Not media-file playback, which stays out of scope.)
     settings.mediaPlaybackRequiresUserGesture = false
-    setBackgroundColor(if (forcedThemeDark == false) android.graphics.Color.rgb(250, 250, 250) else DashboardActivity.BG_DARK)
+    activity.applyDashboardForceDark(this, DashboardTheme.forcedDark(config.dashboardThemeEffective))
+    // The HA frontend relies on cookies (incl. third-party for some integrations).
+    CookieManager.getInstance().setAcceptCookie(true)
+    CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+    installDashboardDocument(activity, config, activityOwner, onThemeSignature, entityGate, bridge, onPageMedia)
+}
+
+/**
+ * Every document-start script of a dashboard surface, installed in the order the frontend needs them, and
+ * the frontend bridge's listeners attached. Whichever engine draws the surface, the order is the same.
+ * Throws [EntityFilterInterceptorUnavailable] or [ExternalV2BridgeUnavailable], after destroying the
+ * surface, when the renderer must not open.
+ */
+internal fun DashboardSurface.installDashboardDocument(
+    activity: Activity,
+    config: Config,
+    activityOwner: Long,
+    onThemeSignature: (String) -> Unit,
+    entityGate: DashboardEntityGate,
+    bridge: DashboardFrontendBridge,
+    onPageMedia: (Boolean) -> Unit,
+) {
+    val themeSignature = config.dashboardThemeEffective
+    val forcedThemeDark = DashboardTheme.forcedDark(themeSignature)
+    val documentStartOrigins = dashboardDocumentStartOrigins(config.haEffectiveUrl, allowHttpsUpgrade = !HaConnectionRoutes.hasLearned(config))
+    view.setBackgroundColor(if (forcedThemeDark == false) android.graphics.Color.rgb(250, 250, 250) else DashboardActivity.BG_DARK)
     runCatching {
-        if (webViewFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            androidx.webkit.WebViewCompat.addDocumentStartJavaScript(
-                this,
+        if (supports(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            addDocumentStartScript(
                 InjectionScript.lifecycleNoticeJs(
                     haLifecycleNoticeState(
                         io.panelassistant.android.sensors.HaLifecycleRuntime.snapshot(),
@@ -82,15 +103,13 @@ internal fun createDashboardWebView(
         }
     }.onFailure { Log.w(TAG, "Home Assistant notice coordination unavailable", it) }
     // No overscroll stretch/glow: a wall panel rarely scrolls, and the bounce looks out of place.
-    overScrollMode = View.OVER_SCROLL_NEVER
+    view.overScrollMode = View.OVER_SCROLL_NEVER
     // Page zoom to match the HA Companion's default sizing (it scales by device density); pinch
     // stays off (no builtInZoomControls) — the zoom is a deliberate per-panel value (see applyZoom).
-    setInitialScale((resources.displayMetrics.density * config.dashboardZoom).toInt())
-    activity.applyDashboardForceDark(this, forcedThemeDark)
+    setInitialScale((view.resources.displayMetrics.density * config.dashboardZoom).toInt())
     runCatching {
-        if (webViewFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            androidx.webkit.WebViewCompat.addDocumentStartJavaScript(
-                this,
+        if (supports(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            addDocumentStartScript(
                 InjectionScript.rejectionLoggingJs(),
                 documentStartOrigins,
             )
@@ -103,12 +122,11 @@ internal fun createDashboardWebView(
     // Without the script the mute cannot reach a page, so the activity refuses pages the microphone while muted.
     onPageMedia(false)
     runCatching {
-        if (webViewFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
+        if (supports(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
             // Each document reads the owner's microphone mute as it starts; a later change is pushed to it.
-            addJavascriptInterface(PageMicrophoneState { config.microphoneMute }, PAGE_MICROPHONE_STATE)
-            androidx.webkit.WebViewCompat.addDocumentStartJavaScript(
-                this,
-                resources.assets.open(PAGE_MEDIA_ASSET).bufferedReader().use { it.readText() },
+            exposeMicrophoneState(PageMicrophoneState { config.microphoneMute })
+            addDocumentStartScript(
+                view.resources.assets.open(PAGE_MEDIA_ASSET).bufferedReader().use { it.readText() },
                 documentStartOrigins,
             )
             onPageMedia(true)
@@ -125,9 +143,8 @@ internal fun createDashboardWebView(
     onThemeSignature(themeSignature)
     BuiltinDashboard.setAppliedThemeSignature(activityOwner, themeSignature)
     runCatching {
-        if (webViewFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            androidx.webkit.WebViewCompat.addDocumentStartJavaScript(
-                this,
+        if (supports(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            addDocumentStartScript(
                 ExternalAuthProtocol.dashboardThemePolicyJs(forcedThemeDark),
                 documentStartOrigins,
             )
@@ -145,9 +162,8 @@ internal fun createDashboardWebView(
     // be a second authority over it. Under Follow this is byte-identical to before, which is what
     // leaves dark_mode's meaning unchanged.
     if (android.os.Build.VERSION.SDK_INT < 29 && forcedThemeDark == null) runCatching {
-        if (webViewFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            androidx.webkit.WebViewCompat.addDocumentStartJavaScript(
-                this,
+        if (supports(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            addDocumentStartScript(
                 ExternalAuthProtocol.selectedThemeJs(config.darkMode, onlyIfAbsent = true),
                 documentStartOrigins,
             )
@@ -158,9 +174,8 @@ internal fun createDashboardWebView(
     // and don't carry over from the Companion, and most users don't know these settings exist —
     // so seed them once (self-gated by a localStorage sentinel), then leave them user-changeable.
     runCatching {
-        if (webViewFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            androidx.webkit.WebViewCompat.addDocumentStartJavaScript(
-                this,
+        if (supports(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            addDocumentStartScript(
                 ExternalAuthProtocol.panelDefaultsJs(),
                 documentStartOrigins,
             )
@@ -168,8 +183,9 @@ internal fun createDashboardWebView(
     }
     // Installed whatever Panel notifications says, so turning it on needs no reload: delivery reads the setting.
     runCatching {
-        if (webViewFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            addJavascriptInterface(bridge.notificationAdmission, "__panelNotificationAdmission")
+        if (supports(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT) &&
+            exposeNotificationAdmission(bridge.notificationAdmission)
+        ) {
             val strings = io.panelassistant.android.i18n.CatalogueLoader.assets(activity).strings(
                 io.panelassistant.android.i18n.CatalogueLoader.nativeLocale(config.uiLanguage),
             )
@@ -178,10 +194,9 @@ internal fun createDashboardWebView(
                     put(it, strings.get("dashboard.notification.$it"))
                 }
             }
-            androidx.webkit.WebViewCompat.addDocumentStartJavaScript(
-                this,
+            addDocumentStartScript(
                 "if(window.top===window){window.__panelNotificationStrings=$labels;}\n" +
-                    resources.assets.open("notifications.js").bufferedReader().use { it.readText() },
+                    view.resources.assets.open("notifications.js").bufferedReader().use { it.readText() },
                 documentStartOrigins,
             )
         }
@@ -191,20 +206,16 @@ internal fun createDashboardWebView(
     // Last on purpose: it must be the outermost WebSocket wrapper to see every outbound theme save
     // (see dashboardThemeSocketJs). Under Follow nothing is installed.
     if (forcedThemeDark != null) runCatching {
-        if (webViewFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            androidx.webkit.WebViewCompat.addDocumentStartJavaScript(
-                this,
+        if (supports(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            addDocumentStartScript(
                 ExternalAuthProtocol.dashboardThemeSocketJs(forcedThemeDark, config.haEffectiveUrl, documentStartOrigins),
                 documentStartOrigins,
             )
         }
     }.onFailure { Log.w(TAG, "dashboard theme cannot beat a theme saved in Home Assistant", it) }
-    // The HA frontend relies on cookies (incl. third-party for some integrations).
-    CookieManager.getInstance().setAcceptCookie(true)
-    CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
     try {
         bridge.installListeners(this, config)
-        androidx.webkit.WebViewCompat.addDocumentStartJavaScript(this, DashboardLaunchHandoff.start, documentStartOrigins)
+        addDocumentStartScript(DashboardLaunchHandoff.start, documentStartOrigins)
     } catch (error: Throwable) {
         runCatching { destroy() }
         throw ExternalV2BridgeUnavailable(error)
@@ -249,9 +260,15 @@ internal fun Context.applyDashboardForceDark(
     }
 }
 
+/** The dashboard's DevTools socket, the system WebView's and the bundled engine's alike. Main thread. */
+internal fun setDashboardDebugging(enabled: Boolean) {
+    WebView.setWebContentsDebuggingEnabled(enabled)
+    DashboardEngine.bundled?.setDebugging(enabled)
+}
+
 internal fun updateDashboardWebViewDebugging(
     config: Config,
-    setDebugging: (Boolean) -> Unit = WebView::setWebContentsDebuggingEnabled,
+    setDebugging: (Boolean) -> Unit = ::setDashboardDebugging,
 ) = RemoteDebugSecurityTransitionGate.withLock {
     setDebugging(config.networkAdbEnabled)
 }
@@ -269,6 +286,14 @@ internal class PageMicrophoneState(private val muted: () -> Boolean) {
 /** Holds every audio track of the page silent, or lets them speak again, after the owner's mute changed. */
 internal fun pageMicrophoneMuteJs(muted: Boolean): String =
     "window.__panelMicrophone&&window.__panelMicrophone.setMuted($muted)"
+
+/** The system WebView's capture request; equal to another wrapper of the same request. */
+internal data class WebViewCaptureRequest(private val request: PermissionRequest) : CaptureRequest {
+    override val origin: String get() = request.origin.toString()
+    override val resources: Array<String> get() = request.resources
+    override fun grant(resources: Array<String>) = request.grant(resources)
+    override fun deny() = request.deny()
+}
 
 /**
  * The capture resources a page's request may be granted: all it asked for, or nothing.

@@ -1,0 +1,11 @@
+{
+  "manifest_version": 2,
+  "name": "Panel dashboard bridge",
+  "version": "1.0",
+  "browser_specific_settings": { "gecko": { "id": "dashboard@panelassistant.io" } },
+  "background": { "scripts": ["background.js"], "persistent": true },
+  "content_scripts": [
+    { "matches": ["<all_urls>"], "js": ["bridge.js"], "run_at": "document_start", "all_frames": true }
+  ],
+  "permissions": ["nativeMessaging", "nativeMessagingFromContent", "geckoViewAddons", "<all_urls>"]
+}

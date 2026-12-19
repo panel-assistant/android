@@ -1,6 +1,6 @@
 schema: 2
 id: amazon-fire-hd-10-trona
-version: 1.0.0
+version: 1.0.1
 display_name: Amazon Fire HD 10 (11th Gen)
 soc_class: mt8183
 soc:
@@ -101,6 +101,11 @@ provisioning:
         - armeabi-v7a
       providers:
         - com.amazon.webview.chromium
+    # Most preferred first. Amazon's WebView cannot be updated, so GeckoView is expected to serve this
+    # tablet better; this order has not yet been measured on the hardware.
+    renderers:
+      - gecko
+      - webview
   display: {}
   # Safe rootless vendor app taming presets for dedicated wall-dashboard use (pm disable-user --user 0).
   # Excludes Fire OS 7.3.2.2+ protected packages (com.amazon.firelauncher, com.amazon.device.software.ota,

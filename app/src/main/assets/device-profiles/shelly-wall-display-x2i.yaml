@@ -1,6 +1,6 @@
 schema: 2
 id: shelly-wall-display-x2i
-version: 2.8.2
+version: 2.8.3
 display_name: Shelly Wall Display X2i
 soc_class: rk3326
 logging:
@@ -39,7 +39,8 @@ metadata:
     - Home Assistant's Shelly integration reaches Shelly's own launcher on port 8021, which listens only after its main screen has been created once. While Panel Assistant is Home, the app creates it once after each boot beneath a full-screen cover and returns to the dashboard; this needs the draw-over-apps grant, and without it the Shelly integration stays unavailable until Shelly's launcher is opened.
     - The panel declares camera features that no camera backs; ha-paneld offers the camera only when Android enumerates one, so no suppression is declared here.
 requires:
-  min_core_version: 1.0.0
+  # provisioning.software.renderers requires the 1.1.0-rc1+ parser.
+  min_core_version: 1.1.0-rc1
   drivers:
     - relay.sysfs
     - screen.vendor-rpc
@@ -157,7 +158,12 @@ display:
       evidence: specification
       evidence_note: Shelly Wall Display X2i specification, 6.95-inch 720x1440, about 232 ppi. The firmware's reported 268.9x302.3 dpi is not the glass.
 provisioning:
-  software: {}
+  software:
+    # Most preferred first. The firmware's own WebView cannot be replaced, and it is the better of
+    # the two on this panel today.
+    renderers:
+      - webview
+      - gecko
   display:
     density: 216
     font_scale: 1.0

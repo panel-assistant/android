@@ -1,6 +1,6 @@
 package io.panelassistant.android.dashboard
 
-import android.webkit.WebView
+import io.panelassistant.android.DashboardSurface
 import io.panelassistant.android.panelassistant.PanelAssistantFilterReporter
 
 /** Facts supplied by the authoritative settings owner, independently of renderer mode or telemetry. */
@@ -24,7 +24,7 @@ internal class EntityFilterAppliedEvidence {
     internal class Installation(val lease: EntityFilterTelemetry.Lease, val hash: String, val count: Int) {
         var attempted = false
         var embodied: Embodied? = null
-        var view: WebView? = null
+        var view: DashboardSurface? = null
         var document: Any? = Any()
     }
 
@@ -37,7 +37,7 @@ internal class EntityFilterAppliedEvidence {
     }
     @Synchronized fun clear() { current = null }
 
-    @Synchronized fun beginInstall(lease: EntityFilterTelemetry.Lease?, view: WebView): Installation? {
+    @Synchronized fun beginInstall(lease: EntityFilterTelemetry.Lease?, view: DashboardSurface): Installation? {
         val installation = current?.takeIf { it.lease === lease } ?: return null
         if (installation.attempted) {
             // Reusing a lease for another WebView cannot retarget a previously captured supplier.
@@ -50,7 +50,7 @@ internal class EntityFilterAppliedEvidence {
     }
 
     /** A prospective reload reuses only the facts registered on this exact, still-owned WebView. */
-    @Synchronized fun prepareDocument(view: WebView, lease: EntityFilterTelemetry.Lease?): Boolean {
+    @Synchronized fun prepareDocument(view: DashboardSurface, lease: EntityFilterTelemetry.Lease?): Boolean {
         val installation = current?.takeIf {
             it.lease === lease && it.view === view && it.embodied != null && EntityFilterTelemetry.isCurrent(it.lease)
         } ?: return false

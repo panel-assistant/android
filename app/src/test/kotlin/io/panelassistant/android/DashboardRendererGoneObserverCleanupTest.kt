@@ -6,8 +6,6 @@ import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.lifecycle.Lifecycle
-import androidx.webkit.ScriptHandler
-import androidx.webkit.WebViewCompat
 import io.panelassistant.android.dashboard.EntityFilterAppliedAuthority
 import io.panelassistant.android.dashboard.EntityFilterProtocol
 import io.panelassistant.android.dashboard.EntityFilterTelemetry
@@ -84,7 +82,7 @@ class DashboardRendererGoneObserverCleanupTest {
                 .invoke(rig.activity) as DashboardEntityGate
             rig.set("entityGate", gate)
             set(gate, "documentStartSupported", { true })
-            val register: (WebView, String, Set<String>) -> Unit = { _, _, _ -> }
+            val register: (DashboardSurface, String, Set<String>) -> Unit = { _, _, _ -> }
             set(gate, "registerDocumentStart", register)
             @Suppress("UNCHECKED_CAST")
             val factory = DashboardActivity::class.java.getDeclaredMethod("createObserverFactory").apply { isAccessible = true }
@@ -97,7 +95,7 @@ class DashboardRendererGoneObserverCleanupTest {
                     override fun currentWeb() = view
                     override fun frontendConnected() = true
                     override fun entityFilterLease() = gate.entityFilterLease
-                    override fun prepareObserverDocument(view: WebView, lease: EntityFilterTelemetry.Lease?) =
+                    override fun prepareObserverDocument(view: DashboardSurface, lease: EntityFilterTelemetry.Lease?) =
                         gate.prepareObserverDocument(view, lease)
                     override fun onConnectionStatus(event: ExternalBusProtocol.ConnectionEvent, generation: Long, session: ExternalBusController.Session) {}
                     override fun onThemeUpdate(generation: Long, session: ExternalBusController.Session) {}
@@ -152,7 +150,7 @@ class DashboardRendererGoneObserverCleanupTest {
         }
     }
 
-    private class DeadView : WebView(ContextWrapper(null)) {
+    private class DeadView : SystemDashboardSurface(ContextWrapper(null)) {
         var destroyed = false
         var destroyCalls = 0
         var failDestroy = false
@@ -167,18 +165,18 @@ class DashboardRendererGoneObserverCleanupTest {
         val events = mutableListOf<String>()
         val violations = mutableListOf<String>()
         var active = 0
-        override fun supported(feature: String) = true
+        override fun supported(view: DashboardSurface, feature: String) = true
         // Source-text reason: run the packaged host source through its actual production builder.
-        override fun source(view: WebView, asset: String) = File("src/main/assets/$asset").readText()
-        override fun script(view: WebView, source: String, origins: Set<String>): ScriptHandler {
+        override fun source(view: DashboardSurface, asset: String) = File("src/main/assets/$asset").readText()
+        override fun script(view: DashboardSurface, source: String, origins: Set<String>): SurfaceScript {
             active++
-            return object : ScriptHandler {
+            return object : SurfaceScript {
                 override fun remove() { record(view, "script.remove"); active-- }
             }
         }
-        override fun listener(view: WebView, origins: Set<String>, listener: WebViewCompat.WebMessageListener) {}
-        override fun removeListener(view: WebView) { record(view, "listener.remove") }
-        private fun record(view: WebView, operation: String) {
+        override fun listener(view: DashboardSurface, origins: Set<String>, listener: SurfaceMessageListener) {}
+        override fun removeListener(view: DashboardSurface) { record(view, "listener.remove") }
+        private fun record(view: DashboardSurface, operation: String) {
             events += operation
             if ((view as DeadView).destroyed) violations += operation
         }

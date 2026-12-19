@@ -4,7 +4,6 @@ import android.content.Intent
 import android.os.Handler
 import android.os.SystemClock
 import android.util.Log
-import android.webkit.WebView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import io.panelassistant.android.control.BuiltinDashboard
@@ -163,7 +162,7 @@ internal class DashboardEntityGate(
     holdPainter: EntityHoldPainter? = null,
     /** Whether this panel's web viewer runs document-start scripts; JVM tests choose. */
     private val documentStartSupported: () -> Boolean = {
-        webViewFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)
+        webViewFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT, DashboardEngine.features)
     },
     /** Opens the panel's own settings at a path; JVM tests record the path instead. */
     private val openSettings: (String) -> Unit = { path ->
@@ -174,8 +173,8 @@ internal class DashboardEntityGate(
     /** Independent native authority/pending facts. Absence keeps observer status unavailable. */
     private val appliedAuthority: ((EntityFilterTelemetry.Lease) -> EntityFilterAppliedAuthority?)? = null,
     /** The production registration call; tests exercise the gate's actual success/failure branches. */
-    private val registerDocumentStart: (WebView, String, Set<String>) -> Unit = { view, script, origins ->
-        androidx.webkit.WebViewCompat.addDocumentStartJavaScript(view, script, origins)
+    private val registerDocumentStart: (DashboardSurface, String, Set<String>) -> Unit = { view, script, origins ->
+        view.addDocumentStartScript(script, origins)
         Unit
     },
 ) {
@@ -208,7 +207,7 @@ internal class DashboardEntityGate(
     ): EntityFilterAppliedEvidence.Capture? = appliedEvidence.capture(expectedLease, authority)
 
     /** Renew document ownership before reloading the same renderer; never installs another filter. */
-    fun prepareObserverDocument(view: WebView, expectedLease: EntityFilterTelemetry.Lease?): Boolean =
+    fun prepareObserverDocument(view: DashboardSurface, expectedLease: EntityFilterTelemetry.Lease?): Boolean =
         appliedEvidence.prepareDocument(view, expectedLease)
 
     /** The signature of the preparation the gate was last configured from. [entityFilterSignature] can
@@ -883,7 +882,7 @@ internal class DashboardEntityGate(
      * [EntityFilterInterceptorUnavailable], after destroying [view], when automatic filtering must hold the
      * native screen instead of opening Home Assistant unfiltered.
      */
-    fun installDocumentStartFilter(view: WebView, config: Config, documentStartOrigins: Set<String>) {
+    fun installDocumentStartFilter(view: DashboardSurface, config: Config, documentStartOrigins: Set<String>) {
         // Intercept only the primary HA socket's outbound subscribe_entities command. The socket itself
         // remains Chromium-native, preserving its TLS, compression and external-app lifecycle signals.
         val filterLease = entityFilterLease
@@ -921,8 +920,7 @@ internal class DashboardEntityGate(
             )
         ) runCatching {
             if (documentStartSupported()) {
-                androidx.webkit.WebViewCompat.addDocumentStartJavaScript(
-                    view,
+                view.addDocumentStartScript(
                     EntityFilterProtocol.trafficObserverDocumentStartScript(config.haEffectiveUrl, documentStartOrigins),
                     documentStartOrigins,
                 )

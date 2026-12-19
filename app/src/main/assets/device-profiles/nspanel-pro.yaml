@@ -1,6 +1,6 @@
 schema: 2
 id: nspanel-pro
-version: 2.0.11
+version: 2.0.12
 display_name: Sonoff NSPanel Pro
 soc_class: PX30 / rk3326
 logging:
@@ -199,6 +199,11 @@ provisioning:
       max_major: 138
     companion:
       max_version: 2026.5.4
+    # Most preferred first. Panel Assistant keeps this panel's WebView current, and on camera video
+    # it ran smoother than GeckoView here.
+    renderers:
+      - webview
+      - gecko
   display:
     density: nspanel-variant
     font_scale: 1.0

@@ -95,7 +95,7 @@ class DashboardPendingFilterCreateTest {
                 }
                 set(gate, "appliedAuthority", authority)
                 var registrations = 0
-                val register: (WebView, String, Set<String>) -> Unit = { _, _, _ -> registrations++ }
+                val register: (DashboardSurface, String, Set<String>) -> Unit = { _, _, _ -> registrations++ }
                 set(gate, "registerDocumentStart", register)
                 rig.admitted("lovelace")
                 val generation = rig.get("rendererGeneration")
@@ -342,7 +342,7 @@ class DashboardPendingFilterCreateTest {
         )
 
         suspend fun prepare(admit: () -> Boolean) = gate.prepareEntityFilterForCreate(config, INSTANCE, ORIGIN, admit)
-        fun install() = gate.installDocumentStartFilter(DashboardRendererRig.allocate(WebView::class.java), config, setOf(ORIGIN))
+        fun install() = gate.installDocumentStartFilter(DashboardRendererRig.allocate(SystemDashboardSurface::class.java), config, setOf(ORIGIN))
         override fun close() = gate.stopLease()
     }
 

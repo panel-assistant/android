@@ -1,5 +1,6 @@
 package io.panelassistant.android
 
+import android.net.Uri
 import android.util.Log
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -9,6 +10,7 @@ import android.webkit.WebViewClient
 import io.panelassistant.android.http.HA_OAUTH_CALLBACK_PATH
 import io.panelassistant.android.http.HA_OAUTH_START_TOKEN_FIELD
 import io.panelassistant.android.http.PanelSignInStartTokens
+import org.json.JSONObject
 import java.net.URI
 import java.net.URLEncoder
 
@@ -19,6 +21,10 @@ import java.net.URLEncoder
  * but success (an expired or superseded link, or one the panel's server no longer knows after a restart)
  * starts the sign-in again from a fresh start page: its "back" link points at a page this WebView may not
  * open, so without the restart the panel would stay on that message for good.
+ *
+ * The system WebView tells this client each page's outcome. A bundled engine's surface reports no HTTP
+ * status and cannot be read until its page has announced itself, so there the panel's own pages report
+ * their outcome themselves ([reportFrom]) and [surfaceEvents] hears the rest.
  */
 internal class PanelHaSignInClient(
     private val haUrl: String,
@@ -31,16 +37,16 @@ internal class PanelHaSignInClient(
 ) : WebViewClient() {
     interface Host {
         /** Whether [view] is still the activity's current sign-in WebView. */
-        fun isCurrent(view: WebView): Boolean
+        fun isCurrent(view: DashboardSurface): Boolean
 
         /** Load [startUrl] into [view] again after [delayMs], if it is still current then. */
-        fun retryLater(view: WebView, delayMs: Long)
+        fun retryLater(view: DashboardSurface, delayMs: Long)
 
         /** The sign-in page keeps failing to load: the panel's "sign-in page unavailable" screen. */
         fun showUnreachable()
 
         /** Home Assistant's callback reported the sign-in complete. */
-        fun onSignedIn(view: WebView)
+        fun onSignedIn(view: DashboardSurface)
     }
 
     /** The sign-in start page for one load: the first and every restart, on the one host the callback is checked
@@ -61,12 +67,12 @@ internal class PanelHaSignInClient(
     private var refused = false
 
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-        if (!host.isCurrent(view)) return true
+        if (view !is DashboardSurface || !host.isCurrent(view)) return true
         return !panelHaOAuthNavigationAllowed(haUrl, request.url.toString(), httpPort, panelHost)
     }
 
     override fun onPageFinished(view: WebView, url: String) {
-        if (!host.isCurrent(view)) return
+        if (view !is DashboardSurface || !host.isCurrent(view)) return
         // A refused start page (its one-time token had expired, say) is not a page anyone can act on, so it is
         // retried from a fresh start, with a fresh token, like a page that failed to load. A refusal from
         // Home Assistant or a proxy in front of it stays on screen as before.
@@ -78,15 +84,18 @@ internal class PanelHaSignInClient(
         loadFailed = false
         if (!isPanelHaOAuthCallback(url, httpPort, panelHost)) return
         view.evaluateJavascript("document.body&&document.body.dataset?document.body.dataset.haOauthStatus:\"\"") { result ->
-            if (!host.isCurrent(view)) return@evaluateJavascript
-            when (result?.trim('"')) {
-                "success" -> host.onSignedIn(view)
-                "failure" -> restartAfterFailedCallback(view)
-            }
+            if (host.isCurrent(view)) callbackReported(view, result?.trim('"'))
         }
     }
 
-    private fun restartAfterFailedCallback(view: WebView) {
+    private fun callbackReported(view: DashboardSurface, status: String?) {
+        when (status) {
+            "success" -> host.onSignedIn(view)
+            "failure" -> restartAfterFailedCallback(view)
+        }
+    }
+
+    private fun restartAfterFailedCallback(view: DashboardSurface) {
         if (callbackRestarts >= CALLBACK_RESTARTS_MAX) {
             host.showUnreachable()
             return
@@ -99,17 +108,79 @@ internal class PanelHaSignInClient(
 
     // The error is never read: which failure it was does not change the retry.
     override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError?) {
-        if (!host.isCurrent(view) || !request.isForMainFrame) return
+        if (view !is DashboardSurface || !host.isCurrent(view) || !request.isForMainFrame) return
         retryOrGiveUp(view)
     }
 
     // Which page refused is read from the finished page's URL in onPageFinished.
     override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse?) {
-        if (!host.isCurrent(view) || !request.isForMainFrame) return
+        if (view !is DashboardSurface || !host.isCurrent(view) || !request.isForMainFrame) return
         refused = errorResponse?.statusCode == 403
     }
 
-    private fun retryOrGiveUp(view: WebView) {
+    // --- A bundled engine's surface ---------------------------------------------------------------------
+
+    /**
+     * Have this panel's own sign-in pages in [surface] report their outcome: the HTTP status the page came
+     * with and the callback's verdict, once the document is parsed. Before the first load.
+     */
+    fun reportFrom(surface: DashboardSurface) {
+        val origins = setOf(PANEL_SIGN_IN_LOOPBACK_HOST, "localhost", panelHost.lowercase()).mapTo(sortedSetOf()) { "http://$it:$httpPort" }
+        surface.addMessageListener(PAGE_REPORT, origins) { from, data, _: Uri, isMainFrame, _ ->
+            if (isMainFrame && host.isCurrent(from)) pageReported(from, data)
+        }
+        surface.addDocumentStartScript(PAGE_REPORT_SCRIPT, origins)
+    }
+
+    /** One of the panel's own pages finished parsing in [view] and said how it went. */
+    private fun pageReported(view: DashboardSurface, data: String?) {
+        val report = runCatching { JSONObject(data.orEmpty()) }.getOrNull() ?: return
+        val url = view.getUrl() ?: return
+        if (report.optInt("http") == 403 && isPanelHaOAuthStart(url, httpPort, panelHost)) {
+            retryOrGiveUp(view)
+            // No engine error page follows a refusal, so nothing else would clear this.
+            loadFailed = false
+            return
+        }
+        loadRetries = 0
+        if (isPanelHaOAuthCallback(url, httpPort, panelHost)) callbackReported(view, report.optString("status"))
+    }
+
+    /** What a bundled engine's sign-in surface reports. The panel's own pages speak through [reportFrom]. */
+    fun surfaceEvents(): DashboardSurfaceEvents = object : DashboardSurfaceEvents {
+        override fun gone(surface: DashboardSurface, crashed: Boolean, release: () -> Unit) {
+            val current = host.isCurrent(surface)
+            release()
+            if (current) host.showUnreachable()
+        }
+
+        override fun loadAllowed(surface: DashboardSurface, url: String, mainFrame: Boolean) =
+            host.isCurrent(surface) && panelHaOAuthNavigationAllowed(haUrl, url, httpPort, panelHost)
+
+        override fun pageStarted(surface: DashboardSurface, url: String) = Unit
+        override fun pageShown(surface: DashboardSurface, url: String) = Unit
+        override fun historyChanged(surface: DashboardSurface, url: String) = Unit
+
+        override fun pageFinished(surface: DashboardSurface) {
+            if (!host.isCurrent(surface)) return
+            val url = surface.getUrl().orEmpty()
+            val failed = loadFailed
+            loadFailed = false
+            // The panel's own pages count as working only once they have reported.
+            if (failed || isPanelHaOAuthStart(url, httpPort, panelHost) || isPanelHaOAuthCallback(url, httpPort, panelHost)) return
+            loadRetries = 0
+        }
+
+        override fun loadFailed(surface: DashboardSurface, description: String) {
+            if (host.isCurrent(surface)) retryOrGiveUp(surface)
+        }
+
+        override fun alert(surface: DashboardSurface, message: String, done: () -> Unit) = done()
+        override fun confirm(surface: DashboardSurface, message: String, answer: (Boolean) -> Unit) = answer(false)
+        override fun captureRequested(surface: DashboardSurface, request: CaptureRequest) = request.deny()
+    }
+
+    private fun retryOrGiveUp(view: DashboardSurface) {
         loadFailed = true
         // A main-frame error here is usually TRANSIENT: the sign-in start page is served by this panel's own
         // local HTTP server, which restarts briefly during a config reconfigure — exactly when a first-run
@@ -130,6 +201,15 @@ internal class PanelHaSignInClient(
         const val LOAD_RETRY_MS = 4_000L
         const val CALLBACK_RESTARTS_MAX = 5
         const val CALLBACK_RESTART_MS = 5_000L
+
+        /** The object a bundled engine's sign-in pages report through. */
+        const val PAGE_REPORT = "__panelSignIn"
+
+        private const val PAGE_REPORT_SCRIPT =
+            "(function(){function report(){try{var n=performance.getEntriesByType('navigation')[0];" +
+                "$PAGE_REPORT.postMessage(JSON.stringify({http:n&&n.responseStatus||0," +
+                "status:document.body&&document.body.dataset&&document.body.dataset.haOauthStatus||''}))}catch(e){}}" +
+                "if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',report);else report();})()"
     }
 }
 

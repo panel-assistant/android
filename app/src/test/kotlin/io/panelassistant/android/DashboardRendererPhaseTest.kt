@@ -207,4 +207,24 @@ class DashboardRendererPhaseTest {
 
         assertEquals("the settle window froze it", listOf("onPause", "pauseTimers"), page.calls.filter { it != "evaluateJavascript" }.drop(loaded.size))
     }
+
+    /**
+     * A camera whose picture stops while its stream stays live never recovers by itself, so the periodic
+     * check reloads the dashboard when the page reports one, and leaves a healthy or dark page alone.
+     */
+    @Test fun aVideoThatStoppedPaintingReloadsTheDashboardOnlyWhileTheScreenIsOn() {
+        fun reloadsAfterCheck(answer: String, awake: Boolean): Int {
+            val page = RecordingWebView("$HA/lovelace/0", answerScripts = true, scriptAnswer = answer)
+            rig.show(page)
+            rig.phase = RendererPhase.CONNECTED
+            rig.setPaced("lastFullLoadAt", android.os.SystemClock.elapsedRealtime())
+            rig.pace("onScreenChanged", awake)
+            val before = page.calls.count { it == "reload" }
+            (DashboardRendererPacer::class.java.getDeclaredField("frozenMediaCheck").apply { isAccessible = true }.get(rig.pacer) as Runnable).run()
+            return page.calls.count { it == "reload" } - before
+        }
+        assertEquals("a healthy page is left alone", 0, reloadsAfterCheck("0", awake = true))
+        assertEquals("a dark page is not sampled", 0, reloadsAfterCheck("1", awake = false))
+        assertEquals("a frozen picture reloads once", 1, reloadsAfterCheck("1", awake = true))
+    }
 }

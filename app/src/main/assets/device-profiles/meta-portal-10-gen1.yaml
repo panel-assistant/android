@@ -1,6 +1,6 @@
 schema: 2
 id: meta-portal-10-gen1
-version: 1.0.0
+version: 1.0.1
 display_name: Meta Portal 10.1" (1st gen)
 soc_class: msm8998
 soc:
@@ -92,6 +92,11 @@ provisioning:
         - armeabi-v7a
       providers:
         - com.facebook.portal.webview
+    # Most preferred first. The firmware's own WebView cannot be replaced; on this panel it matched
+    # or beat GeckoView on camera video.
+    renderers:
+      - webview
+      - gecko
   display: {}
   packages: []
   recipes: []

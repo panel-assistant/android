@@ -106,7 +106,10 @@ class DashboardActivity private constructor(
 
     private val maintenanceFence = GuardDbActivityMaintenanceFence()
     private lateinit var activityConfig: Config
-    private var web: WebView? = null
+    private var web: DashboardSurface? = null
+
+    /** The surface as the system WebView, for WebView-only settings; null when a bundled engine draws it. */
+    private val DashboardSurface.asWebView: WebView? get() = this as? WebView
     private var swipe: SwipeRefreshLayout? = null
     private var root: FrameLayout? = null                       // holds the swipe layout + fullscreen video
     private var lifecycleBar: HaLifecycleBar? = null            // native HA outage bar, lives inside `root`
@@ -194,7 +197,7 @@ class DashboardActivity private constructor(
         val muted = activityConfig.microphoneMute
         val owner = pageMicrophoneOwner
         when {
-            pageMicrophoneAdmitted() -> web?.evaluateJavascript(pageMicrophoneMuteJs(muted), null)
+            pageMicrophoneAdmitted() -> web?.evaluate(pageMicrophoneMuteJs(muted), null)
             // A grant cannot be withdrawn and nothing on this page can silence it: the reload ends the call.
             owner?.granted == true -> pacer.reload("microphone muted on a page the mute cannot reach")
             // A request still waiting for the wake word to let go is refused now, not granted when it does.
@@ -222,7 +225,7 @@ class DashboardActivity private constructor(
             revealDashboard(generation, session)
         override fun onFrontendRecovery() { loadingScreen?.dismiss() }
         override fun entityFilterLease() = entityGate.entityFilterLease
-        override fun prepareObserverDocument(view: WebView, lease: EntityFilterTelemetry.Lease?) =
+        override fun prepareObserverDocument(view: DashboardSurface, lease: EntityFilterTelemetry.Lease?) =
             entityGate.prepareObserverDocument(view, lease)
         override fun onConnectionStatus(
             event: ExternalBusProtocol.ConnectionEvent,
@@ -233,7 +236,7 @@ class DashboardActivity private constructor(
             captureDashboardTheme(generation, session)
         override fun onAuthRejected(generation: Long) = this@DashboardActivity.onAuthRejected(generation)
         override fun onNotificationActions(bounds: Pair<Double, Double>?) {
-            val view = web
+            val view = web?.view
             val position = IntArray(2)
             view?.getLocationOnScreen(position)
             val band = if (bounds != null && view != null)
@@ -351,11 +354,7 @@ class DashboardActivity private constructor(
         val screen = loadingScreen ?: return
         val view = web ?: return
         // The bus message can precede the compositor. Only uncover this document once it can draw.
-        view.postVisualStateCallback(generation, object : WebView.VisualStateCallback() {
-            override fun onComplete(requestId: Long) {
-                if (bridge.current(generation, session) && screen === loadingScreen) screen.reveal()
-            }
-        })
+        view.whenDrawable { if (bridge.current(generation, session) && screen === loadingScreen) screen.reveal() }
     }
 
     private fun on(event: RendererEvent) {
@@ -695,7 +694,7 @@ class DashboardActivity private constructor(
             if (!BuiltinDashboard.ownedByAnother(activityOwner)) runCatching { w.resumeTimers() }
             bridge.retireView(w)
             runCatching { w.loadUrl("about:blank") }
-            (w.parent as? ViewGroup)?.removeView(w)
+            (w.view.parent as? ViewGroup)?.removeView(w.view)
             runCatching { w.destroy() }
         }
         web = null
@@ -704,11 +703,11 @@ class DashboardActivity private constructor(
         swipe = null
     }
 
-    private fun rendererCurrent(generation: Long, view: WebView? = null): Boolean =
+    private fun rendererCurrent(generation: Long, view: Any? = null): Boolean =
         !destroyed && BuiltinDashboard.ownsActivity(activityOwner) &&
             rendererGate.owns(generation) && (view == null || web === view)
 
-    private fun rotateBusDocument(view: WebView, config: Config, generation: Long): Boolean = try {
+    private fun rotateBusDocument(view: DashboardSurface, config: Config, generation: Long): Boolean = try {
         bridge.openDocumentForNavigation(view, config, generation)
         true
     } catch (error: ExternalV2BridgeUnavailable) {
@@ -972,7 +971,7 @@ class DashboardActivity private constructor(
         // load — that store is what actually re-renders HA (see selectedThemeJs; force-dark alone is a
         // no-op on HA). The write must precede loadUrl: localStorage is synchronous and origin-scoped,
         // so the reloaded frontend boots straight into the new scheme.
-        applyDashboardForceDark(w, DashboardTheme.forcedDark(config.dashboardThemeEffective))
+        w.asWebView?.let { applyDashboardForceDark(it, DashboardTheme.forcedDark(config.dashboardThemeEffective)) }
         val targetPath = nav ?: resolvedHomeDashboard(config)
             ?: return readmitForHomeDashboard(if (reload) "reload" else "relaunch")
         val url = ExternalAuthProtocol.dashboardUrl(config.haEffectiveUrl, targetPath)
@@ -986,9 +985,9 @@ class DashboardActivity private constructor(
             // The theme write must COMPLETE before the navigation — evaluateJavascript is async (queued
             // to the JS thread), and a loadUrl issued right after can tear the page down first, losing
             // the write. The result callback runs after evaluation, on the UI thread.
-            w.evaluateJavascript(ExternalAuthProtocol.selectedThemeJs(activityConfig.darkMode, onlyIfAbsent = false)) {
+            w.evaluate(ExternalAuthProtocol.selectedThemeJs(activityConfig.darkMode, onlyIfAbsent = false)) {
                 if (rendererCurrent(generation, w)) {
-                    if (!rotateBusDocument(w, config, generation)) return@evaluateJavascript
+                    if (!rotateBusDocument(w, config, generation)) return@evaluate
                     bridge.expectPageStart(url)
                     w.loadUrl(url)
                 }
@@ -1086,7 +1085,7 @@ class DashboardActivity private constructor(
         override val web get() = this@DashboardActivity.web
         override val signInShown get() = signInShownForUrl != null
         override val rendererGeneration get() = this@DashboardActivity.rendererGeneration
-        override fun rendererCurrent(generation: Long, view: WebView): Boolean = this@DashboardActivity.rendererCurrent(generation, view)
+        override fun rendererCurrent(generation: Long, view: DashboardSurface): Boolean = this@DashboardActivity.rendererCurrent(generation, view)
         override fun loadStarting() {
             on(RendererEvent.LOAD_STARTED)
             val container = swipe?.parent as? ViewGroup
@@ -1227,10 +1226,10 @@ class DashboardActivity private constructor(
         // Theme-update events can arrive faster than WebView callbacks. Only the newest read from the
         // current connection may publish, so an older answer cannot overwrite a later HA choice.
         val observationEpoch = ++themeObservationEpoch
-        web?.evaluateJavascript(ExternalAuthProtocol.THEME_OBSERVATION_JS) { result ->
+        web?.evaluate(ExternalAuthProtocol.THEME_OBSERVATION_JS) { result ->
             if (!bridge.current(generation, session) || !frontendConnected ||
                 observationEpoch != themeObservationEpoch
-            ) return@evaluateJavascript
+            ) return@evaluate
             val observed = ExternalAuthProtocol.parseThemeObservation(result)
             when (observed.storedDark) {
                 true -> activityConfig.setDashboardThemeDark(true)
@@ -1304,7 +1303,7 @@ class DashboardActivity private constructor(
      */
     private fun blankWebDocument() {
         val background = statusPalette(reconnectSurfaceDark()).background
-        web?.loadDataWithBaseURL(null, "<!doctype html><html><body style=\"background:$background;margin:0\"></body></html>", "text/html", "utf-8", null)
+        web?.showHtml("<!doctype html><html><body style=\"background:$background;margin:0\"></body></html>")
     }
 
     /** A navigate, an explicit reload or a configuration change: consent to try again. It restarts the
@@ -1409,7 +1408,7 @@ class DashboardActivity private constructor(
                     Log.i(TAG, "gesture view skipped — the frontend is not connected")
                     return@post
                 }
-                w.evaluateJavascript(io.panelassistant.android.gesture.DashboardViews.READ_JS) { raw ->
+                w.evaluate(io.panelassistant.android.gesture.DashboardViews.READ_JS) { raw ->
                     val read = raw?.takeIf { it != "null" }?.let { runCatching { org.json.JSONArray("[$it]").getString(0) }.getOrNull() }
                     val target = io.panelassistant.android.gesture.DashboardViews.step(read, step)
                     if (target == null) Log.i(TAG, "gesture view skipped — no other view on this dashboard")
@@ -1432,14 +1431,14 @@ class DashboardActivity private constructor(
     /** A voice Back: the previous page in this WebView's history, false when there is none. */
     private fun goBackInHistory(): Boolean {
         val w = web?.takeIf { rendererCurrent(rendererGeneration, it) } ?: return false
-        val history = w.copyBackForwardList()
-        val urls = (0 until history.size).map { history.getItemAtIndex(it).url }
+        val history = w.history()
+        val urls = history.urls
         val steps = BuiltinDashboard.previousPageSteps(urls, history.currentIndex) ?: return false
         noteDeliberateDashboardNavigation()
         idleReturnLatch.otherNavigation()
         // From the page, not goBackOrForward: Chromium skips history entries a page added without a
         // user gesture when the embedder goes back, which is every entry a Home Assistant navigate adds.
-        w.evaluateJavascript("history.go(-$steps)", null)
+        w.evaluate("history.go(-$steps)", null)
         return true
     }
 
@@ -1511,7 +1510,7 @@ class DashboardActivity private constructor(
         if (!pacer.screenAwake || !frontendConnected || authLatched) return
         val config = activityConfig
         val minutes = config.dashboardIdleReturnMin
-        val current = runCatching { android.net.Uri.parse(web?.url) }.getOrNull()
+        val current = runCatching { android.net.Uri.parse(web?.getUrl()) }.getOrNull()
         val tick = DashboardIdleReturnPolicy.tick(
             minutes = minutes,
             idleMs = SystemClock.elapsedRealtime() - lastTouchAt,
@@ -1527,7 +1526,7 @@ class DashboardActivity private constructor(
         if (idleUnresolvedNotice.shouldLog(tick)) {
             Log.w(TAG, "idle ${minutes}min — home dashboard not resolved yet; idle return waits for it")
         }
-        if (tick !is DashboardIdleReturnPolicy.Tick.Return || !idleReturnLatch.admit(tick, web?.url.orEmpty())) return
+        if (tick !is DashboardIdleReturnPolicy.Tick.Return || !idleReturnLatch.admit(tick, web?.getUrl().orEmpty())) return
         Log.i(TAG, "idle ${minutes}min — returning to home dashboard (/${tick.target})")
         sendBusNavigate(tick.target, idleReturn = true)
     }
@@ -1577,7 +1576,7 @@ class DashboardActivity private constructor(
             bridge.expectPageStart(target)
             w.loadUrl(target)
         } else {
-            w.url?.let(bridge::expectPageStart)
+            w.getUrl()?.let(bridge::expectPageStart)
             w.reload()
         }
         return true
@@ -1792,7 +1791,7 @@ class DashboardActivity private constructor(
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
         if (maintenanceFence.stop(this)) return
-        if (android.os.Build.VERSION.SDK_INT in 29..32) web?.let { applyDashboardForceDark(it) }
+        if (android.os.Build.VERSION.SDK_INT in 29..32) web?.asWebView?.let { applyDashboardForceDark(it) }
         if (!::activityConfig.isInitialized) return
         statusScreens.onConfigurationChanged()
     }
@@ -1824,7 +1823,7 @@ class DashboardActivity private constructor(
             return
         }
         val owner = DashboardV2CompatibilityOwner(url, config.haAuthSnapshot().stableOwner(), config.haRouteEpoch())
-        if (secureBridgeAdmission() == AdmissionOutcome.BRIDGE_UNAVAILABLE) {
+        if (secureBridgeAdmission(DashboardEngine.features) == AdmissionOutcome.BRIDGE_UNAVAILABLE) {
             statusScreens.showBlockedAdmissionScreen(
                 getString(R.string.web_viewer_too_old_title),
                 getString(R.string.web_viewer_too_old_detail),
@@ -1981,8 +1980,8 @@ class DashboardActivity private constructor(
         val panelHost = panelSignInHost(localIpv4())
         lateinit var signIn: PanelHaSignInClient
         signIn = PanelHaSignInClient(haUrl, activityConfig.httpPort, object : PanelHaSignInClient.Host {
-            override fun isCurrent(view: WebView) = rendererCurrent(generation, view)
-            override fun retryLater(view: WebView, delayMs: Long) {
+            override fun isCurrent(view: DashboardSurface) = rendererCurrent(generation, view)
+            override fun retryLater(view: DashboardSurface, delayMs: Long) {
                 main.postDelayed({
                     if (rendererCurrent(generation, view) && !destroyed) view.loadUrl(signIn.startUrl())
                 }, delayMs)
@@ -1992,7 +1991,7 @@ class DashboardActivity private constructor(
                 getString(R.string.ha_sign_in_page_failed_detail),
                 AdmissionOutcome.SIGN_IN_PAGE_UNREACHABLE,
             )
-            override fun onSignedIn(view: WebView) {
+            override fun onSignedIn(view: DashboardSurface) {
                 // The sign-in covered the setup wizard; if a question is still open, the dashboard's
                 // setup-question screen takes the panel straight back to it rather than waiting for a tap.
                 SetupWizardResume.arm()
@@ -2006,7 +2005,11 @@ class DashboardActivity private constructor(
                 }, 750L)
             }
         }, panelHost)
-        val view = WebView(this).apply {
+        // A build with a bundled engine signs in on it too: the panel's own WebView may be too old for the page.
+        val view: DashboardSurface = DashboardEngine.bundled?.createSurface(this, signIn.surfaceEvents())?.also {
+            signIn.reportFrom(it)
+            it.view.setBackgroundColor(BG_DARK)
+        } ?: SystemDashboardSurface(this).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.allowContentAccess = false
@@ -2019,7 +2022,7 @@ class DashboardActivity private constructor(
         web = view
         val content = FrameLayout(this).apply {
             setBackgroundColor(BG_DARK)
-            addView(view, FrameLayout.LayoutParams(
+            addView(view.view, FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT,
             ))
@@ -2304,7 +2307,7 @@ class DashboardActivity private constructor(
                 {
                     if (destroyed || !BuiltinDashboard.ownsActivity(activityOwner)) return@postDelayed
                     if (!rendererCurrent(generation, web) || dashboardNavigationEpoch != issuedEpoch) return@postDelayed
-                    val currentPath = runCatching { android.net.Uri.parse(web?.url).path }.getOrNull()
+                    val currentPath = runCatching { android.net.Uri.parse(web?.getUrl()).path }.getOrNull()
                     if (!HomeDashboardLaunchCache.correctionConverged(currentPath, path)) {
                         Log.w(TAG, "home dashboard correction unverified after bus navigate — loading the corrected target")
                         loadCorrectedHomeDashboard()
@@ -2451,7 +2454,7 @@ class DashboardActivity private constructor(
         // The spinner is cleared when the page finishes (or errors) — see the WebViewClient.
         // The pull is the `edge_top` gesture: Reload by default, as before; another binding runs that action.
         val refresh = EdgePullRefreshLayout(this) { gestureAction(PanelGestures.EDGE_TOP) }.apply {
-            addView(w, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            addView(w.view, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             setOnRefreshListener(::onTopPull)
         }
         swipe = refresh
@@ -2482,7 +2485,7 @@ class DashboardActivity private constructor(
         // up looking calm.
         lifecycleBar = HaLifecycleBar.attach(this, container, ::ownAdmission) { visible ->
             if (rendererCurrent(generation, w)) {
-                w.evaluateJavascript(InjectionScript.lifecycleNoticeJs(visible), null)
+                w.evaluate(InjectionScript.lifecycleNoticeJs(visible), null)
             }
         }
         networkChip = HaNetworkChip.attach(this, container)
@@ -2513,167 +2516,286 @@ class DashboardActivity private constructor(
     private fun createWebView(
         config: Config,
         generation: Long,
-    ): WebView = createDashboardWebView(this, config, activityOwner, {
-        dashboardThemeSignature = it
-        dashboardThemePolicy = config.dashboardTheme
-        dashboardNativeAssist = io.panelassistant.android.assist.DashboardAssist.offered()
-    }, entityGate, bridge, onPageMedia = { pageMediaInstalled = it }).apply {
-        webChromeClient = dashboardChromeClient(generation)
-        webViewClient = object : WebViewClient() {
-            // A dead renderer process must not take the app down with it: rebuild the WebView in place
-            // (else Android kills the whole process + the panel's HTTP service), but within a budget
-            // so a reliably-crashing page falls back to the admin launcher instead of spinning.
-            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-                Log.w(TAG, "renderer process gone (crash=${detail.didCrash()})")
-                val owned = rendererCurrent(generation, view)
-                try {
-                    // Retiring registrations still calls the provider, so do it before destroy.
-                    if (owned) {
-                        rendererGate.invalidate()
-                        bridge.invalidateForCrash()
+    ): DashboardSurface {
+        val onThemeSignature: (String) -> Unit = {
+            dashboardThemeSignature = it
+            dashboardThemePolicy = config.dashboardTheme
+            dashboardNativeAssist = io.panelassistant.android.assist.DashboardAssist.offered()
+        }
+        DashboardEngine.bundled?.let { return createBundledSurface(it, config, generation, onThemeSignature) }
+        return createDashboardWebView(this, config, activityOwner, onThemeSignature, entityGate, bridge, onPageMedia = {
+            pageMediaInstalled = it
+        }).apply {
+            webChromeClient = dashboardChromeClient(generation)
+            webViewClient = object : WebViewClient() {
+                // A dead renderer process must not take the app down with it: rebuild the WebView in place
+                // (else Android kills the whole process + the panel's HTTP service), but within a budget
+                // so a reliably-crashing page falls back to the admin launcher instead of spinning.
+                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                    surfaceGone(view as DashboardSurface, generation, detail.didCrash()) {
+                        // Clear a potentially corrupted Chromium cache before rebuilding (best-effort).
+                        runCatching { view.clearCache(true) }
+                        try {
+                            (view.parent as? android.view.ViewGroup)?.removeView(view)
+                        } finally {
+                            view.destroy()
+                        }
                     }
-                } finally {
-                    // Clear a potentially corrupted Chromium cache before rebuilding (best-effort).
-                    runCatching { view.clearCache(true) }
-                    try {
-                        (view.parent as? android.view.ViewGroup)?.removeView(view)
-                    } finally {
-                        view.destroy()
-                    }
+                    return true
                 }
-                if (owned) {
-                    pageMicrophoneOwner?.end()
-                    detachLifecycleBar()
-                    web = null
-                    shownPage.forget()
-                    on(RendererEvent.TORN_DOWN) // drop the dead page's cover, or the rebuilt page's first error can't raise one
-                    pacer.stop()
-                    runCatching { customViewCallback?.onCustomViewHidden() }
-                    customView = null
-                    customViewCallback = null
-                    rebuildAfterCrash()
+
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+                    !surfaceLoadAllowed(view as DashboardSurface, config, generation, request.url.toString(), request.isForMainFrame)
+
+                override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) =
+                    surfacePageStarted(view as DashboardSurface, config, generation, url)
+
+                override fun onPageCommitVisible(view: WebView, url: String) =
+                    surfacePageShown(view as DashboardSurface, config, generation, url)
+
+                override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) =
+                    surfaceHistoryChanged(view as DashboardSurface, generation, url)
+
+                override fun onPageFinished(view: WebView, url: String) =
+                    surfacePageFinished(view as DashboardSurface, generation)
+
+                override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                    if (request.isForMainFrame) surfaceLoadFailed(view as DashboardSurface, generation, "${error.description}")
                 }
-                return true
-            }
 
-            // Keep navigation on the dashboard authority (the panel has no browser). A same-host HTTP
-            // dashboard may upgrade to HTTPS behind a proxy/HSTS, but an HTTPS dashboard may never
-            // downgrade and hand its external-auth bridge to cleartext content.
-            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                if (!rendererCurrent(generation, view)) return true
-                val allowed = dashboardNavigationAllowed(config.haEffectiveUrl, request.url.toString(), allowHttpsUpgrade = !HaConnectionRoutes.hasLearned(config))
-                if (allowed && request.isForMainFrame) {
-                    // Ownership transfers when the navigation BEGINS. doUpdateVisitedHistory alone is
-                    // too late: a correction completing between these two callbacks would overwrite a
-                    // main-frame navigation the user had already started.
-                    if (observedDashboardNavigationIsForeign(request.url.toString())) {
-                        noteDeliberateDashboardNavigation()
-                    }
-                    if (!rotateBusDocument(view, config, generation)) return true
-                    bridge.expectPageStart(request.url.toString())
-                    pacer.loadStarted()
+                // HTTP errors are consulted ONLY for the main frame: a sub-resource 401/404 (a HACS module,
+                // a picture card) is that card's problem, not the page's — reacting to it (HACA's early
+                // mistake) turns one broken card into a broken dashboard.
+                override fun onReceivedHttpError(
+                    view: WebView,
+                    request: WebResourceRequest,
+                    errorResponse: android.webkit.WebResourceResponse,
+                ) {
+                    if (request.isForMainFrame) surfaceHttpError(view as DashboardSurface, generation, errorResponse.statusCode)
                 }
-                return !allowed
-            }
-
-            override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
-                if (!rendererCurrent(generation, view)) return
-
-                Log.d(TAG, "page load started (ha=${dashboardNavigationAllowed(config.haEffectiveUrl, url, allowHttpsUpgrade = !HaConnectionRoutes.hasLearned(config))})")
-                val expected = bridge.consumeExpectedPageStart()
-                if (!dashboardNavigationAllowed(config.haEffectiveUrl, url, allowHttpsUpgrade = !HaConnectionRoutes.hasLearned(config))) {
-                    // Native recovery/auth-latch documents are intentionally bridge-free. Their
-                    // loadData navigation also reaches this callback, so never let the redirect
-                    // backstop reattach either V2 object to an opaque/local document.
-                    loadingScreen?.dismiss()
-                    bridge.suspend(view)
-                    return
-                }
-                if (expected == url) return
-                // Redirects and renderer-initiated reloads can bypass shouldOverrideUrlLoading. They
-                // are real navigations that were previously only claimed at doUpdateVisitedHistory,
-                // leaving a window in which a delayed correction could still win; claim here too.
-                // `expected == url` above already returned for echoes of app-issued loads.
-                if (observedDashboardNavigationIsForeign(url)) noteDeliberateDashboardNavigation()
-                // Rotate only the typed document context here; both listeners were attached before the
-                // first load and remain installed throughout this navigation.
-                runCatching { bridge.beginDocument(view, config, generation) }
-                    .onSuccess { pacer.loadStarted() }
-                    .onFailure {
-                        Log.e(TAG, "secure V2 document rotation failed", it)
-                        showDashboardBlocked(
-                            getString(R.string.home_assistant_stopped_loading),
-                            getString(R.string.home_assistant_stopped_loading_detail),
-                            AdmissionOutcome.BRIDGE_ATTACH_FAILED,
-                        )
-                    }
-            }
-
-            // The page now on screen. onPageStarted is documented as a load STARTING, and a load that hangs
-            // leaves the previous page drawn; this callback fires only once that previous page will no
-            // longer be drawn, so a hung load can never make a retry believe Home Assistant is showing.
-            override fun onPageCommitVisible(view: WebView, url: String) {
-                if (!rendererCurrent(generation, view)) return
-                shownPage.onCommitVisible(url)
-                loadingScreen?.committed()
-                // Non-HA documents (the reconnecting page) suspended the bus session in onPageStarted, so
-                // only a Home Assistant document can commit here.
-                bridge.commitDocument(generation)
-                Log.d(TAG, "page shown (ha=${dashboardNavigationAllowed(config.haEffectiveUrl, url, allowHttpsUpgrade = !HaConnectionRoutes.hasLearned(config))})")
-            }
-
-            // Real navigation inside Home Assistant's own frontend — a tapped link, a back gesture,
-            // or an SPA history change that never reaches onPageStarted. The launch-cache correction
-            // must observe THIS, not only the app's own dispatch sites: a user who walks away from
-            // the provisional dashboard while the background answer is still pending would otherwise
-            // be yanked back by the delayed correction.
-            override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
-                if (!rendererCurrent(generation, view)) return
-                onPageHistory(url)
-                if (observedDashboardNavigationIsForeign(url)) noteDeliberateDashboardNavigation()
-            }
-
-            // Stop the pull-to-refresh spinner once the (main-frame) load settles, success or error, so
-            // it never spins forever on a hung reload.
-            override fun onPageFinished(view: WebView, url: String) {
-                if (!rendererCurrent(generation, view)) return
-                bridge.finishDocument(generation)
-                swipe?.isRefreshing = false
-                // A reload creates a new document even if the card's visibility did not change.
-                view.evaluateJavascript(InjectionScript.lifecycleNoticeJs(
-                    haLifecycleNoticeState(
-                        io.panelassistant.android.sensors.HaLifecycleRuntime.snapshot(),
-                        RendererAdmissionRuntime.current()?.takeIf { it.owner == activityOwner },
-                    ) != null,
-                ), null)
-                // HA's frontend viewport can override pre-load zoom; restore the configured
-                // built-in renderer scale once the document finishes loading.
-                applyZoom()
-            }
-            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                if (!rendererCurrent(generation, view) || !request.isForMainFrame) return
-                swipe?.isRefreshing = false
-                // WebView delivers this callback on the UI thread. Replace its gray net::ERR_* page
-                // with the reconnecting screen and ensure the handshake watchdog can retry it.
-                val detail = "${error.description}".replace("<", "&lt;")
-                showReconnecting(detail)
-            }
-
-            // HTTP errors are consulted ONLY for the main frame: a sub-resource 401/404 (a HACS module,
-            // a picture card) is that card's problem, not the page's — reacting to it (HACA's early
-            // mistake) turns one broken card into a broken dashboard. A main-frame error just logs;
-            // recovery is the handshake watchdog's job (no `connected` will arrive → reload w/ backoff).
-            override fun onReceivedHttpError(
-                view: WebView,
-                request: WebResourceRequest,
-                errorResponse: android.webkit.WebResourceResponse,
-            ) {
-                if (!rendererCurrent(generation, view) || !request.isForMainFrame) return
-                swipe?.isRefreshing = false
-                loadingScreen?.dismiss()
-                Log.w(TAG, "main-frame HTTP ${errorResponse.statusCode}")
             }
         }
+    }
+
+    /** A surface drawn by this build's bundled engine, with the same document-start set as the WebView's. */
+    private fun createBundledSurface(
+        engine: BundledDashboardEngine,
+        config: Config,
+        generation: Long,
+        onThemeSignature: (String) -> Unit,
+    ): DashboardSurface = engine.createSurface(this, surfaceEvents(config, generation)).apply {
+        installDashboardDocument(this@DashboardActivity, config, activityOwner, onThemeSignature, entityGate, bridge) {
+            pageMediaInstalled = it
+        }
+    }
+
+    // What a dashboard surface reports, whichever engine draws it. Each takes the surface the engine named
+    // and the generation it was built for, and ignores a surface that is no longer the current one.
+
+    private fun surfaceEvents(config: Config, generation: Long) = object : DashboardSurfaceEvents {
+        override fun gone(surface: DashboardSurface, crashed: Boolean, release: () -> Unit) =
+            surfaceGone(surface, generation, crashed, release)
+        override fun loadAllowed(surface: DashboardSurface, url: String, mainFrame: Boolean) =
+            surfaceLoadAllowed(surface, config, generation, url, mainFrame)
+        override fun pageStarted(surface: DashboardSurface, url: String) = surfacePageStarted(surface, config, generation, url)
+        override fun pageShown(surface: DashboardSurface, url: String) = surfacePageShown(surface, config, generation, url)
+        override fun historyChanged(surface: DashboardSurface, url: String) = surfaceHistoryChanged(surface, generation, url)
+        override fun pageFinished(surface: DashboardSurface) = surfacePageFinished(surface, generation)
+        override fun loadFailed(surface: DashboardSurface, description: String) = surfaceLoadFailed(surface, generation, description)
+        override fun alert(surface: DashboardSurface, message: String, done: () -> Unit) =
+            surfaceAlert(surface, generation, message, done)
+        override fun confirm(surface: DashboardSurface, message: String, answer: (Boolean) -> Unit) =
+            surfaceConfirm(surface, generation, message, answer)
+        override fun captureRequested(surface: DashboardSurface, request: CaptureRequest) =
+            captureRequested(rendererCurrent(generation, surface), request)
+    }
+
+    /** A page asks to capture media: the microphone, for a Home Assistant page the owner admitted, once it is free. */
+    private fun captureRequested(current: Boolean, request: CaptureRequest) {
+        if (!current) { request.deny(); return }
+        val config = activityConfig
+        val admitted = webViewCaptureGrants(
+            requested = request.resources,
+            permissionHeld = { permission ->
+                ContextCompat.checkSelfPermission(this@DashboardActivity, permission) == PackageManager.PERMISSION_GRANTED
+            },
+            fromHomeAssistant = dashboardNavigationAllowed(
+                config.haEffectiveUrl, request.origin,
+                allowHttpsUpgrade = !HaConnectionRoutes.hasLearned(config),
+            ),
+            webViewCaptureAllowed = MicrophoneAdmission.webViewCaptureAllowed,
+            muteUnenforceable = { !pageMicrophoneAdmitted() },
+        )
+        if (admitted.isEmpty()) request.deny() else pageMicrophone().request(request, admitted)
+    }
+
+    /** The surface's renderer died. [release] frees the dead surface's engine resources; the bridge's
+     *  registrations are retired first, because retiring them still calls the engine. */
+    private fun surfaceGone(surface: DashboardSurface, generation: Long, crashed: Boolean, release: () -> Unit) {
+        Log.w(TAG, "renderer process gone (crash=$crashed)")
+        val owned = rendererCurrent(generation, surface)
+        try {
+            if (owned) {
+                rendererGate.invalidate()
+                bridge.invalidateForCrash()
+            }
+        } finally {
+            release()
+        }
+        if (owned) {
+            pageMicrophoneOwner?.end()
+            detachLifecycleBar()
+            web = null
+            shownPage.forget()
+            on(RendererEvent.TORN_DOWN) // drop the dead page's cover, or the rebuilt page's first error can't raise one
+            pacer.stop()
+            runCatching { customViewCallback?.onCustomViewHidden() }
+            customView = null
+            customViewCallback = null
+            rebuildAfterCrash()
+        }
+    }
+
+    /**
+     * Whether [url] may load in [surface]. Navigation stays on the dashboard authority (the panel has no
+     * browser): a same-host HTTP dashboard may upgrade to HTTPS behind a proxy/HSTS, but an HTTPS dashboard
+     * may never downgrade and hand its external-auth bridge to cleartext content.
+     */
+    private fun surfaceLoadAllowed(
+        surface: DashboardSurface,
+        config: Config,
+        generation: Long,
+        url: String,
+        mainFrame: Boolean,
+    ): Boolean {
+        if (!rendererCurrent(generation, surface)) return false
+        val allowed = dashboardNavigationAllowed(config.haEffectiveUrl, url, allowHttpsUpgrade = !HaConnectionRoutes.hasLearned(config))
+        if (allowed && mainFrame) {
+            // Ownership transfers when the navigation BEGINS. The history callback alone is too late: a
+            // correction completing between the two would overwrite a navigation the user had already started.
+            if (observedDashboardNavigationIsForeign(url)) noteDeliberateDashboardNavigation()
+            if (!rotateBusDocument(surface, config, generation)) return false
+            bridge.expectPageStart(url)
+            pacer.loadStarted()
+        }
+        return allowed
+    }
+
+    private fun surfacePageStarted(surface: DashboardSurface, config: Config, generation: Long, url: String) {
+        if (!rendererCurrent(generation, surface)) return
+
+        Log.d(TAG, "page load started (ha=${dashboardNavigationAllowed(config.haEffectiveUrl, url, allowHttpsUpgrade = !HaConnectionRoutes.hasLearned(config))})")
+        val expected = bridge.consumeExpectedPageStart()
+        if (!dashboardNavigationAllowed(config.haEffectiveUrl, url, allowHttpsUpgrade = !HaConnectionRoutes.hasLearned(config))) {
+            // Native recovery/auth-latch documents are intentionally bridge-free. Their
+            // loadData navigation also reaches this callback, so never let the redirect
+            // backstop reattach either V2 object to an opaque/local document.
+            loadingScreen?.dismiss()
+            bridge.suspend(surface)
+            return
+        }
+        if (expected == url) return
+        // Redirects and renderer-initiated reloads can bypass shouldOverrideUrlLoading. They
+        // are real navigations that were previously only claimed at doUpdateVisitedHistory,
+        // leaving a window in which a delayed correction could still win; claim here too.
+        // `expected == url` above already returned for echoes of app-issued loads.
+        if (observedDashboardNavigationIsForeign(url)) noteDeliberateDashboardNavigation()
+        // Rotate only the typed document context here; both listeners were attached before the
+        // first load and remain installed throughout this navigation.
+        runCatching { bridge.beginDocument(surface, config, generation) }
+            .onSuccess { pacer.loadStarted() }
+            .onFailure {
+                Log.e(TAG, "secure V2 document rotation failed", it)
+                showDashboardBlocked(
+                    getString(R.string.home_assistant_stopped_loading),
+                    getString(R.string.home_assistant_stopped_loading_detail),
+                    AdmissionOutcome.BRIDGE_ATTACH_FAILED,
+                )
+            }
+    }
+
+    /**
+     * The page now on screen. A page start is documented as a load STARTING, and a load that hangs leaves
+     * the previous page drawn; this fires only once that previous page will no longer be drawn, so a hung
+     * load can never make a retry believe Home Assistant is showing.
+     */
+    private fun surfacePageShown(surface: DashboardSurface, config: Config, generation: Long, url: String) {
+        if (!rendererCurrent(generation, surface)) return
+        shownPage.onCommitVisible(url)
+        loadingScreen?.committed()
+        // Non-HA documents (the reconnecting page) suspended the bus session in surfacePageStarted, so
+        // only a Home Assistant document can commit here.
+        bridge.commitDocument(generation)
+        Log.d(TAG, "page shown (ha=${dashboardNavigationAllowed(config.haEffectiveUrl, url, allowHttpsUpgrade = !HaConnectionRoutes.hasLearned(config))})")
+    }
+
+    /**
+     * Real navigation inside Home Assistant's own frontend — a tapped link, a back gesture, or an SPA
+     * history change that never starts a page load. The launch-cache correction must observe THIS, not
+     * only the app's own dispatch sites: a user who walks away from the provisional dashboard while the
+     * background answer is still pending would otherwise be yanked back by the delayed correction.
+     */
+    private fun surfaceHistoryChanged(surface: DashboardSurface, generation: Long, url: String) {
+        if (!rendererCurrent(generation, surface)) return
+        onPageHistory(url)
+        if (observedDashboardNavigationIsForeign(url)) noteDeliberateDashboardNavigation()
+    }
+
+    /** Stop the pull-to-refresh spinner once the (main-frame) load settles, success or error, so it never
+     *  spins forever on a hung reload. */
+    private fun surfacePageFinished(surface: DashboardSurface, generation: Long) {
+        if (!rendererCurrent(generation, surface)) return
+        bridge.finishDocument(generation)
+        swipe?.isRefreshing = false
+        // A reload creates a new document even if the card's visibility did not change.
+        surface.evaluate(InjectionScript.lifecycleNoticeJs(
+            haLifecycleNoticeState(
+                io.panelassistant.android.sensors.HaLifecycleRuntime.snapshot(),
+                RendererAdmissionRuntime.current()?.takeIf { it.owner == activityOwner },
+            ) != null,
+        ), null)
+        // HA's frontend viewport can override pre-load zoom; restore the configured
+        // built-in renderer scale once the document finishes loading.
+        applyZoom()
+    }
+
+    /** The page's `confirm()`. Showing a dialog on a finishing/destroyed activity throws BadTokenException and
+     *  takes the whole process down; if it can't show, the call is refused so the frontend isn't left hung. */
+    private fun surfaceConfirm(surface: DashboardSurface, generation: Long, message: String, answer: (Boolean) -> Unit) {
+        if (!rendererCurrent(generation, surface) || isFinishing || isDestroyed) { answer(false); return }
+        AlertDialog.Builder(this)
+            .setMessage(message)
+            .setPositiveButton(android.R.string.ok) { _, _ -> answer(true) }
+            .setNegativeButton(android.R.string.cancel) { _, _ -> answer(false) }
+            .setOnCancelListener { answer(false) }
+            .show()
+    }
+
+    /** The page's `alert()`, ended however the dialog closes. */
+    private fun surfaceAlert(surface: DashboardSurface, generation: Long, message: String, done: () -> Unit) {
+        if (!rendererCurrent(generation, surface) || isFinishing || isDestroyed) { done(); return }
+        AlertDialog.Builder(this)
+            .setMessage(message)
+            .setPositiveButton(android.R.string.ok) { _, _ -> done() }
+            .setOnCancelListener { done() }
+            .show()
+    }
+
+    /** The main-frame load failed: replace the engine's own error page with the reconnecting screen, and
+     *  the handshake watchdog retries it. Engines deliver this on the UI thread. */
+    private fun surfaceLoadFailed(surface: DashboardSurface, generation: Long, description: String) {
+        if (!rendererCurrent(generation, surface)) return
+        swipe?.isRefreshing = false
+        showReconnecting(description.replace("<", "&lt;"))
+    }
+
+    /** A main-frame HTTP error only logs; recovery is the handshake watchdog's job (no `connected` will
+     *  arrive, so it reloads with backoff). */
+    private fun surfaceHttpError(surface: DashboardSurface, generation: Long, status: Int) {
+        if (!rendererCurrent(generation, surface)) return
+        swipe?.isRefreshing = false
+        loadingScreen?.dismiss()
+        Log.w(TAG, "main-frame HTTP $status")
     }
 
     /**
@@ -2693,25 +2815,12 @@ class DashboardActivity private constructor(
         }
 
         override fun onJsConfirm(view: WebView, url: String, message: String, result: JsResult): Boolean {
-            // Showing a dialog on a finishing/destroyed activity throws BadTokenException and takes the
-            // whole process down. If we can't show it, cancel the JS call so the frontend isn't left hung.
-            if (!rendererCurrent(generation, view) || isFinishing || isDestroyed) { result.cancel(); return true }
-            AlertDialog.Builder(this@DashboardActivity)
-                .setMessage(message)
-                .setPositiveButton(android.R.string.ok) { _, _ -> result.confirm() }
-                .setNegativeButton(android.R.string.cancel) { _, _ -> result.cancel() }
-                .setOnCancelListener { result.cancel() }
-                .show()
+            surfaceConfirm(view as DashboardSurface, generation, message) { if (it) result.confirm() else result.cancel() }
             return true
         }
 
         override fun onJsAlert(view: WebView, url: String, message: String, result: JsResult): Boolean {
-            if (!rendererCurrent(generation, view) || isFinishing || isDestroyed) { result.confirm(); return true }
-            AlertDialog.Builder(this@DashboardActivity)
-                .setMessage(message)
-                .setPositiveButton(android.R.string.ok) { _, _ -> result.confirm() }
-                .setOnCancelListener { result.confirm() }
-                .show()
+            surfaceAlert(view as DashboardSurface, generation, message) { result.confirm() }
             return true
         }
 
@@ -2731,26 +2840,11 @@ class DashboardActivity private constructor(
             customViewCallback = null
         }
 
-        override fun onPermissionRequest(request: PermissionRequest) {
-            if (!rendererCurrent(generation)) { request.deny(); return }
-            val config = activityConfig
-            val admitted = webViewCaptureGrants(
-                requested = request.resources,
-                permissionHeld = { permission ->
-                    ContextCompat.checkSelfPermission(this@DashboardActivity, permission) == PackageManager.PERMISSION_GRANTED
-                },
-                fromHomeAssistant = dashboardNavigationAllowed(
-                    config.haEffectiveUrl, request.origin.toString(),
-                    allowHttpsUpgrade = !HaConnectionRoutes.hasLearned(config),
-                ),
-                webViewCaptureAllowed = MicrophoneAdmission.webViewCaptureAllowed,
-                muteUnenforceable = { !pageMicrophoneAdmitted() },
-            )
-            if (admitted.isEmpty()) request.deny() else pageMicrophone().request(request, admitted)
-        }
+        override fun onPermissionRequest(request: PermissionRequest) =
+            captureRequested(rendererCurrent(generation), WebViewCaptureRequest(request))
 
         override fun onPermissionRequestCanceled(request: PermissionRequest) {
-            pageMicrophoneOwner?.cancel(request)
+            pageMicrophoneOwner?.cancel(WebViewCaptureRequest(request))
         }
     }
 

@@ -1,6 +1,6 @@
 schema: 2
 id: tpa10
-version: 2.1.4
+version: 2.1.5
 display_name: Tuya TPA10
 soc_class: rk3566
 soc:
@@ -117,6 +117,11 @@ provisioning:
         - armeabi-v7a
       providers:
         - com.android.webview
+    # Most preferred first. Panel Assistant keeps this panel's WebView current, and on camera video
+    # it ran smoother than GeckoView here.
+    renderers:
+      - webview
+      - gecko
   display:
     density: 212
     font_scale: 1.0

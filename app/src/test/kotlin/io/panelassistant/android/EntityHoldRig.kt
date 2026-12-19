@@ -115,7 +115,7 @@ internal class EntityHoldRig(
         }
         gate.onRendererAdmitted()
         try {
-            gate.installDocumentStartFilter(allocate(WebView::class.java), config, setOf("http://ha.local:8123"))
+            gate.installDocumentStartFilter(allocate(SystemDashboardSurface::class.java), config, setOf("http://ha.local:8123"))
         } catch (_: EntityFilterInterceptorUnavailable) {
             gate.showWaitingForEntityBootstrap()
             return

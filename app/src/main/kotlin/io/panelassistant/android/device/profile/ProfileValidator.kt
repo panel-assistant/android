@@ -530,6 +530,20 @@ internal object ProfileValidator {
             if (tier !in setOf("Performance", "Efficiency", "Auto")) reject("cpu.governors.$tier", "Unknown HA CPU tier.", "unknown-ha-cpu-tier")
             if (!Regex("^[a-z][a-z0-9_-]{0,31}$").matches(governor)) reject("cpu.governors.$tier", "Invalid Linux governor name.", "linux-governor-name-invalid")
         }
+        document.provisioning.software.renderers.let { renderers ->
+            val known = ProfileProvisioningSoftware.KNOWN_RENDERERS
+            if (renderers.size > known.size) {
+                reject("provisioning.software.renderers", "At most ${known.size} renderers are allowed.")
+            }
+            renderers.forEachIndexed { index, renderer ->
+                val path = "provisioning.software.renderers[$index]"
+                if (renderer !in known) {
+                    reject(path, "Unknown renderer '$renderer'; expected one of ${known.joinToString()}.")
+                } else if (renderers.indexOf(renderer) != index) {
+                    reject(path, "Duplicate renderer '$renderer'.")
+                }
+            }
+        }
         document.provisioning.software.webView?.let { webView ->
             if (webView.artifact == null && webView.abis.isEmpty() && webView.providers.isEmpty() && webView.maxMajor == null) {
                 reject("provisioning.software.webview", "Declare at least one of artifact, abis, providers or max_major.")

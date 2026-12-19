@@ -93,10 +93,10 @@ class HaOAuthProductionHttpTest {
             startApplication()
             val browser = createClient { followRedirects = false }
             val signIn = PanelHaSignInClient("http://ha.example:8123", 8888, object : PanelHaSignInClient.Host {
-                override fun isCurrent(view: android.webkit.WebView) = true
-                override fun retryLater(view: android.webkit.WebView, delayMs: Long) = Unit
+                override fun isCurrent(view: io.panelassistant.android.DashboardSurface) = true
+                override fun retryLater(view: io.panelassistant.android.DashboardSurface, delayMs: Long) = Unit
                 override fun showUnreachable() = Unit
-                override fun onSignedIn(view: android.webkit.WebView) = Unit
+                override fun onSignedIn(view: io.panelassistant.android.DashboardSurface) = Unit
             })
             suspend fun open(url: String) = browser.get(url.removePrefix("http://127.0.0.1:8888")) {
                 header(HttpHeaders.Host, "127.0.0.1:8888")
@@ -138,10 +138,10 @@ class HaOAuthProductionHttpTest {
             startApplication()
             val browser = createClient { followRedirects = false }
             val signIn = PanelHaSignInClient("https://ha.example", 8888, object : PanelHaSignInClient.Host {
-                override fun isCurrent(view: android.webkit.WebView) = true
-                override fun retryLater(view: android.webkit.WebView, delayMs: Long) = Unit
+                override fun isCurrent(view: io.panelassistant.android.DashboardSurface) = true
+                override fun retryLater(view: io.panelassistant.android.DashboardSurface, delayMs: Long) = Unit
                 override fun showUnreachable() = Unit
-                override fun onSignedIn(view: android.webkit.WebView) = Unit
+                override fun onSignedIn(view: io.panelassistant.android.DashboardSurface) = Unit
             })
             val started = browser.get(signIn.startUrl().removePrefix("http://127.0.0.1:8888")) {
                 header(HttpHeaders.Host, "127.0.0.1:8888")

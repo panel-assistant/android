@@ -116,7 +116,7 @@ internal class DashboardRendererRig(
     val statusScreens: DashboardStatusScreens get() = get("statusScreens") as DashboardStatusScreens
 
     /** Make [view] the activity's WebView, its listeners already installed (as after its first load). */
-    fun show(view: RecordingWebView, committed: String? = view.url) {
+    fun show(view: DashboardSurface, committed: String? = view.getUrl()) {
         set("web", view)
         DashboardFrontendBridge::class.java.getDeclaredField("v2ListenerView").apply { isAccessible = true }.set(bridge, view)
         committed?.let { (get("shownPage") as ShownPageTracker).onCommitVisible(it) }
@@ -204,11 +204,13 @@ internal class DashboardRendererRig(
 }
 
 /** A WebView that records what the renderer asks of it. */
-internal class RecordingWebView(
+internal open class RecordingWebView(
     private val pageUrl: String?,
     /** Answer each script at once, as a live page's JavaScript thread does, so work queued behind it runs. */
     private val answerScripts: Boolean = false,
-) : WebView(ContextWrapper(null)) {
+    /** What an answered script reports back. */
+    private val scriptAnswer: String? = null,
+) : SystemDashboardSurface(ContextWrapper(null)) {
     val calls = mutableListOf<String>()
     override fun getUrl(): String? = pageUrl
     override fun loadUrl(url: String) { calls += "loadUrl $url" }
@@ -221,7 +223,7 @@ internal class RecordingWebView(
     override fun destroy() { calls += "destroy" }
     override fun evaluateJavascript(script: String, resultCallback: ValueCallback<String>?) {
         calls += "evaluateJavascript"
-        if (answerScripts) resultCallback?.onReceiveValue(null)
+        if (answerScripts) resultCallback?.onReceiveValue(scriptAnswer)
     }
     override fun loadDataWithBaseURL(baseUrl: String?, data: String, mimeType: String?, encoding: String?, historyUrl: String?) {
         calls += "loadData"

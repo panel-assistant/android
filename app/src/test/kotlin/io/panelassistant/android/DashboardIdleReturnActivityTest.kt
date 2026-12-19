@@ -153,7 +153,7 @@ class DashboardIdleReturnActivityTest {
     }
 
     /** A page whose history holds [urls], the last one current. */
-    private class HistoryWebView(private vararg val urls: String) : android.webkit.WebView(android.content.ContextWrapper(null)) {
+    private class HistoryWebView(private vararg val urls: String) : SystemDashboardSurface(android.content.ContextWrapper(null)) {
         override fun getUrl(): String = urls.last()
         override fun evaluateJavascript(script: String, resultCallback: android.webkit.ValueCallback<String>?) = Unit
         override fun copyBackForwardList() = object : android.webkit.WebBackForwardList() {

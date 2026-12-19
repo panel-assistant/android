@@ -238,17 +238,33 @@
     held.forEach(function (hold) { if (records[hold.id] === hold.record && (!next || outranks(hold, next) > 0)) next = hold; });
     if (!next || (presentation && (presentation.hold === next || outranks(presentation.hold, next) > 0))) return;
     hide();
+    if (!next.shown) {
+      next.shown = true;
+      // Recorded, so a rebuilt dashboard knows this card was seen.
+      keep(stored().map(function (entry) { return entry && entry.id === next.id ? Object.assign({}, entry, {shown: true}) : entry; }));
+    }
     presentation = {id: next.id, prominence: next.prominence, dismissing: false, record: next.record, image: null, path: next.image, hold: next};
     paintActions(next);
     render();
     if (next.image) loadImage(presentation, next.image);
   }
+  // A card that leaves before it was ever on screen (its timeout ran out behind a more prominent one,
+  // or later cards pushed it out) tells the app, so the miss is in the panel log.
+  function unseen(id) {
+    if (window.haPaneldV2 && typeof window.haPaneldV2.postMessage === 'function') {
+      window.haPaneldV2.postMessage(JSON.stringify({type: 'notificationUnseen', payload: {id: id}}));
+    }
+  }
+  function expire(owned) {
+    if (!owned.shown) unseen(owned.id);
+    release(owned.id);
+  }
   var holdOrder = 0;
   function hold(intent) {
     if (held.has(intent.id)) return;
-    while (held.size >= MAX_HELD) release(held.keys().next().value);
+    while (held.size >= MAX_HELD) expire(held.get(held.keys().next().value));
     // The buttons belong to this exact HA record: any later revision under the same id releases them.
-    var owned = {id: intent.id, record: records[intent.id], actions: intent.actions || [], image: intent.image, order: ++holdOrder, busy: false, timer: null, settle: null,
+    var owned = {id: intent.id, record: records[intent.id], actions: intent.actions || [], image: intent.image, order: ++holdOrder, busy: false, timer: null, settle: null, shown: !!intent.shown,
       deadline: intent.restored ? (intent.deadlineWall ? performance.now() + (intent.deadlineWall - Date.now()) : null) : intent.timeout ? intent.receivedAt + intent.timeout * 1000 : null,
       // A quiet delivery is still a card: on a wall panel an arrival nobody sees is worth nothing.
       prominence: levels[intent.prominence] < levels.active ? 'active' : intent.prominence};
@@ -260,7 +276,7 @@
     }
     if (owned.deadline !== null) {
       var remaining = owned.deadline - performance.now();
-      owned.timer = window.setTimeout(function () { owned.timer = null; release(owned.id); }, Math.max(0, remaining));
+      owned.timer = window.setTimeout(function () { owned.timer = null; expire(owned); }, Math.max(0, remaining));
     }
     showHeld();
   }
@@ -409,14 +425,19 @@
       // A card held by an earlier document comes back while HA still lists it unchanged and its timeout has not run out.
       stored().forEach(function (entry) {
         var record = entry && records[entry.id];
-        if (!record || record.message !== entry.message || record.title !== entry.title || (entry.deadlineWall && entry.deadlineWall <= Date.now())) {
-          if (entry && !held.has(entry.id)) forget(entry.id);
+        var unchanged = record && record.message === entry.message && record.title === entry.title;
+        if (!unchanged || (entry.deadlineWall && entry.deadlineWall <= Date.now())) {
+          if (entry && !held.has(entry.id)) {
+            // Its timeout ran out while no dashboard was there to show it.
+            if (unchanged && !entry.shown) unseen(entry.id);
+            forget(entry.id);
+          }
           return;
         }
         if (held.has(entry.id) || !Object.prototype.hasOwnProperty.call(levels, entry.prominence)) return;
         remember(entry.id);
         hold({id: entry.id, prominence: entry.prominence, actions: Array.isArray(entry.actions) ? entry.actions : [], image: entry.image,
-          deadlineWall: entry.deadlineWall || null, restored: true, receivedAt: performance.now()});
+          deadlineWall: entry.deadlineWall || null, shown: entry.shown === true, restored: true, receivedAt: performance.now()});
       });
     } else if (event.type !== 'added' && event.type !== 'updated' && event.type !== 'removed') return;
     Object.keys(event.notifications).forEach(function (id) {

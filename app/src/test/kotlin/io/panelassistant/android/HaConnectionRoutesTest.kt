@@ -33,6 +33,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
@@ -114,6 +115,127 @@ class HaConnectionRoutesTest {
         assertEquals(working.url, recovered.baseUrl)
         assertEquals(1, broken.requests.count { it.path == "/auth/token" })
         assertEquals(listOf("/api/panel_assistant/instance", "/auth/token"), working.requests.map { it.path })
+    }
+
+    @Test fun repeatedIdenticalRouteRefusalLogsOnceUntilReasonChangesOrRouteProvesItself() {
+        val candidate = server().also { it.status = 503 }
+        val (config, _) = config("http://unavailable.invalid:8123")
+        assertTrue(learn(config, candidate.url))
+        val logged = CopyOnWriteArrayList<String>()
+        val previousLogger = HaConnectionRoutes.logRefusal
+        HaConnectionRoutes.logRefusal = { logged += it }
+        try {
+            repeat(5) {
+                assertNull(DashboardHaApiSessionProvider(config).resolve(false).accessToken)
+            }
+            assertEquals(
+                "candidate must have been probed five times",
+                5,
+                candidate.requests.count { it.path == "/api/panel_assistant/instance" },
+            )
+            assertEquals(
+                "identical refusal on the same route must log once: $logged",
+                1,
+                logged.count { it == "Home Assistant route ${candidate.url} did not prove itself: HTTP 503" },
+            )
+
+            // A different refusal reason logs once.
+            candidate.status = 404
+            repeat(3) {
+                assertNull(DashboardHaApiSessionProvider(config).resolve(false).accessToken)
+            }
+            assertEquals(
+                "changed refusal reason must log once: $logged",
+                1,
+                logged.count { it == "Home Assistant route ${candidate.url} did not prove itself: HTTP 404" },
+            )
+
+            // Proving the route clears the suppression so a later failure logs again.
+            candidate.status = 200
+            assertEquals("fresh", DashboardHaApiSessionProvider(config).resolve(false).accessToken)
+            candidate.status = 404
+            candidate.tokenStatus = 503
+            val (config2, _) = config("http://unavailable.invalid:8123")
+            assertTrue(learn(config2, candidate.url))
+            assertNull(DashboardHaApiSessionProvider(config2).resolve(false).accessToken)
+            assertEquals(
+                "failure after a successful proof must log again: $logged",
+                2,
+                logged.count { it == "Home Assistant route ${candidate.url} did not prove itself: HTTP 404" },
+            )
+        } finally {
+            HaConnectionRoutes.logRefusal = previousLogger
+        }
+    }
+
+    @Test fun repeatedSocketTimeoutWithVaryingTimeoutAndPortLogsFirstDetailOnceUntilReasonChangesOrRouteProvesItself() {
+        val base = "http://silent-ha.invalid:8123"
+        val logged = CopyOnWriteArrayList<String>()
+        val attempts = java.util.concurrent.atomic.AtomicInteger()
+        var failMode = "timeout"
+        val client = okhttp3.OkHttpClient.Builder()
+            .connectTimeout(2, TimeUnit.SECONDS)
+            .addInterceptor { chain ->
+                val n = attempts.incrementAndGet()
+                val timeoutMs = chain.connectTimeoutMillis()
+                when (failMode) {
+                    "timeout" -> throw java.net.SocketTimeoutException(
+                        "failed to connect to silent-ha.invalid/192.0.2.1 (port 8123) from /192.0.2.2 (port ${41000 + n}) after ${timeoutMs}ms",
+                    )
+                    "http503" -> okhttp3.Response.Builder()
+                        .request(chain.request())
+                        .protocol(okhttp3.Protocol.HTTP_1_1)
+                        .code(503)
+                        .message("Service Unavailable")
+                        .body("".toResponseBody(null))
+                        .build()
+                    else -> okhttp3.Response.Builder()
+                        .request(chain.request())
+                        .protocol(okhttp3.Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .body("""{"instance_id":"$instance"}""".toResponseBody(null))
+                        .build()
+                }
+            }
+            .build()
+        val previousLogger = HaConnectionRoutes.logRefusal
+        HaConnectionRoutes.logRefusal = { logged += it }
+        try {
+            // Three full proveRoute calls exercise six attempts alternating 2000ms and 4000ms with distinct ports.
+            repeat(3) {
+                assertFalse(HaConnectionRoutes.proveRoute(base, instance, client).matched)
+            }
+            assertEquals("each proveRoute must try initial 2s and retry 4s pass", 6, attempts.get())
+            assertEquals(
+                "alternating 2000ms/4000ms SocketTimeoutExceptions must log only the first detail: $logged",
+                listOf(
+                    "Home Assistant route $base did not prove itself: SocketTimeoutException: failed to connect to silent-ha.invalid/192.0.2.1 (port 8123) from /192.0.2.2 (port 41001) after 2000ms",
+                ),
+                logged.toList(),
+            )
+
+            // A different failure reason logs once.
+            failMode = "http503"
+            repeat(2) { assertFalse(HaConnectionRoutes.proveRoute(base, instance, client).matched) }
+            assertEquals(2, logged.size)
+            assertEquals("Home Assistant route $base did not prove itself: HTTP 503", logged.last())
+
+            // Returning to SocketTimeoutException logs once again with the new first detail.
+            failMode = "timeout"
+            repeat(2) { assertFalse(HaConnectionRoutes.proveRoute(base, instance, client).matched) }
+            assertEquals(3, logged.size)
+            assertTrue(logged.last().contains("SocketTimeoutException: failed to connect") && logged.last().contains("after 2000ms"))
+
+            // Proving the route clears suppression so a later SocketTimeoutException logs again.
+            failMode = "ok"
+            assertTrue(HaConnectionRoutes.proveRoute(base, instance, client).matched)
+            failMode = "timeout"
+            assertFalse(HaConnectionRoutes.proveRoute(base, instance, client).matched)
+            assertEquals(4, logged.size)
+        } finally {
+            HaConnectionRoutes.logRefusal = previousLogger
+        }
     }
 
     @Test fun alternateRefusalRecoversOnConfiguredRouteWithoutAnotherSignIn() {

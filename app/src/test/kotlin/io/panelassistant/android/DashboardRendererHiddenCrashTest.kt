@@ -28,7 +28,7 @@ class DashboardRendererHiddenCrashTest {
 
     private fun DashboardRendererRig.crash() {
         val generation = (get("rendererGate") as RendererGenerationGate).open().also { set("rendererGeneration", it) }
-        val dead = DashboardRendererRig.allocate(WebView::class.java)
+        val dead = DashboardRendererRig.allocate(SystemDashboardSurface::class.java)
         set("web", dead)
         phase = RendererPhase.CONNECTED
         val clientClass = (1..9).mapNotNull {

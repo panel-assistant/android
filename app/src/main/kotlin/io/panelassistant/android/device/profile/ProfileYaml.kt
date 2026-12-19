@@ -223,7 +223,7 @@ private class SchemaReader(private val issues: MutableList<ProfileIssue>) {
         val provisioningSoftware = map(
             provisioning["software"],
             "provisioning.software",
-            setOf("webview", "companion"),
+            setOf("webview", "companion", "renderers"),
         ).orEmpty()
         val provisioningWebView = map(
             provisioningSoftware["webview"],
@@ -366,6 +366,10 @@ private class SchemaReader(private val issues: MutableList<ProfileIssue>) {
             ),
             provisioning = ProfileProvisioning(
                 software = ProfileProvisioningSoftware(
+                    renderers = stringList(
+                        provisioningSoftware["renderers"],
+                        "provisioning.software.renderers",
+                    ),
                     webView = provisioningWebView?.let {
                         ProfileWebViewProvisioning(
                             artifact = string(
@@ -953,6 +957,7 @@ internal fun ProfileDocument.toYamlMap(): Map<String, Any?> = linkedMapOf(
             "companion" to provisioning.software.companion?.let {
                 linkedMapOf("max_version" to it.maxVersion)
             },
+            "renderers" to provisioning.software.renderers.takeIf { it.isNotEmpty() },
         ).withoutNullValues(),
         "display" to linkedMapOf(
             "density" to when (val density = provisioning.display.density) {

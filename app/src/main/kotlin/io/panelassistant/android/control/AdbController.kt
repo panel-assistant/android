@@ -5,7 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
-import android.webkit.WebView
+import io.panelassistant.android.setDashboardDebugging
 import io.panelassistant.android.Config
 import io.panelassistant.android.kernelBootIdentity
 import io.panelassistant.android.platform.Daemon
@@ -452,12 +452,12 @@ class AdbController internal constructor(
      */
     private fun closeWebViewDebugging() {
         if (Looper.myLooper() == Looper.getMainLooper()) {
-            WebView.setWebContentsDebuggingEnabled(false)
+            setDashboardDebugging(false)
             return
         }
         val done = CountDownLatch(1)
         Handler(Looper.getMainLooper()).post {
-            runCatching { WebView.setWebContentsDebuggingEnabled(false) }
+            runCatching { setDashboardDebugging(false) }
             done.countDown()
         }
         done.await(WEBVIEW_DEBUG_TOGGLE_WAIT_MS, TimeUnit.MILLISECONDS)

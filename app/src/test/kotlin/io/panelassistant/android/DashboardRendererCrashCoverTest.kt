@@ -31,7 +31,7 @@ class DashboardRendererCrashCoverTest {
     @Test fun aRendererCrashUnderTheReconnectingCoverClearsItSoTheRebuiltWebViewCanShowItAgain() = DashboardRendererRig(setupQuestion = true).use { rig -> // the rebuild reaches the entity hold, which this rig paints
         val gate = rig.get("rendererGate") as RendererGenerationGate
         val generation = rig.get("rendererGeneration") as Long
-        val oldWeb = DashboardRendererRig.allocate(WebView::class.java)
+        val oldWeb = DashboardRendererRig.allocate(SystemDashboardSurface::class.java)
         rig.set("web", oldWeb)
         (rig.get("shownPage") as ShownPageTracker).onCommitVisible("data:text/html,reconnecting")
         rig.phase = RendererPhase.RECONNECTING // showReconnecting ran for the first network error

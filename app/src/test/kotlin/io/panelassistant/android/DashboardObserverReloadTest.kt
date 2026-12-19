@@ -3,8 +3,6 @@ package io.panelassistant.android
 import android.os.Handler
 import android.os.SystemClock
 import android.webkit.WebView
-import androidx.webkit.ScriptHandler
-import androidx.webkit.WebViewCompat
 import io.panelassistant.android.control.BuiltinDashboard
 import io.panelassistant.android.dashboard.AutoScopeVerification
 import io.panelassistant.android.dashboard.EntityFilterAppliedAuthority
@@ -516,7 +514,7 @@ class DashboardObserverReloadTest {
                 .invoke(rig.activity) as DashboardEntityGate
             rig.set("entityGate", gate)
             set(gate, "documentStartSupported", { true })
-            val register: (WebView, String, Set<String>) -> Unit = { _, _, _ -> filterRegistrations++ }
+            val register: (DashboardSurface, String, Set<String>) -> Unit = { _, _, _ -> filterRegistrations++ }
             set(gate, "registerDocumentStart", register)
             @Suppress("UNCHECKED_CAST")
             val factory = DashboardActivity::class.java.getDeclaredMethod("createObserverFactory").apply { isAccessible = true }
@@ -529,7 +527,7 @@ class DashboardObserverReloadTest {
                     override fun currentWeb() = view
                     override fun frontendConnected() = true
                     override fun entityFilterLease() = gate.entityFilterLease
-                    override fun prepareObserverDocument(view: WebView, lease: EntityFilterTelemetry.Lease?) =
+                    override fun prepareObserverDocument(view: DashboardSurface, lease: EntityFilterTelemetry.Lease?) =
                         gate.prepareObserverDocument(view, lease)
                     override fun onConnectionStatus(event: ExternalBusProtocol.ConnectionEvent, generation: Long, session: ExternalBusController.Session) {}
                     override fun onThemeUpdate(generation: Long, session: ExternalBusController.Session) {}
@@ -595,7 +593,7 @@ class DashboardObserverReloadTest {
         }
     }
 
-    private class Registration : ScriptHandler {
+    private class Registration : SurfaceScript {
         var removed = false
         override fun remove() { removed = true }
     }
@@ -605,20 +603,20 @@ class DashboardObserverReloadTest {
         val active get() = registrations.filter { !it.removed }
         var assetReads = 0
         var failRegistration = false
-        override fun supported(feature: String) = true
+        override fun supported(view: DashboardSurface, feature: String) = true
         // Source-text reason: exercise the actual packaged host source through the production builder.
-        override fun source(view: WebView, asset: String): String {
+        override fun source(view: DashboardSurface, asset: String): String {
             assetReads++
             return File("src/main/assets/$asset").readText()
         }
-        override fun script(view: WebView, source: String, origins: Set<String>): ScriptHandler {
+        override fun script(view: DashboardSurface, source: String, origins: Set<String>): SurfaceScript {
             beforeRegistration()
             check(!failRegistration) { "optional script registration failed" }
             assertTrue(source.isNotBlank())
             return Registration().also { registrations += it }
         }
-        override fun listener(view: WebView, origins: Set<String>, listener: WebViewCompat.WebMessageListener) {}
-        override fun removeListener(view: WebView) {}
+        override fun listener(view: DashboardSurface, origins: Set<String>, listener: SurfaceMessageListener) {}
+        override fun removeListener(view: DashboardSurface) {}
     }
 
     companion object {
