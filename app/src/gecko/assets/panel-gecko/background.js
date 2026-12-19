@@ -8,7 +8,8 @@ var sets = {}, withdrawn = {}, queue = Promise.resolve();
 function connect() {
   var port = browser.runtime.connectNative("background");
   port.onMessage.addListener(function (msg) {
-    queue = queue.then(function () { return handle(port, msg); });
+    // A request that fails, as one answering a port that has since gone does, must not stop the ones after it.
+    queue = queue.then(function () { return handle(port, msg); }).catch(function () {});
   });
   port.onDisconnect.addListener(function () { setTimeout(connect, 250); });
 }

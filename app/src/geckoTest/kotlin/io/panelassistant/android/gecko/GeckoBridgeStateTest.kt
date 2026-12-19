@@ -94,4 +94,94 @@ class GeckoBridgeStateTest {
         val (code, output) = Node.run(stdin = harness)
         assertEquals(output, 0, code)
     }
+
+    private class Registrar {
+        val asked = mutableListOf<String>()
+        private val answers = mutableListOf<(String?) -> Unit>()
+        var next = 0
+        val commits = ScriptSetCommits({ "set-${++next}" }, { set, done -> asked += set; answers += done }, { failures += it })
+        val failures = mutableListOf<String>()
+        fun answer(index: Int, error: String? = null) = answers[index](error)
+    }
+
+    @Test fun aRegistrationThatFailsStartsNoLoadAndTheRetryRegistersAgain() {
+        val registrar = Registrar()
+        val commits = registrar.commits
+        val ran = mutableListOf<String>()
+        commits.run(load = { ran += "sign-in page" })
+        commits.run(dropped = { ran += "denied" }) { ran += "page navigation" }
+        assertEquals("one registration for both", listOf("set-1"), registrar.asked)
+
+        registrar.answer(0, "the dashboard bridge is unavailable")
+        assertEquals("no page started without its scripts; the owed answer was given", listOf("denied"), ran)
+        assertEquals("the owner hears it once", listOf("the dashboard bridge is unavailable"), registrar.failures)
+        assertFalse(commits.settled)
+
+        commits.run(load = { ran += "retry" })
+        assertEquals("the retry registers afresh", listOf("set-1", "set-2"), registrar.asked)
+        registrar.answer(1)
+        assertEquals(listOf("denied", "retry"), ran)
+        assertTrue(commits.settled)
+        assertEquals("set-2", commits.committed)
+        commits.run(load = { ran += "next" })
+        assertEquals("a settled set needs no registration", 2, registrar.asked.size)
+    }
+
+    @Test fun aSetChangedWhileRegisteringIsRegisteredAgainBeforeAnyLoad() {
+        val registrar = Registrar()
+        val commits = registrar.commits
+        val ran = mutableListOf<String>()
+        commits.run(load = { ran += "load" })
+        commits.changed()
+        registrar.answer(0)
+        assertEquals("the load waits for the changed set", emptyList<String>(), ran)
+        assertEquals(listOf("set-1", "set-2"), registrar.asked)
+        registrar.answer(0)
+        assertEquals("a late answer for the old set changes nothing", emptyList<String>(), ran)
+        registrar.answer(1)
+        assertEquals(listOf("load"), ran)
+
+        commits.lost()
+        commits.run(load = { ran += "after restart" })
+        assertEquals("a restarted bridge is registered with again", 3, registrar.asked.size)
+        registrar.answer(1)
+        assertEquals("the lost registration's answer is ignored", listOf("load"), ran)
+        registrar.answer(2)
+        assertEquals(listOf("load", "after restart"), ran)
+    }
+
+    /** The bridge's background page, with a registration still running when its port goes away. */
+    @Test fun aRequestAnsweredOnADeadPortDoesNotStopTheRequestsAfterIt() {
+        Node.assumeAvailable()
+        val background = File("src/gecko/assets/panel-gecko/background.js").readText()
+        val harness =
+            """
+            const ports=[]; let release;
+            const makePort=()=>{const port={dead:false,acks:[],listeners:[],
+              onMessage:{addListener(f){port.listeners.push(f);}},onDisconnect:{addListener(f){port.gone=f;}},
+              postMessage(m){if(port.dead)throw Error('disconnected port');port.acks.push(m);}};ports.push(port);return port;};
+            let registrations=0;
+            global.browser={runtime:{connectNative:makePort},contentScripts:{register(){registrations++;
+              return registrations===1?new Promise(done=>{release=()=>done({unregister(){return Promise.resolve();}});})
+                :Promise.resolve({unregister(){return Promise.resolve();}});}}};
+            global.setTimeout=(f)=>f();
+            $background
+            const tick=()=>new Promise(done=>setImmediate(done));
+            (async()=>{
+              const first=ports[0];
+              first.listeners[0]({op:'register',surface:'a',set:'one',matches:['https://ha.example/*'],codes:['1']});
+              await tick();
+              first.dead=true; first.gone();
+              const second=ports[1];
+              if(!second)throw Error('no reconnect');
+              release();
+              second.listeners[0]({op:'register',surface:'a',set:'two',matches:['https://ha.example/*'],codes:['1']});
+              for(let i=0;i<5;i++)await tick();
+              if(registrations!==2)throw Error('registrations: '+registrations);
+              if(second.acks.length!==1||second.acks[0].set!=='two')throw Error('second port acks: '+JSON.stringify(second.acks));
+            })().catch(error=>{console.error(error.message);process.exit(1);});
+            """.trimIndent()
+        val (code, output) = Node.run(stdin = harness)
+        assertEquals(output, 0, code)
+    }
 }

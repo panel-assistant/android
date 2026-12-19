@@ -63,11 +63,16 @@ internal class GeckoDashboardSurface(
     private val listeners = linkedMapOf<String, Listener>()
     private var microphone: PageMicrophoneState? = null
 
-    /** The set the bridge extension has registered for this surface, and whether ours has changed since. */
-    private var committedSet: String? = null
-    private var changed = true
-    private var committing: String? = null
-    private val afterCommit = mutableListOf<() -> Unit>()
+    /** The set the bridge extension has registered for this surface, and the loads waiting on one. */
+    private val commits = ScriptSetCommits(
+        newSet = { UUID.randomUUID().toString() },
+        register = ::register,
+        // No page can be started with its scripts, so the load failed: the owner retries it as any other.
+        failed = { reason ->
+            Log.e(TAG, "dashboard scripts not registered: $reason")
+            events.loadFailed(this, reason)
+        },
+    )
 
     private var extension: WebExtension? = null
     private var url: String? = null
@@ -81,20 +86,20 @@ internal class GeckoDashboardSurface(
     override fun addDocumentStartScript(source: String, origins: Set<String>): SurfaceScript {
         val script = Script(source, origins.toSet())
         scripts += script
-        changed = true
+        commits.changed()
         return SurfaceScript {
-            if (scripts.remove(script)) changed = true
+            if (scripts.remove(script)) commits.changed()
         }
     }
 
     override fun addMessageListener(name: String, origins: Set<String>, listener: SurfaceMessageListener) {
         check(name !in listeners) { "listener $name already added" }
         listeners[name] = Listener(origins.toSet(), listener)
-        changed = true
+        commits.changed()
     }
 
     override fun removeMessageListener(name: String) {
-        if (listeners.remove(name) != null) changed = true
+        if (listeners.remove(name) != null) commits.changed()
     }
 
     override fun removeJavascriptInterface(name: String) = Unit
@@ -106,7 +111,7 @@ internal class GeckoDashboardSurface(
 
     override fun exposeMicrophoneState(state: PageMicrophoneState) {
         microphone = state
-        changed = true
+        commits.changed()
     }
 
     /** The admission's synchronous calls have no Gecko equivalent yet: notifications stay off. */
@@ -114,16 +119,11 @@ internal class GeckoDashboardSurface(
 
     /** Run [action] with this surface's current set registered, registering it first when it changed. */
     private fun committed(action: () -> Unit) {
-        if (destroyed) return
-        if (!changed && committedSet != null && committing == null) { action(); return }
-        afterCommit += action
-        if (committing == null) commit()
+        if (!destroyed) commits.run(load = action)
     }
 
-    private fun commit() {
-        val set = UUID.randomUUID().toString()
-        committing = set
-        changed = false
+    /** Register [set], built from the scripts and listeners as they are now, with the bridge extension. */
+    private fun register(set: String, done: (error: String?) -> Unit) {
         val allOrigins = (scripts.flatMap { it.origins } + listeners.values.flatMap { it.origins }).toSortedSet()
         val prelude = context.assets.open("panel-gecko/prelude.js").bufferedReader().use { it.readText() }
             .replace("__SET__", JSONObject.quote(set))
@@ -142,31 +142,28 @@ internal class GeckoDashboardSurface(
         }.distinct()
         GeckoBridgeExtension.whenReady(context) { installed ->
             if (destroyed) return@whenReady
-            if (installed == null) {
-                // No bridge, so no page can be started with its scripts: drop what waited for one and
-                // report the load as failed, which the owner retries as it does any failed load.
-                committing = null
-                changed = true
-                afterCommit.clear()
-                events.loadFailed(this, "the dashboard bridge is unavailable")
-                return@whenReady
-            }
-            GeckoBridgeExtension.register(id, set, matches, if (matches.isEmpty()) emptyList() else codes) { done, error ->
-                if (done != committing) return@register
-                committing = null
-                if (error != null) Log.e(TAG, "dashboard scripts not registered: $error")
-                else committedSet = set.also { knownSets += it }
-                if (changed) commit() else afterCommit.toList().also { afterCommit.clear() }.forEach { it() }
+            if (installed == null) return@whenReady done("the dashboard bridge is unavailable")
+            // Here as well as at creation: an install that failed then is retried by this one.
+            bind(installed)
+            GeckoBridgeExtension.register(id, set, matches, if (matches.isEmpty()) emptyList() else codes) { answered, error ->
+                if (answered != set) return@register
+                if (error == null) knownSets += set
+                done(error)
             }
         }
+    }
+
+    /** Hear this surface's page ports through [installed]; once is enough. */
+    private fun bind(installed: WebExtension) {
+        if (extension != null) return
+        extension = installed
+        session.webExtensionController.setMessageDelegate(installed, pageDelegate, "page")
     }
 
     /** The bridge's background page started again with nothing registered: register, then start the page under it. */
     private fun bridgeRestarted() {
         if (destroyed) return
-        committedSet = null
-        committing = null
-        changed = true
+        commits.lost()
         questions.drop()
         committed { if (url != null) session.reload() }
     }
@@ -213,11 +210,11 @@ internal class GeckoDashboardSurface(
             // Started under scripts this surface never registered: never answer it, and reload the
             // top-level document once the current set is registered. Once per set: a document that
             // comes back under foreign scripts again is not this surface's to fix by reloading.
-            if (topLevel && !reloadingStale && staleReloadedFor != committedSet) {
+            if (topLevel && !reloadingStale && staleReloadedFor != commits.committed) {
                 reloadingStale = true
                 committed {
                     reloadingStale = false
-                    staleReloadedFor = committedSet
+                    staleReloadedFor = commits.committed
                     session.reload()
                 }
             } else if (topLevel && !reloadingStale) {
@@ -301,7 +298,7 @@ internal class GeckoDashboardSurface(
     override fun destroy() {
         if (destroyed) return
         destroyed = true
-        afterCommit.clear()
+        commits.clear()
         questions.clear()
         GeckoBridgeExtension.unregister(id)
         extension?.let { runCatching { session.webExtensionController.setMessageDelegate(it, null, "page") } }
@@ -315,9 +312,9 @@ internal class GeckoDashboardSurface(
             if (request.isDirectNavigation) return GeckoResult.allow()
             if (!events.loadAllowed(this@GeckoDashboardSurface, request.uri, mainFrame = true)) return GeckoResult.deny()
             // A load the page starts uses the registered set; register the current one first.
-            if (!changed && committing == null) return GeckoResult.allow()
+            if (commits.settled) return GeckoResult.allow()
             val decision = GeckoResult<AllowOrDeny>()
-            committed { decision.complete(AllowOrDeny.ALLOW) }
+            commits.run(dropped = { decision.complete(AllowOrDeny.DENY) }) { decision.complete(AllowOrDeny.ALLOW) }
             return decision
         }
 
@@ -469,9 +466,7 @@ internal class GeckoDashboardSurface(
         GeckoBridgeExtension.onRestart(id, ::bridgeRestarted)
         geckoView.setSession(session)
         GeckoBridgeExtension.whenReady(context) { installed ->
-            if (destroyed || installed == null) return@whenReady
-            extension = installed
-            session.webExtensionController.setMessageDelegate(installed, pageDelegate, "page")
+            if (!destroyed && installed != null) bind(installed)
         }
     }
 

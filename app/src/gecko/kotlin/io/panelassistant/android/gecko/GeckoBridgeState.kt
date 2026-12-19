@@ -74,3 +74,70 @@ internal class MadeOnce<T : Any> {
         waiting.toList().also { waiting.clear() }.forEach { it(made) }
     }
 }
+
+/**
+ * A surface's script set, registered before any load that runs under it. A load asked for while the set
+ * is changed or being registered waits for the registration; one that fails drops every waiting load
+ * and reports the failure once, so no page starts without its scripts and the owner's retry starts
+ * afresh. [register] registers the named set and answers with an error or null.
+ */
+internal class ScriptSetCommits(
+    private val newSet: () -> String,
+    private val register: (set: String, done: (error: String?) -> Unit) -> Unit,
+    private val failed: (reason: String) -> Unit,
+) {
+    /** The set now registered, or null before the first registration and after the bridge lost it. */
+    var committed: String? = null
+        private set
+    private var changed = true
+    private var committing: String? = null
+    private class Waiter(val load: () -> Unit, val dropped: () -> Unit)
+    private val waiting = mutableListOf<Waiter>()
+
+    /** Whether a load may start now: the registered set is the current one. */
+    val settled: Boolean get() = !changed && committed != null && committing == null
+
+    /** The scripts or listeners changed: the next load registers them first. */
+    fun changed() { changed = true }
+
+    /**
+     * Run [load] under the current set, registering it first when it is not the registered one.
+     * [dropped] runs instead when the registration fails, for a caller that owes someone an answer.
+     */
+    fun run(dropped: () -> Unit = {}, load: () -> Unit) {
+        if (settled) { load(); return }
+        waiting += Waiter(load, dropped)
+        if (committing == null) commit()
+    }
+
+    private fun commit() {
+        val set = newSet()
+        committing = set
+        changed = false
+        register(set) { error ->
+            if (set != committing) return@register
+            committing = null
+            if (error != null) {
+                changed = true
+                waiting.toList().also { waiting.clear() }.forEach { it.dropped() }
+                failed(error)
+                return@register
+            }
+            committed = set
+            if (changed) commit() else waiting.toList().also { waiting.clear() }.forEach { it.load() }
+        }
+    }
+
+    /** The bridge lost every registration: nothing is registered, and an answer still owed never comes. */
+    fun lost() {
+        committed = null
+        committing = null
+        changed = true
+    }
+
+    /** The surface is being destroyed: nothing waits any more. */
+    fun clear() {
+        committing = null
+        waiting.clear()
+    }
+}
