@@ -1058,17 +1058,12 @@ static const char *verify_install_stage(uint64_t install_deadline, int *companio
 #endif
     if (!framework_remaining(install_deadline) || stage_install_verifier() != 0)
         return "FAIL VERIFY_UNAVAILABLE\n";
-    const char *const argv[] = {
-        "sh", "-c",
-        "CLASSPATH=" INSTALL_VERIFIER_PATH
-        " exec /system/bin/app_process /system/bin io.panelassistant.android.helper.VerifyApk \"$1\" \"$2\"",
-        "verify-apk", sdk, INSTALL_STREAM_STAGE, NULL,
-    };
     char verdict[64];
     size_t verdict_len = 0;
     unsigned remaining = framework_remaining(install_deadline);
-    int status = remaining ? sysexec_capture_argv_io_len("/system/bin/sh", argv, verdict, sizeof verdict,
-                                                         remaining, NULL, -1, 0, &verdict_len) : -2;
+    int status = remaining ? sysexec_capture_apk_verifier(INSTALL_VERIFIER_PATH, sdk,
+                                                          INSTALL_STREAM_STAGE, verdict,
+                                                          sizeof verdict, remaining, &verdict_len) : -2;
     unlink(INSTALL_VERIFIER_PATH);
     if (framework_remaining(install_deadline)) {
         if (status == 0 && verifier_verdict_matches(verdict, verdict_len, VERIFY_ALLOW_VERDICT)) {

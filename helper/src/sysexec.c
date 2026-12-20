@@ -554,6 +554,242 @@ int sysexec_capture_argv_io_len(const char *path, const char *const argv[], char
                            stdin_fd, merge_stderr, 0);
 }
 
+#ifndef HAPANELD_INIT_ENVIRON_RC
+#define HAPANELD_INIT_ENVIRON_RC "/init.environ.rc"
+#endif
+#ifndef HAPANELD_INIT_ENVIRON_RC_FALLBACK
+#define HAPANELD_INIT_ENVIRON_RC_FALLBACK "/system/etc/init/hw/init.environ.rc"
+#endif
+#ifndef HAPANELD_DERIVED_CLASSPATH_RC
+#define HAPANELD_DERIVED_CLASSPATH_RC "/data/system/environ/classpath"
+#endif
+
+#define PLATFORM_ROOT_COUNT 5u
+#define PLATFORM_ROOT_FILE_MAX 131072u
+#define PLATFORM_ROOT_VALUE_MAX 16384u
+
+static const char *const platform_root_names[PLATFORM_ROOT_COUNT] = {
+    "BOOTCLASSPATH",
+    "ANDROID_ART_ROOT",
+    "ANDROID_I18N_ROOT",
+    "ANDROID_TZDATA_ROOT",
+    "ANDROID_RUNTIME_ROOT",
+};
+
+static int platform_uid_trusted(uid_t uid, int allow_system_uid) {
+#ifdef HAPANELD_TEST
+    if (uid == geteuid()) return 1;
+#endif
+    return uid == 0 || (allow_system_uid && uid == 1000);
+}
+
+static int valid_platform_path_slice(const char *path, size_t len) {
+    if (len == 0 || path[0] != '/') return 0;
+    size_t i = 0;
+    while (i < len) {
+        unsigned char c = (unsigned char)path[i];
+        if (c < 0x21u || c > 0x7eu || c == ':') return 0;
+        if (c == '/') {
+            i++;
+            continue;
+        }
+        size_t start = i;
+        while (i < len && path[i] != '/') {
+            unsigned char ch = (unsigned char)path[i];
+            if (ch < 0x21u || ch > 0x7eu || ch == ':') return 0;
+            i++;
+        }
+        if (i - start == 2u && path[start] == '.' && path[start + 1u] == '.') return 0;
+    }
+    return 1;
+}
+
+static int valid_platform_root_value(size_t index, const char *value, size_t len) {
+    if (len == 0 || len > PLATFORM_ROOT_VALUE_MAX) return 0;
+    if (index != 0) return valid_platform_path_slice(value, len);
+    // BOOTCLASSPATH is a colon-separated list of non-empty absolute paths (no CWD empty entries).
+    size_t start = 0;
+    for (size_t i = 0; i <= len; i++) {
+        if (i < len && value[i] != ':') continue;
+        if (!valid_platform_path_slice(value + start, i - start)) return 0;
+        start = i + 1u;
+    }
+    return 1;
+}
+
+static void parse_platform_roots_buffer(const char *buf, size_t len,
+                                        char *entries[PLATFORM_ROOT_COUNT]) {
+    if (memchr(buf, '\0', len) != NULL) return;
+    size_t pos = 0;
+    while (pos < len) {
+        size_t line_end = pos;
+        while (line_end < len && buf[line_end] != '\n') line_end++;
+        size_t end = line_end;
+        if (end > pos && buf[end - 1u] == '\r') end--;
+        size_t p = pos;
+        pos = line_end < len ? line_end + 1u : len;
+
+        while (p < end && (buf[p] == ' ' || buf[p] == '\t')) p++;
+        if (end - p < 7u || memcmp(buf + p, "export", 6u) != 0 ||
+            (buf[p + 6u] != ' ' && buf[p + 6u] != '\t')) continue;
+        p += 6u;
+        while (p < end && (buf[p] == ' ' || buf[p] == '\t')) p++;
+        size_t name_start = p;
+        while (p < end && buf[p] != ' ' && buf[p] != '\t') p++;
+        size_t name_len = p - name_start;
+        if (name_len == 0 || p >= end) continue;
+
+        size_t match = PLATFORM_ROOT_COUNT;
+        for (size_t i = 0; i < PLATFORM_ROOT_COUNT; i++) {
+            size_t want_len = strlen(platform_root_names[i]);
+            if (name_len == want_len &&
+                memcmp(buf + name_start, platform_root_names[i], want_len) == 0) {
+                match = i;
+                break;
+            }
+        }
+        if (match == PLATFORM_ROOT_COUNT) continue;
+
+        while (p < end && (buf[p] == ' ' || buf[p] == '\t')) p++;
+        size_t val_start = p;
+        while (p < end && buf[p] != ' ' && buf[p] != '\t') p++;
+        size_t val_len = p - val_start;
+        while (p < end && (buf[p] == ' ' || buf[p] == '\t')) p++;
+        if (p < end && buf[p] != '#') continue;
+
+        if (val_len >= 2u && buf[val_start] == '"' && buf[val_start + val_len - 1u] == '"') {
+            val_start++;
+            val_len -= 2u;
+        }
+        if (!valid_platform_root_value(match, buf + val_start, val_len)) continue;
+
+        char *entry = malloc(name_len + 1u + val_len + 1u);
+        if (!entry) continue;
+        memcpy(entry, platform_root_names[match], name_len);
+        entry[name_len] = '=';
+        memcpy(entry + name_len + 1u, buf + val_start, val_len);
+        entry[name_len + 1u + val_len] = '\0';
+        free(entries[match]);
+        entries[match] = entry;
+    }
+}
+
+static int open_platform_roots_file(const char *path, int follow_symlink, int allow_system_uid) {
+    if (!path || path[0] != '/') { errno = EINVAL; return -1; }
+    int fd = -1;
+    int dir_private = 0;
+    if (follow_symlink) {
+        fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    } else {
+        const char *slash = strrchr(path, '/');
+        if (!slash || slash == path || slash[1] == '\0') { errno = EINVAL; return -1; }
+        size_t dir_len = (size_t)(slash - path);
+        if (dir_len >= PATH_MAX) { errno = ENAMETOOLONG; return -1; }
+        char dir_path[PATH_MAX];
+        memcpy(dir_path, path, dir_len);
+        dir_path[dir_len] = '\0';
+        int dir_fd = open(dir_path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        if (dir_fd < 0) return -1;
+        struct stat dir_st;
+        if (fstat(dir_fd, &dir_st) != 0 || !S_ISDIR(dir_st.st_mode) ||
+            !platform_uid_trusted(dir_st.st_uid, allow_system_uid) ||
+            (dir_st.st_mode & 0022u) != 0) {
+            close(dir_fd);
+            errno = EACCES;
+            return -1;
+        }
+        // Android 12+ derive_classpath writes /data/system/environ/classpath inside a 0700
+        // system:system directory using default open mode (which may be 0666 under init's umask).
+        dir_private = (dir_st.st_mode & 0077u) == 0;
+        fd = openat(dir_fd, slash + 1, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+        int saved = errno;
+        close(dir_fd);
+        if (fd < 0) { errno = saved; return -1; }
+    }
+    if (fd < 0) return -1;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) ||
+        !platform_uid_trusted(st.st_uid, allow_system_uid) ||
+        (!dir_private && (st.st_mode & 0022u) != 0) ||
+        st.st_size < 0 || (uint64_t)st.st_size > PLATFORM_ROOT_FILE_MAX) {
+        close(fd);
+        errno = EACCES;
+        return -1;
+    }
+    return fd;
+}
+
+static int load_platform_roots_file(const char *path, int follow_symlink, int allow_system_uid,
+                                    char *entries[PLATFORM_ROOT_COUNT]) {
+    int fd = open_platform_roots_file(path, follow_symlink, allow_system_uid);
+    if (fd < 0) return -1;
+    char *buf = malloc(PLATFORM_ROOT_FILE_MAX + 1u);
+    if (!buf) { close(fd); errno = ENOMEM; return -1; }
+    size_t used = 0;
+    int overflow = 0;
+    int io_err = 0;
+    for (;;) {
+        ssize_t n = read(fd, buf + used, PLATFORM_ROOT_FILE_MAX + 1u - used);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            io_err = 1;
+            break;
+        }
+        if (n == 0) break;
+        used += (size_t)n;
+        if (used > PLATFORM_ROOT_FILE_MAX) { overflow = 1; break; }
+    }
+    close(fd);
+    if (!io_err && !overflow && used > 0) parse_platform_roots_buffer(buf, used, entries);
+    free(buf);
+    return 0;
+}
+
+// Android 10+ app_process needs the platform's APEX runtime roots and BOOTCLASSPATH to start ART
+// (measured on Android 11, 2026-12-20: under clean_env alone it exits 0 with no output). Read only
+// the allowlisted keys from the platform's own init export files, never from a caller or environ,
+// and pass them only to this exec while keeping clean_env minimal for every other command.
+int sysexec_capture_apk_verifier(const char *verifier_path, const char *sdk,
+                                 const char *apk_path, char *output, size_t capacity,
+                                 unsigned timeout_ms, size_t *used) {
+    if (used) *used = 0;
+    if (!verifier_path || verifier_path[0] != '/' || !sdk || !sdk[0] ||
+        !apk_path || apk_path[0] != '/' || !output || capacity == 0 || timeout_ms == 0)
+        return -1;
+    size_t verifier_len = strlen(verifier_path);
+    if (verifier_len >= PATH_MAX || !valid_platform_path_slice(verifier_path, verifier_len))
+        return -1;
+    static const char cp_prefix[] = "CLASSPATH=";
+    char classpath[PATH_MAX + sizeof cp_prefix];
+    memcpy(classpath, cp_prefix, sizeof cp_prefix - 1u);
+    memcpy(classpath + sizeof cp_prefix - 1u, verifier_path, verifier_len + 1u);
+
+    char *roots[PLATFORM_ROOT_COUNT] = { NULL };
+    if (load_platform_roots_file(HAPANELD_INIT_ENVIRON_RC, 1, 0, roots) != 0 &&
+        errno == ENOENT) {
+        (void)load_platform_roots_file(HAPANELD_INIT_ENVIRON_RC_FALLBACK, 1, 0, roots);
+    }
+    (void)load_platform_roots_file(HAPANELD_DERIVED_CLASSPATH_RC, 0, 1, roots);
+
+    char *env[sizeof clean_env / sizeof clean_env[0] + 1u + PLATFORM_ROOT_COUNT];
+    size_t n = 0;
+    for (size_t i = 0; clean_env[i]; i++) env[n++] = clean_env[i];
+    env[n++] = classpath;
+    for (size_t i = 0; i < PLATFORM_ROOT_COUNT; i++) {
+        if (roots[i]) env[n++] = roots[i];
+    }
+    env[n] = NULL;
+
+    const char *const argv[] = {
+        "app_process", "/system/bin",
+        "io.panelassistant.android.helper.VerifyApk", sdk, apk_path, NULL
+    };
+    int status = capture_argv_io("/system/bin/app_process", argv, output, capacity,
+                                 timeout_ms, NULL, env, used, -1, 0, 0);
+    for (size_t i = 0; i < PLATFORM_ROOT_COUNT; i++) free(roots[i]);
+    return status;
+}
+
 int sysexec_capture_argv_result(const char *path, const char *const argv[], char *output,
                                size_t capacity, size_t *used, unsigned timeout_ms) {
     return capture_argv_io(path, argv, output, capacity, timeout_ms, NULL, clean_env, used, -1, 1, 1);

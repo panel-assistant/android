@@ -66,20 +66,17 @@ static int harmless_critical_form(const char *base, const char *const argv[], si
     return 0;
 }
 
-static int audited_verify_apk_shell(const char *path, const char *const argv[], size_t argc) {
+static int audited_verify_apk_argv(const char *path, const char *const argv[], size_t argc) {
     if (strcmp(verb, "INSTALLSTREAM") && strcmp(verb, "INSTALLSTREAMUPGRADE") &&
             strcmp(verb, "INSTALLSTREAM2") && strcmp(verb, "INSTALLSTREAMUPGRADE2"))
         return 0;
-    static const char expected_cmd[] =
-        "CLASSPATH=" HAPANELD_TEST_TMP "/.hapaneld-helper-test/apk-verifier.jar"
-        " exec /system/bin/app_process /system/bin io.panelassistant.android.helper.VerifyApk \"$1\" \"$2\"";
     static const char expected_stage[] = HAPANELD_TEST_TMP "/.hapaneld-helper-test/hapaneld-install.apk";
-    if (strcmp(path, "/system/bin/sh") || argc != 6 ||
-            strcmp(argv[0], "sh") || strcmp(argv[1], "-c") ||
-            strcmp(argv[2], expected_cmd) || strcmp(argv[3], "verify-apk") ||
-            strcmp(argv[5], expected_stage))
+    if (strcmp(path, "/system/bin/app_process") || argc != 5 ||
+            strcmp(argv[0], "app_process") || strcmp(argv[1], "/system/bin") ||
+            strcmp(argv[2], "io.panelassistant.android.helper.VerifyApk") ||
+            strcmp(argv[4], expected_stage))
         return 0;
-    const char *sdk = argv[4];
+    const char *sdk = argv[3];
     if (!sdk[0] || !sdk[1] || sdk[2] || sdk[0] < '2' || sdk[0] > '9' || sdk[1] < '0' || sdk[1] > '9')
         return 0;
     int value = (sdk[0] - '0') * 10 + (sdk[1] - '0');
@@ -105,13 +102,12 @@ static int audited_zigbee_contain_argv(const char *path, const char *const argv[
 static void check_argv(const char *path, const char *const argv[]) {
     const char *base = strrchr(path, '/'); base = base ? base + 1 : path;
     size_t argc = 0; while (argv[argc]) argc++;
-    // Ordinary commands use structural argv. The only permitted sh invocation here is the audited
-    // constant VerifyApk verifier wrapper; SHELL executes in the recovery owner outside sysexec.
+    // Ordinary commands use structural argv; SHELL executes in the recovery owner outside sysexec.
     if (!strcmp(base, "sh") || !strcmp(base, "bash") || !strcmp(base, "dash") ||
-            !strcmp(base, "su") || !strcmp(base, "toybox") || !strcmp(base, "busybox")) {
-        if (!audited_verify_apk_shell(path, argv, argc))
-            violation("caller-shell");
-    }
+            !strcmp(base, "su") || !strcmp(base, "toybox") || !strcmp(base, "busybox"))
+        violation("caller-shell");
+    if (!strcmp(base, "app_process") && !audited_verify_apk_argv(path, argv, argc))
+        violation("caller-shell");
     if (!strcmp(verb, "ZIGBEECONTAIN") && !audited_zigbee_contain_argv(path, argv, argc))
         violation("zigbee-contain-target");
     for (size_t i = 0; i < argc; i++)
