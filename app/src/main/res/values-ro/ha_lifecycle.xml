@@ -12,7 +12,6 @@
     <string name="ha_step_offline">Offline</string>
     <string name="ha_step_retrying">Se reîncearcă</string>
     <string name="ha_unreachable_retrying">Home Assistant nu poate fi contactat</string>
-    <string name="ha_until_back">până când Home Assistant revine</string>
     <string name="ha_past_usual">Timpul obișnuit a fost depășit</string>
     <string name="ha_reloading_detail">Se reîncarcă tabloul de bord</string>
     <string name="ha_usually">%1$s · de obicei %2$s</string>

@@ -12,7 +12,6 @@
     <string name="ha_step_offline">Frakoblet</string>
     <string name="ha_step_retrying">Prøver igjen</string>
     <string name="ha_unreachable_retrying">Kan ikke nå Home Assistant</string>
-    <string name="ha_until_back">til Home Assistant er tilbake</string>
     <string name="ha_past_usual">Over vanlig tid</string>
     <string name="ha_reloading_detail">Dashbordet lastes inn på nytt</string>
     <string name="ha_usually">%1$s · vanligvis %2$s</string>

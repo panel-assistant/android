@@ -12,7 +12,6 @@
     <string name="ha_step_offline">Ei tavoitettavissa</string>
     <string name="ha_step_retrying">Yritetään uudelleen</string>
     <string name="ha_unreachable_retrying">Home Assistantia ei tavoiteta</string>
-    <string name="ha_until_back">Home Assistantin paluuseen</string>
     <string name="ha_past_usual">Tavallinen aika ylittynyt</string>
     <string name="ha_reloading_detail">Kojelauta latautuu uudelleen</string>
     <string name="ha_usually">%1$s · yleensä %2$s</string>

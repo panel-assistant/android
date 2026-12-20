@@ -10,6 +10,8 @@ import android.graphics.drawable.ClipDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.StateListDrawable
+import android.text.Layout
+import android.text.TextPaint
 import android.util.DisplayMetrics
 import android.util.TypedValue
 import android.view.Gravity
@@ -22,6 +24,8 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
+import kotlin.math.ceil
+import kotlin.math.roundToInt
 
 /**
  * Where a [Notice] card stands. A screen keeps the prominence it had before it moved onto the Notice:
@@ -360,20 +364,7 @@ internal class Notice(
             }
         }
         val names = labels.map { label -> text(LABEL, colours.muted).apply { text = label; ellipsize = null } }
-        fun row(children: List<View>, height: Int) = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            children.forEachIndexed { i, child ->
-                addView(child, LinearLayout.LayoutParams(0, height, 1f).apply { if (i > 0) marginStart = px(SEGMENT_GAP) })
-            }
-        }
-        val view = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(row(segments, px(SEGMENT)))
-            addView(row(names, ViewGroup.LayoutParams.WRAP_CONTENT), LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = px(10f) })
-        }
-        return NoticeTrack(view, segments, names, colours)
+        return NoticeTrack(this, context, segments, names, colours)
     }
 
     /**
@@ -499,13 +490,101 @@ internal class Notice(
     }
 }
 
+/** Pin undersized steps to their label width, then share the remaining pixels by duration.
+ * When even the labels cannot fit, share by text width so longer labels have room to wrap. */
+internal fun noticeTrackWidths(available: Int, labels: List<Int>, durationsMs: List<Long>): List<Int> {
+    val wrap = labels.sum() > available
+    val weights = if (wrap) labels.map { it.toDouble() } else durationsMs.map { it.toDouble() }
+    val widths = labels.toMutableList()
+    val remaining = labels.indices.toMutableList()
+    var pixels = available
+    while (remaining.isNotEmpty()) {
+        val total = remaining.sumOf { weights[it] }
+        fun share(i: Int) = if (total == 0.0) pixels.toDouble() / remaining.size else pixels * weights[i] / total
+        val small = remaining.firstOrNull { !wrap && share(it) < labels[it] }
+        if (small == null) {
+            // Round boundaries, so the two rows use exactly the available width.
+            var edge = 0.0
+            for (i in remaining) {
+                val start = edge.roundToInt()
+                edge += share(i)
+                widths[i] = edge.roundToInt() - start
+            }
+            break
+        }
+        pixels -= labels[small]
+        remaining.remove(small)
+    }
+    return widths
+}
+
 /** A [Notice] step track: segments filled out of the track's max, the current step's name in bold. */
 internal class NoticeTrack(
-    val view: View,
+    notice: Notice,
+    context: Context,
     val segments: List<ProgressBar>,
     private val names: List<TextView>,
     private val colours: NoticeColours,
 ) {
+    private var durations: List<Long>? = null
+    private val gap = notice.px(Notice.SEGMENT_GAP)
+    private val labelWidths by lazy {
+        names.map { name ->
+            val paint = TextPaint(name.paint)
+            fun width(face: Typeface): Float {
+                paint.typeface = face
+                return Layout.getDesiredWidth(name.text, paint)
+            }
+            ceil(maxOf(width(PanelFont.regular(context)), width(PanelFont.medium(context)))).toInt() +
+                name.compoundPaddingLeft + name.compoundPaddingRight
+        }
+    }
+
+    val view: LinearLayout = object : LinearLayout(context) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val times = durations
+            if (times != null && View.MeasureSpec.getMode(widthMeasureSpec) == View.MeasureSpec.EXACTLY) {
+                val available = View.MeasureSpec.getSize(widthMeasureSpec) - gap * (names.size - 1)
+                applyWidths(noticeTrackWidths(available.coerceAtLeast(0), labelWidths, times))
+            }
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        }
+    }.apply {
+        orientation = LinearLayout.VERTICAL
+        fun row(children: List<View>, height: Int) = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            children.forEachIndexed { i, child ->
+                addView(child, LinearLayout.LayoutParams(0, height, 1f).apply { if (i > 0) marginStart = gap })
+            }
+        }
+        addView(row(segments, notice.px(Notice.SEGMENT)))
+        addView(row(names, ViewGroup.LayoutParams.WRAP_CONTENT), LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+        ).apply { topMargin = notice.px(10f) })
+    }
+
+    fun setDurations(durationsMs: List<Long>?) {
+        if (durations == durationsMs) return
+        durations = durationsMs
+        if (durationsMs == null) applyWidths(null)
+        // Both rows can have unchanged measure specs even when their children need new widths.
+        for (i in 0 until view.childCount) view.getChildAt(i).forceLayout()
+        view.requestLayout()
+    }
+
+    private fun applyWidths(widths: List<Int>?) {
+        fun size(child: View, index: Int) {
+            (child.layoutParams as LinearLayout.LayoutParams).apply {
+                width = widths?.get(index) ?: 0
+                weight = if (widths == null) 1f else 0f
+            }
+        }
+        names.forEachIndexed { i, name ->
+            size(name, i)
+            size(segments[i], i)
+        }
+    }
+
     private var pulse: ValueAnimator? = null
     private var pulsing: Int? = null
 

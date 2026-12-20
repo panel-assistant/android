@@ -567,6 +567,7 @@ class PanelAssistantTransportOwnerTest : PanelAssistantTransportOwnerFixtures() 
         HaLifecycleRuntime.install(coordinator)
         val harness = harness(first, second,
             onLifecycleNotice = coordinator::onNativeNotice,
+            onLifecycleSocketAuthenticated = coordinator::onNativeSocketAuthenticated,
             onLifecycleAuthenticated = coordinator::onNativeAuthenticated,
             onLifecycleDisconnected = coordinator::onNativeDisconnected,
             onLifecycleRetired = coordinator::onNativeRetired)
@@ -607,6 +608,7 @@ class PanelAssistantTransportOwnerTest : PanelAssistantTransportOwnerFixtures() 
             FakeConnection(Ha.accepting()),
             FakeConnection(Ha.accepting()),
             onLifecycleNotice = coordinator::onNativeNotice,
+            onLifecycleSocketAuthenticated = coordinator::onNativeSocketAuthenticated,
             onLifecycleAuthenticated = coordinator::onNativeAuthenticated,
             onLifecycleDisconnected = coordinator::onNativeDisconnected,
             onLifecycleRetired = coordinator::onNativeRetired)
@@ -614,13 +616,43 @@ class PanelAssistantTransportOwnerTest : PanelAssistantTransportOwnerFixtures() 
             harness.owner.replaceDemand(DEMAND)
             runCurrent()
             assertEquals(HaLifecycleState.SHUTTING_DOWN, coordinator.snapshot().state)
+            val shutdown = coordinator.snapshot().episode
             harness.owner.replaceDemand(DEMAND.copy(routeEpoch = 1))
             runCurrent()
-            assertEquals(HaLifecycleState.SHUTTING_DOWN, coordinator.snapshot().state)
+            assertEquals(HaLifecycleState.STARTING, coordinator.snapshot().state)
+            assertEquals(shutdown, coordinator.snapshot().episode)
             harness.owner.replaceDemand(DEMAND.copy(credential = OWNER.copy(url = "https://other-ha.example"), routeEpoch = 2))
             runCurrent()
             assertEquals(HaLifecycleState.NORMAL, coordinator.snapshot().state)
         } finally { harness.owner.close() }
+    }
+
+    @Test fun `fresh auth before PA answers advances only a confirmed shutdown`() = runTest {
+        for (shutdown in listOf(true, false)) {
+            val coordinator = HaLifecycleCoordinator(nowMs = { testScheduler.currentTime })
+            val first = if (shutdown) FakeConnection(Ha.accepting(lifecycle = JSONObject()
+                .put("phase", "shutting_down").put("reason", "restart")
+                .put("elapsed_ms", 0).put("expected_ms", 60_000))) else null
+            val pending = FakeConnection { _, _ -> }
+            val harness = harness(first ?: IOException("offline"), pending,
+                onLifecycleNotice = coordinator::onNativeNotice,
+                onLifecycleSocketAuthenticated = coordinator::onNativeSocketAuthenticated,
+                onLifecycleAuthenticated = coordinator::onNativeAuthenticated,
+                onLifecycleDisconnected = coordinator::onNativeDisconnected)
+            try {
+                harness.owner.replaceDemand(DEMAND)
+                runCurrent()
+                first?.inbound?.close(IOException("stopped"))
+                runCurrent()
+                if (shutdown) assertEquals(HaLifecycleState.SHUTTING_DOWN, coordinator.snapshot().state)
+                advanceTimeBy(1000)
+                runCurrent()
+                assertTrue(pending.sent.isNotEmpty())
+                val snap = coordinator.snapshot()
+                assertEquals(if (shutdown) HaLifecycleState.STARTING else HaLifecycleState.CONNECTION_LOST, snap.state)
+                assertEquals(if (shutdown) 1000L else null, snap.stoppingMs)
+            } finally { harness.owner.close() }
+        }
     }
 
     @Test fun `legacy hello authentication clears connection loss without synthetic ready notice`() = runTest {

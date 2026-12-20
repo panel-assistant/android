@@ -50,6 +50,7 @@ class HaLifecycleBarTickTest {
                 ScrollView::class.java -> allocate(ScrollView::class.java)
                 TextView::class.java -> allocate(TextView::class.java)
                 NoticeTrack::class.java -> allocate(NoticeTrack::class.java)
+                DashboardSurface::class.java -> null
                 Function1::class.java -> onVisibilityChanged
                 Function0::class.java -> ownState
                 else -> error("unexpected card part $type")

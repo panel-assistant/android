@@ -12,7 +12,6 @@
     <string name="ha_step_offline">Offline</string>
     <string name="ha_step_retrying">Försöker igen</string>
     <string name="ha_unreachable_retrying">Kan inte nå Home Assistant</string>
-    <string name="ha_until_back">tills Home Assistant är tillbaka</string>
     <string name="ha_past_usual">Längre än vanligt</string>
     <string name="ha_reloading_detail">Din kontrollpanel laddas om</string>
     <string name="ha_usually">%1$s · vanligtvis %2$s</string>

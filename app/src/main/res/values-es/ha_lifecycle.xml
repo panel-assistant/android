@@ -12,7 +12,6 @@
     <string name="ha_step_offline">Sin conexión</string>
     <string name="ha_step_retrying">Reintentando</string>
     <string name="ha_unreachable_retrying">No se puede conectar con Home Assistant</string>
-    <string name="ha_until_back">hasta que vuelva Home Assistant</string>
     <string name="ha_past_usual">Más de lo habitual</string>
     <string name="ha_reloading_detail">Tu panel de control se está recargando</string>
     <string name="ha_usually">%1$s · normalmente %2$s</string>

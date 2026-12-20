@@ -461,6 +461,7 @@ internal class ServiceHaLinks(
             withReclaimBinding = { demand, action -> config.withBackupReclaimOwner(teardownBoundary, demand, action) },
             onConnected = config::markPanelAssistantConnected,
             onLifecycleNotice = { notice -> haLifecycle.onNativeNotice(notice) },
+            onLifecycleSocketAuthenticated = { haLifecycle.onNativeSocketAuthenticated() },
             onLifecycleAuthenticated = { haLifecycle.onNativeAuthenticated() },
             onLifecycleDisconnected = { haLifecycle.onNativeDisconnected() },
             onLifecycleRetired = {

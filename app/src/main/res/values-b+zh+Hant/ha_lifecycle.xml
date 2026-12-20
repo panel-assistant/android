@@ -12,7 +12,6 @@
     <string name="ha_step_offline">離線</string>
     <string name="ha_step_retrying">正在重試</string>
     <string name="ha_unreachable_retrying">無法連線至 Home Assistant</string>
-    <string name="ha_until_back">距離 Home Assistant 恢復</string>
     <string name="ha_past_usual">已超過平常所需時間</string>
     <string name="ha_reloading_detail">儀表板正在重新載入</string>
     <string name="ha_usually">%1$s · 通常需 %2$s</string>

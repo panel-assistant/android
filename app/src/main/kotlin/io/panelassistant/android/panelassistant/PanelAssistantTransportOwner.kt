@@ -226,6 +226,7 @@ internal class PanelAssistantTransportOwner(
     /** Evidence that a Panel Assistant answers this panel: an accepted hello, or an enrollment refusal only it sends. */
     private val onConnected: () -> Unit = {},
     private val onLifecycleNotice: (io.panelassistant.android.sensors.HaLifecycleNotice) -> Unit = {},
+    private val onLifecycleSocketAuthenticated: () -> Unit = {},
     private val onLifecycleAuthenticated: () -> Unit = {},
     private val onLifecycleDisconnected: () -> Unit = {},
     private val onLifecycleRetired: () -> Unit = {},
@@ -512,6 +513,7 @@ internal class PanelAssistantTransportOwner(
                         attemptedRoute = session.route
                         val opened = connector.connect(session.baseUrl, token)
                         connection = opened
+                        lifecycleCurrent(run, onLifecycleSocketAuthenticated)
                         publish(run, PanelAssistantTransportStatus(PanelAssistantTransportPhase.HANDSHAKING, attempt))
                         val streamClientId = voiceStream?.clientId()
                         val localAdbOffered by lazy { management?.localAdb?.offered() == true }

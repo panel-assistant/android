@@ -57,6 +57,15 @@ class PanelAssistantTransportProtocolTest {
                 assertEquals(expected, parsed.notice)
             }
         }
+        val names = JSONArray().put(" Eufy ").put("Lights").put("Air").put("Ignored")
+        val startup = notice().put("starting_integrations", names)
+        val parsed = PanelAssistantTransportProtocol.sessionEvent(event(startup), 1L) as PanelAssistantSessionEvent.Lifecycle
+        assertEquals(listOf("Eufy", "Lights", "Air"), parsed.notice.startingIntegrations)
+        assertEquals(session(startup).lifecycle, parsed.notice)
+        for (invalidNames in listOf("invalid", JSONArray().put(5).put(" ").put("a".repeat(65)))) {
+            assertEquals(session(notice()).lifecycle, session(notice().put("starting_integrations", invalidNames)).lifecycle)
+        }
+        assertEquals(session(notice("ready")).lifecycle, session(notice("ready").put("starting_integrations", names)).lifecycle)
         val nulls = notice().put("elapsed_ms", JSONObject.NULL).put("expected_ms", JSONObject.NULL)
         assertNull(session(nulls).lifecycle?.elapsedMs)
         assertTrue(session(nulls).lifecycle != null)

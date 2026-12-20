@@ -557,14 +557,14 @@ class StatusSurfaceInstrumentedTest {
         val originalTheme = config.dashboardThemeDark
         data class Case(val name: String, val state: HaLifecycleState, val elapsed: Long?, val expected: Long?, val text: Int, val clock: String? = null, val connected: Boolean = false, val expectedTrack: List<Int>? = null)
         val cases = listOf(
-            Case("stopping measured", HaLifecycleState.SHUTTING_DOWN, 30_000L, 113_000L, R.string.ha_until_back, "1:23"),
-            Case("starting measured", HaLifecycleState.STARTING, 90_000L, 113_000L, R.string.ha_until_back, "0:23"),
+            Case("stopping measured", HaLifecycleState.SHUTTING_DOWN, 30_000L, 113_000L, R.string.ha_until_dashboard, "1:23"),
+            Case("starting measured", HaLifecycleState.STARTING, 90_000L, 113_000L, R.string.ha_until_dashboard, "0:23"),
             Case("past usual", HaLifecycleState.STARTING, 999_000L, 380_000L, R.string.ha_past_usual, "+10:19"),
             Case("reloading", HaLifecycleState.BACK_ONLINE, 118_000L, 113_000L, R.string.ha_reloading_detail),
             Case("offline", HaLifecycleState.CONNECTION_LOST, null, null, R.string.ha_offline),
             Case("stopping unmeasured", HaLifecycleState.SHUTTING_DOWN, null, null, R.string.ha_not_measured),
             Case("starting unmeasured", HaLifecycleState.STARTING, null, null, R.string.ha_not_measured),
-            Case("dashboard connected during startup", HaLifecycleState.STARTING, 80_000L, 100_000L, R.string.ha_reloading_detail, connected = true, expectedTrack = listOf(10_000, 10_000, 4_000)),
+            Case("dashboard connected during startup", HaLifecycleState.STARTING, 80_000L, 100_000L, R.string.ha_reloading_detail, connected = true, expectedTrack = listOf(10_000, 10_000, 0)),
         )
         val failures = mutableListOf<String>()
         try {
@@ -575,6 +575,10 @@ class StatusSurfaceInstrumentedTest {
                     activity.setContentView(root)
                     for (case in cases) {
                         val renderer = RendererAdmissionRuntime.Live(1L, null, case.connected, null)
+                        val history = RestartHistory(activity)
+                        val reason = HaLifecycleReason.CORE_UPDATE.wireValue
+                        val saved = history.load(reason)
+                        history.save(reason, case.expected?.let { "20000,${it - 30000},10000" }.orEmpty())
                         val bar = HaLifecycleBar.attach(activity, root, { renderer })
                         val description = "$locale font=$scale dark=$dark ${case.name}"
                         try {
@@ -586,7 +590,7 @@ class StatusSurfaceInstrumentedTest {
                                 val progress = viewGroups(root).flatMap { parent ->
                                     (0 until parent.childCount).map(parent::getChildAt).filterIsInstance<ProgressBar>()
                                 }.map { it.progress }
-                                assertEquals("$description: the displayed track is the shared restart clock", expected, progress)
+                                assertEquals("$description: the track follows this dashboard", expected, progress)
                             }
                             activity.settle()
                             val texts = textViews(root).filter { it.isShown && it.text.isNotEmpty() }
@@ -646,11 +650,12 @@ class StatusSurfaceInstrumentedTest {
                                 bar.update(snapshot.copy(state = HaLifecycleState.BACK_ONLINE))
                                 activity.settle()
                                 assertTrue("$description: ready and connected closes the notice", textViews(root).none { it.isShown })
-                                assertEquals("$description: closing preserves the renderer's container", 1, root.childCount)
+                                assertEquals("$description: closing preserves the renderer's container", 2, root.childCount)
                             }
                         } catch (failure: AssertionError) {
                             failures += "$description: ${failure.message}"
                         } finally {
+                            history.save(reason, saved)
                             bar.detach()
                             assertEquals("the test retires the native card and its callbacks", 0, root.childCount)
                         }

@@ -17,6 +17,5 @@
     <string name="ha_step_reloading">Obnovování</string>
     <string name="ha_step_starting">Spouštění</string>
     <string name="ha_step_stopping">Zastavování</string>
-    <string name="ha_until_back">než bude Home Assistant zpět</string>
     <string name="ha_usually">%1$s · obvykle %2$s</string>
 </resources>
