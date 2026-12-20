@@ -109,15 +109,24 @@ class LogCaptureNoiseTest {
                 "5(10485760 size) total buffers - 4(8388608 size) used buffers - ${11372 + it}/${11377 + it} (recycle/alloc) - 108/22747 (fetch/transfer)"
         }
         val other = "12-02 18:40:01.000 6371 6400 D BufferPoolAccessor2.0: evictor expired: 1, evicted: 0"
+        // The stream waits until both consumers are attached, so neither misses a line.
+        val release = CompletableDeferred<Unit>()
+        val emitted = CompletableDeferred<Unit>()
         val cap = LogCapture(CoroutineScope(Dispatchers.IO), emptyList(), { emptyList() },
-            lineStream = { emit -> counters.forEach(emit); emit(other); awaitCancellation() },
+            lineStream = { emit ->
+                release.await(); counters.forEach(emit); emit(other)
+                emitted.complete(Unit); awaitCancellation()
+            },
             noiseSummaryIntervalMs = 50)
         val got = CopyOnWriteArrayList<String>()
         val raw = CopyOnWriteArrayList<String>()
         val sub = cap.subscribe(got::add)
         val rawSub = cap.subscribe(true, raw::add)
+        release.complete(Unit)
+        // A summary interval can end mid-burst, splitting the count across two summaries.
+        val collapsed = Regex("""codec2-bufferpool: collapsed (\d+) records""")
         try {
-            await { got.any { it.contains("codec2-bufferpool: collapsed 20 records") } }
+            await { emitted.isCompleted && got.sumOf { collapsed.find(it)?.groupValues?.get(1)?.toInt() ?: 0 } == 20 }
             assertEquals("other buffer-pool lines pass", 1, got.count { it.endsWith("evictor expired: 1, evicted: 0") })
             assertEquals("no counter line reaches an ordinary consumer", 0, got.count { it.contains("total buffers") })
             assertEquals("raw viewers keep every line", 20, raw.count { it.contains("total buffers") })
