@@ -61,10 +61,14 @@ jobs:
             exit 1
           fi
           if [ "$GITHUB_EVENT_NAME" = push ]; then
+            # A 1.0.x maintenance release is published from release/1.0 once main carries a later line.
             git fetch --no-tags origin \
-              '+refs/heads/main:refs/remotes/origin/main'
-            if ! git merge-base --is-ancestor "$source_commit" refs/remotes/origin/main; then
-              echo "::error::Release tag $RELEASE_TAG points to $source_commit, which is not on origin/main."
+              '+refs/heads/main:refs/remotes/origin/main' \
+              '+refs/heads/release/*:refs/remotes/origin/release/*'
+            if ! git merge-base --is-ancestor "$source_commit" refs/remotes/origin/main && \
+               ! { git rev-parse -q --verify refs/remotes/origin/release/1.0 >/dev/null && \
+                   git merge-base --is-ancestor "$source_commit" refs/remotes/origin/release/1.0; }; then
+              echo "::error::Release tag $RELEASE_TAG points to $source_commit, which is on neither origin/main nor origin/release/1.0."
               exit 1
             fi
           fi
@@ -178,14 +182,14 @@ jobs:
                 pending+=("$name ($status)")
               fi
             done
-            runs="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$SOURCE_COMMIT&event=push&branch=main&per_page=100")"
+            runs="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$SOURCE_COMMIT&event=push&per_page=100")"
             latest_runs="$(jq -c --arg source "$SOURCE_COMMIT" \
-              '[.workflow_runs[] | select(.head_sha == $source and .head_branch == "main" and .event == "push")]
+              '[.workflow_runs[] | select(.head_sha == $source and (.head_branch == "main" or .head_branch == "release/1.0") and .event == "push")]
                | group_by(.workflow_id) | map(max_by(.id))' <<<"$runs")"
             failed="$(jq -r '.[] | select(.status == "completed" and ((.conclusion == "success" or .conclusion == "skipped") | not))
               | "\(.name) completed as \(.conclusion) (\(.html_url))"' <<<"$latest_runs")"
             if [ -n "$failed" ]; then
-              echo "::error::A main push workflow for $SOURCE_COMMIT did not pass: ${failed//$'\n'/; }"
+              echo "::error::A main or release/1.0 push workflow for $SOURCE_COMMIT did not pass: ${failed//$'\n'/; }"
               exit 1
             fi
             while IFS= read -r line; do
@@ -237,10 +241,14 @@ jobs:
             exit 1
           fi
           if [ "$GITHUB_EVENT_NAME" = push ]; then
+            # A 1.0.x maintenance release is published from release/1.0 once main carries a later line.
             git fetch --no-tags origin \
-              '+refs/heads/main:refs/remotes/origin/main'
-            if ! git merge-base --is-ancestor "$source_commit" refs/remotes/origin/main; then
-              echo "::error::Release tag $RELEASE_TAG points to $source_commit, which is not on origin/main."
+              '+refs/heads/main:refs/remotes/origin/main' \
+              '+refs/heads/release/*:refs/remotes/origin/release/*'
+            if ! git merge-base --is-ancestor "$source_commit" refs/remotes/origin/main && \
+               ! { git rev-parse -q --verify refs/remotes/origin/release/1.0 >/dev/null && \
+                   git merge-base --is-ancestor "$source_commit" refs/remotes/origin/release/1.0; }; then
+              echo "::error::Release tag $RELEASE_TAG points to $source_commit, which is on neither origin/main nor origin/release/1.0."
               exit 1
             fi
           fi

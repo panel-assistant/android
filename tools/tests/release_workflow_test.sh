@@ -297,7 +297,8 @@ if grep -Fq 'Require clean integrated checks for the source commit' "$WORKFLOW" 
    grep -Fq '"CodeQL · javascript-typescript"' "$WORKFLOW" && \
    grep -Fq '"CodeQL · python"' "$WORKFLOW" && \
    grep -Fq 'max_attempts=150' "$WORKFLOW" && \
-   grep -Fq 'actions/runs?head_sha=$SOURCE_COMMIT&event=push&branch=main' "$WORKFLOW" && \
+   grep -Fq 'actions/runs?head_sha=$SOURCE_COMMIT&event=push&per_page=100' "$WORKFLOW" && \
+   grep -Fq '(.head_branch == "main" or .head_branch == "release/1.0")' "$WORKFLOW" && \
    grep -Fqx '      actions: read' <<<"$verify_job" && \
    grep -Fq 'sleep_seconds=10' "$WORKFLOW" && \
    grep -Fqx '      checks: read' <<<"$verify_job" && \
@@ -348,7 +349,9 @@ else
 fi
 
 if grep -Fq 'git merge-base --is-ancestor "$source_commit" refs/remotes/origin/main' <<<"$verify_job" && \
+   grep -Fq 'git merge-base --is-ancestor "$source_commit" refs/remotes/origin/release/1.0' <<<"$verify_job" && \
    grep -Fq 'git merge-base --is-ancestor "$source_commit" refs/remotes/origin/main' <<<"$package_job" && \
+   grep -Fq 'git merge-base --is-ancestor "$source_commit" refs/remotes/origin/release/1.0' <<<"$package_job" && \
    grep -Fq 'echo "SOURCE_COMMIT=$source_commit" >> "$GITHUB_ENV"' <<<"$verify_job" && \
    grep -Fq 'echo "SOURCE_COMMIT=$source_commit" >> "$GITHUB_ENV"' <<<"$package_job"; then
   pass "both parallel jobs validate and bind the same release source"
@@ -1183,7 +1186,8 @@ if [ "$(grep -Fc 'uses: gradle/actions/setup-gradle@' "$WORKFLOW")" -eq 2 ] && \
    [ "$(grep -Fxc '        uses: ./.github/actions/release-gradle-home' "$WORKFLOW")" -eq 2 ] && \
    ! grep -Eq 'cache-write-only|mode: (save|lookup)|actions/cache/save@' "$WORKFLOW" && \
    grep -Fqx '    name: Android lint' "$LINT_WORKFLOW" && \
-   [ "$(grep -Fxc '    branches: [main]' "$LINT_WORKFLOW")" -eq 2 ] && \
+   grep -Fxq '    branches: [main, release/1.0]' "$LINT_WORKFLOW" && \
+   grep -Fxq '    branches: [main]' "$LINT_WORKFLOW" && \
    ! grep -Eq '^[[:space:]]+tags:' "$LINT_WORKFLOW"; then
   pass "release builds only read main's Gradle cache and publication waits on lint from main"
 else

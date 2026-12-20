@@ -10,7 +10,7 @@ on:
   pull_request:
     paths: ['app/src/main/assets/**', 'tools/test/**', '.github/workflows/ui-layout.yml']
   push:
-    branches: [main]
+    branches: [main, release/1.0]
     paths: ['app/src/main/assets/**', 'tools/test/**', '.github/workflows/ui-layout.yml']
   workflow_dispatch:
 
