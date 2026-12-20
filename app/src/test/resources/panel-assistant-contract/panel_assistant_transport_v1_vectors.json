@@ -1,5 +1,5 @@
 {
-  "sourceRevision": "502dc6575cdd214a3cc0890ea3594e60758c8b97",
+  "sourceRevision": "c95e969c8baede53fa2202d64880910d323902df",
   "messages": [
     {
       "name": "hello_minimal",
@@ -1078,6 +1078,30 @@
       "name": "diag_boot_naive_time",
       "channel": "diag_boot",
       "value": "2026-09-14T08:00:00",
+      "accepted": false
+    },
+    {
+      "name": "diag_app_start_zoned_time",
+      "channel": "diag_app_start",
+      "value": "2026-09-14T08:00:00+00:00",
+      "accepted": true
+    },
+    {
+      "name": "diag_app_start_naive_time",
+      "channel": "diag_app_start",
+      "value": "2026-09-14T08:00:00",
+      "accepted": false
+    },
+    {
+      "name": "diag_app_exit_text",
+      "channel": "diag_app_exit",
+      "value": "Crash",
+      "accepted": true
+    },
+    {
+      "name": "diag_app_exit_object",
+      "channel": "diag_app_exit",
+      "value": {},
       "accepted": false
     },
     {

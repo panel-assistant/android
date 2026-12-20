@@ -119,6 +119,7 @@ internal class PanelStateCore(
     private val learnedProximityState: () -> Boolean? = { null },
     private val battery: AndroidBatteryTelemetry? = null,
     private val usbDebugging: () -> Observation.Reportable = { Observation.Unavailable },
+    private val processDiagnostics: AppProcessDiagnostics? = null,
     private val roomClimate: () -> RoomClimate? = { PanelMetrics.shared.roomClimate() },
 ) {
     private val lifecycle = RetirableMutationGate()
@@ -322,7 +323,8 @@ internal class PanelStateCore(
 
         for (key in diagKeys()) channel(key) {
             val exposedByDefault = requireNotNull(SettingsRegistry.spec(key)).haExposedByDefault
-            val observation = diagnosticObservation(config.haExposed(key, exposedByDefault), diagValue(key)) {
+            val exposed = config.haExposed(key, exposedByDefault)
+            val observation = diagnosticObservation(exposed, if (exposed) diagValue(key) else null) {
                 diagNoReadingReason(key)
             }
             // The integer alone cannot say "this is a floor", so the saturation flag rides with it as an
@@ -377,6 +379,7 @@ internal class PanelStateCore(
      * settled; [learnedProximity] comes from the live, settled source.
      */
     fun hardwareAvailability(key: String, learnedProximity: Boolean?): Boolean? = when (key) {
+        "diag_app_exit" -> processDiagnostics?.supportsExit == true
         "temperature" -> hasTemperature
         "humidity" -> hasHumidity
         MEDIA_CHANNEL -> media != null
@@ -922,6 +925,8 @@ internal class PanelStateCore(
         "diag_cpu" -> PanelMetrics.shared.systemSnapshot().cpuOverall?.toString()
         "diag_memory" -> PanelMetrics.shared.systemSnapshot().memPercent?.toString()
         "diag_soc_temp" -> PanelMetrics.shared.systemSnapshot().socTempC?.let { String.format(java.util.Locale.US, "%.1f", it) }
+        "diag_app_start" -> processDiagnostics?.started
+        "diag_app_exit" -> processDiagnostics?.exit
         "diag_boot" -> PanelMetrics.shared.bootTime()
         "diag_wifi_ssid" -> wifiDiagnostics(WifiDiagnosticDemand(
             ssid = true,
@@ -1000,7 +1005,7 @@ internal class PanelStateCore(
         private const val SETTLE_BAND = 6    // "still moving" if the value shifted more than this since last tick
         // Diagnostic sensors (all default local-only).
         internal val DIAG_KEYS = listOf(
-            "diag_ip", "diag_cpu", "diag_memory", "diag_soc_temp", "diag_boot",
+            "diag_ip", "diag_cpu", "diag_memory", "diag_soc_temp", "diag_app_exit", "diag_app_start", "diag_boot",
             "diag_wifi_ssid", "diag_wifi_rssi", "diag_wifi_outages_24h",
         )
         // Room climate sensors — available only on panels with a CHT8305 (see hasCht8305).

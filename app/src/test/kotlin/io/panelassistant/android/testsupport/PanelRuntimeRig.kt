@@ -169,6 +169,7 @@ internal abstract class PanelRuntimeRig {
 
     protected fun rig(
         sharedConfig: Config? = null,
+        processDiagnostics: io.panelassistant.android.AppProcessDiagnostics? = null,
         /** The durable store a new Config opens over; two rigs given one store are a process and the one
          *  that replaced it, the second reading only what the first committed. Its own commit rule applies. */
         sharedPrefs: SharedPreferences? = null,
@@ -419,6 +420,7 @@ internal abstract class PanelRuntimeRig {
         } ?: allocate(AdbController::class.java)
         val volume = VolumeController(context)
         val core = io.panelassistant.android.PanelStateCore(
+            processDiagnostics = processDiagnostics,
             config = config,
             brightness = brightness,
             screen = screen,
