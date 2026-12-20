@@ -235,6 +235,20 @@ static void stop_supervisor(pid_t supervisor) {
     (void)kill(-supervisor, SIGKILL);
     int status = 0;
     while (waitpid(supervisor, &status, 0) < 0 && errno == EINTR) { }
+    /* The socket worker dies with the group but is the supervisor's child, not ours: this process
+     * is child subreaper, so the orphan is reparented here. Until it has exited it still holds the
+     * inherited owner lock and listener, and the next setup()'s non-blocking reconciliation and
+     * supervisor flock fail on them. Reap every descendant, within the same bound
+     * wait_for_pid_exit gives a killed worker. */
+    long long deadline = monotonic_millis() + 2000;
+    for (;;) {
+        pid_t reaped = waitpid(-1, &status, WNOHANG);
+        if (reaped < 0 && errno == ECHILD) return;
+        if (reaped > 0 || (reaped < 0 && errno == EINTR)) continue;
+        if (monotonic_millis() >= deadline) break;
+        usleep(10000);
+    }
+    CHECK(0, "every adopted supervisor descendant is reaped within 2 s of SIGKILL\n");
 }
 
 static int wait_for_pong(int timeout_ms) {
@@ -385,6 +399,7 @@ int main(void) {
         return 2;
     }
     signal(SIGPIPE, SIG_IGN);
+    if (prctl(PR_SET_CHILD_SUBREAPER, 1) != 0) abort();
     test_adopted_supervisor_worker_respawn_with_guard_draft();
     test_adopted_supervisor_ticks_guard_after_adoption();
     guard_test_reset();
