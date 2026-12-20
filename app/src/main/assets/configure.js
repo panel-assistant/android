@@ -223,27 +223,34 @@
     hold.flight = false;
     // A gesture finished while this one was in flight goes now; its answer settles the row.
     if (hold.queued) { var next = hold.queued; hold.queued = null; send(key, expose, next); return; }
-    // A newer change still being stepped or typed keeps the hold.
-    if (hold.timer || hold.local) return;
-    delete holds[id];
     var body = reply && reply.result && typeof reply.result === "object" ? reply.result : {};
     var partial = body.status === "saved-partial" && Array.isArray(body.applied) && body.applied.indexOf(id) >= 0;
-    if (!reply || (reply.outcome !== "applied" && !partial)) {
+    var applied = !!reply && (reply.outcome === "applied" || partial);
+    var value;
+    if (applied) {
+      // As Home Assistant does, the row keeps the value it sent until the next push; a push that arrived during
+      // the hold and moved off the old value already carries the panel's newer (or normalised) value.
+      var latest = expose ? cfg.panelExpose[key] : cfg.panel[key];
+      value = hold.pushed && latest !== hold.before ? latest : hold.sent;
+      var field = fieldOf(key);
+      if (!expose && field && field.secret) value = "";   // a secret is never shown back; blank keeps it
+      if (expose) cfg.panelExpose[key] = value;
+      else cfg.panel[key] = value;
+    }
+    // A newer change still being stepped or typed keeps the hold. The panel now holds what this send applied,
+    // so a refusal of that newer change puts this value back, not the one from before it.
+    if (hold.timer || hold.local) {
+      if (applied) { hold.before = value; hold.pushed = false; }
+      return;
+    }
+    delete holds[id];
+    if (!applied) {
       showRowMessage(key, !reply ? cfg.i18nText("configure.error.network", "Failed (network)") : refusal(reply, body));
       restore(key, expose);
       return;
     }
-    // As Home Assistant does, the row keeps the value it sent until the next push; a push that arrived during
-    // the hold and moved off the old value already carries the panel's newer (or normalised) value.
-    var latest = expose ? cfg.panelExpose[key] : cfg.panel[key];
-    var value = hold.pushed && latest !== hold.before ? latest : hold.sent;
-    var field = fieldOf(key);
-    if (!expose && field && field.secret) value = "";   // a secret is never shown back; blank keeps it
-    if (expose) { cfg.expose[key] = value; cfg.panelExpose[key] = value; }
-    else {
-      cfg.panel[key] = value;
-      if (!typing[key]) cfg.values[key] = value;   // newer typed text stays until it is committed
-    }
+    if (expose) cfg.expose[key] = value;
+    else if (!typing[key]) cfg.values[key] = value;   // newer typed text stays until it is committed
     showRowMessage(key, partial ? refusal(reply, body) : "");
     if (!expose && key === "ui_language") { cfg.reloadForSavedUiLanguage(); return; }
     var previousUrl = cfg.values.ha_url, previousAuth = cfg.haAuth;

@@ -48,7 +48,7 @@ async function harness({ onPost, discovery = {} } = {}) {
     ha_expose: {}, ha_auth: { configured: false }, apply_pending: {}, apply_stalled: [], renderer_pending: [],
   };
   const posts = [];
-  let documents = 0;
+  let documents = 0, reads = 0;
   const apply = async (form) => {
     for (const [key, value] of form) {
       const current = state.settings[key];
@@ -72,6 +72,7 @@ async function harness({ onPost, discovery = {} } = {}) {
       response.statusCode = reply.status;
       return send({ ...reply.body, ...state });
     }
+    if (path === '/api/v1/config/values') reads++;
     if (path === '/api/v1/config' || path === '/api/v1/config/values') return send(state);
     if (path === '/api/v1/apps') return send({ apps: [] });
     if (path === '/api/v1/config/home-dashboards') return send({ queried: true, items: [], default: { explicit: false, path: '' } });
@@ -80,7 +81,7 @@ async function harness({ onPost, discovery = {} } = {}) {
     response.statusCode = 404; response.end('not found');
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  return { server, state, posts, documents: () => documents, url: `http://127.0.0.1:${server.address().port}`, apply };
+  return { server, state, posts, documents: () => documents, reads: () => reads, url: `http://127.0.0.1:${server.address().port}`, apply };
 }
 
 const engines = [
@@ -286,8 +287,16 @@ for (const engine of engines) {
     assert.equal(h.state.settings.camera_fps, 16);
     await fps.fill('99'); await fps.press('Tab');
     await h.p.clock.resume();
-    await until('the range named on the row', async () => (await h.p.locator('#cfg-camera_fps .cfg-row-message').count()) === 1);
+    const message = h.p.locator('#cfg-camera_fps .cfg-row-message');
+    await until('the range named on the row', async () => (await message.count()) === 1);
     assert.deepEqual(h.posts, [{ camera_fps: '16' }], 'the step was overtaken and the refused value never sent');
+    // The refusal puts back what the panel holds (the first value, applied meanwhile), so the next update
+    // changes nothing on the row and the message stays.
+    assert.equal(await fps.inputValue(), '16');
+    const reads = h.reads();
+    await until('an update from the panel after the refusal', () => h.reads() >= reads + 2, 3000);
+    assert.equal(await message.count(), 1, 'the range stays named on the row');
+    assert.equal(await fps.inputValue(), '16');
     h.state.settings.camera_fps = 22;
     await until('the change made elsewhere on the row', async () => await fps.inputValue() === '22', 3000);
   });
