@@ -1,5 +1,6 @@
 package io.panelassistant.android.http
 
+import android.os.Build
 import io.panelassistant.android.platform.PublicVendorMetadata
 import io.panelassistant.android.util.WebViewUpdate
 import io.ktor.http.ContentType
@@ -9,6 +10,13 @@ import io.ktor.server.routing.Route
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.NoSuchFileException
+import java.nio.file.Path
+import java.nio.file.Paths
+import java.nio.file.attribute.BasicFileAttributes
 
 internal fun PublicVendorMetadata.filterWebViewObservation(observation: JSONObject) {
     if (!observation.isNull("profile_id")) {
@@ -34,7 +42,7 @@ internal fun Route.webViewRoutes(
     get("/webview", name = "webview.observe") {
         call.response.headers.append(HttpHeaders.CacheControl, "no-store")
         call.respondText(withContext(Dispatchers.IO) {
-            publicBody(owner.observe())
+            publicBody(owner.observe().put("command_line", webViewCommandLine()))
         }, ContentType.Application.Json)
     }
     post("/webview", name = "webview.install") {
@@ -44,5 +52,31 @@ internal fun Route.webViewRoutes(
             HttpStatusCode.fromValue(answer.status) to publicBody(answer.body)
         }
         call.respondText(body, ContentType.Application.Json, status)
+    }
+}
+
+// Chromium checks Build.TYPE and reads this file once at WebView startup. This snapshot
+// cannot tell whether an already running provider consumed any particular switches.
+internal fun webViewCommandLine(
+    buildType: String? = Build.TYPE,
+    path: Path = Paths.get("/data/local/tmp/webview-command-line"),
+): JSONObject {
+    val debugBuild = buildType == "userdebug" || buildType == "eng"
+    val status = JSONObject().put("debug_build", debugBuild)
+    fun report(exists: Boolean?, active: Boolean?) = status
+        .put("exists", exists ?: JSONObject.NULL)
+        .put("active_on_startup", if (debugBuild) active ?: JSONObject.NULL else false)
+    return try {
+        val file = Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+        report(true, when {
+            file.isSymbolicLink -> null
+            else -> file.isRegularFile && file.size() > 0 && Files.isReadable(path)
+        })
+    } catch (_: NoSuchFileException) {
+        report(false, false)
+    } catch (_: IOException) {
+        report(null, null)
+    } catch (_: SecurityException) {
+        report(null, null)
     }
 }

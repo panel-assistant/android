@@ -27,6 +27,29 @@ import java.util.concurrent.TimeUnit
 class WebViewRoutesTest {
     @get:Rule val temporary = TemporaryFolder()
 
+    @Test fun `command line reports startup eligibility without exposing switches or changing the file`() {
+        val file = temporary.root.resolve("webview-command-line")
+        fun status(build: String) = webViewCommandLine(build, file.toPath())
+        assertFalse(status("eng").getBoolean("exists"))
+        assertFalse(file.exists())
+        file.createNewFile()
+        assertFalse(status("eng").getBoolean("active_on_startup"))
+        val contents = "_ --example=private"
+        file.writeText(contents)
+        for (build in listOf("userdebug", "eng", "user", "unknown")) {
+            val snapshot = status(build)
+            assertTrue(snapshot.getBoolean("exists"))
+            assertEquals(build in listOf("userdebug", "eng"), snapshot.getBoolean("active_on_startup"))
+            assertFalse(snapshot.toString().contains("private"))
+        }
+        assertEquals(contents, file.readText())
+        val link = java.nio.file.Files.createSymbolicLink(temporary.root.toPath().resolve("link"), file.toPath())
+        assertTrue(webViewCommandLine("eng", link).isNull("active_on_startup"))
+        val unknown = webViewCommandLine("userdebug", file.toPath().resolve("child"))
+        assertTrue(unknown.has("exists") && unknown.isNull("exists"))
+        assertTrue(unknown.isNull("active_on_startup"))
+    }
+
     @Test fun `HTTP observation exposes typed candidate and install accepts JSON without caller URLs`() = testApplication {
         val scope = CoroutineScope(SupervisorJob())
         val io = FakeIo(temporary.newFolder())
@@ -37,6 +60,7 @@ class WebViewRoutesTest {
             assertEquals(HttpStatusCode.OK, read.status)
             assertEquals("no-store", read.headers[HttpHeaders.CacheControl])
             val status = JSONObject(read.bodyAsText())
+            assertEquals(setOf("exists", "debug_build", "active_on_startup"), status.getJSONObject("command_line").keys().asSequence().toSet())
             assertTrue(status.getBoolean("eligible"))
             assertEquals(spec.apkSha256, status.getJSONObject("candidate").getString("sha256"))
             assertEquals("process", status.getJSONObject("process").getString("id"))

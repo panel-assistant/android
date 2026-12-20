@@ -344,6 +344,7 @@ object DiagReader {
                 "abis=${Build.SUPPORTED_ABIS.joinToString(",") { vendorMetadata.vendorText(it) ?: "?" }}",
         )
         appendLine(PanelInfo.webViewSigningLine(ctx))
+        appendLine("webview-command-line=${webViewCommandLine()}")
         appendLine(PanelInfo.tlsTrustLine())
         appendLine(profileLine(profile, vendorMetadata))
         appendLine(bootSecurityLine(SystemProps::get, Build.TYPE))
