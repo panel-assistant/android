@@ -73,6 +73,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeFalse
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.security.KeyPairGenerator
@@ -951,6 +952,36 @@ class ConfigBundleRoutesTest {
         }
     }
 
+    @Test fun `a restore that moves a served panel to another Home Assistant applies its local filter settings`() {
+        PaneldServerHttpFixture().use { fixture ->
+            val config = fixture.config
+            val ids = prepareEntityFilterPanel(config)
+            assertEquals(ServedEntityFilterStatus.APPLIED,
+                config.commitServedEntityFilter(ENTITY_INSTANCE, ids, EntityFilterProtocol.hash(ids)).status)
+            assertTrue(config.dashboardEntityServerManaged)
+            testApplication {
+                application { mountConfigBundleRoutes(fixture) }
+                val export = JSONObject(client.get("/api/v1/config/export").bodyAsText())
+                export.getJSONObject("values")
+                    .put("ha_url", "http://b.test:8123")
+                    .put("dashboard_entity_auto_runtime", "false")
+                    .put("dashboard_entity_overrides", "+sensor.other")
+                for (query in listOf("?dry_run=1", "")) {
+                    val imported = client.post("/api/v1/config/import$query") { setBody(export.toString()) }
+                    val text = imported.bodyAsText()
+                    assertEquals(text, HttpStatusCode.OK, imported.status)
+                    val skipped = JSONObject(text).getJSONArray("skipped").let { a -> (0 until a.length()).map(a::getString) }
+                    for (key in HIDDEN_ENTITY_KEYS) assertFalse("$key skipped by $query: $text", key in skipped)
+                }
+            }
+            assertEquals("http://b.test:8123", config.haUrl)
+            assertFalse(config.dashboardEntityServerManaged)
+            fun raw(key: String) = config.getRaw(requireNotNull(SettingsRegistry.spec(key)))
+            assertEquals("false", raw("dashboard_entity_auto_runtime"))
+            assertEquals("+sensor.other", raw("dashboard_entity_overrides"))
+        }
+    }
+
     @Test fun `a panel not taking the served entity filter still imports its local filter settings`() {
         PaneldServerHttpFixture().use { fixture ->
             val config = fixture.config
@@ -972,6 +1003,8 @@ class ConfigBundleRoutesTest {
 
     /** A panel learning its own entity filter, with an owner override, as served-filter enrolment finds it. */
     private fun prepareEntityFilterPanel(config: Config): List<String> {
+        // A central-only build has no local filter to learn.
+        assumeFalse(BuildConfig.ENTITY_FILTER_CENTRAL_ONLY)
         val ids = listOf("light.office", "sensor.office")
         assertTrue(config.setHaConnection(ENTITY_ORIGIN, "token"))
         config.setHomeDashboard("/office-panel")

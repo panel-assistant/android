@@ -1816,6 +1816,13 @@ class Config private constructor(
         }
     }
 
+    /** Whether writing [nextUrl] as `ha_url` (null: left unchanged) releases the panel's entity instance:
+     * it signs out of Home Assistant or moves to another one, so the commit admits local entity-filter writes. */
+    internal fun haUrlReleasesEntityInstance(nextUrl: String?): Boolean = synchronized(CONFIG_LOCK) {
+        val nextOrigin = nextUrl?.let(::canonicalHaOrigin)
+        nextUrl != null && (nextUrl.isBlank() || nextOrigin != null && nextOrigin != canonicalHaOrigin(haUrl))
+    }
+
     /** Stage one already-normalized registry value through the same batch-aware writer as bespoke
      * Config setters. Direct HTTP uses this as its catalogue-wide persistence floor; specialized
      * setters still add their secondary-key and post-commit semantics in the same transaction. */
@@ -1904,10 +1911,7 @@ class Config private constructor(
         }
 
         override fun commit(): Boolean = synchronized(CONFIG_LOCK) {
-            val nextUrl = stagedHaUrl
-            val nextOrigin = nextUrl?.let(::canonicalHaOrigin)
-            val releasesInstance = !clearsAll && nextUrl != null &&
-                (nextUrl.isBlank() || nextOrigin != null && nextOrigin != canonicalHaOrigin(haUrl))
+            val releasesInstance = !clearsAll && haUrlReleasesEntityInstance(stagedHaUrl)
             if (!completeEntityRestore && !releasesInstance && localEntityFilterWritesBlocked &&
                 (clearsAll || keys.any { it in LOCAL_ENTITY_FILTER_WRITE_KEYS })) return false
             publishDurably { writeTo(this) }

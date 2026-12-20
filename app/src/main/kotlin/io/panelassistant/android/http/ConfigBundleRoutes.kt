@@ -117,10 +117,7 @@ internal class ConfigBundleRoutes(
         val skipped = ArrayList<String>()
         val errors = ArrayList<String>()
         val warn = warnings.toMutableList()
-        // Panel Assistant owns a served panel's entity filter, and the commit refuses any local filter write.
-        val serverOwnsEntityFilter = config.synchronizedTransaction { config.dashboardEntityServerManaged }
         for ((key, raw) in migrated) {
-            if (serverOwnsEntityFilter && key in LOCAL_ENTITY_FILTER_WRITE_KEYS) { skipped.add(key); continue }
             val spec = SettingsRegistry.spec(key)
             if (SettingsRegistry.isPersistedExposure(key)) {
                 val normalized = SettingValue.parseBool(raw)?.toString()
@@ -150,6 +147,14 @@ internal class ConfigBundleRoutes(
                 }
                 is Validation.Bad -> errors.add(v.reason)
             }
+        }
+        // Panel Assistant owns a served panel's entity filter, and the commit refuses a local filter write
+        // unless the import also moves the panel off that Home Assistant, which releases the filter.
+        val serverKeepsEntityFilter = config.synchronizedTransaction {
+            config.dashboardEntityServerManaged && !config.haUrlReleasesEntityInstance(accepted["ha_url"])
+        }
+        if (serverKeepsEntityFilter) {
+            skipped += LOCAL_ENTITY_FILTER_WRITE_KEYS.filter { accepted.remove(it) != null }
         }
         if (preserveUnconfiguredZigbeeOwnership(accepted, config.zigbeeRouterConfigured)) {
             skipped.add("zigbee_router")
