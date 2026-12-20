@@ -249,7 +249,7 @@
       }
     }
   ],
-  "sourceRevision": "6bbaa9b4636e38334b94f6c3e0ce7d7574f338c9",
+  "sourceRevision": "db738e9041fd4c22dac76c35c8799bd4ae5557b6",
   "channelDescriptors": [
     {
       "entity_category": "config",
@@ -677,6 +677,42 @@
       ],
       "device_class": null,
       "translation_key": "dashboard_theme",
+      "step": null,
+      "enabled_default": false,
+      "state_class": null,
+      "family": null,
+      "force_update": false
+    },
+    {
+      "entity_category": "diagnostic",
+      "unique_suffix": "diag_app_exit",
+      "max": null,
+      "channel": "diag_app_exit",
+      "index": null,
+      "platform": "sensor",
+      "unit": null,
+      "min": null,
+      "options": null,
+      "device_class": null,
+      "translation_key": "diag_app_exit",
+      "step": null,
+      "enabled_default": false,
+      "state_class": null,
+      "family": null,
+      "force_update": false
+    },
+    {
+      "entity_category": "diagnostic",
+      "unique_suffix": "diag_app_start",
+      "max": null,
+      "channel": "diag_app_start",
+      "index": null,
+      "platform": "sensor",
+      "unit": null,
+      "min": null,
+      "options": null,
+      "device_class": "timestamp",
+      "translation_key": "diag_app_start",
       "step": null,
       "enabled_default": false,
       "state_class": null,
