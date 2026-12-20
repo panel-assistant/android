@@ -15,6 +15,7 @@ import io.panelassistant.android.sensors.HaLifecycle
 import io.panelassistant.android.sensors.HaLifecycleReason
 import io.panelassistant.android.sensors.HaLifecycleRuntime
 import io.panelassistant.android.sensors.HaLifecycleState
+import io.panelassistant.android.util.DashboardTheme
 
 /**
  * How long this panel's dashboard has been disconnected from Home Assistant, or null while it is not, or
@@ -386,8 +387,11 @@ internal class HaLifecycleBar private constructor(
             onVisibilityChanged: (Boolean) -> Unit = {},
         ): HaLifecycleBar {
             // Direct Boot: settings unreadable means the dark dashboard, and so the light card.
-            val dashboardDark = runCatching { Config(context).dashboardThemeDark }.getOrNull() ?: true
-            val notice = Notice(context, dashboardDark, NoticeForm.OVERLAY)
+            val dashboardDark = runCatching {
+                Config(context).run { DashboardTheme.forcedDark(dashboardThemeEffective) ?: dashboardThemeDark }
+            }.getOrNull() ?: true
+            // A reconnect can put the loading screen's own timer directly behind the countdown.
+            val notice = Notice(context, dashboardDark, NoticeForm.OVERLAY, surfaceAlpha = 0xFF)
             // The hero's height is fixed at the countdown's, so switching between a countdown and the step in
             // words never resizes the card.
             val hero = notice.hero("").apply {
