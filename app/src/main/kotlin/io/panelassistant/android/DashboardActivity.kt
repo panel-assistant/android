@@ -2824,6 +2824,12 @@ class DashboardActivity private constructor(
             return true
         }
 
+        /** Never trap a touchless panel behind a "leave this page?" dialog. */
+        override fun onJsBeforeUnload(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
+            result?.confirm()
+            return true
+        }
+
         override fun onShowCustomView(view: View, callback: CustomViewCallback) {
             if (!rendererCurrent(generation)) { callback.onCustomViewHidden(); return }
             if (customView != null) { callback.onCustomViewHidden(); return }

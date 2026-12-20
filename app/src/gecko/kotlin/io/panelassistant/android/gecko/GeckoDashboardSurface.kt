@@ -119,7 +119,9 @@ internal class GeckoDashboardSurface(
 
     /** Run [action] with this surface's current set registered, registering it first when it changed. */
     private fun committed(action: () -> Unit) {
-        if (!destroyed) commits.run(load = action)
+        if (!destroyed) commits.run(load = {
+            BundledGeckoRuntime.whenAllowlistApplied { if (!destroyed) action() }
+        })
     }
 
     /** Register [set], built from the scripts and listeners as they are now, with the bridge extension. */
@@ -451,6 +453,13 @@ internal class GeckoDashboardSurface(
             }
             return result
         }
+
+        /** Never trap a touchless panel behind a "leave this page?" dialog. */
+        override fun onBeforeUnloadPrompt(
+            session: GeckoSession,
+            prompt: GeckoSession.PromptDelegate.BeforeUnloadPrompt,
+        ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> =
+            GeckoResult.fromValue(prompt.confirm(AllowOrDeny.ALLOW))
     }
 
     // Last, so every delegate it hands GeckoView is initialised: an installed extension runs the
