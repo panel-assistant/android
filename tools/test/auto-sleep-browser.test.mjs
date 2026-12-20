@@ -17,9 +17,14 @@ browserTest('Auto-sleep requires an assigned Area before OFF can be switched ON'
     group: 'Behaviour',
     type: 'BOOL', available: true,
   }];
-  const harness = await startHarness((path, request) => {
+  // The panel stores each write, and its reply and later reads carry the stored values.
+  const settings = { auto_sleep: 'false' };
+  const harness = await startHarness(async (path, request) => {
     if (path === '/api/v1/config/schema') return json(schema);
-    if (path === '/api/v1/config') return json({ settings: { auto_sleep: 'false' }, ha_expose: {}, ha_auth: { configured: true } });
+    if (path === '/api/v1/config') {
+      if (request.method === 'POST') for (const [key, value] of new URLSearchParams(await requestBody(request))) settings[key] = value;
+      return json({ settings, ha_expose: {}, ha_auth: { configured: true } });
+    }
     if (path === '/api/v1/apps') return json({ apps: [] });
     if (path === '/api/v1/radio') return json({ present: false });
     if (path === '/api/v1/proximity') return json({ present: false });
