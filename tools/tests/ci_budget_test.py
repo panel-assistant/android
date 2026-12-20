@@ -460,7 +460,7 @@ class NewStepTest(unittest.TestCase):
 # listed here does no work of its own, and the reason says what bounds it instead.
 JOB_MINUTES = 10
 JOB_TIME_EXEMPT = {
-    "release.yml verify": "waits for main's own checks on the source commit, at most 150 polls 10 s apart, and builds or tests nothing itself",
+    "release.yml verify": "waits for the source branch's checks on the source commit, at most 150 polls 10 s apart, and builds or tests nothing itself",
 }
 
 
@@ -481,6 +481,16 @@ class WorkflowContractTest(unittest.TestCase):
             if isinstance(triggers, dict) and "push" in triggers and not (push or {}).get("tags"):
                 on_push.add(workflow["name"])
         self.assertEqual(on_push, set(self.config["budgets"]))
+
+    def test_release_branches_receive_the_same_push_checks_as_main(self):
+        for path, workflow in self.workflows.items():
+            triggers = workflow.get(True, workflow.get("on", {}))
+            push = triggers.get("push") or {}
+            if "main" in push.get("branches", []):
+                self.assertIn("release/[0-9]+.[0-9]+", push["branches"], path)
+                if path in {"ci.yml", "lint.yml", "security-analysis.yml"}:
+                    self.assertNotIn("paths", push, path)
+                    self.assertNotIn("paths-ignore", push, path)
 
     def test_every_budgeted_workflow_warns_on_its_own_slow_push(self):
         checked = set()
