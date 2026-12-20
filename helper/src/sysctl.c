@@ -75,7 +75,9 @@ static int reload_pkg(const char *pkg) {
 // Launch an activity by component (pkg/cls) via `am start` — root, so it's not subject to the
 // Android 10+ background-activity-launch limits that block an app's own startActivity from a service.
 static int start_component(const char *comp) {
-    if (!valid_component(comp)) return -1;
+    // A component is pkg/cls. A bare package would reach `am start -n` naming only the package,
+    // which can be the app itself or a critical system package; refuse it before any exec.
+    if (!valid_component_shape(comp)) return -1;
     const char *const argv[] = { "am", "start", "-n", comp, NULL };
     return command_ok(sysexec_run_argv_timeout("/system/bin/am", argv, 1, HAPANELD_FRAMEWORK_TIMEOUT_MS, NULL)) ? 0 : -1;
 }
