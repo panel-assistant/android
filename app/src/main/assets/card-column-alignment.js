@@ -6,9 +6,9 @@
 // one delayed pass covers WebKit's late fragmentation. Every `.cards` container on the page is
 // attached when this script loads; attach() also returns the scheduler for callers that already
 // know a layout changed.
-(function (global) {
+var CardColumnAlignment = (function (global, panel) {
   "use strict";
-  if (global.CardColumnAlignment) return;
+  if (panel && global.CardColumnAlignment) return global.CardColumnAlignment;
   var byId = Object.create(null);
   var byRoot = typeof global.WeakMap === "function" ? new global.WeakMap() : null;
   var nextFrame = global.requestAnimationFrame || function (callback) {
@@ -117,14 +117,15 @@
     if (id !== null) byId[id] = schedule;
     if (byRoot) byRoot.set(root, schedule);
     observe(root, schedule);
-    if (global.addEventListener) global.addEventListener("resize", schedule);
-    if (global.visualViewport && global.visualViewport.addEventListener) {
+    if (panel && global.addEventListener) global.addEventListener("resize", schedule);
+    if (panel && global.visualViewport && global.visualViewport.addEventListener) {
       global.visualViewport.addEventListener("resize", schedule);
     }
     var fonts = global.document && global.document.fonts;
     if (fonts && fonts.ready && typeof fonts.ready.then === "function") {
       fonts.ready.then(schedule);
     }
+    if (!panel) schedule();
     return schedule;
   }
 
@@ -137,10 +138,12 @@
     });
   }
 
-  global.CardColumnAlignment = { attach: attach };
+  // Sidebar walls are attached individually inside a shadow root.
+  if (!panel) return { attach: attach, normalize: normalize };
   attachAll();
   if (global.document && global.document.readyState === "loading" &&
       typeof global.document.addEventListener === "function") {
     global.document.addEventListener("DOMContentLoaded", attachAll);
   }
-})(window);
+  return { attach: attach };
+})(window, true);
