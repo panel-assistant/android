@@ -308,16 +308,25 @@ for (const engine of engines) {
     { title: 'a refused queued value puts back the value applied before it', key: 'camera_fps', first: '16', stored: '16', second: '17', reason: 'Frame rate is busy' },
     { title: 'a refused queued value puts back the value as the panel stored it', key: 'panel_id', first: 'Porch Display', stored: 'porch_display', second: '!!!', reason: 'panel_id: must contain a letter or digit',
       store: (state) => { state.settings.panel_id = state.settings.panel_id.toLowerCase().replace(/[^a-z0-9]+/g, '_'); } },
+    // A reply's settings can come from a snapshot taken before the write; only a Panel ID is read from it.
+    { title: 'a refused queued value keeps the applied value over a stale reply', key: 'camera_fps', first: '16', stored: '16', second: '17', reason: 'Frame rate is busy',
+      stale: true },
   ];
   for (const c of queuedRefusals) {
     engineTest(`${engine.name}: ${c.title}`, async (t) => {
       let count = 0, release;
       const h = await open(engine, t, {
         onPost: async (form, { apply, state }) => {
-          if (++count > 1) return { status: 400, body: { ok: false, message: c.reason } };
+          if (++count > 1) {
+            if (c.stale) state.settings[c.key] = Number(c.first);
+            return { status: 400, body: { ok: false, message: c.reason } };
+          }
           await new Promise((resolve) => { release = resolve; });
+          const before = state.settings[c.key];
           const reply = await apply(form);
           if (c.store) c.store(state);
+          // The panel's reads lag the write until after the refusal, and its reply carries the old value.
+          if (c.stale) { state.settings[c.key] = before; reply.body.settings = { ...state.settings }; }
           return reply;
         },
       });

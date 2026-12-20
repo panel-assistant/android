@@ -226,11 +226,11 @@
     var applied = !!reply && (reply.outcome === "applied" || partial);
     var value;
     if (applied) {
-      // The row takes the value as the panel stored it (a Panel ID becomes its slug), from the reply when it
-      // carries one, else the value sent; a push that arrived during the hold and moved off the old value
-      // already carries the panel's newer value.
+      // The row keeps the value it sent, except a Panel ID, which the panel stores as its slug and names in the
+      // reply (other values in a reply can come from a stale snapshot); a push that arrived during the hold and
+      // moved off the old value already carries the panel's newer value.
       var latest = expose ? cfg.panelExpose[key] : cfg.panel[key];
-      var stored = expose ? null : panelValues(body)[key];
+      var stored = !expose && key === "panel_id" ? panelValues(body)[key] : null;
       value = hold.pushed && latest !== hold.before ? latest : stored != null ? stored : hold.sent;
       var field = fieldOf(key);
       if (!expose && field && field.secret) value = "";   // a secret is never shown back; blank keeps it
