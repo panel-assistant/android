@@ -287,6 +287,109 @@ class LocalAdbRuntimeTest {
         assertTrue(endpoint.effects.isEmpty())
     }
 
+    @Test fun optedInReadyReportsBundledBuildAndUpgradeNeedForHelperOnlyPanels() = runTest {
+        val bundled = io.panelassistant.android.BuildConfig.HELPER_BUILD_ID
+        val oldBuild = "0".repeat(64)
+        var daemonAvailable = true
+        var daemonBuild: String? = "BUILDID $oldBuild"
+        val daemon = object : io.panelassistant.android.platform.Daemon {
+            override fun available() = daemonAvailable
+            override fun send(cmd: String) = if (cmd == "BUILDID") daemonBuild else null
+            override fun sendLong(cmd: String, timeoutMs: Long) = io.panelassistant.android.platform.DaemonLongResult.NotSubmitted
+            override fun sendBytes(cmd: String) = null
+        }
+        val endpoint = Endpoint().apply { status = null }
+        val runtime = LocalAdbRuntime(
+            backgroundScope, endpoint, { JSONObject() }, { false },
+            StandardTestDispatcher(testScheduler), { it() }, daemon = daemon, keepOff = { false },
+        )
+        runtime.session("granted", true); runCurrent()
+
+        val probeArgs = JSONObject().put("include_build_id", true).put("include_bundled_build_id", true)
+        // Pre-1.1 helper-only panel: no adb-recovery endpoint yet, live main helper has older build.
+        val pre11 = runtime.request("adb.ready", probeArgs, { true }).result as JSONObject
+        assertFalse(pre11.getBoolean("ready"))
+        assertTrue(pre11.isNull("build_id"))
+        assertEquals(bundled, pre11.getString("bundled_build_id"))
+        assertTrue(pre11.getBoolean("helper_needs_upgrade"))
+
+        // Without include_bundled_build_id, the reply omits the new fields.
+        val compat = runtime.request("adb.ready", JSONObject().put("include_build_id", true), { true }).result as JSONObject
+        assertFalse(compat.has("bundled_build_id"))
+        assertFalse(compat.has("helper_needs_upgrade"))
+
+        // Outdated 1.1+ helper-only panel: endpoint ready with old build, app bundles newer build.
+        endpoint.status = LocalAdbState(managed = false, recoveryHold = false, buildId = oldBuild)
+        val outdated11 = runtime.request("adb.ready", probeArgs, { true }).result as JSONObject
+        assertTrue(outdated11.getBoolean("ready"))
+        assertEquals(oldBuild, outdated11.getString("build_id"))
+        assertEquals(bundled, outdated11.getString("bundled_build_id"))
+        assertTrue(outdated11.getBoolean("helper_needs_upgrade"))
+
+        // Current 1.1+ helper: endpoint ready with bundled build -> no upgrade needed.
+        endpoint.status = LocalAdbState(managed = false, recoveryHold = false, buildId = bundled)
+        val current = runtime.request("adb.ready", probeArgs, { true }).result as JSONObject
+        assertTrue(current.getBoolean("ready"))
+        assertEquals(bundled, current.getString("build_id"))
+        assertEquals(bundled, current.getString("bundled_build_id"))
+        assertFalse(current.getBoolean("helper_needs_upgrade"))
+
+        // Rootless / absent helper: no endpoint, daemon unavailable -> no upgrade needed.
+        endpoint.status = null
+        daemonAvailable = false
+        daemonBuild = null
+        val absent = runtime.request("adb.ready", probeArgs, { true }).result as JSONObject
+        assertFalse(absent.getBoolean("ready"))
+        assertEquals(bundled, absent.getString("bundled_build_id"))
+        assertFalse(absent.getBoolean("helper_needs_upgrade"))
+    }
+
+    @Test fun realBuildMismatchPreservesKeepOffIntentWithoutWeakeningAdmission() = runTest {
+        val bundled = io.panelassistant.android.BuildConfig.HELPER_BUILD_ID
+        val wire = io.panelassistant.android.util.MainRecoveryWireFixture().apply {
+            build = "BUILDID ${"0".repeat(64)}"
+        }
+        val daemon = object : io.panelassistant.android.platform.Daemon by wire.client {
+            override fun available(): Boolean = !wire.missing
+            override fun send(cmd: String): String? = if (!wire.missing && cmd == "BUILDID") wire.build else null
+        }
+        var keep = true
+        val runtime = LocalAdbRuntime(
+            backgroundScope, RootLocalAdbEndpoint(wire.client), { JSONObject() }, { false },
+            StandardTestDispatcher(testScheduler), { it() }, daemon = daemon, keepOff = { keep },
+        )
+        runtime.session("granted", true); runCurrent()
+        wire.commands.clear()
+
+        val probeArgs = JSONObject().put("include_build_id", true).put("include_bundled_build_id", true)
+        val keptOff = runtime.request("adb.ready", probeArgs, { true }).result as JSONObject
+        assertFalse("HelperClient still rejects mismatched build before STATUS", keptOff.getBoolean("ready"))
+        assertTrue(wire.commands.none { it.second == "STATUS" })
+        assertTrue("opt-in upgrade probe preserves Keep ADB off intent", keptOff.getBoolean("managed"))
+        assertTrue(keptOff.getBoolean("helper_needs_upgrade"))
+        assertEquals(bundled, keptOff.getString("bundled_build_id"))
+
+        // Legacy probe without include_bundled_build_id retains pure owner-state semantics.
+        val legacy = runtime.request("adb.ready", JSONObject().put("include_build_id", true), { true }).result as JSONObject
+        assertFalse(legacy.getBoolean("ready"))
+        assertFalse(legacy.getBoolean("managed"))
+
+        // Unprotected mismatched helper stays unmanaged so PA converges it.
+        keep = false
+        val unmanaged = runtime.request("adb.ready", probeArgs, { true }).result as JSONObject
+        assertFalse(unmanaged.getBoolean("ready"))
+        assertFalse(unmanaged.getBoolean("managed"))
+        assertTrue(unmanaged.getBoolean("helper_needs_upgrade"))
+
+        // Missing owner after reboot is not masked by Keep ADB off.
+        keep = true
+        wire.missing = true
+        val missing = runtime.request("adb.ready", probeArgs, { true }).result as JSONObject
+        assertFalse(missing.getBoolean("ready"))
+        assertFalse(missing.getBoolean("managed"))
+        assertFalse(missing.getBoolean("helper_needs_upgrade"))
+    }
+
     @Test fun theCompletedMigrationDoesNotGiveBackAnotherLease() = runTest {
         val endpoint = Endpoint().apply { status = LocalAdbState(true, false) }
         var due = true

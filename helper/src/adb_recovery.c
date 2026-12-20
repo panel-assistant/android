@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "adb_recovery.h"
+#include "guard_maintenance.h"
 #include "identity.h"
 #include "props.h"
 #include "util.h"
@@ -1858,6 +1859,12 @@ static int retire_stale_launch(pid_t incumbent, int directory, long long deadlin
     close(process);
     return result;
 }
+static int bootstrap_adb_listener_open(void) {
+    char service[32];
+    return !property("init.svc.adbd", service, sizeof service) &&
+        !strcmp(service, "running") && tcp_listener(1) == 1;
+}
+
 #define BOOTSTRAP_BUDGET_MS 6000
 /* 0: exact merged main already serves; 2: safe secondary bootstrap; 1: refuse.
  * An occupied main socket is never a licence to replace or kill an installed helper outside
@@ -1903,13 +1910,24 @@ int adb_recovery_bootstrap(void) {
     if (read_deadline > deadline) read_deadline = deadline;
     char response[160], expected[160];
     unsigned major = 0, minor = 0; char version[32], extra;
-    int identified = !write_all(fd, "VERSION\n", 8) && !read_line(fd, response, sizeof response) &&
-        sscanf(response, "HELPER version=%31s proto=%u.%u %c", version, &major, &minor, &extra) == 3 && major == 1 && minor >= 16;
-    identified = identified && !write_all(fd, "BUILDID\n", 8) && !read_line(fd, response, sizeof response);
+    int version_ok = !write_all(fd, "VERSION\n", 8) && !read_line(fd, response, sizeof response) &&
+        sscanf(response, "HELPER version=%31s proto=%u.%u %c", version, &major, &minor, &extra) == 3 && major == 1;
+    int identified = version_ok && minor >= 16;
+    int build_ok = version_ok && !write_all(fd, "BUILDID\n", 8) && !read_line(fd, response, sizeof response);
     snprintf(expected, sizeof expected, "BUILDID %s", helper_build_id());
     /* Ordinary BUILDID carries the exact build identity. */
-    int matched = identified && !strcmp(response, expected);
-    identified = identified && !write_all(fd, "STATUS\n", 7) && !read_line(fd, response, sizeof response);
+    int matched = build_ok && !strcmp(response, expected);
+    if (build_ok && !matched && ensure_startup_current(directory)) {
+        long long remaining = deadline - now_ms();
+        if (remaining > 0) {
+            /* Canonical /data/local/hapaneld-helper upgrades only via its own Guard replacement. */
+            if (!guard_maintenance_bootstrap_upgrade_app(
+                    peer.pid, name, bootstrap_adb_listener_open, (unsigned)remaining)) {
+                close(fd); close(directory); return 0;
+            }
+        }
+    }
+    identified = identified && build_ok && !write_all(fd, "STATUS\n", 7) && !read_line(fd, response, sizeof response);
     if (identified && (!strncmp(response, "UNAVAILABLE ", 12) || !strcmp(response, "ERR"))) {
         close(fd);
         int result = matched ? (!strncmp(response, "UNAVAILABLE ", 12) ? 0 : 1)

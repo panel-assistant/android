@@ -9,6 +9,7 @@ import io.panelassistant.android.control.Su
 import io.panelassistant.android.control.suSearchPath
 import io.panelassistant.android.platform.Daemon
 import io.panelassistant.android.util.HelperClient
+import io.panelassistant.android.util.helperBuildIdentitySupported
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -136,10 +137,12 @@ internal class LocalAdbRuntime(
         }
     }
 
-    // A structural su refusal need not hide a compatible running ordinary helper. This short read-only
-    // capability check runs per PA hello; the eventual action independently admits its carrying socket.
+    // A structural su refusal need not hide a compatible running ordinary helper (current or older).
+    // This short read-only capability check runs per PA hello; the eventual action independently
+    // admits its carrying socket.
     override fun offered(): Boolean = !rootKnownUnusable() || readOwnerState() != null ||
-        daemon.supportsAdbRecovery().also { if (it) recoveryOwnerSeen = true }
+        daemon.supportsAdbRecovery().also { if (it) recoveryOwnerSeen = true } ||
+        daemon.available()
 
     override fun session(token: String, granted: Boolean) {
         val (current, fresh, retainExistingLease) = RemoteDebugSecurityTransitionGate.withLock {
@@ -559,8 +562,12 @@ internal class LocalAdbRuntime(
         if (!currentRequest()) return refused("expired")
         val release = if (op == "adb.release") LocalAdbAssetRelease.parse(args) ?: return refused() else null
         val leasedPrepare = op == "adb.prepare" && args.length() == 1 && args.opt("leased") == true
+        val validReadyArgs = op == "adb.ready" && args.length() in 1..2 &&
+            args.keys().asSequence().all {
+                (it == "include_build_id" || it == "include_bundled_build_id") && args.opt(it) is Boolean
+            }
         if (op != "adb.shell" && op != "adb.cmd" && args.length() != 0 && !leasedPrepare && release == null &&
-            !(op == "adb.ready" && args.length() == 1 && args.opt("include_build_id") is Boolean)) return refused()
+            !validReadyArgs) return refused()
         return withContext(dispatcher) {
             if (op == "adb.shell" || op == "adb.recover" || typed != null) {
                 // Shell execution has its own queue. Recheck session authority at the helper write boundary.
@@ -634,8 +641,23 @@ internal class LocalAdbRuntime(
                         }
                         "adb.ready" -> {
                             val state = publish()
-                            JSONObject().put("ready", state != null).put("managed", state?.managed == true).put("recovery_hold", state?.recoveryHold == true).put("security_unverified", state?.securityUnverified == true).also {
+                            val includeBundled = args.opt("include_bundled_build_id") == true
+                            val liveHelper = includeBundled && (state != null || daemon.available())
+                            val buildMatches = if (state != null) {
+                                state.buildId == BuildConfig.HELPER_BUILD_ID
+                            } else {
+                                liveHelper && helperBuildIdentitySupported(daemon.send("BUILDID"), BuildConfig.HELPER_BUILD_ID)
+                            }
+                            val helperNeedsUpgrade = includeBundled && liveHelper && !buildMatches
+                            // HelperClient rejects mismatched builds before STATUS; preserve Keep ADB off
+                            // intent on the opt-in upgrade probe without weakening socket admission.
+                            val managed = state?.managed == true || (helperNeedsUpgrade && keepOff())
+                            JSONObject().put("ready", state != null).put("managed", managed).put("recovery_hold", state?.recoveryHold == true).put("security_unverified", state?.securityUnverified == true).also {
                                 if (args.opt("include_build_id") == true) it.put("build_id", state?.buildId ?: JSONObject.NULL)
+                                if (includeBundled) {
+                                    it.put("bundled_build_id", BuildConfig.HELPER_BUILD_ID)
+                                    it.put("helper_needs_upgrade", helperNeedsUpgrade)
+                                }
                             }
                         }
                         else -> return@withEffects refused("unknown_command")

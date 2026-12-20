@@ -111,6 +111,14 @@ int guard_maintenance_replacement_startup_reconcile_app(char nonce[65]);
 /* Fixed root bootstrap only. Abort an exact orphaned pre-swap transaction, preserving both
  * helper binaries. Returns 1 reconciled, 0 truly empty, -1 HOLD; never resumes or launches. */
 int guard_maintenance_reconcile_stale_replacement(void);
+/* Fixed root bootstrap only (--adb-recovery). Upgrade a canonical /data/local/hapaneld-helper
+ * in place through its own Guard replacement protocol; never signals or kills the incumbent.
+ * Returns 0 once helper_build_id() serves socket_name, -1 otherwise. */
+int guard_maintenance_bootstrap_upgrade_app(
+    pid_t peer_pid,
+    const char *socket_name,
+    int (*adb_listener_open)(void),
+    unsigned timeout_ms);
 
 enum guard_test_fault {
     GUARD_TEST_FAULT_NONE = 0,
