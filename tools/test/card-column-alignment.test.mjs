@@ -46,12 +46,36 @@ const columnTops = (page, selector) => page.evaluate((selector) => {
   return [...columns.entries()].sort((a, b) => a[0] - b[0]).map(([, top]) => top);
 }, selector);
 
-const settle = (page) => page.waitForTimeout(400); // one frame plus the module's 120 ms pass, with margin
+// Let the module's pending passes (at load: attach, DOMContentLoaded, fonts.ready; later, the delayed
+// pass after a correction) finish before a test changes a card, so none of them can correct the change
+// in the module's place. Ordered in the page rather than timed from outside: a pass's frame runs before a
+// frame requested after it, and its 120 ms timer fires before a longer timer set after it, however far a
+// loaded runner lets them slip.
+const passesDone = (page) => page.evaluate(async () => {
+  await document.fonts.ready;
+  const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+  await frame(); await frame();
+  await new Promise((resolve) => setTimeout(resolve, 150));
+});
 
-function assertOneTopEdge(tops, message) {
-  assert.ok(tops.length >= 2, `expected two columns, got ${tops.length}`);
-  const spread = Math.max(...tops) - Math.min(...tops);
-  assert.ok(spread <= 1, `${message}: column tops ${tops.join(', ')}`);
+// Wait for the columns to share one top edge, not for a fixed time: the module needs one frame plus its
+// 120 ms pass, and on a loaded runner WebKit's frames and timers slip past any fixed sleep. Each change
+// below leaves two top edges, so only the module's correction can end the wait; the bound is how long a
+// loaded runner may take, not a latency promise.
+async function untilOneTopEdge(page, selector, message, ms = 5000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const tops = await columnTops(page, selector);
+    assert.ok(tops.length >= 2, `expected two columns, got ${tops.length}`);
+    if (Math.max(...tops) - Math.min(...tops) <= 1) {
+      await passesDone(page);
+      const after = await columnTops(page, selector);
+      assert.ok(Math.max(...after) - Math.min(...after) <= 1, `${message}, after the delayed pass: column tops ${after.join(', ')}`);
+      return;
+    }
+    if (Date.now() > end) assert.fail(`${message}: column tops ${tops.join(', ')} after ${ms} ms`);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
 }
 
 const engines = [
@@ -69,27 +93,25 @@ for (const engine of engines) {
     t.after(async () => { await browser.close(); await new Promise((resolve) => h.server.close(resolve)); });
     const page = await browser.newPage({ viewport: { width: 900, height: 900 } });
     await page.goto(h.url);
-    await settle(page);
+    await passesDone(page);
     return page;
   }
 
   engineTest(`${engine.name}: a column whose first card hydrates late keeps one top edge`, async (t) => {
     const page = await open(t, FOUR);
-    assertOneTopEdge(await columnTops(page, '#cards'), 'at load');
+    await untilOneTopEdge(page, '#cards', 'at load');
     // The second column's origin is stale, and the page schedules a correction for it, as views do.
     await page.evaluate(() => {
       document.querySelector('[data-name="c"]').style.transform = 'translateY(24px)';
       window.CardColumnAlignment.attach('cards')();
     });
-    await settle(page);
-    assertOneTopEdge(await columnTops(page, '#cards'), 'after the scheduled correction');
+    await untilOneTopEdge(page, '#cards', 'after the scheduled correction');
     // The origin settles as the first column's first card hydrates; the page does not schedule again.
     await page.evaluate(() => {
       document.querySelector('[data-name="c"]').style.transform = '';
       document.querySelector('[data-name="a"]').style.height = '130px';
     });
-    await settle(page);
-    assertOneTopEdge(await columnTops(page, '#cards'), 'after late hydration with no call');
+    await untilOneTopEdge(page, '#cards', 'after late hydration with no call');
   });
 
   engineTest(`${engine.name}: a .cards container no page attached aligns on its own`, async (t) => {
@@ -98,8 +120,7 @@ for (const engine of engines) {
       document.querySelector('[data-name="c"]').style.transform = 'translateY(24px)';
       document.querySelector('[data-name="b"]').style.height = '110px';
     });
-    await settle(page);
-    assertOneTopEdge(await columnTops(page, '[data-test="unnamed"]'), 'after a card resized');
+    await untilOneTopEdge(page, '[data-test="unnamed"]', 'after a card resized');
   });
 
   engineTest(`${engine.name}: a card added late keeps one top edge`, async (t) => {
@@ -111,7 +132,6 @@ for (const engine of engines) {
       late.style.height = '40px';
       document.getElementById('cards').appendChild(late);
     });
-    await settle(page);
-    assertOneTopEdge(await columnTops(page, '#cards'), 'after a card was added');
+    await untilOneTopEdge(page, '#cards', 'after a card was added');
   });
 }
