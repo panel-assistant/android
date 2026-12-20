@@ -29,6 +29,11 @@ import io.panelassistant.android.haRouteEpoch
 import io.panelassistant.android.LiveSettingRequestOutcome
 import io.panelassistant.android.ServedEntityFilterStatus
 import io.panelassistant.android.commitServedEntityFilter
+import io.panelassistant.android.LOCAL_ENTITY_FILTER_WRITE_KEYS
+import io.panelassistant.android.commitDashboardEntitySubscription
+import io.panelassistant.android.dashboardEntityOverrides
+import io.panelassistant.android.servedEntityFilterState
+import io.panelassistant.android.setDashboardEntityOverrides
 import io.panelassistant.android.dashboardEntityFilterIds
 import io.panelassistant.android.dashboardEntityLearningEnabled
 import io.panelassistant.android.dashboardEntityServerManaged
@@ -911,6 +916,80 @@ class ConfigBundleRoutesTest {
     private fun storedCertificate(name: String): String = HaServerTrust.toPem(
         HaServerTrust.parsePem(javaClass.getResource("/ha-server-trust/$name.pem")!!.readText()),
     )
+
+    @Test fun `a panel taking the served entity filter imports its own export and skips the local filter settings`() {
+        for (query in listOf("", "?mode=fleet")) PaneldServerHttpFixture().use { fixture ->
+            val config = fixture.config
+            val ids = prepareEntityFilterPanel(config)
+            assertEquals(ServedEntityFilterStatus.APPLIED,
+                config.commitServedEntityFilter(ENTITY_INSTANCE, ids, EntityFilterProtocol.hash(ids)).status)
+            assertTrue(config.dashboardEntityServerManaged)
+            val servedBefore = config.servedEntityFilterState()
+            val entityBefore = fixture.values.filterKeys { it in LOCAL_ENTITY_FILTER_WRITE_KEYS }
+            testApplication {
+                application { mountConfigBundleRoutes(fixture) }
+                val export = JSONObject(client.get("/api/v1/config/export").bodyAsText())
+                val exported = export.getJSONObject("values")
+                for (key in HIDDEN_ENTITY_KEYS) assertTrue("$key missing from the export", exported.has(key))
+                exported.put("friendly_name", "Imported panel")
+                exported.put("touch_sound", (exported.optString("touch_sound") != "true").toString())
+                val imported = client.post("/api/v1/config/import$query") { setBody(export.toString()) }
+                val text = imported.bodyAsText()
+                assertEquals(text, HttpStatusCode.OK, imported.status)
+                val body = JSONObject(text)
+                assertTrue(text, body.getString("status") in setOf("applied", "partial"))
+                val skipped = body.getJSONArray("skipped").let { a -> (0 until a.length()).map(a::getString) }
+                for (key in HIDDEN_ENTITY_KEYS) assertTrue("$key not skipped: $text", key in skipped)
+                val applied = body.getJSONArray("applied").let { a -> (0 until a.length()).map(a::getString) }
+                assertTrue("a portable setting was not applied: $text", "touch_sound" in applied)
+            }
+            // The friendly name is the panel's own identity, so only a restore carries it.
+            if (query.isEmpty()) assertEquals("Imported panel", config.friendlyName)
+            assertTrue(config.dashboardEntityServerManaged)
+            assertEquals(servedBefore, config.servedEntityFilterState())
+            assertEquals(entityBefore, fixture.values.filterKeys { it in LOCAL_ENTITY_FILTER_WRITE_KEYS })
+        }
+    }
+
+    @Test fun `a panel not taking the served entity filter still imports its local filter settings`() {
+        PaneldServerHttpFixture().use { fixture ->
+            val config = fixture.config
+            prepareEntityFilterPanel(config)
+            assertFalse(config.dashboardEntityServerManaged)
+            testApplication {
+                application { mountConfigBundleRoutes(fixture) }
+                val export = client.get("/api/v1/config/export").bodyAsText()
+                assertTrue(config.setDashboardEntityOverrides(mapOf("sensor.other" to "pinned")))
+                val imported = client.post("/api/v1/config/import") { setBody(export) }
+                val text = imported.bodyAsText()
+                assertEquals(text, HttpStatusCode.OK, imported.status)
+                val skipped = JSONObject(text).getJSONArray("skipped").let { a -> (0 until a.length()).map(a::getString) }
+                for (key in HIDDEN_ENTITY_KEYS) assertFalse("$key skipped: $text", key in skipped)
+            }
+            assertEquals(mapOf("sensor.orphan" to "pinned"), config.dashboardEntityOverrides)
+        }
+    }
+
+    /** A panel learning its own entity filter, with an owner override, as served-filter enrolment finds it. */
+    private fun prepareEntityFilterPanel(config: Config): List<String> {
+        val ids = listOf("light.office", "sensor.office")
+        assertTrue(config.setHaConnection(ENTITY_ORIGIN, "token"))
+        config.setHomeDashboard("/office-panel")
+        config.setRaw(requireNotNull(SettingsRegistry.spec("dashboard_entity_learning")), "true")
+        assertEquals(ENTITY_INSTANCE, config.prepareDashboardEntityInstance(ENTITY_ORIGIN, "/office-panel", ENTITY_INSTANCE))
+        assertTrue(config.commitDashboardEntitySubscription(true, ids, applied = true))
+        assertTrue(config.setDashboardEntityOverrides(mapOf("sensor.orphan" to "pinned")))
+        return ids
+    }
+
+    private companion object {
+        const val ENTITY_ORIGIN = "http://ha.test"
+        const val ENTITY_INSTANCE = "ha-instance"
+        val HIDDEN_ENTITY_KEYS = listOf(
+            "dashboard_entity_overrides", "dashboard_entity_learning_applied",
+            "dashboard_entity_auto_static", "dashboard_entity_auto_runtime",
+        )
+    }
 
     /**
      * The production route owner over the fixture's real Config. [onSensitiveAdmission] runs where the route

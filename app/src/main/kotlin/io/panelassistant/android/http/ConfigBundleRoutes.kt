@@ -7,6 +7,7 @@ import io.panelassistant.android.DashboardEntityBackupState
 import io.panelassistant.android.HA_SIGN_IN_KEYS
 import io.panelassistant.android.HaConnectionRoutes
 import io.panelassistant.android.LOCAL_ENTITY_FILTER_WRITE_KEYS
+import io.panelassistant.android.dashboardEntityServerManaged
 import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.ConfigBundle
 import io.panelassistant.android.config.Migrations
@@ -116,7 +117,10 @@ internal class ConfigBundleRoutes(
         val skipped = ArrayList<String>()
         val errors = ArrayList<String>()
         val warn = warnings.toMutableList()
+        // Panel Assistant owns a served panel's entity filter, and the commit refuses any local filter write.
+        val serverOwnsEntityFilter = config.synchronizedTransaction { config.dashboardEntityServerManaged }
         for ((key, raw) in migrated) {
+            if (serverOwnsEntityFilter && key in LOCAL_ENTITY_FILTER_WRITE_KEYS) { skipped.add(key); continue }
             val spec = SettingsRegistry.spec(key)
             if (SettingsRegistry.isPersistedExposure(key)) {
                 val normalized = SettingValue.parseBool(raw)?.toString()
