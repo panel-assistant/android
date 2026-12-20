@@ -405,7 +405,10 @@ class BundledProfileParityTest {
                     source.document.provisioning.software.webView?.let {
                         it.abis.isNotEmpty() || it.providers.isNotEmpty() || it.maxMajor != null
                     } == true || source.document.hardware.ezspMode != null ||
-                        source.document.provisioning.software.renderers.isNotEmpty() -> "1.1.0-rc1"
+                        source.document.provisioning.software.renderers.isNotEmpty() ||
+                        source.document.match.any.any { group ->
+                            group.all.any { it.field in setOf(ProfileFact.BOARD, ProfileFact.PRODUCT) }
+                        } -> "1.1.0-rc1"
                     source.document.logging.knownNoise.isNotEmpty() ||
                         source.document.hardware.relayCount != null ||
                         source.document.match.any.any { group ->
@@ -1071,6 +1074,8 @@ class BundledProfileParityTest {
         ResolutionFixture("non-s9e s900 product version stays generic", DeviceFacts("rk3566_r", "rk3566_r", "S900_1.0", smatekShowNavigationBar = ""), "generic"),
         ResolutionFixture("Smatek T6E/S6E on px30_evb with smatek-t6e variant", DeviceFacts("px30_evb", "px30_evb", "", px30EvbVariant = "smatek-t6e"), "smatek-t6e-s6e"),
         ResolutionFixture("Sznaner 86M/FX/F7 on px30_evb with sznaner variant", DeviceFacts("px30_evb", "px30_evb", "", px30EvbVariant = "sznaner"), "sznaner-px30"),
+        ResolutionFixture("Naner Q10 Pro (Allwinner A133, board exdroid / product ceres_b3)", DeviceFacts("A133", "ceres-b3", "", board = "exdroid", product = "ceres_b3"), "sznaner-q10-pro"),
+        ResolutionFixture("Allwinner A133 without exdroid/ceres_b3 board/product stays generic", DeviceFacts("A133", "ceres-b3", ""), "generic"),
         ResolutionFixture("collision: NSPanel Pro product_version outranks px30_evb_variant", DeviceFacts("px30_evb", "px30_evb", "NSPanel86P_4.0.12", px30EvbVariant = "smatek-t6e"), "nspanel-pro"),
         ResolutionFixture("collision: NSPanel Pro s6_android_ outranks sznaner variant", DeviceFacts("px30_evb", "px30_evb", "s6_android_2.9.9", px30EvbVariant = "sznaner"), "nspanel-pro"),
         ResolutionFixture("Portal 10 inch second generation", DeviceFacts("portal", "omni", ""), "meta-portal-10-gen2"),
@@ -1129,6 +1134,8 @@ class BundledProfileParityTest {
                     ProfileFact.OEM_PRODUCT_NAME to "unmatched-oem-name",
                     ProfileFact.BUILD_TYPE to "unmatched-build-type",
                     ProfileFact.HARDWARE to "unmatched-hardware",
+                    ProfileFact.BOARD to "unmatched-board",
+                    ProfileFact.PRODUCT to "unmatched-product",
                 )
                 group.all.forEachIndexed { index, predicate ->
                     values[predicate.field] = if (index == predicateIndex) {
@@ -1161,6 +1168,8 @@ class BundledProfileParityTest {
                         oemProductName = values.getValue(ProfileFact.OEM_PRODUCT_NAME),
                         buildType = values.getValue(ProfileFact.BUILD_TYPE),
                         hardware = values.getValue(ProfileFact.HARDWARE),
+                        board = values.getValue(ProfileFact.BOARD),
+                        product = values.getValue(ProfileFact.PRODUCT),
                     ),
                 )
             }
@@ -1197,6 +1206,8 @@ class BundledProfileParityTest {
             ProfileFact.OEM_PRODUCT_NAME -> matchingFacts.copy(oemProductName = nearValue)
             ProfileFact.BUILD_TYPE -> matchingFacts.copy(buildType = nearValue)
             ProfileFact.HARDWARE -> matchingFacts.copy(hardware = nearValue)
+            ProfileFact.BOARD -> matchingFacts.copy(board = nearValue)
+            ProfileFact.PRODUCT -> matchingFacts.copy(product = nearValue)
         }
     }
 
@@ -1292,6 +1303,7 @@ class BundledProfileParityTest {
             "smt1019",
             "sunworld-p76s01",
             "sznaner-px30",
+            "sznaner-q10-pro",
             "tpa10",
             "wf1589t",
             "zx-smt156",
@@ -1321,6 +1333,7 @@ class BundledProfileParityTest {
             "smt1019.yaml" to "59f2694919a30ebdeb60b0a5321a09416b5f5ba09967647877497ebcf882a76b",
             "sunworld-p76s01.yaml" to "7eca6a4e1e280ea6c1d3860e0de2740d256dc25704ff6469f640032d22234ef1",
             "sznaner-px30.yaml" to "b62f1f7f91099cc6b569b57f2a675e8663237e721b2753d01e62158ea5b5f52d",
+            "sznaner-q10-pro.yaml" to "546320a7b8965e51adbb2c59d7f6c5155d45460b2a506184318f30e1eea1af40",
             "tpa10.yaml" to "1c485c579ef647f8efd03a238c8d50a288b594c11d0017abc2b3d11aeb23fd58",
             "wf1589t.yaml" to "d899f9fce75bcd5dc55f10a546896a0164642ba3e4b93aec0300bbb217bfd0a2",
             "zx-smt156.yaml" to "444d23336d7d0f551ed32296db400f3113fd40644f7165baa27c434103e6ae33",

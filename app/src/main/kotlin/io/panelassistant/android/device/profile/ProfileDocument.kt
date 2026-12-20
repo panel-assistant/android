@@ -103,6 +103,8 @@ enum class ProfileFact(val yamlName: String) {
     OEM_PRODUCT_NAME("oem_product_name"),
     BUILD_TYPE("build_type"),
     HARDWARE("hardware"),
+    BOARD("board"),
+    PRODUCT("product"),
 }
 
 enum class ProfileMatchOp(val yamlName: String) {

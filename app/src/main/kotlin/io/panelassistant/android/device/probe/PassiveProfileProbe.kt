@@ -49,6 +49,8 @@ object PassiveProfileReportFactory {
             add(observed("match.any[].all[].field = oem_product_name", snapshot.facts.oemProductName, "ro.oem.product.name"))
             add(observed("match.any[].all[].field = build_type", snapshot.facts.buildType, "android.os.Build.TYPE"))
             add(observed("match.any[].all[].field = hardware", snapshot.facts.hardware, "android.os.Build.HARDWARE"))
+            add(observed("match.any[].all[].field = board", snapshot.facts.board, "android.os.Build.BOARD"))
+            add(observed("match.any[].all[].field = product", snapshot.facts.product, "android.os.Build.PRODUCT"))
             add(observed("evidence.android_sdk", snapshot.androidSdk.toString(), "android.os.Build.VERSION.SDK_INT"))
             add(observed("evidence.abis", snapshot.abis.joinToString(","), "android.os.Build.SUPPORTED_ABIS"))
             add(observed("evidence.board", snapshot.board, "android.os.Build.BOARD"))
@@ -85,6 +87,8 @@ internal fun readPassiveDeviceFacts(
     buildDisplay: String = Build.DISPLAY.orEmpty(),
     buildType: String = Build.TYPE.orEmpty(),
     hardware: String = Build.HARDWARE.orEmpty(),
+    board: String = Build.BOARD.orEmpty(),
+    product: String = Build.PRODUCT.orEmpty(),
     systemProp: (String) -> String = SystemProps::get,
     context: Context? = null,
 ): DeviceFacts {
@@ -101,6 +105,8 @@ internal fun readPassiveDeviceFacts(
         oemProductName = systemProp("ro.oem.product.name"),
         buildType = buildType,
         hardware = hardware,
+        board = board,
+        product = product,
         px30EvbVariant = Px30EvbDisambiguator.fromContext(context, model, device, productVersion),
     )
 }

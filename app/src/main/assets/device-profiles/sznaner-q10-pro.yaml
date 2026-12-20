@@ -1,0 +1,111 @@
+schema: 2
+id: sznaner-q10-pro
+version: 1.0.0
+display_name: Naner Q10 Pro
+soc_class: Allwinner A133
+soc:
+  model: Allwinner A133
+  cpu_cores:
+    - architecture: Arm Cortex-A53
+      count: 4
+metadata:
+  author: ha-paneld maintainers
+  source: https://panel-assistant.io/go/docs?page=hardware/readme
+  links:
+    - label: Manufacturer catalogue
+      url: https://www.sznaner.com/productshow.php?cid=285&id=726&lang=en
+  license: Apache-2.0
+  maturity: experimental
+  tested_firmware: []
+  limitations:
+    - >-
+      Built from owner-contributed observations on 2 GB and 4 GB Naner Q10 Pro (Allwinner A133,
+      Android 11, ARM32 userspace, board exdroid, product ceres_b3); live-hardware profile
+      qualification and wake paths are still owed.
+    - >-
+      The rotary knob reports KEYCODE_F1 (counter-clockwise), KEYCODE_F2 (clockwise), and
+      KEYCODE_F3 (press) via sunxi-keyboard with grab disabled. OEM software (com.sznaner.bgmz9
+      RotaryKnobService / XNDialog) reacts to the same keys within 3-9 ms, so keep volume under one
+      owner (either OEM software or a Home Assistant automation, never both).
+    - >-
+      Leave com.sznaner.soundeffect and its stored state intact; Android STREAM_MUSIC does not
+      reflect internal amplifier gain, and the 240x240 rotary knob display (/dev/graphics/fb1)
+      remains OEM-owned.
+    - >-
+      App-level su stays disabled (su_form: none, app_can_su: false); stock userdebug ADB runs as
+      root, while interactive su rejects 'su -c' on the reported 2 GB unit.
+    - >-
+      Screen-off uses brightness-zero on the main display as a conservative unverified default;
+      verify a local wake route before automating screen-off.
+requires:
+  # match.any[].all[].field=board and product require the 1.1.0-rc1+ parser.
+  min_core_version: 1.1.0-rc1
+  drivers:
+    - input.android-keys
+    - screen.brightness-zero
+match:
+  # Match on observed Naner Q10 Pro (Allwinner A133, Android 11) board/product identifiers from
+  # both 2 GB and 4 GB owner units rather than the unverified/reconstructed Build.DISPLAY strings.
+  priority: 500
+  fallback: false
+  any:
+    - priority: 900
+      all:
+        - field: board
+          op: equals
+          values:
+            - exdroid
+        - field: product
+          op: equals
+          values:
+            - ceres_b3
+platform:
+  # App-side su is unverified and stock su rejects 'su -c' on the reported 2 GB unit.
+  su_form: none
+  app_can_su: false
+  has_recents: true
+  launcher:
+    # Vendor launcher hosts RotaryKnobService and XNDialog; skip it in the Launcher button without
+    # disabling the package so single-owner OEM rotary/audio handling remains intact.
+    vendor_home_packages:
+      - com.sznaner.bgmz9
+hardware:
+  led:
+    mechanism: none
+    transfer: identity
+  screen_off: brightness-zero
+  has_button_backlight: false
+sensors:
+  cht8305: false
+  room_temp_offset_c: 0.0
+identity:
+  manufacturer: Naner
+  model: Q10 Pro
+  model_label_strategy: display-name
+input:
+  # Naner Q10 Pro rotary knob on sunxi-keyboard (Linux KEY_F1/F2/F3 = 59/60/61). Observed via
+  # Android accessibility without grabbing (grab: false) so sunxi-keyboard stays shared and Panel
+  # Assistant never double-acts on volume alongside com.sznaner.bgmz9 RotaryKnobService. KEY_F4
+  # (62) is listed by the driver with no established physical control and is omitted.
+  evdev_buttons:
+    - device_name: sunxi-keyboard
+      code: 59
+      grab: false
+      event_type: KEYCODE_F1
+    - device_name: sunxi-keyboard
+      code: 60
+      grab: false
+      event_type: KEYCODE_F2
+    - device_name: sunxi-keyboard
+      code: 61
+      grab: false
+      event_type: KEYCODE_F3
+cpu: {}
+display: {}
+provisioning:
+  software: {}
+  display: {}
+  # Keep com.sznaner.bgmz9 and com.sznaner.soundeffect intact so OEM rotary/amplifier control
+  # retains single ownership unless the owner deliberately changes it.
+  packages: []
+  recipes: []

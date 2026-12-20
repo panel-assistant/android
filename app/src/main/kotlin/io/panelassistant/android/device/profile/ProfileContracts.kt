@@ -752,6 +752,10 @@ data class DeviceFacts(
     val buildType: String = "",
     /** `ro.hardware` (Android `Build.HARDWARE`): distinguishes boards that share `ro.product.device` (e.g. Meta Portal Gen 1 `aloha` vs `ohana`). */
     val hardware: String = "",
+    /** `ro.product.board` (Android `Build.BOARD`): distinguishes SoC/board platforms when model is generic. */
+    val board: String = "",
+    /** `ro.product.name` (Android `Build.PRODUCT`): distinguishes board products (e.g. Allwinner A133 `ceres_b3`). */
+    val product: String = "",
 ) {
     fun normalized(): DeviceFacts = DeviceFacts(
         model = model.lowercase(),
@@ -766,6 +770,8 @@ data class DeviceFacts(
         oemProductName = oemProductName.lowercase(),
         buildType = buildType.lowercase(),
         hardware = hardware.lowercase(),
+        board = board.lowercase(),
+        product = product.lowercase(),
     )
 }
 
