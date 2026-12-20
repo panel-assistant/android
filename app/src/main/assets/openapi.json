@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "ha-paneld",
-    "version": "1.1.0-rc1",
+    "version": "1.1.0-rc2",
     "description": "Local HTTP control API for the ha-paneld Home Assistant dashboard app. Plain HTTP on the LAN. The machine API lives under /api/v1. Exceptions: GET /health and POST /play are also served directly at the root for plain-curl automations and monitors. Direct LAN writes require REST access. On a managed panel, the owner can opt in under System > REST API after the paired Panel Assistant grants optional REST access and registers its HTTP fallback verification key. With managed REST off, only loopback can send direct write requests to this API. Paired updates and removal use the panel’s native connection. If it disconnects, wait for it to reconnect and retry. The panel itself retains local access. Recorded Home Assistant addresses retain read access, and paired diagnostic reads can authenticate from a different address. Other direct API calls outside the panel pages and their files, health, diagnostics, the /ui socket, blob transfers and sign-in return 403 with {\"error\":\"rest_api_off\"}."
   },
   "servers": [{ "url": "/" }],
