@@ -244,7 +244,7 @@ $(BUILD)/bounded-exec: test/bounded_exec.c $(SRC_DIR)/sysexec.c | $(BUILD)
 # Real dispatcher + real bounded exec; only Android executable paths are remapped in the fixture.
 actuator-exec-test: run-actuator-exec
 $(BUILD)/actuator-exec: $(CORE_SRCS) $(SRC_DIR)/sysexec.c test/actuator_exec.c | $(BUILD)
-	$(SHARED_CC) $(TEST_CFLAGS) -DHAPANELD_TEST $(UNIT_TMP) -DHAPANELD_FRAMEWORK_TIMEOUT_MS=200U -DHAPANELD_INSTALL_TIMEOUT_MS=900U -DHAPANELD_STREAM_TIMEOUT_MS=250U -DGUARD_PM_PATH_TIMEOUT_MS=200U -I$(SRC_DIR) -Itest $(CORE_SRCS) $(SRC_DIR)/sysexec.c test/actuator_exec.c $(LDLIBS) -Wl,--wrap=execve -o $@
+	$(SHARED_CC) $(TEST_CFLAGS) -DHAPANELD_TEST $(UNIT_TMP) -DHAPANELD_INIT_ENVIRON_RC='"$(UNITS_TMP)/$(UNIT_NAME)/init.environ.rc"' -DHAPANELD_INIT_ENVIRON_RC_FALLBACK='"$(UNITS_TMP)/$(UNIT_NAME)/hw-init.environ.rc"' -DHAPANELD_DERIVED_CLASSPATH_RC='"$(UNITS_TMP)/$(UNIT_NAME)/derived/classpath"' -DHAPANELD_FRAMEWORK_TIMEOUT_MS=200U -DHAPANELD_INSTALL_TIMEOUT_MS=900U -DHAPANELD_STREAM_TIMEOUT_MS=250U -DGUARD_PM_PATH_TIMEOUT_MS=200U -I$(SRC_DIR) -Itest $(CORE_SRCS) $(SRC_DIR)/sysexec.c test/actuator_exec.c $(LDLIBS) -Wl,--wrap=execve -o $@
 
 $(BUILD)/logcat-fixture: test/logcat_fixture.c | $(BUILD)
 	$(CC) $(CFLAGS) test/logcat_fixture.c -o $@
