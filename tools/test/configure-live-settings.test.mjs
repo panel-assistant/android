@@ -301,6 +301,55 @@ for (const engine of engines) {
     await until('the change made elsewhere on the row', async () => await fps.inputValue() === '22', 3000);
   });
 
+  // The first value is applied while a second is queued behind it; the panel refuses the second. The row
+  // goes back to the value the panel now holds, as the panel stored it (a Panel ID is stored as its slug),
+  // so the next update leaves the refusal on the row.
+  const queuedRefusals = [
+    { title: 'a refused queued value puts back the value applied before it', key: 'camera_fps', first: '16', stored: '16', second: '17', reason: 'Frame rate is busy' },
+    { title: 'a refused queued value puts back the value as the panel stored it', key: 'panel_id', first: 'Porch Display', stored: 'porch_display', second: '!!!', reason: 'panel_id: must contain a letter or digit',
+      store: (state) => { state.settings.panel_id = state.settings.panel_id.toLowerCase().replace(/[^a-z0-9]+/g, '_'); } },
+    { title: 'a refused queued value puts back the address as the panel stored it', key: 'ha_url', first: 'http://homeassistant.local:8123/', stored: 'http://homeassistant.local:8123', second: '!!!', reason: 'ha_url: must be an http or https address',
+      store: (state) => { state.settings.ha_url = state.settings.ha_url.replace(/\/+$/, ''); } },
+    // A reply's settings can come from a snapshot taken before the write; only normalised values are read from it.
+    { title: 'a refused queued value keeps the applied value over a stale reply', key: 'camera_fps', first: '16', stored: '16', second: '17', reason: 'Frame rate is busy',
+      stale: true },
+  ];
+  for (const c of queuedRefusals) {
+    engineTest(`${engine.name}: ${c.title}`, async (t) => {
+      let count = 0, release;
+      const h = await open(engine, t, {
+        onPost: async (form, { apply, state }) => {
+          if (++count > 1) {
+            if (c.stale) state.settings[c.key] = Number(c.first);
+            return { status: 400, body: { ok: false, message: c.reason } };
+          }
+          await new Promise((resolve) => { release = resolve; });
+          const before = state.settings[c.key];
+          const reply = await apply(form);
+          if (c.store) c.store(state);
+          // The panel's reads lag the write until after the refusal, and its reply carries the old value.
+          if (c.stale) { state.settings[c.key] = before; reply.body.settings = { ...state.settings }; }
+          return reply;
+        },
+      });
+      const input = h.p.locator(`#cfg-${c.key} input`);
+      const message = h.p.locator(`#cfg-${c.key} .cfg-row-message`);
+      await input.fill(c.first); await input.press('Tab');
+      await until('the first value in flight', () => h.posts.length === 1);
+      await input.fill(c.second); await input.press('Tab');
+      release();   // the second value was committed while the first was still in flight
+      await until('the refusal on the row', async () => (await message.count()) === 1, 4000);
+      assert.deepEqual(h.posts, [{ [c.key]: c.first }, { [c.key]: c.second }]);
+      assert.equal(String(h.state.settings[c.key]), c.stored);
+      assert.equal(await input.inputValue(), c.stored, 'the row shows what the panel holds');
+      const reads = h.reads();
+      await until('an update from the panel after the refusal', () => h.reads() >= reads + 2, 3000);
+      assert.equal(await message.count(), 1, 'the refusal stays on the row');
+      assert.equal(await message.textContent(), `Not saved: ${c.reason}`);
+      assert.equal(await input.inputValue(), c.stored);
+    });
+  }
+
   engineTest(`${engine.name}: a sent secret is not shown back`, async (t) => {
     const h = await open(engine, t, { onPost: async (form, { state }) => ({ status: 200, body: { ok: true, status: 'saved', applied: [...form.keys()], pending: [], rejected: [] } }) });
     const token = h.p.locator('#cfg-ha_token input');

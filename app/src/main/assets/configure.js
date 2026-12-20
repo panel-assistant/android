@@ -35,6 +35,9 @@
 
   // The panel's values as the form shows them: typed JSON as strings, a desired value waiting for hardware
   // in place of the observed one.
+  // Settings the panel stores in a normalised form, so a reply names the value as stored.
+  var NORMALISED = { panel_id: true, ha_url: true };
+
   function panelValues(body) {
     var values = {};
     [body.settings || {}, body.apply_pending || {}].forEach(function (source) {
@@ -221,26 +224,29 @@
     var hold = holds[id];
     if (!hold || hold.call !== call) return;
     hold.flight = false;
-    // A gesture finished while this one was in flight goes now; its answer settles the row.
-    if (hold.queued) { var next = hold.queued; hold.queued = null; send(key, expose, next); return; }
     var body = reply && reply.result && typeof reply.result === "object" ? reply.result : {};
     var partial = body.status === "saved-partial" && Array.isArray(body.applied) && body.applied.indexOf(id) >= 0;
     var applied = !!reply && (reply.outcome === "applied" || partial);
     var value;
     if (applied) {
-      // As Home Assistant does, the row keeps the value it sent until the next push; a push that arrived during
-      // the hold and moved off the old value already carries the panel's newer (or normalised) value.
+      // The row keeps the value it sent, except the values the panel stores normalised and names in the reply
+      // (a Panel ID as its slug, a Home Assistant address without its trailing slash); other values in a reply can
+      // come from a stale snapshot. A push that arrived during the hold and moved off the old value already
+      // carries the panel's newer value.
       var latest = expose ? cfg.panelExpose[key] : cfg.panel[key];
-      value = hold.pushed && latest !== hold.before ? latest : hold.sent;
+      var stored = !expose && NORMALISED[key] ? panelValues(body)[key] : null;
+      value = hold.pushed && latest !== hold.before ? latest : stored != null ? stored : hold.sent;
       var field = fieldOf(key);
       if (!expose && field && field.secret) value = "";   // a secret is never shown back; blank keeps it
       if (expose) cfg.panelExpose[key] = value;
       else cfg.panel[key] = value;
     }
-    // A newer change still being stepped or typed keeps the hold. The panel now holds what this send applied,
-    // so a refusal of that newer change puts this value back, not the one from before it.
-    if (hold.timer || hold.local) {
+    // A gesture finished while this one was in flight goes now, and its answer settles the row; a newer change
+    // still being stepped or typed keeps the hold. Either way the panel now holds what this send applied, so a
+    // refusal of the newer change puts this value back, not the one from before it.
+    if (hold.queued || hold.timer || hold.local) {
       if (applied) { hold.before = value; hold.pushed = false; }
+      if (hold.queued) { var next = hold.queued; hold.queued = null; send(key, expose, next); }
       return;
     }
     delete holds[id];
