@@ -35,6 +35,9 @@
 
   // The panel's values as the form shows them: typed JSON as strings, a desired value waiting for hardware
   // in place of the observed one.
+  // Settings the panel stores in a normalised form, so a reply names the value as stored.
+  var NORMALISED = { panel_id: true, ha_url: true };
+
   function panelValues(body) {
     var values = {};
     [body.settings || {}, body.apply_pending || {}].forEach(function (source) {
@@ -226,11 +229,12 @@
     var applied = !!reply && (reply.outcome === "applied" || partial);
     var value;
     if (applied) {
-      // The row keeps the value it sent, except a Panel ID, which the panel stores as its slug and names in the
-      // reply (other values in a reply can come from a stale snapshot); a push that arrived during the hold and
-      // moved off the old value already carries the panel's newer value.
+      // The row keeps the value it sent, except the values the panel stores normalised and names in the reply
+      // (a Panel ID as its slug, a Home Assistant address without its trailing slash); other values in a reply can
+      // come from a stale snapshot. A push that arrived during the hold and moved off the old value already
+      // carries the panel's newer value.
       var latest = expose ? cfg.panelExpose[key] : cfg.panel[key];
-      var stored = !expose && key === "panel_id" ? panelValues(body)[key] : null;
+      var stored = !expose && NORMALISED[key] ? panelValues(body)[key] : null;
       value = hold.pushed && latest !== hold.before ? latest : stored != null ? stored : hold.sent;
       var field = fieldOf(key);
       if (!expose && field && field.secret) value = "";   // a secret is never shown back; blank keeps it

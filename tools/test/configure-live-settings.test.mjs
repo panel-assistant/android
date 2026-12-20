@@ -308,7 +308,9 @@ for (const engine of engines) {
     { title: 'a refused queued value puts back the value applied before it', key: 'camera_fps', first: '16', stored: '16', second: '17', reason: 'Frame rate is busy' },
     { title: 'a refused queued value puts back the value as the panel stored it', key: 'panel_id', first: 'Porch Display', stored: 'porch_display', second: '!!!', reason: 'panel_id: must contain a letter or digit',
       store: (state) => { state.settings.panel_id = state.settings.panel_id.toLowerCase().replace(/[^a-z0-9]+/g, '_'); } },
-    // A reply's settings can come from a snapshot taken before the write; only a Panel ID is read from it.
+    { title: 'a refused queued value puts back the address as the panel stored it', key: 'ha_url', first: 'http://homeassistant.local:8123/', stored: 'http://homeassistant.local:8123', second: '!!!', reason: 'ha_url: must be an http or https address',
+      store: (state) => { state.settings.ha_url = state.settings.ha_url.replace(/\/+$/, ''); } },
+    // A reply's settings can come from a snapshot taken before the write; only normalised values are read from it.
     { title: 'a refused queued value keeps the applied value over a stale reply', key: 'camera_fps', first: '16', stored: '16', second: '17', reason: 'Frame rate is busy',
       stale: true },
   ];
