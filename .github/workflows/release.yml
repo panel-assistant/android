@@ -390,6 +390,9 @@ jobs:
     # tag and its source; the seal job asserts the APK's application id and versionName against the tag.
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    strategy:
+      matrix:
+        target: [webview, arm64-v8a, armeabi-v7a]
     permissions:
       contents: read
     steps:
@@ -429,6 +432,7 @@ jobs:
       # The fatal-only release lint pass is skipped: the Lint workflow lints this exact commit on main,
       # and the verify job refuses to publish unless that check passed.
       - name: Build release APK
+        if: matrix.target == 'webview'
         run: |
           set -euo pipefail
           ./gradlew ${GRADLE_OFFLINE:+--offline} :app:assembleRelease -x lintVitalRelease --stacktrace
@@ -437,10 +441,29 @@ jobs:
           find app/build/outputs/apk/release -maxdepth 1 -type f -name '*-unsigned.apk' \
             -exec cp -t release-build {} +
 
+      - name: Build GeckoView release APK
+        if: matrix.target != 'webview'
+        env:
+          ABI: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          /usr/bin/install -d -m 0755 release-build
+          # Main's default release cache may lack the ABI-specific GeckoView AAR.
+          ./gradlew -Phapaneld.renderer=gecko "-Phapaneld.abi=$ABI" \
+            :app:assembleRelease :app:cyclonedxDirectBom -x lintVitalRelease --stacktrace
+          apks=(app/build/outputs/apk/release/*-unsigned.apk)
+          test "${#apks[@]}" = 1
+          apk=${apks[0]}
+          python3 tools/check_gecko_apk.py "$apk" "$ABI"
+          cp "$apk" "release-build/gecko-$ABI.apk"
+          bom=app/build/reports/cyclonedx-direct/bom.json
+          grep -Fq "geckoview-$ABI" "$bom"
+          cp "$bom" "release-build/gecko-$ABI.cdx.json"
+
       - name: Upload unsigned APK build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ha-paneld-release-apk-${{ github.run_id }}
+          name: ha-paneld-release-apk-${{ github.run_id }}-${{ matrix.target }}
           path: release-build/
           if-no-files-found: error
           compression-level: 0
@@ -467,7 +490,8 @@ jobs:
       - name: Download APK build
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: ha-paneld-release-apk-${{ github.run_id }}
+          pattern: ha-paneld-release-apk-${{ github.run_id }}-*
+          merge-multiple: true
           path: release-build
 
       - name: Collect unsigned release inputs
@@ -482,6 +506,9 @@ jobs:
             exit 1
           fi
           cp "${unsigned_apks[0]}" release-input/panel-assistant-unsigned.apk
+          for abi in arm64-v8a armeabi-v7a; do
+            cp "release-build/gecko-$abi.apk" "release-build/gecko-$abi.cdx.json" release-input/
+          done
           metadata=release-build/output-metadata.json
           test -s "$metadata"
           application_id=$(node -e 'const m=require("./"+process.argv[1]); process.stdout.write(m.applicationId || "")' "$metadata")
@@ -502,6 +529,10 @@ jobs:
           set -euo pipefail
           unzip -p release-input/panel-assistant-unsigned.apk assets/hapaneld-helper-arm | cmp release-input/hapaneld-helper-armeabi-v7a -
           unzip -p release-input/panel-assistant-unsigned.apk assets/hapaneld-helper-arm64 | cmp release-input/hapaneld-helper-arm64-v8a -
+          for abi in arm64-v8a armeabi-v7a; do
+            unzip -p "release-input/gecko-$abi.apk" assets/hapaneld-helper-arm | cmp release-input/hapaneld-helper-armeabi-v7a -
+            unzip -p "release-input/gecko-$abi.apk" assets/hapaneld-helper-arm64 | cmp release-input/hapaneld-helper-arm64-v8a -
+          done
           # The standalone helpers were only a comparison input; the app ships the bundled copy and
           # nothing downloads a separate helper, so they never reach the sealed or published set.
           rm -f release-input/hapaneld-helper-armeabi-v7a release-input/hapaneld-helper-arm64-v8a
@@ -511,11 +542,12 @@ jobs:
         run: |
           expected=$(printf '%s\n' \
             android-gradle-runtime.cdx.json \
+            gecko-arm64-v8a.apk gecko-arm64-v8a.cdx.json gecko-armeabi-v7a.apk gecko-armeabi-v7a.cdx.json \
             generate_install_descriptor.py \
             panel-assistant-unsigned.apk \
             profile-editor-runtime.cdx.json \
             release-body.md)
-          actual=$(find release-input -maxdepth 1 -type f -printf '%f\n' | sort)
+          actual=$(find release-input -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort)
           if [ "$actual" != "$expected" ]; then
             echo "::error::Release input set is not exact."
             diff -u <(printf '%s\n' "$expected") <(printf '%s\n' "$actual") || true
@@ -523,7 +555,7 @@ jobs:
           fi
           (
             cd release-input
-            sha256sum android-gradle-runtime.cdx.json generate_install_descriptor.py panel-assistant-unsigned.apk profile-editor-runtime.cdx.json release-body.md > MANIFEST.sha256
+            sha256sum android-gradle-runtime.cdx.json generate_install_descriptor.py panel-assistant-unsigned.apk profile-editor-runtime.cdx.json release-body.md gecko-arm64-v8a.apk gecko-arm64-v8a.cdx.json gecko-armeabi-v7a.apk gecko-armeabi-v7a.cdx.json > MANIFEST.sha256
           )
           sha256=$(sha256sum release-input/MANIFEST.sha256 | cut -d' ' -f1)
           echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
@@ -572,11 +604,12 @@ jobs:
           expected=$(printf '%s\n' \
             MANIFEST.sha256 \
             android-gradle-runtime.cdx.json \
+            gecko-arm64-v8a.apk gecko-arm64-v8a.cdx.json gecko-armeabi-v7a.apk gecko-armeabi-v7a.cdx.json \
             generate_install_descriptor.py \
             panel-assistant-unsigned.apk \
             profile-editor-runtime.cdx.json \
             release-body.md)
-          actual=$(find release-input -maxdepth 1 -type f -printf '%f\n' | sort)
+          actual=$(find release-input -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort)
           if [ "$actual" != "$expected" ]; then
             echo "::error::Downloaded release input set is not exact."
             diff -u <(printf '%s\n' "$expected") <(printf '%s\n' "$actual") || true
@@ -633,67 +666,77 @@ jobs:
           apk_name="panel-assistant-${RELEASE_TAG}-manual-setup-required.apk.bin"
           android_sbom_name="ha-paneld-${RELEASE_TAG}-android-gradle-runtime.cdx.json"
           profile_editor_sbom_name="ha-paneld-${RELEASE_TAG}-profile-editor-runtime.cdx.json"
-          signed_apk="dist/$apk_name"
-          apk_idsig="$signed_apk.idsig"
           expected_version_name="${RELEASE_TAG#v}"
           expected_signer_digest=ac6193307fb0b70113aae205d7549406f96e063bc5491b67b1d5694a34b0e339
           /usr/bin/install -d -m 0755 dist
 
-          "$build_tools/apksigner" sign \
-            --ks "$keystore" \
-            --ks-pass "pass:$KEYSTORE_PASSWORD" \
-            --ks-key-alias "$KEY_ALIAS" \
-            --key-pass "pass:$KEY_PASSWORD" \
-            --out "$signed_apk" \
-            release-input/panel-assistant-unsigned.apk
-          if [ ! -f "$apk_idsig" ] || [ -L "$apk_idsig" ]; then
-            echo "::error::APK Signature Scheme v4 sidecar is not one regular nofollow file."
-            exit 1
-          fi
-          idsig_size=$(/usr/bin/stat --format='%s' "$apk_idsig")
-          if [ "$idsig_size" -le 0 ] || [ "$idsig_size" -gt 1048576 ]; then
-            echo "::error::APK Signature Scheme v4 sidecar is empty or exceeds 1 MiB."
-            exit 1
-          fi
-          "$build_tools/apksigner" verify \
-            --v4-signature-file "$apk_idsig" \
-            --verbose \
-            --print-certs \
-            "$signed_apk"
-          "$build_tools/zipalign" -c -P 16 4 "$signed_apk"
-          /usr/bin/chmod 0644 "$signed_apk" "$apk_idsig"
+          sign_apk() {
+            local apk_name=$2 signed_apk="dist/$2"
+            local apk_idsig="$signed_apk.idsig"
+            local limit=1048576
+            if [[ "$apk_name" == *.gecko.bin ]]; then limit=4194304; fi
+            "$build_tools/apksigner" sign \
+              --ks "$keystore" \
+              --ks-pass "pass:$KEYSTORE_PASSWORD" \
+              --ks-key-alias "$KEY_ALIAS" \
+              --key-pass "pass:$KEY_PASSWORD" \
+              --out "$signed_apk" \
+              "$1"
+            if [ ! -f "$apk_idsig" ] || [ -L "$apk_idsig" ]; then
+              echo "::error::APK Signature Scheme v4 sidecar is not one regular nofollow file."
+              exit 1
+            fi
+            idsig_size=$(/usr/bin/stat --format='%s' "$apk_idsig")
+            if [ "$idsig_size" -le 0 ] || [ "$idsig_size" -gt "$limit" ]; then
+              echo "::error::APK Signature Scheme v4 sidecar is empty or exceeds its size limit."
+              exit 1
+            fi
+            "$build_tools/apksigner" verify \
+              --v4-signature-file "$apk_idsig" \
+              --verbose \
+              --print-certs \
+              "$signed_apk"
+            "$build_tools/zipalign" -c -P 16 4 "$signed_apk"
+            /usr/bin/chmod 0644 "$signed_apk" "$apk_idsig"
 
-          badging=$("$build_tools/aapt" dump badging "$signed_apk")
-          package_line=${badging%%$'\n'*}
-          package_name=$(printf '%s\n' "$package_line" | sed -n "s/.* name='\([^']*\)'.*/\1/p")
-          version_name=$(printf '%s\n' "$package_line" | sed -n "s/.* versionName='\([^']*\)'.*/\1/p")
-          if [ "$package_name" != io.panelassistant.android ]; then
-            echo "::error::Signed APK $apk_name package is '$package_name', expected 'io.panelassistant.android'."
-            exit 1
-          fi
-          if [ "$version_name" != "$expected_version_name" ]; then
-            echo "::error::Signed APK $apk_name versionName is '$version_name', expected '$expected_version_name' from the tag."
-            exit 1
-          fi
+            badging=$("$build_tools/aapt" dump badging "$signed_apk")
+            package_line=${badging%%$'\n'*}
+            package_name=$(printf '%s\n' "$package_line" | sed -n "s/.* name='\([^']*\)'.*/\1/p")
+            version_name=$(printf '%s\n' "$package_line" | sed -n "s/.* versionName='\([^']*\)'.*/\1/p")
+            if [ "$package_name" != io.panelassistant.android ]; then
+              echo "::error::Signed APK $apk_name package is '$package_name', expected 'io.panelassistant.android'."
+              exit 1
+            fi
+            if [ "$version_name" != "$expected_version_name" ]; then
+              echo "::error::Signed APK $apk_name versionName is '$version_name', expected '$expected_version_name' from the tag."
+              exit 1
+            fi
 
-          mapfile -t signer_digests < <("$build_tools/apksigner" verify --v4-signature-file "$apk_idsig" --print-certs "$signed_apk" | sed -n 's/^Signer #[0-9][0-9]* certificate SHA-256 digest: //p')
-          if [ "${#signer_digests[@]}" -ne 1 ]; then
-            echo "::error::Expected exactly one APK signer for $apk_name, found ${#signer_digests[@]}."
-            exit 1
-          fi
-          signer_digest=$(printf '%s' "${signer_digests[0]}" | tr '[:upper:]' '[:lower:]')
-          if [ "$signer_digest" != "$expected_signer_digest" ]; then
-            echo "::error::Signed APK $apk_name certificate SHA-256 is '$signer_digest', expected '$expected_signer_digest'."
-            exit 1
-          fi
-
+            mapfile -t signer_digests < <("$build_tools/apksigner" verify --v4-signature-file "$apk_idsig" --print-certs "$signed_apk" | sed -n 's/^Signer #[0-9][0-9]* certificate SHA-256 digest: //p')
+            if [ "${#signer_digests[@]}" -ne 1 ]; then
+              echo "::error::Expected exactly one APK signer for $apk_name, found ${#signer_digests[@]}."
+              exit 1
+            fi
+            signer_digest=$(printf '%s' "${signer_digests[0]}" | tr '[:upper:]' '[:lower:]')
+            if [ "$signer_digest" != "$expected_signer_digest" ]; then
+              echo "::error::Signed APK $apk_name certificate SHA-256 is '$signer_digest', expected '$expected_signer_digest'."
+              exit 1
+            fi
+          }
+          sign_apk release-input/panel-assistant-unsigned.apk "$apk_name"
+          for abi in arm64-v8a armeabi-v7a; do
+            sign_apk "release-input/gecko-$abi.apk" "ha-paneld-${RELEASE_TAG}-$abi.gecko.bin"
+            cp "release-input/gecko-$abi.cdx.json" "dist/ha-paneld-${RELEASE_TAG}-$abi-gecko.cdx.json"
+          done
           cp release-input/android-gradle-runtime.cdx.json "dist/$android_sbom_name"
           cp release-input/profile-editor-runtime.cdx.json "dist/$profile_editor_sbom_name"
           (cd dist && sha256sum "$apk_name" > "$apk_name.sha256")
 
-          echo "apk_name=$apk_name" >> "$GITHUB_OUTPUT"
-          echo "android_sbom_name=$android_sbom_name" >> "$GITHUB_OUTPUT"
-          echo "profile_editor_sbom_name=$profile_editor_sbom_name" >> "$GITHUB_OUTPUT"
+          {
+            echo "apk_name=$apk_name"
+            echo "android_sbom_name=$android_sbom_name"
+            echo "profile_editor_sbom_name=$profile_editor_sbom_name"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Generate bounded install descriptor without release credentials
         run: |
@@ -916,8 +959,8 @@ jobs:
               exit 1
             fi
             subject_size=$(/usr/bin/stat --format='%s' "$subject_apk")
-            if [ "$subject_size" -le 0 ] || [ "$subject_size" -gt 67108864 ]; then
-              echo "::error::Signed release APK is empty or exceeds the 64 MiB installer limit: $subject_apk_name"
+            if [ "$subject_size" -le 0 ] || [ "$subject_size" -gt "${3:-67108864}" ]; then
+              echo "::error::Signed release APK is empty or exceeds the installer limit: $subject_apk_name"
               exit 1
             fi
             "$build_tools/apksigner" verify \
@@ -936,6 +979,7 @@ jobs:
               exit 1
             fi
             subject_sha256=$(/usr/bin/sha256sum "$subject_apk" | /usr/bin/cut -d' ' -f1)
+            if [[ "$subject_apk_name" == *.gecko.bin ]]; then return; fi
             /usr/bin/printf '%s  %s\n' "$subject_sha256" "$subject_apk_name" > "$proof_dir/$subject_apk_name.sha256"
             if ! /usr/bin/cmp --silent "$proof_dir/$subject_apk_name.sha256" "dist/$subject_apk_name.sha256" || \
                ! (cd dist && /usr/bin/sha256sum --strict --check "$subject_apk_name.sha256"); then
@@ -1029,8 +1073,7 @@ jobs:
                [[ ! "$version_code" =~ ^[1-9][0-9]*$ ]] || [ "${#version_code}" -gt 10 ] || \
                [ "$version_code" -gt 2147483647 ] || \
                [[ ! "$min_sdk" =~ ^[1-9][0-9]*$ ]] || [ "${#min_sdk}" -gt 3 ] || [ "$min_sdk" -gt 100 ] || \
-               [ "${#supported_abis[@]}" -ne 2 ] || \
-               [ "${supported_abis[0]}" != arm64-v8a ] || [ "${supported_abis[1]}" != armeabi-v7a ]; then
+               [ "${supported_abis[*]}" != "${4:-arm64-v8a armeabi-v7a}" ]; then
               echo "::error::Signed APK package, version, platform, ABI, or launcher contract is invalid."
               exit 1
             fi
@@ -1052,6 +1095,13 @@ jobs:
               exit 1
             fi
             database_contract=${database_records[0]}
+            if [ -n "${4:-}" ]; then
+              # All other descriptor fields are inherited from the authenticated default.
+              [ "$version_code" = "$default_code" ]
+              [ "$database_contract" = "$default_database" ]
+              [ "$(application_metadata "$xmltree" 'io.panelassistant.android.PANEL_ASSISTANT_PROTOCOL')" = "$protocol_contracts" ]
+              return
+            fi
 
             if [ ! -f "dist/$descriptor_name" ] || [ -L "dist/$descriptor_name" ] || \
                [ "$(/usr/bin/stat --format='%s' "dist/$descriptor_name")" -gt 4096 ]; then
@@ -1107,6 +1157,26 @@ jobs:
             exit 1
           fi
 
+          renderer_name="ha-paneld-${RELEASE_TAG}-renderers.json"
+          default_code=$version_code
+          default_database=$database_contract
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          for abi in arm64-v8a armeabi-v7a; do
+            variant="ha-paneld-${RELEASE_TAG}-$abi.gecko.bin"
+            authenticate_apk "dist/$variant" "$variant" 268435456
+            authenticate_descriptor "$variant" "$descriptor_name" io.panelassistant.android "$abi"
+            /usr/bin/jq -cn --arg abi "$abi" --arg path "$variant" --arg sha "$apk_sha256" \
+              --argjson size "$apk_size" --arg signer "$expected_signer_digest" --argjson sdk "$min_sdk" \
+              --argjson low "$protocol_min" --argjson high "$protocol_max" \
+              '{renderer:"gecko",abi:$abi,apkPath:$path,apkSha256:$sha,apkSize:$size,
+                signerCertificateSha256:$signer,minSdk:$sdk,protocolMin:$low,protocolMax:$high}' >> "$proof_dir/variants"
+          done
+          /usr/bin/jq -csS --arg commit "$GITHUB_SHA" --arg sha "$protocol_sha" \
+            --arg version "$version_name" --argjson code "$default_code" \
+            '{schema:"panel-assistant-renderers-v1",channel:"release",builds:[{
+              defaultSha256:$sha,packageId:"io.panelassistant.android",versionCode:$code,
+              versionName:$version,commit:$commit,variants:.}]}' "$proof_dir/variants" > "dist/$renderer_name"
+
           printf '%s' "$KEYSTORE_B64" | /usr/bin/base64 --decode > "$keystore"
           /usr/bin/chmod 0600 "$keystore"
           HAPANELD_PKCS12_PASSWORD=$(/usr/bin/openssl rand -hex 32)
@@ -1136,7 +1206,7 @@ jobs:
           fi
           unset KEYSTORE_B64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD HAPANELD_PKCS12_PASSWORD
 
-          for metadata_name in "$descriptor_name" "$protocol_name"; do
+          for metadata_name in "$descriptor_name" "$protocol_name" "$renderer_name"; do
             /usr/bin/openssl dgst -sha256 -sign "$private_key" -out "dist/$metadata_name.sig" "dist/$metadata_name"
             /usr/bin/openssl dgst -sha256 -verify "$public_key" -signature "dist/$metadata_name.sig" "dist/$metadata_name"
           done
@@ -1156,6 +1226,20 @@ jobs:
           subject-path: dist/${{ steps.asset.outputs.apk_name }}
           sbom-path: dist/${{ steps.asset.outputs.android_sbom_name }}
 
+      - name: Attest arm64-v8a GeckoView runtime SBOM
+        continue-on-error: true
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/ha-paneld-${{ env.RELEASE_TAG }}-arm64-v8a.gecko.bin
+          sbom-path: dist/ha-paneld-${{ env.RELEASE_TAG }}-arm64-v8a-gecko.cdx.json
+
+      - name: Attest armeabi-v7a GeckoView runtime SBOM
+        continue-on-error: true
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/ha-paneld-${{ env.RELEASE_TAG }}-armeabi-v7a.gecko.bin
+          sbom-path: dist/ha-paneld-${{ env.RELEASE_TAG }}-armeabi-v7a-gecko.cdx.json
+
       - name: Attest profile-editor runtime SBOM
         continue-on-error: true
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
@@ -1170,12 +1254,15 @@ jobs:
           apk_idsig="dist/$apk_name.idsig"
           descriptor_name="ha-paneld-${RELEASE_TAG}-install.json"
           protocol_name="ha-paneld-${RELEASE_TAG}-protocol.json"
+          renderer_name="ha-paneld-${RELEASE_TAG}-renderers.json"
           expected=$(/usr/bin/printf '%s\n' \
             "ha-paneld-${RELEASE_TAG}-android-gradle-runtime.cdx.json" \
             "$descriptor_name" \
             "$descriptor_name.sig" \
             "$protocol_name" \
             "$protocol_name.sig" \
+            "$renderer_name" "$renderer_name.sig" \
+            "ha-paneld-${RELEASE_TAG}-"{arm64-v8a,armeabi-v7a}{.gecko.bin,.gecko.bin.idsig,-gecko.cdx.json} \
             "$apk_name" \
             "$apk_name.idsig" \
             "$apk_name.sha256" \
@@ -1254,6 +1341,17 @@ jobs:
             echo "::error::Final protocol companion does not bind the exact final APK."
             exit 1
           fi
+          /usr/bin/openssl dgst -sha256 -verify "$public_key" -signature "dist/$renderer_name.sig" "dist/$renderer_name"
+          for abi in arm64-v8a armeabi-v7a; do
+            variant="ha-paneld-${RELEASE_TAG}-$abi.gecko.bin"
+            "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --v4-signature-file "dist/$variant.idsig" "dist/$variant"
+            /usr/bin/jq -e --arg sha "$final_protocol_sha" --arg abi "$abi" --arg path "$variant" \
+              --arg hash "$(/usr/bin/sha256sum "dist/$variant" | /usr/bin/cut -d' ' -f1)" \
+              --argjson size "$(/usr/bin/stat --format='%s' "dist/$variant")" \
+              '.builds[0] | .defaultSha256 == $sha and any(.variants[];
+                .abi == $abi and .apkPath == $path and .apkSha256 == $hash and .apkSize == $size)' \
+              "dist/$renderer_name" >/dev/null
+          done
           verify_final_descriptor() {
             local subject_apk_name=$1 descriptor_name=$2 expected_package=$3
             /usr/bin/openssl dgst -sha256 -verify "$public_key" -signature "dist/$descriptor_name.sig" "dist/$descriptor_name"
@@ -1330,3 +1428,10 @@ jobs:
             /usr/bin/printf '%s\n' "${packaged_apks[@]}"
             exit 1
           fi
+          for required in "ha-paneld-$RELEASE_TAG-renderers.json"{,.sig} \
+              "ha-paneld-$RELEASE_TAG-"{arm64-v8a,armeabi-v7a}{.gecko.bin,.gecko.bin.idsig,-gecko.cdx.json}; do
+            if ! grep -Fxq "$required" <<<"$published_asset_names"; then
+              echo "::error::Missing renderer asset: $required"
+              exit 1
+            fi
+          done

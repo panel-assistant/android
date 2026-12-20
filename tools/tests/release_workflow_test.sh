@@ -676,7 +676,7 @@ asset_step="$(extract_named_step 'Sign and validate release APK')"
 if grep -Fq '/usr/bin/install -d -m 0755 dist' <<<"$asset_step" && \
    grep -Fq 'apk_idsig="$signed_apk.idsig"' <<<"$asset_step" && \
    grep -Fq 'APK Signature Scheme v4 sidecar is not one regular nofollow file.' <<<"$asset_step" && \
-   grep -Fq 'APK Signature Scheme v4 sidecar is empty or exceeds 1 MiB.' <<<"$asset_step" && \
+   grep -Fq 'APK Signature Scheme v4 sidecar is empty or exceeds its size limit.' <<<"$asset_step" && \
    [ "$(grep -Fc -- '--v4-signature-file "$apk_idsig"' <<<"$asset_step")" -eq 2 ] && \
    grep -Fq '/usr/bin/chmod 0644 "$signed_apk" "$apk_idsig"' <<<"$asset_step" && \
    grep -Fq 'subject_idsig="$subject_apk.idsig"' <<<"$proof_step" && \
@@ -737,6 +737,30 @@ if [ "${shell_step_syntax_failed:-0}" -eq 0 ]; then
   pass "descriptor release workflow shell is syntactically valid"
 fi
 
+seal_case="$TMP/renderer-seal"
+mkdir -p "$seal_case/release-input"
+for input in android-gradle-runtime.cdx.json generate_install_descriptor.py panel-assistant-unsigned.apk \
+    profile-editor-runtime.cdx.json release-body.md gecko-{arm64-v8a,armeabi-v7a}.{apk,cdx.json}; do
+  printf '%s\n' "$input" > "$seal_case/release-input/$input"
+done
+seal_step=$(extract_named_step 'Seal exact release inputs')
+download_step=$(extract_named_step 'Verify exact release inputs')
+if (
+  set -euo pipefail
+  cd "$seal_case"
+  GITHUB_OUTPUT="$seal_case/output" bash -e <<<"$seal_step"
+  EXPECTED_MANIFEST_SHA256=$(cut -d= -f2 output)
+  export EXPECTED_MANIFEST_SHA256
+  bash -e <<<"$download_step"
+  printf 'different APK\n' > release-input/gecko-arm64-v8a.apk
+  ! bash -e <<<"$download_step"
+) > "$seal_case/result" 2>&1 && grep -Fq 'gecko-arm64-v8a.apk: FAILED' "$seal_case/result"; then
+  pass "release seals both GeckoView APKs and SBOMs and refuses changed bytes on download"
+else
+  cat "$seal_case/result" >&2
+  fail_test "release seals both GeckoView APKs and SBOMs and refuses changed bytes on download"
+fi
+
 descriptor_case="$TMP/descriptor-contract"
 mkdir -p "$descriptor_case/release-input" "$descriptor_case/dist" \
   "$descriptor_case/android/build-tools/36.0.0" "$descriptor_case/runner-temp" \
@@ -787,11 +811,16 @@ native-code: 'arm64-v8a' 'armeabi-v7a'
 OLD_ID_BADGING
       exit 0
     fi
-    cat <<'BADGING'
+    native="native-code: 'arm64-v8a' 'armeabi-v7a'"
+    case "$apk_path" in
+      *arm64-v8a.gecko.bin) native="native-code: 'arm64-v8a'" ;;
+      *armeabi-v7a.gecko.bin) native="native-code: 'armeabi-v7a'" ;;
+    esac
+    cat <<BADGING
 package: name='io.panelassistant.android' versionCode='701' versionName='1.2.3-rc1' platformBuildVersionName='17' platformBuildVersionCode='37' compileSdkVersion='37' compileSdkVersionCodename='17'
 sdkVersion:'26'
 launchable-activity: name='io.panelassistant.android.MainActivity'  label='' icon=''
-native-code: 'arm64-v8a' 'armeabi-v7a'
+$native
 BADGING
     ;;
   *"dump xmltree"*)
@@ -935,6 +964,13 @@ printf '{}\n' > "$descriptor_case/dist/ha-paneld-v1.2.3-rc1-android-gradle-runti
 printf '{}\n' > "$descriptor_case/dist/ha-paneld-v1.2.3-rc1-profile-editor-runtime.cdx.json"
 printf 'APK Signature Scheme v4 fixture\n' > "$descriptor_case/dist/$apk_name.idsig"
 (cd "$descriptor_case/dist" && sha256sum "$apk_name" > "$apk_name.sha256")
+export GITHUB_SHA=0123456789012345678901234567890123456789
+for abi in arm64-v8a armeabi-v7a; do
+  variant="ha-paneld-v1.2.3-rc1-$abi.gecko.bin"
+  printf '%s\n' "$abi" > "$descriptor_case/dist/$variant"
+  cp "$descriptor_case/dist/$apk_name.idsig" "$descriptor_case/dist/$variant.idsig"
+  printf '{}\n' > "$descriptor_case/dist/ha-paneld-v1.2.3-rc1-$abi-gecko.cdx.json"
+done
 keystore_b64=$(base64 -w 0 "$key_store")
 test_proof_step=$(sed \
   "s/502bf38874682ff337f187022b904adbc3ab0b387fd7ceb4043ce722997273f3/$test_public_key_sha256/g" \
@@ -1081,6 +1117,27 @@ else
   fail_test "final pre-upload step behaviorally verifies the exact asset set, checksums, APK signer, and signatures"
 fi
 
+if jq -e --arg commit "$GITHUB_SHA" '
+    .schema == "panel-assistant-renderers-v1" and .channel == "release" and
+    (.builds | length) == 1 and (.builds[0] | .commit == $commit and
+      .versionCode == 701 and .versionName == "1.2.3-rc1" and
+      (.variants | map(.abi)) == ["arm64-v8a","armeabi-v7a"] and
+      all(.variants[]; .renderer == "gecko" and .minSdk == 26 and .protocolMin == 3 and .protocolMax == 3))
+  ' "$descriptor_case/dist/ha-paneld-v1.2.3-rc1-renderers.json" >/dev/null; then
+  pass "the signed renderer companion binds both ARM targets to the release"
+else
+  fail_test "the signed renderer companion binds both ARM targets to the release"
+fi
+cp "$descriptor_case/dist/$variant" "$descriptor_case/original-gecko"
+printf 'changed bytes\n' > "$descriptor_case/dist/$variant"
+if (cd "$descriptor_case" && ANDROID_HOME="$descriptor_case/android" RELEASE_TAG=v1.2.3-rc1 \
+    RUNNER_TEMP="$descriptor_case/runner-temp" bash <<<"$test_final_step") >/dev/null 2>&1; then
+  fail_test "final verification refuses a changed GeckoView asset"
+else
+  pass "final verification refuses a changed GeckoView asset"
+fi
+cp "$descriptor_case/original-gecko" "$descriptor_case/dist/$variant"
+
 # The retired bridge assets cannot come back: a leftover bridge APK or bridge descriptor fails the exact
 # inventory before publication.
 retired_inventory_refused=1
@@ -1220,15 +1277,15 @@ package_apk_job="$(awk '/^  package-apk:$/ { in_job=1 } /^  seal:$/ { exit } in_
 
 if grep -Fqx './gradlew ${GRADLE_OFFLINE:+--offline} :app:assembleRelease -x lintVitalRelease --stacktrace' <<<"$build_step" && \
    ! grep -Fq 'appIdentity' "$WORKFLOW" && \
-   ! grep -Eq '^    strategy:|matrix' <<<"$package_apk_job" && \
+   grep -Fq 'target: [webview, arm64-v8a, armeabi-v7a]' <<<"$package_apk_job" && \
    [ "$(grep -Fxc '          path: release-build/' <<<"$package_job")" -eq 1 ] && \
    [ "$(grep -Fxc '          path: release-build' <<<"$package_job")" -eq 1 ] && \
    grep -Fq 'cp "${unsigned_apks[0]}" release-input/panel-assistant-unsigned.apk' <<<"$collect_step" && \
    grep -Fq 'if [ "$application_id" != io.panelassistant.android ]; then' <<<"$collect_step" && \
    grep -Fq 'Unsigned APK versionName is' <<<"$collect_step"; then
-  pass "the package job builds one APK and asserts its application id"
+  pass "the package job builds the default and two GeckoView APKs and checks default identity"
 else
-  fail_test "the package job builds one APK and asserts its application id"
+  fail_test "the package job builds the default and two GeckoView APKs and checks default identity"
 fi
 
 if grep -Fq 'release-input/panel-assistant-unsigned.apk' <<<"$asset_step" && \
@@ -1417,6 +1474,15 @@ gate_apk=panel-assistant-v1.2.3-rc1-manual-setup-required.apk.bin
 gate_others="ha-paneld-v1.2.3-rc1-android-gradle-runtime.cdx.json ha-paneld-v1.2.3-rc1-install.json ha-paneld-v1.2.3-rc1-install.json.sig ha-paneld-v1.2.3-rc1-protocol.json ha-paneld-v1.2.3-rc1-protocol.json.sig"
 gate_companions="$gate_apk.idsig $gate_apk.sha256 $gate_apk.sha256.sig"
 gate_release="$gate_others $gate_companions $gate_apk"
+if run_ordering_case "$gate_release" || ! grep -Fq 'Missing renderer asset' "$ordering_case/ordering.log"; then
+  fail_test "the release must include the renderer companion"
+else
+  pass "the release must include the renderer companion"
+fi
+gate_release+=" ha-paneld-v1.2.3-rc1-renderers.json ha-paneld-v1.2.3-rc1-renderers.json.sig"
+for abi in arm64-v8a armeabi-v7a; do
+  gate_release+=" ha-paneld-v1.2.3-rc1-$abi.gecko.bin ha-paneld-v1.2.3-rc1-$abi.gecko.bin.idsig ha-paneld-v1.2.3-rc1-$abi-gecko.cdx.json"
+done
 
 if run_ordering_case "$gate_release"; then
   pass "no-APK-asset guard accepts a release whose only APK is the one .apk.bin"
