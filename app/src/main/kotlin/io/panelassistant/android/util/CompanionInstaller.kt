@@ -187,7 +187,7 @@ object CompanionInstaller {
 
     /** A malformed release version cannot prove itself below a safety cap, so capped panels fail closed. */
     internal fun withinCap(version: String, maxVersion: String?): Boolean =
-        maxVersion == null || UpdateChecker.compareVersions(UpdateChecker.stripVariant(version), maxVersion)
+        maxVersion == null || UpdateChecker.compareCompanionVersions(UpdateChecker.stripVariant(version), maxVersion)
             ?.let { it <= 0 } == true
 
     /** Pure exact-picker cap gate used before any release lookup or download. */
@@ -273,7 +273,7 @@ object CompanionInstaller {
     /** Stable committed-operation semantics selected before installation, independent of compatibility prose. */
     internal fun committedCode(installedVersion: String, targetVersion: String): String {
         if (installedVersion.isBlank()) return "managed-install-committed"
-        val comparison = UpdateChecker.compareVersions(
+        val comparison = UpdateChecker.compareCompanionVersions(
             UpdateChecker.stripVariant(targetVersion),
             UpdateChecker.stripVariant(installedVersion),
         )

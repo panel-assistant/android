@@ -110,6 +110,7 @@ class InstallPresentation(
             "install-retryable-failure",
             "component-not-present",
             "profile-catalog-restore-unavailable",
+            "backup-catalog-changed-selection-unchanged",
             "backup-import-partial-selection-unchanged",
             "backup-restored-selection-unchanged",
             "backup-restored-selection-staged",
@@ -226,6 +227,9 @@ class InstallPresentation(
         )
 
         private val OPTIONAL_PARAMS_BY_CODE: Map<String, Set<String>> = mapOf(
+            "install-durable-rejection" to setOf("install_reason"),
+            "install-retryable-failure" to setOf("install_reason"),
+            "status-webview-old" to setOf("guide_url"),
             "status-storage-warning" to STORAGE_PARAMS,
             "status-storage-critical" to STORAGE_PARAMS,
             "status-storage-database-failure" to STORAGE_PARAMS,
@@ -244,6 +248,10 @@ class InstallPresentation(
             "guard-db",
         )
         private val COMPONENTS = setOf("paneld", "companion", "webview", "apk")
+        private val INSTALL_REASONS = setOf(
+            "no_space", "staging_failed", "upload_failed", "signature_mismatch",
+            "version_downgrade", "invalid_apk", "pm_failed", "unknown_reply", "daemon_busy",
+        )
         private val CHANNELS = setOf("stable", "prerelease")
         private val FAILURES = setOf("storage-full", "io", "corruption", "busy")
         internal val OPERATIONS = setOf(
@@ -290,12 +298,13 @@ class InstallPresentation(
         private fun validParameter(name: String, value: String): Boolean = when (name) {
             "owner" -> value in OWNERS
             "component" -> value in COMPONENTS
+            "install_reason" -> value in INSTALL_REASONS
             "channel" -> value in CHANNELS
             "count", "from_schema", "to_schema", "attempts" -> COUNT.matches(value)
             "package" -> value.length <= 255 && PACKAGE.matches(value)
             "version", "current", "latest", "cap", "current_engine" -> value.isNotEmpty() && value.length <= 128
             "target_chromium" -> POSITIVE_THREE_DIGITS.matches(value)
-            "release_url" -> value.startsWith("https://") && value.length <= MAX_PARAM_LENGTH
+            "release_url", "guide_url" -> value.startsWith("https://") && value.length <= MAX_PARAM_LENGTH
             "usable_bytes", "total_bytes", "database_bytes", "wal_bytes" -> LARGE_COUNT.matches(value)
             "used_percent" -> PERCENT.matches(value)
             "failure" -> value in FAILURES

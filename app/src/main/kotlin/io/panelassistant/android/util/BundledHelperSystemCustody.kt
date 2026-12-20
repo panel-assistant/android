@@ -95,23 +95,18 @@ internal fun systemCustodyMigrationRecordReadCommand(filesystemRoot: String = ""
     record_tmp=${d}record.tmp
     lock=$filesystemRoot/dev/.hapaneld-helper-transaction.lock
     file_meta() { stat -c '%u:%g:%a:%h:%s' "${d}1" 2>/dev/null || toybox stat -c '%u:%g:%a:%h:%s' "${d}1" 2>/dev/null; }
+    ${helperTransactionLockReleaseShell().replace("\n", "\n    ")}
     if [ ! -e "${d}record" ] && [ ! -L "${d}record" ] && { [ -e "${d}record_tmp" ] || [ -L "${d}record_tmp" ]; }; then
-      locked=0
-      if mkdir "${d}lock" 2>/dev/null; then locked=1
-      else
-        holder=${d}(cat "${d}lock/pid" 2>/dev/null || true)
-        case "${d}holder" in ''|*[!0-9]*) ;; *)
-          if [ ! -d "/proc/${d}holder" ] && rm -rf "${d}lock" 2>/dev/null && mkdir "${d}lock" 2>/dev/null; then locked=1; fi ;;
-        esac
-      fi
-      if [ "${d}locked" = 1 ]; then
-        trap 'rm -rf "${d}lock"' 0
-        echo ${d}${d} > "${d}lock/pid"
+      # A subshell keeps the lock attempt optional while keeping cleanup in the recorded owner shell.
+      if (
+        ${helperTransactionLockAcquireShell()}
+      ); then
+        trap release_helper_lock 0
         if [ ! -e "${d}record" ] && [ ! -L "${d}record" ] && [ -f "${d}record_tmp" ] && [ ! -L "${d}record_tmp" ]; then
           tmp_meta=${d}(file_meta "${d}record_tmp") &&
           case "${d}tmp_meta" in 0:0:600:1:*) [ "${d}{tmp_meta##*:}" -le 1024 ] && rm -f "${d}record_tmp" && sync ;; esac
         fi
-        rm -rf "${d}lock"; trap - 0
+        release_helper_lock; trap - 0
       fi
     fi
     [ -f "${d}record" ] && [ ! -L "${d}record" ] &&

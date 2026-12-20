@@ -9,100 +9,75 @@
       id: "cfg-" + f.key + "-secret-note",
       text: cfg.i18nText("configure.secret.blank_keeps_current", "blank keeps current")
     }) : null;
-    var protectedSetting = !!cfg.HARDENED_APPROVAL_SETTING_KEYS[f.key];
     var isAdvanced = cfg.advancedField(f);
     var labelText = cfg.el("span", { lang: f.labelLanguage });
-    // The last word of the label, the hardened shield, the advanced diamond and the help button share
-    // one non-wrapping run, so a wrapped label takes its last word to the new line with them and the
-    // button never sits on a line by itself. The shield is a pseudo-element, so a non-breaking space
-    // alone would not bind it in older WebViews.
-    // A hyphenated last word ("Aktivierungswort-Pipelines") keeps its line break at the hyphen: only the part
+    // Keep the last word of a wrapped label with the advanced marker and help button.
+    // A hyphenated last word ("Panel-Benachrichtigungen") keeps its line break at the hyphen: only the part
     // after the last hyphen joins the run, or the whole compound plus the icons outgrows a phone row. A
     // short side ("Wi-Fi", "IP-адреса") stays whole.
     var words = f.label.trim().split(/\s+/);
     var last = words.pop() || f.label;
     var hyphen = Math.max(last.lastIndexOf("-"), last.lastIndexOf("‐"));
     var lead = words.length ? words.join(" ") + " " : "";
-    var split = hyphen >= 3 && last.length - hyphen > 3;
-    if (split) {
-      lead += last.slice(0, hyphen + 1);
-      last = last.slice(hyphen + 1);
-    }
+    if (hyphen >= 3 && last.length - hyphen > 3) { lead += last.slice(0, hyphen + 1); last = last.slice(hyphen + 1); }
     if (lead) labelText.appendChild(document.createTextNode(lead));
-    // WebKit needs an explicit break before the non-wrapping tail.
-    if (split) labelText.appendChild(document.createElement("wbr"));
-    var lastWord = cfg.el("span", { class: protectedSetting ? "hardened-label-tail" : "flabel-word", text: last });
-    if (protectedSetting) {
-      lastWord.setAttribute("data-hardened-approval", "conditional");
-      lastWord.setAttribute("aria-describedby", "hardened-approval-conditional-description");
-      lastWord.setAttribute("title", cfg.i18nText("configure.hardened.setting_approval", "Changing this setting may require physical on-panel approval when Hardened mode is enabled."));
-    }
+    // WebKit takes no line break between a hyphen and the unbreakable run that follows it, so say so.
+    if (/[-‐]$/.test(lead)) labelText.appendChild(document.createElement("wbr"));
+    var lastWord = cfg.el("span", { class: "flabel-word", text: last });
     var advancedMark = isAdvanced ? cfg.el("span", {
       class: "adv-mark", role: "img", text: "\u25C6",
       title: cfg.i18nText("configure.advanced.marker", "Advanced setting"),
       "aria-label": cfg.i18nText("configure.advanced.marker", "Advanced setting")
     }) : null;
     labelText.appendChild(cfg.el("span", { class: "flabel-tail" }, [lastWord, advancedMark, cfg.helpButton(f)]));
-    // The two ADB rows explain the state of ADB, never block the owner. While Keep ADB off holds ADB, the
-    // Network ADB switch still works and says what one press does; only Hardened mode, the owner's own
-    // choice, keeps it from opening, before its lease is armed as well as after. ADB on although this app keeps
-    // nothing open (the projection cannot tell what turned it on, so the note names no opener) is named whatever
-    // else holds, with what can close it. Keep ADB off says it is waiting only until the lease holds ADB closed.
+    // Explain the owner's choices when Keep ADB off holds ADB or when ADB is on although this app keeps nothing open
+    // (the projection cannot tell what turned it on, so the note names no opener). Keep ADB off says it is waiting only until it holds
+    // ADB closed; the open-ADB note says whether Keep ADB off is set to close that ADB.
     var adbHeld = f.key === "network_adb" && cfg.networkAdbManaged === true;
-    var adbManaged = f.key === "network_adb" && (cfg.hardenedMode === true || (adbHeld && cfg.networkAdbOwnerSwitch !== "available"));
-    var keepOffHardened = f.key === "adb_keep_off" && cfg.hardenedMode === true;
     var keepOffChosen = cfg.values.adb_keep_off === "true";
-    // Observed before intended: the projection says ADB is open though this app keeps nothing open, whatever
-    // desired value is still queued (configure.js shows a queued value in place of the observed one).
-    var adbOpenElsewhere = f.key === "network_adb" && cfg.networkAdbExternal === true;
-    var adbNoteText = adbManaged ? (adbOpenElsewhere ?
-          cfg.i18nText("configure.network_adb.hardened_open", "The panel reports ADB as on for the network: Hardened mode has not closed it yet. Switch to Relaxed mode at the panel to turn on Network ADB.")
-        : cfg.i18nText("configure.network_adb.hardened", "Hardened mode keeps ADB off. Switch to Relaxed mode at the panel to turn on Network ADB."))
-      : adbHeld ? (keepOffChosen ?
+    var adbNoteText = adbHeld ? (keepOffChosen ?
           cfg.i18nText("configure.network_adb.kept_off", "ADB is off because Keep ADB off is on. Turning this on switches that option off and opens ADB.")
         : null)
-      : f.key === "adb_keep_off" && keepOffChosen && cfg.hardenedMode !== true && cfg.networkAdbManaged !== true ?
+      : f.key === "adb_keep_off" && keepOffChosen && cfg.networkAdbManaged !== true ?
         cfg.i18nText("configure.adb_keep_off.waiting", "Keep ADB off is on but is not holding ADB closed yet. It can only do so while the panel is connected to Home Assistant.")
-      : adbOpenElsewhere ? (keepOffChosen ?
+      // Observed before intended: open ADB is named whatever desired value is still queued (configure.js shows
+      // a queued value in place of the observed one).
+      : f.key === "network_adb" && cfg.networkAdbExternal === true ? (keepOffChosen ?
           cfg.i18nText("configure.network_adb.external_closing", "The panel reports ADB as on for the network, but not through Network ADB. Keep ADB off is on but has not closed it yet.")
         : cfg.i18nText("configure.network_adb.external", "The panel reports ADB as on for the network, but not through Network ADB. Anyone on your network may be able to use it. Keep ADB off below can close it."))
-      // While ADB something else opened is still open, the Network ADB row above says so and that Hardened mode
-      // closes it on connection, so this row adds no "keeps ADB off" that the panel is not yet true to.
-      : keepOffHardened && cfg.networkAdbExternal !== true ? cfg.i18nText("configure.adb_keep_off.hardened", "Hardened mode keeps ADB off. Switch to Relaxed mode at the panel to change this.")
       : null;
     var managedNote = adbNoteText ? cfg.el("small", { id: "cfg-" + f.key + "-managed", class: "managed-status", text: adbNoteText }) : null;
+    // An owner-only setting on a page opened from another device (the schema's lockedForViewer): the row shows
+    // its value and says where it is changed, in place of a control whose every change the panel refuses.
+    var lockedNote = f.lockedForViewer ? cfg.el("small", {
+      id: "cfg-" + f.key + "-elsewhere", class: "managed-status",
+      text: cfg.i18nText("configure.owner_only.change_elsewhere", "Change this on the panel itself, or on this panel's Configure page in Panel Assistant.")
+    }) : null;
     var label = cfg.el("div", { class: "flabel" }, [
       labelText,
       summary,
       secretNote,
+      lockedNote,
       managedNote,
       // An ADB row's state note already accounts for a queued value, so it is the row's one state line.
-      adbManaged || (managedNote && (f.key === "network_adb" || f.key === "adb_keep_off")) ? null : Object.prototype.hasOwnProperty.call(cfg.applyPending, f.key) ?
+      !(managedNote && (f.key === "network_adb" || f.key === "adb_keep_off")) && Object.prototype.hasOwnProperty.call(cfg.applyPending, f.key) ?
         cfg.el("small", { class: "apply-pending-status", text: cfg.applyPendingStatusText(f.key) })
       : cfg.rendererPending[f.key] === true ?
         cfg.el("small", { class: "renderer-pending-status", text: cfg.i18nText("configure.renderer.pending", "Saved; not on the dashboard yet.") }) : null,
       cfg.rowMessages[f.key] ? cfg.el("small", { class: "cfg-row-message", text: cfg.rowMessages[f.key] }) : null,
+      centralLine(f),
     ]);
     // Read-only rows (diagnostic sensors) have no editable value — just the expose-to-HA pip.
     var valueControl = f.readOnly ? null : cfg.control(f);
-    if (valueControl && (adbManaged || keepOffHardened)) {
-      // A copy keeps the switch's look and drops its handlers, so it reads as Hardened mode holds it and
-      // cannot be changed here.
-      valueControl = valueControl.cloneNode(true);
-      valueControl.classList.toggle("on", keepOffHardened);
-      valueControl.classList.add("blocked");
-      valueControl.setAttribute("aria-checked", keepOffHardened ? "true" : "false");
-      valueControl.setAttribute("aria-disabled", "true");
-    }
     if (valueControl) {
       if (!valueControl.getAttribute("aria-label")) valueControl.setAttribute("aria-label", f.label);
       valueControl.setAttribute("lang", f.labelLanguage);
-      if (protectedSetting) {
-        valueControl.setAttribute("aria-describedby", "hardened-approval-conditional-description");
-        valueControl.setAttribute("title", cfg.i18nText("configure.hardened.setting_approval", "Changing this setting may require physical on-panel approval when Hardened mode is enabled."));
-      }
       if (secretNote) valueControl.setAttribute("aria-describedby", ((valueControl.getAttribute("aria-describedby") || "") + " " + secretNote.id).trim());
       if (managedNote) valueControl.setAttribute("aria-describedby", ((valueControl.getAttribute("aria-describedby") || "") + " " + managedNote.id).trim());
+      if (lockedNote) {
+        valueControl.setAttribute("aria-describedby", ((valueControl.getAttribute("aria-describedby") || "") + " " + lockedNote.id).trim());
+        if ("disabled" in valueControl) valueControl.disabled = true;   // a switch is locked where it is built
+      }
     }
     var ctl = cfg.el("div", { class: "fctl" }, f.readOnly ? [cfg.pip(f)] : [cfg.pip(f), valueControl]);
     // Anchor id so dashboard "edit" icons can deep-link straight to this setting.
@@ -115,7 +90,51 @@
     }, [label, ctl]);
   }
 
+  // A central setting (Built-in renderer, System) while Panel Assistant sends its group's values: "From All panels."
+  // when this panel follows them; otherwise the "This panel" pill, the All panels value and a Reset that makes the
+  // panel follow All panels again. Nothing with no central values (today's card).
+  function centralValueText(f, value) {
+    if (typeof value === "boolean") return value ? cfg.i18nText("configure.renderer.central.on", "On") : cfg.i18nText("configure.renderer.central.off", "Off");
+    var options = Array.isArray(f.options) ? f.options : [];
+    var index = options.indexOf(String(value));
+    return index >= 0 && cfg.localizedEnumOption ? cfg.localizedEnumOption(f, options[index], index) : String(value);
+  }
+  function centralGroupOf(key) {
+    var groups = cfg.CENTRAL_GROUPS || [];
+    for (var i = 0; i < groups.length; i++) {
+      var central = cfg[groups[i].state];
+      if (central && central.fleet && Object.prototype.hasOwnProperty.call(central.fleet, key)) return { group: groups[i], central: central };
+    }
+    return null;
+  }
+  function centralLine(f) {
+    var found = centralGroupOf(f.key);
+    if (!found) return null;
+    var central = found.central;
+    var own = Array.isArray(central.own) && central.own.indexOf(f.key) >= 0;
+    if (!own) return cfg.el("small", { class: "renderer-central-follow", id: "cfg-" + f.key + "-central", text: cfg.i18nText("configure.renderer.central.follows", "From All panels.") });
+    var fleetValue = central.fleet[f.key];
+    var reset = cfg.el("button", {
+      class: "linkbtn", type: "button", id: "cfg-" + f.key + "-central-reset",
+      "aria-label": cfg.i18nText("configure.renderer.central.reset_label", "Reset {setting} to the All panels value", { setting: f.label }),
+      text: cfg.i18nText("configure.renderer.central.reset", "Reset")
+    });
+    reset.addEventListener("click", function () { cfg.resetToAllPanels(f.key, found.group.clear); });
+    var text = cfg.i18nText("configure.renderer.central.all_panels_value", "All panels: {value}.", { value: centralValueText(f, fleetValue) });
+    // Turning Network ADB on gives Keep ADB off this panel's own Off while All panels keeps it On.
+    if (f.key === "adb_keep_off" && fleetValue === true && cfg.values.adb_keep_off !== "true" && cfg.values.network_adb === "true") {
+      text += " " + cfg.i18nText("configure.system.central.adb_keep_off_network_adb", "Set when Network ADB was turned on.");
+    }
+    return cfg.el("small", { class: "cfg-row-message renderer-central-own", id: "cfg-" + f.key + "-central" }, [
+      cfg.el("span", { class: "pill dot", text: cfg.i18nText("configure.renderer.central.this_panel", "This panel") }),
+      document.createTextNode(text + " "),
+      reset
+    ]);
+  }
+
   function shouldRenderRow(f) {
+    // Panel Assistant's pipelines and stop word are shown read only beside its wake words (configure-cards.js).
+    if ((f.key === "voice_pipelines" || f.key === "voice_stop_word") && cfg.voiceCentral) return false;
     if ((f.key === "auto_brightness_minimum_percent" || f.key === "auto_brightness_maximum_percent" || f.key === "auto_brightness_response_percent") && cfg.values.auto_brightness !== "true") return false;
     // The touch delay applies to presence Off, and to Home Assistant device as its fallback.
     if (f.key === "auto_sleep_touch_delay_seconds" && cfg.values.presence_mode !== "off" &&
@@ -136,11 +155,11 @@
       "System": cfg.i18nText("configure.group.system", "System"),
       "Sensors": cfg.i18nText("configure.group.sensors", "Sensors"),
       "Diagnostics": cfg.i18nText("configure.group.diagnostics", "Diagnostics"),
-      "Logging": cfg.i18nText("configure.group.logging", "Logging"),
       "Voice": cfg.i18nText("configure.group.voice", "Voice"),
       "Home Assistant connection": cfg.i18nText("configure.group.ha_connection", "Home Assistant connection"),
       "Dashboard": cfg.i18nText("configure.group.dashboard", "Dashboard"),
-      "Built-in renderer": cfg.i18nText("configure.group.builtin_renderer", "Built-in renderer")
+      "Built-in renderer": cfg.i18nText("configure.group.builtin_renderer", "Built-in renderer"),
+      "Gestures": cfg.i18nText("configure.group.gestures", "Gestures")
     };
     return Object.prototype.hasOwnProperty.call(titles, group) ? titles[group] : group;
   }
@@ -150,12 +169,12 @@
   };
   var BUILTIN_RENDERER_ONLY_KEYS = { dashboard_idle_return_min: true };
   var HA_CONNECTION_KEYS = { ha_url: true, ha_token: true };
-  var AUTO_SLEEP_KEYS = { presence_mode: true, auto_sleep_touch_delay_seconds: true, auto_sleep: true };
+  var AUTO_SLEEP_KEYS = { presence_mode: true, auto_sleep_touch_delay_seconds: true, auto_sleep: true, room_lights_presence: true };
   var CONFIG_LAYOUT_KEYS = {
     "Identity": "configure-identity", "Behaviour": "configure-behaviour",
     "Auto-sleep": "configure-auto-sleep",
     "Display": "configure-display", "System": "configure-system", "Sensors": "configure-sensors",
-    "Diagnostics": "configure-diagnostics", "Logging": "configure-logging",
+    "Diagnostics": "configure-diagnostics",
     "Home Assistant connection": "configure-ha-connection", "Dashboard": "configure-dashboard",
     "Built-in renderer": "configure-builtin-renderer"
   };
@@ -286,11 +305,6 @@
     moveGroupTo("Built-in renderer", 4);
     var behaviourIndex = groups.indexOf("Behaviour");
     if (behaviourIndex >= 0) moveGroupTo("Auto-sleep", behaviourIndex + 1);
-    var loggingIndex = groups.indexOf("Logging");
-    if (loggingIndex >= 0 && loggingIndex !== groups.length - 1) {
-      groups.splice(loggingIndex, 1);
-      groups.push("Logging");
-    }
     var autoSleepFields = fieldsForConfigGroup("Auto-sleep");
     var nextAutoSleepSignature = autoSleepCardSignature(autoSleepFields);
     var retainedAutoSleepPanel = document.getElementById("auto-sleep-status");
@@ -376,26 +390,47 @@
       card.setAttribute("data-config-group", g);
       card.setAttribute("data-layout-key", configLayoutKey(g) + (revealed ? ".adv" : ""));
       if (g === "Auto-sleep") card.setAttribute("data-render-signature", nextAutoSleepSignature);
+      // The parts of a card that are not settings rows follow the view: shown in Advanced or once revealed.
+      var showAdvanced = !terms.length && (cfg.advanced || revealed);
+      var wakeWordsShown = visibleFields.some(function (f) { return f.picker === "voice_wake_words"; });
       visibleFields.forEach(function (f) {
-        card.appendChild(row(f));
+        // The Voice card's wake words, with their pipelines or the download and import rows, and the tuning.
+        if (f.picker === "voice_wake_words") {
+          cfg.voiceWakeWordsNodes(f, showAdvanced).forEach(function (node) { card.appendChild(node); });
+          return;
+        }
+        // The Gestures card is one setting shown as one Configure row per gesture this panel overrides,
+        // then the setting's own row and the gestures that follow All panels (configure-cards.js).
+        if (f.picker === "gesture_overrides") {
+          cfg.gestureRows(f).forEach(function (node) { card.appendChild(node); });
+          return;
+        }
+        var fieldRow = row(f);
+        card.appendChild(fieldRow);
         if (g === "Auto-sleep" && f.key === "auto_sleep") card.appendChild(cfg.autoSleepPrerequisiteNode());
         if (g === "Auto-sleep" && f.key === "auto_sleep" && cfg.values.auto_sleep === "true") {
           card.appendChild(retainedAutoSleepPanel || cfg.autoSleepPanel());
           if (!cfg.autoSleepUsesTouch() && !cfg.autoSleepStatus && !cfg.autoSleepLoading) setTimeout(cfg.loadAutoSleepData, 0);
         }
+        if (g === "Auto-sleep" && f.key === "room_lights_presence" && cfg.values.auto_sleep === "true" &&
+          cfg.values.room_lights_presence === "true") card.appendChild(cfg.roomLightsNode());
         if (g === "Home Assistant connection" && f.key === "ha_url") card.appendChild(cfg.haOAuthRow());
         // With voice off only a mute is reported: the check does not run then, but a muted
         // microphone is worth knowing before turning voice on.
         if (f.key === "voice_enabled") {
           var quiet = cfg.voiceMicrophoneNode();
           if (quiet) card.appendChild(quiet);
-          // The owner's tuning and diagnostics, while voice is on (configure-voice-tuning.js).
-          if (cfg.values.voice_enabled === "true" && cfg.voiceTuningNode) card.appendChild(cfg.voiceTuningNode());
+          cfg.voiceWakeClipsNotes().forEach(function (note) { card.appendChild(note); });
+          // The tuning follows the wake words; without them in view it follows the switch.
+          if (!wakeWordsShown && cfg.values.voice_enabled === "true" && cfg.voiceTuningNodes) {
+            cfg.voiceTuningNodes(showAdvanced).forEach(function (node) { card.appendChild(node); });
+          }
         }
-        if (f.picker === "voice_wake_words" && Array.isArray(cfg.voiceWakeWordsCatalog)) {
-          var download = cfg.voiceWakeWordDownloadRow();
-          if (download) card.appendChild(download);
-          card.appendChild(cfg.voiceWakeWordImportRow());
+        if (f.key === "voice_wake_clips_until") {
+          var untilNode = cfg.voiceWakeClipsUntilNode();
+          if (untilNode) fieldRow.querySelector(".flabel").appendChild(untilNode);
+          var clipBlock = cfg.voiceWakeClipsBlock();
+          if (clipBlock) card.appendChild(clipBlock);
         }
         if (f.key === "zigbee_router") {
           var join = cfg.zigbeeJoinRow();
@@ -422,24 +457,17 @@
           }, 4000);
         }
         var btn = cfg.el("button", {
-          class: "pbtn", text: cfg.i18nText("configure.renderer.clear_storage", "Clear renderer storage"),
-          "aria-describedby": "hardened-approval-description",
-          title: cfg.i18nText("configure.hardened.action_approval", "Requires physical on-panel approval for this action when Hardened mode is enabled.")
+          class: "pbtn", text: cfg.i18nText("configure.renderer.clear_storage", "Clear renderer storage")
         });
         btn.onclick = function () {
           setClearStatus(cfg.i18nText("configure.renderer.clearing", "Clearing…"), false);
           window.PaneldTransport.request("dashboard.clear_storage")
-            .then(function (r) { cfg.approvalAware(r); return r; })
             .then(function (r) { var ok = r.outcome === "applied"; setClearStatus(ok ? cfg.i18nText("configure.renderer.clear_requested", "Clear requested.") : cfg.i18nText("configure.error.http", "Failed (HTTP {status})", { status: r.code || r.outcome }), ok); })
-            .catch(function (error) { setClearStatus(error && error.approvalRequired ? cfg.approvalMessage(error.body) : cfg.i18nText("configure.error.network", "Failed (network)"), false); });
+            .catch(function () { setClearStatus(cfg.i18nText("configure.error.network", "Failed (network)"), false); });
         };
         card.appendChild(cfg.el("div", { class: "frow frow-action" }, [
           cfg.el("div", { class: "flabel" }, [
-            cfg.el("span", {
-              text: cfg.i18nText("configure.renderer.storage", "Renderer storage"), "data-hardened-approval": "",
-              "aria-describedby": "hardened-approval-description",
-              title: cfg.i18nText("configure.hardened.action_approval", "Requires physical on-panel approval for this action when Hardened mode is enabled.")
-            }),
+            cfg.el("span", { text: cfg.i18nText("configure.renderer.storage", "Renderer storage") }),
             cfg.el("small", { text: cfg.i18nText("configure.renderer.clear_storage_help", "Clear cached dashboard data. Keeps sign-in.") }),
           ]),
           cfg.el("div", { class: "fctl" }, [btn, st]),
@@ -467,14 +495,13 @@
       var behaviourCardIndex = desiredCards.findIndex(function (card) {
         return card.getAttribute("data-config-group") === "Behaviour";
       });
-      var presenceCardIndex = autoSleepCardIndex >= 0 ? autoSleepCardIndex + 1 : behaviourCardIndex + 1;
-      desiredCards.splice(presenceCardIndex < 0 ? desiredCards.length : presenceCardIndex, 0, proximityCard);
+      var anchorIndex = autoSleepCardIndex >= 0 ? autoSleepCardIndex : behaviourCardIndex;
+      desiredCards.splice(anchorIndex < 0 ? desiredCards.length : anchorIndex + 1, 0, proximityCard);
     }
     // Reconcile by card instead of emptying the grid. In particular, an unchanged Auto-sleep card
     // never leaves the rendered tree while Home-dashboard and adaptive-brightness requests finish,
     // so low-end WebViews do not discard and repaint the large Auto-sleep chart raster.
     reconcileConfigCards(root, desiredCards);
-    if (typeof window.repositionProximityLearningCard === "function") window.repositionProximityLearningCard();
     if (retainedAutoSleepPanel && retainedAutoSleepPanel.isConnected && !retainedAutoSleepCard) {
       cfg.updateAutoSleepSummary();
       cfg.updateAutoSleepHistory();
@@ -505,4 +532,5 @@
   cfg.presentationGroup = presentationGroup;
   cfg.syncAutoSleepCardSignature = syncAutoSleepCardSignature;
   cfg.render = render;
+  cfg.settingRow = row;
 })(window.ConfigurePage);

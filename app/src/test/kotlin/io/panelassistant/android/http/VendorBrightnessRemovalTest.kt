@@ -184,6 +184,48 @@ class VendorBrightnessRemovalTest {
         }
     }
 
+    @Test fun `restoration waits for the app level written under an admitted hold and then fences it`() {
+        Vendor(true).use { vendor ->
+            val storage = fakePreferences()
+            val removal = vendor.screen(Config(storage.instance))
+            val runtime = vendor.screen(Config(storage.instance))
+            assertTrue(runtime.holdBrightness())
+            val stepping = java.util.concurrent.CountDownLatch(1)
+            val release = java.util.concurrent.CountDownLatch(1)
+            val order = java.util.Collections.synchronizedList(mutableListOf<String>())
+            vendor.beforeWrite = { value -> if (value) order += "vendor auto restored" }
+            val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+            try {
+                val hold = pool.submit<Boolean> {
+                    runtime.holdBrightness {
+                        stepping.countDown()
+                        check(release.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                        order += "app level written"
+                    }
+                }
+                assertTrue(stepping.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                val restore = pool.submit<String> { removal.restoreBrightness() }
+                try {
+                    restore.get(200, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    fail("the hand-back must wait for the app's write inside the hold")
+                } catch (_: java.util.concurrent.TimeoutException) { }
+                release.countDown()
+                assertTrue(hold.get(5, java.util.concurrent.TimeUnit.SECONDS))
+                assertEquals("restored", restore.get(5, java.util.concurrent.TimeUnit.SECONDS))
+                assertEquals(listOf("app level written", "vendor auto restored"), order)
+                assertTrue(vendor.auto)
+
+                var wrote = false
+                assertFalse("a restored custody refuses the hold", runtime.holdBrightness { wrote = true })
+                assertFalse("and the app's level is not written", wrote)
+                assertTrue(vendor.auto)
+            } finally {
+                release.countDown()
+                pool.shutdownNow()
+            }
+        }
+    }
+
     @Test fun `original vendor custody is withheld from same and other panel restores`() {
         val rows = listOf(io.panelassistant.android.persistence.ConfigVault.StateRow(
             "config", "device_local_vendor_brightness_custody", "string", "active:true", 1L,
@@ -201,7 +243,6 @@ class VendorBrightnessRemovalTest {
             profileKnownPackages = { emptySet() },
             setHome = { true },
             ownPackage = { "io.panelassistant.android" },
-            authorize = { _, _, _, _ -> true },
         )
         assertEquals("unrestored", dependencies.restoreVendorBrightness())
         assertEquals("active:true", storage.instance.getString("device_local_vendor_brightness_custody", null))
@@ -216,7 +257,6 @@ class VendorBrightnessRemovalTest {
             tameController = { error("unused") },
             profileKnownPackages = { emptySet() },
             setHome = { true }, ownPackage = { "io.panelassistant.android" },
-            authorize = { _, _, _, _ -> true },
         )
         assertEquals("unknown", dependencies.restoreVendorBrightness())
         assertEquals("restoring:unknown", config.vendorBrightnessCustody().read())

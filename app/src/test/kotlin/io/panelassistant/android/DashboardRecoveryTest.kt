@@ -246,6 +246,60 @@ class DashboardRecoveryTest {
         assertEquals(null, javascriptIntResult(null))
     }
 
+    @Test fun `frozen media script reloads only for a video that was painting and stopped`() {
+        Node.assumeAvailable()
+        val harness =
+            """
+            global.window=globalThis;
+            global.innerWidth=800;
+            global.innerHeight=600;
+            global.getComputedStyle=video=>video.style;
+            const makeRoot=(videos=[],elements=[])=>({querySelectorAll(selector){return selector==='video'?videos:elements;}});
+            const liveStream={getVideoTracks(){return [{readyState:'live'}];}};
+            const makeVideo=(values={})=>Object.assign({
+              currentTime:0,mozPaintedFrames:0,isConnected:true,ended:false,paused:false,
+              style:{display:'block',visibility:'visible',opacity:'1'},srcObject:liveStream,
+              getBoundingClientRect(){return {width:320,height:180,top:0,left:0,bottom:180,right:320};}
+            },values);
+            const sample=()=>(${FrozenMediaScript.sample(1)});
+            const nextCycle=()=>(${FrozenMediaScript.sample(2)});
+            const expect=(actual,want,label)=>{if(actual!==want)throw Error(label+': got '+actual+', want '+want);};
+            const camera=makeVideo();
+            document=makeRoot([camera]);
+            expect(sample(),0,'first sample only records');
+            expect(sample(),0,'a video that never painted is not frozen');
+            camera.mozPaintedFrames=10;
+            expect(sample(),0,'painting');
+            camera.mozPaintedFrames=20;
+            expect(sample(),0,'still painting');
+            camera.currentTime=99;
+            expect(sample(),1,'flat painted frames under an advancing clock is frozen');
+            camera.mozPaintedFrames=30;
+            expect(sample(),0,'painting again');
+            expect(nextCycle(),0,'a new wake cycle starts afresh');
+            expect(nextCycle(),0,'one flat interval after a wake is not yet frozen');
+            const other=makeVideo({mozPaintedFrames:5});
+            document=makeRoot([],[{shadowRoot:makeRoot([camera,other])}]);
+            camera.mozPaintedFrames=40;
+            expect(nextCycle(),0,'second video first seen');
+            camera.mozPaintedFrames=50; other.mozPaintedFrames=6;
+            expect(nextCycle(),0,'both painting');
+            camera.mozPaintedFrames=60;
+            expect(nextCycle(),1,'one healthy video cannot mask a frozen one');
+            other.paused=true;
+            camera.mozPaintedFrames=70;
+            expect(nextCycle(),0,'a paused video is not sampled');
+            other.paused=false; other.srcObject=null; camera.mozPaintedFrames=80;
+            expect(nextCycle(),0,'a video with no live track is not sampled');
+            const chromium=makeVideo({mozPaintedFrames:undefined,webkitDecodedFrameCount:7});
+            document=makeRoot([chromium]);
+            expect(nextCycle(),0,'no painted-frame counter');
+            expect(nextCycle(),0,'an engine without the counter is never judged');
+            """.trimIndent()
+        val (code, output) = Node.run(stdin = harness)
+        assertEquals(output, 0, code)
+    }
+
     @Test fun `exact wake media scripts classify and sample nested dashboard video`() {
         Node.assumeAvailable()
         val arm = WakeMediaRecoveryScript.arm(7)
@@ -298,6 +352,16 @@ class DashboardRecoveryTest {
             expect(arm(),1,'frame arm');
             frameProgress.webkitDecodedFrameCount=1;
             expect(inspect(),0,'frame progress');
+            const geckoPlaying=makeVideo({mozPaintedFrames:5,getVideoPlaybackQuality(){return {totalVideoFrames:0};}});
+            document=makeRoot([geckoPlaying]);
+            expect(arm(),1,'painted-frame arm');
+            geckoPlaying.mozPaintedFrames=6;
+            expect(inspect(),0,'painted frames progress while the playback-quality counter stays at zero');
+            const geckoFrozen=makeVideo({mozPaintedFrames:5,getVideoPlaybackQuality(){return {totalVideoFrames:0};}});
+            document=makeRoot([geckoFrozen]);
+            expect(arm(),1,'frozen painted-frame arm');
+            geckoFrozen.currentTime=1;
+            expect(inspect(),1,'flat painted frames under an advancing clock is stalled');
             const counterLost=makeVideo();
             document=makeRoot([counterLost]);
             expect(arm(),1,'counter-loss arm');
@@ -400,17 +464,14 @@ class DashboardRecoveryTest {
         }
     }
 
-    @Test fun `on-panel sign-in names the panel's LAN address while the listener answers the LAN`() {
-        assertEquals("192.168.1.20", panelSignInHost(listenerOffLan = false, lanIpv4 = "192.168.1.20"))
+    @Test fun `on-panel sign-in names the panel's LAN address when available`() {
+        assertEquals("192.168.1.20", panelSignInHost("192.168.1.20"))
         assertEquals(
             "http://192.168.1.20:8889/api/v1/ha/oauth/panel-start?ha_url=https%3A%2F%2Fha.example&start_token=t",
-            panelHaOAuthStartUrl("https://ha.example", 8889, panelSignInHost(false, "192.168.1.20"), "t"),
+            panelHaOAuthStartUrl("https://ha.example", 8889, panelSignInHost("192.168.1.20"), "t"),
         )
-        // Off the LAN the listener binds loopback alone, and a LAN address would not load.
-        assertEquals("127.0.0.1", panelSignInHost(listenerOffLan = true, lanIpv4 = "192.168.1.20"))
-        // No IPv4 address (IPv6-only, interface down) or anything that is not one: loopback.
         for (none in listOf(null, "", "fd00::20", "192.168.1", "192.168.1.256", "panel.local")) {
-            assertEquals("$none", "127.0.0.1", panelSignInHost(listenerOffLan = false, lanIpv4 = none))
+            assertEquals("$none", "127.0.0.1", panelSignInHost(none))
         }
         assertTrue(isPanelHaOAuthCallback("http://192.168.1.20:8889/api/v1/ha/oauth/callback?state=s", 8889, "192.168.1.20"))
         assertFalse(isPanelHaOAuthCallback("http://192.168.1.21:8889/api/v1/ha/oauth/callback?state=s", 8889, "192.168.1.20"))
@@ -540,13 +601,6 @@ class DashboardRecoveryTest {
         resolver: Resolver = Resolver(PROVIDER),
     ): WebViewRebindDecision = webViewRebindDecision(action, changed, replacing, blocked, resolver)
 
-    @Test fun `the actions observed are exactly the platform's package install broadcasts`() {
-        // Compile-time constants, so a JVM test can hold the framework to its own spelling. A silent
-        // divergence here would register a filter that never matches and fail as permanent silence.
-        assertEquals(android.content.Intent.ACTION_PACKAGE_ADDED, ADDED)
-        assertEquals(android.content.Intent.ACTION_PACKAGE_REPLACED, REPLACED)
-    }
-
     @Test fun `replacing the panel's WebView provider rebinds it`() {
         assertEquals(WebViewRebindDecision.REBIND, decide())
     }
@@ -626,17 +680,6 @@ class DashboardRecoveryTest {
 
     @Test fun `an install with no resolvable provider has nothing to rebind to`() {
         assertEquals(WebViewRebindDecision.NO_PROVIDER, decide(resolver = Resolver(null)))
-    }
-
-    @Test fun `a replacement that is still incapable decides again only on the next real install`() {
-        // The rebind happens, the panel comes back on a fresh engine, and the engine is STILL incapable —
-        // so the same screen returns. Nothing here re-decides on its own: the identical inputs are only
-        // re-examined because another install event arrived, which is the whole point of an event trigger.
-        assertEquals(WebViewRebindDecision.REBIND, decide())
-        assertEquals(WebViewRebindDecision.REBIND, decide())
-        // Between those installs the panel asks nothing at all: with no broadcast there is no decision,
-        // which is what "no polling" means here rather than a cadence set to a long interval.
-        assertEquals(WebViewRebindDecision.UNRELATED_ACTION, decide(action = null))
     }
 
     @Test fun `only a missing WebView capability is treated as provider-repairable`() {

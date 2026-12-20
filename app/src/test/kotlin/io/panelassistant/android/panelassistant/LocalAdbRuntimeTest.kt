@@ -55,7 +55,7 @@ class LocalAdbRuntimeTest {
         val wire = io.panelassistant.android.util.MainRecoveryWireFixture()
         var inTransition = false
         var armWrites = 0
-        val runtime = LocalAdbRuntime(backgroundScope, RootLocalAdbEndpoint(wire.client), { false }, { JSONObject() }, { false }, StandardTestDispatcher(testScheduler), { action ->
+        val runtime = LocalAdbRuntime(backgroundScope, RootLocalAdbEndpoint(wire.client), { JSONObject() }, { false }, StandardTestDispatcher(testScheduler), { action ->
             inTransition = true
             try { action() } finally { inTransition = false }
         }, keepOff = { true })
@@ -76,7 +76,7 @@ class LocalAdbRuntimeTest {
     @Test fun theMainTransportRechecksSessionAuthorityAfterItsIdentityAndBeforePayloadSubmission() = runTest {
         val wire = io.panelassistant.android.util.MainRecoveryWireFixture()
         val endpoint = RootLocalAdbEndpoint(wire.client)
-        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { false }, { JSONObject() }, { false }, StandardTestDispatcher(testScheduler), { it() }, keepOff = { true })
+        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { JSONObject() }, { false }, StandardTestDispatcher(testScheduler), { it() }, keepOff = { true })
         runtime.session("initial", true); runCurrent()
         wire.requests.clear()
         wire.beforeOperation = { header -> if (header.startsWith("SHELL ")) runtime.session("replacement", false) }
@@ -90,7 +90,7 @@ class LocalAdbRuntimeTest {
     @Test fun aGrantedSessionReplacesAStaleBuildBeforeArmingItsSuccessor() = runTest {
         val endpoint = Endpoint().apply { status = LocalAdbState(true, false, buildId = "0".repeat(64)) }
         var bootstraps = 0
-        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { false }, { JSONObject() }, {
+        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { JSONObject() }, {
             bootstraps++
             assertTrue("replacement must still observe the stale owner", endpoint.status!!.managed)
             endpoint.status = LocalAdbState(false, false)
@@ -107,7 +107,7 @@ class LocalAdbRuntimeTest {
     @Test fun aMatchingBuildIsArmedWithoutReplacingItsDaemon() = runTest {
         val endpoint = Endpoint()
         var bootstraps = 0
-        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { false }, { JSONObject() }, {
+        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { JSONObject() }, {
             bootstraps++; false
         }, StandardTestDispatcher(testScheduler), { it() }, keepOff = { true })
         runtime.session("granted", true); runCurrent()
@@ -120,7 +120,7 @@ class LocalAdbRuntimeTest {
     @Test fun aFailedReplacementNeverArmsOrRenewsTheStaleDaemonAndRetriesOnTheHeartbeat() = runTest {
         val endpoint = Endpoint().apply { status = LocalAdbState(true, false, buildId = "0".repeat(64)) }
         var bootstraps = 0
-        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { false }, { JSONObject() }, {
+        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { JSONObject() }, {
             bootstraps++
             if (bootstraps > 2) endpoint.status = LocalAdbState(false, false)
             bootstraps > 2
@@ -141,7 +141,7 @@ class LocalAdbRuntimeTest {
     @Test fun aLostEnsureReplyStillArmsOnlyTheFreshExpectedEndpoint() = runTest {
         val endpoint = Endpoint().apply { status = null }
         var bootstraps = 0
-        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { false }, { JSONObject() }, {
+        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { JSONObject() }, {
             bootstraps++; endpoint.status = LocalAdbState(false, false); false
         }, StandardTestDispatcher(testScheduler), { it() }, keepOff = { true })
         runtime.session("granted", true); runCurrent()
@@ -155,7 +155,7 @@ class LocalAdbRuntimeTest {
         for (stale in listOf(null, LocalAdbState(true, false, buildId = "0".repeat(64)))) {
             val endpoint = Endpoint().apply { status = stale }
             var bootstraps = 0
-            val runtime = LocalAdbRuntime(backgroundScope, endpoint, { false }, { JSONObject() }, {
+            val runtime = LocalAdbRuntime(backgroundScope, endpoint, { JSONObject() }, {
                 bootstraps++; true
             }, StandardTestDispatcher(testScheduler), { it() }, keepOff = { true })
             runtime.session("granted", true); runCurrent()
@@ -169,7 +169,7 @@ class LocalAdbRuntimeTest {
         val endpoint = Endpoint()
         var preparations = 0
         var bootstraps = 0
-        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { false }, {
+        val runtime = LocalAdbRuntime(backgroundScope, endpoint, {
             preparations++; JSONObject().put("path", "prepared-asset")
         }, { bootstraps++; false }, StandardTestDispatcher(testScheduler), { it() }, keepOff = { true })
         runtime.session("granted", true); runCurrent()
@@ -180,9 +180,76 @@ class LocalAdbRuntimeTest {
         assertEquals(0, bootstraps)
     }
 
+    @Test fun adbPrepareRefreshesDirectRootHelperOnlyWhenCurrentBuildIsNotServing() = runTest {
+        val cache = java.nio.file.Files.createTempDirectory("adb-prepare-refresh-").toFile()
+        try {
+            val events = mutableListOf<String>()
+            var serving = false
+            var failEnsure = false
+            val asset = LocalAdbAsset({ cache }, { events += "stage-leased"; "helper-bytes".toByteArray() }) { file, mode ->
+                java.nio.file.Files.setAttribute(file.toPath(), "unix:mode", mode)
+            }
+            val runtime = LocalAdbRuntime(
+                backgroundScope, Endpoint(),
+                prepare = { events += "stage-plain"; JSONObject().put("path", "staged-$serving-$failEnsure") },
+                bootstrap = { false },
+                dispatcher = StandardTestDispatcher(testScheduler),
+                securityTransition = { it() },
+                keepOff = { true },
+                recoveryAsset = asset,
+                beforePrepare = {
+                    refreshDirectRootHelperBeforePrepare(
+                        currentHelperServing = { events += "check"; serving },
+                        ensureBundledHelper = {
+                            events += "ensure"
+                            if (failEnsure) throw IllegalStateException("root unavailable")
+                        },
+                    )
+                },
+            )
+            runtime.session("granted", true); runCurrent()
+
+            val stalePlain = runtime.request("adb.prepare", JSONObject(), { true })
+            assertEquals("applied", stalePlain.outcome)
+            assertEquals("staged-false-false", (stalePlain.result as JSONObject).getString("path"))
+            assertEquals(listOf("check", "ensure", "stage-plain"), events)
+
+            events.clear()
+            val staleLeased = runtime.request("adb.prepare", JSONObject().put("leased", true), { true })
+            assertEquals("applied", staleLeased.outcome)
+            assertTrue((staleLeased.result as JSONObject).optString("path").contains("/adb-recovery/"))
+            assertEquals(listOf("check", "ensure", "stage-leased"), events)
+
+            events.clear(); serving = true
+            val currentPlain = runtime.request("adb.prepare", JSONObject(), { true })
+            assertEquals("applied", currentPlain.outcome)
+            assertEquals(listOf("check", "stage-plain"), events)
+
+            events.clear(); serving = false; failEnsure = true
+            val fallbackPlain = runtime.request("adb.prepare", JSONObject(), { true })
+            assertEquals("applied", fallbackPlain.outcome)
+            assertEquals("staged-false-true", (fallbackPlain.result as JSONObject).getString("path"))
+            assertEquals(listOf("check", "ensure", "stage-plain"), events)
+
+            events.clear(); failEnsure = false
+            val noAssetRuntime = LocalAdbRuntime(
+                backgroundScope, Endpoint(), { JSONObject() }, { false },
+                StandardTestDispatcher(testScheduler), { it() }, keepOff = { true },
+                beforePrepare = { events += "unexpected" },
+            )
+            noAssetRuntime.session("granted", true); runCurrent()
+            val refusedLeased = noAssetRuntime.request("adb.prepare", JSONObject().put("leased", true), { true })
+            assertEquals("refused", refusedLeased.outcome)
+            assertEquals("unknown_command", refusedLeased.code)
+            assertTrue(events.isEmpty())
+        } finally {
+            cache.deleteRecursively()
+        }
+    }
+
     @Test fun readyPreservesTheLegacyShapeUnlessBuildIdentityIsExplicitlyRequested() = runTest {
         val endpoint = Endpoint().apply { status = LocalAdbState(true, true, buildId = "0".repeat(64)) }
-        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { false }, { JSONObject() }, { false }, StandardTestDispatcher(testScheduler), { it() }, keepOff = { true })
+        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { JSONObject() }, { false }, StandardTestDispatcher(testScheduler), { it() }, keepOff = { true })
         runtime.session("granted", true); runCurrent()
         val legacyKeys = setOf("ready", "managed", "recovery_hold", "security_unverified")
         for (args in listOf(JSONObject(), JSONObject().put("include_build_id", false))) {
@@ -208,7 +275,7 @@ class LocalAdbRuntimeTest {
 
     @Test fun optedInReadyReportsNoBuildWhenNoDaemonIsAvailable() = runTest {
         val endpoint = Endpoint().apply { status = null }
-        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { false }, { JSONObject() }, { false }, StandardTestDispatcher(testScheduler), { it() }, keepOff = { true })
+        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { JSONObject() }, { false }, StandardTestDispatcher(testScheduler), { it() }, keepOff = { true })
         runtime.session("granted", true); runCurrent()
         val legacy = runtime.request("adb.ready", JSONObject(), { true }).result as JSONObject
         assertFalse(legacy.has("build_id"))
@@ -220,18 +287,120 @@ class LocalAdbRuntimeTest {
         assertTrue(endpoint.effects.isEmpty())
     }
 
-    @Test fun onlyTheFirstSessionAfterInstallGivesBackALeaseNobodyWantsAndRenewalsNeverDo() = runTest {
+    @Test fun optedInReadyReportsBundledBuildAndUpgradeNeedForHelperOnlyPanels() = runTest {
+        val bundled = io.panelassistant.android.BuildConfig.HELPER_BUILD_ID
+        val oldBuild = "0".repeat(64)
+        var daemonAvailable = true
+        var daemonBuild: String? = "BUILDID $oldBuild"
+        val daemon = object : io.panelassistant.android.platform.Daemon {
+            override fun available() = daemonAvailable
+            override fun send(cmd: String) = if (cmd == "BUILDID") daemonBuild else null
+            override fun sendLong(cmd: String, timeoutMs: Long) = io.panelassistant.android.platform.DaemonLongResult.NotSubmitted
+            override fun sendBytes(cmd: String) = null
+        }
+        val endpoint = Endpoint().apply { status = null }
+        val runtime = LocalAdbRuntime(
+            backgroundScope, endpoint, { JSONObject() }, { false },
+            StandardTestDispatcher(testScheduler), { it() }, daemon = daemon, keepOff = { false },
+        )
+        runtime.session("granted", true); runCurrent()
+
+        val probeArgs = JSONObject().put("include_build_id", true).put("include_bundled_build_id", true)
+        // Pre-1.1 helper-only panel: no adb-recovery endpoint yet, live main helper has older build.
+        val pre11 = runtime.request("adb.ready", probeArgs, { true }).result as JSONObject
+        assertFalse(pre11.getBoolean("ready"))
+        assertTrue(pre11.isNull("build_id"))
+        assertEquals(bundled, pre11.getString("bundled_build_id"))
+        assertTrue(pre11.getBoolean("helper_needs_upgrade"))
+
+        // Without include_bundled_build_id, the reply omits the new fields.
+        val compat = runtime.request("adb.ready", JSONObject().put("include_build_id", true), { true }).result as JSONObject
+        assertFalse(compat.has("bundled_build_id"))
+        assertFalse(compat.has("helper_needs_upgrade"))
+
+        // Outdated 1.1+ helper-only panel: endpoint ready with old build, app bundles newer build.
+        endpoint.status = LocalAdbState(managed = false, recoveryHold = false, buildId = oldBuild)
+        val outdated11 = runtime.request("adb.ready", probeArgs, { true }).result as JSONObject
+        assertTrue(outdated11.getBoolean("ready"))
+        assertEquals(oldBuild, outdated11.getString("build_id"))
+        assertEquals(bundled, outdated11.getString("bundled_build_id"))
+        assertTrue(outdated11.getBoolean("helper_needs_upgrade"))
+
+        // Current 1.1+ helper: endpoint ready with bundled build -> no upgrade needed.
+        endpoint.status = LocalAdbState(managed = false, recoveryHold = false, buildId = bundled)
+        val current = runtime.request("adb.ready", probeArgs, { true }).result as JSONObject
+        assertTrue(current.getBoolean("ready"))
+        assertEquals(bundled, current.getString("build_id"))
+        assertEquals(bundled, current.getString("bundled_build_id"))
+        assertFalse(current.getBoolean("helper_needs_upgrade"))
+
+        // Rootless / absent helper: no endpoint, daemon unavailable -> no upgrade needed.
+        endpoint.status = null
+        daemonAvailable = false
+        daemonBuild = null
+        val absent = runtime.request("adb.ready", probeArgs, { true }).result as JSONObject
+        assertFalse(absent.getBoolean("ready"))
+        assertEquals(bundled, absent.getString("bundled_build_id"))
+        assertFalse(absent.getBoolean("helper_needs_upgrade"))
+    }
+
+    @Test fun realBuildMismatchPreservesKeepOffIntentWithoutWeakeningAdmission() = runTest {
+        val bundled = io.panelassistant.android.BuildConfig.HELPER_BUILD_ID
+        val wire = io.panelassistant.android.util.MainRecoveryWireFixture().apply {
+            build = "BUILDID ${"0".repeat(64)}"
+        }
+        val daemon = object : io.panelassistant.android.platform.Daemon by wire.client {
+            override fun available(): Boolean = !wire.missing
+            override fun send(cmd: String): String? = if (!wire.missing && cmd == "BUILDID") wire.build else null
+        }
+        var keep = true
+        val runtime = LocalAdbRuntime(
+            backgroundScope, RootLocalAdbEndpoint(wire.client), { JSONObject() }, { false },
+            StandardTestDispatcher(testScheduler), { it() }, daemon = daemon, keepOff = { keep },
+        )
+        runtime.session("granted", true); runCurrent()
+        wire.commands.clear()
+
+        val probeArgs = JSONObject().put("include_build_id", true).put("include_bundled_build_id", true)
+        val keptOff = runtime.request("adb.ready", probeArgs, { true }).result as JSONObject
+        assertFalse("HelperClient still rejects mismatched build before STATUS", keptOff.getBoolean("ready"))
+        assertTrue(wire.commands.none { it.second == "STATUS" })
+        assertTrue("opt-in upgrade probe preserves Keep ADB off intent", keptOff.getBoolean("managed"))
+        assertTrue(keptOff.getBoolean("helper_needs_upgrade"))
+        assertEquals(bundled, keptOff.getString("bundled_build_id"))
+
+        // Legacy probe without include_bundled_build_id retains pure owner-state semantics.
+        val legacy = runtime.request("adb.ready", JSONObject().put("include_build_id", true), { true }).result as JSONObject
+        assertFalse(legacy.getBoolean("ready"))
+        assertFalse(legacy.getBoolean("managed"))
+
+        // Unprotected mismatched helper stays unmanaged so PA converges it.
+        keep = false
+        val unmanaged = runtime.request("adb.ready", probeArgs, { true }).result as JSONObject
+        assertFalse(unmanaged.getBoolean("ready"))
+        assertFalse(unmanaged.getBoolean("managed"))
+        assertTrue(unmanaged.getBoolean("helper_needs_upgrade"))
+
+        // Missing owner after reboot is not masked by Keep ADB off.
+        keep = true
+        wire.missing = true
+        val missing = runtime.request("adb.ready", probeArgs, { true }).result as JSONObject
+        assertFalse(missing.getBoolean("ready"))
+        assertFalse(missing.getBoolean("managed"))
+        assertFalse(missing.getBoolean("helper_needs_upgrade"))
+    }
+
+    @Test fun theCompletedMigrationDoesNotGiveBackAnotherLease() = runTest {
         val endpoint = Endpoint().apply { status = LocalAdbState(true, false) }
         var due = true
         var keep = false
-        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { false }, { JSONObject() }, { false }, StandardTestDispatcher(testScheduler), { it() },
-            keepOff = { keep }, migrationDue = { due.also { due = false } })
+        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { JSONObject() }, { false }, StandardTestDispatcher(testScheduler), { it() },
+            keepOff = { keep }, migrationDue = { due }, migrationComplete = { due = false })
         runtime.session("first-after-update", true); runCurrent()
         assertEquals("the lease an earlier version armed is given back once", listOf("recover"), endpoint.effects)
         keep = true
         runtime.session("keep-adb-off", true); runCurrent()
         assertEquals(listOf("recover", "arm"), endpoint.effects)
-        // A lease left holding with nobody wanting it (Hardened mode left, say) waits for the owner to act.
         keep = false
         runtime.session("later", true); runCurrent()
         advanceTimeBy(95_000); runCurrent()
@@ -241,7 +410,7 @@ class LocalAdbRuntimeTest {
 
     @Test fun capabilityRollbackKeepsTheOwnersKeepAdbOffLeaseAndRenewsIt() = runTest {
         val endpoint = Endpoint()
-        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { false }, { JSONObject() }, { false }, StandardTestDispatcher(testScheduler), { it() }, keepOff = { true })
+        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { JSONObject() }, { false }, StandardTestDispatcher(testScheduler), { it() }, keepOff = { true })
         runtime.session("new-pa", true); runCurrent()
         assertEquals(listOf("arm"), endpoint.effects)
         runtime.session("old-pa", false); runCurrent()
@@ -254,7 +423,7 @@ class LocalAdbRuntimeTest {
     @Test fun capabilityRollbackWithoutKeepAdbOffReopensInsteadOfRenewing() = runTest {
         val endpoint = Endpoint()
         var keepOff = true
-        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { false }, { JSONObject() }, { false }, StandardTestDispatcher(testScheduler), { it() }, keepOff = { keepOff })
+        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { JSONObject() }, { false }, StandardTestDispatcher(testScheduler), { it() }, keepOff = { keepOff })
         runtime.session("new-pa", true); runCurrent()
         assertEquals(listOf("arm"), endpoint.effects)
         keepOff = false
@@ -263,10 +432,10 @@ class LocalAdbRuntimeTest {
         assertEquals(LocalAdbState(false, true), endpoint.status)
     }
 
-    @Test fun aHardenedCompatibilityRollbackKeepsHealthMonitoringWithoutGrantingMaintenance() = runTest {
+    @Test fun capabilityRollbackKeepsMonitoringWithoutGrantingMaintenance() = runTest {
         val endpoint = Endpoint()
         var bootstrap = 0
-        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { true }, { JSONObject() }, { bootstrap++; false }, StandardTestDispatcher(testScheduler), { it() }, keepOff = { true })
+        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { JSONObject() }, { bootstrap++; false }, StandardTestDispatcher(testScheduler), { it() }, keepOff = { true })
         runtime.session("initial-old-pa", false); runCurrent()
         assertTrue(endpoint.effects.isEmpty())
         assertEquals(0, bootstrap)
@@ -284,7 +453,7 @@ class LocalAdbRuntimeTest {
     @Test fun anUnresponsiveUiStopsRenewalEvenWhileTheProcessAndSessionRemainAlive() = runTest {
         val endpoint = Endpoint()
         var uiHealthy = true
-        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { false }, { JSONObject() }, { false }, StandardTestDispatcher(testScheduler), { it() }, healthy = { uiHealthy }, keepOff = { true })
+        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { JSONObject() }, { false }, StandardTestDispatcher(testScheduler), { it() }, healthy = { uiHealthy }, keepOff = { true })
         runtime.session("pa", true); runCurrent()
         assertEquals(listOf("arm"), endpoint.effects)
         uiHealthy = false
@@ -299,7 +468,7 @@ class LocalAdbRuntimeTest {
     @Test fun aLostDaemonIsBootstrappedAndRearmedWithoutLosingTheHeartbeatTaskOnATransientFailure() = runTest {
         val endpoint = Endpoint()
         var bootstraps = 0
-        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { false }, { JSONObject() }, {
+        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { JSONObject() }, {
             bootstraps++
             if (bootstraps == 1) error("temporary bootstrap failure")
             endpoint.status = LocalAdbState(false, false)
@@ -317,7 +486,7 @@ class LocalAdbRuntimeTest {
 
     @Test fun expiredFinalAdmissionNeverExecutesOrRetriesTheScript() = runTest {
         val endpoint = Endpoint()
-        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { false }, { JSONObject() }, { false }, StandardTestDispatcher(testScheduler), { it() }, keepOff = { true })
+        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { JSONObject() }, { false }, StandardTestDispatcher(testScheduler), { it() }, keepOff = { true })
         runtime.session("pa", true); runCurrent(); endpoint.effects.clear()
         var checks = 0
         val result = runtime.request("adb.shell", JSONObject().put("command", "printf hello").put("timeout_ms", 1000), admit = { ++checks == 1 })
@@ -329,7 +498,7 @@ class LocalAdbRuntimeTest {
 
     @Test fun shellPreservesNonzeroStatusAndExecutesExactlyOnce() = runTest {
         val endpoint = Endpoint()
-        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { false }, { JSONObject() }, { false }, StandardTestDispatcher(testScheduler), { it() }, keepOff = { true })
+        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { JSONObject() }, { false }, StandardTestDispatcher(testScheduler), { it() }, keepOff = { true })
         runtime.session("pa", true); runCurrent(); endpoint.effects.clear()
         val result = runtime.request("adb.shell", JSONObject().put("command", "printf ok; exit 7").put("timeout_ms", 800), admit = { true })
         assertEquals("applied", result.outcome)
@@ -337,29 +506,26 @@ class LocalAdbRuntimeTest {
         assertEquals(listOf("shell printf ok; exit 7 800"), endpoint.effects)
     }
 
-    @Test fun aShellQueuedAtTheDispatcherNeedsApprovalIfHardenedBeforeSubmission() = dispatcherPolicyChange("adb.shell")
-    @Test fun recoveryQueuedAtTheDispatcherNeedsApprovalIfHardenedBeforeSubmission() = dispatcherPolicyChange("adb.recover")
+    @Test fun aQueuedShellExpiresIfTheSessionChangesBeforeSubmission() = replaceSessionWhileQueued("adb.shell")
+    @Test fun queuedRecoveryExpiresIfTheSessionChangesBeforeSubmission() = replaceSessionWhileQueued("adb.recover")
 
-    private fun dispatcherPolicyChange(op: String) = runTest {
+    private fun replaceSessionWhileQueued(op: String) = runTest {
         val endpoint = Endpoint()
-        var hardened = false
-        var approvals = 0
-        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { hardened }, { JSONObject() }, { false },
-            StandardTestDispatcher(testScheduler), { it() }, authorize = { _, _, _ -> approvals++; io.panelassistant.android.http.DeferredSessionApproval("approval_denied") }, keepOff = { true })
+        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { JSONObject() }, { false },
+            StandardTestDispatcher(testScheduler), { it() })
         runtime.session("pa", true); runCurrent(); endpoint.effects.clear()
         val answer = async(UnconfinedTestDispatcher(testScheduler)) { runtime.request(op, maintenanceArgs(op), { true }) }
         assertFalse(answer.isCompleted)
-        hardened = true
+        runtime.session("replacement", true)
         runCurrent()
-        assertEquals("approval_denied", answer.await().code)
-        assertEquals(1, approvals)
+        assertEquals("expired", answer.await().code)
         assertTrue(endpoint.effects.isEmpty())
     }
 
-    @Test fun aShellWaitingForTheShellQueueNeedsTheCurrentPhysicalApproval() = mutexPolicyChange("adb.shell")
-    @Test fun recoveryWaitingForTheEffectsQueueNeedsTheCurrentPhysicalApproval() = mutexPolicyChange("adb.recover")
+    @Test fun aShellWaitingForTheShellQueueRechecksAdmission() = revokeAdmissionWhileWaiting("adb.shell")
+    @Test fun recoveryWaitingForTheEffectsQueueRechecksAdmission() = revokeAdmissionWhileWaiting("adb.recover")
 
-    private fun mutexPolicyChange(op: String) = runBlocking {
+    private fun revokeAdmissionWhileWaiting(op: String) = runBlocking {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         val queued = CountDownLatch(1)
@@ -372,8 +538,6 @@ class LocalAdbRuntimeTest {
         }
         val scope = CoroutineScope(SupervisorJob() + dispatcher)
         var blockReady = false
-        var hardened = false
-        var approvals = 0
         val endpoint = object : Endpoint() {
             override fun state(): LocalAdbState? {
                 if (blockReady) { entered.countDown(); check(release.await(5, TimeUnit.SECONDS)) }
@@ -385,8 +549,7 @@ class LocalAdbRuntimeTest {
                 return result
             }
         }
-        val runtime = LocalAdbRuntime(scope, endpoint, { hardened }, { JSONObject() }, { false }, dispatcher, { it() },
-            authorize = { _, _, _ -> approvals++; io.panelassistant.android.http.DeferredSessionApproval("approval_denied") }, keepOff = { true })
+        val runtime = LocalAdbRuntime(scope, endpoint, { JSONObject() }, { false }, dispatcher, { it() }, keepOff = { true })
         try {
             runtime.session("pa", true)
             val initial = async { runtime.request("adb.ready", JSONObject(), { true }) }
@@ -398,12 +561,12 @@ class LocalAdbRuntimeTest {
             }
             assertTrue(entered.await(5, TimeUnit.SECONDS))
             dispatcher.afterDispatch = { queued.countDown() }
-            val second = async(start = CoroutineStart.UNDISPATCHED) { runtime.request(op, maintenanceArgs(op), { true }) }
+            val admitted = java.util.concurrent.atomic.AtomicBoolean(true)
+            val second = async(start = CoroutineStart.UNDISPATCHED) { runtime.request(op, maintenanceArgs(op), admitted::get) }
             assertTrue(queued.await(5, TimeUnit.SECONDS))
-            io.panelassistant.android.control.RemoteDebugSecurityTransitionGate.withLock { hardened = true }
+            admitted.set(false)
             release.countDown(); first.await()
-            assertEquals("approval_denied", second.await().code)
-            assertEquals(1, approvals)
+            assertEquals("expired", second.await().code)
             assertTrue(endpoint.effects.none { it == "recover" || it.startsWith("shell id ") })
         } finally {
             release.countDown(); scope.cancel(); executor.shutdownNow()
@@ -413,113 +576,26 @@ class LocalAdbRuntimeTest {
     private fun maintenanceArgs(op: String, command: String = "id") =
         if (op == "adb.shell") JSONObject().put("command", command).put("timeout_ms", 1000) else JSONObject()
 
-    @Test fun aShellApprovalMustStillBeLiveAtSubmission() = approvalAtSubmission("adb.shell", "expire")
-    @Test fun recoveryApprovalMustStillBeLiveAtSubmission() = approvalAtSubmission("adb.recover", "expire")
-    @Test fun aReplacementSessionCannotUseAnApprovedShell() = approvalAtSubmission("adb.shell", "replace")
-    @Test fun aReplacementSessionCannotUseApprovedRecovery() = approvalAtSubmission("adb.recover", "replace")
-    @Test fun aModeChangeCannotReuseAnEarlierHardenedApproval() = approvalAtSubmission("adb.shell", "mode")
-
-    private fun approvalAtSubmission(op: String, change: String) = runTest {
-        var now = 0L
-        var hardened = true
-        var id: String? = null
-        var submissions = 0
-        val broker = io.panelassistant.android.security.ApprovalBroker(monotonicMs = { now }, ttlMs = 1000)
-        broker.onRequested = { id = it.id }
-        lateinit var runtime: LocalAdbRuntime
-        fun beforeSubmission() {
-            if (++submissions != 2) return
-            when (change) {
-                "expire" -> now = 1000
-                "replace" -> runtime.session("replacement", true)
-                "mode" -> {
-                    io.panelassistant.android.control.RemoteDebugSecurityTransitionGate.mutate { hardened = false }
-                    io.panelassistant.android.control.RemoteDebugSecurityTransitionGate.mutate { hardened = true }
-                }
-            }
-        }
-        val endpoint = object : Endpoint() {
-            override fun shell(command: ByteArray, timeoutMs: Int, submit: (() -> Unit) -> Boolean): JSONObject? {
-                beforeSubmission(); return super.shell(command, timeoutMs, submit)
-            }
-            override fun recover(nonce: String, submit: (() -> Unit) -> Boolean): Boolean? {
-                beforeSubmission(); return super.recover(nonce, submit)
-            }
-        }
-        runtime = LocalAdbRuntime(backgroundScope, endpoint, { hardened }, { JSONObject() }, { false },
-            StandardTestDispatcher(testScheduler), { it() }, authorize = { payload, pending, admitted ->
-                io.panelassistant.android.http.awaitSessionApproval(
-                    io.panelassistant.android.security.SensitiveOperation.LOCAL_ADB_MAINTENANCE,
-                    payload, "Panel maintenance", broker, pending, pollMs = 1, admitted = admitted)
-            }, keepOff = { true })
-        runtime.session("pa", true); runCurrent(); endpoint.effects.clear()
-        val answer = async { runtime.request(op, maintenanceArgs(op), { true }) }
-        runCurrent()
-        now = 999
-        assertTrue(broker.approve(requireNotNull(id)))
-        advanceTimeBy(1); runCurrent()
-        assertEquals(if (change == "replace") "expired" else "approval_timeout", answer.await().code)
-        assertTrue(endpoint.effects.none { it == "recover" || it.startsWith("shell") })
-        assertEquals(io.panelassistant.android.security.ApprovalBroker.State.ABSENT, broker.state(requireNotNull(id)))
-        assertTrue(broker.pending().isEmpty())
-    }
-
-    @Test fun sessionReplacementWhileApprovalIsPendingWithdrawsTheExactRecord() = runTest {
-        val broker = io.panelassistant.android.security.ApprovalBroker(monotonicMs = { testScheduler.currentTime })
-        var id: String? = null
-        broker.onRequested = { id = it.id }
-        val endpoint = Endpoint()
-        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { true }, { JSONObject() }, { false },
-            StandardTestDispatcher(testScheduler), { it() }, authorize = { payload, pending, admitted ->
-                io.panelassistant.android.http.awaitSessionApproval(
-                    io.panelassistant.android.security.SensitiveOperation.LOCAL_ADB_MAINTENANCE,
-                    payload, "Panel maintenance", broker, pending, pollMs = 1, admitted = admitted)
-            }, keepOff = { true })
-        runtime.session("pa", true); runCurrent(); endpoint.effects.clear()
-        val answer = async { runtime.request("adb.shell", maintenanceArgs("adb.shell"), { true }) }
-        runCurrent(); assertEquals(1, broker.pending().size)
-        runtime.session("replacement", true)
-        advanceTimeBy(1); runCurrent()
-        assertEquals("expired", answer.await().code)
-        assertEquals(io.panelassistant.android.security.ApprovalBroker.State.ABSENT, broker.state(requireNotNull(id)))
-        assertTrue(endpoint.effects.none { it == "recover" || it.startsWith("shell") })
-    }
-
-    @Test fun aClosedManagementCarrierCannotSubmitItsPreparedShell() = closedCarrier(false)
-    @Test fun aClosedManagementCarrierWithdrawsItsPendingApproval() = closedCarrier(true)
-
-    private fun closedCarrier(pendingApproval: Boolean) = runTest {
-        val broker = io.panelassistant.android.security.ApprovalBroker(monotonicMs = { testScheduler.currentTime })
-        var approvalId: String? = null
-        broker.onRequested = { approvalId = it.id }
+    @Test fun aClosedManagementCarrierCannotSubmitItsPreparedShell() = runTest {
         lateinit var requests: PanelAssistantManagementRequests
         val endpoint = object : Endpoint() {
             override fun shell(command: ByteArray, timeoutMs: Int, submit: (() -> Unit) -> Boolean): JSONObject? {
-                if (!pendingApproval) requests.close()
+                requests.close()
                 return super.shell(command, timeoutMs, submit)
             }
         }
-        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { pendingApproval }, { JSONObject() }, { false },
-            StandardTestDispatcher(testScheduler), { it() }, authorize = { payload, pending, admitted ->
-                io.panelassistant.android.http.awaitSessionApproval(
-                    io.panelassistant.android.security.SensitiveOperation.LOCAL_ADB_MAINTENANCE,
-                    payload, "Panel maintenance", broker, pending, pollMs = 1, admitted = admitted)
-            }, keepOff = { true })
+        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { JSONObject() }, { false },
+            StandardTestDispatcher(testScheduler), { it() }, keepOff = { true })
         runtime.session("pa", true); runCurrent(); endpoint.effects.clear()
         requests = PanelAssistantManagementRequests(backgroundScope,
             PanelAssistantManagement.of({ error("snapshot") }, { _, _ -> null }, localAdb = runtime),
             PanelAssistantSession(5, "pa", listOf("management", "local_adb"), "1"), { testScheduler.currentTime })
         requests.onRequest(PanelAssistantSessionEvent.Manage("id", "pa", "adb.shell", null, 1000, maintenanceArgs("adb.shell")))
         runCurrent()
-        if (pendingApproval) {
-            assertEquals(1, broker.pending().size)
-            requests.close(); runCurrent()
-            assertEquals(io.panelassistant.android.security.ApprovalBroker.State.ABSENT, broker.state(requireNotNull(approvalId)))
-        }
         assertTrue(endpoint.effects.isEmpty())
     }
 
-    @Test fun submissionSerializesModeSessionAndCloseButItsLongReplyLeavesRecoveryAndHeartbeatFree() = runTest {
+    @Test fun submissionSerializesDebugMutationSessionAndCloseWithoutBlockingRecoveryOrHeartbeat() = runTest {
         val writing = CountDownLatch(1)
         val allowWrite = CountDownLatch(1)
         val reading = CountDownLatch(1)
@@ -541,11 +617,6 @@ class LocalAdbRuntimeTest {
             override fun scheduleResumeAfterDelay(timeMillis: Long, continuation: CancellableContinuation<Unit>) =
                 (timer as Delay).scheduleResumeAfterDelay(timeMillis, continuation)
         }
-        val hardened = java.util.concurrent.atomic.AtomicBoolean()
-        val broker = io.panelassistant.android.security.ApprovalBroker(monotonicMs = { testScheduler.currentTime })
-        val approvalRequested = CountDownLatch(1)
-        var approvalId: String? = null
-        broker.onRequested = { approvalId = it.id; approvalRequested.countDown() }
         val endpoint = object : Endpoint() {
             override fun arm(nonce: String): Boolean = super.arm(nonce).also { armed.incrementAndGet() }
             override fun beat(nonce: String): Boolean = super.beat(nonce).also { beat.countDown() }
@@ -558,12 +629,7 @@ class LocalAdbRuntimeTest {
             }
         }
         val runtimeScope = CoroutineScope(backgroundScope.coroutineContext + SupervisorJob(backgroundScope.coroutineContext[kotlinx.coroutines.Job]) + dispatcher)
-        val runtime = LocalAdbRuntime(runtimeScope, endpoint, hardened::get, { JSONObject() }, { false }, dispatcher, { it() },
-            authorize = { payload, pending, admitted ->
-                io.panelassistant.android.http.awaitSessionApproval(
-                    io.panelassistant.android.security.SensitiveOperation.LOCAL_ADB_MAINTENANCE,
-                    payload, "Panel maintenance", broker, pending, pollMs = 1, admitted = admitted)
-            }, keepOff = { true })
+        val runtime = LocalAdbRuntime(runtimeScope, endpoint, { JSONObject() }, { false }, dispatcher, { it() }, keepOff = { true })
         val requests = PanelAssistantManagementRequests(backgroundScope,
             PanelAssistantManagement.of({ error("snapshot") }, { _, _ -> null }, localAdb = runtime),
             PanelAssistantSession(5, "pa", listOf("management", "local_adb"), "1"), { testScheduler.currentTime })
@@ -575,7 +641,7 @@ class LocalAdbRuntimeTest {
             requests.onRequest(PanelAssistantSessionEvent.Manage("long", "pa", "adb.shell", null, 1000, maintenanceArgs("adb.shell")))
             runCurrent(); assertTrue(writing.await(5, TimeUnit.SECONDS))
             for (action in listOf<() -> Unit>(
-                { io.panelassistant.android.control.RemoteDebugSecurityTransitionGate.mutate { hardened.set(true) } },
+                { io.panelassistant.android.control.RemoteDebugSecurityTransitionGate.mutate { Unit } },
                 { runtime.session("replacement", true) },
                 requests::close,
             )) threads += Thread { attempts.countDown(); action(); published.countDown() }.also { it.start() }
@@ -588,9 +654,6 @@ class LocalAdbRuntimeTest {
             advanceTimeBy(30_001); runCurrent()
             assertTrue("healthy replacement session renews during the long reply", beat.await(5, TimeUnit.SECONDS))
             val recovery = async(UnconfinedTestDispatcher(testScheduler)) { runtime.request("adb.recover", JSONObject(), { true }) }
-            assertTrue(approvalRequested.await(5, TimeUnit.SECONDS))
-            assertTrue(broker.approve(requireNotNull(approvalId)))
-            advanceTimeBy(1); runCurrent()
             assertEquals("applied", recovery.await().outcome)
             assertTrue(endpoint.effects.contains("recover"))
             assertEquals(1, endpoint.effects.count { it.startsWith("shell") })
@@ -603,74 +666,11 @@ class LocalAdbRuntimeTest {
         }
     }
 
-    @Test fun hardenedMaintenanceNeedsItsExactPhysicalApprovalAndFreshAdmission() = runTest {
-        val endpoint = Endpoint()
-        val broker = io.panelassistant.android.security.ApprovalBroker(monotonicMs = { testScheduler.currentTime })
-        var approval: String? = null
-        broker.onRequested = { approval = it.id }
-        var pending = 0
-        var admitted = true
-        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { true }, { JSONObject() }, { false }, StandardTestDispatcher(testScheduler), { it() }, authorize = { payload, onPending, admitted ->
-            io.panelassistant.android.http.awaitSessionApproval(
-                io.panelassistant.android.security.SensitiveOperation.LOCAL_ADB_MAINTENANCE,
-                payload, "Panel maintenance", broker, onPending, pollMs = 1, admitted = admitted)
-        }, keepOff = { true })
-        runtime.session("pa", true); runCurrent(); endpoint.effects.clear()
-        val answer = async {
-            runtime.request("adb.shell", JSONObject().put("command", "id").put("timeout_ms", 1000), { admitted }, { pending++ })
-        }
-        runCurrent()
-        assertEquals(1, pending)
-        assertTrue(endpoint.effects.isEmpty())
-        assertTrue(broker.approve(requireNotNull(approval)))
-        advanceTimeBy(1); runCurrent()
-        assertEquals("applied", answer.await().outcome)
-        assertEquals(listOf("shell id 1000"), endpoint.effects)
-        // A new program cannot reuse the consumed approval, and expiry while waiting cannot run it.
-        endpoint.effects.clear()
-        val expired = async {
-            runtime.request("adb.shell", JSONObject().put("command", "reboot").put("timeout_ms", 1000), { admitted }, { pending++ })
-        }
-        runCurrent(); assertEquals(2, pending)
-        admitted = false
-        assertTrue(broker.approve(requireNotNull(approval)))
-        advanceTimeBy(1); runCurrent()
-        assertEquals("expired", expired.await().code)
-        assertTrue(endpoint.effects.isEmpty())
-    }
-
-    @Test fun physicalApprovalAfterTheStartDeadlineRetainsSessionAdmissionThroughTheRealCarrier() = runTest {
-        val endpoint = Endpoint()
-        val broker = io.panelassistant.android.security.ApprovalBroker(monotonicMs = { testScheduler.currentTime })
-        var approval: String? = null
-        broker.onRequested = { approval = it.id }
-        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { true }, { JSONObject() }, { false }, StandardTestDispatcher(testScheduler), { it() }, authorize = { payload, pending, admitted ->
-            io.panelassistant.android.http.awaitSessionApproval(
-                io.panelassistant.android.security.SensitiveOperation.LOCAL_ADB_MAINTENANCE,
-                payload, "Panel maintenance", broker, pending, pollMs = 1, admitted = admitted)
-        }, keepOff = { true })
-        runtime.session("current", true); runCurrent(); endpoint.effects.clear()
-        val requests = PanelAssistantManagementRequests(backgroundScope,
-            PanelAssistantManagement.of({ error("snapshot") }, { _, _ -> null }, localAdb = runtime),
-            PanelAssistantSession(5, "current", listOf("management", "local_adb"), "1"), { testScheduler.currentTime })
-        requests.onRequest(PanelAssistantSessionEvent.Manage("maintenance", "current", "adb.shell", null, 60_000,
-            JSONObject().put("command", "id").put("timeout_ms", 1000)))
-        runCurrent()
-        assertEquals("pending_approval", JSONObject(requireNotNull(requests.next(1))).getString("outcome"))
-        advanceTimeBy(61_000); runCurrent()
-        assertTrue(endpoint.effects.none { it.startsWith("shell") })
-        assertTrue(broker.approve(requireNotNull(approval)))
-        advanceTimeBy(1); runCurrent()
-        assertEquals("applied", JSONObject(requireNotNull(requests.next(2))).getString("outcome"))
-        assertEquals(listOf("shell id 1000"), endpoint.effects.filter { it.startsWith("shell") })
-        requests.close()
-    }
-
     @Test fun nativeManagementRejectsReplaysAndBrowserOriginsBeforeThePrivilegedDoor() = runTest {
         val calls = mutableListOf<String>()
         val local = object : PanelAssistantLocalAdb {
             override fun session(token: String, granted: Boolean) = Unit
-            override suspend fun request(op: String, args: JSONObject, admit: () -> Boolean, onPending: () -> Unit): PanelAssistantManageReply {
+            override suspend fun request(op: String, args: JSONObject, admit: () -> Boolean): PanelAssistantManageReply {
                 check(admit()); calls += op
                 return PanelAssistantManageReply("applied", null, JSONObject().put("exit_code", 0))
             }
@@ -700,14 +700,9 @@ class LocalAdbRuntimeTest {
     private fun commandArgs(verb: String, vararg args: String) =
         JSONObject().put("verb", verb).put("args", org.json.JSONArray(args.toList()))
 
-    private fun sha256(text: String) = java.security.MessageDigest.getInstance("SHA-256")
-        .digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
-
     @Test fun aTypedCommandRefusesAnythingOutsideItsGrammarWithoutReachingTheHelper() = runTest {
         val endpoint = Endpoint()
-        var approvals = 0
-        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { true }, { JSONObject() }, { false }, StandardTestDispatcher(testScheduler), { it() },
-            authorize = { _, _, _ -> approvals++; io.panelassistant.android.http.DeferredSessionApproval(consume = { true }) }, keepOff = { true })
+        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { JSONObject() }, { false }, StandardTestDispatcher(testScheduler), { it() }, keepOff = { true })
         runtime.session("pa", true); runCurrent(); endpoint.effects.clear()
         val invalid = listOf(
             JSONObject(),
@@ -733,17 +728,14 @@ class LocalAdbRuntimeTest {
             assertEquals(args.toString(), "refused", reply.outcome)
             assertEquals(args.toString(), "invalid_value", reply.code)
         }
-        assertEquals(0, approvals)
         assertTrue(endpoint.effects.isEmpty())
         val longest = runtime.request("adb.cmd", commandArgs("PA_HANDBACK", "component", "a".repeat(159 - "PA_HANDBACK component ".length)), { true })
         assertEquals("applied", longest.outcome)
     }
 
-    @Test fun anUnhardenedPanelRunsATypedCommandWithoutApprovalAndReturnsItsFields() = runTest {
+    @Test fun anAdmittedSessionRunsATypedCommandAndReturnsItsFields() = runTest {
         val endpoint = Endpoint()
-        var approvals = 0
-        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { false }, { JSONObject() }, { false }, StandardTestDispatcher(testScheduler), { it() },
-            authorize = { _, _, _ -> approvals++; io.panelassistant.android.http.DeferredSessionApproval("approval_denied") }, keepOff = { true })
+        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { JSONObject() }, { false }, StandardTestDispatcher(testScheduler), { it() }, keepOff = { true })
         runtime.session("pa", true); runCurrent(); endpoint.effects.clear()
         val reply = runtime.request("adb.cmd", commandArgs("PA_REPAIR", "1", "0"), { true })
         assertEquals("applied", reply.outcome)
@@ -751,13 +743,12 @@ class LocalAdbRuntimeTest {
         assertTrue(result.getBoolean("ok"))
         assertEquals("NSPanel", result.getJSONObject("fields").getString("model"))
         assertEquals("1", result.getJSONObject("fields").getString("accessibility"))
-        assertEquals(0, approvals)
         assertEquals(listOf("cmd PA_REPAIR 1 0"), endpoint.effects)
     }
 
     @Test fun aHelperRefusalCarriesItsCodeAndBusyIsARetryableFailure() = runTest {
         val endpoint = Endpoint()
-        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { false }, { JSONObject() }, { false }, StandardTestDispatcher(testScheduler), { it() }, keepOff = { true })
+        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { JSONObject() }, { false }, StandardTestDispatcher(testScheduler), { it() }, keepOff = { true })
         runtime.session("pa", true); runCurrent()
         endpoint.commandReply = LocalAdbCommandReply.Refused("home-unsafe")
         val refused = runtime.request("adb.cmd", commandArgs("PA_HANDBACK", "vendor"), { true })
@@ -773,78 +764,9 @@ class LocalAdbRuntimeTest {
         }
     }
 
-    @Test fun everyTypedVerbOnAHardenedPanelNeedsAOneUseApprovalBoundToItsVerbAndArguments() = runTest {
-        val broker = io.panelassistant.android.security.ApprovalBroker(monotonicMs = { testScheduler.currentTime })
-        val ids = mutableListOf<String>()
-        broker.onRequested = { ids += it.id }
-        val payloads = mutableListOf<String>()
-        val endpoint = Endpoint()
-        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { true }, { JSONObject() }, { false },
-            StandardTestDispatcher(testScheduler), { it() }, authorize = { payload, pending, admitted ->
-                payloads += payload
-                io.panelassistant.android.http.awaitSessionApproval(
-                    io.panelassistant.android.security.SensitiveOperation.LOCAL_ADB_MAINTENANCE,
-                    payload, "Panel maintenance", broker, pending, pollMs = 1, admitted = admitted)
-            }, keepOff = { true })
-        runtime.session("pa", true); runCurrent(); endpoint.effects.clear()
-        val first = async { runtime.request("adb.cmd", commandArgs("PA_REPAIR", "1", "0"), { true }) }
-        runCurrent()
-        assertTrue("nothing runs before approval", endpoint.effects.isEmpty())
-        val nonce = payloads.single().split(':')[1]
-        assertEquals("adb.cmd:$nonce:PA_REPAIR:${sha256("1\n0")}", payloads.single())
-        assertTrue(broker.approve(ids.single()))
-        advanceTimeBy(2); runCurrent()
-        assertEquals("applied", first.await().outcome)
-        assertEquals(listOf("cmd PA_REPAIR 1 0"), endpoint.effects)
-
-        // The identical request again: the spent approval is gone, so it waits for a fresh one.
-        val same = async { runtime.request("adb.cmd", commandArgs("PA_REPAIR", "1", "0"), { true }) }
-        runCurrent(); advanceTimeBy(5); runCurrent()
-        assertEquals(2, payloads.size)
-        assertEquals(payloads[0], payloads[1])
-        assertEquals(2, ids.size)
-        assertEquals(listOf("cmd PA_REPAIR 1 0"), endpoint.effects)
-        assertTrue(broker.approve(ids[1]))
-        advanceTimeBy(2); runCurrent()
-        assertEquals("applied", same.await().outcome)
-        assertEquals(listOf("cmd PA_REPAIR 1 0", "cmd PA_REPAIR 1 0"), endpoint.effects)
-        endpoint.effects.clear(); endpoint.effects += "cmd PA_REPAIR 1 0"
-
-        // An approval nobody answers expires; the command never runs.
-        val unanswered = async { runtime.request("adb.cmd", commandArgs("PA_REPAIR", "1", "0"), { true }) }
-        runCurrent()
-        assertEquals(3, payloads.size)
-        advanceTimeBy(io.panelassistant.android.security.ApprovalBroker.DEFAULT_TTL_MS + 5); runCurrent()
-        assertEquals("approval_denied", unanswered.await().code)
-        // Session heartbeats run during the long wait; only commands matter here.
-        assertEquals(listOf("cmd PA_REPAIR 1 0"), endpoint.effects.filter { it.startsWith("cmd ") })
-        endpoint.effects.clear(); endpoint.effects += "cmd PA_REPAIR 1 0"
-
-        // A replay with other arguments needs its own approval; the spent one cannot carry it.
-        val replay = async { runtime.request("adb.cmd", commandArgs("PA_REPAIR", "0", "1"), { true }) }
-        runCurrent(); advanceTimeBy(5); runCurrent()
-        assertEquals(4, payloads.size)
-        assertEquals("adb.cmd:$nonce:PA_REPAIR:${sha256("0\n1")}", payloads[3])
-        assertEquals(listOf("cmd PA_REPAIR 1 0"), endpoint.effects)
-        assertTrue(broker.deny(ids[3]))
-        advanceTimeBy(2); runCurrent()
-        assertEquals("approval_denied", replay.await().code)
-        assertEquals(listOf("cmd PA_REPAIR 1 0"), endpoint.effects)
-
-        // Read-only verbs are approved exactly like the rest.
-        val identity = async { runtime.request("adb.cmd", commandArgs("PA_IDENTITY"), { true }) }
-        runCurrent()
-        assertEquals("adb.cmd:$nonce:PA_IDENTITY:${sha256("")}", payloads[4])
-        assertEquals(listOf("cmd PA_REPAIR 1 0"), endpoint.effects)
-        assertTrue(broker.approve(ids[4]))
-        advanceTimeBy(2); runCurrent()
-        assertEquals("applied", identity.await().outcome)
-        assertEquals(listOf("cmd PA_REPAIR 1 0", "cmd PA_IDENTITY"), endpoint.effects)
-    }
-
     @Test fun shellValidationIsUnchangedByTypedCommands() = runTest {
         val endpoint = Endpoint()
-        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { false }, { JSONObject() }, { false }, StandardTestDispatcher(testScheduler), { it() }, keepOff = { true })
+        val runtime = LocalAdbRuntime(backgroundScope, endpoint, { JSONObject() }, { false }, StandardTestDispatcher(testScheduler), { it() }, keepOff = { true })
         runtime.session("pa", true); runCurrent(); endpoint.effects.clear()
         listOf(
             JSONObject().put("timeout_ms", 100),

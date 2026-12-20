@@ -54,3 +54,14 @@ internal fun liveHomeDashboardResolution(
 ): OwnedHomeDashboardResolution = OwnedHomeDashboardResolution(
     owner, resolution, confirmed = !homeDashboardIsSubstitute(owner.configuredPath, resolution),
 )
+
+/** A retained Activity or launch-cache route must not create a document with another
+ * dashboard's filter. A fresh granted Auto scope also fences this window before first apply. */
+internal fun Config.canOpenCentralAutoHome(path: String?): Boolean = synchronizedTransaction {
+    if (!BuildConfig.ENTITY_FILTER_CENTRAL_ONLY ||
+        !io.panelassistant.android.util.DashboardPath.followsAccountDefault(homeDashboard)) return@synchronizedTransaction true
+    val bound = dashboardEntityDashboardPath
+    if (bound.isBlank() || !(dashboardEntityServerManaged ||
+            io.panelassistant.android.dashboard.AutoScopeVerification.centralHomeVerified(this))) return@synchronizedTransaction true
+    path?.let(io.panelassistant.android.util.DashboardPath::root) == bound
+}

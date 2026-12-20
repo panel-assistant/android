@@ -13,15 +13,6 @@ class UpdateCheckerCacheTest {
         "companion",
     )
 
-    @Test fun updateInfoAddsStableComponentWithoutChangingLegacyFields() {
-        assertEquals("companion", companionUpdate.component)
-        assertEquals("HA Companion", companionUpdate.label)
-
-        val legacy = UpdateChecker.UpdateInfo("HA Companion", "1", "2", "url")
-        assertEquals("", legacy.component)
-        assertEquals("HA Companion", legacy.label)
-    }
-
     @Test fun aResolvedLookupReplacesTheCache() {
         val result = reconcile(previous = emptyList(), UpdateChecker.Resolution.Resolved(companionUpdate))
 

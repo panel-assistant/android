@@ -35,10 +35,6 @@ class HtmlUiCatalogueContractTest {
                     assets.listFiles { file -> file.name == "configure.js" || (file.name.startsWith("configure-") && file.extension == "js") }!!.flatMap { file -> literalKeys(file.readText(), "i18nText") } +
                     literalKeys(File(assets, "proximity-learning.js").readText(), "t").filterNot { it.endsWith(".") }
                 ).filterTo(sortedSetOf()) { it.startsWith("configure.") },
-            "profiles" to (
-                literalKeys(serverSource, "strings\\.get") +
-                    literalKeys(File(assets, "profiles.js").readText(), "t")
-                ).filterTo(sortedSetOf()) { it.startsWith("profiles.") },
             "entities" to (
                 literalKeys(serverSource, "strings\\.get") +
                     literalKeys(File(assets, "entities.js").readText(), "t")
@@ -57,18 +53,16 @@ class HtmlUiCatalogueContractTest {
 
     @Test fun `release target HTML UI slices including Install and API are complete current and promoted`() {
         val source = SourceCatalogue.parse(File(assets, "i18n/en.json").readText())
-        val promotedSurfaces = setOf("shell", "dashboard", "configure", "profiles", "entities", "install", "api")
-        val expected = source.strings.filterKeys { key ->
-            catalogue.getJSONObject(key).getString("surface") in promotedSurfaces
-        }
+        val sourceKeys = source.strings.keys
+        val optionalPluralKeys = sourceKeys.filterTo(mutableSetOf()) { isOptionalPluralKey(it, sourceKeys) }
 
-        assertTrue("the source catalogue must not shrink", source.strings.size >= 2435) // 2026-10-08 broker removed: setup step, broker, setup-progress and runtime keys removed
+        assertTrue("the source catalogue must not shrink", sourceKeys.size >= 2435) // 2026-10-08 broker removed: setup step, broker, setup-progress and runtime keys removed
         releaseTargetLocales.forEach { locale ->
             val target = TargetCatalogue.parse(File(assets, "i18n/$locale.json").readText(), source)
             assertEquals(
-                "$locale target keys must exactly match the reviewed English source catalogue",
-                source.strings.keys,
-                target.strings.keys,
+                "$locale target must provide every required catalogue key and contain no unknown keys",
+                sourceKeys - optionalPluralKeys,
+                target.strings.keys - optionalPluralKeys,
             )
         }
     }
@@ -122,19 +116,25 @@ class HtmlUiCatalogueContractTest {
         )
 
         releaseTargetLocales.forEach { locale ->
-            internalReferences.forEach { (labelKey, referenceKeys) ->
-                val englishLabel = checkNotNull(source.strings[labelKey]) { "English catalogue is missing $labelKey" }.text
-                val localizedLabel = targetText(locale, labelKey)
-                // A label held at English cannot be named exactly by guidance that is still translated.
-                if (EarlyAccessReviewHold.holdsText(locale, labelKey, localizedLabel)) return@forEach
+            val target = TargetCatalogue.parse(File(assets, "i18n/$locale.json").readText(), source)
+            fun isHeld(key: String, string: TargetString): Boolean =
+                EarlyAccessReviewHold.holds(locale, key, string) || (
+                    approvedClassCSourceHold(locale, key, string) && string.text == source.strings.getValue(key).text
+                )
 
-                referenceKeys.forEach { referenceKey ->
-                    val guidance = targetText(locale, referenceKey)
-                    if (EarlyAccessReviewHold.holdsText(locale, referenceKey, guidance)) return@forEach
+            for ((labelKey, referenceKeys) in internalReferences) {
+                val englishLabel = source.strings.getValue(labelKey).text
+                val label = target.strings.getValue(labelKey)
+                if (isHeld(labelKey, label)) continue
+                val localizedLabel = label.text
+
+                for (referenceKey in referenceKeys) {
+                    val guidance = target.strings.getValue(referenceKey)
+                    if (isHeld(referenceKey, guidance)) continue
                     val guidanceWithoutLongerLabel = if (labelKey == "dashboard.controls.launcher") {
-                        guidance.replace(targetText(locale, "dashboard.controls.admin_launcher"), "")
+                        guidance.text.replace(target.strings.getValue("dashboard.controls.admin_launcher").text, "")
                     } else {
-                        guidance
+                        guidance.text
                     }
                     assertTrue(
                         "$locale $referenceKey must name $labelKey exactly as the visible localized control '$localizedLabel'",
@@ -275,7 +275,7 @@ class HtmlUiCatalogueContractTest {
     }
 
     private fun literalKeys(source: String, function: String): Set<String> =
-        Regex("$function\\(\\s*[\\\"']((?:shell|dashboard|configure|profiles|entities)\\.[a-z0-9._-]+)[\\\"'](?=\\s*[,\\)])")
+        Regex("(?<![A-Za-z0-9_$])$function\\(\\s*[\\\"']((?:shell|dashboard|configure|profiles|entities)\\.[a-z0-9._-]+)[\\\"'](?=\\s*[,\\)])")
             .findAll(source)
             .mapTo(sortedSetOf()) { it.groupValues[1] }
 
@@ -299,4 +299,10 @@ class HtmlUiCatalogueContractTest {
         return strings.getJSONObject(key).getString("text")
     }
 
+}
+
+internal fun isOptionalPluralKey(key: String, sourceKeys: Set<String>): Boolean {
+    val stem = key.substringBeforeLast('.')
+    return key.substringAfterLast('.') in setOf("few", "many") &&
+        "$stem.one" in sourceKeys && "$stem.other" in sourceKeys
 }

@@ -1,14 +1,16 @@
 package io.panelassistant.android.http
 
 import io.panelassistant.android.testsupport.scratchDirectory
-
 import io.panelassistant.android.PanelCommandDispatcher
 import io.panelassistant.android.PanelStateCore
 import io.panelassistant.android.Config
+import io.panelassistant.android.HaConnectionAdvertisement
+import io.panelassistant.android.HaConnectionRoutes
 import io.panelassistant.android.LiveSettingApplyResult
 import io.panelassistant.android.LiveSettingAuthority
 import io.panelassistant.android.LiveSettingRequestOutcome
 import io.panelassistant.android.dispatchLiveSetting
+import io.panelassistant.android.commitPanelLocalAccount
 import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.ConfigBundle
 import io.panelassistant.android.config.SettingsRegistry
@@ -22,16 +24,15 @@ import io.panelassistant.android.haUrl
 import io.panelassistant.android.haRefreshToken
 import io.panelassistant.android.haAuthSnapshot
 import io.panelassistant.android.haRouteEpoch
-import io.panelassistant.android.stableOwner
 import io.panelassistant.android.setHaClientId
-import io.panelassistant.android.setHaRefreshToken
 import io.panelassistant.android.setHaTokenExpiry
+import io.panelassistant.android.stableOwner
+import io.panelassistant.android.setHaRefreshToken
 import io.panelassistant.android.persistence.SqliteStatePreferences
 import io.panelassistant.android.persistence.StateMutation
 import io.panelassistant.android.persistence.StateNamespacePersistence
 import io.panelassistant.android.platform.ActivityRef
 import io.panelassistant.android.platform.SystemEnv
-import io.panelassistant.android.haRouteEpoch
 import io.panelassistant.android.setHaConnection
 import io.panelassistant.android.state.StateConverger
 import io.panelassistant.android.sensors.SensorReporter
@@ -39,7 +40,7 @@ import io.panelassistant.android.sensors.ProximityCalibrationEngine
 import io.panelassistant.android.sensors.ProximityCalibrationRuntime
 import io.panelassistant.android.dashboard.EntityCatalogStore
 import io.panelassistant.android.persistence.ProximityCalibrationBackup
-import io.panelassistant.android.security.LocalApprovalBroker
+import io.panelassistant.android.security.HaServerTrust
 import io.panelassistant.android.util.Cached
 import io.panelassistant.android.util.ConfigUpgradeBackup
 import io.panelassistant.android.util.InstallProgress
@@ -60,8 +61,6 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.Parameters
 import io.ktor.server.routing.route
-import io.ktor.server.application.ApplicationCallPipeline
-import io.ktor.server.plugins.mutableOriginConnectionPoint
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
 import java.io.File
@@ -164,7 +163,7 @@ class ConfigPostProductionRouteTest {
                         send(Frame.Text(frame.put("kind", "manage").put("command_id", id).toString()))
                         while (id !in socket) {
                             val answer = JSONObject((incoming.receive() as Frame.Text).readText())
-                            if (answer.optString("outcome") != "pending_approval") socket[answer.getString("command_id")] = answer
+                            socket[answer.getString("command_id")] = answer
                         }
                     }
                 }
@@ -284,6 +283,29 @@ class ConfigPostProductionRouteTest {
         }
     }
 
+    @Test fun `English REST API help distinguishes removal after account sign-in and managed setup`() =
+        withFullReadServer { _, fixture ->
+            testApplication {
+                application { fixture.mount(this) }
+                val response = client.get("/api/v1/config/schema?lang=en")
+                assertEquals(HttpStatusCode.OK, response.status)
+                val entries = JSONArray(response.bodyAsText())
+                val rest = (0 until entries.length()).map(entries::getJSONObject)
+                    .single { it.getString("key") == "rest_api" }
+                assertEquals("en", rest.getString("helpLanguage"))
+                val help = rest.getString("help")
+                assertTrue(
+                    help.contains(
+                        "If you signed in with your own Home Assistant account and Panel Assistant verified the connection, " +
+                            "removing the panel from Panel Assistant can turn the API back on until you set the panel up again."
+                    ),
+                    help,
+                )
+                assertTrue(help.contains("This setting still shows Off."), help)
+                assertTrue(help.contains("With managed setup, the API stays off after removal."), help)
+            }
+        }
+
     @Test fun `configure schema offers the expose pip only where hiding changes what Home Assistant receives`() =
         withFullReadServer { _, fixture ->
             testApplication {
@@ -361,7 +383,6 @@ class ConfigPostProductionRouteTest {
                 config.setDashboardPackage(SystemController.BUILTIN_DASHBOARD)
                 config.setHaConnection("http://ha.test", "signed-in-token")
             })
-            assertEquals(Config.SecurityMode.RELAXED, config.securityMode)
             testApplication {
                 application {
                     paneldRoot({ emptySet() }, { false }, { "/setup" }) {
@@ -396,9 +417,9 @@ class ConfigPostProductionRouteTest {
                 assertTrue(config.setHaConnection("http://ha.test", "signed-in-token"))
                 config.setHaRefreshToken("signed-in-refresh")
                 assertTrue(io.panelassistant.android.HaConnectionRoutes.learn(
-                    config, io.panelassistant.android.HaConnectionRoutes.current(config),
-                    io.panelassistant.android.HaConnectionAdvertisement("a".repeat(32), "b".repeat(32), emptyList()),
-                ))
+                config, io.panelassistant.android.HaConnectionRoutes.current(config),
+                io.panelassistant.android.HaConnectionAdvertisement("a".repeat(32), "b".repeat(32), emptyList()),
+            ))
                 val epoch = config.haRouteEpoch()
                 testApplication {
                     application {
@@ -408,10 +429,8 @@ class ConfigPostProductionRouteTest {
                     }
                     val saved = client.submitForm("/api/v1/config", Parameters.build {
                         append("ha_url", posted)
-                        append("friendly_name", "Saved panel")
                     }) { accept(ContentType.Application.Json) }
                     assertTrue(saved.status != HttpStatusCode.Conflict, saved.bodyAsText())
-                    assertEquals("Saved panel", config.friendlyName)
                 }
                 if (moves) {
                     assertEquals("http://other.test", config.haUrl)
@@ -480,7 +499,7 @@ class ConfigPostProductionRouteTest {
                     .associateBy { it.getString("key") }
                 val german = io.panelassistant.android.i18n.CatalogueLoader { java.io.File("src/main/assets", it).readText() }.strings("de")
                 fun list(field: JSONObject, name: String) = field.getJSONArray(name).let { a -> (0 until a.length()).map(a::getString) }
-                for (key in listOf("navbar_mode", "camera_resolution", "log_ship_protocol", "ui_language")) {
+                for (key in listOf("navbar_mode", "camera_resolution", "ui_language")) {
                     val spec = io.panelassistant.android.config.SettingsRegistry.SPECS.single { it.key == key }
                     val field = byKey[key] ?: continue
                     assertEquals(
@@ -588,13 +607,16 @@ class ConfigPostProductionRouteTest {
             }
         }
 
-    @Test fun `settings saves imports and app upgrades keep HA login out of revision files`() =
+    @Test fun `settings saves imports and app upgrades keep the HA connection out of revision files`() =
         withFullReadServer { config, fixture ->
             setField(fixture.server, "revisions", RevisionStore(fixture.directory))
             assertTrue(config.setHaConnection("https://ha.test", "managed-access"))
             config.setHaRefreshToken("managed-refresh")
             config.setHaClientId("https://ha.test/")
             config.setHaTokenExpiry(2_345_678_901L)
+            val certificateKey = HaServerTrust.SETTING_KEY
+            val currentCertificate = revisionCertificate("selfA")
+            config.setRaw(requireNotNull(SettingsRegistry.spec(certificateKey)), currentCertificate)
             val observations = PaneldServer::class.java.getDeclaredField("managementObservations")
                 .apply { isAccessible = true }.get(fixture.server) as ManagementObservations
             val observedHardware = requireNotNull(observations.snapCache.peek())
@@ -612,6 +634,7 @@ class ConfigPostProductionRouteTest {
                     "ha_refresh_token" to "backup-refresh",
                     "ha_client_id" to "https://other-ha.test/",
                     "ha_token_expiry" to "2345678902",
+                    certificateKey to revisionCertificate("selfB"),
                 )
                 val imported = client.post("/api/v1/config/import") {
                     setBody(ConfigBundle.fromValues(incoming).serialize())
@@ -623,8 +646,9 @@ class ConfigPostProductionRouteTest {
                 assertEquals(incoming["ha_refresh_token"], importedValues.refreshToken)
                 assertEquals(incoming["ha_client_id"], importedValues.clientId)
                 assertEquals(2_345_678_902L, importedValues.tokenExpiry)
+                assertEquals(incoming[certificateKey], config.stringPref(certificateKey))
 
-                ConfigUpgradeBackup.writeSnapshot(config, fixture.directory)
+                assertTrue(ConfigUpgradeBackup.snapshot(config, fixture.directory))
                 val revisions = File(fixture.directory, "config-revisions").listFiles().orEmpty().map { file ->
                     requireNotNull(ConfigBundle.parse(file.readText())).values
                 }
@@ -644,6 +668,9 @@ class ConfigPostProductionRouteTest {
             config.setHaRefreshToken("managed-refresh")
             config.setHaClientId("https://ha.test/")
             config.setHaTokenExpiry(2_345_678_901L)
+            val certificateKey = HaServerTrust.SETTING_KEY
+            val currentCertificate = revisionCertificate("selfA")
+            config.setRaw(requireNotNull(SettingsRegistry.spec(certificateKey)), currentCertificate)
             val current = config.haAuthSnapshot()
             val currentRouteEpoch = config.haRouteEpoch()
             val observations = PaneldServer::class.java.getDeclaredField("managementObservations")
@@ -662,6 +689,7 @@ class ConfigPostProductionRouteTest {
                             "ha_refresh_token" to "retired-refresh",
                             "ha_client_id" to "https://old-client.test/",
                             "ha_token_expiry" to "2345678900",
+                            certificateKey to revisionCertificate("selfB"),
                         ),
                         kind = ConfigBundle.KIND_REVISION,
                     )
@@ -672,8 +700,58 @@ class ConfigPostProductionRouteTest {
                     assertEquals("restored", JSONObject(restored.bodyAsText()).getString("status"))
                     assertEquals(oldName, config.friendlyName)
                     assertEquals(current, config.haAuthSnapshot())
+                    assertEquals(currentCertificate, config.stringPref(certificateKey))
                     assertEquals(currentRouteEpoch, config.haRouteEpoch())
                 }
+            }
+        }
+
+    private fun revisionCertificate(name: String): String = HaServerTrust.toPem(HaServerTrust.parsePem(
+        checkNotNull(javaClass.getResource("/ha-server-trust/$name.pem")).readText(),
+    ))
+
+    @Test fun `opt-in portable export carries legacy credentials and omits managed login`() =
+        withFullReadServer { config, fixture ->
+            val origin = "https://ha.test"
+            assertTrue(config.setHaConnection(origin, "setup-access"))
+            config.setHaRefreshToken("setup-refresh")
+            config.setHaClientId("$origin/")
+            config.setHaTokenExpiry(2_345_678_900L)
+            testApplication {
+                application { fixture.mount(this) }
+                suspend fun exportWithSecrets(): Map<String, String> {
+                    val response = client.get("/api/v1/config/export?include_secrets=1")
+                    assertEquals(HttpStatusCode.OK, response.status)
+                    return requireNotNull(ConfigBundle.parse(response.bodyAsText())).values
+                }
+                val before = exportWithSecrets()
+                val connection = mapOf(
+                    "ha_token" to "setup-access",
+                    "ha_refresh_token" to "setup-refresh",
+                    "ha_client_id" to "$origin/",
+                    "ha_token_expiry" to "2345678900",
+                )
+                assertEquals(connection, before.filterKeys { it in connection })
+
+                val instanceId = "a".repeat(32)
+                val setupUserId = "b".repeat(32)
+                val managedUserId = "c".repeat(32)
+                assertTrue(HaConnectionRoutes.learn(
+                    config, HaConnectionRoutes.current(config),
+                    HaConnectionAdvertisement(instanceId, setupUserId, listOf(origin)),
+                ))
+                val candidate = config.haAuthSnapshot().copy(
+                    accessToken = "managed-access", refreshToken = "managed-refresh", tokenExpiry = 2_345_678_901L,
+                )
+                assertTrue(config.commitPanelLocalAccount(
+                    HaConnectionRoutes.current(config), candidate, instanceId, managedUserId,
+                ) { true })
+
+                val after = exportWithSecrets()
+                assertTrue(after.keys.intersect(connection.keys).isEmpty(), "portable export contains managed login fields")
+                assertEquals(origin, after["ha_url"])
+                assertEquals(before["friendly_name"], after["friendly_name"])
+                assertEquals(candidate, config.haAuthSnapshot())
             }
         }
 
@@ -887,13 +965,13 @@ class ConfigPostProductionRouteTest {
     )
 
     /**
-     * Backup on one install, reinstall (an empty model table), restore: the calibration comes back, the
-     * running runtime is told to take it up, and a calibration the new install already made is kept.
-     * Onto another panel, or from a row that will not load, nothing is written.
+     * The original install can recover a missing model and keeps an existing one.
+     * A factory image link with a different installation identity cannot transfer calibration.
      */
-    @Test fun `a reinstall and restore of the same panel brings its proximity calibration back`() =
+    @Test fun `the original installation can recover its proximity calibration after a rename`() =
         withFullReadServer { config, fixture ->
             config.setPanelId("calibrated_panel")
+            config.ensureDeviceUid { "original-calibrated-panel" }
             val saved = savedCalibration()
             val other = savedCalibration(source = "android-hal|other-sensor|build=fixture")
             val builder = fixture.backupBuilder(null, config, calibrations = CalibrationTable(saved, other)) { spec, live ->
@@ -920,9 +998,10 @@ class ConfigPostProductionRouteTest {
                         }
                     }
 
-                    val reinstalled = CalibrationTable()
-                    restore(artifact.file.readBytes(), reinstalled)
-                    assertEquals(mapOf(saved.fingerprint to saved, other.fingerprint to other), reinstalled.rows.toMap())
+                    config.setPanelId("renamed_panel")
+                    val empty = CalibrationTable()
+                    restore(artifact.file.readBytes(), empty)
+                    assertEquals(mapOf(saved.fingerprint to saved, other.fingerprint to other), empty.rows.toMap())
                     assertEquals(1, reloads)
 
                     // A calibration made on this install since is never replaced by the archive's older copy.
@@ -942,10 +1021,18 @@ class ConfigPostProductionRouteTest {
                     restore(damaged, partial)
                     assertEquals(mapOf(saved.fingerprint to saved), partial.rows.toMap())
 
-                    // Another panel: its hardware is not this one's, so nothing is written.
-                    config.setPanelId("another_panel")
+                    val ambiguous = rewriteManifest(artifact.file) { manifest ->
+                        manifest.put("legacy_did", io.panelassistant.android.panelAssistantDiscoveryId("common-factory-id"))
+                        manifest.remove("discovery_id")
+                    }
+                    val noProof = CalibrationTable()
+                    restore(ambiguous, noProof)
+                    assertTrue(noProof.rows.isEmpty())
+                    val foreign = rewriteManifest(artifact.file) { manifest ->
+                        manifest.put("discovery_id", io.panelassistant.android.panelAssistantDiscoveryId("another-installation"))
+                    }
                     val elsewhere = CalibrationTable()
-                    restore(artifact.file.readBytes(), elsewhere)
+                    restore(foreign, elsewhere)
                     assertTrue(elsewhere.rows.isEmpty())
                 }
             }
@@ -968,6 +1055,38 @@ class ConfigPostProductionRouteTest {
         }
         return out.toByteArray()
     }
+
+    @Test fun `restoring a backup preserves the panel's current REST API setting`() =
+        withFullReadServer { config, fixture ->
+            val restApi = requireNotNull(SettingsRegistry.spec("rest_api"))
+            val builder = fixture.backupBuilder(null, config)
+            builder.build(CompanionBackupRequest.EXCLUDED, "").use { artifact ->
+                setField(fixture.server, "onDurableStateRestored", {})
+                val observations = PaneldServer::class.java.getDeclaredField("managementObservations")
+                    .apply { isAccessible = true }.get(fixture.server) as ManagementObservations
+                val snapshot = observations.snapCache.get()
+                testApplication {
+                    application { fixture.mount(this) }
+                    for (enabled in listOf(false, true)) {
+                        assertTrue(config.commitRaw(restApi, enabled.toString()))
+                        val name = "Restored panel $enabled"
+                        val archive = rewriteManifest(artifact.file) {
+                            it.put("config", JSONObject().put("rest_api", !enabled).put("friendly_name", name))
+                        }
+                        observations.snapCache.set(snapshot)
+                        val response = client.post("/api/v1/restore") { setBody(archive) }
+                        assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
+                        withTimeout(5_000) {
+                            while (InstallProgress.running) kotlinx.coroutines.delay(10)
+                        }
+                        val result = JSONObject(InstallProgress.json()).getJSONObject("result")
+                        assertEquals("succeeded", result.getJSONObject("config").getString("status"), result.toString())
+                        assertEquals(name, config.friendlyName)
+                        assertEquals(enabled, config.restApi)
+                    }
+                }
+            }
+        }
 
     @Test fun `a backup written by an MQTT release restores supported values without its broker settings`() =
         withFullReadServer { config, fixture ->
@@ -1073,41 +1192,6 @@ class ConfigPostProductionRouteTest {
                 assertEquals(HttpStatusCode.PayloadTooLarge, large.status)
                 assertEquals("request too large\n", large.bodyAsText())
                 assertEquals("Contract panel", config.friendlyName)
-            }
-        }
-
-    @Test fun `hardened production config requires exact one-shot approval before reducing power safety`() =
-        withRouteConfig { config, _, server, _ ->
-            assertTrue(config.applyBatch { config.setKeepAwake(true) })
-            assertTrue(config.setSecurityMode(Config.SecurityMode.HARDENED))
-            LocalApprovalBroker.instance.clear()
-            try {
-                testApplication {
-                    application {
-                        intercept(ApplicationCallPipeline.Setup) {
-                            context.mutableOriginConnectionPoint.remoteAddress = "192.168.50.20"
-                        }
-                        paneldRoot({ emptySet() }, { false }, { "/setup" }) {
-                            route("/api/v1") { with(server) { installDirectConfigPostRoute { Capabilities() } } }
-                        }
-                    }
-                    suspend fun save() = client.submitForm(
-                        "/api/v1/config", Parameters.build { append("keep_awake", "false") },
-                    ) { accept(ContentType.Application.Json) }
-                    val pending = save()
-                    val pendingBody = JSONObject(pending.bodyAsText())
-                    assertEquals(HttpStatusCode.Accepted, pending.status)
-                    assertEquals("approval-required", pendingBody.getString("error"))
-                    assertTrue(config.keepAwake)
-                    assertTrue(LocalApprovalBroker.instance.approve(pendingBody.getString("approval_id")))
-                    val accepted = save()
-                    assertEquals(HttpStatusCode.OK, accepted.status, accepted.bodyAsText())
-                    assertEquals("saved", JSONObject(accepted.bodyAsText()).getString("status"))
-                    assertEquals(false, config.keepAwake)
-                    assertTrue(LocalApprovalBroker.instance.pending().isEmpty())
-                }
-            } finally {
-                LocalApprovalBroker.instance.clear()
             }
         }
 
@@ -1371,6 +1455,7 @@ class ConfigPostProductionRouteTest {
                 "dashboard_network_warning" to "false",
                 "voice_wake_words" to "[\"hey_jarvis\"]",
                 "voice_pipelines" to "{\"hey_jarvis\":\"contract-pipeline\"}",
+                "gesture_overrides" to "{\"two_down\":\"script:script.goodnight\"}",
                 "voice_audio_source" to "mic",
                 "voice_sensitivity" to "high",
                 "voice_mic_gain_db" to "6",

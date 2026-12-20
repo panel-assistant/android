@@ -1,7 +1,6 @@
 package io.panelassistant.android.testsupport
 
 import io.panelassistant.android.testsupport.scratchDirectory
-
 import android.content.ContentResolver
 import android.content.Context
 import android.content.ContextWrapper
@@ -153,6 +152,8 @@ internal abstract class PanelRuntimeRig {
         val cpuShell: FakeRootShell,
         /** The network ADB controller the dispatcher uses (inert unless the rig was given an ADB root). */
         val adb: AdbController,
+        /** How many times the dispatcher asked the auto-sleep controller to re-read its inputs. */
+        val autoSleepInputChanges: AtomicInteger = AtomicInteger(),
     ) {
         /** The service's start order: the state core's startup step. */
         fun start() {
@@ -168,10 +169,14 @@ internal abstract class PanelRuntimeRig {
 
     protected fun rig(
         sharedConfig: Config? = null,
+        /** The durable store a new Config opens over; two rigs given one store are a process and the one
+         *  that replaced it, the second reading only what the first committed. Its own commit rule applies. */
+        sharedPrefs: SharedPreferences? = null,
         hasTemperature: Boolean = true,
         buttonKeys: io.panelassistant.android.device.PanelButtonKeys = io.panelassistant.android.device.PanelButtonKeys.UNKNOWN,
         hasHumidity: Boolean = true,
         hasCht8305: Boolean = false,
+        roomClimate: () -> io.panelassistant.android.metrics.RoomClimate? = { io.panelassistant.android.metrics.PanelMetrics.shared.roomClimate() },
         hasCamera: Boolean = false,
         cameraAvailability: () -> Boolean? = { hasCamera },
         learnedProximityState: () -> Boolean? = { null },
@@ -202,7 +207,6 @@ internal abstract class PanelRuntimeRig {
         /** The named operations the dispatcher serves, and its subscription families. */
         manageTable: io.panelassistant.android.ManageTable = io.panelassistant.android.ManageTable(),
         manageFamilies: Map<String, io.panelassistant.android.ManageFamily> = io.panelassistant.android.ManageFamilies.DEFAULT,
-        approvalPollMs: Long = 1_000,
         /** Where the dispatcher writes its command outcome lines. */
         commandLog: io.panelassistant.android.CommandLog = io.panelassistant.android.CommandLog.Android,
         /** Whether the reboot takes the panel down: the helper's REBOOT AWAIT ends without an answer, as on a
@@ -214,12 +218,18 @@ internal abstract class PanelRuntimeRig {
         touchSoundHardware: io.panelassistant.android.control.TouchSoundHardware? = null,
         /** Whether the panel has a proximity source; false is a profile with none. */
         hasProximity: Boolean = true,
+        /** Whether the panel offers a microphone; false is a panel with none, as Android and its profile report. */
+        hasMicrophone: Boolean = true,
+        hasSystemBars: Boolean = true,
         haAreaAssigned: () -> Boolean = { true },
         /** Whether a durable (commit) write reaches storage; apply still publishes at once, as the SQLite store does. */
         commitsSucceed: () -> Boolean = { true },
         /** The SCREEN_OFF_TIMEOUT setting prevent_idle_dim writes; null keeps Android's, which is an inert stub here. */
         screenOffTimeout: io.panelassistant.android.control.ScreenTimeoutController? = null,
+        brightnessController: BrightnessController? = null,
         brightnessSetting: io.panelassistant.android.control.BrightnessSetting? = null,
+        minBrightness: Int = BrightnessController.MIN_VISIBLE,
+        relayController: RelayController? = null,
         /** The screen-off route a profile declares, the backlight the screen controller reads (a test
          *  moves its level as a vendor brightness writer would), the root shell it powers it through when
          *  no helper answers, and the root helper that reads and powers it. */
@@ -229,6 +239,7 @@ internal abstract class PanelRuntimeRig {
         screenWakeTap: io.panelassistant.android.platform.WakeTap = FakeWakeTap(),
         screenRoot: RootShell = FakeRootShell(),
         screenDaemon: io.panelassistant.android.platform.Daemon = FakeDaemon(),
+        screenVendor: io.panelassistant.android.platform.VendorScreen = io.panelassistant.android.platform.NoVendorScreen,
         /** Boot-chime hardware; null keeps the inert controller. When given, the controller persists its
          *  setting in this rig's Config, as production does. */
         bootChimeHardware: BootChimeHardware? = null,
@@ -251,11 +262,14 @@ internal abstract class PanelRuntimeRig {
         systemAccessibility: io.panelassistant.android.platform.AccessibilityActions =
             io.panelassistant.android.input.PanelAccessibilityService,
         onZigbeeExplicitRetry: () -> Unit = {},
+        onBluetoothProxyChanged: (offerPermissions: Boolean) -> Unit = {},
         /** Retires a queued HTTP value an external command superseded; a test records the keys. */
         onExternalSettingApplied: (String) -> Boolean = { true },
         /** The kiosk controller's lock and its start-up recovery; a test records the calls. */
         kioskApply: (Boolean) -> Boolean = { true },
         kioskRecover: (Boolean) -> Boolean = { true },
+        /** The identify overlay; a test records the names it was asked to show. */
+        identify: (String) -> Boolean = { false },
         applyUsbAdbPersist: (Boolean) -> ControlApplyOutcome = { ControlApplyOutcome.UNAVAILABLE },
         /** The panel's Back routes; by default neither root nor an accessibility service is there. */
         navigation: io.panelassistant.android.control.InteractiveController = io.panelassistant.android.control.InteractiveController(
@@ -271,10 +285,11 @@ internal abstract class PanelRuntimeRig {
         navbarAcknowledges: Boolean = false,
         /** Runs before each acknowledged navbar mode change completes; a test can hold the command worker in it. */
         beforeNavbarAcknowledged: () -> Unit = {},
+        battery: io.panelassistant.android.sensors.AndroidBatteryTelemetry? = null,
         configure: (Config) -> Unit = {},
     ): Rig {
         val tmp = scratchDirectory("panel-runtime-rig").toFile()
-        val prefs = MemoryPreferences(commitsSucceed)
+        val prefs = sharedPrefs ?: MemoryPreferences(commitsSucceed)
         val context = FakeContext(tmp, prefs)
         val config = sharedConfig ?: newConfig(prefs, context.contentResolver)
         config.setRaw(requireNotNull(SettingsRegistry.spec("manufacturer")), "Golden Manufacturing")
@@ -289,18 +304,21 @@ internal abstract class PanelRuntimeRig {
         configure(config)
 
         val sysfs = SysfsRootShell()
-        val relay = RelayController(
+        val relay = relayController ?: RelayController(
             fakeProfile(appCanSu = true, relayBase = RELAY_BASE, buttonLedGpioBase = LED_GPIO_BASE),
             sysfs,
             sysfs.observations(),
         )
-        val brightness = if (brightnessSetting != null) {
-            BrightnessController(context, FakeDaemon(), setting = brightnessSetting)
-        } else screenOffTimeout?.let { BrightnessController(context, FakeDaemon(), screenTimeout = it) }
-            ?: BrightnessController(context, FakeDaemon())
+        val brightness = brightnessController ?: if (brightnessSetting != null) {
+            BrightnessController(context, FakeDaemon(), setting = brightnessSetting, minVisible = minBrightness)
+        } else screenOffTimeout?.let { BrightnessController(context, FakeDaemon(), screenTimeout = it, minVisible = minBrightness) }
+            ?: BrightnessController(context, FakeDaemon(), minVisible = minBrightness)
         val screen = ScreenController(
             if (brightnessSetting != null) brightness else screenBacklight, screenPower, screenRoot, screenDaemon, screenWakeTap,
             screenOff, nap = {}, accessibility = io.panelassistant.android.control.FakeDreamAccessibility(false),
+            // The service's durable store: a rig built over the same Config is the replacing process.
+            displacedTimeout = io.panelassistant.android.control.ConfigDisplacedScreenTimeout(config),
+            vendor = screenVendor,
         )
         val companion = "io.homeassistant.companion.android.minimal"
         val system = SystemController(
@@ -346,15 +364,17 @@ internal abstract class PanelRuntimeRig {
         }
         val capabilities = Capabilities(
             hasProximity = hasProximity,
+            hasAndroidStatusBar = hasSystemBars,
             hasLearnedProximity = true,
             hasLight = true,
             hasTemperature = true,
             hasHumidity = true,
             hasButtonBacklight = true,
-            microphone = io.panelassistant.android.audio.MicrophonePresence.PROVEN,
+            microphone = if (hasMicrophone) io.panelassistant.android.audio.MicrophonePresence.PROVEN
+            else io.panelassistant.android.audio.MicrophonePresence.ABSENT,
             hasCamera = hasCamera,
-            relays = 2,
-            buttonLeds = 1,
+            relays = if (relayController != null) relay.count() else 2,
+            buttonLeds = if (relayController != null) relay.ledCount() else 1,
             canInstallVerifiedApps = true,
             hasWifi = true,
             cpuGovernors = cpuGovernor != null,
@@ -363,6 +383,7 @@ internal abstract class PanelRuntimeRig {
         val storageReads = AtomicInteger()
         val updateSources = java.util.concurrent.atomic.AtomicReference(updateSources())
         val autoSleepConfigChanges = AtomicInteger()
+        val autoSleepInputChanges = AtomicInteger()
 
         val ledEffect = LedEffectController(led)
         val zigbee = ZigbeeController(fakeProfile(), FakeRootShell())
@@ -420,6 +441,7 @@ internal abstract class PanelRuntimeRig {
             hasButtonBacklight = true,
             media = media,
             hasCamera = cameraAvailability,
+            microphoneOffered = hasMicrophone,
             lightChannel = lightChannel,
             canBack = navigation::canBack,
             autoSleepActivity = autoSleepActivity,
@@ -429,6 +451,8 @@ internal abstract class PanelRuntimeRig {
             wifiOutages = wifiOutages,
             learnedProximityEligibility = { true },
             learnedProximityState = learnedProximityState,
+            battery = battery,
+            roomClimate = roomClimate,
         )
         val commands = io.panelassistant.android.PanelCommandDispatcher(
             config = config,
@@ -452,7 +476,7 @@ internal abstract class PanelRuntimeRig {
             adb = adb,
             hasProximity = hasProximity,
             hasButtonBacklight = true,
-            hasMicrophone = true,
+            hasMicrophone = hasMicrophone,
             media = media,
             hasCamera = cameraAvailability,
             // Automatic brightness is disabled; the real command's preference capture reads that Config.
@@ -462,21 +486,23 @@ internal abstract class PanelRuntimeRig {
             kioskApply = kioskApply,
             goBack = navigation::back,
             kioskRecover = kioskRecover,
-            haAreaAssigned = haAreaAssigned,
             onAutoSleepConfigChanged = { autoSleepConfigChanges.incrementAndGet() },
+            onAutoSleepInputsChanged = { autoSleepInputChanges.incrementAndGet() },
+            haAreaAssigned = haAreaAssigned,
             applyUsbAdbPersist = applyUsbAdbPersist,
             onZigbeeExplicitRetry = onZigbeeExplicitRetry,
+            onBluetoothProxyChanged = onBluetoothProxyChanged,
             onExternalSettingApplied = onExternalSettingApplied,
             helperSend = helperSend ?: io.panelassistant.android.util.HelperClient::send,
             goRecents = navigation::recents,
+            identify = identify,
             manageTable = manageTable,
             manageFamilies = manageFamilies,
-            approvalPollMs = approvalPollMs,
             commandLog = commandLog,
         )
         return Rig(
             tmp, config, sysfs, core, commands, storage, storageReads, updateSources, autoSleepConfigChanges,
-            context.audio, metrics, screen, cpuShell, adb,
+            context.audio, metrics, screen, cpuShell, adb, autoSleepInputChanges,
         )
     }
 

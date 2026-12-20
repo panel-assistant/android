@@ -40,11 +40,14 @@ class EntityCatalogStore internal constructor(
     private var restoredOpenPending = false
     private var retainedGuardJoinPending = false
     private var openedRetainedGuard: DatabaseRestoreRecord? = null
+    @Volatile
+    private var evidenceDatabase: SQLiteDatabase? = null
 
     internal fun isBusyRetryAbandoned(): Boolean = busyRetryAbandoned
 
     override fun close() {
         busyRetryAbandoned = true
+        evidenceDatabase = null
         super.close()
     }
     internal val databaseUsageCache = Cached(10_000L, databaseUsageNowMs) { measureUsage(this) }
@@ -216,7 +219,13 @@ class EntityCatalogStore internal constructor(
 
     override fun onOpen(db: SQLiteDatabase) {
         super.onOpen(db)
-        if (retainedGuardJoinPending || !restoredOpenPending) return
+        // Profiles a vault restore could not put back when this database was created are retried here, before
+        // anything reads the profile selection the restored rows carry.
+        runCatching { appContext.filesDir }.getOrNull()?.let(EntityCatalogStorePreOpen::retryPendingProfileRestore)
+        if (retainedGuardJoinPending || !restoredOpenPending) {
+            evidenceDatabase = db
+            return
+        }
         when (val receipt = DatabaseRestoreTransaction(databaseTarget).settleRestoredAfterOpen()) {
             DatabaseRestoreOpenedReceipt.Absent,
             DatabaseRestoreOpenedReceipt.OrdinaryConsumed -> Unit
@@ -225,6 +234,7 @@ class EntityCatalogStore internal constructor(
                 throw DatabaseRestoreHoldException("database restore receipt could not be consumed")
             }
         }
+        evidenceDatabase = db
     }
 
     fun markStatus(instance: String, path: String, status: String, error: String = ""): Unit =
@@ -415,6 +425,11 @@ class EntityCatalogStore internal constructor(
             }
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
+    }
+
+    /** Forget when every dashboard was last scanned, whatever its instance or path; the catalogues stay. */
+    fun forgetSyncTimes(): Unit = observedWrite("catalog-forget-scans") {
+        writableDatabase.execSQL("UPDATE dashboard SET last_sync_at=0 WHERE last_sync_at!=0")
     }
 
     /** Clear rebuildable evidence for one dashboard while retaining the instance-wide HA catalog. */
@@ -682,6 +697,26 @@ class EntityCatalogStore internal constructor(
         "SELECT config_json FROM dashboard WHERE instance=? AND path=?",
         arrayOf(instance, path),
     ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else "{}" }
+
+    internal fun provesLegacyAutoIdentity(legacy: String, stable: String, path: String, record: String, ids: String): Boolean {
+        val db = evidenceDatabase?.takeIf { it.isOpen } ?: return false
+        return verifyLegacyAutoRows(db, legacy, stable, path, record, ids)
+    }
+
+    /** Committed source and complete STATIC membership from one bounded database result row. */
+    internal fun evidenceJson(instance: String, path: String, includeCustody: Boolean = false): String {
+        val db = evidenceDatabase?.takeIf { it.isOpen }
+            ?: return EntityCatalogEvidence.unavailable("database_unopened")
+        return db.rawQuery(EntityCatalogEvidence.sql(includeCustody), EntityCatalogEvidence.selectionArgs(instance, path, includeCustody))
+            .use { cursor -> EntityCatalogEvidence.consume(cursor, instance, path, includeCustody) }
+    }
+
+    internal fun firstSetEvidenceJson(target: EntityCatalogEvidence.FirstSetTarget): String {
+        val db = evidenceDatabase?.takeIf { it.isOpen }
+            ?: return EntityCatalogEvidence.unavailable("database_unopened")
+        return db.rawQuery(EntityCatalogEvidence.firstSetSql, arrayOf(target.instance, target.instance))
+            .use { cursor -> EntityCatalogEvidence.consumeFirstSet(cursor, target) }
+    }
 
     fun entitiesJson(
         instance: String,

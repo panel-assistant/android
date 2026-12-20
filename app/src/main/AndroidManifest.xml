@@ -29,6 +29,8 @@
          not a Play app, so the broad query permission is appropriate. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" tools:ignore="QueryAllPackagesPermission" />
+    <!-- Android 12 and later: install this app's own update without the confirmation prompt (ConfirmedSelfInstaller). -->
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
     <!-- The confirmed self-update registers its install-status receiver under this signature-level
          permission, so only this app's own PackageInstaller status broadcast is delivered to it. -->
     <permission
@@ -41,6 +43,9 @@
     <!-- Lets the screen-timeout screen-off clear and restore stay_on_while_plugged_in, which otherwise
          keeps Android awake whatever the timeout says (granted at provisioning: pm grant). -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="ProtectedPermissions" />
+    <!-- Best effort HA clock sync uses these only where firmware has already granted them. -->
+    <uses-permission android:name="android.permission.SET_TIME" tools:ignore="ProtectedPermissions" />
+    <uses-permission android:name="android.permission.SET_TIME_ZONE" tools:ignore="ProtectedPermissions" />
     <!-- Soft navigation-bar overlay (TYPE_APPLICATION_OVERLAY) for panels whose firmware hides the
          native navbar. Not granted by default on the panels; NavbarController grants it via root appops. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
@@ -52,6 +57,18 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <!-- Not required: most supported panels have no camera, and the permission alone would otherwise
          imply one and make the app uninstallable on them. -->
+    <!-- Bluetooth proxy (owner opt-in): BLE advertisement scanning. BLUETOOTH_SCAN keeps location meaning
+         (no neverForLocation), because that flag filters out beacon adverts that room presence needs. -->
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!-- Android 12+ refuses a fine-location request whose app does not also declare coarse. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- On 10+ fine location alone is "while in use": a scan started while the dashboard is not on top
+         (screen asleep, or the 30-minute restart) would get no results without background location. -->
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+    <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />

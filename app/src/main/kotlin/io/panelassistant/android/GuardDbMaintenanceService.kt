@@ -63,6 +63,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/**
+ * A settled startup hands over to an ordinary fresh process only once its receipt is durably gone and
+ * this process still holds the admission fence it was born under.
+ */
+internal fun guardDbOrdinaryHandoffDue(durable: GuardDbSentinelLoad, cached: GuardDbSentinelLoad): Boolean =
+    cached is GuardDbSentinelLoad.Valid && durable is GuardDbSentinelLoad.Absent
+
 /** Foreground Guard DB successor; its writer-free HTTP listener starts after startup proof closes. */
 class GuardDbMaintenanceService : Service() {
     private var server: GuardDbMaintenanceServer? = null
@@ -105,12 +112,9 @@ class GuardDbMaintenanceService : Service() {
                 }
             },
             resumeOrdinary = {
-                val durableAbsent = guardDbSentinelStore(applicationContext).load() is GuardDbSentinelLoad.Absent
+                val durable = guardDbSentinelStore(applicationContext).load()
                 withContext(Dispatchers.Main.immediate) {
-                    if (!destroyed &&
-                        GuardDbProcessAdmission.current() is GuardDbSentinelLoad.Valid &&
-                        durableAbsent
-                    ) {
+                    if (!destroyed && guardDbOrdinaryHandoffDue(durable, GuardDbProcessAdmission.current())) {
                         requestFreshProcessBoundary()
                     }
                 }
@@ -127,7 +131,7 @@ class GuardDbMaintenanceService : Service() {
         val sentinelStore = guardDbSentinelStore(applicationContext)
         fun securityReady(): Boolean = guardDbMaintenanceSecurityReady(
             expectedEpoch = sentinel.securityAuthorityEpoch,
-            durableHardenedEpoch = RemoteDebugSecurityTransitionGate::hardenedAuthorityEpoch,
+            durableDebugOffEpoch = RemoteDebugSecurityTransitionGate::debugOffAuthorityEpoch,
             relayAbsent = { CdpRelay.proveAbsent() },
             remoteDebugOff = { AdbController.proveMaintenanceRemoteDebugOff(applicationContext) },
         )
@@ -376,14 +380,14 @@ private fun exactEmptyGuardDbStatus(status: GuardDbMaintenanceProtocol.Status): 
 private fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256")
     .digest(bytes).joinToString("") { "%02x".format(it) }
 
-/** Pure ordering seam used by the maintenance service: no Config/AppState/SQLite owner is permitted. */
+/** The epoch and relay must still be valid after the fresh ADB probe. Maintenance supplies DB-free observations. */
 internal fun guardDbMaintenanceSecurityReady(
     expectedEpoch: Long,
-    durableHardenedEpoch: () -> Long?,
+    durableDebugOffEpoch: () -> Long?,
     relayAbsent: () -> Boolean,
     remoteDebugOff: () -> Boolean,
 ): Boolean {
-    if (expectedEpoch <= 0L || durableHardenedEpoch() != expectedEpoch || !relayAbsent()) return false
+    if (expectedEpoch <= 0L || durableDebugOffEpoch() != expectedEpoch || !relayAbsent()) return false
     if (!remoteDebugOff()) return false
-    return durableHardenedEpoch() == expectedEpoch && relayAbsent()
+    return relayAbsent() && durableDebugOffEpoch() == expectedEpoch
 }

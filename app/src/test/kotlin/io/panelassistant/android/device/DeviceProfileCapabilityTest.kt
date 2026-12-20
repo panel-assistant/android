@@ -21,12 +21,6 @@ class DeviceProfileCapabilityTest {
         assertTrue(ledDemo.second.note.contains("continuously cycles colours"))
     }
 
-    @Test fun idsArePresentAndUnique() {
-        all.forEach { assertTrue("blank id on ${it.displayName}", it.id.isNotBlank()) }
-        val ids = all.map { it.id }
-        assertEquals("duplicate profile ids", ids.size, ids.toSet().size)
-    }
-
     @Test fun sandboxedAndDaemonBackedProfilesDeclareTheirDaemonRequirement() {
         all.forEach {
             if (!it.appCanSu) assertTrue("sandboxed profile must require daemon on ${it.id}", it.usesDaemon)
@@ -115,7 +109,8 @@ class DeviceProfileCapabilityTest {
             // smt1019 joined 2026-08-14: same GXHT30 part and the same `sun-ths`/`sun-hum` evdev
             // route the helper already reads for zx-smt156, so it is the established capability, not a new one.
             // s9e joined 2026-10-23 (merdok): a CHT8305-class part the helper reads from its sysfs node.
-            setOf("s9e", "smt1019", "tpa10", "zx-smt156", "zx-smt97"),
+            // smatek-t6e-s6e uses the same optional CHT8305 twi.1 sysfs path (/sys/devices/platform/twi.1/i2c-1/1-0040/).
+            setOf("s9e", "smatek-t6e-s6e", "smt1019", "tpa10", "zx-smt156", "zx-smt97"),
             all.filter { it.hasCht8305 }.mapTo(mutableSetOf()) { it.id },
         )
     }

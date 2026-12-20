@@ -173,6 +173,16 @@ class BundledHelperRecoveryTest {
         assertEquals("do not touch", victim.readText())
     }
 
+    @Test fun `an empty transaction lock blocks the upload only until a writer could still own it`() = fixture { root, asset ->
+        helper(root, asset, "STALE_REPLACEMENT NONE")
+        val lock = File(root, "dev/.hapaneld-helper-transaction.lock").apply { mkdir() }
+        assertFalse(reconcile(root, asset))
+        assertTrue("a young empty lock is retained", lock.isDirectory)
+        assertTrue(lock.setLastModified(System.currentTimeMillis() - (HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS + 10) * 1_000L))
+        assertTrue(reconcile(root, asset))
+        assertFalse(lock.exists())
+    }
+
     @Test fun `existing transaction lock with dead pid or unknown siblings is never reclaimed by upload`() = fixture { root, asset ->
         helper(root, asset, "STALE_REPLACEMENT NONE")
         val lock = File(root, "dev/.hapaneld-helper-transaction.lock").apply { mkdir() }

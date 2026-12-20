@@ -68,6 +68,9 @@ internal abstract class OpCall {
     )
 }
 
+internal suspend fun OpCall.refuseRestOptOut() =
+    respondText(RestApiGate.OFF_BODY, ContentType.Application.Json, HttpStatusCode.Forbidden)
+
 internal class OpCallRequest(
     val queryParameters: Parameters,
     val headers: Headers,
@@ -92,7 +95,9 @@ internal class OpContext(val call: OpCall)
 
 /** The HTTP door: every member forwards to [call]. */
 internal class HttpOpCall(private val call: ApplicationCall) : OpCall() {
-    override val origin: CommandOrigin by lazy { CommandOrigin.peer(call.request.origin.remoteAddress) }
+    override val origin: CommandOrigin by lazy {
+        call.attributes.getOrNull(HttpCommandOrigin) ?: CommandOrigin.peer(call.request.origin.remoteAddress)
+    }
     override val request: OpCallRequest by lazy {
         OpCallRequest(
             call.request.queryParameters,
@@ -250,20 +255,16 @@ private fun parseJsonBody(text: String): Any {
 /**
  * The outcome a route's HTTP status reads as, the same table the page transport's HTTP implementation uses
  * (`outcomeFor` in transport.js), so a page sees one outcome on either transport: 2xx applies (a redirect is not
- * an answer a request can use, so 3xx fails like any other unexpected status), an approval
- * request is pending, `403` refuses as `refused_hardened`, `404`/`405`/`410` as `unknown_command`,
- * `409`/`423`/`429` as `not_commandable`, any other client error as `invalid_value`; `503` fails as
+ * an answer a request can use, so 3xx fails like any other unexpected status), `404`/`405`/`410` refuse as `unknown_command`,
+ * `403`/`409`/`423`/`429` as `not_commandable`, any other client error as `invalid_value`; `503` fails as
  * `hardware_unavailable` and any other server error fails.
  */
 internal fun manageReplyFor(status: Int, body: Any?, contentType: String?, headers: List<Pair<String, String>>): ManageReply {
-    val approvalRequired = status == 202 && (body as? JSONObject)?.optString("error") == "approval-required"
     val (outcome, code) = when {
-        approvalRequired -> PanelAssistantTransportProtocol.OUTCOME_PENDING_APPROVAL to null
         status in 200..299 -> PanelAssistantTransportProtocol.OUTCOME_APPLIED to null
-        status == 403 -> PanelAssistantTransportProtocol.OUTCOME_REFUSED to PanelAssistantCommandProcessor.CODE_REFUSED_HARDENED
         status == 404 || status == 405 || status == 410 ->
             PanelAssistantTransportProtocol.OUTCOME_REFUSED to PanelAssistantCommandProcessor.CODE_UNKNOWN_COMMAND
-        status == 409 || status == 423 || status == 429 ->
+        status == 403 || status == 409 || status == 423 || status == 429 ->
             PanelAssistantTransportProtocol.OUTCOME_REFUSED to PanelAssistantCommandProcessor.CODE_NOT_COMMANDABLE
         status in 400..499 -> PanelAssistantTransportProtocol.OUTCOME_REFUSED to PanelAssistantCommandProcessor.CODE_INVALID_VALUE
         status == 503 -> PanelAssistantTransportProtocol.OUTCOME_FAILED to PanelAssistantCommandProcessor.CODE_HARDWARE_UNAVAILABLE

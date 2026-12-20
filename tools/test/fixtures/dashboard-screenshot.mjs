@@ -9,7 +9,7 @@ import { initialScreenshot, freshScreenshot } from './screenshot-images.mjs';
 export function screenshotFixture({ hardened = false, supported = true, locale = 'en' } = {}) {
   const dialogShim = supported ? '' : '<script>HTMLDialogElement.prototype.showModal=undefined;</script>';
   return `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
-    <link rel="stylesheet" href="/info.css">${i18nBridge({ locale })}</head><body data-hardened="${hardened ? '1' : '0'}">
+    <link rel="stylesheet" href="/info.css">${i18nBridge({ locale })}</head><body${hardened ? ' data-hardened="1"' : ''}>
     <canvas id="perfchart" width="600" height="96"></canvas><canvas id="respchart" width="600" height="150"></canvas>
     <table id="perf"></table><table id="smtbl"></table><table id="streamtbl"></table>
     <h2>Top processes <span class="seg top-process-modes" role="group" aria-label="Rank processes by"><button type="button" class="top-process-mode" data-mode="cpu" aria-pressed="true" onclick="setTopMode('cpu')">CPU</button><button type="button" class="top-process-mode" data-mode="ram" aria-pressed="false" onclick="setTopMode('ram')">RAM</button></span></h2>

@@ -40,7 +40,20 @@ object BuiltinDashboard {
         authLatched = false
         pendingSettings = null
         backHandler = null
+        snapshotCapture = null
+        filterGrantListener = null
         return owner
+    }
+
+    private var filterGrantListener: (() -> Unit)? = null
+
+    @Synchronized internal fun setFilterGrantListener(owner: Long, listener: () -> Unit) {
+        if (ownsActivity(owner)) filterGrantListener = listener
+    }
+
+    internal fun onEntityFilterGrantChanged() {
+        val listener = synchronized(this) { filterGrantListener }
+        listener?.invoke()
     }
 
     @Synchronized fun ownsActivity(owner: Long): Boolean = owner != 0L && activityOwner == owner
@@ -99,6 +112,8 @@ object BuiltinDashboard {
         authLatched = false
         foreground = false
         backHandler = null
+        snapshotCapture = null
+        filterGrantListener = null
     }
 
     // The owning dashboard's Back: true when it went to its previous page, false when it has none.
@@ -108,6 +123,21 @@ object BuiltinDashboard {
 
     /** Back on the dashboard, or null when no dashboard owns the renderer. Not on the main thread. */
     fun back(): Boolean? = backHandler?.invoke()
+
+    // The owning dashboard's in-app PixelCopy window snapshot handler (API 26+ rootless fallback).
+    private var snapshotCapture: ((Long) -> ByteArray?)? = null
+
+    @Synchronized fun setSnapshotCapture(owner: Long, capture: ((Long) -> ByteArray?)?) {
+        if (activityOwner == owner) snapshotCapture = capture
+    }
+
+    @Synchronized fun hasSnapshotCapture(): Boolean = snapshotCapture != null
+
+    /** Capture the live foreground dashboard window as PNG within [timeoutMs], or null. Off-main only. */
+    fun captureSnapshot(timeoutMs: Long): ByteArray? {
+        val capture = synchronized(this) { if (foreground) snapshotCapture else null } ?: return null
+        return capture(timeoutMs)
+    }
 
     /** Run [block] through [post] and wait up to [timeoutMs]; null when it did not start in time, and then it never
      *  runs, so a stalled main thread cannot report failure and act later. */
@@ -160,7 +190,7 @@ object BuiltinDashboard {
     //
     // Non-null exactly while navbar mode is "Swipe reveal" (set/cleared by [NavbarController.apply]), so
     // the renderer's edge detector arms only when a reveal can actually happen — never steals a scroll
-    // gesture for a no-op. The renderer's `BottomSwipeFrame` reads [navbarSwipeEnabled] at each DOWN and
+    // gesture for a no-op. The renderer's `DashboardGestureFrame` reads [navbarSwipeEnabled] at each DOWN and
     // calls [requestNavbarReveal] on a qualifying edge-swipe.
     @Volatile private var navbarReveal: (() -> Unit)? = null
 
@@ -170,7 +200,7 @@ object BuiltinDashboard {
     /** True while a bottom-edge swipe should reveal the soft navbar (i.e. navbar mode is "Swipe reveal"). */
     val navbarSwipeEnabled: Boolean get() = navbarReveal != null
 
-    /** Fired by the renderer's `BottomSwipeFrame` when a bottom-edge swipe qualifies; no-op if unset. */
+    /** Fired by the renderer's `DashboardGestureFrame` when a bottom-edge swipe qualifies; no-op if unset. */
     fun requestNavbarReveal() { navbarReveal?.invoke() }
 
     /** The dashboard path the renderer should show — set by a `navigate` command, then the
@@ -222,18 +252,26 @@ object BuiltinDashboard {
 
     @Volatile private var reloadReason = ""
 
+    // The Overview's Dashboard button asks for a reload the page may answer by going home over the bus: the
+    // activity, which alone knows whether its page is connected, decides. It keeps the frontend, its websocket and
+    // its camera streams, where a reload took 4 s to cards and up to 10 s to cameras on a test panel (2026-12-18).
+    // It shares the reload slot, so every load or rebuild that satisfies a reload satisfies it too.
+    @Volatile private var reloadMayGoHome = false
+
     /** Deliberate user retry: atomically restore the renderer budget and make the next intent reload.
      *  [reason] is shown natively on the panel before the reset (maintainer rule: every deliberate
      *  dashboard restart announces itself, or on-purpose resets read as crashes and the built-in
      *  renderer earns a reputation for unreliability one report at a time). */
     @Synchronized
-    fun requestExplicitReload(reason: String = "") {
+    fun requestExplicitReload(reason: String = "", homeOverBus: Boolean = false) {
+        // A press never softens a pending full reload or replaces its explanation.
+        reloadMayGoHome = homeOverBus && (!reloadRequested || reloadMayGoHome)
         rendererLatchedUntil = 0L
         rebuilds = 0
         rebuildWindowStart = 0L
         reloadRequested = true
         reloadRequests += 1
-        reloadReason = reason
+        if (!homeOverBus || reloadMayGoHome) reloadReason = reason
     }
 
     /** How many reload requests have been accepted so far; a caller choosing a page reads it first. */
@@ -242,7 +280,12 @@ object BuiltinDashboard {
     /** For [recordLoadStart]: a load that refreshes the page already shown and satisfies no reload request. */
     const val NO_RELOADS_SATISFIED = -1L
 
-    @Synchronized fun consumeReloadRequest(): Boolean = reloadRequested.also { reloadRequested = false }
+    @Synchronized fun consumeReloadRequest(): Boolean = takeReloadRequest() != null
+
+    /** One read of the pending reload: null when none, true when a connected page may go home over the bus
+     *  instead, false for a full reload. */
+    @Synchronized fun takeReloadRequest(): Boolean? =
+        if (!reloadRequested) null else reloadMayGoHome.also { reloadRequested = false; reloadMayGoHome = false }
 
     @Synchronized fun consumeReloadReason(): String = reloadReason.also { reloadReason = "" }
 
@@ -250,6 +293,7 @@ object BuiltinDashboard {
      *  or the next plain bring-to-foreground reloads the fresh page again and announces a second restart. */
     @Synchronized fun consumeSupersededReload(): String {
         reloadRequested = false
+        reloadMayGoHome = false
         return consumeReloadReason()
     }
 
@@ -394,6 +438,12 @@ object BuiltinDashboard {
         firstLoadStartAt = -1L; lastLoadStartAt = -1L; coldTtiMs = -1L; coldCaptured = false
         warmTti.clear(); reloadStamps.clear(); reloadsTotal = 0L
         frontendEverConnected = false; lastFrontendConnectedAtMs = -1L; frontendConnectedRouteEpoch = NO_ROUTE_EPOCH
+    }
+
+    @Synchronized internal fun invalidateSetupRenderProof() {
+        frontendEverConnected = false
+        lastFrontendConnectedAtMs = -1L
+        frontendConnectedRouteEpoch = NO_ROUTE_EPOCH
     }
 
     /**

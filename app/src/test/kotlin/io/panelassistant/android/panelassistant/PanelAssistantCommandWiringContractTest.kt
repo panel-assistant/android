@@ -1,6 +1,5 @@
 package io.panelassistant.android.panelassistant
 
-import io.panelassistant.android.HardenedModeRefusalException
 import io.panelassistant.android.LiveSettingUnavailableException
 import io.panelassistant.android.SensitiveApprovalPendingException
 import io.panelassistant.android.panelAssistantCommandResult
@@ -154,10 +153,6 @@ internal class PanelAssistantCommandWiringContractTest : PanelRuntimeRig() {
         assertEquals(
             PanelAssistantCommandResult.ApprovalPending("a1"),
             panelAssistantCommandResult(SensitiveApprovalPendingException("a1", "approval required")),
-        )
-        assertEquals(
-            PanelAssistantCommandResult.Refused("refused_hardened"),
-            panelAssistantCommandResult(HardenedModeRefusalException("no")),
         )
         assertEquals(
             PanelAssistantCommandResult.Failed("hardware_unavailable"),

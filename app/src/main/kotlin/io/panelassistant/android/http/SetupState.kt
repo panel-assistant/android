@@ -1,6 +1,8 @@
 package io.panelassistant.android.http
 
-import io.panelassistant.android.haRouteEpoch
+import io.panelassistant.android.localEntityFilterWritesBlocked
+import io.panelassistant.android.dashboardEntityServerManaged
+import io.panelassistant.android.BuildConfig
 import io.panelassistant.android.dashboardEntityLearningApplied
 import io.panelassistant.android.dashboardEntityLearningEnabled
 import io.panelassistant.android.haClientId
@@ -23,10 +25,13 @@ import io.panelassistant.android.haToken
 import io.panelassistant.android.haUrl
 import io.panelassistant.android.haUrlHandover
 import io.panelassistant.android.haUrlHandoverReason
+import io.panelassistant.android.security.HaServerTrust
 import io.panelassistant.android.setupEntityFilterAnswered
 import io.panelassistant.android.setupEverCompleted
 import io.panelassistant.android.setupHomeDashboardChosen
 import io.panelassistant.android.setupIdentityConfirmed
+import io.panelassistant.android.setupQuestionHoldsRenderer
+import io.panelassistant.android.haRouteEpoch
 import io.panelassistant.android.setupRenderAttestation
 import io.panelassistant.android.util.Json
 import io.panelassistant.android.util.RendererPreparationCoordinator
@@ -75,6 +80,17 @@ internal class SetupState(
         // never having been asked. The value itself is an ordinary setting and has already
         // arrived via POST /config; no renderer side-effect here, because the first load stays
         // held until the entity-filter answer that necessarily follows this step.
+        if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) {
+            // This is the final wizard answer in this build. Do not bring the dashboard
+            // over the wizard between its configuration save and this confirmation.
+            val (saved, firstChoice) = config.synchronizedTransaction {
+                val pending = setupQuestionHoldsRenderer(config)
+                config.commitSetupHomeDashboardChoice() to pending
+            }
+            if (!saved) return false
+            if (firstChoice && effectiveDashboardIsBuiltin()) openChosenDashboard()
+            return true
+        }
         if (!config.commitSetupHomeDashboardChoice()) return false
         // The entity-filter question is next, and it needs a COUNT — but on a fresh panel
         // every scan trigger is gated on dashboard_entity_learning, the very setting that
@@ -83,7 +99,7 @@ internal class SetupState(
         // needed; kick a catalog scan for it. A POST side effect on purpose: GET /setup
         // must stay cheap and write-free. syncNow is already the ungated manual-refresh
         // path and populates only the rebuildable catalog.
-        if (!config.dashboardEntityLearningEnabled && effectiveDashboardIsBuiltin() &&
+        if (!config.dashboardEntityServerManaged && !config.dashboardEntityLearningEnabled && effectiveDashboardIsBuiltin() &&
             entityLearning.scanProgress() == null && entityLearning.catalogCount() == null &&
             (config.haToken.isNotBlank() || config.haRefreshToken.isNotBlank())
         ) {
@@ -92,27 +108,40 @@ internal class SetupState(
         return true
     }
 
-    fun answerEntityFilter() {
+    fun answerEntityFilter(): Boolean {
         // Records that the question was ANSWERED, which is what releases the renderer's
         // first load. Turning the filter on is an ordinary setting and goes through POST
         // /config first, so by the time this arrives the filter is already committed and the
         // panel's first render is the filtered one — the entire point of asking before it
         // loads. Recording the answer here rather than inferring it from the setting is what
         // lets a user decline and still get a dashboard.
-        config.setupEntityFilterAnswered = true
+        val recorded = config.synchronizedTransaction {
+            if (config.dashboardEntityServerManaged) false else {
+                config.setupEntityFilterAnswered = true
+                true
+            }
+        }
+        if (!recorded) return false
         if (effectiveDashboardIsBuiltin()) {
             // The renderer has been sitting on the pre-render surface waiting for exactly
             // this. Nothing watches an internal pref, so release it explicitly.
-            scope.launch {
-                runCatching {
-                    rendererPreparation.prepareIfNeeded()
-                    system.launchHome(SystemController.BUILTIN_DASHBOARD)
-                }.onFailure { Log.w(TAG, "entity-filter answer: renderer release failed", it) }
-            }
+            openChosenDashboard()
+        }
+        return true
+    }
+
+    private fun openChosenDashboard() {
+        scope.launch {
+            runCatching {
+                rendererPreparation.prepareIfNeeded()
+                system.launchHome(SystemController.BUILTIN_DASHBOARD)
+            }.onFailure { Log.w(TAG, "setup: renderer release failed", it) }
         }
     }
 
     /** Whether setup is waiting on a person — the one gate every first-run affordance shares. */
+    fun setupComplete(): Boolean = SetupJourney.evaluate(setupJourneyInputs()).complete
+
     fun setupNeedsUser(): Boolean = SetupJourney.evaluate(setupJourneyInputs()).needsUser
 
     /** Page shells and liveness use only persisted/non-privileged controller state. */
@@ -178,10 +207,35 @@ internal class SetupState(
             // provider still reports the OEM version.
             webViewTooOld = builtin && webViewOnce().tooOld,
             entityFilterAnswered = config.setupEntityFilterAnswered || preTracking,
+            serverOwnsFilterControls = config.localEntityFilterWritesBlocked,
             homeDashboardChosen = config.setupHomeDashboardChosen || preTracking,
             proof = proof,
             currentFingerprint = fingerprint,
         )
+    }
+
+    private fun localEntityFilterAdviceJson(builtinRenderer: Boolean): String {
+        val verdict = entityFilterVerdict()
+        return "{\"relevant\":$builtinRenderer," +
+            "\"enabled\":${config.dashboardEntityLearningEnabled}," +
+            "\"answered\":${config.setupEntityFilterAnswered}," +
+            "\"count\":${verdict.entityCount}," +
+            "\"counting\":${verdict.counting}," +
+            "\"tier\":${jsonStr(verdict.tier.name.lowercase())}," +
+            "\"tier_source\":${jsonStr(verdict.tierSource.name.lowercase())}," +
+            // Model + cores only. The profile's own displayText() appends "introduced YYYY", which is a fact
+            // about the chip rather than about this decision and is long enough to wrap the row badly.
+            "\"tier_label\":${jsonStr(entityFilterTierLabel())}," +
+            "\"level\":${jsonStr(verdict.level.name.lowercase())}," +
+            "\"confidence\":${jsonStr(verdict.confidence.name.lowercase())}," +
+            "\"recommend_above\":${verdict.bands.recommendAbove}," +
+            "\"struggle_above\":${verdict.bands.struggleAbove ?: "null"}," +
+            // Deterministic bring-up milestones (all in-memory/store reads): the wizard narrates
+            // reading→building→applying→optimising from these instead of going silent post-answer.
+            "\"learning\":{\"applied\":${config.dashboardEntityLearningApplied}," +
+            "\"scanned\":${entityLearning.scanProgress() ?: -1}," +
+            "\"expected_total\":${entityLearning.scanExpectedTotal() ?: -1}," +
+            "\"catalog\":${entityLearning.completedScanCount() ?: entityLearning.catalogCount() ?: -1}}}"
     }
 
     /** Sticky across catalog re-keys; see the comment in entityFilterVerdict(). */
@@ -309,27 +363,9 @@ internal class SetupState(
         // recommendation — so the page can render the whole question without ever reading GET /api/v1/config.
         val resolvedRenderer = system.resolveDashboard(config.dashboardPackage)
         val builtinRenderer = resolvedRenderer == SystemController.BUILTIN_DASHBOARD
-        val verdict = entityFilterVerdict()
-        val entityFilter = "{\"relevant\":$builtinRenderer," +
-            "\"enabled\":${config.dashboardEntityLearningEnabled}," +
-            "\"answered\":${config.setupEntityFilterAnswered}," +
-            "\"count\":${verdict.entityCount}," +
-            "\"counting\":${verdict.counting}," +
-            "\"tier\":${jsonStr(verdict.tier.name.lowercase())}," +
-            "\"tier_source\":${jsonStr(verdict.tierSource.name.lowercase())}," +
-            // Model + cores only. The profile's own displayText() appends "introduced YYYY", which is a fact
-            // about the chip rather than about this decision and is long enough to wrap the row badly.
-            "\"tier_label\":${jsonStr(entityFilterTierLabel())}," +
-            "\"level\":${jsonStr(verdict.level.name.lowercase())}," +
-            "\"confidence\":${jsonStr(verdict.confidence.name.lowercase())}," +
-            "\"recommend_above\":${verdict.bands.recommendAbove}," +
-            "\"struggle_above\":${verdict.bands.struggleAbove ?: "null"}," +
-            // Deterministic bring-up milestones (all in-memory/store reads): the wizard narrates
-            // reading→building→applying→optimising from these instead of going silent post-answer.
-            "\"learning\":{\"applied\":${config.dashboardEntityLearningApplied}," +
-            "\"scanned\":${entityLearning.scanProgress() ?: -1}," +
-            "\"expected_total\":${entityLearning.scanExpectedTotal() ?: -1}," +
-            "\"catalog\":${entityLearning.completedScanCount() ?: entityLearning.catalogCount() ?: -1}}}"
+        val entityFilter = if (config.localEntityFilterWritesBlocked) {
+            """{"relevant":false,"enabled":false}"""
+        } else localEntityFilterAdviceJson(builtinRenderer)
         // `home_dashboard` carries only the current value and the answered bit — the dashboard LIST and the
         // account default stay on GET /api/v1/config/home-dashboards, which does a live HA round-trip and
         // must never ride along on this poll (SetupStateEndpointContractTest pins the expense rule).
@@ -366,13 +402,19 @@ internal class SetupState(
         // the engine found, the floor, and where this model's update steps are.
         val webView = if (journey.step(SetupJourney.Stage.RENDERER).detail == "webview_too_old") {
             val status = webViewOnce()
+            val policy = runCatching { profile.webViewPolicy }.getOrNull() ?: io.panelassistant.android.device.WebViewPolicy.EMPTY
+            val playOnly = status.playManaged ||
+                policy.providerRegime == io.panelassistant.android.device.WebViewPolicy.ProviderRegime.GOOGLE_ONLY
             ",\"webview\":{\"found\":${status.engineMajor ?: "null"}," +
                 "\"needed\":${PanelHealth.MIN_CHROMIUM}," +
                 "\"model\":${jsonStr(if (profile.id == "generic") "" else profile.displayName)}," +
-                "\"play\":${status.playManaged}," +
-                "\"steps\":${jsonStr(webViewUpdateSteps(profile.id))}}"
+                "\"play\":$playOnly," +
+                "\"steps\":${jsonStr(webViewUpdateSteps(profile.id, policy))}}"
         } else ""
+        val deliveredCertificate = config.haUrl.startsWith("https://", ignoreCase = true) &&
+            config.stringPref(HaServerTrust.SETTING_KEY).isNotBlank()
         return "{\"complete\":${journey.complete}," +
+            "\"ha_certificate_delivered\":$deliveredCertificate," +
             "\"needs_user\":${journey.needsUser}," +
             "\"handover\":$handover," +
             "\"repair\":${config.setupEverCompleted && !journey.complete}," +

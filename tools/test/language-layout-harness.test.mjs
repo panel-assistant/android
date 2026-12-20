@@ -3,14 +3,14 @@
 // on the panel's own screen overflow, overlap and wrapping must only be reported.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { BROWSERS, THEMES, VIEWS, launch, loadCatalogues, measureCell, runPage, selection, startLayoutServer, verdict } from './language-layout/harness.mjs';
+import { BROWSERS, THEMES, VIEWS, launch, viewContext, loadCatalogues, measureCell, runPage, selection, startLayoutServer, verdict } from './language-layout/harness.mjs';
 import { PAGES } from './language-layout/pages/index.mjs';
 import { journey } from './language-layout/pages/setup.mjs';
 import { measureLayout } from './language-layout/measure.mjs';
+import { unnecessarySplits } from './language-layout/unnecessary-splits.mjs';
 
 const { catalogues, locales, scales } = await loadCatalogues();
 const configure = PAGES.find((page) => page.name === 'configure');
-const profiles = PAGES.find((page) => page.name === 'profiles');
 const entities = PAGES.find((page) => page.name === 'entities');
 const server = await startLayoutServer(PAGES, catalogues, locales);
 const origin = `http://127.0.0.1:${server.address().port}`;
@@ -136,16 +136,60 @@ for (const browserName of BROWSERS) {
       await browser.close();
     }
   });
+  test(`a setting row stacked although it fits fails, and the check leaves the row as it was · ${browserName}`, { timeout: 120_000 }, async () => {
+    const browser = await launch(browserName);
+    try {
+      for (const view of ['phone-large', 'direct-laptop'].map((name) => VIEWS.find((item) => item.name === name))) {
+        const context = await viewContext(browser, view);
+        const page = await context.newPage();
+        const clean = await measureCell(page, origin, configure, view, 'light', 'en');
+        assert.ok(clean.settingRows.rows > 40, `${view.name}: the check must see the Configure rows, saw ${clean.settingRows.rows}`);
+        assert.deepEqual(verdict(clean, clean, view, 'en').errors, [], `${view.name}: the unbroken page has no unnecessary split`);
+        // The Camera resolution row's label and menu fit side by side at both widths; stack it as the old phone rule did.
+        const stack = () => { document.getElementById('cfg-camera_resolution').style.flexDirection = 'column'; };
+        const broken = await measureCell(page, origin, configure, view, 'light', 'en', stack);
+        assert.ok(verdict(broken, clean, view, 'en').errors.some((line) => line.startsWith('(b unnecessary split) #cfg-camera_resolution')),
+          `${view.name}: a stacked row that fits must fail\n${verdict(broken, clean, view, 'en').errors.join('\n')}`);
+        // The check widens the split row's title and control for a moment; their style attributes must come back exactly.
+        const restored = await page.evaluate(`(() => { const row = document.getElementById('cfg-camera_resolution');
+          const parts = [row.querySelector(':scope>.flabel>span:first-child'), row.querySelector(':scope>.fctl')];
+          const before = parts.map((node) => node.getAttribute('style'));
+          (${unnecessarySplits.toString()})();
+          return before.every((value, index) => parts[index].getAttribute('style') === value); })()`);
+        assert.ok(restored, `${view.name}: the check must restore the row's style attributes`);
+        // A free-text field is exempt from the check because it takes the whole row on a phone; hold the CSS to
+        // that. The wake-word fallback (Home Assistant has not answered the list) is a text area in a wrapper.
+        if (view.name === 'phone-large') {
+          const fallback = await page.evaluate(() => {
+            const row = document.getElementById('cfg-voice_wake_words');
+            const control = row.querySelector(':scope>.fctl');
+            control.innerHTML = '<div class="voice-wake-words-picker"><textarea class="voice-wake-words-raw" rows="2">["okay_nabu"]</textarea></div>';
+            const style = getComputedStyle(row);
+            const room = row.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+            return { room, control: control.getBoundingClientRect().width,
+              below: control.getBoundingClientRect().top >= row.querySelector(':scope>.flabel').getBoundingClientRect().bottom - 2 };
+          });
+          assert.ok(fallback.below && fallback.control >= fallback.room - 1,
+            `the wake-word text area must take the whole row under its label on a phone: ${JSON.stringify(fallback)}`);
+        }
+        await context.close();
+      }
+    } finally {
+      await browser.close();
+    }
+  });
   test(`language layout checks can fail · ${browserName}`, { timeout: 120_000 }, async () => {
     const browser = await launch(browserName);
     try {
-      for (const view of [VIEWS.find((item) => item.name === 'sidebar-desktop'), VIEWS.find((item) => item.name === 'panel-square')]) {
-        const context = await browser.newContext({ viewport: { width: view.width, height: view.height } });
+      for (const view of ['sidebar-desktop', 'panel-square', 'phone-large'].map((name) => VIEWS.find((item) => item.name === name))) {
+        const context = await viewContext(browser, view);
         const page = await context.newPage();
         const english = await measureCell(page, origin, configure, view, 'dark', 'en');
         const clean = await measureCell(page, origin, configure, view, 'dark', 'de');
         const broken = await measureCell(page, origin, configure, view, 'dark', 'de', breakLayout);
+        const rootFont = await page.evaluate(() => getComputedStyle(document.documentElement).fontSize);
         await context.close();
+        assert.equal(rootFont, `${view.font || 16}px`, `${view.name}: the view's text size must be applied`);
         // The English baseline must not already contain what the mutants break, or its exemption would swallow them.
         assert.ok(!JSON.stringify(english).includes('mutant'), `${view.name}: English baseline must be free of mutants`);
         assert.deepEqual(verdict(clean, english, view, 'de', scales.de).errors.filter((line) => line.includes('mutant')), [], `${view.name}: the unbroken cell reports no mutant`);
@@ -153,23 +197,23 @@ for (const browserName of BROWSERS) {
         const { errors, reports } = verdict(broken, english, view, 'de', scales.de);
         const found = (list, family, key) => list.some((line) => line.includes(`(${family}`) && (!key || line.includes(key)));
         const blocking = view.tier !== 'panel';
+        // Wraps and card growth block only in the supported views; panel sizes and geometry views report them.
+        const cosmetic = view.tier !== 'supported';
         assert.ok(found(errors, 'a cut off', 'mutant-cut'), `${view.name}: cut-off text must fail\n${errors.join('\n')}`);
         assert.ok(found(errors, 'c unreachable', 'mutant-offscreen'), `${view.name}: an off-screen control must fail`);
         assert.equal(found(blocking ? errors : reports, 'b overflow', 'mutant-nowrap'), true, `${view.name}: nowrap overflow must be ${blocking ? 'an error' : 'reported'}`);
         assert.equal(found(blocking ? errors : reports, 'b overflow', 'page'), true, `${view.name}: sideways page scroll must be ${blocking ? 'an error' : 'reported'}`);
         assert.equal(found(blocking ? errors : reports, 'b overlap'), true, `${view.name}: overlapping controls must be ${blocking ? 'an error' : 'reported'}`);
-        assert.equal(found(blocking ? errors : reports, 'd wraps', 'mutant-title'), true, `${view.name}: a wrapping card title must be ${blocking ? 'an error' : 'reported'}`);
-        assert.equal(found(blocking ? errors : reports, 'd card growth', 'configure-ha-connection'), true, `${view.name}: card growth beyond the German scale must be ${blocking ? 'an error' : 'reported'}\n${reports.concat(errors).filter((line) => line.includes('growth')).join('\n')}`);
+        assert.equal(found(cosmetic ? reports : errors, 'd wraps', 'mutant-title'), true, `${view.name}: a wrapping card title must be ${cosmetic ? 'reported' : 'an error'}`);
+        assert.equal(found(cosmetic ? reports : errors, 'd card growth', 'configure-ha-connection'), true, `${view.name}: card growth beyond the German scale must be ${cosmetic ? 'reported' : 'an error'}\n${reports.concat(errors).filter((line) => line.includes('growth')).join('\n')}`);
         if (!blocking) {
           assert.ok(!errors.some((line) => /\((b|d) /.test(line)), `${view.name}: panel sizes must not block on overflow or wrapping\n${errors.join('\n')}`);
         }
+        if (cosmetic) {
+          assert.ok(!errors.some((line) => /\(d /.test(line)), `${view.name}: wrapping and card growth must only be reported\n${errors.join('\n')}`);
+        }
+
       }
-      // Profiles must run the production CodeMirror editor, never the plain-textarea fallback.
-      const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-      const page = await context.newPage();
-      await page.route('**/profile-editor/codemirror.js', (route) => route.abort());
-      await assert.rejects(measureCell(page, origin, profiles, VIEWS.find((item) => item.name === 'direct-desktop'), 'dark', 'en'), /fell back from CodeMirror/);
-      await context.close();
     } finally {
       await browser.close();
     }
@@ -178,7 +222,7 @@ for (const browserName of BROWSERS) {
 
 test('breakpoint views are selected', () => {
   const views = selection(PAGES, locales).views;
-  for (const name of ['profiles-519', 'profiles-520', 'profiles-856', 'profiles-857', 'profiles-1049', 'profiles-1050', 'api-320']) assert.ok(views.includes(name), name);
+  for (const name of ['api-320']) assert.ok(views.includes(name), name);
 });
 
 test('the CI layout jobs cover exactly the gate pages and browsers', async () => {
@@ -188,8 +232,37 @@ test('the CI layout jobs cover exactly the gate pages and browsers', async () =>
     .map((match) => ({ browser: match[1], pages: match[2].trim().split(/\s+/) }));
   assert.deepEqual([...new Set(groups.map((group) => group.browser))].sort(), [...BROWSERS].sort());
   for (const browser of BROWSERS) {
-    const pages = groups.filter((group) => group.browser === browser).flatMap((group) => group.pages).sort();
-    assert.deepEqual(pages, PAGES.map((page) => page.name).sort(), `${browser} runs every page exactly once`);
+    // An item is a page, or page@K/N for one of N parts of its languages: a split page needs all N parts.
+    const items = groups.filter((group) => group.browser === browser).flatMap((group) => group.pages);
+    const whole = [];
+    for (const name of new Set(items.map((item) => item.split('@')[0]))) {
+      const parts = items.filter((item) => item.split('@')[0] === name).map((item) => item.split('@')[1]);
+      if (parts.length === 1 && parts[0] === undefined) { whole.push(name); continue; }
+      const count = Number(String(parts[0]).split('/')[1]);
+      assert.deepEqual([...parts].sort(), Array.from({ length: count }, (_, index) => `${index + 1}/${count}`), `${browser} runs every part of ${name} exactly once`);
+      whole.push(name);
+    }
+    assert.deepEqual(whole.sort(), PAGES.map((page) => page.name).sort(), `${browser} runs every page exactly once`);
+  }
+});
+
+test('language parts share every translated language between them, each beside English', () => {
+  const saved = process.env.LAYOUT_LOCALE_PART;
+  try {
+    const seen = [];
+    for (const part of ['1/3', '2/3', '3/3']) {
+      process.env.LAYOUT_LOCALE_PART = part;
+      const chosen = selection(PAGES, locales).locales;
+      assert.equal(chosen[0], 'en', `${part} measures English as its baseline`);
+      seen.push(...chosen.slice(1));
+    }
+    assert.deepEqual(seen.sort(), locales.filter((locale) => locale !== 'en').sort(), 'each translated language is in exactly one part');
+    for (const bad of ['0/2', '3/2', 'half']) {
+      process.env.LAYOUT_LOCALE_PART = bad;
+      assert.throws(() => selection(PAGES, locales), /LAYOUT_LOCALE_PART/, bad);
+    }
+  } finally {
+    if (saved === undefined) delete process.env.LAYOUT_LOCALE_PART; else process.env.LAYOUT_LOCALE_PART = saved;
   }
 });
 
@@ -197,8 +270,8 @@ test('every CI browser job runs the Playwright image of the pinned playwright-co
   const { readFile } = await import('node:fs/promises');
   const { devDependencies, dependencies } = JSON.parse(await readFile(new URL('./package.json', import.meta.url), 'utf8'));
   const version = { ...dependencies, ...devDependencies }['playwright-core'];
-  // ui-layout.yml: the suite and layout jobs; ci.yml: the fixture browser tests.
-  for (const [file, count] of [['ui-layout.yml', 2], ['ci.yml', 1]]) {
+  // ui-layout.yml: the one job of suite shards and layout groups; ci.yml: the fixture browser tests.
+  for (const [file, count] of [['ui-layout.yml', 1], ['ci.yml', 1]]) {
     const workflow = await readFile(new URL(`../../.github/workflows/${file}`, import.meta.url), 'utf8');
     const images = [...workflow.matchAll(/\n\s+image: (\S+)/g)].map((match) => match[1]);
     assert.equal(images.length, count, `${file} names the image in each browser job`);

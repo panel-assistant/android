@@ -52,15 +52,38 @@ class NativeLocalizationContractTest {
         assertTrue(accessibility.contains("android:description=\"@string/a11y_description\""))
     }
 
-    @Test fun nativeUiSinksDoNotEmbedEnglishLiterals() {
-        val sink = Regex(
-            "(?:\\b(?:text|contentDescription|navigationContentDescription|subtitle)\\s*=|" +
-                "\\.(?:setText|setTitle|setMessage|setPositiveButton|setNegativeButton|setNeutralButton|" +
-                "setContentTitle|setContentText)\\s*\\(|" +
-                "\\b(?:menu\\.add|surface\\.(?:heading|detail|caption|action)|text|button|Tile|" +
-                "updateForegroundStatus|startForegroundCompat|announceDeliberateRestart|" +
-                "showBlockedAdmissionScreen|foregroundNotification)\\s*\\()\\s*\"([^\"\\n]*)\"",
+    private val nativeUiSink = Regex(
+        "(?:\\b(?:text|contentDescription|navigationContentDescription|subtitle)\\s*=|" +
+            "\\.(?:setText|setTitle|setMessage|setPositiveButton|setNegativeButton|setNeutralButton|" +
+            "setContentTitle|setContentText)\\s*\\(|" +
+            "\\b(?:menu\\.add|surface\\.(?:heading|detail|caption|action)|" +
+            // Native text helpers take styling arguments; text(name) can instead read a data field.
+            "text(?!\\s*\\(\\s*\"[^\"\\n]*\"\\s*\\))|button|Tile|" +
+            "updateForegroundStatus|startForegroundCompat|announceDeliberateRestart|" +
+            "showBlockedAdmissionScreen|foregroundNotification)\\s*\\()\\s*\"([^\"\\n]*)\"",
+    )
+
+    @Test fun nativeUiSinkScanDistinguishesStyledTextFromDataReaders() {
+        val source = """
+            text("instance")
+            text("source_hex")
+            text("Native heading", 20f, body)
+            text("Native \"heading\"", 20f, body)
+            text("Native commented heading" /* styling */, 20f, body)
+            view.text = "Native label"
+            dialog.setMessage("Native message")
+            surface.heading("Native notice")
+        """.trimIndent()
+        assertEquals(
+            listOf(
+                "Native heading", "Native \\", "Native commented heading",
+                "Native label", "Native message", "Native notice",
+            ),
+            nativeUiSink.findAll(source).map { it.groupValues[1] }.toList(),
         )
+    }
+
+    @Test fun nativeUiSinksDoNotEmbedEnglishLiterals() {
         val deliberateNonLanguageLiterals = setOf(
             "Panel Assistant",
             "v\${BuildConfig.VERSION_NAME}",
@@ -68,7 +91,7 @@ class NativeLocalizationContractTest {
             "\${volume.getPercent()}%",
         )
         productionKotlin.forEach { (name, source) ->
-            val violations = sink.findAll(source)
+            val violations = nativeUiSink.findAll(source)
                 .map { it.groupValues[1] }
                 .filter { literal -> literal.any(Char::isLetter) && literal !in deliberateNonLanguageLiterals }
                 .toList()
@@ -101,19 +124,19 @@ class NativeLocalizationContractTest {
         )
     }
 
-    @Test fun proximityWizardAndNoticeResourcesAreCompleteInEveryReleaseLocale() {
-        for (file in listOf("proximity_wizard.xml", "notice.xml")) {
+    @Test fun nativeResourcesAreCompleteInEveryReleaseLocale() {
+        for (file in listOf("strings.xml", "proximity_wizard.xml", "notice.xml", "ha_lifecycle.xml")) {
             val base = stringsIn(File("src/main/res/values/$file"))
             for (locale in AppLocale.RELEASE_LOCALES.filterNot { it == AppLocale.ENGLISH }) {
                 val directory = when (locale) {
                     "zh-Hans" -> "values-zh-rCN"
                     "pt-BR" -> "values-pt-rBR"
+                    "pt-PT" -> "values-pt-rPT"
+                    "zh-Hant" -> "values-b+zh+Hant"
                     else -> "values-$locale"
                 }
                 val translated = stringsIn(File("src/main/res/$directory/$file"))
-                // These two echo lines deliberately use Android's English resource fallback until translated.
-                val deferred = if (file == "notice.xml") setOf("network_chip_echoes_lost", "network_chip_echo_time") else emptySet()
-                assertEquals("$directory $file", base.keys - deferred, translated.keys - deferred)
+                assertEquals("$directory $file", base.filterValues { it }.keys, translated.keys)
                 assertTrue("$directory $file must contain only translated strings", translated.values.all { it })
             }
         }

@@ -15,7 +15,6 @@ class RemoteTapCaptureTest {
     ) = TapCaptureExecution(
         x = 321.5f,
         y = 654.25f,
-        loopback = false,
         executeBeforeElapsedMs = executeBefore,
         completeBeforeElapsedMs = completeBefore,
         settleMs = settleMs,
@@ -29,7 +28,6 @@ class RemoteTapCaptureTest {
 
         val result = performTapCapture(
             execution(),
-            hardened = { false },
             nowElapsedMs = { now },
             tap = { x, y ->
                 events += "tap:$x,$y"
@@ -54,21 +52,12 @@ class RemoteTapCaptureTest {
         assertArrayEquals(png, result.png)
     }
 
-    @Test fun `expired queued work and hardened execution never inject a tap`() {
+    @Test fun `expired queued work never injects a tap`() {
         var taps = 0
         val tap = { _: Float, _: Float -> taps += 1; PrivilegeRoute.SU }
 
         val expired = performTapCapture(
             execution(executeBefore = 100),
-            hardened = { false },
-            nowElapsedMs = { 100 },
-            tap = tap,
-            settle = { true },
-            screenshot = { RoutedValue(PrivilegeRoute.SU, byteArrayOf()) },
-        )
-        val hardened = performTapCapture(
-            execution(),
-            hardened = { true },
             nowElapsedMs = { 100 },
             tap = tap,
             settle = { true },
@@ -76,7 +65,6 @@ class RemoteTapCaptureTest {
         )
 
         assertEquals(TapCaptureResult.Expired, expired)
-        assertEquals(TapCaptureResult.HardenedRefusal, hardened)
         assertEquals(0, taps)
     }
 
@@ -85,7 +73,6 @@ class RemoteTapCaptureTest {
         var screenshots = 0
         val tapFailed = performTapCapture(
             execution(),
-            hardened = { false },
             nowElapsedMs = { 100 },
             tap = { _, _ -> taps += 1; null },
             settle = { true },
@@ -97,7 +84,6 @@ class RemoteTapCaptureTest {
 
         val screenshotFailed = performTapCapture(
             execution(),
-            hardened = { false },
             nowElapsedMs = { 100 },
             tap = { _, _ -> taps += 1; PrivilegeRoute.ACCESSIBILITY },
             settle = { true },
@@ -114,7 +100,6 @@ class RemoteTapCaptureTest {
         var screenshots = 0
         val result = performTapCapture(
             execution(completeBefore = 1_000, settleMs = 150),
-            hardened = { false },
             nowElapsedMs = { now },
             tap = { _, _ -> taps += 1; PrivilegeRoute.DAEMON },
             settle = { delay -> now += delay; true },
@@ -130,7 +115,6 @@ class RemoteTapCaptureTest {
         var screenshots = 0
         val result = performTapCapture(
             execution(),
-            hardened = { false },
             nowElapsedMs = { 100 },
             tap = { _, _ -> PrivilegeRoute.SU },
             settle = { false },
@@ -146,7 +130,6 @@ class RemoteTapCaptureTest {
         var screenshots = 0
         val result = performTapCapture(
             execution(completeBefore = 1_000),
-            hardened = { false },
             nowElapsedMs = { now },
             tap = { _, _ -> PrivilegeRoute.SU },
             settle = { delay -> now += delay; true },

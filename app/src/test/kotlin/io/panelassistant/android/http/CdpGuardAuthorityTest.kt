@@ -1,6 +1,5 @@
 package io.panelassistant.android.http
 
-import io.panelassistant.android.Config
 import io.panelassistant.android.control.*
 import io.panelassistant.android.guardDbMaintenanceSecurityReady
 import io.panelassistant.android.testsupport.withCdpObservation
@@ -13,7 +12,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CdpGuardAuthorityTest {
-    @Test fun allGuardCallbacksRequireFreshStrictAbsenceBeforeAndAfterAdbProof() {
+    @Test fun guardCallbacksWithoutGlobalModeRequireFreshStrictAbsenceBeforeAndAfterAdbProof() {
         PaneldServerHttpFixture().use { fixture ->
             var replies = ArrayDeque<RelayExposureState>()
             var relayReads = 0
@@ -31,23 +30,29 @@ class CdpGuardAuthorityTest {
                     storeField.set(null, RemoteDebugSecurityAuthorityStore(fixture.directory,
                         nextEpoch = { ++serial }, validRegularFile = { it.isFile },
                         chmod0600 = { true }, syncDirectory = { true }))
-                    assertTrue(fixture.config.setSecurityMode(Config.SecurityMode.HARDENED))
-                    RemoteDebugSecurityTransitionGate.mutate { Unit }
-                    assertTrue(RemoteDebugSecurityTransitionGate.sealHardened())
-                    val epoch = requireNotNull(RemoteDebugSecurityTransitionGate.hardenedAuthorityEpoch())
+                    assertNull(RemoteDebugSecurityTransitionGate.debugOffAuthorityEpoch())
                     val dependencies = guardDbBootstrapDependencies(fixture.context, fixture.config, scope,
                         fixture.pending, guardDbAppStaging(fixture.context), remoteDebugOff = { adbReads++; true })
+                    replies = ArrayDeque(listOf(RelayExposureState.ABSENT, RelayExposureState.UNKNOWN))
+                    assertNull(dependencies.establishSecurityEpoch())
+                    assertNull(RemoteDebugSecurityTransitionGate.debugOffAuthorityEpoch())
+                    replies = ArrayDeque(listOf(RelayExposureState.ABSENT, RelayExposureState.ABSENT))
+                    val epoch = requireNotNull(dependencies.establishSecurityEpoch())
+                    assertEquals(epoch, RemoteDebugSecurityTransitionGate.debugOffAuthorityEpoch())
+
                     val sentinel = GuardDbStartupSentinel(GuardDbSentinelState.INTENT, "1".repeat(64), "2".repeat(64),
                         "a".repeat(64), 1, 1, "b".repeat(64), 2, 2, GuardDbSettingsAuthority.VERSION,
-                        3, "c".repeat(64), epoch, 8888, true)
+                        3, "c".repeat(64), epoch, 8888)
                     val proofs = listOf<Pair<String, () -> Boolean>>(
-                        "bootstrap epoch" to { dependencies.securityEpoch() == epoch },
-                        "terminal epoch" to { dependencies.terminalRetirement!!.securityEpoch() == epoch },
+                        "bootstrap epoch" to { dependencies.establishSecurityEpoch() == epoch },
+                        "terminal epoch" to { dependencies.terminalRetirement!!.establishSecurityEpoch() == epoch },
+                        "bootstrap commit proof" to { dependencies.securityReady(epoch) },
+                        "terminal commit proof" to { dependencies.terminalRetirement!!.securityReady(epoch) },
                         // Android file validation can reject the host sentinel write. Reaching that
                         // write boundary is the positive control; security refusal is separate.
                         "sentinel commit" to { dependencies.commitSentinel(epoch, sentinel) !is GuardDbSentinelCommit.SecurityRefused },
                         "maintenance ready" to { guardDbMaintenanceSecurityReady(epoch,
-                            RemoteDebugSecurityTransitionGate::hardenedAuthorityEpoch, CdpRelay::proveAbsent,
+                            RemoteDebugSecurityTransitionGate::debugOffAuthorityEpoch, CdpRelay::proveAbsent,
                             { adbReads++; true }) },
                     )
                     for ((name, proof) in proofs) {
@@ -63,8 +68,15 @@ class CdpGuardAuthorityTest {
                             assertFalse("$name after ADB $bad", observe(RelayExposureState.ABSENT, bad))
                             assertEquals(name, 2, relayReads); assertEquals(name, 1, adbReads)
                         }
-                        assertEquals("$name is read-only", epoch, RemoteDebugSecurityTransitionGate.hardenedAuthorityEpoch())
+                        assertEquals("$name is read-only", epoch, RemoteDebugSecurityTransitionGate.debugOffAuthorityEpoch())
                     }
+
+                    // Native recovery fences the seal before it can reopen the network listener.
+                    // A previously approved operation must refuse without changing the seal.
+                    fixture.directory.resolve("network-adb-recovery.fence").writeText("fenced")
+                    assertFalse(dependencies.securityReady(epoch))
+                    assertEquals(GuardDbSentinelCommit.SecurityRefused, dependencies.commitSentinel(epoch, sentinel))
+                    assertNull(RemoteDebugSecurityTransitionGate.debugOffAuthorityEpoch())
                 } finally {
                     scope.cancel()
                     storeField.set(null, savedStore); epochField.setLong(null, savedEpoch)

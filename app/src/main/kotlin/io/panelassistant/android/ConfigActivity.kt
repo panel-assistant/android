@@ -1,6 +1,5 @@
 package io.panelassistant.android
 
-import android.app.Dialog
 import android.content.res.Configuration
 import android.content.Intent
 import android.os.Bundle
@@ -16,11 +15,6 @@ import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.Toolbar
-import io.panelassistant.android.control.AdbController
-import io.panelassistant.android.control.CdpRelay
-import io.panelassistant.android.control.HardenedNetworkAdbAdmission
-import io.panelassistant.android.control.RemoteDebugSecurityTransitionGate
-import io.panelassistant.android.control.VerifiedRelayTransition
 import io.panelassistant.android.security.LocalApprovalBroker
 import io.panelassistant.android.util.LocalAdminEndpoint
 import io.panelassistant.android.util.LocalAdminReadiness
@@ -37,24 +31,6 @@ import kotlinx.coroutines.withContext
 internal suspend fun <T> readActivityStateOffMain(read: () -> T): T =
     withContext(Dispatchers.IO) { read() }
 
-/** Main-thread ownership of result windows that may be requested after asynchronous work. */
-internal class ActivityResultDialog {
-    private var destroyed = false
-    private var dialog: Dialog? = null
-
-    fun show(activityUnavailable: Boolean, create: () -> Dialog) {
-        if (destroyed || activityUnavailable) return
-        dialog?.dismiss()
-        dialog = create().also { it.show() }
-    }
-
-    fun destroy() {
-        destroyed = true
-        dialog?.dismiss()
-        dialog = null
-    }
-}
-
 /**
  * In-app config screen: a WebView onto the local config page (127.0.0.1:8888). Panels are usually
  * kiosks with no browser installed, so an `ACTION_VIEW http://…` intent finds no handler and silently
@@ -66,7 +42,6 @@ internal class ActivityResultDialog {
  */
 class ConfigActivity : AppCompatActivity() {
 
-    private val resultDialog = ActivityResultDialog()
     private val maintenanceFence = GuardDbActivityMaintenanceFence()
     private lateinit var web: WebView
     private lateinit var readinessPanel: LinearLayout
@@ -168,7 +143,6 @@ class ConfigActivity : AppCompatActivity() {
         }
         // A top bar with a back arrow → return to the dashboard (finish this activity). Without it there
         // is no obvious way off the config page on a kiosk panel with no visible system nav.
-        lateinit var securityModeItem: android.view.MenuItem
         val bar = Toolbar(this).apply {
             title = getString(applicationInfo.labelRes).ifBlank { "Panel Assistant" }
             subtitle = getString(R.string.settings)
@@ -181,11 +155,10 @@ class ConfigActivity : AppCompatActivity() {
             if (PanelFont.bundled) for (i in 0 until childCount) (getChildAt(i) as? TextView)?.let {
                 it.typeface = if (it.text == title) PanelFont.medium(this@ConfigActivity) else PanelFont.regular(this@ConfigActivity)
             }
-            securityModeItem = menu.add(R.string.security_mode).apply {
-                isEnabled = false
+            menu.add(R.string.review_approvals).apply {
                 setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_NEVER)
                 setOnMenuItemClickListener {
-                    showSecurityModeDialog()
+                    showPendingApprovals()
                     true
                 }
             }
@@ -209,97 +182,10 @@ class ConfigActivity : AppCompatActivity() {
         activityScope.launch {
             val port = readActivityStateOffMain { Config(applicationContext).httpPort }
             if (!isActive) return@launch
-            securityModeItem.isEnabled = true
             pageUrl = LocalAdminEndpoint.loopbackUrl(port, "$path${sep}theme=${if (dark) "dark" else "light"}")
             healthUrl = LocalAdminEndpoint.loopbackUrl(port, "/health")
             PaneldService.start(this@ConfigActivity, fromVisibleActivity = true)
             waitForAdminServer()
-        }
-    }
-
-    private fun showSecurityModeDialog() {
-        val config = Config(this)
-        val hardened = config.hardenedSecurityEnabled
-        val pending = LocalApprovalBroker.instance.pending().size
-        AlertDialog.Builder(this)
-            .setTitle(R.string.security_mode)
-            .setMessage(
-                if (hardened) {
-                    getString(R.string.security_mode_hardened_summary, pending)
-                } else {
-                    getString(R.string.security_mode_relaxed_summary)
-                },
-            )
-            .setPositiveButton(if (hardened) R.string.use_relaxed_mode else R.string.enable_hardened_mode) { _, _ ->
-                if (hardened) {
-                    activityScope.launch {
-                        withContext(Dispatchers.IO) {
-                            RemoteDebugSecurityTransitionGate.mutate {
-                                config.setSecurityMode(Config.SecurityMode.RELAXED)
-                            }
-                            // Keep the durable mode change and revocation together even if this
-                            // Activity is destroyed before its coroutine returns to main.
-                            LocalApprovalBroker.instance.clear()
-                            // The owner's own press: a lease only Hardened mode wanted ends with it.
-                            io.panelassistant.android.control.endLeaseOnRelaxed(config)
-                        }
-                    }
-                } else {
-                    enableHardenedMode(config)
-                }
-            }
-            .setNeutralButton(R.string.review_approvals) { _, _ -> showPendingApprovals() }
-            .setNegativeButton(R.string.cancel, null)
-            .show()
-    }
-
-    private fun enableHardenedMode(config: Config) {
-        activityScope.launch {
-            var networkAdbAdmission = HardenedNetworkAdbAdmission.UNVERIFIED
-            // Root process/listener termination and property reads are bounded but blocking. Keep the
-            // complete relay-stop -> ADB-proof -> durable-mode transition off the activity thread and
-            // under the relay lifecycle lock so an inspect/start request cannot cross the commit.
-            val transition = withContext(Dispatchers.IO) {
-                RemoteDebugSecurityTransitionGate.mutate {
-                    val result = CdpRelay.stopAndVerifyThen(this@ConfigActivity) {
-                        networkAdbAdmission = AdbController(this@ConfigActivity, config)
-                            .commitHardenedWhenRemoteAdbInactive {
-                                config.setSecurityMode(Config.SecurityMode.HARDENED)
-                            }
-                        networkAdbAdmission == HardenedNetworkAdbAdmission.APPLIED
-                    }
-                    if (result == VerifiedRelayTransition.APPLIED &&
-                        !RemoteDebugSecurityTransitionGate.sealHardened()
-                    ) VerifiedRelayTransition.ACTION_FAILED else result
-                }
-            }
-            if (transition == VerifiedRelayTransition.VERIFICATION_FAILED) {
-                showHardenedModeResult(R.string.unable_stop_remote_debugging, R.string.unable_stop_remote_debugging_detail)
-            } else when (networkAdbAdmission) {
-                HardenedNetworkAdbAdmission.DISABLE_FAILED -> {
-                    showHardenedModeResult(R.string.unable_stop_remote_adb, R.string.unable_stop_remote_adb_detail)
-                }
-                HardenedNetworkAdbAdmission.UNVERIFIED -> {
-                    showHardenedModeResult(R.string.unable_verify_remote_adb, R.string.unable_verify_remote_adb_detail)
-                }
-                HardenedNetworkAdbAdmission.ACTIVE -> {
-                    showHardenedModeResult(R.string.turn_off_remote_adb_first, R.string.turn_off_remote_adb_first_detail)
-                }
-                HardenedNetworkAdbAdmission.COMMIT_FAILED -> {
-                    showHardenedModeResult(R.string.unable_enable_hardened_mode, R.string.unable_enable_hardened_mode_detail)
-                }
-                HardenedNetworkAdbAdmission.APPLIED -> Unit
-            }
-        }
-    }
-
-    private fun showHardenedModeResult(title: Int, message: Int) {
-        resultDialog.show(isFinishing || isDestroyed) {
-            AlertDialog.Builder(this)
-                .setTitle(title)
-                .setMessage(message)
-                .setPositiveButton(R.string.ok, null)
-                .create()
         }
     }
 
@@ -364,7 +250,6 @@ class ConfigActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        resultDialog.destroy()
         KioskAdminUi.setVisible(this, false)
         readinessJob?.cancel()
         activityScope.cancel()

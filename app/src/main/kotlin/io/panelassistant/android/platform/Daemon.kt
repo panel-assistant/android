@@ -16,9 +16,16 @@ interface Daemon {
     fun cpuAvailableGovernors(): List<String>? = null
 
     /** Fixed gateway observations; null means the helper could not prove a complete observation. */
-    fun zigbeeState(): HelperZigbeeState? = null
+    fun zigbeeStateRead(): HelperZigbeeStateRead = HelperZigbeeStateRead.Unavailable()
     fun zigbeeHealth(): HelperZigbeeHealth? = null
     fun zigbeeRole(): String? = null
+
+    /** Native zero-flash ASHv2/EZSP router verbs (helper protocol 1.20+). */
+    fun ezspProbe(mode: EzspSerialMode): HelperEzspStatus? = null
+    fun ezspStart(mode: EzspSerialMode): HelperEzspStatus? = null
+    fun ezspJoin(): HelperEzspJoinReply? = null
+    fun ezspStop(): Boolean = false
+    fun ezspStatusRead(): HelperEzspStatusRead = HelperEzspStatusRead.Unavailable()
 
     /** Fixed current Wi-Fi status; null means unavailable or an unverified helper protocol. */
     fun wifiStatus(): HelperWifiStatus? = null
@@ -44,6 +51,9 @@ interface Daemon {
     fun relayCount(relayClass: HelperRelayClass): Int? = null
     fun relayRead(relayClass: HelperRelayClass, relay: Int): Boolean? = null
     fun gpioRead(pin: Int, timeoutMs: Long = 1_500L): HelperGpioState? = null
+
+    /** Fixed bounded eMMC JEDEC health and /data ext4 write counters (helper protocol 1.22+). */
+    fun emmcStat(): String? = null
 
     /** Send one command; return the exact printable reply line without its LF, or null if unreachable/malformed. */
     fun send(cmd: String): String?

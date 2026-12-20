@@ -5,7 +5,7 @@ import kotlin.math.abs
 /**
  * Classifies a touch gesture as a bottom-edge swipe-reveal (for the soft navbar) or not, from its
  * origin — never from content-scroll state. Pure Kotlin (no Android imports) so it is JVM-unit-tested;
- * [io.panelassistant.android.DashboardActivity]'s `BottomSwipeFrame` feeds it MotionEvent coordinates
+ * [io.panelassistant.android.DashboardActivity]'s `DashboardGestureFrame` feeds it MotionEvent coordinates
  * and dp→px is done by the caller.
  *
  * Why in-activity instead of the [NavbarController] overlay strip: on the built-in renderer that strip

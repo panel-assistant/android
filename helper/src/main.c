@@ -29,12 +29,14 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <signal.h>
 #include <poll.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/prctl.h>
@@ -52,6 +54,7 @@
 #include "identity.h"
 #include "server.h"
 #include "sysexec.h"
+#include "util.h"
 #include "version.h"
 
 // Abstract-namespace UNIX socket name (leading NUL added at bind time). Must match the app's
@@ -87,13 +90,7 @@
 // daemon can outlive an app uninstall, and Android may later reuse the former numeric app uid.
 
 static enum helper_caller resolve_caller(uid_t uid) {
-    if (uid == 0) return HELPER_CALLER_ROOT;
-    for (size_t i = 0; i < HELPER_APP_PACKAGE_COUNT; i++) {
-        struct stat st;
-        if (stat(HELPER_APP_PACKAGES[i].data_dir, &st) != 0) continue;  // absent pre-install/after uninstall
-        if (uid == st.st_uid) return HELPER_APP_PACKAGES[i].caller;
-    }
-    return HELPER_CALLER_NONE;
+    return helper_resolve_caller(uid);
 }
 
 static int set_cloexec(int fd) {
@@ -115,15 +112,13 @@ static int replaced_helper_processes(int signal_number) {
     int found = 0;
     struct dirent *entry;
     while ((entry = readdir(proc)) != NULL) {
-        char *end = NULL;
-        long parsed = strtol(entry->d_name, &end, 10);
-        if (!entry->d_name[0] || !end || *end != '\0' || parsed <= 0 || parsed > INT_MAX ||
-                (pid_t)parsed == getpid()) {
+        uint64_t parsed = 0;
+        if (parse_u64(entry->d_name, 1, INT_MAX, &parsed) != 0 || (pid_t)parsed == getpid()) {
             continue;
         }
 
         char path[64];
-        if (snprintf(path, sizeof path, "/proc/%ld/comm", parsed) >= (int)sizeof path) continue;
+        if (snprintf(path, sizeof path, "/proc/%ld/comm", (long)parsed) >= (int)sizeof path) continue;
         FILE *comm_file = fopen(path, "r");
         if (!comm_file) continue;
         char comm[32];
@@ -133,7 +128,7 @@ static int replaced_helper_processes(int signal_number) {
         comm[strcspn(comm, "\r\n")] = '\0';
         if (strcmp(comm, "hapaneld-helper") != 0) continue;
 
-        if (snprintf(path, sizeof path, "/proc/%ld/exe", parsed) >= (int)sizeof path) continue;
+        if (snprintf(path, sizeof path, "/proc/%ld/exe", (long)parsed) >= (int)sizeof path) continue;
         struct stat executable;
         if (stat(path, &executable) != 0) continue;
         if (executable.st_dev == self_executable.st_dev && executable.st_ino == self_executable.st_ino) {
@@ -437,7 +432,7 @@ static int run_daemon(
 static pid_t spawn_socket_worker(
         int argc, char **argv, int supervised,
         const char *replacement_nonce,
-        int listener) {
+        int listener, _Atomic int *retirement) {
     pid_t supervisor = getpid();
     pid_t worker = fork();
     if (worker != 0) return worker;
@@ -446,6 +441,7 @@ static pid_t spawn_socket_worker(
     adb_recovery_owner_worker();
     sysexec_set_lifecycle_owner(0);
     guard_maintenance_set_supervised(supervised);
+    guard_maintenance_set_worker_retirement(retirement);
     _exit(run_daemon(argc, argv, replacement_nonce, listener));
 }
 
@@ -489,6 +485,13 @@ static int run_lifecycle(int argc, char **argv, const char *replacement_nonce, i
         }
         replacement_nonce = NULL;
     }
+    _Atomic int *retirement = NULL;
+    if (supervised) {
+        retirement = mmap(NULL, sizeof *retirement, PROT_READ | PROT_WRITE,
+                          MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+        if (retirement == MAP_FAILED) return 1;
+        atomic_init(retirement, 0);
+    }
     /* Recovery custody is retried for the process's life: a refused incumbent, an
      * owner held elsewhere or a predecessor guardian's custody lock (-2) all clear without
      * a restart. Until then ARM is refused, so retrying weakens no custody check. */
@@ -500,7 +503,7 @@ static int run_lifecycle(int argc, char **argv, const char *replacement_nonce, i
                 adb_recovery_unavailable_reason());
         recovery_retry_at_ms = monotonic_millis() + recovery_retry_delay_ms;
     }
-    int worker_recovery_pending = 0;
+    enum { WORKER_READY, WORKER_LOST, WORKER_RETIRED, WORKER_RETIRED_PRESERVING_ADB } worker_reset = WORKER_READY;
     pid_t worker = -1;
     long long worker_after_ms = 0;
     pid_t executor = -1;
@@ -514,7 +517,7 @@ static int run_lifecycle(int argc, char **argv, const char *replacement_nonce, i
         if (now < 0) return 1;
         if (supervised && executor <= 1 && pending_work == GUARD_WORK_NONE && now >= retirement_after_ms &&
             helper_app_data_absent()) {
-            if (sysexec_reap_pending() || (recovery && adb_recovery_owner_drain())) {
+            if (sysexec_reap_pending() || (recovery && adb_recovery_owner_drain(ADB_RECOVERY_DRAIN_UNINSTALL))) {
                 if (recovery) adb_recovery_owner_poll(50);
                 continue;
             }
@@ -525,19 +528,24 @@ static int run_lifecycle(int argc, char **argv, const char *replacement_nonce, i
                 do reaped = waitpid(worker, NULL, 0); while (reaped < 0 && errno == EINTR);
                 if (reaped != worker && errno != ECHILD) return 1;
                 worker = -1;
-                worker_recovery_pending = recovery;
+                if (recovery) worker_reset = WORKER_LOST;
             }
             if (guard_maintenance_retire_uninstalled() == 0) return 0;
             // A reinstall, active Guard plan, lease or Companion restore retains the supervisor.
             // Give its socket worker time to serve recovery/status between refused cleanup attempts.
             retirement_after_ms = now + 1000;
         }
-        if (worker_recovery_pending && recovery) {
-            if (adb_recovery_owner_worker_lost()) { adb_recovery_owner_poll(50); continue; }
-            worker_recovery_pending = 0;
+        if (worker_reset != WORKER_READY) {
+            if (adb_recovery_owner_reset_worker(worker_reset == WORKER_LOST,
+                worker_reset == WORKER_RETIRED_PRESERVING_ADB)) {
+                adb_recovery_owner_poll(50);
+                continue;
+            }
+            worker_reset = WORKER_READY;
         }
         if (worker <= 1 && now >= worker_after_ms) {
-            worker = spawn_socket_worker(argc, argv, supervised, replacement_nonce, listener);
+            if (retirement) atomic_store(retirement, 0);
+            worker = spawn_socket_worker(argc, argv, supervised, replacement_nonce, listener, retirement);
             if (worker < 0) worker_after_ms = now + 1000;
         }
         if (worker > 1) {
@@ -545,8 +553,16 @@ static int run_lifecycle(int argc, char **argv, const char *replacement_nonce, i
             pid_t reaped = waitpid(worker, &status, WNOHANG);
             if (reaped == worker) {
                 worker = -1;
-                worker_recovery_pending = recovery;
-                if (supervised && WIFEXITED(status) && WEXITSTATUS(status) == GUARD_REPLACEMENT_EXIT) {
+                if (recovery) worker_reset = WORKER_LOST;
+                int retire_mode = retirement ? atomic_load(retirement) : 0;
+                int preserve_adb = retire_mode == GUARD_WORKER_RETIRE_PRESERVING_ADB ||
+                    (retire_mode == GUARD_WORKER_PUBLISHING_PRESERVING_ADB &&
+                     guard_maintenance_replacement_parent_requested());
+                int legacy_retirement = retire_mode == GUARD_WORKER_RETIRE_LEGACY &&
+                    WIFEXITED(status) && WEXITSTATUS(status) == GUARD_REPLACEMENT_EXIT;
+                if (preserve_adb || legacy_retirement) {
+                    /* A published preserving request survives worker death. Grant still requires exact custody. */
+                    if (recovery) worker_reset = preserve_adb ? WORKER_RETIRED_PRESERVING_ADB : WORKER_RETIRED;
                     char nonce[65];
                     if (executor > 1 || pending_work != GUARD_WORK_NONE) {
                         /* A valid durable request may not preempt package work. */
@@ -570,7 +586,10 @@ static int run_lifecycle(int argc, char **argv, const char *replacement_nonce, i
                     char *const replacement_env[] = {
                         (char *)"PATH=/system/bin:/system/xbin", NULL,
                     };
-                    if (sysexec_reap_pending() || (recovery && adb_recovery_owner_drain())) {
+                    enum adb_recovery_drain drain_mode = preserve_adb
+                        ? ADB_RECOVERY_DRAIN_PRESERVING_REPLACEMENT : ADB_RECOVERY_DRAIN_LEGACY_REPLACEMENT;
+                    if (sysexec_reap_pending() || (preserve_adb && !recovery) ||
+                        (recovery && adb_recovery_owner_drain(drain_mode))) {
                         if (guard_maintenance_replacement_parent_abort(nonce) != 0) {
                             close(listener);
                             return 1;
@@ -589,7 +608,7 @@ static int run_lifecycle(int argc, char **argv, const char *replacement_nonce, i
                 worker_after_ms = now + 1000;
             } else if (reaped < 0 && errno != EINTR) {
                 worker = -1;
-                worker_recovery_pending = recovery;
+                if (recovery) worker_reset = WORKER_LOST;
                 worker_after_ms = now + 1000;
             }
         }

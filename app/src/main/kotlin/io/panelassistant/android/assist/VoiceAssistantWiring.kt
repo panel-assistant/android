@@ -12,34 +12,30 @@ import io.panelassistant.android.audio.MicrophoneSource
 import io.panelassistant.android.audio.MicrophoneSourceLifecycle
 import io.panelassistant.android.builtInRendererReady
 import io.panelassistant.android.media.AudioPlaybackCoordinator
+import io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore
 import io.panelassistant.android.panelassistant.PanelAssistantVoice
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 
-/** The Home Assistant pipeline catalogue, read through one short-lived authenticated socket per call. */
+/** The Home Assistant pipeline catalogue as Panel Assistant last stated it; the panel reads none itself. */
 internal class HaAssistPipelineDirectory(private val config: Config) : AssistPipelineDirectory {
     override suspend fun list(): AssistPipelineDirectory.Result {
         if (!config.builtInRendererReady()) {
             return AssistPipelineDirectory.Result.NotConfigured("Home Assistant is not configured")
         }
-        return when (val result = AssistPipelineClient(config).listPipelines()) {
-            is AssistCatalogResult.Catalog -> AssistPipelineDirectory.Result.Available(
-                pipelines = result.catalog.pipelines.map { AssistPipelineDirectory.Pipeline(it.id, it.name) },
-                preferred = result.catalog.preferredId.orEmpty(),
-            )
-            is AssistCatalogResult.Failed -> when (result.error.code) {
-                AssistPipelineClient.CODE_NOT_CONFIGURED,
-                AssistPipelineClient.CODE_CREDENTIALS_UNAVAILABLE,
-                -> AssistPipelineDirectory.Result.NotConfigured(result.error.message)
-                else -> AssistPipelineDirectory.Result.Unavailable(result.error.message)
-            }
-        }
+        val catalog = PanelAssistantHaFactsStore.read(config)?.pipelines
+            ?: return AssistPipelineDirectory.Result.Unavailable("Panel Assistant has not sent Home Assistant's pipelines")
+        return AssistPipelineDirectory.Result.Available(
+            pipelines = catalog.pipelines.map { AssistPipelineDirectory.Pipeline(it.id, it.name) },
+            preferred = catalog.preferredId.orEmpty(),
+        )
     }
 }
 
@@ -55,74 +51,72 @@ internal class HaAssistPipelineDirectory(private val config: Config) : AssistPip
  */
 internal class AnnouncementLanePlayback(
     private val audio: AudioPlaybackCoordinator,
-    private val pollMs: Long = POLL_MS,
     /** Called once the reply has been accepted for playback, so the panel can report that it is speaking. */
     private val onStarted: () -> Unit = {},
     /** Reports the exact accepted generation to callers that may later cancel only their own audio. */
     private val onGeneration: (Long) -> Unit = {},
 ) : AssistPlayback {
     override suspend fun play(url: String) {
-        // The generation comes back from the submission itself. Reading the snapshot afterwards can
-        // return a later announcement's generation, which would leave this run watching, and
-        // reporting on, playback that is not its own.
-        watch(audio.submitForGeneration(url, speech = true))
+        await(audio.submitTrackedSpeech(url))
+    }
+
+    override suspend fun playChime(url: String) {
+        await(audio.submitTrackedSpeech(url, adaptive = false))
     }
 
     override suspend fun playStream(streamId: String): Boolean {
-        watch(audio.submitStreamForGeneration(streamId))
+        await(audio.submitTrackedSpeech("", streamId))
         return audio.streamEnded(streamId)?.listenAfter == true
     }
 
+    override suspend fun playStreamChime(streamId: String): Boolean {
+        await(audio.submitTrackedSpeech("", streamId, adaptive = false))
+        return audio.streamEnded(streamId)?.listenAfter == true
+    }
+
+    override fun retireStream(streamId: String) = audio.retireStream(streamId)
+
     // The coordinator refuses to cancel any generation but the current one, so a later sound is safe.
-    // Set before [watch] checks for cancellation, which [silence]'s caller sets before reading it.
+    // Set before [await] checks for cancellation, which [silence]'s caller sets before reading it.
     @Volatile private var last: Long? = null
 
     override fun silence() {
         last?.let(audio::cancelGeneration)
     }
 
-    private suspend fun watch(submitted: Long?) {
-        val generation = submitted
+    private suspend fun await(submitted: AudioPlaybackCoordinator.Playback?) {
+        val playback = submitted
             ?: throw AssistPlaybackException(
                 AssistPipelineClient.CODE_PLAYBACK_FAILED,
                 "The announcement coordinator is no longer accepting playback",
             )
+        val generation = playback.generation
         last = generation
-        // A run stopped while this sound was being submitted was silenced by the generation before this
-        // one, so it silences its own. Named first and checked after, one of the two always sees it.
-        if (!currentCoroutineContext().isActive) {
-            audio.cancelGeneration(generation)
+        val completion = try {
             currentCoroutineContext().ensureActive()
+            onGeneration(generation)
+            onStarted()
+            playback.completion.await()
+        } catch (cancelled: CancellationException) {
+            // The voice run owns the receipt even when Stop or replacement cancels it.
+            audio.cancelGeneration(generation)
+            withContext(NonCancellable) { playback.completion.await() }
+            throw cancelled
         }
-        onGeneration(generation)
-        onStarted()
-        while (true) {
-            val now = audio.snapshot()
-            if (now.generation != generation) {
-                throw AssistPlaybackException(
-                    AssistPipelineClient.CODE_PLAYBACK_SUPERSEDED,
-                    "A later announcement replaced the reply before it finished",
-                )
-            }
-            when (now.state) {
-                AudioPlaybackCoordinator.State.QUEUED,
-                AudioPlaybackCoordinator.State.ACTIVE,
-                -> delay(pollMs)
-                AudioPlaybackCoordinator.State.IDLE -> return
-                AudioPlaybackCoordinator.State.FAILED -> throw AssistPlaybackException(
-                    AssistPipelineClient.CODE_PLAYBACK_FAILED,
-                    now.error ?: "The reply failed to play",
-                )
-                AudioPlaybackCoordinator.State.CLOSED -> throw AssistPlaybackException(
-                    AssistPipelineClient.CODE_PLAYBACK_FAILED,
-                    "The announcement coordinator closed while the reply was playing",
-                )
-            }
+        when (completion.outcome) {
+            AudioPlaybackCoordinator.Outcome.PLAYED -> Unit
+            AudioPlaybackCoordinator.Outcome.STOPPED -> throw AssistPlaybackException(
+                message = "The reply was stopped",
+                stopped = true,
+            )
+            AudioPlaybackCoordinator.Outcome.SUPERSEDED -> throw AssistPlaybackException(
+                AssistPipelineClient.CODE_PLAYBACK_SUPERSEDED,
+                "A later announcement replaced the reply before it finished",
+            )
+            AudioPlaybackCoordinator.Outcome.FAILED -> throw AssistPlaybackException(
+                message = completion.error ?: "The reply failed to play",
+            )
         }
-    }
-
-    private companion object {
-        const val POLL_MS = 100L
     }
 }
 
@@ -167,6 +161,11 @@ internal class ConfiguredMicrophoneSource(
         return built
     }
 
+    /** The owner's microphone mute changed: the source built now applies it; one built later reads it as it is built. */
+    fun holdChanged() {
+        synchronized(this) { current }?.holdChanged()
+    }
+
     /** The current source's route report, or null before the first source is built. */
     @Synchronized
     override fun captureRoute(): CaptureRouteReport? = (current as? CaptureRouteReporting)?.captureRoute()
@@ -178,14 +177,19 @@ internal class ConfiguredMicrophoneSource(
         return (current as? MicrophoneSourceLifecycle)?.shutdown(timeoutMs) ?: true
     }
 
-    /** Held by anything other than the wake word or an Assist run, which start() releases and re-takes. */
+    /**
+     * Held by anything other than the wake word, an Assist run or room noise, which the voice restart
+     * releases and re-takes.
+     */
     private fun MicState.heldBeyondStart(): Boolean = when (this) {
-        is MicState.Open -> holders.any { it.purpose != MicPurpose.WAKE_WORD && it.purpose != MicPurpose.ASSIST }
-        is MicState.Error -> holders.any { it.purpose != MicPurpose.WAKE_WORD && it.purpose != MicPurpose.ASSIST }
+        is MicState.Open -> holders.any { it.purpose !in RESTARTED_HOLDERS }
+        is MicState.Error -> holders.any { it.purpose !in RESTARTED_HOLDERS }
         MicState.Closed -> false
     }
 
     companion object {
+        private val RESTARTED_HOLDERS = setOf(MicPurpose.WAKE_WORD, MicPurpose.ASSIST, MicPurpose.NOISE)
+
         fun audioSourceFor(setting: String?): Int = CaptureRoute.audioSourceFor(setting)
 
         /** A source keyed on the audio source setting alone, every other part of the route at its default. */
@@ -239,6 +243,7 @@ internal fun voiceAssistantCoordinator(
     audio: AudioPlaybackCoordinator,
     microphone: () -> io.panelassistant.android.audio.MicrophonePresence,
     onMicrophoneStatus: () -> Unit,
+    /** The owner's mute or Android's. */
     muted: () -> Boolean,
     foregroundMicrophone: (Boolean) -> Boolean,
     state: VoiceStateAuthority,
@@ -246,17 +251,24 @@ internal fun voiceAssistantCoordinator(
     voice: PanelAssistantVoice,
     log: (String) -> Unit,
     source: () -> MicrophoneSource,
+    wakeClips: WakeClips? = null,
+    /** The owner's mute alone, which closes the panel's capture. */
+    ownerMuted: () -> Boolean = { false },
+    platformAecArmed: () -> Boolean = { false },
+    playbackActive: () -> Boolean = { false },
 ): VoiceAssistantCoordinator {
     val runner = satelliteTurnRunner(voice, log)
     return VoiceAssistantCoordinator(
         scope = scope,
         settings = {
+            // Panel Assistant's central wake words, pipelines and stop word while it sets them.
+            val effective = EffectiveVoice.of(config)
             VoiceSettings.parse(
                 config.voiceEnabled,
-                config.voiceWakeWords,
-                config.voicePipelines,
+                effective.wakeWords,
+                effective.pipelines,
                 config.voiceMicGainDb,
-                config.voiceStopWord,
+                effective.stopWord,
             )
         },
         microphone = microphone,
@@ -269,7 +281,12 @@ internal fun voiceAssistantCoordinator(
         attention = VoiceAttention::cue,
         onMicrophoneStatus = onMicrophoneStatus,
         muted = muted,
+        ownerMuted = ownerMuted,
         stopWordModel = { StopWordModel.load(context) },
         log = log,
+        supportsPipelineSelection = voice::supportsPipelineSelection,
+        wakeClips = wakeClips,
+        platformAecArmed = platformAecArmed,
+        playbackActive = playbackActive,
     ).also { VoiceAttention.prepare(context) }
 }

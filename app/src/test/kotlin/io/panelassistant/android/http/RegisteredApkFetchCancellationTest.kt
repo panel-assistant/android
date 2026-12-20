@@ -4,7 +4,6 @@ import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
 import io.panelassistant.android.*
 import io.panelassistant.android.panelassistant.*
-import io.panelassistant.android.security.ApprovalBroker
 import io.panelassistant.android.sensors.HaApiSession
 import io.panelassistant.android.sensors.HaApiSessionProvider
 import io.panelassistant.android.util.AppInstaller
@@ -25,20 +24,14 @@ import java.util.concurrent.atomic.AtomicInteger
 class RegisteredApkFetchCancellationTest {
     @get:Rule val temporary = TemporaryFolder()
 
-    @Test fun cancelRetiresTheWaitingFetchAndItsOldApproval() = probe(cancel = true)
-    @Test fun uncancelledFetchKeepsItsRequestAndOriginGuardsAndApprovesOnce() = probe(cancel = false)
-    @Test fun cancelRetiresAnApprovalReplayEvenWhenHardenedModeIsTurnedOff() = probe(cancel = true, replay = true)
-    @Test fun cancellingOneConnectionKeepsTheOtherConnectionsSharedApprovalUsable() = probe(cancel = true, shared = true)
-    @Test fun registeredCancelStillStopsAnAdmittedTransfer() = probe(cancel = true, transfer = true)
+    @Test fun registeredCancelStopsItsAdmittedTransfer() = probe(cancel = true)
+    @Test fun anUncancelledFetchIsStagedAndItsCommandIsReplayedWithoutRefetching() = probe(cancel = false)
 
-    private fun probe(cancel: Boolean, replay: Boolean = false, shared: Boolean = false, transfer: Boolean = false) = testApplication {
+    private fun probe(cancel: Boolean) = testApplication {
         val table = ManageTable()
-        val broker = ApprovalBroker(monotonicMs = { System.nanoTime() / 1_000_000 })
         val pending = PendingUploadStore().apply { open() }
         val fetches = AtomicInteger()
         val inspections = AtomicInteger()
-        val authorizations = AtomicInteger()
-        val hardened = java.util.concurrent.atomic.AtomicBoolean(true)
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         val routes = ControlPlaneRouteDependencies(
@@ -49,30 +42,25 @@ class RegisteredApkFetchCancellationTest {
                 createStagingFile = { temporary.newFile("fetch-${System.nanoTime()}.apk") },
                 inspect = { inspections.incrementAndGet(); UploadedApkIdentity("example.app", "1", null) },
                 startInstall = { _, _ -> error("fetch must never install") },
-                fetch = { _, file, _, _ ->
+                fetch = { _, file, _, abort ->
                     fetches.incrementAndGet()
-                    if (transfer) { entered.countDown(); check(release.await(10, TimeUnit.SECONDS)) }
-                    // Even a transfer that completes while Cancel arrives cannot publish a token.
+                    entered.countDown()
+                    check(release.await(10, TimeUnit.SECONDS))
+                    assertEquals(cancel, abort.isAborted)
+                    // A transfer that completes while Cancel arrives cannot publish a token.
                     file.writeText("test APK")
                     AppInstaller.DownloadResult.Succeeded
                 },
             ),
-            authorize = { call, operation, payload, summary ->
-                if (authorizations.incrementAndGet() == 2 && replay) {
-                    entered.countDown()
-                    check(release.await(10, TimeUnit.SECONDS))
-                }
-                authorizeSensitiveRequest(call, hardened.get(), operation, payload, summary, broker)
-            },
         )
         application { routing { serveOperations(table); controlPlaneRoutes(routes) } }
         startApplication()
         assertNotNull(table["install.apk.from_url"])
         assertNotNull(table["install.apk.fetch.cancel"])
-        val operations = ManageOperations(table, { broker }, approvalPollMs = 5)
+        val operations = ManageOperations(table)
         val door = object : ManageDoor {
-            override fun manage(commandId: String, op: String, args: JSONObject, origin: CommandOrigin, blobs: ManageBlobs?, onPending: () -> Unit, done: (ManageReply) -> Unit) =
-                operations.manage(commandId, op, args, origin, blobs, onPending, done)
+            override fun manage(commandId: String, op: String, args: JSONObject, origin: CommandOrigin, blobs: ManageBlobs?, done: (ManageReply) -> Unit) =
+                operations.manage(commandId, op, args, origin, blobs, done)
             override fun submit(command: PanelAssistantCommand, origin: CommandOrigin, done: (PanelAssistantCommandResult) -> Unit) = error("not a channel command")
             override fun subscribe(family: String, origin: CommandOrigin, args: JSONObject, sink: ManageSink) = operations.subscribe(family, origin, args, sink)
             override fun closeOrigin(origin: CommandOrigin) = operations.closeOrigin(origin)
@@ -86,9 +74,9 @@ class RegisteredApkFetchCancellationTest {
             PanelAssistantSession(5, "test-session", listOf("management", "ui_subscribe", "ui_bundle"), "1.0.0"),
             { System.nanoTime() / 1_000_000 },
         )
-        fun send(id: String, op: String, args: JSONObject, user: String = "administrator", connection: String = "sidebar") {
+        fun send(id: String, op: String, args: JSONObject) {
             val request = JSONObject().put("session", "test-session").put("kind", "manage").put("command_id", id)
-                .put("op", op).put("args", args).put("origin", JSONObject().put("user", user).put("connection", connection))
+                .put("op", op).put("args", args).put("origin", JSONObject().put("user", "administrator").put("connection", "sidebar"))
             val frame = JSONObject().put("id", 1).put("type", "event").put("event", request)
             requests.onRequest(PanelAssistantTransportProtocol.sessionEvent(frame, 1L) as PanelAssistantSessionEvent.Manage)
         }
@@ -103,59 +91,31 @@ class RegisteredApkFetchCancellationTest {
             }
             error("no reply for $id; received $received")
         }
-        fun cancelRequest(id: String, request: String, user: String = "administrator", connection: String = "sidebar"): JSONObject {
-            send(id, "install.apk.fetch.cancel", JSONObject().put("request", request), user, connection)
+        fun cancelRequest(id: String, request: String): JSONObject {
+            send(id, "install.apk.fetch.cancel", JSONObject().put("request", request))
             return answer(id).getJSONObject("result")
         }
         fun fetch(id: String, request: String) = send(id, "install.apk.from_url",
             JSONObject().put("url", "https://example.test/app.apk").put("request", request))
         try {
             fetch("fetch", "owned-fetch")
-            assertEquals("pending_approval", answer("fetch").optString("outcome"))
-            val card = broker.pending().single()
-            assertEquals("user:administrator", card.peer)
-            assertEquals(0, fetches.get())
+            assertTrue("the fetch was admitted", entered.await(10, TimeUnit.SECONDS))
             assertFalse(cancelRequest("wrong-request", "other-fetch").getBoolean("cancelled"))
-            assertFalse(cancelRequest("wrong-user", "owned-fetch", user = "other").getBoolean("cancelled"))
-            assertFalse(cancelRequest("wrong-connection", "owned-fetch", connection = "other-tab").getBoolean("cancelled"))
-            assertEquals(ApprovalBroker.State.PENDING, broker.state(card.id))
-            if (shared) {
-                // Exact managed arguments share a broker card across this principal's connections.
-                send("shared", "install.apk.from_url", JSONObject().put("url", "https://example.test/app.apk")
-                    .put("request", "owned-fetch"), connection = "other-tab")
-                assertEquals("pending_approval", answer("shared").optString("outcome"))
-                assertEquals(1, broker.pending().size)
-            }
-            if (replay || transfer) {
-                assertTrue(broker.approve(card.id))
-                assertTrue("replay/transfer reached", entered.await(10, TimeUnit.SECONDS))
-                if (replay) hardened.set(false)
-            }
+            if (cancel) assertTrue(cancelRequest("cancel", "owned-fetch").getBoolean("cancelled"))
+            release.countDown()
+
+            val final = answer("fetch")
+            val result = final.getJSONObject("result")
+            assertEquals("owned-fetch", result.getString("request"))
+            assertEquals(1, fetches.get())
             if (cancel) {
-                assertTrue("Cancel must accept the exact waiting or transferring request",
-                    cancelRequest("cancel", "owned-fetch").getBoolean("cancelled"))
-                if (!shared) assertFalse("old card must be unusable", broker.approve(card.id))
-                release.countDown()
-                val final = answer("fetch")
                 assertEquals(final.toString(), "refused", final.optString("outcome"))
-                val result = final.getJSONObject("result")
                 assertEquals("cancelled", result.getString("error"))
-                assertEquals("owned-fetch", result.getString("request"))
                 assertFalse(result.has("token"))
-                assertEquals(if (transfer) 1 else 0, fetches.get())
                 assertNull(pending.pendingSummary())
-                if (shared) {
-                    assertTrue("the other request still owns the shared card", broker.approve(card.id))
-                    assertEquals("applied", answer("shared").optString("outcome"))
-                    assertEquals(1, fetches.get())
-                    assertNotNull(pending.pendingSummary())
-                } else if (!transfer) assertEquals(0, inspections.get())
             } else {
-                assertTrue(broker.approve(card.id))
-                val final = answer("fetch")
                 assertEquals(final.toString(), "applied", final.optString("outcome"))
-                assertNotNull(pending.peek(final.getJSONObject("result").getString("token")))
-                // The real relay replays the original command's answer without fetching twice.
+                assertNotNull(pending.peek(result.getString("token")))
                 fetch("fetch", "owned-fetch")
                 assertEquals("applied", answer("fetch").optString("outcome"))
                 assertEquals(1, fetches.get())

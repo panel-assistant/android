@@ -24,6 +24,7 @@ import java.nio.file.Files
 import java.sql.Connection
 import java.sql.DriverManager
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 import org.junit.Assert.assertTrue
 import sun.misc.Unsafe
 
@@ -50,10 +51,7 @@ internal fun withFullReadServer(block: (Config, PaneldServerHttpFixture) -> Unit
                 }
                 fixtureSetField(fixture.server, name, value)
             }
-            // Source-text reason: the shipped catalogue is runtime input, not a source-shape assertion.
-            fixtureSetField(fixture.server, "catalogueLoader\$delegate", lazyOf(
-                io.panelassistant.android.i18n.CatalogueLoader { File("src/main/assets", it).readText() },
-            ))
+            installAssetCatalogue()
             val profileType = io.panelassistant.android.device.DeviceProfile::class.java
             fixtureSetField(fixture.server, "profile", java.lang.reflect.Proxy.newProxyInstance(
                 profileType.classLoader, arrayOf(profileType),
@@ -66,12 +64,28 @@ internal fun withFullReadServer(block: (Config, PaneldServerHttpFixture) -> Unit
             })
             val learning = fixtureAllocate(io.panelassistant.android.dashboard.EntityLearningManager::class.java)
             fixtureSetField(learning, "config", config)
+            fixtureSetField(learning, "effectGeneration", AtomicLong())
             fixtureSetField(fixture.server, "entityLearning", learning)
             block(config, fixture)
         }
     }
 
 
+
+/** A restore invalidates the management caches. Keep subsequent reads grounded in available hardware. */
+internal fun PaneldServerHttpFixture.enableRestoreCapabilityRefresh() {
+    val observations = ManagementObservations(
+        context,
+        io.panelassistant.android.control.DensityController(canSu = false),
+        { ManagementProjection(emptyMap(), emptyMap(), Capabilities(), emptyList(), wifiChronic = false) },
+        { _, _ -> error("Unexpected diagnostics") },
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined),
+        { true },
+        root = io.panelassistant.android.control.FakeRootShell(available = false, runResult = false),
+        helperRootProbe = { false },
+    )
+    fixtureSetField(server, "managementObservations", observations)
+}
 
 internal fun withRouteConfig(block: (Config, JdbcStatePersistence, PaneldServer, MutableList<String>) -> Unit) {
     val directory = scratchDirectory("config-post-admission").toFile()
@@ -287,6 +301,6 @@ private val fixtureUnsafe: Unsafe = Unsafe::class.java.getDeclaredField("theUnsa
 @Suppress("UNCHECKED_CAST")
 private fun <T> fixtureAllocate(type: Class<T>): T = fixtureUnsafe.allocateInstance(type) as T
 
-private fun fixtureSetField(target: Any, name: String, value: Any?) {
+internal fun fixtureSetField(target: Any, name: String, value: Any?) {
     target.javaClass.getDeclaredField(name).apply { isAccessible = true }.set(target, value)
 }

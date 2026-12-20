@@ -8,9 +8,30 @@ import org.junit.Test
 
 /** Runs the emitted document-start scripts through the same browser globals their callers use. */
 class InjectionScriptTest {
+    @Test fun panelMarkerIsExplicitReadOnlyAndIdempotent() {
+        Node.assumeAvailable()
+        val script = JSONObject.quote(InjectionScript.panelWebViewMarkerJs())
+        val (code, output) = Node.run(stdin = """
+            const assert=require('node:assert/strict'),vm=require('node:vm');
+            const page={navigator:{userAgent:'ordinary browser'}};page.window=page;page.top=page;
+            vm.runInNewContext($script,page);
+            assert.equal(page.__panelAssistantWebView,true);
+            const descriptor=Object.getOwnPropertyDescriptor(page,'__panelAssistantWebView');
+            assert.equal(descriptor.writable,false);assert.equal(descriptor.configurable,false);
+            assert.equal(descriptor.enumerable,false);
+            assert.doesNotThrow(()=>vm.runInNewContext($script,page));
+            assert.equal(Reflect.set(page,'__panelAssistantWebView',false),false);
+            assert.equal(page.__panelAssistantWebView,true);
+            const frozen=Object.freeze({});
+            assert.doesNotThrow(()=>vm.runInNewContext($script,{window:frozen}));
+        """.trimIndent())
+        assertEquals(output, 0, code)
+    }
+
     @Test fun documentStartScriptsLeaveEmbeddedFramesUntouched() {
         Node.assumeAvailable()
         val scripts = listOf(
+            InjectionScript.panelWebViewMarkerJs(),
             ExternalAuthProtocol.selectedThemeJs(true, onlyIfAbsent = true),
             ExternalAuthProtocol.selectedThemeJs(false, onlyIfAbsent = true),
             ExternalAuthProtocol.selectedThemeJs(true, onlyIfAbsent = false),

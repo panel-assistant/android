@@ -5,6 +5,7 @@ import io.panelassistant.android.device.profile.ProfileProximityCalibration
 import io.panelassistant.android.device.profile.ProfileLink
 import io.panelassistant.android.device.profile.ProfiledDisplayGeometry
 import io.panelassistant.android.device.profile.ProfileSoc
+import io.panelassistant.android.platform.EzspSerialMode
 
 /**
  * Runtime view of one validated declarative device profile. Everything device/platform-specific that
@@ -66,6 +67,7 @@ interface DeviceProfile {
             ledMechanism == LedMechanism.RK3576_IOCTL_DAEMON ||
             screenOff == ScreenOff.DAEMON_BLPOWER ||
             hasButtonBacklight ||
+            ezspMode != null ||
             proximityGpio != null ||
             evdevButtons.any { it.deviceName == null }
 
@@ -149,6 +151,11 @@ interface DeviceProfile {
      *  hardware is offered, so only a profile declaring `speaker: false` hides the player. */
     val hasSpeaker: Boolean get() = true
 
+    /** Board battery declaration (`hardware.battery`): `true` trusts Android battery telemetry without
+     *  plausibility filtering, `false` suppresses battery entities even if the kernel reports a stub
+     *  driver, and null falls back to the runtime plausibility check. */
+    val batteryDeclared: Boolean? get() = null
+
     /** SoundPool gain for the physical-speaker click. This is deliberately profile-owned because the
      *  same media-stream level produces very different acoustic output across panel speaker/enclosure
      *  combinations. It scales only ha-paneld's click sample and never changes Android stream volume. */
@@ -176,6 +183,10 @@ interface DeviceProfile {
     val buttonBacklightTransfer: io.panelassistant.android.hardware.TransferCurve
         get() = io.panelassistant.android.hardware.TransferCurve.Identity
 
+    /** Hardware minimum visible backlight level on the 0..255 scale (`hardware.min_brightness`), or null
+     *  to keep [io.panelassistant.android.control.BrightnessController.MIN_VISIBLE]. */
+    val minBrightness: Int? get() = null
+
     /** Preferred true-screen-off path (runtime tiering still falls back as needed). */
     val screenOff: ScreenOff
 
@@ -183,8 +194,17 @@ interface DeviceProfile {
      *  Null is undeclared (unknown); empty means only Home Assistant wakes it. */
     val localWake: Set<LocalWake>? get() = null
 
-    /** Sonoff Zigbee gateway dir, or null if the panel has no managed Zigbee gateway. */
+    /** Sonoff Zigbee gateway dir, or null if the panel has no legacy Sonoff gateway directory. */
     val zigbeeGatewayDir: String?
+
+    /** Allowlisted serial mode for the helper-backed zero-flash EZSP Zigbee router on `/dev/ttyS5`, or null. */
+    val ezspMode: EzspSerialMode? get() = null
+
+    /**
+     * True when this profile has a Zigbee router the app drives: the vendor gateway in [zigbeeGatewayDir].
+     * [ezspMode] alone is not one; the app never starts the helper's native EZSP router.
+     */
+    val hasZigbeeRadio: Boolean get() = zigbeeGatewayDir != null
 
     /** Base of the relay sysfs class for on-board relays, or null if none. */
     val relayBase: String?
@@ -199,11 +219,18 @@ interface DeviceProfile {
      *  them (the NSPanel Pro 120P shows four). */
     val relayCount: Int? get() = null
 
+    /** Logic level for on-board relays: [RelayPolarity.NORMAL] (`1` = on, `0` = off) or [RelayPolarity.INVERTED] (`0` = on, `1` = off). */
+    val relayPolarity: RelayPolarity get() = RelayPolarity.NORMAL
+
     /** GPIOs of relays switched through `/dev/gpio_control`, relay 1 first; empty when none. */
     val relayGpioControl: List<Int> get() = emptyList()
 
     /** First GPIO number of the button-LED block (e.g. 147 on the S9E), or null if none. */
     val buttonLedGpioBase: Int?
+
+    /** Board proximity declaration (`sensors.proximity`): `false` suppresses proximity even when the
+     *  platform enumerates a stub HAL sensor; null defers to runtime probing. */
+    val proximityDeclared: Boolean? get() = null
 
     /** Declared proximity-sensor technology (e.g. "Time-of-Flight", "Infrared", "Radar"), or null if
      *  unknown. Android's Sensor API has no technology field and the HAL reports generic AOSP names
@@ -226,8 +253,14 @@ interface DeviceProfile {
      *  cannot read `/dev/input`, so the reading comes through the helper. Gates the opt-in Room sensors and offset. */
     val hasCht8305: Boolean get() = false
 
+    /** True when the profile's CHT8305 sensor is also exposed directly through Android `SensorManager`
+     *  (`TYPE_AMBIENT_TEMPERATURE` / `TYPE_RELATIVE_HUMIDITY`), allowing `room_temp` / `room_humidity`
+     *  to fall back to SensorManager when `hapaneld-helper` is absent without creating duplicate entities. */
+    val hasCht8305AndroidFallback: Boolean get() = false
+
     /** Board carries a VI530x time-of-flight sensor reachable through the helper daemon. */
     val hasVi530x: Boolean get() = false
+    val hasExCtlHuman: Boolean get() = false
 
     /** Baseline calibration offset (°C) added to the CHT8305 room-temperature reading to correct for panel
      *  self-heating. The maintainer sets a characterised value per profile once measured; the user can add a
@@ -273,6 +306,9 @@ interface DeviceProfile {
      *  still decide whether an ordinary replacement is possible. null leaves the provider alone. */
     val recommendedWebView: WebViewSpec? get() = provisioning.webViewArtifactId?.let(ProfileArtifacts.webViews::get)
 
+    /** Profile-declared WebView ABI, provider whitelist, and Chromium major ceiling. */
+    val webViewPolicy: WebViewPolicy get() = provisioning.webViewPolicy
+
     /** The newest HA Companion version known-good on this platform, or null = no cap. The Companion
      *  auto-updater refuses to install a release NEWER than this. 2026.6.5-minimal crash-loops on
      *  PX30/Android 8.1 (missing `CarUxRestrictionsManager` class), so the NSPanel Pro pins to 2026.5.4.
@@ -284,6 +320,7 @@ interface DeviceProfile {
 /** Provisioning policy normalized from the profile schema for runtime consumers. */
 data class ProvisioningIntent(
     val webViewArtifactId: String? = null,
+    val webViewPolicy: WebViewPolicy = WebViewPolicy.EMPTY,
     val companionMaxVersion: String? = null,
     val density: Int? = null,
     val fontScale: Float? = null,
@@ -292,6 +329,50 @@ data class ProvisioningIntent(
 ) {
     companion object {
         val EMPTY = ProvisioningIntent()
+    }
+}
+
+/**
+ * Profile-declared WebView compatibility constraints (`provisioning.software.webview`).
+ * Empty [abis] or [providers] leaves that dimension unconstrained by the profile (runtime device
+ * observation and compiled pins still apply). When [abis] is non-empty, a candidate APK must ship
+ * native libraries for every ABI the panel's userspace requires.
+ */
+data class WebViewPolicy(
+    val abis: Set<String> = emptySet(),
+    val providers: Set<String> = emptySet(),
+    val maxMajor: Int? = null,
+) {
+    /** The four `config_webview_packages.xml` regimes across the supported panel fleet. */
+    enum class ProviderRegime {
+        /** Firmware omits a declared allowlist; runtime observation and pins decide. */
+        UNSPECIFIED,
+        /** Signature-pinned vendor provider only (e.g. `com.facebook.portal.webview`). */
+        LOCKED_VENDOR,
+        /** Google Play WebView only (`com.google.android.webview`); AOSP `com.android.webview` is ignored. */
+        GOOGLE_ONLY,
+        /** AOSP/LineageOS `com.android.webview` only. */
+        AOSP_ONLY,
+        /** Multiple providers allowed (e.g. `com.android.webview` and `com.google.android.webview`). */
+        MULTI_PROVIDER,
+    }
+
+    val providerRegime: ProviderRegime
+        get() = when {
+            providers.isEmpty() -> ProviderRegime.UNSPECIFIED
+            providers.size > 1 -> ProviderRegime.MULTI_PROVIDER
+            providers.single() == io.panelassistant.android.util.InstallPins.WEBVIEW_PACKAGE -> ProviderRegime.AOSP_ONLY
+            providers.single() == GOOGLE_WEBVIEW_PACKAGE -> ProviderRegime.GOOGLE_ONLY
+            else -> ProviderRegime.LOCKED_VENDOR
+        }
+
+    fun admitsPackage(packageName: String): Boolean = providers.isEmpty() || packageName in providers
+    fun admitsAbis(apkAbis: Set<String>): Boolean = abis.isEmpty() || apkAbis.containsAll(abis)
+    fun admitsMajor(major: Int): Boolean = maxMajor == null || (major in 1..maxMajor)
+
+    companion object {
+        const val GOOGLE_WEBVIEW_PACKAGE = "com.google.android.webview"
+        val EMPTY = WebViewPolicy()
     }
 }
 
@@ -340,6 +421,7 @@ data class WebViewSpec(
     val minSdk: Int,
     val maxSdk: Int? = null,
     val installClass: String = "same_package_same_signer",
+    val packageName: String = io.panelassistant.android.util.InstallPins.WEBVIEW_PACKAGE,
 ) {
     /** Chromium major of [version] (e.g. 138), or 0 if unparseable. */
     val major: Int get() = version.substringBefore('.').toIntOrNull() ?: 0
@@ -371,9 +453,11 @@ enum class LedMechanism(val yamlName: String) {
  * The two `*_BLPOWER` routes blank the backlight through `/sys/class/backlight/<dev>/bl_power` while
  * Android stays interactive, so no keyguard is raised and a touch still reaches a window. [KEYEVENT]
  * is for panels that expose no backlight class at all: it injects `KEYCODE_SLEEP`, which puts Android
- * itself noninteractive. [SCREEN_TIMEOUT] and [DEVICE_ADMIN] reach the same noninteractive state
- * without any privilege: the first lets Android's own screen timeout expire (needs `WRITE_SETTINGS`),
- * the second asks the keyguard to lock (`DevicePolicyManager.lockNow`, needs an active device admin).
+ * itself noninteractive. [SCREEN_TIMEOUT], [DEVICE_ADMIN] and [ACCESSIBILITY_LOCK] reach the same
+ * noninteractive state without any privilege: the first lets Android's own screen timeout expire (needs
+ * `WRITE_SETTINGS`), the second asks the keyguard to lock (`DevicePolicyManager.lockNow`, needs an
+ * active device admin), and the third calls `AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN` (API 28+,
+ * needs the connected accessibility service).
  * [VENDOR_RPC] asks the vendor's own system app to blank the backlight over its local RPC (Shelly's
  * Stargate, at `platform.launcher.vendor_service.port`); Android stays interactive, as on the bl_power routes.
  * These are different states with different consequences, spelled out on
@@ -493,3 +577,24 @@ enum class BacklightRoute { SETTING, NODE }
 
 /** The panel's physical keys as its profile declares them: mapped evdev keys, none at all, or unknown. */
 enum class PanelButtonKeys { PROFILED, NONE, UNKNOWN }
+
+/** Logic level for on-board relays: [NORMAL] (`1` = on, `0` = off) or [INVERTED] (`0` = on, `1` = off). */
+enum class RelayPolarity(val yamlName: String) {
+    NORMAL("normal"),
+    INVERTED("inverted"),
+    ;
+
+    /** Translate a raw hardware high/low level (`1` = true, `0` = false) into logical on/off state. */
+    fun toLogical(wireHigh: Boolean): Boolean = if (this == INVERTED) !wireHigh else wireHigh
+
+    /** Translate a logical on/off state into the raw hardware high/low level (`1` = true, `0` = false). */
+    fun toWire(on: Boolean): Boolean = if (this == INVERTED) !on else on
+
+    /** Sysfs ASCII value written to the relay node for logical state [on]. */
+    fun toSysfsValue(on: Boolean): String = if (toWire(on)) "1" else "0"
+
+    companion object {
+        /** The one list of accepted `hardware.relay_polarity` names; null for anything else. */
+        fun ofYaml(name: String): RelayPolarity? = entries.firstOrNull { it.yamlName == name }
+    }
+}

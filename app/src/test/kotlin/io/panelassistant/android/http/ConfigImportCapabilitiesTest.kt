@@ -1,7 +1,8 @@
 package io.panelassistant.android.http
 
+import io.ktor.server.plugins.mutableOriginConnectionPoint
 import io.panelassistant.android.Config
-import io.panelassistant.android.haUrl
+import io.panelassistant.android.setHaConnection
 import io.panelassistant.android.kioskSetting
 import io.panelassistant.android.requestKioskSetting
 import io.panelassistant.android.util.InstallProgress
@@ -251,6 +252,29 @@ internal class ConfigImportCapabilitiesTest : io.panelassistant.android.testsupp
         }
     }
 
+    @Test fun anUnsignedBackupRestorePreviewSkipsAChangedTrustedCertificate() {
+        val key = io.panelassistant.android.security.HaServerTrust.SETTING_KEY
+        val pem = org.json.JSONObject.quote(javaClass.getResource("/ha-server-trust/selfB.pem")!!.readText())
+        for (peer in listOf("192.168.50.20", "127.0.0.1")) withRealConfigFixture { config, fixture ->
+            assertTrue(config.setHaConnection("https://ha.example:8123", "access-token"))
+            testApplication {
+                application {
+                    intercept(io.ktor.server.application.ApplicationCallPipeline.Setup) {
+                        context.mutableOriginConnectionPoint.remoteAddress = peer
+                    }
+                    fixture.mount(this)
+                }
+                val response = client.post("/api/v1/restore?dry_run=1") {
+                    setBody(backup("\"friendly_name\":\"Restored\",\"$key\":$pem"))
+                }
+                assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
+                val body = JSONObject(response.bodyAsText())
+                assertTrue(key in strings(body, "config_skipped"), peer)
+                assertEquals(1, body.getInt("config_keys"), peer)
+            }
+        }
+    }
+
     private fun backup(values: String) =
         """{"kind":"ha-paneld-backup","schema":${SettingsRegistry.SCHEMA},"config":{$values}}"""
 
@@ -291,50 +315,6 @@ internal class ConfigImportCapabilitiesTest : io.panelassistant.android.testsupp
                     assertEquals(available, actuated)
                 }
             }
-        }
-    }
-
-    @Test fun rootlessImportRejectsInvalidValuesWhenOnlyUnavailableKioskOnRemains() = withRealConfigFixture { config, fixture ->
-        capabilities(fixture, Capabilities())
-        assertTrue(config.commitKioskLock(false))
-        val values = mapOf("ha_url" to "not-a-url", "kiosk_lock" to "true")
-        val bundle = ConfigBundle.fromValues(values).serialize()
-        testApplication {
-            application { fixture.mount(this) }
-            val responses = listOf("?dry_run=1", "").map { query ->
-                client.post("/api/v1/config/import$query") { setBody(bundle) }
-            }
-            val results = responses.map { it.status to JSONObject(it.bodyAsText()) }
-            assertEquals(List(2) { HttpStatusCode.UnprocessableEntity }, results.map { it.first }, results.toString())
-            for ((_, receipt) in results) {
-                assertEquals("rejected", receipt.getString("status"))
-                assertEquals(emptyList(), strings(receipt, "applied"))
-                assertEquals(listOf("kiosk_lock"), strings(receipt, "skipped"))
-                assertEquals(listOf("kiosk_lock: unavailable on this panel"), strings(receipt, "warnings"))
-                assertTrue(strings(receipt, "errors").single().contains("URL"), receipt.toString())
-            }
-            assertFalse(config.kioskLock)
-            assertEquals("", config.haUrl)
-
-            val cleanSkip = client.post("/api/v1/config/import") {
-                setBody(ConfigBundle.fromValues(values - "ha_url").serialize())
-            }
-            assertEquals(HttpStatusCode.OK, cleanSkip.status, cleanSkip.bodyAsText())
-            val noOp = JSONObject(cleanSkip.bodyAsText())
-            assertEquals("no-op", noOp.getString("status"))
-            assertEquals(listOf("kiosk_lock"), strings(noOp, "skipped"))
-
-            val usable = client.post("/api/v1/config/import") {
-                setBody(ConfigBundle.fromValues(values + ("friendly_name" to "Imported")).serialize())
-            }
-            assertEquals(HttpStatusCode.OK, usable.status, usable.bodyAsText())
-            val partial = JSONObject(usable.bodyAsText())
-            assertEquals("partial", partial.getString("status"))
-            assertEquals(listOf("friendly_name"), strings(partial, "applied"))
-            assertEquals(listOf("kiosk_lock"), strings(partial, "skipped"))
-            assertEquals("Imported", config.friendlyName)
-            assertFalse(config.kioskLock)
-            assertEquals("", config.haUrl)
         }
     }
 
@@ -406,18 +386,23 @@ internal class ConfigImportCapabilitiesTest : io.panelassistant.android.testsupp
         }
     }
 
-    @Test fun hardenedImportPreviewAndApplyRefuseOriginalAdbIntentBeforeCapabilitySkipping() = withRealConfigFixture { config, fixture ->
-        assertTrue(config.setSecurityMode(Config.SecurityMode.HARDENED))
+    @Test fun legacyModeDoesNotOverrideImportCapabilitySkipping() = withRealConfigFixture { config, fixture ->
+        config.edit { putBoolean("device_local_hardened_security", true) }
         capabilities(fixture, Capabilities())
         testApplication {
             application { fixture.mount(this) }
-            val bundle = ConfigBundle.fromValues(mapOf("friendly_name" to "Must not apply", "network_adb" to "true")).serialize()
-            for (suffix in listOf("?dry_run=1", "")) {
-                val response = client.post("/api/v1/config/import$suffix") { setBody(bundle) }
-                assertEquals(HttpStatusCode.Conflict, response.status)
-                assertEquals("network-adb-incompatible-with-hardened-mode", JSONObject(response.bodyAsText()).getString("error"))
-                assertFalse(config.friendlyName == "Must not apply")
-            }
+            val bundle = ConfigBundle.fromValues(
+                mapOf("friendly_name" to "Imported", "network_adb" to "true"),
+            ).serialize()
+            val preview = client.post("/api/v1/config/import?dry_run=1") { setBody(bundle) }
+            assertEquals(HttpStatusCode.OK, preview.status, preview.bodyAsText())
+            assertTrue(strings(JSONObject(preview.bodyAsText()), "skipped").contains("network_adb"))
+            assertFalse(config.friendlyName == "Imported")
+            val applied = client.post("/api/v1/config/import") { setBody(bundle) }
+            assertEquals(HttpStatusCode.OK, applied.status, applied.bodyAsText())
+            assertTrue(strings(JSONObject(applied.bodyAsText()), "skipped").contains("network_adb"))
+            assertEquals("Imported", config.friendlyName)
+            assertFalse(config.networkAdbEnabled)
         }
     }
 

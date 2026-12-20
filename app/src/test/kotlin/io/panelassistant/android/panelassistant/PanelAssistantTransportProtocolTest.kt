@@ -11,6 +11,21 @@ import org.junit.Test
 
 class PanelAssistantTransportProtocolTest {
 
+    @Test fun `hello offers no more capabilities than a released integration accepts`() {
+        // Panel Assistant 1.0.x refuses a hello whose capability list is longer than 16, which would
+        // leave the panel with no session at all; extend an existing capability instead.
+        assertTrue(PanelAssistantTransportProtocol.CAPABILITIES.size <= 16)
+    }
+
+    @Test fun `the trusted-certificate feature rides the hello's one features list, outside the capability list`() {
+        fun features(hello: String) = JSONObject(hello).optJSONArray("features")?.let { (0 until it.length()).map(it::getString) }
+        val managed = PanelAssistantTransportProtocol.hello(1L, IDENTITY, PanelAssistantTransportProtocol.CAPABILITIES)
+        assertTrue("ha_trusted_certificates_v1" in features(managed).orEmpty())
+        assertFalse(JSONObject(managed).getJSONArray("capabilities").toString().contains("ha_trusted_certificates"))
+        // Released Panel Assistant bounds a code list at 16, as it does capabilities.
+        assertTrue(PanelAssistantTransportProtocol.FEATURES.size <= 16)
+    }
+
     @Test fun `entity count estimate is optional and malformed advisory data never rejects hello`() {
         fun session(value: Any?) = (PanelAssistantTransportProtocol.helloOutcome(
             accepted().apply { if (value != null) getJSONObject("result").put("expected_entity_count", value) }, 1L,
@@ -60,6 +75,9 @@ class PanelAssistantTransportProtocolTest {
 
     @Test fun `hello requires schema 3 so old integrations cannot bind an installation identity`() {
         val bare = JSONObject(PanelAssistantTransportProtocol.hello(1L, IDENTITY))
+        assertFalse(bare.has("managed_profiles"))
+        assertFalse(bare.has("voice_central"))
+        assertFalse(bare.has("rest_api_fallback"))
         assertEquals(0, bare.getJSONArray("capabilities").length())
         assertEquals(0, bare.getJSONArray("channels").length())
         val hello = JSONObject(
@@ -68,10 +86,14 @@ class PanelAssistantTransportProtocolTest {
                 listOfNotNull(PanelAssistantChannelCatalog.describe("relay3")),
             ),
         )
+        assertEquals(1, hello.getJSONObject("managed_profiles").getInt("version"))
+        // Central voice is a field beside management, never a seventeenth capability a released integration refuses.
+        assertEquals(1, hello.getInt("voice_central"))
+        assertEquals(1, hello.getInt("rest_api_fallback"))
         assertEquals(5, hello.getJSONObject("protocol").getInt("min"))
         assertEquals(5, hello.getJSONObject("protocol").getInt("max"))
         assertTrue(Regex("^[0-9a-f]{64}$").matches(hello.getString("contract_digest")))
-        assertEquals(listOf("state", "commands", "approval", "voice", "media", "voice_stream_session", "management", "local_adb", "local_adb_commands_v1", "ui_subscribe", "ui_bundle", "rest_retired", "unknown_state", "logs"), hello.getJSONArray("capabilities").let { (0 until it.length()).map(it::getString) })
+        assertEquals(listOf("state", "commands", "approval", "voice", "media", "voice_stream_session", "management", "local_adb", "local_adb_commands_v1", "ui_subscribe", "ui_bundle", "rest_api_optional", "unknown_state", "logs", "notifications_v2", "notification_rich_v1"), hello.getJSONArray("capabilities").let { (0 until it.length()).map(it::getString) })
         val relay = hello.getJSONArray("channels").getJSONObject(0)
         assertEquals(listOf("relay3", "switch", "relay", "relay3", "relay", "3"), listOf("channel", "platform", "translation_key", "unique_suffix", "family", "index").map { relay.get(it).toString() })
     }
@@ -88,7 +110,7 @@ class PanelAssistantTransportProtocolTest {
         // Pinned as a literal: a digest derived from JSON serialisation could differ between the
         // device's org.json and the JVM's, and the integration records whatever the panel sends.
         assertEquals(
-            "298888f1208831122132cbcd9d27edb0bb08f1cd019340f43be7cd8fba118922",
+            "792876d3e8b6d20d57ec5e50a19a0c344e4407fb5134699c444cb6577dbc29bb",
             PanelAssistantTransportProtocol.CONTRACT_DIGEST,
         )
     }
@@ -207,6 +229,14 @@ class PanelAssistantTransportProtocolTest {
         }
     }
 
+    @Test fun `hello carries Panel Assistant's Home Assistant facts as an optional section`() {
+        assertNull("an older Panel Assistant states none", session(accepted()).haFacts)
+        val ha = JSONObject().put("device_id", "dev1")
+        assertEquals("dev1", session(accepted().apply { getJSONObject("result").put("ha", ha) }).haFacts?.getString("device_id"))
+        // Malformed is absent, never a reason to refuse the session.
+        assertNull(session(accepted().apply { getJSONObject("result").put("ha", "not an object") }).haFacts)
+    }
+
     @Test fun `a Panel Assistant that speaks only protocol 4 or older gets no session`() {
         // Panel Assistant 0.9.0 and older still serve the broker-era protocol; protocol 5 keeps them away.
         for (old in 1..4) {
@@ -232,6 +262,7 @@ class PanelAssistantTransportProtocolTest {
         val id = "A".repeat(43)
         val offering = JSONObject(PanelAssistantTransportProtocol.hello(1L, IDENTITY, listOf("voice_stream_session"), voiceStreamClientId = id))
         assertEquals(id, offering.getJSONObject("voice_stream_session").getString("client_id"))
+        assertEquals(true, offering.getJSONObject("voice_stream_session").get("speaker_ready"))
         assertFalse(offering.has("voice_stream"))
         assertFalse(JSONObject(PanelAssistantTransportProtocol.hello(1L, IDENTITY, listOf("voice"), voiceStreamClientId = id)).has("voice_stream_session"))
         assertFalse(JSONObject(PanelAssistantTransportProtocol.hello(1L, IDENTITY, listOf("voice_stream_session"))).has("voice_stream_session"))
@@ -400,6 +431,38 @@ class PanelAssistantTransportProtocolTest {
             } catch (expected: PanelAssistantProtocolException) {
             }
         }
+    }
+
+    @Test fun `hello states central renderer support exactly with management`() {
+        assertFalse(JSONObject(PanelAssistantTransportProtocol.hello(1L, IDENTITY)).has("renderer_central"))
+        val managed = JSONObject(PanelAssistantTransportProtocol.hello(1L, IDENTITY, PanelAssistantTransportProtocol.CAPABILITIES))
+        assertTrue(PanelAssistantTransportProtocol.CAPABILITY_MANAGEMENT in PanelAssistantTransportProtocol.CAPABILITIES)
+        assertEquals(1, managed.get("renderer_central"))
+    }
+
+    @Test fun `hello states the roster and trusted-certificate features`() {
+        val features = JSONObject(PanelAssistantTransportProtocol.hello(1L, IDENTITY)).getJSONArray("features")
+        assertEquals(
+            listOf("ha_facts_panels_v1", "ha_trusted_certificates_v1"),
+            (0 until features.length()).map(features::getString),
+        )
+    }
+
+    @Test fun `managed profiles grant is read only at version 1`() {
+        fun grant(value: Any?) = session(accepted().apply { getJSONObject("result").putOpt("managed_profiles", value) }).managedProfiles
+        assertTrue(grant(JSONObject().put("version", 1)))
+        assertFalse(grant(null))
+        assertFalse(grant(JSONObject().put("version", 2)))
+        assertFalse(grant(JSONObject().put("version", "1")))
+        val page = { s: PanelAssistantSession? -> io.panelassistant.android.http.profilesManagementGuidanceKey(s) }
+        assertEquals("profiles.management.central", page(null))
+        assertEquals("profiles.management.central", page(session(accepted().apply {
+            getJSONObject("result").put("managed_profiles", JSONObject().put("version", 1))
+                .put("integration", JSONObject().put("version", "1.1.0-preview1"))
+        })))
+        assertEquals("profiles.management.update_integration", page(session(accepted().apply {
+            getJSONObject("result").put("integration", JSONObject().put("version", "1.2.0"))
+        })))
     }
 
     private fun accepted(id: Int = 1): JSONObject = JSONObject()

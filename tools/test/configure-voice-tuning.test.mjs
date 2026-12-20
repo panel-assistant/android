@@ -1,4 +1,4 @@
-// The Voice card's microphone tuning, in both engines: the owner's diagnostics (level, wake-word test, the last
+// The Voice card's microphone tuning, in both engines, in the Advanced view that shows the diagnostics: the owner's diagnostics (level, wake-word test, the last
 // command and what Assist made of it) and the wizard that measures the room, suggests the gain and sensitivity,
 // saves them through the ordinary settings, and puts back what it changed when cancelled.
 import assert from 'node:assert/strict';
@@ -15,12 +15,12 @@ const chrome = process.env.CHROME || '/usr/bin/chromium';
 const SCRIPTS = ['/configure-state.js', '/configure-view.js', '/configure-help.js', '/configure-controls.js', '/configure-brightness.js', '/configure-auto-sleep.js', '/configure-cards.js', '/configure-render.js', '/configure-voice-tuning.js', '/configure.js'];
 
 const page = `<!doctype html><html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="/info.css">${i18nBridge()}</head><body>
-  <span id="hardened-approval-description"></span><span id="hardened-approval-conditional-description"></span>
   <button id="tab-basic"></button><button id="tab-adv"></button>
   <div id="cfg-status" class="muted"></div><div id="cfg-groups" class="cards"></div>
   <div id="cfg-msg" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
   <div id="cfg-help" class="cfg-help" popover="manual"><div class="cfg-help-head"><b id="cfg-help-title"></b><button id="cfg-help-close" type="button">x</button></div><div id="cfg-help-body" class="cfg-help-body"></div><div class="cfg-help-foot"><a id="cfg-help-more"></a></div></div>
   <script>window.CardColumnAlignment={attach:()=>()=>{}};</script>
+  <script>try{localStorage.getItem('ha-paneld.configure.view.v1')||localStorage.setItem('ha-paneld.configure.view.v1','{"advanced":true}')}catch(e){}</script>
   ${SCRIPTS.map((s) => `<script src="${s}"></script>`).join('')}
 </body></html>`;
 

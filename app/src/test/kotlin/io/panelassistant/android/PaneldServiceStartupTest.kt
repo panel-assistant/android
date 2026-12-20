@@ -24,17 +24,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.fail
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PaneldServiceStartupTest {
-    @Test fun areaOnlyImportRefreshesAutoSleep() {
-        assertEquals(
-            ConfigOwnerRefreshPlan(false, true, false, false, false, false, false, false, false),
-            configOwnerRefreshPlan(setOf("ha_area")),
-        )
-    }
-
     @Test fun inlineLateNavbarFailureDoesNotSpendRetryBudgetTwice() {
         val service = PaneldService()
         val attempts = AtomicInteger()
@@ -93,7 +87,9 @@ class PaneldServiceStartupTest {
         val attempts = AtomicInteger()
         val actuations = LinkedBlockingQueue<CompletableFuture<NavbarModeApplyOutcome>>()
         val retried = CountDownLatch(1)
-        val dispatcher = CommandQueue(threadName = "navbar-late-retry-test")
+        // The dispatcher's result wait is shortened from its one-second default; the actuations stay pending
+        // until the test completes them, so each apply still returns PENDING and is deferred.
+        val dispatcher = CommandQueue(threadName = "navbar-late-retry-test", resultWaitMs = 100)
         val schedule = PaneldService::class.java.getDeclaredMethod("scheduleLiveSettingRetries", Set::class.java)
             .apply { isAccessible = true }
         fun scheduleRetry() { schedule.invoke(service, setOf("navbar_mode")) }
@@ -137,8 +133,9 @@ class PaneldServiceStartupTest {
             scheduleRetry()
             repeat(2) { index ->
                 val actuation = requireNotNull(actuations.poll(5, TimeUnit.SECONDS))
-                // Longer than both the real dispatcher wait and both one-second retry delays.
-                Thread.sleep(2_250)
+                // Longer than the 100 ms dispatcher wait plus the one-second retry delay armed after it, so
+                // every timer has expired and the retry that follows must come from the late failure itself.
+                Thread.sleep(1_500)
                 assertEquals(index + 1, attempts.get())
                 assertEquals(emptySet<String>(), authority.retryablePendingKeys())
                 actuation.complete(NavbarModeApplyOutcome("Swipe reveal", NavbarModeApplyStatus.FAILED))
@@ -165,23 +162,45 @@ class PaneldServiceStartupTest {
         }
     }
 
+    @Test fun panelNotificationsArrivingFromAllPanelsReopenNothing() {
+        // The All panels value lands as a preference write; delivery reads it at each arrival, so neither the
+        // service listener nor the refresh plan may reopen the Panel Assistant session or restart voice.
+        serviceConfigurationListener(reconfigure = { keys -> fail("reconfigure $keys") }) { fail("voice restarted") }
+            .onSharedPreferenceChanged(null, "notifications_enabled")
+        assertFalse(configOwnerRefreshPlan(setOf("notifications_enabled")).panelAssistantTransport)
+        assertEquals(
+            ConfigOwnerRefreshPlan(false, false, false, false, false, false, false, false, false),
+            configOwnerRefreshPlan(setOf("notifications_enabled")),
+        )
+    }
+
     @Test fun configOwnerRefreshesAreExplicitlyKeyed() {
         assertEquals(
-            ConfigOwnerRefreshPlan(true, true, false, false, true, true, false, true, false),
+            ConfigOwnerRefreshPlan(true, true, false, true, true, false, true, false, false),
             configOwnerRefreshPlan(setOf("ha_url")),
         )
         assertEquals(
-            ConfigOwnerRefreshPlan(false, false, true, true, false, false, false, false, false),
-            configOwnerRefreshPlan(setOf("log_ship_host", "keep_awake")),
+            ConfigOwnerRefreshPlan(false, false, true, false, false, false, false, false, false),
+            configOwnerRefreshPlan(setOf("keep_awake")),
         )
         assertTrue(configOwnerRefreshPlan(setOf("panel_id")).autoSleep)
+        // An Area-only import or restore: Auto sleep and Room lights follow the new room.
+        assertEquals(
+            ConfigOwnerRefreshPlan(false, true, false, false, false, false, false, false, false),
+            configOwnerRefreshPlan(setOf("ha_area")),
+        )
         assertTrue(configOwnerRefreshPlan(setOf("presence_mode")).autoSleep)
         assertTrue(configOwnerRefreshPlan(setOf("auto_sleep_touch_delay_seconds")).autoSleep)
-        assertTrue(configOwnerRefreshPlan(setOf("log_ship_system_enabled")).logShipping)
+        assertTrue(configOwnerRefreshPlan(setOf("room_lights_presence")).autoSleep)
+        assertTrue(configOwnerRefreshPlan(setOf("presence_light_sources_v1")).autoSleep)
         assertTrue(configOwnerRefreshPlan(setOf("dashboard_package")).rendererTarget)
         assertEquals(
-            ConfigOwnerRefreshPlan(false, false, false, false, false, false, false, false, true),
+            ConfigOwnerRefreshPlan(false, false, false, false, false, false, false, true, false),
             configOwnerRefreshPlan(setOf("friendly_name")),
+        )
+        assertEquals(
+            ConfigOwnerRefreshPlan(false, false, false, false, false, false, false, false, true),
+            configOwnerRefreshPlan(setOf("microphone_mute")),
         )
     }
 

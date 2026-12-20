@@ -66,7 +66,6 @@ internal fun factLabel(key: String, strings: AppStrings): String {
         "HTTP port" -> "http_port"
         "Local IP" -> "local_ip"
         "Local IPv6" -> "local_ipv6"
-        "Security mode" -> "security_mode"
         "mDNS" -> "mdns"
         "Platform" -> "platform"
         "SoC" -> "soc"
@@ -80,7 +79,6 @@ internal fun factLabel(key: String, strings: AppStrings): String {
         "CPU profile" -> "cpu_profile"
         "Network ADB" -> "network_adb"
         "USB debugging" -> "usb_debugging"
-        "Log shipping" -> "log_shipping"
         "Audio playback" -> "audio_playback"
         "App database" -> "app_database"
         "Wi-Fi stability" -> "wifi_stability"
@@ -154,6 +152,5 @@ private val FACT_CFG = mapOf(
     "Zigbee" to "cfg-zigbee_router",
     "CPU profile" to "cfg-cpu_governor",
     "Network ADB" to "cfg-network_adb",
-    "Log shipping" to "cfg-log_ship_enabled",
 )
 private const val RELEASES_URL = "https://github.com/panel-assistant/android/releases"

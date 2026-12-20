@@ -1,19 +1,24 @@
 package io.panelassistant.android.http
 
 import io.panelassistant.android.canonicalHaOrigin
+import io.panelassistant.android.BuildConfig
 import io.panelassistant.android.Config
 import io.panelassistant.android.DashboardEntityBackupState
+import io.panelassistant.android.HA_SIGN_IN_KEYS
+import io.panelassistant.android.HaConnectionRoutes
+import io.panelassistant.android.LOCAL_ENTITY_FILTER_WRITE_KEYS
+import io.panelassistant.android.dashboardEntityServerManaged
 import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.ConfigBundle
-import io.panelassistant.android.config.withoutRevisionHaConnection
 import io.panelassistant.android.config.Migrations
 import io.panelassistant.android.config.Scope
 import io.panelassistant.android.config.SettingValue
 import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.config.Validation
+import io.panelassistant.android.config.withoutRevisionHaConnection
+import io.panelassistant.android.haAuthSnapshot
 import io.panelassistant.android.haUrl
-import io.panelassistant.android.security.SensitiveOperation
-import io.panelassistant.android.util.LogShipEndpoint
+import io.panelassistant.android.stableOwner
 import io.panelassistant.android.util.Json
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
@@ -32,32 +37,32 @@ internal class ConfigBundleRoutes(
     private val revisions: RevisionStore,
     private val values: ConfigValueProjection,
     private val transaction: AcceptedConfigTransaction,
-    private val authorizeSensitive: suspend (OpCall, SensitiveOperation, String, String) -> Boolean,
-    private val rejectHardenedNetworkAdb: suspend (OpCall, String?) -> Boolean,
     private val planEntityBackup: (org.json.JSONObject) -> DashboardEntityBackupState,
     private val capabilities: () -> Capabilities,
 ) {
-    /** Export a versioned config bundle. Secrets are excluded unless `?include_secrets=1`. */
+    /** Export a versioned config bundle. `?include_secrets=1` can include portable credentials. */
     suspend fun handleConfigExport(call: OpCall) {
         val includeSecrets = call.request.queryParameters["include_secrets"] == "1"
-        if (includeSecrets && !authorizeSensitive(
-                call,
-                SensitiveOperation.CONFIG_SECRET_EXPORT,
-                exactHttpApprovalPayload(call, sha256Hex(ByteArray(0))),
-                "Export settings including stored credentials",
-            )
-        ) return
+        if (includeSecrets && config.restApiAuthorization().off && !call.origin.canChangeHaBinding) {
+            call.respondText(RestApiGate.OFF_BODY, ContentType.Application.Json, HttpStatusCode.Forbidden)
+            return
+        }
         val live = values.liveValues()
-        val values = projectConfigSnapshot(
-            specs = SettingsRegistry.settable().filter { includeSecrets || !it.secret },
-            zigbeeRouterConfigured = config.zigbeeRouterConfigured,
-            effectiveValue = { values.effectiveValue(it, live) },
-        )
-        values.putAll(persistedExposureValues(config))
-        val bundle = ConfigBundle.fromValues(
-            values, exportedAt = System.currentTimeMillis().toString(), exportedBy = config.panelId,
-        )
-        call.response.headers.append("Content-Disposition", "attachment; filename=\"${config.panelId}-config.json\"")
+        val bundle = config.synchronizedTransaction {
+            // Read the login policy and its values in the same generation as cutover.
+            val managed = HaConnectionRoutes.isManaged(config, config.haAuthSnapshot().stableOwner())
+            val settings = projectConfigSnapshot(
+                specs = SettingsRegistry.settable().filter { includeSecrets || !it.secret },
+                zigbeeRouterConfigured = config.zigbeeRouterConfigured,
+                excludedKeys = if (managed) HA_SIGN_IN_KEYS else emptySet(),
+                effectiveValue = { values.effectiveValue(it, live) },
+            )
+            settings.putAll(persistedExposureValues(config))
+            ConfigBundle.fromValues(
+                settings, exportedAt = System.currentTimeMillis().toString(), exportedBy = config.panelId,
+            )
+        }
+        call.response.headers.append("Content-Disposition", "attachment; filename=\"${bundle.exportedBy}-config.json\"")
         call.respondText(bundle.serialize(), ContentType.Application.Json)
     }
 
@@ -121,6 +126,8 @@ internal class ConfigBundleRoutes(
             }
             if (spec == null) { warn.add("unknown key skipped: $key"); continue }
             if (spec.readOnly || spec.transient) { skipped.add(key); continue }
+            // The owner's REST API switch stays as it is: an import never turns it on (or off).
+            if (key in SettingsRegistry.ownerOnlyKeys) { skipped.add(key); continue }
             if (fleet && (spec.scope != Scope.PORTABLE || spec.secret)) { skipped.add(key); continue }
             // Same rule the upgrade and the restore apply: a value an older release was allowed to store
             // is read in the form the current validator understands, so an import of an older export
@@ -141,61 +148,61 @@ internal class ConfigBundleRoutes(
                 is Validation.Bad -> errors.add(v.reason)
             }
         }
+        // Panel Assistant owns a served panel's entity filter, and the commit refuses a local filter write
+        // unless the import also moves the panel off that Home Assistant, which releases the filter.
+        val serverKeepsEntityFilter = config.synchronizedTransaction {
+            config.dashboardEntityServerManaged && !config.haUrlReleasesEntityInstance(accepted["ha_url"])
+        }
+        if (serverKeepsEntityFilter) {
+            skipped += LOCAL_ENTITY_FILTER_WRITE_KEYS.filter { accepted.remove(it) != null }
+        }
         if (preserveUnconfiguredZigbeeOwnership(accepted, config.zigbeeRouterConfigured)) {
             skipped.add("zigbee_router")
             warn.add("legacy zigbee_router=false skipped to preserve untouched vendor gateway ownership")
         }
-        // Canonicalise the sink triple before it is previewed OR applied, so a dry run cannot advertise
-        // a destination the apply would not write. Applying it here is not what makes the stored fields
-        // consistent — Config.stageImportDependencies does that for every applyAccepted path — but doing
-        // it before the branch keeps preview and apply the same operation on the same values.
-        LogShipEndpoint.canonicalUpdate(accepted, config.logShipHost, config.logShipPort, config.logShipProtocol)
-            ?.let { accepted.putAll(it) }
         // Default exports omit secret tokens but can still carry the source OAuth client ID.
         // Keep the target's token provenance together while previewing and applying this import.
-        // A full export can explicitly clear both tokens and their provenance.
-        val accessToken = accepted["ha_token"]
-        val refreshToken = accepted["ha_refresh_token"]
-        if (accessToken.isNullOrEmpty() && refreshToken.isNullOrEmpty()) {
-            val explicitSignOut = accessToken == "" && refreshToken == ""
-            for ((key, clearValue) in mapOf("ha_client_id" to "", "ha_token_expiry" to "0")) {
-                if (explicitSignOut && accepted[key] == clearValue) continue
+        // Backup restoration and its rollback need to keep explicit credential values, including clears.
+        if (accepted["ha_token"].isNullOrEmpty() && accepted["ha_refresh_token"].isNullOrEmpty()) {
+            val explicitSignOut = accepted["ha_token"] == "" && accepted["ha_refresh_token"] == ""
+            for ((key, cleared) in listOf("ha_client_id" to "", "ha_token_expiry" to "0")) {
+                if (explicitSignOut && accepted[key] == cleared) continue
                 if (accepted.remove(key) != null) skipped.add(key)
             }
         }
-        suspend fun rejectImport(reasons: List<String> = errors) {
-            call.respondText(
-                importJson("rejected", emptyList(), skipped, warn, reasons),
-                ContentType.Application.Json,
-                HttpStatusCode.UnprocessableEntity,
-            )
+        // An error, not a warning: `?strict=1` refuses the whole import, an import of nothing else is rejected,
+        // and any other reports `partial`, since it did not write everything it was given.
+        val origin = call.origin
+        val certificateState = config.synchronizedTransaction { HaTrustedCertificatesAdmission.Current.of(config) }
+        HaTrustedCertificatesAdmission.refusal(origin, accepted, certificateState)?.let {
+            accepted.remove(HaTrustedCertificatesAdmission.KEY)
+            skipped += HaTrustedCertificatesAdmission.KEY
+            errors += "${HaTrustedCertificatesAdmission.KEY}: $it"
         }
         val strict = call.request.queryParameters["strict"] == "1"
-        if (errors.isNotEmpty() && (strict || accepted.isEmpty())) {
-            rejectImport()
+        if ((strict && errors.isNotEmpty()) || (accepted.isEmpty() && errors.isNotEmpty())) {
+            call.respondText(importJson("rejected", emptyList(), skipped, warn, errors), ContentType.Application.Json, HttpStatusCode.UnprocessableEntity)
             return
         }
         SettingsRegistry.automaticBrightnessBoundsError(
             accepted, config.autoBrightnessMinimumPercent, config.autoBrightnessMaximumPercent,
         )?.let { reason ->
-            rejectImport(errors + reason)
+            call.respondText(importJson("rejected", emptyList(), skipped, warn, errors + reason), ContentType.Application.Json, HttpStatusCode.UnprocessableEntity)
             return
         }
-        // Security policy sees requested intent even if this hardware cannot apply the value.
-        if (rejectHardenedNetworkAdb(call, accepted["network_adb"])) return
         val unavailable = unavailableRestoreSettings(accepted, capabilities())
         unavailable.forEach { accepted.remove(it) }
         skipped += unavailable
         warn += unavailable.map { "$it: unavailable on this panel" }
         if (accepted.isEmpty() && errors.isNotEmpty()) {
-            rejectImport()
+            call.respondText(importJson("rejected", emptyList(), skipped, warn, errors), ContentType.Application.Json, HttpStatusCode.UnprocessableEntity)
             return
         }
         if (dryRun) {
             val current = values.currentValues()
             call.respondText(
                 configDryRunJson(
-                    configPreviewDiff(current, accepted),
+                    configPreviewDiff(current, HaTrustedCertificatesAdmission.withOriginChange(accepted, certificateState)),
                     skipped,
                     warn + errors.map { "would skip (invalid): $it" },
                     configConcurrencyHash(current),
@@ -208,16 +215,13 @@ internal class ConfigBundleRoutes(
             call.respondText(importJson("no-op", emptyList(), skipped, warn, errors), ContentType.Application.Json)
             return
         }
-        val importDigest = sha256Hex(bodyBytes)
-        if (!authorizeSensitive(
-                call,
-                SensitiveOperation.CONFIG_IMPORT,
-                exactHttpApprovalPayload(call, importDigest),
-                "Import ${accepted.size} panel setting${if (accepted.size == 1) "" else "s"}",
-            )
-        ) return
+        var executionRefused = false
         val applyResult = try {
-            transaction.applyAccepted(accepted, expectedConfig.ifEmpty { null })
+            transaction.applyAccepted(
+                accepted, expectedConfig.ifEmpty { null },
+                importCertificateOrigin = origin,
+                admit = { call.origin.admitsExecution().also { executionRefused = !it } },
+            )
         } catch (refused: ConfigLiveApplyRefused) {
             // External effects do not share the preference transaction. Report the durable ordinary
             // phase and prior acknowledged live values; do not claim they were rolled back.
@@ -231,11 +235,24 @@ internal class ConfigBundleRoutes(
             )
             return
         }
+        if (executionRefused) {
+            call.respondText(RestApiGate.OFF_BODY, ContentType.Application.Json, HttpStatusCode.Forbidden)
+            return
+        }
         when (applyResult) {
             ApplyAcceptedResult.Stale -> {
                 val actual = configConcurrencyHash(values.currentValues())
                 call.respondText(
                     """{"status":"stale-preview","expected_cfg":${jsonStr(expectedConfig)},"actual_cfg":${jsonStr(actual)}}""",
+                    ContentType.Application.Json,
+                    HttpStatusCode.Conflict,
+                )
+                return
+            }
+            is ApplyAcceptedResult.HaCertificateRefused -> {
+                val key = HaTrustedCertificatesAdmission.KEY
+                call.respondText(
+                    importJson("rejected", emptyList(), skipped + key, warn, errors + "$key: ${applyResult.message}"),
                     ContentType.Application.Json,
                     HttpStatusCode.Conflict,
                 )
@@ -276,32 +293,28 @@ internal class ConfigBundleRoutes(
             call.respondText("""{"status":"not-found"}""", ContentType.Application.Json, HttpStatusCode.NotFound)
             return
         }
-        val entityState = revisionEntityState(bundle.values)
+        val savedEntityState = revisionEntityState(bundle.values)
+        // Settings rollback keeps today's HA credentials. An older snapshot cannot establish
+        // authority for them, so the current server continues to own the filter.
+        val keepServerFilter = BuildConfig.ENTITY_FILTER_CENTRAL_ONLY && savedEntityState != null
+        val entityState = savedEntityState.takeUnless { keepServerFilter }
         val ordinaryValues = bundle.values.filterKeys { !it.startsWith("$ENTITY_REVISION_PREFIX.") }
         val (migrated, _) = Migrations.migrate(bundle.schema, ordinaryValues)
         val accepted = LinkedHashMap<String, String>()
         for ((key, raw) in migrated.withoutRevisionHaConnection()) {
+            if (keepServerFilter && key in LOCAL_ENTITY_FILTER_WRITE_KEYS) continue
             if (SettingsRegistry.isPersistedExposure(key)) {
                 SettingValue.parseBool(raw)?.let { accepted[key] = it.toString() }
                 continue
             }
             val spec = SettingsRegistry.spec(key) ?: continue
-            if (spec.readOnly || spec.transient) continue
+            if (spec.readOnly || spec.transient || key in SettingsRegistry.ownerOnlyKeys) continue
             (SettingValue.validate(spec, raw) as? Validation.Ok)?.let { accepted[key] = it.normalized }
         }
         preserveUnconfiguredZigbeeOwnership(accepted, config.zigbeeRouterConfigured)
-        if (rejectHardenedNetworkAdb(call, accepted["network_adb"])) return
         val skipped = unavailableRestoreSettings(accepted, capabilities())
         skipped.forEach { accepted.remove(it) }
         val warnings = skipped.map { "$it: unavailable on this panel" }
-        val revisionDigest = sha256Hex(bundle.serialize().toByteArray(Charsets.UTF_8))
-        if (!authorizeSensitive(
-                call,
-                SensitiveOperation.CONFIG_IMPORT,
-                exactHttpApprovalPayload(call, revisionDigest),
-                "Restore stored configuration revision $id",
-            )
-        ) return
         if (entityState == null && (
                 accepted["dashboard_entity_overrides"].orEmpty().isNotBlank() ||
                     accepted["dashboard_entity_learning_applied"] == "true"
@@ -314,8 +327,12 @@ internal class ConfigBundleRoutes(
             )
             return
         }
+        var executionRefused = false
         val applied = try {
-            transaction.applyAccepted(accepted, entityState = entityState)
+            transaction.applyAccepted(
+                accepted, entityState = entityState,
+                admit = { call.origin.admitsExecution().also { executionRefused = !it } },
+            )
         } catch (refused: ConfigLiveApplyRefused) {
             call.respondText(
                 importJson(if (refused.appliedKeys.isEmpty() && refused.pendingKeys.isEmpty()) "error" else "partial",
@@ -323,6 +340,10 @@ internal class ConfigBundleRoutes(
                 ContentType.Application.Json,
                 if (refused.appliedKeys.isEmpty() && refused.pendingKeys.isEmpty()) HttpStatusCode.InternalServerError else HttpStatusCode.OK,
             )
+            return
+        }
+        if (executionRefused) {
+            call.respondText(RestApiGate.OFF_BODY, ContentType.Application.Json, HttpStatusCode.Forbidden)
             return
         }
         if (applied !is ApplyAcceptedResult.Applied) {

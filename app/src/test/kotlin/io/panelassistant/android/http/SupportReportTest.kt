@@ -5,7 +5,6 @@ import io.panelassistant.android.CommandOrigin
 import io.panelassistant.android.ManageOperations
 import io.panelassistant.android.ManageReply
 import io.panelassistant.android.ManageTable
-import io.panelassistant.android.security.LocalApprovalBroker
 import io.ktor.client.request.post
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
@@ -134,7 +133,7 @@ class SupportReportTest {
         val relay = CommandOrigin.user("0123456789abcdef0123456789abcdef").withConnection("relay-1")
         fun manage(): ManageReply {
             val answers = LinkedBlockingQueue<ManageReply>()
-            ManageOperations(table, { LocalApprovalBroker.instance }).manage("s-1", "support_report", JSONObject(), relay) { answers.put(it) }
+            ManageOperations(table).manage("s-1", "support_report", JSONObject(), relay) { answers.put(it) }
             return requireNotNull(answers.poll(30, TimeUnit.SECONDS)) { "support_report answered" }
         }
 

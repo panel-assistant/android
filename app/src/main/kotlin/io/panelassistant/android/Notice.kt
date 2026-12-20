@@ -16,6 +16,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -111,9 +112,10 @@ internal class Notice(
      * 86% the dashboard's own text showed through the voice card on hardware.
      */
     surfaceAlpha: Int = if (form == NoticeForm.OVERLAY) NOTICE_OVERLAY_ALPHA else 0xFF,
+    /** The display's [noticeScale] unless a screen read from across a room needs its own (Identify). */
+    val scale: Float = noticeScale(context.resources.displayMetrics),
 ) {
     private val metrics = context.resources.displayMetrics
-    val scale: Float = noticeScale(metrics)
     private val textScale = noticeTextScale(scale, context.resources.configuration.fontScale)
     val colours: NoticeColours = noticeColours(backdropDark)
 
@@ -152,15 +154,18 @@ internal class Notice(
     private val body = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private var brandLayout: LinearLayout? = null
 
+    private val edgeWidth = maxOf(3, px(BORDER))
+    private val face = GradientDrawable().apply {
+        cornerRadius = CORNER * scale
+        setColor(noticeWithAlpha(colours.surface, surfaceAlpha))
+        setStroke(edgeWidth, noticeEdge(backdropDark))
+    }
+
     /** The card. The caller places it: an overlay in the dashboard's frame, a full-screen host centred. */
     val view: LinearLayout = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(px(PAD_H), px(PAD_V), px(PAD_H), px(PAD_V + 2f))
-        background = GradientDrawable().apply {
-            cornerRadius = CORNER * scale
-            setColor(noticeWithAlpha(colours.surface, surfaceAlpha))
-            setStroke(maxOf(3, px(BORDER)), noticeEdge(backdropDark))
-        }
+        background = face
         if (brand) addView(brandRow(backdropDark))
         else addView(pill, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         addView(body, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -217,6 +222,19 @@ internal class Notice(
         else if (backdropDark) PanelTokens.Chip.LIGHT.warningBorder else PanelTokens.Chip.DARK.warningBorder
         (pillDot.background as GradientDrawable).setColor(dot)
         pill.visibility = if (word.isBlank()) View.GONE else View.VISIBLE
+    }
+
+    /**
+     * Breathe the card's edge, as a step under way breathes its segment, for a card that asks to be found
+     * (Identify). The caller cancels it when the card goes.
+     */
+    fun breatheEdge(): ValueAnimator = ValueAnimator.ofInt(NoticeTrack.PULSE_LOW, NoticeTrack.PULSE_HIGH).apply {
+        duration = NoticeTrack.PULSE_MS
+        repeatMode = ValueAnimator.REVERSE
+        repeatCount = ValueAnimator.INFINITE
+        val edge = noticeEdge(backdropDark)
+        addUpdateListener { face.setStroke(edgeWidth, noticeWithAlpha(edge, it.animatedValue as Int)) }
+        start()
     }
 
     /** Append the panel's running state to the version under the name. */
@@ -543,7 +561,7 @@ internal class NoticeTrack(
     private fun fill(index: Int) =
         (segments[index].progressDrawable as LayerDrawable).findDrawableByLayerId(android.R.id.progress)
 
-    private companion object {
+    internal companion object {
         const val PULSE_LOW = 0x26
         const val PULSE_HIGH = 0xB3
         const val PULSE_MS = 900L
@@ -641,6 +659,49 @@ internal class CompactNotice(
         visibility = View.GONE
     }
 
+    init {
+        view.setTag(R.id.compact_notice, this)
+        view.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            clearActions(view.rootView?.getTag(R.id.notification_action_top) as? IntRange)
+        }
+    }
+
+    private var restingBottomMargin: Int? = null
+    // The platform geometry read is kept together; plain-JVM owner tests replace only this framework leaf.
+    private val bottomBounds: () -> Pair<Int, Int>? = {
+        (view.parent as? View)?.let { parent ->
+            val position = IntArray(2)
+            parent.getLocationOnScreen(position)
+            position[1] + parent.height to view.height
+        }
+    }
+
+    private fun clearActions(band: IntRange?) {
+        val params = view.layoutParams as? FrameLayout.LayoutParams ?: return
+        if (params.gravity and Gravity.VERTICAL_GRAVITY_MASK != Gravity.BOTTOM) return
+        val (parentBottom, height) = bottomBounds() ?: return
+        val margin = restingBottomMargin ?: params.bottomMargin.also { restingBottomMargin = it }
+        val restingBottom = parentBottom - margin
+        val overlaps = band != null && restingBottom > band.first && restingBottom - height < band.last
+        val bottom = if (overlaps) maxOf(margin, parentBottom - band!!.first + margin) else margin
+        if (params.bottomMargin != bottom) {
+            params.bottomMargin = bottom
+            view.layoutParams = params
+        }
+    }
+
+    companion object {
+        /** Keep native notices above a held card's buttons, retaining each notice's own corner and gap. */
+        fun clearBottomActions(decor: View, band: IntRange?) {
+            decor.setTag(R.id.notification_action_top, band)
+            fun place(view: View) {
+                (view.getTag(R.id.compact_notice) as? CompactNotice)?.clearActions(band)
+                if (view is ViewGroup) for (index in 0 until view.childCount) place(view.getChildAt(index))
+            }
+            place(decor)
+        }
+    }
+
     /** Show [title] and [detail] (blank hides the detail). */
     fun show(title: CharSequence, detail: CharSequence = "") {
         this.title.text = title
@@ -654,6 +715,7 @@ internal class CompactNotice(
         mark.requestLayout()
         view.contentDescription = if (detail.isBlank()) title else "$title. $detail"
         view.visibility = View.VISIBLE
+        clearActions(view.rootView?.getTag(R.id.notification_action_top) as? IntRange)
     }
 
     fun hide() {

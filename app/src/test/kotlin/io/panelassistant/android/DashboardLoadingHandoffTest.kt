@@ -23,7 +23,7 @@ class DashboardLoadingHandoffTest {
     private var covered = true
     private val loaded = mutableListOf<Pair<Long, ExternalBusController.Session>>()
     private val scripts = mutableListOf<String>()
-    private val page = object : WebView(ContextWrapper(null)) {
+    private val page = object : SystemDashboardSurface(ContextWrapper(null)) {
         override fun getUrl() = "$origin/lovelace"
         override fun evaluateJavascript(script: String, resultCallback: ValueCallback<String>?) {
             scripts += script
@@ -37,6 +37,7 @@ class DashboardLoadingHandoffTest {
             "routeCurrent" -> routeCurrent
             "currentWeb" -> page
             "getHasSplashscreen" -> covered
+            "nativeAssist" -> false
             "onFrontendRecovery" -> recoveries++
             "onFrontendLoaded" -> loaded.add((args[0] as Long) to (args[1] as ExternalBusController.Session))
             else -> null

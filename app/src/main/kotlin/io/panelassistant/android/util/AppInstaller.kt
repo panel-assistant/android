@@ -12,10 +12,12 @@ import io.panelassistant.android.dashboard.DatabaseCompatibilityBoundary
 import io.panelassistant.android.dashboard.DatabaseCompatibilityDecision
 import io.panelassistant.android.dashboard.DatabaseOwnerState
 import io.panelassistant.android.control.Su
+import io.panelassistant.android.device.WebViewPolicy
 import io.panelassistant.android.persistence.AppState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
@@ -30,7 +32,7 @@ import java.security.MessageDigest
  * Install path is selected once from currently available authorities: `su` first, then the
  * peer-uid-locked helper `INSTALL` verb. An attempted install is never replayed through a second
  * authority because a timed-out package-manager transaction can still have committed. Panel-app
- * candidates require live Panel Assistant policy and cannot downgrade. Other approved packages retain
+ * candidates require current Panel Assistant policy and cannot downgrade. Other approved packages retain
  * their existing downgrade behavior.
  * Network + package installation — always call OFF the main / command thread.
  */
@@ -38,7 +40,7 @@ object AppInstaller {
     data class Pin(val pkg: String, val certSha256: String, val apkSha256: String? = null)
     // Reads the current transport state rather than remembering a policy from a disconnected session.
     @Volatile internal var livePanelUpdatePolicy: (() -> PanelAssistantUpdatePolicy?)? = null
-    internal fun panelUpdatePolicy(): PanelAssistantUpdatePolicy? =
+    private fun panelUpdatePolicy(): PanelAssistantUpdatePolicy? =
         runCatching { livePanelUpdatePolicy?.invoke() }.getOrNull()
     internal const val PROTOCOL_METADATA_NAME = "io.panelassistant.android.PANEL_ASSISTANT_PROTOCOL"
     internal enum class InstallRoute { SU, DAEMON, CONFIRMED, NONE }
@@ -133,6 +135,8 @@ object AppInstaller {
         internal val signerSha256s: Set<String> = setOfNotNull(signerSha256),
         val versionCode: Long = 0L,
         val nativeProtocolRange: IntRange? = null,
+        val minSdk: Int? = null,
+        val abis: Set<String> = emptySet(),
     )
 
     /** Parse an APK's package name, versionName and signer SHA-256 without installing it. Null if the file
@@ -172,6 +176,8 @@ object AppInstaller {
             signerHashes,
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode else info.versionCode.toLong(),
             parseNativeProtocolMetadata(metadata?.get(PROTOCOL_METADATA_NAME)),
+            minSdk = info.applicationInfo?.minSdkVersion,
+            abis = runCatching { AndroidWebViewUpdateIo.readApkAbis(File(apkPath)) }.getOrDefault(emptySet()),
         )
     }
 
@@ -221,24 +227,33 @@ object AppInstaller {
     }
 
     @Suppress("DEPRECATION")
-    private fun currentPanelUpdateRefusal(context: Context, candidate: ApkInfo): String? {
-        panelUpdateRefusal(panelUpdatePolicy(), candidate.nativeProtocolRange, candidate.version,
-            BuildConfig.VERSION_NAME, candidate.versionCode, BuildConfig.VERSION_CODE.toLong())?.let { return it }
-        // pm may have committed while an old process is finishing. Observe the actual package being
-        // replaced as well.
-        val installed = try {
-            context.packageManager.getPackageInfo(candidate.pkg, 0)
+    private fun currentPanelUpdateRefusal(
+        context: Context,
+        candidate: ApkInfo,
+    ): String? = currentPanelUpdateRefusal(candidate) {
+        try {
+            val installed = context.packageManager.getPackageInfo(candidate.pkg, 0)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) installed.longVersionCode
+            else installed.versionCode.toLong()
         } catch (_: PackageManager.NameNotFoundException) {
             null
-        } catch (_: Exception) {
-            return "installed panel-app version could not be proven"
         }
-        val version = installed?.versionName ?: BuildConfig.VERSION_NAME
-        val code = installed?.let {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) it.longVersionCode else it.versionCode.toLong()
-        } ?: BuildConfig.VERSION_CODE.toLong()
-        return panelUpdateRefusal(panelUpdatePolicy(), candidate.nativeProtocolRange, candidate.version,
-            version, candidate.versionCode, code)
+    }
+
+    private fun currentPanelUpdateRefusal(
+        candidate: ApkInfo,
+        installedPanelCode: () -> Long?,
+    ): String? {
+        fun refusal(currentCode: Long) = panelUpdateRefusal(
+            panelUpdatePolicy(), candidate.nativeProtocolRange, candidate.version,
+            BuildConfig.VERSION_NAME, candidate.versionCode, currentCode,
+        )
+        refusal(BuildConfig.VERSION_CODE.toLong())?.let { return it }
+        // pm may have committed while an old process is finishing. Observe the actual package being
+        // replaced as well, then recheck authority in case it changed during that observation.
+        val code = runCatching { installedPanelCode() }
+            .getOrElse { return "installed panel-app version could not be proven" }
+        return refusal(code ?: BuildConfig.VERSION_CODE.toLong())
     }
 
     /**
@@ -272,6 +287,11 @@ object AppInstaller {
         updatePolicy: PanelAssistantUpdatePolicy? = null,
         currentVersion: String = BuildConfig.VERSION_NAME,
         currentCode: Long = BuildConfig.VERSION_CODE.toLong(),
+        webViewPolicy: WebViewPolicy = WebViewPolicy.EMPTY,
+        currentWebViewPackage: () -> String? = { null },
+        observeWebView: () -> WebViewObservation? = { null },
+        observeWebViewPackage: (String) -> WebViewObservation? = { null },
+        checkWebViewSafety: Boolean = true,
         decideCurrentCompatibility: (DatabaseCompatibilityApkContract.Boundary) -> String?,
     ): String? {
         if (info == null) return "unreadable candidate APK"
@@ -283,8 +303,15 @@ object AppInstaller {
             panelUpdateRefusal(updatePolicy, info.nativeProtocolRange, info.version, currentVersion,
                 info.versionCode, currentCode)?.let { return it }
         }
-        if (info.pkg != runningPackage) return null
-        return selfReplacementRefusal(info, decideCurrentCompatibility)
+        if (info.pkg == runningPackage) return selfReplacementRefusal(info, decideCurrentCompatibility)
+        if (checkWebViewSafety) {
+            val decision = WebViewUpdate.evaluateGenericCandidate(
+                GenericWebViewCandidate(info.pkg, info.version, info.versionCode, info.signerSha256s, info.minSdk, info.abis),
+                webViewPolicy, currentWebViewPackage, observeWebView, observeWebViewPackage,
+            )
+            if (decision is GenericWebViewDecision.Refused) return decision.refusal.detail
+        }
+        return null
     }
 
     private fun compatibilityRefusal(
@@ -327,16 +354,20 @@ object AppInstaller {
      * the peer-uid-locked daemon socket; an older daemon falls back to its path-based `INSTALL` verb.
      * Returns a typed [InstallOutcome].
      */
-    suspend fun installLocalApk(
+    internal suspend fun installLocalApk(
         context: Context,
         apk: File,
-    ): InstallOutcome = if (GuardDbProcessAdmission.ordinaryMutationsAllowed()) {
-        installLocalApkAdmitted(context, apk, component = "apk")
-    } else {
-        guardDbInstallBlocked("apk")
-    }
+        webViewPolicy: () -> WebViewPolicy,
+        observeWebView: () -> WebViewObservation? = { AndroidWebViewUpdateIo.observe(context) },
+        observeWebViewPackage: (String) -> WebViewObservation? = { AndroidWebViewUpdateIo.observe(context, pkg = it) },
+        currentWebViewPackage: () -> String? = AndroidWebViewUpdateIo::currentWebViewPackage,
+    ): InstallOutcome = installLocalApkAdmitted(
+        context, apk, component = "apk", reviewedUpload = true,
+        webViewPolicy = webViewPolicy, observeWebView = observeWebView, observeWebViewPackage = observeWebViewPackage,
+        currentWebViewPackage = currentWebViewPackage,
+    )
 
-    /** Provider caller owns the pinned identity and fresh no-downgrade admission at submission. */
+    /** The provider caller owns the pinned stage and fresh no-downgrade admission at submission. */
     internal suspend fun installStrictUpgrade(
         context: Context,
         apk: File,
@@ -345,14 +376,42 @@ object AppInstaller {
         context, apk, component = "webview", strictUpgrade = true, beforeStrictSubmit = beforeSubmit,
     )
 
-    private suspend fun installLocalApkAdmitted(
+    internal fun pmInstallCommand(apkBytes: Long, upgradeOnly: Boolean): String =
+        "pm install -S $apkBytes -r ${if (upgradeOnly) "" else "-d "}2>&1"
+
+    internal suspend fun installLocalApkAdmitted(
         context: Context,
         apk: File,
         component: String,
         beforeInstall: (() -> Boolean)? = null,
         strictUpgrade: Boolean = false,
+        reviewedUpload: Boolean = false,
         beforeStrictSubmit: (() -> InstallOutcome.Failure?)? = null,
+        webViewPolicy: () -> WebViewPolicy = { WebViewPolicy.EMPTY },
+        observeWebView: () -> WebViewObservation? = { AndroidWebViewUpdateIo.observe(context) },
+        observeWebViewPackage: (String) -> WebViewObservation? = { AndroidWebViewUpdateIo.observe(context, pkg = it) },
+        currentWebViewPackage: () -> String? = AndroidWebViewUpdateIo::currentWebViewPackage,
+        hasSu: () -> Boolean = Su::available,
+        hasDaemon: () -> Boolean = HelperClient::available,
+        canConfirm: (otherPackage: Boolean) -> Boolean = { otherPackage ->
+            ConfirmedSelfInstaller.available(context, otherPackage = otherPackage)
+        },
+        runSuInstall: (command: String, file: File) -> String? = { command, file ->
+            Su.runWithStdinLong(command, file, HelperInstallTransaction.INSTALL_TIMEOUT_MS)?.trim()
+        },
+        runConfirmedInstall: suspend (File, String, Long, InstallSubmission) -> InstallOutcome = { file, pkg, versionCode, submission ->
+            ConfirmedSelfInstaller.install(context, file, pkg, versionCode, submission) {
+                InstallProgress.presentRunning(
+                    "Tap Install on the panel to finish installing $pkg",
+                    InstallPresentation("install-awaiting-confirmation", mapOf("component" to component)),
+                )
+            }
+        },
     ): InstallOutcome = withContext(Dispatchers.IO) {
+        fun deleteInput() {
+            if (!strictUpgrade) apk.delete()
+        }
+
         if (!GuardDbProcessAdmission.ordinaryMutationsAllowed()) {
             return@withContext guardDbInstallBlocked(component)
         }
@@ -362,26 +421,38 @@ object AppInstaller {
             info = info,
             runningPackage = context.packageName,
             updatePolicy = panelUpdatePolicy(),
+            webViewPolicy = webViewPolicy(),
+            currentWebViewPackage = currentWebViewPackage,
+            observeWebView = observeWebView,
+            observeWebViewPackage = observeWebViewPackage,
+            checkWebViewSafety = !strictUpgrade,
         ) { exactBoundary ->
             // Database/recovery state can change while an APK is staged. Re-observe
             // before the first self-replacement mutation; matching APK bytes are not current DB proof.
             compatibilityRefusal(context, exactBoundary)
         }
         if (refusal != null) {
-            apk.delete()
+            deleteInput()
             Log.w(TAG, "refused local install: $refusal")
-            return@withContext InstallOutcome.Rejected("refused ($refusal)")
+            val message = "refused ($refusal)"
+            return@withContext if (strictUpgrade) InstallOutcome.Retryable(message) else InstallOutcome.Rejected(message)
         }
         val replacingSelf = requireNotNull(info).pkg == context.packageName
-        val hasSu = Su.available()
-        val hasDaemon = HelperClient.available()
-        val route = selectInstallRoute(hasSu, hasDaemon, replacingSelf && ConfirmedSelfInstaller.available(context))
+        val suReady = hasSu()
+        val daemonReady = hasDaemon()
+        val route = if (reviewedUpload) {
+            reviewedUploadRoute(info.pkg, info.signerSha256s, context.packageName, suReady, daemonReady) {
+                canConfirm(!replacingSelf)
+            }
+        } else {
+            selectInstallRoute(suReady, daemonReady, replacingSelf && canConfirm(false))
+        }
         if (route == InstallRoute.NONE) {
-            apk.delete()
+            deleteInput()
             return@withContext retryable("skipped: no permitted installer", "install-no-permitted-route", component)
         }
         if (!mayCommitPinnedInstall(beforeInstall)) {
-            apk.delete()
+            deleteInput()
             return@withContext retryable(
                 "skipped: dashboard changed before WebView install", "install-precondition-changed", component,
             )
@@ -389,15 +460,30 @@ object AppInstaller {
         // Re-read live authority after installer probing, immediately before our first mutation.
         if (info.pkg == AppIdentity.OWN) {
             currentPanelUpdateRefusal(context, info)?.let { why ->
-                apk.delete()
+                deleteInput()
                 return@withContext policyFailure(why)
             }
         }
+        var admittedWebViewUpgrade = false
         val submissionRefusal: (() -> InstallOutcome.Failure?)? = if (strictUpgrade) {
-            beforeStrictSubmit ?: { InstallOutcome.Rejected("upgrade admission unavailable") }
+            beforeStrictSubmit ?: { InstallOutcome.Retryable("upgrade admission unavailable") }
         } else if (info.pkg == AppIdentity.OWN) {
             { currentPanelUpdateRefusal(context, info)?.let(::policyFailure) }
-        } else null
+        } else {
+            {
+                when (val decision = WebViewUpdate.evaluateGenericCandidate(
+                    GenericWebViewCandidate(info.pkg, info.version, info.versionCode, info.signerSha256s, info.minSdk, info.abis),
+                    webViewPolicy(), currentWebViewPackage, observeWebView, observeWebViewPackage,
+                )) {
+                    GenericWebViewDecision.NotWebView -> { admittedWebViewUpgrade = false; null }
+                    GenericWebViewDecision.AdmittedUpgrade -> { admittedWebViewUpgrade = true; null }
+                    is GenericWebViewDecision.Refused -> {
+                        admittedWebViewUpgrade = false
+                        InstallOutcome.Rejected("refused (${decision.refusal.detail})")
+                    }
+                }
+            }
+        }
         // DB_COMPAT_MUTATION_ANCHOR: IN_APP_FIRST_MUTATION
         installWithStateQuiescence(
             route = route,
@@ -411,26 +497,25 @@ object AppInstaller {
                 }
             } else null,
             onDeferred = {
-                apk.delete()
+                deleteInput()
                 retryable(
                     "install deferred: application state is still being saved",
                     "install-deferred-saving-state",
                     component,
                 )
             },
-            beforeSubmit = { submissionRefusal?.invoke()?.also { apk.delete() } },
-        ) { submit ->
+            beforeSubmit = { submissionRefusal?.invoke()?.also { deleteInput() } },
+        ) { submission ->
             if (route == InstallRoute.SU) {
                 val out = try {
                     // Stream the APK straight into `pm install -S <size>` — no intermediate /data/local/tmp copy
                     // (halves peak disk use). Long-timeout: staging a large stream far exceeds the 5s su bound.
-                    Su.runWithStdinLong(
-                        "pm install -S ${apk.length()} -r ${if (strictUpgrade || info.pkg == AppIdentity.OWN) "" else "-d "}2>&1",
+                    runSuInstall(
+                        pmInstallCommand(apk.length(), upgradeOnly = strictUpgrade || info.pkg == AppIdentity.OWN || admittedWebViewUpgrade),
                         apk,
-                        HelperInstallTransaction.INSTALL_TIMEOUT_MS,
-                    )?.trim()
+                    )
                 } finally {
-                    apk.delete()
+                    deleteInput()
                 }
                 val result = classifyPmInstallReply(out)
                 if (result == InstallOutcome.Succeeded) {
@@ -442,14 +527,9 @@ object AppInstaller {
 
             val outcome: InstallOutcome = if (route == InstallRoute.CONFIRMED) {
                 try {
-                    ConfirmedSelfInstaller.install(context, apk, info.versionCode, submit) {
-                        InstallProgress.presentRunning(
-                            "Tap Install on the panel to finish the update",
-                            InstallPresentation("install-awaiting-confirmation", mapOf("component" to component)),
-                        )
-                    }
+                    runConfirmedInstall(apk, info.pkg, info.versionCode, submission)
                 } finally {
-                    apk.delete()
+                    deleteInput()
                 }
             } else if (route == InstallRoute.DAEMON) {
                 HelperInstallTransaction(HelperClient).install(
@@ -457,9 +537,12 @@ object AppInstaller {
                     File(context.filesDir, HelperInstallTransaction.STAGING_DIR),
                     beforeSubmit = submissionRefusal,
                     strictUpgrade = strictUpgrade,
+                    replacingSelf = replacingSelf,
+                    component = component,
+                    retainSource = strictUpgrade,
                 )
             } else {
-                apk.delete()
+                deleteInput()
                 retryable("skipped: no permitted installer", "install-no-permitted-route", component)
             }
             val presentedOutcome = outcome.withFailurePresentation(component)
@@ -503,22 +586,25 @@ object AppInstaller {
         )
     }
 
-    /**
-     * Classify a `pm install` failure [output] line into a typed [InstallOutcome.Failure]. A
-     * package-manager `Failure [...]` rejection is durable — retrying the same APK cannot help — so it
-     * is [InstallOutcome.Rejected]; anything else (empty output, an installer-unavailable note, other
-     * text) is [InstallOutcome.Retryable]. The message preserves the historical
-     * `"install failed: <trimmed output>"` text exactly.
-     */
+    private val PM_FAILURE = Regex("""Failure \[([A-Z_]+)(?:: [^\r\n]*)?\]""")
+    private val DURABLE_PM_FAILURES = setOf(
+        "INSTALL_FAILED_UPDATE_INCOMPATIBLE",
+        "INSTALL_FAILED_SHARED_USER_INCOMPATIBLE",
+        "INSTALL_FAILED_INVALID_APK",
+        "INSTALL_PARSE_FAILED_NO_CERTIFICATES",
+    )
+
+    /** Only explicit signer or artifact failures are durable. Keep the legacy status prose. */
     internal fun installFailure(output: String): InstallOutcome {
         val message = "install failed: ${output.take(120)}"
-        return if (output.startsWith("Failure [")) InstallOutcome.Rejected(message)
+        val status = PM_FAILURE.matchEntire(output)?.groupValues?.get(1)
+        return if (status != null && status in DURABLE_PM_FAILURES) InstallOutcome.Rejected(message)
         else InstallOutcome.Retryable(message)
     }
 
     /** A missing `su`/`pm` reply is not proof that the package mutation never happened. */
     internal fun classifyPmInstallReply(output: String?): InstallOutcome = when {
-        output?.contains("Success", ignoreCase = true) == true -> InstallOutcome.Succeeded
+        output?.lineSequence()?.lastOrNull() == "Success" -> InstallOutcome.Succeeded
         output.isNullOrBlank() -> InstallOutcome.Retryable(
             "install outcome unknown: pm reply lost", mayHaveCommitted = true,
         )
@@ -555,26 +641,49 @@ object AppInstaller {
         return quiesce()
     }
 
-    /** Privileged replacement holds state through success/process death. Android's confirmed route
-     * commits its session before asking for a tap, so only that submission holds the state lease. */
+    /**
+     * The state-write fence around one package submission. [submit] commits the session inside the fence,
+     * or says why it may not be submitted. [releaseBeforeConfirmation] lets state writes resume because
+     * Android is about to ask the person at the panel, who may take minutes to answer; it is the only way
+     * the fence ends before the install does.
+     */
+    internal interface InstallSubmission {
+        fun submit(commit: () -> Unit): InstallOutcome.Failure?
+        fun releaseBeforeConfirmation()
+    }
+
+    /**
+     * Replacing the app holds the state fence until the process is replaced, so no admitted write is still
+     * queued when Android stops it. It ends early only when the install fails and Android no longer holds
+     * the session (state stays this app's) or, on the confirmed route, when Android asks for a tap first. Android's confirmed route commits its
+     * session before it knows whether it will ask, so that route takes the fence at submission.
+     */
     internal suspend fun installWithStateQuiescence(
         route: InstallRoute,
         prepare: (() -> io.panelassistant.android.persistence.StateQuiescence?)?,
         onDeferred: () -> InstallOutcome.Failure,
         beforeSubmit: () -> InstallOutcome.Failure? = { null },
-        install: suspend ((() -> Unit) -> InstallOutcome.Failure?) -> InstallOutcome,
+        install: suspend (InstallSubmission) -> InstallOutcome,
     ): InstallOutcome {
         if (route == InstallRoute.CONFIRMED) {
-            return install { commit ->
-                val lease = if (prepare == null) null else prepare() ?: return@install onDeferred()
-                try {
-                    beforeSubmit() ?: run {
-                        commit()
-                        null
+            var lease: io.panelassistant.android.persistence.StateQuiescence? = null
+            var installSucceeded = false
+            try {
+                return install(object : InstallSubmission {
+                    override fun submit(commit: () -> Unit): InstallOutcome.Failure? {
+                        if (prepare != null) lease = prepare() ?: return onDeferred()
+                        return beforeSubmit() ?: run {
+                            commit()
+                            null
+                        }
                     }
-                } finally {
-                    lease?.close()
-                }
+
+                    override fun releaseBeforeConfirmation() {
+                        lease?.close()
+                    }
+                }).also { installSucceeded = it is InstallOutcome.Succeeded }
+            } finally {
+                finishSelfReplaceQuiescence(lease, installSucceeded)
             }
         }
         val lease = if (prepare == null) null else prepare() ?: return onDeferred()
@@ -582,7 +691,15 @@ object AppInstaller {
         try {
             // Snapshot/flush can outlive the hello that admitted them: re-read live authority.
             beforeSubmit()?.let { return it }
-            return install { commit -> commit(); null }.also {
+            return install(object : InstallSubmission {
+                override fun submit(commit: () -> Unit): InstallOutcome.Failure? {
+                    commit()
+                    return null
+                }
+
+                // A privileged install never asks the person at the panel.
+                override fun releaseBeforeConfirmation() = Unit
+            }).also {
                 installSucceeded = it is InstallOutcome.Succeeded
             }
         } finally {
@@ -632,17 +749,35 @@ object AppInstaller {
         return if (signerSha256s.any { it.equals(pin.certSha256, true) }) null else "signer mismatch"
     }
 
-    internal fun sha256(file: File): String {
+    internal fun sha256(file: File): String = file.inputStream().use(::sha256)
+
+    internal fun sha256(input: InputStream): String {
         val digest = MessageDigest.getInstance("SHA-256")
-        file.inputStream().use { input ->
-            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-            while (true) {
-                val read = input.read(buffer)
-                if (read < 0) break
-                digest.update(buffer, 0, read)
-            }
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            digest.update(buffer, 0, read)
         }
         return digest.digest().joinToString("") { byte -> "%02x".format(byte) }
+    }
+
+    /** A reviewed upload can use a helper only for our app or the separately pinned Companion.
+     * Other packages keep the direct-su route, or require Android confirmation on a helper-only panel. */
+    internal fun reviewedUploadRoute(
+        pkg: String,
+        signers: Set<String>,
+        ownPackage: String,
+        hasSu: Boolean,
+        hasDaemon: Boolean,
+        canConfirm: () -> Boolean,
+    ): InstallRoute = when {
+        hasSu -> InstallRoute.SU
+        hasDaemon && (pkg == ownPackage ||
+            pkg == COMPANION_MINIMAL.pkg && signers.singleOrNull().equals(COMPANION_MINIMAL.certSha256, true)) ->
+            InstallRoute.DAEMON
+        (pkg == ownPackage || hasDaemon) && canConfirm() -> InstallRoute.CONFIRMED
+        else -> InstallRoute.NONE
     }
 
     /** [confirmedSelf] is true only for the running app's own update on a panel that may ask Android to

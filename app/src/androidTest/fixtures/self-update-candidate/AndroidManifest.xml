@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- An update of the app under test that Android takes into an install session and then refuses, because a
+     key made for each build signs it rather than the app's own. Android decides whether to ask the person at
+     the panel before it compares signers, and refuses before it stops the running app, so
+     ConfirmedSelfInstallerInstrumentedTest commits it through the real self-update path without the app it
+     runs in being replaced or killed. build.sh gives it the app's own SDK levels and version. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.panelassistant.android">
+    <application android:hasCode="false" android:label="Self-update candidate fixture" />
+</manifest>

@@ -46,6 +46,9 @@ internal object BundledHelperShellFixtures {
         }
     }
 
+    // The supervised copy is started in the background and can outlive the command that started it. It
+    // exits as `sh`, not under the helper's name: in a container whose PID 1 never reaps orphans, its zombie
+    // would otherwise read as a running helper to every later fresh install's process scan.
     fun fakeHelper(
         build: String,
         candidate: Boolean,
@@ -69,7 +72,7 @@ internal object BundledHelperShellFixtures {
         if [ "${'$'}1" = --supervise ]; then
           ${if (signalOnSupervise) "sent=${'$'}{0%/*}/.supervise-signalled; if [ ! -f \"${'$'}sent\" ]; then : > \"${'$'}sent\"; kill -$superviseSignal \"${'$'}PPID\"; sleep 1; fi" else ":"}
           ${if (supervisePidFile != null) "echo ${'$'}${'$'} > '${supervisePidFile.absolutePath}'; exec sleep 30" else ":"}
-          exit ${if (starts) 0 else 7}
+          exec sh -c 'exit ${if (starts) 0 else 7}'
         fi
         if [ "${'$'}1" = --request ]; then
           case "${'$'}2" in

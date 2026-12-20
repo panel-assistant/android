@@ -35,6 +35,9 @@
 
   // The panel's values as the form shows them: typed JSON as strings, a desired value waiting for hardware
   // in place of the observed one.
+  // Settings the panel stores in a normalised form, so a reply names the value as stored.
+  var NORMALISED = { panel_id: true, ha_url: true };
+
   function panelValues(body) {
     var values = {};
     [body.settings || {}, body.apply_pending || {}].forEach(function (source) {
@@ -60,12 +63,13 @@
       haAuth: ["ha_auth", function (v) { return v || {}; }],
       haAreaUserOverride: ["ha_area_user_override", function (v) { return v === true; }],
       applyPending: ["apply_pending", function (v) { return v || {}; }],
+      gestureActions: ["gesture_actions", function (v) { return Array.isArray(v) ? v : []; }],
       applyStalled: ["apply_stalled", stalledMap],
       networkAdbManaged: ["network_adb_managed", function (v) { return v === true; }],
-      networkAdbOwnerSwitch: ["network_adb_owner_switch", function (v) { return v === "available" ? v : null; }],
       networkAdbExternal: ["network_adb_external", function (v) { return v === true; }],
-      hardenedMode: ["hardened_mode", function (v) { return v === true; }],
       rendererPending: ["renderer_pending", stalledMap],
+      rendererCentral: ["renderer_central", function (v) { return v && typeof v === "object" ? v : null; }],
+      systemCentral: ["system_central", function (v) { return v && typeof v === "object" ? v : null; }],
     };
     var changed = false;
     Object.keys(fields).forEach(function (name) {
@@ -105,6 +109,7 @@
       cfg.loadAutoBrightnessData(true);
     }
     if (any(["auto_sleep", "presence_mode"]) && !haChanged) cfg.invalidateAutoSleepData(false);
+    if ((haChanged || any(["auto_sleep", "room_lights_presence", "ha_area"])) && cfg.invalidateRoomLights) cfg.invalidateRoomLights();
     if ((haChanged || any(["auto_sleep", "presence_mode"])) && cfg.values.auto_sleep === "true") setTimeout(cfg.loadAutoSleepData, 0);
     if (haChanged) {
       cfg.scheduleAutoSleepPrerequisite();
@@ -112,6 +117,9 @@
       cfg.loadHomeDashboards();
       cfg.voicePipelinesCatalog = null;
       cfg.loadVoicePipelines();
+      // Home Assistant's dashboards, cameras, scripts and automations name the gesture targets.
+      cfg.gesturesCatalog = null;
+      cfg.loadGestures();
     }
     if (keys.indexOf("zigbee_router") >= 0) cfg.loadRadio();
   }
@@ -171,11 +179,14 @@
   }
 
   function refusal(reply, body) {
-    var reason = (typeof reply.result === "string" && reply.result.trim()) || (typeof body.message === "string" && body.message.trim()) ||
+    // A page that did not know the row was locked (opened before its origin changed) still gets the reason in its language.
+    var reason = body.error === "owner-only-setting" ?
+      cfg.i18nText("configure.owner_only.change_elsewhere", "Change this on the panel itself, or on this panel's Configure page in Panel Assistant.") :
+      (typeof reply.result === "string" && reply.result.trim()) || (typeof body.message === "string" && body.message.trim()) ||
       (typeof body.error === "string" ? body.error + (body.reason ? " (" + body.reason + ")" : "") : "");
     return reason
       ? cfg.i18nText("configure.save.refused", "Not saved: {reason}", { reason: reason })
-      : cfg.i18nText("configure.error.http", "Failed (HTTP {status})", { status: reply.code || reply.outcome });
+      : cfg.i18nText("configure.error.http", "Failed (HTTP {status})", { status: reply.status || reply.code || reply.outcome });
   }
 
   // Sends one finished gesture. [queued] is a gesture finished while an earlier one was in flight: it carries
@@ -213,30 +224,39 @@
     var hold = holds[id];
     if (!hold || hold.call !== call) return;
     hold.flight = false;
-    // A gesture finished while this one was in flight goes now; its answer settles the row.
-    if (hold.queued) { var next = hold.queued; hold.queued = null; send(key, expose, next); return; }
-    // A newer change still being stepped or typed keeps the hold.
-    if (hold.timer || hold.local) return;
-    delete holds[id];
     var body = reply && reply.result && typeof reply.result === "object" ? reply.result : {};
     var partial = body.status === "saved-partial" && Array.isArray(body.applied) && body.applied.indexOf(id) >= 0;
-    if (!reply || (reply.outcome !== "applied" && !partial)) {
-      showRowMessage(key, !reply ? cfg.i18nText("configure.error.network", "Failed (network)")
-        : reply.outcome === "pending_approval" ? cfg.approvalMessage(body) : refusal(reply, body));
+    var applied = !!reply && (reply.outcome === "applied" || partial);
+    var value;
+    if (applied) {
+      // The row keeps the value it sent, except the values the panel stores normalised and names in the reply
+      // (a Panel ID as its slug, a Home Assistant address without its trailing slash); other values in a reply can
+      // come from a stale snapshot. A push that arrived during the hold and moved off the old value already
+      // carries the panel's newer value.
+      var latest = expose ? cfg.panelExpose[key] : cfg.panel[key];
+      var stored = !expose && NORMALISED[key] ? panelValues(body)[key] : null;
+      value = hold.pushed && latest !== hold.before ? latest : stored != null ? stored : hold.sent;
+      var field = fieldOf(key);
+      if (!expose && field && field.secret) value = "";   // a secret is never shown back; blank keeps it
+      if (expose) cfg.panelExpose[key] = value;
+      else cfg.panel[key] = value;
+    }
+    // A gesture finished while this one was in flight goes now, and its answer settles the row; a newer change
+    // still being stepped or typed keeps the hold. Either way the panel now holds what this send applied, so a
+    // refusal of the newer change puts this value back, not the one from before it.
+    if (hold.queued || hold.timer || hold.local) {
+      if (applied) { hold.before = value; hold.pushed = false; }
+      if (hold.queued) { var next = hold.queued; hold.queued = null; send(key, expose, next); }
+      return;
+    }
+    delete holds[id];
+    if (!applied) {
+      showRowMessage(key, !reply ? cfg.i18nText("configure.error.network", "Failed (network)") : refusal(reply, body));
       restore(key, expose);
       return;
     }
-    // As Home Assistant does, the row keeps the value it sent until the next push; a push that arrived during
-    // the hold and moved off the old value already carries the panel's newer (or normalised) value.
-    var latest = expose ? cfg.panelExpose[key] : cfg.panel[key];
-    var value = hold.pushed && latest !== hold.before ? latest : hold.sent;
-    var field = fieldOf(key);
-    if (!expose && field && field.secret) value = "";   // a secret is never shown back; blank keeps it
-    if (expose) { cfg.expose[key] = value; cfg.panelExpose[key] = value; }
-    else {
-      cfg.panel[key] = value;
-      if (!typing[key]) cfg.values[key] = value;   // newer typed text stays until it is committed
-    }
+    if (expose) cfg.expose[key] = value;
+    else if (!typing[key]) cfg.values[key] = value;   // newer typed text stays until it is committed
     showRowMessage(key, partial ? refusal(reply, body) : "");
     if (!expose && key === "ui_language") { cfg.reloadForSavedUiLanguage(); return; }
     var previousUrl = cfg.values.ha_url, previousAuth = cfg.haAuth;
@@ -323,6 +343,23 @@
       return;
     }
     send(key, false);
+  };
+
+  // Reset beside "All panels: {value}.": the panel drops its own value for [key] and follows All panels again. It
+  // names the key rather than sending the All panels value, which changes nothing when the two are already equal.
+  cfg.resetToAllPanels = function (key, clear) {
+    showRowMessage(key, "");
+    var args = {};
+    args[clear || "renderer_own_clear"] = key;
+    window.PaneldTransport.request("settings", args).then(function (reply) {
+      var body = reply && reply.result && typeof reply.result === "object" ? reply.result : {};
+      if (reply.outcome === "applied") { adopt(body); return; }
+      showRowMessage(key, refusal(reply, body));
+      renderWhenIdle();
+    }, function () {
+      showRowMessage(key, cfg.i18nText("configure.error.network", "Failed (network)"));
+      renderWhenIdle();
+    });
   };
 
   // A value the page proposes but has not sent (the discovered Home Assistant address): held like a local

@@ -4,15 +4,18 @@ import android.content.Intent
 import android.os.Handler
 import android.os.SystemClock
 import android.util.Log
-import android.webkit.WebView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import io.panelassistant.android.control.BuiltinDashboard
 import io.panelassistant.android.dashboard.EntityBootstrapProblem
 import io.panelassistant.android.dashboard.EntityFilterProtocol
 import io.panelassistant.android.dashboard.EntityFilterTelemetry
+import io.panelassistant.android.dashboard.EntityFilterAppliedAuthority
+import io.panelassistant.android.dashboard.EntityFilterAppliedEvidence
 import io.panelassistant.android.dashboard.EntityLearningRuntime
 import io.panelassistant.android.dashboard.RendererEntityHold
+import io.panelassistant.android.dashboard.firstSetTarget
+import io.panelassistant.android.dashboard.waitingForFirstServerSet
 import io.panelassistant.android.dashboard.entityLearningHold
 import io.panelassistant.android.dashboard.shouldHoldRendererForEntityBootstrap
 import io.panelassistant.android.dashboard.shouldInstallDashboardTrafficObserver
@@ -159,7 +162,7 @@ internal class DashboardEntityGate(
     holdPainter: EntityHoldPainter? = null,
     /** Whether this panel's web viewer runs document-start scripts; JVM tests choose. */
     private val documentStartSupported: () -> Boolean = {
-        webViewFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)
+        webViewFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT, DashboardEngine.features)
     },
     /** Opens the panel's own settings at a path; JVM tests record the path instead. */
     private val openSettings: (String) -> Unit = { path ->
@@ -167,6 +170,13 @@ internal class DashboardEntityGate(
     },
     /** How the entity-filter question's waiting screen is painted, given its actions; JVM tests record them. */
     questionPainter: ((List<Pair<Int, () -> Unit>>) -> Unit)? = null,
+    /** Independent native authority/pending facts. Absence keeps observer status unavailable. */
+    private val appliedAuthority: ((EntityFilterTelemetry.Lease) -> EntityFilterAppliedAuthority?)? = null,
+    /** The production registration call; tests exercise the gate's actual success/failure branches. */
+    private val registerDocumentStart: (DashboardSurface, String, Set<String>) -> Unit = { view, script, origins ->
+        view.addDocumentStartScript(script, origins)
+        Unit
+    },
 ) {
     interface Host {
         val activityOwner: Long
@@ -184,6 +194,21 @@ internal class DashboardEntityGate(
     var entityFilterSignature = "disabled"
         private set
     private var preparedEntityFilter: PreparedEntityFilter? = null
+    private val appliedEvidence = EntityFilterAppliedEvidence()
+    private var appliedUnfiltered = false
+
+    /** Capture before WebView creation; status remains absent until that exact installation finishes. */
+    fun captureObserverApplied(expectedLease: EntityFilterTelemetry.Lease?): EntityFilterAppliedEvidence.Capture? =
+        appliedEvidence.capture(expectedLease, appliedAuthority)
+
+    fun captureObserverApplied(
+        expectedLease: EntityFilterTelemetry.Lease?,
+        authority: (EntityFilterTelemetry.Lease) -> EntityFilterAppliedAuthority?,
+    ): EntityFilterAppliedEvidence.Capture? = appliedEvidence.capture(expectedLease, authority)
+
+    /** Renew document ownership before reloading the same renderer; never installs another filter. */
+    fun prepareObserverDocument(view: DashboardSurface, expectedLease: EntityFilterTelemetry.Lease?): Boolean =
+        appliedEvidence.prepareDocument(view, expectedLease)
 
     /** The signature of the preparation the gate was last configured from. [entityFilterSignature] can
      *  differ from it: configuring a filter that cannot be installed records the renderer as unfiltered. */
@@ -250,6 +275,11 @@ internal class DashboardEntityGate(
             // somebody to walk up to it. There the watchdog asks Home Assistant, on a much wider
             // cadence, whether the dashboard itself changed, and otherwise stays quiet. The state
             // machine owns every clock; see EntityBootstrapWatchdog.
+            if (waitingForFirstServerSet(config)) {
+                armEntityHoldDeadline(EntityHoldKind.SERVER_SET, firstSetTarget(config))
+                timers.post(entityBootstrapCheck, ENTITY_BOOTSTRAP_CHECK_MS)
+                return
+            }
             val now = timers.now()
             val blocking = learner.blockingIssueCount()
             val problem = readActivityStateOffMain { learner.bootstrapProblem() }
@@ -304,8 +334,7 @@ internal class DashboardEntityGate(
         // Build even while the panel is dark: buildAndLoad owns dark settling (the load runs live for a
         // window, then freezes), as on any cold start. Waiting for a wake here left a dark panel on the
         // hold screen, with no dashboard, until someone walked past it.
-        entityFilterLease?.let(EntityFilterTelemetry::stop)
-        entityFilterLease = null
+        stopLease()
         val filterEpoch = ++filterPreparationEpoch
         val prepared = prepareEntityFilter(config)
         if (host.destroyed || !BuiltinDashboard.ownsActivity(host.activityOwner) || readEpoch != entityBootstrapReadEpoch) return
@@ -336,16 +365,7 @@ internal class DashboardEntityGate(
         override fun run() {
             if (host.destroyed || !BuiltinDashboard.ownsActivity(host.activityOwner)) return
             val config = readConfig()
-            if (entityFilterQuestionPending(
-                    builtinRenderer = true,
-                    haUrl = config.haUrl,
-                    haToken = config.haToken,
-                    haRefreshToken = config.haRefreshToken,
-                    entityFilterAnswered = config.setupEntityFilterAnswered,
-                    setupEverCompleted = config.setupEverCompleted,
-                    entityFilterEnabled = config.dashboardEntityLearningEnabled,
-                )
-            ) {
+            if (setupQuestionHoldsRenderer(config, config.haEffectiveUrl)) {
                 main.postDelayed(this, ENTITY_FILTER_ANSWER_CHECK_MS)
                 return
             }
@@ -361,28 +381,65 @@ internal class DashboardEntityGate(
         retryEntityFilter(readConfig())
     }
 
-    suspend fun prepareEntityFilter(config: Config): PreparedEntityFilter = prepareEntityFilterOffMain(read = {
+    suspend fun prepareEntityFilter(config: Config): PreparedEntityFilter =
+        prepareEntityFilterOffMain(read = { entityFilterPreparationInput(config) })
+
+    private fun entityFilterPreparationInput(config: Config): EntityFilterPreparationInput {
+        if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) {
+            RendererEntityHold.reconcileServerWait(firstSetTarget(config), waitingForFirstServerSet(config))
+        }
         // A released hold opens the dashboard unfiltered; its own clearing rebuilds it filtered.
         val enabled = config.dashboardEntityFilterEnabled && RendererEntityHold.released == null
         val haUrl = config.haEffectiveUrl
-        EntityFilterPreparationInput(
+        return EntityFilterPreparationInput(
             enabled = enabled,
             learningEnabled = config.dashboardEntityLearningEnabled,
             ids = if (enabled) config.dashboardEntityFilterIds else emptyList(),
             haUrl = haUrl,
             origins = if (enabled) dashboardDocumentStartOrigins(haUrl, allowHttpsUpgrade = !HaConnectionRoutes.hasLearned(config)) else emptySet(),
         )
-    })
+    }
+
+    /** An actual renderer create was admitted independently of this pending removal. Keep ordinary
+     * preparation observation-only: foreground reconciliation also prepares before deciding to rebuild. */
+    suspend fun prepareEntityFilterForCreate(
+        config: Config,
+        expectedInstance: String,
+        expectedOrigin: String,
+        stillCurrent: () -> Boolean,
+    ): PreparedEntityFilter? = withContext(Dispatchers.IO) {
+        fun admitted() = RendererEntityHold.released == null && stillCurrent()
+        while (admitted()) {
+            val pending = config.servedEntityFilterState()?.takeIf { it.pending }
+            if (pending != null) {
+                config.commitPendingServedEntityFilter(
+                    expectedInstance, pending.wantedHash, expectedOrigin, ::admitted,
+                )
+            }
+            if (!admitted()) return@withContext null
+            // Prepare the durable selection, never a prospective wanted list. If a newer accepted
+            // set arrives while generating the script, refresh within this same admitted create.
+            val input = entityFilterPreparationInput(config)
+            val prepared = prepareEntityFilterOffMain(read = { input })
+            if (!admitted()) return@withContext null
+            if (input == entityFilterPreparationInput(config)) return@withContext prepared
+            kotlinx.coroutines.yield()
+        }
+        null
+    }
 
     /** Prepare the exact allow-list for document-start interception. Automatic filtering fails closed:
      *  an unavailable interceptor holds the native diagnostic screen rather than opening HA unfiltered. */
     fun configureEntityFilter(config: Config, prepared: PreparedEntityFilter) {
+        appliedEvidence.clear()
+        appliedUnfiltered = prepared.signature == "disabled" || prepared.signature.startsWith("disabled:learning=")
         entityFilterNativeHold = null
         preparedEntityFilter = prepared
         entityFilterSignature = prepared.signature
         if (!entityFilterSignature.startsWith("enabled:")) {
             val lease = EntityFilterTelemetry.stopped()
             entityFilterLease = lease
+            appliedEvidence.configure(lease)
             if (invalidEntityFilterFailureDisposition(
                     signature = entityFilterSignature,
                     automaticLearningEnabled = config.dashboardEntityLearningEnabled,
@@ -399,12 +456,14 @@ internal class DashboardEntityGate(
                 entityFilterSignature = "disabled"
                 EntityFilterTelemetry.failed(lease, "invalid_configuration")
                 EntityFilterTelemetry.directFallback(lease)
+                appliedUnfiltered = true
             }
             return
         }
         val ids = prepared.ids
         val lease = EntityFilterTelemetry.started(ids, prepared.hash)
         entityFilterLease = lease
+        appliedEvidence.configure(lease, prepared.hash, ids.size)
         if (!documentStartSupported()) {
             Log.w(TAG, "entity filter unavailable: document-start script unsupported")
             if (entityFilterFailureDisposition(
@@ -420,6 +479,7 @@ internal class DashboardEntityGate(
             } else {
                 EntityFilterTelemetry.failed(lease, "document_start_unsupported")
                 EntityFilterTelemetry.directFallback(lease)
+                appliedUnfiltered = true
             }
             return
         }
@@ -444,6 +504,7 @@ internal class DashboardEntityGate(
             EntityFilterTelemetry.failed(lease, "document_start_install")
             entityFilterSignature = "disabled"
             EntityFilterTelemetry.directFallback(lease)
+            appliedUnfiltered = true
         }
         return hold
     }
@@ -454,8 +515,7 @@ internal class DashboardEntityGate(
         scope.launch {
             val prepared = prepareEntityFilter(config)
             if (host.destroyed || !BuiltinDashboard.ownsActivity(host.activityOwner) || filterEpoch != filterPreparationEpoch) return@launch
-            entityFilterLease?.let(EntityFilterTelemetry::stop)
-            entityFilterLease = null
+            stopLease()
             configureEntityFilter(config, prepared)
             host.buildAndLoad(config)
         }
@@ -511,20 +571,14 @@ internal class DashboardEntityGate(
     fun showWaitingForEntityFilterAnswer() {
         main.removeCallbacks(entityBootstrapCheck)
         main.removeCallbacks(entityFilterAnswerCheck)
+        appliedEvidence.clear()
         host.teardownWeb()
-        paintQuestion(
-            listOf(
-                // The way back to the questions. Signing in on the panel brings this screen over the panel's
-                // own setup wizard, and with only Skip on it the wizard was unreachable from the panel: the
-                // questions went unanswered, setup never finished, and Home Assistant would not add the
-                // panel. Only shown before setup first completes, so the wizard is the right destination.
-                R.string.set_up to { openSettings(SETUP_WIZARD_PATH) },
-                // Escape hatch. The hold exists to protect the first impression, not to trap anyone: someone
-                // at the panel who does not want to answer must be able to get a dashboard. Says what it
-                // costs, because skipping is the unfiltered load this screen exists to avoid.
-                R.string.skip_load_dashboard to { skipEntityFilterQuestion() },
-            ),
-        )
+        paintQuestion(buildList {
+            add(R.string.set_up to { openSettings(SETUP_WIZARD_PATH) })
+            if (!BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) {
+                add(R.string.skip_load_dashboard to { skipEntityFilterQuestion() })
+            }
+        })
         // Straight back to the wizard when this screen only came up because something covered it: the on-panel
         // sign-in, or a relaunch from one of the wizard's own answers. The screen stays painted underneath, so
         // leaving the wizard with Back lands here, on Set up and Skip.
@@ -541,7 +595,9 @@ internal class DashboardEntityGate(
             notice.hero(activity.getString(R.string.notice_hero_almost_there), word = true),
             notice.line(activity.getString(R.string.notice_line_setup_question)),
             notice.actions(*actions.map { (label, run) -> notice.action(activity.getString(label)) { run() } }.toTypedArray()),
-            notice.footer(activity.getString(R.string.skip_entity_filter_detail)),
+            notice.footer(activity.getString(
+                if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) R.string.choose_home_dashboard else R.string.skip_entity_filter_detail,
+            )),
         )
         statusScreens.showStatusSurface(surface) { showWaitingForEntityFilterAnswer() }
     }
@@ -583,6 +639,13 @@ internal class DashboardEntityGate(
 
     fun showWaitingForEntityBootstrap() {
         val readEpoch = ++entityBootstrapReadEpoch
+        if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) {
+            val config = readConfig()
+            if (waitingForFirstServerSet(config)) {
+                renderWaitingForEntityBootstrap(0, null, false, null, firstSetTarget(config))
+                return
+            }
+        }
         scope.launch {
             val blockingIssues = learner.blockingIssueCount()
             val read = readActivityStateOffMain {
@@ -602,14 +665,17 @@ internal class DashboardEntityGate(
         problem: EntityBootstrapProblem?,
         canIgnoreBlockingIssues: Boolean,
         milestone: EntityLearningRuntime.BootstrapMilestone?,
+        serverTarget: RendererEntityHold.ServerTarget? = null,
     ) {
         timers.cancel(entityBootstrapCheck)
+        appliedEvidence.clear()
         host.teardownWeb()
         rendererAdmitted = false
+        if (serverTarget != null) entityFilterNativeHold = null
         val filterHold = entityFilterNativeHold
         entityBootstrapBlockedCount = blockingIssues
         entityBootstrapProblem = problem
-        val kind = entityHoldKind(blockingIssues, filterHold != null, problem, canIgnoreBlockingIssues)
+        val kind = if (serverTarget != null) EntityHoldKind.SERVER_SET else entityHoldKind(blockingIssues, filterHold != null, problem, canIgnoreBlockingIssues)
         holdShown = kind
         entityBootstrapMilestoneView = null
         entityLearningLine = null
@@ -629,7 +695,7 @@ internal class DashboardEntityGate(
                 if (!host.destroyed && learning.hint.isAttachedToWindow) learning.hint.text = activity.getString(R.string.entity_scan_taking_longer, BOOTSTRAP_HOLD_HONESTY_MS / 1_000L)
             }, BOOTSTRAP_HOLD_HONESTY_MS)
         }
-        armEntityHoldDeadline(kind)
+        armEntityHoldDeadline(kind, serverTarget)
         if (filterHold != null) scheduleEntityFilterRetry()
         else timers.post(entityBootstrapCheck, ENTITY_BOOTSTRAP_CHECK_MS)
         Log.i(TAG, if (filterHold != null) {
@@ -648,6 +714,7 @@ internal class DashboardEntityGate(
         val (rows, learning) = entityHoldRows(
             activity, surface.notice, kind, blockingIssues, filterHold?.let(::localizedEntityFilterHoldDetail),
             scope, alive = { !host.destroyed }, actions = entityHoldActions,
+            serverManaged = readConfig().dashboardEntityServerManaged,
         )
         surface.setBody(activity.getString(kind.pill), *rows.toTypedArray())
         statusScreens.showStatusSurface(surface) { showWaitingForEntityBootstrap() }
@@ -661,9 +728,9 @@ internal class DashboardEntityGate(
      * suspended while dark. It carries its due time, so a redraw or a recreated activity never restarts it,
      * and it runs while the panel is dark, as the release build does.
      */
-    private fun armEntityHoldDeadline(kind: EntityHoldKind) {
+    private fun armEntityHoldDeadline(kind: EntityHoldKind, serverTarget: RendererEntityHold.ServerTarget? = null) {
         val now = timers.now()
-        val dueAt = RendererEntityHold.holding(kind.wire, now) + RendererEntityHold.BOUND_MS
+        val dueAt = RendererEntityHold.holding(kind.wire, now, serverTarget) + RendererEntityHold.BOUND_MS
         timers.cancel(entityHoldDeadline)
         timers.post(entityHoldDeadline, (dueAt - now).coerceAtLeast(0L))
     }
@@ -680,8 +747,18 @@ internal class DashboardEntityGate(
      */
     internal suspend fun releaseEntityHold() {
         val kind = holdShown ?: return
+        val armed = RendererEntityHold.snapshot()
         val config = readActivityStateOffMain { readConfig() }
-        if (host.destroyed || !BuiltinDashboard.ownsActivity(host.activityOwner) || holdShown == null) return
+        if (host.destroyed || !BuiltinDashboard.ownsActivity(host.activityOwner) || holdShown != kind) return
+        if (kind == EntityHoldKind.SERVER_SET && waitingForFirstServerSet(config)) {
+            val target = firstSetTarget(config)
+            val hold = RendererEntityHold.snapshot()
+            if (hold == null || armed?.serverTarget?.covers(target) != true || armed.sinceMs != hold.sinceMs ||
+                hold.serverTarget?.covers(target) != true || timers.now() - hold.sinceMs < RendererEntityHold.BOUND_MS) {
+                armEntityHoldDeadline(kind, target)
+                return
+            }
+        }
         timers.cancel(entityBootstrapCheck)
         timers.cancel(entityFilterRetry)
         ++entityBootstrapReadEpoch // a poll still in flight belongs to the hold being ended
@@ -720,7 +797,12 @@ internal class DashboardEntityGate(
         if (host.destroyed || !BuiltinDashboard.ownsActivity(host.activityOwner)) return
         // A filter hold failed on one allow-list, so only another list, or none, can clear it; a learning hold
         // clears when learning has a list it can vouch for.
-        val cleared = if (released.kind == EntityHoldKind.FILTER_HOLD.wire) {
+        val cleared = if (released.serverTarget != null) {
+            val target = firstSetTarget(config)
+            val waiting = waitingForFirstServerSet(config)
+            RendererEntityHold.reconcileServerWait(target, waiting)
+            !waiting || !released.serverTarget.covers(target)
+        } else if (released.kind == EntityHoldKind.FILTER_HOLD.wire) {
             entityFilterKey(config) != released.key
         } else {
             !entityLearningHold(config)
@@ -757,6 +839,8 @@ internal class DashboardEntityGate(
     }
 
     /** The renderer must stay behind a native hold screen rather than open Home Assistant. */
+    val awaitingServerSelection get() = holdShown == EntityHoldKind.SERVER_SET && !rendererAdmitted
+
     fun holdsRenderer(config: Config): Boolean = shouldHoldRendererForEntityBootstrap(config) || entityFilterNativeHold != null
 
     /**
@@ -782,6 +866,7 @@ internal class DashboardEntityGate(
     }
 
     fun stopLease() {
+        appliedEvidence.clear()
         entityFilterLease?.let(EntityFilterTelemetry::stop)
         entityFilterLease = null
     }
@@ -797,23 +882,33 @@ internal class DashboardEntityGate(
      * [EntityFilterInterceptorUnavailable], after destroying [view], when automatic filtering must hold the
      * native screen instead of opening Home Assistant unfiltered.
      */
-    fun installDocumentStartFilter(view: WebView, config: Config, documentStartOrigins: Set<String>) {
+    fun installDocumentStartFilter(view: DashboardSurface, config: Config, documentStartOrigins: Set<String>) {
         // Intercept only the primary HA socket's outbound subscribe_entities command. The socket itself
         // remains Chromium-native, preserving its TLS, compression and external-app lifecycle signals.
         val filterLease = entityFilterLease
+        val installation = appliedEvidence.beginInstall(filterLease, view)
+        var installedFilter = false
         if (filterLease != null && EntityFilterTelemetry.isActive(filterLease)) {
             try {
-                androidx.webkit.WebViewCompat.addDocumentStartJavaScript(
+                registerDocumentStart(
                     view,
                     requireNotNull(preparedEntityFilter?.script).getOrThrow(),
                     documentStartOrigins,
                 )
+                installedFilter = true
                 entityFilterRetryPolicy.reset()
             } catch (error: Throwable) {
                 if (fallbackFromEntityFilterInterceptor(error, config.dashboardEntityLearningEnabled)) {
                     runCatching { view.destroy() }
                     throw EntityFilterInterceptorUnavailable(error)
                 }
+            }
+        }
+        if (entityFilterNativeHold == null) {
+            if (installedFilter) {
+                appliedEvidence.installed(installation, "filtered")
+            } else if (appliedUnfiltered) {
+                appliedEvidence.installed(installation, "unfiltered")
             }
         }
         // The enabled measurement arm observes the exact HA entity socket in both filter-on and
@@ -825,8 +920,7 @@ internal class DashboardEntityGate(
             )
         ) runCatching {
             if (documentStartSupported()) {
-                androidx.webkit.WebViewCompat.addDocumentStartJavaScript(
-                    view,
+                view.addDocumentStartScript(
                     EntityFilterProtocol.trafficObserverDocumentStartScript(config.haEffectiveUrl, documentStartOrigins),
                     documentStartOrigins,
                 )

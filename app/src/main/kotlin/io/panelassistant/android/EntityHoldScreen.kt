@@ -45,9 +45,20 @@ internal fun entityHoldRows(
     scope: CoroutineScope,
     alive: () -> Boolean,
     actions: EntityHoldActions,
+    serverManaged: Boolean,
 ): Pair<List<View?>, EntityLearningViews?> {
     fun text(id: Int, vararg args: Any) = context.getString(id, *args)
+    if (serverManaged || BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) {
+        return listOf(
+            notice.line(text(R.string.preparing_dashboard)),
+            notice.footer(filterHoldDetail ?: text(R.string.entity_scan_preparing_detail)),
+            if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY && kind == EntityHoldKind.FILTER_HOLD) notice.actions(
+                notice.action(text(R.string.try_again), primary = true) { actions.retryFilter() },
+            ) else null,
+        ) to null
+    }
     return when (kind) {
+        EntityHoldKind.SERVER_SET -> listOf(notice.line(text(R.string.preparing_dashboard))) to null
         EntityHoldKind.LEARNING -> {
             // Deterministic milestones, not a spinner: nobody trusts the circle (hardware review), and the
             // count updates with the live scan on every bootstrap poll tick.

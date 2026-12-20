@@ -25,6 +25,7 @@ static int peer_auth_test_stat(const char *path, struct stat *st) {
 #define SOCK_NAME "hapaneld-helper-peer-auth-test"
 #define stat(path, st) peer_auth_test_stat((path), (st))
 #define main hapaneld_helper_main_for_peer_auth_test
+#include "../src/identity.c"
 #include "../src/main.c"
 #undef main
 #undef stat
@@ -43,6 +44,7 @@ void conn_release(void) {}
 int conn_admit(void) { return 1; }
 int guard_maintenance_init(void) { return 0; }
 int guard_maintenance_replacement_safe(void) { return 0; }
+int guard_maintenance_replacement_parent_requested(void) { return 0; }
 int guard_maintenance_retire_uninstalled(void) { return -1; }
 int guard_maintenance_replacement_parent_grant(char nonce[65]) { (void)nonce; return -1; }
 int guard_maintenance_replacement_export_lease(void) { return -1; }
@@ -55,10 +57,16 @@ int guard_maintenance_replacement_worker_commit_app(const char nonce[65]) {
     (void)nonce; return -1;
 }
 int guard_maintenance_reconcile_stale_replacement(void) { return -1; }
+int guard_maintenance_bootstrap_upgrade_app(pid_t peer_pid, const char *socket_name,
+                                            int (*adb_listener_open)(void), unsigned timeout_ms) {
+    (void)peer_pid; (void)socket_name; (void)adb_listener_open; (void)timeout_ms;
+    return -1;
+}
 int guard_maintenance_replacement_startup_reconcile_app(char nonce[65]) {
     (void)nonce; return 0;
 }
 void guard_maintenance_set_supervised(int supervised) { (void)supervised; }
+void guard_maintenance_set_worker_retirement(_Atomic int *retirement) { (void)retirement; }
 void guard_maintenance_set_supervisor_owner(void) {}
 int guard_maintenance_supervisor_tick(void) { return 0; }
 int guard_maintenance_supervisor_work_deadline(enum guard_supervisor_work work,

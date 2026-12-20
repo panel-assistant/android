@@ -1,0 +1,115 @@
+package io.panelassistant.android
+
+import io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The facts Panel Assistant states outlive Panel Assistant being unreachable, and belong to one account. */
+class PanelAssistantHaFactsStoreTest {
+    private fun area(id: String) = JSONObject().put("id", id).put("name", JSONObject.NULL).put("admin", false)
+        .put("areas", JSONArray().put(JSONObject().put("area_id", id).put("name", id.replaceFirstChar(Char::uppercase))))
+
+    private val site = JSONObject().put("latitude", 51.507351).put("longitude", -0.127758).put("elevation", 35).put("time_zone", "Europe/London")
+    private val pipelines = JSONObject().put("preferred_pipeline", "p1")
+        .put("pipelines", JSONArray().put(JSONObject().put("id", "p1").put("name", "Home").put("tts_language", "en-GB")))
+
+    private fun bound(): Pair<Config, HaConnectionRoute> {
+        val config = Config(fakePreferences().instance)
+        config.setHaConnection("https://ha.example", "token")
+        val route = HaConnectionRoutes.current(config)
+        assertTrue(HaConnectionRoutes.learn(config, route, HaConnectionAdvertisement("a".repeat(32), "b".repeat(32), emptyList()), "entry"))
+        return config to route
+    }
+
+    @Test fun `a hello's facts are kept for its account and read back rounded`() {
+        val (config, route) = bound()
+        val heard = mutableListOf<Set<String>>()
+        val listener: (Set<String>) -> Unit = { heard += it }
+        PanelAssistantHaFactsStore.addListener(listener)
+        try {
+            assertTrue(PanelAssistantHaFactsStore.replace(config, route, JSONObject()
+                .put("device_id", "dev1").put("area", area("kitchen")).put("site", site).put("pipelines", pipelines), "s1"))
+        } finally {
+            PanelAssistantHaFactsStore.removeListener(listener)
+        }
+
+        val facts = PanelAssistantHaFactsStore.read(config)!!
+        assertEquals("dev1", facts.deviceId)
+        assertEquals("Kitchen", facts.area!!.deviceArea(facts.deviceId).areaName)
+        assertEquals(51.51, facts.site!!.latitude, 0.0)
+        assertEquals(-0.13, facts.site!!.longitude, 0.0)
+        assertEquals("p1", facts.pipelines!!.preferredId)
+        assertEquals("en-GB", facts.pipelines!!.pipelines.single().ttsLanguage)
+        assertEquals(listOf(setOf("device_id", "area", "site", "pipelines")), heard)
+    }
+
+    @Test fun `a push changes only the sections it states, and only after a hello`() {
+        val (config, route) = bound()
+        assertEquals("nothing to merge onto before a hello", emptySet<String>(),
+            PanelAssistantHaFactsStore.merge(config, JSONObject().put("site", site), "s1") { true })
+        assertNull(PanelAssistantHaFactsStore.read(config))
+
+        PanelAssistantHaFactsStore.replace(config, route, JSONObject().put("device_id", "dev1").put("area", area("kitchen")), "s1")
+        assertEquals(setOf("site"), PanelAssistantHaFactsStore.merge(config, JSONObject().put("site", site), "s1") { true })
+        // A malformed section is ignored and the stored one kept.
+        assertEquals(emptySet<String>(), PanelAssistantHaFactsStore.merge(config, JSONObject().put("area", JSONObject().put("id", "hall")), "s1") { true })
+
+        val facts = PanelAssistantHaFactsStore.read(config)!!
+        assertEquals("dev1", facts.deviceId)
+        assertEquals("kitchen", facts.area!!.id)
+        assertEquals("Europe/London", facts.site!!.timeZone)
+    }
+
+    @Test fun `a later hello that leaves a section out forgets it`() {
+        val (config, route) = bound()
+        PanelAssistantHaFactsStore.replace(config, route, JSONObject().put("device_id", "dev1").put("pipelines", pipelines), "s1")
+
+        PanelAssistantHaFactsStore.replace(config, route, JSONObject().put("device_id", "dev1"), "s1")
+
+        assertNull(PanelAssistantHaFactsStore.read(config)!!.pipelines)
+    }
+
+    @Test fun `another account never reads the facts stated for the last one`() {
+        val (config, route) = bound()
+        PanelAssistantHaFactsStore.replace(config, route, JSONObject().put("device_id", "dev1").put("area", area("kitchen")), "s1")
+
+        config.setHaRefreshToken("another-account")
+
+        assertEquals("a credential change forgets them", "", config.panelAssistantHaFactsRecord())
+        assertNull(PanelAssistantHaFactsStore.read(config))
+        assertEquals(emptySet<String>(), PanelAssistantHaFactsStore.merge(config, JSONObject().put("device_id", "dev2"), "s1") { true })
+        assertFalse("a hello learned for the earlier account stores nothing", PanelAssistantHaFactsStore.replace(config, route, JSONObject().put("device_id", "dev3"), "s1"))
+    }
+
+    @Test fun `a hello whose set could not be stored never owns the facts`() {
+        val prefs = fakePreferences()
+        val config = Config(prefs.instance)
+        config.setHaConnection("https://ha.example", "token")
+        val route = HaConnectionRoutes.current(config)
+        assertTrue(HaConnectionRoutes.learn(config, route, HaConnectionAdvertisement("a".repeat(32), "b".repeat(32), emptyList()), "entry"))
+        assertTrue(PanelAssistantHaFactsStore.replace(config, route, JSONObject().put("area", area("kitchen")), "s1"))
+
+        prefs.commitsSucceed.set(false)
+        assertFalse(PanelAssistantHaFactsStore.replace(config, route, JSONObject().put("area", area("hall")), "s2"))
+        prefs.commitsSucceed.set(true)
+
+        assertEquals("the unstored hello's session owns nothing", emptySet<String>(),
+            PanelAssistantHaFactsStore.merge(config, JSONObject().put("device_id", "dev9"), "s2") { true })
+        assertEquals(setOf("device_id"), PanelAssistantHaFactsStore.merge(config, JSONObject().put("device_id", "dev9"), "s1") { true })
+    }
+
+    @Test fun `facts stored for another account are never read`() {
+        val prefs = fakePreferences()
+        val config = Config(prefs.instance)
+        config.setHaConnection("https://ha.example", "token")
+        prefs.values[PanelAssistantHaFactsStore.PREF] = JSONObject().put("owner", "f".repeat(64))
+            .put("ha", JSONObject().put("device_id", "dev1")).toString()
+
+        assertNull(PanelAssistantHaFactsStore.read(config))
+    }
+}

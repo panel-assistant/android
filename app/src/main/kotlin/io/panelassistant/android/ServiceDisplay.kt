@@ -8,6 +8,7 @@ import android.provider.Settings
 import android.util.Log
 import io.panelassistant.android.control.AutoBrightnessController
 import io.panelassistant.android.control.AutoSleepController
+import io.panelassistant.android.control.AutoSleepRoomLightsHandle
 import io.panelassistant.android.control.BrightnessController
 import io.panelassistant.android.control.BrightnessPreferenceOrigin
 import io.panelassistant.android.control.BrightnessSettingObserver
@@ -23,7 +24,8 @@ import io.panelassistant.android.platform.AndroidScreenPower
 import io.panelassistant.android.sensors.HaAmbientLuxSubscriber
 import io.panelassistant.android.sensors.HaAmbientSourcePhase
 import io.panelassistant.android.sensors.HaPresenceSourceManager
-import io.panelassistant.android.sensors.HaSiteMetadataClient
+import io.panelassistant.android.panelassistant.PanelAssistantHaFactsProtocol
+import io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore
 import io.panelassistant.android.sensors.SensorReporter
 import io.panelassistant.android.util.DashboardTheme
 import io.panelassistant.android.util.MonotonicDeadline
@@ -161,12 +163,13 @@ internal class ServiceDisplay(
         private set
     lateinit var haAmbientLux: HaAmbientLuxSubscriber
         private set
-    private lateinit var haSiteMetadata: HaSiteMetadataClient
     private var brightnessObserver: ContentObserver? = null
     private var screenOffTimeoutObserver: ContentObserver? = null
     private var portalSleepTimeoutObserver: ContentObserver? = null
     private var haCandidateIdentity = ""
     private val adaptiveSiteGeneration = java.util.concurrent.atomic.AtomicLong()
+    /** The site and light-seed read of the latest adaptive reconfigure; a newer one cancels it. */
+    @Volatile private var adaptiveSeedJob: kotlinx.coroutines.Job? = null
     // One observer task at a time, in delivery order, on the service scope's IO pool: no thread of its own.
     private val brightnessObserverLane = Dispatchers.IO.limitedParallelism(1)
     lateinit var screen: ScreenController
@@ -177,12 +180,13 @@ internal class ServiceDisplay(
         private set
     private val screenExitRecoveryOwner = AtomicReference<CompletableFuture<Boolean>?>(null)
 
-    /** Brightness, the vendor screen route, the screen controller, adaptive brightness and the site client. */
+    /** Brightness, the vendor screen route, the screen controller, adaptive brightness and its site. */
     fun buildControllers() {
         val isPortal = io.panelassistant.android.control.MetaPortalSupport.isMetaPortalProfile(profile().id)
         brightness = BrightnessController(
             service,
             scale = io.panelassistant.android.control.BacklightScale.forProfile(profile(), config().ownedBacklightLevel),
+            minVisible = profile().minBrightness ?: BrightnessController.MIN_VISIBLE,
             portalSleepTimeout = if (isPortal) {
                 io.panelassistant.android.control.PortalSleepTimeoutCustody(
                     io.panelassistant.android.control.AndroidPortalSleepTimeoutStore(service),
@@ -205,7 +209,8 @@ internal class ServiceDisplay(
                 ),
             )
         }
-        vendorScreen = profile().vendorService?.let { io.panelassistant.android.platform.LocalRpcVendorScreen(it.port, config().vendorBrightnessCustody()) }
+        vendorScreen = profile().vendorService
+            ?.let { io.panelassistant.android.platform.LocalRpcVendorScreen(it.port, config().vendorBrightnessCustody()) }
             ?: io.panelassistant.android.platform.NoVendorScreen
         screen = ScreenController(
             brightness,
@@ -214,14 +219,28 @@ internal class ServiceDisplay(
             route = resolveRoute(),
             displacedTimeout = io.panelassistant.android.control.ConfigDisplacedScreenTimeout(config()),
             vendor = vendorScreen,
-            onDisplacedTimeoutRestored = { brightness.settlePortalStandbyAfterWake(config()) },
             resolveRoute = resolveRoute,
+            beforeTimeoutDisplaced = brightness::preparePortalStandbyForSleep,
+            onDisplacedTimeoutRestored = { brightness.settlePortalStandbyAfterWake(config()) },
         )
         autoBright = AutoBrightnessController(
             service, brightness, config(), screen::actuateBrightnessIfOn,
             onAmbientThemeChanged = ::reconcileAmbientTheme,
         )
-        haSiteMetadata = HaSiteMetadataClient(config())
+        PanelAssistantHaFactsStore.addListener(followStatedSite)
+    }
+
+    /** Adaptive brightness takes Home Assistant's site from Panel Assistant whenever it states it. */
+    private val followStatedSite: (Set<String>) -> Unit = { sections ->
+        if (PanelAssistantHaFactsProtocol.SITE in sections && !teardownBoundary.isStopping) {
+            val generation = adaptiveSiteGeneration.get()
+            scope.launch {
+                val site = PanelAssistantHaFactsStore.read(config())?.site
+                if (site != null && config().autoBrightness && !teardownBoundary.isStopping &&
+                    adaptiveSiteGeneration.get() == generation
+                ) autoBright.updateSite(site.latitude, site.longitude, site.timeZone)
+            }
+        }
     }
 
     /** The Home Assistant ambient-light source and the screen's wake callbacks; after the Home Assistant links. */
@@ -235,6 +254,7 @@ internal class ServiceDisplay(
             onStatus = { status ->
                 autoBright.setHaSourceAvailable(status.phase == HaAmbientSourcePhase.LIVE)
             },
+            reads = haLinks().panelAssistantRequests,
         )
         screen.onWakeCompleted = {
             scope.launch(Dispatchers.Default) { autoBright.reapplyLatest() }
@@ -258,7 +278,7 @@ internal class ServiceDisplay(
             screenOffMechanism = profile().screenOff.name.lowercase(),
             screenRouteSelection = screen::routeSelection,
             directRootExpected = profile().appCanSu,
-            heldSleep = screen::heldSleepRecord,
+            sleepSettings = screen::configuredSleepSettings,
         )
 
         autoSleep = AutoSleepController(
@@ -316,14 +336,28 @@ internal class ServiceDisplay(
             },
             sourceManagerFactory = { offerAggregate ->
                 HaPresenceSourceManager(
-                    scope = scope,
                     config = config(),
                     streamOwner = haLinks().haExactEntityStream,
                     offerAggregate = offerAggregate,
+                    reads = haLinks().panelAssistantRequests,
+                    onRequestChanged = { haLinks().panelAssistantRequests.restate() },
                 ).also { presenceSourceManager = it }
+            },
+            roomLightsFactory = { offerLights ->
+                io.panelassistant.android.sensors.HaRoomLightSources(
+                    config = config(),
+                    streamOwner = haLinks().haExactEntityStream,
+                    onSnapshot = { offerLights(it) },
+                    onRequestChanged = { haLinks().panelAssistantRequests.restate() },
+                ).also { roomLightSources = it }.let { owner ->
+                    AutoSleepRoomLightsHandle(refresh = owner::refresh, close = owner::close)
+                }
             },
         )
     }
+
+    /** The live room-light owner, for the Auto-sleep page's lights routes. */
+    @Volatile private var roomLightSources: io.panelassistant.android.sensors.HaRoomLightSources? = null
 
     /** The live source manager, for the owner's presence-sensor picker routes. */
     @Volatile private var presenceSourceManager: io.panelassistant.android.sensors.HaPresenceSourceManager? = null
@@ -353,7 +387,7 @@ internal class ServiceDisplay(
         vendorScreen.holdBrightness { screen.restoreLevelOverVendor() }
     }
 
-    /** Take the brightness and auto-dim back from a vendor that moved them while the panel runs. */
+    /** Take the brightness back from a vendor that moved it while the panel runs. */
     fun holdLevelAgainstVendor() {
         if (::screen.isInitialized) screen.holdAgainstVendor()
     }
@@ -370,8 +404,9 @@ internal class ServiceDisplay(
         if (::screen.isInitialized) screen.closeAdmission()
     }
 
-    /** Main thread, teardown: stop the adaptive site fetch and the brightness setting observer. */
+    /** Main thread, teardown: stop following the site and the brightness setting observer. */
     fun closeObservers() {
+        PanelAssistantHaFactsStore.removeListener(followStatedSite)
         adaptiveSiteGeneration.incrementAndGet()
         brightnessObserver?.let { observer ->
             runCatching { service.contentResolver.unregisterContentObserver(observer) }
@@ -428,6 +463,32 @@ internal class ServiceDisplay(
                 ?: io.panelassistant.android.sensors.HaPresenceSourceUpdate.UNAVAILABLE
         override fun noteAreaChanged() {
             refreshAutoSleepPresence()
+        }
+        override suspend fun lightSourcesJson(): String {
+            val owner = roomLightSources
+            val selection = owner?.selection()
+            val candidates = if (selection == null || selection.phase == io.panelassistant.android.sensors.HaRoomLightsPhase.OFF) null
+            else kotlinx.coroutines.withTimeoutOrNull(io.panelassistant.android.sensors.HaPresenceSourceManager.PICKER_READ_TIMEOUT_MS) {
+                runCatching {
+                    val answer = haLinks().panelAssistantRequests.read(
+                        io.panelassistant.android.panelassistant.PanelAssistantHaReads.LIGHT_SOURCES, org.json.JSONObject(),
+                        io.panelassistant.android.sensors.HaPresenceSourceManager.PICKER_READ_TIMEOUT_MS,
+                    )
+                    io.panelassistant.android.sensors.lightPickerRows(answer)
+                }.getOrNull()
+            }
+            val (live, streamLive) = owner?.liveReading() ?: (emptyMap<String, String>() to false)
+            return io.panelassistant.android.http.roomLightsJson(selection, config().presenceLightSources(), live, streamLive, candidates)
+        }
+        override fun setLightSources(entityIds: List<String>): io.panelassistant.android.sensors.HaPresenceSourceUpdate {
+            if (!config().setPresenceLightSources(entityIds)) return io.panelassistant.android.sensors.HaPresenceSourceUpdate.COMMIT_FAILED
+            refreshAutoSleepPresence()
+            return io.panelassistant.android.sensors.HaPresenceSourceUpdate.UPDATED
+        }
+        override fun setLightIncluded(entityId: String, included: Boolean): io.panelassistant.android.sensors.HaPresenceSourceUpdate {
+            val owner = roomLightSources ?: return io.panelassistant.android.sensors.HaPresenceSourceUpdate.UNAVAILABLE
+            return if (owner.setIncluded(config(), entityId, included)) io.panelassistant.android.sensors.HaPresenceSourceUpdate.UPDATED
+            else io.panelassistant.android.sensors.HaPresenceSourceUpdate.STALE
         }
     }
 
@@ -534,9 +595,13 @@ internal class ServiceDisplay(
             setSource = haAmbientLux::setSource,
         )
         val generation = adaptiveSiteGeneration.incrementAndGet()
+        // A superseded seed read is cancelled rather than left queued for the session.
+        adaptiveSeedJob?.cancel()
+        adaptiveSeedJob = null
         if (enabled) {
-            scope.launch {
-                val site = haSiteMetadata.fetch().metadata
+            adaptiveSeedJob = scope.launch {
+                // Panel Assistant states the site; the last statement serves while it is unreachable.
+                val site = PanelAssistantHaFactsStore.read(config())?.site
                 if (site != null && !teardownBoundary.isStopping && adaptiveSiteGeneration.get() == generation) {
                     autoBright.updateSite(site.latitude, site.longitude, site.timeZone)
                 }

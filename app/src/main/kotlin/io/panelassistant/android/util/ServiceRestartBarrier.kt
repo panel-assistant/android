@@ -29,9 +29,13 @@ internal class ServiceRestartBarrier {
             predecessor.get()
         }
 
-        /** Open the next same-process generation only after this generation is completely quiescent. */
+        /**
+         * Open the next same-process generation only after this generation is completely quiescent, and never
+         * ahead of an older one: a generation stopped before it awaited its predecessor (its startup cancelled)
+         * completes only once that predecessor has, so every successor waits for every older teardown.
+         */
         fun completeTeardown() {
-            completion.complete(Unit)
+            predecessor.whenComplete { _, _ -> completion.complete(Unit) }
         }
     }
 }

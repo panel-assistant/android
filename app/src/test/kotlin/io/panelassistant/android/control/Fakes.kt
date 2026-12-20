@@ -3,6 +3,7 @@ package io.panelassistant.android.control
 import io.panelassistant.android.device.DeviceProfile
 import io.panelassistant.android.device.EvdevButton
 import io.panelassistant.android.device.LedMechanism
+import io.panelassistant.android.device.RelayPolarity
 import io.panelassistant.android.device.ScreenOff
 import io.panelassistant.android.device.SuForm
 import io.panelassistant.android.metrics.MetricSource
@@ -10,6 +11,7 @@ import io.panelassistant.android.platform.AccessibilityActions
 import io.panelassistant.android.platform.ActivityRef
 import io.panelassistant.android.platform.Daemon
 import io.panelassistant.android.platform.DaemonLongResult
+import io.panelassistant.android.platform.EzspSerialMode
 import io.panelassistant.android.platform.RootRunOutcome
 import io.panelassistant.android.platform.RootShell
 import io.panelassistant.android.platform.ScreenPower
@@ -22,8 +24,12 @@ fun fakeProfile(
     relayBase: String? = null,
     relayBaseFallbacks: List<String> = emptyList(),
     relayCount: Int? = null,
+    relayPolarity: RelayPolarity = RelayPolarity.NORMAL,
+    minBrightness: Int? = null,
+    proximityDeclared: Boolean? = null,
     buttonLedGpioBase: Int? = null,
     zigbeeGatewayDir: String? = null,
+    ezspMode: EzspSerialMode? = null,
     evdevButtons: List<EvdevButton> = emptyList(),
     id: String = "test",
     revision: String = "test-revision",
@@ -41,9 +47,13 @@ fun fakeProfile(
     override val ledMechanism = LedMechanism.NONE
     override val screenOff = ScreenOff.BRIGHTNESS_ZERO
     override val zigbeeGatewayDir = zigbeeGatewayDir
+    override val ezspMode = ezspMode
     override val relayBase = relayBase
     override val relayBaseFallbacks = relayBaseFallbacks
     override val relayCount = relayCount
+    override val relayPolarity = relayPolarity
+    override val minBrightness = minBrightness
+    override val proximityDeclared = proximityDeclared
     override val buttonLedGpioBase = buttonLedGpioBase
     override val hasButtonBacklight = hasButtonBacklight
     override val manufacturer: String? = null
@@ -76,6 +86,7 @@ class FakeRootShell(
     val singleAttempts = mutableListOf<String>()
     val outputRan = mutableListOf<String>()
     val isolatedOutputRan = mutableListOf<String>()
+    val bytesRan = mutableListOf<String>()
     var availabilityChecks = 0
         private set
     override fun available(): Boolean { availabilityChecks++; return available }
@@ -95,7 +106,7 @@ class FakeRootShell(
         return outputs.entries.sortedByDescending { it.key.length }.firstOrNull { cmd.contains(it.key) }
             ?.value?.takeIf { it.toByteArray().size.toLong() <= maxBytes }
     }
-    override fun runBytes(cmd: String): ByteArray? = null
+    override fun runBytes(cmd: String): ByteArray? { bytesRan += cmd; return null }
 }
 
 /** Fake [MetricSource] for controllers that read through [io.panelassistant.android.metrics.PanelMetrics]
@@ -317,9 +328,35 @@ class FakeVendorScreen(
         sinceOnMs = before + ms
         lateOverwriteMs?.let { at -> if (before < at && before + ms >= at) node = onLevel }
     }
-    override fun level(): Int? = if (readable) node else null
+    /** Runs on every node read, as if another writer moved the brightness while the read's RPC ran. */
+    var duringLevelRead: (read: Int) -> Unit = {}
+    private var levelReads = 0
+    override fun level(): Int? {
+        duringLevelRead(++levelReads)
+        return if (readable) node else null
+    }
     var holds = 0
-    override fun holdBrightness(): Boolean { holds++; return answers }
+    /** Stargate's own auto-brightness; holding it switches it off. */
+    var auto: Boolean = false
+    /** False once removal has fenced the custody: a hold is refused. */
+    var holdAllowed: Boolean = true
+    /** Runs inside a hold, as if a screen transition landed during the RPC. */
+    var duringHold: () -> Unit = {}
+    override fun holdBrightness(): Boolean {
+        holds++
+        duringHold()
+        if (!answers || !holdAllowed) return false
+        auto = false
+        return true
+    }
+    override fun autoBrightness(): Boolean? = if (answers) auto else null
+    /** True while the hold's own [whileHeld] runs. */
+    var inHold = false
+        private set
+    override fun holdBrightness(whileHeld: () -> Unit): Boolean {
+        inHold = true
+        try { return super.holdBrightness(whileHeld) } finally { inHold = false }
+    }
 }
 
 /** [Backlight] over the Android setting, which re-drives [vendor]'s node only when the value changes. */

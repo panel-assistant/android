@@ -430,4 +430,306 @@ class RelayControllerTest {
         override fun prepareOutputGpio(gpio: Int): Boolean { prepared += gpio; return prepareOk }
         override fun writeSysfs(path: String, value: String): Boolean { writes += path to value; return writeOk }
     }
+
+    @Test fun gen2PowerOnModeReadsWritesAndPreservesSiblingChannelWithoutPassiveRoot() {
+        val tmpDir = java.nio.file.Files.createTempDirectory("gen2-st-relay").toFile()
+        try {
+            val relay1 = java.io.File(tmpDir, "relay1").apply { writeText("0\n") }
+            val relay2 = java.io.File(tmpDir, "relay2").apply { writeText("1\n") }
+            val modeFile = java.io.File(tmpDir, "mode").apply { writeText("0,2\n") }
+            // Read-only sysfs nodes simulate plain-cat readable, su-writable Gen 2 /sys/class/st_relay.
+            // Use FakeRootShell (not ActuatorRoot) so the real RootShell.writeSysfs validator runs.
+            val root = FakeRootShell()
+            val gen2Profile = io.panelassistant.android.device.profile.BundledProfileFixtures.profile("nspanel-pro-gen2")
+            val relay = RelayController(
+                profile = gen2Profile,
+                root = root,
+                daemon = FakeDaemon(),
+                relayFile = { path ->
+                    val mapped = when {
+                        path == "/sys/class/st_relay" -> tmpDir
+                        path.startsWith("/sys/class/st_relay/") -> java.io.File(tmpDir, path.removePrefix("/sys/class/st_relay/"))
+                        else -> java.io.File(path)
+                    }
+                    object : java.io.File(mapped.path) {
+                        override fun canWrite() = false
+                    }
+                },
+            )
+
+            assertEquals(2, relay.count())
+            assertEquals(listOf(RelayPowerOnMode.OFF, RelayPowerOnMode.STAY), relay.readPowerOnModes())
+            assertEquals(RelayPowerOnMode.OFF, relay.readPowerOnMode(1))
+            assertEquals(RelayPowerOnMode.STAY, relay.readPowerOnMode(2))
+            assertTrue("passive discovery and mode reads never invoke root", root.ran.isEmpty())
+
+            // Single-channel update preserves sibling channel (2 stays STAY while 1 becomes ON) through real RootShell.writeSysfs.
+            assertTrue(relay.setPowerOnMode(1, RelayPowerOnMode.ON))
+            assertEquals(listOf("printf '%s' '1,2' > /sys/class/st_relay/mode"), root.ran)
+
+            // Idempotent bulk write of all channels validates existing 2-channel mode vector first.
+            assertTrue(relay.setPowerOnModes(listOf(RelayPowerOnMode.STAY, RelayPowerOnMode.OFF)))
+            assertEquals("printf '%s' '2,0' > /sys/class/st_relay/mode", root.ran.last())
+
+            // Wrong channel count and out-of-range channel fail closed without writing.
+            assertFalse(relay.setPowerOnModes(listOf(RelayPowerOnMode.OFF)))
+            assertFalse(relay.setPowerOnMode(3, RelayPowerOnMode.ON))
+            assertEquals(2, root.ran.size)
+
+            // Partial discovery on Gen 2 (profile declares relay_count=2, only relay1 discovered,
+            // AND live mode node holds a one-token value "0"): both setters refuse to emit a
+            // one-token write because the full two-channel topology is not present.
+            val partialDir = java.nio.file.Files.createTempDirectory("gen2-partial-relay").toFile()
+            try {
+                java.io.File(partialDir, "relay1").writeText("0\n")
+                java.io.File(partialDir, "mode").writeText("0\n")
+                val partialRoot = FakeRootShell()
+                val partialRelay = RelayController(
+                    profile = gen2Profile,
+                    root = partialRoot,
+                    daemon = FakeDaemon(),
+                    relayFile = { path ->
+                        val mapped = when {
+                            path == "/sys/class/st_relay" -> partialDir
+                            path.startsWith("/sys/class/st_relay/") -> java.io.File(partialDir, path.removePrefix("/sys/class/st_relay/"))
+                            else -> java.io.File(path)
+                        }
+                        object : java.io.File(mapped.path) {
+                            override fun canWrite() = false
+                        }
+                    },
+                )
+                assertEquals(1, partialRelay.count())
+                assertEquals(null, partialRelay.readPowerOnModes())
+                assertFalse(partialRelay.setPowerOnMode(1, RelayPowerOnMode.ON))
+                assertFalse(partialRelay.setPowerOnModes(listOf(RelayPowerOnMode.ON)))
+                assertTrue("partial Gen 2 discovery must never emit a one-token mode write", partialRoot.ran.isEmpty())
+            } finally {
+                partialDir.listFiles()?.forEach { it.delete() }
+                partialDir.delete()
+            }
+
+            // Malformed mode node fails closed on read, single-channel update, and bulk write.
+            modeFile.writeText("0,9\n")
+            assertEquals(null, relay.readPowerOnModes())
+            assertFalse(relay.setPowerOnMode(1, RelayPowerOnMode.OFF))
+            assertFalse(relay.setPowerOnModes(listOf(RelayPowerOnMode.OFF, RelayPowerOnMode.OFF)))
+            assertEquals(2, root.ran.size)
+
+            // Missing mode node returns null and refuses writes.
+            assertTrue(modeFile.delete())
+            assertEquals(null, relay.readPowerOnModes())
+            assertFalse(relay.setPowerOnModes(listOf(RelayPowerOnMode.OFF, RelayPowerOnMode.OFF)))
+            assertEquals(2, root.ran.size)
+        } finally {
+            tmpDir.listFiles()?.forEach { it.setWritable(true); it.delete() }
+            tmpDir.delete()
+        }
+    }
+
+    private fun mappedRelayFile(
+        layoutBase: String,
+        dir: File,
+        writable: Boolean = false,
+        other: File? = null,
+    ): (String) -> File = { path ->
+        val mapped = when {
+            path == layoutBase -> dir
+            path.startsWith("$layoutBase/") -> File(dir, path.removePrefix("$layoutBase/"))
+            other != null -> other
+            else -> File(path)
+        }
+        if (writable) mapped else object : File(mapped.path) { override fun canWrite() = false }
+    }
+
+    @Test fun gen2QualifiedModeThroughHelperSeamSupportsPassiveReadsSiblingPreservationAndRefusesPartialOrUnpinnedTopology() {
+        val gen2Profile = BundledProfileFixtures.profile("nspanel-pro-gen2")
+        val fullDir = java.nio.file.Files.createTempDirectory("gen2-helper-full").toFile()
+        val partialDir = java.nio.file.Files.createTempDirectory("gen2-helper-partial").toFile()
+        try {
+            val fullMode = File(fullDir, "mode").apply { writeText("0,2\n") }
+            val fullWire = wire().apply { count("ST_RELAY", "2") }
+            val fullRoot = FakeRootShell()
+            val fullRelay = RelayController(
+                profile = gen2Profile,
+                root = fullRoot,
+                daemon = fullWire.client,
+                relayFile = mappedRelayFile("/sys/class/st_relay", fullDir),
+            )
+            assertEquals(2, fullRelay.count())
+            assertEquals(listOf(RelayPowerOnMode.OFF, RelayPowerOnMode.STAY), fullRelay.readPowerOnModes())
+            assertEquals(RelayPowerOnMode.OFF, fullRelay.readPowerOnMode(1))
+            assertEquals(RelayPowerOnMode.STAY, fullRelay.readPowerOnMode(2))
+            assertTrue("passive helper discovery and mode reads never invoke root", fullRoot.ran.isEmpty())
+            assertTrue(fullRoot.outputRan.isEmpty())
+            assertEquals(0, fullRoot.availabilityChecks)
+            assertEquals(listOf("RELAYREAD ST_RELAY COUNT"), fullWire.bytes.map { it.second })
+
+            // Single-channel update preserves sibling channel 1 (OFF) when updating channel 2 to ON,
+            // and bulk write validates the live 2-channel vector before writing.
+            assertTrue(fullRelay.setPowerOnMode(2, RelayPowerOnMode.ON))
+            assertTrue(fullRelay.setPowerOnModes(listOf(RelayPowerOnMode.STAY, RelayPowerOnMode.OFF)))
+            assertEquals(
+                listOf(
+                    "printf '%s' '0,1' > /sys/class/st_relay/mode",
+                    "printf '%s' '2,0' > /sys/class/st_relay/mode",
+                ),
+                fullRoot.ran,
+            )
+            assertEquals("0,2\n", fullMode.readText())
+
+            // Partial helper discovery (COUNT=1) with one-token live mode "0" fails closed without writes.
+            val partialMode = File(partialDir, "mode").apply { writeText("0\n") }
+            val partialRoot = FakeRootShell()
+            val partialRelay = RelayController(
+                profile = gen2Profile,
+                root = partialRoot,
+                daemon = wire().apply { count("ST_RELAY", "1") }.client,
+                relayFile = mappedRelayFile("/sys/class/st_relay", partialDir),
+            )
+            assertEquals(1, partialRelay.count())
+            assertNull(partialRelay.readPowerOnModes())
+            assertNull(partialRelay.readPowerOnMode(1))
+            assertFalse(partialRelay.setPowerOnMode(1, RelayPowerOnMode.ON))
+            assertFalse(partialRelay.setPowerOnModes(listOf(RelayPowerOnMode.ON)))
+            assertTrue(partialRoot.ran.isEmpty())
+            assertEquals("0\n", partialMode.readText())
+
+            // An unpinned profile (relayCount = null) or wrong relay base fails closed even with id nspanel-pro-gen2.
+            val unpinnedRoot = FakeRootShell()
+            val unpinned = RelayController(
+                profile = fakeProfile(id = "nspanel-pro-gen2", appCanSu = true, relayBase = "/sys/class/st_relay", relayCount = null),
+                root = unpinnedRoot,
+                daemon = wire().apply { count("ST_RELAY", "2") }.client,
+                relayFile = mappedRelayFile("/sys/class/st_relay", fullDir),
+            )
+            assertEquals(2, unpinned.count())
+            assertNull(unpinned.readPowerOnModes())
+            assertFalse(unpinned.setPowerOnMode(1, RelayPowerOnMode.ON))
+            assertFalse(unpinned.setPowerOnModes(listOf(RelayPowerOnMode.ON, RelayPowerOnMode.OFF)))
+            assertTrue(unpinnedRoot.ran.isEmpty())
+
+            val wrongBaseRoot = FakeRootShell()
+            val wrongBase = RelayController(
+                profile = fakeProfile(id = "nspanel-pro-gen2", appCanSu = true, relayBase = "/sys/class/strelay", relayCount = 2),
+                root = wrongBaseRoot,
+                daemon = wire().apply { count("STRELAY", "2") }.client,
+                relayFile = mappedRelayFile("/sys/class/strelay", fullDir),
+            )
+            assertEquals(2, wrongBase.count())
+            assertNull(wrongBase.readPowerOnModes())
+            assertFalse(wrongBase.setPowerOnMode(1, RelayPowerOnMode.ON))
+            assertTrue(wrongBaseRoot.ran.isEmpty())
+
+            // Unqualified 2-relay strelay profiles (such as Shelly X2i) stay refused even with a valid mode file.
+            val shellyRoot = FakeRootShell(available = false)
+            File(fullDir, "relay1").writeText("0\n")
+            File(fullDir, "relay2").writeText("1\n")
+            val shelly = RelayController(
+                profile = BundledProfileFixtures.profile("shelly-wall-display-x2i"),
+                root = shellyRoot,
+                daemon = wire().apply { missing = true }.client,
+                relayFile = mappedRelayFile("/sys/class/strelay", fullDir, writable = true),
+            )
+            assertEquals(2, shelly.count())
+            assertNull(shelly.readPowerOnModes())
+            assertFalse(shelly.setPowerOnMode(1, RelayPowerOnMode.ON))
+            assertFalse(shelly.setPowerOnModes(listOf(RelayPowerOnMode.ON, RelayPowerOnMode.OFF)))
+            assertEquals("0,2\n", fullMode.readText())
+            assertTrue(shellyRoot.ran.isEmpty())
+        } finally {
+            fullDir.deleteRecursively()
+            partialDir.deleteRecursively()
+        }
+    }
+
+    @Test fun s9eRefusesPowerOnModeOnPartialAndFullDiscoveryAcrossBothReportedLayouts() {
+        val s9eProfile = BundledProfileFixtures.profile("s9e")
+
+        // Exercise both reported S9E sysfs layouts (primary /sys/class/strelay and fallback /sys/class/st_relay),
+        // through both the production helper seam and direct readable-only sysfs discovery.
+        for ((layoutBase, selector) in listOf("/sys/class/strelay" to "STRELAY", "/sys/class/st_relay" to "ST_RELAY")) {
+            for (useHelper in listOf(true, false)) {
+                // 1) Partial one-relay discovery with synthetic single-token mode "0": must refuse read & both setters.
+                val partialDir = java.nio.file.Files.createTempDirectory("s9e-partial-$selector-$useHelper").toFile()
+                try {
+                    if (!useHelper) File(partialDir, "relay1").writeText("0\n")
+                    val modeFile = File(partialDir, "mode").apply { writeText("0\n") }
+                    val wire = wire().apply {
+                        if (!useHelper) missing = true
+                        else if (selector == "STRELAY") count("STRELAY", "1")
+                        else { count("STRELAY", "0"); count("ST_RELAY", "1") }
+                    }
+                    val root = FakeRootShell()
+                    val relay = RelayController(
+                        profile = s9eProfile,
+                        root = root,
+                        daemon = wire.client,
+                        relayFile = mappedRelayFile(layoutBase, partialDir, other = File(partialDir, "absent")),
+                    )
+                    val ctx = "layout=$layoutBase helper=$useHelper partial"
+                    assertEquals(ctx, 1, relay.count())
+                    val expectedQueries = if (!useHelper) emptyList()
+                    else if (selector == "STRELAY") listOf("RELAYREAD STRELAY COUNT")
+                    else listOf("RELAYREAD STRELAY COUNT", "RELAYREAD ST_RELAY COUNT")
+                    assertEquals(ctx, expectedQueries, wire.bytes.map { it.second })
+                    assertNull(ctx, relay.readPowerOnModes())
+                    assertNull(ctx, relay.readPowerOnMode(1))
+                    assertFalse(ctx, relay.setPowerOnMode(1, RelayPowerOnMode.ON))
+                    assertFalse(ctx, relay.setPowerOnModes(listOf(RelayPowerOnMode.ON)))
+                    assertTrue("$ctx must never invoke root", root.ran.isEmpty())
+                    assertTrue("$ctx must never run root output", root.outputRan.isEmpty())
+                    assertEquals("$ctx must not check root availability passively", 0, root.availabilityChecks)
+                    assertEquals(ctx, "0\n", modeFile.readText())
+                } finally {
+                    partialDir.deleteRecursively()
+                }
+
+                // 2) Complete two-relay discovery with synthetic two-token mode "0,2": normal relay switching
+                // works and excess nodes above 2 are capped, while unqualified power-on mode stays refused.
+                val fullDir = java.nio.file.Files.createTempDirectory("s9e-full-$selector-$useHelper").toFile()
+                try {
+                    if (!useHelper) {
+                        File(fullDir, "relay1").writeText("0\n")
+                        File(fullDir, "relay2").writeText("1\n")
+                        File(fullDir, "relay3").writeText("0\n")
+                    }
+                    val modeFile = File(fullDir, "mode").apply { writeText("0,2\n") }
+                    val wire = wire().apply {
+                        if (!useHelper) missing = true
+                        else {
+                            if (selector != "STRELAY") count("STRELAY", "0")
+                            count(selector, "4"); value(selector, 1, "0"); value(selector, 2, "1")
+                        }
+                    }
+                    val root = FakeRootShell()
+                    val relay = RelayController(
+                        profile = s9eProfile,
+                        root = root,
+                        daemon = wire.client,
+                        relayFile = mappedRelayFile(layoutBase, fullDir, other = File(fullDir, "absent")),
+                    )
+                    val ctx = "layout=$layoutBase helper=$useHelper full"
+                    assertEquals(ctx, 2, relay.count())
+                    assertEquals(ctx, false, relay.read(1))
+                    assertEquals(ctx, true, relay.read(2))
+                    assertNull(ctx, relay.read(3))
+                    assertNull(ctx, relay.readPowerOnModes())
+                    assertNull(ctx, relay.readPowerOnMode(1))
+                    assertNull(ctx, relay.readPowerOnMode(2))
+                    assertFalse(ctx, relay.setPowerOnMode(1, RelayPowerOnMode.ON))
+                    assertFalse(ctx, relay.setPowerOnModes(listOf(RelayPowerOnMode.ON, RelayPowerOnMode.OFF)))
+                    assertTrue("$ctx passive reads and refused mode writes never invoke root", root.ran.isEmpty())
+                    assertEquals(0, root.availabilityChecks)
+                    assertEquals(ctx, "0,2\n", modeFile.readText())
+                    assertTrue(ctx, relay.set(1, true))
+                    assertFalse(ctx, relay.set(3, true))
+                    assertEquals(ctx, listOf("printf '%s' '1' > $layoutBase/relay1"), root.ran)
+                } finally {
+                    fullDir.deleteRecursively()
+                }
+            }
+        }
+        assertEquals("shipped s9e profile must declare its two physical relays", 2, s9eProfile.relayCount)
+    }
 }

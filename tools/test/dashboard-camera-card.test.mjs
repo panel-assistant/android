@@ -8,9 +8,9 @@ import { browserTest, chrome, json, startHarness } from './fixtures/browser-harn
 // it was asked for — so these cover what it says when it does not know yet, when it does, and when
 // the facts go away. A verdict that survives a gap in the facts is the defect they exist to catch.
 
-function cameraFixture(translations = {}) {
-  return `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/info.css">${i18nBridge({ strings: translations })}</head>
-    <body data-hydrate="0" data-hardened="0">
+function cameraFixture(translations = {}, locale = 'en', languages = {}) {
+  return `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/info.css">${i18nBridge({ locale, strings: translations, languages })}</head>
+    <body data-hydrate="0">
     <canvas id="perfchart" width="600" height="96"></canvas><canvas id="respchart" width="600" height="150"></canvas>
     <table id="perf"></table><table id="smtbl"></table><table id="streamtbl"></table><table id="topproc"></table>
     <table id="noisyentities"></table><small id="smhdr"></small><small id="perfage"></small><small id="sensage"></small>
@@ -109,6 +109,28 @@ const cameraHeader = (page) => page.evaluate(() => document.getElementById('camh
 const untilCamera = (page, needle) => page.waitForFunction(
   (text) => document.getElementById('camtbl').textContent.includes(text), needle, { timeout: 20_000 },
 );
+
+browserTest('Camera watcher counts use the selected form, translated generic text and the explicit zero state', async (t) => {
+  const stem = 'dashboard.camera.watchers';
+  const strings = {
+    [stem + '.few']: 'few watchers {count}',
+    [stem + '.many']: '{count} clients',
+    [stem + '.none']: 'zero watchers',
+    [stem + '.other']: 'generic watchers {count}',
+    [stem + '.streaming']: '{watching}; streaming {count}',
+  };
+  const languages = Object.fromEntries(Object.keys(strings).map((key) => [key, 'pl']));
+  languages[stem + '.many'] = 'en';
+  const { page, state } = await startCameraHarness(t, cameraStatus({ clients: 22, stream_clients: 2 }),
+    () => cameraFixture(strings, 'pl', languages));
+  await untilCamera(page, 'few watchers 22; streaming 2');
+
+  state.payload = cameraStatus({ clients: 12, stream_clients: 1 });
+  await untilCamera(page, 'generic watchers 12; streaming 1');
+
+  state.payload = cameraIdle;
+  await untilCamera(page, 'zero watchers');
+});
 
 browserTest('Camera runtime rows render the selected catalogue instead of stale English', async (t) => {
   const translations = {
@@ -389,4 +411,28 @@ browserTest('Two readings that already span the window are still not enough to j
     'two readings spanning the window are still two readings');
 
   await untilCamera(page, 'not keeping up');
+});
+
+// The sidebar's cold shell carries no camera card, profile note or security mode; hydration over the panel
+// connection brings them, and the camera card then follows the panel like a server-rendered one.
+browserTest('the sidebar dashboard mounts its camera card, profile note and mode from hydration', async (t) => {
+  const sidebarShell = () => cameraFixture()
+    .replace('<body data-hydrate="0">', '<body data-hydrate="cold">')
+    .replace(/<div class="card" data-layout-key="camera-stream">[\s\S]*?<\/div><\/div>/,
+      '<div class="card"><table id="proftbl"><tr><td>reading…</td></tr></table><div id="profnote"></div></div><div id="camzone" hidden></div></div>');
+  const card = '<div class="card" data-layout-key="camera-stream"><h2>Camera stream <small id="camhdr"></small></h2><table id="camtbl"><tr><td>reading…</td></tr></table></div>';
+  const served = [];
+  const harness = await startHarness(async (path) => {
+    if (path === '/api/v1/info') return json({ camera: card, profileNote: '<p class="note" id="sheet">Vendor sheet</p>', banners: '', controls: '', cards: {}, shot: false });
+    if (path === '/api/v1/camera/status') { served.push(path); return json(cameraIdle); }
+    return null;
+  }, sidebarShell);
+  const browser = await chromium.launch({ executablePath: chrome, headless: true });
+  const page = await browser.newPage();
+  t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
+  await page.goto(harness.url, { waitUntil: 'domcontentloaded', timeout: 5_000 });
+  await page.waitForFunction(() => document.getElementById('camtbl') && !document.getElementById('camzone'), null, { timeout: 10_000 });
+  await untilServed(served, 1);
+  await untilCamera(page, 'Session');
+  assert.equal(await page.evaluate(() => document.getElementById('sheet').textContent), 'Vendor sheet');
 });

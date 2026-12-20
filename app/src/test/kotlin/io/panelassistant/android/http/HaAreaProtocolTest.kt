@@ -2,6 +2,9 @@ package io.panelassistant.android.http
 
 import io.panelassistant.android.http.HaAreaProtocol.ReconcileAction
 import io.panelassistant.android.dashboard.HaAreaCatalog
+import io.panelassistant.android.panelassistant.PanelAssistantHaFacts
+import io.panelassistant.android.panelassistant.PanelAssistantHaFactsProtocol
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -9,23 +12,22 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HaAreaProtocolTest {
-    private val ENTRY = setOf("entry-abc123")
+    private val officeAreas = """[
+        {"area_id":"office","name":"Office","icon":"mdi:desk"},
+        {"area_id":"kitchen","name":"Kitchen","icon":null},
+        {"area_id":"","name":"Broken"},
+        {"area_id":"noname","name":""}
+    ]"""
 
-    private fun areasJson() = JSONObject(
-        """{"result":[
-            {"area_id":"office","name":"Office","icon":"mdi:desk"},
-            {"area_id":"kitchen","name":"Kitchen"},
-            {"area_id":"","name":"Broken"},
-            {"area_id":"noname","name":""}
-        ]}""",
-    )
+    /** The Area as Panel Assistant states it, read back the way the panel stores it. */
+    private fun stated(areaId: Any? = "office", areas: String = officeAreas, deviceId: String? = "dev1"): PanelAssistantHaFacts {
+        val ha = JSONObject().put("area", JSONObject().put("id", areaId ?: JSONObject.NULL).put("name", JSONObject.NULL)
+            .put("admin", true).put("areas", JSONArray(areas)))
+        deviceId?.let { ha.put("device_id", it) }
+        return PanelAssistantHaFactsProtocol.facts(JSONObject(PanelAssistantHaFactsProtocol.sections(ha)), 0L)
+    }
 
-    private fun devicesJson(areaId: String = "office") = JSONObject(
-        """{"result":[
-            {"id":"other","identifiers":[["panel_assistant","another-entry"]],"area_id":"kitchen"},
-            {"id":"dev1","identifiers":[["panel_assistant","entry-abc123"]],"area_id":"$areaId"}
-        ]}""",
-    )
+    private fun deviceArea(facts: PanelAssistantHaFacts) = facts.area!!.deviceArea(facts.deviceId)
 
     @Test fun aPersonsChoiceIsAnOverrideAdoptionMustNotUndo() {
         // The first precedence rule reverted every deliberate divergence seconds after it was saved: on an
@@ -69,44 +71,28 @@ class HaAreaProtocolTest {
         assertEquals(ReconcileAction.KEEP, HaAreaProtocol.reconcile("", "", admin = true))
     }
 
-    @Test fun areaCatalogCacheRequiresTheSameOwnerAndAnUnexpiredMonotonicAge() {
-        assertTrue(haAreaCacheEntryUsable("owner-a|aid|panel", "owner-a|aid|panel", 100L, 150L, 100L))
-        assertFalse(haAreaCacheEntryUsable("owner-a|aid|panel", "owner-b|aid|panel", 100L, 150L, 100L))
-        assertFalse(haAreaCacheEntryUsable("owner-a|aid|panel", "owner-a|aid|panel", 100L, 200L, 100L))
-        assertFalse(haAreaCacheEntryUsable("owner-a|aid|panel", "owner-a|aid|panel", 100L, 99L, 100L))
-    }
-
-    @Test fun areasReduceToTheFieldsThePickersNeedAndDropBrokenRows() {
-        val areas = HaAreaProtocol.areas(areasJson())
+    @Test fun statedAreasKeepThePickersFieldsAndDropBrokenRows() {
+        val areas = stated().area!!.areas
         assertEquals(listOf("Office", "Kitchen"), areas.map { it.name })
         assertEquals("mdi:desk", areas[0].icon)
         assertEquals("", areas[1].icon)
-        assertTrue(HaAreaProtocol.areas(null).isEmpty())
     }
 
-    @Test fun thePanelDeviceIsFoundByItsPanelAssistantEntryAndJoinedToItsArea() {
-        val areas = HaAreaProtocol.areas(areasJson())
-        val found = HaAreaProtocol.panelDeviceArea(devicesJson(), areas, ENTRY)
+    @Test fun thePanelDeviceIsTheStatedOneJoinedToItsArea() {
+        val found = deviceArea(stated())
         assertTrue(found.found)
         assertEquals("dev1", found.deviceId)
         assertEquals("Office", found.areaName)
         // No area on the device reads as blank, never as a guess.
-        val bare = HaAreaProtocol.panelDeviceArea(devicesJson(areaId = ""), areas, ENTRY)
+        val bare = deviceArea(stated(areaId = null))
         assertTrue(bare.found)
         assertEquals("", bare.areaName)
-        // Unlike the presence path this never throws — setup must be able to say "not found" calmly.
-        val missing = HaAreaProtocol.panelDeviceArea(JSONObject("""{"result":[]}"""), areas, ENTRY)
-        assertFalse(missing.found)
-        assertFalse(HaAreaProtocol.panelDeviceArea(null, areas, ENTRY).found)
+        // Before Panel Assistant registers the device there is no row to move.
+        assertFalse(deviceArea(stated(deviceId = null)).found)
     }
 
-    @Test fun jsonNullDeviceAreaIsUnassigned() {
-        val devices = devicesJson()
-        devices.getJSONArray("result").getJSONObject(1).put("area_id", JSONObject.NULL)
-
-        val area = HaAreaProtocol.panelDeviceArea(
-            devices, HaAreaProtocol.areas(areasJson()), ENTRY,
-        )
+    @Test fun nullDeviceAreaIsUnassigned() {
+        val area = deviceArea(stated(areaId = null))
 
         assertTrue(area.found)
         assertEquals("", area.areaId)
@@ -119,36 +105,32 @@ class HaAreaProtocolTest {
     }
 
     @Test fun existingAreaNamedLiteralNullIsNotAdoptedAsThePanelsArea() {
-        val areas = HaAreaProtocol.areas(JSONObject("""{"result":[{"area_id":"bad-area","name":"null"}]}"""))
-        val area = HaAreaProtocol.panelDeviceArea(
-            devicesJson(areaId = "bad-area"), areas, ENTRY,
-        )
+        val nullAreas = """[{"area_id":"bad-area","name":"null"}]"""
+        val bad = stated(areaId = "bad-area", areas = nullAreas)
+        val area = deviceArea(bad)
         assertTrue(area.found)
         assertEquals("", area.areaName)
-        assertTrue(HaAreaProtocol.hasLiteralNullAssignment(area, areas))
+        assertTrue(HaAreaProtocol.hasLiteralNullAssignment(area, bad.area!!.areas))
         assertEquals(ReconcileAction.KEEP, HaAreaProtocol.reconcile("", area.areaName, admin = true))
-        val officeAreas = HaAreaProtocol.areas(areasJson())
+        val office = stated()
+        assertFalse(HaAreaProtocol.hasLiteralNullAssignment(deviceArea(office), office.area!!.areas))
         assertFalse(HaAreaProtocol.hasLiteralNullAssignment(
-            HaAreaProtocol.panelDeviceArea(devicesJson(), officeAreas, ENTRY), officeAreas,
-        ))
-        assertFalse(HaAreaProtocol.hasLiteralNullAssignment(
-            HaAreaProtocol.panelDeviceArea(devicesJson(areaId = "missing"), areas, ENTRY),
-            areas,
+            deviceArea(stated(areaId = "missing", areas = nullAreas)),
+            bad.area!!.areas,
         ))
     }
 
     @Test fun configAreaCatalogueDoesNotOfferOrReportAnAreaNamedLiteralNull() {
-        val areas = HaAreaProtocol.areas(JSONObject("""{"result":[
+        val areas = """[
             {"area_id":"bad-area","name":" NuLl ","icon":"mdi:alert"},
             {"area_id":"study","name":"Study","icon":"mdi:desk"}
-        ]}"""))
-        val badDevice = HaAreaProtocol.panelDeviceArea(
-            devicesJson(areaId = "bad-area"), areas, ENTRY,
-        )
-        assertTrue(HaAreaProtocol.hasLiteralNullAssignment(badDevice, areas))
+        ]"""
+        val badFacts = stated(areaId = "bad-area", areas = areas)
+        val badDevice = deviceArea(badFacts)
+        assertTrue(HaAreaProtocol.hasLiteralNullAssignment(badDevice, badFacts.area!!.areas))
 
         fun response(device: HaAreaProtocol.PanelDeviceArea) = JSONObject(haAreaCatalogPresentationJson(
-            HaAreaCatalog(queried = true, admin = true, areas = areas, device = device),
+            HaAreaCatalog(queried = true, admin = true, areas = badFacts.area!!.areas, device = device),
         ))
         val bad = response(badDevice)
         val choices = bad.getJSONArray("areas")
@@ -159,28 +141,14 @@ class HaAreaProtocolTest {
         assertEquals("", bad.getJSONObject("device").getString("area_name"))
         assertTrue(bad.getJSONObject("device").getBoolean("found"))
 
-        val named = response(HaAreaProtocol.panelDeviceArea(
-            devicesJson(areaId = "study"), areas, ENTRY,
-        )).getJSONObject("device")
+        val named = response(deviceArea(stated(areaId = "study", areas = areas))).getJSONObject("device")
         assertEquals("study", named.getString("area_id"))
         assertEquals("Study", named.getString("area_name"))
     }
 
     @Test fun areaNamesResolveCaseInsensitively() {
-        val areas = HaAreaProtocol.areas(areasJson())
+        val areas = stated().area!!.areas
         assertEquals("office", HaAreaProtocol.resolveAreaId(areas, "  oFFiCe "))
         assertEquals(null, HaAreaProtocol.resolveAreaId(areas, "Garage"))
-    }
-
-    @Test fun theCanonicalRuleHasAnOwnerThatDoesNotWaitForSomebodyToOpenAMenu() {
-        // The rule "Home Assistant's area is canonical" was implemented only at read time, and every reader
-        // was a UI control. So a panel nobody had opened the area dropdown on never adopted anything:
-        // affected panels held a blank ha_area while their HA devices sat in real areas, and every
-        // surface honestly reported "No area". Reachable-and-credentialled is the only
-        // precondition — the registry read is an authenticated WebSocket call.
-        assertTrue(HaAreaProtocol.canQueryUnprompted("http://ha.local:8123", credentialed = true))
-        assertFalse("no endpoint means nothing to ask", HaAreaProtocol.canQueryUnprompted("", credentialed = true))
-        assertFalse("no credential means the read cannot succeed", HaAreaProtocol.canQueryUnprompted("http://ha.local:8123", credentialed = false))
-        assertFalse(HaAreaProtocol.canQueryUnprompted("   ", credentialed = true))
     }
 }

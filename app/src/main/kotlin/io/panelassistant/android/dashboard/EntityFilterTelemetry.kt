@@ -81,6 +81,7 @@ object EntityFilterTelemetry {
         trafficCounters = TrafficCounters()
     }
 
+    @Synchronized fun isCurrent(lease: Lease): Boolean = owner == lease.id
     @Synchronized fun isActive(lease: Lease): Boolean = owner == lease.id && active
     @Synchronized fun dashboardFilterState(): Pair<Boolean, Int> = active to configuredCount
     @Synchronized fun subscriptionModified(lease: Lease) {

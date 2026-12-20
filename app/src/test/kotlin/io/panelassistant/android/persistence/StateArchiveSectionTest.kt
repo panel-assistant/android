@@ -3,6 +3,7 @@ package io.panelassistant.android.persistence
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Test
@@ -19,7 +20,8 @@ class StateArchiveSectionTest {
         val failed = StateArchiveSection.manifestFragment(entry, bytes = null, rows = 0, captureFailed = true)
 
         assertNull("a panel with no stored rows still writes no state section", empty)
-        val failure = JSONObject(requireNotNull(failed))
+        assertNotNull("an unreadable database must still write a state section", failed)
+        val failure = JSONObject(failed!!)
         assertEquals(setOf("error"), failure.keys().asSequence().toSet())
         assertEquals("capture-failed", failure.get("error"))
         assertNotEquals("an unreadable database must be distinguishable from an empty one", empty, failed)

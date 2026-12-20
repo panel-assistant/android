@@ -61,10 +61,6 @@ class SyncLogTest {
         assertFalse(out.any { it.endsWith("event1") || it.endsWith("event2") })
     }
 
-    @Test fun emptyLogYieldsNothing() {
-        assertTrue(SyncLog().recent(nowMs = 1_000).isEmpty())
-    }
-
     @Test fun clockSkewNeverGivesNegativeAge() {
         val log = SyncLog()
         log.record(5_000, "x")

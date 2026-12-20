@@ -24,6 +24,19 @@ class BackupArchiveReaderTest {
         assertEquals(listOf("friendly_name: expected a scalar setting value"), plan.errors)
     }
 
+    @Test fun anArchiveFromABuildWithTheDirectLogSinkRestoresItsOtherSettingsWithoutTheSink() {
+        val plan = planRestoreConfig(
+            JSONObject().put("friendly_name", "Kitchen").put("log_ship_enabled", true)
+                .put("log_ship_system_enabled", false).put("log_ship_host", "collector.lan")
+                .put("log_ship_port", 514).put("log_ship_protocol", "syslog-udp"),
+            SettingsRegistry.SCHEMA,
+            currentHaOrigin = { null },
+            zigbeeRouterConfigured = { true },
+        )
+        assertEquals(emptyList<String>(), plan.errors)
+        assertEquals(mapOf("friendly_name" to "Kitchen"), plan.values)
+    }
+
     @Test fun restorePlanningSamplesLiveSettingsAfterArchiveValuesAndInOriginalOrder() {
         var origin = "http://old.example:8123"
         var zigbeeConfigured = true

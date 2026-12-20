@@ -10,6 +10,7 @@ import io.panelassistant.android.platform.Daemon
 import io.panelassistant.android.platform.RootShell
 import io.panelassistant.android.platform.HELPER_ZIGBEE_DIRECTORY
 import io.panelassistant.android.platform.HelperZigbeeHealth
+import io.panelassistant.android.platform.zigbeeContain
 import io.panelassistant.android.util.HelperClient
 import io.panelassistant.android.util.InstallPresentation
 import io.panelassistant.android.util.SystemProps
@@ -403,7 +404,7 @@ class AndroidZigbeeGatewayHealthSource(
     override fun contain(layout: ZigbeeGatewayLayout): ZigbeeContainmentResult {
         if (layout == ZigbeeGatewayLayout.VENDOR_NATIVE || layout == ZigbeeGatewayLayout.VENDOR_4X) {
             controller.endJoinLook()
-            return when (daemon.send("ZIGBEECONTAIN")) {
+            return when (daemon.zigbeeContain()) {
                 "OK" -> ZigbeeContainmentResult.COMPLETE
                 "PARTIAL" -> ZigbeeContainmentResult.PARTIAL
                 else -> ZigbeeContainmentResult.FAILED

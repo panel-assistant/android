@@ -27,12 +27,9 @@ function field(key, available) {
 
 const NOTE = {
   keptOff: text('configure.network_adb.kept_off'),
-  networkHardened: text('configure.network_adb.hardened'),
-  networkHardenedOpen: text('configure.network_adb.hardened_open'),
   external: text('configure.network_adb.external'),
   externalClosing: text('configure.network_adb.external_closing'),
   waiting: text('configure.adb_keep_off.waiting'),
-  keepHardened: text('configure.adb_keep_off.hardened'),
 };
 const ALL_NOTES = Object.values(NOTE);
 
@@ -40,8 +37,7 @@ const WIRE = JSON.parse(readFileSync(join(process.cwd(), 'fixtures', 'adb-transi
 function wireCase(id, network, keep) {
   const w = WIRE[id];
   return { id: `wire-${id}`, says: w.says, network, keep, projection: {
-    settings: w.settings, applyPending: w.apply_pending, managed: w.network_adb_managed, external: w.network_adb_external,
-    ownerSwitch: w.network_adb_owner_switch, hardened: w.hardened_mode } };
+    settings: w.settings, applyPending: w.apply_pending, managed: w.network_adb_managed, external: w.network_adb_external } };
 }
 
 // on: the switch reads on; locked: it cannot be pressed here; note: the one state note under it (null: none).
@@ -55,7 +51,7 @@ const CASES = [
     projection: { settings: { adb_keep_off: true } },
     network: { on: false, locked: false, note: null }, keep: { on: true, locked: false, note: NOTE.waiting } },
   { id: 'keep-off-holding', says: 'Keep ADB off chosen and holding ADB closed',
-    projection: { settings: { adb_keep_off: true }, managed: true, ownerSwitch: 'available' },
+    projection: { settings: { adb_keep_off: true }, managed: true },
     network: { on: false, locked: false, note: NOTE.keptOff }, keep: { on: true, locked: false, note: null } },
   { id: 'firmware-open', says: 'something other than Panel Assistant opened ADB, nothing chosen',
     projection: { external: true },
@@ -64,7 +60,7 @@ const CASES = [
     projection: { external: true, settings: { adb_keep_off: true } },
     network: { on: false, locked: false, note: NOTE.externalClosing }, keep: { on: true, locked: false, note: NOTE.waiting } },
   { id: 'old-lease', says: 'a lease an earlier version left, Keep ADB off not chosen',
-    projection: { managed: true, ownerSwitch: 'available' },
+    projection: { managed: true },
     network: { on: false, locked: false, note: null }, keep: { on: false, locked: false, note: null } },
   { id: 'network-on-pending', says: 'Network ADB saved on, not applied yet',
     projection: { settings: { network_adb: true }, applyPending: { network_adb: 'true' } },
@@ -75,21 +71,9 @@ const CASES = [
   { id: 'queued-keep-off-on', says: 'a Keep ADB off ON still queued: one state line, not a waiting note and a pending line',
     projection: { applyPending: { adb_keep_off: 'true' } },
     network: { on: false, locked: false, note: null }, keep: { on: true, locked: false, note: NOTE.waiting } },
-  { id: 'hardened-queued-on-firmware-open', says: 'Hardened mode, a Network ADB ON still queued, the panel\'s system has ADB open',
-    projection: { hardened: true, external: true, applyPending: { network_adb: 'true' } },
-    network: { on: false, locked: true, note: NOTE.networkHardenedOpen }, keep: { on: true, locked: true, note: null } },
   { id: 'both-on-restore', says: 'a restore or import carried both on; Keep ADB off wins when the panel connects',
     projection: { settings: { network_adb: true, adb_keep_off: true } },
     network: { on: true, locked: false, note: null }, keep: { on: true, locked: false, note: NOTE.waiting } },
-  { id: 'hardened-holding', says: 'Hardened mode holding ADB closed',
-    projection: { hardened: true, managed: true, ownerSwitch: null },
-    network: { on: false, locked: true, note: NOTE.networkHardened }, keep: { on: true, locked: true, note: NOTE.keepHardened } },
-  { id: 'hardened-before-lease', says: 'Hardened mode, the panel has not connected yet, ADB the panel\'s system opened still open',
-    projection: { hardened: true, external: true },
-    network: { on: false, locked: true, note: NOTE.networkHardenedOpen }, keep: { on: true, locked: true, note: null } },
-  { id: 'hardened-before-lease-closed', says: 'Hardened mode, the panel has not connected yet, ADB not open',
-    projection: { hardened: true },
-    network: { on: false, locked: true, note: NOTE.networkHardened }, keep: { on: true, locked: true, note: NOTE.keepHardened } },
   // The moments of an ownership change, as the panel's reads report them (NetworkAdbProjectionTransitionTest
   // asserts the server produces exactly these wire states, before and after its snapshot refreshes).
   wireCase('held-at-arm', { on: false, locked: false, note: NOTE.keptOff }, { on: true, locked: false, note: null }),
@@ -125,9 +109,7 @@ async function harness(c) {
     ha_expose: {}, ha_auth: { configured: false }, renderer_pending: [],
     apply_pending: p.applyPending || {}, apply_stalled: [],
     network_adb_managed: p.managed === true,
-    network_adb_owner_switch: p.ownerSwitch ?? null,
     network_adb_external: p.managed !== true && p.external === true,
-    hardened_mode: p.hardened === true,
   };
   const server = createServer(async (request, response) => {
     const path = new URL(request.url, 'http://panel.test').pathname;

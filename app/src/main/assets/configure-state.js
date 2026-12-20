@@ -11,6 +11,15 @@ window.ConfigurePage = {};
   cfg.applyStalled = {};
   // Settings the dashboard on screen does not show yet (the panel's renderer_pending), as a key set.
   cfg.rendererPending = {};
+  // Panel Assistant's central settings as the panel reports them, one block per group (renderer_central,
+  // system_central): null with none. [CENTRAL_GROUPS] names each block's state field and the Reset that clears one
+  // of its keys from the panel's own set.
+  cfg.rendererCentral = null;
+  cfg.systemCentral = null;
+  cfg.CENTRAL_GROUPS = [
+    { state: "rendererCentral", status: "renderer_central", clear: "renderer_own_clear" },
+    { state: "systemCentral", status: "system_central", clear: "system_own_clear" }
+  ];
   // The panel's state as last read or pushed; the form shows it for every key it is not holding.
   cfg.panel = {};
   cfg.panelExpose = {};
@@ -43,6 +52,17 @@ window.ConfigurePage = {};
   cfg.voiceWakeWordsCatalog = null;
   cfg.voiceWakeWordsRequest = 0;
   cfg.voiceWakeWordImportStatus = "";
+  // Panel Assistant's central voice record from the same response: {wake_words, pipelines, stop_word, missing},
+  // or null while the panel uses its own wake words, pipelines and stop word.
+  cfg.voiceCentral = null;
+  // The gesture catalogue for the gesture_overrides card (GET config/gestures): the triggers, the All panels
+  // actions and Home Assistant's targets. Same null / false / object convention as the pipeline catalogue.
+  cfg.gesturesCatalog = null;
+  cfg.gesturesRequest = 0;
+  // Whether the card lists the gestures that follow All panels. Viewer-local, never sent.
+  cfg.gesturesShowFollowed = false;
+  // The gesture chosen under "Set for this panel", shown with its drawing and an Add button until added.
+  cfg.gestureAdding = null;
   // The community models the panel offers for download, from the same response, and the one picked.
   cfg.voiceWakeWordDownloads = [];
   cfg.voiceWakeWordDownloadPick = "";
@@ -126,7 +146,9 @@ window.ConfigurePage = {};
   var UI_LANGUAGE_LABELS = {
     "auto": "Automatic", "en": "English", "de": "Deutsch", "fr": "Français",
     "it": "Italiano", "es": "Español", "zh-Hans": "简体中文",
-    "nl": "Nederlands", "pl": "Polski", "uk": "Українська", "cs": "Čeština", "pt-BR": "Português (Brasil)"
+    "nl": "Nederlands", "pl": "Polski", "uk": "Українська", "cs": "Čeština", "pt-BR": "Português (Brasil)",
+    "sv": "Svenska", "da": "Dansk", "pt-PT": "Português (Portugal)", "nb": "Norsk bokmål",
+    "ro": "Română", "hu": "Magyar", "zh-Hant": "繁體中文", "fi": "Suomi"
   };
   var i18nText = window.HaI18n.t;
 
@@ -164,8 +186,8 @@ window.ConfigurePage = {};
       var candidate = locale.toLowerCase();
       return lower === candidate || lower.indexOf(candidate + "-") === 0;
     })) return true;
-    return lower === "zh" || lower === "zh-cn" || lower.indexOf("zh-cn-") === 0 ||
-      lower === "zh-sg" || lower.indexOf("zh-sg-") === 0;
+    return lower === "pt" || lower === "no" || lower === "no-no" || lower === "zh" ||
+      /^zh-(cn|sg|tw|hk|mo)(-|$)/.test(lower);
   }
 
   // Embedded in Panel Assistant's sidebar the page shares Home Assistant's origin, where selectedLanguage
@@ -251,25 +273,6 @@ window.ConfigurePage = {};
       })
       .catch(function () {});
   }
-  cfg.HARDENED_APPROVAL_SETTING_KEYS = {
-    keep_awake: true, prevent_idle_dim: true
-  };
-
-  function approvalMessage(body) {
-    return i18nText("configure.approval.retry", "Approve this request on the panel, then retry it.");
-  }
-
-  function approvalAware(reply) {
-    var body = reply.result && typeof reply.result === "object" ? reply.result : {};
-    if (reply.outcome === "pending_approval") {
-      var error = new Error(approvalMessage(body));
-      error.approvalRequired = true;
-      error.body = body;
-      throw error;
-    }
-    return body;
-  }
-
   function el(tag, attrs, kids) {
     var e = document.createElement(tag);
     attrs = attrs || {};
@@ -292,7 +295,5 @@ window.ConfigurePage = {};
   cfg.configSchemaArgs = configSchemaArgs;
   cfg.reloadForSavedUiLanguage = reloadForSavedUiLanguage;
   cfg.reloadSchemaForHaLanguage = reloadSchemaForHaLanguage;
-  cfg.approvalMessage = approvalMessage;
-  cfg.approvalAware = approvalAware;
   cfg.el = el;
 })(window.ConfigurePage);

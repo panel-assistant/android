@@ -30,8 +30,8 @@ object PanelBackup {
     internal const val SEALED_OVERHEAD_BYTES = 4L + SALT_LEN + IV_LEN + TAG_BYTES
     const val MANIFEST_ENTRY = "manifest.json"
     /** One manifest plus a deliberately small allowance for current and future file-backed payloads:
-     * entity filter and overrides, profiles, app state, three Companion files and imported wake words. */
-    internal const val MAX_ARCHIVE_ENTRIES = 9
+     * entity filter, overrides and served intent, profiles, app state, three Companion files and imported wake words. */
+    internal const val MAX_ARCHIVE_ENTRIES = 10
 
     data class ArchiveSource(val entry: String, val file: File)
     data class ArchiveTarget(
@@ -148,19 +148,38 @@ object PanelBackup {
         manifest: String,
         sources: List<ArchiveSource>,
         maxManifestBytes: Long = Long.MAX_VALUE,
+    ) = writeArchiveEntries(output, manifest, sources.map { source ->
+        source.entry to { zip: OutputStream -> source.file.inputStream().use { it.copyTo(zip) } }
+    }, maxManifestBytes)
+
+    /** [writeArchive] from entries already in memory, in the same container and order. */
+    fun writeArchiveBytes(
+        output: OutputStream,
+        manifest: String,
+        entries: List<Pair<String, ByteArray>>,
+        maxManifestBytes: Long = Long.MAX_VALUE,
+    ) = writeArchiveEntries(output, manifest, entries.map { (entry, bytes) ->
+        entry to { zip: OutputStream -> zip.write(bytes) }
+    }, maxManifestBytes)
+
+    private fun writeArchiveEntries(
+        output: OutputStream,
+        manifest: String,
+        entries: List<Pair<String, (OutputStream) -> Unit>>,
+        maxManifestBytes: Long,
     ) {
-        require(sources.size < MAX_ARCHIVE_ENTRIES)
-        require(sources.map { it.entry }.toSet().size == sources.size)
-        require(sources.all { validArchiveEntry(it.entry) && it.entry != MANIFEST_ENTRY })
+        require(entries.size < MAX_ARCHIVE_ENTRIES)
+        require(entries.map { it.first }.toSet().size == entries.size)
+        require(entries.all { validArchiveEntry(it.first) && it.first != MANIFEST_ENTRY })
         val manifestBytes = manifest.toByteArray(Charsets.UTF_8)
         if (manifestBytes.size.toLong() > maxManifestBytes) throw ByteLimitExceeded(maxManifestBytes)
         ZipOutputStream(output.buffered()).use { zip ->
             zip.putNextEntry(ZipEntry(MANIFEST_ENTRY))
             zip.write(manifestBytes)
             zip.closeEntry()
-            for (source in sources) {
-                zip.putNextEntry(ZipEntry(source.entry))
-                source.file.inputStream().use { it.copyTo(zip) }
+            for ((entry, write) in entries) {
+                zip.putNextEntry(ZipEntry(entry))
+                write(zip)
                 zip.closeEntry()
             }
         }

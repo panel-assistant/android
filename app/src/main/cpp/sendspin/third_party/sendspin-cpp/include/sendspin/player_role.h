@@ -71,8 +71,9 @@ struct ServerCommandMessage {
 /// @brief Listener for player role events
 ///
 /// THREAD SAFETY: on_audio_write() fires on the sync task's background thread.
-/// Implementations must be thread-safe for this method. on_stream_start(), on_stream_end(),
-/// on_volume_changed(), on_mute_changed(), and on_output_delay_changed()
+/// Implementations must be thread-safe for this method. on_stream_start_received(),
+/// on_stream_start(), on_stream_end(), on_volume_changed(), on_mute_changed(), and
+/// on_output_delay_changed()
 /// fire on the main loop thread via drain_events(). The listener must outlive the role.
 class PlayerRoleListener {
 public:
@@ -92,6 +93,11 @@ public:
 
     /// @brief Called when a new audio stream starts
     virtual void on_stream_start() {}
+
+    /// @brief Called when a stream starts with its transport receipt in local monotonic microseconds
+    ///
+    /// The default implementation calls on_stream_start().
+    virtual void on_stream_start_received(int64_t /*received_us*/) { this->on_stream_start(); }
 
     /// @brief Called when the audio stream ends
     ///

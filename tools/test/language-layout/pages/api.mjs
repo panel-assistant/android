@@ -8,11 +8,11 @@ import { ASSETS, BRAND_LOCKUP, PANEL, escapeHtml, i18nPayload } from '../harness
 export const API_HTML = resolve(ASSETS, 'api.html');
 export const API_SPEC = resolve(ASSETS, 'openapi.json');
 // Production projection prefixes for /api.
-export const API_PREFIXES = ['api.', 'configure.hardened.', 'shell.hardened.'];
-// A consequential and a conditionally approved endpoint: their forms carry the most controls and labels.
+export const API_PREFIXES = ['api.', 'configure.approval.'];
+// Exercise standard configuration and the Guard approval description.
 export const EXPANDED_ENDPOINTS = [
-  { path: '/api/v1/power-safety/repair', method: 'POST', approval: '' },
-  { path: '/api/v1/config', method: 'POST', approval: 'conditional' },
+  { path: '/api/v1/guard-db/bootstrap/export', method: 'POST' },
+  { path: '/api/v1/config', method: 'POST' },
 ];
 
 /** Mirror of the /api route: title, language, localized back link and the i18n projection. */

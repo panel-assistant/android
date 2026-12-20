@@ -94,13 +94,12 @@ class HaNetworkPathQualificationTest {
 
     @Test fun healthyPathIsMeasuredHealthyWithSingleDigitRoundTrips() {
         server.pongDelayMs.set(0L)
-        owner.replacePresenceRegistryWatch(true)
+        owner.replacePresenceDemand(setOf(SOURCE))
         val snap = await("four round trips", 4_000L) { it.roundTrips >= 4 }
         assertEquals(HaNetworkPathSeverity.HEALTHY, snap.severity)
         assertTrue("p95 ${snap.p95Ms} on loopback", snap.p95Ms in 0L..HaNetworkPath.WARN_P95_MS)
-        assertEquals(setOf("device_registry_updated", "entity_registry_updated", "area_registry_updated"),
-            server.subscriptions.map { it.getString("event_type") }.toSet())
-        assertEquals("only the requested registry subscriptions reach Core", 3, server.subscriptions.size)
+        assertEquals(listOf("subscribe_entities"), server.subscriptions.map { it.getString("type") })
+        assertEquals("only the requested entity subscription reaches Core", 1, server.subscriptions.size)
         assertEquals(0, snap.networkFailures)
         assertEquals(0, snap.serverFailures)
         assertTrue(pokes.contains(Triple(true, false, HaNetworkPathSeverity.HEALTHY)))
@@ -117,7 +116,7 @@ class HaNetworkPathQualificationTest {
      */
     @Test fun sustainedLatencyOnTheRealSocketIsAResponsivenessVerdictAndNeverAPathOne() {
         server.pongDelayMs.set(350L)
-        owner.replacePresenceRegistryWatch(true)
+        owner.replacePresenceDemand(setOf(SOURCE))
         val warned = await("responsiveness warning", 6_000L) { it.responsiveness == HaNetworkPathSeverity.WARNING }
         assertTrue("p95 ${warned.p95Ms}", warned.p95Ms > HaNetworkPath.WARN_P95_MS)
         assertEquals(0, warned.networkFailures)
@@ -141,7 +140,7 @@ class HaNetworkPathQualificationTest {
 
     @Test fun droppedPongsAreLossAndTheVerdictAgesOutAfterRecovery() {
         server.pongDelayMs.set(0L)
-        owner.replacePresenceRegistryWatch(true)
+        owner.replacePresenceDemand(setOf(SOURCE))
         await("baseline", 4_000L) { it.roundTrips >= 2 }
         server.pongDelayMs.set(null)
         val severe = await("severe by consecutive misses", 12_000L) { it.severity == HaNetworkPathSeverity.SEVERE }
@@ -158,7 +157,7 @@ class HaNetworkPathQualificationTest {
 
     @Test fun anOverloadedServerThatStreamsButNeverPongsIsNeverLossAndKeepsTheSocket() {
         server.pongDelayMs.set(0L)
-        owner.replacePresenceRegistryWatch(true)
+        owner.replacePresenceDemand(setOf(SOURCE))
         await("baseline", 4_000L) { it.roundTrips >= 2 }
         // Home Assistant keeps pushing event frames every 50 ms but stops answering pings.
         server.eventEveryMs.set(50L)
@@ -179,7 +178,7 @@ class HaNetworkPathQualificationTest {
 
     @Test fun aServerRestartOnAHealthyPathIsNeverLoss() {
         server.pongDelayMs.set(0L)
-        owner.replacePresenceRegistryWatch(true)
+        owner.replacePresenceDemand(setOf(SOURCE))
         await("baseline", 4_000L) { it.roundTrips >= 2 }
         // Home Assistant goes away: every socket closed, the port refuses while it "restarts".
         server.restart(downForMs = 1_500L)
@@ -217,7 +216,7 @@ class HaNetworkPathQualificationTest {
                     synchronized(attributed) { attributed += kind }
                 }
             })
-            second.replacePresenceRegistryWatch(true)
+            second.replacePresenceDemand(setOf(SOURCE))
             // The per-route connect timeout is 5 s; two attempts prove the classification is stable.
             val deadline = System.nanoTime() + 25_000L * 1_000_000L
             while (System.nanoTime() < deadline && synchronized(attributed) { attributed.size } < 2) Thread.sleep(50L)
@@ -234,7 +233,6 @@ class HaNetworkPathQualificationTest {
 
     private object NoRest : HaAmbientTransport {
         override suspend fun state(baseUrl: String, accessToken: String, entityId: String): JSONObject? = null
-        override suspend fun states(baseUrl: String, accessToken: String): JSONArray = JSONArray()
         override suspend fun config(baseUrl: String, accessToken: String): JSONObject = JSONObject()
     }
 
@@ -397,6 +395,7 @@ class HaNetworkPathQualificationTest {
     private companion object {
         const val PROBE_MS = 200L
         const val PONG_TIMEOUT_MS = 2_000L
+        const val SOURCE = "binary_sensor.hall_motion"
         const val WINDOW_MS = 3_000L
     }
 }

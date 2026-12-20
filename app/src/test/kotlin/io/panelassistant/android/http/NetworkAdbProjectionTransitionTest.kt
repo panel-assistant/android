@@ -84,15 +84,14 @@ class NetworkAdbProjectionTransitionTest {
             root = FakeRootShell(available = true, runResult = false),
             helperRootProbe = { false },
         )
-        setField(fixture.server, "managementObservations", observations)
-        setField(fixture.server, "configLiveValues", { mapOf("network_adb" to panel.adb.isPersisted().toString()) })
+        fixtureSetField(fixture.server, "managementObservations", observations)
+        fixtureSetField(fixture.server, "configLiveValues", { mapOf("network_adb" to panel.adb.isPersisted().toString()) })
         observations.snapCache.get()
     }
 
     /** The ADB part of a Configure read, as the page reads it. */
     private data class Adb(
         val networkAdb: Boolean, val keepOff: Boolean, val managed: Boolean, val external: Boolean, val pending: String?,
-        val ownerSwitch: String?, val hardened: Boolean,
     )
 
     private fun adb(body: JSONObject) = Adb(
@@ -101,8 +100,6 @@ class NetworkAdbProjectionTransitionTest {
         body.getBoolean("network_adb_managed"),
         body.getBoolean("network_adb_external"),
         body.getJSONObject("apply_pending").optString("network_adb").ifEmpty { null },
-        if (body.isNull("network_adb_owner_switch")) null else body.getString("network_adb_owner_switch"),
-        body.getBoolean("hardened_mode"),
     )
 
     /** A state from the wire fixture the browser matrix renders (configure-adb-combinations.test.mjs). */
@@ -177,7 +174,7 @@ class NetworkAdbProjectionTransitionTest {
             val panel = Panel(config)
             panel.listening = true
             install(fixture, config, panel)
-            setField(fixture.server, "pendingLiveSettings", { mapOf("network_adb" to "true") })
+            fixtureSetField(fixture.server, "pendingLiveSettings", { mapOf("network_adb" to "true") })
             val queued = wire("queued-on-over-open")
             assertEquals(queued to queued, reads(fixture))
             assertNotEquals(wire("owner-on-over-open"), queued)
@@ -238,51 +235,26 @@ class NetworkAdbProjectionTransitionTest {
             ManagedNetworkAdb.managed = true
             install(fixture, config, panel)
             val heldOrReleased = setOf(
-                Adb(networkAdb = false, keepOff = false, managed = true, external = false, pending = null, ownerSwitch = "available", hardened = false),
-                Adb(networkAdb = true, keepOff = false, managed = false, external = false, pending = null, ownerSwitch = null, hardened = false),
+                Adb(networkAdb = false, keepOff = false, managed = true, external = false, pending = null),
+                Adb(networkAdb = true, keepOff = false, managed = false, external = false, pending = null),
             )
             // Every other collaborator a read calls lets the release land: before, between or after its lease sample.
             val release = { ManagedNetworkAdb.managed = false }
             for (path in listOf("/api/v1/config", "/api/v1/config/values")) for (hook in listOf("configLiveValues", "pendingLiveSettings", "stalledLiveSettings")) {
                 ManagedNetworkAdb.managed = true
-                setField(fixture.server, "configLiveValues", { mapOf("network_adb" to panel.adb.isPersisted().toString()) })
-                setField(fixture.server, "pendingLiveSettings", { emptyMap<String, String>() })
-                setField(fixture.server, "stalledLiveSettings", { emptySet<String>() })
+                fixtureSetField(fixture.server, "configLiveValues", { mapOf("network_adb" to panel.adb.isPersisted().toString()) })
+                fixtureSetField(fixture.server, "pendingLiveSettings", { emptyMap<String, String>() })
+                fixtureSetField(fixture.server, "stalledLiveSettings", { emptySet<String>() })
                 when (hook) {
-                    "configLiveValues" -> setField(fixture.server, hook, {
+                    "configLiveValues" -> fixtureSetField(fixture.server, hook, {
                         mapOf("network_adb" to panel.adb.isPersisted().toString()).also { release() }
                     })
-                    "pendingLiveSettings" -> setField(fixture.server, hook, { release(); emptyMap<String, String>() })
-                    else -> setField(fixture.server, hook, { release(); emptySet<String>() })
+                    "pendingLiveSettings" -> fixtureSetField(fixture.server, hook, { release(); emptyMap<String, String>() })
+                    else -> fixtureSetField(fixture.server, hook, { release(); emptySet<String>() })
                 }
                 val read = read(fixture, path)
                 assertTrue(read in heldOrReleased, "$path with the release in $hook: $read")
             }
         }
 
-
-    @Test fun `a lease released during a read under Hardened mode never offers the owner switch`() =
-        withFullReadServer { config, fixture ->
-            val panel = Panel(config)
-            panel.listening = true
-            ManagedNetworkAdb.managed = true
-            ManagedNetworkAdb.owner = object : ManagedNetworkAdb.Owner {
-                override fun hardened() = true
-                override fun release() = false
-                override fun reconcile() {}
-                override fun <T> turn(refuseIfLate: Boolean, waiting: T, press: () -> T): T = press()
-            }
-            install(fixture, config, panel)
-            for (path in listOf("/api/v1/config", "/api/v1/config/values")) {
-                ManagedNetworkAdb.managed = true
-                // The release lands after the read sampled the lease and before it answers for the owner switch.
-                setField(fixture.server, "pendingLiveSettings", { ManagedNetworkAdb.managed = false; emptyMap<String, String>() })
-                val read = read(fixture, path)
-                assertEquals(null, read.ownerSwitch, "$path: Hardened mode keeps the switch from opening ADB: $read")
-            }
-        }
-
-    private fun setField(target: Any, name: String, value: Any?) {
-        target.javaClass.getDeclaredField(name).apply { isAccessible = true }.set(target, value)
-    }
 }

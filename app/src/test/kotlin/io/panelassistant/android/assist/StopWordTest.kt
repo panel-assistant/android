@@ -167,7 +167,7 @@ class StopWordTest {
         },
         runnerFactory = { SatelliteTurnRunner(voice, onEvent = { if (it is VoiceTurnEvent.Play) take(atPlay) { atPlay = null } }) },
         // As the service wires it: the reply plays through the one announcement lane.
-        playback = AnnouncementLanePlayback(audio, pollMs = 5L, onStarted = { state.set(VoiceState.RESPONDING) }),
+        playback = AnnouncementLanePlayback(audio, onStarted = { state.set(VoiceState.RESPONDING) }),
         foregroundMicrophone = { true },
         state = state,
         stopWordModel = ::model,

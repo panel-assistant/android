@@ -112,7 +112,6 @@ test('lifecycle copy uses the closed key set, keeps glyphs decorative, and clear
     'shell.runtime.ha_lifecycle.back_online': '家庭助理已恢复在线。',
     'shell.runtime.ha_lifecycle.shutting_down': '家庭助理正在关闭。',
     'dashboard.runtime.ha_connection_lost': '连接已断开',
-    'dashboard.runtime.ha_events_refused': '正在监视；事件被拒绝',
     'dashboard.runtime.ha_watching': '正在监视',
   };
   const rig = await loadBuildwatch({ translations, locale: 'zh-Hans' });
@@ -134,8 +133,6 @@ test('lifecycle copy uses the closed key set, keeps glyphs decorative, and clear
 
   await rig.poll('ha=connection_lost');
   assert.equal(rig.ids.halifecell.textContent, '连接已断开');
-  await rig.poll('ha=normal ha_refused=1');
-  assert.equal(rig.ids.halifecell.textContent, '正在监视；事件被拒绝');
   await rig.poll('ha=normal');
   assert.equal(rig.ids.halifecell.textContent, '正在监视');
   await rig.poll('ha=future_state');

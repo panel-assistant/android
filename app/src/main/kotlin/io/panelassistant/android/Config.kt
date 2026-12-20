@@ -8,6 +8,7 @@ import android.os.Build
 import android.provider.Settings
 import android.util.Log
 import java.security.SecureRandom
+import io.panelassistant.android.assist.CentralVoice
 import io.panelassistant.android.camera.CameraResolution
 import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.Migrations
@@ -22,18 +23,30 @@ import io.panelassistant.android.config.normalizedHaAreaName
 import io.panelassistant.android.config.panelIdSlug
 import io.panelassistant.android.dashboard.HomeDashboardLaunchCache
 import io.panelassistant.android.device.DeviceProfile
+import io.panelassistant.android.panelassistant.PanelAssistantRestApiFallbackKey
+import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
 import io.panelassistant.android.persistence.AppState
 import io.panelassistant.android.persistence.DurableVisibilityPreferences
+import io.panelassistant.android.security.HaServerTrust
 import io.panelassistant.android.util.DashboardTheme
 import io.panelassistant.android.util.HaLink
-import io.panelassistant.android.util.LogShipEndpoint
 import io.panelassistant.android.util.SystemProps
 import org.json.JSONArray
 import org.json.JSONObject
+import java.security.interfaces.ECPublicKey
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 
 internal enum class AutoSleepWriteResult { UNCHANGED, COMMITTED, FAILED }
+
+internal class RestApiAuthorization(
+    val off: Boolean,
+    val fallbackKey: ECPublicKey?,
+    val bindingEpoch: Long,
+    val entryId: String?,
+    val peers: List<String>,
+    val readdSetupProof: String? = null,
+)
 
 internal data class HaAuthSnapshot(
     val url: String,
@@ -81,6 +94,10 @@ internal data class DashboardEntityBackupState(
     val overrides: String,
     val overrideOwner: String,
     val initialActivationPending: Boolean,
+    val servedAuthority: String = "",
+    val servedInstance: String = "",
+    val servedOrigin: String = "",
+    val servedWantedIds: String = "",
 )
 
 /** One-time migration input for the adaptive proximity learner. */
@@ -104,8 +121,6 @@ class Config private constructor(
     private val deviceStatePrefs: SharedPreferences,
     internal val resources: Resources?,
 ) {
-    enum class SecurityMode { RELAXED, HARDENED }
-
     // Captured before startup migrations materialise defaults. Missing custody on an existing
     // installation cannot reconstruct what older versions changed in the vendor.
     private val vendorBrightnessFreshInstall by lazy { prefs.all.isEmpty() }
@@ -132,7 +147,6 @@ class Config private constructor(
 
     private val wakeOnWaveEpoch = AtomicLong()
     internal val haOAuthAttemptEpoch = AtomicLong()
-    @Volatile private var logShipAbsentProtocolFallback: String? = null
 
     constructor(context: Context) : this(
         AppState.preferences(context, "config"),
@@ -160,34 +174,6 @@ class Config private constructor(
         prefs.unregisterOnSharedPreferenceChangeListener(listener)
     }
 
-    /**
-     * One-shot transition to the TCP fresh-install default.
-     *
-     * The previous build resolved an absent `log_ship_protocol` as UDP. Changing the registry default
-     * alone would therefore retarget every upgraded absent-key configuration. An entirely empty store is
-     * a genuinely fresh install and takes the new TCP default; any pre-existing store keeps its prior
-     * effective UDP value by materialising it before the marker is committed. Explicit values are never
-     * rewritten. A failed commit leaves the marker absent so the migration retries next process start.
-     */
-    internal fun migrateLogShipTcpDefault() = synchronized(CONFIG_LOCK) {
-        if (prefs.getBoolean(LOG_SHIP_TCP_DEFAULT_MIGRATION_PREF, false)) return@synchronized
-        val preExisting = prefs.all.keys.any { it != "device_local_vendor_brightness_custody" }
-        val preserveUdp = preExisting && !prefs.contains("log_ship_protocol")
-        // Establish process truth before attempting durability. A failed SQLite/preferences commit must
-        // not silently retarget this running upgraded panel to TCP while the absent marker waits to retry.
-        if (preserveUdp) logShipAbsentProtocolFallback = LogShipEndpoint.SYSLOG_UDP
-        val committed = prefs.edit()
-            .putBoolean(LOG_SHIP_TCP_DEFAULT_MIGRATION_PREF, true)
-            .apply {
-                if (preserveUdp) {
-                    putString("log_ship_protocol", LogShipEndpoint.SYSLOG_UDP)
-                }
-            }
-            .commit()
-        if (committed) logShipAbsentProtocolFallback = null
-        Unit
-    }
-
     var httpPort: Int
         get() = prefs.getInt("http_port", DEFAULT_PORT)
         internal set(value) {
@@ -206,24 +192,6 @@ class Config private constructor(
     internal fun setHttpPortRequest(value: Int?) {
         edit { if (value == null) remove(HTTP_PORT_REQUEST_PREF) else putInt(HTTP_PORT_REQUEST_PREF, value) }
     }
-
-    /**
-     * Device-local control-plane posture. This key deliberately lives outside SettingsRegistry, so a
-     * remote config import, backup restore, HTTP request, or Home Assistant command cannot enable or disable it.
-     * The non-exported native settings activity is the only UI that changes it.
-     */
-    val securityMode: SecurityMode
-        get() = if (prefs.getBoolean(SECURITY_MODE_PREF, false)) SecurityMode.HARDENED else SecurityMode.RELAXED
-
-    /** Hardened mode and ha-paneld-owned network ADB are mutually exclusive. The check and mode
-     * commit share [CONFIG_LOCK] with network-ADB ownership so concurrent local/network requests
-     * cannot cross and leave both durable authorities enabled. */
-    fun setSecurityMode(mode: SecurityMode): Boolean = synchronized(CONFIG_LOCK) {
-        if (mode == SecurityMode.HARDENED && networkAdbEnabled) return@synchronized false
-        durableCommit { putBoolean(SECURITY_MODE_PREF, mode == SecurityMode.HARDENED) }
-    }
-
-    val hardenedSecurityEnabled: Boolean get() = securityMode == SecurityMode.HARDENED
 
     /**
      * Whether this panel's light sensor has delivered a reading on this install. Once true, the
@@ -290,7 +258,12 @@ class Config private constructor(
     }
 
     /** Commit a synchronous mutation without publishing a SQLite-backed candidate before it is durable. */
-    internal fun durableCommit(mutation: SharedPreferences.Editor.() -> Unit): Boolean =
+    internal fun durableCommit(mutation: SharedPreferences.Editor.() -> Unit): Boolean = synchronized(CONFIG_LOCK) {
+        val staged = DurableStagingEditor().apply(mutation)
+        publishDurably { staged.writeTo(this) }
+    }
+
+    private fun publishDurably(mutation: SharedPreferences.Editor.() -> Unit): Boolean =
         (prefs as? DurableVisibilityPreferences)?.commitWithDurableVisibility(mutation)
             ?: prefs.edit().run {
                 mutation()
@@ -319,9 +292,8 @@ class Config private constructor(
             if (b != null && batchThread === Thread.currentThread()) {
                 b.block()
             } else {
-                val e = prefs.edit()
-                e.block()
-                e.apply()
+                val staged = DurableStagingEditor().apply(block)
+                prefs.edit().also(staged::writeTo).apply()
             }
         }
     }
@@ -353,23 +325,28 @@ class Config private constructor(
         if (changed) clearHaDeviceLink(editor)
     }
 
+    /** Check the effective import values under the same lock that protects the binding. */
+    private fun importChangesHaBinding(old: HaAuthSnapshot, accepted: Map<String, String>): Boolean =
+        accepted.any { (key, value) -> when (key) {
+            "ha_url" -> value.trim().trimEnd('/') != old.url.trim().trimEnd('/')
+            "ha_refresh_token" -> value != old.refreshToken
+            "ha_client_id" -> value != old.clientId
+            "ha_token" -> value != old.accessToken
+            else -> false
+        } } || (accepted["ha_url"] == "" &&
+            (old.accessToken.isNotEmpty() || old.refreshToken.isNotEmpty() || old.clientId.isNotEmpty())) ||
+            (!accepted["ha_token"].isNullOrEmpty() && "ha_refresh_token" !in accepted && old.refreshToken.isNotEmpty())
+
+    private fun stageHaBindingRevocation(editor: SharedPreferences.Editor) {
+        if (editor is DurableStagingEditor) editor.stageHaBindingRevocation()
+        else forgetHaRoutes(editor)
+    }
+
     /** Apply secondary-key semantics for a validated bundle import using the SAME transaction as its
      *  primary values. These mirror the config form: clearing an identity also clears its credential,
      *  and a replacement HA access token supersedes an old refresh session unless a new refresh token
      *  is supplied beside it. Call after staging the accepted values so these safety clears win. */
     internal fun stageImportDependencies(editor: SharedPreferences.Editor, accepted: Map<String, String>) {
-        // The sink's three fields must always describe one destination; see LogShipEndpoint.canonicalUpdate
-        // for the precedence and why an embedded address wins. Reconciled here rather than in the caller's
-        // per-key loop for two reasons: it reads the whole accepted map, so the result cannot depend on
-        // iteration order, and every applyAccepted path (import, revision rollback, restore) reaches it.
-        // Fallbacks read committed preferences, which is correct precisely for the keys this update does
-        // not carry — a staged read-back would be pre-commit and is never used here.
-        LogShipEndpoint.canonicalUpdate(accepted, logShipHost, logShipPort, logShipProtocol)?.let { fields ->
-            editor.putString("log_ship_host", fields.getValue("log_ship_host"))
-            editor.putInt("log_ship_port", fields.getValue("log_ship_port").toInt())
-            editor.putString("log_ship_protocol", fields.getValue("log_ship_protocol"))
-        }
-
         accepted["dashboard_package"]?.let { next ->
             if (next != dashboardPackage) editor.putBoolean("renderer_launch_pending", true)
         }
@@ -381,13 +358,7 @@ class Config private constructor(
         }
 
         val oldAuth = haAuthSnapshot()
-        if (accepted.any { (key, value) -> when (key) {
-                "ha_url" -> value.trim().trimEnd('/') != oldAuth.url.trim().trimEnd('/')
-                "ha_refresh_token" -> value != oldAuth.refreshToken
-                "ha_client_id" -> value != oldAuth.clientId
-                "ha_token" -> value != oldAuth.accessToken
-                else -> false
-            } }) forgetHaRoutes(editor)
+        if (importChangesHaBinding(oldAuth, accepted)) stageHaBindingRevocation(editor)
         val haUrl = accepted["ha_url"]
         if (haUrl != null) {
             val normalized = haUrl.trimEnd('/')
@@ -439,9 +410,7 @@ class Config private constructor(
         edit { putString("update_ignored", raw) }
     }
 
-    /** Whether the Install tab may install an arbitrary user-uploaded APK over root. Default ON (the turnkey
-     *  LAN-trust posture — see the Install-tab security note), but flippable per-panel so a hardened
-     *  deployment can disable this high-impact, unauthenticated capability until token auth lands. */
+    /** Owner preference for installing an arbitrary user-uploaded APK over root. */
     val apkUploadAllowed: Boolean get() = prefs.getBoolean("allow_apk_upload", true)
     fun setApkUploadAllowed(on: Boolean) { edit { putBoolean("allow_apk_upload", on) } }
 
@@ -592,11 +561,44 @@ class Config private constructor(
 
     // Wake locally after the learner confirms a deliberate far-to-near-to-far gesture.
     // Opt-in where a proximity sensor exists; touch-to-wake remains available until explicitly enabled.
-    val wakeOnWave: Boolean get() = boolPref("wake_on_wave")
+    /**
+     * This panel's own gesture choices. Until [migrateWaveSwitch] has run, the old Wake on wave switch reads as
+     * this panel's own wave choice (on: Wake, off: Nothing), so the wave never depends on when it ran or on
+     * what All panels says.
+     */
+    val gestureOverrides: String get() {
+        val stored = stringPref(io.panelassistant.android.gesture.PanelGestures.OVERRIDES_KEY)
+        // A store no earlier build wrote (no `config_schema`, no stored switch) has no old switch to carry.
+        val earlier = prefs.contains("config_schema") || prefs.contains("wake_on_wave")
+        if (prefs.getBoolean(WAVE_SWITCH_MIGRATED_PREF, false) || !earlier) return stored
+        val own = io.panelassistant.android.gesture.PanelGestures.fromJson(stored)
+        if (io.panelassistant.android.gesture.PanelGestures.WAVE in own) return stored
+        // A schema-3 store relied on the old true fallback without storing it (see [migrateLiveStore]).
+        val kept = if (prefs.getBoolean("wake_on_wave", storedSchema == 3)) io.panelassistant.android.gesture.PanelGestures.WAKE else io.panelassistant.android.gesture.PanelGestures.NONE
+        return io.panelassistant.android.gesture.PanelGestures.toJson(own + (io.panelassistant.android.gesture.PanelGestures.WAVE to kept))
+    }
+    /**
+     * Wake on wave is the wave gesture seen as a switch: on while this panel's wave does something. The
+     * gesture map holds it; writing the switch writes this panel's own wave choice (see [stage]).
+     */
+    val wakeOnWave: Boolean get() = io.panelassistant.android.gesture.PanelGestureRuntime.waveEnabled(this)
     val wakeOnWaveGeneration: Long get() = wakeOnWaveEpoch.get()
     fun setWakeOnWave(on: Boolean) {
-        edit { putBoolean("wake_on_wave", on) }
+        edit { stage(this, requireNotNull(SettingsRegistry.spec("wake_on_wave")), on.toString()) }
         wakeOnWaveEpoch.incrementAndGet()
+    }
+
+    /**
+     * One-way, once: the old Wake on wave switch becomes this panel's own wave choice (on: Wake, off: Nothing),
+     * so an update never changes what a wave does, whatever All panels says. Reset then follows All panels.
+     */
+    fun migrateWaveSwitch() = synchronized(CONFIG_LOCK) {
+        if (prefs.getBoolean(WAVE_SWITCH_MIGRATED_PREF, false)) return@synchronized
+        val own = gestureOverrides
+        edit {
+            putString(io.panelassistant.android.gesture.PanelGestures.OVERRIDES_KEY, own)
+            putBoolean(WAVE_SWITCH_MIGRATED_PREF, true)
+        }
     }
 
     // Prevent the vendor firmware idle-dimming the backlight at the screen-off timeout (it drops the
@@ -618,6 +620,10 @@ class Config private constructor(
     // App watchdog: poll the dashboard app and self-heal it — relaunch if its process dies, and return
     // to it if it's been backgrounded too long. Opt-in (off by default): a stock panel never auto-acts.
     val watchdogEnabled: Boolean get() = boolPref("watchdog_enabled")
+
+    // Bluetooth proxy: scan BLE advertisements and send them to Panel Assistant. Owner opt-in, off by default.
+    val bluetoothProxy: Boolean get() = boolPref("bluetooth_proxy")
+    fun commitBluetoothProxy(on: Boolean): Boolean = commitRaw(specOf("bluetooth_proxy"), on.toString())
     fun commitWatchdogEnabled(on: Boolean): Boolean = commitRaw(specOf("watchdog_enabled"), on.toString())
 
     // Touch sound: an audible tap, owned as persisted intent rather than read back from the platform.
@@ -692,6 +698,14 @@ class Config private constructor(
     val voiceMicGainDb: Int get() = intPrefInRange("voice_mic_gain_db")
 
     val voiceStopWord: Boolean get() = boolPref("voice_stop_word")
+    val roomNoiseSensor: Boolean get() = boolPref("room_noise_sensor")
+    val adaptiveVolume: Boolean get() = boolPref("adaptive_volume")
+    val adaptiveVolumeQuietPercent: Int get() = intPrefInRange("adaptive_volume_quiet_percent")
+    /** When wake clip collection ends, epoch milliseconds; 0 is off. */
+    val voiceWakeClipsUntil: Long get() = longPref("voice_wake_clips_until")
+    val dashboardMicrophone: Boolean get() = boolPref("dashboard_microphone")
+    /** The owner's microphone mute: while true no capture reaches the wake word, Assist, the camera or a page. */
+    val microphoneMute: Boolean get() = boolPref("microphone_mute")
 
     /** Device-local acknowledgement of the built-in launch screen for one exact app version. This is
      * outside SettingsRegistry, so config export/import cannot suppress an intro on another panel. */
@@ -726,10 +740,35 @@ class Config private constructor(
     // was ha-paneld that turned it on — never disabling adb another mechanism started.
     val networkAdbEnabled: Boolean
         get() = boolPref("network_adb")
-    fun setNetworkAdbEnabled(on: Boolean): Boolean = synchronized(CONFIG_LOCK) {
+    fun setNetworkAdbEnabled(on: Boolean, replacementAfterTakeover: String? = null): Boolean = synchronized(CONFIG_LOCK) {
         networkAdbOwnershipEpoch.incrementAndGet()
-        if (on && prefs.getBoolean(SECURITY_MODE_PREF, false)) return@synchronized false
-        durableCommit { putBoolean("network_adb", on) }
+        durableCommit {
+            putBoolean("network_adb", on)
+            if (on) {
+                remove(NETWORK_ADB_EXPLICIT_OFF_PREF)
+                if (replacementAfterTakeover != null) putString(NETWORK_ADB_REPLACEMENT_PREF, replacementAfterTakeover)
+            }
+        }
+    }
+
+    // A completed switch request can leave the port closed or externally owned. Only a confirmed
+    // helper replacement reopen uses this device-local choice, so a firmware-open port is untouched.
+    internal val networkAdbExplicitOff: Boolean get() = prefs.getBoolean(NETWORK_ADB_EXPLICIT_OFF_PREF, false)
+    internal fun setNetworkAdbExplicitOff(off: Boolean): Boolean = synchronized(CONFIG_LOCK) {
+        networkAdbExplicitOff == off || durableCommit {
+            if (off) putBoolean(NETWORK_ADB_EXPLICIT_OFF_PREF, true)
+            else remove(NETWORK_ADB_EXPLICIT_OFF_PREF)
+        }
+    }
+
+    internal val networkAdbReplacement: String?
+        get() = prefs.getString(NETWORK_ADB_REPLACEMENT_PREF, null)
+
+    internal fun recordNetworkAdbReplacement(value: String?): Boolean = synchronized(CONFIG_LOCK) {
+        networkAdbReplacement == value || durableCommit {
+            if (value == null) remove(NETWORK_ADB_REPLACEMENT_PREF)
+            else putString(NETWORK_ADB_REPLACEMENT_PREF, value)
+        }
     }
 
     /** This app's root helper reopened ADB on port 5555 (a lease given back, or a recovery Panel Assistant asked
@@ -744,13 +783,20 @@ class Config private constructor(
         }
     }
 
+    /**
+     * The panel's real capabilities as the HTTP server last observed them, read without probing; null before its
+     * first observation. Installed by the server; central settings judge availability on it (CentralGroup).
+     */
+    @Volatile internal var observedCapabilities: () -> Capabilities? = { null }
+
     /** The owner's Keep ADB off choice: the helper's lease holds ADB off while it is on. Panel Assistant
      *  never closes ADB otherwise. Turning Network ADB on switches it off (the owner's switch always works). */
     val adbKeepOff: Boolean
         get() = boolPref("adb_keep_off")
     fun setAdbKeepOff(on: Boolean): Boolean = synchronized(CONFIG_LOCK) {
-        // Only reverts call this; the owner's own choice is stored through commitRaw, which counts it.
-        durableCommit { putBoolean("adb_keep_off", on) }
+        // Only reverts and the Network ADB exclusion call this; the owner's own choice is stored through commitRaw,
+        // which counts it. Staged like every registry write, so against an All panels value it keeps the own set.
+        durableCommit { stage(this, requireNotNull(SettingsRegistry.spec("adb_keep_off")), on.toString()) }
     }
 
     /** Owner opt-in on Meta Portal: restore USB debugging (`adb_enabled=1`) on boot and via ContentObserver. */
@@ -760,11 +806,53 @@ class Config private constructor(
         durableCommit { putBoolean("usb_adb_persist", on) }
     }
 
-    /** True once per install: the first Panel Assistant session gives back a lease an earlier version armed by
-     *  itself. Device-local and unregistered, so a restore never repeats it. */
-    fun takeAdbLeaseMigration(): Boolean = synchronized(CONFIG_LOCK) {
-        if (prefs.getBoolean(ADB_LEASE_MIGRATION_PREF, false)) false
-        else durableCommit { putBoolean(ADB_LEASE_MIGRATION_PREF, true) }
+    /**
+     * The owner's Network ADB On while Keep ADB off is already Off: record that Off as this panel's own whenever an
+     * All panels record says otherwise, so a pending All panels On cannot close ADB after it. Only this path claims a
+     * value it does not change; every other writer keeps the rule that an unchanged value marks nothing.
+     */
+    fun claimAdbKeepOffOff(): Boolean = synchronized(CONFIG_LOCK) {
+        val group = io.panelassistant.android.panelassistant.SystemCentral
+        val key = group.ADB_KEEP_OFF
+        val target = group.fleet(prefs)?.get(key) ?: return@synchronized true
+        val own = group.own(prefs)
+        if (adbKeepOff || target == "false" || key in own || !group.offered(this, key)) return@synchronized true
+        durableCommit { putString(group.OWN_PREF, group.ownJson(own + key)) }
+    }
+
+    /** Whether Keep ADB off is this panel's own value against All panels; read before a [setAdbKeepOff] that may be reverted. */
+    val adbKeepOffOwn: Boolean
+        get() = io.panelassistant.android.panelassistant.SystemCentral.ADB_KEEP_OFF in
+            io.panelassistant.android.panelassistant.SystemCentral.own(prefs)
+
+    /**
+     * Undo a [setAdbKeepOff] that could not take effect: Keep ADB off goes back to [on], and whether it is this panel's
+     * own goes back to [wasOwn] ([adbKeepOffOwn] read before it). Undone rather than staged: a write of All panels' value
+     * that is reverted would otherwise mark the old value own where the panel had been following All panels.
+     */
+    fun revertAdbKeepOff(on: Boolean, wasOwn: Boolean): Boolean = synchronized(CONFIG_LOCK) {
+        val group = io.panelassistant.android.panelassistant.SystemCentral
+        durableCommit {
+            putBoolean("adb_keep_off", on)
+            if (group.fleet(prefs) != null) {
+                val own = group.own(prefs)
+                putString(group.OWN_PREF, group.ownJson(if (wasOwn) own + group.ADB_KEEP_OFF else own - group.ADB_KEEP_OFF))
+            }
+        }
+    }
+
+    /** Earlier app versions could leave a managed lease behind. An outstanding give-back is eligible
+     *  while no explicit Network ADB OFF supersedes it. Both migration keys are device-local. */
+    internal fun adbLeaseMigrationDue(): Boolean = synchronized(CONFIG_LOCK) {
+        !networkAdbExplicitOff && (prefs.getBoolean(LEGACY_HARDENED_MODE_PREF, false) ||
+            !prefs.getBoolean(ADB_LEASE_MIGRATION_PREF, false))
+    }
+
+    internal fun completeAdbLeaseMigration(): Boolean = synchronized(CONFIG_LOCK) {
+        durableCommit {
+            remove(LEGACY_HARDENED_MODE_PREF)
+            putBoolean(ADB_LEASE_MIGRATION_PREF, true)
+        }
     }
 
 
@@ -786,19 +874,168 @@ class Config private constructor(
         prefs.edit().putBoolean(PANEL_ASSISTANT_CONNECTION_SEEN_PREF, true).apply()
     }
 
-    /**
-     * Whether the `:8888` listener serves only the stub (protocol section 20.8): true once a hello from the
-     * bound Panel Assistant granted `rest_retired`, its promise that it makes no REST call to this panel. It
-     * persists through outages and restarts; a later accepted hello that does not grant it reopens the REST routes,
-     * and forgetting the Home Assistant binding reopens them until the new binding grants it.
-     */
-    val uiRoutesClosed: Boolean get() = prefs.getBoolean(UI_ROUTES_CLOSED_PREF, false)
+    /** Whether the current binding both granted REST fallback and supplied a usable public verifier. */
+    val restApiOptionalGranted: Boolean get() = synchronized(CONFIG_LOCK) { restApiVerifier() != null }
 
-    /** Record the capabilities an accepted hello granted; the one writer of [uiRoutesClosed]. */
-    fun recordPanelAssistantGrant(capabilities: Collection<String>): Boolean {
-        val closed = io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol.CAPABILITY_REST_RETIRED in capabilities
-        if (closed == uiRoutesClosed) return true
-        return durableCommit { putBoolean(UI_ROUTES_CLOSED_PREF, closed) }
+    /** Whether a verified grant activated the owner's policy on this device. */
+    internal val restApiManaged: Boolean get() = synchronized(CONFIG_LOCK) {
+        hasManagedRestApiPolicy() || restApiVerifier() != null
+    }
+
+    private fun hasManagedRestApiPolicy(): Boolean = prefs.getBoolean(REST_API_MANAGED_PREF, false)
+
+    /** The owner's REST API switch (setting `rest_api`); it takes effect after [restApiManaged]. */
+    val restApi: Boolean get() = boolPref(REST_API_PREF)
+
+    /** The persistent flag and old-format verified grants both activate the owner's policy. */
+    private fun restApiIsOff(hasVerifier: () -> Boolean): Boolean =
+        !restApi && (hasManagedRestApiPolicy() || hasVerifier())
+
+    /** SQLite notifies synchronously while publishing a committed policy change. Do not acquire CONFIG_LOCK here. */
+    internal fun observeRestApiOptOut(onOptOut: () -> Unit): AutoCloseable {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key in REST_API_POLICY_PREFS && restApiIsOff {
+                    storedRestApiVerifier()?.let(PanelAssistantRestApiFallbackKey::decode) != null
+                }
+            ) onOptOut()
+        }
+        registerChangeListener(listener)
+        return AutoCloseable { unregisterChangeListener(listener) }
+    }
+
+    /** Read the owner preference, verifier, and binding together with the fence used by accepted hellos. */
+    internal fun restApiAuthorization(): RestApiAuthorization = synchronized(CONFIG_LOCK) {
+        val verifier = restApiVerifier()
+        RestApiAuthorization(
+            off = restApiIsOff { verifier != null },
+            fallbackKey = verifier,
+            bindingEpoch = haRouteEpoch(),
+            entryId = verifier?.let { HaConnectionRoutes.panelAssistantEntryId(this) },
+            peers = if (verifier != null) haSessionPeers else emptyList(),
+            readdSetupProof = managedReaddSetupProof()?.takeIf { prefs.getBoolean(MANAGED_READD_ARMED_PREF, false) },
+        )
+    }
+
+    private var decodedRestApiVerifier: Pair<String, ECPublicKey?>? = null
+
+    private fun storedRestApiVerifier(): String? = if (prefs.getBoolean(REST_API_OPTIONAL_GRANTED_PREF, false)) {
+        prefs.getString(REST_API_FALLBACK_KEY_PREF, null)
+    } else null
+
+    private fun restApiVerifier(): ECPublicKey? = storedRestApiVerifier()?.let(::decodeRestApiVerifier)
+
+    private fun decodeRestApiVerifier(encoded: String): ECPublicKey? {
+        val cached = decodedRestApiVerifier
+        if (cached?.first == encoded) return cached.second
+        return PanelAssistantRestApiFallbackKey.decode(encoded).also { decodedRestApiVerifier = encoded to it }
+    }
+
+    /**
+     * Home Assistant's addresses as IP literals, comma-separated: the one the accepted Panel Assistant session's
+     * socket connected to, then every address the route's host resolved to at bind (a dual-stack Home Assistant
+     * may hold the session on IPv6 while Panel Assistant calls the panel from IPv4). The HTTP API stays served to
+     * them while the owner keeps the REST API off. Blank when unknown.
+     */
+    val haSessionPeer: String get() = prefs.getString(HA_SESSION_PEER_PREF, null).orEmpty()
+    val haSessionPeers: List<String> get() = haSessionPeer.split(',').filter(String::isNotEmpty)
+
+    /**
+     * An accepted hello replaces the fallback grant and verifier. The first usable verifier also
+     * activates the device's REST policy. An unknown socket address keeps previously verified peers.
+     */
+    internal fun recordRestApiSession(
+        capabilities: Collection<String>,
+        peer: java.net.InetAddress?,
+        fallbackKey: String? = null,
+    ): Boolean = recordRestApiSession(capabilities, listOfNotNull(peer), fallbackKey)
+
+    internal fun recordRestApiSession(
+        capabilities: Collection<String>,
+        peers: Collection<java.net.InetAddress>,
+        fallbackKey: String? = null,
+    ): Boolean = synchronized(CONFIG_LOCK) {
+        val update = restApiSessionUpdate(capabilities, peers, fallbackKey)
+        update == null || durableCommit(update)
+    }
+
+    /** Called with the config lock so a route and its verifier can be written in one transaction. */
+    internal fun restApiSessionUpdate(
+        capabilities: Collection<String>,
+        peers: Collection<java.net.InetAddress>,
+        fallbackKey: String?,
+        integrationVersion: String? = null,
+    ): (SharedPreferences.Editor.() -> Unit)? {
+        val currentKey = prefs.getString(REST_API_FALLBACK_KEY_PREF, null)
+        val previousGrant = restApiVerifier() != null
+        val grantsRest = PanelAssistantTransportProtocol.CAPABILITY_REST_API_OPTIONAL in capabilities
+        val key = fallbackKey?.takeIf { grantsRest && decodeRestApiVerifier(it) != null }
+        val granted = key != null
+        // Shared settings are a panel offer, not an echoed grant. Only 1.0 without REST is a
+        // rollback: a missing verifier or an incomplete 1.1 hello must not release either policy.
+        val rollback = !grantsRest && integrationVersion?.startsWith("1.0.") == true
+        val managed = hasManagedRestApiPolicy()
+        val activate = !managed && !rollback && (granted || previousGrant)
+        val release = rollback && (managed || prefs.contains(CentralVoice.PREF))
+        val address = peers.map { it.hostAddress.orEmpty().substringBefore('%') }.filter(String::isNotEmpty).distinct()
+            .joinToString(",").ifEmpty { haSessionPeer.takeIf { previousGrant }.orEmpty() }
+        if (granted == prefs.getBoolean(REST_API_OPTIONAL_GRANTED_PREF, false) &&
+            address == haSessionPeer && key == currentKey && !activate && !release &&
+            !prefs.contains(MANAGED_READD_PROOF_PREF)
+        ) return null
+        return {
+            remove(MANAGED_READD_PROOF_PREF)
+            remove(MANAGED_READD_ARMED_PREF)
+            if (activate) putBoolean(REST_API_MANAGED_PREF, true)
+            if (release) {
+                remove(REST_API_MANAGED_PREF)
+                // A missing voice record asks the next 1.1 session to resend even the same revision.
+                remove(CentralVoice.PREF)
+            }
+            putBoolean(REST_API_OPTIONAL_GRANTED_PREF, granted)
+            if (key == null) remove(REST_API_FALLBACK_KEY_PREF) else putString(REST_API_FALLBACK_KEY_PREF, key)
+            if (address.isEmpty()) remove(HA_SESSION_PEER_PREF) else putString(HA_SESSION_PEER_PREF, address)
+        }
+    }
+
+    /** Stage a new setup proof alongside an explicitly authorized replacement of the panel's current sign-in. */
+    internal fun stageReaddSetupProof(editor: SharedPreferences.Editor) {
+        if (haRefreshToken.isBlank() && haToken.isBlank()) return
+        editor.putString(MANAGED_READD_PROOF_PREF, java.util.UUID.randomUUID().toString())
+        editor.remove(MANAGED_READD_ARMED_PREF)
+    }
+
+    internal fun managedReaddSetupProof(): String? = prefs.getString(MANAGED_READD_PROOF_PREF, null)
+
+    /** Arm the scoped setup read only after the current Core answers the recovery hello. */
+    internal fun allowRemovedPanelSetup(proof: String): Boolean = synchronized(CONFIG_LOCK) {
+        if (proof != managedReaddSetupProof()) return@synchronized false
+        prefs.getBoolean(MANAGED_READD_ARMED_PREF, false) ||
+            durableCommit { putBoolean(MANAGED_READD_ARMED_PREF, true) }
+    }
+
+    /** After the caller fences `entry_removed` to the current binding, its verified grant can release setup. */
+    internal fun forgetRestApiSession(): Boolean = synchronized(CONFIG_LOCK) {
+        if (hasManagedRestApiPolicy() && restApiVerifier() == null) return@synchronized false
+        val keys = listOf(REST_API_OPTIONAL_GRANTED_PREF, REST_API_FALLBACK_KEY_PREF, HA_SESSION_PEER_PREF)
+        if (keys.none(prefs::contains)) return@synchronized true
+        durableCommit {
+            remove(REST_API_MANAGED_PREF)
+            eraseRestApiFallback(this)
+        }
+    }
+
+    internal fun forgetRestApiFallback(editor: SharedPreferences.Editor) {
+        // Upgrade a valid old-format grant in the same transaction that discards its verifier.
+        if (!hasManagedRestApiPolicy() && restApiVerifier() != null) editor.putBoolean(REST_API_MANAGED_PREF, true)
+        eraseRestApiFallback(editor)
+        editor.remove(MANAGED_READD_PROOF_PREF)
+        editor.remove(MANAGED_READD_ARMED_PREF)
+    }
+
+    private fun eraseRestApiFallback(editor: SharedPreferences.Editor) {
+        editor.remove(REST_API_OPTIONAL_GRANTED_PREF)
+        editor.remove(REST_API_FALLBACK_KEY_PREF)
+        editor.remove(HA_SESSION_PEER_PREF)
     }
 
     // Per-panel intended "home" dashboard path (e.g. "/lovelace/0"). When set, a reload keeps the hard
@@ -876,6 +1113,19 @@ class Config private constructor(
      *  Swipe-from-edge still transiently reveals them, so an admin is never locked out. */
     val dashboardFullscreen: Boolean get() = boolPref("dashboard_fullscreen")
 
+    /** Best effort alignment with the authenticated Home Assistant, enabled until this panel opts out. */
+    val haTimeSyncEnabled: Boolean get() = boolPref(SettingsRegistry.HA_TIME_SYNC_KEY)
+
+    /** Owner opt-in for dashboard notification alerts and the native audio offer. */
+    val notificationsEnabled: Boolean get() = boolPref(SettingsRegistry.PANEL_NOTIFICATIONS_KEY)
+
+    internal fun observeNotificationsOff(onOff: () -> Unit): AutoCloseable {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == SettingsRegistry.PANEL_NOTIFICATIONS_KEY && !notificationsEnabled) onOff()
+        }
+        registerChangeListener(listener)
+        return AutoCloseable { unregisterChangeListener(listener) }
+    }
     /** Visibility of the panel's dashboard network warning; diagnostic checks stay independent. */
     val dashboardNetworkWarning: Boolean get() = boolPref("dashboard_network_warning")
 
@@ -906,6 +1156,8 @@ class Config private constructor(
     /** Built-in renderer: dashboard page zoom %. 100 matches the HA Companion's default sizing (which
      *  scales the page by device density), so a switched-over panel keeps its layout. */
     val dashboardZoom: Int get() = intPrefInRange("dashboard_zoom")
+    /** The owner set a zoom, which every default yields to. */
+    val dashboardZoomStored: Boolean get() = prefs.contains("dashboard_zoom")
     fun setDashboardZoom(pct: Int) { edit { putInt("dashboard_zoom", pct) } }
 
     /** Exact owner-scoped filter state for full backup and local config revisions. Derived SQLite
@@ -926,6 +1178,10 @@ class Config private constructor(
             overrides = string("dashboard_entity_overrides"),
             overrideOwner = string("dashboard_entity_override_instance"),
             initialActivationPending = all[DASHBOARD_ENTITY_INITIAL_ACTIVATION_PENDING_KEY] as? Boolean ?: false,
+            servedAuthority = string(SERVED_FILTER_AUTHORITY_KEY),
+            servedInstance = string(SERVED_FILTER_INSTANCE_KEY),
+            servedOrigin = string(SERVED_FILTER_ORIGIN_KEY),
+            servedWantedIds = string(SERVED_FILTER_WANTED_IDS_KEY),
         )
     }
 
@@ -934,6 +1190,7 @@ class Config private constructor(
         editor: SharedPreferences.Editor,
         state: DashboardEntityBackupState,
     ) {
+        (editor as? DurableStagingEditor)?.completeEntityRestore = true
         editor.putString("dashboard_entity_instance", state.instanceKey)
             .putString("dashboard_entity_instance_origin", state.instanceOrigin)
             .putString("dashboard_entity_instance_uuid", state.instanceUuid)
@@ -946,11 +1203,16 @@ class Config private constructor(
             .putString("dashboard_entity_overrides", state.overrides)
             .putString("dashboard_entity_override_instance", state.overrideOwner)
             .putBoolean(DASHBOARD_ENTITY_INITIAL_ACTIVATION_PENDING_KEY, state.initialActivationPending)
+            .putString(SERVED_FILTER_AUTHORITY_KEY, state.servedAuthority)
+            .putString(SERVED_FILTER_INSTANCE_KEY, state.servedInstance)
+            .putString(SERVED_FILTER_ORIGIN_KEY, state.servedOrigin)
+            .putString(SERVED_FILTER_WANTED_IDS_KEY, state.servedWantedIds)
     }
 
     /** Restore the exact owner-scoped preference state if the transactional SQLite evidence reset
      * fails. Identity fields are intentionally excluded: reset never owns or mutates the target. */
-    internal fun restoreDashboardEntityEvidencePreferences(state: DashboardEntityBackupState): Boolean =
+    internal fun restoreDashboardEntityEvidencePreferences(state: DashboardEntityBackupState): Boolean = synchronized(CONFIG_LOCK) {
+        if (localEntityFilterWritesBlocked) return false
         applyBatch { edit {
             putString("dashboard_entity_filter_ids", state.filterIds)
             putBoolean("dashboard_entity_filter_enabled", state.filterEnabled)
@@ -961,6 +1223,7 @@ class Config private constructor(
             putString("dashboard_entity_override_instance", state.overrideOwner)
             putBoolean(DASHBOARD_ENTITY_INITIAL_ACTIVATION_PENDING_KEY, state.initialActivationPending)
         } }
+    }
 
     // The HA brightness level ha-paneld last wrote through a profile's setting-route backlight curve, with
     // the setting value it produced ("level:setting"). The setting alone cannot say which of the levels the
@@ -986,6 +1249,15 @@ class Config private constructor(
             prefs.edit().putInt("saved_screen_off_timeout", v).apply()
         }
 
+    // A crash can separate the System write from the applied marker. Old saved timeouts
+    // survive OFF, so only an unsettled capture can identify an interrupted ON.
+    internal val portalAmbientPending: Boolean get() = prefs.getBoolean(PORTAL_AMBIENT_PENDING, false)
+
+    internal fun commitPortalAmbientTimeout(ms: Int): Boolean = durableCommit {
+        putInt("saved_screen_off_timeout", ms)
+        putBoolean(PORTAL_AMBIENT_PENDING, true)
+    }
+
     // Whether prevent_idle_dim's "never" timeout has been applied on this panel, so startup leaves
     // SCREEN_OFF_TIMEOUT alone afterwards. Android keeps the value across reboots, and an owner may change
     // it in Android settings; only a transition (or the first run with the default on) writes it.
@@ -994,7 +1266,7 @@ class Config private constructor(
     var preventIdleDimApplied: Boolean
         get() = settleMarker(PREVENT_IDLE_DIM_APPLIED_PREF)
         set(v) {
-            prefs.edit().putBoolean(PREVENT_IDLE_DIM_APPLIED_PREF, v).commit()
+            prefs.edit().putBoolean(PREVENT_IDLE_DIM_APPLIED_PREF, v).remove(PORTAL_AMBIENT_PENDING).commit()
         }
 
     // Prior Portal OS two-stage standby timeout values captured before custody sets them to -1 / 0.
@@ -1124,6 +1396,15 @@ class Config private constructor(
             prefs.edit().putInt("displaced_stay_on_while_plugged_in", v).commit()
         }
 
+    // The on level (0-255 app scale) a screen-off displaced, restored on the next wake, also by a process
+    // that replaced the one that went dark. -1 = none recorded.
+    val displacedScreenOnLevel: Int get() = prefs.getInt("displaced_screen_on_level", -1)
+
+    /** Durably record [v] as [displacedScreenOnLevel]; false when the write did not commit, and then nothing of it
+     *  stays visible for a later, unrelated write to persist. */
+    fun recordDisplacedScreenOnLevel(v: Int): Boolean =
+        durableCommit { putInt("displaced_screen_on_level", v) }
+
     // Silence the firmware startup chime by zeroing the ring/notification volume via Settings.System.
     // Default on: fresh panels should reboot silently; an explicit saved choice remains authoritative.
     val silenceBootChime: Boolean get() = boolPref("silence_boot_chime")
@@ -1152,39 +1433,24 @@ class Config private constructor(
         if (prefs.contains("dashboard_theme_dark")) prefs.edit().remove("dashboard_theme_dark").apply()
     }
 
-    // --- remote log shipping (opt-in) --------------------------------------------------------------
-    // Forward ha-paneld's OWN process logcat (its Log.* output + the Ktor SLF4J library logs,
-    // all emitted by this app's uid → readable with no READ_LOGS and no root) to a central aggregator
-    // (any syslog- or HTTP-ingesting log collector) for fleet-wide debugging without per-panel `adb logcat`. OFF by default
-    // with an EMPTY host — a stock panel ships nothing until deliberately configured. LAN-only by intent;
-    // lines are redacted (tokens/passwords/URL secrets) before they leave the device. No on-panel UI:
-    // set via the HTTP /config endpoint (provision.sh --log-* flags). See logship/LogShipper.
-    val logShipEnabled: Boolean get() = boolPref("log_ship_enabled")
-    /** Full Android system log is a separate opt-in; existing process-log subscriptions stay unchanged. */
-    val logShipSystemEnabled: Boolean get() = boolPref("log_ship_system_enabled")
-    /** Sink host (the log collector to ship to). Empty => shipping stays inert regardless of the flag. */
-    val logShipHost: String get() = stringPref("log_ship_host")
-    val logShipPort: Int get() = intPrefInRange("log_ship_port")
     /**
-     * Transport: "syslog-tcp" (RFC5424 over a stream, the default because it reports its own failures),
-     * "syslog-udp" (RFC5426, what a stock collector listens for on 514) or "http" (NDJSON POST). Normalized on read so a value
-     * stored by an older build — where "syslog" meant TCP — resolves to one of the canonical three.
+     * The direct log sink an older build stored, read only to advertise it to Panel Assistant (protocol
+     * 22) until the owner picks a fleet destination there. Nothing writes these keys any more; null
+     * unless an enabled sink with a host and a valid port is stored.
      */
-    val logShipProtocol: String
-        get() = LogShipEndpoint.protocol(
-            prefs.getString("log_ship_protocol", null)
-                ?: effectiveDefault(specOf("log_ship_protocol")),
-        )
-    fun setLogShipping(enabled: Boolean, host: String, port: Int, protocol: String) {
-        // A user who types a scheme or a host:port into the host box means it, so resolve the three
-        // fields together rather than storing "udp://collector" as a literal hostname.
-        val endpoint = LogShipEndpoint.resolve(host, port, protocol)
-        edit {
-            putBoolean("log_ship_enabled", enabled)
-            putString("log_ship_host", endpoint.host)
-            putInt("log_ship_port", endpoint.port)
-            putString("log_ship_protocol", endpoint.protocol)
-        }
+    internal fun legacyLogSink(): org.json.JSONObject? {
+        val stored = prefs.all
+        val host = (stored["log_ship_host"] as? String)?.trim().orEmpty()
+        val port = stored["log_ship_port"].toString().toIntOrNull() ?: 514
+        if (stored["log_ship_enabled"] != true || host.isEmpty() || port !in 1..65535) return null
+        return org.json.JSONObject().put("enabled", true)
+            .put("system_enabled", stored["log_ship_system_enabled"] == true)
+            .put("host", host).put("port", port)
+            .put("protocol", when (stored["log_ship_protocol"]) {
+                "syslog-udp", "udp" -> "udp"
+                "http" -> "http"
+                else -> "tcp"
+            })
     }
     // Desired Zigbee-router state, persisted so the gateway can be auto-started on boot when nothing
     // else launches it (the NSPanel Pro gateway is not init-started — verified 2026-06-08). Default off.
@@ -1259,6 +1525,12 @@ class Config private constructor(
         proximityCalibrationPrefix = "${proximityCalibrationProfilePrefix}.${sanitizeProfileIdentity(p.revision)}"
         migrateLegacyButtonBacklight(p)
         profile = p
+    }
+
+    /** The service's attach: also publishes the profile's zoom default to the dashboard Activity's Config. */
+    fun attachServiceProfile(p: DeviceProfile) {
+        attachProfile(p)
+        ServiceProfileZoom.publish(p.settingDefaults["dashboard_zoom"]?.toIntOrNull())
     }
 
     private fun profileStateSuffix(profile: DeviceProfile): String =
@@ -1419,10 +1691,8 @@ class Config private constructor(
         val declared = profile?.settingDefaults?.get(spec.key)
         return when (spec.key) {
             "navbar_mode" -> resolveNavbarMode(declared, caps ?: navbarCapabilities())
-            "log_ship_protocol" -> declared ?: logShipAbsentProtocolFallback ?: spec.default
             PresenceMode.KEY -> declared
                 ?: (caps ?: PresenceCapabilityHint.capabilities)?.let(spec::defaultFor) ?: spec.default
-            "network_adb" -> if (hardenedSecurityEnabled) "false" else declared ?: spec.default
             // A panel whose profile declares a microphone is a voice satellite out of the box.
             "voice_enabled" -> declared ?: if (profile?.microphoneDeclared == true) "true" else spec.default
             // A profile's capture route names its source; an owner's stored choice still wins.
@@ -1430,6 +1700,9 @@ class Config private constructor(
                 ?: profile?.microphoneCapture?.source?.takeIf { it in spec.options } ?: spec.default
             "auto_brightness_minimum_percent", "auto_brightness_maximum_percent" ->
                 profileBrightnessDefault(spec, declared)
+            // The dashboard Activity's own Config has no profile; it takes the one the service published.
+            "dashboard_zoom" -> declared ?: ServiceProfileZoom.declared?.takeIf { profile == null }?.toString()
+                ?: spec.default
             else -> declared ?: spec.default
         }
     }
@@ -1480,7 +1753,7 @@ class Config private constructor(
 
     /** Current raw string value for a registry key (the active profile's default if unset). */
     fun getRaw(spec: SettingSpec): String = when (spec.type) {
-        SettingType.BOOL -> boolPref(spec.key).toString()
+        SettingType.BOOL -> (if (spec.key == "wake_on_wave") wakeOnWave else boolPref(spec.key)).toString()
         SettingType.INT -> intPref(spec.key).toString()
         SettingType.LONG -> longPref(spec.key).toString()
         SettingType.FLOAT -> {
@@ -1493,13 +1766,11 @@ class Config private constructor(
             "ha_area" -> haArea
             PresenceMode.KEY -> presenceMode.wire
             "navbar_mode" -> navbarMode
-            // A pre-UDP panel has the retired "syslog" spelling on disk. Canonicalize here so the
-            // Configure select, the export bundle and the revision diff all see a declared option.
-            "log_ship_protocol" -> logShipProtocol
             // Same reason: an alias spelling ("follow") or a value from a build that declared a
             // different option set must present as one of THIS build's declared options.
             "dashboard_theme" -> dashboardTheme
             "camera_resolution" -> cameraResolution.wire
+            io.panelassistant.android.gesture.PanelGestures.OVERRIDES_KEY -> gestureOverrides
             else -> stringPref(spec.key)
         }
     }
@@ -1507,12 +1778,34 @@ class Config private constructor(
     /** Stage a typed write into [editor] (no commit) — used by the transactional bundle import. */
     fun stage(editor: SharedPreferences.Editor, spec: SettingSpec, normalized: String) {
         if (spec.key in setOf("ha_url", "ha_token", "ha_refresh_token", "ha_client_id") && normalized != getRaw(spec)) {
-            forgetHaRoutes(editor)
+            stageHaBindingRevocation(editor)
         }
         if (spec.key == PresenceMode.KEY && normalized != presenceMode.wire) {
             editor.putLong(AUTO_SLEEP_GENERATION_PREF, nextAutoSleepGenerationLocked())
-            // A later sensor reading must not replace the mode the owner just chose.
+            // A mode the owner changes to is theirs: the pre-1.0 panel-sensor migration must not settle over it.
             editor.remove(LEGACY_PANEL_PRESENCE_PENDING_PREF)
+        }
+        // A central setting changed here becomes this panel's own, or follows All panels again when set to the All
+        // panels value; the fleet's own writes carry that value, so they never mark it.
+        io.panelassistant.android.panelassistant.CentralGroup.ALL.forEach { it.stageOwn(this, editor, spec, normalized) }
+        // A written choice is the panel's whole own map, so the Wake on wave carry-over is done.
+        if (spec.key == io.panelassistant.android.gesture.PanelGestures.OVERRIDES_KEY) editor.putBoolean(WAVE_SWITCH_MIGRATED_PREF, true)
+        if (spec.key == "wake_on_wave") {
+            // The switch is this panel's own wave choice: on wakes, unless All panels already does
+            // something; off does nothing, unless All panels already does nothing.
+            val own = io.panelassistant.android.gesture.PanelGestures.fromJson(gestureOverrides) - io.panelassistant.android.gesture.PanelGestures.WAVE
+            val shared = io.panelassistant.android.gesture.PanelGestures.effective(io.panelassistant.android.gesture.PanelGestures.WAVE, io.panelassistant.android.gesture.PanelGestureRuntime.fleet(this))
+            val on = normalized.toBoolean()
+            val choice = when {
+                on == (shared != io.panelassistant.android.gesture.PanelGestures.NONE && shared != io.panelassistant.android.gesture.PanelGestures.IGNORE) -> null
+                on -> io.panelassistant.android.gesture.PanelGestures.WAKE
+                else -> io.panelassistant.android.gesture.PanelGestures.NONE
+            }
+            editor.putString(
+                io.panelassistant.android.gesture.PanelGestures.OVERRIDES_KEY,
+                io.panelassistant.android.gesture.PanelGestures.toJson(if (choice == null) own else own + (io.panelassistant.android.gesture.PanelGestures.WAVE to choice)),
+            )
+            editor.putBoolean(WAVE_SWITCH_MIGRATED_PREF, true)
         }
         when (spec.type) {
             SettingType.BOOL -> editor.putBoolean(spec.key, normalized.toBoolean())
@@ -1523,10 +1816,20 @@ class Config private constructor(
         }
     }
 
+    /** Whether writing [nextUrl] as `ha_url` (null: left unchanged) releases the panel's entity instance:
+     * it signs out of Home Assistant or moves to another one, so the commit admits local entity-filter writes. */
+    internal fun haUrlReleasesEntityInstance(nextUrl: String?): Boolean = synchronized(CONFIG_LOCK) {
+        val nextOrigin = nextUrl?.let(::canonicalHaOrigin)
+        nextUrl != null && (nextUrl.isBlank() || nextOrigin != null && nextOrigin != canonicalHaOrigin(haUrl))
+    }
+
     /** Stage one already-normalized registry value through the same batch-aware writer as bespoke
      * Config setters. Direct HTTP uses this as its catalogue-wide persistence floor; specialized
      * setters still add their secondary-key and post-commit semantics in the same transaction. */
-    internal fun setRaw(spec: SettingSpec, normalized: String) {
+    internal fun setRaw(spec: SettingSpec, normalized: String) = synchronized(CONFIG_LOCK) {
+        check(!localEntityFilterWritesBlocked || spec.key !in LOCAL_ENTITY_FILTER_WRITE_KEYS) {
+            "entity filtering is managed in Panel Assistant"
+        }
         val value = (SettingValue.validate(spec, normalized) as? Validation.Ok)?.normalized
             ?: throw IllegalArgumentException("${spec.key}: invalid normalized value")
         edit { stage(this, spec, value) }
@@ -1535,6 +1838,7 @@ class Config private constructor(
     /** Synchronously persist one validated registry value before a low-frequency live actuator is
      * acknowledged. Transient inputs and publish-only sensors have no durable configuration value. */
     internal fun commitRaw(spec: SettingSpec, normalized: String): Boolean = synchronized(CONFIG_LOCK) {
+        if (localEntityFilterWritesBlocked && spec.key in LOCAL_ENTITY_FILTER_WRITE_KEYS) return false
         if (spec.transient || spec.readOnly) return false
         val value = (SettingValue.validate(spec, normalized) as? Validation.Ok)?.normalized ?: return false
         val autoSleepChanged = spec.key == "auto_sleep" && boolPref("auto_sleep") != value.toBoolean()
@@ -1561,8 +1865,7 @@ class Config private constructor(
 
     /** A new editor for staging a batch of registry writes. SQLite-backed commits publish only once
      * the complete candidate is durable, matching [applyBatch] and one-value live-setting commits. */
-    fun editor(): SharedPreferences.Editor =
-        if (prefs is DurableVisibilityPreferences) DurableStagingEditor() else prefs.edit()
+    fun editor(): SharedPreferences.Editor = DurableStagingEditor()
 
     /** Commit a caller-staged transaction under the same lock as grouped credential mutation and OAuth
      * refresh ownership checks. */
@@ -1575,26 +1878,70 @@ class Config private constructor(
 
     private inner class DurableStagingEditor : SharedPreferences.Editor {
         private val operations = mutableListOf<(SharedPreferences.Editor) -> Unit>()
+        private val keys = mutableSetOf<String>()
+        private var clearsAll = false
+        private var stagedHaUrl: String? = null
+        private var stagedHandoverUrl: String? = null
+        var completeEntityRestore = false
 
-        override fun putString(key: String, value: String?) = add { it.putString(key, value) }
+        fun stageHaBindingRevocation() {
+            // Apply only the internal revocation beside the credential write. Raw setting edits
+            // made by the caller still pass the normal entity-write fence in commit().
+            val revocation = DurableStagingEditor().apply { forgetHaRoutes(this) }
+            operations.addAll(revocation.operations)
+        }
+
+        override fun putString(key: String, value: String?): SharedPreferences.Editor {
+            trackAddress(key, value)
+            return add(key) { it.putString(key, value) }
+        }
         override fun putStringSet(key: String, values: Set<String>?) =
-            add { it.putStringSet(key, values?.toSet()) }
-        override fun putInt(key: String, value: Int) = add { it.putInt(key, value) }
-        override fun putLong(key: String, value: Long) = add { it.putLong(key, value) }
-        override fun putFloat(key: String, value: Float) = add { it.putFloat(key, value) }
-        override fun putBoolean(key: String, value: Boolean) = add { it.putBoolean(key, value) }
-        override fun remove(key: String) = add { it.remove(key) }
-        override fun clear() = add { it.clear() }
+            add(key) { it.putStringSet(key, values?.toSet()) }
+        override fun putInt(key: String, value: Int) = add(key) { it.putInt(key, value) }
+        override fun putLong(key: String, value: Long) = add(key) { it.putLong(key, value) }
+        override fun putFloat(key: String, value: Float) = add(key) { it.putFloat(key, value) }
+        override fun putBoolean(key: String, value: Boolean) = add(key) { it.putBoolean(key, value) }
+        override fun remove(key: String): SharedPreferences.Editor {
+            trackAddress(key, null)
+            return add(key) { it.remove(key) }
+        }
+        override fun clear(): SharedPreferences.Editor = apply {
+            clearsAll = true
+            operations += { it.clear() }
+        }
 
         override fun commit(): Boolean = synchronized(CONFIG_LOCK) {
-            durableCommit { operations.forEach { operation -> operation(this) } }
+            val releasesInstance = !clearsAll && haUrlReleasesEntityInstance(stagedHaUrl)
+            if (!completeEntityRestore && !releasesInstance && localEntityFilterWritesBlocked &&
+                (clearsAll || keys.any { it in LOCAL_ENTITY_FILTER_WRITE_KEYS })) return false
+            publishDurably { writeTo(this) }
         }
 
         override fun apply() {
             commit()
         }
 
-        private fun add(operation: (SharedPreferences.Editor) -> Unit): SharedPreferences.Editor = apply {
+        private fun trackAddress(key: String, value: String?) {
+            when (key) {
+                "ha_url" -> stagedHaUrl = value.orEmpty()
+                "ha_url_handover" -> stagedHandoverUrl = value.orEmpty()
+            }
+        }
+
+        fun writeTo(editor: SharedPreferences.Editor) {
+            operations.forEach { it(editor) }
+            // Decide after staging, so any admitted replacement PEM in this transaction takes precedence.
+            if ((stagedHaUrl != null || stagedHandoverUrl != null) &&
+                !clearsAll && HaServerTrust.SETTING_KEY !in keys &&
+                haTrustAddressChanges(haUrl, haUrlHandover, stagedHaUrl, stagedHandoverUrl) &&
+                stringPref(HaServerTrust.SETTING_KEY).isNotBlank()
+            ) {
+                editor.remove(HaServerTrust.SETTING_KEY)
+            }
+        }
+
+        private fun add(key: String, operation: (SharedPreferences.Editor) -> Unit): SharedPreferences.Editor = apply {
+            keys += key
             operations += operation
         }
     }
@@ -1717,16 +2064,20 @@ class Config private constructor(
     }
 
     fun migrateLiveStore(): Boolean = synchronized(CONFIG_LOCK) {
+        // Also reads config_schema as install evidence, so ahead of every write of it below.
+        migrateWaveSwitch()
         // Reads config_schema as upgrade evidence, so ahead of every write of it below.
         migrateStartupSettleMarkers()
         rerootDashboardEntityOwners()
         canonicalizeStoredHomeDashboard()
         val from = storedSchema
         val retired = prefs.all.keys.filter(SettingsRegistry::isRetired)
+        val activateRestPolicy = !hasManagedRestApiPolicy() && restApiVerifier() != null
         if (from == SettingsRegistry.SCHEMA) {
-            if (retired.isEmpty()) return@synchronized true
+            if (retired.isEmpty() && !activateRestPolicy) return@synchronized true
             return@synchronized durableCommit {
                 retireStoredKeys(retired)
+                if (activateRestPolicy) putBoolean(REST_API_MANAGED_PREF, true)
                 putInt("config_schema", SettingsRegistry.SCHEMA)
             }
         }
@@ -1734,7 +2085,7 @@ class Config private constructor(
         val current = specs.associate { it.key to getRaw(it) }
         val (migrated, warnings) = Migrations.migrate(from, current)
         warnings.forEach { Log.w(TAG, "live-store migration: $it") }
-        val ed = prefs.edit()
+        val ed = DurableStagingEditor()
         for (spec in specs) {
             val next = migrated[spec.key] ?: continue
             if (next != current[spec.key]) stage(ed, spec, next)
@@ -1790,6 +2141,7 @@ class Config private constructor(
         // Also clean a current-schema store dirtied by a raw legacy restore. Removal and the marker
         // share one commit, so a failed migration leaves everything available for the next retry.
         ed.retireStoredKeys(retired)
+        if (activateRestPolicy) ed.putBoolean(REST_API_MANAGED_PREF, true)
         ed.putInt("config_schema", SettingsRegistry.SCHEMA)
         // The schema marker moves in the SAME transaction as the values it describes, so a failed commit
         // leaves the store wholly at its old schema and the migration is simply retried at the next
@@ -1797,7 +2149,7 @@ class Config private constructor(
         // log success unconditionally, which would report a semantic migration as done when nothing had
         // been written. A schema-6 store that silently kept schema-5 state is exactly the condition an
         // operator needs to see in the log, so it is reported as an error and the outcome is returned.
-        val committed = ed.commit()
+        val committed = prefs.edit().also(ed::writeTo).commit()
         if (committed) {
             Log.i(TAG, "migrated live config store: schema $from -> ${SettingsRegistry.SCHEMA}")
         } else {
@@ -1835,12 +2187,21 @@ class Config private constructor(
     companion object {
         internal const val TAG = "ha-paneld/config"
         internal const val PANEL_ASSISTANT_CONNECTION_SEEN_PREF = "migration_notice_connection_seen"
-        internal const val UI_ROUTES_CLOSED_PREF = "ui_routes_closed"
+        /** Set once Wake on wave has become this panel's own wave choice ([migrateWaveSwitch]). */
+        internal const val WAVE_SWITCH_MIGRATED_PREF = "device_local_wave_switch_migrated"
+        internal const val REST_API_OPTIONAL_GRANTED_PREF = "rest_api_optional_granted"
+        private const val REST_API_MANAGED_PREF = "device_local_rest_api_managed"
+        private const val MANAGED_READD_PROOF_PREF = "device_local_managed_readd_proof"
+        private const val MANAGED_READD_ARMED_PREF = "device_local_managed_readd_armed"
+        private const val REST_API_FALLBACK_KEY_PREF = "device_local_rest_api_fallback_key"
+        private const val REST_API_PREF = "rest_api"
+        private val REST_API_POLICY_PREFS = setOf(REST_API_PREF, REST_API_MANAGED_PREF, REST_API_OPTIONAL_GRANTED_PREF, REST_API_FALLBACK_KEY_PREF)
+        internal const val HA_SESSION_PEER_PREF = "ha_session_peer"
         /** Every Config wrapper addresses one process-wide SQLite namespace, so transaction ownership
          * must be process-wide as well. */
         internal val CONFIG_LOCK = Any()
-        internal const val SECURITY_MODE_PREF = "device_local_hardened_security"
-        internal const val ADB_LEASE_MIGRATION_PREF = "device_local_adb_lease_given_back_v1"
+        private const val LEGACY_HARDENED_MODE_PREF = "device_local_hardened_security"
+        private const val ADB_LEASE_MIGRATION_PREF = "device_local_adb_lease_given_back_v1"
         /** Counts every owner store of Keep ADB off on (never a refusal's revert), process-wide: a Home Assistant Network ADB ON admitted before
          *  the latest one loses to it (PanelCommandDispatcher.handleNetAdb). */
         internal val adbKeepOffOnEpoch = java.util.concurrent.atomic.AtomicLong()
@@ -1852,14 +2213,15 @@ class Config private constructor(
          *  unchanged (ManagementObservations.networkAdbExternal), so OFF, ON, OFF cannot revive an older one. */
         internal val networkAdbOwnershipEpoch = java.util.concurrent.atomic.AtomicLong()
         internal const val ADB_OPENED_BY_HELPER_PREF = "device_local_adb_opened_by_helper"
+        private const val NETWORK_ADB_REPLACEMENT_PREF = "device_local_network_adb_replacement"
+        private const val NETWORK_ADB_EXPLICIT_OFF_PREF = "device_local_network_adb_explicit_off"
         /** The minted device identity. `device_local_` and unregistered: never exported, never restored. */
         internal const val DEVICE_UID_PREF = "device_local_device_uid_v1"
         private const val DEVICE_UID_BYTES = 16
-        private const val LOG_SHIP_TCP_DEFAULT_MIGRATION_PREF =
-            "device_local_log_ship_tcp_default_migrated_v1"
         // Start-time settle markers: device-local, never exported or restored, because they describe this
         // panel's hardware and not a choice. See migrateStartupSettleMarkers.
         private const val STARTUP_SETTLE_MIGRATION_PREF = "device_local_startup_settle_migrated_v1"
+        private const val PORTAL_AMBIENT_PENDING = "device_local_portal_ambient_pending"
         private const val PREVENT_IDLE_DIM_APPLIED_PREF = "device_local_prevent_idle_dim_applied"
         private const val BOOT_CHIME_SILENCED_PREF = "device_local_boot_chime_silenced"
         private const val TOUCH_SOUND_SETTLED_PREF = "device_local_touch_sound_settled"
@@ -1882,7 +2244,7 @@ class Config private constructor(
         )
         const val DEFAULT_PORT = 8888
         const val HTTP_PORT_REQUEST_PREF = "http_port_request"
-        const val VERSION = BuildConfig.VERSION_NAME
+        val VERSION = BuildConfig.VERSION_NAME
         const val MDNS_SERVICE_TYPE = "_ha-paneld._tcp.local."
     }
 }

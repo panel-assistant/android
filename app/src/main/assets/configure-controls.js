@@ -233,7 +233,8 @@
     if (f.type === "BOOL") {
       var prerequisites = blockingPrerequisites(f);
       var sourceBlocked = prerequisites.indexOf("auto_brightness_ha_entity") >= 0;
-      var blocked = prerequisites.length > 0;
+      var locked = f.lockedForViewer === true;
+      var blocked = prerequisites.length > 0 || locked;
       var t = cfg.el("div", {
         class: "toggle" + (v === "true" && !sourceBlocked ? " on" : "") + (blocked ? " blocked" : ""),
         role: "switch", tabindex: "0", "aria-label": f.label,
@@ -242,7 +243,7 @@
       if (f.key === "auto_sleep") t.setAttribute("aria-describedby", "auto-sleep-prerequisite-status");
       if (sourceBlocked) t.title = cfg.i18nText("configure.brightness.waiting_valid_reading", "Waiting for a valid ambient light reading.");
       function toggleValue() {
-        if (blockingPrerequisites(f).length) return;
+        if (locked || blockingPrerequisites(f).length) return;
         v = (cfg.values[f.key] === "true") ? "false" : "true";
         cfg.values[f.key] = v;
         t.classList.toggle("on", v === "true");
@@ -276,6 +277,11 @@
       });
       return s;
     }
+    if (f.picker === "voice_wake_clips") return cfg.voiceWakeClipsControl(f);
+    // Gestures (configure-cards.js): the setting's own row is the "Set for this panel" menu, and each of this
+    // panel's overrides is a row of its own whose one menu is that gesture's action.
+    if (f.picker === "gesture_overrides") return cfg.gestureSetControl(f);
+    if (f.picker === "gesture_action") return cfg.gestureActionControl(f);
     // Dashboard-app picker: Auto and ha-paneld's built-in renderer remain first. The server adds only
     // installed supported Companion variants; arbitrary launchable apps never become renderer choices.
     if (f.picker === "renderer") {

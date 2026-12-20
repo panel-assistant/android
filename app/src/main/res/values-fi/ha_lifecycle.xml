@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ha_reason_restart">Home Assistantin uudelleenkäynnistys</string>
+    <string name="ha_reason_host_reboot">Isäntälaitteen uudelleenkäynnistys</string>
+    <string name="ha_reason_core_update">Home Assistant Coren päivitys</string>
+    <string name="ha_reason_unknown">Syy tuntematon</string>
+    <string name="ha_not_measured">Palautumisaikaa ei ole vielä mitattu</string>
+    <string name="ha_taking_longer">Kestää tavallista kauemmin</string>
+    <string name="ha_step_stopping">Pysäytetään</string>
+    <string name="ha_step_starting">Käynnistetään</string>
+    <string name="ha_step_reloading">Ladataan uudelleen</string>
+    <string name="ha_step_offline">Ei tavoitettavissa</string>
+    <string name="ha_step_retrying">Yritetään uudelleen</string>
+    <string name="ha_unreachable_retrying">Home Assistantia ei tavoiteta</string>
+    <string name="ha_until_back">Home Assistantin paluuseen</string>
+    <string name="ha_past_usual">Tavallinen aika ylittynyt</string>
+    <string name="ha_reloading_detail">Kojelauta latautuu uudelleen</string>
+    <string name="ha_usually">%1$s · yleensä %2$s</string>
+    <string name="ha_restarted_in">Uudelleenkäynnistys kesti %1$s</string>
+    <string name="ha_exact_seconds">%1$d sekuntia</string>
+    <string name="ha_exact_minutes_seconds">%1$d min %2$d s</string>
+</resources>

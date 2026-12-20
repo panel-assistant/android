@@ -205,4 +205,55 @@ class PanelMediaPlayerTest {
         ).forEach { assertNull(it, parse(it)) }
         assertNull(PanelMediaCommand.parse("play"))
     }
+
+    @Test fun playbackActivityIsSetBeforeMediaStreamStartAndUnwindsOnStartFailure() {
+        val activity = io.panelassistant.android.audio.PlaybackActivity()
+        val activeAtStart = mutableListOf<Boolean>()
+        var failStart = false
+        var preparedCallback: (() -> Unit)? = null
+        lateinit var player: PanelMediaPlayer
+        player = PanelMediaPlayer(
+            streams = { _, onPrepared, _ ->
+                preparedCallback = onPrepared
+                object : MediaStream {
+                    override val durationMs: Int = 10_000
+                    override fun start() {
+                        activeAtStart += activity.gatesWake
+                        if (failStart) throw IllegalStateException("hal start failure")
+                    }
+                    override fun pause() {}
+                    override fun release() {}
+                }
+            },
+            post = { it() },
+            announce = { _, _ -> true },
+            cancelAnnouncement = {},
+            ownerStopped = {},
+            muted = { false },
+            setMuted = {},
+        )
+        player.setChangeListener { activity.set("media", player.sounding) }
+
+        // 1. Initial start via prepared(): PlaybackActivity must already be active when start() runs.
+        assertTrue(player.command(PanelMediaCommand.Play(url, announce = false)))
+        preparedCallback?.invoke()
+        assertEquals("prepared() must set PlaybackActivity before stream.start()", listOf(true), activeAtStart)
+        assertTrue(activity.gatesWake)
+
+        // 2. Resume via proceed(): PlaybackActivity must already be active when start() runs again.
+        assertTrue(player.command(PanelMediaCommand.Pause))
+        assertFalse(activity.gatesWake)
+        assertTrue(player.command(PanelMediaCommand.Resume))
+        assertEquals("proceed() must set PlaybackActivity before stream.start()", listOf(true, true), activeAtStart)
+        assertTrue(activity.gatesWake)
+
+        // 3. Start failure unwinds phase and PlaybackActivity cleanly.
+        assertTrue(player.command(PanelMediaCommand.Pause))
+        assertFalse(activity.gatesWake)
+        failStart = true
+        val thrown = runCatching { player.command(PanelMediaCommand.Resume) }.exceptionOrNull()
+        assertTrue("start failure propagates", thrown is IllegalStateException)
+        assertFalse("start failure unwinds player.sounding", player.sounding)
+        assertFalse("start failure unwinds PlaybackActivity.gatesWake", activity.gatesWake)
+    }
 }

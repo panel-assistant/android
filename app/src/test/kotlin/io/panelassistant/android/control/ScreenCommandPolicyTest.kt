@@ -66,7 +66,8 @@ class ScreenCommandPolicyTest {
     @Test fun bareOnNeverPublishesZeroEvenWhenNothingWasCommanded() {
         val run = Run(WakeOutcome.WOKEN, commanded = 0)
         assertTrue(run.delivered(ScreenCommandPolicy.Command(on = true, brightness = null)))
-        assertEquals(listOf("ensureOn", "commanded", "note:1", "publish:1"), run.log)
+        // The zero reading reaches noteLevel, which ignores it: an off that raced in is not the owner's level.
+        assertEquals(listOf("ensureOn", "commanded", "note:0", "publish:1"), run.log)
     }
 
     @Test fun controllerFailureAppliesAndPublishesNothing() {

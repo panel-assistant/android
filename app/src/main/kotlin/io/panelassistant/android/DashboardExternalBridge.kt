@@ -1,5 +1,7 @@
 package io.panelassistant.android
 
+import io.panelassistant.android.panelassistant.PanelNotification
+import io.panelassistant.android.panelassistant.PanelNotificationCallback
 import io.panelassistant.android.sensors.DashboardHaApiSessionProvider
 import io.panelassistant.android.sensors.HaAmbientTransport
 import io.panelassistant.android.sensors.HaApiSession
@@ -344,6 +346,12 @@ internal object HaPaneldV2Protocol {
     const val MAX_MESSAGE_CHARS = EntityBridgePayloadLimits.MAX_MESSAGE_CHARS
 
     sealed interface Incoming {
+        data class NotificationRendererReady(val ready: Boolean) : Incoming
+        data class NotificationActions(val bounds: Pair<Double, Double>?) : Incoming
+        /** A tap on a held notification card; [uri] is a same-HA path the card opens. */
+        data class NotificationCallback(val callback: PanelNotificationCallback, val uri: String?) : Incoming
+        /** A held card left before it was ever on screen. */
+        data class NotificationUnseen(val id: String) : Incoming
         data class Launch(val epoch: Long, val loaded: Boolean) : Incoming
         data object EntityFilterSubscriptionModified : Incoming
         data class EntityFilterTrafficMetrics(val payload: String) : Incoming
@@ -362,6 +370,31 @@ internal object HaPaneldV2Protocol {
         val type = envelope.opt("type") as? String
             ?: return Incoming.Malformed("missing-type")
         return when (type) {
+            "notificationRendererReady" -> {
+                val payload = envelope.optJSONObject("payload")
+                val ready = payload?.opt("ready") as? Boolean
+                if (ready == null || payload.opt("version") != 2) Incoming.Malformed("invalid-notification-readiness")
+                else Incoming.NotificationRendererReady(ready)
+            }
+            "notificationActions" -> {
+                val payload = envelope.optJSONObject("payload")
+                val raw = payload?.opt("bounds")
+                val bounds = raw as? JSONObject
+                val top = bounds?.opt("top") as? Number
+                val bottom = bounds?.opt("bottom") as? Number
+                when {
+                    raw === JSONObject.NULL -> Incoming.NotificationActions(null)
+                    top != null && bottom != null && top.toDouble().isFinite() && bottom.toDouble().isFinite() &&
+                        top.toDouble() in 0.0..1.0 && bottom.toDouble() in top.toDouble()..1.0 ->
+                        Incoming.NotificationActions(top.toDouble() to bottom.toDouble())
+                    else -> Incoming.Malformed("invalid-notification-actions")
+                }
+            }
+            "notificationCallback" -> notificationCallback(envelope.optJSONObject("payload"))
+                ?: Incoming.Malformed("invalid-notification-callback")
+            "notificationUnseen" -> envelope.optJSONObject("payload")?.opt("id")
+                ?.let { PanelNotification.plain(it, 128) }?.let(Incoming::NotificationUnseen)
+                ?: Incoming.Malformed("invalid-notification-unseen")
             "launchLoaded", "launchRecovery" -> (envelope.opt("epoch") as? String)?.toLongOrNull()
                 ?.let { Incoming.Launch(it, type == "launchLoaded") } ?: Incoming.Malformed("invalid-launch-epoch")
             "entityFilterSubscriptionModified" -> Incoming.EntityFilterSubscriptionModified
@@ -373,6 +406,20 @@ internal object HaPaneldV2Protocol {
                 ?.let(Incoming::EntityLearningMetrics) ?: Incoming.Malformed("invalid-learning-payload")
             else -> Incoming.Unknown(type.take(128))
         }
+    }
+
+    private val TAP = Regex("^[A-Za-z0-9_-]{1,64}$")
+
+    private fun notificationCallback(payload: JSONObject?): Incoming.NotificationCallback? {
+        payload ?: return null
+        if (payload.keys().asSequence().any { it !in setOf("id", "tap", "action", "uri") }) return null
+        val id = PanelNotification.plain(payload.opt("id"), 128) ?: return null
+        val tap = (payload.opt("tap") as? String)?.takeIf(TAP::matches) ?: return null
+        val action = if (payload.has("action")) PanelNotification.plain(payload.opt("action"), 128) ?: return null else null
+        val uri = if (payload.has("uri")) {
+            (payload.opt("uri") as? String)?.takeIf { action == "URI" && PanelNotification.sameHaPath(it) } ?: return null
+        } else null
+        return Incoming.NotificationCallback(PanelNotificationCallback(id, tap, action), uri)
     }
 }
 

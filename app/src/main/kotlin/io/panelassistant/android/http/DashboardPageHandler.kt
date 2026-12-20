@@ -41,6 +41,9 @@ internal class DashboardPageHandler(
      *  is where the probe cost actually lands — once per TTL). */
     fun json(strings: AppStrings): String {
         val s = managementObservations.snapCache.get()
+        // The sidebar's cold shell receives its camera card and profile note during hydration.
+        val sidebar = """"camera":${jsonStr(dashboardCameraCard(cameraPresent(), strings))},""" +
+            """"profileNote":${jsonStr(dashboardProfileNote(profile.profileLinks, strings))},"""
         // One health snapshot for this render — the banner, facts card and diagnostics rows below all read
         // the same WebView/renderer verdict rather than each re-probing (which could otherwise disagree).
         val h = pageHealth.healthInputs()
@@ -54,10 +57,12 @@ internal class DashboardPageHandler(
             "contexttbl",
             "captbl",
         ).joinToString(",") { id -> "\"$id\":${jsonStr(rows.render(id, s, h, strings))}" }
-        return """{"banners":${jsonStr(advisories.render(s, h, strings))},"shot":${screenshotReady(s.privilege.rootControlReady)},"shotCached":${jsonStr(screenshots.placeholderUrl() ?: "")},"versionCode":${BuildConfig.VERSION_CODE},"package":${jsonStr(BuildConfig.APPLICATION_ID)},"controls":${jsonStr(rows.controls(s, strings))},"cards":{$cards}}"""
+        return """{$sidebar"banners":${jsonStr(advisories.render(s, h, strings))},"shot":${screenshotReady(s.privilege.rootControlReady)},"shotCached":${jsonStr(screenshots.placeholderUrl() ?: "")},"versionCode":${BuildConfig.VERSION_CODE},"package":${jsonStr(BuildConfig.APPLICATION_ID)},"controls":${jsonStr(rows.controls(s, strings))},"cards":{$cards}}"""
     }
 
-    fun html(strings: AppStrings, embed: EmbedMode? = null, peer: String? = null): String {
+    private fun cameraPresent() = camera.presentation().state != CameraState.ABSENT
+
+    fun html(strings: AppStrings, embed: EmbedMode? = null): String {
         // Stale-while-revalidate: render the last-known snapshot instantly (placeholders if none yet)
         // and let the page hydrate/refresh from /api/v1/info when the snapshot is missing or old.
         // The sidebar's embed link is the only credential its page loads carry, so a page rendered for
@@ -68,7 +73,8 @@ internal class DashboardPageHandler(
         // lazily so a cold shell (s == null, nothing rendered warm) still probes nothing.
         val h: PageHealth.Inputs by lazy(LazyThreadSafetyMode.NONE) { pageHealth.healthInputs() }
         val hydrate = s == null || managementObservations.snapCache.ageMs() > ManagementObservations.SNAP_TTL_MS
-        val profNote = dashboardProfileNote(profile.profileLinks, strings)
+        // In the sidebar these wait for hydration (info.js fills the placeholders); a LAN page renders them.
+        val profNote = if (embed != null) """<div id="profnote"></div>""" else dashboardProfileNote(profile.profileLinks, strings)
         // A cold shell can safely show the app-private last-successful capture before the capability
         // probes finish. It must not request a new capture until hydration confirms a capture route.
         // In the sidebar only the transport reaches the panel, so the placeholder arrives through it too.
@@ -76,15 +82,15 @@ internal class DashboardPageHandler(
             s == null, s != null && screenshotReady(s.privilege.rootControlReady),
             screenshots.placeholderUrl(), ::screenAspectRatio, strings, relayed = embed != null,
         )
-        val cameraCard = dashboardCameraCard(camera.presentation().state != CameraState.ABSENT, strings)
+        val cameraCard = if (embed != null) """<div id="camzone" hidden></div>""" else dashboardCameraCard(cameraPresent(), strings)
         val rightControls = dashboardHeaderControls(config, strings)
         return pages().pageShell(
             active = "dashboard",
             sectionTitle = null,
-            bodyAttrs = """data-ver="${Config.VERSION}" data-build="${buildToken()}" data-hydrate="${if (s == null) "cold" else if (hydrate) "1" else "0"}" data-hardened="${if (config.hardenedSecurityEnabled) "1" else "0"}"""",
+            bodyAttrs = if (embed != null) """data-build="${buildToken()}" data-hydrate="cold"""" else
+                """data-ver="${Config.VERSION}" data-build="${buildToken()}" data-hydrate="${if (s == null) "cold" else if (hydrate) "1" else "0"}"""",
             rightControls = rightControls,
             embed = embed,
-            peer = peer,
             extraScripts = """<script src="assets/card-size-memory.js"></script>
 <script src="info.js"></script>
 """,

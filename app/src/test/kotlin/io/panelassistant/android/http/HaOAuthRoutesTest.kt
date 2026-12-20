@@ -467,8 +467,8 @@ class HaOAuthRoutesTest {
 
         fun dependencies() = HaOAuthRouteDependencies(
             panelPort = 8888,
-            start = { haUrl, origin -> startAttempt(haUrl, origin) },
-            startWithContext = ::startAttempt,
+            start = { haUrl, origin, _ -> startAttempt(haUrl, origin) },
+            startWithContext = { haUrl, origin, startContext, _ -> startAttempt(haUrl, origin, startContext) },
             startContext = { context },
             claim = flow::claim,
             exchange = { attempt, _ -> exchanges++; onExchange?.invoke(attempt); exchangeResult },

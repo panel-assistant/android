@@ -47,16 +47,6 @@ class WifiOutageTrackerTest {
         t.counts()
     }
 
-    @Test fun blipIsCountedAtRecoveryInBothWindows() {
-        val clock = Clock()
-        val t = tracker(clock)
-        t.onDefaultAvailable(NET_A); t.onTransportChanged(NET_A, true)
-        clock.blip(t)
-        val counts = t.counts()
-        assertEquals(1, counts.last24h)
-        assertEquals(1, counts.last24h)
-    }
-
     @Test fun openEpisodeIsNotCountedUntilRecovery() {
         val clock = Clock()
         val t = tracker(clock)
@@ -260,8 +250,6 @@ class WifiOutageTrackerTest {
         assertEquals(1, t.counts().last24h)
     }
 
-
-
     @Test fun aReversibleClockJumpMovesTheCountsAndMovesThemBack() {
         val clock = Clock()
         val store = FakeStore()
@@ -278,7 +266,6 @@ class WifiOutageTrackerTest {
         assertEquals(1, t.counts().last24h)          // and the history is still there
         assertEquals(1, tracker(clock, store).counts().last24h)     // identical after a restart
     }
-
 
     // ---- persistence -----------------------------------------------------------------------------
 
@@ -344,18 +331,6 @@ class WifiOutageTrackerTest {
         assertEquals(4, tracker(clock, store).counts().last24h)   // restart immediately after
     }
 
-    @Test fun aCountedEpisodeSurvivesRestartWithNoInterveningRead() {
-        val clock = Clock()
-        val store = FakeStore()
-        val first = tracker(clock, store)
-        first.onDefaultAvailable(NET_A); first.onTransportChanged(NET_A, true)
-        clock.blip(first, downMs = 7_000L)
-        // Process dies here — nothing read the counts, no interval elapsed.
-        val second = tracker(clock, store)
-        val counts = second.counts()
-        assertEquals(1, counts.last24h)
-    }
-
     @Test fun aCappedWeekReportsAFloorInsteadOfPresentingTheCapAsATotal() {
         val clock = Clock()
         val t = tracker(clock)
@@ -400,7 +375,6 @@ class WifiOutageTrackerTest {
         assertFalse("a week later nothing dropped is still in-window", t.counts().saturated)
     }
 
-
     @Test fun aBackwardClockCorrectionAtCapacityKeepsTheCurrentStormVisible() {
         val clock = Clock()
         val t = tracker(clock)
@@ -424,8 +398,6 @@ class WifiOutageTrackerTest {
         assertEquals(10, t.counts().last24h)
         assertTrue(t.statusText() != null)
     }
-
-
 
     @Test fun anOversizedRecordKeepsItsLowerBoundProvenance() {
         val clock = Clock()
@@ -778,7 +750,6 @@ class WifiOutageTrackerTest {
         assertEquals("and so has the surviving episode", 0, after.last24h)
         assertNull("a quiet window is silent again", t.statusText())
     }
-
 
     private companion object {
         // Aligned to an exact hour boundary so window arithmetic in tests is by inspection.

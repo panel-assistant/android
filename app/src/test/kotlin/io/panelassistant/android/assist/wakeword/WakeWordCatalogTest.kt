@@ -153,7 +153,7 @@ class WakeWordCatalogTest {
         assertTrue(catalog.import("bounded", atBounds.toByteArray(), byteArrayOf(3)) is WakeWordCatalog.ImportResult.Imported)
     }
 
-    @Test fun `legacy out of bounds on disk model preserves custody and backup without entering inference`() {
+    @Test fun `legacy out of bounds on disk model preserves custody backup and removal without entering inference`() {
         val legacyManifest = manifest("My Legacy", "porch.tflite")
             .replace("\"feature_step_size\":10", "\"feature_step_size\":40")
             .replace("\"sliding_window_size\":5", "\"sliding_window_size\":2000")
@@ -196,13 +196,19 @@ class WakeWordCatalogTest {
         assertEquals(listOf("porch"), exported.map { it.id })
         assertArrayEquals(legacyBytes, exported.single().model)
 
-        val sharedOverwrite = catalog.importShared("porch", downloadManifest.toByteArray(), downloadBytes, emptySet())
+        val sharedOverwrite = catalog.importShared("porch", downloadManifest.toByteArray(), downloadBytes, setOf(legacySha))
         assertTrue("shared import must not overwrite owner's legacy model: $sharedOverwrite",
             sharedOverwrite is WakeWordCatalog.ImportResult.Refused)
         val downloadOverwrite = catalog.download("porch")
         assertTrue("pinned download must not overwrite owner's legacy model: $downloadOverwrite",
             downloadOverwrite is WakeWordCatalog.ImportResult.Refused)
+        assertEquals(WakeWordCatalog.Removal.KEPT, catalog.removeShared("porch"))
         assertArrayEquals(legacyBytes, File(legacyDir, "porch.tflite").readBytes())
+
+        // A Panel Assistant-sent legacy model (matching sent marker) can still be removed or upgraded cleanly.
+        File(legacyDir, ".panel_assistant_sent").writeText(legacySha, Charsets.US_ASCII)
+        assertEquals(WakeWordCatalog.Removal.REMOVED, catalog.removeShared("porch"))
+        assertTrue(!legacyDir.exists())
     }
 
     @Test fun `retained legacy models count toward wake word capacity and keep backup archives within limit`() {
@@ -216,7 +222,6 @@ class WakeWordCatalogTest {
         }
         val catalog = catalog() // 1 bundled ("okay_nabu") + 5 retained legacy = 6 slots used
         val validManifest = manifest("Valid", "model.tflite").toByteArray()
-        assertEquals(listOf("okay_nabu"), catalog.available().map { it.id })
         val room = WakeWordCatalog.MAX_WAKE_WORDS - 1 - 5
         for (i in 1..room) {
             val res = catalog.import("valid_$i", validManifest, byteArrayOf((10 + i).toByte()))

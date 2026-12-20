@@ -134,14 +134,28 @@ internal const val MIC_SUSTAINED_AUDIO_FRAMES = 100
  * caller that next leases or resumes retries once the backoff window from [micOpenBackoffMs] has
  * elapsed, so a consumer that reacts to `Error` by resuming cannot spin the hardware. A read that
  * reports a dead object ([MIC_READ_DEAD_OBJECT]), or [MIC_MAX_CONSECUTIVE_READ_ERRORS] other failed
- * reads in a row, also ends the generation. After that or a refused open, a held lease rebuilds the device
- * by itself on a timer, through the same backoff, until a generation reads audio again: an audio server
- * restart must never leave a held wake-word lease deaf. Any other failed read is logged and retried.
+ * reads in a row, also ends the generation. After that, or after an open the platform refused, the source
+ * rebuilds the device by itself on a timer while any lease is held, through the same backoff, until a
+ * generation reads audio again: an audio server restart, or another app holding the microphone when the
+ * wake word arms, must never leave a held wake-word lease deaf. Only the newest timer may rebuild; one a
+ * hold, the last release, shutdown or a newer failure replaced does nothing when it runs. Any other failed
+ * read is logged and retried. A failure in a generation that had already been told to stop is that stop,
+ * and latches nothing.
  *
  * **Generations.** Every successful open starts a new generation. A lease that took frames from an
  * earlier one is given [PcmConsumer.onReset] before its first frame from the new one, and any frames it
  * still had queued from the old one are discarded: the gap invalidates every piece of state that spans
  * frames. A lease that has not yet taken a frame starts clean and is not reset.
+ *
+ * **Hold.** While the owner's microphone mute ([held]) reads true, no capture starts — not for a lease, a
+ * resume, the rebuild timer or a handoff — a running capture leaves its loop at its next frame, and every
+ * lease stays valid but is fed nothing. [holdChanged] applies a change at once. A hold discards every queued
+ * frame, cancels a pending rebuild, forgets past failures and stops the device without waiting for the capture
+ * thread, which closes it on its way out. A release starts capture again for the leases still held, with no
+ * backoff, and each is reset as after any other gap. A held source publishes [MicState.Open] with `held` set
+ * and never [MicState.Error]. The one frame per lease that a delivery thread had already taken off its queue
+ * when the hold landed, captured before it, can still reach its consumer: removing that would mean waiting
+ * on consumers.
  */
 class MicrophoneFanOut(
     /**
@@ -163,6 +177,12 @@ class MicrophoneFanOut(
      * [threadFactory], which [shutdown] cancels and joins like any other thread this source started.
      */
     rebuildScheduler: ((delayMs: Long, task: () -> Unit) -> AutoCloseable)? = null,
+    /**
+     * The owner's microphone mute; true holds the source (see the class notes). Read under [lock] and on the
+     * capture thread for every frame, so it must be a cheap, non-blocking read of a value already in memory,
+     * and must never call back into this source. Call [holdChanged] whenever it changes.
+     */
+    private val held: () -> Boolean = { false },
 ) : MicrophoneSource, MicrophoneSourceLifecycle {
 
     private val scheduler: (Long, () -> Unit) -> AutoCloseable = rebuildScheduler ?: ::scheduleOnThread
@@ -285,6 +305,32 @@ class MicrophoneFanOut(
         shutdown(DEFAULT_SHUTDOWN_TIMEOUT_MS)
     }
 
+    override fun holdChanged() {
+        val device: PcmCaptureDevice?
+        synchronized(lock) {
+            if (!held()) {
+                // Released. The hold forgot every failure, so nothing here waits out a backoff; a capture
+                // thread still leaving hands over through startOwed, as for any lease taken during an exit.
+                ensureCaptureStartedLocked()
+                publishLocked()
+                return
+            }
+            // Cleared before any queue is, so a frame read before the stop and fanned out after it is never
+            // queued behind the clear (see enqueue).
+            capturing = false
+            deviceOpen = false
+            cancelRebuildLocked()
+            rebuildWanted = false
+            errorReason = null
+            consecutiveFailures = 0
+            for (lease in leases) lease.discardQueued()
+            device = captureDevice
+            publishLocked()
+        }
+        // Not joined: the capture thread closes the device in its own finally, and a hold waits on nothing.
+        device?.stop()
+    }
+
     /** The route [requested] as it stands now: what is open, read fresh from the device, and the rebuild count. */
     fun routeReport(requested: CaptureRoute): CaptureRouteReport {
         val device = if (deviceOpen) captureDevice else null
@@ -308,7 +354,7 @@ class MicrophoneFanOut(
      * whether it is still wanted, because being alive is not the same as having been scheduled.
      */
     private fun ensureCaptureStartedLocked() {
-        if (shuttingDown || leases.isEmpty()) return
+        if (shuttingDown || leases.isEmpty() || held()) return
         val existing = captureThread
         if (existing != null) {
             // A live thread already owns the device, or is in the middle of giving it back. Waiting
@@ -337,10 +383,10 @@ class MicrophoneFanOut(
      * Whether this capture thread is still the one the source wants, asked before the hardware is
      * touched. A lease can be released, or the whole source shut down, between a thread being
      * started and it first being scheduled; refusing here is what stops a completed teardown from
-     * being followed by a microphone opening.
+     * being followed by a microphone opening. A mute that took effect in that gap refuses it too.
      */
     private fun admitCaptureStart(): Boolean = synchronized(lock) {
-        capturing && !shuttingDown && captureThread === Thread.currentThread()
+        capturing && !shuttingDown && !held() && captureThread === Thread.currentThread()
     }
 
     private fun captureLoop(device: PcmCaptureDevice) {
@@ -408,6 +454,8 @@ class MicrophoneFanOut(
                     carried = (carried - read).coerceAtLeast(0)
                 }
                 if (ended) break
+                // A mute this thread sees before holdChanged() has run: the frame goes nowhere and capture ends.
+                if (held()) break
                 if (!readAudio) {
                     readAudio = true
                     // Audio flows again: nothing more is owed a rebuild until something fails.
@@ -432,6 +480,13 @@ class MicrophoneFanOut(
         val delayMs: Long?
         synchronized(lock) {
             deviceOpen = false
+            if (!capturing) {
+                // This generation had already been told to stop (a hold, the last release, shutdown), and the
+                // stop is what failed its open or read. Nothing to latch or back off from, so a capture handed
+                // on behind it, such as a hold's release, starts at once.
+                publishLocked()
+                return
+            }
             capturing = false
             errorReason = reason
             consecutiveFailures += 1
@@ -456,7 +511,7 @@ class MicrophoneFanOut(
     /** The rebuild timer's task: start a fresh generation if anything still wants the microphone. */
     private fun rebuild(ticket: Long) {
         synchronized(lock) {
-            // A callback already past its sleep when shutdown, the last release or a newer failure cancelled it.
+            // A callback already past its sleep when a hold, the last release or a newer failure cancelled it.
             if (ticket != rebuildTicket) return
             rebuildTicket += 1
             pendingRebuild = null
@@ -530,6 +585,8 @@ class MicrophoneFanOut(
         val holders = ordered.map { MicHolder(it.purpose, it.priority, it.active) }
         stateFlow.value = when {
             holders.isEmpty() -> MicState.Closed
+            // Ahead of an error: a mute seen before holdChanged() has cleared one is still never an error.
+            held() -> MicState.Open(holders, held = true)
             errorReason != null -> MicState.Error(errorReason!!, holders)
             else -> MicState.Open(holders)
         }
@@ -600,7 +657,9 @@ class MicrophoneFanOut(
 
         fun enqueue(frame: PcmFrame, generation: Long, heardAfter: Long) {
             synchronized(queueLock) {
-                if (!deliverable) return
+                // `capturing` is cleared under the source lock before a hold clears this queue under queueLock,
+                // so a frame the capture thread read before the stop is either cleared or never queued.
+                if (!deliverable || !capturing) return
                 if (heardAfter < resumedAt) return
                 if (queuedGeneration != 0L && generation != queuedGeneration) {
                     // Frames from before the gap are stale; the consumer starts again from a reset.
@@ -675,6 +734,11 @@ class MicrophoneFanOut(
             }
             // Paused means "not queued", not "dropped": the gap is the holder's own doing, so it is
             // deliberately not reported through onDropped. The consumer hears of it on resume instead.
+            discardQueued()
+        }
+
+        /** Drop whatever is queued without reporting it, for a pause or a hold. */
+        fun discardQueued() {
             synchronized(queueLock) {
                 queue.clear()
                 pendingDrops = 0

@@ -15,85 +15,105 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 
 /**
- * A helper provisioned before the upgrade-only verb (every 0.9.x helper, such as one dated 2026-09-24)
+ * A helper provisioned before the upgrade-only verbs (every 0.9.x helper, such as one dated 2026-09-24)
  * answers an unknown verb with `ERR` before any payload and still accepts `INSTALLSTREAM`. The app
- * cannot replace such a helper when it has no su of its own, so a strict install must still converge.
+ * cannot replace such a helper when it has no su of its own, so its own updates must still converge.
  */
 class HelperInstallOlderHelperTest {
     @get:Rule val temporary = TemporaryFolder()
 
-    @Test fun strictUpgradeOnAHelperWithoutTheVerbStreamsAfterAFreshAdmission() {
+    @Test fun aSelfUpdateOnAHelperWithoutTheVerbStreamsAfterAFreshAdmission() {
         val bytes = byteArrayOf(0x50, 0x4b, 3, 4, 9)
-        val source = apk("provider.apk", bytes)
+        val source = apk("self.apk", bytes)
         val helper = OlderHelper(known = setOf("INSTALLSTREAM", "INSTALL"))
         val admissions = mutableListOf<Int>()
 
         val outcome = HelperInstallTransaction(helper).install(
-            source, temporary.newFolder(), strictUpgrade = true,
+            source, temporary.newFolder(), replacingSelf = true,
             beforeSubmit = { admissions += helper.commands.size; null },
         )
 
         assertEquals(InstallOutcome.Succeeded, outcome)
-        assertEquals(listOf("INSTALLSTREAMUPGRADE 5", "INSTALLSTREAM 5"), helper.commands)
-        // The caller's no-downgrade admission ran again immediately before the fallback submission.
-        assertEquals(listOf(0, 1), admissions)
+        assertEquals(
+            listOf("INSTALLSTREAMUPGRADE2 5", "INSTALLSTREAMUPGRADE 5", "INSTALLSTREAM 5"),
+            helper.commands,
+        )
+        // The caller's no-downgrade admission ran again immediately before the submission that carried bytes.
+        assertEquals(2, admissions.last())
         assertArrayEquals(bytes, helper.payloads.single())
-        assertTrue("strict installs never use the path-based verb", helper.pathCommands.isEmpty())
+        assertTrue("upgrade-only installs never use the path-based verb", helper.pathCommands.isEmpty())
         assertFalse(source.exists())
+    }
+
+    @Test fun aProviderUpdateFallsBackAndTheCallerKeepsItsStage() {
+        val bytes = byteArrayOf(1, 2, 3)
+        val source = apk("provider.apk", bytes)
+        val helper = OlderHelper(known = setOf("INSTALLSTREAM", "INSTALL"))
+
+        val outcome = HelperInstallTransaction(helper).install(
+            source, temporary.newFolder(), strictUpgrade = true, retainSource = true, beforeSubmit = { null },
+        )
+
+        assertEquals(InstallOutcome.Succeeded, outcome)
+        assertEquals("INSTALLSTREAM 3", helper.commands.last())
+        assertArrayEquals(bytes, source.readBytes())
     }
 
     @Test fun anAdmissionRefusedBeforeTheFallbackSubmitsNothing() {
-        val source = apk("provider.apk", byteArrayOf(1, 2, 3))
+        val source = apk("self.apk", byteArrayOf(1, 2, 3))
         val helper = OlderHelper(known = setOf("INSTALLSTREAM", "INSTALL"))
-        val refused = InstallOutcome.Rejected("current")
-        var admissions = 0
+        val refused = InstallOutcome.Rejected("refused (panel-app downgrades are not permitted)")
 
         val outcome = HelperInstallTransaction(helper).install(
-            source, temporary.newFolder(), strictUpgrade = true,
-            beforeSubmit = { if (admissions++ == 0) null else refused },
+            source, temporary.newFolder(), replacingSelf = true,
+            beforeSubmit = { if (helper.commands.size < 2) null else refused },
         )
 
         assertEquals(refused, outcome)
-        assertEquals(listOf("INSTALLSTREAMUPGRADE 3"), helper.commands)
+        assertEquals(listOf("INSTALLSTREAMUPGRADE2 3", "INSTALLSTREAMUPGRADE 3"), helper.commands)
         assertTrue(helper.payloads.isEmpty())
         assertFalse(source.exists())
     }
 
-    @Test fun withoutACallerAdmissionAStrictInstallNeverFallsBack() {
-        val source = apk("provider.apk", byteArrayOf(1, 2, 3))
+    @Test fun withoutACallerAdmissionAnUpgradeOnlyInstallNeverFallsBack() {
+        val source = apk("self.apk", byteArrayOf(1, 2, 3))
         val helper = OlderHelper(known = setOf("INSTALLSTREAM", "INSTALL"))
 
-        val outcome = HelperInstallTransaction(helper).install(source, temporary.newFolder(), strictUpgrade = true)
+        val outcome = HelperInstallTransaction(helper).install(source, temporary.newFolder(), replacingSelf = true)
 
-        assertTrue(outcome is InstallOutcome.Rejected)
-        assertEquals(listOf("INSTALLSTREAMUPGRADE 3"), helper.commands)
+        assertTrue(outcome is InstallOutcome.Retryable)
+        assertEquals(listOf("INSTALLSTREAMUPGRADE2 3", "INSTALLSTREAMUPGRADE 3"), helper.commands)
         assertTrue(helper.payloads.isEmpty())
     }
 
-    @Test fun aHelperWithNoStreamVerbStillRefusesAStrictInstall() {
-        val source = apk("provider.apk", byteArrayOf(1, 2, 3))
+    @Test fun aHelperWithNoStreamVerbStillRefusesAnUpgradeOnlyInstall() {
+        val source = apk("self.apk", byteArrayOf(1, 2, 3))
         val helper = OlderHelper(known = setOf("INSTALL"))
 
         val outcome = HelperInstallTransaction(helper).install(
-            source, temporary.newFolder(), strictUpgrade = true, beforeSubmit = { null },
+            source, temporary.newFolder(), replacingSelf = true, beforeSubmit = { null },
         )
 
-        assertTrue(outcome is InstallOutcome.Rejected)
-        assertEquals(listOf("INSTALLSTREAMUPGRADE 3", "INSTALLSTREAM 3"), helper.commands)
+        assertTrue(outcome is InstallOutcome.Retryable)
+        assertEquals(3, helper.commands.size)
+        assertTrue(helper.payloads.isEmpty())
         assertTrue(helper.pathCommands.isEmpty())
         assertFalse(source.exists())
     }
 
-    @Test fun aCurrentHelperThatRejectsTheUpgradeIsNeverRetriedOnTheDowngradeVerb() {
-        val source = apk("provider.apk", byteArrayOf(1, 2, 3))
-        val helper = OlderHelper(known = setOf("INSTALLSTREAMUPGRADE", "INSTALLSTREAM"), finalReply = "ERR")
+    @Test fun aCurrentHelperThatRejectsTheApkIsNeverRetriedOnTheDowngradeVerb() {
+        val source = apk("self.apk", byteArrayOf(1, 2, 3))
+        val helper = OlderHelper(
+            known = setOf("INSTALLSTREAMUPGRADE2", "INSTALLSTREAMUPGRADE", "INSTALLSTREAM2", "INSTALLSTREAM"),
+            finalReply = "FAIL APK_REJECTED",
+        )
 
         val outcome = HelperInstallTransaction(helper).install(
-            source, temporary.newFolder(), strictUpgrade = true, beforeSubmit = { null },
+            source, temporary.newFolder(), replacingSelf = true, beforeSubmit = { null },
         )
 
         assertTrue(outcome is InstallOutcome.Rejected)
-        assertEquals(listOf("INSTALLSTREAMUPGRADE 3"), helper.commands)
+        assertEquals(listOf("INSTALLSTREAMUPGRADE2 3"), helper.commands)
     }
 
     /** Answers through the production stream exchange with the bytes the helper's dispatcher sends. */

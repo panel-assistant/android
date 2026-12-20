@@ -10,58 +10,26 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.runBlocking
 import java.net.BindException
 
-/**
- * The address the `:8888` listener binds (protocol section 20.7): loopback only when [offLan] (hardened mode
- * with the REST routes closed, section 20.8), where the panel's own WebView still signs in through it, else
- * the IPv6 wildcard, which on Android is dual-stack (net.ipv6.bindv6only=0) and so answers IPv4 too.
- */
-internal fun listenerHost(offLan: Boolean): String = if (offLan) "127.0.0.1" else "::"
-
-/** Whether the listener is off the LAN: hardened mode with the REST routes closed (sections 20.7 and 20.8). */
-internal fun listenerOffLan(config: io.panelassistant.android.Config): Boolean =
-    config.hardenedSecurityEnabled && config.uiRoutesClosed
-
-/**
- * The listener's engine, one generation at a time, bound for whether it was off the LAN when started.
- * [rebind] replaces the engine when that has moved since, so hardened mode with the routes closed takes the
- * stub off the LAN without restarting the service.
- */
+/** The HTTP engine uses the IPv6 wildcard by default, which also accepts IPv4 on Android. */
 internal class PaneldListener(
     private val scope: CoroutineScope,
     private val port: () -> Int,
-    private val hardened: () -> Boolean,
-    /** A bind that failed (thrown, or raised inside the engine); a rebind keeps trying. */
+    private val loopbackOnly: () -> Boolean = { false },
+    /** A bind that failed (thrown, or raised inside the engine). */
     private val onBindFailure: (Throwable) -> Unit = {},
     private val onBound: (Int) -> Unit = {},
-    private val retryInitialMs: Long = 500,
-    private val retryMaxMs: Long = 30_000,
-    /** How long [rebind] keeps retrying the port it was bound to before it may move to another one. */
-    private val holdPortMs: Long = 5_000,
     private val module: Application.() -> Unit,
 ) {
     private var stopEngine: (() -> Unit)? = null
-    /** The mode the engine is bound for; null while no engine is bound. */
-    private var boundHardened: Boolean? = null
-    private var started = false
-    @Volatile private var stopped = false
 
-    /** Bind now; a failure releases the engine, runs [closeIngress] and propagates. */
+    /** Bind the preferred port, then the next free one in 1024..32767. */
     @Synchronized
     fun start(closeIngress: () -> Unit) {
-        bind(closeIngress)
-        started = true
-    }
-
-    private var boundPort: Int? = null
-
-    /** Bind the preferred port, then, when [scan] allows, the next free one in 1024..32767. */
-    private fun bind(closeIngress: () -> Unit, scan: Boolean = true) {
-        val mode = hardened()
-        val preferred = boundPort ?: port()
+        val host = if (loopbackOnly()) "127.0.0.1" else "::"
+        val preferred = port()
         // Bind the real engine directly: probing with a temporary socket leaves a reservation race.
         val candidates = sequence {
             yield(preferred)
-            if (!scan) return@sequence
             val first = if (preferred in 1024 until 32767) preferred + 1 else 1024
             for (offset in 0 until (32768 - 1024)) {
                 val candidate = 1024 + (first - 1024 + offset) % (32768 - 1024)
@@ -76,15 +44,13 @@ internal class PaneldListener(
                 val engineScope = CoroutineScope(scope.coroutineContext + engineJob +
                     CoroutineExceptionHandler { _, failure -> onBindFailure(failure) })
                 try {
-                    val server = engineScope.embeddedServer(CIO, port = candidate, host = listenerHost(mode)) { module() }
+                    val server = engineScope.embeddedServer(CIO, port = candidate, host = host) { module() }
                     try {
                         server.start(wait = false)
                         // CIO may return from start before its socket bind has finished.
                         val actualPort = runBlocking { server.engine.resolvedConnectors() }.single().port
                         onBound(actualPort)
                         stopEngine = { try { server.stop(500, 1500) } finally { engineJob.cancel() } }
-                        boundPort = actualPort
-                        boundHardened = mode
                         return
                     } catch (failure: Exception) {
                         runCatching { server.stop(0, 0) }
@@ -104,52 +70,14 @@ internal class PaneldListener(
         }
     }
 
-    /**
-     * Bind again when the security mode moved; true once bound for the new mode, false when nothing needed
-     * doing or [stop] ran first. The old socket may hold the port for a moment after it stops, so for
-     * [holdPortMs] each attempt binds only the port the listener was bound to, retried with backoff. After that
-     * window an attempt may move to the next free port, as [start] does, for a port something else keeps.
-     * Without a listener the panel's own WebView cannot sign in, so failed attempts go on with backoff until one
-     * succeeds; meanwhile the listener records itself unbound. Blocks its caller, which runs it off the main thread.
-     */
-    fun rebind(): Boolean {
-        synchronized(this) {
-            if (stopped || !started) return false
-            if (stopEngine != null && boundHardened == hardened()) return false
-            stopEngine?.invoke()
-            stopEngine = null
-            boundHardened = null
-        }
-        val holdUntil = System.nanoTime() + holdPortMs * 1_000_000
-        var waitMs = retryInitialMs
-        while (true) {
-            val remainingHoldMs = (holdUntil - System.nanoTime()) / 1_000_000
-            synchronized(this) {
-                if (stopped) return false
-                if (stopEngine != null) return true
-                try {
-                    bind(closeIngress = {}, scan = remainingHoldMs <= 0)
-                    return true
-                } catch (failure: Exception) {
-                    onBindFailure(failure)
-                }
-            }
-            // The first attempt after the hold window may scan, so do not sleep past its end.
-            Thread.sleep(if (remainingHoldMs > 0) minOf(waitMs, remainingHoldMs) else waitMs)
-            waitMs = minOf(waitMs * 2, retryMaxMs)
-        }
-    }
-
     /** Whether an engine is bound now. */
     @Synchronized
     fun bound(): Boolean = stopEngine != null
 
     @Synchronized
     fun stop() {
-        stopped = true
         stopEngine?.invoke()
         stopEngine = null
-        boundHardened = null
     }
 }
 

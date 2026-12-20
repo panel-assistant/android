@@ -36,35 +36,73 @@ class HaLifecycleCardTest {
         assertEquals(listOf(max * 3 / 4, 0, 0), card.fills)
     }
 
-    @Test fun panelsAtTheSameMomentShowTheSameTrackWhateverStepEachIsIn() {
+    @Test fun panelsInTheSameStepShowTheSameTrack() {
         val tracker = HaLifecycle().apply {
             notice(HaLifecyclePhase.SHUTTING_DOWN, 0L)
             notice(HaLifecyclePhase.STARTING, 40_000L, elapsedMs = 40_000L)
         }
-        // At 80% of the usual time one panel's dashboard has reconnected and another's has not.
+        // At 80% of the usual time the timeline is already in the last part, so a panel that reached
+        // Reloading and one still Starting agree on the track; only the reloading one stops counting down.
         val reloading = cardAt(tracker, 80_000L, dashboardConnected = true)!!
         val starting = cardAt(tracker, 80_000L, dashboardConnected = false)!!
         assertEquals(HaRestartStep.RELOADING, reloading.step)
         assertEquals(HaRestartStep.STARTING, starting.step)
         assertEquals(listOf(max, max, max * 2 / 5), reloading.fills)
-        assertEquals("the track is the clock, not this panel's step", reloading.fills, starting.fills)
+        assertEquals(reloading.fills, starting.fills)
         assertEquals(20_000L, starting.remainingMs)
+        assertNull(reloading.remainingMs)
     }
 
-    @Test fun beforeTwoThirdsOfTheTimePanelsInDifferentStepsStillShowTheSameTrack() {
+    @Test fun reloadingAheadOfTheUsualTimeFillsTheStepsBehindAndStopsCountingDown() {
+        // Maintainer, 2026-12-18: the pill jumped to Reloading while the bar stayed in Starting and the
+        // countdown kept running, with the dashboard visibly redrawing.
         val tracker = HaLifecycle().apply {
             notice(HaLifecyclePhase.SHUTTING_DOWN, 0L)
             notice(HaLifecyclePhase.STARTING, 10_000L, elapsedMs = 10_000L)
         }
-        // Halfway through the usual time; one panel's dashboard has already reconnected.
-        val reloading = cardAt(tracker, 50_000L, dashboardConnected = true)!!
         val starting = cardAt(tracker, 50_000L, dashboardConnected = false)!!
+        assertEquals(listOf(max, max / 2, 0), starting.fills)
+        assertEquals(50_000L, starting.remainingMs)
+        assertEquals(R.string.ha_until_back, haLifecycleDetail(starting))
+        // Halfway through the usual time this panel's dashboard reconnects.
+        val reloading = cardAt(tracker, 50_000L, dashboardConnected = true)!!
         assertEquals(HaRestartStep.RELOADING, reloading.step)
-        assertEquals(HaRestartStep.STARTING, starting.step)
-        assertEquals("the clock, not the step, decides the fill", listOf(max, max / 2, 0), starting.fills)
-        assertEquals(starting.fills, reloading.fills)
-        // Early on, a step Home Assistant has finished is not forced full either: the fill is the time.
-        assertEquals(listOf(max * 3 / 5, 0, 0), cardAt(tracker, 20_000L)!!.fills)
+        assertEquals("every part behind the current step is full", listOf(max, max, 0), reloading.fills)
+        assertNull("an estimate already beaten is not counted down", reloading.remainingMs)
+        assertNull(reloading.overdueMs)
+        assertEquals(R.string.ha_reloading_detail, haLifecycleDetail(reloading))
+        // As time passes the current part follows the timeline and nothing goes back.
+        var previous = reloading
+        for (now in 51_000L..99_000L step 1_000L) {
+            val next = cardAt(tracker, now, dashboardConnected = true)!!
+            assertTrue("never backwards at $now", next.fills.indices.all { next.fills[it] >= previous.fills[it] })
+            assertNull("the hero stays the step word at $now", next.remainingMs)
+            previous = next
+        }
+        assertEquals(listOf(max, max, max * 97 / 100), previous.fills)
+    }
+
+    @Test fun startingAheadOfTheTimelineFillsStopping() {
+        val tracker = HaLifecycle().apply {
+            notice(HaLifecyclePhase.SHUTTING_DOWN, 0L)
+            notice(HaLifecyclePhase.STARTING, 10_000L, elapsedMs = 10_000L)
+        }
+        // Home Assistant is starting at a fifth of the usual time, so stopping is done.
+        val card = cardAt(tracker, 20_000L)!!
+        assertEquals(listOf(max, 0, 0), card.fills)
+        assertEquals("starting still counts down to the usual time", 80_000L, card.remainingMs)
+    }
+
+    @Test fun reloadingBehindTheUsualTimeKeepsTheTimelineAndShowsTheStep() {
+        val tracker = HaLifecycle().apply {
+            notice(HaLifecyclePhase.SHUTTING_DOWN, 0L)
+            notice(HaLifecyclePhase.STARTING, 40_000L, elapsedMs = 40_000L)
+        }
+        // At 90% the timeline is already in the last part when the dashboard reconnects.
+        val card = cardAt(tracker, 90_000L, dashboardConnected = true)!!
+        assertEquals(listOf(max, max, max * 7 / 10), card.fills)
+        assertNull(card.remainingMs)
+        assertEquals(R.string.ha_reloading_detail, haLifecycleDetail(card))
     }
 
     @Test fun anOverdueRestartSitsFullAndCountsUpWithoutRunningBackwards() {
@@ -75,6 +113,11 @@ class HaLifecycleCardTest {
         assertNull(card.remainingMs)
         assertEquals(24_000L, card.overdueMs)
         assertEquals("+0:24", "+" + haLifecycleClock(card.overdueMs!!))
+        assertEquals(R.string.ha_past_usual, haLifecycleDetail(card))
+        val reloading = cardAt(tracker, 54_000L, dashboardConnected = true)!!
+        assertEquals("a late reload counts up too", 24_000L, reloading.overdueMs)
+        assertEquals(listOf(max, max, max), reloading.fills)
+        assertEquals(R.string.ha_past_usual, haLifecycleDetail(reloading))
     }
 
     @Test fun anUnmeasuredRestartShowsItsStepWithNoCountdownOrPartialFill() {
@@ -85,9 +128,14 @@ class HaLifecycleCardTest {
         assertNull(card.remainingMs)
         assertNull(card.overdueMs)
         assertNull(card.usualMs)
+        assertEquals(R.string.ha_not_measured, haLifecycleDetail(card))
+        val reloading = cardAt(tracker, 20_000L, dashboardConnected = true)!!
+        assertEquals(listOf(max, max, 0), reloading.fills)
+        assertNull(reloading.remainingMs)
+        assertEquals(R.string.ha_reloading_detail, haLifecycleDetail(reloading))
     }
 
-    @Test fun aDashboardReconnectingWhileHomeAssistantStartsIsTheReloadingStepAndKeepsCounting() {
+    @Test fun aDashboardReconnectingWhileHomeAssistantStartsIsTheReloadingStep() {
         // Seen on hardware: the dashboard reconnected a minute before Home Assistant reported ready.
         val tracker = HaLifecycle().apply {
             notice(HaLifecyclePhase.SHUTTING_DOWN, 0L)
@@ -96,7 +144,7 @@ class HaLifecycleCardTest {
         val card = cardAt(tracker, 80_000L, dashboardConnected = true)!!
         assertEquals(HaRestartStep.RELOADING, card.step)
         assertEquals(listOf(max, max, max * 2 / 5), card.fills)
-        assertEquals("Home Assistant is not ready yet, so the countdown goes on", 20_000L, card.remainingMs)
+        assertNull("the dashboard is redrawing, so the hero is the step, not a countdown", card.remainingMs)
         assertNull(card.restartedInMs)
         assertNull("the card closes once Home Assistant is ready with the dashboard connected",
             cardAt(tracker.apply { notice(HaLifecyclePhase.READY, 90_000L) }, 91_000L, dashboardConnected = true))

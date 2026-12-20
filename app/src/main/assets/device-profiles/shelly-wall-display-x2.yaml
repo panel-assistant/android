@@ -59,6 +59,7 @@ hardware:
     mechanism: none
     transfer: identity
   screen_off: brightness-zero
+  min_brightness: 1
   has_button_backlight: false
   relay_base: /sys/devices/platform/leds
   relay_count: 1

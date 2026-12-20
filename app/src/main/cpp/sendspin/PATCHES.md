@@ -140,3 +140,7 @@ The host build's client connection is IXWebSocket, a socket of its own. The pane
      # Threading support (for shim implementations)
      find_package(Threads REQUIRED)
 ```
+
+## 6. Player START transport receipt (`sendspin-cpp/include/sendspin/{client,player_role}.h`, `sendspin-cpp/src/{client_dispatch,inbox,player_role,player_role_impl}.*`)
+
+The Android bridge uses the receive timestamp of each START to match its audio writer to the stream's session event. For player START, JSON dispatch widens the transport's low clock word against the nearest epoch, including a small clock lead from consecutive frames stamped in the same microsecond. The player carries the receipt with each queued START through its inbox and listener callback. The default listener forwards to the existing no-argument callback.

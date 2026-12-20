@@ -860,7 +860,7 @@ private:
     /// process_inbound() reset). Protocol task only. `data` is not null-terminated and is valid for
     /// the duration of the call only.
     void process_json_message(SendspinConnection& connection, const char* data, size_t len,
-                              int64_t timestamp);
+                              uint32_t receive_time_us);
 
     /// @brief Hands a pairing message that failed to parse to the pairing state machine.
     ///

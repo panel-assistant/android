@@ -44,4 +44,33 @@ class ServiceConfigurationListenerTest {
         listener.onSharedPreferenceChanged(fakePreferences().instance, "voice_enabled")
         assertEquals(1, restarts)
     }
+
+    @Test fun panelAssistantsCentralVoiceRecordRestartsVoiceLikeTheSettingsItReplaces() {
+        var restarts = 0
+        val listener = serviceConfigurationListener({ error("unexpected HOME policy change") }) { restarts++ }
+        listener.onSharedPreferenceChanged(fakePreferences().instance, io.panelassistant.android.assist.CentralVoice.PREF)
+        assertEquals(1, restarts)
+    }
+
+    @Test fun aWakeClipEndTimeBindsItsConsentWithoutRestartingVoice() {
+        var bound = 0
+        val listener = serviceConfigurationListener({}, wakeClipsChanged = { bound++ }) {
+            error("unexpected voice restart")
+        }
+        listener.onSharedPreferenceChanged(fakePreferences().instance, "voice_wake_clips_until")
+        assertEquals(1, bound)
+        listener.onSharedPreferenceChanged(fakePreferences().instance, HaConnectionRoutes.EPOCH_KEY)
+        assertEquals("a change of account binds nothing", 1, bound)
+    }
+
+    @Test fun theOwnersMicrophoneMuteClosesCaptureWithoutRestartingVoice() {
+        var changed = 0
+        val listener = serviceConfigurationListener({ error("unexpected HOME policy change") }, microphoneMuteChanged = { changed++ }) {
+            error("unexpected voice restart")
+        }
+        listener.onSharedPreferenceChanged(fakePreferences().instance, "microphone_mute")
+        assertEquals(1, changed)
+        listener.onSharedPreferenceChanged(fakePreferences().instance, "dashboard_microphone")
+        assertEquals("another microphone setting moves nothing here", 1, changed)
+    }
 }

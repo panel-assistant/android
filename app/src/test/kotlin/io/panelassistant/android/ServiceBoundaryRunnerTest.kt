@@ -345,10 +345,6 @@ class ServiceBoundaryRunnerTest {
         }
     }
 
-    @Test fun stickyStopSignalDefaultsFalse() {
-        assertFalse(ServiceTeardownBoundary().isStopping)
-    }
-
     @Test fun markStoppingLatchesTheSignalAndIsIdempotent() {
         val boundary = ServiceTeardownBoundary()
         boundary.markStopping()

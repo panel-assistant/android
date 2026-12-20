@@ -163,7 +163,9 @@ class MicrophoneFanOutTest {
 
         lease.pause()
         device.offerFrames(5, from = 5)
-        awaitTrue("capture keeps reading while the lease is paused") { device.framesRead == 10 }
+        // One read per frame here, so an eleventh read begins only once frame 9 has been fanned out: waiting on
+        // the samples alone let a descheduled capture thread fan frame 9 out after the resume below.
+        awaitTrue("capture keeps reading while the lease is paused") { device.reads.get() > 10 }
         assertEquals("a paused lease is delivered nothing", 5, consumer.frames.get())
         assertEquals("a pause is not a dropped-frame gap", 0, consumer.dropped.get())
         assertFalse("a paused holder is not active", holders(fan).single().active)
@@ -880,6 +882,9 @@ private class FakeCaptureDevice(
 
     val openCount = AtomicInteger()
     val closeCount = AtomicInteger()
+
+    /** Calls to [read], counted as each begins. */
+    val reads = AtomicInteger()
     private val samplesRead = AtomicInteger()
 
     val framesRead: Int get() = samplesRead.get() / MicrophoneSource.SAMPLES_PER_FRAME
@@ -912,6 +917,7 @@ private class FakeCaptureDevice(
     }
 
     override fun read(into: ShortArray, offsetSamples: Int, maxSamples: Int): Int {
+        reads.incrementAndGet()
         failNextReadWith?.let { code ->
             failNextReadWith = null
             return code

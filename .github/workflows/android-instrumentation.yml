@@ -44,10 +44,72 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  # Both emulator legs test the same debug and instrumentation APKs, so they are built once here. Each
+  # leg used to build them itself (2 to 5 minutes a leg), which took a standard runner's API 27 leg to
+  # ten minutes; the emulator legs now install this job's pair.
+  apks:
+    name: Build APKs
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !endsWith(github.actor, '[bot]') && !endsWith(github.triggering_actor, '[bot]') && vars.CI_RUNNER == 'blacksmith' && (vars.CI_BLACKSMITH_HEAVY_RUNNER || 'blacksmith-4vcpu-ubuntu-2404') || 'ubuntu-24.04' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # The build SDK packages, from Blacksmith's cache beside its runners as in ci.yml (same key).
+      # Only the packages the runner image lacks are cached: an entry restored over the image's own package
+      # directories failed in tar on every job (.github/scripts/android-sdk-cache-plan.sh).
+      - name: List the SDK packages this runner lacks
+        id: android-sdk-plan
+        if: startsWith(runner.name, 'blacksmith-')
+        run: .github/scripts/android-sdk-cache-plan.sh "cmdline-tools;22.0" "platforms;android-37.0" "build-tools;36.0.0" "ndk;27.0.12077973" "cmake;3.22.1" >> "$GITHUB_OUTPUT"
+      - name: Restore the Android SDK packages
+        id: android-sdk
+        if: startsWith(runner.name, 'blacksmith-') && steps.android-sdk-plan.outputs.paths != ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.android-sdk-plan.outputs.paths }}
+          key: android-sdk-v2-${{ runner.os }}-${{ steps.android-sdk-plan.outputs.key }}
+
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          # The action's default package list includes the retired `tools` package, which sdkmanager
+          # from cmdline-tools 20.0 can no longer find, so the step failed before doing any work.
+          packages: platform-tools
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-provider: enhanced
+
+      - name: Install build SDK and NDK
+        run: .github/scripts/install-android-sdk.sh "platform-tools" "platforms;android-37.0" "build-tools;36.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
+      - name: Save the Android SDK packages
+        if: startsWith(runner.name, 'blacksmith-') && steps.android-sdk-plan.outputs.paths != '' && steps.android-sdk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.android-sdk-plan.outputs.paths }}
+          key: android-sdk-v2-${{ runner.os }}-${{ steps.android-sdk-plan.outputs.key }}
+
+      - name: Build app and instrumentation APKs
+        run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace
+
+      # One directory, so GitHub and the private CI's artifact replay keep the same layout under it.
+      - name: Upload the APKs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: instrumentation-apks
+          path: app/build/outputs/apk
+          if-no-files-found: error
+
   instrumentation:
     name: API ${{ matrix.api-level }}
+    needs: apks
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !endsWith(github.actor, '[bot]') && !endsWith(github.triggering_actor, '[bot]') && vars.CI_RUNNER == 'blacksmith' && (vars.CI_BLACKSMITH_HEAVY_RUNNER || 'blacksmith-4vcpu-ubuntu-2404') || 'ubuntu-24.04' }}
-    timeout-minutes: 30
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -63,18 +125,17 @@ jobs:
           java-version: '17'
 
       # Blacksmith serves actions/cache from beside its runners (a 423 MB Gradle entry restores in 2 s), so the
-      # pinned SDK packages and setup-android's command-line tools come from it rather than dl.google.com, whose
-      # NDK and command-line tools downloads took 6 to 53 s per job. Hosted runners skip it: this repository's
-      # GitHub cache is at its 10 GB limit and an NDK entry would evict the Gradle caches. A miss or a stale
-      # entry only costs the download, because the install step still checks every package.
+      # emulator image and setup-android's command-line tools come from it rather than dl.google.com. Hosted
+      # runners skip it: this repository's GitHub cache is at its 10 GB limit. A miss or a stale entry only
+      # costs the download, because the install step still checks every package. This job installs the apks
+      # job's APKs and runs no Gradle, so it takes no build SDK, NDK or CMake: with them its entry was 1.3 GB
+      # and took 7 to 18 s to restore (2026-11-10 to 2026-11-30).
       # Only the packages the runner image lacks are cached: an entry restored over the image's own package
-      # directories failed in tar on every job (.github/scripts/android-sdk-cache-plan.sh). The build SDK is
-      # the entry ci.yml and lint.yml restore (one key, one copy) and the emulator image has its own: as one
-      # 1.3 GB entry they took 7 to 18 s to restore here (2026-11-10 to 2026-11-30).
+      # directories failed in tar on every job (.github/scripts/android-sdk-cache-plan.sh).
       - name: List the SDK packages this runner lacks
         id: android-sdk-plan
         if: startsWith(runner.name, 'blacksmith-')
-        run: .github/scripts/android-sdk-cache-plan.sh "cmdline-tools;22.0" "platforms;android-37.0" "build-tools;36.0.0" "ndk;27.0.12077973" "cmake;3.22.1" >> "$GITHUB_OUTPUT"
+        run: .github/scripts/android-sdk-cache-plan.sh "cmdline-tools;22.0" "system-images;android-${{ matrix.api-level }};default;x86_64" >> "$GITHUB_OUTPUT"
       - name: Restore the Android SDK packages
         id: android-sdk
         if: startsWith(runner.name, 'blacksmith-') && steps.android-sdk-plan.outputs.paths != ''
@@ -82,30 +143,16 @@ jobs:
         with:
           path: ${{ steps.android-sdk-plan.outputs.paths }}
           key: android-sdk-v2-${{ runner.os }}-${{ steps.android-sdk-plan.outputs.key }}
-      - name: List the emulator image if this runner lacks it
-        id: emulator-image-plan
-        if: startsWith(runner.name, 'blacksmith-')
-        run: .github/scripts/android-sdk-cache-plan.sh "system-images;android-${{ matrix.api-level }};default;x86_64" >> "$GITHUB_OUTPUT"
-      - name: Restore the emulator image
-        id: emulator-image
-        if: startsWith(runner.name, 'blacksmith-') && steps.emulator-image-plan.outputs.paths != ''
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ steps.emulator-image-plan.outputs.paths }}
-          key: android-sdk-v2-${{ runner.os }}-${{ steps.emulator-image-plan.outputs.key }}
 
       - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
         with:
           # The action's default package list includes the retired `tools` package, which sdkmanager
           # from cmdline-tools 20.0 can no longer find, so the step failed before doing any work.
           packages: platform-tools
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
-        with:
-          cache-provider: enhanced
 
-      - name: Install build SDK, NDK, and emulator image
+      - name: Install the emulator image
         # The script passes only missing packages to sdkmanager, so a cache hit makes no repository fetch.
-        run: .github/scripts/install-android-sdk.sh "platform-tools" "platforms;android-37.0" "build-tools;36.0.0" "system-images;android-${{ matrix.api-level }};default;x86_64" "ndk;27.0.12077973" "cmake;3.22.1"
+        run: .github/scripts/install-android-sdk.sh "platform-tools" "system-images;android-${{ matrix.api-level }};default;x86_64"
       # Saved here, once the packages are complete, and only on a miss: as a post step of the restore it
       # re-archived the entry (866 MB for the build SDK) after every job, 3 to 9 s, even after a hit.
       - name: Save the Android SDK packages
@@ -114,24 +161,16 @@ jobs:
         with:
           path: ${{ steps.android-sdk-plan.outputs.paths }}
           key: android-sdk-v2-${{ runner.os }}-${{ steps.android-sdk-plan.outputs.key }}
-      - name: Save the emulator image
-        if: startsWith(runner.name, 'blacksmith-') && steps.emulator-image-plan.outputs.paths != '' && steps.emulator-image.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+
+      # No Gradle runs in this job, so no build daemon (2 GB Gradle, 3 GB Kotlin) sits beside the emulator:
+      # the API 35 emulator vanished mid-run with them alive (2026-11-08, 11-10, 11-13).
+      - name: Download the APKs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: ${{ steps.emulator-image-plan.outputs.paths }}
-          key: android-sdk-v2-${{ runner.os }}-${{ steps.emulator-image-plan.outputs.key }}
-
-      - name: Build app and instrumentation APKs
-        run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace
-
-      # The build leaves its Gradle daemon (2 GB heap) and Kotlin daemon (3 GB) running beside the emulator.
-      # The API 35 emulator has vanished mid-run with no crash report (2026-11-08, 11-10, 11-13); this frees
-      # their memory before it starts, and the failure step below shows what the host saw if it dies again.
-      - name: Stop the build daemons before the emulator starts
-        run: |
-          ./gradlew --stop
-          pkill -f org.jetbrains.kotlin.daemon.KotlinCompileDaemon || true
-          free -m
+          name: instrumentation-apks
+          path: app/build/outputs/apk
+      - name: Show the host memory before the emulator starts
+        run: free -m
 
       - name: Enable KVM group permissions
         run: |
@@ -264,11 +303,41 @@ jobs:
             clear_app_data io.panelassistant.android;
             clear_app_data io.panelassistant.android.test;
             run_one "io.panelassistant.android.EntityEditOnLiveDashboardInstrumentedTest#$method" "entity-edit-$method" 150;
-            done'
+            done;
+            for method in editsDuringAnAddressChangeWaitForIdentification aScanFromAnEarlierVisitDoesNotEndTheWait aScanStampedAheadOfTheClockDoesNotEndTheWait aDashboardChangeDuringTheWaitStillWaits aCompletedScanWithoutAnIdentityEndsTheWait controlNothingSavedDoesNotWait controlAnEditWithoutAnAddressChange; do
+            adb shell am force-stop io.panelassistant.android;
+            adb shell am force-stop io.panelassistant.android.test;
+            clear_app_data io.panelassistant.android;
+            clear_app_data io.panelassistant.android.test;
+            run_one "io.panelassistant.android.PinsAcrossAddressChangeInstrumentedTest#$method" "pins-address-$method" 120;
+            done;
+            for method in touchSoundTurnedOffAfterASuccessorTakesOverPlaysNoClick aSuccessorWithTouchSoundOnLeavesOneClick aStoppedServicesControllerAskedAgainStaysSilent controlTouchSoundTurnedOffWithoutAHandOver; do
+            adb shell am force-stop io.panelassistant.android;
+            adb shell am force-stop io.panelassistant.android.test;
+            clear_app_data io.panelassistant.android;
+            clear_app_data io.panelassistant.android.test;
+            adb shell appops set io.panelassistant.android SYSTEM_ALERT_WINDOW allow;
+            adb shell appops set io.panelassistant.android WRITE_SETTINGS allow;
+            run_one "io.panelassistant.android.TouchSoundAcrossServiceRestartInstrumentedTest#$method" "touch-sound-$method" 120;
+            done;
+            for method in aHomeAssistantCommandThatRetiredTheIntentWhileTheOldServiceDrainedIsNotReversed aNewerConfigureIntentJournalledWhileTheOldServiceDrainedReplaysAtItsNewestValue controlAnIntentNothingRetiredReplaysAfterTheReplacement; do
+            adb shell am force-stop io.panelassistant.android;
+            adb shell am force-stop io.panelassistant.android.test;
+            clear_app_data io.panelassistant.android;
+            clear_app_data io.panelassistant.android.test;
+            run_one "io.panelassistant.android.LiveSettingAcrossServiceReplacementInstrumentedTest#$method" "live-setting-replacement-$method" 120;
+            done;
+            if [ "${{ matrix.api-level }}" -ge 31 ]; then
+            adb shell am force-stop io.panelassistant.android;
+            adb shell am force-stop io.panelassistant.android.test;
+            adb shell appops set io.panelassistant.android REQUEST_INSTALL_PACKAGES allow;
+            run_one io.panelassistant.android.util.ConfirmedSelfInstallerInstrumentedTest self-update 180;
+            adb shell appops set io.panelassistant.android REQUEST_INSTALL_PACKAGES default;
+            fi'
 
       - name: Run all status surface cases on the smallest supported panel
         if: matrix.api-level == 27
-        timeout-minutes: 20
+        timeout-minutes: 6
         shell: bash
         run: |
           set -euo pipefail
@@ -289,7 +358,7 @@ jobs:
           skin.path = 480x480
           showDeviceFrame = no
           AVD
-          timeout --kill-after=5s 1100 "$ANDROID_HOME/emulator/emulator" -avd root-status -ports 5582,5583 -no-window -accel on -gpu swiftshader_indirect -no-audio -no-boot-anim -no-snapshot -memory 2048 -cores 2 > "$RUNNER_TEMP/status-emulator.log" 2>&1 &
+          timeout --kill-after=5s 350 "$ANDROID_HOME/emulator/emulator" -avd root-status -ports 5582,5583 -no-window -accel on -gpu swiftshader_indirect -no-audio -no-boot-anim -no-snapshot -memory 2048 -cores 2 > "$RUNNER_TEMP/status-emulator.log" 2>&1 &
           emulator_pid=$!
           trap 'timeout 10 adb emu kill >/dev/null 2>&1 || true; kill "$emulator_pid" 2>/dev/null || true; wait "$emulator_pid" || true' EXIT
           timeout 180 adb wait-for-device
@@ -311,7 +380,7 @@ jobs:
           adb install app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           log="$RUNNER_TEMP/status-surface.log"
           status=0
-          timeout 600 adb shell am instrument -w -e class io.panelassistant.android.StatusSurfaceInstrumentedTest io.panelassistant.android.test/androidx.test.runner.AndroidJUnitRunner > "$log" 2>&1 || status=$?
+          timeout 240 adb shell am instrument -w -e class io.panelassistant.android.StatusSurfaceInstrumentedTest io.panelassistant.android.test/androidx.test.runner.AndroidJUnitRunner > "$log" 2>&1 || status=$?
           cat "$log"
           if [ "$status" -ne 0 ] || grep -Eq 'FAILURES!!!|Process crashed|INSTRUMENTATION_FAILED|shortMsg=|No tests found' "$log"; then adb logcat -d -b main,crash,system | tail -n 3000; fi
           test "$status" -eq 0
@@ -343,7 +412,7 @@ jobs:
   # slowdown shows on the push that caused it rather than in the next weekly check. GitHub-hosted on purpose.
   budget:
     if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-    needs: [instrumentation]
+    needs: [apks, instrumentation]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

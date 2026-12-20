@@ -11,17 +11,12 @@ private fun runtimeValue(value: String, strings: AppStrings): String = when (val
     "unknown" -> strings.get("dashboard.value.unknown")
     "none" -> strings.get("dashboard.value.none")
     "unavailable" -> strings.get("dashboard.common.unavailable")
-    "Relaxed" -> strings.get("dashboard.runtime.security_relaxed")
-    "Hardened · high-impact remote actions need physical on-panel approval" ->
-        strings.get("dashboard.runtime.security_hardened")
     "idle" -> strings.get("dashboard.runtime.audio_idle")
     "queued" -> strings.get("dashboard.runtime.audio_queued")
     "active" -> strings.get("dashboard.runtime.audio_active")
     "closed" -> strings.get("dashboard.runtime.audio_closed")
     "watching" -> strings.get("dashboard.runtime.ha_watching")
     "connection lost" -> strings.get("dashboard.runtime.ha_connection_lost")
-    "watching; Home Assistant does not permit WebSocket lifecycle events for this user" ->
-        strings.get("dashboard.runtime.ha_events_refused")
     "failed" -> strings.get("dashboard.runtime.audio_failed")
     "disabled" -> strings.get("dashboard.runtime.disabled")
     "not measured; this panel holds no authenticated Home Assistant socket" ->

@@ -170,6 +170,10 @@ object PanelInfo {
         val pkg = provider.display
         val pkgMajor = PanelHealth.chromiumMajor(pkg)
         val playManaged = provider.packageName?.let { isPlayManaged(context, it) } == true
+        // A bundled engine draws the dashboard, so the system WebView's age no longer decides what the owner sees.
+        io.panelassistant.android.DashboardEngine.bundled?.let {
+            return WebViewStatus(bundledRendererDisplay(it.description, pkg), false, pkgMajor, playManaged = playManaged)
+        }
         // Fast path: unknown or already ≥ threshold — trust it, don't load the WebView provider.
         if (pkgMajor == null || pkgMajor >= PanelHealth.MIN_CHROMIUM) {
             return WebViewStatus(pkg, false, pkgMajor, playManaged = playManaged)
@@ -187,6 +191,8 @@ object PanelInfo {
             playManaged = playManaged,
         )
     }
+
+    internal fun bundledRendererDisplay(engine: String, packageSummary: String) = "$engine bundled renderer · $packageSummary"
 
     /** Keep effective rendering capability in Panel information and return any deliberately retained
      *  package-version stamp separately for the diagnostic-context card. */
@@ -239,6 +245,21 @@ object PanelInfo {
             }.getOrNull()
         }
         return "[webview-signing] provider=${packageName ?: "unknown"} cert_sha256=${fingerprints ?: "unavailable"}"
+    }
+
+    /** Android indexes system root CAs by OpenSSL `-subject_hash_old` (MD5), not `-subject_hash`. */
+    internal const val ISRG_ROOT_X1_CACERT = "6187b673.0"
+    internal const val ISRG_ROOT_X2_CACERT = "8794b4e3.0"
+    private val DEFAULT_CACERT_DIRS = listOf(
+        File("/system/etc/security/cacerts"),
+        File("/apex/com.android.conscrypt/cacerts"),
+    )
+
+    /** Let's Encrypt root presence in the OS CA trust store, for `/diag` HTTPS troubleshooting. */
+    internal fun tlsTrustLine(cacertDirs: List<File> = DEFAULT_CACERT_DIRS): String {
+        val x1 = cacertDirs.any { File(it, ISRG_ROOT_X1_CACERT).isFile }
+        val x2 = cacertDirs.any { File(it, ISRG_ROOT_X2_CACERT).isFile }
+        return "[tls-trust] isrg_root_x1=${if (x1) "present" else "absent"} isrg_root_x2=${if (x2) "present" else "absent"}"
     }
 
     @Suppress("DEPRECATION")

@@ -1,12 +1,11 @@
 package io.panelassistant.android.http
 
 import io.panelassistant.android.Config
-import io.panelassistant.android.control.TameActuators
+import io.panelassistant.android.control.TameController
 import io.panelassistant.android.control.HandBackHomeController
 import io.panelassistant.android.control.handBackHomeController
 import io.panelassistant.android.control.HandBackHomePolicy
 import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
-import io.panelassistant.android.security.SensitiveOperation
 import io.panelassistant.android.util.AndroidInput
 import io.panelassistant.android.util.Json
 import io.ktor.http.ContentType
@@ -35,8 +34,6 @@ internal data class HandBackHomeRouteDependencies(
     /** Record that something outside the app disabled `pkg`, so hand-back can reverse it later. */
     val recordTamed: (pkg: String) -> HandBackHomePolicy.RecordOutcome,
     val restoreVendorBrightness: () -> String = { "untouched" },
-    val authorize: suspend (OpCall, SensitiveOperation, String, String) -> Boolean =
-        { _, _, _, _ -> true },
 )
 
 
@@ -50,14 +47,6 @@ internal fun Route.handBackHomeRoutes(dependencies: HandBackHomeRouteDependencie
          * packages could enable something ha-paneld never disabled, which is the one thing this must not do.
          */
         post("/hand-back-home", name = PanelAssistantTransportProtocol.MANAGE_HAND_BACK_HOME) {
-            if (!dependencies.authorize(
-                    call,
-                    SensitiveOperation.HOME_ROLE_HAND_BACK,
-                    exactHttpApprovalPayload(call, ""),
-                    "Hand the home screen back and stop being this panel's Home app",
-                )
-            ) return@post
-
             val profileKnown = withContext(Dispatchers.IO) { dependencies.profileKnownPackages() }
             when (val result = withContext(Dispatchers.IO) { dependencies.handBack(profileKnown) }) {
                 is HandBackHomeController.Result.Refused -> call.respondText(
@@ -121,17 +110,6 @@ internal fun Route.handBackHomeRoutes(dependencies: HandBackHomeRouteDependencie
                 )
                 return@post
             }
-            // HOME_ROLE_HAND_BACK, not PACKAGE_TAME: PACKAGE_TAME is embed-exempt, and this route writes
-            // the ownership record that decides what a later hand back re-enables and which launcher can
-            // receive the HOME role. It carries the consequences of the hand-back, so it carries its gate.
-            if (!dependencies.authorize(
-                    call,
-                    SensitiveOperation.HOME_ROLE_HAND_BACK,
-                    exactHttpApprovalPayload(call, parameters.canonicalDigest()),
-                    "Record that $pkg was disabled on this panel",
-                )
-            ) return@post
-
             val outcome = withContext(Dispatchers.IO) { dependencies.recordTamed(pkg) }
             val status = when (outcome) {
                 HandBackHomePolicy.RecordOutcome.RECORDED -> HttpStatusCode.OK
@@ -151,6 +129,20 @@ internal fun Route.handBackHomeRoutes(dependencies: HandBackHomeRouteDependencie
     } }
 }
 
+// A migrated profile may drop its Stargate service but still owe a restore. The original
+// Wall Display, X1 and X2 share the launcher package but never declared that service.
+private val shellyBrightnessRestoreProfiles = setOf(
+    "shelly-wall-display-x2i", "shelly-wall-display-v2", "shelly-wall-display-xl",
+    "shelly-wall-display-x1i", "shelly-wall-display-u1", "shelly-wall-display-d1",
+)
+
+internal fun vendorBrightnessRestorePort(profile: io.panelassistant.android.device.DeviceProfile?): Int? =
+    profile?.vendorService?.port
+        ?: profile?.takeIf {
+            it.id in shellyBrightnessRestoreProfiles &&
+                io.panelassistant.android.platform.SHELLY_STARGATE_PACKAGE in it.vendorHomePackages
+        }?.let { io.panelassistant.android.platform.SHELLY_STARGATE_RPC_PORT }
+
 /**
  * Wire the hand-back routes to this panel's real taming state.
  *
@@ -158,18 +150,12 @@ internal fun Route.handBackHomeRoutes(dependencies: HandBackHomeRouteDependencie
  * from the active profile here rather than accepted from a caller: a panel may only hand back the vendor
  * apps its own hardware profile names.
  */
-internal fun vendorBrightnessRestorePort(profile: io.panelassistant.android.device.DeviceProfile?): Int? =
-    profile?.vendorService?.port
-        ?: profile?.takeIf { io.panelassistant.android.platform.SHELLY_STARGATE_PACKAGE in it.vendorHomePackages }
-            ?.let { io.panelassistant.android.platform.SHELLY_STARGATE_RPC_PORT }
-
 internal fun handBackHomeDependencies(
     config: Config,
-    tameController: () -> TameActuators,
+    tameController: () -> io.panelassistant.android.control.TameActuators,
     profileKnownPackages: () -> Set<String>,
     setHome: (String) -> Boolean,
     ownPackage: () -> String,
-    authorize: suspend (OpCall, SensitiveOperation, String, String) -> Boolean,
     restorePort: (io.panelassistant.android.device.DeviceProfile?) -> Int? = ::vendorBrightnessRestorePort,
 ): HandBackHomeRouteDependencies =
     HandBackHomeRouteDependencies(
@@ -221,7 +207,6 @@ internal fun handBackHomeDependencies(
             }
             outcome
         },
-        authorize = authorize,
     )
 
 private fun refusalCode(reason: HandBackHomePolicy.Refusal): String = when (reason) {

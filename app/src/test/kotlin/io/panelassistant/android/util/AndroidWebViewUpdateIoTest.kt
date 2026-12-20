@@ -11,10 +11,29 @@ import android.content.pm.Signature
 import android.content.pm.SigningInfo
 import android.os.Build
 import android.test.mock.MockPackageManager
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
+import io.ktor.server.routing.routing
+import io.ktor.server.testing.testApplication
+import io.panelassistant.android.backup.PanelBackup
 import io.panelassistant.android.control.fakeProfile
+import io.panelassistant.android.device.WebViewPolicy
 import io.panelassistant.android.device.WebViewSpec
+import io.panelassistant.android.device.profile.BundledProfileFixtures
+import io.panelassistant.android.http.ApkUploadRouteDependencies
+import io.panelassistant.android.http.ControlPlaneRouteDependencies
+import io.panelassistant.android.http.PendingUploadStore
+import io.panelassistant.android.http.UploadedApkIdentity
+import io.panelassistant.android.http.controlPlaneRoutes
+import kotlinx.coroutines.runBlocking
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.net.URLEncoder
 import java.security.MessageDigest
 import java.security.KeyStore
 import java.net.InetSocketAddress
@@ -65,7 +84,7 @@ class AndroidWebViewUpdateIoTest {
         assertEquals(setOf(certificateHash), parsed.signers)
         assertEquals(26, parsed.minSdk)
         assertEquals(setOf("arm64-v8a", "armeabi-v7a"), parsed.abis)
-        assertEquals(listOf(PackageManager.GET_META_DATA or PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES, 0), fixture.pm.archiveFlags)
+        assertEquals(listOf(PackageManager.GET_META_DATA or PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES), fixture.pm.archiveFlags)
         info.signingInfo = signingInfo(arrayOf(Signature(certificate)))
         info.signatures = arrayOf(Signature(byteArrayOf(9)))
         assertEquals(setOf(certificateHash), fixture.io.inspect(archive)!!.signers)
@@ -86,26 +105,30 @@ class AndroidWebViewUpdateIoTest {
             else info.signatures = arrayOf(Signature(byteArrayOf(9)))
             fixture.pm.installed = info
             val spec = spec(source, code)
-            assertTrue("SDK $sdk must read the installed package", fixture.io.installedMatches(spec))
+            assertEquals("SDK $sdk must read the installed package", InstalledApkReadback.EXACT, fixture.io.installedReadback(spec))
             assertEquals(listOf(if (sdk >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES), fixture.pm.installedFlags)
-            assertFalse(fixture.io.installedMatches(spec.copy(version = "wrong")))
-            assertFalse(fixture.io.installedMatches(spec.copy(versionCode = code + 1)))
-            assertFalse(fixture.io.installedMatches(spec.copy(certSha256 = "f".repeat(64))))
-            assertFalse(fixture.io.installedMatches(spec.copy(size = spec.size + 1)))
+            assertEquals(InstalledApkReadback.DIFFERENT, fixture.io.installedReadback(spec.copy(version = "wrong")))
+            assertEquals(InstalledApkReadback.DIFFERENT, fixture.io.installedReadback(spec.copy(versionCode = code + 1)))
+            assertEquals(InstalledApkReadback.DIFFERENT, fixture.io.installedReadback(spec.copy(certSha256 = "f".repeat(64))))
+            assertEquals(InstalledApkReadback.DIFFERENT, fixture.io.installedReadback(spec.copy(size = spec.size + 1)))
             source.writeBytes(byteArrayOf(8, 6, 4, 2))
             assertEquals(spec.size, source.length())
-            assertFalse("Equal size cannot replace installed SHA-256 readback", fixture.io.installedMatches(spec))
+            assertEquals("Equal size cannot replace installed SHA-256 readback", InstalledApkReadback.DIFFERENT, fixture.io.installedReadback(spec))
+            assertTrue(source.delete())
+            assertEquals(InstalledApkReadback.UNAVAILABLE, fixture.io.installedReadback(spec))
+            assertEquals(InstalledApkReadback.DIFFERENT, fixture.io.installedReadback(spec.copy(versionCode = code + 1)))
             fixture.pm.installed = null
-            assertFalse(fixture.io.installedMatches(spec))
+            assertEquals(InstalledApkReadback.UNAVAILABLE, fixture.io.installedReadback(spec))
             fixture.pm.installed = info.apply { applicationInfo = null }
-            assertFalse(fixture.io.installedMatches(spec))
+            assertEquals(InstalledApkReadback.UNAVAILABLE, fixture.io.installedReadback(spec))
         }
     }
 
     @Test fun receiptRecoversAtomicBackupAndRollsBackInterruptedWriteBeforeAnyRead() {
         val fixture = fixture()
         val original = JSONObject().put("request_id", "original").put("state", "submitted_unknown")
-        fixture.io.writeReceipt(original)
+        val published = runCatching { fixture.io.writeReceipt(original) }
+        assertNull("A completed receipt write must publish: ${published.exceptionOrNull()}", published.exceptionOrNull())
         val receipt = File(fixture.io.directory, "receipt.json")
         assertEquals(original.toString(), receipt.readText())
         val backup = File(receipt.path + ".bak")
@@ -116,7 +139,8 @@ class AndroidWebViewUpdateIoTest {
         assertTrue(receipt.exists())
         assertFalse(backup.exists())
         original.put("state", "installed")
-        fixture.io.writeReceipt(original)
+        val overwritten = runCatching { fixture.io.writeReceipt(original) }
+        assertNull("A completed overwrite must publish: ${overwritten.exceptionOrNull()}", overwritten.exceptionOrNull())
         assertEquals("A successful overwrite must commit before readback", original.toString(), receipt.readText())
         assertFalse("A completed overwrite must retire its atomic backup", backup.exists())
         val broken = object : JSONObject() {
@@ -185,6 +209,29 @@ class AndroidWebViewUpdateIoTest {
                 val failed = fixture.io.observe()
                 assertNull(failed.installerPackage)
                 assertNull("A failed installer lookup is unknown", failed.playManaged)
+
+                // A named package is read in place of the active provider; its own version stands for the engine.
+                val google = "com.google.android.webview"
+                fixture.pm.installerFailure = false
+                fixture.pm.installer = "com.android.vending"
+                val absent = AndroidWebViewUpdateIo.observe(fixture.context, pkg = google)
+                assertNull("A package that is not installed has no installed facts", absent.providerPackage)
+                assertNull(absent.versionCode)
+                assertEquals(emptySet<String>(), absent.signers)
+                assertNull(absent.playManaged)
+                assertEquals(AppInstaller.WEBVIEW_PKG, absent.boundPackage)
+                assertEquals(sdk, absent.sdk)
+                fixture.pm.othersUnreadable = true
+                assertTrue("An unreadable package is not an absent one", runCatching { AndroidWebViewUpdateIo.observe(fixture.context, pkg = google) }.isFailure)
+                fixture.pm.othersUnreadable = false
+                fixture.pm.others[google] = packageInfo(source, sdk >= 28, 77L).apply { packageName = google; versionName = "126.0.6478.122" }
+                val present = AndroidWebViewUpdateIo.observe(fixture.context, pkg = google)
+                assertEquals(google, present.providerPackage)
+                assertEquals(77L, present.versionCode)
+                assertEquals("126.0.6478.122", present.engineVersion)
+                assertEquals(setOf(certificateHash), present.signers)
+                assertEquals(true, present.playManaged)
+                assertEquals(AppInstaller.WEBVIEW_PKG, present.boundPackage)
             }
         } finally {
             factory.set(null, previous)
@@ -249,22 +296,422 @@ class AndroidWebViewUpdateIoTest {
         }
     }
 
+    @Test fun genericApkUploadUrlAndCommitEnforceWebViewSafetyWithControlledPackageFixture() {
+        val factory = Class.forName("android.webkit.WebViewFactory").getDeclaredField("sPackageInfo").apply { isAccessible = true }
+        val previousFactory = factory.get(null)
+        val abiField = Build::class.java.getDeclaredField("SUPPORTED_ABIS")
+        val abiOwner = unsafe.staticFieldBase(abiField)
+        val abiOffset = unsafe.staticFieldOffset(abiField)
+        val previousAbis = unsafe.getObject(abiOwner, abiOffset)
+        unsafe.putObject(abiOwner, abiOffset, arrayOf("arm64-v8a", "armeabi-v7a", "armeabi"))
+        try {
+            withSdk(27) {
+                testApplication {
+                val fixture = fixture()
+                val installedSource = File(fixture.root, "installed-wv.apk").apply { writeBytes(byteArrayOf(1)) }
+                val installedPkg = packageInfo(installedSource, modern = false, code = 720406301L).apply {
+                    versionName = "138.0.7204.63"
+                }
+                fixture.pm.installed = installedPkg
+                fixture.pm.installer = null
+                factory.set(null, installedPkg)
+
+                val nspanelPolicy = BundledProfileFixtures.profile("nspanel-pro").webViewPolicy
+                var activePolicy: WebViewPolicy = nspanelPolicy
+                var observedEngine = "138.0.7204.63"
+                var observationCalls = 0
+                fun liveObservation(): WebViewObservation {
+                    observationCalls++
+                    return AndroidWebViewUpdateIo.observe(fixture.context, "nspanel-pro")
+                        .copy(engineVersion = observedEngine)
+                }
+
+                val suCommands = mutableListOf<String>()
+                val outcomes = mutableListOf<InstallOutcome>()
+                var fetchedBytes = byteArrayOf()
+                val pending = PendingUploadStore { "fixture-token" }.apply { open() }
+
+                val upload = ApkUploadRouteDependencies(
+                    enabled = { true },
+                    rootAvailable = { true },
+                    ownPackage = AppInstaller.HA_PANELD.pkg,
+                    directSuAvailable = { true },
+                    pending = pending,
+                    createStagingFile = { File.createTempFile("apk-upload-", ".apk", fixture.root) },
+                    inspect = { staged ->
+                        AppInstaller.inspect(fixture.context, staged.absolutePath)?.let {
+                            UploadedApkIdentity(it.pkg, it.version, it.signerSha256, it.signerSha256s, it.versionCode, it.minSdk, it.abis)
+                        }
+                    },
+                    startInstall = { entry, progress ->
+                        val outcome = runBlocking {
+                            AppInstaller.installLocalApkAdmitted(
+                                context = fixture.context,
+                                apk = entry.file,
+                                component = "apk",
+                                reviewedUpload = true,
+                                webViewPolicy = { activePolicy },
+                                observeWebView = ::liveObservation,
+                                currentWebViewPackage = AndroidWebViewUpdateIo::currentWebViewPackage,
+                                hasSu = { true },
+                                hasDaemon = { false },
+                                canConfirm = { false },
+                                runSuInstall = { command, _ ->
+                                    suCommands += command
+                                    "Success"
+                                },
+                            )
+                        }
+                        outcomes += outcome
+                        InstallProgress.finish(progress, if (outcome == InstallOutcome.Succeeded) "OK" else (outcome as InstallOutcome.Failure).message)
+                    },
+                    fetch = { _, dest, _, _ ->
+                        dest.writeBytes(fetchedBytes)
+                        AppInstaller.DownloadResult.Succeeded
+                    },
+                    webViewPolicy = { activePolicy },
+                    currentWebViewPackage = AndroidWebViewUpdateIo::currentWebViewPackage,
+                    observeWebView = ::liveObservation,
+                )
+                val routes = ControlPlaneRouteDependencies(
+                    playAudio = { true },
+                    installComponent = { _, _, _ -> true },
+                    installedComponentVersion = { null },
+                    buildBackup = { _, _ -> PanelBackup.Artifact(File(fixture.root, "unused.hpb")) },
+                    backupFileStem = { "panel" },
+                    apkUpload = upload,
+                )
+                application { routing { controlPlaneRoutes(routes) } }
+
+                fun zipApk(vararg entries: String): ByteArray = ByteArrayOutputStream().use { out ->
+                    ZipOutputStream(out).use { zip ->
+                        for (name in entries) {
+                            zip.putNextEntry(ZipEntry(name))
+                            zip.write(byteArrayOf(0x7f, 'E'.code.toByte(), 'L'.code.toByte(), 'F'.code.toByte()))
+                            zip.closeEntry()
+                        }
+                    }
+                    out.toByteArray()
+                }
+
+                // 1. Same-signer WebView APK with incomplete ABIs (armeabi-v7a only on arm64+v7a panel):
+                //    refused at upload, URL fetch, AND direct AppInstaller.installLocalApk; zero pm install calls.
+                val incompleteAbiBytes = zipApk("lib/armeabi-v7a/libwebview.so")
+                fetchedBytes = incompleteAbiBytes
+                fixture.pm.archive = packageInfo(installedSource, modern = false, code = 720406302L).apply {
+                    versionName = "138.0.7204.64"
+                    applicationInfo!!.minSdkVersion = 26
+                }
+                val uploadBadAbi = client.post("/api/v1/install/apk") { setBody(incompleteAbiBytes) }
+                assertEquals(HttpStatusCode.UnprocessableEntity, uploadBadAbi.status)
+                assertEquals("webview-unsupported-abi", JSONObject(uploadBadAbi.bodyAsText()).getString("error"))
+                val urlBadAbi = client.post("/api/v1/install/apk/from-url") {
+                    contentType(ContentType.Application.FormUrlEncoded)
+                    setBody("url=${URLEncoder.encode("https://example.test/wv-32.apk", "UTF-8")}&request=req-abi")
+                }
+                assertEquals(HttpStatusCode.UnprocessableEntity, urlBadAbi.status)
+                assertEquals("webview-unsupported-abi", JSONObject(urlBadAbi.bodyAsText()).getString("error"))
+                val directBadAbi = File(fixture.root, "direct-bad-abi.apk").apply { writeBytes(incompleteAbiBytes) }
+                val directBadAbiOutcome = runBlocking {
+                    AppInstaller.installLocalApk(
+                        context = fixture.context, apk = directBadAbi,
+                        webViewPolicy = { activePolicy }, observeWebView = ::liveObservation,
+                        currentWebViewPackage = AndroidWebViewUpdateIo::currentWebViewPackage,
+                    )
+                }
+                assertTrue(directBadAbiOutcome is InstallOutcome.Rejected)
+                assertFalse(directBadAbi.exists())
+                assertTrue(suCommands.isEmpty())
+
+                // 1b. Direct production AppInstaller.installLocalApk enforces active profile policy
+                //     (Chromium major cap 139 > 138 and profile ABI set arm64-only missing armeabi-v7a).
+                val arm64OnlyBytes = zipApk("lib/arm64-v8a/libwebview.so")
+                val directArm64Only = File(fixture.root, "direct-arm64-only.apk").apply { writeBytes(arm64OnlyBytes) }
+                val directArm64Outcome = runBlocking {
+                    AppInstaller.installLocalApk(
+                        context = fixture.context, apk = directArm64Only,
+                        webViewPolicy = { nspanelPolicy }, observeWebView = ::liveObservation,
+                        currentWebViewPackage = AndroidWebViewUpdateIo::currentWebViewPackage,
+                    )
+                }
+                assertTrue(directArm64Outcome is InstallOutcome.Rejected)
+                assertFalse(directArm64Only.exists())
+
+                val dualAbiBytes = zipApk("lib/arm64-v8a/libwebview.so", "lib/armeabi-v7a/libwebview.so")
+                fixture.pm.archive = packageInfo(installedSource, modern = false, code = 725800001L).apply {
+                    versionName = "139.0.7258.0"
+                    applicationInfo!!.minSdkVersion = 26
+                }
+                val directMajorCap = File(fixture.root, "direct-major-cap.apk").apply { writeBytes(dualAbiBytes) }
+                val directMajorCapOutcome = runBlocking {
+                    AppInstaller.installLocalApk(
+                        context = fixture.context, apk = directMajorCap,
+                        webViewPolicy = { nspanelPolicy }, observeWebView = ::liveObservation,
+                        currentWebViewPackage = AndroidWebViewUpdateIo::currentWebViewPackage,
+                    )
+                }
+                assertTrue(directMajorCapOutcome is InstallOutcome.Rejected)
+                assertFalse(directMajorCap.exists())
+
+                // 2. Same-signer WebView APK with lower version, equal versionCode (higher engine), or
+                //    equal engine (higher versionCode): refused on upload, URL fetch, AND direct AppInstaller.installLocalApk.
+                fetchedBytes = dualAbiBytes
+                for ((label, verName, verCode) in listOf(
+                    Triple("lower", "107.0.5304.105", 530410501L),
+                    Triple("eq-code", "138.0.7204.64", 720406301L),
+                    Triple("eq-engine", "138.0.7204.63", 720406302L),
+                )) {
+                    fixture.pm.archive = packageInfo(installedSource, modern = false, code = verCode).apply {
+                        versionName = verName
+                        applicationInfo!!.minSdkVersion = 26
+                    }
+                    val uploadRefused = client.post("/api/v1/install/apk") { setBody(dualAbiBytes) }
+                    assertEquals(label, HttpStatusCode.UnprocessableEntity, uploadRefused.status)
+                    assertEquals(label, "webview-downgrade", JSONObject(uploadRefused.bodyAsText()).getString("error"))
+                    val urlRefused = client.post("/api/v1/install/apk/from-url") {
+                        contentType(ContentType.Application.FormUrlEncoded)
+                        setBody("url=${URLEncoder.encode("https://example.test/wv-$label.apk", "UTF-8")}&request=req-$label")
+                    }
+                    assertEquals(label, HttpStatusCode.UnprocessableEntity, urlRefused.status)
+                    assertEquals(label, "webview-downgrade", JSONObject(urlRefused.bodyAsText()).getString("error"))
+                    val directFile = File(fixture.root, "direct-$label.apk").apply { writeBytes(dualAbiBytes) }
+                    val directOutcome = runBlocking {
+                        AppInstaller.installLocalApk(
+                            context = fixture.context, apk = directFile,
+                            webViewPolicy = { activePolicy }, observeWebView = ::liveObservation,
+                            currentWebViewPackage = AndroidWebViewUpdateIo::currentWebViewPackage,
+                        )
+                    }
+                    assertTrue(label, directOutcome is InstallOutcome.Rejected)
+                    assertFalse(label, directFile.exists())
+                }
+                assertTrue(suCommands.isEmpty())
+
+                // 3. TOCTOU protection: valid upgrade staged when 107 is installed, then installed WebView moves
+                //    to 138 before commit -> commit is refused at AppInstaller boundary with zero pm install calls.
+                fixture.pm.installed = packageInfo(installedSource, modern = false, code = 530410501L).apply {
+                    versionName = "107.0.5304.105"
+                }
+                observedEngine = "107.0.5304.105"
+                fixture.pm.archive = packageInfo(installedSource, modern = false, code = 720406301L).apply {
+                    versionName = "138.0.7204.63"
+                    applicationInfo!!.minSdkVersion = 26
+                }
+                val stagedUpgrade = client.post("/api/v1/install/apk") { setBody(dualAbiBytes) }
+                assertEquals(HttpStatusCode.OK, stagedUpgrade.status)
+                val tokenToctou = JSONObject(stagedUpgrade.bodyAsText()).getString("token")
+                // Installed WebView upgrades to 138.0.7204.64 before operator commits the staged 138.0.7204.63.
+                fixture.pm.installed = packageInfo(installedSource, modern = false, code = 720406401L).apply {
+                    versionName = "138.0.7204.64"
+                }
+                observedEngine = "138.0.7204.64"
+                val commitToctou = client.post("/api/v1/install/apk/commit") {
+                    contentType(ContentType.Application.FormUrlEncoded)
+                    setBody("token=$tokenToctou")
+                }
+                assertEquals(HttpStatusCode.OK, commitToctou.status)
+                assertTrue(outcomes.last() is InstallOutcome.Rejected)
+                assertTrue(suCommands.isEmpty())
+
+                // 3b. Late TOCTOU inside installLocalApkAdmitted: policy/Play state tightens after initial
+                //     admission, right before privileged SU or CONFIRMED submission -> beforeSubmit blocks it.
+                fixture.pm.installed = packageInfo(installedSource, modern = false, code = 530410501L).apply {
+                    versionName = "107.0.5304.105"
+                }
+                observedEngine = "107.0.5304.105"
+                val raceSuFile = File(fixture.root, "race-su.apk").apply { writeBytes(dualAbiBytes) }
+                val raceSuOutcome = runBlocking {
+                    AppInstaller.installLocalApkAdmitted(
+                        context = fixture.context, apk = raceSuFile, component = "apk", reviewedUpload = true,
+                        webViewPolicy = { activePolicy }, observeWebView = ::liveObservation,
+                        currentWebViewPackage = AndroidWebViewUpdateIo::currentWebViewPackage,
+                        hasSu = {
+                            // Tightened between localInstallCandidateRefusal and beforeSubmit.
+                            fixture.pm.installer = "com.android.vending"
+                            true
+                        },
+                        hasDaemon = { false }, canConfirm = { false },
+                        runSuInstall = { command, _ -> suCommands += command; "Success" },
+                    )
+                }
+                assertTrue(raceSuOutcome is InstallOutcome.Rejected)
+                assertFalse(raceSuFile.exists())
+                assertTrue(suCommands.isEmpty())
+
+                fixture.pm.installer = null
+                var confirmedCommits = 0
+                val raceConfirmedFile = File(fixture.root, "race-confirmed.apk").apply { writeBytes(dualAbiBytes) }
+                val raceConfirmedOutcome = runBlocking {
+                    AppInstaller.installLocalApkAdmitted(
+                        context = fixture.context, apk = raceConfirmedFile, component = "apk", reviewedUpload = true,
+                        webViewPolicy = { activePolicy }, observeWebView = ::liveObservation,
+                        currentWebViewPackage = AndroidWebViewUpdateIo::currentWebViewPackage,
+                        hasSu = { false },
+                        hasDaemon = { true },
+                        canConfirm = {
+                            activePolicy = nspanelPolicy.copy(maxMajor = 130)
+                            true
+                        },
+                        runConfirmedInstall = { _, _, _, submission ->
+                            submission.submit { confirmedCommits++ } ?: InstallOutcome.Succeeded
+                        },
+                    )
+                }
+                assertTrue(raceConfirmedOutcome is InstallOutcome.Rejected)
+                assertFalse(raceConfirmedFile.exists())
+                assertEquals(0, confirmedCommits)
+                activePolicy = nspanelPolicy
+
+                // 4. Valid same-signer WebView upgrade (138 over installed 107 with arm64+v7a) commits WITHOUT `-d`.
+                fixture.pm.installed = packageInfo(installedSource, modern = false, code = 530410501L).apply {
+                    versionName = "107.0.5304.105"
+                }
+                observedEngine = "107.0.5304.105"
+                val stagedValid = client.post("/api/v1/install/apk/from-url") {
+                    contentType(ContentType.Application.FormUrlEncoded)
+                    setBody("url=${URLEncoder.encode("https://example.test/wv-138.apk", "UTF-8")}&request=req-ok")
+                }
+                assertEquals(HttpStatusCode.OK, stagedValid.status)
+                val tokenValid = JSONObject(stagedValid.bodyAsText()).getString("token")
+                val commitValid = client.post("/api/v1/install/apk/commit") {
+                    contentType(ContentType.Application.FormUrlEncoded)
+                    setBody("token=$tokenValid")
+                }
+                assertEquals(HttpStatusCode.OK, commitValid.status)
+                assertEquals(InstallOutcome.Succeeded, outcomes.last())
+                assertEquals(1, suCommands.size)
+                assertEquals("pm install -S ${dualAbiBytes.size} -r 2>&1", suCommands.last())
+
+                // 4b. SU no-downgrade flag is derived directly from the beforeSubmit admission decision
+                //     (no second live-provider re-read after beforeSubmit can silently re-enable `-d`).
+                val nonAospSource = File(fixture.root, "custom-wv.apk").apply { writeBytes(byteArrayOf(2)) }
+                val customInstalled = packageInfo(nonAospSource, modern = false, code = 530410501L).apply {
+                    packageName = "com.custom.webview"
+                    versionName = "107.0.5304.105"
+                }
+                val customCandidate = packageInfo(nonAospSource, modern = false, code = 720406301L).apply {
+                    packageName = "com.custom.webview"
+                    versionName = "138.0.7204.63"
+                    applicationInfo!!.minSdkVersion = 26
+                }
+                val prevArchive = fixture.pm.archive
+                fixture.pm.archive = customCandidate
+                var providerLookups = 0
+                val directCustomUpgrade = File(fixture.root, "custom-upgrade.apk").apply { writeBytes(dualAbiBytes) }
+                val customOutcome = runBlocking {
+                    AppInstaller.installLocalApkAdmitted(
+                        context = fixture.context, apk = directCustomUpgrade, component = "apk", reviewedUpload = true,
+                        webViewPolicy = { WebViewPolicy.EMPTY },
+                        observeWebView = {
+                            AndroidWebViewUpdateIo.observe(fixture.context, "custom").copy(
+                                providerPackage = "com.custom.webview",
+                                boundPackage = "com.custom.webview",
+                                versionName = "107.0.5304.105",
+                                versionCode = 530410501L,
+                                engineVersion = "107.0.5304.105",
+                                signers = setOf(certificateHash),
+                                playManaged = false,
+                            )
+                        },
+                        // Returns the live provider during preflight + beforeSubmit (2 reads); any extra
+                        // post-beforeSubmit read returns null to prove SU derives upgradeOnly from beforeSubmit.
+                        currentWebViewPackage = { if (++providerLookups <= 2) customInstalled.packageName else null },
+                        hasSu = { true }, hasDaemon = { false }, canConfirm = { false },
+                        runSuInstall = { command, _ -> suCommands += command; "Success" },
+                    )
+                }
+                fixture.pm.archive = prevArchive
+                assertEquals(InstallOutcome.Succeeded, customOutcome)
+                assertEquals(2, providerLookups)
+                assertEquals("pm install -S ${dualAbiBytes.size} -r 2>&1", suCommands.last())
+
+                // 4c. A provider the profile lists beside the active one installs through the production package
+                //     lookup: a first install is submitted without `-d`, and once installed its own version bounds it.
+                val google = "com.google.android.webview"
+                val smt1019Policy = BundledProfileFixtures.profile("smt1019").webViewPolicy
+                fixture.pm.archive = packageInfo(nonAospSource, modern = false, code = 720406301L).apply {
+                    packageName = google
+                    versionName = "138.0.7204.63"
+                    applicationInfo!!.minSdkVersion = 26
+                }
+                val listedCommands = mutableListOf<String>()
+                suspend fun installListed(name: String, policy: WebViewPolicy = smt1019Policy) = AppInstaller.installLocalApkAdmitted(
+                    context = fixture.context, apk = File(fixture.root, name).apply { writeBytes(dualAbiBytes) },
+                    component = "apk", reviewedUpload = true,
+                    webViewPolicy = { policy }, observeWebView = ::liveObservation,
+                    currentWebViewPackage = AndroidWebViewUpdateIo::currentWebViewPackage,
+                    hasSu = { true }, hasDaemon = { false }, canConfirm = { false },
+                    runSuInstall = { command, _ -> listedCommands += command; "Success" },
+                )
+                assertTrue(runBlocking { installListed("unlisted-google.apk", nspanelPolicy) } is InstallOutcome.Rejected)
+                assertTrue(listedCommands.isEmpty())
+                fixture.pm.othersUnreadable = true
+                assertTrue(runBlocking { installListed("unreadable-google.apk") } is InstallOutcome.Rejected)
+                assertTrue("An unreadable listed provider is never treated as a first install", listedCommands.isEmpty())
+                fixture.pm.othersUnreadable = false
+                assertEquals(InstallOutcome.Succeeded, runBlocking { installListed("listed-google.apk") })
+                assertEquals(listOf("pm install -S ${dualAbiBytes.size} -r 2>&1"), listedCommands)
+                fixture.pm.others[google] = packageInfo(nonAospSource, modern = false, code = 720406301L).apply {
+                    packageName = google
+                    versionName = "138.0.7204.63"
+                }
+                assertTrue(runBlocking { installListed("listed-google-again.apk") } is InstallOutcome.Rejected)
+                assertEquals(1, listedCommands.size)
+                fixture.pm.others.clear()
+                fixture.pm.archive = prevArchive
+
+                // 5. Ordinary third-party APK (no native libs, different package/signer) is preserved WITH `-d`
+                //    and triggers zero full WebView observations across staging and commit.
+                val observeBeforeOrdinary = observationCalls
+                val ordinaryBytes = zipApk("AndroidManifest.xml")
+                fetchedBytes = ordinaryBytes
+                fixture.pm.archive = PackageInfo().apply {
+                    packageName = "org.example.ordinary"
+                    versionName = "1.0"
+                    setLongVersionCode(1L)
+                    signatures = arrayOf(Signature(byteArrayOf(9, 9, 9)))
+                    applicationInfo = ApplicationInfo().apply { minSdkVersion = 26 }
+                }
+                val uploadOrdinary = client.post("/api/v1/install/apk") { setBody(ordinaryBytes) }
+                assertEquals(HttpStatusCode.OK, uploadOrdinary.status)
+                val tokenOrdinary = JSONObject(uploadOrdinary.bodyAsText()).getString("token")
+                val commitOrdinary = client.post("/api/v1/install/apk/commit") {
+                    contentType(ContentType.Application.FormUrlEncoded)
+                    setBody("token=$tokenOrdinary")
+                }
+                assertEquals(HttpStatusCode.OK, commitOrdinary.status)
+                assertEquals(InstallOutcome.Succeeded, outcomes.last())
+                assertEquals(observeBeforeOrdinary, observationCalls)
+                assertEquals(3, suCommands.size)
+                assertEquals("pm install -S ${ordinaryBytes.size} -r -d 2>&1", suCommands.last())
+                }
+            }
+        } finally {
+            factory.set(null, previousFactory)
+            unsafe.putObject(abiOwner, abiOffset, previousAbis)
+        }
+    }
+
     private fun fixture(): Fixture {
         val root = temporary.newFolder()
         val pm = unsafe.allocateInstance(ScriptedPackages::class.java) as ScriptedPackages
         pm.archiveFlags = mutableListOf()
         pm.installedFlags = mutableListOf()
+        pm.others = mutableMapOf()
         val context = object : ContextWrapper(null) {
             override fun getFilesDir(): File = root
             override fun getPackageManager(): PackageManager = pm
+            override fun getPackageName(): String = AppInstaller.HA_PANELD.pkg
         }
-        return Fixture(root, pm, AndroidWebViewUpdateIo(context, fakeProfile()))
+        return Fixture(root, pm, context, AndroidWebViewUpdateIo(context, fakeProfile()))
     }
 
-    private data class Fixture(val root: File, val pm: ScriptedPackages, val io: AndroidWebViewUpdateIo)
+    private data class Fixture(val root: File, val pm: ScriptedPackages, val context: ContextWrapper, val io: AndroidWebViewUpdateIo)
 
     private class ScriptedPackages : MockPackageManager() {
         var installed: PackageInfo? = null
+        lateinit var others: MutableMap<String, PackageInfo>
+        var othersUnreadable = false
         var archive: PackageInfo? = null
         var installer: String? = null
         var installerFailure = false
@@ -285,8 +732,11 @@ class AndroidWebViewUpdateIoTest {
         lateinit var installedFlags: MutableList<Int>
         lateinit var archiveFlags: MutableList<Int>
         override fun getPackageInfo(packageName: String, flags: Int): PackageInfo {
-            check(packageName == AppInstaller.WEBVIEW_PKG)
             installedFlags += flags
+            if (packageName != AppInstaller.WEBVIEW_PKG) {
+                if (othersUnreadable) throw SecurityException("package unavailable")
+                return others[packageName] ?: throw PackageManager.NameNotFoundException(packageName)
+            }
             return installed ?: throw PackageManager.NameNotFoundException(packageName)
         }
         override fun getPackageArchiveInfo(archiveFilePath: String, flags: Int): PackageInfo? {

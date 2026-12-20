@@ -16,7 +16,6 @@ internal sealed class TapCaptureResult {
     data class TapFailed(val inputRoute: PrivilegeRoute? = null) : TapCaptureResult()
     data class ScreenshotFailed(val inputRoute: PrivilegeRoute) : TapCaptureResult()
     data class CompletionUnknown(val inputRoute: PrivilegeRoute? = null) : TapCaptureResult()
-    data object HardenedRefusal : TapCaptureResult()
     data object Expired : TapCaptureResult()
     data object NotExecuted : TapCaptureResult()
 }
@@ -67,8 +66,6 @@ internal suspend fun respondTapCaptureResult(
             error(HttpStatusCode.ServiceUnavailable, "screenshot-unavailable", result.inputRoute)
         is TapCaptureResult.CompletionUnknown ->
             error(HttpStatusCode.GatewayTimeout, "completion-unknown", result.inputRoute)
-        TapCaptureResult.HardenedRefusal ->
-            error(HttpStatusCode.Forbidden, "remote-input-disabled")
         TapCaptureResult.Expired ->
             error(HttpStatusCode.GatewayTimeout, "tap-expired")
         TapCaptureResult.NotExecuted -> error(

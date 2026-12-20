@@ -12,10 +12,11 @@ internal const val SHELLY_STARGATE_RPC_PORT = 8021
 private val STARGATE_SEMVER = Regex("""^(\d+)\.(\d+)\.(\d+)""")
 
 /**
- * Shelly Stargate 2.8.6+ removes its per-model device-admin skip guard and unconditionally calls
- * `DevicePolicyManager.addPersistentPreferredActivity(HOME)` whenever `MainActivity` runs.
- * Fails closed: a null, blank, or unparseable version is treated as locked down so a version-read
- * failure can never permit launching Stargate `MainActivity`.
+ * On Shelly WallDisplayV2 (X2i/X1i/U1/D1/XL), Stargate 2.8.6+ removes its per-model device-admin
+ * skip guard and unconditionally calls `DevicePolicyManager.addPersistentPreferredActivity(HOME)`
+ * whenever `MainActivity` runs (Gen 1 WallDisplay compiles a no-op `DeviceAdminBridge` stub and
+ * does not use `vendor-rpc`). Fails closed: a null, blank, or unparseable version is treated as
+ * locked down so a version-read failure can never permit launching Stargate `MainActivity`.
  */
 internal fun stargateHasHomeLockdown(versionName: String?): Boolean {
     val raw = versionName?.trim()?.substringAfterLast('/') ?: return true
@@ -48,7 +49,11 @@ interface VendorScreen {
      *  one. Idempotent; false when the vendor did not answer. */
     fun holdBrightness(): Boolean
 
-    /** [holdBrightness], then [whileHeld] before anything can hand brightness back to the vendor. */
+    /**
+     * [holdBrightness], then [whileHeld] (the app's own level going back on) before anything can hand the
+     * brightness back to the vendor, so a completed hand-back is never overwritten. Without [whileHeld], and
+     * false, when the hold was refused.
+     */
     fun holdBrightness(whileHeld: () -> Unit): Boolean = holdBrightness().also { held -> if (held) whileHeld() }
 
     /** Whether the vendor drives the backlight from its own light sensor; null when it did not answer. */
@@ -132,6 +137,8 @@ class LocalRpcVendorScreen(
         setVendorDimmersOff(includeAutoDim = manageAutoDim)
     }
 
+    // The app's write runs inside the same custody, so the removal route's restore lands after it, or the
+    // hold sees the restored custody and refuses.
     override fun holdBrightness(whileHeld: () -> Unit): Boolean = synchronized(CUSTODY_LOCK) {
         super.holdBrightness(whileHeld)
     }
@@ -184,7 +191,7 @@ class LocalRpcVendorScreen(
 
     override fun autoDim(): Boolean? = readUiConfig()?.let(::parseAutoDim)
 
-    /** Single `Ui.GetConfig` read for verification of both auto-brightness and auto-dim. */
+    /** Single `Ui.GetConfig` read for periodic verification of both auto-brightness and auto-dim. */
     override fun vendorDimmerActive(): Boolean? {
         val config = readUiConfig() ?: return null
         val auto = parseAutoBrightness(config)

@@ -18,6 +18,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import io.panelassistant.android.bluetooth.PanelBluetoothProxy
 import io.panelassistant.android.control.MetaPortalSupport
 import io.panelassistant.android.control.PortalSettingsIntents
 import kotlinx.coroutines.CoroutineScope
@@ -109,11 +110,14 @@ class AdminLauncherActivity : AppCompatActivity() {
         refreshJob?.cancel()
         refreshJob = activityScope.launch {
             // Config can open SQLite namespaces on a cold HOME launch.
-            val language = readActivityStateOffMain { Config(applicationContext).uiLanguage }
+            val (config, language) = readActivityStateOffMain {
+                val config = Config(applicationContext)
+                config to config.uiLanguage
+            }
             if (!isActive) return@launch
             NativeLocale.apply(language)
             val isPortal = MetaPortalSupport.isPortalPanel(PaneldService.activeProfileId, Build.DEVICE)
-            setContentView(buildUi(isPortal))
+            setContentView(buildUi(config, isPortal))
         }
     }
 
@@ -123,7 +127,7 @@ class AdminLauncherActivity : AppCompatActivity() {
         super.onPause()
     }
 
-    private fun buildUi(isPortal: Boolean): View {
+    private fun buildUi(config: Config, isPortal: Boolean): View {
         val dashboardTarget = dashboardTarget()
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -150,7 +154,7 @@ class AdminLauncherActivity : AppCompatActivity() {
         ))
 
         // Admin shortcuts — the things you open a drawer to reach but that aren't ordinary app icons.
-        root.addView(grid(adminTiles(dashboardTarget, isPortal)))
+        root.addView(grid(adminTiles(dashboardTarget, config, isPortal)))
 
         root.addView(text(getString(R.string.apps), 14f, subtle, bold = true, padTop = 18, padBottom = 8))
         val apps = installedApps(dashboardTarget)
@@ -181,7 +185,7 @@ class AdminLauncherActivity : AppCompatActivity() {
         val onClick: () -> Unit,
     )
 
-    private fun adminTiles(dashboardTarget: RendererTarget?, isPortal: Boolean): List<Tile> = buildList {
+    private fun adminTiles(dashboardTarget: RendererTarget?, config: Config, isPortal: Boolean): List<Tile> = buildList {
         when (dashboardTarget) {
             RendererTarget.Builtin -> add(Tile(getString(R.string.dashboard), appIcon(packageName), "HA") {
                 startSafely(builtinDashboardIntent())
@@ -214,6 +218,11 @@ class AdminLauncherActivity : AppCompatActivity() {
                 putExtra(MainActivity.EXTRA_EXPLICIT_ADMIN_ENTRY, true)
             })
         })
+        if (PanelBluetoothProxy.needsPermissionSettings(this@AdminLauncherActivity, config)) {
+            add(Tile(getString(R.string.bluetooth_permissions), appIcon("com.android.settings"), "⚙") {
+                PanelBluetoothProxy.openPermissionSettings(this@AdminLauncherActivity, config)
+            })
+        }
     }
 
     private fun canResolveIntent(intent: Intent): Boolean =

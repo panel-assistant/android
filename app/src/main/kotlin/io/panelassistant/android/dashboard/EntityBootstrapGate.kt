@@ -1,6 +1,17 @@
 package io.panelassistant.android.dashboard
 
+import io.panelassistant.android.BuildConfig
 import io.panelassistant.android.Config
+import io.panelassistant.android.HaConnectionRoutes
+import io.panelassistant.android.haUrl
+import io.panelassistant.android.dashboardEntityDashboardPath
+import io.panelassistant.android.releasedFirstSetFor
+import io.panelassistant.android.util.DashboardPath
+import io.panelassistant.android.canonicalHaOrigin
+import io.panelassistant.android.dashboardEntityInstanceOrigin
+import io.panelassistant.android.dashboardEntityInstanceUuid
+import io.panelassistant.android.dashboardEntityServerManaged
+import io.panelassistant.android.localEntityFilterWritesBlocked
 import io.panelassistant.android.dashboardEntityFilterEnabled
 import io.panelassistant.android.dashboardEntityLearningEnabled
 
@@ -28,18 +39,46 @@ internal fun shouldHoldRendererForEntityBootstrap(
  * after the renderer was released, because that is what learning is still waiting for.
  */
 internal fun entityLearningHold(config: Config): Boolean = shouldHoldRendererForEntityBootstrap(
-    learningEnabled = config.dashboardEntityLearningEnabled,
+    learningEnabled = !config.localEntityFilterWritesBlocked && config.dashboardEntityLearningEnabled,
     filterEnabled = config.dashboardEntityFilterEnabled,
     autoScopeUnverified = AutoScopeVerification.unverified(config.homeDashboard),
 )
+
+internal fun waitingForFirstServerSet(config: Config): Boolean =
+    BuildConfig.ENTITY_FILTER_CENTRAL_ONLY && config.dashboardEntityLearningEnabled &&
+        config.haUrl.isNotBlank() && !config.dashboardEntityFilterEnabled && !config.dashboardEntityServerManaged &&
+        !config.releasedFirstSetFor(firstSetTarget(config).root)
+
+internal fun firstSetTarget(config: Config): RendererEntityHold.ServerTarget {
+    val origin = canonicalHaOrigin(config.haUrl).orEmpty()
+    val auto = DashboardPath.followsAccountDefault(config.homeDashboard)
+    val root = if (auto) {
+        config.dashboardEntityDashboardPath.takeIf { AutoScopeVerification.centralHomeVerified(config) }.orEmpty()
+    } else DashboardPath.root(config.homeDashboard).orEmpty()
+    return RendererEntityHold.ServerTarget(
+        origin, if (origin == config.dashboardEntityInstanceOrigin) config.dashboardEntityInstanceUuid else "", auto, root,
+        HaConnectionRoutes.ownerKey(config),
+    )
+}
+
+/** Manage reports the native screen currently holding the renderer, without predicting a hold from a setting. */
+internal fun reportingEntityBootstrapHold(config: Config): Boolean {
+    if (!BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) return shouldHoldRendererForEntityBootstrap(config)
+    val hold = RendererEntityHold.snapshot() ?: return false
+    return !hold.released && waitingForFirstServerSet(config) && hold.serverTarget?.covers(firstSetTarget(config)) == true
+}
 
 /**
  * The one hold decision: the renderer applies it, and status, the entity query and the Configure notice
  * report it. The hold is never terminal: once [RendererEntityHold.BOUND_MS] has passed the renderer is
  * released to an unfiltered dashboard rather than kept off screen ([RendererEntityHold]).
  */
-internal fun shouldHoldRendererForEntityBootstrap(config: Config): Boolean =
-    entityLearningHold(config) && RendererEntityHold.released == null
+internal fun shouldHoldRendererForEntityBootstrap(config: Config): Boolean {
+    if (waitingForFirstServerSet(config)) {
+        return RendererEntityHold.released?.serverTarget?.covers(firstSetTarget(config)) != true
+    }
+    return entityLearningHold(config) && RendererEntityHold.released == null
+}
 
 /** A learner may continue synchronizing while another renderer is selected, but its completion must not
  * launch the built-in activity unless that activity is still the effective renderer. The caller resolves

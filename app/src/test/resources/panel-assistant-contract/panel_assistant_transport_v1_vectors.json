@@ -820,6 +820,143 @@
         "outcome": "applied"
       },
       "valid": false
+    },
+    {
+      "name": "command_result_manage_local_adb_unavailable",
+      "message": {
+        "type": "panel_assistant/command_result",
+        "session": "tttttttttttttttttttttttt",
+        "command_id": "c0mmand_ID-1",
+        "outcome": "failed",
+        "code": "failed",
+        "result": {
+          "code": "local_adb_unavailable"
+        }
+      },
+      "valid": true
+    },
+    {
+      "name": "command_result_manage_local_adb_busy",
+      "message": {
+        "type": "panel_assistant/command_result",
+        "session": "tttttttttttttttttttttttt",
+        "command_id": "c0mmand_ID-1",
+        "outcome": "failed",
+        "code": "failed",
+        "result": {
+          "code": "busy"
+        }
+      },
+      "valid": true
+    },
+    {
+      "name": "command_result_manage_backup_store_unsupported",
+      "message": {
+        "type": "panel_assistant/command_result",
+        "session": "tttttttttttttttttttttttt",
+        "command_id": "c0mmand_ID-1",
+        "outcome": "refused",
+        "code": "unknown_command",
+        "result": {
+          "code": "unsupported"
+        }
+      },
+      "valid": true
+    },
+    {
+      "name": "command_result_manage_backup_invalid_request",
+      "message": {
+        "type": "panel_assistant/command_result",
+        "session": "tttttttttttttttttttttttt",
+        "command_id": "c0mmand_ID-1",
+        "outcome": "refused",
+        "code": "invalid_value",
+        "result": {
+          "code": "invalid-request"
+        }
+      },
+      "valid": true
+    },
+    {
+      "name": "command_result_manage_backup_session_closed",
+      "message": {
+        "type": "panel_assistant/command_result",
+        "session": "tttttttttttttttttttttttt",
+        "command_id": "c0mmand_ID-1",
+        "outcome": "refused",
+        "code": "expired",
+        "result": {
+          "code": "session_closed"
+        }
+      },
+      "valid": true
+    },
+    {
+      "name": "command_result_manage_backup_changed",
+      "message": {
+        "type": "panel_assistant/command_result",
+        "session": "tttttttttttttttttttttttt",
+        "command_id": "c0mmand_ID-1",
+        "outcome": "refused",
+        "code": "failed",
+        "result": {
+          "code": "changed"
+        }
+      },
+      "valid": true
+    },
+    {
+      "name": "command_result_manage_backup_busy",
+      "message": {
+        "type": "panel_assistant/command_result",
+        "session": "tttttttttttttttttttttttt",
+        "command_id": "c0mmand_ID-1",
+        "outcome": "refused",
+        "code": "failed",
+        "result": {
+          "code": "busy"
+        }
+      },
+      "valid": true
+    },
+    {
+      "name": "command_result_manage_backup_local_recovery_required",
+      "message": {
+        "type": "panel_assistant/command_result",
+        "session": "tttttttttttttttttttttttt",
+        "command_id": "c0mmand_ID-1",
+        "outcome": "refused",
+        "code": "failed",
+        "result": {
+          "code": "local-recovery-required"
+        }
+      },
+      "valid": true
+    },
+    {
+      "name": "command_result_manage_backup_blob_unavailable",
+      "message": {
+        "type": "panel_assistant/command_result",
+        "session": "tttttttttttttttttttttttt",
+        "command_id": "c0mmand_ID-1",
+        "outcome": "refused",
+        "code": "failed",
+        "result": {
+          "code": "blob-unavailable"
+        }
+      },
+      "valid": true
+    },
+    {
+      "name": "command_result_manage_reason_is_not_a_code",
+      "message": {
+        "type": "panel_assistant/command_result",
+        "session": "tttttttttttttttttttttttt",
+        "command_id": "c0mmand_ID-1",
+        "outcome": "refused",
+        "code": "unsupported"
+      },
+      "valid": false
     }
   ],
   "observations": [

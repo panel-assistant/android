@@ -153,7 +153,6 @@ class TameHandBackRaceTest {
                             profileKnownPackages = { setOf(LAUNCHER) },
                             setHome = { component -> home.set(component); true },
                             ownPackage = { OWN },
-                            authorize = { _, _, _, _ -> true },
                         ))
                     }
                 }

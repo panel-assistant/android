@@ -94,7 +94,7 @@ class ConfigOwnerChoicesTest {
             row(buttonKey(config), "256", "int"),
             row("update_ignored", "label\tversion\textra"),
             row("update_ignored", "label\tversion\nlabel\tother"),
-            row("auto_sleep_source_exclusions_v1", """{"origin:https://ha.example":{"office":["light.lamp"]}}"""),
+            row("auto_sleep_source_exclusions_v1", """{"origin:https://ha.example":{"office":["switch.lamp"]}}"""),
             row("auto_sleep_source_exclusions_v1", """{"wrong-owner":{"office":["binary_sensor.motion"]}}"""),
             row("ui_dashboard_layout", "x".repeat(256 * 1024 + 1)),
         )
@@ -151,6 +151,31 @@ class ConfigOwnerChoicesTest {
         assertFalse(target.setPresenceHaSources(listOf("sensor.kitchen")))
         assertTrue(target.setPresenceHaSources(emptyList()))
         assertEquals(emptyList<String>(), target.presenceHaSources())
+    }
+
+    @Test fun chosenLightsRoundTripAndRejectMalformedArchives() {
+        val source = Config(fakePreferences().instance)
+        assertTrue(source.setPresenceLightSources(listOf("light.kitchen_ceiling", "light.hall_lamp")))
+        val stored = source.prefs.getString(PRESENCE_LIGHT_SOURCES_PREF, "")!!
+        val target = Config(fakePreferences().instance)
+        assertEquals(1, target.applyOwnerChoices(target.planOwnerChoices(listOf(row(PRESENCE_LIGHT_SOURCES_PREF, stored)), false)))
+        assertEquals(listOf("light.kitchen_ceiling", "light.hall_lamp"), target.presenceLightSources())
+        for (bad in listOf("""["binary_sensor.kitchen"]""", """["light.a","light.a"]""", "not json", """[1]""")) {
+            assertThrows(IllegalArgumentException::class.java) {
+                target.planOwnerChoices(listOf(row(PRESENCE_LIGHT_SOURCES_PREF, bad)), false)
+            }
+        }
+        assertFalse(target.setPresenceLightSources(listOf("switch.kitchen")))
+        assertFalse(target.setPresenceLightSources((1..17).map { "light.l$it" }))
+        assertTrue(target.setPresenceLightSources(emptyList()))
+        assertEquals(emptyList<String>(), target.presenceLightSources())
+    }
+
+    @Test fun areaExclusionsAcceptLightsBesidePresenceSensors() {
+        val config = Config(fakePreferences(mapOf("ha_url" to "https://ha.example")).instance)
+        assertTrue(config.setAutoSleepSourceIncluded("kitchen", "light.kitchen_lamp", false))
+        assertTrue(config.setAutoSleepSourceIncluded("kitchen", "binary_sensor.kitchen_motion", false))
+        assertEquals(setOf("light.kitchen_lamp", "binary_sensor.kitchen_motion"), config.autoSleepExcludedEntityIds("kitchen"))
     }
 
     private fun row(key: String, value: String, type: String = "string") = ConfigVault.StateRow("config", key, type, value, 1L)

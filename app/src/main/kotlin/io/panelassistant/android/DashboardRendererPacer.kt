@@ -4,7 +4,6 @@ import android.content.ComponentCallbacks2
 import android.os.Handler
 import android.os.SystemClock
 import android.util.Log
-import android.webkit.WebView
 import io.panelassistant.android.DashboardActivity.Companion.TAG
 import io.panelassistant.android.control.BuiltinDashboard
 
@@ -28,12 +27,12 @@ internal class DashboardRendererPacer(private val main: Handler, private val hos
         /** Whether this activity still holds the renderer. */
         val owned: Boolean
         val phase: RendererPhase
-        val web: WebView?
+        val web: DashboardSurface?
 
         /** The bare on-panel sign-in WebView is showing: no dashboard load, nothing to shed. */
         val signInShown: Boolean
         val rendererGeneration: Long
-        fun rendererCurrent(generation: Long, view: WebView): Boolean
+        fun rendererCurrent(generation: Long, view: DashboardSurface): Boolean
 
         /** A load is starting in the current WebView: the phase and what the page will carry. */
         fun loadStarting()
@@ -101,6 +100,12 @@ internal class DashboardRendererPacer(private val main: Handler, private val hos
     // screen-off past RELOAD_INTERVAL_MS, or force a (brief, visible) reload past RELOAD_HARD_MS so a
     // never-sleeping panel still sheds accreted WebView memory ~daily.
     private val periodicCheck = Runnable { onPeriodicCheck() }
+
+    // GeckoView stops painting a camera's pictures when the stream's 32-bit RTP timestamp wraps (every
+    // 13 h 15 m at 90 kHz) while the connection, and the element's clock, carry on; only a new connection
+    // recovers it. So while the screen is on, look for a video that was painting and has stopped.
+    private val frozenMediaCheck = Runnable { onFrozenMediaCheck() }
+    private var frozenMediaCycle = 0L
     private var lastFullLoadAt = 0L
     private var reloadPending = false
 
@@ -112,6 +117,7 @@ internal class DashboardRendererPacer(private val main: Handler, private val hos
     fun start() {
         screenAwake = BuiltinDashboard.screenAwakeNow
         main.postDelayed(periodicCheck, PERIODIC_CHECK_MS)
+        main.postDelayed(frozenMediaCheck, FROZEN_MEDIA_CHECK_MS)
     }
 
     /** Created dark: freeze after the settle window even if no dashboard load starts (the on-panel sign-in
@@ -155,6 +161,7 @@ internal class DashboardRendererPacer(private val main: Handler, private val hos
             w.resumeTimers(); w.onResume()
             host.woke() // a wake implies presence — don't instantly snap home
             if (!wasAwake) {
+                frozenMediaCycle++ // a paused page paints nothing: the next sample starts afresh
                 // A repeat "awake" changes nothing: re-arming here would cut a pending backoff or the
                 // connected grace short. The sign-in has no handshake to wait for.
                 if (phase.watched) armWatchdog(INITIAL_HANDSHAKE_MS)
@@ -186,14 +193,14 @@ internal class DashboardRendererPacer(private val main: Handler, private val hos
      * real wake, sample only visible playing/autoplay media and allow one full-page recovery if none of
      * it advances. Every callback is owned by both the renderer generation and the wake cycle. */
     private fun armWakeMediaRecovery(
-        w: WebView,
+        w: DashboardSurface,
         generation: Long,
         ticket: WakeMediaRecoveryTicket = wakeMediaRecovery.begin(generation),
     ) {
         main.postDelayed({
             if (!wakeMediaCurrent(ticket, w)) return@postDelayed
-            w.evaluateJavascript(WakeMediaRecoveryScript.arm(ticket.cycle)) { result ->
-                if (!wakeMediaCurrent(ticket, w)) return@evaluateJavascript
+            w.evaluate(WakeMediaRecoveryScript.arm(ticket.cycle)) { result ->
+                if (!wakeMediaCurrent(ticket, w)) return@evaluate
                 when (wakeMediaRecovery.onArmResult(ticket, javascriptIntResult(result) ?: -1)) {
                     WakeMediaRecoveryAction.INSPECT ->
                         main.postDelayed({ inspectWakeMedia(ticket, w) }, WAKE_MEDIA_SAMPLE_MS)
@@ -203,10 +210,10 @@ internal class DashboardRendererPacer(private val main: Handler, private val hos
         }, WAKE_MEDIA_SETTLE_MS)
     }
 
-    private fun inspectWakeMedia(ticket: WakeMediaRecoveryTicket, w: WebView) {
+    private fun inspectWakeMedia(ticket: WakeMediaRecoveryTicket, w: DashboardSurface) {
         if (!wakeMediaCurrent(ticket, w)) return
-        w.evaluateJavascript(WakeMediaRecoveryScript.inspect(ticket.cycle)) { result ->
-            if (!wakeMediaCurrent(ticket, w)) return@evaluateJavascript
+        w.evaluate(WakeMediaRecoveryScript.inspect(ticket.cycle)) { result ->
+            if (!wakeMediaCurrent(ticket, w)) return@evaluate
             if (wakeMediaRecovery.onInspectResult(ticket, javascriptIntResult(result) == 1) == WakeMediaRecoveryAction.RELOAD) {
                 Log.w(TAG, "visible dashboard media did not resume after screen wake — reloading once")
                 BuiltinDashboard.recordRendererReload(SystemClock.elapsedRealtime())
@@ -215,7 +222,23 @@ internal class DashboardRendererPacer(private val main: Handler, private val hos
         }
     }
 
-    private fun wakeMediaCurrent(ticket: WakeMediaRecoveryTicket, w: WebView): Boolean =
+    private fun onFrozenMediaCheck() {
+        if (host.destroyed || !host.owned) return
+        main.postDelayed(frozenMediaCheck, FROZEN_MEDIA_CHECK_MS)
+        val w = host.web ?: return
+        if (!screenAwake || host.phase != RendererPhase.CONNECTED) return
+        val generation = host.rendererGeneration
+        val cycle = frozenMediaCycle
+        w.evaluate(FrozenMediaScript.sample(cycle)) { result ->
+            if (javascriptIntResult(result) != 1) return@evaluate
+            if (!screenAwake || cycle != frozenMediaCycle || !host.rendererCurrent(generation, w)) return@evaluate
+            Log.w(TAG, "a dashboard video stopped painting while its stream stayed live — reloading")
+            BuiltinDashboard.recordRendererReload(SystemClock.elapsedRealtime())
+            reload("visible media froze while playing")
+        }
+    }
+
+    private fun wakeMediaCurrent(ticket: WakeMediaRecoveryTicket, w: DashboardSurface): Boolean =
         screenAwake && wakeMediaRecovery.owns(ticket) && host.rendererCurrent(ticket.rendererGeneration, w)
 
     /** A reload is worthwhile now if memory pressure asked for one, or it's been a long time since the
@@ -313,7 +336,7 @@ internal class DashboardRendererPacer(private val main: Handler, private val hos
 
     /** `resumeTimers()` is process-wide, so only the renderer's owner unfreezes: a superseded instance must
      *  never wake its replacement's dark page. */
-    fun resumeTimersIfOwner(view: WebView?) {
+    fun resumeTimersIfOwner(view: DashboardSurface?) {
         if (host.destroyed || !host.owned) return
         view?.resumeTimers()
     }
@@ -374,7 +397,10 @@ internal class DashboardRendererPacer(private val main: Handler, private val hos
     private fun onWatchdogTimeout() {
         // Never retry on a dead activity or latched — both runaway loops. While frozen (screen off) the
         // policy answers NONE: a paused page cannot complete the handshake, so that fire is not a miss.
-        if (host.destroyed || !host.owned || !host.phase.watched) return
+        if (host.destroyed || !host.owned || !host.phase.watched) {
+            if (!host.destroyed) Log.i(TAG, "handshake watchdog fired with nothing to retry (owned=${host.owned}, phase=${host.phase})")
+            return
+        }
         val step = retryPolicy.onWatchdogFired(screenAwake)
         if (step == HandshakeRecoveryStep.NONE) return
         if (host.handshakeTimedOut()) {
@@ -401,6 +427,9 @@ internal class DashboardRendererPacer(private val main: Handler, private val hos
         private const val RELOAD_HARD_MS = 26 * 60 * 60 * 1000L      // force a visible reload if never idle-dark
         private const val PERIODIC_CHECK_MS = 30 * 60 * 1000L        // how often the memory-ceiling check runs
         private const val DARK_SETTLE_MS = 30_000L              // let a screen-off reload load before freezing
+        // Two samples a minute apart bound a frozen picture to under two minutes on screen; a live camera
+        // paints several frames a second, so a minute with none is not a slow stream.
+        const val FROZEN_MEDIA_CHECK_MS = 60_000L
         private const val WAKE_MEDIA_SETTLE_MS = 3_000L         // let resumeTimers/onResume reach the page first
         private const val WAKE_MEDIA_SAMPLE_MS = 6_000L         // tolerate slow camera transport reconstruction
     }

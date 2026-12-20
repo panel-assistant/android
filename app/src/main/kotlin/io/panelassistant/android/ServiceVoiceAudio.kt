@@ -1,9 +1,12 @@
 package io.panelassistant.android
 
+import android.app.NotificationManager
 import android.content.Context
+import android.media.AudioManager
 import android.util.Log
 import io.panelassistant.android.device.DeviceProfile
 import io.panelassistant.android.media.AudioPlaybackCoordinator
+import io.panelassistant.android.media.NotificationAudioPolicy
 import io.panelassistant.android.util.MonotonicDeadline
 import io.panelassistant.android.util.ServiceRuntimeOwner
 import java.util.concurrent.atomic.AtomicBoolean
@@ -44,27 +47,93 @@ internal class ServiceVoiceAudio(
     lateinit var audio: AudioPlaybackCoordinator
         private set
     /** Panel Assistant's synchronised voice stream, offered whenever the library loads. */
-    val voiceStream by lazy { io.panelassistant.android.panelassistant.PanelAssistantVoiceStream(io.panelassistant.android.media.VoiceStreamPlayer.forService(service, BuildConfig.VERSION_NAME), log = { Log.i(TAG, it) }) }
+    val voiceStream by lazy {
+        io.panelassistant.android.panelassistant.PanelAssistantVoiceStream(
+            io.panelassistant.android.media.VoiceStreamPlayer.forService(service, BuildConfig.VERSION_NAME),
+            requireAcceptance = true,
+            log = { Log.i(TAG, it) },
+        )
+    }
+    /** Wake clips waiting for Panel Assistant (protocol section 29), kept outside every backup. */
+    val wakeClips by lazy {
+        io.panelassistant.android.assist.WakeClips(
+            java.io.File(service.noBackupFilesDir, "wake-clips"),
+            until = { config().voiceWakeClipsUntil },
+            versionCode = BuildConfig.VERSION_CODE,
+            storagePressure = {
+                io.panelassistant.android.storage.StorageHealthRuntime.snapshot().pressureSeverity.let {
+                    it == io.panelassistant.android.storage.StorageHealthSeverity.WARNING ||
+                        it == io.panelassistant.android.storage.StorageHealthSeverity.CRITICAL
+                }
+            },
+            microphone = { microphonePresence().offered },
+            configuredOwner = { io.panelassistant.android.HaConnectionRoutes.ownerKey(config()) },
+            endConsent = { config().edit { putLong("voice_wake_clips_until", 0L) } },
+        )
+    }
     lateinit var media: io.panelassistant.android.media.PanelMediaPlayer
         private set
     lateinit var voice: io.panelassistant.android.assist.VoiceAssistantCoordinator
         private set
     lateinit var sharedMicrophone: io.panelassistant.android.assist.ConfiguredMicrophoneSource
         private set
+    lateinit var roomNoise: io.panelassistant.android.audio.RoomNoiseMonitor
+        private set
+    // The panel's own sounds, which the room noise reading leaves out. Replies and notification sounds
+    // also gate wake-word capture on panels without armed platform AEC; music from the media player
+    // does not, so the wake word works over it.
+    private val playbackActivity = io.panelassistant.android.audio.PlaybackActivity(
+        recent = { io.panelassistant.android.assist.VoiceAttention.chime },
+        listenedOver = setOf("media"),
+    )
+    // Any change of the panel volume is the owner's or Home Assistant's: adaptive volume never sets it.
+    private val volumeChangeReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) {
+            if (intent?.getIntExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", -1) != AudioManager.STREAM_MUSIC) return
+            // Android also announces a volume set to its current value; only a real change holds.
+            val value = intent.getIntExtra("android.media.EXTRA_VOLUME_STREAM_VALUE", -1)
+            val previous = intent.getIntExtra("android.media.EXTRA_PREV_VOLUME_STREAM_VALUE", -1)
+            if (value >= 0 && value == previous) return
+            if (::roomNoise.isInitialized) roomNoise.onManualVolumeChange()
+        }
+    }
     val microphoneClaims = io.panelassistant.android.audio.MicrophoneForegroundClaims(::updateMicrophoneForeground)
     val microphoneMute = io.panelassistant.android.audio.MicrophoneMuteWatch(
         service, { microphonePresence().offered },
-        io.panelassistant.android.assist.publishMicrophoneMute { voice }, portalPrivacy = { profile().id == "meta-portal-10-gen2" })
+        { muted, initial ->
+            io.panelassistant.android.assist.publishMicrophoneMute { voice }(muted, initial)
+            if (::roomNoise.isInitialized) scope.launch { roomNoise.refresh() }
+        }, portalPrivacy = { profile().id == "meta-portal-10-gen2" },
+        ownerMuted = { config().microphoneMute })
     // One coalesced restart per burst of voice_* changes: a bundle import writes every key in turn and
     // must not rearm the listener once per key.
     @Volatile private var voiceRestart: kotlinx.coroutines.Job? = null
-    private val voicePrefsListener = serviceConfigurationListener(reconfigure) {
+    private val voicePrefsListener = serviceConfigurationListener(
+        reconfigure, wakeClipsChanged = { wakeClips.consentChanged() }, microphoneMuteChanged = ::microphoneMuteChanged,
+    ) {
         voiceRestart?.cancel()
         voiceRestart = scope.launch {
             kotlinx.coroutines.delay(VOICE_SETTINGS_COALESCE_MS)
-            voice.start()
+            restartListening()
             panelAssistantVoice.configurationChanged()
+            io.panelassistant.android.assist.DashboardAssist.changed()
         }
+    }
+
+    /**
+     * The one reconfiguration path for the panel's own listening, after a voice setting changes and after a
+     * stale source is freed: room noise shares the wake word's capture, so it lets go first and both are taken
+     * again on the source the current route builds.
+     */
+    private fun restartListening() {
+        if (::roomNoise.isInitialized) roomNoise.release()
+        voice.start()
+        if (::roomNoise.isInitialized) roomNoise.refresh()
+    }
+
+    /** Re-read the room noise and adaptive-volume settings; called after a setting changes. */
+    fun roomNoiseChanged() {
+        if (::roomNoise.isInitialized) scope.launch { roomNoise.refresh() }
     }
     /**
      * What this panel tells Home Assistant it hears, or null when it has no microphone to be a satellite
@@ -72,11 +141,10 @@ internal class ServiceVoiceAudio(
      */
     private fun voiceConfiguration(): io.panelassistant.android.panelassistant.PanelAssistantVoiceConfiguration? =
         io.panelassistant.android.panelassistant.PanelAssistantVoiceConfiguration.of(
+            config(),
             if (::voice.isInitialized) voice.microphoneStatus()
             else io.panelassistant.android.audio.MicrophoneStatus(microphonePresence()),
-            io.panelassistant.android.assist.VoiceSettings.parse(config().voiceEnabled, config().voiceWakeWords, config().voicePipelines),
-            wakeWordCatalog.available(),
-            wakeWordCatalog::importedSha256,
+            wakeWordCatalog,
         )
     /** The shared microphone's capture route for status surfaces; reads the built source only, never opens one. */
     fun captureRoute(): io.panelassistant.android.audio.CaptureRouteReport? =
@@ -133,6 +201,7 @@ internal class ServiceVoiceAudio(
             },
             log = { message -> Log.i(TAG, message) },
             onColors = { colors -> io.panelassistant.android.assist.VoiceAttention.colors = colors },
+            acceptVoiceStream = { voiceStream.accept(it) },
         )
     }
 
@@ -143,11 +212,11 @@ internal class ServiceVoiceAudio(
                 io.panelassistant.android.assist.ConfiguredMicrophoneSource.routeFor(config(), profile().microphoneCapture)
             },
             buildRoute = { route ->
-                io.panelassistant.android.audio.AndroidMicrophoneSource(service.applicationContext, route)
+                io.panelassistant.android.audio.AndroidMicrophoneSource(service.applicationContext, route, held = { config().microphoneMute })
                     .also(io.panelassistant.android.audio.MicrophoneAdmission::observe)
             },
             scope = scope,
-            onFree = { if (::voice.isInitialized && !teardownBoundary.isStopping) voice.start() },
+            onFree = { if (::voice.isInitialized && !teardownBoundary.isStopping) restartListening() },
         )
     }
 
@@ -161,17 +230,39 @@ internal class ServiceVoiceAudio(
             announce = { url, stream ->
                 if (stream != null && ::voice.isInitialized) voice.announceStreamedMedia(url, stream) else (if (stream != null) audio.submitStreamForGeneration(stream) else audio.submitForGeneration(url, speech = true)) != null
             },
-            cancelAnnouncement = { audio.snapshot().let { audio.cancelGeneration(it.generation) } },
+            cancelAnnouncement = { audio.stopAnnouncements() },
             ownerStopped = { if (::voice.isInitialized) voice.ownerStopped() },
             muted = volume()::isMuted,
             setMuted = volume()::setMuted,
             log = { Log.w(TAG, it) },
         )
-        media.setChangeListener { runCatching { runtime().current().core.mediaChanged() } }
+        media.setChangeListener {
+            playbackActivity.set("media", media.sounding)
+            runCatching { runtime().current().core.mediaChanged() }
+        }
+        val audioManager = service.getSystemService(AudioManager::class.java)
+        val notificationManager = service.getSystemService(NotificationManager::class.java)
+        fun streamLevel(stream: Int): Double {
+            if (audioManager == null || audioManager.isStreamMute(stream)) return 0.0
+            val max = audioManager.getStreamMaxVolume(stream)
+            return if (max > 0) audioManager.getStreamVolume(stream).toDouble() / max else 0.0
+        }
+        val notificationAudioPolicy = NotificationAudioPolicy(
+            interruptionAllowed = {
+                notificationManager?.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL
+            },
+            mediaVolume = { streamLevel(AudioManager.STREAM_MUSIC) },
+            alarmVolume = { streamLevel(AudioManager.STREAM_ALARM) },
+        )
         audio = AudioPlaybackCoordinator(
             AudioPlayer.factory(service.cacheDir, voiceStream),
             onFailure = { error -> Log.w(TAG, "audio playback failed: ${error.javaClass.simpleName}") },
-            onBusyChanged = { busy -> media.hold(io.panelassistant.android.media.PanelMediaPlayer.Hold.ANNOUNCEMENT, busy) },
+            onBusyChanged = { busy ->
+                playbackActivity.set("announcement", busy)
+                media.hold(io.panelassistant.android.media.PanelMediaPlayer.Hold.ANNOUNCEMENT, busy)
+            },
+            notificationRoute = { critical -> runCatching { notificationAudioPolicy.route(critical) }.getOrNull() },
+            alarmPlaybackAllowed = { runCatching { notificationAudioPolicy.alarmPlaybackAllowed() }.getOrDefault(false) },
         )
         // Arms when the setting is on and the panel has a microphone; an unproven one (Android's report
         // alone, which some boards make for silent hardware) is checked by the coordinator first.
@@ -181,8 +272,14 @@ internal class ServiceVoiceAudio(
             scope = scope,
             audio = audio,
             microphone = { microphonePresence() },
-            onMicrophoneStatus = { panelAssistantVoice.configurationChanged() },
-            muted = { microphoneMute.mute.muted },
+            onMicrophoneStatus = {
+                panelAssistantVoice.configurationChanged()
+                // The check's verdict decides whether the dashboard's Assist button comes to the panel.
+                io.panelassistant.android.assist.DashboardAssist.changed()
+            },
+            // The setting itself as well as the watch's reading, so a restart while muted never arms first.
+            muted = { config().microphoneMute || microphoneMute.mute.muted },
+            ownerMuted = { config().microphoneMute },
             source = { sharedMicrophone.get() },
             foregroundMicrophone = ::setMicrophoneForegroundActive,
             state = voiceStateAuthority,
@@ -194,6 +291,46 @@ internal class ServiceVoiceAudio(
             ),
             voice = panelAssistantVoice,
             log = { Log.i(TAG, it) },
+            wakeClips = wakeClips,
+            platformAecArmed = { captureRoute()?.active?.aec == io.panelassistant.android.audio.AecState.ARMED },
+            playbackActive = playbackActivity::gatesWake,
+        )
+        roomNoise = io.panelassistant.android.audio.RoomNoiseMonitor(
+            enabled = { config().roomNoiseSensor },
+            admitted = {
+                // Until the mute has been read once, "not muted" is only a default: wait for the reading.
+                microphonePresence().offered && microphoneMute.mute.knownUnmuted &&
+                    !teardownBoundary.isStopping &&
+                    androidx.core.content.ContextCompat.checkSelfPermission(service, android.Manifest.permission.RECORD_AUDIO) ==
+                    android.content.pm.PackageManager.PERMISSION_GRANTED
+            },
+            source = { runCatching { sharedMicrophone.get() }.getOrNull() },
+            foreground = { active -> microphoneClaims.set("noise", active) },
+            publish = { level -> runCatching { runtime().current().core.publishRoomNoise(level) } },
+            playedSince = playbackActivity::playedSince,
+            adaptiveEnabled = { config().adaptiveVolume && config().roomNoiseSensor },
+            quietPercent = { config().adaptiveVolumeQuietPercent },
+            log = { Log.i(TAG, it) },
+        )
+        io.panelassistant.android.audio.SpeechGain.current = roomNoise::speechGain
+        // A dashboard page may record when the owner's setting allows it and the panel has a microphone;
+        // the wake word and room noise step aside while it does.
+        io.panelassistant.android.audio.MicrophoneAdmission.yieldToPagesWith(
+            object : io.panelassistant.android.audio.PageMicrophoneYield {
+                override fun yieldToPage(): Boolean = voice.yieldToPage().also { if (it) roomNoise.yieldToPage() }
+                override fun resumeAfterPage() {
+                    voice.resumeAfterPage()
+                    roomNoise.resumeAfterPage()
+                }
+            },
+        )
+        io.panelassistant.android.audio.MicrophoneAdmission.allowWebViewCaptureWhen {
+            config().dashboardMicrophone && microphonePresence().offered
+        }
+        // The dashboard's own Assist button starts a turn here wherever the panel can listen at all.
+        io.panelassistant.android.assist.DashboardAssist.serveWith(
+            whenOffered = { io.panelassistant.android.assist.DashboardAssist.takesButton(config().voiceEnabled, voice.microphoneStatus()) },
+            start = voice::triggerDashboardAssist,
         )
         voiceStateAuthority.setChangeListener {
             val state = voiceStateAuthority.current()
@@ -203,14 +340,44 @@ internal class ServiceVoiceAudio(
         microphoneMute.start(scope)
     }
 
+    fun submitNotificationAudio(owner: Any, url: String?, critical: Boolean, fresh: () -> Boolean, eligible: () -> Boolean): Long? {
+        if (!::audio.isInitialized || standingDown() || teardownBoundary.isStopping) return null
+        return audio.submitNotification(owner, url, critical, fresh, eligible)
+    }
+
+    fun cancelNotificationAudio(owner: Any) {
+        if (::audio.isInitialized) audio.cancelNotifications(owner)
+    }
+
     /** Listen for voice settings and start the assistant; called on the runtime lane at startup. */
     fun start() {
         config().registerChangeListener(voicePrefsListener)
-        voiceForegroundRetry = { voice.retryStart() }
+        voiceForegroundRetry = {
+            voice.retryStart()
+            roomNoise.refresh()
+        }
         scope.launch { if (!teardownBoundary.isStopping) voice.start() }
+        androidx.core.content.ContextCompat.registerReceiver(
+            service, volumeChangeReceiver, android.content.IntentFilter("android.media.VOLUME_CHANGED_ACTION"),
+            // A system broadcast: exported, as NavbarController registers it.
+            androidx.core.content.ContextCompat.RECEIVER_EXPORTED,
+        )
+        scope.launch { if (!teardownBoundary.isStopping) roomNoise.refresh() }
     }
 
     /** Re-arm the assistant after the wake-word models change. */
+    /**
+     * The owner's microphone mute moved: the shared capture closes or reopens first, then the panel reports
+     * it and the voice assistant disarms or arms. The coordinator is told directly as well, because the
+     * watch reports only a change of the combined reading, and an owner mute on top of Android's is none.
+     */
+    private fun microphoneMuteChanged() {
+        if (teardownBoundary.isStopping) return
+        if (::sharedMicrophone.isInitialized) sharedMicrophone.holdChanged()
+        microphoneMute.refresh()
+        if (::voice.isInitialized) voice.microphoneMuteChanged()
+    }
+
     fun restartVoice() {
         voice.start()
         panelAssistantVoice.configurationChanged()
@@ -237,7 +404,13 @@ internal class ServiceVoiceAudio(
     fun closeVoice(closeOwnerResult: (String, () -> Boolean) -> Unit, deadline: MonotonicDeadline) {
         if (::voice.isInitialized) {
             voiceForegroundRetry = null
+            // No page is granted the microphone by a service that is going away.
+            io.panelassistant.android.audio.MicrophoneAdmission.reset()
+            io.panelassistant.android.assist.DashboardAssist.reset()
             config().unregisterChangeListener(voicePrefsListener)
+            runCatching { service.unregisterReceiver(volumeChangeReceiver) }
+            io.panelassistant.android.audio.SpeechGain.current = { 1f }
+            if (::roomNoise.isInitialized) roomNoise.release()
             closeOwnerResult("voice assistant") { voice.shutdown(deadline.remainingMs()) }
         }
     }
@@ -270,9 +443,21 @@ internal class ServiceVoiceAudio(
 /** The service's existing configuration subscription also resumes ownership after first setup. */
 internal fun serviceConfigurationListener(
     reconfigure: (Set<String>) -> Unit,
+    wakeClipsChanged: () -> Unit = {},
+    microphoneMuteChanged: () -> Unit = {},
     voiceSettingsChanged: () -> Unit,
 ): android.content.SharedPreferences.OnSharedPreferenceChangeListener =
     android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == HaConnectionRoutes.EPOCH_KEY || key == SETUP_EVER_COMPLETED_PREF) reconfigure(setOf(key))
-        if (key != null && key.startsWith("voice_")) voiceSettingsChanged()
+        if (key == HaConnectionRoutes.EPOCH_KEY || key == SETUP_EVER_COMPLETED_PREF ||
+            (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY && (key == "home_dashboard" || key == "dashboard_launch_path"))) {
+            reconfigure(setOf(key))
+        }
+        // Wake clips read their end time as frames arrive; changing it never rearms the listener, but binds it to the
+        // account configured now.
+        if (key == "voice_wake_clips_until") wakeClipsChanged()
+        // The owner's mute closes capture at once; it is not a voice setting and never restarts the listener.
+        if (key == "microphone_mute") microphoneMuteChanged()
+        if (key != null && key.startsWith("voice_") && key != "voice_wake_clips_until") voiceSettingsChanged()
+        // Panel Assistant's central voice record replaces three of them.
+        if (key == io.panelassistant.android.assist.CentralVoice.PREF) voiceSettingsChanged()
     }

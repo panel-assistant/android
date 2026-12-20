@@ -36,6 +36,10 @@ import io.panelassistant.android.device.profile.RuntimeProfileRegistry
 import io.panelassistant.android.device.profile.testProfileDocument
 import io.panelassistant.android.http.ConfigValueProjection
 import io.panelassistant.android.i18n.CatalogueLoader
+import io.panelassistant.android.security.HaServerTrust
+import io.panelassistant.android.util.BorrowedRendererSettings
+import io.panelassistant.android.util.RendererPreparationCoordinator
+import io.panelassistant.android.util.RendererPreparationState
 import java.io.File
 import java.nio.file.Files
 import org.json.JSONArray
@@ -152,7 +156,7 @@ class ConfigTransactionTest {
         val strings = CatalogueLoader { path ->
             File(BundledProfileFixtures.assetsDirectory.parentFile, path).readText()
         }.strings("en")
-        val schema = JSONArray(profileProjection(config).schemaJson(strings, Capabilities(), emptyMap(), null, null))
+        val schema = JSONArray(profileProjection(config).schemaJson(strings, Capabilities(), emptyMap(), null, null, false))
         val settings = (0 until schema.length()).map(schema::getJSONObject).associateBy { it.getString("key") }
         for ((key, expected) in listOf("auto_brightness_minimum_percent" to minimum, "auto_brightness_maximum_percent" to maximum)) {
             assertEquals(expected.toString(), config.effectiveDefault(SettingsRegistry.spec(key)!!))
@@ -179,11 +183,19 @@ class ConfigTransactionTest {
             File(BundledProfileFixtures.assetsDirectory.parentFile, path).readText()
         }.strings("en")
         val schema = JSONArray(projection.schemaJson(
-            strings, Capabilities(), emptyMap(), null, null,
+            strings, Capabilities(), emptyMap(), null, null, false,
         ))
         val zoom = (0 until schema.length()).map(schema::getJSONObject).single { it.getString("key") == "dashboard_zoom" }
         assertEquals("85", zoom.getString("default"))
         assertFalse(prefs.values.containsKey("dashboard_zoom"))
+    }
+
+    @Test fun portalProfileRespectsMinimumCoreVersionOnOlderCores() = withProfileRegistry(
+        BundledProfileFixtures.rawByName(),
+        DeviceFacts("portal", "omni", ""),
+        coreVersion = "1.0.0",
+    ) { registry ->
+        assertEquals("generic", registry.resolveForStartup().profile.id)
     }
 
     @Test fun profileStartupPreservesExplicitZoomIncludingTheOldProductDefault() = withProfileRegistry(
@@ -298,8 +310,6 @@ class ConfigTransactionTest {
         assertTrue(config.networkAdbEnabled)
         assertTrue(config.zigbeeRouterEnabled)
         assertTrue(config.zigbeeRouterConfigured)
-        assertFalse(config.setSecurityMode(Config.SecurityMode.HARDENED))
-        assertEquals(Config.SecurityMode.RELAXED, config.securityMode)
         for ((key, expected) in mapOf(
             "dark_mode" to "false", "room_temp_offset" to "1.25", "camera_resolution" to "1080p",
             "network_adb" to "true", "zigbee_router" to "true",
@@ -345,10 +355,10 @@ class ConfigTransactionTest {
         assertEquals("1080p", undeclared.cameraResolution.wire)
         assertEquals("Dark", undeclared.getRaw(SettingsRegistry.spec("dashboard_theme")!!))
         assertEquals("1080p", undeclared.getRaw(SettingsRegistry.spec("camera_resolution")!!))
-        val hardened = Config(fakePreferences(initial = mapOf("device_local_hardened_security" to true)).instance)
-        hardened.attachProfile(profile)
-        assertFalse(hardened.networkAdbEnabled)
-        assertEquals("false", hardened.getRaw(SettingsRegistry.spec("network_adb")!!))
+        val upgraded = Config(fakePreferences(initial = mapOf("device_local_hardened_security" to true)).instance)
+        upgraded.attachProfile(profile)
+        assertTrue(upgraded.networkAdbEnabled)
+        assertEquals("true", upgraded.getRaw(SettingsRegistry.spec("network_adb")!!))
     }
 
     private fun profileProjection(config: Config) = ConfigValueProjection(
@@ -358,6 +368,7 @@ class ConfigTransactionTest {
     private fun withProfileRegistry(
         bundled: Map<String, String>,
         facts: DeviceFacts,
+        coreVersion: String = BuildConfig.VERSION_NAME,
         test: (RuntimeProfileRegistry) -> Unit,
     ) {
         val directory = scratchDirectory("profile-setting-defaults").toFile()
@@ -373,7 +384,7 @@ class ConfigTransactionTest {
         try {
             test(RuntimeProfileRegistry(
                 filesDir = directory, preferences = preferences, bundledLoader = { bundled }, facts = facts,
-                coreVersion = "1.0.0", clock = { 1000L },
+                coreVersion = coreVersion, clock = { 1000L },
                 evdevInspector = EvdevDeviceInspector { null },
             ))
         } finally {
@@ -1044,23 +1055,6 @@ class ConfigTransactionTest {
         assertEquals(99, config.autoBrightnessMinimumPercent)
     }
 
-    @Test fun hardenedSecurityAndOwnedNetworkAdbAreDurablyMutuallyExclusive() {
-        val prefs = fakePreferences()
-        val config = Config(prefs.instance)
-
-        assertTrue(config.setNetworkAdbEnabled(true))
-        assertFalse(config.setSecurityMode(Config.SecurityMode.HARDENED))
-        assertEquals(Config.SecurityMode.RELAXED, config.securityMode)
-
-        assertTrue(config.setNetworkAdbEnabled(false))
-        assertTrue(config.setSecurityMode(Config.SecurityMode.HARDENED))
-        assertFalse(config.setNetworkAdbEnabled(true))
-        assertFalse(config.networkAdbEnabled)
-
-        assertTrue(config.setSecurityMode(Config.SecurityMode.RELAXED))
-        assertTrue(config.setNetworkAdbEnabled(true))
-    }
-
     @Test fun adaptiveLearnerConsumesCurrentProfileCaptureOnceAndRetiresAllOldCalibration() {
         val prefs = fakePreferences()
         val calibration = fakePreferences(initial = mapOf(
@@ -1614,6 +1608,42 @@ class ConfigTransactionTest {
         assertEquals("client", prefs.values["ha_client_id"])
         assertEquals(125, prefs.values["dashboard_zoom"])
         assertEquals(true, prefs.values["renderer_launch_pending"])
+    }
+
+    @Test fun borrowedRendererAdoptsOnlyItsOwnHandoverCertificate() {
+        val certificate = HaServerTrust.toPem(
+            HaServerTrust.parsePem(requireNotNull(javaClass.getResource("/ha-server-trust/selfA.pem")).readText()),
+        )
+        for ((companionUrl, expectedCertificate) in listOf(
+            "https://handover.example:8123/" to certificate,
+            "https://other.example:8123/" to "",
+        )) {
+            val prefs = fakePreferences(initial = mapOf(
+                "dashboard_package" to "builtin",
+                "ha_url_handover" to "https://handover.example:8123",
+                HaServerTrust.SETTING_KEY to certificate,
+            ))
+            val config = Config(prefs.instance)
+            val borrowed = BorrowedRendererSettings(companionUrl, "access", "refresh", 1234L, "client", 125)
+            val preparation = RendererPreparationCoordinator(
+                builtinPackage = "builtin",
+                state = { RendererPreparationState(config.dashboardPackage, config.haUrl, config.rendererLaunchPending) },
+                borrow = { borrowed },
+                persist = {
+                    config.setBorrowedRendererSettings(
+                        it.url, it.accessToken, it.refreshToken, it.tokenExpiry, it.clientId, it.zoom,
+                    )
+                },
+            )
+
+            assertEquals(RendererPreparationCoordinator.Result.PREPARED, preparation.prepareIfNeeded())
+
+            val restarted = Config(prefs.instance)
+            assertEquals(companionUrl.trimEnd('/'), restarted.haUrl)
+            assertEquals(borrowed.accessToken, restarted.haToken)
+            assertEquals(borrowed.refreshToken, restarted.haRefreshToken)
+            assertEquals(companionUrl, expectedCertificate, restarted.stringPref(HaServerTrust.SETTING_KEY))
+        }
     }
 
     @Test fun failedBorrowedRendererCommitPublishesNothing() {
@@ -2779,61 +2809,6 @@ class ConfigTransactionTest {
         assertEquals(true, prefs.values["device_local_setup_home_dashboard_migrated_v2"])
     }
 
-    @Test fun freshConfigTakesTcpDefaultWithoutMaterialisingAnOldTransport() {
-        val prefs = fakePreferences()
-        val config = Config(prefs.instance)
-
-        config.migrateLogShipTcpDefault()
-
-        assertEquals("syslog-tcp", config.logShipProtocol)
-        assertFalse(prefs.values.containsKey("log_ship_protocol"))
-        assertEquals(true, prefs.values["device_local_log_ship_tcp_default_migrated_v1"])
-    }
-
-    @Test fun upgradedAbsentProtocolKeepsItsPreviousEffectiveUdpTransport() {
-        val prefs = fakePreferences(initial = mapOf("panel_id" to "existing-panel"))
-        val config = Config(prefs.instance)
-
-        config.migrateLogShipTcpDefault()
-        config.migrateLogShipTcpDefault()
-
-        assertEquals("syslog-udp", config.logShipProtocol)
-        assertEquals("syslog-udp", prefs.values["log_ship_protocol"])
-    }
-
-    @Test fun migrationNeverRewritesExplicitLogShipProtocols() {
-        listOf("syslog-udp", "syslog-tcp", "http", "syslog").forEach { protocol ->
-            val prefs = fakePreferences(initial = mapOf("panel_id" to "existing", "log_ship_protocol" to protocol))
-            val config = Config(prefs.instance)
-
-            config.migrateLogShipTcpDefault()
-
-            assertEquals(protocol, prefs.values["log_ship_protocol"])
-            assertEquals(if (protocol == "syslog") "syslog-tcp" else protocol, config.logShipProtocol)
-        }
-    }
-
-    @Test fun failedDefaultMigrationKeepsUdpInMemoryThenRetriesDurablyAndIdempotently() {
-        val prefs = fakePreferences(initial = mapOf("panel_id" to "existing"), commitSucceeds = false)
-        val config = Config(prefs.instance)
-
-        config.migrateLogShipTcpDefault()
-
-        assertFalse(prefs.values.containsKey("device_local_log_ship_tcp_default_migrated_v1"))
-        assertFalse(prefs.values.containsKey("log_ship_protocol"))
-        assertEquals("syslog-udp", config.logShipProtocol)
-
-        prefs.commitsSucceed.set(true)
-        config.migrateLogShipTcpDefault()
-        assertEquals(true, prefs.values["device_local_log_ship_tcp_default_migrated_v1"])
-        assertEquals("syslog-udp", prefs.values["log_ship_protocol"])
-        assertEquals("syslog-udp", config.logShipProtocol)
-
-        val afterRetry = prefs.values.toMap()
-        config.migrateLogShipTcpDefault()
-        assertEquals(afterRetry, prefs.values)
-    }
-
     private fun profile(
         id: String,
         revision: String = "revision-a",
@@ -2845,76 +2820,11 @@ class ConfigTransactionTest {
         hasButtonBacklight = hasButtonBacklight,
     )
 
-    // ---- log-sink address consistency (0.9.7) ----------------------------------------------------
-
-    private val desyncPrefs = mapOf(
-        "log_ship_host" to "old.lan",
-        "log_ship_port" to 514,
-        "log_ship_protocol" to "syslog-tcp",
-    )
-
     /** Stage a bundle import exactly as applyAccepted does: per-key first, then the dependency pass. */
     private fun stageImport(config: Config, editor: SharedPreferences.Editor, accepted: Map<String, String>) {
         accepted.forEach { (key, value) ->
             SettingsRegistry.spec(key)?.let { spec -> config.stage(editor, spec, value) }
         }
         config.stageImportDependencies(editor, accepted)
-    }
-
-    @Test fun anImportedEmbeddedSinkAddressRewritesAllThreeFieldsInOneTransaction() {
-        // Without the dependency pass the host is stored verbatim and Port/Protocol keep describing
-        // somewhere else, so the panel ships to one destination while every surface reports another.
-        val prefs = fakePreferences(initial = desyncPrefs)
-        val config = Config(prefs.instance)
-        val editor = config.editor()
-
-        stageImport(config, editor, mapOf("log_ship_host" to "udp://collector.lan:1514"))
-        assertTrue(config.commit(editor))
-
-        assertEquals("collector.lan", prefs.values["log_ship_host"])
-        assertEquals(1514, prefs.values["log_ship_port"])
-        assertEquals("syslog-udp", prefs.values["log_ship_protocol"])
-        assertEquals("collector.lan", config.logShipHost)
-        assertEquals(1514, config.logShipPort)
-        assertEquals("syslog-udp", config.logShipProtocol)
-    }
-
-    @Test fun theStagedSinkTripleDoesNotDependOnAcceptedIterationOrder() {
-        // Same three entries in both directions; the committed destination must be identical.
-        val entries = listOf(
-            "log_ship_host" to "udp://collector.lan:1514",
-            "log_ship_port" to "514",
-            "log_ship_protocol" to "syslog-tcp",
-        )
-        val committed = listOf(entries, entries.reversed()).map { ordering ->
-            val prefs = fakePreferences(initial = desyncPrefs)
-            val config = Config(prefs.instance)
-            val editor = config.editor()
-            stageImport(config, editor, linkedMapOf(*ordering.toTypedArray()))
-            assertTrue(config.commit(editor))
-            Triple(
-                prefs.values["log_ship_host"], prefs.values["log_ship_port"], prefs.values["log_ship_protocol"],
-            )
-        }
-        assertEquals(committed[0], committed[1])
-        assertEquals(Triple("collector.lan", 1514, "syslog-udp"), committed[0])
-    }
-
-    @Test fun aFailedCommitLeavesTheSinkTripleAtItsPreviousConsistentDestination() {
-        // Partial admission must recover atomically: the three fields are staged into one editor, so a
-        // failed commit writes none of them rather than leaving a host that disagrees with its port.
-        val prefs = fakePreferences(initial = desyncPrefs, commitSucceeds = false)
-        val config = Config(prefs.instance)
-        val editor = config.editor()
-
-        stageImport(config, editor, mapOf("log_ship_host" to "udp://collector.lan:1514"))
-        assertFalse(config.commit(editor))
-
-        assertEquals("old.lan", prefs.values["log_ship_host"])
-        assertEquals(514, prefs.values["log_ship_port"])
-        assertEquals("syslog-tcp", prefs.values["log_ship_protocol"])
-        assertEquals("old.lan", config.logShipHost)
-        assertEquals(514, config.logShipPort)
-        assertEquals("syslog-tcp", config.logShipProtocol)
     }
 }

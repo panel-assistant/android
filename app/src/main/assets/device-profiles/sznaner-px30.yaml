@@ -1,0 +1,235 @@
+schema: 2
+id: sznaner-px30
+version: 1.0.0
+display_name: Sznaner 86M / FX / F7
+soc_class: PX30 / rk3326
+soc:
+  model: Rockchip RK3326
+  introduced_year: 2018
+  cpu_cores:
+    - architecture: Arm Cortex-A35
+      count: 4
+metadata:
+  author: ha-paneld maintainers
+  source: https://panel-assistant.io/go/docs?page=hardware/readme
+  links:
+    - label: SoC details
+      url: https://www.rock-chips.com/a/en/News/Press_Releases/2018/0413/898.html
+  license: Apache-2.0
+  maturity: experimental
+  tested_firmware:
+    - smatek-t6e-86m-v4.7.1-20230803
+    - smatek-t6e-launch-86m-4.7.8
+    - sznaner-fx-6.8inch-v4.7.3-20230804
+    - sznaner-f7-7inch-v4.7.3-20230804
+    - sznaner-spc-launch-a8-5.1.0
+  limitations:
+    - >-
+      Written from Sznaner/Anjienuo 86M (4-inch 480x480), FX (6.8-inch 1280x800), and F7 (7-inch 1280x800
+      with rotary knob) Android 8.1 PX30 firmware analysis; live-hardware confirmation is still owed.
+    - >-
+      On-board relays (/proc/vendor/relay_first, relay_second, relay_third, relay_forth; "on"/"off"; up to
+      4 relays by sub-SKU) and vendor procfs controls (/proc/vendor/led_ctrl, lcd_ctrl, aux_mode,
+      mute_manual, mute_mode, horn_mode) are not wired to app controllers until confirmed on live hardware.
+    - >-
+      Zigbee radio on /dev/ttyS3 (serial3 0xff168000) requires stopping/disabling vendor launcher
+      launch_86m / spc_launch_a8 and com.sznaner.gateway before claiming /dev/ttyS3.
+    - >-
+      Vendor launchers launch_86m and spc_launch_a8 are omitted from provisioning.packages until their
+      exact dotted Android package IDs are extracted from firmware manifest evidence; TameController acts
+      only on listed package IDs.
+    - >-
+      Android 8.1 (API 27, arm64-v8a + armeabi-v7a) whitelists com.android.webview only (capped at
+      Chromium 138) and ships ISRG Root X1 (6187b673.0) without ISRG Root X2 (8794b4e3.0). Upgrade
+      com.android.webview up to Chromium 138 or use the Built-in Renderer; serve an X1-chained HTTPS cert.
+    - >-
+      Keep com.android.settings accessible when taming vendor packages (com.sznaner.settings is a vendor
+      overlay settings app). Visually identical RK3308 Linux TPP01-Z / P6EL panels do not run Android.
+requires:
+  # provisioning.software.webview ABI/provider/max_major and px30_evb_variant matching require 1.1.0-rc1+.
+  min_core_version: 1.1.0-rc1
+  drivers:
+    - access.android-su
+    - screen.su-blpower
+    - sensor.android
+    - update.webview
+match:
+  # Sznaner 86M (4"), FX (6.8"), and F7 (7") all report generic px30_evb and share identical
+  # /proc/vendor/*, /dev/ttyS2, /dev/ttyS3, and WH7714UC interfaces. Disambiguate via the core
+  # px30_evb_variant classifier (which excludes Sonoff com.eWeLink*/com.coolkit* and NSPanel*/s6_android_*
+  # builds) at priority 918: above nspanel-pro's bare px30_evb fallback (915) and below nspanel-pro's
+  # explicit product_version rule (920).
+  priority: 500
+  fallback: false
+  any:
+    - priority: 918
+      all:
+        - field: device
+          op: equals
+          values:
+            - px30_evb
+        - field: px30_evb_variant
+          op: equals
+          values:
+            - sznaner
+    - priority: 918
+      all:
+        - field: model
+          op: equals
+          values:
+            - px30_evb
+        - field: px30_evb_variant
+          op: equals
+          values:
+            - sznaner
+platform:
+  # Stock 86M/FX/F7 images ship userdebug with /system/xbin/su and permissive SELinux.
+  su_form: android
+  app_can_su: true
+  has_recents: true
+hardware:
+  led:
+    # Knob LED / mini-LCD (/proc/vendor/led_ctrl, /proc/vendor/lcd_ctrl; "on"/"off") and gpio-leds are not
+    # wired to the RGB LED controller; kept none until verified on live hardware.
+    mechanism: none
+    transfer: identity
+  screen_off: su-blpower
+  has_button_backlight: false
+  # On-board relays: /proc/vendor/relay_first, relay_second, relay_third, relay_forth ("on"/"off").
+  # Audio routing: /proc/vendor/{aux_mode,mute_manual,mute_mode,horn_mode} ("aux"/"local", "on"/"off").
+  # Zigbee radio: /dev/ttyS3 (serial3 0xff168000); stop/disable launch_86m / spc_launch_a8 and
+  # com.sznaner.gateway before claiming /dev/ttyS3.
+  # RS-485: /dev/ttyS2 (serial2 0xff160000) + /proc/vendor/485_tx_mode ("on"/"off").
+sensors:
+  # WH7714UC ALS (300 ms poll) + PS (500 ms poll) on i2c1 0x38 via Android SensorManager.
+  proximity_technology: Infrared (WH7714UC)
+  light_technology: Ambient light
+  cht8305: false
+  room_temp_offset_c: 0.0
+identity:
+  manufacturer: Sznaner
+  model: 86M / FX / F7
+  model_label_strategy: display-name
+input:
+  evdev_buttons: []
+cpu:
+  governors:
+    Performance: performance
+    Efficiency: powersave
+    Auto: interactive
+display:
+  # 86M uses a 4.0-inch 480x480 MIPI-DSI panel (ro.sf.lcd_density=160). FX (6.8-inch) and F7 (7.0-inch)
+  # both use 1280x800 MIPI-DSI panels with a 0-line DTS diff, so 1280x800 geometry is left undeclared
+  # rather than conflating 6.8" and 7.0" physical diagonals.
+  geometry:
+    - variant: 86M
+      width_px: 480
+      height_px: 480
+      active_diagonal_in: 4.0
+      factory_base_dpi: 160
+      evidence: specification
+      evidence_note: Sznaner 86M 4.0-inch 480x480 MIPI-DSI specification (ro.sf.lcd_density=160).
+provisioning:
+  software:
+    webview:
+      artifact: lineageos-138-arm
+      # Android 8.1 (API 27), dual ABI arm64-v8a + armeabi-v7a; config_webview_packages.xml whitelists
+      # com.android.webview only (no signature pin), capped at Chromium 138; Built-in Renderer is the
+      # escape hatch beyond Chromium 138 or for ISRG Root X2-only HTTPS endpoints.
+      abis:
+        - arm64-v8a
+        - armeabi-v7a
+      providers:
+        - com.android.webview
+      max_major: 138
+  display: {}
+  # Also disable vendor launcher APKs launch_86m / spc_launch_a8 (Tuya launcher + Zigbee/RS-485 owner)
+  # and unused bundled music apps (pandora, myTunerRadio, tomas_room) once their exact package names are
+  # confirmed on live hardware. Keep com.android.settings accessible (com.sznaner.settings is a vendor
+  # overlay settings app).
+  packages:
+    - package: com.sznaner.gateway
+      desired_state: disabled
+      importance: recommended
+      tags:
+        - vendor
+        - boot
+      note: Sznaner vendor gateway service; stop/disable before claiming /dev/ttyS3 Zigbee.
+    - package: com.sznaner.rotaryknob
+      desired_state: disabled
+      importance: recommended
+      tags:
+        - vendor
+        - overlay
+      note: Sznaner F7 rotary knob overlay app.
+    - package: com.sznaner.trumpet
+      desired_state: disabled
+      importance: recommended
+      tags:
+        - vendor
+        - clutter
+      note: Sznaner vendor audio/intercom utility.
+    - package: com.sznaner.nrd8hz
+      desired_state: disabled
+      importance: recommended
+      tags:
+        - vendor
+        - clutter
+      note: Sznaner vendor utility app.
+    - package: com.sznaner.pulldownmenu
+      desired_state: disabled
+      importance: recommended
+      tags:
+        - vendor
+        - overlay
+      note: Sznaner custom pull-down notification/status overlay.
+    - package: com.sznaner.powermenu
+      desired_state: disabled
+      importance: recommended
+      tags:
+        - vendor
+        - overlay
+      note: Sznaner custom power menu overlay.
+    - package: com.sznaner.a485set
+      desired_state: disabled
+      importance: recommended
+      tags:
+        - vendor
+        - clutter
+      note: Sznaner vendor RS-485 configuration utility.
+    - package: com.sznaner.doorbell
+      desired_state: disabled
+      importance: recommended
+      tags:
+        - vendor
+        - clutter
+      note: Sznaner vendor doorbell app.
+    - package: com.sznaner.bluetoothplayer
+      desired_state: disabled
+      importance: recommended
+      tags:
+        - vendor
+        - clutter
+      note: Sznaner vendor Bluetooth music player.
+    - package: com.sznaner.myapp
+      desired_state: disabled
+      importance: recommended
+      tags:
+        - vendor
+        - clutter
+      note: Sznaner vendor app launcher/container.
+    - package: com.aispeech.ccui.setting
+      desired_state: disabled
+      importance: recommended
+      tags:
+        - vendor
+        - clutter
+      note: Bundled AISpeech voice-assistant settings app.
+    - package: com.spotify.music
+      desired_state: disabled
+      importance: optional
+      tags:
+        - vendor
+        - clutter
+      note: Pre-bundled Spotify app; safe to disable if unused.
+  recipes: []

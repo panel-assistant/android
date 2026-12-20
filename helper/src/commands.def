@@ -24,6 +24,8 @@ COMMAND(GRANT,     cmd_grant)
 COMMAND(INSTALL,   cmd_install)
 COMMAND(INSTALLSTREAM, cmd_installstream)
 COMMAND(INSTALLSTREAMUPGRADE, cmd_installstreamupgrade)
+COMMAND(INSTALLSTREAM2, cmd_installstream2)
+COMMAND(INSTALLSTREAMUPGRADE2, cmd_installstreamupgrade2)
 COMMAND(INSTALLGC, cmd_installgc)
 COMMAND(COMPANIONCAPS, cmd_companioncaps)
 COMMAND(BUILDID,   cmd_buildid)
@@ -99,3 +101,16 @@ COMMAND(BEAT, cmd_adb_recovery)
 COMMAND(RECOVER, cmd_adb_recovery)
 COMMAND(STATUS, cmd_adb_recovery)
 COMMAND(SHELL, cmd_adb_recovery)
+// An exact-build client can extend a lease without reasserting adbd settings.
+COMMAND(RENEW, cmd_adb_recovery)
+
+// Native zero-flash ASHv2/EZSP Zigbee router status and stop (protocol 1.20/1.21;
+// EZSPPROBE/EZSPSTART/EZSPJOIN are not dispatched in 1.1.0 while the native router is inactive).
+COMMAND(EZSPSTOP,   cmd_ezspstop)
+COMMAND(EZSPSTATUS, cmd_ezspstatus)
+
+// Bounded read-only Sensortek STK3a5x/STK3x3x proximity I2C_RDWR read on /dev/i2c-2 (protocol 1.21).
+COMMAND(STKI2C,     cmd_stki2c)
+
+// Bounded read-only eMMC JEDEC health and /data ext4 write-counter telemetry (protocol 1.22).
+COMMAND(EMMCSTAT,   cmd_emmcstat)

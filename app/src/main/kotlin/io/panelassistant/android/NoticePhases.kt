@@ -58,9 +58,9 @@ internal fun admissionNoticePill(progress: Boolean, signIn: Boolean, retries: Bo
     else -> R.string.notice_pill_action_needed
 }
 
-/** Progress during ordinary startup is INFO. A screen waiting for retry, sign-in or action is WARN. */
-internal fun admissionNoticeLogPriority(progress: Boolean): Int =
-    if (progress) android.util.Log.INFO else android.util.Log.WARN
+/** How a compatibility screen is logged: work in flight (the "Checking Home Assistant compatibility" step of
+ *  every start) is ordinary progress, so INFO; a screen that waits on a retry, a sign-in or an action is WARN. */
+internal fun admissionNoticeLogPriority(progress: Boolean): Int = if (progress) android.util.Log.INFO else android.util.Log.WARN
 
 /** The line and the prompt beside the QR for an outcome a phone can fix, or null when none can. */
 internal data class AdmissionQrSlots(@androidx.annotation.StringRes val line: Int, @androidx.annotation.StringRes val prompt: Int)
@@ -82,6 +82,7 @@ internal enum class EntityHoldKind(
     @androidx.annotation.StringRes val heroWord: Int?,
     @androidx.annotation.StringRes val title: Int?,
 ) {
+    SERVER_SET(R.string.preparing_dashboard, null, null),
     LEARNING(R.string.notice_pill_learning, null, null),
     ATTENTION(R.string.notice_pill_action_needed, null, null),
     TOO_MANY(R.string.notice_pill_action_needed, null, null),

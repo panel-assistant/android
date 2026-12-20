@@ -1,5 +1,6 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.BuildConfig
 import io.panelassistant.android.DiscoveryResult
 
 /**
@@ -157,6 +158,7 @@ object SetupJourney {
         val proof: RenderProof = RenderProof(),
         /** Fingerprint of the CURRENT configuration, compared against [RenderProof.fingerprint]. */
         val currentFingerprint: String = "",
+        val serverOwnsFilterControls: Boolean = BuildConfig.ENTITY_FILTER_CENTRAL_ONLY,
     )
 
     private val BLOCKING = setOf(
@@ -301,6 +303,9 @@ object SetupJourney {
      * anything else this is [Status.SKIPPED] rather than a question we cannot act on.
      */
     private fun entityFilterStep(inputs: Inputs): Step {
+        if (inputs.serverOwnsFilterControls) {
+            return Step(Stage.ENTITY_FILTER, Status.SKIPPED, blocking = true, detail = "server_managed")
+        }
         if (inputs.renderer !is RendererChoice.Builtin) {
             return Step(Stage.ENTITY_FILTER, Status.SKIPPED, blocking = true, detail = "foreign_renderer")
         }
@@ -331,7 +336,7 @@ object SetupJourney {
         val blockedEarlier = inputs.renderer is RendererChoice.Unresolved ||
             (inputs.renderer is RendererChoice.Builtin &&
                 (inputs.haUrl.isBlank() || !inputs.haCredentialed ||
-                    !inputs.homeDashboardChosen || !inputs.entityFilterAnswered))
+                    !inputs.homeDashboardChosen || (!inputs.serverOwnsFilterControls && !inputs.entityFilterAnswered)))
         if (blockedEarlier) {
             return Step(Stage.RENDER_PROOF, Status.UNKNOWN, blocking = true, detail = "prerequisites_missing")
         }

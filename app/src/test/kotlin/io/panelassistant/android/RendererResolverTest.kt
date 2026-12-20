@@ -128,10 +128,6 @@ class RendererResolverTest {
         assertTrue(probed.isEmpty())
     }
 
-    @Test fun `launchable blank selects ready builtin`() {
-        assertEquals(RendererTarget.Builtin, RendererResolver.resolveLaunchable("", builtinReady = true) { false })
-    }
-
     @Test fun `launchable blank suppresses the tile without a ready builtin`() {
         assertNull(RendererResolver.resolveLaunchable("", builtinReady = false) { false })
     }

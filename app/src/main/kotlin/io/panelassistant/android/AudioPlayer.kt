@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import io.panelassistant.android.media.AudioPlaybackRun
 import io.panelassistant.android.media.AudioPlaybackRunFactory
+import io.panelassistant.android.media.NotificationAudioRoute
 import io.panelassistant.android.util.BoundedStreams
 import io.panelassistant.android.util.closeBody
 import kotlinx.coroutines.CancellationException
@@ -37,17 +38,54 @@ object AudioPlayer {
         cleanupStale(cacheDir)
         return object : AudioPlaybackRunFactory {
             override fun create(url: String) = createRun(url, false)
-            override fun createSpeech(url: String) = createRun(url, true)
-            override fun createStream(streamId: String): AudioPlaybackRun = io.panelassistant.android.media.StreamedSpeechRun(
-                streams ?: throw UnsupportedOperationException("this panel has no voice stream"),
-                streamId,
-            )
+            // Replies and announcements follow adaptive volume; a chime plays at the panel volume.
+            override fun createSpeech(url: String) = createRun(url, true, clip = AndroidAudioClip(adaptive = true))
+            override fun createChime(url: String) = createRun(url, true)
+            override fun createStream(streamId: String): AudioPlaybackRun = stream(streamId, true)
+            override fun createStreamChime(streamId: String): AudioPlaybackRun = stream(streamId, false)
+            private fun stream(streamId: String, adaptive: Boolean): AudioPlaybackRun =
+                io.panelassistant.android.media.StreamedSpeechRun(
+                    streams ?: throw UnsupportedOperationException("this panel has no voice stream"),
+                    streamId,
+                    adaptive,
+                )
             override fun streamEnded(streamId: String) = streams?.ended(streamId)
-            private fun createRun(url: String, speech: Boolean) = DownloadedAudioRun(
+            override fun retireStream(streamId: String) { streams?.retire(streamId) }
+            override suspend fun awaitRetiredOutput() { streams?.awaitRetiredOutput() }
+
+            override fun createNotification(
+                url: String?,
+                route: NotificationAudioRoute,
+                canStart: () -> Boolean,
+            ): AudioPlaybackRun {
+                val clip = AndroidAudioClip(
+                    usage = if (route == NotificationAudioRoute.ALARM) AudioAttributes.USAGE_ALARM else AudioAttributes.USAGE_MEDIA,
+                    contentType = if (url == null) AudioAttributes.CONTENT_TYPE_SONIFICATION else AudioAttributes.CONTENT_TYPE_SPEECH,
+                    canStart = canStart,
+                )
+                if (url != null) {
+                    return createRun(
+                        url, speech = true, clip = clip,
+                        transfer = HttpAudioTransfer(MAX_AUDIO_BYTES, followRedirects = false),
+                    )
+                }
+                return createRun("", speech = false, clip = clip, transfer = object : AudioTransfer {
+                    override fun download(url: String, destination: File) = destination.writeBytes(NotificationChime.wav())
+                    override fun cancel() = Unit
+                    override fun close() = Unit
+                })
+            }
+
+            private fun createRun(
+                url: String,
+                speech: Boolean,
+                clip: AudioClip = AndroidAudioClip(),
+                transfer: AudioTransfer = HttpAudioTransfer(MAX_AUDIO_BYTES),
+            ) = DownloadedAudioRun(
                 url = url,
                 createTemp = { File.createTempFile(TEMP_PREFIX, TEMP_SUFFIX, cacheDir) },
-                transfer = HttpAudioTransfer(MAX_AUDIO_BYTES),
-                clip = AndroidAudioClip(),
+                transfer = transfer,
+                clip = clip,
                 preparation = if (speech) AndroidPcmAudioPreparation() else null,
             )
         }
@@ -117,6 +155,7 @@ internal class HttpAudioTransfer(
     private val openConnection: (URL) -> HttpURLConnection = { url -> url.openConnection() as HttpURLConnection },
     private val downloadTimeoutMs: Long = DOWNLOAD_TIMEOUT_MS,
     private val nanoTime: () -> Long = System::nanoTime,
+    private val followRedirects: Boolean = true,
 ) : AudioTransfer {
     private val cancelled = AtomicBoolean(false)
     private val connection = AtomicReference<HttpURLConnection?>()
@@ -136,8 +175,12 @@ internal class HttpAudioTransfer(
         try {
             conn.connectTimeout = CONNECT_TIMEOUT_MS
             conn.readTimeout = READ_TIMEOUT_MS
-            conn.instanceFollowRedirects = true
+            conn.instanceFollowRedirects = followRedirects
             if (cancelled.get()) throw CancellationException("audio transfer cancelled")
+            if (!followRedirects && conn.responseCode in 300..399) {
+                conn.closeBody()
+                throw IOException("audio download redirected")
+            }
             val declared = conn.contentLengthLong
             if (declared > maxBytes) {
                 conn.closeBody()
@@ -199,9 +242,37 @@ internal class HttpAudioTransfer(
 
 internal class AudioDownloadDeadlineExceeded : IOException("audio download deadline exceeded")
 
+/** The last step between Android's prepared callback and the speaker. */
+internal class PreparedAudioStart(private val canStart: () -> Boolean) {
+    @Volatile var cancelled = false
+        private set
+
+    @Synchronized
+    fun cancel() {
+        cancelled = true
+    }
+
+    fun startIfAllowed(start: () -> Unit): Boolean {
+        if (cancelled || !canStart()) return false
+        // Let Stop mark the clip cancelled during policy checks. Once playback is ready, serialize
+        // the actual start with cancellation so the speaker cannot start after Stop returns.
+        synchronized(this) {
+            if (cancelled) return false
+            start()
+        }
+        return true
+    }
+}
+
 /** Keeps all MediaPlayer state transitions on Android's main looper and makes release awaitable. */
-internal class AndroidAudioClip : AudioClip {
-    private val cancelled = AtomicBoolean(false)
+internal class AndroidAudioClip(
+    private val usage: Int = AudioAttributes.USAGE_MEDIA,
+    private val contentType: Int = AudioAttributes.CONTENT_TYPE_SPEECH,
+    canStart: () -> Boolean = { true },
+    /** A reply or announcement that follows adaptive volume; chimes, notifications and media never do. */
+    private val adaptive: Boolean = false,
+) : AudioClip {
+    private val preparedStart = PreparedAudioStart(canStart)
     private val player = AtomicReference<MediaPlayer?>()
     private val owner = Handler(Looper.getMainLooper())
 
@@ -222,7 +293,7 @@ internal class AndroidAudioClip : AudioClip {
             releaseOwned()
             if (!continuation.isActive) return
             when {
-                cancelled.get() -> continuation.cancel(CancellationException("audio playback cancelled"))
+                preparedStart.cancelled -> continuation.cancel(CancellationException("audio playback cancelled"))
                 error != null -> continuation.resumeWithException(error)
                 else -> continuation.resume(Unit)
             }
@@ -233,23 +304,23 @@ internal class AndroidAudioClip : AudioClip {
             throw IllegalStateException("audio player already active")
         }
         continuation.invokeOnCancellation {
-            cancelled.set(true)
+            preparedStart.cancel()
             owner.post { releaseOwned() }
         }
         try {
             mediaPlayer.setAudioAttributes(
                 AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .setUsage(usage)
+                    .setContentType(contentType)
                     .build(),
             )
-            mediaPlayer.setVolume(1f, 1f)
+            // Only a reply or announcement follows adaptive volume; notifications and chimes keep their level.
+            val gain = if (adaptive) io.panelassistant.android.audio.SpeechGain.now() else 1f
+            mediaPlayer.setVolume(gain, gain)
             mediaPlayer.setOnPreparedListener { prepared ->
-                if (cancelled.get()) {
-                    finish()
-                } else {
-                    runCatching { prepared.start() }.onFailure(::finish)
-                }
+                runCatching {
+                    if (!preparedStart.startIfAllowed(prepared::start)) finish()
+                }.onFailure(::finish)
             }
             // Prepared audio contains silent frames after speech, keeping the output stream alive
             // through the final syllable. Delaying release after EOS cannot keep that stream running.
@@ -259,19 +330,19 @@ internal class AndroidAudioClip : AudioClip {
                 true
             }
             mediaPlayer.setDataSource(file.absolutePath)
-            if (cancelled.get()) finish() else mediaPlayer.prepareAsync()
+            if (preparedStart.cancelled) finish() else mediaPlayer.prepareAsync()
         } catch (error: Throwable) {
             finish(error)
         }
     }
 
     override fun cancel() {
-        cancelled.set(true)
+        preparedStart.cancel()
         if (Looper.myLooper() == owner.looper) releaseCurrent() else owner.post { releaseCurrent() }
     }
 
     override suspend fun close() {
-        cancelled.set(true)
+        preparedStart.cancel()
         if (player.get() == null) return
         withContext(Dispatchers.Main.immediate) { releaseCurrent() }
     }

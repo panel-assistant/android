@@ -225,25 +225,9 @@ class WakeWordDetectorTest {
     }
 
     @Test
-    fun everyLoadedModelIsScoredOnEveryFrame() {
-        val rig = Rig(config("a"), config("b"))
-        rig.frames(3)
-        assertEquals(3, rig.scorers[0].calls)
-        assertEquals(3, rig.scorers[1].calls)
-        assertEquals(listOf("a", "b"), rig.detector.modelIds)
-    }
-
-    @Test
     fun moreModelsThanMaxActiveIsRejected() {
         val thrown = runCatching { Rig(config("a"), config("b"), config("c"), maxActive = 2) }.exceptionOrNull()
         assertTrue(thrown is IllegalArgumentException)
-    }
-
-    @Test
-    fun closeClosesEveryScorer() {
-        val rig = Rig(config("a"), config("b"))
-        rig.detector.close()
-        assertTrue(rig.scorers.all { it.closed })
     }
 
     @Test

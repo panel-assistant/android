@@ -82,10 +82,11 @@ class NavbarController(
     // Dashboard selection shared by the foreground-only Dashboard action and the force-stop+relaunch
     // Reload action (blank => the automatic built-in renderer; see [SystemController.resolveDashboard]).
     private val dashboardPkg: () -> String,
-    // Back/Recents and tap route preference; live failure falls through (see NavActions).
+    // Back/Recents and tap route preference; live failure falls through when su fallback is allowed (see NavActions).
     private val appCanSu: Boolean,
     // Omit the Recents button on panels whose firmware has no overview screen (e.g. Tuya TPA10).
     private val hasRecents: Boolean,
+    private val allowSuFallback: Boolean = true,
     // Notify HA after a LOCAL navbar change so light.<panel>_screen / number.<panel>_volume don't go
     // stale (the bar steps brightness/volume directly, bypassing the command path).
     private val onBrightnessChanged: (Int) -> Unit = {},
@@ -585,10 +586,10 @@ class NavbarController(
      *  it completes. Dashboard foregrounds the resolved renderer without reloading; Reload remains the
      *  explicit force-stop/relaunch recovery action. */
     private fun addNavGroup(row: LinearLayout, autoHide: Boolean) {
-        row.addView(navButton(R.drawable.ic_nav_back, R.string.nav_back, autoHide) { NavActions.back(appCanSu) })
+        row.addView(navButton(R.drawable.ic_nav_back, R.string.nav_back, autoHide) { NavActions.back(appCanSu, allowSuFallback) })
         row.addView(navButton(R.drawable.ic_nav_launcher, R.string.nav_launcher, autoHide) { system.launchLauncher(launcherPkg()) })
         row.addView(navButton(R.drawable.ic_nav_dashboard, R.string.nav_dashboard, autoHide) { system.endDream(); system.launchHome(dashboardPkg()) })
-        if (hasRecents) row.addView(navButton(R.drawable.ic_nav_recents, R.string.nav_recents, autoHide) { NavActions.recents(appCanSu) })
+        if (hasRecents) row.addView(navButton(R.drawable.ic_nav_recents, R.string.nav_recents, autoHide) { NavActions.recents(appCanSu, allowSuFallback) })
         row.addView(navButton(R.drawable.ic_nav_reload, R.string.nav_reload, autoHide) { system.endDream(); system.reloadDashboard(dashboardPkg()) })
     }
 
@@ -616,7 +617,7 @@ class NavbarController(
         val slider = VerticalSlider(level0) { lv ->
             when (kind) {
                 Slider.BRIGHTNESS -> {
-                    val level = (lv * 255).toInt().coerceIn(10, 255)
+                    val level = (lv * 255).toInt().coerceIn(brightness.minVisibleLevel, 255)
                     onBrightnessChanged(level)
                     brightness.setBrightness(level)
                     onBrightnessApplied()
@@ -774,7 +775,7 @@ class NavbarController(
                         lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                         runCatching { wm.updateViewLayout(edge, lp) }
                         submitNavWork(
-                            action = { NavActions.tap(appCanSu, x.toFloat(), y.toFloat()) },
+                            action = { NavActions.tap(appCanSu, x.toFloat(), y.toFloat(), allowSuFallback) },
                             finish = {
                                 if (!isClosed() && tapToken.get() == token) {
                                     main.post {
@@ -968,10 +969,13 @@ class NavbarController(
         }
     }
 
-    /** Step screen brightness by [delta] (of 0–255), floored at 10 so the screen never goes black. */
+    /** One Brightness+ or Brightness− press, for a gesture bound to it; the bar need not be showing. */
+    internal fun stepBrightness(up: Boolean) = stepBrightness(if (up) BRIGHT_STEP else -BRIGHT_STEP)
+
+    /** Step screen brightness by [delta] (of 0–255), floored at [BrightnessController.minVisibleLevel] so the screen never goes black. */
     private fun stepBrightness(delta: Int) {
         val cur = brightness.getCommanded().let { if (it < 0) 128 else it }
-        val level = (cur + delta).coerceIn(10, 255)
+        val level = (cur + delta).coerceIn(brightness.minVisibleLevel, 255)
         onBrightnessChanged(level)
         brightness.setBrightness(level)
         onBrightnessApplied()

@@ -95,11 +95,21 @@ enum class ProfileFact(val yamlName: String) {
     DEVICE("device"),
     PRODUCT_VERSION("product_version"),
     BUILD_DISPLAY("build_display"),
+    LINEAGE_DEVICE("lineage_device"),
+    SYSTEM_DEVICE("system_device"),
     SMATEK_SHOW_NAVIGATIONBAR("smatek_show_navigationbar"),
+    OEM_PRODUCT_BRAND("oem_product_brand"),
+    PX30_EVB_VARIANT("px30_evb_variant"),
+    OEM_PRODUCT_NAME("oem_product_name"),
+    BUILD_TYPE("build_type"),
+    HARDWARE("hardware"),
+    BOARD("board"),
+    PRODUCT("product"),
 }
 
 enum class ProfileMatchOp(val yamlName: String) {
     EQUALS("equals"),
+    NOT_EQUALS("not_equals"),
     STARTS_WITH("starts_with"),
     CONTAINS("contains"),
 }
@@ -152,6 +162,8 @@ data class ProfileHardware(
      */
     val localWake: List<String>? = null,
     val zigbeeGatewayDir: String? = null,
+    /** Allowlisted serial mode for the helper-backed zero-flash EZSP Zigbee router (`hardware.ezsp_mode`). */
+    val ezspMode: String? = null,
     val relayBase: String? = null,
     val relayBaseFallbacks: List<String> = emptyList(),
     /**
@@ -161,6 +173,8 @@ data class ProfileHardware(
      * the count to discovery.
      */
     val relayCount: Int? = null,
+    /** Logic level for on-board relays (`hardware.relay_polarity`): `normal` (1 = on) or `inverted` (0 = on). Null defaults to normal. */
+    val relayPolarity: String? = null,
     /**
      * GPIO numbers of relays switched through the vendor `/dev/gpio_control` ioctl
      * (`hardware.relay_gpio_control`), one per relay in order: relay 1 is the first entry. Used where a
@@ -193,6 +207,9 @@ data class ProfileHardware(
     val microphoneCapture: io.panelassistant.android.audio.MicrophoneCaptureDeclaration? = null,
     // Whether the panel has a loudspeaker. True unless a profile says otherwise: present hardware is offered.
     val hasSpeaker: Boolean = true,
+    /** Whether the board carries a real battery (`hardware.battery`): true trusts Android battery telemetry,
+     *  false suppresses battery entities, and null falls back to the runtime plausibility check. */
+    val batteryDeclared: Boolean? = null,
     /**
      * How far the camera lens centre sits above the top of the active display area, in screen pixels.
      *
@@ -206,6 +223,8 @@ data class ProfileHardware(
     val cameraLensOffsetPx: Int? = null,
     /** Backlight transfer curve; null (the key absent) is the identity passthrough. */
     val backlight: ProfileBacklight? = null,
+    /** Hardware minimum visible backlight level on the 0..255 scale (`hardware.min_brightness`), 1 through 127; null keeps the core default. */
+    val minBrightness: Int? = null,
     /** Key-backlight transfer curve (`hardware.button_backlight`); null is the identity passthrough. */
     val buttonBacklight: ProfileLightCurve? = null,
 )
@@ -253,15 +272,24 @@ data class ProfileLed(
 }
 
 data class ProfileSensors(
+    /** Explicit proximity presence (`sensors.proximity`): `false` declares no proximity hardware and suppresses HAL probing. */
+    val proximityDeclared: Boolean? = null,
     val proximityTechnology: String? = null,
     val proximityCalibration: ProfileProximityCalibration? = null,
     val proximityGpio: Int? = null,
     val lightTechnology: String? = null,
     val cht8305: Boolean = false,
+    /** Board exposes the same CHT8305 readings through Android SensorManager
+     *  (`TYPE_AMBIENT_TEMPERATURE` / `TYPE_RELATIVE_HUMIDITY`) with zero root privilege, so room
+     *  climate can fall back to SensorManager when `hapaneld-helper` is absent while keeping
+     *  helper-first priority on rooted builds. */
+    val cht8305AndroidFallback: Boolean = false,
     /** Board carries an Evisionics VI530x time-of-flight sensor the helper can start and read. It is a
      *  distinct fact from [proximityTechnology], which only names the technology for display: this one
      *  says the daemon route exists, because the driver reports nothing until it is started. */
     val vi530x: Boolean = false,
+    /** Board may expose `/sys/ex_ctl/human` active-low digital presence input; probed dynamically at runtime. */
+    val exCtlHuman: Boolean = false,
     val roomTempOffsetC: Float = 0f,
 )
 
@@ -385,12 +413,34 @@ data class ProfileProvisioning(
 data class ProfileProvisioningSoftware(
     val webView: ProfileWebViewProvisioning? = null,
     val companion: ProfileCompanionProvisioning? = null,
-)
+    /**
+     * The engines that may draw this panel's dashboard, most preferred first. Panel Assistant uses the
+     * first one it can achieve on the panel. Empty means the system WebView alone.
+     */
+    val renderers: List<String> = emptyList(),
+) {
+    companion object {
+        /** `webview` is the panel's system WebView; `gecko` is the GeckoView engine a build can bundle. */
+        val KNOWN_RENDERERS: List<String> = listOf("webview", "gecko")
+    }
+}
 
 data class ProfileWebViewProvisioning(
     /** Core-owned artifact id; profile files never define APK URLs or signer trust roots. */
-    val artifact: String,
-)
+    val artifact: String? = null,
+    /** Android ABIs this panel's userspace requires a WebView APK to provide (e.g. `armeabi-v7a`). */
+    val abis: List<String> = emptyList(),
+    /** Framework-whitelisted WebView provider package names (`config_webview_packages.xml`). */
+    val providers: List<String> = emptyList(),
+    /** Maximum Chromium major version supported on this panel's OS/API level (e.g. 138 on API 27). */
+    val maxMajor: Int? = null,
+) {
+    companion object {
+        val KNOWN_ABIS: Set<String> = setOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
+        const val MAX_PROVIDERS = 8
+        const val MAX_MAJOR_UPPER_BOUND = 9999
+    }
+}
 
 data class ProfileCompanionProvisioning(
     val maxVersion: String,

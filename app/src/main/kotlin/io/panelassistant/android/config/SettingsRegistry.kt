@@ -6,7 +6,7 @@ import io.panelassistant.android.i18n.AppLocale
 import io.panelassistant.android.util.AndroidInput
 import io.panelassistant.android.util.DashboardPath
 import io.panelassistant.android.util.DashboardTheme
-import io.panelassistant.android.util.LogShipEndpoint
+import io.panelassistant.android.gesture.PanelGestures
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -81,6 +81,8 @@ object SettingsRegistry {
     const val DEFAULT_SILENCE_BOOT_CHIME = true
     const val DEFAULT_ADDRESS_FAMILY = "Automatic"
     const val ADDRESS_FAMILY_KEY = "network_address_family"
+    internal const val HA_TIME_SYNC_KEY = "ha_time_sync"
+    internal const val PANEL_NOTIFICATIONS_KEY = "notifications_enabled"
     /** The address family key before schema 15, carried forward by migration. */
     const val LEGACY_ADDRESS_FAMILY_KEY = "mqtt_address_family"
     const val DEFAULT_UI_LANGUAGE = "auto"
@@ -148,6 +150,15 @@ object SettingsRegistry {
         "companion_update_channel",
         "webview_auto_update",
     ).let { keys -> keys + keys.map { "$HA_EXPOSE_PREFIX$it" } }
+
+    /**
+     * The panel's retired direct log sink. Bundles and backups drop them; the live store keeps an
+     * older build's values only so the Panel Assistant hello can still advertise them
+     * ([io.panelassistant.android.Config.legacyLogSink]).
+     */
+    val LEGACY_LOG_SINK_KEYS: Set<String> = setOf(
+        "log_ship_enabled", "log_ship_system_enabled", "log_ship_host", "log_ship_port", "log_ship_protocol",
+    )
 
     /**
      * State the removed broker client kept: the persisted Panel Assistant authority and discovery claim,
@@ -227,6 +238,12 @@ object SettingsRegistry {
     /** `voice_pipelines`: a JSON object mapping a wake-word id to a pipeline id (blank = the Home
      *  Assistant preferred pipeline). Re-serializes with sorted keys so the persisted value is stable
      *  regardless of the request's key order. */
+    /** Epoch milliseconds, 0 off; a later time is cut to 7 days from now, as a browser's clock may run ahead. */
+    internal fun validateWakeClipsUntil(raw: String, now: Long = System.currentTimeMillis()): Validation {
+        val until = raw.toLongOrNull() ?: return Validation.Bad("voice_wake_clips_until: expected an integer")
+        return Validation.Ok(if (until <= 0L) "0" else minOf(until, now + io.panelassistant.android.assist.WakeClips.MAX_WINDOW_MS).toString())
+    }
+
     private fun validateVoicePipelines(raw: String): Validation {
         val obj = try {
             JSONObject(raw)
@@ -243,6 +260,24 @@ object SettingsRegistry {
             normalized.put(key, value)
         }
         return Validation.Ok(normalized.toString())
+    }
+
+    /** `gesture_overrides`: a JSON object of trigger to action, both from the shared gesture contract.
+     *  Re-serialized in the contract's trigger order, so the stored value is stable. */
+    private fun validateGestureOverrides(raw: String): Validation {
+        val obj = try {
+            JSONObject(raw)
+        } catch (e: JSONException) {
+            return Validation.Bad("gesture_overrides: expected a JSON object of gesture to action")
+        }
+        for (key in obj.keys()) {
+            if (key !in PanelGestures.TRIGGERS) return Validation.Bad("gesture_overrides: \"$key\" is not a gesture")
+            val value = obj.opt(key) as? String
+            if (value == null || !PanelGestures.supported(value)) {
+                return Validation.Bad("gesture_overrides: $key: not an action this panel knows")
+            }
+        }
+        return Validation.Ok(PanelGestures.toJson(PanelGestures.fromJson(raw)))
     }
 
     // Closed value sets: the stable wire code beside the label the stored setting has always used. Declared ahead of SPECS, which reads them during initialisation.
@@ -344,6 +379,18 @@ object SettingsRegistry {
                 "fallback; Force IPv4 rejects endpoints with no IPv4 address.",
         ),
 
+        SettingSpec(
+            key = HA_TIME_SYNC_KEY, type = SettingType.BOOL, group = "System",
+            tier = Tier.BASIC, summary = "Keep this panel's clock and timezone aligned with Home Assistant.",
+            label = "Use Home Assistant time and timezone", default = "true", scope = Scope.DEVICE,
+            liveApply = true,
+            help = "Check Home Assistant's time over the existing connection every five minutes. " +
+                "Apply time and timezone changes where Android permissions or existing root access allow them. " +
+                "Failures are logged; a large remaining clock error or timezone mismatch shows a warning. " +
+                "Android's automatic time settings and any configured NTP server are kept. " +
+                "Turn this off to leave timekeeping to Android. A clock that prevents a secure connection may need manual correction.",
+        ),
+
         // ---- Behaviour ---------------------------------------------------------------------------
         SettingSpec(
             key = PRESENCE_MODE_KEY, type = SettingType.ENUM, group = "Behaviour",
@@ -375,8 +422,15 @@ object SettingsRegistry {
             tier = Tier.BASIC, summary = "Seconds without a touch before the screen goes off.",
             label = "Touch inactivity delay (seconds)", default = "30", min = 5.0, max = 86_400.0,
             step = 1.0, scope = Scope.DEVICE,
+            liveApply = true,
             help = "When Presence is Off, or Home Assistant device has no usable device, switch the screen fully off after this many seconds without a touch.",
-        ),
+        ).let { spec ->
+            spec.copy(ha = haEntity("number", "auto_sleep_touch_delay") {
+                range(requireNotNull(spec.min).toInt(), requireNotNull(spec.max).toInt(), 1)
+                unit("s")
+                entityCategory("config")
+            })
+        },
         SettingSpec(
             key = "auto_sleep", type = SettingType.BOOL, group = "Behaviour",
             tier = Tier.BASIC, summary = "Turn the screen off when nobody is around or after inactivity.",
@@ -413,6 +467,27 @@ object SettingsRegistry {
             ha = haEntity("switch", "wake_on_wave") {
                 entityCategory("config")
             },
+        ),
+        SettingSpec(
+            key = "room_lights_presence", type = SettingType.BOOL, group = "Behaviour",
+            tier = Tier.BASIC, summary = "Keep the screen on while a light in this room is on.",
+            label = "Room lights count as presence", default = "false", scope = Scope.DEVICE,
+            liveApply = true,
+            help = "While Auto-sleep is on, a counted light that is on counts as someone being there, in every Presence mode. A counted light turning on wakes the screen; when every counted light is off and nothing else sees anyone, the screen goes off, but not within the touch delay of the last touch. Counted lights are the lights in this panel’s Area, or the lights you choose. Has no effect while Auto-sleep is off.",
+            ha = haEntity("switch", "room_lights_presence") {
+                entityCategory("config")
+            },
+        ),
+        // This panel's own gesture choices, over the map Panel Assistant gives every panel. Each entry is a
+        // trigger and action of the shared gesture contract; a trigger left out follows All panels.
+        SettingSpec(
+            key = PanelGestures.OVERRIDES_KEY, type = SettingType.STRING, group = "Gestures",
+            picker = PanelGestures.OVERRIDES_KEY,
+            tier = Tier.BASIC, summary = "Gestures that do something different on this panel.",
+            label = "Gestures on this panel", default = "{}", scope = Scope.DEVICE,
+            maxChars = 4_096,
+            help = "A gesture set here does this panel's own action. Every other gesture does what All panels says in Panel Assistant.",
+            validate = ::validateGestureOverrides,
         ),
         SettingSpec(
             key = "kiosk_lock", type = SettingType.BOOL, group = "Behaviour",
@@ -481,6 +556,13 @@ object SettingsRegistry {
             },
         ),
         SettingSpec(
+            key = PANEL_NOTIFICATIONS_KEY, type = SettingType.BOOL, group = "System",
+            renderer = RendererApply.LIVE,
+            tier = Tier.ADVANCED, summary = "Show and play panel notification alerts.",
+            label = "Panel notifications", default = "false", scope = Scope.DEVICE,
+            help = "Show notifications over the dashboard and allow alert sounds. Dismiss messages from Home Assistant's Notifications list.",
+        ),
+        SettingSpec(
             key = "dashboard_network_warning", type = SettingType.BOOL, group = "System",
             renderer = RendererApply.LIVE,
             tier = Tier.ADVANCED, summary = "Warn on the dashboard when the network drops.",
@@ -539,6 +621,15 @@ object SettingsRegistry {
             availableWhen = { it.cpuGovernors },
             ha = haEntity("select", "cpu_governor") {
                 options(CPU_GOVERNOR_OPTIONS)
+                entityCategory("config")
+            },
+        ),
+        SettingSpec(
+            key = "bluetooth_proxy", type = SettingType.BOOL, group = "System",
+            tier = Tier.ADVANCED, summary = "Pass nearby Bluetooth adverts to Home Assistant.",
+            label = "Bluetooth proxy", default = "false", scope = Scope.DEVICE,
+            liveApply = true,
+            ha = haEntity("switch", "bluetooth_proxy") {
                 entityCategory("config")
             },
         ),
@@ -690,7 +781,11 @@ object SettingsRegistry {
             tier = Tier.ADVANCED, summary = "Hide Android's status and navigation bars behind the dashboard.",
             label = "Hide Android system bars", default = "true", scope = Scope.PORTABLE,
             availableWhen = { it.hasNativeNavbar || it.hasAndroidStatusBar },
+            liveApply = true,
             help = "Built-in renderer only. Hides Android's status and navigation bars while the dashboard is in front; swipe from an edge to reveal them temporarily.\n\nIt does not lock the panel or hide Home Assistant navigation.",
+            ha = haEntity("switch", "dashboard_fullscreen") {
+                entityCategory("config")
+            },
         ),
         SettingSpec(
             key = "dashboard_native_kiosk", type = SettingType.BOOL, group = "Dashboard",
@@ -758,6 +853,26 @@ object SettingsRegistry {
             help = "Internal token provenance retained for API/config import compatibility. Borrowed Companion tokens use the Android Companion client; Panel Assistant browser sign-ins use the panel HTTP origin. Not a user preference.",
         ),
         SettingSpec(
+            key = "ha_trusted_certificates", type = SettingType.STRING, group = "Dashboard",
+            renderer = RendererApply.READMIT,
+            tier = Tier.ADVANCED,
+            label = "Home Assistant certificate", default = "", scope = Scope.DEVICE, hidden = true,
+            maxChars = 16 * 1024,
+            help = "The certificate Home Assistant serves, delivered by Panel Assistant. The panel trusts it for the Home Assistant address only, and only when Android's own certificate store does not.",
+            // Stored re-encoded from the parsed certificates, so nothing but certificates (never a key) is kept,
+            // and held to the same bound after re-encoding so a stored value always validates again.
+            validate = { raw ->
+                val certificates = io.panelassistant.android.security.HaServerTrust.parsePem(raw)
+                val stored = io.panelassistant.android.security.HaServerTrust.toPem(certificates)
+                when {
+                    raw.isBlank() -> Validation.Ok("")
+                    certificates.isEmpty() -> Validation.Bad("ha_trusted_certificates: expected one or more PEM certificates")
+                    stored.length > 16 * 1024 -> Validation.Bad("ha_trusted_certificates: must be at most ${16 * 1024} characters")
+                    else -> Validation.Ok(stored)
+                }
+            },
+        ),
+        SettingSpec(
             key = "dashboard_entity_overrides", type = SettingType.STRING, group = "Dashboard",
             renderer = RendererApply.REBUILD,
             tier = Tier.ADVANCED,
@@ -787,6 +902,13 @@ object SettingsRegistry {
             tier = Tier.ADVANCED,
             label = "Auto-subscribe runtime accesses", default = "true", scope = Scope.PORTABLE, hidden = true,
             help = "Missing entities read through hass.states may be added automatically. Evidence remains visible when disabled.",
+        ),
+        SettingSpec(
+            key = "dashboard_microphone", type = SettingType.BOOL, group = "Dashboard",
+            tier = Tier.ADVANCED, summary = "Let dashboard cards that listen, like intercoms, use the microphone.",
+            label = "Dashboard microphone", default = "true", scope = Scope.DEVICE,
+            help = "Lets the Home Assistant dashboard on this panel record from the microphone, so cards that listen, such as intercoms, work as they do in a browser. Only Home Assistant's own pages are allowed, never another site a dashboard links to or embeds. The wake word pauses while a page records and resumes when it stops.\n\nWhile the panel's voice assistant is on, the dashboard's Assist button uses it instead, on any address. Dashboard pages can record only on a secure address (HTTPS). Turn this off to keep dashboard pages from recording.",
+            availableWhen = { it.microphone.offered },
         ),
         // Last in the group on purpose where display sizing exists: the display-density control is the
         // preferred way to size a dashboard, so this app-level zoom sits below the connection settings
@@ -827,6 +949,16 @@ object SettingsRegistry {
             maxChars = TamePackagePolicy.MAX_BYTES,
             help = "Backup-only storage for package selections managed by the Vendor packages card.",
             validate = TamePackagePolicy::normalize,
+        ),
+        // Read by the HTTP listener on every request (RestApiGate), so it needs no live handler. Only the owner
+        // sets it: Panel Assistant, profiles and a LAN HTTP client cannot, and an import or restore ignores it.
+        SettingSpec(
+            key = "rest_api", type = SettingType.BOOL, group = "System",
+            tier = Tier.ADVANCED, summary = "The panel's HTTP API for your own scripts. Panel Assistant does not need it.",
+            label = "REST API", default = "false", scope = Scope.DEVICE,
+            help = "**What it is:** the panel's HTTP API, which your own scripts and tools can call on port 8888. Panel Assistant does not need it: it manages the panel over its own connection to Home Assistant.\n\n" +
+                "**When it is off:** it stays available while Panel Assistant sets the panel up, and switches off once Panel Assistant 1.1 or later manages the panel. If you signed in with your own Home Assistant account and Panel Assistant verified the connection, removing the panel from Panel Assistant can turn the API back on until you set the panel up again. This setting still shows Off. With managed setup, the API stays off after removal.\n\n" +
+                "**Turning it on:** anyone on your network can then call it, with no password.",
         ),
         SettingSpec(
             key = "usb_adb_persist", type = SettingType.BOOL, group = "System",
@@ -871,6 +1003,20 @@ object SettingsRegistry {
             label = "Voice assistant", default = "false", scope = Scope.DEVICE,
             liveApply = true,
             availableWhen = { it.microphone.offered },
+        ),
+        // The owner's own microphone mute, whether or not the voice assistant is on: it closes the panel's
+        // capture for the wake word, Assist, the camera's room audio and dashboard pages alike. A switch in
+        // Home Assistant, on by default there, so an automation can mute a panel as readily as the owner.
+        SettingSpec(
+            key = "microphone_mute", type = SettingType.BOOL, group = "Voice",
+            tier = Tier.BASIC, summary = "Stop all listening: the voice assistant, the camera's room audio and dashboard pages.",
+            label = "Microphone mute", default = "false", scope = Scope.DEVICE,
+            liveApply = true,
+            help = "While on, the wake word and Assist stop listening and camera streams carry no sound. A call on a dashboard, such as an intercom card, stays connected but sends only silence, so Android may still show the microphone in use; you can unmute at any time. Android's own microphone mute, where a panel has one, is separate.",
+            availableWhen = { it.microphone.offered },
+            haExposedByDefault = true,
+            ha = haEntity("switch", "microphone_mute") {
+            },
         ),
         SettingSpec(
             key = "voice_wake_words", type = SettingType.STRING, group = "Voice", picker = "voice_wake_words",
@@ -955,46 +1101,58 @@ object SettingsRegistry {
             label = "Stop word", default = "true", scope = Scope.DEVICE,
             availableWhen = { it.microphone.offered },
         ),
-        // ---- Logging -----------------------------------------------------------------------------
+        // Room noise (maintainer, 2026-12-04): its own opt-in, off by default and independent of voice. Only the
+        // level leaves the panel; no audio is stored or sent.
         SettingSpec(
-            key = "log_ship_enabled", type = SettingType.BOOL, group = "Logging",
-            tier = Tier.ADVANCED, summary = "Send Panel Assistant's own log to a collector on your network.",
-            label = "Ship logs", default = "false", scope = Scope.DEVICE,
-            // "its own logcat" was ambiguous: the Logs tab offers App and System sources, so it read
-            // as though both were shipped. Only ha-paneld's own process log leaves the panel.
-            help = "Forward Panel Assistant's own process log — not the full system log — to a central log collector " +
-                "(LAN-only, tokens and passwords redacted).",
+            key = "room_noise_sensor", type = SettingType.BOOL, group = "Voice",
+            tier = Tier.BASIC, summary = "Report how loud the room is to Home Assistant.",
+            label = "Room noise sensor", default = "false", scope = Scope.DEVICE,
+            liveApply = true,
+            help = "Measures how loud the room is, in decibels above this panel's own quiet level, and reports the number to Home Assistant.\n\nOnly the number leaves the panel: no sound is recorded or sent. When voice is off, turning this on opens the microphone for the measurement alone. The panel's own replies and announcements are left out of the reading.",
+            availableWhen = { it.microphone.offered },
+            ha = haEntity("switch", "room_noise_sensor") {
+                entityCategory("config")
+            },
         ),
         SettingSpec(
-            key = "log_ship_system_enabled", type = SettingType.BOOL, group = "Logging",
-            tier = Tier.ADVANCED, summary = "Also send Android system logs to the collector.",
-            label = "Ship system logs", default = "false", scope = Scope.DEVICE,
-            help = "Forward Android system logs to the same collector when Ship logs is on.\n\n- Off by default.\n- Requires TCP or HTTP, and root or the installed helper.\n- Entries are redacted; high-volume output may be dropped.",
+            key = "adaptive_volume", type = SettingType.BOOL, group = "Voice",
+            tier = Tier.BASIC, summary = "Speak replies and announcements more softly in a quiet room.",
+            label = "Adaptive voice volume", default = "false", scope = Scope.DEVICE,
+            liveApply = true,
+            help = "Uses the room noise sensor to set the volume of the assistant's replies and announcements: softer in a quiet room, up to the panel volume in a noisy one. Music and other media stay at the panel volume.\n\nChanging the panel volume by hand holds it until the room gets noticeably louder or quieter. Needs the room noise sensor on.",
+            availableWhen = { it.microphone.offered },
+            ha = haEntity("switch", "adaptive_volume") {
+                entityCategory("config")
+            },
         ),
         SettingSpec(
-            key = "log_ship_host", type = SettingType.STRING, group = "Logging",
-            tier = Tier.ADVANCED, summary = "Log collector address. Blank turns shipping off.",
-            label = "Log collector host", default = "", scope = Scope.DEVICE,
-            maxChars = 253,
-            help = "Log-collector host; blank keeps shipping inert. A scheme or :port here is honoured " +
-                "(udp://collector, collector:1514).",
-        ),
-        SettingSpec(
-            key = "log_ship_port", type = SettingType.INT, group = "Logging",
-            tier = Tier.ADVANCED, summary = "Log collector port.",
-            label = "Log collector port", default = "514", min = 1.0, max = 65535.0, scope = Scope.DEVICE,
-        ),
-        SettingSpec(
-            key = "log_ship_protocol", type = SettingType.ENUM, group = "Logging",
-            tier = Tier.ADVANCED, summary = "Transport to the collector. TCP reports a refused collector.",
-            label = "Protocol", default = LogShipEndpoint.DEFAULT_PROTOCOL,
-            options = LogShipEndpoint.PROTOCOLS,
-            aliases = LogShipEndpoint.ALIASES,
+            key = "adaptive_volume_quiet_percent", type = SettingType.INT, group = "Voice",
+            tier = Tier.ADVANCED, summary = "Reply volume in a quiet room, as a share of the panel volume.",
+            label = "Adaptive volume in a quiet room (%)", default = "40", min = 0.0, max = 100.0, step = 5.0,
             scope = Scope.DEVICE,
-            help = "TCP is the default because it reports a collector that is refusing or unreachable; UDP " +
-                "cannot, so a wrong setting there fails silently. Port 514 serves both.",
+            liveApply = true,
+            help = "How loud replies and announcements are in a quiet room, as a percentage of the panel volume. They rise to the full panel volume as the room gets louder.",
+            availableWhen = { it.microphone.offered },
+        ).let { spec ->
+            spec.copy(ha = haEntity("number", "adaptive_volume_quiet") {
+                range(requireNotNull(spec.min).toInt(), requireNotNull(spec.max).toInt(), 5)
+                unit("%")
+                entityCategory("config")
+            })
+        },
+        // Wake clips (protocol section 29): an end time, never a switch, so collection always stops by itself.
+        SettingSpec(
+            key = "voice_wake_clips_until", type = SettingType.LONG, group = "Voice", picker = "voice_wake_clips",
+            tier = Tier.ADVANCED, summary = "Saves the 3 seconds before each wake in Home Assistant, to hear what set it off.",
+            label = "Keep wake clips", default = "0", scope = Scope.DEVICE,
+            help = "Saves the 3 seconds of sound before each wake that starts a conversation and sends it to Home " +
+                "Assistant, so you can hear what set it off. Home Assistant deletes each clip 30 days after it was " +
+                "recorded.\n\nCollection stops by itself after at most 7 days. The panel holds at most " +
+                "${io.panelassistant.android.assist.WakeClips.MAX_CLIPS} clips while Home Assistant cannot take them, " +
+                "and saves nothing more until they are collected.",
+            availableWhen = { it.microphone.offered && it.wakeClips },
+            validate = ::validateWakeClipsUntil,
         ),
-
         // ---- Sensors -----------------------------------------------------------------------------
         // Live panel readings. These rows carry no editable value; the Configure pip controls whether
         // each reading's existing entity is reported to Home Assistant. Screen and volume deliberately
@@ -1032,6 +1190,18 @@ object SettingsRegistry {
             ha = haEntity("sensor", "illuminance", readOnly = true, periodicRefresh = true) {
                 deviceClass("illuminance")
                 unit("lx")
+                stateClass("measurement")
+            },
+        ),
+        SettingSpec(
+            key = "room_noise_level", type = SettingType.INT, group = "Sensors",
+            tier = Tier.BASIC, summary = "How loud the room is, above this panel's quiet level.",
+            label = "Room noise level", default = "",
+            help = "Decibels above this panel's own quiet level. Reported only while the Room noise sensor setting is on.",
+            haExposedByDefault = true,
+            availableWhen = { it.microphone.offered },
+            ha = haEntity("sensor", "room_noise_level", readOnly = true) {
+                unit("dB")
                 stateClass("measurement")
             },
         ),
@@ -1257,6 +1427,13 @@ object SettingsRegistry {
     /** Derived subsystem state which no user route accepts as a desired value. It remains settable only
      * so a validated private backup can restore the owning entity-learning state atomically. */
     val machineOwnedKeys: Set<String> = setOf("dashboard_entity_learning_applied")
+
+    /**
+     * Settings only the owner may change: from the settings page on the panel, over its `/ui` socket or through the
+     * sidebar. A LAN HTTP client, Panel Assistant and a profile cannot set them, and an import, restore or rollback
+     * leaves them as they are.
+     */
+    val ownerOnlyKeys: Set<String> = setOf("rest_api", "voice_wake_clips_until")
 
     /** User-controlled registry values whose public writer is the specialized Entities API rather than
      * the generic `/config` form. The behavioural contract exercises those owners separately. */

@@ -16,7 +16,7 @@ class PicklesPageFixtureTest {
         val output = File("build/test-fixtures/pickles").apply { mkdirs() }
         val pages = listOf(
             "dashboard" to "/", "dashboard-warm" to "/", "dashboard-stale" to "/", "configure" to "/configure",
-            "api" to "/api", "profiles" to "/profiles", "404" to "/missing-page",
+            "api" to "/api", "404" to "/missing-page",
         )
         for ((name, path) in pages) PaneldServerHttpFixture().use { fixture ->
             fixture.enablePages()

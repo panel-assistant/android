@@ -27,8 +27,9 @@ data class MicroWakeWordModelConfig(
     /** Interpreter arena the trainer measured (an ESP32 figure; the native engine adds headroom). */
     val tensorArenaSize: Int,
 ) {
-    /** Minimal identity and model file name of an already-stored manifest, for ownership checks and backups. */
+    /** Minimal identity and model file name of an already-stored manifest, for custody, backup and removal. */
     data class StoredManifestMetadata(
+        val id: String,
         val wakeWord: String,
         val author: String,
         val modelFile: String,
@@ -45,7 +46,7 @@ data class MicroWakeWordModelConfig(
 
         /**
          * Parse only the custody metadata of an already-stored manifest without enforcing inference bounds.
-         * Keeps legacy on-disk models readable for ownership checks and backup export
+         * Keeps legacy on-disk models readable for ownership checks, backup export and shared-model removal
          * while [parse] continues to reject out-of-bounds models for new imports and inference.
          */
         fun parseStoredMetadata(id: String, json: String): StoredManifestMetadata {
@@ -58,6 +59,7 @@ data class MicroWakeWordModelConfig(
             val model = root.optString("model")
             require(model.isNotEmpty() && !model.contains('/')) { "wake word manifest $id has an invalid model file" }
             return StoredManifestMetadata(
+                id = id,
                 wakeWord = root.optString("wake_word").ifEmpty { id },
                 author = root.optString("author"),
                 modelFile = model,

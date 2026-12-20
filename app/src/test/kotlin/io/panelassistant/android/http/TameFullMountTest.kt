@@ -2,7 +2,6 @@ package io.panelassistant.android.http
 
 import android.content.ContextWrapper
 import android.content.pm.PackageManager
-import io.panelassistant.android.Config
 import io.panelassistant.android.control.TameController
 import io.panelassistant.android.i18n.CatalogueLoader
 import io.panelassistant.android.panelassistant.PanelAssistantManagement
@@ -10,7 +9,6 @@ import io.panelassistant.android.panelassistant.PanelAssistantManagementRequests
 import io.panelassistant.android.panelassistant.PanelAssistantSession
 import io.panelassistant.android.panelassistant.PanelAssistantSessionEvent
 import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
-import io.panelassistant.android.security.LocalApprovalBroker
 import io.panelassistant.android.sensors.HaApiSessionProvider
 import io.ktor.client.request.header
 import io.ktor.client.request.get
@@ -69,32 +67,27 @@ class TameFullMountTest {
         }
     }
 
-    @Test fun `hand back and record routes retain real approval before package ownership access`() {
+    @Test fun `an old mode preference never blocks the hand back and record ownership checks`() {
         PaneldServerHttpFixture().use { fixture ->
             prepare(fixture)
-            assertTrue(fixture.config.setSecurityMode(Config.SecurityMode.HARDENED))
-            LocalApprovalBroker.instance.clear()
-            try {
-                testApplication {
-                    application {
-                        intercept(ApplicationCallPipeline.Setup) {
-                            context.mutableOriginConnectionPoint.remoteAddress = "192.168.50.20"
-                        }
-                        fixture.mount(this)
+            fixture.values["device_local_hardened_security"] = true
+            testApplication {
+                application {
+                    intercept(ApplicationCallPipeline.Setup) {
+                        context.mutableOriginConnectionPoint.remoteAddress = "192.168.50.20"
                     }
-                    for (path in listOf("hand-back-home", "tame/record")) {
-                        val pending = client.post("/api/v1/$path") {
-                            header(HttpHeaders.ContentType, ContentType.Application.FormUrlEncoded.toString())
-                            setBody("pkg=com.vendor.keep")
-                        }
-                        assertEquals(HttpStatusCode.Accepted, pending.status)
-                        assertEquals("approval-required", JSONObject(pending.bodyAsText()).getString("error"))
-                        LocalApprovalBroker.instance.clear()
-                    }
-                    assertEquals(emptyList(), fixture.config.tameVendorPackages)
+                    fixture.mount(this)
                 }
-            } finally {
-                LocalApprovalBroker.instance.clear()
+                val handBack = client.post("/api/v1/hand-back-home")
+                assertEquals(HttpStatusCode.Conflict, handBack.status)
+                assertEquals("package-state-unknown", JSONObject(handBack.bodyAsText()).getString("error"))
+                val record = client.post("/api/v1/tame/record") {
+                    header(HttpHeaders.ContentType, ContentType.Application.FormUrlEncoded.toString())
+                    setBody("pkg=com.vendor.keep")
+                }
+                assertEquals(HttpStatusCode.ServiceUnavailable, record.status)
+                assertEquals("unknown", JSONObject(record.bodyAsText()).getString("result"))
+                assertEquals(emptyList(), fixture.config.tameVendorPackages)
             }
         }
     }
@@ -148,29 +141,25 @@ class TameFullMountTest {
         }
     }
 
-    @Test fun `full mount requires physical approval before enabling a vendor package`() {
+    @Test fun `recommended taming starts on the first request with an old mode preference`() {
         PaneldServerHttpFixture().use { fixture ->
             prepare(fixture)
-            assertTrue(fixture.config.setSecurityMode(Config.SecurityMode.HARDENED))
-            LocalApprovalBroker.instance.clear()
-            try {
-                testApplication {
-                    application {
-                        intercept(ApplicationCallPipeline.Setup) {
-                            context.mutableOriginConnectionPoint.remoteAddress = "192.168.50.20"
-                        }
-                        fixture.mount(this)
+            fixture.values["device_local_hardened_security"] = true
+            testApplication {
+                application {
+                    intercept(ApplicationCallPipeline.Setup) {
+                        context.mutableOriginConnectionPoint.remoteAddress = "192.168.50.20"
                     }
-                    val pending = client.post("/api/v1/tame") {
-                        header(HttpHeaders.ContentType, ContentType.Application.FormUrlEncoded.toString())
-                        setBody("action=untame&pkg=com.vendor.keep")
-                    }
-                    assertEquals(HttpStatusCode.Accepted, pending.status)
-                    assertEquals("approval-required", JSONObject(pending.bodyAsText()).getString("error"))
-                    assertEquals(emptyList(), fixture.config.tameVendorPackages)
+                    fixture.mount(this)
                 }
-            } finally {
-                LocalApprovalBroker.instance.clear()
+                val accepted = client.post("/api/v1/tame") {
+                    header(HttpHeaders.ContentType, ContentType.Application.FormUrlEncoded.toString())
+                    header(HttpHeaders.Accept, ContentType.Application.Json.toString())
+                    setBody("action=recommended")
+                }
+                assertEquals(HttpStatusCode.OK, accepted.status)
+                assertEquals("started", JSONObject(accepted.bodyAsText()).getString("status"))
+                assertEquals(emptyList(), fixture.config.tameVendorPackages)
             }
         }
     }
@@ -217,7 +206,7 @@ class TameFullMountTest {
                     scope,
                     PanelAssistantManagement.of(
                         { error("no snapshot") }, { _, _ -> error("no settings") }, { fixture.door },
-                        serve = { op, args, onPending -> fixture.server.managementRequest(op, args, onPending, auth) },
+                        serve = { op, args -> fixture.server.managementRequest(op, args, auth) },
                     ),
                     PanelAssistantSession(5, SESSION, listOf("management", "local_adb"), "1.0.0"),
                     { System.nanoTime() / 1_000_000 },
@@ -273,11 +262,61 @@ class TameFullMountTest {
         }
     }
 
+    @Test fun `Panel Assistant session hand back reaches the ownership check without a pending reply`() {
+        PaneldServerHttpFixture().use { fixture ->
+            var observations = 0
+            prepare(fixture) { observations++ }
+            fixture.values["device_local_hardened_security"] = true
+            testApplication {
+                application { fixture.mount(this) }
+                startApplication()
+                val auth = HaApiSessionProvider { error("Hand back moves no blobs") }
+                val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+                val requests = PanelAssistantManagementRequests(
+                    scope,
+                    PanelAssistantManagement.of(
+                        { error("no snapshot") }, { _, _ -> error("no settings") }, { fixture.door },
+                        serve = { op, args -> fixture.server.managementRequest(op, args, auth) },
+                    ),
+                    PanelAssistantSession(5, SESSION, listOf("management"), "1.0.0"),
+                    { System.nanoTime() / 1_000_000 },
+                )
+                var messageId = 2L
+                suspend fun next(commandId: String): JSONObject {
+                    val until = System.nanoTime() + 15_000_000_000L
+                    while (System.nanoTime() < until) {
+                        while (true) {
+                            val sent = JSONObject(requests.next(messageId++) ?: break)
+                            if (sent.optString("command_id") == commandId) return sent
+                        }
+                        delay(10)
+                    }
+                    throw AssertionError("no answer to $commandId")
+                }
+                try {
+                    // As Panel Assistant's session_carrier sends it: the op, empty args and a deadline.
+                    val frame = JSONObject().put("id", 1).put("type", "event").put(
+                        "event",
+                        JSONObject().put("kind", "manage").put("command_id", "h1").put("session", SESSION)
+                            .put("op", "hand_back_home").put("args", JSONObject()).put("deadline_ms", 30_000),
+                    )
+                    requests.onRequest(PanelAssistantTransportProtocol.sessionEvent(frame, 1L) as PanelAssistantSessionEvent.Manage)
+
+                    val handed = next("h1")
+                    assertEquals("refused", handed.optString("outcome"))
+                    assertEquals(false, handed.optBoolean("interim"))
+                    assertEquals("package-state-unknown", handed.optJSONObject("result")?.optString("error"))
+                    assertTrue(observations > 0)
+                } finally {
+                    requests.close()
+                    scope.cancel()
+                }
+            }
+        }
+    }
+
     private fun prepare(fixture: PaneldServerHttpFixture, onObservation: () -> Unit = {}) {
-        // Source-text reason: load the shipped locale data as runtime input, not a code-shape assertion.
-        field(fixture.server, "catalogueLoader\$delegate", lazyOf(CatalogueLoader {
-            File("src/main/assets", it).readText()
-        }))
+        installAssetCatalogue()
         // Android package inventory is unavailable in this JVM fixture. The real controller must
         // classify it as unknown and refuse taming, rather than assuming an unobserved app is safe.
         val tame = unsafe.allocateInstance(TameController::class.java) as TameController

@@ -30,7 +30,7 @@ class ShellyXlInputTest {
         val profile = selected("blake")
         assertEquals("shelly-wall-display-xl", profile.id)
         assertFalse(profile.appCanSu)
-        assertEquals(setOf("input.android-keys", "screen.vendor-rpc", "sensor.android"),
+        assertEquals(setOf("input.android-keys", "relay.sysfs", "screen.vendor-rpc", "sensor.android"),
             BundledProfileFixtures.bundledById.getValue(profile.id).document.requires.drivers)
         val buttons = mutableListOf<String>()
         val raw = mutableListOf<Float>()
@@ -46,6 +46,9 @@ class ShellyXlInputTest {
                 AccessibilityKeyRouter.dispatch("adc-keys", code, false, 0, "KEYCODE_F${code - 58}")
             }
             AccessibilityKeyRouter.dispatch("rk805 pwrkey", 68, true, 0, "KEYCODE_F10")
+            // Wired SW switch input (input:0) arrives as KEYCODE_1 / KEYCODE_BOOKMARK alongside F1-F4.
+            assertFalse(AccessibilityKeyRouter.dispatch("gpio_keys", 2, true, 0, "KEYCODE_1"))
+            assertFalse(AccessibilityKeyRouter.dispatch("gpio_keys", 156, true, 0, "KEYCODE_BOOKMARK"))
             // Same key on a USB keyboard, a renamed source and a missing source must not impersonate XL buttons.
             for (name in listOf("USB keyboard", "adc-keys-extra", null)) {
                 AccessibilityKeyRouter.dispatch(name, 59, true, 0, "KEYCODE_F1")
@@ -57,7 +60,7 @@ class ShellyXlInputTest {
                 assertTrue(AccessibilityKeyRouter.dispatch("gpio_keys", code, false, 0, "KEYCODE_F${code - 58}"))
                 assertFalse(AccessibilityKeyRouter.dispatch("other-device", code, true, 0, "KEYCODE_F${code - 58}"))
             }
-            assertEquals(listOf("KEYCODE_F1", "KEYCODE_F2", "KEYCODE_F3", "KEYCODE_F4", "KEYCODE_F10", "KEYCODE_F11"), buttons)
+            assertEquals(listOf("KEYCODE_F1", "KEYCODE_F2", "KEYCODE_F3", "KEYCODE_F4", "KEYCODE_F10", "KEYCODE_1", "KEYCODE_BOOKMARK", "KEYCODE_F11"), buttons)
             assertEquals(listOf(1f, 0f), raw)
             val acquisition = proximityAcquisition(false, null, false, hasKeyProximity = profile.proximityKeys != null)
             assertEquals(ProximityAcquisition.ANDROID_KEYS, acquisition)

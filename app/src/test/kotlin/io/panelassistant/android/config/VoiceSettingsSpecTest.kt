@@ -19,9 +19,11 @@ class VoiceSettingsSpecTest {
     private val captureRate = requireNotNull(SettingsRegistry.spec("voice_capture_rate"))
     private val captureChannels = requireNotNull(SettingsRegistry.spec("voice_capture_channels"))
     private val captureDownmix = requireNotNull(SettingsRegistry.spec("voice_capture_downmix"))
+    private val microphoneMute = requireNotNull(SettingsRegistry.spec("microphone_mute"))
 
     private val everyMicrophoneGatedVoiceSpec =
-        listOf(voiceEnabled, wakeWords, pipelines, audioSource, sensitivity, micGain, stopWord, captureRate, captureChannels, captureDownmix)
+        listOf(voiceEnabled, microphoneMute, wakeWords, pipelines, audioSource, sensitivity, micGain, stopWord, captureRate, captureChannels, captureDownmix) +
+            listOf("room_noise_sensor", "adaptive_volume", "adaptive_volume_quiet_percent").map { requireNotNull(SettingsRegistry.spec(it)) }
 
     @Test fun `every voice setting is offered wherever a microphone is present, proven or not, and lives in the Voice group`() {
         val expected = mapOf(
@@ -42,9 +44,19 @@ class VoiceSettingsSpecTest {
     @Test fun `every voice setting reaches the Configure form`() {
         everyMicrophoneGatedVoiceSpec.forEach { spec -> assertFalse("${spec.key} must not be hidden", spec.hidden) }
         assertEquals(
-            everyMicrophoneGatedVoiceSpec.map { it.key }.toSet(),
+            everyMicrophoneGatedVoiceSpec.map { it.key }.toSet() + "voice_wake_clips_until",
             SettingsRegistry.schemaVisibleSpecs().filter { it.group == "Voice" }.map { it.key }.toSet(),
         )
+    }
+
+    @Test fun `keeping wake clips needs a microphone and Panel Assistant's grant`() {
+        val clips = requireNotNull(SettingsRegistry.spec("voice_wake_clips_until"))
+        val mic = io.panelassistant.android.audio.MicrophonePresence.PROVEN
+        val absent = io.panelassistant.android.audio.MicrophonePresence.ABSENT
+        assertEquals(true, clips.availableWhen(Capabilities(microphone = mic, wakeClips = true)))
+        assertEquals(false, clips.availableWhen(Capabilities(microphone = mic, wakeClips = false)))
+        assertEquals(false, clips.availableWhen(Capabilities(microphone = absent, wakeClips = true)))
+        assertEquals(Scope.DEVICE, clips.scope)
     }
 
     /**
@@ -68,6 +80,21 @@ class VoiceSettingsSpecTest {
         assertEquals(Tier.BASIC, voiceEnabled.tier)
         assertTrue(voiceEnabled.liveApply)
         assertNull(voiceEnabled.ha)
+    }
+
+    /** The owner's mute stays on this panel, applies at once and is a Home Assistant switch enabled by default. */
+    @Test fun `microphone_mute is a basic live-apply panel switch, off by default and a Home Assistant switch`() {
+        assertEquals(SettingType.BOOL, microphoneMute.type)
+        assertEquals("false", microphoneMute.default)
+        assertEquals(Tier.BASIC, microphoneMute.tier)
+        assertEquals(Scope.DEVICE, microphoneMute.scope)
+        assertTrue(microphoneMute.liveApply)
+        val ha = requireNotNull(microphoneMute.ha)
+        assertEquals("switch", ha.component)
+        assertEquals("microphone_mute", ha.objectSuffix)
+        assertEquals("microphone_mute", ha.channel)
+        assertNull(ha.facts.entityCategory)
+        assertTrue(microphoneMute.haExposedByDefault)
     }
 
     @Test fun `voice_wake_words defaults to okay_nabu and validates known ids up to two entries`() {

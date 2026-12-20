@@ -34,14 +34,39 @@ internal data class PanelAssistantVoiceConfiguration(
     val pipelines: Map<String, String>,
     /** What the panel has and what its own capture check found, so Home Assistant can say why voice is quiet. */
     val microphone: MicrophoneStatus = MicrophoneStatus(MicrophonePresence.PROVEN),
+    /** Whether [active] and [pipelines] are Panel Assistant's central voice settings rather than the panel's own. */
+    val central: Boolean = false,
+    /** Central wake words this panel holds no model for yet, in the record's order. */
+    val missing: List<String> = emptyList(),
 ) {
     companion object {
+        /**
+         * What the panel reports from its settings and model catalogue: Panel Assistant's central wake words and
+         * pipelines while it sets them ([io.panelassistant.android.assist.EffectiveVoice]), else the panel's own.
+         */
+        fun of(
+            config: io.panelassistant.android.Config,
+            microphone: MicrophoneStatus,
+            catalog: io.panelassistant.android.assist.wakeword.WakeWordCatalog,
+        ): PanelAssistantVoiceConfiguration? {
+            val effective = io.panelassistant.android.assist.EffectiveVoice.of(config)
+            return of(
+                microphone,
+                VoiceSettings.parse(config.voiceEnabled, effective.wakeWords, effective.pipelines),
+                catalog.available(),
+                catalog::importedSha256,
+                central = effective.central != null,
+            )
+        }
+
         /** The configuration a panel offers, or null when it has no microphone to be a satellite with. */
         fun of(
             microphone: MicrophoneStatus,
             settings: VoiceSettings,
             models: List<MicroWakeWordModelConfig>,
             importedSha256: (String) -> String? = { null },
+            /** [settings] carries Panel Assistant's central voice settings. */
+            central: Boolean = false,
         ): PanelAssistantVoiceConfiguration? {
             if (!microphone.presence.offered) return null
             val ids = models.map { it.id }.toSet()
@@ -51,6 +76,8 @@ internal data class PanelAssistantVoiceConfiguration(
                 active = settings.wakeWords.filter { it in ids },
                 pipelines = settings.pipelines.filterKeys { it in ids },
                 microphone = microphone,
+                central = central,
+                missing = if (central) settings.wakeWords.filter { it !in ids } else emptyList(),
             )
         }
     }
@@ -120,6 +147,7 @@ internal class PanelAssistantVoice(
     private val log: (String) -> Unit = {},
     /** Home Assistant's colour for each wake word's pipeline, as opaque ARGB; the same on every panel. */
     private val onColors: (Map<String, Int>) -> Unit = {},
+    private val acceptVoiceStream: (String) -> Unit = {},
 ) {
     /** Signalled whenever a request is waiting for the session loop. */
     val wake = Channel<Unit>(Channel.CONFLATED)
@@ -130,11 +158,16 @@ internal class PanelAssistantVoice(
     private val requests = HashMap<Long, Outbound>()
     private val turns = HashMap<Long, VoiceTurn>()
 
-    private class Live(val connection: PanelAssistantTransportConnection, val token: String, val baseUrl: String)
+    private class Live(
+        val connection: PanelAssistantTransportConnection,
+        val token: String,
+        val baseUrl: String,
+        val voiceRunPipeline: Boolean,
+    )
 
     private sealed interface Outbound {
         data object Configure : Outbound
-        class Run(val turn: VoiceTurn) : Outbound
+        class Run(val turn: VoiceTurn, val pipelineId: String?) : Outbound
         class Played(val announceId: String?, val stopped: Boolean) : Outbound
         class Cancel(val runId: Long) : Outbound
     }
@@ -142,15 +175,20 @@ internal class PanelAssistantVoice(
     /** Whether the panel offers voice on its next session. */
     fun offered(): Boolean = configuration() != null
 
+    /** Whether a named dashboard press can be admitted without showing a refusal. */
+    fun supportsPipelineSelection(): Boolean = synchronized(lock) { live?.voiceRunPipeline == true }
+
     /** The panel's wake words or pipelines changed; tell a live session. */
     fun configurationChanged() = enqueue(Outbound.Configure)
 
-    /** Start one conversation turn; null when no session carries voice. */
-    fun begin(wakeWordId: String?, continued: Boolean): VoiceTurn? {
+    /** Start one conversation turn; null when the live session cannot carry the requested turn. */
+    fun begin(wakeWordId: String?, continued: Boolean, pipelineId: String? = null): VoiceTurn? {
         val turn = synchronized(lock) {
             val session = live ?: return null
+            // A dashboard press can race a reconnect. Check the grant on the session that queues this turn.
+            if (pipelineId != null && !session.voiceRunPipeline) return null
             VoiceTurn(scope, session.connection, wakeWordId, continued, ::cancel).also {
-                outbound.addLast(Outbound.Run(it))
+                outbound.addLast(Outbound.Run(it, pipelineId))
             }
         }
         wake.trySend(Unit)
@@ -179,9 +217,9 @@ internal class PanelAssistantVoice(
 
     // --- The session loop's side. Called only from that one coroutine. ---
 
-    fun open(connection: PanelAssistantTransportConnection, token: String, baseUrl: String) {
+    fun open(connection: PanelAssistantTransportConnection, token: String, baseUrl: String, voiceRunPipeline: Boolean = false) {
         synchronized(lock) {
-            live = Live(connection, token, baseUrl)
+            live = Live(connection, token, baseUrl, voiceRunPipeline)
             outbound.clear()
             outbound.addLast(Outbound.Configure)
         }
@@ -190,25 +228,34 @@ internal class PanelAssistantVoice(
 
     /** The next request to send as message [id], or null when none is waiting. */
     fun next(id: Long): String? {
-        val session = synchronized(lock) {
-            val session = live ?: return null
-            val item = outbound.removeFirstOrNull() ?: return null
-            if (item != Outbound.Configure) return takeLocked(id, session, item)
-            session
+        // A Configure leaves the queue before its configuration is read, and the read happens outside
+        // [lock]: it takes the voice coordinator's monitor, and the coordinator enqueues a status change
+        // here while holding it. Taken first, a change published during the read queues the next Configure.
+        val configuring = synchronized(lock) {
+            live?.takeIf { outbound.firstOrNull() == Outbound.Configure }?.also { outbound.removeFirst() }
         }
-        // The coordinator publishes status under its monitor, taking our lock. Read its status unlocked
-        // after dequeueing so a change during the read can queue another configuration.
-        val current = configuration() ?: return null
+        val read = configuring?.let { configuration() }
         return synchronized(lock) {
-            if (live !== session) null else takeLocked(id, session, Outbound.Configure, current)
+            if (configuring == null) return@synchronized takeLocked(id, null)
+            // A newer session queued its own Configure; this read belongs to the old one.
+            if (live !== configuring) return@synchronized null
+            takeLocked(id, Outbound.Configure to (read ?: return@synchronized null))
         }
     }
 
-    private fun takeLocked(id: Long, session: Live, item: Outbound, configuration: PanelAssistantVoiceConfiguration? = null): String {
+    /** Called holding [lock]: the queued item, or the Configure [next] already took with its configuration. */
+    private fun takeLocked(id: Long, configured: kotlin.Pair<Outbound, PanelAssistantVoiceConfiguration>?): String? {
+        val session = live ?: return null
+        val item = configured?.first ?: outbound.removeFirstOrNull() ?: return null
         val message = JSONObject().put("id", id).put("session", session.token)
         when (item) {
             Outbound.Configure -> {
-                val current = checkNotNull(configuration)
+                val current = configured?.second ?: run {
+                    // A cancelled turn ahead of it left the Configure first; [next] takes it on its next call.
+                    outbound.addFirst(item)
+                    wake.trySend(Unit)
+                    return null
+                }
                 message.put("type", COMMAND_VOICE_CONFIGURATION)
                     .put("enabled", current.enabled)
                     .put(
@@ -223,6 +270,9 @@ internal class PanelAssistantVoice(
                     )
                     .put("active", JSONArray(current.active))
                     .put("pipelines", JSONObject(current.pipelines.filterValues { it.isNotBlank() }))
+                    // Whether these are Panel Assistant's central settings, and which central words are still installing.
+                    .put("central", current.central)
+                    .put("missing", JSONArray(current.missing))
                     .put(
                         "microphone",
                         JSONObject().put("presence", current.microphone.presence.wireValue)
@@ -236,6 +286,7 @@ internal class PanelAssistantVoice(
                 message.put("type", COMMAND_VOICE_RUN)
                     .put("wake_word_id", item.turn.wakeWordId ?: JSONObject.NULL)
                     .put("continued", item.turn.continued)
+                item.pipelineId?.let { message.put("pipeline_id", it) }
             }
             is Outbound.Played -> {
                 message.put("type", COMMAND_VOICE_PLAYED)
@@ -320,7 +371,7 @@ internal class PanelAssistantVoice(
             url = resolve(url),
             preannounceUrl = (event.opt("preannounce_url") as? String)?.takeIf { it.isNotBlank() }?.let(::resolve),
             listenAfter = event.opt("listen_after") == true,
-            stream = streamedId(event),
+            stream = streamedId(event)?.also(acceptVoiceStream),
             message = (event.opt("message") as? String)?.takeIf { it.isNotBlank() },
         )
     }
@@ -342,7 +393,9 @@ internal class PanelAssistantVoice(
     private fun turnEvent(event: JSONObject?): VoiceTurnEvent? = when (event?.optString("kind")) {
         "listen_end" -> VoiceTurnEvent.ListenEnd
         "play" -> (event.opt("url") as? String)?.takeIf { it.isNotBlank() }?.let { url ->
-            VoiceTurnEvent.Play(resolve(url), event.opt("continue_conversation") == true, streamedId(event))
+            VoiceTurnEvent.Play(
+                resolve(url), event.opt("continue_conversation") == true, streamedId(event)?.also(acceptVoiceStream),
+            )
         }
         "error" -> VoiceTurnEvent.Failed((event.opt("code") as? String).orEmpty().ifEmpty { "error" })
         // Only Panel Assistant releases that show the conversation send these; earlier ones never do.

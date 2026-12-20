@@ -23,10 +23,11 @@ internal fun voicePipelinesResponse(
 
 /** `GET /api/v1/voice/microphone`: `{presence, check, detail, muted, route, aec}`, detail null unless the capture
  *  gave one; route as [voiceRouteJson] renders it, and aec the open capture's echo canceller, null while closed. */
-internal fun voiceMicrophoneJson(status: io.panelassistant.android.audio.MicrophoneStatus): String =
+internal fun voiceMicrophoneJson(status: io.panelassistant.android.audio.MicrophoneStatus, wakeClips: String? = null): String =
     "{\"presence\":${Json.str(status.presence.wireValue)},\"check\":${Json.str(status.check.wireValue)}," +
         "\"detail\":${status.detail?.let(Json::str) ?: "null"},\"muted\":${status.muted}," +
-        "\"route\":${voiceRouteJson(status)},\"aec\":${status.route?.active?.aec?.wireValue?.let(Json::str) ?: "null"}}"
+        "\"route\":${voiceRouteJson(status)},\"aec\":${status.route?.active?.aec?.wireValue?.let(Json::str) ?: "null"}" +
+        (wakeClips?.let { ",\"wake_clips\":$it" } ?: "") + "}"
 
 /**
  * The capture route the panel opened, as a JSON object shared by `voice/microphone` and `voice/diagnostics`:
@@ -46,7 +47,11 @@ internal fun voiceRouteJson(status: io.panelassistant.android.audio.MicrophoneSt
             "\"rate_hz\":${it.sampleRateHz},\"channels\":${it.channels}," +
             "\"downmix\":${it.downmix?.wireValue?.let(Json::str) ?: "null"}," +
             "\"routed_device\":${it.routedDevice?.let(Json::str) ?: "null"},\"aec\":${Json.str(it.aec.wireValue)}," +
-            "\"warmup_reads\":${it.warmupReads}}"
+            "\"warmup_reads\":${it.warmupReads}" +
+            (it.effects?.let { e ->
+                ",\"effects\":{\"aec\":${e.aecAvailable},\"ns\":${e.nsAvailable},\"agc\":${e.agcAvailable}}"
+            } ?: "") +
+            "}"
     } ?: "null"
     return "{\"requested\":$requested,\"active\":$active,\"rebuilds\":${report.rebuilds}}"
 }

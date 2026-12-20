@@ -3,143 +3,119 @@ package io.panelassistant.android.dashboard
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class UnknownEntityReadRefreshTest {
-    private val target = EntityTelemetryTarget(5, "home", "/dash")
     private fun refresh(capacity: Int = 8) =
         UnknownEntityReadRefresh(recheckMs = HOUR, spacingMs = SPACING, debounceMs = DEBOUNCE, capacity = capacity)
 
     @Test fun aCardReadingAnEntityTheCatalogueLacksAsksForOneSyncAfterTheDebounce() {
         val policy = refresh()
-        assertEquals(DEBOUNCE, policy.admit(target, target, setOf("calendar.mealie_dinner"), 1_000))
-        assertNull("the same read every 2 s does not ask again", policy.admit(target, target, setOf("calendar.mealie_dinner"), 3_000))
+        assertEquals(DEBOUNCE, policy.admit(setOf("calendar.mealie_dinner"), 1_000))
+        assertNull("the same read every 2 s does not ask again", policy.admit(setOf("calendar.mealie_dinner"), 3_000))
     }
 
     @Test fun anIdStillMissingAfterItsSyncIsLookedForAgainOnlyAfterTheRecheckInterval() {
         val policy = refresh()
-        policy.admit(target, target, setOf("calendar.gone"), 0)
-        assertTrue(policy.start(target, target, DEBOUNCE))
-        assertNull(policy.admit(target, target, setOf("calendar.gone"), HOUR - 1))
-        assertEquals(DEBOUNCE, policy.admit(target, target, setOf("calendar.gone"), HOUR))
+        policy.admit(setOf("calendar.gone"), 0)
+        policy.started(DEBOUNCE, TARGET, launchesBefore = 0)
+        assertNull(policy.admit(setOf("calendar.gone"), HOUR - 1))
+        assertEquals(DEBOUNCE, policy.admit(setOf("calendar.gone"), HOUR))
     }
 
     @Test fun syncsStartedByUnknownReadsStayTheSpacingApart() {
         val policy = refresh()
-        policy.admit(target, target, setOf("calendar.one"), 0)
-        assertTrue(policy.start(target, target, DEBOUNCE))
-        assertEquals(SPACING - 1_000, policy.admit(target, target, setOf("calendar.two"), DEBOUNCE + 1_000))
-        assertTrue(policy.start(target, target, DEBOUNCE + SPACING))
-        assertEquals(DEBOUNCE, policy.admit(target, target, setOf("calendar.three"), DEBOUNCE + 2 * SPACING))
+        policy.admit(setOf("calendar.one"), 0)
+        policy.started(DEBOUNCE, TARGET, launchesBefore = 0)
+        assertEquals(SPACING - 1_000, policy.admit(setOf("calendar.two"), DEBOUNCE + 1_000))
+        assertEquals(DEBOUNCE, policy.admit(setOf("calendar.three"), DEBOUNCE + SPACING))
     }
 
     @Test fun onlyNewIdsInAMixedBatchCountAndTheMemoryIsBounded() {
         val policy = refresh(capacity = 2)
-        policy.admit(target, target, setOf("calendar.a", "calendar.b"), 0)
-        assertNull(policy.admit(target, target, setOf("calendar.a", "calendar.b"), 10))
-        policy.admit(target, target, setOf("calendar.c"), 20)
-        assertTrue(policy.start(target, target, DEBOUNCE))
-        assertEquals("the oldest id was evicted, so it may be looked for again", DEBOUNCE, policy.admit(target, target, setOf("calendar.a"), DEBOUNCE + SPACING))
+        policy.admit(setOf("calendar.a", "calendar.b"), 0)
+        assertNull(policy.admit(setOf("calendar.a", "calendar.b"), 10))
+        policy.admit(setOf("calendar.c"), 20)
+        assertEquals("the oldest id was evicted, so it may be looked for again", DEBOUNCE, policy.admit(setOf("calendar.a"), 30))
     }
 
-    @Test fun aSingleReadSuppliesRuntimeEvidenceOnlyForConfirmedIdsOnItsOwnDashboard() {
+    @Test fun aWaitCancelledByATargetChangeLeavesItsIdsToBeLookedForAgain() {
         val policy = refresh()
-        val id = "calendar.mealie_dinner"
-        policy.admit(target, target, setOf(id, "calendar.absent"), 0)
-        assertTrue(policy.start(target, target, DEBOUNCE))
-        val catalog = setOf(id, "calendar.unread")
-        assertTrue(policy.confirmed(target.copy(path = "/other"), catalog, DEBOUNCE).isEmpty())
-        assertEquals(mapOf(id to 1L), policy.confirmed(target, catalog, DEBOUNCE))
-        assertTrue(policy.confirmed(target, catalog + "calendar.absent", HOUR).isEmpty())
+        policy.admit(setOf("calendar.one"), 0)
+        policy.forget()
+        assertEquals(DEBOUNCE, policy.admit(setOf("calendar.one"), 1_000))
     }
 
-    @Test fun newIdsJoinTheFirstTimerWithoutMovingItsDeadline() {
+    @Test fun theIdsASyncWasStartedForAreReplayedOnceWhenASyncLaunchedAfterThemSucceeds() {
         val policy = refresh()
-        assertEquals(DEBOUNCE, policy.admit(target, target, setOf("calendar.first"), 0))
-        assertNull(policy.admit(target, target, setOf("calendar.second"), DEBOUNCE - 1))
-        assertTrue(policy.start(target, target, DEBOUNCE))
-        assertEquals(setOf("calendar.first", "calendar.second"),
-            policy.confirmed(target, setOf("calendar.first", "calendar.second"), DEBOUNCE).keys)
+        policy.admit(setOf("calendar.computed"), 0)
+        policy.started(DEBOUNCE, TARGET, launchesBefore = 4)
+        assertEquals("a sync already running when the reads arrived is not theirs", emptySet<String>(), policy.replayAfter(4, TARGET) { it == TARGET })
+        assertEquals(setOf("calendar.computed"), policy.replayAfter(5, TARGET) { it == TARGET })
+        assertEquals("each id is replayed once", emptySet<String>(), policy.replayAfter(6, TARGET) { it == TARGET })
     }
 
-    @Test fun aLateFlushOrResumedTimerCannotUseAReplacementTargetOrClosedManager() {
-        val next = target.copy(generation = 6)
-        val ids = setOf("calendar.first")
-        for (current in listOf(next, null)) {
-            val policy = refresh()
-            assertNull(policy.admit(target, current, ids, 0))
-            assertEquals(DEBOUNCE, policy.admit(target, target, ids, 1))
-            assertFalse(policy.start(target, current, DEBOUNCE + 1))
-            assertEquals(DEBOUNCE, policy.admit(next, next, ids, DEBOUNCE + 2))
-            assertFalse(policy.start(target, next, DEBOUNCE + 3))
-            assertTrue(policy.start(next, next, 2 * DEBOUNCE + 2))
-        }
-    }
-
-    @Test fun anOlderScanCannotDiscardAReadWhileItsRerunIsQueued() {
+    @Test fun readsArmedForAnEarlierTargetAreNeverReplayed() {
         val policy = refresh()
-        val ids = setOf("calendar.first")
-        policy.admit(target, target, ids, 10)
-        assertTrue(policy.start(target, target, DEBOUNCE + 10))
-        assertTrue(policy.confirmed(target, emptySet(), 1).isEmpty())
-        assertEquals(ids, policy.confirmed(target, ids, DEBOUNCE + 11).keys)
+        policy.admit(setOf("calendar.old_target"), 0)
+        policy.started(DEBOUNCE, TARGET, launchesBefore = 0)
+        val next = TARGET.copy(generation = TARGET.generation + 1)
+        assertEquals(emptySet<String>(), policy.replayAfter(1, next) { it == next })
+        assertEquals(emptySet<String>(), policy.replayAfter(2, TARGET) { it == TARGET })
     }
 
-    @Test fun firstVerifiedUuidKeepsTheReadThatStartedDiscovery() {
+    @Test fun aScopeSwitchWithinOneGenerationDropsTheOldDashboardsReads() {
         val policy = refresh()
-        val ids = setOf("calendar.mealie")
-        val stable = target.copy(instance = "verified")
-        policy.admit(target, target, ids, 0)
-        assertTrue(policy.start(target, target, DEBOUNCE))
-        assertTrue(policy.confirmed(stable, ids, DEBOUNCE).isEmpty())
-        policy.adopt(target, stable.instance)
-        assertTrue(policy.confirmed(stable.copy(generation = 6), ids, DEBOUNCE).isEmpty())
-        assertTrue(policy.confirmed(stable.copy(instance = "another"), ids, DEBOUNCE).isEmpty())
-        assertEquals(mapOf("calendar.mealie" to 1L), policy.confirmed(stable, ids, DEBOUNCE))
+        val switched = TARGET.copy(path = "/other-dashboard")
+        policy.admit(setOf("calendar.old_scope"), 0)
+        policy.started(DEBOUNCE, TARGET, launchesBefore = 0)
+        assertEquals("the old scope's own sync finishing after the switch replays nothing",
+            emptySet<String>(), policy.replayAfter(1, TARGET) { it == switched })
+        assertEquals(emptySet<String>(), policy.replayAfter(2, TARGET) { it == TARGET })
     }
 
-    @Test fun verificationDuringDebounceKeepsTheTimerAndBothKindsOfRead() {
+    @Test fun aSyncOfAnotherTargetNeitherReplaysNorDropsTheCurrentTargetsReads() {
         val policy = refresh()
-        val stable = target.copy(instance = "verified")
-        assertEquals(DEBOUNCE, policy.admit(target, target, setOf("calendar.first"), 0))
-        policy.adopt(target, stable.instance)
-        assertNull(policy.admit(stable, stable, setOf("calendar.second"), 1))
-        assertNull(policy.admit(target, stable, setOf("calendar.delayed"), 2))
-        assertFalse(policy.start(target, stable.copy(path = "/other"), DEBOUNCE))
-        assertTrue(policy.start(target, stable, DEBOUNCE))
-        val ids = setOf("calendar.first", "calendar.second", "calendar.delayed")
-        assertEquals(ids, policy.confirmed(stable, ids, DEBOUNCE).keys)
+        val stale = TARGET.copy(generation = TARGET.generation - 1)
+        policy.admit(setOf("calendar.current"), 0)
+        policy.started(DEBOUNCE, TARGET, launchesBefore = 0)
+        assertEquals(emptySet<String>(), policy.replayAfter(1, stale) { it == TARGET })
+        assertEquals(setOf("calendar.current"), policy.replayAfter(2, TARGET) { it == TARGET })
     }
 
-    @Test fun discoveryUsesOneElapsedClockForSpacingRechecksAndScanOrder() {
-        var elapsed = 100L
-        val policy = UnknownEntityReadRefresh(HOUR, SPACING, DEBOUNCE, 8) { elapsed }
-        val first = setOf("calendar.first")
-        val second = setOf("calendar.second")
-        policy.admit(target, target, first)
-        elapsed += DEBOUNCE
-        assertTrue(policy.start(target, target))
-        val beforeSecond = policy.elapsedMs()
-        elapsed += 1_000
-        assertEquals(SPACING - 1_000, policy.admit(target, target, second))
-        policy.confirmed(target, emptySet(), beforeSecond)
-        elapsed += SPACING - 1_000
-        assertTrue(policy.start(target, target))
-        assertEquals(second, policy.confirmed(target, second, policy.elapsedMs()).keys)
-        elapsed = 100 + HOUR
-        assertEquals(DEBOUNCE, policy.admit(target, target, first))
+    @Test fun forgettingDropsWaitingAndArmedReads() {
+        val policy = refresh()
+        policy.admit(setOf("calendar.armed"), 0)
+        policy.started(DEBOUNCE, TARGET, launchesBefore = 0)
+        policy.admit(setOf("calendar.waiting"), DEBOUNCE + 1)
+        policy.forget()
+        policy.started(DEBOUNCE + SPACING, TARGET, launchesBefore = 1)
+        assertEquals(emptySet<String>(), policy.replayAfter(2, TARGET) { it == TARGET })
+    }
+
+    @Test fun aSyncThatAdoptedTheSameHomeAssistantsUuidKeepsItsReadsUnderTheNewKey() {
+        val policy = refresh()
+        val adopted = TARGET.copy(instance = "stable-key")
+        val other = TARGET.copy(path = "/other-dashboard")
+        policy.admit(setOf("calendar.computed"), 0)
+        policy.started(DEBOUNCE, TARGET, launchesBefore = 0)
+        policy.admit(setOf("calendar.elsewhere"), DEBOUNCE + SPACING)
+        policy.started(DEBOUNCE + SPACING, other, launchesBefore = 0)
+        policy.rekey(TARGET, adopted)
+        assertEquals(setOf("calendar.computed"), policy.replayAfter(1, adopted) { it == adopted || it == other })
+        assertEquals("another target's reads were not re-keyed", setOf("calendar.elsewhere"),
+            policy.replayAfter(1, other) { it == other })
     }
 
     @Test fun aVerifiedMetricBeforeDrainKeepsTheOneShotRendererMiss() = runTest {
         val policy = refresh()
-        val stable = target.copy(instance = "verified")
-        val buffer = EntityTelemetryAccumulator(8, policy::canonical)
+        val stable = TARGET.copy(instance = "verified")
+        val buffer = EntityTelemetryAccumulator(8)
         val missing = EntityLearningProtocol.parseAccessBatch("""{"missing":["calendar.mealie"]}""")
         val metrics = EntityLearningProtocol.parseMetricEnvelope("""{"sensor.room":[3,120]}""").metrics
-        val votes = mutableMapOf<String, Long>()
+        val votes = mutableSetOf<String>()
         val pipeline = EntityTelemetryPipeline(
             scope = this,
             accumulator = buffer,
@@ -149,28 +125,29 @@ class UnknownEntityReadRefreshTest {
                 val batch = checkNotNull(buffer.drain())
                 assertEquals(stable, batch.target)
                 assertEquals(metrics, batch.metrics)
-                assertEquals(DEBOUNCE, policy.admit(batch.target, stable, batch.missing, 0))
-                assertTrue(policy.start(batch.target, stable, DEBOUNCE))
-                votes.putAll(policy.confirmed(stable, setOf("calendar.mealie"), DEBOUNCE))
+                assertEquals(DEBOUNCE, policy.admit(batch.missing, 0))
+                policy.started(DEBOUNCE, stable, launchesBefore = 0)
+                votes += policy.replayAfter(1, stable) { it == stable }
             },
         )
         fun send(block: (EntityTelemetryAccumulator) -> EntityTelemetryAdmission) =
             pipeline.admit({ assertEquals(0L, block(it).dropped) }, { error("closed") })
-        send { it.admit(target, missing.first, missing.second, emptyMap()) }
-        policy.adopt(target, stable.instance)
+        send { it.admit(TARGET, missing.first, missing.second, emptyMap()) }
+        buffer.rekey(TARGET, stable)
         send { it.admit(stable, emptyMap(), emptySet(), metrics) }
         // A producer that captured the URL before verification can arrive last.
-        send { it.admit(target, mapOf("light.lamp" to 1L), emptySet(), emptyMap()) }
+        send { it.admit(TARGET, mapOf("light.lamp" to 1L), emptySet(), emptyMap()) }
         testScheduler.advanceUntilIdle()
-        assertEquals(mapOf("calendar.mealie" to 1L), votes)
+        assertEquals(setOf("calendar.mealie"), votes)
         for (other in listOf(stable.copy(path = "/other"), stable.copy(generation = 6), stable.copy(instance = "other"))) {
-            buffer.admit(target, missing.first, missing.second, emptyMap())
+            buffer.admit(TARGET, missing.first, missing.second, emptyMap())
             assertEquals(1L, buffer.admit(other, emptyMap(), emptySet(), metrics).dropped)
             assertTrue(checkNotNull(buffer.drain()).missing.isEmpty())
         }
     }
 
     private companion object {
+        val TARGET = EntityTelemetryTarget(generation = 7L, instance = "instance-a", path = "/dashboard-a")
         const val HOUR = 3_600_000L
         const val SPACING = 300_000L
         const val DEBOUNCE = 20_000L

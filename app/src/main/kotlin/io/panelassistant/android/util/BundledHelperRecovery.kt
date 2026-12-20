@@ -77,14 +77,12 @@ internal fun bundledHelperRecoveryCommand(
         parent_meta=${d}(stat -c '%u:%a' "${d}data_local" 2>/dev/null || toybox stat -c '%u:%a' "${d}data_local" 2>/dev/null) || exit 1
         case "${d}parent_meta" in 0:700|0:710|0:711|0:750|0:751|0:755) ;; *) exit 1 ;; esac
         umask 077
-        # Existing lock custody belongs to native reconciliation, never this upload script.
-        mkdir "${d}lock" 2>/dev/null || exit 75
-        echo ${d}${d} > "${d}lock/pid" || { rmdir "${d}lock"; exit 75; }
+        # A recorded holder's custody, dead or alive, belongs to native reconciliation, never this upload script.
+        ${helperTransactionLockAcquireShell(reclaimDeadHolder = false)}
         upload_owned=0
         release_upload() {
           if [ "${d}upload_owned" = 1 ]; then rm -f "${d}upload" || return 1; fi
-          [ "${d}(cat "${d}lock/pid" 2>/dev/null)" = "${d}${d}" ] || return 1
-          rm -f "${d}lock/pid" && rmdir "${d}lock"
+          release_helper_lock
         }
         trap release_upload 0
         trap 'release_upload; trap - 0; exit 74' 1 2 3 15

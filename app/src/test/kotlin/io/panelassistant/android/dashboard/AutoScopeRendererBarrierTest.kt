@@ -2,12 +2,16 @@ package io.panelassistant.android.dashboard
 
 import io.panelassistant.android.Config
 import io.panelassistant.android.DashboardEntityDefaultResolverMigration
+import io.panelassistant.android.EntityHoldRig
+import io.panelassistant.android.ServedEntityFilterStatus
 import io.panelassistant.android.clearDashboardEntityDefaultResolverRebootstrapPending
 import io.panelassistant.android.commitDashboardEntitySubscription
+import io.panelassistant.android.commitServedEntityFilter
 import io.panelassistant.android.dashboardEntityFilterEnabled
 import io.panelassistant.android.dashboardEntityTargetKey
 import io.panelassistant.android.fakePreferences
 import io.panelassistant.android.migrateDashboardEntityDefaultResolver
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -114,6 +118,52 @@ class AutoScopeRendererBarrierTest {
                 autoScopeUnverified = AutoScopeVerification.unverified(auto),
             ),
         )
+    }
+
+    @Test fun confirmedAutoFilterSurvivesRendererRecreationBeforeLocalVerification() = runBlocking {
+        val origin = "http://ha.local:8123"
+        val instance = "office-instance"
+        val path = "/office-panel"
+        val ids = listOf("light.office", "sensor.office")
+        val prefs = fakePreferences(initial = mapOf(
+            "ha_url" to origin,
+            "home_dashboard" to auto,
+            "dashboard_entity_instance" to instance,
+            "dashboard_entity_instance_origin" to origin,
+            "dashboard_entity_dashboard_path" to path,
+            "dashboard_entity_learning" to true,
+        ))
+        val config = Config(prefs.instance)
+        assertTrue(config.commitDashboardEntitySubscription(true, ids, applied = true))
+        EntityHoldRig(config).use { local ->
+            assertTrue(local.gate.holdsRenderer(config))
+        }
+
+        AutoScopeVerification.markVerified(auto)
+        assertEquals(
+            ServedEntityFilterStatus.APPLIED,
+            config.commitServedEntityFilter(instance, ids, EntityFilterProtocol.hash(ids)).status,
+        )
+        val persisted = prefs.values.toMap()
+        AutoScopeVerification.invalidate()
+
+        val reopened = Config(fakePreferences(persisted).instance)
+        assertTrue(AutoScopeVerification.unverified(auto))
+        EntityHoldRig(reopened).use { recreated ->
+            assertFalse(recreated.gate.holdsRenderer(reopened))
+            assertEquals(ids, recreated.gate.prepareEntityFilter(reopened).ids)
+        }
+
+        for ((key, change) in mapOf(
+            "ha_url" to "http://other-ha.local:8123",
+            "dashboard_entity_instance" to "other-instance",
+        )) {
+            val foreign = Config(fakePreferences(persisted + (key to change)).instance)
+            EntityHoldRig(foreign).use { recreated ->
+                assertTrue(key, recreated.gate.holdsRenderer(foreign))
+                assertTrue(key, recreated.gate.prepareEntityFilter(foreign).ids.isEmpty())
+            }
+        }
     }
 
     private fun learnedAutoPanel(): Config {

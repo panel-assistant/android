@@ -394,7 +394,6 @@ class GuardDbBootstrapExportRoutesTest {
             "c".repeat(64),
             41L,
             8888,
-            true,
         )
 
         fun prepared() = GuardDbPreparedArm(

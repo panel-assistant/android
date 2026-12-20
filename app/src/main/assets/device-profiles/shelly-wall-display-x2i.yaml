@@ -1,6 +1,6 @@
 schema: 2
 id: shelly-wall-display-x2i
-version: 2.8.1
+version: 2.8.3
 display_name: Shelly Wall Display X2i
 soc_class: rk3326
 logging:
@@ -26,24 +26,21 @@ metadata:
     - Jenna 2.7.4-b7b6bc07, build vJenna.9a5979d, Android 11
     - Jenna 2.8.2-7bb488885, build vJenna.9a5979d, Android 11
     - Jenna 2.8.3-48174502c, build vJenna.9a5979d, Android 11
-    - Jenna 2.8.5-b566114e7, build vJenna.9a5979d, Android 11
   limitations:
     - Recents is declared absent because the firmware ignores the Recents key from both a foreground app and Settings; only Back and Home are offered.
-    - The two on-board relays at /sys/class/strelay (relay1 and relay2) are offered only when the app can read and write their nodes. The tested unit has permissive SELinux; an enforcing build may refuse access despite writable node modes.
+    - On-board relays at /sys/class/strelay are offered only when the app can read and write their nodes. The tested unit has permissive SELinux; an enforcing build may refuse access despite writable node modes.
     - Relay terminals are inert while the panel is powered over USB instead of mains.
     - Evidence comes from one unit, exercised on factory firmware 2.5.4, again after updating it to 2.7.4, and for selected operations on 2.8.2, 2.8.3 and 2.8.5. The measured 2.7.4 update installed a Shelly device-owner policy and left the launcher, sensors and adb posture unchanged; the vendor launcher was a protected package that could not be disabled on tested firmware.
-    - Shelly documents Uninstall all updates under Settings → Reset device for modern models, including X2i, since firmware 2.8.0. It returns only to the one vendor-app version shipped with that unit; arbitrary downgrades and full Android restoration are not established. On the tested unit it was exercised once, returning 2.8.0-beta2 to the factory 2.5.4 build.
-    - Returning to a shipped vendor-app version older than 2.6.2 always resets factory defaults. Settings may also be reset on other units; save a configuration backup before recovery.
-    - Screen-off asks Shelly's launcher to switch the backlight off over its local RPC on port 8021, with no root; Android stays awake, and the first touch wakes it without reaching the dashboard (needs draw-over-apps). When the launcher does not answer, screen-off falls back to Android's screen timeout, device-admin lockNow(), or AccessibilityService GLOBAL_ACTION_LOCK_SCREEN; without any of those, it dims.
-    - Native screen-off (device-admin or accessibility-lock) is also selectable as a profile driver with no port 8021 or WRITE_SECURE_SETTINGS, pending on-panel proximity-wake confirmation under a partial wake lock before becoming the default.
-    - Launching Shelly's launcher resets screen_off_timeout to never, stay_on_while_plugged_in to 7, and (unless its persistent debugging setting is enabled) adb_enabled and development_settings_enabled to 0; future vendor OTAs also re-assert Shelly as Device Owner.
+    - Shelly WallDisplayV2 firmware 2.8.6 and later (X2i, X1i, U1, D1, XL) removed the Uninstall all updates menu and unconditionally pin Stargate as Device Owner persistent HOME whenever MainActivity starts; ha-paneld skips auto-launching Stargate MainActivity on firmware 2.8.6+. Gen 1 (WallDisplay) compiles a no-op DeviceAdminBridge stub and omits ShellyDeviceAdminReceiver and PreferredActivityReceiver.
+    - Screen-off asks Shelly's launcher to switch the backlight off over its local RPC on port 8021, with no root; Android stays awake, and the first touch on the dark screen wakes it without reaching the dashboard, which needs the draw-over-apps grant. When the launcher does not answer, Android's own screen timeout turns the display off, which needs Panel Assistant to grant WRITE_SECURE_SETTINGS because the firmware keeps the screen on while plugged in; without either, screen-off dims.
     - Firmware 2.8.5 exposes WebView provider switching through android.settings.WEBVIEW_SETTINGS and supports modern Chromium WebView releases above 127.
     - While Shelly's launcher runs, the app switches its automatic brightness off through the same local RPC, so the brightness Home Assistant sets is the one shown; it does so again whenever it finds the launcher running.
     - The recommended density of 216 renders the dashboard as the factory density of 240 does at a 90 % renderer zoom, the setting chosen on this unit because text was too large at 240.
     - Home Assistant's Shelly integration reaches Shelly's own launcher on port 8021, which listens only after its main screen has been created once. While Panel Assistant is Home, the app creates it once after each boot beneath a full-screen cover and returns to the dashboard; this needs the draw-over-apps grant, and without it the Shelly integration stays unavailable until Shelly's launcher is opened.
     - The panel declares camera features that no camera backs; ha-paneld offers the camera only when Android enumerates one, so no suppression is declared here.
 requires:
-  min_core_version: 1.0.0
+  # provisioning.software.renderers requires the 1.1.0-rc1+ parser.
+  min_core_version: 1.1.0-rc1
   drivers:
     - relay.sysfs
     - screen.vendor-rpc
@@ -112,6 +109,7 @@ hardware:
   # The backlight sysfs node refuses an unprivileged write; Stargate, a system app, writes it
   # for the app through Ui.Screen.Set on the vendor_service port. Falls back to the screen timeout.
   screen_off: vendor-rpc
+  min_brightness: 3
   # From full screen-off, Android wakes on any touch (WAKE_REASON_WAKE_MOTION); a wave wakes it
   # through ha-paneld once proximity is calibrated. The panel has no button.
   local_wake:
@@ -160,7 +158,12 @@ display:
       evidence: specification
       evidence_note: Shelly Wall Display X2i specification, 6.95-inch 720x1440, about 232 ppi. The firmware's reported 268.9x302.3 dpi is not the glass.
 provisioning:
-  software: {}
+  software:
+    # Most preferred first. The firmware's own WebView cannot be replaced, and it is the better of
+    # the two on this panel today.
+    renderers:
+      - webview
+      - gecko
   display:
     density: 216
     font_scale: 1.0

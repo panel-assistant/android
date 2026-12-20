@@ -1,6 +1,6 @@
 schema: 2
 id: nspanel-pro-gen2
-version: 1.0.4
+version: 1.0.6
 display_name: Sonoff NSPanel Pro Gen2
 soc_class: RK3326-S
 soc:
@@ -20,8 +20,7 @@ metadata:
     - Sonoff's panel app keeps its own relay settings, such as power-on state (/sys/class/st_relay/mode), interlock and pulse. While it runs it may also switch the relays; ha-paneld preserves /sys/class/st_relay/mode and does not apply those settings.
     - Settings beyond the relays use conservative defaults until an owner reports how the panel behaves.
 requires:
-  # hardware.relay_count arrives in 1.0.5. An older core refuses the profile as an unknown field,
-  # so it never offers these relays without the count. (Debug builds report 1.0.0.)
+  # hardware.relay_count arrives in 1.0.5.
   min_core_version: 1.0.0
   drivers:
     - access.android-su
@@ -60,6 +59,7 @@ hardware:
   # pinned to two.
   relay_base: /sys/class/st_relay
   relay_count: 2
+  relay_polarity: normal
   led:
     mechanism: none
     transfer: identity

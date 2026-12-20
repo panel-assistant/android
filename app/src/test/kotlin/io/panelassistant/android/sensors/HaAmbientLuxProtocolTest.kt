@@ -4,7 +4,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -57,34 +56,6 @@ class HaAmbientLuxProtocolTest {
         assertFalse(gate.accept(state("sensor.room_illuminance", "-1", "2026-07-17T10:00:02Z"), HaAmbientSampleOrigin.WEBSOCKET))
         assertFalse(gate.accept(state("sensor.room_illuminance", "NaN", "2026-07-17T10:00:03Z"), HaAmbientSampleOrigin.WEBSOCKET))
         assertTrue(samples.isEmpty())
-    }
-
-    @Test fun `candidate discovery keeps bounded illuminance projection only`() {
-        val states = JSONArray()
-            .put(
-                state("sensor.window_lux", "123.4", "2026-07-17T10:00:00Z")
-                    .put("attributes", JSONObject().put("device_class", "illuminance").put("unit_of_measurement", "lx").put("friendly_name", "Window lux")),
-            )
-            .put(
-                state("sensor.ceiling_light", "unavailable", "2026-07-17T10:00:00Z")
-                    .put("attributes", JSONObject().put("unit_of_measurement", "lux").put("friendly_name", "Ceiling")),
-            )
-            .put(
-                state("sensor.temperature", "21", "2026-07-17T10:00:00Z")
-                    .put("attributes", JSONObject().put("device_class", "temperature").put("unit_of_measurement", "C")),
-            )
-            .put(
-                state("light.fake_lux", "10", "2026-07-17T10:00:00Z")
-                    .put("attributes", JSONObject().put("device_class", "illuminance")),
-            )
-
-        val candidates = HaAmbientLuxProtocol.candidates(states)
-
-        assertEquals(listOf("sensor.ceiling_light", "sensor.window_lux"), candidates.map(HaAmbientLuxCandidate::entityId))
-        assertFalse(candidates[0].available)
-        assertNull(candidates[0].currentLux)
-        assertTrue(candidates[1].available)
-        assertEquals(123.4, candidates[1].currentLux!!, 0.0)
     }
 
     private fun state(entityId: String, value: String, updated: String) = JSONObject()

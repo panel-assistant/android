@@ -1,5 +1,6 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.BuildConfig
 import io.panelassistant.android.GuidedSetupPresence
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
@@ -25,8 +26,10 @@ internal fun Route.setupRoutes(state: () -> SetupState) = ops {
         }
         call.respondText("{\"ok\":true}", ContentType.Application.Json)
     }
-    post("/setup/entity-filter") {
-        state().answerEntityFilter()
+    if (!BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) post("/setup/entity-filter") {
+        if (!state().answerEntityFilter()) {
+            return@post call.respondText("entity filter is managed by Panel Assistant\n", status = HttpStatusCode.Conflict)
+        }
         call.respondText("{\"ok\":true}", ContentType.Application.Json)
     }
     get("/setup") {
@@ -39,9 +42,16 @@ internal fun Route.setupRoutes(state: () -> SetupState) = ops {
         // One input on every door: the socket and the session carry it as `args.presence`, HTTP as the header.
         val presence = call.args?.optString("presence")?.takeIf(String::isNotEmpty) ?: call.request.headers[SETUP_PRESENCE_HEADER]
         if (presence == SETUP_PRESENCE_ACTIVE) {
+            // A read-only grant observes setup while REST is off; presence affects recovery scheduling.
+            if (call.origin.readOnly) return@get call.refuseRestOptOut()
             GuidedSetupPresence.noteHeartbeat(android.os.SystemClock.elapsedRealtime())
         }
         call.response.headers.append(HttpHeaders.CacheControl, "no-store")
-        call.respondText(state().setupJourneyJson(), ContentType.Application.Json)
+        val body = if (call.http?.attributes?.contains(ReaddSetupRead) == true) {
+            "{\"complete\":${state().setupComplete()}}"
+        } else {
+            state().setupJourneyJson()
+        }
+        call.respondText(body, ContentType.Application.Json)
     }
 }

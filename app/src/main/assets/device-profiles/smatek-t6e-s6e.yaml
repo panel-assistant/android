@@ -1,0 +1,181 @@
+schema: 2
+id: smatek-t6e-s6e
+version: 1.0.0
+display_name: Smatek T6E / S6E
+soc_class: PX30 / rk3326
+soc:
+  model: Rockchip RK3326
+  introduced_year: 2018
+  cpu_cores:
+    - architecture: Arm Cortex-A35
+      count: 4
+metadata:
+  author: ha-paneld maintainers
+  source: https://panel-assistant.io/go/docs?page=hardware/readme
+  links:
+    - label: SoC details
+      url: https://www.rock-chips.com/a/en/News/Press_Releases/2018/0413/898.html
+  license: Apache-2.0
+  maturity: experimental
+  tested_firmware:
+    - smatek-t6e-sy-px30-v1.0-emmc-dump
+  limitations:
+    - >-
+      Written from Smatek T6E/S6E (SY-PX30-T6E-V1.0, Android 8.1 PX30) firmware analysis; live-hardware
+      confirmation is still owed.
+    - >-
+      Optional on-board relays (/sys/class/gpio/gpio114/value for relay 1, /sys/class/gpio/gpio115/value
+      for relay 2; active-high 0/1; root/su unless exported 0666) are present only on relay-equipped
+      power bases and are not wired to the relay controller until confirmed on live hardware.
+    - >-
+      Optional keypad LEDs (/sys/class/leds_ctrl/leds, px30-mbi MBI5041, channels 2-13, level 0-100) and
+      keypad buttons (KEYCODE_F2-KEYCODE_F7) are not wired to the LED controller; LED control stays none
+      until verified on live hardware.
+    - >-
+      Optional CHT8305 room temperature and humidity (/sys/devices/platform/twi.1/i2c-1/1-0040/
+      {temp1_input,humidity1_input}, milli-units divided by 1000.0) are read via the root helper when the
+      sensor sub-board is fitted and stay absent on units without the sensor header.
+    - >-
+      Zigbee radio on /dev/ttyS5 (Tuya TYZS13 EFR32MG13P732F512GM48, hardware RTS/CTS, stock EmberZNet
+      6.5.0.0 EZSP v7) requires quiescing /oem/ember-host/bin/* and disabling ty_launcher before claiming
+      /dev/ttyS5; stock Gecko Bootloader 1.8.0 may require an initial SWD flash, so never flash unverified
+      .gbl images over /dev/ttyS5.
+    - >-
+      Vendor launcher ty_launcher (system/app/ty_launcher/ty_launcher.apk) is omitted from
+      provisioning.packages until its exact dotted Android package ID is extracted from firmware manifest
+      evidence; TameController acts only on listed package IDs.
+    - >-
+      Android 8.1 (API 27, arm64-v8a + armeabi-v7a) whitelists com.android.webview only (capped at
+      Chromium 138) and ships ISRG Root X1 (6187b673.0) without ISRG Root X2 (8794b4e3.0). Upgrade
+      com.android.webview up to Chromium 138 or use the Built-in Renderer; serve an X1-chained HTTPS cert.
+    - >-
+      RTL8723DS Bluetooth HCI is known to hang on stock/mainline stacks; do not rely on Bluetooth Proxy.
+      Visually identical RK3308 Linux TPP01-Z / P6EL panels do not run Android and cannot run Panel Assistant.
+requires:
+  # provisioning.software.webview ABI/provider/max_major and px30_evb_variant matching require 1.1.0-rc1+.
+  min_core_version: 1.1.0-rc1
+  drivers:
+    - access.android-su
+    - screen.su-blpower
+    - sensor.android
+    - sensor.cht8305-daemon
+    - update.webview
+match:
+  # Both Smatek T6E/S6E and Sonoff NSPanel Pro report generic px30_evb. Disambiguate via the core
+  # px30_evb_variant classifier (which excludes Sonoff com.eWeLink*/com.coolkit* and NSPanel*/s6_android_*
+  # builds) at priority 918: above nspanel-pro's bare px30_evb fallback (915) and below nspanel-pro's
+  # explicit product_version rule (920).
+  priority: 500
+  fallback: false
+  any:
+    - priority: 918
+      all:
+        - field: device
+          op: equals
+          values:
+            - px30_evb
+        - field: px30_evb_variant
+          op: equals
+          values:
+            - smatek-t6e
+    - priority: 918
+      all:
+        - field: model
+          op: equals
+          values:
+            - px30_evb
+        - field: px30_evb_variant
+          op: equals
+          values:
+            - smatek-t6e
+platform:
+  # Stock SY-PX30-T6E-V1.0 ships userdebug with /system/xbin/su (daemonsu) and permissive SELinux.
+  su_form: android
+  app_can_su: true
+  has_recents: true
+hardware:
+  led:
+    # Optional keypad LEDs use /sys/class/leds_ctrl/leds (px30-mbi MBI5041, channels 2-13, level 0-100);
+    # kept disabled until a dedicated driver is verified on live hardware.
+    mechanism: none
+    transfer: identity
+  screen_off: su-blpower
+  has_button_backlight: false
+  # Optional on-board relays: /sys/class/gpio/gpio114/value (relay 1) and /sys/class/gpio/gpio115/value
+  # (relay 2), active-high 0/1, root (su) unless exported 0666. Present only on relay-equipped bases.
+  # Zigbee radio: /dev/ttyS5 (serial5 0xff178000, Tuya TYZS13 EFR32MG13P732F512GM48, hardware RTS/CTS).
+  # Quiesce /oem/ember-host/bin/* and disable ty_launcher before claiming /dev/ttyS5.
+  # Optional RS-485: /dev/ttyS4 (serial4 0xff170000) + /sys/class/gpio/gpio113/value (TX/RX direction).
+sensors:
+  # Sensortek STK3x3x (ls_stk3x3x / ps_stk3x3x on i2c2 0x47, 30 ms poll) via Android SensorManager;
+  # Elan-equipped revisions expose /sys/devices/platform/elan_alsps/{als_enable,ges_enable}.
+  proximity_technology: Infrared (STK3x3x)
+  light_technology: Ambient light
+  # Optional CHT8305 on software I2C twi.1 (/sys/devices/platform/twi.1/i2c-1/1-0040/{temp1_input,
+  # humidity1_input}, milli-units divided by 1000.0). Read via the root helper when fitted; absent on
+  # units without the sensor header.
+  cht8305: true
+  room_temp_offset_c: 0.0
+identity:
+  manufacturer: Smatek
+  model: T6E / S6E
+  model_label_strategy: display-name
+input:
+  evdev_buttons: []
+cpu:
+  governors:
+    Performance: performance
+    Efficiency: powersave
+    Auto: interactive
+display:
+  geometry:
+    - variant: T6E / S6E
+      width_px: 480
+      height_px: 480
+      active_diagonal_in: 4.0
+      factory_base_dpi: 160
+      evidence: specification
+      evidence_note: Smatek T6E / S6E 4.0-inch 480x480 MIPI-DSI specification (ro.sf.lcd_density=160).
+provisioning:
+  software:
+    webview:
+      artifact: lineageos-138-arm
+      # Android 8.1 (API 27), dual ABI arm64-v8a + armeabi-v7a; config_webview_packages.xml whitelists
+      # com.android.webview only (no signature pin), capped at Chromium 138; Built-in Renderer is the
+      # escape hatch beyond Chromium 138 or for ISRG Root X2-only HTTPS endpoints.
+      abis:
+        - arm64-v8a
+        - armeabi-v7a
+      providers:
+        - com.android.webview
+      max_major: 138
+  display: {}
+  # Also disable ty_launcher (system/app/ty_launcher/ty_launcher.apk, Tuya cloud launcher + Zigbee owner)
+  # and StressTest (exact package names to be confirmed on live hardware), and quiesce /oem/ember-host/bin/*
+  # before claiming /dev/ttyS5.
+  packages:
+    - package: com.smatek.test
+      desired_state: disabled
+      importance: recommended
+      tags:
+        - vendor
+        - test
+        - clutter
+      note: Smatek factory hardware test app (T6E_test). Diagnostic only; not needed in normal operation.
+    - package: com.rockchip.devicetest
+      desired_state: disabled
+      importance: recommended
+      tags:
+        - chipset
+        - test
+        - clutter
+      note: Rockchip (PX30 SoC) factory device-test suite. Diagnostic only; not needed in normal operation.
+    - package: com.DeviceTest
+      desired_state: disabled
+      importance: recommended
+      tags:
+        - vendor
+        - test
+        - clutter
+      note: Factory device-test app left in the firmware image. Diagnostic only; not needed in normal operation.
+  recipes: []

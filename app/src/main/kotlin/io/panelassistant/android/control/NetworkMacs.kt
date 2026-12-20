@@ -1,10 +1,6 @@
 package io.panelassistant.android.control
 
 import java.io.File
-import java.io.IOException
-import java.nio.file.AccessDeniedException
-import java.nio.file.DirectoryIteratorException
-import java.nio.file.Files
 
 /**
  * The panel's own network hardware addresses, for Panel Assistant to put on its Home Assistant device
@@ -14,31 +10,16 @@ import java.nio.file.Files
  * Read from sysfs on every status, because an interface can appear after start-up. Only Wi-Fi and
  * Ethernet interfaces count, and a randomised, placeholder (`02:00:00:00:00:00`) or multicast address
  * is left out: it names no hardware another integration could share. A panel whose Android denies the
- * read sends none. Stop retrying a permission denial for this process to avoid repeated audit logs.
- * Other listing failures can be temporary, so a later status still retries those.
+ * read sends none, and is not asked again in this process: SELinux policy does not change while the
+ * app runs, and each refused listing writes two audit records to the panel's system log (eight a
+ * minute on a Meta Portal).
  */
-internal class NetworkMacs(
-    private val netRoot: File,
-    private val listInterfaces: (File) -> List<File> = { root ->
-        try {
-            Files.newDirectoryStream(root.toPath()).use { entries -> entries.map { it.toFile() } }
-        } catch (failure: DirectoryIteratorException) {
-            throw failure.cause ?: failure
-        }
-    },
-) {
-    private var permissionDenied = false
+internal class NetworkMacs(private val netRoot: File) {
+    @Volatile private var unlistable = false
 
-    @Synchronized fun read(): List<String> {
-        if (permissionDenied) return emptyList()
-        val interfaces = try {
-            listInterfaces(netRoot)
-        } catch (_: AccessDeniedException) {
-            permissionDenied = true
-            return emptyList()
-        } catch (_: IOException) {
-            return emptyList()
-        }
+    fun read(): List<String> {
+        if (unlistable) return emptyList()
+        val interfaces = netRoot.listFiles() ?: run { unlistable = true; return emptyList() }
         return interfaces
             .filter { iface -> PREFIXES.any { iface.name.startsWith(it) } }
             .mapNotNull { iface -> runCatching { File(iface, "address").readText() }.getOrNull() }

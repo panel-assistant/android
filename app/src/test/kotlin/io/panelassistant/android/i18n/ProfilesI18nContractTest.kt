@@ -5,9 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import io.panelassistant.android.testsupport.PageTransportOperations
 import io.panelassistant.android.device.profile.ProfilePresentation
-import org.json.JSONArray
 
 /**
  * Exact release exceptions approved after semantic review. A fallback is never admitted by state
@@ -22,28 +20,11 @@ internal val APPROVED_PROFILES_ENGLISH_FALLBACKS: Set<Pair<String, String>> = se
     "it" to "profiles.report.hardware",
 )
 
-/** Exact catalogue boundary for the Profiles HTML authoring surface. */
+/** Catalogue boundary for retained profile strings and native presentation codes. */
 class ProfilesI18nContractTest {
     private val assets = File("src/main/assets")
     private val sourceFile = File(assets, "i18n/en.json")
-    private val profilesScript = File(assets, "profiles.js")
-    // Source-text reason: whole-file scans of HTTP Kotlin sources and profiles.js for literal profiles.* catalogue keys and their bound English fallbacks (translation catalogue contract).
-    private val serverSource = httpCatalogueSources()
     private val releaseTargetLocales = AppLocale.RELEASE_LOCALES.filterNot { it == AppLocale.ENGLISH }
-
-    @Test fun `English Profiles records are exactly the server and browser consumer union`() {
-        val source = SourceCatalogue.parse(sourceFile.readText())
-        val records = source.strings.keys.filterTo(sortedSetOf()) { it.startsWith("profiles.") }
-        val consumers = quotedProfileKeys(serverSource) + quotedProfileKeys(profilesScript.readText()) +
-            records.filter { presentationCode(it) in ProfilePresentation.SUPPORTED_CODES }
-
-        assertFalse("Profiles must retain a finite non-empty catalogue surface", consumers.isEmpty())
-        assertEquals(
-            "English Profiles records and visible server-browser consumers diverged",
-            consumers,
-            records,
-        )
-    }
 
     @Test fun `each presentation code names one record whose placeholders are its parameters`() {
         val source = SourceCatalogue.parse(sourceFile.readText())
@@ -64,25 +45,6 @@ class ProfilesI18nContractTest {
         }
     }
 
-    @Test fun `literal browser fallbacks equal their authoritative English records`() {
-        val source = SourceCatalogue.parse(sourceFile.readText())
-        val bindings = Regex("""\bt\(\s*(\"(?:\\.|[^\"\\])*\")\s*,\s*(\"(?:\\.|[^\"\\])*\")""")
-            .findAll(profilesScript.readText())
-            .map { match -> JSONArray("[${match.groupValues[1]},${match.groupValues[2]}]") }
-            .map { values -> values.getString(0) to values.getString(1) }
-            .filter { (key, _) -> key.startsWith("profiles.") }
-            .toList()
-
-        assertTrue("Profiles browser must expose literal English-safe fallback bindings", bindings.isNotEmpty())
-        bindings.forEach { (key, fallback) ->
-            assertEquals(
-                "$key browser fallback drifted from the authoritative English record",
-                checkNotNull(source.strings[key]) { "browser consumes missing English record $key" }.text,
-                fallback,
-            )
-        }
-    }
-
     @Test fun `every target carries a current promoted Profiles translation or exact approved fallback`() {
         val source = SourceCatalogue.parse(sourceFile.readText())
         val profiles = source.strings.filterKeys { it.startsWith("profiles.") }
@@ -100,7 +62,11 @@ class ProfilesI18nContractTest {
                 val translated = checkNotNull(target.strings[key]) { "$locale is missing $key" }
                 val fallback = locale to key
                 if (translated.state == TranslationState.ENGLISH_FALLBACK) {
-                    if (!EarlyAccessReviewHold.holds(locale, key, translated)) observedFallbacks += fallback
+                    if (!EarlyAccessReviewHold.holds(locale, key, translated) &&
+                        !approvedClassCSourceHold(locale, key, translated)
+                    ) {
+                        observedFallbacks += fallback
+                    }
                     assertEquals("$locale English fallback must equal the authoritative source for $key", english.text, translated.text)
                 }
                 assertTrue("$locale $key is not release-ready", releaseReady(locale, key, translated))
@@ -114,13 +80,4 @@ class ProfilesI18nContractTest {
         )
     }
 
-    private fun quotedProfileKeys(source: String): Set<String> =
-        Regex("[\\\"'](profiles\\.[a-z0-9._-]*[a-z0-9_-])[\\\"']")
-            .findAll(source)
-            .map { it.groupValues[1] }
-            .filterNot { it in PageTransportOperations.NAMES }
-            .toSortedSet()
-
-    private fun presentationCode(key: String): String? =
-        key.removePrefix("profiles.issue.").removePrefix("profiles.result.").takeIf { it != key }
 }

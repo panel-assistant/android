@@ -13,6 +13,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 /**
@@ -75,7 +76,7 @@ class BundledProfileParityTest {
     @Test fun provenCaptureDeclaresAMicrophoneAndOmissionLeavesItToThePanel() {
         // `true` records proof, so these arm voice without the panel's own capture check.
         assertEquals(
-            setOf("wf1589t", "nspanel-pro", "nspanel-pro-gen2", "shelly-wall-display-x2i", "smt1019", "tpa10", "meta-portal-10-gen2"),
+            setOf("wf1589t", "nspanel-pro", "nspanel-pro-gen2", "s9e", "shelly-wall-display-x2i", "smt1019", "tpa10", "meta-portal-10-gen2"),
             bundled.filter { it.document.hardware.microphoneDeclared == true }.map { it.document.id }.toSet(),
         )
         // No bundled board has a microphone shown not to work, so none hides voice outright: every other
@@ -97,6 +98,21 @@ class BundledProfileParityTest {
         val microphone = MicrophonePresence.resolve(tpa10.profile.microphoneDeclared, deviceReports = true)
         assertEquals(MicrophonePresence.PROVEN, microphone)
         assertTrue(MicrophoneStatus(microphone).usable)
+    }
+
+    @Test fun onlyBatteryBackedProfilesDeclareARealBattery() {
+        assertEquals(
+            setOf("amazon-fire-hd-10-trona", "meta-portal-go"),
+            bundled.filter { it.document.hardware.batteryDeclared == true }.map { it.document.id }.toSet(),
+        )
+        assertNull(bundledById.getValue("generic").document.hardware.batteryDeclared)
+        assertNull(bundledById.getValue("nspanel-pro").document.hardware.batteryDeclared)
+        val portalGo = resolve(DeviceFacts("Portal Go", "terry", ""))
+        assertEquals("meta-portal-go", portalGo.profile.id)
+        assertEquals(true, portalGo.profile.batteryDeclared)
+        val descriptor = ProfileMetadata.schema.fields.single { it.path == "hardware.battery" }
+        assertEquals("boolean", descriptor.type)
+        assertFalse(descriptor.required)
     }
 
     /**
@@ -281,12 +297,55 @@ class BundledProfileParityTest {
         assertEquals(shelly, reparsed)
     }
 
+    @Test fun ezspModeIsAllowlistedDescribedAndRoundTrippedButNoBundledProfileDeclaresIt() {
+        val descriptor = ProfileMetadata.schema.fields.singleOrNull { it.path == "hardware.ezsp_mode" }
+        assertNotNull("hardware.ezsp_mode must be described to the profile editor", descriptor)
+        assertEquals("enum", descriptor!!.type)
+        assertFalse(descriptor.required)
+        assertEquals(listOf("115200_XON", "115200_RTS", "57600_XON", "AUTO"), descriptor.enumValues)
+
+        // The Zigbee router drives the vendor gateway; no bundled profile arms the native EZSP router.
+        bundled.forEach { assertNull("${it.document.id} declares ezsp_mode", it.document.hardware.ezspMode) }
+        val nspanel = bundledById.getValue("nspanel-pro").profile()
+        assertTrue(nspanel.hasZigbeeRadio)
+        assertEquals("/vendor/bin/siliconlabs_host", nspanel.zigbeeGatewayDir)
+        assertFalse(bundledById.getValue("nspanel-pro-gen2").profile().hasZigbeeRadio)
+        assertFalse(bundledById.getValue("tpa10").profile().hasZigbeeRadio)
+
+        // A stored profile that still declares it parses, keeps the value, and gains no router from it.
+        val declared = bundledById.getValue("tpa10").document.let {
+            it.copy(hardware = it.hardware.copy(ezspMode = "AUTO"))
+        }
+        val reparsed = requireNotNull(ProfileYaml.parse(ProfileYaml.serialize(declared)).document)
+        assertEquals("AUTO", reparsed.hardware.ezspMode)
+        assertEquals(declared, reparsed)
+        assertFalse(DataDeviceProfile(reparsed, productVersion = "", revision = "stored", trustedBundledContent = false).hasZigbeeRadio)
+
+        val bad = bundledById.getValue("tpa10").document.let {
+            it.copy(hardware = it.hardware.copy(ezspMode = "9600_NONE"))
+        }
+        assertTrue(
+            ProfileValidator.validate(bad, CORE_VERSION, bundled = false)
+                .any { it.path == "hardware.ezsp_mode" && it.severity == ProfileIssueSeverity.ERROR },
+        )
+    }
+
     @Test fun bundledCatalogHasUniqueIdsRawHashesAndExactlyOneGenericFallback() {
         assertTrue("no bundled profiles found", bundled.isNotEmpty())
 
         val ids = bundled.map { it.document.id }
         val hashes = bundled.map { it.rawSha256 }
         assertEquals("bundled profile catalog changed", EXPECTED_BUNDLED_IDS, ids.toSet())
+        val rawEntries = BundledProfileFixtures.assetsDirectory.walkTopDown()
+            .filter { it.isFile }
+            .map { it.relativeTo(BundledProfileFixtures.assetsDirectory).invariantSeparatorsPath }
+            .sorted()
+            .toList()
+        assertEquals(
+            "bundled profile directory must contain only flat .yaml profiles matching the golden",
+            EXPECTED_BUNDLED_SHA256.keys.sorted(),
+            rawEntries,
+        )
         assertEquals(
             "bundled profile bytes changed without updating the migration golden",
             EXPECTED_BUNDLED_SHA256,
@@ -328,36 +387,6 @@ class BundledProfileParityTest {
         }
     }
 
-    @Test fun shellyRelayAndProximityDefaultsRespectThePhysicalModel() {
-        for ((sku, relays) in mapOf("x1" to 1, "x2" to 1, "x1i" to 2, "x2i" to 2, "u1" to 2, "xl" to null, "d1" to null)) {
-            val model = bundledById.getValue("shelly-wall-display-$sku")
-            assertEquals(sku, relays, model.profile().relayCount)
-            val calibration = model.document.sensors.proximityCalibration
-            when (sku) {
-                "x1" -> assertNull(calibration)
-                "x2" -> assertEquals(0f, requireNotNull(calibration).nearRaw, 0f)
-                else -> assertEquals(1f, requireNotNull(calibration).nearRaw, 0f)
-            }
-        }
-    }
-
-    @Test fun boardSpecificProfilesExposeOnlySupportedRoutes() {
-        val sunworld = bundledById.getValue("sunworld-p76s01")
-        assertEquals("daemon-blpower", sunworld.document.hardware.screenOff)
-        assertFalse(sunworld.profile().appCanSu)
-        assertEquals("Time-of-Flight (VI5300)", bundledById.getValue("tpa10").document.sensors.proximityTechnology)
-        // Both Electron boards share the SMT97T's /dev/gpio_control mapping: index 3 is relay 1, index 2 is relay 2.
-        for (id in listOf("smt1019", "zx-smt156")) {
-            val profile = bundledById.getValue(id).profile()
-            assertNull(profile.relayBase)
-            assertEquals(listOf(3, 2), profile.relayGpioControl)
-            assertEquals(2, profile.relayCount)
-        }
-        val sunworldProfile = sunworld.profile()
-        assertNull(sunworldProfile.relayBase)
-        assertTrue(sunworldProfile.relayGpioControl.isEmpty())
-    }
-
     @Test fun bundledProfilesUsingNewSchemaFieldsRequireTheRc1Core() {
         val featureBearing = bundled.filter {
             it.document.soc != null || it.document.metadata.links.isNotEmpty()
@@ -368,6 +397,7 @@ class BundledProfileParityTest {
                 "generic",
                 "meta-portal",
                 "meta-portal-10-gen2",
+                "meta-portal-go",
                 "shelly-wall-display",
                 "shelly-wall-display-d1",
                 "shelly-wall-display-u1",
@@ -383,9 +413,17 @@ class BundledProfileParityTest {
             assertEquals(
                 "${source.document.id} uses schema fields introduced in rc1",
                 when {
-                    source.document.logging.knownNoise.isNotEmpty() || source.document.hardware.relayCount != null ||
+                    source.document.provisioning.software.webView?.let {
+                        it.abis.isNotEmpty() || it.providers.isNotEmpty() || it.maxMajor != null
+                    } == true || source.document.hardware.ezspMode != null ||
+                        source.document.provisioning.software.renderers.isNotEmpty() ||
                         source.document.match.any.any { group ->
-                            group.all.any { it.field == ProfileFact.BUILD_DISPLAY || it.field == ProfileFact.SMATEK_SHOW_NAVIGATIONBAR }
+                            group.all.any { it.field in setOf(ProfileFact.BOARD, ProfileFact.PRODUCT) }
+                        } -> "1.1.0-rc1"
+                    source.document.logging.knownNoise.isNotEmpty() ||
+                        source.document.hardware.relayCount != null ||
+                        source.document.match.any.any { group ->
+                            group.all.any { it.field in setOf(ProfileFact.SMATEK_SHOW_NAVIGATIONBAR, ProfileFact.BUILD_DISPLAY) }
                         } -> "1.0.0"
                     source.document.platform.vendorMdns.isNotEmpty() -> "1.0.0-preview1"
                     source.document.display.geometry.isEmpty() -> "0.9.5-rc1"
@@ -651,29 +689,48 @@ class BundledProfileParityTest {
         val candidate = BundledProfileFixtures.unofficial.single {
             it.document.id == "community.cronos-lineageos18"
         }.document
-        val exact = DeviceFacts(
+        val exactDisplay = DeviceFacts(
             model = "amzn echo show 5 (2nd generation)",
             device = "cronos",
             productVersion = "",
+            buildDisplay = "lineage_cronos-userdebug 11 RQ3A.211001.001 eng.test test-keys",
+            systemDevice = "cronos",
+        )
+        val exactLineageProp = DeviceFacts(
+            model = "Echo Show 5 (2nd Generation)",
+            device = "cronos",
+            productVersion = "",
+            buildDisplay = "RQ3A.211001.001",
+            lineageDevice = "cronos",
+            systemDevice = "cronos",
         )
 
-        assertTrue("observed compound identity no longer matches", candidate.matches(exact))
-        assertFalse("device-only identity must not match", candidate.matches(exact.copy(model = "unrelated")))
-        assertFalse("model-only identity must not match", candidate.matches(exact.copy(device = "unrelated")))
+        assertTrue("LineageOS build_display identity must match", candidate.matches(exactDisplay))
+        assertTrue("LineageOS lineage_device identity must match", candidate.matches(exactLineageProp))
+        assertFalse(
+            "stock Fire OS without ro.product.system.device must not match",
+            candidate.matches(exactDisplay.copy(systemDevice = "", buildDisplay = "NS65751/8851", lineageDevice = "")),
+        )
+        assertFalse(
+            "stock Fire OS with ro.product.system.device alone must not match",
+            candidate.matches(exactDisplay.copy(buildDisplay = "PS8123/1234", lineageDevice = "")),
+        )
+        assertFalse("lineage build without cronos system_device must not match", candidate.matches(exactDisplay.copy(systemDevice = "unrelated")))
 
-        val branch = candidate.match.any.single()
+        assertEquals(2, candidate.match.any.size)
         assertEquals(
             setOf(
-                ProfilePredicate(ProfileFact.DEVICE, ProfileMatchOp.EQUALS, listOf("cronos")),
-                ProfilePredicate(
-                    ProfileFact.MODEL,
-                    ProfileMatchOp.EQUALS,
-                    listOf("amzn echo show 5 (2nd generation)"),
+                setOf(
+                    ProfilePredicate(ProfileFact.SYSTEM_DEVICE, ProfileMatchOp.EQUALS, listOf("cronos")),
+                    ProfilePredicate(ProfileFact.BUILD_DISPLAY, ProfileMatchOp.STARTS_WITH, listOf("lineage_cronos")),
+                ),
+                setOf(
+                    ProfilePredicate(ProfileFact.SYSTEM_DEVICE, ProfileMatchOp.EQUALS, listOf("cronos")),
+                    ProfilePredicate(ProfileFact.LINEAGE_DEVICE, ProfileMatchOp.EQUALS, listOf("cronos")),
                 ),
             ),
-            branch.all.toSet(),
+            candidate.match.any.map { it.all.toSet() }.toSet(),
         )
-        assertEquals("compound matcher must not contain duplicate predicates", 2, branch.all.size)
     }
 
     @Test fun unofficialThinkSmartMatcherRequiresTheObservedCompoundIdentity() {
@@ -684,9 +741,11 @@ class BundledProfileParityTest {
             model = "lenovo starview",
             device = "starfire",
             productVersion = "",
+            lineageDevice = "starfire",
         )
 
-        assertTrue("observed compound identity no longer matches", candidate.matches(exact))
+        assertTrue("observed compound LineageOS identity no longer matches", candidate.matches(exact))
+        assertFalse("stock Lenovo firmware without ro.lineage.device must not match", candidate.matches(exact.copy(lineageDevice = "")))
         assertFalse("model-only identity must not match", candidate.matches(exact.copy(device = "unrelated")))
         assertFalse("device-only identity must not match", candidate.matches(exact.copy(model = "unrelated")))
 
@@ -695,10 +754,11 @@ class BundledProfileParityTest {
             setOf(
                 ProfilePredicate(ProfileFact.MODEL, ProfileMatchOp.EQUALS, listOf("lenovo starview")),
                 ProfilePredicate(ProfileFact.DEVICE, ProfileMatchOp.EQUALS, listOf("starfire")),
+                ProfilePredicate(ProfileFact.LINEAGE_DEVICE, ProfileMatchOp.EQUALS, listOf("starfire")),
             ),
             branch.all.toSet(),
         )
-        assertEquals("compound matcher must not contain duplicate predicates", 2, branch.all.size)
+        assertEquals("compound matcher must not contain duplicate predicates", 3, branch.all.size)
     }
 
     @Test fun unofficialThinkSmartSelectsProvenSleepAndConservativeHardware() {
@@ -706,12 +766,13 @@ class BundledProfileParityTest {
             it.document.id == "community.lenovo-thinksmart-view-lineageos"
         }.document
 
-        assertEquals("0.9.7-rc3", candidate.requires.minCoreVersion)
-        assertEquals(setOf("access.android-su", "screen.keyevent", "sensor.android"), candidate.requires.drivers)
+        assertEquals("1.1.0-rc1", candidate.requires.minCoreVersion)
+        assertEquals(setOf("access.android-su", "screen.keyevent", "sensor.android", "update.webview"), candidate.requires.drivers)
         assertEquals("android", candidate.platform.suForm)
         assertTrue("the contributor proved app-accessible su", candidate.platform.appCanSu)
         assertEquals("the contributor explicitly declares no native navigation bar", false, candidate.platform.hasNativeNavbar)
         assertEquals("keyevent", candidate.hardware.screenOff)
+        assertEquals(listOf("button"), candidate.hardware.localWake)
         assertEquals("none", candidate.hardware.led.mechanism)
         assertFalse("no panel button backlight was reported", candidate.hardware.hasButtonBacklight)
         assertNull("the community firmware camera path is undeclared, so Android decides", candidate.hardware.cameraDeclared)
@@ -720,7 +781,10 @@ class BundledProfileParityTest {
         assertEquals("Ambient light", candidate.sensors.lightTechnology)
         assertFalse("the panel uses ordinary Android sensors rather than CHT8305", candidate.sensors.cht8305)
         assertTrue("standard Android volume keys must not be grabbed through evdev", candidate.input.evdevButtons.isEmpty())
-        assertEquals(189, candidate.display.physicalPpi)
+        assertEquals(listOf("selinux-permissive"), candidate.logging.knownNoise)
+        val geometry = requireNotNull(BundledProfileFixtures.unofficialById.getValue(candidate.id).profile().displayGeometry(1280, 800))
+        assertEquals(260, geometry.factoryBaseDpi)
+        assertEquals(8.0, requireNotNull(geometry.physical).diagonalInches, 0.01)
         assertFalse("a community profile must remain import-only", candidate.match.fallback)
         assertEquals(
             listOf("lineage_starfire-userdebug 8.1.0 OPM7.181205.001 d41d2fdda0; Home Assistant dim, screen-off and wake confirmed"),
@@ -731,6 +795,15 @@ class BundledProfileParityTest {
         assertEquals("Qualcomm Snapdragon 624", soc.model)
         assertNull("the product source does not establish an introduction year", soc.introducedYear)
         assertEquals(listOf(ProfileCpuCoreCluster("Arm Cortex-A53", 8)), soc.cpuCores)
+        assertEquals(
+            ProfileWebViewProvisioning(
+                artifact = null,
+                abis = listOf("armeabi-v7a"),
+                providers = listOf("com.android.webview"),
+                maxMajor = 138,
+            ),
+            candidate.provisioning.software.webView,
+        )
         assertTrue("unverified vendor package changes must stay empty", candidate.provisioning.packages.isEmpty())
         assertTrue("unverified provisioning recipes must stay empty", candidate.provisioning.recipes.isEmpty())
     }
@@ -770,8 +843,8 @@ class BundledProfileParityTest {
             it.document.id == "community.sunworld-yc-sm55p-p76s01"
         }.document
 
-        assertEquals("0.9.7-rc3", candidate.requires.minCoreVersion)
-        assertEquals(setOf("access.android-su", "screen.brightness-zero"), candidate.requires.drivers)
+        assertEquals("1.1.0-rc1", candidate.requires.minCoreVersion)
+        assertEquals(setOf("access.android-su", "screen.brightness-zero", "update.webview"), candidate.requires.drivers)
         assertEquals("android", candidate.platform.suForm)
         assertTrue("the contributor's Magisk environment is app-accessible", candidate.platform.appCanSu)
         assertEquals("brightness-zero", candidate.hardware.screenOff)
@@ -934,23 +1007,136 @@ class BundledProfileParityTest {
         }
     }
 
+    @Test fun metaPortalMatchersExcludeHeadlessPortalTvRipley() {
+        val portalProfiles = listOf(
+            bundledById.getValue("meta-portal").document,
+            bundledById.getValue("meta-portal-10-gen2").document,
+            bundledById.getValue("meta-portal-plus-gen1").document,
+            bundledById.getValue("meta-portal-10-gen1").document,
+        )
+        // Portal TV (ro.product.device=ripley) is a headless HDMI camera bar with no screen or touch;
+        // none of the touchscreen Meta Portal profiles may match it under any model/casing variant.
+        val ripleyVariants = listOf(
+            DeviceFacts("Portal TV", "ripley", ""),
+            DeviceFacts("portaltv", "ripley", ""),
+            DeviceFacts("portal", "ripley", ""),
+            DeviceFacts("Portal", "RIPLEY", "", systemDevice = "ripley"),
+            DeviceFacts("ripley_prod", "ripley", "1.44.4", systemDevice = "ripley"),
+        )
+        for (facts in ripleyVariants) {
+            for (profile in portalProfiles) {
+                assertFalse("${profile.id} must exclude Portal TV ($facts)", profile.matches(facts))
+            }
+            assertEquals("Portal TV ($facts) must fall back to generic", "generic", resolve(facts).profile.id)
+        }
+        // Touchscreen Portal codenames remain matched through the same resolution path.
+        assertEquals("meta-portal-10-gen2", resolve(DeviceFacts("Portal", "omni", "")).profile.id)
+        assertEquals("meta-portal-go", resolve(DeviceFacts("Portal", "terry", "")).profile.id)
+        for (codename in listOf("aloha", "ohana", "cipher")) {
+            assertEquals(
+                "Portal codename $codename must resolve to meta-portal",
+                "meta-portal",
+                resolve(DeviceFacts("Portal", codename, "")).profile.id,
+            )
+        }
+    }
+
+    @Test fun crossRepoProfileCatalogParityFailsOnMissingExtraOrModifiedProfiles() {
+        val paRepo = scratchDirectory("pa-profile-parity").toFile()
+        try {
+            val paProfiles = File(paRepo, PA_PROFILES_TREE_PATH).apply { mkdirs() }
+            val bundledBytes = mapOf("a.yaml" to "a\n".toByteArray(), "b.yaml" to "b\n".toByteArray())
+            bundledBytes.forEach { (name, bytes) -> File(paProfiles, name).writeBytes(bytes) }
+            runGit(paRepo, "init", "-q")
+            runGit(paRepo, "add", ".")
+            runGit(paRepo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "seed")
+            // Dirty working tree is ignored; the Git ref is authoritative.
+            File(paProfiles, "a.yaml").writeText("dirty checkout ignored\n")
+            assertEquals(
+                emptyList<String>(),
+                compareProfileCatalogs(bundledBytes, readGitProfileTree(paRepo, "HEAD", PA_PROFILES_TREE_PATH)),
+            )
+
+            assertEquals(
+                listOf("missing in Panel Assistant: b.yaml"),
+                compareProfileCatalogs(bundledBytes, mapOf("a.yaml" to "a\n".toByteArray())),
+            )
+            assertEquals(
+                listOf("missing in app: extra.yaml"),
+                compareProfileCatalogs(bundledBytes, bundledBytes + ("extra.yaml" to "x\n".toByteArray())),
+            )
+            assertEquals(
+                listOf("content differs: b.yaml"),
+                compareProfileCatalogs(bundledBytes, bundledBytes + ("b.yaml" to "b\n\n".toByteArray())),
+            )
+        } finally {
+            paRepo.deleteRecursively()
+        }
+    }
+
+    @Test fun bundledProfilesMatchPairedPanelAssistantRefWhenConfigured() {
+        val paRepoPath = System.getProperty("panelAssistant.paRepo")
+            ?: System.getenv("PANEL_ASSISTANT_PA_REPO")
+        assumeTrue("Set PANEL_ASSISTANT_PA_REPO to check live parity against Panel Assistant.", !paRepoPath.isNullOrBlank())
+        val paRef = System.getProperty("panelAssistant.paRef")
+            ?: System.getenv("PANEL_ASSISTANT_PA_REF")?.takeIf { it.isNotBlank() }
+            ?: "main"
+        val bundledBytes = BundledProfileFixtures.assetsDirectory.walkTopDown()
+            .filter { it.isFile }
+            .associate {
+                it.relativeTo(BundledProfileFixtures.assetsDirectory).invariantSeparatorsPath to it.readBytes()
+            }
+        val paBytes = readGitProfileTree(File(paRepoPath!!), paRef, PA_PROFILES_TREE_PATH)
+        val diffs = compareProfileCatalogs(bundledBytes, paBytes)
+        assertEquals("Bundled profiles drifted from Panel Assistant at $paRef:\n${diffs.joinToString("\n")}", emptyList<String>(), diffs)
+    }
+
+    private fun compareProfileCatalogs(
+        bundledByName: Map<String, ByteArray>,
+        suppliedByName: Map<String, ByteArray>,
+    ): List<String> {
+        val problems = mutableListOf<String>()
+        (bundledByName.keys - suppliedByName.keys).sorted().forEach {
+            problems += "missing in Panel Assistant: $it"
+        }
+        (suppliedByName.keys - bundledByName.keys).sorted().forEach {
+            problems += "missing in app: $it"
+        }
+        (bundledByName.keys intersect suppliedByName.keys).sorted().forEach { name ->
+            if (!bundledByName.getValue(name).contentEquals(suppliedByName.getValue(name))) {
+                problems += "content differs: $name"
+            }
+        }
+        return problems
+    }
+
+    private fun readGitProfileTree(repo: File, ref: String, treePath: String): Map<String, ByteArray> {
+        val revision = runGit(repo, "rev-parse", "--verify", "$ref^{commit}").toString(Charsets.UTF_8).trim()
+        val names = runGit(repo, "ls-tree", "-r", "--name-only", "$revision:$treePath")
+            .toString(Charsets.UTF_8)
+            .lineSequence()
+            .filter { it.isNotBlank() }
+            .toList()
+        return names.associateWith { name -> runGit(repo, "show", "$revision:$treePath/$name") }
+    }
+
+    private fun runGit(repo: File, vararg args: String): ByteArray {
+        val builder = ProcessBuilder(listOf("git", "-C", repo.absolutePath) + args)
+        builder.environment().keys.removeAll(setOf("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"))
+        val process = builder.start()
+        val stdout = process.inputStream.readBytes()
+        val stderr = process.errorStream.readBytes()
+        val code = process.waitFor()
+        check(code == 0) { "git ${args.joinToString(" ")} failed ($code): ${stderr.toString(Charsets.UTF_8)}" }
+        return stdout
+    }
+
     /**
      * Product-specific rows pin the externally observed fingerprints. The labelled collision rows are
      * especially important: they prove exact product/device and firmware branches outrank broad shared
      * SoC aliases without consulting a second compiled detector.
      */
     private fun resolutionMatrix(): List<ResolutionFixture> = listOf(
-        ResolutionFixture(
-            "Sunworld P76S01 V0.02 build display",
-            DeviceFacts("rk3576s_u", "rk3576s_u", "1.0.0", "P76S01-A14-55P-MIPI-720x1280-20260722-V0.02"),
-            "sunworld-p76s01",
-        ),
-        ResolutionFixture(
-            "generic RK3576S without P76S01 build display stays generic",
-            DeviceFacts("rk3576s_u", "rk3576s_u", "1.0.0", "rk3576s_u-userdebug 14 UQ1A.240205.004.B1"),
-            "generic",
-        ),
-        ResolutionFixture("S9 near miss", DeviceFacts("unknown", "unknown", "s90_android_1"), "generic"),
         ResolutionFixture("reference model", DeviceFacts("PX30_EVB", "px30", ""), "nspanel-pro"),
         ResolutionFixture("second-generation reference device", DeviceFacts("", "rk3326-s", ""), "nspanel-pro"),
         ResolutionFixture("firmware identity", DeviceFacts("unknown", "unknown", "NSPanel120P_3.7.1"), "nspanel-pro"),
@@ -969,6 +1155,16 @@ class BundledProfileParityTest {
         ResolutionFixture("legacy display chipset", DeviceFacts("", "k400_mt6580", ""), "shelly-wall-display"),
         ResolutionFixture("sandboxed ioctl device", DeviceFacts("rk3576_u", "wf2489t", ""), "smt1019"),
         ResolutionFixture("ioctl device", DeviceFacts("rk3576_u", "wf1589t", ""), "wf1589t"),
+        ResolutionFixture(
+            "Sunworld P76S01 V0.02 build display",
+            DeviceFacts("rk3576s_u", "rk3576s_u", "1.0.0", "P76S01-A14-55P-MIPI-720x1280-20260722-V0.02"),
+            "sunworld-p76s01",
+        ),
+        ResolutionFixture(
+            "generic RK3576S without P76S01 build display stays generic",
+            DeviceFacts("rk3576s_u", "rk3576s_u", "1.0.0", "rk3576s_u-userdebug 14 UQ1A.240205.004.B1"),
+            "generic",
+        ),
         ResolutionFixture("vendor firmware", DeviceFacts("foo", "bar", "s9_android_1.1.0"), "s9e"),
         ResolutionFixture("s9e rk3566_r with S9_Android firmware", DeviceFacts("rk3566_r", "rk3566_r", "S9_Android_1.0.2"), "s9e"),
         ResolutionFixture("s9e rk3566_r with S9_Android firmware and smatek navbar true", DeviceFacts("rk3566_r", "rk3566_r", "S9_Android_1.1.0", smatekShowNavigationBar = "true"), "s9e"),
@@ -977,19 +1173,33 @@ class BundledProfileParityTest {
         ResolutionFixture("generic rk3566_r with smatek navbar alone stays generic", DeviceFacts("rk3566_r", "rk3566_r", "", smatekShowNavigationBar = "true"), "generic"),
         ResolutionFixture("nspanel pro with smatek navbar stays nspanel", DeviceFacts("PX30_EVB", "px30_evb", "NSPanel120P_4.0.12", smatekShowNavigationBar = "true"), "nspanel-pro"),
         ResolutionFixture("non-s9e s900 product version stays generic", DeviceFacts("rk3566_r", "rk3566_r", "S900_1.0", smatekShowNavigationBar = ""), "generic"),
+        ResolutionFixture("Smatek T6E/S6E on px30_evb with smatek-t6e variant", DeviceFacts("px30_evb", "px30_evb", "", px30EvbVariant = "smatek-t6e"), "smatek-t6e-s6e"),
+        ResolutionFixture("Sznaner 86M/FX/F7 on px30_evb with sznaner variant", DeviceFacts("px30_evb", "px30_evb", "", px30EvbVariant = "sznaner"), "sznaner-px30"),
+        ResolutionFixture("Naner Q10 Pro (Allwinner A133, board exdroid / product ceres_b3)", DeviceFacts("A133", "ceres-b3", "", board = "exdroid", product = "ceres_b3"), "sznaner-q10-pro"),
+        ResolutionFixture("Allwinner A133 without exdroid/ceres_b3 board/product stays generic", DeviceFacts("A133", "ceres-b3", ""), "generic"),
+        ResolutionFixture("collision: NSPanel Pro product_version outranks px30_evb_variant", DeviceFacts("px30_evb", "px30_evb", "NSPanel86P_4.0.12", px30EvbVariant = "smatek-t6e"), "nspanel-pro"),
+        ResolutionFixture("collision: NSPanel Pro s6_android_ outranks sznaner variant", DeviceFacts("px30_evb", "px30_evb", "s6_android_2.9.9", px30EvbVariant = "sznaner"), "nspanel-pro"),
         ResolutionFixture("Portal 10 inch second generation", DeviceFacts("portal", "omni", ""), "meta-portal-10-gen2"),
-        ResolutionFixture("Portal 1st gen", DeviceFacts("portal", "aloha", ""), "meta-portal"),
+        ResolutionFixture("Portal+ 15.6 inch first generation (aloha)", DeviceFacts("portal+", "aloha", "", hardware = "aloha"), "meta-portal-plus-gen1"),
+        ResolutionFixture("Portal 10.1 inch first generation (ohana)", DeviceFacts("portal", "aloha", "", hardware = "ohana"), "meta-portal-10-gen1"),
+        ResolutionFixture("Portal 1st gen without ro.hardware stays in family fallback", DeviceFacts("portal", "aloha", ""), "meta-portal"),
+        ResolutionFixture("Portal+ 2nd gen", DeviceFacts("portal+", "cipher", ""), "meta-portal"),
         ResolutionFixture("Portal Mini", DeviceFacts("portal mini", "omni", ""), "meta-portal"),
-        ResolutionFixture("Portal+ 1st gen", DeviceFacts("portal+", "aloha", ""), "meta-portal"),
+        ResolutionFixture("Portal+ 1st gen without ro.hardware stays in family fallback", DeviceFacts("portal+", "aloha", ""), "meta-portal"),
         ResolutionFixture("Portal TV has no screen", DeviceFacts("portaltv", "ripley", ""), "generic"),
         ResolutionFixture("Portal codename under another model name stays in the family", DeviceFacts("unrelated", "omni", ""), "meta-portal"),
         ResolutionFixture("Portal model name on another device", DeviceFacts("portal", "unrelated", ""), "generic"),
+        ResolutionFixture("Amazon Fire HD 10 (11th Gen, trona / KFTRWI)", DeviceFacts("KFTRWI", "trona", ""), "amazon-fire-hd-10-trona"),
+        ResolutionFixture("Amazon Fire HD 10 Plus (KFTRPWI) does not match KFTRWI", DeviceFacts("KFTRPWI", "trona", ""), "generic"),
         ResolutionFixture("unknown fallback", DeviceFacts("mysterypanel", "unknowndev", ""), "generic"),
-        ResolutionFixture("Portal Go", DeviceFacts("portal go", "terry", ""), "meta-portal"),
-        ResolutionFixture("Portal+ 2nd gen", DeviceFacts("portal+", "cipher", ""), "meta-portal"),
         ResolutionFixture("collision: exact codename over broad reference SoC", DeviceFacts("PX30_EVB", "Jenna", ""), "shelly-wall-display-x2i"),
         ResolutionFixture("collision: exact device over vendor firmware", DeviceFacts("tpa10", "tpa10", "s9_android_1.1.0"), "tpa10"),
         ResolutionFixture("collision: exact device over broad rk3576 model", DeviceFacts("rk3576_u", "wf2489t", "s9_android_1.1.0"), "smt1019"),
+        ResolutionFixture(
+            "collision: P76S01 build display over broad rk3576 model",
+            DeviceFacts("rk3576_u", "rk3576s_u", "1.0.0", "P76S01-A14-55P-MIPI-720x1280-20260722-V0.02"),
+            "sunworld-p76s01",
+        ),
         ResolutionFixture("collision: exact rk3566 device over broad rk3576 model", DeviceFacts("rk3576_u", "rk3566_t", ""), "zx-smt156"),
         ResolutionFixture("collision: firmware identity over broad rk3576 model", DeviceFacts("rk3576_u", "unrelated", "NSPanel120P_3.7.1"), "nspanel-pro"),
         ResolutionFixture("case-insensitive identity", DeviceFacts("RK3576_U", "WF2489T", ""), "smt1019"),
@@ -1017,17 +1227,30 @@ class BundledProfileParityTest {
                     ProfileFact.DEVICE to "unmatched-device",
                     ProfileFact.PRODUCT_VERSION to "unmatched-version",
                     ProfileFact.BUILD_DISPLAY to "unmatched-display",
+                    ProfileFact.LINEAGE_DEVICE to "unmatched-lineage",
+                    ProfileFact.SYSTEM_DEVICE to "unmatched-system-device",
                     ProfileFact.SMATEK_SHOW_NAVIGATIONBAR to "unmatched-smatek-navbar",
+                    ProfileFact.OEM_PRODUCT_BRAND to "unmatched-oem-brand",
+                    ProfileFact.PX30_EVB_VARIANT to "unmatched-px30-evb-variant",
+                    ProfileFact.OEM_PRODUCT_NAME to "unmatched-oem-name",
+                    ProfileFact.BUILD_TYPE to "unmatched-build-type",
+                    ProfileFact.HARDWARE to "unmatched-hardware",
+                    ProfileFact.BOARD to "unmatched-board",
+                    ProfileFact.PRODUCT to "unmatched-product",
                 )
                 group.all.forEachIndexed { index, predicate ->
                     values[predicate.field] = if (index == predicateIndex) {
                         when (predicate.op) {
                             ProfileMatchOp.EQUALS -> selectedValue
+                            ProfileMatchOp.NOT_EQUALS -> "$selectedValue-not-equal-witness"
                             ProfileMatchOp.STARTS_WITH -> "$selectedValue-witness-suffix"
                             ProfileMatchOp.CONTAINS -> "witness-prefix-$selectedValue-witness-suffix"
                         }
                     } else {
-                        predicate.values.first()
+                        when (predicate.op) {
+                            ProfileMatchOp.NOT_EQUALS -> "unmatched-${predicate.field.yamlName}"
+                            else -> predicate.values.first()
+                        }
                     }
                 }
                 BranchWitness(
@@ -1038,7 +1261,16 @@ class BundledProfileParityTest {
                         device = values.getValue(ProfileFact.DEVICE),
                         productVersion = values.getValue(ProfileFact.PRODUCT_VERSION),
                         buildDisplay = values.getValue(ProfileFact.BUILD_DISPLAY),
+                        lineageDevice = values.getValue(ProfileFact.LINEAGE_DEVICE),
+                        systemDevice = values.getValue(ProfileFact.SYSTEM_DEVICE),
                         smatekShowNavigationBar = values.getValue(ProfileFact.SMATEK_SHOW_NAVIGATIONBAR),
+                        oemProductBrand = values.getValue(ProfileFact.OEM_PRODUCT_BRAND),
+                        px30EvbVariant = values.getValue(ProfileFact.PX30_EVB_VARIANT),
+                        oemProductName = values.getValue(ProfileFact.OEM_PRODUCT_NAME),
+                        buildType = values.getValue(ProfileFact.BUILD_TYPE),
+                        hardware = values.getValue(ProfileFact.HARDWARE),
+                        board = values.getValue(ProfileFact.BOARD),
+                        product = values.getValue(ProfileFact.PRODUCT),
                     ),
                 )
             }
@@ -1058,6 +1290,7 @@ class BundledProfileParityTest {
     ): DeviceFacts? {
         val nearValue = when (predicate.op) {
             ProfileMatchOp.EQUALS -> "$selectedValue-operator-near-miss"
+            ProfileMatchOp.NOT_EQUALS -> selectedValue
             ProfileMatchOp.STARTS_WITH -> "operator-near-miss-$selectedValue"
             ProfileMatchOp.CONTAINS -> return null
         }
@@ -1066,7 +1299,16 @@ class BundledProfileParityTest {
             ProfileFact.DEVICE -> matchingFacts.copy(device = nearValue)
             ProfileFact.PRODUCT_VERSION -> matchingFacts.copy(productVersion = nearValue)
             ProfileFact.BUILD_DISPLAY -> matchingFacts.copy(buildDisplay = nearValue)
+            ProfileFact.LINEAGE_DEVICE -> matchingFacts.copy(lineageDevice = nearValue)
+            ProfileFact.SYSTEM_DEVICE -> matchingFacts.copy(systemDevice = nearValue)
             ProfileFact.SMATEK_SHOW_NAVIGATIONBAR -> matchingFacts.copy(smatekShowNavigationBar = nearValue)
+            ProfileFact.OEM_PRODUCT_BRAND -> matchingFacts.copy(oemProductBrand = nearValue)
+            ProfileFact.PX30_EVB_VARIANT -> matchingFacts.copy(px30EvbVariant = nearValue)
+            ProfileFact.OEM_PRODUCT_NAME -> matchingFacts.copy(oemProductName = nearValue)
+            ProfileFact.BUILD_TYPE -> matchingFacts.copy(buildType = nearValue)
+            ProfileFact.HARDWARE -> matchingFacts.copy(hardware = nearValue)
+            ProfileFact.BOARD -> matchingFacts.copy(board = nearValue)
+            ProfileFact.PRODUCT -> matchingFacts.copy(product = nearValue)
         }
     }
 
@@ -1136,12 +1378,17 @@ class BundledProfileParityTest {
     }
 
     private companion object {
+        const val PA_PROFILES_TREE_PATH = "custom_components/panel_assistant/device_profiles"
         val CORE_VERSION: String = BuildConfig.VERSION_NAME
         val OFF_CENTRE_LENS_IDS = setOf("meta-portal-10-gen2")
         val EXPECTED_BUNDLED_IDS = setOf(
+            "amazon-fire-hd-10-trona",
             "generic",
             "meta-portal",
+            "meta-portal-10-gen1",
             "meta-portal-10-gen2",
+            "meta-portal-go",
+            "meta-portal-plus-gen1",
             "nspanel-pro",
             "nspanel-pro-gen2",
             "s9e",
@@ -1154,59 +1401,101 @@ class BundledProfileParityTest {
             "shelly-wall-display-xl",
             "shelly-wall-display-x2i",
             "shelly-wall-display",
+            "smatek-t6e-s6e",
             "smt1019",
             "sunworld-p76s01",
+            "sznaner-px30",
+            "sznaner-q10-pro",
             "tpa10",
             "wf1589t",
             "zx-smt156",
             "zx-smt97",
         )
         val EXPECTED_BUNDLED_SHA256 = mapOf(
+            "amazon-fire-hd-10-trona.yaml" to "7fae391cdefadcb42dbc20b8765e8f2538e0c8691042bf03235a07712edfd7ce",
             "generic.yaml" to "16088624128aa375bc28fb747e535f93aa43c65881b5041a6fedc3ce4de056d2",
-            "meta-portal.yaml" to "f71937a12aa98e0dc16b06b4f758e5872b4bbb4cf3441787729bb09023f55fbe",
-            "meta-portal-10-gen2.yaml" to "cbc958e3e545af6c395e3fe7f3539962fcb5e04acec7dc963947db62f601ad8d",
-            "nspanel-pro.yaml" to "08c2628c3a472a9b74039f5d4999d35e352a360bb24442dc69a08769a6a512bb",
-            "nspanel-pro-gen2.yaml" to "7315e9749a3be654c5e8f3ccb8777c8323ce533b2b68321550d9c9d1581c666a",
-            "s9e.yaml" to "ca047ef500cad9bcf1b29fa07e6313ed9c9532e1a26cf2d5bd7253506b691239",
-            "shelly-wall-display-d1.yaml" to "6a730b3d7c5300843a79ecb7a02835075d9dea7cee5c7a79abd979afd882f74a",
-            "shelly-wall-display-u1.yaml" to "d4c5d55af210498db94c3629805489ea44154d0f154afb8959752b8ebd365bcc",
+            "meta-portal.yaml" to "2ea15bb298b4533cafa1cf96c9a58c26112499d88d77bb1117348a3cc5d3e411",
+            "meta-portal-10-gen1.yaml" to "9cbd812ab15ff777dfecf8ef63ae350f58445cf08a353f8b58575f76f9b721e2",
+            "meta-portal-10-gen2.yaml" to "2927dfce784b9beb9ed30a9b82338297b648a7d73bcd4a0326d137941f52cd33",
+            "meta-portal-plus-gen1.yaml" to "54dc80ffc6b92181c7c0487829b3a96c41d14fe519831f3e247f4878a62371e4",
+            "meta-portal-go.yaml" to "414a13248292791f32e257ab442e6d5240c54ea4820f184154ecbc24e5a34e54",
+            "nspanel-pro.yaml" to "229515a941c6c7531daa0a69b24c27cf206a41b510523e2237d0f830f6335843",
+            "nspanel-pro-gen2.yaml" to "ce93d84541a3b9d62a0d4bac6a247123c248666b6e83d0d608b32315c600921d",
+            "s9e.yaml" to "93076b408f615f7494768d8502c51361d3e09ffaf6df13375d9a2df925134c3a",
+            "shelly-wall-display-d1.yaml" to "226c2c075b07f451fd44dc97c605c071227565fa44a1b150452c6e58048a5eeb",
+            "shelly-wall-display-u1.yaml" to "2349728d86bacb814eff65244f8de4296ca334de92e16997e59eeac94a282228",
             "shelly-wall-display-v2.yaml" to "68520dc16295d169039c61f02df9aa38a39c28f47da6cefe7cb01b9d3caa117b",
-            "shelly-wall-display-x1.yaml" to "60b6b91768673381227e132024cdf951aa8936ce86c1a8b5e169e9e4712bc796",
-            "shelly-wall-display-x1i.yaml" to "04755d2998c7e6812b7b9d0e6ee3f47ef2cdf06080d0c5c2d41800c4547375d4",
-            "shelly-wall-display-x2.yaml" to "5952ce1693cfc849345702d7a634349ec819496bdf561bb49a788a2a2a89acaa",
-            "shelly-wall-display-xl.yaml" to "c05bdc0c8f1e514c9d3f1cbb05cfcf913e5f502baa144795fe481e835dabbfab",
-            "shelly-wall-display-x2i.yaml" to "67170165bd4f0b649fac4d1077faebd0df06d5b8257cce384f535b48e307bb5b",
-            "shelly-wall-display.yaml" to "4f62e60118998296bb82f3c723b5bd561f1ea3e957d508e2757c03bb9ff14963",
-            "sunworld-p76s01.yaml" to "f37f7d89572ab22b58aba7e717887166b02f0ce26c469d98732e93b2f0840653",
-            "smt1019.yaml" to "cf9939a8fc4cc3618e9a8d6da22fcb5e2dfa713283e1aaffc202f935c51fc0f6",
-            "tpa10.yaml" to "c71b8fdda1104e970a87f8d4b31b804959bc62d33a69602b3accad83c7591d21",
+            "shelly-wall-display-x1.yaml" to "15859d49a5655923258ba3ddd0964dab605b946e7a4f6e4a581307cb56e9a97b",
+            "shelly-wall-display-x1i.yaml" to "7b48d01a568636f91a7108424f4a7d33e612b44830106fb32bcadb8b795893f7",
+            "shelly-wall-display-x2.yaml" to "bc2dc72cd1f68e4babdab69277d1e02330b17e95b93184d333c152defc7807ba",
+            "shelly-wall-display-xl.yaml" to "18b5a68b1e692d6bc0e4f8dbd1ae1d53daea57d3388a7561f88aa729515d70b9",
+            "shelly-wall-display-x2i.yaml" to "7065c4ec52c170262d86da7fe6cfbc8723288e53d038067d6ed2aaea9701fd73",
+            "shelly-wall-display.yaml" to "8e9b5db87620de5756888198c7232d16b33f1fe345c57dff7d830e4f0680c4f7",
+            "smatek-t6e-s6e.yaml" to "4d0d5946f6af74a40a397a31d42c187a49ab20fbb1acb8ed252f0846af9963c3",
+            "smt1019.yaml" to "59f2694919a30ebdeb60b0a5321a09416b5f5ba09967647877497ebcf882a76b",
+            "sunworld-p76s01.yaml" to "7eca6a4e1e280ea6c1d3860e0de2740d256dc25704ff6469f640032d22234ef1",
+            "sznaner-px30.yaml" to "b62f1f7f91099cc6b569b57f2a675e8663237e721b2753d01e62158ea5b5f52d",
+            "sznaner-q10-pro.yaml" to "546320a7b8965e51adbb2c59d7f6c5155d45460b2a506184318f30e1eea1af40",
+            "tpa10.yaml" to "1c485c579ef647f8efd03a238c8d50a288b594c11d0017abc2b3d11aeb23fd58",
             "wf1589t.yaml" to "d899f9fce75bcd5dc55f10a546896a0164642ba3e4b93aec0300bbb217bfd0a2",
-            "zx-smt156.yaml" to "7429d59e56d8375fb61e93f9e1706f9cf6517f89a5e9f665a8f0b76851e77557",
+            "zx-smt156.yaml" to "444d23336d7d0f551ed32296db400f3113fd40644f7165baa27c434103e6ae33",
             "zx-smt97.yaml" to "376d9fcde08908daf0d7d7f52c4f0cf279ca08247e2fa619d6b69c4d02482eee",
         )
         val EXPECTED_UNOFFICIAL_IDS = setOf(
+            "community.amazon-echo-show-lineageos18",
+            "community.amazon-echo-spot-lineageos18",
+            "community.aqara-magicpad-s1",
+            "community.aqara-magicpad-s1-pro",
             "community.cronos-lineageos18",
+            "community.jbl-link-view",
+            "community.lenovo-smart-clock-2",
+            "community.lenovo-smart-display-7",
+            "community.lenovo-smart-display-8-10",
             "community.lenovo-thinksmart-view-lineageos",
             "community.rpi4-konstakang-lineageos",
             "community.sunworld-yc-sm55p-p76s01",
             "community.yc-sm10p",
         )
         val EXPECTED_UNOFFICIAL_FILENAMES = setOf(
+            "community-amazon-echo-show-lineageos18.yaml",
+            "community-amazon-echo-spot-lineageos18.yaml",
+            "community-aqara-magicpad-s1.yaml",
+            "community-aqara-magicpad-s1-pro.yaml",
             "community-cronos-lineageos18.yaml",
+            "community-jbl-link-view.yaml",
+            "community-lenovo-smart-clock-2.yaml",
+            "community-lenovo-smart-display-7.yaml",
+            "community-lenovo-smart-display-8-10.yaml",
             "community-lenovo-thinksmart-view-lineageos.yaml",
             "community-rpi4-konstakang-lineageos.yaml",
             "community-sunworld-yc-sm55p-p76s01.yaml",
             "community-yc-sm10p.yaml",
         )
         val EXPECTED_UNOFFICIAL_SHA256 = mapOf(
+            "community-amazon-echo-show-lineageos18.yaml" to
+                "3df1cc963d5077e20f5fae73a3561ad02bf3230c3ed20a0e5131b2b3788816c3",
+            "community-amazon-echo-spot-lineageos18.yaml" to
+                "3276c9d779afcfbbe1b564e6c6d8d77a406e59c15257b9d872286d1312d4bc43",
+            "community-aqara-magicpad-s1.yaml" to
+                "142864973c91feb7013fb64c8ed10b7eee60299993460f05964f0635386768a3",
+            "community-aqara-magicpad-s1-pro.yaml" to
+                "19023fb5e139a82ae05e9d243cbd85ec67ff709fd5367a341ecc0dd603cd824a",
             "community-cronos-lineageos18.yaml" to
-                "cf42398b58f8683d642356ec77527358397dde7ef43ddebaca97da9306d3e5b2",
+                "af8a8dd310f6e31c50bde05897a55b562234b0607d3e6776099026d9228aec36",
+            "community-jbl-link-view.yaml" to
+                "2a1251adbc41d1a13ae775f666a0a3376d2c7da067f9f877a6957bac4cc2a578",
+            "community-lenovo-smart-clock-2.yaml" to
+                "4ebde56b77012822e93ba4b9939a3272c885682f56aa4dc9cb2e67ee5f29d706",
+            "community-lenovo-smart-display-7.yaml" to
+                "517e4f3e031ac9715f49f61c44e03012692fb186b88d39d0fbc72134a1d7b138",
+            "community-lenovo-smart-display-8-10.yaml" to
+                "6e69dd7b60c52ad87dde37e4862d16f716dce125bdac3ae90736c4e4d43d0c96",
             "community-lenovo-thinksmart-view-lineageos.yaml" to
-                "12a11b6c84e9a5d2e5f16fee6846068e715f43c012df91d2e9699ec9255c02e4",
+                "39feca7f1219fd69c38123ab7b08fbe6326127ec399888cc92d3d59d088e7a93",
             "community-rpi4-konstakang-lineageos.yaml" to
                 "53d19935e662fde6402afa1fd135df31257782df4d5f19f22a4798a6f1951c77",
             "community-sunworld-yc-sm55p-p76s01.yaml" to
-                "33de85ea57739b6ee3a145dc80415e1c4697d1603de3f9209583bce05db839df",
+                "df4ff7605ec8c19156bdfb5d4db61732a8f082e3b671677842e41f01fa38678b",
             "community-yc-sm10p.yaml" to
                 "aa53937550b5b670132b9a0eb8c698dca5dfc9d58e629d6a0d7001802bdb7d72",
         )

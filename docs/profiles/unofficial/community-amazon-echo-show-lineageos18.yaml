@@ -1,0 +1,147 @@
+schema: 2
+id: community.amazon-echo-show-lineageos18
+version: 1.1.0
+display_name: Unofficial Amazon Echo Show (LineageOS 18.1)
+soc_class: MediaTek MT8163
+logging:
+  known_noise:
+    - selinux-permissive
+soc:
+  model: MediaTek MT8163
+  cpu_cores:
+    - architecture: Arm Cortex-A53
+      count: 4
+metadata:
+  author: ha-paneld maintainers
+  source: https://github.com/panel-assistant/android/issues/28
+  license: Apache-2.0
+  maturity: draft
+  tested_firmware: []
+  limitations:
+    - Matches only owner-installed LineageOS 18.1 builds for Echo Show 5 Gen 1 (checkers), Echo Show 5 Gen 2 (cronos) and Echo Show 8 Gen 1 (crown) via ro.product.system.device paired with a LineageOS build identity; stock Fire OS is unsupported and never matches.
+    - Panel Assistant does not offer bootloader unlocking, flashing, recovery or ROM maintenance.
+    - Derived from static firmware analysis of lineage-18.1 builds (checkers v0.9, cronos v0.6, crown v0.7) plus one contributor report on cronos; no unit has been maintainer-validated or fleet-qualified.
+    - For Echo Spot (1st gen, rook, TI OPT3001 ambient-light-only sensor, 2.5-inch circular display, no EchoParts), use community-amazon-echo-spot-lineageos18.yaml.
+    - Operates in zero-root posture without Magisk (stock LineageOS 18.1 provides /system/bin/adb_root for ADB debugging only, not app-callable su); remote tap, screenshots and navigation bar control use Android AccessibilityService.
+    - Screen-off defaults to brightness-zero because mediatek,lcd-backlight has no bl_power node and goodix-ts.idc does not declare touch.wake = 1; keep brightness-zero until live bench testing confirms whether accessibility-lock wakes on touch or requires a volume button.
+    - On checkers, cronos and crown, the physical camera privacy shutter switch (SW_CAMERA_LENS_COVER, switch 9, managed by EchoParts) is treated as strictly read-only; Panel Assistant never grabs or overrides it.
+    - Userspace is 32-bit armeabi-v7a only; 64-bit arm64-v8a binaries cannot run.
+    - Camera and microphone paths remain undeclared until proven on live hardware; standard Android sensors (Solteam JSA1214 ambient light and proximity) remain uncharacterised on these builds.
+requires:
+  # system_device, lineage_device, and provisioning.software.webview ABI/provider fields require 1.1.0-rc1+.
+  min_core_version: 1.1.0-rc1
+  drivers:
+    - screen.brightness-zero
+    - sensor.android
+    - update.webview
+match:
+  priority: 500
+  fallback: false
+  any:
+    - priority: 980
+      all:
+        - field: system_device
+          op: equals
+          values:
+            - checkers
+        - field: build_display
+          op: starts_with
+          values:
+            - lineage_checkers
+    - priority: 980
+      all:
+        - field: system_device
+          op: equals
+          values:
+            - checkers
+        - field: lineage_device
+          op: equals
+          values:
+            - checkers
+    - priority: 980
+      all:
+        - field: system_device
+          op: equals
+          values:
+            - cronos
+        - field: build_display
+          op: starts_with
+          values:
+            - lineage_cronos
+    - priority: 980
+      all:
+        - field: system_device
+          op: equals
+          values:
+            - cronos
+        - field: lineage_device
+          op: equals
+          values:
+            - cronos
+    - priority: 980
+      all:
+        - field: system_device
+          op: equals
+          values:
+            - crown
+        - field: build_display
+          op: starts_with
+          values:
+            - lineage_crown
+    - priority: 980
+      all:
+        - field: system_device
+          op: equals
+          values:
+            - crown
+        - field: lineage_device
+          op: equals
+          values:
+            - crown
+platform:
+  su_form: none
+  app_can_su: false
+  has_recents: true
+hardware:
+  led:
+    mechanism: none
+    transfer: identity
+  screen_off: brightness-zero
+  has_button_backlight: false
+sensors:
+  proximity_technology: Android proximity sensor
+  light_technology: Ambient light
+  cht8305: false
+  room_temp_offset_c: 0.0
+identity:
+  manufacturer: Amazon
+  model_label_strategy: display-name
+input:
+  evdev_buttons: []
+cpu: {}
+display:
+  geometry:
+    - variant: Echo Show 5
+      width_px: 960
+      height_px: 480
+      active_diagonal_in: 5.5
+      evidence: specification
+      evidence_note: Amazon Echo Show 5 (1st and 2nd Generation) specification, 5.5-inch 960x480.
+    - variant: Echo Show 8
+      width_px: 1280
+      height_px: 800
+      active_diagonal_in: 8.0
+      evidence: specification
+      evidence_note: Amazon Echo Show 8 (1st Generation) specification, 8.0-inch 1280x800.
+provisioning:
+  software:
+    webview:
+      # 32-bit armeabi-v7a userspace only (abilist64 is empty); LineageOS 18.1 allows com.android.webview and com.google.android.webview.
+      abis:
+        - armeabi-v7a
+      providers:
+        - com.android.webview
+        - com.google.android.webview
+  display: {}
+  packages: []
+  recipes: []

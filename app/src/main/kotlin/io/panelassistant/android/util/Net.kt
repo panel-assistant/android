@@ -28,11 +28,18 @@ fun localPanelAddresses(
  * First usable (non-loopback, non-link-local) IPv4 address of an up interface (works for both Wi-Fi and Ethernet panels),
  * or null if none. Used for the `configuration_url` ("Visit" link) and the info page.
  */
-fun localIpv4(): String? {
+fun localIpv4(): String? = localIpv4(::upInterfaceAddresses)
+
+private fun upInterfaceAddresses(): Sequence<() -> Iterator<InetAddress>> =
+    NetworkInterface.getNetworkInterfaces().asSequence().map { nif ->
+        { if (!nif.isUp || nif.isLoopback) emptyList<InetAddress>().iterator() else nif.inetAddresses.iterator() }
+    }
+
+/** Interfaces are read lazily and in order: the first usable address wins, and a later failure cannot discard it. */
+internal fun localIpv4(interfaces: () -> Sequence<() -> Iterator<InetAddress>>): String? {
     runCatching {
-        for (nif in NetworkInterface.getNetworkInterfaces()) {
-            if (!nif.isUp || nif.isLoopback) continue
-            for (addr in nif.inetAddresses) {
+        for (addresses in interfaces()) {
+            for (addr in addresses()) {
                 if (isUsableIpv4(addr)) return addr.hostAddress
             }
         }
@@ -89,11 +96,7 @@ private fun isLanLocal(addr: InetAddress): Boolean =
     addr.isLoopbackAddress || addr.isLinkLocalAddress || addr.isSiteLocalAddress || addr.isAnyLocalAddress ||
         (addr is Inet6Address && (addr.address[0].toInt() and 0xfe) == 0xfc) // fc00::/7 ULA
 
-/**
- * True if [host] parses to a loopback address. Unparseable values return false. Used by the hardened-mode
- * gate that trusts only software already on the panel (loopback), where a broader LAN-local match would be
- * too permissive.
- */
+/** True if [host] parses to a loopback address. */
 fun isLoopbackPeer(host: String): Boolean = parseAddress(host)?.isLoopbackAddress ?: false
 
 /**

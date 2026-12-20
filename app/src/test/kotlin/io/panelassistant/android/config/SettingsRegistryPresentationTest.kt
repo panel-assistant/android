@@ -7,6 +7,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SettingsRegistryPresentationTest {
+    @Test fun panelNotificationsAreOptionalDeviceLocalAndApplyWithoutAReload() {
+        val spec = SettingsRegistry.spec("notifications_enabled")!!
+        assertEquals("false", spec.default)
+        assertEquals(Scope.DEVICE, spec.scope)
+        assertEquals(RendererApply.LIVE, spec.renderer)
+        assertFalse(spec.haExposedByDefault)
+    }
+
     @Test fun interfaceLanguageIsBasicDeviceLocalAndDoesNotApplyLive() {
         val spec = requireNotNull(SettingsRegistry.spec("ui_language"))
 
@@ -22,7 +30,8 @@ class SettingsRegistryPresentationTest {
         assertTrue("cs" in spec.options)
         assertTrue("pt-BR" in spec.options)
         assertTrue(SettingValue.validate(spec, "pt") is Validation.Bad)
-        assertTrue(SettingValue.validate(spec, "pt-PT") is Validation.Bad)
+        assertEquals("pt-PT", (SettingValue.validate(spec, "pt-PT") as Validation.Ok).normalized)
+        assertTrue(SettingValue.validate(spec, "pt-AO") is Validation.Bad)
     }
 
     @Test fun keepPanelResponsiveDefaultsOn() {
@@ -49,13 +58,6 @@ class SettingsRegistryPresentationTest {
         assertTrue(help.contains("Android Home app"))
     }
 
-    @Test fun processAndSystemLogShippingRemainSeparateOptIns() {
-        val system = SettingsRegistry.spec("log_ship_system_enabled")!!
-        assertEquals("false", system.default)
-        assertTrue(system.help.contains("when Ship logs is on"))
-        assertTrue(system.help.contains("Requires TCP or HTTP"))
-    }
-
     @Test fun navbarModeIsAHomeAssistantSelectWithAConfigureSyncControl() {
         val spec = SettingsRegistry.spec("navbar_mode")!!
         assertFalse(spec.haExposedByDefault)
@@ -80,7 +82,7 @@ class SettingsRegistryPresentationTest {
         val groups = SettingsRegistry.SPECS.map { it.group }.distinct()
         assertTrue(groups.indexOf("Sensors") < groups.indexOf("Diagnostics"))
         assertEquals(
-            listOf("screen", "volume", "illuminance", "proximity", "proximity_level", "auto_sleep_activity", "temperature", "humidity", "room_temp", "room_humidity", "room_temp_offset"),
+            listOf("screen", "volume", "illuminance", "room_noise_level", "proximity", "proximity_level", "auto_sleep_activity", "temperature", "humidity", "room_temp", "room_humidity", "room_temp_offset"),
             SettingsRegistry.SPECS.filter { it.group == "Sensors" }.map { it.key },
         )
         val screen = SettingsRegistry.spec("screen")!!
@@ -108,11 +110,13 @@ class SettingsRegistryPresentationTest {
         assertTrue(SettingsRegistry.spec("auto_sleep_activity")!!.ha!!.readOnly)
     }
 
-    @Test fun onlySensorsCardEntitiesSyncToHomeAssistantByDefault() {
+    @Test fun onlySensorsCardEntitiesAndTheMicrophoneMuteSyncToHomeAssistantByDefault() {
         SettingsRegistry.SPECS.filter { it.ha != null }.forEach { spec ->
             assertEquals(
                 "unexpected HA sync default for ${spec.key}",
-                spec.group == "Sensors" && spec.key !in setOf("auto_sleep_activity"),
+                // The owner's microphone mute is the one control enabled by default: a privacy switch an
+                // automation should find without first enabling a hidden entity.
+                spec.group == "Sensors" && spec.key !in setOf("auto_sleep_activity") || spec.key == "microphone_mute",
                 spec.haExposedByDefault,
             )
         }

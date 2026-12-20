@@ -40,6 +40,8 @@ import io.panelassistant.android.control.InteractiveController
 import io.panelassistant.android.control.NavbarController
 import io.panelassistant.android.control.PrivilegedRouteObservation
 import io.panelassistant.android.control.WakeOutcome
+import io.panelassistant.android.gesture.PanelGestureRuntime
+import io.panelassistant.android.gesture.PanelGestures
 import io.panelassistant.android.control.AndroidWifiDiagnostics
 import io.panelassistant.android.control.AndroidWifiOutageStore
 import io.panelassistant.android.control.WifiDiagnosticDemand
@@ -70,14 +72,10 @@ import io.panelassistant.android.http.ConfigDiscoverySuggestions
 import io.panelassistant.android.http.DiagReader
 import io.panelassistant.android.http.retainCompanionLeaseUntilHelperIdle
 import io.panelassistant.android.logship.LogCapture
-import io.panelassistant.android.logship.LogShipper
-import io.panelassistant.android.logship.webViewConsoleEnabled
-import io.panelassistant.android.security.ApprovalBroker
 import io.panelassistant.android.security.LocalApprovalBroker
 import io.panelassistant.android.sensors.SensorReporter
 import io.panelassistant.android.sensors.SensorLightPublisher
 import io.panelassistant.android.sensors.submitIlluminanceIfExposed
-import io.panelassistant.android.panelassistant.PanelAssistantApprovalState
 import io.panelassistant.android.panelassistant.PanelAssistantCommand
 import io.panelassistant.android.panelassistant.PanelAssistantCommandProcessor
 import io.panelassistant.android.panelassistant.PanelAssistantCommandResult
@@ -265,13 +263,13 @@ internal data class NetworkRuntimeIdentity(
 internal data class ConfigOwnerRefreshPlan(
     val adaptiveBrightness: Boolean,
     val autoSleep: Boolean,
-    val logShipping: Boolean,
     val keepAwake: Boolean,
     val launcherHome: Boolean,
     val rendererTarget: Boolean,
     val camera: Boolean,
     val panelAssistantTransport: Boolean,
     val androidDeviceName: Boolean,
+    val microphoneMute: Boolean,
     val cameraExposure: Boolean = false,
 )
 
@@ -279,20 +277,24 @@ internal fun configOwnerRefreshPlan(changedKeys: Set<String>): ConfigOwnerRefres
     val ha = setOf("ha_url", "ha_token", "ha_refresh_token", "ha_token_expiry", "ha_client_id", HaConnectionRoutes.EPOCH_KEY)
     return ConfigOwnerRefreshPlan(
         adaptiveBrightness = changedKeys.any(ha::contains),
-        autoSleep = changedKeys.any((ha + setOf("panel_id", "ha_area", PresenceMode.KEY, "auto_sleep_touch_delay_seconds"))::contains),
-        logShipping = changedKeys.any(setOf(
-            "log_ship_enabled", "log_ship_system_enabled", "log_ship_host", "log_ship_port", "log_ship_protocol",
-        )::contains),
+        // The Area names the room whose presence and lights Auto sleep follows; an import or restore that
+        // changes only the Area must refresh it as the Configure door does (noteAreaChanged).
+        autoSleep = changedKeys.any((ha + setOf("panel_id", "ha_area", PresenceMode.KEY, "auto_sleep_touch_delay_seconds", ROOM_LIGHTS_PRESENCE_KEY, PRESENCE_LIGHT_SOURCES_PREF))::contains),
         keepAwake = "keep_awake" in changedKeys,
         launcherHome = changedKeys.any(setOf("launcher_package", "dashboard_package", "ha_url", SETUP_EVER_COMPLETED_PREF)::contains),
         rendererTarget = changedKeys.any((ha + setOf("dashboard_package", "home_dashboard"))::contains),
         // The master switch closes a live session on this lane too, not only on the watchdog tick.
         camera = "camera_enabled" in changedKeys,
+        // The bias is read only when a capture request is built, so a live session must rebuild its request.
         cameraExposure = "camera_exposure" in changedKeys,
-        // Credentials only; the owner itself ignores a change that leaves the credential identity equal.
-        panelAssistantTransport = "http_port" in changedKeys || changedKeys.any(ha::contains),
+        panelAssistantTransport = "http_port" in changedKeys ||
+            "dashboard_package" in changedKeys ||
+            (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY && ("home_dashboard" in changedKeys || "dashboard_launch_path" in changedKeys)) ||
+            changedKeys.any(ha::contains),
         // A rename from Home Assistant, the sidebar or the Configure page, or a restored name.
         androidDeviceName = "friendly_name" in changedKeys,
+        // A mute set on the Configure page, by a bundle import or a restore reaches Home Assistant at once.
+        microphoneMute = "microphone_mute" in changedKeys,
     )
 }
 
@@ -316,7 +318,12 @@ internal data class NetworkConfigurationSnapshot(
  * configured dashboard activity, whether that is the built-in Home Assistant renderer or a launchable
  * external dashboard application.
  */
-class PaneldService : Service() {
+class PaneldService internal constructor(
+    private val filterRuntimeFactory: ((Config, EntityLearningManager, () -> Long,
+        io.panelassistant.android.panelassistant.PanelAssistantBlobs) ->
+        io.panelassistant.android.panelassistant.PanelAssistantEntityFilterRuntime)?,
+) : Service() {
+    constructor() : this(io.panelassistant.android.panelassistant.PanelAssistantEntityFilterPrototype.runtimeFactory())
     private var guardDbRedirect = false
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     // One dedicated transition lane owns initial start, config rebuilds, reconnects, and final teardown.
@@ -398,13 +405,13 @@ class PaneldService : Service() {
     private lateinit var sensors: SensorReporter
     private lateinit var wifiDiagnostics: AndroidWifiDiagnostics
     private lateinit var wifiOutageTracker: WifiOutageTracker
-    private lateinit var logShipper: LogShipper
     private lateinit var logCaptureApp: LogCapture
     private lateinit var logCaptureSystem: LogCapture
-    private lateinit var logCaptureWebView: LogCapture
 
     // Controllers are fields so the network runtime can be rebuilt on a panel_id change.
     private lateinit var haLinks: ServiceHaLinks
+    /** The Bluetooth proxy; null on a panel without BLE hardware. */
+    private var bluetoothProxy: io.panelassistant.android.bluetooth.PanelBluetoothProxy? = null
     private val androidDeviceName by lazy { AndroidDeviceName.of(this) }
     internal var portalNameAccessibility: io.panelassistant.android.platform.AccessibilityActions =
         io.panelassistant.android.input.PanelAccessibilityService
@@ -436,8 +443,8 @@ class PaneldService : Service() {
         } else io.panelassistant.android.panelassistant.PanelAssistantChannelCatalog.describe(wire)
     })
 
-    // Native transport commands reach the current runtime generation's ordered command authority and the
-    // same approval broker as every other remote command.
+    // Native transport commands reach the current runtime generation's ordered command authority; the camera's
+    // on-panel approval goes through the shared approval broker.
     private val panelAssistantCommands = object : PanelAssistantCommandSink {
         override fun submit(command: PanelAssistantCommand, done: (PanelAssistantCommandResult) -> Unit) {
             val commands = runCatching { runtime.current().commands }.getOrNull()
@@ -445,12 +452,7 @@ class PaneldService : Service() {
             commands.submit(command, CommandOrigin.panelAssistant(command.requestId), done)
         }
 
-        override fun approvalState(approvalId: String): PanelAssistantApprovalState =
-            when (LocalApprovalBroker.instance.state(approvalId)) {
-                ApprovalBroker.State.PENDING -> PanelAssistantApprovalState.PENDING
-                ApprovalBroker.State.APPROVED -> PanelAssistantApprovalState.APPROVED
-                ApprovalBroker.State.ABSENT -> PanelAssistantApprovalState.ABSENT
-            }
+        override fun approvalState(approvalId: String) = LocalApprovalBroker.instance.state(approvalId)
 
         override fun withdrawApproval(approvalId: String) {
             LocalApprovalBroker.instance.deny(approvalId)
@@ -502,12 +504,18 @@ class PaneldService : Service() {
         this, teardownBoundary, voiceAudio.microphoneMute,
         { controls.vendorServiceStarter }, { displayPower.screen }, { core }, { webViewRebindRestart },
         onPackageChanged = { pkg ->
-            scope.launch(Dispatchers.IO) {
-                if (teardownBoundary.isStopping) return@launch
-                displayPower.refreshScreenOffRoute(pkg)
-                controls.vendorServiceStarter?.recheckPolicy()
-            }
+            vendorSoftware.observe(pkg)
+            displayPower.refreshScreenOffRoute(pkg)
+            controls.vendorServiceStarter?.recheckPolicy()
         },
+    )
+    // The service's gesture primitives, registered while the runtime runs.
+    private val gestures = ServiceGestures(
+        teardownBoundary, { config }, { core }, { displayPower.screen }, { controls },
+        { runtime.current().commands }, { voiceAudio.voice },
+    )
+    private val vendorSoftware = ServiceVendorSoftware(
+        this, scope, teardownBoundary, { profile }, { controls.system }, { config },
     )
     private val restartAfterInternalBoundary = AtomicBoolean(false)
     private var upgradeShutdownClaim: UpgradeShutdownClaim? = null
@@ -559,16 +567,11 @@ class PaneldService : Service() {
         val preparedConfig = Config(this@PaneldService)
         preparedConfig.migrateLiveStore() // carry persisted settings across a schema bump before anything reads them
         // These migrations and generated identities precede every renderer and network owner.
-        preparedConfig.migrateLogShipTcpDefault()
         io.panelassistant.android.platform.reconcileSetupDeviceAdmin(
             preparedConfig, io.panelassistant.android.platform.AndroidScreenPower(this@PaneldService),
         )
         preparedConfig.ensureDeviceUid()
         preparedConfig.ensurePanelId()
-        val preparedLiveSettings = LiveSettingAuthority.persistent(
-            this@PaneldService, PanelCommandDispatcher.APPLY_SETTING_KEYS,
-            onLatePending = { key -> scheduleLiveSettingRetries(setOf(key)) },
-        )
         val wifiStore = AndroidWifiOutageStore(this@PaneldService)
         val preparedEntityLearning = EntityLearningManager(
             context = this@PaneldService,
@@ -605,15 +608,24 @@ class PaneldService : Service() {
         // An older same-process service must finish teardown before this generation changes them.
         restartLease.awaitPredecessor()
         if (teardownBoundary.isStopping) return
+        // The journal is read once into memory. Read it only after the older generation has drained its
+        // commands, or an entry a newer Home Assistant command retired there would replay here.
+        val preparedLiveSettings = LiveSettingAuthority.persistent(
+            this@PaneldService, PanelCommandDispatcher.APPLY_SETTING_KEYS,
+            onLatePending = { key -> scheduleLiveSettingRetries(setOf(key)) },
+        )
         when (BundledHelperInstaller.ensureCurrent(this@PaneldService)) {
             BundledHelperInstaller.Result.INSTALLED -> Log.i(TAG, "migrated bundled root helper for this release")
-            BundledHelperInstaller.Result.FAILED -> Log.w(
+            BundledHelperInstaller.Result.FAILED,
+            BundledHelperInstaller.Result.REPLACEMENT_CAPABILITY_UNKNOWN -> Log.w(
                 TAG,
                 "root helper migration failed (${BundledHelperInstaller.lastReason ?: "no reason recorded"}); " +
                     "versioned helper features remain unavailable",
             )
             BundledHelperInstaller.Result.BLOCKED_ACTIVE ->
                 Log.i(TAG, "retaining current root helper while Guard DB maintenance owns recovery")
+            BundledHelperInstaller.Result.DEFERRED_LEGACY ->
+                Log.w(TAG, "retaining current root helper (${BundledHelperInstaller.lastReason})")
             BundledHelperInstaller.Result.REPROVISION_REQUIRED ->
                 Log.w(TAG, "root helper reprovision required: ${BundledHelperInstaller.lastReason ?: "no reason recorded"}")
             BundledHelperInstaller.Result.ALREADY_CURRENT,
@@ -713,7 +725,7 @@ class PaneldService : Service() {
             },
             serviceStopping = { teardownBoundary.isStopping },
         )
-        config.attachProfile(profile)   // supplies per-panel manufacturer/model defaults
+        config.attachServiceProfile(profile)   // per-panel defaults; publishes the zoom the dashboard applies
         appliedNetworkConfiguration = currentNetworkConfigurationSnapshot()
         sensors = SensorReporter(this, config, profile)
         sensors.screenDark = { displayPower.screen.currentOffGeneration() != null }
@@ -729,19 +741,23 @@ class PaneldService : Service() {
             helperDump = HelperClient::logcatDump,
             knownNoise = { profile.knownLogNoise },
         )
-        // The dashboard's JavaScript console, read over a CDP relay the user started. Off unless log
-        // shipping is configured, and never in Hardened mode, where the relay itself is refused.
-        logCaptureWebView = LogCapture.webView(scope) { webViewConsoleEnabled(config) }
-        // Optional remote log shipping (off + inert unless a sink host is configured). Started in
-        // onStartCommand alongside the other network subsystems; restarted on a /config change.
-        logShipper = LogShipper(config, scope, logCaptureApp, logCaptureWebView, logCaptureSystem)
 
         displayPower.buildControllers()
         voiceAudio.buildAnnouncements()
+        bluetoothProxy = io.panelassistant.android.bluetooth.PanelBluetoothProxy.create(this, config, profile.appCanSu)
+            ?.also { proxy -> proxy.bindStatusSink { runtime.observe()?.value?.core?.publishBluetoothProxyState() } }
         haLinks = ServiceHaLinks(
             this, scope, config, teardownBoundary, panelAssistantReporter, panelAssistantCommands,
-            voiceAudio.panelAssistantVoice, voiceAudio.voiceStream, { runtime }, { server },
-            panelAssistantLogs = io.panelassistant.android.panelassistant.PanelAssistantLogs(config, logCaptureApp, logCaptureSystem, logShipper::setPanelAssistantForwarding),
+            voiceAudio.panelAssistantVoice, voiceAudio.voiceStream,
+            voiceAudio::submitNotificationAudio, voiceAudio::cancelNotificationAudio,
+            { runtime }, { server },
+            retryPendingAdbReplacement = { controls.adb.retryPendingReplacement() },
+            panelAssistantLogs = io.panelassistant.android.panelassistant.PanelAssistantLogs(config, logCaptureApp, logCaptureSystem, java.io.File(noBackupFilesDir, "panel-log-spool")),
+            panelAssistantBluetooth = bluetoothProxy?.sender,
+            wakeClips = voiceAudio.wakeClips,
+            filterRuntimeFactory = filterRuntimeFactory?.let { create ->
+                { clock, blobs -> create(config, preparedEntityLearning, clock, blobs) }
+            },
         )
         displayPower.bindHaAmbient()
         controls.buildLighting(preparedLed)
@@ -872,6 +888,7 @@ class PaneldService : Service() {
             voiceTest = io.panelassistant.android.assist.VoiceTestTrigger { voiceAudio.voice.trigger() },
             voiceDiagnostics = io.panelassistant.android.assist.VoiceDiagnosticsControl.following { voiceAudio.voice },
             voiceMicrophone = { voiceAudio.voice.microphoneStatus().copy(route = voiceAudio.captureRoute()) },
+            wakeClips = voiceAudio.wakeClips,
             wakeWords = voiceAudio.wakeWordCatalog,
             onWakeWordsChanged = { voiceAudio.restartVoice() },
             // Controller-sourced setting values (their state isn't in the config namespace) so the
@@ -882,9 +899,8 @@ class PaneldService : Service() {
             recommendedFontScale = profile.recommendedFontScale,
             // Vendor taming: the controller and this panel's curated recommendations (picker group 1).
             tame = controls.tame, tameProfileCandidates = profile.tameVendorCandidates,
-            // Live log viewer sources (Logs tab). System is gated on Su.available() per request.
-            logApp = logCaptureApp, logSystem = logCaptureSystem, logWebView = logCaptureWebView,
-            webViewConsoleEnabled = { webViewConsoleEnabled(config) },
+            // Sources of the session `logs` family. System is gated on the helper's LOGCAT capability per subscription.
+            logApp = logCaptureApp, logSystem = logCaptureSystem,
             effectiveBrightness = { displayPower.brightness.getBrightness() },
             onRepairCompanionUrl = componentOperations::repairCompanionUrl,
             onInstallComponent = { name, action, version -> componentOperations.installComponent(name, action, version) },
@@ -892,14 +908,14 @@ class PaneldService : Service() {
             freshPowerSafetyRepairCapability = displayPower.powerSafety::repairCapabilityFresh,
             onRepairPowerSafety = displayPower::repairPowerSafety,
             // One-line EFR32 radio status for the Install-tab Radio card; null when this panel has no radio.
-            radioStatus = { if (profile.zigbeeGatewayDir != null) controls.zigbeeHealth.snapshot() else null },
+            radioStatus = { if (profile.hasZigbeeRadio) controls.zigbeeHealth.snapshot() else null },
             camera = camera,
             permissionStatus = { PanelPermissionRepair.observe(this, voiceAudio.microphonePresence().offered, cameraReason()) },
             panelAssistantTransport = haLinks.panelAssistantTransport,
             onZigbeeJoinRetry = { runtime.current().commands.requestZigbeeJoin() },
-            // LAN ha-paneld peers over mDNS for the header panel switcher. Captures the `mdns` FIELD (not a
-            // snapshot) so it follows reconfigure()'s reassignment; browsePeers null-guards the swap window.
-            peers = { mdns.browsePeers() },
+            // The header panel switcher's roster: the panels Panel Assistant last stated, kept while it is
+            // unreachable. Read per request, so a push or a rename shows at the next page load.
+            peers = { switcherPeers(config) },
             // Report the current advertiser rather than a startup snapshot: DHCP may not have completed
             // when the service began, and the operator needs to see a later failed/deferred advertisement.
             mdnsWarningProjection = {
@@ -941,6 +957,7 @@ class PaneldService : Service() {
             refreshStorageHealth = storageHealth::refreshStorageHealthForStatus,
             manageTable = manageTable,
             door = { runCatching { runtime.current().commands }.getOrNull() },
+            republishState = { channel -> runtime.observe()?.value?.core?.reconcile(channel) },
         )
         storageHealth.subscribe(::onStorageHealthSnapshot)
         sensors.setLearnedProximityListener {
@@ -972,8 +989,9 @@ class PaneldService : Service() {
         buttonBacklightTransfer = profile.buttonBacklightTransfer,
         media = voiceAudio.media.takeIf { profile.hasSpeaker },
         hasCamera = { cameraReason().takeUnless { it == CameraCapabilityReason.UNDETERMINED }?.capable },
+        microphoneOffered = voiceAudio.microphonePresence().offered,
         lightChannel = sensors::lightChannel,
-        canBack = InteractiveController(canSu = profile.appCanSu)::canBack,
+        canBack = InteractiveController(canSu = profile.appCanSu, allowSuFallback = profile.suForm != io.panelassistant.android.device.SuForm.NONE)::canBack,
         autoSleepActivity = { displayPower.autoSleep.activitySnapshot() },
         softwareUpdateSources = componentOperations::softwareUpdateSources,
         zigbeeHealth = controls.zigbeeHealth::snapshot,
@@ -983,9 +1001,35 @@ class PaneldService : Service() {
         learnedProximityEligibility = sensors::hasLearnedProximity,
         learnedProximityState = sensors::learnedProximityState,
         usbDebugging = controls.usbDebugging::observation,
+        bluetoothStatus = bluetoothProxy?.let { proxy -> proxy::status },
+        battery = io.panelassistant.android.sensors.AndroidBatteryTelemetry(this, batteryDeclared = profile.batteryDeclared),
+        roomClimate = sensors::roomClimate,
     ).also { core ->
         core.addStateSink(panelAssistantReporter.bindShape(core::nativeChannelShape))
         core.addEventSink(panelAssistantReporter::event)
+    }
+
+    /** One identify episode for the service, so a runtime rebuild cannot orphan a showing overlay. */
+    private val panelIdentifierOwner = lazy {
+        io.panelassistant.android.control.PanelIdentifier(
+            context = this,
+            screen = displayPower.screen,
+            ledEffect = controls.ledEffect,
+            restoreLed = { runCatching { runtime.current().core.reapplyStoredLed() } },
+            storedLedFrame = { runCatching { runtime.current().core.storedLedFrame() }.getOrNull() },
+            publishScreenOn = { runtime.current().core.publishScreenOn() },
+            publishScreenOff = { runtime.current().core.publishScreenOff() },
+            details = {
+                val wifi = if (::wifiDiagnostics.isInitialized) {
+                    runCatching { wifiDiagnostics.snapshot(WifiDiagnosticDemand(ssid = true)).ssid }.getOrNull()
+                } else null
+                listOfNotNull(
+                    if (::profile.isInitialized) profile.displayName else null,
+                    listOfNotNull(io.panelassistant.android.util.localIpv4(), wifi?.let { getString(R.string.identify_wifi, it) })
+                        .joinToString(" · ").takeIf { it.isNotEmpty() },
+                )
+            },
+        )
     }
 
     private fun buildCommands(core: PanelStateCore): PanelCommandDispatcher = PanelCommandDispatcher(
@@ -1006,21 +1050,26 @@ class PaneldService : Service() {
         onCameraEnabledChanged = { if (::camera.isInitialized) runCatching { camera.onEnabledChanged() } },
         onDashboardTargetChanged = entityLearning::onTargetConfigurationChanged,
         kioskApply = controls.kiosk::apply,
-        goBack = InteractiveController(canSu = profile.appCanSu)::back,
+        goBack = InteractiveController(canSu = profile.appCanSu, allowSuFallback = profile.suForm != io.panelassistant.android.device.SuForm.NONE)::back,
         kioskRecover = controls.kiosk::recoverPersistentState,
         onExternalSettingApplied = liveSettingAuthority::discard,
         onZigbeeExplicitRetry = controls.zigbeeHealth::explicitRetry,
-        goRecents = InteractiveController(canSu = profile.appCanSu)::recents,
+        goRecents = InteractiveController(canSu = profile.appCanSu, allowSuFallback = profile.suForm != io.panelassistant.android.device.SuForm.NONE)::recents,
+        identify = { name -> panelIdentifierOwner.value.identify(name) },
         onAutoSleepConfigChanged = {
             acceptCommittedAutoSleepSetting(liveSettingAuthority) { displayPower.refreshAutoSleepPresence() }
         },
+        onAutoSleepInputsChanged = { displayPower.refreshAutoSleepPresence() },
+        onRoomNoiseConfigChanged = { voiceAudio.roomNoiseChanged() },
+        // Bounded like the presence picker's own interactive read; no answer counts as no Area.
         haAreaAssigned = {
             kotlinx.coroutines.runBlocking {
-                kotlinx.coroutines.withTimeoutOrNull(20_000L) { displayPower.autoSleepHttpApi().prerequisite() }
+                kotlinx.coroutines.withTimeoutOrNull(io.panelassistant.android.sensors.HaPresenceSourceManager.PICKER_READ_TIMEOUT_MS) { displayPower.autoSleepHttpApi().prerequisite() }
             }?.eligible == true
         },
         applyUsbAdbPersist = controls::applyUsbAdbPersist,
         manageTable = manageTable,
+        onBluetoothProxyChanged = { offerPermissions -> bluetoothProxy?.refresh(offerPermissions) },
     )
 
     private fun buildMdns(identity: NetworkRuntimeIdentity): MdnsAdvertiser = MdnsAdvertiser(
@@ -1287,7 +1336,6 @@ class PaneldService : Service() {
             cost.work(units = 1L)
         }
         appliedNetworkConfiguration = desired
-        if (ownerRefresh.logShipping) runCatching { logShipper.reconfigure() }
         if (ownerRefresh.keepAwake) displayPower.applyKeepAwake()
         if (ownerRefresh.autoSleep) runCatching { displayPower.refreshAutoSleepPresence() }
         if (ownerRefresh.rendererTarget) {
@@ -1299,6 +1347,7 @@ class PaneldService : Service() {
         // A camera switch moved on the Configure page, by a bundle import or by provisioning must reach
         // Home Assistant too; otherwise its switch keeps a position the panel has already left.
         if (ownerRefresh.camera) runCatching { core.publishCameraState() }
+        if (ownerRefresh.microphoneMute) runCatching { core.publishMicrophoneMuteState() }
         runCatching { core.publishExposureChanges(changedKeys) }
         if (ownerRefresh.androidDeviceName) {
             val outcome = androidDeviceName.follow(config.chosenFriendlyName)
@@ -1348,6 +1397,7 @@ class PaneldService : Service() {
         val networkAdbManaged: Boolean,
         val networkAdbEpoch: Long,
         val networkAdbActive: Boolean?,
+        val networkAdbReplacementOwnershipPending: Boolean,
         val zigbee: ZigbeeObservation,
         val relayCount: Int,
         val buttonLedCount: Int,
@@ -1371,6 +1421,7 @@ class PaneldService : Service() {
             networkAdbManaged = managedAdb,
             networkAdbEpoch = adbEpoch,
             networkAdbActive = activeAdb,
+            networkAdbReplacementOwnershipPending = activeAdb == true && !persistedAdb && controls.adb.replacementOwnershipPending(),
             zigbee = controls.zigbee.observe(includeRole = true),
             relayCount = controls.relay.count(),
             buttonLedCount = controls.relay.ledCount(),
@@ -1421,7 +1472,8 @@ class PaneldService : Service() {
             networkAdb = NetworkAdbObservation(
                 persisted = controllers.networkAdbPersisted,
                 managed = controllers.networkAdbManaged,
-                external = !controllers.networkAdbPersisted && controllers.networkAdbActive == true,
+                external = !controllers.networkAdbPersisted && controllers.networkAdbActive == true &&
+                    !controllers.networkAdbReplacementOwnershipPending,
                 epoch = controllers.networkAdbEpoch,
             ),
         )
@@ -1441,11 +1493,6 @@ class PaneldService : Service() {
             "HTTP port" to config.httpPort.toString(),
             "Local IP" to (localIpv4() ?: "?"),
             "Local IPv6" to (localIpv6() ?: "—"),
-            "Security mode" to if (config.hardenedSecurityEnabled) {
-                "Hardened · high-impact remote actions need physical on-panel approval"
-            } else {
-                "Relaxed"
-            },
             // Wakelock/Wi-Fi-lock intent vs reality — a panel that should be keep-awake but isn't
             // holding the lock is a strong hint for stalled-idle-connection reports.
             "Keep panel responsive" to if (config.keepAwake) (if (displayPower.power.isHeld()) "on · power locks held" else "on · power lock NOT held") else "off",
@@ -1477,10 +1524,9 @@ class PaneldService : Service() {
             "Network ADB" to networkAdbDiagnostic(
                 controllers.networkAdbPersisted, controllers.networkAdbActive,
                 io.panelassistant.android.control.ManagedNetworkAdb.managed,
-                config.hardenedSecurityEnabled,
+                replacementOwnershipPending = controllers.networkAdbReplacementOwnershipPending,
             ),
             "USB debugging" to io.panelassistant.android.control.usbDebuggingDiagnostic(controls.usbDebugging.statusText()),
-            "Log shipping" to logShipper.statusText(),
             "Audio playback" to voiceAudio.audio.snapshot().statusText(),
         )
         appDatabase?.let { extras["App database"] = it }
@@ -1547,7 +1593,7 @@ class PaneldService : Service() {
     /** This panel's capability snapshot for the settings registry's availableWhen gates
      *  (the Configure form/schema + the dashboard's read-only values card). */
     private fun capabilitiesSnapshot(): Capabilities {
-        runCatching { core.refreshLedRoute() }.onFailure { Log.w(TAG, "LED route refresh failed", it) }
+        runCatching { controls.led.backend() }.onFailure { Log.w(TAG, "LED backend probe failed", it) }
         val privilege = observeTypedShellCapability(
             directSuProbe = Su::observedUsable,
             helperRootProbe = HelperClient::available,
@@ -1610,10 +1656,10 @@ class PaneldService : Service() {
                     io.panelassistant.android.control.AndroidUsbAdbStore(this).canWriteSecureSettings(),
                 zigbeePresent = controllers?.let {
                     zigbeeCapabilityPresent(
-                        declaredGateway = profile.zigbeeGatewayDir != null,
+                        declaredGateway = profile.hasZigbeeRadio,
                         observation = it.zigbee,
                     )
-                } ?: (profile.zigbeeGatewayDir != null && zigbeePresence.get() == true),
+                } ?: (profile.hasZigbeeRadio && zigbeePresence.get() == true),
                 relays = controllers?.relayCount ?: controls.relay.count(),
                 buttonLeds = controllers?.buttonLedCount ?: controls.relay.ledCount(),
                 hasSystemDarkMode = Build.VERSION.SDK_INT >= 29,   // Android 10+ has the system dark/light setting
@@ -1706,12 +1752,14 @@ class PaneldService : Service() {
             controls.startPortalVolumeObserver()
             controls.startAccessibilityRestore()
             displayPower.startAdaptive()
+            gestures.start()
             EntityLearningRuntime.attach(entityLearning)
             componentOperations.attachSoftwareUpdateObservers()
             val kioskRecoveredAtStartup = controls.recoverKioskAtStartup()
             if (teardownBoundary.isStopping) return@runtimeStart
             controls.reassertFeedback()
             sensors.prepare()
+            PanelNotificationRuntime.wake = gestures::wake
             approvalPrompt = ApprovalPrompt(
                 LocalApprovalBroker.instance,
                 wake = { displayPower.screen.ensureOn() },
@@ -1815,14 +1863,14 @@ class PaneldService : Service() {
             // Startup always reconciles both additions and removals from durable desired state against
             // the write-ahead overlay ownership markers. This completes work handed off by profile restart.
             server.requestTameReconcile()
+            // Finish moving to the central renderer values if the last move was cut short.
+            scope.launch { server.reconcileRendererFleet() }
             activeRuntime.core.start()
             displayPower.startAutoSleep()
             controls.startZigbeeHealth()
             liveSettingAuthority.replayKeysObserved(PanelCommandDispatcher.APPLY_SETTING_KEYS) { key, value, previous, fence ->
                 replayLiveSettingObserved(activeRuntime.commands, key, value, previous, fence)
             }
-            // Forward our own logcat to the configured aggregator (no-op unless a sink host is set).
-            logShipper.start()
             // A failed queued mode stays authoritative. Otherwise restore durable intent through the
             // acknowledged command path, so a failed overlay attachment remains pending for retry.
             val restoredNavbarMode = config.navbarMode
@@ -1840,6 +1888,7 @@ class PaneldService : Service() {
             receivers.startScreenOnReconciliation()
             controls.startVendorService()
             receivers.startWebViewRebindWatch()
+            vendorSoftware.observe()
             sensors.start(
                 onLux = { lux ->
                     submitIlluminanceIfExposed(
@@ -1868,7 +1917,8 @@ class PaneldService : Service() {
                 },
                 onGesture = gesture@{
                     val token = sensors.proximityGestureToken()
-                    if (!config.wakeOnWave || !sensors.proximityReady()) {
+                    val waveAction = PanelGestureRuntime.waveAction(config, sensors.proximityReady())
+                    if (waveAction == PanelGestures.NONE) {
                         sensors.completeProximityGesture(token, false)
                         return@gesture
                     }
@@ -1878,17 +1928,24 @@ class PaneldService : Service() {
                         sensors.completeProximityGesture(token, false)
                         return@gesture
                     }
+                    if (waveAction != PanelGestures.WAKE) {
+                        // Another binding runs in place of the wake, still only while the screen is off. Accepted,
+                        // so the detector's cooldown holds and one wave runs it once.
+                        sensors.completeProximityGesture(token, true)
+                        PanelGestureRuntime.dispatch(PanelGestures.WAVE, waveAction)
+                        return@gesture
+                    }
                     val settingGeneration = config.wakeOnWaveGeneration
                     val submitted = displayPower.wakeOnWaveWorker.execute {
                         var accepted = false
                         try {
                             if (
-                                teardownBoundary.isStopping || !config.wakeOnWave || !sensors.proximityReady() ||
+                                teardownBoundary.isStopping || !PanelGestureRuntime.waveEnabled(config) || !sensors.proximityReady() ||
                                 sensors.proximityGeneration() != proximityGeneration ||
                                 config.wakeOnWaveGeneration != settingGeneration
                             ) return@execute
                             accepted = displayPower.screen.wakeIfStillDark(generation) {
-                                !teardownBoundary.isStopping && config.wakeOnWave && sensors.proximityReady() &&
+                                !teardownBoundary.isStopping && PanelGestureRuntime.waveEnabled(config) && sensors.proximityReady() &&
                                     sensors.proximityGeneration() == proximityGeneration &&
                                     config.wakeOnWaveGeneration == settingGeneration
                             } == WakeOutcome.WOKEN
@@ -1933,7 +1990,9 @@ class PaneldService : Service() {
                 displayPower.relightIfUnexpectedlyDark()
                 controls.repairAdminHomeFromCapturedRoute()
             }
-            // Re-assert vendor auto-brightness/auto-dim off and the app's level while the panel runs.
+            // A vendor that moves the backlight behind the app (Home Assistant's Shelly display entities)
+            // is answered while the owner is still looking: a node read and an auto-brightness RPC, nothing
+            // on panels without a vendor screen.
             scope.periodic(
                 intervalMs = VENDOR_HOLD_MS,
                 initialDelayMs = 15_000L,
@@ -2136,6 +2195,7 @@ class PaneldService : Service() {
      * every controller exists; normal destruction has already initialized all of them.
      */
     private fun closeServiceAdmissions() {
+        if (::haLinks.isInitialized) haLinks.closeFilterObserverAdmission()
         portalNameAccessibility.cancelPortalRename()
         approvalPrompt?.close()
         proximityWizard?.close()
@@ -2143,10 +2203,13 @@ class PaneldService : Service() {
         controls.closeAdmissions()
         displayPower.closeAdmission()
         if (::camera.isInitialized) camera.closeAdmission()
+        if (panelIdentifierOwner.isInitialized()) panelIdentifierOwner.value.close()
     }
 
     override fun onDestroy() {
         teardownBoundary.markStopping()
+        PanelNotificationRuntime.wake = {}
+        if (::haLinks.isInitialized) haLinks.closeFilterObserverAdmission()
         portalNameAccessibility.cancelPortalRename()
         controls.closeUsbDebuggingFeedback()
         controls.closeUsbAdbPersistence()
@@ -2154,6 +2217,8 @@ class PaneldService : Service() {
         controls.closeAccessibilityRestore()
         notifications.releaseForeground()
         portalStartupOverlayDismissal?.close()
+        bluetoothProxy?.close()
+        bluetoothProxy = null
         if (guardDbRedirect) {
             stopForeground(true)
             super.onDestroy()
@@ -2222,6 +2287,7 @@ class PaneldService : Service() {
         val ownerCleanup = ServiceOwnerCleanupTracker()
         val mdnsRetirement = AtomicReference<CompletableFuture<Boolean>?>(null)
         val sensorPersistenceClosed = AtomicReference<Future<Unit>?>(null)
+        val touchSoundClosed = AtomicReference<Future<Unit>?>(null)
         val stopped = runtime.shutdown(teardownDeadline.remainingMs()) { activeRuntime ->
             fun closeOwner(name: String, close: () -> Unit) {
                 ownerCleanup.run(close)?.let { error ->
@@ -2290,12 +2356,12 @@ class PaneldService : Service() {
                 }
             }
             controls.closeLedEffect(::closeOwner)
+            controls.closeTouchSound(::closeOwner, touchSoundClosed)
+            gestures.close(::closeOwnerResult, asyncTeardownDeadline)
             displayPower.closeWakeAndPower(::closeOwnerResult, asyncTeardownDeadline)
-            closeOwner("log shipper") { logShipper.stop() }
             closeOwner("performance reader") { io.panelassistant.android.http.PerfReader.stop() }
             closeOwner("app log capture") { logCaptureApp.close() }
             closeOwner("system log capture") { logCaptureSystem.close() }
-            closeOwner("webview console capture") { logCaptureWebView.close() }
         }
         if (!stopped) Log.w(TAG, "runtime teardown exceeded the service deadline; cleanup continues on its owner thread")
         if (!httpOwnersStopped.get()) Log.w(TAG, "HTTP owners did not stop cleanly before learner teardown")
@@ -2332,6 +2398,7 @@ class PaneldService : Service() {
             ownerCleanup,
             mdnsRetirement,
             sensorPersistenceClosed,
+            touchSoundClosed,
         )
         // stopSelf() removes START_STICKY. Re-arm only an app-internal profile/WebView/recovery
         // boundary while the old predecessor barrier remains closed. A provisioner stop never sets
@@ -2357,6 +2424,7 @@ class PaneldService : Service() {
         ownerCleanup: ServiceOwnerCleanupTracker,
         mdnsRetirement: AtomicReference<CompletableFuture<Boolean>?>,
         sensorPersistenceClosed: AtomicReference<Future<Unit>?>,
+        touchSoundClosed: AtomicReference<Future<Unit>?>,
     ) {
         Thread {
             var shutdownFreeze: StateQuiescence? = null
@@ -2427,6 +2495,21 @@ class PaneldService : Service() {
                     return@Thread finishTeardownAfterExternalStateIsSafe(
                         completed = false,
                         reason = "proximity persistence did not drain",
+                        shutdownFreeze = shutdownFreeze,
+                    )
+                }
+                // A same-process successor subscribes its own click to the shared touch observer: this generation's
+                // click is unsubscribed and its pool released first, or the process exits and drops both.
+                val touchSoundClose = touchSoundClosed.get()
+                    ?: return@Thread finishTeardownAfterExternalStateIsSafe(
+                        completed = false,
+                        reason = "touch sound cleanup did not start",
+                        shutdownFreeze = shutdownFreeze,
+                    )
+                if (!awaitFinalizerFuture(finalizerDeadline, touchSoundClose)) {
+                    return@Thread finishTeardownAfterExternalStateIsSafe(
+                        completed = false,
+                        reason = "touch sound click did not close",
                         shutdownFreeze = shutdownFreeze,
                     )
                 }
@@ -2595,10 +2678,12 @@ class PaneldService : Service() {
                         RemoteDebugSecurityTransitionGate.withLock {
                             val guard = (GuardDbProcessAdmission.current() as? GuardDbSentinelLoad.Valid)?.sentinel
                                 ?: return@withLock false
-                            CdpRelay.proveAbsentForGuardDbHandoff() &&
-                                config.hardenedSecurityEnabled && controls.adb.hardenedRemoteDebugOff() &&
-                                RemoteDebugSecurityTransitionGate.hardenedAuthorityEpoch() ==
-                                guard.securityAuthorityEpoch
+                            guardDbMaintenanceSecurityReady(
+                                expectedEpoch = guard.securityAuthorityEpoch,
+                                durableDebugOffEpoch = RemoteDebugSecurityTransitionGate::debugOffAuthorityEpoch,
+                                relayAbsent = CdpRelay::proveAbsentForGuardDbHandoff,
+                                remoteDebugOff = controls.adb::remoteDebugOff,
+                            )
                         }
                     } else {
                         CdpRelay.stopAndVerifyForProcessExit()
@@ -2705,6 +2790,8 @@ class PaneldService : Service() {
         private const val COMPANION_STARTUP_STATUS_POLL_MS = 2_000L
         // Never-blank-screen watchdog poll interval; re-lights an unintentionally-dark panel within one tick.
         private const val SCREEN_WATCHDOG_MS = 60_000L
+        // A hold never naps, so a changed Shelly slider snaps back within 5 s; at 60 s (the never-blank
+        // cadence) it sat a minute before snapping back.
         private const val VENDOR_HOLD_MS = 5_000L
         private const val INSTALL_RECONCILE_MS = 60_000L
         internal const val WAKE_WORKER_JOIN_MS = 500L

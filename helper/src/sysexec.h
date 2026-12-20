@@ -23,6 +23,9 @@ int sysexec_reap_pending(void);
 // profile, environment, filesystem, or network-derived bytes. Returns the raw wait status.
 int   sysexec_run_constant(const char *program);
 
+// As sysexec_run_constant, bounded by [deadline_ms] so a shell sequence cannot outlive its caller.
+int   sysexec_run_constant_deadline(const char *program, unsigned deadline_ms, unsigned *elapsed_ms);
+
 // Execute an absolute path with a structural argument vector, without a shell. When quiet is true,
 // stdin/stdout/stderr are connected to /dev/null. Returns the raw child wait status.
 //
@@ -81,6 +84,11 @@ int   sysexec_capture_argv_io(const char *path, const char *const argv[], char *
 int   sysexec_capture_argv_io_len(const char *path, const char *const argv[], char *output,
                                   size_t capacity, unsigned timeout_ms, int *timed_out,
                                   int stdin_fd, int merge_stderr, size_t *used);
+
+/* Capture merged stdout/stderr under the same deadline. Reports the exact byte count, or zero
+ * if output exceeds the buffer. Excess output is drained without aborting the command. */
+int   sysexec_capture_argv_result(const char *path, const char *const argv[], char *output,
+                                  size_t capacity, size_t *used, unsigned timeout_ms);
 
 // Fixed one-topic vendor broker read, child-only fixed LD_LIBRARY_PATH and 3500ms deadline.
 // Successful capture reports its exact byte count, so embedded NUL cannot hide trailing data.

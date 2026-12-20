@@ -1,7 +1,8 @@
 package io.panelassistant.android.http
 
 import io.panelassistant.android.device.WebViewSpec
-import io.panelassistant.android.security.SensitiveOperation
+import io.panelassistant.android.device.profile.BundledProfileFixtures
+import io.panelassistant.android.util.InstalledApkReadback
 import io.panelassistant.android.util.*
 import io.ktor.client.request.*
 import io.ktor.client.statement.bodyAsText
@@ -31,7 +32,7 @@ class WebViewRoutesTest {
         val io = FakeIo(temporary.newFolder())
         val owner = WebViewUpdate(scope, { "pin" to spec }, io)
         try {
-            application { routing { route("/api/v1") { webViewRoutes(owner) { _, _, _, _ -> true } } } }
+            application { routing { route("/api/v1") { webViewRoutes(owner) } } }
             val read = client.get("/api/v1/webview")
             assertEquals(HttpStatusCode.OK, read.status)
             assertEquals("no-store", read.headers[HttpHeaders.CacheControl])
@@ -53,23 +54,22 @@ class WebViewRoutesTest {
         } finally { scope.cancel() }
     }
 
-    @Test fun `HTTP provider installation uses the existing sensitive operation admission`() = testApplication {
+    @Test fun `HTTP route refuses an arm64-only candidate under the TPA10 32-bit profile policy`() = testApplication {
         val scope = CoroutineScope(SupervisorJob())
         val io = FakeIo(temporary.newFolder())
-        val owner = WebViewUpdate(scope, { "pin" to spec }, io)
+        val tpa10 = BundledProfileFixtures.profile("tpa10")
+        val badArm64 = spec.copy(abis = setOf("arm64-v8a"))
+        val owner = WebViewUpdate(scope, { "pin" to badArm64 }, io, policy = { tpa10.webViewPolicy })
         try {
-            application { routing { route("/api/v1") {
-                webViewRoutes(owner) { call, operation, _, _ ->
-                    assertEquals(SensitiveOperation.APK_INSTALL, operation)
-                    call.respondText("denied", status = HttpStatusCode.Forbidden)
-                    false
-                }
-            } } }
-            val response = client.post("/api/v1/webview") {
+            application { routing { route("/api/v1") { webViewRoutes(owner) } } }
+            val reply = client.post("/api/v1/webview") {
                 contentType(ContentType.Application.Json)
-                setBody(JSONObject().put("request_id", "owner").put("artifact_sha256", spec.apkSha256).toString())
+                setBody(JSONObject().put("request_id", "tpa10-http").put("artifact_sha256", badArm64.apkSha256).toString())
             }
-            assertEquals(HttpStatusCode.Forbidden, response.status)
+            assertEquals(HttpStatusCode.OK, reply.status)
+            val body = JSONObject(reply.bodyAsText())
+            assertFalse(body.getBoolean("accepted"))
+            assertEquals("unsupported_abi", body.optString("reason"))
             assertNull(io.receipt)
             assertEquals(0, io.installs)
         } finally { scope.cancel() }
@@ -83,7 +83,7 @@ class WebViewRoutesTest {
         io.acceptedSpec = candidate
         val owner = WebViewUpdate(scope, { "pin" to candidate }, io)
         try {
-            application { routing { route("/api/v1") { webViewRoutes(owner) { _, _, _, _ -> true } } } }
+            application { routing { route("/api/v1") { webViewRoutes(owner) } } }
             assertEquals(HttpStatusCode.Accepted, client.post("/api/v1/webview") {
                 contentType(ContentType.Application.Json)
                 setBody(JSONObject().put("request_id", "owner").put("artifact_sha256", candidate.apkSha256).toString())
@@ -123,7 +123,7 @@ class WebViewRoutesTest {
             val scope = CoroutineScope(SupervisorJob())
             val owner = WebViewUpdate(scope, { "pin" to spec }, io)
             try {
-                application { routing { route("/api/v1") { webViewRoutes(owner) { _, _, _, _ -> true } } } }
+                application { routing { route("/api/v1") { webViewRoutes(owner) } } }
                 assertEquals(HttpStatusCode.Accepted, client.post("/api/v1/webview") {
                     contentType(ContentType.Application.Json)
                     setBody(JSONObject().put("request_id", "owner").put("artifact_sha256", spec.apkSha256).toString())
@@ -171,7 +171,7 @@ class WebViewRoutesTest {
         io.downloader = { _, destination -> downloads++; destination.writeBytes(byteArrayOf(1, 2, 3, 4)); null }
         val owner = WebViewUpdate(scope, { "pin" to candidate }, io)
         try {
-            application { routing { route("/api/v1") { webViewRoutes(owner) { _, _, _, _ -> true } } } }
+            application { routing { route("/api/v1") { webViewRoutes(owner) } } }
             val blob = JSONObject().put("url", "/api/panel_assistant/blob/" + "t".repeat(32)).put("size", 4)
                 .put("sha256", candidate.apkSha256).put("type", "application/vnd.android.package-archive")
             // The HTTP body admits only scalar fields, so the session's blob object is refused before the owner.
@@ -214,7 +214,7 @@ class WebViewRoutesTest {
             destination.writeBytes(byteArrayOf(1, 2, 3, 4))
             return null
         }
-        override fun installedMatches(spec: WebViewSpec) = false
+        override fun installedReadback(spec: WebViewSpec) = InstalledApkReadback.DIFFERENT
         override suspend fun install(file: File, beforeSubmit: () -> InstallOutcome.Failure?): InstallOutcome {
             beforeSubmit()?.let { return it }
             installs++

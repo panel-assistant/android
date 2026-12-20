@@ -19,7 +19,7 @@
 //    <body data-ui-relay> is present (the sidebar relays each frame over the panel's session), or a
 //    WebSocket to the stub door `ws(s)://<page host>/ui` when <body data-ui-socket> is present (its value,
 //    when not empty, is the door's path relative to the page base);
-//  - HTTP over the existing REST routes otherwise (a hardened panel's LAN pages and the fixture harness).
+//  - HTTP over the existing REST routes otherwise.
 //    It maps each name back to its route through ROUTES below and polls a subscription at its family's floor.
 // A hidden tab or a page being left ends every subscription and opens them again on return, here and nowhere else.
 (function () {
@@ -51,6 +51,9 @@
     "auto_sleep.source": ["POST auto-sleep/source", { b: "json" }],
     "auto_sleep.presence_sources": "GET auto-sleep/presence-sources",
     "auto_sleep.presence_sources.choose": ["POST auto-sleep/presence-sources/choose", { b: "json" }],
+    "auto_sleep.light_sources": "GET auto-sleep/light-sources",
+    "auto_sleep.light_sources.choose": ["POST auto-sleep/light-sources/choose", { b: "json" }],
+    "auto_sleep.light_sources.include": ["POST auto-sleep/light-sources/include", { b: "json" }],
     "backup": "POST backup",
     "restore": ["POST restore", { b: "raw", h: { passphrase: "X-Backup-Passphrase" } }],
     "camera.status": "GET camera/status",
@@ -60,6 +63,7 @@
     "settings": ["POST config", { H: JSON_ANSWER }],
     "config.schema": "GET config/schema", "config.discovery": "GET config/discovery", "config.ha_area": "GET config/ha-area",
     "config.home_dashboards": "GET config/home-dashboards",
+    "config.gestures": "GET config/gestures",
     "config.export": "GET config/export",
     "config.import": ["POST config/import", { b: "raw" }],
     "config.revisions": "GET config/revisions", "config.revisions.restore": "POST config/revisions/{id}/restore",
@@ -79,7 +83,7 @@
     "guard_db.clock": "GET guard-db/clock", "guard_db.status": "GET guard-db/status", "guard_db.evidence": "GET guard-db/evidence",
     "guard_db.arm": "POST guard-db/arm", "guard_db.stage": "POST guard-db/stage", "guard_db.discard": "POST guard-db/discard",
     "guard_db.evidence.retire": "POST guard-db/evidence/retire",
-    "ha.oauth.panel_start": "GET ha/oauth/panel-start", "ha.oauth.callback": "GET ha/oauth/callback",
+    "ha.oauth.callback": "GET ha/oauth/callback",
     "ha.oauth.start": "POST ha/oauth/start", "ha.oauth.status": "GET ha/oauth/status",
     "hand_back_home": "POST hand-back-home",
     "info": "GET info",
@@ -91,7 +95,6 @@
     "install.apk.from_url": "POST install/apk/from-url",
     "install.apk.pending": "GET install/apk/pending", "install.status": "GET install/status",
     "install.component": "POST install/component", "install.versions": "GET install/versions",
-    "logs.stream": "GET logs/stream",
     "peers": "GET peers",
     "perf": "GET perf", "perf.binding": "GET perf/binding",
     "power_safety": "GET power-safety", "power_safety.acknowledge": ["POST power-safety/acknowledge", { H: JSON_ANSWER }],
@@ -223,7 +226,7 @@
   function outcomeFor(status, body) {
     if (status === 202 && body && body.error === "approval-required") return { outcome: "pending_approval" };
     if (status >= 200 && status < 300) return { outcome: "applied" };
-    if (status === 403) return { outcome: "refused", code: "refused_hardened" };
+    if (status === 403) return { outcome: "refused", code: body && typeof body.error === "string" ? body.error : "forbidden" };
     if (status === 404 || status === 405 || status === 410) return { outcome: "refused", code: "unknown_command" };
     if (status === 409 || status === 423 || status === 429) return { outcome: "refused", code: "not_commandable" };
     if (status >= 400 && status < 500) return { outcome: "refused", code: "invalid_value" };
@@ -276,7 +279,10 @@
       return fetch(http.url, http.init).then(function (response) {
         return response.text().then(function (text) {
           var body; try { body = text ? JSON.parse(text) : {}; } catch (_) { body = { message: text }; }
-          var reply = outcomeFor(response.status, body); reply.result = body; return reply;
+          var reply = outcomeFor(response.status, body);
+          reply.result = body;
+          if (!response.ok) reply.status = response.status;
+          return reply;
         });
       });
     }
@@ -287,7 +293,8 @@
   var ANSWERED = {}, UNREACHED = {};
   HttpTransport.prototype.start = function (sub) {
     var self = this, family = FAMILIES[sub.family];
-    if (family.append) return startEventStream(sub);
+    // An append family (logs) streams only over the frame protocol; plain HTTP has no route for it.
+    if (family.append) { sub.stopped = false; return sub.onValue(null, "unavailable"); }
     // Each start owns its loop: a poll still in flight from before a stop ends with it.
     var generation = sub.generation = (sub.generation || 0) + 1;
     var last = null;
@@ -324,21 +331,8 @@
   HttpTransport.prototype.stop = function (sub) {
     sub.stopped = true;
     if (sub.timer) clearTimeout(sub.timer);
-    if (sub.source) { sub.source.close(); sub.source = null; }
   };
   HttpTransport.prototype.close = function () {};
-
-  // The logs family keeps the existing Server-Sent Events stream in this implementation.
-  function startEventStream(sub) {
-    sub.stopped = false;
-    sub.fresh = true;
-    var url = httpRequestFor("logs.stream", sub.args).url;
-    var source = sub.source = new EventSource(url);
-    source.onopen = function () { if (!sub.stopped) sub.onValue([], "known"); };
-    // EventSource reconnects by itself and the panel replays the backlog, so the next opening starts afresh.
-    source.onerror = function () { if (!sub.stopped) { sub.fresh = true; sub.onValue(null, "unavailable"); } };
-    source.onmessage = function (event) { if (!sub.stopped) sub.onValue([event.data], "known"); };
-  }
 
   // ---- Frame implementation (20.2 objects over a carrier) -----------------------------------------
   // A carrier opens a link: connect(handlers) returns {send(message), close()} and calls handlers.open(),
@@ -403,6 +397,7 @@
       delete self.pending[message.command_id];
       if (waiter.timer) clearTimeout(waiter.timer);
       var reply = { outcome: message.outcome, code: message.code, result: message.result === undefined ? null : message.result };
+      if (typeof message.status === "number") reply.status = message.status;
       if (message.headers) reply.headers = message.headers;
       waiter.resolve(reply);
     }

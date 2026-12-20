@@ -499,6 +499,108 @@ static void test_replacement_shared_lock_admission(void) {
           access(SHARED_LOCK, F_OK) != 0 &&
           file_equals(HELPER_STAGE, new_helper, sizeof new_helper - 1),
         "dead-PID shared lock is reclaimed and released on validation failure (got %s)\n", reply);
+
+    /* A writer killed between its mkdir and its pid write leaves an empty lock. Past the longest a
+     * transaction may run it is reclaimed; anything younger, or with an unreadable owner, still holds. */
+    static const struct { const char *name; const char *pid; long long age_ms; int reclaimed; const char *shape; } rows[] = {
+        { "young empty lock", NULL, (5) * 1000LL, 0, NULL },
+        { "young empty pid record", "", (5) * 1000LL, 0, NULL },
+        { "empty lock just inside the bound", NULL, (HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS - 10) * 1000LL, 0, NULL },
+        { "empty lock half a second inside the bound", NULL, HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS * 1000LL - 500, 0, NULL },
+        { "abandoned empty lock", NULL, (HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS + 10) * 1000LL, 1, NULL },
+        { "abandoned empty pid record", "", (HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS + 10) * 1000LL, 1, NULL },
+        { "old lock with an unreadable owner", "abc\n", (HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS + 10) * 1000LL, 0, NULL },
+        { "old lock whose pid is a directory", NULL, (HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS + 10) * 1000LL, 0, "pid-directory" },
+        { "old empty lock beside another entry", NULL, (HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS + 10) * 1000LL, 0, "sibling" },
+    };
+    for (size_t i = 0; i < sizeof rows / sizeof rows[0]; i++) {
+        setup();
+        write_file_mode(HELPER_LIVE, old_helper, sizeof old_helper - 1, 0700);
+        write_file_mode(HELPER_STAGE, new_helper, sizeof new_helper - 1, 0700);
+        CHECK(mkdir(SHARED_LOCK, 0700) == 0, "create %s fixture\n", rows[i].name);
+        if (rows[i].pid)
+            write_file_mode(SHARED_LOCK_PID, rows[i].pid, strlen(rows[i].pid), 0600);
+        if (rows[i].shape && strcmp(rows[i].shape, "pid-directory") == 0)
+            CHECK(mkdir(SHARED_LOCK_PID, 0700) == 0, "create %s fixture pid\n", rows[i].name);
+        if (rows[i].shape && strcmp(rows[i].shape, "sibling") == 0)
+            write_file_mode(SHARED_LOCK "/foreign", "foreign", 7, 0600);
+        struct timespec times[2];
+        CHECK(clock_gettime(CLOCK_REALTIME, &times[0]) == 0, "read the clock\n");
+        long long made = (long long)times[0].tv_sec * 1000000000LL + times[0].tv_nsec - rows[i].age_ms * 1000000LL;
+        times[0].tv_sec = (time_t)(made / 1000000000LL);
+        times[0].tv_nsec = (long)(made % 1000000000LL);
+        times[1] = times[0];
+        CHECK(utimensat(AT_FDCWD, SHARED_LOCK, times, AT_SYMLINK_NOFOLLOW) == 0,
+            "age %s fixture\n", rows[i].name);
+        dispatch_once(command, reply, sizeof reply);
+        CHECK(strcmp(reply, "ERR HOLD replacement\n") == 0 &&
+              access(CUSTODY "/replacement.v1", F_OK) != 0 &&
+              (access(SHARED_LOCK, F_OK) != 0) == rows[i].reclaimed &&
+              file_equals(HELPER_STAGE, new_helper, sizeof new_helper - 1),
+            "%s is %s (got %s)\n", rows[i].name,
+            rows[i].reclaimed ? "reclaimed and released on validation failure" : "kept", reply);
+        if (rows[i].shape) {
+            (void)rmdir(SHARED_LOCK_PID);
+            (void)unlink(SHARED_LOCK "/foreign");
+            (void)rmdir(SHARED_LOCK);
+        }
+    }
+
+    /* Extreme clock skew (>292 years in the past, or in the future) must not overflow ns math. */
+    if (sizeof(time_t) >= 8) {
+        setup();
+        write_file_mode(HELPER_LIVE, old_helper, sizeof old_helper - 1, 0700);
+        write_file_mode(HELPER_STAGE, new_helper, sizeof new_helper - 1, 0700);
+        CHECK(mkdir(SHARED_LOCK, 0700) == 0, "create ancient empty lock fixture\n");
+        struct timespec ancient[2] = { { .tv_sec = (time_t)-8000000000LL, .tv_nsec = 0 } };
+        ancient[1] = ancient[0];
+        if (utimensat(AT_FDCWD, SHARED_LOCK, ancient, AT_SYMLINK_NOFOLLOW) == 0) {
+            dispatch_once(command, reply, sizeof reply);
+            CHECK(strcmp(reply, "ERR HOLD replacement\n") == 0 && access(SHARED_LOCK, F_OK) != 0,
+                  "ancient (>292y) empty lock is reclaimed without timestamp overflow (got %s)\n", reply);
+        } else {
+            (void)rmdir(SHARED_LOCK);
+        }
+    }
+    setup();
+    write_file_mode(HELPER_LIVE, old_helper, sizeof old_helper - 1, 0700);
+    write_file_mode(HELPER_STAGE, new_helper, sizeof new_helper - 1, 0700);
+    CHECK(mkdir(SHARED_LOCK, 0700) == 0, "create future-mtime empty lock fixture\n");
+    struct timespec future[2] = { { .tv_sec = time(NULL) + 3600, .tv_nsec = 0 } };
+    future[1] = future[0];
+    CHECK(utimensat(AT_FDCWD, SHARED_LOCK, future, AT_SYMLINK_NOFOLLOW) == 0, "set future mtime\n");
+    dispatch_once(command, reply, sizeof reply);
+    CHECK(strcmp(reply, "ERR HOLD replacement\n") == 0 && access(SHARED_LOCK, F_OK) == 0,
+          "future-mtime empty lock is kept (got %s)\n", reply);
+    (void)rmdir(SHARED_LOCK);
+
+    /* A reclaim in progress elsewhere (shell or native) holds the reclaim flock: wait, never remove. */
+    setup();
+    write_file_mode(HELPER_LIVE, old_helper, sizeof old_helper - 1, 0700);
+    write_file_mode(HELPER_STAGE, new_helper, sizeof new_helper - 1, 0700);
+    CHECK(mkdir(SHARED_LOCK, 0700) == 0, "create abandoned lock under a held reclaim\n");
+    struct timespec old_times[2] = { { .tv_sec = time(NULL) - HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS - 10 } };
+    old_times[1] = old_times[0];
+    CHECK(utimensat(AT_FDCWD, SHARED_LOCK, old_times, AT_SYMLINK_NOFOLLOW) == 0, "age abandoned lock\n");
+    int reclaim = open(SHARED_LOCK ".reclaim", O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    CHECK(reclaim >= 0 && flock(reclaim, LOCK_EX | LOCK_NB) == 0, "hold the reclaim flock\n");
+    dispatch_once(command, reply, sizeof reply);
+    CHECK(strcmp(reply, "ERR BUSY replacement\n") == 0 && access(SHARED_LOCK, F_OK) == 0,
+        "abandoned lock is kept while another reclaim holds the flock (got %s)\n", reply);
+    if (reclaim >= 0) close(reclaim);
+    dispatch_once(command, reply, sizeof reply);
+    CHECK(strcmp(reply, "ERR HOLD replacement\n") == 0 && access(SHARED_LOCK, F_OK) != 0,
+        "abandoned lock is reclaimed once the reclaim flock is free (got %s)\n", reply);
+
+    CHECK(mkdir(SHARED_LOCK, 0700) == 0 &&
+          utimensat(AT_FDCWD, SHARED_LOCK, old_times, AT_SYMLINK_NOFOLLOW) == 0,
+        "create abandoned lock beside FIFO marker\n");
+    CHECK(unlink(SHARED_LOCK ".reclaim") == 0, "remove regular reclaim marker\n");
+    CHECK(mkfifo(SHARED_LOCK ".reclaim", 0600) == 0, "create FIFO reclaim marker\n");
+    dispatch_once(command, reply, sizeof reply);
+    CHECK(strcmp(reply, "ERR HOLD replacement\n") == 0 && access(SHARED_LOCK, F_OK) == 0,
+        "FIFO reclaim marker preserves abandoned lock (got %s)\n", reply);
+    CHECK(unlink(SHARED_LOCK ".reclaim") == 0, "remove FIFO reclaim marker\n");
 }
 
 static void test_replacement_respects_installstream_package_gate(void) {

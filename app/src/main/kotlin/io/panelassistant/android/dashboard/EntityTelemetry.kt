@@ -1,6 +1,12 @@
 package io.panelassistant.android.dashboard
 
-internal data class EntityTelemetryTarget(val generation: Long, val instance: String, val path: String)
+internal data class EntityTelemetryTarget(val generation: Long, val instance: String, val path: String) {
+    /**
+     * True when this is [from] re-keyed in place: the same generation and dashboard scope under a new
+     * instance key, which only the authenticated adoption of the same Home Assistant's UUID produces.
+     */
+    fun isInPlaceRekeyOf(from: EntityTelemetryTarget) = this != from && generation == from.generation && path == from.path
+}
 
 internal data class EntityTelemetryBatch(
     val target: EntityTelemetryTarget,
@@ -21,13 +27,12 @@ internal class EntityTelemetryStoreGate {
 }
 
 /** Fixed-size accumulator used by the renderer bridge. It merges repeated batches without queuing jobs. */
-internal class EntityTelemetryAccumulator(
-    private val maxIds: Int,
-    private val canonical: (EntityTelemetryTarget) -> EntityTelemetryTarget = { it },
-) {
+internal class EntityTelemetryAccumulator(private val maxIds: Int) {
     init { require(maxIds > 0) }
 
     private var target: EntityTelemetryTarget? = null
+    /** The last in-place re-key: a batch bound to its old key can still arrive after it. */
+    private var rekeyed: Pair<EntityTelemetryTarget, EntityTelemetryTarget>? = null
     private val ids = linkedSetOf<String>()
     private val accessed = linkedMapOf<String, Long>()
     private val missing = linkedSetOf<String>()
@@ -41,10 +46,9 @@ internal class EntityTelemetryAccumulator(
         newMetrics: Map<String, Pair<Long, Long>>,
     ): EntityTelemetryAdmission {
         var dropped = 0L
-        // Either producer may have captured its key before the same dashboard acquired a UUID.
-        val incoming = canonical(admittedTarget)
-        val buffered = target?.let(canonical)
-        if (buffered != null && buffered != incoming) {
+        // A producer may have bound its batch to the origin key before the same HA was re-keyed in place.
+        val incoming = rekeyed?.takeIf { (from, _) -> from == admittedTarget }?.second ?: admittedTarget
+        if (target != null && target != incoming) {
             dropped += ids.size
             clear()
         }
@@ -82,7 +86,7 @@ internal class EntityTelemetryAccumulator(
             return null
         }
         return EntityTelemetryBatch(
-            canonical(admittedTarget),
+            admittedTarget,
             LinkedHashMap(accessed),
             LinkedHashSet(missing),
             LinkedHashMap(metrics),
@@ -90,6 +94,13 @@ internal class EntityTelemetryAccumulator(
     }
 
     @Synchronized fun size(): Int = ids.size
+
+    /** The same HA was re-keyed in place: reads queued under [from] are kept under [to], not dropped. */
+    @Synchronized fun rekey(from: EntityTelemetryTarget, to: EntityTelemetryTarget) {
+        if (!to.isInPlaceRekeyOf(from)) return
+        rekeyed = from to to
+        if (target == from) target = to
+    }
 
     @Synchronized fun discard(): Int = ids.size.also { clear() }
 

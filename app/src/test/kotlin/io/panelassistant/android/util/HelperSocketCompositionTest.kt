@@ -26,6 +26,9 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import org.junit.Assume.assumeTrue
 import io.panelassistant.android.platform.HelperRelayClass
+import io.panelassistant.android.platform.ezspStatus
+import io.panelassistant.android.platform.zigbeeContain
+import io.panelassistant.android.platform.ZIGBEE_CONTAIN_TIMEOUT_MS
 import io.panelassistant.android.platform.HelperCdpState
 import io.panelassistant.android.platform.HelperGpioState
 import org.junit.AfterClass
@@ -48,12 +51,17 @@ class HelperSocketCompositionTest {
                 assertEquals(FIXTURE_BUILD_ID, assertNotNull(endpoint.state()).buildId)
                 assertTrue(endpoint.arm(nonce))
                 assertTrue(endpoint.beat(nonce))
+                assertFalse(endpoint.renew("b".repeat(64)) { it(); true })
+                assertTrue(endpoint.renew(nonce) { it(); true })
                 val program = "printf '\\000\\nX'".toByteArray()
                 val shell = assertNotNull(endpoint.shell(program, 1_000) { it(); true })
                 assertEquals("AApY", shell.getString("stdout_b64"))
                 assertEquals(0, shell.getInt("exit_code"))
                 assertEquals(true, endpoint.recover(nonce) { it(); true })
-                assertEquals(listOf("STATUS", "ARM $nonce", "BEAT $nonce", "SHELL 1000 ${program.size}", "RECOVER $nonce"), sessions.map { it.last() })
+                assertEquals(listOf(
+                    "STATUS", "ARM $nonce", "BEAT $nonce", "RENEW ${"b".repeat(64)}",
+                    "RENEW $nonce", "SHELL 1000 ${program.size}", "RECOVER $nonce",
+                ), sessions.map { it.last() })
                 sessions.forEach { assertEquals(listOf("VERSION", "BUILDID"), it.take(2)); assertEquals(3, it.size) }
                 for (stale in listOf("VERSION", "BUILDID")) {
                     val sessions = mutableListOf<MutableList<String>>()
@@ -105,13 +113,13 @@ class HelperSocketCompositionTest {
             try {
                 val daemon = IdentityAdmittingHelperClient(ChannelSessionTransport(mainPath), expectedBuildId = FIXTURE_BUILD_ID)
                 val runtime = io.panelassistant.android.panelassistant.LocalAdbRuntime(
-                    scope, RootLocalAdbEndpoint(daemon, diagnostics::custody), { false }, { org.json.JSONObject() }, { false },
+                    scope, RootLocalAdbEndpoint(daemon, diagnostics::custody), { org.json.JSONObject() }, { false },
                     securityTransition = { it() }, daemon = daemon, leaseDiagnostics = diagnostics, migrationDue = { false },
                 )
                 // Panel Assistant's session grants local ADB before it asks; Keep ADB off is off and no migration is due, so
                 // the session only reads.
                 runtime.session("granted", true)
-                val reply = runtime.request("adb.ready", org.json.JSONObject().put("include_build_id", true), { true }, {})
+                val reply = runtime.request("adb.ready", org.json.JSONObject().put("include_build_id", true), { true })
                 assertEquals("applied", reply.outcome)
                 reply.result as org.json.JSONObject
             } finally { scope.coroutineContext[kotlinx.coroutines.Job]?.cancel() }
@@ -237,7 +245,7 @@ class HelperSocketCompositionTest {
             ).redirectErrorStream(true).start()
             assertEquals("READY", second.inputStream.bufferedReader().readLine())
             assertTrue(Files.isDirectory(root.resolve(".hapaneld-guard-db-test")))
-            assertEquals("HELPER version=1.17.0 proto=1.17", SocketDaemon(socket).send("VERSION"))
+            assertEquals("HELPER version=1.22.0 proto=1.22", SocketDaemon(socket).send("VERSION"))
         } finally {
             second?.let {
                 it.destroy()
@@ -253,7 +261,7 @@ class HelperSocketCompositionTest {
         val daemon = SocketDaemon(socketPath)
 
         assertTrue(daemon.available())
-        assertEquals("HELPER version=1.17.0 proto=1.17", daemon.send("VERSION"))
+        assertEquals("HELPER version=1.22.0 proto=1.22", daemon.send("VERSION"))
         assertEquals("ERR", daemon.send("PINGEXTRA"))
         assertEquals("OK", daemon.sendLong("RELOAD io.example.dashboard", 5_000).replyValue())
     }
@@ -269,7 +277,7 @@ class HelperSocketCompositionTest {
         val daemon = SocketDaemon(socketPath)
         // The host fixture redirects fixed governor reads and refuses governor writes.
         listOf(
-            WireTranscript("VERSION", "HELPER version=1.17.0 proto=1.17"),
+            WireTranscript("VERSION", "HELPER version=1.22.0 proto=1.22"),
             WireTranscript("PING", "OK"),
             WireTranscript("BUILDID", "BUILDID ${FIXTURE_BUILD_ID}"),
             WireTranscript("COMPANIONCAPS", "COMPANIONCAPS 1 BACKUP RESTORE STATUS JOURNAL"),
@@ -320,6 +328,11 @@ class HelperSocketCompositionTest {
             WireTranscript("GPIOREAD 0147", "ERR"),
             WireTranscript("GPIOREAD 65536", "ERR"),
             WireTranscript("GPIOREAD 147 extra", "ERR"),
+            WireTranscript(
+                "EMMCSTAT",
+                "EMMCSTAT mmc=? name=? manfid=? life_time=? pre_eol=? data_dev=? fstype=? dirsync=? ext4_life_kb=? ext4_sess_kb=? mmc_wr_sec=?",
+            ),
+            WireTranscript("EMMCSTAT extra", "ERR"),
             WireTranscript("ADBSTATE", "PROPS=1 LISTEN=0"),
             WireTranscript("ADBSTATE extra", "ERR"),
             WireTranscript("ADBSTATE /path", "ERR"),
@@ -330,6 +343,13 @@ class HelperSocketCompositionTest {
             WireTranscript("ZIGBEEHEALTH /path", "ERR"),
             WireTranscript("ZIGBEEROLE extra", "ERR"),
             WireTranscript("ZIGBEECONTAIN", "OK"),
+            WireTranscript("EZSPPROBE /dev/ttyS5", "ERR"),
+            WireTranscript("EZSPSTART BAD", "ERR"),
+            WireTranscript("EZSPJOIN extra", "ERR"),
+            WireTranscript("EZSPSTOP extra", "ERR"),
+            WireTranscript("EZSPSTATUS extra", "ERR"),
+            WireTranscript("EZSPJOIN", "ERR"),
+            WireTranscript("EZSPSTOP", "OK"),
             WireTranscript("VERSION unexpected", "ERR"),
             WireTranscript("PINGEXTRA", "ERR"),
             WireTranscript("RGB 1 2", "ERR"),
@@ -356,12 +376,48 @@ class HelperSocketCompositionTest {
         assertEquals(2, daemon.relayCount(HelperRelayClass.STRELAY))
         assertEquals(1, daemon.relayCount(HelperRelayClass.ST_RELAY))
         assertEquals(0, daemon.relayCount(HelperRelayClass.RELAY))
+        val ezsp = daemon.ezspStatus()
+        assertTrue(
+            ezsp?.state == io.panelassistant.android.platform.HelperEzspState.UNAVAILABLE ||
+                ezsp?.state == io.panelassistant.android.platform.HelperEzspState.STOPPED,
+            "passive EZSPSTATUS without /dev/ttyS5 reports unavailable (or stopped if host has ttyS5), got ${ezsp?.state}",
+        )
+        assertEquals(null, daemon.ezspJoin())
+        assertTrue(daemon.ezspStop())
+        assertEquals("OK", daemon.zigbeeContain())
         assertEquals(true, daemon.relayRead(HelperRelayClass.STRELAY, 1))
         assertEquals(false, daemon.relayRead(HelperRelayClass.STRELAY, 2))
         assertEquals(HelperGpioState(true, true), daemon.gpioRead(147))
         assertEquals(HelperGpioState(null, true), daemon.gpioRead(148))
         assertEquals(HelperGpioState(false, false), daemon.gpioRead(149))
         assertEquals(before, sysfsReadRoot.toFile().walkTopDown().filter { it.isFile }.associate { it.relativeTo(sysfsReadRoot.toFile()).path to it.readText() })
+    }
+
+    @Test(timeout = 10_000)
+    fun zigbeeContainUsesLongSocketTimeoutBeyondShortSendLimit() {
+        val longCalls = mutableListOf<Pair<String, Long>>()
+        val shortCalls = mutableListOf<String>()
+        val transport = object : HelperCommandTransport {
+            private val delegate = ChannelSessionTransport(socketPath)
+            override fun open(): HelperCommandSession? {
+                val base = delegate.open() ?: return null
+                return object : HelperCommandSession by base {
+                    override fun send(cmd: String): String? {
+                        shortCalls += cmd
+                        return base.send(cmd)
+                    }
+                    override fun sendLong(cmd: String, timeoutMs: Long): DaemonLongResult {
+                        longCalls += cmd to timeoutMs
+                        return base.sendLong(cmd, timeoutMs)
+                    }
+                }
+            }
+        }
+        val daemon = IdentityAdmittingHelperClient(transport)
+        assertEquals("OK", daemon.zigbeeContain())
+        assertEquals(listOf("ZIGBEECONTAIN" to ZIGBEE_CONTAIN_TIMEOUT_MS), longCalls)
+        assertTrue(ZIGBEE_CONTAIN_TIMEOUT_MS >= 5_000L, "ZIGBEECONTAIN timeout must cover TERM+sleep+KILL+sleep+rescan")
+        assertTrue(shortCalls.isEmpty(), "ZIGBEECONTAIN must never use the 500 ms short send() path")
     }
 
     @Test(timeout = 10_000)

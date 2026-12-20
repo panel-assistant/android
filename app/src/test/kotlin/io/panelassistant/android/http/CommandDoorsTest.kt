@@ -1,5 +1,6 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.security.ApprovalBroker
 import io.ktor.client.request.accept
 import io.ktor.client.request.forms.submitForm
 import io.ktor.client.statement.bodyAsText
@@ -17,7 +18,6 @@ import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.control.ControlApplyOutcome
 import io.panelassistant.android.control.TouchSoundHardware
 import io.panelassistant.android.control.TouchSoundState
-import io.panelassistant.android.panelassistant.PanelAssistantApprovalState
 import io.panelassistant.android.panelassistant.PanelAssistantChannelCatalog
 import io.panelassistant.android.panelassistant.PanelAssistantCommand
 import io.panelassistant.android.panelassistant.PanelAssistantCommandProcessor
@@ -66,7 +66,7 @@ internal class CommandDoorsTest : PanelRuntimeRig() {
                 override fun submit(command: PanelAssistantCommand, done: (PanelAssistantCommandResult) -> Unit) =
                     rig.commands.submit(command, CommandOrigin.panelAssistant(command.requestId), done)
 
-                override fun approvalState(approvalId: String) = PanelAssistantApprovalState.ABSENT
+                override fun approvalState(approvalId: String) = ApprovalBroker.State.ABSENT
 
                 override fun withdrawApproval(approvalId: String) = Unit
             },

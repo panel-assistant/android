@@ -10,9 +10,12 @@ import io.panelassistant.android.device.PackageDesiredState
 import io.panelassistant.android.device.PackageIntent
 import io.panelassistant.android.device.ProvisioningImportance
 import io.panelassistant.android.device.ProvisioningIntent
+import io.panelassistant.android.device.RelayPolarity
 import io.panelassistant.android.device.ScreenOff
 import io.panelassistant.android.device.VendorService
+import io.panelassistant.android.platform.EzspSerialMode
 import io.panelassistant.android.device.SuForm
+import io.panelassistant.android.device.WebViewPolicy
 import io.panelassistant.android.hardware.LedTransfer
 import io.panelassistant.android.hardware.TransferCurve
 
@@ -58,6 +61,7 @@ class DataDeviceProfile internal constructor(
     override val backlightTransfer: TransferCurve = validCurve(document.hardware.backlight?.curve)
     override val backlightRoute: BacklightRoute =
         if (document.hardware.backlight?.route == "setting") BacklightRoute.SETTING else BacklightRoute.NODE
+    override val minBrightness = document.hardware.minBrightness
     override val buttonBacklightTransfer: TransferCurve = validCurve(document.hardware.buttonBacklight)
     override val screenOff = ScreenOff.ofYaml(document.hardware.screenOff) ?: ScreenOff.BRIGHTNESS_ZERO
     override val hasButtonBacklight = document.hardware.hasButtonBacklight
@@ -66,21 +70,31 @@ class DataDeviceProfile internal constructor(
     override val microphoneDeclared = document.hardware.microphoneDeclared
     override val microphoneCapture = document.hardware.microphoneCapture
     override val hasSpeaker = document.hardware.hasSpeaker
+    override val batteryDeclared = document.hardware.batteryDeclared
     override val cameraLensOffsetPx = document.hardware.cameraLensOffsetPx
     override val touchClickGain = document.hardware.touchClickGain ?: 0.2f
     override val zigbeeGatewayDir = document.hardware.zigbeeGatewayDir
+    override val ezspMode = document.hardware.ezspMode?.let {
+        EzspSerialMode.ofYaml(it) ?: error("Unknown EZSP serial mode '$it' in an unvalidated profile.")
+    }
     override val relayBase = document.hardware.relayBase
     override val relayBaseFallbacks = document.hardware.relayBaseFallbacks
     override val relayCount = document.hardware.relayCount
+    override val relayPolarity = document.hardware.relayPolarity?.let {
+        RelayPolarity.ofYaml(it) ?: error("Unknown relay polarity '$it' in an unvalidated profile.")
+    } ?: RelayPolarity.NORMAL
     override val relayGpioControl = document.hardware.relayGpioControl
     override val buttonLedGpioBase = document.hardware.buttonLedGpioBase
+    override val proximityDeclared = document.sensors.proximityDeclared
     override val proximityTech = document.sensors.proximityTechnology
     override val proximityCalibration = document.sensors.proximityCalibration
     override val proximityGpio = document.sensors.proximityGpio
     override val proximityKeys = document.input.proximityKeys
     override val lightTech = document.sensors.lightTechnology
     override val hasCht8305 = document.sensors.cht8305
+    override val hasCht8305AndroidFallback = document.sensors.cht8305AndroidFallback
     override val hasVi530x = document.sensors.vi530x
+    override val hasExCtlHuman = document.sensors.exCtlHuman
     override val roomTempOffsetC = document.sensors.roomTempOffsetC
     override val manufacturer = document.identity.manufacturer
     override val model = document.identity.model
@@ -92,6 +106,13 @@ class DataDeviceProfile internal constructor(
         DisplayGeometryResolver.resolve(document.display, productVersion, physicalWidthPx, physicalHeightPx)
     override val provisioning = ProvisioningIntent(
         webViewArtifactId = document.provisioning.software.webView?.artifact,
+        webViewPolicy = document.provisioning.software.webView?.let {
+            WebViewPolicy(
+                abis = it.abis.toSet(),
+                providers = it.providers.toSet(),
+                maxMajor = it.maxMajor,
+            )
+        } ?: WebViewPolicy.EMPTY,
         companionMaxVersion = document.provisioning.software.companion?.maxVersion,
         density = when (val density = document.provisioning.display.density) {
             is ProfileDensity.Fixed -> density.value
@@ -152,28 +173,47 @@ class DataDeviceProfile internal constructor(
     }
 }
 
-internal fun ProfileDocument.matchedGroupPriority(rawFacts: DeviceFacts): Int? {
+internal fun ProfileDocument.matchedRule(rawFacts: DeviceFacts): ProfileMatchedRule? {
     if (match.fallback) return null
     val facts = rawFacts.normalized()
-    return match.any.filter { group ->
-        group.all.all { predicate ->
-            val actual = when (predicate.field) {
-                ProfileFact.MODEL -> facts.model
-                ProfileFact.DEVICE -> facts.device
-                ProfileFact.PRODUCT_VERSION -> facts.productVersion
-                ProfileFact.BUILD_DISPLAY -> facts.buildDisplay
-                ProfileFact.SMATEK_SHOW_NAVIGATIONBAR -> facts.smatekShowNavigationBar
-            }
-            predicate.values.any { expected ->
-                when (predicate.op) {
-                    ProfileMatchOp.EQUALS -> actual == expected
-                    ProfileMatchOp.STARTS_WITH -> actual.startsWith(expected)
-                    ProfileMatchOp.CONTAINS -> expected in actual
-                }
-            }
-        }
-    }.maxOfOrNull { it.priority }
+    return match.any.asSequence()
+        .mapNotNull { it.matchRule(facts) }
+        .maxByOrNull { it.priority }
 }
+
+private fun ProfileMatchGroup.matchRule(facts: DeviceFacts): ProfileMatchedRule? {
+    val predicates = all.map { predicate ->
+        val actual = when (predicate.field) {
+            ProfileFact.MODEL -> facts.model
+            ProfileFact.DEVICE -> facts.device
+            ProfileFact.PRODUCT_VERSION -> facts.productVersion
+            ProfileFact.BUILD_DISPLAY -> facts.buildDisplay
+            ProfileFact.LINEAGE_DEVICE -> facts.lineageDevice
+            ProfileFact.SYSTEM_DEVICE -> facts.systemDevice
+            ProfileFact.SMATEK_SHOW_NAVIGATIONBAR -> facts.smatekShowNavigationBar
+            ProfileFact.OEM_PRODUCT_BRAND -> facts.oemProductBrand
+            ProfileFact.PX30_EVB_VARIANT -> facts.px30EvbVariant
+            ProfileFact.OEM_PRODUCT_NAME -> facts.oemProductName
+            ProfileFact.BUILD_TYPE -> facts.buildType
+            ProfileFact.HARDWARE -> facts.hardware
+            ProfileFact.BOARD -> facts.board
+            ProfileFact.PRODUCT -> facts.product
+        }
+        val value = when (predicate.op) {
+            ProfileMatchOp.NOT_EQUALS -> {
+                if (predicate.values.any { expected -> actual == expected }) return null
+                predicate.values.firstOrNull() ?: return null
+            }
+            ProfileMatchOp.EQUALS -> predicate.values.firstOrNull { expected -> actual == expected } ?: return null
+            ProfileMatchOp.STARTS_WITH -> predicate.values.firstOrNull { expected -> actual.startsWith(expected) } ?: return null
+            ProfileMatchOp.CONTAINS -> predicate.values.firstOrNull { expected -> expected in actual } ?: return null
+        }
+        ProfileMatchedPredicate(predicate.field, predicate.op, value, actual)
+    }
+    return ProfileMatchedRule(priority, predicates)
+}
+
+internal fun ProfileDocument.matchedGroupPriority(rawFacts: DeviceFacts): Int? = matchedRule(rawFacts)?.priority
 
 internal fun ProfileDocument.matches(rawFacts: DeviceFacts): Boolean = matchedGroupPriority(rawFacts) != null
 

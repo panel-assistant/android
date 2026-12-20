@@ -57,10 +57,7 @@ internal object HaWebSocketClients {
      */
     internal const val ROUTE_CONNECT_TIMEOUT_MS = 5_000L
 
-    /**
-     * Explicit trust material (for example a private CA). Never a verification bypass: certificate
-     * chain checks and hostname verification still run against whatever is supplied here.
-     */
+    /** Explicit trust material for callers that supply their own validated TLS context. */
     internal class TlsTrust(val socketFactory: SSLSocketFactory, val trustManager: X509TrustManager)
 
     /** DNS and socket attempts share the exact InetAddress objects supplied to OkHttp. */
@@ -156,7 +153,8 @@ internal object HaWebSocketClients {
         /**
          * The address used by a successfully upgraded WebSocket session.
          *
-         * Only the exact-entity stream passes this, and only so a layer-3 probe can measure THE PATH
+         * The Panel Assistant session passes this to record the address its socket reached, which the
+         * REST API gate exempts (Config.haSessionPeer). The exact-entity stream passes it so a layer-3 probe can measure THE PATH
          * THE DASHBOARD IS USING rather than a fresh resolution of the same hostname. The two differ
          * exactly when it matters: on 2026-08-10 a black-holed AAAA left one panel unusable while the
          * family race put the socket on IPv4, and a probe that re-resolved would have measured the

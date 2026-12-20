@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ha_reason_restart">Genstart af Home Assistant</string>
+    <string name="ha_reason_host_reboot">Genstart af værten</string>
+    <string name="ha_reason_core_update">Opdatering af Home Assistant Core</string>
+    <string name="ha_reason_unknown">Ukendt årsag</string>
+    <string name="ha_not_measured">Tiden, indtil Home Assistant er tilbage, er endnu ikke målt</string>
+    <string name="ha_taking_longer">Tager længere tid end normalt</string>
+    <string name="ha_step_stopping">Stopper</string>
+    <string name="ha_step_starting">Starter</string>
+    <string name="ha_step_reloading">Genindlæser</string>
+    <string name="ha_step_offline">Offline</string>
+    <string name="ha_step_retrying">Prøver igen</string>
+    <string name="ha_unreachable_retrying">Kan ikke nå Home Assistant</string>
+    <string name="ha_until_back">til Home Assistant er tilbage</string>
+    <string name="ha_past_usual">Den sædvanlige tid er overskredet</string>
+    <string name="ha_reloading_detail">Dit betjeningspanel genindlæses</string>
+    <string name="ha_usually">%1$s · normalt %2$s</string>
+    <string name="ha_restarted_in">Genstartet på %1$s</string>
+    <string name="ha_exact_seconds">%1$d sekunder</string>
+    <string name="ha_exact_minutes_seconds">%1$d min %2$d s</string>
+</resources>

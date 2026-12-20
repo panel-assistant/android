@@ -11,17 +11,23 @@ import { extname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, webkit } from 'playwright-core';
 import { measureLayout } from './measure.mjs';
+import { unnecessarySplits } from './unnecessary-splits.mjs';
 import { attachUiSocket, loopbackAnswer } from '../fixtures/ui-socket.mjs';
 
 export const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 export const ASSETS = resolve(ROOT, 'app/src/main/assets');
 export const CHROME = process.env.CHROME || '/usr/bin/chromium';
+// How long a page may take to reach its ready state. WebKit on a shared CI runner has taken well over
+// five seconds to draw Configure's Advanced view, so every test that waits on a page's ready() uses this.
+export const PAGE_WAIT_MS = 15_000;
 export const THEMES = ['light', 'dark'];
 export const BROWSERS = ['chromium', 'webkit'];
 
 // Panel sizes are the escape hatch on the panel's own screen: only cut-off text (a) and unreachable
-// controls (c) block there. The four supported views block on every error. The sidebar views put the
-// page in an iframe beside Home Assistant's own chrome, exactly as Panel Assistant proxies it.
+// controls (c) block there. The four supported views block on every error. The geometry views (the
+// narrowest laptop, and a phone with enlarged text) block on (a) to (c) and report (d): there a wrap or
+// a taller card is the narrower card or the larger text working. The sidebar views put the page in an
+// iframe beside Home Assistant's own chrome, exactly as Panel Assistant proxies it.
 export const VIEWS = [
   { name: 'panel-square', tier: 'panel', width: 480, height: 480 },
   { name: 'panel-wide', tier: 'panel', width: 520, height: 480 },
@@ -30,7 +36,27 @@ export const VIEWS = [
   { name: 'sidebar-phone', tier: 'supported', width: 390, height: 844, host: { toolbar: 56, sidebar: 0 } },
   { name: 'sidebar-tablet', tier: 'supported', width: 820, height: 1180, host: { toolbar: 56, sidebar: 56 } },
   { name: 'direct-desktop', tier: 'supported', width: 1440, height: 900 },
+  // The narrowest laptop: its 400px masonry cards leave a control column of under 200px.
+  { name: 'direct-laptop', tier: 'geometry', width: 1280, height: 800 },
+  // A phone with the browser's text size raised (root font 20 px, about Android's "Large" font scale).
+  { name: 'phone-large', tier: 'geometry', width: 390, height: 844, font: 20 },
 ];
+
+/** A browser context at the view's size, with its enlarged text applied from the first style resolution. */
+export async function viewContext(browser, view) {
+  const context = await browser.newContext({ viewport: { width: view.width, height: view.height }, deviceScaleFactor: 1 });
+  if (view.font) {
+    // An adopted sheet applies before any page script runs, as a browser text-size setting does; a style
+    // added at DOMContentLoaded would land after switcher.js has fitted the header at 16 px.
+    await context.addInitScript((font) => {
+      if (location.pathname === '/__host') return;   // the text size is the page's, not Home Assistant's frame
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(`html{font-size:${font}px!important}`);
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    }, view.font);
+  }
+  return context;
+}
 
 // A card may grow this much over English at the same view before the wrapping is excessive.
 export const GROWTH_LIMIT = 1.2;
@@ -137,7 +163,7 @@ const PEERS = [
 
 /**
  * Mirror of PaneldServer.pageShell() + navBar(). Direct pages carry the header, the mDNS switcher and
- * the ?theme= pin script; embedded pages (`args.embed` of `page.<name>`) drop the header and switcher, take
+ * the ?theme= pin script; embedded pages (`args.embed` of `page.<name>`) drop the header but keep the menu button at the front of the bar, take
  * the theme from it and mark the body data-embedded. The real embedded body is also data-ui-relay; the mirror
  * leaves that out so its pages keep answering from this harness's HTTP fixtures.
  */
@@ -151,14 +177,14 @@ export function shellHtml({ s, catalogues, locale, theme, embed, active, section
   const title = escapeHtml(sectionTitle ? `${PANEL.name} · ${sectionTitle}` : PANEL.name);
   const themeAttr = embed ? ` data-theme="${theme}"` : '';
   const header = embed
-    ? `<span id="pswitch" hidden data-self-id="${PANEL.id}" data-self-name="${PANEL.name}"></span>`
+    ? `<button id="navburger" class="navburger pbtn" aria-label="${s.t('shell.menu.label')}">☰</button><span id="pswitch" hidden data-self-id="${PANEL.id}" data-self-name="${PANEL.name}"></span>`
     : `<div class="hdr"><button id="navburger" class="navburger pbtn" aria-label="${s.t('shell.menu.label')}">☰</button><h1>${BRAND_LOCKUP} <small id="pswitch" data-self-id="${PANEL.id}" data-self-name="${PANEL.name}"><span class="sep">·</span>${PANEL.name}</small></h1>
  <span style="display:flex;gap:10px;align-items:center">${rightControls}</span></div>
 `;
-  const switcher = embed ? '' : '<script src="assets/switcher.js"></script>\n';
+  const switcher = '<script src="assets/switcher.js"></script>\n';
   const href = (path) => (locale === 'en' ? path : `${path}${path.includes('?') ? '&' : '?'}lang=${locale}`);
-  const tab = (id, path, key) => `<a href="${href(path)}"${id === active ? ' class="active"' : ''}>${s.t(key)}</a>`;
-  const nav = `<div class="nav">${setupTab ? tab('setup', 'setup', 'shell.nav.setup') : ''}${tab('dashboard', './', 'shell.nav.dashboard')}${tab('configure', 'configure', 'shell.nav.configure')}${tab('profiles', 'profiles', 'shell.nav.profile')}${tab('entities', 'entities', 'shell.nav.entities')}${tab('install', 'install', 'shell.nav.install')}${tab('logs', 'logs', 'shell.nav.logs')}<a href="${href('api')}">API</a></div>`;
+  const tab = (id, path, key) => `<a href="${href(path)}"${id === active ? ' class="active" aria-current="page"' : ''}>${s.t(key)}</a>`;
+  const nav = `<div class="nav">${setupTab ? tab('setup', 'setup', 'shell.nav.setup') : ''}${tab('dashboard', './', 'shell.nav.dashboard')}${tab('configure', 'configure', 'shell.nav.configure')}${tab('entities', 'entities', 'shell.nav.entities')}${tab('install', 'install', 'shell.nav.install')}<a href="${href('api')}">API</a></div>`;
   const notice = (attrs, severity, title, detail, action) => noticeRow(s, severity, title, detail, action, attrs);
   return `<!doctype html><html lang="${escapeHtml(locale)}"${themeAttr}><head><base href="/"><meta charset="utf-8">
 <script>/* ?theme=light|dark pins the UI theme for testing (else the browser preference rules) */
@@ -185,15 +211,13 @@ ${extraScripts}<script src="assets/power-safety.js"></script>
 /** Mirror of PaneldServer.page(): the tabbed-page wrapper around pageShell(). */
 export function tabbedPage(options) {
   const { s, active, body } = options;
-  const description = `<span id="hardened-approval-description" class="sr-only">${s.t('configure.hardened.action_approval')}</span><span id="hardened-approval-conditional-description" class="sr-only">${s.t('configure.hardened.setting_approval')}</span><span id="hardened-approval-section-description" class="sr-only">${s.t('shell.hardened.section')}</span><span id="hardened-approval-section-conditional-description" class="sr-only">${s.t('shell.hardened.section_conditional')}</span>`;
-  const key = ['configure', 'install'].includes(active) ? `<p class="hardened-approval-key${active === 'install' ? ' top' : ''}">${s.t('shell.hardened.key')}</p>` : '';
   const ghLink = `<a class="gh" href="https://example.invalid/repository" target="_blank" rel="noopener" title="${s.t('shell.github.title')}" aria-label="GitHub"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 0 0-3 19.5v-3.4c-2.8.6-3.4-1.2-3.4-1.2-.4-1.1-1.1-1.4-1.1-1.4-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.4 1.1 3 .8.1-.6.3-1.1.6-1.3-2.2-.3-4.6-1.1-4.6-5 0-1.1.4-2 1-2.7-.1-.3-.4-1.3.1-2.7 0 0 .8-.3 2.8 1a9.6 9.6 0 0 1 5 0c1.9-1.3 2.8-1 2.8-1 .5 1.4.2 2.4.1 2.7.6.7 1 1.6 1 2.7 0 3.9-2.4 4.7-4.6 5 .4.3.7.9.7 1.9v2.8A10 10 0 0 0 12 2z"/></svg></a>`;
   const haLink = `<a class="pbtn" href="https://example.invalid/home-assistant" target="_blank" rel="noopener">${s.t('shell.open_in_ha')}</a>`;
   return shellHtml({
     ...options,
     rightControls: options.rightControls ?? `${haLink}${ghLink}`,
     bodyAttrs: `${options.bodyAttrs || ''}data-build="layout-gate"`,
-    body: `${description}\n${active === 'install' ? key : ''}\n${body}\n${active !== 'install' ? key : ''}`,
+    body,
     prefixes: options.prefixes || ['shell.', `${active}.`, 'runtime.'],
   });
 }
@@ -290,7 +314,13 @@ export function selection(pages, locales) {
     if (unknown.length) throw new Error(`${name} names unknown values: ${unknown.join(', ')} (known: ${all.join(', ')})`);
     return all.filter((item) => raw.includes(item));
   };
-  const selectedLocales = pick('LAYOUT_LOCALES', locales);
+  // LAYOUT_LOCALE_PART=K/N keeps every Nth translated language, so N jobs share one page's languages.
+  const part = /^(\d+)\/(\d+)$/.exec(process.env.LAYOUT_LOCALE_PART || '');
+  if (process.env.LAYOUT_LOCALE_PART && !(part && +part[1] >= 1 && +part[1] <= +part[2])) {
+    throw new Error(`LAYOUT_LOCALE_PART must be K/N with 1 <= K <= N, got ${process.env.LAYOUT_LOCALE_PART}`);
+  }
+  const translated = pick('LAYOUT_LOCALES', locales).filter((locale) => locale !== 'en');
+  const selectedLocales = part ? translated.filter((_, index) => index % +part[2] === +part[1] - 1) : pick('LAYOUT_LOCALES', locales);
   return {
     pages: pick('LAYOUT_PAGES', pages.map((page) => page.name)),
     browsers: pick('LAYOUT_BROWSERS', BROWSERS),
@@ -357,9 +387,9 @@ export async function measureCell(page, origin, pageDef, view, theme, locale, mu
     await settle(frame);
     // Measure injected defects in the same browser turn: a later hydration render can replace the
     // mutated card while we await settlement and erase the negative control before it is observed.
-    const result = await frame.evaluate(mutate
-      ? `(() => { (${mutate.toString()})(); return (${measureLayout.toString()})(); })()`
-      : measureLayout);
+    // The split check runs after the measurement, since it widens split rows for a moment and restores them.
+    const result = await frame.evaluate(`(() => { ${mutate ? `(${mutate.toString()})();` : ''} const result = (${measureLayout.toString()})();
+      return { ...result, settingRows: (${unnecessarySplits.toString()})() }; })()`);
     return { ...result, errors };
   } finally {
     page.off('pageerror', onError);
@@ -377,6 +407,8 @@ export function verdict(result, english, view, locale, scale = 1) {
   const englishKeys = (list) => new Set((english?.[list] || []).map((item) => item.key));
   const isEnglish = locale === 'en';
   const panel = view.tier === 'panel';
+  // Geometry views: a wrap or a taller card is the narrower card or the larger text working.
+  const cosmetic = panel || view.tier === 'geometry';
   const add = (family, item, blocking) => (blocking ? errors : reports).push(`(${family}) ${item.key}${item.text ? ` “${item.text}”` : ''}${item.by && item.by !== 'self' ? ` [by ${item.by}]` : ''}${item.lines ? ` [${item.lines} lines]` : ''}${item.amount ? ` [${item.amount}px]` : ''}${item.culprits ? ` [${item.culprits.join(' | ')}]` : ''}`);
 
   const cutInEnglish = englishKeys('cut');
@@ -384,12 +416,14 @@ export function verdict(result, english, view, locale, scale = 1) {
   for (const item of result.offscreen) add('c unreachable', item, true);
   for (const item of result.overflow) add('b overflow', item, !panel);
   for (const item of result.overlaps) add('b overlap', item, !panel);
+  // A setting row stacked although its label and control fit side by side, in any view, theme or locale.
+  for (const item of result.settingRows?.splits || []) add('b unnecessary split', item, true);
   const wrapsInEnglish = englishKeys('wraps');
   // Row headers of key/value tables wrap in a fixed 46% column; making them single-line needs either
   // shorter translations or a table layout that changes English, so they are reported, not blocking,
   // (see tools/test/README.md). Descriptive labels (Entities checkbox labels, a text field's label) may wrap too; their clipping,
   // overflow, overlap, reachability and card growth are still checked independently.
-  for (const item of result.wraps) add(item.rowHeader ? 'd row header wraps' : item.descriptiveLabel ? 'd descriptive label wraps' : 'd wraps', item, !panel && !isEnglish && !item.rowHeader && !item.descriptiveLabel && !wrapsInEnglish.has(item.key));
+  for (const item of result.wraps) add(item.rowHeader ? 'd row header wraps' : item.descriptiveLabel ? 'd descriptive label wraps' : 'd wraps', item, !cosmetic && !isEnglish && !item.rowHeader && !item.descriptiveLabel && !wrapsInEnglish.has(item.key));
   if (!isEnglish && english) {
     // Rule (iii): every card more than 20% taller than English is reported. It blocks only when its
     // growth exceeds the locale's expected length scale by more than 20% (a corner case, not the length
@@ -401,7 +435,7 @@ export function verdict(result, english, view, locale, scale = 1) {
       if (!base) continue;
       if (card.height <= base.height * GROWTH_LIMIT + GROWTH_SLACK_PX) continue;
       const blocking = card.height > base.height * expected + GROWTH_SLACK_PX;
-      add('d card growth', { key, text: `${base.height}px → ${card.height}px (+${Math.round((card.height / base.height - 1) * 100)}%; ${locale} scale ${scale}, limit +${Math.round((expected - 1) * 100)}%)` }, !panel && blocking);
+      add('d card growth', { key, text: `${base.height}px → ${card.height}px (+${Math.round((card.height / base.height - 1) * 100)}%; ${locale} scale ${scale}, limit +${Math.round((expected - 1) * 100)}%)` }, !cosmetic && blocking);
     }
   }
   // A fetch the previous navigation left in flight is cancelled, not a page failure.
@@ -418,11 +452,11 @@ export async function runPage({ pageDef, browserName, origin, sel, scales = {}, 
   try {
     // A page's own breakpoint-edge views join the shared ones.
     for (const view of [...VIEWS, ...(pageDef.views || [])].filter((item) => sel.views.includes(item.name))) {
-      const context = await browser.newContext({ viewport: { width: view.width, height: view.height }, deviceScaleFactor: 1 });
+      const context = await viewContext(browser, view);
       // Card-size memory and similar per-origin state must not carry one locale's geometry into the next.
       await context.addInitScript(() => { try { localStorage.clear(); sessionStorage.clear(); } catch (_) { /* storage may be unavailable */ } });
       const page = await context.newPage();
-      page.setDefaultTimeout(15_000);
+      page.setDefaultTimeout(PAGE_WAIT_MS);
       try {
         for (const theme of sel.themes) {
           let english = null;
@@ -434,6 +468,8 @@ export async function runPage({ pageDef, browserName, origin, sel, scales = {}, 
             }
             if (locale === 'en') english = result;
             const outcome = verdict(result, english, view, locale, scales[locale] ?? 1);
+            // A page that draws setting rows must show the split check some, or the check has lost them.
+            if (pageDef.settingRows && !result.settingRows?.rows) outcome.errors.push('(b unnecessary split) no setting rows found to check');
             outcome.errors.forEach((message) => {
               const excused = known.find((entry) => entry.page === pageDef.name && entry.view === view.name && entry.locale === locale
                 && (!entry.browsers || entry.browsers.includes(browserName)) && message.startsWith(`(${entry.family}) ${entry.key}`));

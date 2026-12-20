@@ -1,10 +1,16 @@
 {
   "name": "ha-paneld Android build",
-  "build": { "dockerfile": "Dockerfile" },
+  // The prebuilt image, pinned by its multi-architecture digest (amd64 and arm64). It is built from the
+  // Dockerfile beside this file, which carries the whole toolchain: JDK 17, the Android SDK packages, NDK and
+  // CMake, platform-tools (adb on PATH), Gradle, Node, Chromium and WebKit. Nothing is installed when the container is created.
+  // To build the image yourself instead, replace "image" with: "build": { "dockerfile": "Dockerfile" }
+  "image": "ghcr.io/panel-assistant/android-devcontainer@sha256:8aa5638105309bbfbf30bfc1ed20ace8e86abce743c4bf12cef490bcc190fc2e",
   "remoteEnv": {
     "ANDROID_HOME": "/opt/android-sdk",
     "ANDROID_SDK_ROOT": "/opt/android-sdk"
   },
+  // Chromium needs more shared memory than Docker's 64 MB default for the browser tests.
+  "runArgs": ["--shm-size=2g"],
   "customizations": {
     "vscode": {
       "extensions": [
@@ -25,12 +31,7 @@
   // Home Assistant run inside the container for testing. The image does not include
   // Home Assistant; with nothing listening on 8123 the published port is unused.
   "appPort": [8123],
-  // Warms the Gradle wrapper so the first build is faster; harmless offline.
-  // adb is on PATH — `adb connect <panel-ip>:5555 && adb install -r <apk>` reaches panels over the network.
-  // Then runs a local, gitignored per-host setup hook if present (no-op for normal checkouts).
-  "postCreateCommand": "./gradlew --version || true; [ -x .devcontainer/post-create.local.sh ] && .devcontainer/post-create.local.sh || true",
-  // Don't connect the window/terminals/extensions until postCreateCommand finishes — otherwise the
-  // env (PATH, CLIs, ~ links) loads half-built and needs manual window reloads. Default is
-  // updateContentCommand, which runs before postCreate.
+  // Runs a local, gitignored per-host setup hook if present (no-op for normal checkouts).
+  "postCreateCommand": "[ -x .devcontainer/post-create.local.sh ] && .devcontainer/post-create.local.sh || true",
   "waitFor": "postCreateCommand"
 }

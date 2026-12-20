@@ -1,5 +1,6 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.localEntityFilterWritesBlocked
 import io.panelassistant.android.Config
 import io.panelassistant.android.appVersion
 import io.panelassistant.android.haLinkUrl
@@ -17,15 +18,6 @@ internal class PageShell(
     /** Reads a bundled asset; the header inlines the name from the brand asset set ([inlineWordmark]). */
     private val asset: (String) -> String,
 ) {
-    private fun hardenedApprovalDescription(strings: AppStrings): String =
-        """<span id="hardened-approval-description" class="sr-only">${esc(strings.get("configure.hardened.action_approval"))}</span>""" +
-            """<span id="hardened-approval-conditional-description" class="sr-only">${esc(strings.get("configure.hardened.setting_approval"))}</span>""" +
-            """<span id="hardened-approval-section-description" class="sr-only">${esc(strings.get("shell.hardened.section"))}</span>""" +
-            """<span id="hardened-approval-section-conditional-description" class="sr-only">${esc(strings.get("shell.hardened.section_conditional"))}</span>"""
-
-    private fun hardenedApprovalKey(top: Boolean = false, strings: AppStrings): String =
-        """<p class="hardened-approval-key${if (top) " top" else ""}">${esc(strings.get("shell.hardened.key"))}</p>"""
-
     /** The shared tab bar; [active] highlights the current page. */
     private fun navBar(
         active: String,
@@ -35,7 +27,7 @@ internal class PageShell(
     ): String {
         // Hiding is presentation for Panel Assistant's sidebar, never access control: the route still answers.
         fun tab(id: String, href: String, label: String): String = if (id in hiddenTabs) "" else
-            """<a href="${setupHref(href, strings, preserveExplicitEnglish)}"${if (id == active) " class=\"active\"" else ""}>${esc(label)}</a>"""
+            """<a href="${setupHref(href, strings, preserveExplicitEnglish)}"${if (id == active) " class=\"active\" aria-current=\"page\"" else ""}>${esc(label)}</a>"""
         // The guided setup tab exists only while the journey is unfinished, then disappears — a healthy
         // panel's navigation is exactly what it was before the wizard existed. Placed first because on an
         // unfinished panel it IS the primary destination (the QR points at it).
@@ -46,10 +38,8 @@ internal class PageShell(
             setup +
             tab("dashboard", "./", strings.get("shell.nav.dashboard")) +
             tab("configure", "configure", strings.get("shell.nav.configure")) +
-            tab("profiles", "profiles", strings.get("shell.nav.profile")) +
-            tab("entities", "entities", strings.get("shell.nav.entities")) +
+            (if (config.localEntityFilterWritesBlocked) "" else tab("entities", "entities", strings.get("shell.nav.entities"))) +
             tab("install", "install", strings.get("shell.nav.install")) +
-            tab("logs", "logs", strings.get("shell.nav.logs")) +
             (if ("api" in hiddenTabs) "" else """<a href="${setupHref("api", strings, preserveExplicitEnglish)}">API</a>""") +
             "</div>"
     }
@@ -62,7 +52,7 @@ internal class PageShell(
      * scripts loaded ahead of the shared switcher/buildwatch pair.
      */
     fun pageShell(
-        active: String,
+        active: String?,
         sectionTitle: String? = null,
         bodyAttrs: String,
         rightControls: String,
@@ -72,8 +62,6 @@ internal class PageShell(
         translationPrefixes: Set<String> = setOf("shell."),
         preserveExplicitEnglish: Boolean = false,
         embed: EmbedMode? = null,
-        /** The requesting peer's address; it decides whether the page may use the `/ui` socket. */
-        peer: String? = null,
     ): String {
         // Capture panel identity once so title, switcher metadata and visible name cannot disagree if a
         // concurrent config save replaces the live identity while this response is being rendered.
@@ -81,27 +69,28 @@ internal class PageShell(
         val rawFriendlyName = config.friendlyName
         val panelId = esc(rawPanelId)
         val friendlyName = esc(rawFriendlyName)
-        val title = esc(panelBrowserTitle(rawFriendlyName, sectionTitle))
+        // The sidebar's frame names neither the panel nor its build: anyone holding the embed link gets this document.
+        val title = esc(if (embed != null) listOfNotNull("Panel Assistant", sectionTitle?.trim()?.ifBlank { null }).joinToString(" · ")
+            else panelBrowserTitle(rawFriendlyName, sectionTitle))
         // Embedded in Panel Assistant's sidebar, Home Assistant owns the top menu: the header and the mDNS
         // switcher (whose links leave the proxy) are omitted, and the tab bar and everything below it stay.
         // Only validated enum values reach the markup.
         val themeAttr = embed?.theme?.let { """ data-theme="$it"""" }.orEmpty()
-        // In the sidebar the page talks to its panel through the relay (protocol section 20.2); outside it, over
-        // the stub's `/ui` socket (section 20.7) when its peer may open it: hardened mode keeps the socket to
-        // loopback, so a LAN page there stays on HTTP.
-        val socket = !config.hardenedSecurityEnabled || peer?.let { io.panelassistant.android.util.isLoopbackPeer(it) } == true
-        val embedAttr = if (embed != null) " data-embedded data-ui-relay" else if (socket) """ data-ui-socket="ui"""" else ""
-        // A Hardened panel holds a guarded request until it is approved on its own screen, and the page hears nothing
-        // until then: the mode at render lets a page say so as soon as it sends one.
-        val hardenedAttr = if (config.hardenedSecurityEnabled) " data-hardened" else ""
-        // Embedded keeps only the panel identity install.js names downloads from, as escaped attributes.
-        val header = if (embed != null) """<span id="pswitch" hidden data-self-id="$panelId" data-self-name="$friendlyName"></span>""" else """<div class="hdr"><button id="navburger" class="navburger pbtn" aria-label="${esc(strings.get("shell.menu.label"))}">☰</button><h1>${brandLockup(asset)} <small id="pswitch" data-self-id="$panelId" data-self-name="$friendlyName"><span class="sep">·</span>$friendlyName</small></h1>
+        // Embedded pages use the sidebar relay. Direct pages use the stub's /ui socket.
+        val embedAttr = if (embed != null) " data-embedded data-ui-relay" else """ data-ui-socket="ui""""
+        // Embedded, the panel's identity stays out of the document; install.js asks the panel for the name it gives downloads.
+        val burger = """<button id="navburger" class="navburger pbtn" aria-label="${esc(strings.get("shell.menu.label"))}">☰</button>"""
+        // Embedded, the bar keeps only its menu button: the tabs still collapse into it when they do not fit one line.
+        val header = if (embed != null) burger else """<div class="hdr">$burger<h1>${brandLockup(asset)} <small id="pswitch" data-self-id="$panelId" data-self-name="$friendlyName"><span class="sep">·</span>$friendlyName</small></h1>
  <span style="display:flex;gap:10px;align-items:center">$rightControls</span></div>
 """
-        val switcher = if (embed != null) "" else """<!-- Load switcher.js immediately after the header it measures so responsive collapse finishes before page
+        val switcher = """<!-- Load switcher.js immediately after the header it measures so responsive collapse finishes before page
      content is parsed and publishes the final header height without causing a post-paint card-wall shift. -->
 <script src="assets/switcher.js"></script>
 """
+        val topBar = active?.let {
+            """<div class="topbar">$header${navBar(it, strings, preserveExplicitEnglish, embed?.hiddenTabs.orEmpty())}</div>"""
+        }.orEmpty()
         val versionNotice = notice(
             NoticeSeverity.UPDATE, strings,
             title = esc(strings.get("shell.new_version.installed")),
@@ -131,8 +120,8 @@ PaneldTransport.request(a.getAttribute('data-op'),{}).then(function(r){if(r.outc
 var b=typeof Blob!=='undefined'&&r.result instanceof Blob?r.result:new Blob([typeof r.result==='string'?r.result:JSON.stringify(r.result,null,2)],{type:typeof r.result==='string'?'text/plain':'application/json'});
 var named=((r.headers&&r.headers['content-disposition'])||'').match(/filename="?([^";]+)"?/);
 var u=URL.createObjectURL(b);if(w){w.location.href=u;}else{var l=document.createElement('a');l.href=u;l.download=named?named[1]:(a.getAttribute('data-file')||'');document.body.appendChild(l);l.click();l.remove();}
-setTimeout(function(){URL.revokeObjectURL(u);},60000);}).catch(function(err){if(w)w.close();window.alert(String(err&&err.message||err));});});</script></head><body $bodyAttrs$embedAttr$hardenedAttr><div class="wrap">
-<div class="topbar">$header${navBar(active, strings, preserveExplicitEnglish, embed?.hiddenTabs.orEmpty())}</div>
+setTimeout(function(){URL.revokeObjectURL(u);},60000);}).catch(function(err){if(w)w.close();window.alert(String(err&&err.message||err));});});</script></head><body $bodyAttrs$embedAttr><div class="wrap">
+$topBar
 $switcher<div id="halifebar" class="notice" style="display:none"></div>
 <div id="hanetbar" class="notice" style="display:none"></div>
 $versionNotice
@@ -149,17 +138,9 @@ $extraScripts<script src="assets/power-safety.js"></script>
         body: String,
         strings: AppStrings = catalogueLoader.strings(AppLocale.ENGLISH),
         embed: EmbedMode? = null,
-        peer: String? = null,
     ): String {
         val haLink = if (config.haLinkUrl.isNotBlank())
             """<a class="pbtn" href="${esc(config.haLinkUrl)}" target="_blank" rel="noopener">${esc(strings.get("shell.open_in_ha"))}</a>""" else ""
-        val approvalKey = if (active in setOf("configure", "install")) {
-            hardenedApprovalKey(top = active == "install", strings = strings)
-        } else {
-            ""
-        }
-        val approvalKeyBefore = approvalKey.takeIf { active == "install" }.orEmpty()
-        val approvalKeyAfter = approvalKey.takeIf { active != "install" }.orEmpty()
         // While setup is unfinished, Configure carries a `commissioning` body class: a first-time user on
         // the full settings wall may not know a Save button exists at all, so an unsaved change there gets
         // a throb (see info.css). Pure function of journey state — no dismissal memory, so it can never
@@ -173,14 +154,13 @@ $extraScripts<script src="assets/power-safety.js"></script>
             bodyAttrs = (if (commissioning) """class="commissioning" """ else "") +
                 """data-build="${buildToken()}"""",
             rightControls = "$haLink${ghLink(strings)}",
-            body = """${hardenedApprovalDescription(strings)}
-$approvalKeyBefore
-$body
-$approvalKeyAfter""",
+            body = body,
             strings = strings,
-            translationPrefixes = setOf("shell.", "$active.", "runtime.", "setup.dashboard.panel."),
+            translationPrefixes = buildSet {
+                addAll(listOf("shell.", "$active.", "runtime.", "setup.dashboard.panel."))
+                if (active == "install") add("dashboard.banner.webview_old.")
+            },
             embed = embed,
-            peer = peer,
         )
     }
 

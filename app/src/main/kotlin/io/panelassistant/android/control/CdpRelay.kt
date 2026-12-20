@@ -77,8 +77,6 @@ internal class RelayProcessState(
     }
 }
 
-internal enum class VerifiedRelayTransition { APPLIED, ACTION_FAILED, VERIFICATION_FAILED }
-
 internal enum class LocalRelayListenerState { PRESENT, ABSENT, UNKNOWN }
 
 /**
@@ -100,9 +98,6 @@ object CdpRelay {
     const val PORT = 9222
     private const val ROOT_DIR = "/data/local/.hapaneld-cdp"
     private const val BIN = "$ROOT_DIR/cdprelay"
-    // One pass for the steady case, a second when the mode opens after the early read; a third covers a
-    // further flip back to Hardened and open again, after which the request is reported failed.
-    private const val START_MODE_ATTEMPTS = 3
 
     private val process = RelayProcessState(
         probe = ::probeStatusExposure,
@@ -143,36 +138,13 @@ object CdpRelay {
     }
 
     /** Status codes the HTTP layer maps to UI text. */
-    fun start(ctx: Context): String = start(ctx, Config(ctx), Su::available)
+    fun start(ctx: Context): String = start(ctx, Su::available)
 
-    internal fun start(ctx: Context, config: Config, rootAvailable: () -> Boolean): String {
+    internal fun start(ctx: Context, rootAvailable: () -> Boolean): String {
         // Outside the gate and this monitor: a slow first su check must not hold up other transitions.
-        // Hardened mode still refuses before any su check; the check under the gate below stays the authority.
-        // If the mode leaves Hardened after the early read, the gated check below finds no reading, and
-        // the request takes one outside both locks and re-reads the mode under the gate.
-        var rooted: Boolean? = null
-        repeat(START_MODE_ATTEMPTS) {
-            if (rooted == null && !config.hardenedSecurityEnabled) rooted = rootAvailable()
-            startGated(ctx, config, rooted)?.let { return it }
-        }
-        return "failed"
-    }
-
-    private fun startGated(ctx: Context, config: Config, rooted: Boolean?): String? =
-        RemoteDebugSecurityTransitionGate.withLock gate@{
-            // A DevTools relay would allow its LAN client to drive an authenticated browser after the one
-            // physical approval has been consumed. It is therefore incompatible with Hardened mode, and
-            // this check shares the transition lock so a Relaxed-mode request cannot race mode entry.
-            // Refusals and the retry only read under the gate: publishing a transition there would
-            // replace a Hardened seal committed while the root reading ran.
-            if (config.hardenedSecurityEnabled) return@gate "failed"
-            if (rooted == null) return@gate null // mode opened after the early read: take a reading
-            if (!rooted) return@gate "needs-root"
-            startTransition(ctx)
-        }
-
-    private fun startTransition(ctx: Context): String =
-        RemoteDebugSecurityTransitionGate.mutate { synchronized(this) {
+        // A refusal publishes no transition: one would replace a debug-off seal committed while the reading ran.
+        if (!rootAvailable()) return "needs-root"
+        return RemoteDebugSecurityTransitionGate.mutate { synchronized(this) {
             val name = socketName(ctx) ?: return@mutate "no-socket" // WebView debugging not enabled
             val bin = extractBinary(ctx) ?: return@mutate "no-binary"
             if (!stopLocked()) return@mutate "failed" // clear and prove away any stale instance first
@@ -184,12 +156,13 @@ object CdpRelay {
             Log.i(TAG, "start relay ($name) -> $ok")
             if (ok) "started" else "failed"
         } }
+    }
 
     fun stop(): Boolean = RemoteDebugSecurityTransitionGate.mutate { synchronized(this) { stopLocked() } }
 
     /** Process exit needs proof that no relay is externally reachable, not proof that this app has never
-     * staged the immutable source binary. Keep Hardened-mode admission conservative while allowing a
-     * formerly rooted panel to restart after root disappears and repeated loopback probes refuse. */
+     * staged the immutable source binary. A formerly rooted panel may restart after root disappears
+     * and repeated loopback probes refuse. */
     internal fun stopAndVerifyForProcessExit(): Boolean = RemoteDebugSecurityTransitionGate.mutate {
         synchronized(this) {
             process.stopForRecovery(
@@ -204,22 +177,6 @@ object CdpRelay {
      * point shutdown may only prove relay absence; attempting a new stop would mutate that epoch after
      * approval. Any present/unknown exposure fails the clean handoff instead. */
     internal fun proveAbsentForGuardDbHandoff(): Boolean = proveAbsent()
-
-    /** Keep verified relay absence and the security-mode commit in one lifecycle critical section. */
-    internal fun stopAndVerifyThen(
-        ctx: Context,
-        action: () -> Boolean,
-    ): VerifiedRelayTransition = RemoteDebugSecurityTransitionGate.mutate {
-        synchronized(this) {
-            val verifiedAbsent = process.stopForRecovery(
-                rootKnownUnusable = Su::rootKnownUnusable,
-                noRootAbsent = { noRootRelayAbsent(File(ctx.filesDir, "cdprelay").exists(), listenerProbes()) },
-                terminate = ::terminateRelay,
-            )
-            if (!verifiedAbsent) return@mutate VerifiedRelayTransition.VERIFICATION_FAILED
-            if (action()) VerifiedRelayTransition.APPLIED else VerifiedRelayTransition.ACTION_FAILED
-        }
-    }
 
     private fun stopLocked(): Boolean = process.stop(::terminateRelay)
 
@@ -290,13 +247,6 @@ object CdpRelay {
     private const val NO_ROOT_LISTENER_PROBES = 2
     private const val NO_ROOT_LISTENER_PROBE_DELAY_MS = 50L
 }
-
-/** A no-root proof is valid only for a panel with no evidence this app ever staged the relay. */
-internal fun noRootRelayAbsent(
-    priorRelayArtifact: Boolean,
-    listenerProbes: List<LocalRelayListenerState>,
-): Boolean = !priorRelayArtifact && listenerProbes.size >= 2 &&
-    listenerProbes.all { it == LocalRelayListenerState.ABSENT }
 
 /** A surviving native relay binds before its long-lived pump loop, so repeated connection refusal is
  * sufficient process-exit evidence even when an old app-private extraction artifact remains. */

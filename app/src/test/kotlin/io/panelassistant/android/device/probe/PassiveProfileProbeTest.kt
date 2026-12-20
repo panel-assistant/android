@@ -44,6 +44,53 @@ class PassiveProfileProbeTest {
             "schedutil,performance",
             report.observations.single { it.path == "evidence.cpu.available_governors" }.value,
         )
+        assertEquals("", report.observations.single { it.path == "match.any[].all[].field = lineage_device" }.value)
+        assertEquals("ro.lineage.device", report.observations.single { it.path == "match.any[].all[].field = lineage_device" }.source)
+        assertEquals("", report.observations.single { it.path == "match.any[].all[].field = system_device" }.value)
+        assertEquals("ro.product.system.device", report.observations.single { it.path == "match.any[].all[].field = system_device" }.source)
+        assertEquals("", report.observations.single { it.path == "match.any[].all[].field = oem_product_brand" }.value)
+        assertEquals("ro.oem.product.brand", report.observations.single { it.path == "match.any[].all[].field = oem_product_brand" }.source)
         assertTrue(report.observations.all { it.source.isNotBlank() })
+    }
+
+    @Test
+    fun `passive device facts read and report lineage and system device properties`() {
+        val props = mapOf(
+            "ro.product.version" to "",
+            "ro.lineage.device" to "starfire",
+            "ro.product.system.device" to "cronos",
+            "ro.oem.product.brand" to "JBL",
+        )
+        val facts = readPassiveDeviceFacts(
+            model = "Lenovo StarView",
+            device = "starfire",
+            buildDisplay = "lineage_starfire-userdebug 8.1.0",
+            systemProp = { key -> props[key].orEmpty() },
+        )
+        val report = PassiveProfileReportFactory.create(
+            PassiveProbeSnapshot(
+                generatedAtEpochMs = 456L,
+                facts = facts,
+                androidSdk = 27,
+                abis = listOf("armeabi-v7a"),
+                board = "msm8953",
+                hardware = "qcom",
+                widthPx = 1280,
+                heightPx = 800,
+                densityDpi = 260,
+                sensors = emptySet(),
+                ledJniReadable = false,
+                ws2812PwmReadable = false,
+                sysfsRgbReadable = false,
+                cpuGovernors = emptyList(),
+            ),
+        )
+
+        assertEquals("starfire", report.facts.lineageDevice)
+        assertEquals("cronos", report.facts.systemDevice)
+        assertEquals("JBL", report.facts.oemProductBrand)
+        assertEquals("starfire", report.observations.single { it.path == "match.any[].all[].field = lineage_device" }.value)
+        assertEquals("cronos", report.observations.single { it.path == "match.any[].all[].field = system_device" }.value)
+        assertEquals("JBL", report.observations.single { it.path == "match.any[].all[].field = oem_product_brand" }.value)
     }
 }

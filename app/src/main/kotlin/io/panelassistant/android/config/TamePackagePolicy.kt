@@ -13,6 +13,10 @@ internal object TamePackagePolicy {
         "com.android.systemui",
         "com.android.settings",
         "com.android.phone",
+        "com.android.webview",
+        "com.google.android.webview",
+        "com.amazon.webview.chromium",
+        "com.android.providers.settings",
         AppIdentity.OWN,
     )
 

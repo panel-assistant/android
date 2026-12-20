@@ -4,6 +4,9 @@ import android.content.Context
 import android.os.Build
 import android.util.Log
 import io.panelassistant.android.BuildConfig
+import io.panelassistant.android.Config
+import io.panelassistant.android.control.AdbController
+import io.panelassistant.android.control.HELPER_REPLACEMENT_SETTLEMENT_POLL_MS
 import io.panelassistant.android.control.Su
 import java.io.File
 import java.security.MessageDigest
@@ -31,18 +34,25 @@ import java.security.SecureRandom
  * service start because nothing registers it for boot.
  */
 internal object BundledHelperInstaller {
-    enum class Result {
+    enum class Result(val defaultReason: String? = null) {
         ALREADY_CURRENT,
         INSTALLED,
         SKIPPED,
         REPROVISION_REQUIRED,
         BLOCKED_ACTIVE,
+        DEFERRED_LEGACY("incumbent_lacks_safe_hot_replacement"),
+        REPLACEMENT_CAPABILITY_UNKNOWN("incumbent_safe_hot_replacement_unconfirmed"),
         FAILED,
     }
 
     /** Resume only an exact current-build ephemeral candidate; never stages or starts a replacement. */
     @Synchronized
-    fun resumeRetainedCurrent(context: Context): Boolean = resumeRetainedCurrentOutcome(context) == true
+    fun resumeRetainedCurrent(context: Context): Boolean = resumeRetainedCurrentOutcome(context) { identity ->
+        Su.runSingleAttempt(
+            bundledFreshHelperResumeCommand(context, identity),
+            LEGACY_TAKEOVER_TIMEOUT_MS,
+        )
+    } == true
 
     /** Why the last [ensureCurrent] refused or failed, for the caller's log line; null when it had no reason. */
     @Volatile
@@ -66,7 +76,7 @@ internal object BundledHelperInstaller {
             Log.w(TAG, "bundled helper check threw", failure)
             throw failure
         }
-        val reason = lastReason ?: result.name.lowercase()
+        val reason = lastReason ?: result.defaultReason ?: result.name.lowercase()
         lastReason = reason
         diagnostics.finished(result, reason)
         Log.i(TAG, "bundled helper check -> $result ($reason) in ${android.os.SystemClock.elapsedRealtime() - startedAt}ms")
@@ -94,6 +104,10 @@ internal object BundledHelperInstaller {
         }
         if (!GuardDbProcessAdmission.ordinaryMutationsAllowed()) {
             return because(Result.BLOCKED_ACTIVE, "guard_db_maintenance_active")
+        }
+        val adb = AdbController(context, Config(context))
+        adb.settleReplacement(BuildConfig.HELPER_BUILD_ID) {
+            HelperClient.replacementProbe(it.successor, it.incumbent)
         }
         val companionSupported = HelperClient.supportsCompanionData()
         val bundledBuildMatches = HelperClient.matchesBundledHelper()
@@ -127,9 +141,7 @@ internal object BundledHelperInstaller {
         val asset = helperAssetName(Build.SUPPORTED_ABIS.asIterable())
             ?: return because(Result.SKIPPED, "no_bundled_helper_for_abi")
         // A journal the deleted installers left before this APK arrived can no longer stop its helper.
-        val appInstalledAt = runCatching {
-            context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime / 1000
-        }.getOrDefault(0L).coerceAtLeast(0L)
+        val appInstalledAt = appInstalledAtEpochSeconds(context)
         val staged = runCatching { File.createTempFile("hapaneld-helper-", ".bin", context.cacheDir) }
             .getOrElse { return because(Result.FAILED, "stage_file_unavailable") }
         return try {
@@ -181,18 +193,19 @@ internal object BundledHelperInstaller {
                         INSTALL_TIMEOUT_MS,
                     ))
                 },
-                guarded = {
-                    executeBundledHelperReplacement(
-                        retire = {
-                            GuardDbMaintenance.client.retireApp(
-                                freshBundledHelperReplacementNonce(),
-                                expectedSha256,
-                                stagedBuildId,
-                            )
-                        },
-                        probe = { HelperClient.replacementProbe(stagedBuildId, requireNotNull(incumbentBuildId)) },
-                        pause = { Thread.sleep(SETTLEMENT_POLL_MS) },
+                guardedCapability = GuardDbMaintenance.client::appRetireCapability,
+                releasedLeavesAdbAsIs = {
+                    releasedRetirementLeavesAdbAsIs(HelperClient.identityStatus(), adb::releasedRetirementLeavesAdbAsIs)
+                        .also { if (!it) lastReason = "released_incumbent_needs_open_network_adb" }
+                },
+                guarded = { admission ->
+                    retireBundledHelperIncumbent(
+                        admission, GuardDbMaintenance.client, expectedSha256, stagedBuildId,
+                        requireNotNull(incumbentBuildId),
+                        probe = { HelperClient.replacementProbe(it.successor, it.incumbent) },
+                        pause = { Thread.sleep(HELPER_REPLACEMENT_SETTLEMENT_POLL_MS) },
                         polls = SETTLEMENT_POLLS,
+                        adb = adb,
                     )
                 },
                 legacy = {
@@ -274,7 +287,10 @@ internal object BundledHelperInstaller {
         return false
     }
 
-    private fun resumeRetainedCurrentOutcome(context: Context): Boolean? {
+    private fun resumeRetainedCurrentOutcome(
+        context: Context,
+        resumeFresh: ((GuardDbMaintenanceProtocol.SelfIdentity) -> Boolean)? = null,
+    ): Boolean? {
         val stagedBuildId = BuildConfig.HELPER_BUILD_ID
             .takeIf(GuardDbMaintenanceProtocol::validSha256) ?: return false
         val statusProbe = GuardDbMaintenance.client.statusProbe()
@@ -286,10 +302,10 @@ internal object BundledHelperInstaller {
         } else {
             null
         }
-        return resumeBundledLegacyHelper(
-            statusProbe, retainedLegacy, stagedBuildId,
+        return resumeBundledHelper(
+            statusProbe, retainedLegacy, stagedBuildId, resumeFresh = resumeFresh,
             bundledIdentity = {
-                val asset = helperAssetName(Build.SUPPORTED_ABIS.asIterable()) ?: return@resumeBundledLegacyHelper null
+                val asset = helperAssetName(Build.SUPPORTED_ABIS.asIterable()) ?: return@resumeBundledHelper null
                 runCatching {
                     val bytes = context.assets.open(asset).use { it.readBytes() }
                     GuardDbMaintenanceProtocol.SelfIdentity(
@@ -353,7 +369,6 @@ internal object BundledHelperInstaller {
     private const val TAG = "ha-paneld/helper-migrate"
     private const val INSTALL_TIMEOUT_MS = 30_000L
     private const val SETTLEMENT_POLLS = 120
-    private const val SETTLEMENT_POLL_MS = 250L
 }
 
 /**
@@ -422,15 +437,41 @@ internal fun bundledLegacyRecoveryAllowed(
     GuardDbMaintenanceClient.StatusProbe.Unsupported,
 ) && record != null
 
-/** Recover finalized replacement even if its app died before rebinding the legacy boot record. */
-internal fun resumeBundledLegacyHelper(
+internal fun appInstalledAtEpochSeconds(context: Context): Long = runCatching {
+    context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime / 1000
+}.getOrDefault(0L).coerceAtLeast(0L)
+
+internal fun bundledFreshHelperResumeCommand(
+    context: Context,
+    identity: GuardDbMaintenanceProtocol.SelfIdentity,
+    filesystemRoot: String = "",
+    polls: Int = LEGACY_TAKEOVER_POLLS,
+): String = bundledFreshHelperInstallCommand(
+    expectedSha256 = identity.sha256,
+    stagedBuildId = identity.buildId,
+    filesystemRoot = filesystemRoot,
+    polls = polls,
+    appInstalledAtEpochSeconds = appInstalledAtEpochSeconds(context),
+    resumeOnly = true,
+)
+
+/** Guard INTENT may also outlive a fresh direct install, which has no legacy boot record. */
+internal fun resumeBundledHelper(
     status: GuardDbMaintenanceClient.StatusProbe,
     record: BundledLegacyTakeoverRecord?,
     currentBuildId: String,
     bundledIdentity: () -> GuardDbMaintenanceProtocol.SelfIdentity?,
     rebind: (BundledLegacyTakeoverRecord, GuardDbMaintenanceProtocol.SelfIdentity) -> Boolean,
     resume: (BundledLegacyTakeoverRecord) -> Boolean,
+    resumeFresh: ((GuardDbMaintenanceProtocol.SelfIdentity) -> Boolean)? = null,
 ): Boolean? {
+    if (record == null && status == GuardDbMaintenanceClient.StatusProbe.Unreachable &&
+        resumeFresh != null && (GuardDbProcessAdmission.current() as? GuardDbSentinelLoad.Valid)
+            ?.sentinel?.state == GuardDbSentinelState.INTENT
+    ) {
+        val identity = bundledIdentity()?.takeIf { it.buildId == currentBuildId } ?: return false
+        return resumeFresh(identity)
+    }
     if (!bundledLegacyRecoveryAllowed(status, record)) return null
     var recovery = requireNotNull(record)
     if (recovery.stagedBuildId != currentBuildId) {
@@ -616,16 +657,9 @@ internal fun bundledLegacyTakeoverRecordCleanupCommand(
     return """
         root=$filesystemRoot
         lock=${'$'}root/dev/.hapaneld-helper-transaction.lock
-        if ! mkdir "${'$'}lock" 2>/dev/null; then
-          holder=${'$'}(cat "${'$'}lock/pid" 2>/dev/null || true)
-          case "${'$'}holder" in ''|*[!0-9]*) exit 75 ;; *) [ ! -d "/proc/${'$'}holder" ] || exit 75 ;; esac
-          rm -rf "${'$'}lock" 2>/dev/null || exit 75
-          mkdir "${'$'}lock" 2>/dev/null || exit 75
-        fi
-        echo ${'$'}${'$'} > "${'$'}lock/pid" || { rm -rf "${'$'}lock"; exit 75; }
-        cleanup_record_lock() { rm -rf "${'$'}lock"; }
-        trap cleanup_record_lock 0
-        trap 'cleanup_record_lock; trap - 0; exit 74' 1 2 3 15
+        ${helperTransactionLockAcquireShell()}
+        trap release_helper_lock 0
+        trap 'exit 74' 1 2 3 15
         record=${'$'}root/data/local/.hapaneld-helper.legacy-takeover
         if [ ! -e "${'$'}record" ] && [ ! -L "${'$'}record" ]; then
           [ $expectedRecordBytes -eq 0 ] || exit 1
@@ -661,11 +695,15 @@ internal fun installBundledHelperReplacement(
     incumbentIdentity: GuardDbMaintenanceProtocol.SelfIdentity?,
     priorRecord: BundledLegacyTakeoverRecord?,
     stage: () -> Boolean,
-    guarded: () -> BundledHelperReplacementSettlement,
+    guarded: (GuardedRetireAdmission) -> BundledHelperReplacementSettlement,
     legacy: () -> Boolean,
     fresh: () -> Boolean,
     cleanup: () -> Boolean,
     migrate: () -> Boolean = { false },
+    guardedCapability: () -> GuardDbMaintenanceProtocol.AppRetireCapability = {
+        GuardDbMaintenanceProtocol.AppRetireCapability.UNKNOWN
+    },
+    releasedLeavesAdbAsIs: () -> Boolean = { false },
 ): BundledHelperInstaller.Result {
     if (mode == BundledHelperReplacementMode.GUARDED_RETIRE &&
         (incumbentIdentity == null || incumbentIdentity.buildId != incumbentBuildId)
@@ -674,9 +712,10 @@ internal fun installBundledHelperReplacement(
             stagedBuildId, priorRecord, incumbentIdentity,
         ) == BundledLegacyPriorRecordDisposition.REPROVISION
     ) return BundledHelperInstaller.Result.REPROVISION_REQUIRED
-    if (!stage()) return BundledHelperInstaller.Result.FAILED
+    if (mode != BundledHelperReplacementMode.GUARDED_RETIRE && !stage()) return BundledHelperInstaller.Result.FAILED
     val settlement = when (mode) {
-        BundledHelperReplacementMode.GUARDED_RETIRE -> guarded()
+        BundledHelperReplacementMode.GUARDED_RETIRE ->
+            guarded(GuardedRetireAdmission(guardedCapability, releasedLeavesAdbAsIs, stage))
         BundledHelperReplacementMode.RELEASED_LEGACY_TAKEOVER -> if (legacy()) {
             BundledHelperReplacementSettlement.INSTALLED
         } else BundledHelperReplacementSettlement.HOLD
@@ -693,6 +732,9 @@ internal fun installBundledHelperReplacement(
                 BundledHelperInstaller.Result.INSTALLED
             } else BundledHelperInstaller.Result.FAILED
         BundledHelperReplacementSettlement.BLOCKED_ACTIVE -> BundledHelperInstaller.Result.BLOCKED_ACTIVE
+        BundledHelperReplacementSettlement.DEFERRED_LEGACY -> BundledHelperInstaller.Result.DEFERRED_LEGACY
+        BundledHelperReplacementSettlement.REPLACEMENT_CAPABILITY_UNKNOWN ->
+            BundledHelperInstaller.Result.REPLACEMENT_CAPABILITY_UNKNOWN
         BundledHelperReplacementSettlement.OLD_SAFE,
         BundledHelperReplacementSettlement.NOT_SUBMITTED,
         BundledHelperReplacementSettlement.HOLD -> BundledHelperInstaller.Result.FAILED
@@ -781,16 +823,9 @@ internal fun bundledHelperStageCommand(
         stage=${dollar}data_local/.hapaneld-helper.new
         record=${dollar}data_local/.hapaneld-helper.legacy-takeover
         upload=${dollar}data_local/.hapaneld-helper.app-stage-$expectedSha256
-        if ! mkdir "${dollar}lock" 2>/dev/null; then
-          holder=${dollar}(cat "${dollar}lock/pid" 2>/dev/null || true)
-          case "${dollar}holder" in ''|*[!0-9]*) exit 75 ;; *) [ ! -d "/proc/${dollar}holder" ] || exit 75 ;; esac
-          rm -rf "${dollar}lock" 2>/dev/null || exit 75
-          mkdir "${dollar}lock" 2>/dev/null || exit 75
-        fi
-        echo ${dollar}${dollar} > "${dollar}lock/pid" || { rm -rf "${dollar}lock"; exit 75; }
-        cleanup_stage_lock() { rm -f "${dollar}upload"; rm -rf "${dollar}lock"; }
-        trap cleanup_stage_lock 0
-        trap 'cleanup_stage_lock; trap - 0; exit 74' 1 2 3 15
+        ${helperTransactionLockAcquireShell()}
+        trap 'rm -f "${dollar}upload"; release_helper_lock' 0
+        trap 'exit 74' 1 2 3 15
         [ -d "${dollar}data_local" ] && [ ! -L "${dollar}data_local" ] || exit 1
         $installerJournalsRetired
         other_authority_absent() {
@@ -1321,27 +1356,15 @@ internal fun bundledLegacyHelperTakeoverCommand(
         root=$filesystemRoot
         data_local=${dollar}root/data/local
         lock=${dollar}root/dev/.hapaneld-helper-transaction.lock
-        if ! mkdir "${dollar}lock" 2>/dev/null; then
-          holder=${dollar}(cat "${dollar}lock/pid" 2>/dev/null || true)
-          case "${dollar}holder" in
-            ''|*[!0-9]*) exit 75 ;;
-            *) [ ! -d "/proc/${dollar}holder" ] || exit 75 ;;
-          esac
-          rm -rf "${dollar}lock" 2>/dev/null || exit 75
-          mkdir "${dollar}lock" 2>/dev/null || exit 75
-        fi
-        echo ${dollar}${dollar} > "${dollar}lock/pid" || { rm -rf "${dollar}lock"; exit 75; }
-        cleanup_helper_lock() { rm -rf "${dollar}lock"; }
+        ${helperTransactionLockAcquireShell()}
         boot_service_stopped=0
         authority_written=0
         on_takeover_signal() {
           trap - 1 2 3 15
           if [ "${dollar}authority_written" = 1 ]; then rollback_candidate >/dev/null 2>&1 || true; fi
-          cleanup_helper_lock
-          trap - 0
           exit 74
         }
-        trap cleanup_helper_lock 0
+        trap release_helper_lock 0
         trap on_takeover_signal 1 2 3 15
 
         [ -d "${dollar}data_local" ] && [ ! -L "${dollar}data_local" ] || exit 1
@@ -1472,6 +1495,84 @@ internal fun bundledLegacyHelperResumeCommand(
 private const val MAX_STAGED_HELPER_BYTES = 16 * 1024 * 1024
 internal const val LEGACY_TAKEOVER_POLLS = 8
 internal const val LEGACY_TAKEOVER_TIMEOUT_MS = 120_000L
+
+/**
+ * An empty helper transaction lock (no pid, or an empty pid file) older than this was left by a writer
+ * killed between its mkdir and its pid write: no app caller lets a root transaction shell run longer.
+ * The native helper uses the same bound (HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS).
+ */
+internal const val HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS = LEGACY_TAKEOVER_TIMEOUT_MS / 1_000L
+
+/**
+ * Takes the helper transaction lock named by the shell variable `lock`, or exits 75 while another writer
+ * may own it: anything but a real lock directory holding at most a plain pid file (the helper's own shape
+ * checks), a live numeric holder, a non-numeric pid, an empty lock no older than the bound above, or another
+ * reclaim in progress. Ownership and link counts are not checked: only root can create entries in /dev. An abandoned empty lock is reclaimed, and
+ * so is a dead numeric holder's unless [reclaimDeadHolder] is false. A reclaim reads and replaces the lock
+ * under `flock` on `<lock>.reclaim`, as the native helper does, so two reclaims never both remove it; the
+ * kernel drops that flock with its holder. The marker is opened for append and never through a link, so a
+ * refused reclaim leaves any entry at that name unchanged. Whole seconds: only an age above the bound is certainly past it.
+ */
+internal fun helperTransactionLockReleaseShell(): String {
+    val d = '$'
+    return """
+        regular_marker() {
+          [ ! -L "${d}lock.reclaim" ] && { [ ! -e "${d}lock.reclaim" ] || [ -f "${d}lock.reclaim" ]; }
+        }
+        # The release child can outlive the recorded shell. Keep its removal under the reclaim flock.
+        release_helper_lock() {
+          regular_marker || return 1
+          (
+            flock -x 9 || exit 1
+            [ "${d}(cat "${d}lock/pid" 2>/dev/null)" = "${d}${d}" ] || exit 1
+            rm -f "${d}lock/pid" && rmdir "${d}lock"
+          ) 9>>"${d}lock.reclaim"
+        }
+    """.trimIndent()
+}
+
+internal fun helperTransactionLockAcquireShell(reclaimDeadHolder: Boolean = true): String {
+    val d = '$'
+    val numericHolder = if (reclaimDeadHolder) "[ ! -d \"/proc/${d}holder\" ] || exit 75" else "exit 75"
+    return """
+        ${helperTransactionLockReleaseShell().replace("\n", "\n        ")}
+        regular_marker && command -v flock >/dev/null 2>&1 && { ( : ) 9>>"${d}lock.reclaim"; } 2>/dev/null || exit 75
+        if mkdir "${d}lock" 2>/dev/null; then
+          echo ${d}${d} > "${d}lock/pid" || { rm -rf "${d}lock"; exit 75; }
+        else
+          (
+            flock -n -x 9 || exit 75
+            [ -d "${d}lock" ] && [ ! -L "${d}lock" ] || exit 75
+            # A normal release and fresh mkdir can race a reclaim. Pin this directory until removal.
+            cd "${d}lock" || exit 75
+            for entry in "${d}lock"/* "${d}lock"/.[!.]* "${d}lock"/..?*; do
+              [ "${d}entry" = "${d}lock/pid" ] && continue
+              if [ -e "${d}entry" ] || [ -L "${d}entry" ]; then exit 75; fi
+            done
+            if [ -e "${d}lock/pid" ] || [ -L "${d}lock/pid" ]; then
+              [ -f "${d}lock/pid" ] && [ ! -L "${d}lock/pid" ] || exit 75
+            fi
+            holder=${d}(cat "${d}lock/pid" 2>/dev/null || true)
+            case "${d}holder" in
+              *[!0-9]*) exit 75 ;;
+              '')
+                [ ! -s "${d}lock/pid" ] || exit 75
+                made=${d}(stat -c %Y "${d}lock" 2>/dev/null || toybox stat -c %Y "${d}lock" 2>/dev/null)
+                now=${d}(date +%s)
+                case "${d}made:${d}now" in *[!0-9:]*|:*|*:) exit 75 ;; esac
+                [ ${d}((now - made)) -gt $HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS ] || exit 75
+                ;;
+              *) $numericHolder ;;
+            esac
+            [ . -ef "${d}lock" ] || exit 75
+            rm -rf "${d}lock" 2>/dev/null || exit 75
+            mkdir "${d}lock" 2>/dev/null || exit 75
+            echo ${d}${d} > "${d}lock/pid" || { rm -rf "${d}lock"; exit 75; }
+          ) 9>>"${d}lock.reclaim" || exit 75
+        fi
+    """.trimIndent().replace("\n", "\n        ") // keeps the enclosing script's common indent
+}
+
 private const val NO_RECORD_SHA256 = "0000000000000000000000000000000000000000000000000000000000000000"
 internal val SAFE_ABSOLUTE_PATH = Regex("/[A-Za-z0-9._/-]+")
 private val BUNDLED_HELPER_REPLACEMENT_RANDOM = SecureRandom()
@@ -1481,30 +1582,99 @@ internal fun freshBundledHelperReplacementNonce(): String = ByteArray(32)
     .joinToString("") { "%02x".format(it) }
 
 internal enum class BundledHelperReplacementSettlement {
+    /** The exact successor is serving. Startup may still need to settle a pending Network ADB observation. */
     INSTALLED,
     OLD_SAFE,
     BLOCKED_ACTIVE,
+    DEFERRED_LEGACY,
+    REPLACEMENT_CAPABILITY_UNKNOWN,
     NOT_SUBMITTED,
     HOLD,
 }
 
 /** Submit RETIRE exactly once; after possible submission the helper alone owns every filesystem/process mutation. */
 internal fun executeBundledHelperReplacement(
-    retire: () -> GuardDbMaintenanceProtocol.AppRetireResult,
+    retire: (GuardDbMaintenanceProtocol.AppRetireTicket?) -> GuardDbMaintenanceProtocol.AppRetireResult,
+    probe: (AdbController.ReplacementBuilds) -> HelperReplacementProbe,
+    pause: () -> Unit,
+    polls: Int,
+    adbBuilds: AdbController.ReplacementBuilds,
+    adb: AdbController? = null,
+    prepare: () -> BundledHelperReplacementSettlement? = { null },
+    preservesAdb: Boolean = false,
+    issueTicket: (() -> GuardDbMaintenanceProtocol.AppRetireTicket?)? = null,
+    released: () -> Boolean = { false },
+): BundledHelperReplacementSettlement {
+    require(polls > 0)
+    val pending = adb?.pendingReplacement()
+    if (pending != null) {
+        // A persisted observation may precede submission or an accepted request. Only an exact,
+        // settled incumbent permits a new listener sample; retain the old evidence during handoff.
+        when (observeBundledHelperReplacement({ probe(pending) }, pause, polls)) {
+            BundledHelperReplacementSettlement.INSTALLED -> {
+                adb.settleReplacement(pending)
+                return if (pending == adbBuilds) BundledHelperReplacementSettlement.INSTALLED
+                else BundledHelperReplacementSettlement.HOLD
+            }
+            BundledHelperReplacementSettlement.OLD_SAFE -> {
+                if (!adb.settleReplacement(pending, incumbentSettled = true)) return BundledHelperReplacementSettlement.HOLD
+            }
+            else -> return BundledHelperReplacementSettlement.HOLD
+        }
+    }
+    prepare()?.let { return it }
+    // A released incumbent has no ticket and no preserving drain: its request records the listener it found.
+    val releasedRequest = released()
+    val ticket = if (releasedRequest) null
+    else issueTicket?.let { it() ?: return BundledHelperReplacementSettlement.NOT_SUBMITTED }
+    val attempt = adb?.beforeReplacement(adbBuilds, preservesAdb = preservesAdb && !releasedRequest, ticket = ticket)
+    if (adb != null && attempt == null) {
+        return BundledHelperReplacementSettlement.NOT_SUBMITTED
+    }
+    when (val result = retire(ticket)) {
+        GuardDbMaintenanceProtocol.AppRetireResult.Requested -> if (attempt != null) {
+            adb.recordRetirementAcknowledgment(adbBuilds, attempt)
+        }
+        GuardDbMaintenanceProtocol.AppRetireResult.Indeterminate -> Unit
+        GuardDbMaintenanceProtocol.AppRetireResult.NotSubmitted -> {
+            if (attempt != null) adb.cancelReplacement(adbBuilds, attempt)
+            return BundledHelperReplacementSettlement.NOT_SUBMITTED
+        }
+        is GuardDbMaintenanceProtocol.AppRetireResult.Rejected -> {
+            val disposition = when ("${result.code} ${result.token}") {
+                "ARGS retire" -> BundledHelperReplacementSettlement.DEFERRED_LEGACY
+                "ARMED replacement", "BUSY replacement", "HOLD startup", "HOLD topology", "STALE replacement" ->
+                    BundledHelperReplacementSettlement.BLOCKED_ACTIVE
+                "HOLD replacement" -> {
+                    // A retained REQUESTED temporary record can still be promoted. This reply
+                    // proves the command has returned so a later exact OLD can rule it out.
+                    if (attempt != null) adb.recordRetirementHold(adbBuilds, attempt)
+                    return BundledHelperReplacementSettlement.BLOCKED_ACTIVE
+                }
+                else -> return BundledHelperReplacementSettlement.HOLD
+            }
+            if (attempt != null) adb.cancelReplacement(adbBuilds, attempt)
+            return disposition
+        }
+    }
+    val settlement = observeBundledHelperReplacement({ probe(adbBuilds) }, pause, polls)
+    when (settlement) {
+        BundledHelperReplacementSettlement.INSTALLED -> adb?.settleReplacement(adbBuilds, attempt = attempt)
+        BundledHelperReplacementSettlement.OLD_SAFE -> {
+            if (adb?.settleReplacement(adbBuilds, incumbentSettled = true, attempt = attempt) == false) {
+                return BundledHelperReplacementSettlement.HOLD
+            }
+        }
+        else -> Unit
+    }
+    return settlement
+}
+
+private fun observeBundledHelperReplacement(
     probe: () -> HelperReplacementProbe,
     pause: () -> Unit,
     polls: Int,
 ): BundledHelperReplacementSettlement {
-    require(polls > 0)
-    when (val result = retire()) {
-        GuardDbMaintenanceProtocol.AppRetireResult.Requested,
-        GuardDbMaintenanceProtocol.AppRetireResult.Indeterminate -> Unit
-        GuardDbMaintenanceProtocol.AppRetireResult.NotSubmitted ->
-            return BundledHelperReplacementSettlement.NOT_SUBMITTED
-        is GuardDbMaintenanceProtocol.AppRetireResult.Rejected -> return if (
-            result.code in setOf("ARMED", "HOLD") && result.token == "replacement"
-        ) BundledHelperReplacementSettlement.BLOCKED_ACTIVE else BundledHelperReplacementSettlement.NOT_SUBMITTED
-    }
     var consecutiveOld = 0
     repeat(polls) { attempt ->
         when (val observed = probe()) {

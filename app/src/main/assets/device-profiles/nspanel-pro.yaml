@@ -1,6 +1,6 @@
 schema: 2
 id: nspanel-pro
-version: 2.0.7
+version: 2.0.12
 display_name: Sonoff NSPanel Pro
 soc_class: PX30 / rk3326
 logging:
@@ -25,8 +25,8 @@ metadata:
     - NSPanel 86P / 120P 4.0.12 (Android 8.1, px30_evb)
   limitations: []
 requires:
-  # logging.known_noise needs the 1.0.0 parser; older cores reject the field.
-  min_core_version: 1.0.0
+  # logging.known_noise requires 1.0.0+; provisioning.software.webview ABI/provider/max_major fields require 1.1.0-rc1+.
+  min_core_version: 1.1.0-rc1
   drivers:
     - access.toolbox-su
     - radio.siliconlabs-host
@@ -45,6 +45,14 @@ match:
           values:
             - nspanel
             - s6_android_
+        - field: device
+          op: not_equals
+          values:
+            - px30_android11
+        - field: model
+          op: not_equals
+          values:
+            - px30_android11
     # First-generation 86P and 120P images use Rockchip's generic px30_evb device name (Android 8.1);
     # keep this below vendor-specific firmware rules (such as S9E at 930 and Gen 2 at 960) and above
     # broad SoC fallbacks (910).
@@ -54,21 +62,53 @@ match:
           op: equals
           values:
             - px30_evb
+        - field: model
+          op: not_equals
+          values:
+            - px30_android11
     - priority: 910
       all:
-        # PX30/rk3326 is the stable hardware-family fingerprint on these panels.
+        # Exact px30/px30_evb match avoids colliding with Gen 2 (PX30_Android11).
+        - field: model
+          op: equals
+          values:
+            - px30
+            - px30_evb
+        - field: device
+          op: not_equals
+          values:
+            - px30_android11
+    - priority: 910
+      all:
+        - field: device
+          op: equals
+          values:
+            - px30
+        - field: model
+          op: not_equals
+          values:
+            - px30_android11
+    - priority: 910
+      all:
+        # rk3326 is the stable hardware-family fingerprint on these panels.
         - field: model
           op: contains
           values:
-            - px30
             - rk3326
+        - field: device
+          op: not_equals
+          values:
+            - px30_android11
     - priority: 910
       all:
         - field: device
           op: contains
           values:
-            - px30
             - rk3326
+        - field: model
+          op: not_equals
+          values:
+            - px30_android11
 platform:
   # Confirmed on the stock NSPanel firmware: ha-paneld can invoke the toolbox su form.
   su_form: toolbox
@@ -150,8 +190,20 @@ provisioning:
   software:
     webview:
       artifact: lineageos-138-arm
+      # 64-bit arm64-v8a + 32-bit armeabi-v7a Android 8.1 (API 27); config_webview_packages.xml whitelists com.android.webview only, capped at Chromium 138.
+      abis:
+        - arm64-v8a
+        - armeabi-v7a
+      providers:
+        - com.android.webview
+      max_major: 138
     companion:
       max_version: 2026.5.4
+    # Most preferred first. Panel Assistant keeps this panel's WebView current, and on camera video
+    # it ran smoother than GeckoView here.
+    renderers:
+      - webview
+      - gecko
   display:
     density: nspanel-variant
     font_scale: 1.0
@@ -165,7 +217,28 @@ provisioning:
         - boot
       note: >-
         eWeLink/Sonoff control-panel app. After some Sonoff firmware updates it starts on boot and draws a
-        floating widget over the dashboard.
+        floating widget over the dashboard. On 4.x firmware it also supervises Termux (com.termux.boot /
+        com.termux) every 60 s for the stock Zigbee stack; disable all three to quiesce /dev/ttyS5 cleanly.
+    - package: com.termux.boot
+      desired_state: disabled
+      importance: optional
+      tags:
+        - vendor
+        - zigbee
+        - boot
+      note: >-
+        Termux boot launcher bundled on 4.x firmware and respawned by com.eWeLinkControlPanel to run the
+        stock bridge-cube Zigbee2MQTT stack on /dev/ttyS5. Disable alongside com.eWeLinkControlPanel and
+        com.termux when quiescing the radio on 4.x builds.
+    - package: com.termux
+      desired_state: disabled
+      importance: optional
+      tags:
+        - vendor
+        - zigbee
+      note: >-
+        Termux runtime hosting the stock 4.x Zigbee2MQTT (bridge-cube) stack on /dev/ttyS5. Disable
+        alongside com.eWeLinkControlPanel and com.termux.boot when quiescing the radio on 4.x builds.
     - package: com.android.rk
       desired_state: disabled
       importance: recommended

@@ -26,6 +26,16 @@ import java.io.File
 import java.net.NetworkInterface
 import java.util.Collections
 
+internal fun phoneSignInAddress(
+    config: Config,
+    path: String,
+    lanAddresses: () -> Pair<String?, String?> = { localIpv4() to localIpv6() },
+): String? {
+    if (config.restApiAuthorization().off) return null
+    val (ipv4, ipv6) = lanAddresses()
+    return LocalAdminEndpoint.externalUrl(ipv4, ipv6, config.httpPort, path)
+}
+
 /**
  * The native screens [DashboardActivity] shows instead of the dashboard: the one branded status frame,
  * the admission verdicts with their retry countdown, the wait for Android's network at startup, and the
@@ -42,9 +52,7 @@ internal class DashboardStatusScreens(
     private val admissionRetryPolicy: AdmissionRetryPolicy,
     private val host: Host,
     /** The panel's sign-in address for a phone at a path, or null when it has none a phone can reach. */
-    private val signInAddress: (path: String) -> String? = {
-        LocalAdminEndpoint.externalUrl(localIpv4(), localIpv6(), Config(activity).httpPort, it)
-    },
+    private val signInAddress: (path: String) -> String? = { phoneSignInAddress(Config(activity), it) },
     private val addressReader: CoroutineDispatcher = Dispatchers.IO,
     private val screenAwake: () -> Boolean = { true },
     private val now: () -> Long = SystemClock::elapsedRealtime,
@@ -487,8 +495,7 @@ internal class DashboardStatusScreens(
         val countdown = if (carriedDeadlineMs != null || autoRetryDelayMs != null) notice.hero("") else null
         // A sign-in keeps its pill whether or not the code can be offered: the page behind it may simply not
         // answer from the network.
-        val progress = retryLabel == null
-        val pill = admissionNoticePill(progress = progress, signIn = qrSlots != null, retries = countdown != null)
+        val pill = admissionNoticePill(progress = retryLabel == null, signIn = qrSlots != null, retries = countdown != null)
         surface.setBody(
             activity.getString(pill),
             qr ?: countdown ?: heroWord?.let { notice.hero(it, word = true) },
@@ -504,7 +511,7 @@ internal class DashboardStatusScreens(
         admissionCountdownView = countdown
         if (carriedDeadlineMs != null) resumeAdmissionAutoRetry(carriedDeadlineMs, title)
         else if (autoRetryDelayMs != null) armAdmissionAutoRetry(autoRetryDelayMs, title)
-        Log.println(admissionNoticeLogPriority(progress), TAG, "$title: $detail")
+        Log.println(admissionNoticeLogPriority(progress = retryLabel == null), TAG, "$title: $detail")
     }
 
     fun localizedHaUnavailableDetail(blocked: DashboardV2ProbeResult.Unavailable): String =

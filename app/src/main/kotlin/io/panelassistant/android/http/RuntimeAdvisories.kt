@@ -24,6 +24,8 @@ internal fun adHocWarnings(
     companion: CompanionDb.ServerObservation?,
     inlineRepair: Boolean,
     strings: AppStrings = catalogueLoader.strings(AppLocale.ENGLISH),
+    haTime: () -> io.panelassistant.android.panelassistant.HaTimeSyncSnapshot =
+        io.panelassistant.android.panelassistant.HaTimeSyncStatus::snapshot,
 ): String = buildString {
     radioStatus()?.let { z ->
         zigbeeNotice(z, config.zigbeeRouterConfigured && config.zigbeeRouterEnabled, strings)?.let { append(it.html(strings)) }
@@ -38,12 +40,13 @@ internal fun adHocWarnings(
         ),
     )
     recoveryNotice(dashboardRecoveryState(), strings)?.let { append(it.html(strings)) }
+    haTimeNotice(config.haTimeSyncEnabled, haTime(), strings)?.let { append(it.html(strings)) }
     // Shared companion internal-URL decision (CompanionDb.warning); this surface renders it as a banner
     // with the one-tap repair button ([inlineRepair], Install tab) or an Install-tab link (dashboard).
     when (val w = CompanionDb.warning(config.dashboardPackage, companion, directSuReady)) {
         is CompanionDb.Warning.NeedsRepair -> {
             val action = if (inlineRepair)
-                """<button class="pbtn"${hardenedApprovalAttrs(strings = catalogueLoader.strings(AppLocale.ENGLISH))} onclick="repairCompUrl(this)">${esc(strings.get("dashboard.banner.companion_url.repair"))}</button> <span id="cu-fix" class="muted"></span>"""
+                """<button class="pbtn" onclick="repairCompUrl(this)">${esc(strings.get("dashboard.banner.companion_url.repair"))}</button> <span id="cu-fix" class="muted"></span>"""
             else """<a href="${localizedHref("install", strings)}">${esc(strings.get("dashboard.banner.companion_url.install_action"))}</a>"""
             val summaryKey = if (w.affected == 1) {
                 "dashboard.banner.companion_url.summary_one"

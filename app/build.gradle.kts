@@ -8,6 +8,7 @@ import org.gradle.api.tasks.Exec
 import org.gradle.api.tasks.Sync
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.testing.Test
+import org.gradle.process.ExecOperations
 
 plugins {
     alias(libs.plugins.android.application)
@@ -16,14 +17,30 @@ plugins {
 
 val featureCostsEnabled = providers.gradleProperty("featureCosts").orNull
     ?.toBooleanStrictOrNull() ?: true
+val entityFilterCentralOnly = providers.gradleProperty("entityFilterCentralOnly").orNull?.toBooleanStrict() ?: false
+val entityFilterPrototypeEnabled = entityFilterCentralOnly ||
+    (providers.gradleProperty("entityFilterPrototype").orNull?.toBooleanStrictOrNull() ?: false)
 val keystoreProps = rootProject.file("keystore.properties")
 val hasReleaseSigning = keystoreProps.exists()
+// The bundled-renderer build: `-Phapaneld.renderer=gecko -Phapaneld.abi=<abi>` adds GeckoView for panels
+// whose system WebView cannot be updated. Same package, signer and versionCode as the mainline build, one
+// ABI per APK. Without the property the build is the mainline one, unchanged.
+val bundledRenderer = providers.gradleProperty("hapaneld.renderer").orNull
+val geckoRenderer = bundledRenderer == "gecko"
+val bundledAbi = providers.gradleProperty("hapaneld.abi").orNull
+require(bundledRenderer == null || geckoRenderer) { "hapaneld.renderer must be gecko or unset, not $bundledRenderer" }
+require(!geckoRenderer || bundledAbi in setOf("arm64-v8a", "armeabi-v7a")) {
+    "hapaneld.renderer=gecko needs hapaneld.abi=arm64-v8a or armeabi-v7a"
+}
 
 // Keep packaged Android resources inside the same finite locale boundary advertised by the app.
 // The product catalogue lives in assets/i18n rather than values-*/strings.xml, so AGP cannot infer
 // this list through generateLocaleConfig. PlatformLocaleContractTest keeps this build-time list,
 // res/xml/locales_config.xml, and AppLocale.RELEASE_LOCALES in lockstep.
-val releaseLocaleFilters = listOf("en", "de", "fr", "it", "es", "zh-rCN", "nl", "pl", "uk", "cs", "pt-rBR")
+val releaseLocaleFilters = listOf(
+    "en", "de", "fr", "it", "es", "zh-rCN", "nl", "pl", "uk", "cs", "pt-rBR",
+    "sv", "da", "pt-rPT", "nb", "ro", "hu", "b+zh+Hant", "fi",
+)
 
 // The compatibility boundary is signed into every APK as one finite manifest value. Keep the
 // database schema object as the source of truth: release tags/versionNames are presentation, not a
@@ -89,6 +106,9 @@ val helperBuildId = MessageDigest.getInstance("SHA-256").let { digest ->
 
 dependencyLocking {
     lockAllConfigurations()
+    // The bundled-renderer build resolves GeckoView and its dependencies; it keeps its own lock state per
+    // ABI so the mainline lock state never changes.
+    if (geckoRenderer) lockFile.set(file("gradle-gecko-$bundledAbi.lockfile"))
 }
 
 // The release identity lives in app/version.properties rather than in this script, so a version bump
@@ -96,7 +116,8 @@ dependencyLocking {
 val appVersion = Properties().apply { file("version.properties").inputStream().use { load(it) } }
 
 // Stable development identity: release numbering must not invalidate debug compilation or lint.
-val debugVersionName = "1.0.0"
+val debugVersionName = "1.1.0"
+val debugVersionCode = 1
 val debugAssetsDirectory = layout.buildDirectory.dir("debug-assets")
 
 android {
@@ -120,14 +141,17 @@ android {
         // Local paired performance runs can build an otherwise identical no-op arm with
         // `-PfeatureCosts=false`; release/default builds retain the fixed-key event counters.
         buildConfigField("boolean", "FEATURE_COSTS_ENABLED", featureCostsEnabled.toString())
+        buildConfigField("boolean", "ENTITY_FILTER_CENTRAL_ONLY", entityFilterCentralOnly.toString())
+        buildConfigField("boolean", "ENTITY_FILTER_PROTOTYPE", entityFilterPrototypeEnabled.toString())
         buildConfigField("String", "HELPER_BUILD_ID", "\"$helperBuildId\"")
         buildConfigField("String", "DATABASE_COMPATIBILITY", "\"$databaseCompatibilityContract\"")
+        buildConfigField("String", "BUNDLED_RENDERER", "\"${bundledRenderer.orEmpty()}\"")
         manifestPlaceholders["databaseCompatibility"] = databaseCompatibilityContract
         manifestPlaceholders["panelAssistantProtocol"] = panelAssistantProtocolContract
 
         // Only the fleet's ARM ABIs — bounds the native LED lib (libhapaneld_led.so) + APK size.
         ndk {
-            abiFilters += setOf("arm64-v8a", "armeabi-v7a")
+            abiFilters += if (geckoRenderer) setOf(requireNotNull(bundledAbi)) else setOf("arm64-v8a", "armeabi-v7a")
         }
     }
 
@@ -178,6 +202,15 @@ android {
         getByName("main").assets.setSrcDirs(emptyList<String>())
         getByName("release").assets.srcDir("src/main/assets")
         getByName("debug").assets.srcDir(debugAssetsDirectory.get().asFile)
+        // Exactly one of these declares bundledDashboardEngine: GeckoView's, or the mainline's none.
+        if (geckoRenderer) {
+            getByName("main").kotlin.srcDir("src/gecko/kotlin")
+            getByName("test").kotlin.srcDir("src/geckoTest/kotlin")
+            getByName("debug").assets.srcDir("src/gecko/assets")
+            getByName("release").assets.srcDir("src/gecko/assets")
+        } else {
+            getByName("main").kotlin.srcDir("src/system/kotlin")
+        }
     }
 
     buildFeatures {
@@ -192,10 +225,13 @@ android {
             if (hasReleaseSigning) signingConfig = signingConfigs.getByName("release")
             // Keep production ABIs unchanged while allowing the optional emulator jobs to install the
             // real app/native library on an x86_64 Android emulator.
-            ndk.abiFilters += "x86_64"
+            if (!geckoRenderer) ndk.abiFilters += "x86_64"
             isPseudoLocalesEnabled = true
         }
         release {
+            // Keep the generated source stable across bumps. The running APK supplies both values.
+            buildConfigField("int", "VERSION_CODE", "ReleaseVersion.CODE")
+            buildConfigField("String", "VERSION_NAME", "ReleaseVersion.NAME")
             if (hasReleaseSigning) signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = false
             proguardFiles(
@@ -220,6 +256,11 @@ android {
     lint {
         // Translations follow English in a planned pass, so a new string without them is reported, never a failed build.
         warning += "MissingTranslation"
+        // Lint reads the app's own sources only. Analysing the 1,120 unit-test files took longer than the 750
+        // app files and reported one warning; the whole lint task took 468 s with it and 229 s without, on
+        // four cores (2026-12-18). With it the job ran up to 9.3 minutes on a busy runner, against a
+        // 10-minute limit. A resource used only by tests is now reported as unused, which it is in the app.
+        ignoreTestSources = true
     }
 
     packaging {
@@ -239,10 +280,19 @@ android {
 // cached BuildConfig from the enabled arm being reused by a disabled performance comparison.
 tasks.matching { it.name.startsWith("generate") && it.name.endsWith("BuildConfig") }.configureEach {
     inputs.property("featureCostsEnabled", featureCostsEnabled)
+    inputs.property("entityFilterPrototypeEnabled", entityFilterPrototypeEnabled)
     inputs.files(helperIdentityFiles)
     inputs.property("helperBuildId", helperBuildId)
     inputs.file(entityCatalogSchemaSource)
     inputs.property("databaseCompatibility", databaseCompatibilityContract)
+    inputs.property("bundledRenderer", bundledRenderer.orEmpty())
+}
+
+// GeckoView's AAR asks for compileSdk 37.2; the app compiles against 37 and calls no 37.2 API.
+if (geckoRenderer) {
+    // Its own file name, so nothing that collects the mainline app-release-unsigned.apk can pick it up.
+    base.archivesName.set("app-gecko-$bundledAbi")
+    tasks.matching { it.name.startsWith("check") && it.name.endsWith("AarMetadata") }.configureEach { enabled = false }
 }
 
 tasks.matching { it.name.startsWith("process") && it.name.endsWith("MainManifest") }.configureEach {
@@ -284,6 +334,7 @@ dependencies {
     implementation(libs.androidx.swiperefreshlayout)
     // WebSettingsCompat force-dark for the built-in renderer on pre-Android-13 panels.
     implementation(libs.androidx.webkit)
+    if (geckoRenderer) implementation("org.mozilla.geckoview:geckoview-$bundledAbi:${libs.versions.geckoview.get()}")
     implementation(libs.kotlinx.coroutines.android)
 
     // HTTP command surface (:8888) — Ktor CIO engine.
@@ -344,12 +395,28 @@ tasks.named<CyclonedxDirectTask>("cyclonedxDirectBom") {
     xmlOutput.unsetConvention()
 }
 
+abstract class ReleaseIdentity : DefaultTask() {
+    @get:InputFile abstract val versionFile: RegularFileProperty
+    @get:OutputDirectory abstract val output: DirectoryProperty
+
+    @TaskAction fun copyVersion() {
+        versionFile.get().asFile.copyTo(output.file("panel-assistant-version.properties").get().asFile, overwrite = true)
+    }
+}
+
+androidComponents.onVariants(androidComponents.selector().withBuildType("release")) { variant ->
+    val identity = tasks.register<ReleaseIdentity>("prepareReleaseIdentity") {
+        versionFile.set(layout.projectDirectory.file("version.properties"))
+    }
+    requireNotNull(variant.sources.resources).addGeneratedSourceDirectory(identity, ReleaseIdentity::output)
+}
+
 // Compile the CDP relay (helper/cdprelay.c) into assets at build time for the fleet ABIs, using the
 // pinned NDK that's already present in the Docker toolchain image and CI — so the repo ships source,
 // not prebuilt binaries. Extracted + launched at runtime by control/CdpRelay.kt.
 androidComponents.onVariants(androidComponents.selector().withBuildType("debug")) { variant ->
     variant.outputs.forEach { output ->
-        output.versionCode.set(1)
+        output.versionCode.set(debugVersionCode)
         output.versionName.set(debugVersionName)
     }
 }
@@ -522,6 +589,37 @@ val prepareDebugAssets = tasks.register<Sync>("prepareDebugAssets") {
 }
 tasks.matching { it.name == "preDebugBuild" }.configureEach { dependsOn(prepareDebugAssets) }
 
+// A self-update candidate the instrumented self-update test commits: the debug app's package, SDK levels and
+// version under another signer, so Android refuses it after deciding whether to ask the person at the panel.
+// See app/src/androidTest/fixtures/self-update-candidate.
+abstract class SelfUpdateCandidate : DefaultTask() {
+    @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) abstract val fixture: DirectoryProperty
+    /** Build-tools directory, android.jar, min SDK, target SDK, version code. */
+    @get:Input abstract val arguments: ListProperty<String>
+    @get:OutputDirectory abstract val outputDir: DirectoryProperty
+    @get:javax.inject.Inject abstract val execOperations: ExecOperations
+
+    @TaskAction fun build() {
+        execOperations.exec {
+            commandLine(
+                listOf("bash", fixture.get().file("build.sh").asFile.absolutePath) + arguments.get() +
+                    outputDir.get().file("self-update-candidate.apk").asFile.absolutePath,
+            )
+        }
+    }
+}
+val buildSelfUpdateCandidate = tasks.register<SelfUpdateCandidate>("buildSelfUpdateCandidate") {
+    fixture.set(layout.projectDirectory.dir("src/androidTest/fixtures/self-update-candidate"))
+    arguments.set(listOf(
+        helperSdk.resolve("build-tools/36.0.0").absolutePath,
+        androidComponents.sdkComponents.bootClasspath.get().first { it.asFile.name == "android.jar" }.asFile.absolutePath,
+        android.defaultConfig.minSdk.toString(), android.defaultConfig.targetSdk.toString(), debugVersionCode.toString(),
+    ))
+}
+androidComponents.onVariants(androidComponents.selector().withBuildType("debug")) { variant ->
+    variant.androidTest?.sources?.assets?.addGeneratedSourceDirectory(buildSelfUpdateCandidate, SelfUpdateCandidate::outputDir)
+}
+
 // Built outside helper/build, which the helper Makefile's clean deletes while a JVM run may be using it.
 val helperSocketTestServer = layout.buildDirectory.file("helper-socket-test/socket-test-server").get().asFile
 val buildHelperSocketTestServer = tasks.register<Exec>("buildHelperSocketTestServer") {
@@ -575,7 +673,6 @@ val unitTestRuntimeReadDirectories = listOf(
 )
 val unitTestRuntimeReadFiles = listOf(
     "build.gradle.kts",
-    "version.properties", // ReleaseIdentityContractTest compares BuildConfig with the declared release identity
     "src/main/AndroidManifest.xml",
     "src/test/resources/panel-assistant-contract/android_producer_v1.json", // producer recorder reads the checked-in corpus
     "../settings.gradle.kts",
@@ -605,6 +702,32 @@ val unitTestGeneratedAssetExcludes = listOf("cdprelay-arm*", "hapaneld-helper-ar
 val unitTestForks = providers.gradleProperty("hapaneld.testForks").map { it.toInt() }
     .orElse((Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 6))
 
+// CI splits each JVM unit-test task across jobs so no job passes ten minutes: -Phapaneld.testShard=K/N
+// runs the test classes whose top-level class name hashes to K-1 modulo N, so the N shards together run
+// every class exactly once. Classes that write fixtures another job reads stay in shard 1, the job that
+// uploads them. Without the property every class runs, as before.
+val unitTestShard: Pair<Int, Int>? = providers.gradleProperty("hapaneld.testShard").orNull?.let { spec ->
+    val parts = spec.split('/').mapNotNull { it.trim().toIntOrNull() }
+    require(parts.size == 2 && parts[1] >= 1 && parts[0] in 1..parts[1]) {
+        "hapaneld.testShard must be K/N with 1 <= K <= N, not '$spec'"
+    }
+    parts[0] to parts[1]
+}
+val unitTestShardFirstClasses = setOf("io/panelassistant/android/http/PicklesPageFixtureTest")
+
+tasks.withType<Test>().matching { it.name.endsWith("UnitTest") }.configureEach {
+    val shard = unitTestShard ?: return@configureEach
+    val (index, count) = shard
+    val first = unitTestShardFirstClasses
+    inputs.property("testShard", "$index/$count")
+    exclude { element ->
+        if (element.isDirectory || !element.path.endsWith(".class")) return@exclude false
+        val topLevel = element.path.removeSuffix(".class").substringBefore('$')
+        val owner = if (topLevel in first) 0 else Math.floorMod(topLevel.hashCode(), count)
+        owner != index - 1
+    }
+}
+
 tasks.withType<Test>().configureEach {
     maxParallelForks = unitTestForks.get()
     // PicklesPageFixtureTest writes the localized pages the browser tests render. Declaring the
@@ -633,6 +756,13 @@ tasks.withType<Test>().configureEach {
     systemProperty("hapaneld.test.runtimeReadDirectories", unitTestRuntimeReadDirectories.joinToString(File.pathSeparator))
     systemProperty("hapaneld.test.runtimeReadFiles", unitTestRuntimeReadFiles.joinToString(File.pathSeparator))
     systemProperty("hapaneld.test.runtimeReadAssetExcludes", unitTestGeneratedAssetExcludes.joinToString(File.pathSeparator))
+    // The declared release identity reaches the tests as values, never as version.properties: a version-code
+    // bump would otherwise change an input of every JVM test task and rerun the whole suite. Debug tests see
+    // only the version name, which moves once per release; the release tests also get the version code.
+    systemProperty("hapaneld.test.declaredVersionName", requireNotNull(appVersion.getProperty("versionName")))
+    if (name.contains("Release")) {
+        systemProperty("hapaneld.test.declaredVersionCode", requireNotNull(appVersion.getProperty("versionCode")))
+    }
     val repositoryDirectory = rootProject.projectDir
     doFirst {
         val repository = repositoryDirectory.toPath().toAbsolutePath().normalize()
@@ -659,10 +789,12 @@ tasks.withType<Test>().configureEach {
 // Keep real platform classes in their own supported Test worker so unrelated JVM fixtures retain SDK stubs.
 afterEvaluate {
     val debugTests = tasks.named<Test>("testDebugUnitTest")
-    val callerClasses = listOf(
+    val webViewCallerClasses = listOf(
         "io.panelassistant.android.util.AndroidWebViewUpdateIoTest",
         "io.panelassistant.android.http.PaneldServerWebViewApprovalTest",
     )
+    val tlsCallerClass = "io.panelassistant.android.util.HaWebSocketClientsTlsTest"
+    val callerClasses = webViewCallerClasses + tlsCallerClass
     // Caller class and method selections run in the dependency worker, including class-name globs.
     val requestedArgs = gradle.startParameter.taskRequests.flatMap { it.args }
     val requestedTests = requestedArgs.mapIndexedNotNull { index, argument ->
@@ -673,7 +805,7 @@ afterEvaluate {
         }
     }
     val ordinaryUnitTasks = setOf(":app:testDebugUnitTest", "testDebugUnitTest", ":app:testReleaseUnitTest", "testReleaseUnitTest")
-    fun callerSelector(pattern: String): Boolean = callerClasses.any { className ->
+    fun callerSelector(pattern: String, className: String): Boolean {
         val simpleName = className.substringAfterLast('.')
         // Keep broad globs on the ordinary path: they can also select SDK-stub tests.
         val classPattern = pattern.substringBefore("$simpleName.", pattern).let {
@@ -681,13 +813,27 @@ afterEvaluate {
         }
         val namesCaller = classPattern.endsWith(simpleName)
         val regex = classPattern.split('*').joinToString(".*") { Regex.escape(it) }.toRegex()
-        namesCaller && (regex.matches(className) || regex.matches(simpleName))
+        return namesCaller && (regex.matches(className) || regex.matches(simpleName))
     }
     val singleOrdinaryTask = requestedArgs.firstOrNull() in ordinaryUnitTasks && requestedArgs.drop(1).all {
         it == "--tests" || it == "--rerun" || it in requestedTests ||
             (it.startsWith("--tests=") && it.substringAfter('=') in requestedTests)
     }
-    val callerOnlySelection = singleOrdinaryTask && requestedTests.isNotEmpty() && requestedTests.all(::callerSelector)
+    // For exact class selectors, skip unrelated workers. Broad selectors can still match ordinary tests.
+    val qualifiedTestClass = Regex("""io\.panelassistant\.android\.(?:[a-z][A-Za-z0-9_]*\.)*[A-Z][A-Za-z0-9_]*""")
+    val selectedCallers = requestedTests.associateWith { pattern ->
+        callerClasses.filter { callerSelector(pattern, it) }
+    }
+    val exactSelection = singleOrdinaryTask && requestedTests.isNotEmpty() && selectedCallers.all { (pattern, classes) ->
+        classes.isNotEmpty() || qualifiedTestClass.matches(pattern)
+    }
+    val callerOnlySelection = exactSelection && selectedCallers.values.all { it.isNotEmpty() }
+    val webViewSelections = selectedCallers.filterValues { classes -> classes.any { it in webViewCallerClasses } }.keys
+    val tlsSelections = selectedCallers.filterValues { tlsCallerClass in it }.keys
+    val webViewCallerInShard = unitTestShard == null || unitTestShard.first == 1
+    val tlsCallerInShard = unitTestShard?.let { (index, count) ->
+        Math.floorMod(tlsCallerClass.replace('.', '/').hashCode(), count) == index - 1
+    } ?: true
     val webViewCallerTests = tasks.register<Test>("testWebViewCaller") {
         description = "Exercises native WebView admission and host-executable Android adapter paths."
         group = "verification"
@@ -695,15 +841,27 @@ afterEvaluate {
         testClassesDirs = debugTests.get().testClassesDirs
         classpath = files(providerAndroidRuntimeJar) + debugTests.get().classpath
         useJUnit()
-        if (callerOnlySelection) {
-            requestedTests.forEach { filter.includeTestsMatching(it) }
-        } else {
-            callerClasses.forEach { filter.includeTestsMatching(it) }
-        }
+        // A sharded run (hapaneld.testShard) runs these two classes once, in shard 1.
+        enabled = webViewCallerInShard
+        val selections = if (exactSelection && webViewSelections.isNotEmpty()) webViewSelections else webViewCallerClasses
+        selections.forEach { filter.includeTestsMatching(it) }
+    }
+    val tlsCallerTests = tasks.register<Test>("testHaWebSocketTls") {
+        description = "Exercises Home Assistant WebSocket TLS in a fresh process."
+        group = "verification"
+        testClassesDirs = debugTests.get().testClassesDirs
+        classpath = debugTests.get().classpath
+        useJUnit()
+        enabled = tlsCallerInShard
+        val selections = if (exactSelection && tlsSelections.isNotEmpty()) tlsSelections else listOf(tlsCallerClass)
+        selections.forEach { filter.includeTestsMatching(it) }
     }
     tasks.withType<Test>().matching { it.name.endsWith("UnitTest") }.configureEach {
-        dependsOn(webViewCallerTests)
+        if (webViewCallerInShard && (!exactSelection || webViewSelections.isNotEmpty())) dependsOn(webViewCallerTests)
+        // Ktor's first OkHttp request captures the process trust manager for all its later clients.
+        // This fixture must install its provider before that request, just as the application does.
+        if (tlsCallerInShard && (!exactSelection || tlsSelections.isNotEmpty())) dependsOn(tlsCallerTests)
         callerClasses.forEach { filter.excludeTestsMatching(it) }
-        onlyIf("Caller-only selections execute in the isolated worker") { !callerOnlySelection }
+        onlyIf("Caller-only selections execute in isolated workers") { !callerOnlySelection }
     }
 }

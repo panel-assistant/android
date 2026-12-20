@@ -32,15 +32,23 @@
       "sourceKey": "ui.card.light.brightness",
       "translations": {
         "cs": "Jas",
+        "da": "Lysstyrke",
         "de": "Helligkeit",
         "es": "Brillo",
+        "fi": "Kirkkaus",
         "fr": "Luminosité",
+        "hu": "Fényerő",
         "it": "Luminosità",
+        "nb": "Lysstyrke",
         "nl": "Helderheid",
         "pl": "Jasność",
         "pt-BR": "Brilho",
+        "pt-PT": "Brilho",
+        "ro": "Luminozitate",
+        "sv": "Ljusstyrka",
         "uk": "Яскравість",
-        "zh-Hans": "亮度"
+        "zh-Hans": "亮度",
+        "zh-Hant": "亮度"
       }
     },
     {
@@ -51,15 +59,21 @@
       "sourceKey": "websocket_listening",
       "translations": {
         "cs": "Připojeno k Home Assistantovi",
+        "da": "Forbundet til Home Assistant",
         "de": "Mit Home Assistant verbunden",
         "es": "Conectado a Home Assistant",
+        "fi": "Yhdistetty Home Assistantiin",
         "fr": "Connecté à Home Assistant",
+        "hu": "Csatlakozva Home Assistanthoz",
         "it": "Connesso a Home Assistant",
         "nl": "Verbonden met Home Assistant",
         "pl": "Połączono z Home Assistant",
         "pt-BR": "Conectado ao Home Assistant",
+        "pt-PT": "Ligado ao Home Assistant",
+        "sv": "Ansluten till Home Assistant",
         "uk": "З'єднано з Home Assistant",
-        "zh-Hans": "已连接到 Home Assistant"
+        "zh-Hans": "已连接到 Home Assistant",
+        "zh-Hant": "已連線至 Home Assistant"
       }
     },
     {
@@ -70,15 +84,23 @@
       "sourceKey": "error_connection_failed",
       "translations": {
         "cs": "Nelze se připojit k Home Assistantovi.",
+        "da": "Kan ikke oprette forbindelse til Home Assistant.",
         "de": "Verbindung zu Home Assistant nicht möglich.",
         "es": "No se ha podido conectar con Home Assistant.",
+        "fi": "Home Assistantiin ei voitu yhdistää.",
         "fr": "Impossible de se connecter à Home Assistant.",
+        "hu": "Nem lehet csatlakozni Home Assistanthoz.",
         "it": "Impossibile connettersi a Home Assistant.",
+        "nb": "Kunne ikke koble til Home Assistant",
         "nl": "Kan geen verbinding maken met Home Assistant.",
         "pl": "Nie można połączyć się z Home Assistant.",
         "pt-BR": "Não foi possível conectar-se ao Home Assistant.",
+        "pt-PT": "Não foi possível ligar-se ao Home Assistant.",
+        "ro": "Nu am reușit să ne conectăm la Home Assistant",
+        "sv": "Kunde inte ansluta till Home Assistant.",
         "uk": "Не вдалося підключитися до Home Assistant.",
-        "zh-Hans": "无法连接到 Home Assistant 。"
+        "zh-Hans": "无法连接到 Home Assistant 。",
+        "zh-Hant": "無法連線至 Home Assistant。"
       }
     },
     {
@@ -89,15 +111,23 @@
       "sourceKey": "lang_option_label_default",
       "translations": {
         "cs": "Jazyk zařízení",
+        "da": "Enhedssprog",
         "de": "Gerätesprache",
         "es": "Idioma del dispositivo",
+        "fi": "Laitteen kieli",
         "fr": "Langue de l'appareil",
+        "hu": "Eszköz nyelve",
         "it": "Lingua del dispositivo",
+        "nb": "Enhetsspråk",
         "nl": "Apparaattaal",
         "pl": "Język urządzenia",
         "pt-BR": "Idioma do dispositivo",
+        "pt-PT": "Idioma do dispositivo",
+        "ro": "Limba dispozitivului",
+        "sv": "Enhetsspråk",
         "uk": "Мова пристрою",
-        "zh-Hans": "设备语言"
+        "zh-Hans": "设备语言",
+        "zh-Hant": "裝置語言"
       }
     },
     {
@@ -108,15 +138,23 @@
       "sourceKey": "ui.components.entity.entity-picker.entity",
       "translations": {
         "cs": "Entita",
+        "da": "Entitet",
         "de": "Entität",
         "es": "Entidad",
+        "fi": "Entiteetti",
         "fr": "Entité",
+        "hu": "Entitás",
         "it": "Entità",
+        "nb": "Entitet",
         "nl": "Entiteit",
         "pl": "Encja",
         "pt-BR": "Entidade",
+        "pt-PT": "Entidade",
+        "ro": "Entitate",
+        "sv": "Entitet",
         "uk": "Сутність",
-        "zh-Hans": "实体"
+        "zh-Hans": "实体",
+        "zh-Hant": "實體"
       }
     },
     {
@@ -127,15 +165,23 @@
       "sourceKey": "ui.components.language-picker.language",
       "translations": {
         "cs": "Jazyk",
+        "da": "Sprog",
         "de": "Sprache",
         "es": "Idioma",
+        "fi": "Kieli",
         "fr": "Langue",
+        "hu": "Nyelv",
         "it": "Lingua",
+        "nb": "Språk",
         "nl": "Taal",
         "pl": "Język",
         "pt-BR": "Idioma",
+        "pt-PT": "Idioma",
+        "ro": "Limbă",
+        "sv": "Språk",
         "uk": "Мова",
-        "zh-Hans": "语言"
+        "zh-Hans": "语言",
+        "zh-Hant": "語言"
       }
     },
     {
@@ -146,15 +192,23 @@
       "sourceKey": "ui.dialogs.quick-bar.commands.navigation.network",
       "translations": {
         "cs": "Síť",
+        "da": "Netværk",
         "de": "Netzwerk",
         "es": "Red",
+        "fi": "Verkko",
         "fr": "Réseau",
+        "hu": "Hálózat",
         "it": "Rete",
+        "nb": "Nettverk",
         "nl": "Netwerk",
         "pl": "Sieć",
         "pt-BR": "Rede",
+        "pt-PT": "Rede",
+        "ro": "Rețea",
+        "sv": "Nätverk",
         "uk": "Мережа",
-        "zh-Hans": "网络"
+        "zh-Hans": "网络",
+        "zh-Hant": "網路"
       }
     },
     {
@@ -165,15 +219,23 @@
       "sourceKey": "ui.dialogs.quick-bar.commands.types.reload",
       "translations": {
         "cs": "Nově načíst",
+        "da": "Genindlæs",
         "de": "Neu laden",
         "es": "Recargar",
+        "fi": "Lataa uudelleen",
         "fr": "Recharger",
+        "hu": "Újratöltés",
         "it": "Ricarica",
+        "nb": "Last inn på nytt",
         "nl": "Herladen",
         "pl": "Odśwież",
         "pt-BR": "Recarregar",
+        "pt-PT": "Recarregar",
+        "ro": "Reîncărcare",
+        "sv": "Ladda om",
         "uk": "Оновити",
-        "zh-Hans": "重载"
+        "zh-Hans": "重载",
+        "zh-Hant": "重新載入"
       }
     },
     {
@@ -184,15 +246,22 @@
       "sourceKey": "panel.security",
       "translations": {
         "cs": "Zabezpečení",
+        "da": "Sikkerhed",
         "de": "Sicherheit",
         "es": "Seguridad",
+        "fi": "Turvallisuus",
         "fr": "Sécurité",
+        "hu": "Biztonság",
         "it": "Sicurezza",
+        "nb": "Sikkerhet",
         "nl": "Beveiliging",
         "pl": "Bezpieczeństwo",
         "pt-BR": "Segurança",
+        "pt-PT": "Segurança",
+        "sv": "Säkerhet",
         "uk": "Безпека",
-        "zh-Hans": "安全"
+        "zh-Hans": "安全",
+        "zh-Hant": "保全"
       }
     },
     {
@@ -203,15 +272,23 @@
       "sourceKey": "panel.config",
       "translations": {
         "cs": "Nastavení",
+        "da": "Indstillinger",
         "de": "Einstellungen",
         "es": "Configuración",
+        "fi": "Asetukset",
         "fr": "Paramètres",
+        "hu": "Beállítások",
         "it": "Impostazioni",
+        "nb": "Innstillinger",
         "nl": "Instellingen",
         "pl": "Ustawienia",
         "pt-BR": "Configurações",
+        "pt-PT": "Configuração",
+        "ro": "Configurare",
+        "sv": "Inställningar",
         "uk": "Налаштування",
-        "zh-Hans": "设置"
+        "zh-Hans": "设置",
+        "zh-Hant": "設定"
       }
     }
   ]

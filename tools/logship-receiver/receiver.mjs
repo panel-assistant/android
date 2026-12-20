@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// A dependency-free syslog / NDJSON receiver for checking ha-paneld's remote log shipping.
+// A dependency-free syslog / NDJSON receiver for checking forwarded panel logs.
 //
 // Listens on UDP, TCP and HTTP at the same time and prints what arrives, so "the panel says it is
 // sending" can be told apart from "the collector is receiving" — and, more usefully, from "the
@@ -14,12 +14,7 @@
 //   node receiver.mjs --quiet                  # counters only, refreshed on arrival
 //   node receiver.mjs --self-test              # prove the receiver works before blaming the panel
 //
-// Point a panel at it with:
-//   curl -fsS -X POST http://<panel>:8888/api/v1/config \
-//     --data-urlencode log_ship_enabled=true \
-//     --data-urlencode log_ship_host=<this-host> \
-//     --data-urlencode log_ship_port=5514 \
-//     --data-urlencode log_ship_protocol=syslog-udp
+// Choose this host as Panel Assistant's log destination in Home Assistant.
 
 import dgram from 'node:dgram'
 import net from 'node:net'

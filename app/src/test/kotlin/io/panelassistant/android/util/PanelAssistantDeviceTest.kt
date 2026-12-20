@@ -47,6 +47,19 @@ class PanelAssistantDeviceTest {
         assertEquals("Wall Display X2i", device.optString("model", null))
     }
 
+    /**
+     * One NSPanel Pro profile covers the 86P and the 120P, so the device card's model is the family; the
+     * hardware facts name the exact model the panel's product version shows, without its firmware.
+     */
+    @Test fun theHardwareFactsNameTheExactModelWhereAProfileCoversSeveral() {
+        val profile = BundledProfileFixtures.profile("nspanel-pro", "s6_android_4.0.12")
+        val facts = JSONObject(PanelAssistantDevice.hardwareJson(
+            "x", "8.1.0", null, "id", modelVariant = profile.panelModelLabel("s6_android_4.0.12"),
+        ))
+        assertEquals("NSPanel 86P", facts.getString("model_variant"))
+        assertFalse(JSONObject(PanelAssistantDevice.hardwareJson("x", "8.1.0", null, "id")).has("model_variant"))
+    }
+
     @Test fun theApplicationMarkerNeverReachesTheHardwareModel() {
         assertEquals("WF1589T", project(model = "WF1589T (ha-paneld)").getString("model"))
         assertEquals("WF1589T", project(model = "WF1589T (ha-paneld) ").getString("model"))
@@ -120,5 +133,31 @@ class PanelAssistantDeviceTest {
     @Test fun aFactThePanelCannotStateIsLeftOut() {
         val facts = hardware(firmware = "bad\u0000value", androidRelease = null, hardwareSerial = null, androidId = "")
         assertEquals(0, facts.length())
+    }
+
+    @Test fun theVendorSoftwareAndItsLastChangeTravelWithTheHardwareFacts() {
+        val fp = "Shelly/Jenna/Jenna:11/RD2A.211001.002/vJenna.9a5979d:user/release-keys"
+        val old = io.panelassistant.android.platform.VendorIdentity(
+            fp, io.panelassistant.android.platform.VendorApp("cloud.shelly.stargate", "device_owner", "2.8.4", 261019446, null),
+        )
+        val new = old.copy(app = old.app!!.copy(versionName = "2.8.5", versionCode = 261100000))
+        val state = io.panelassistant.android.platform.VendorSoftwareState(
+            new, 5, listOf(io.panelassistant.android.platform.VendorTransition(5, old, new, mapOf("home" to "ok"))),
+        )
+        val facts = JSONObject(PanelAssistantDevice.hardwareJson("RD2A", "11", null, "id", buildFingerprint = fp, vendorSoftware = state))
+        assertEquals(fp, facts.getString("build_fingerprint"))
+        assertEquals(261100000L, facts.getJSONObject("vendor_software").getLong("version_code"))
+        val change = facts.getJSONObject("vendor_change")
+        assertEquals(261019446L, change.getJSONObject("from").getJSONObject("vendor").getLong("version_code"))
+        assertEquals("ok", change.getJSONObject("checks").getString("home"))
+    }
+
+    @Test fun aPanelWithNoVendorAppSendsNullAndNoChangeUntilThereIsOne() {
+        val state = io.panelassistant.android.platform.VendorSoftwareState(
+            io.panelassistant.android.platform.VendorIdentity("tuya/tpa10", null), 1, emptyList(),
+        )
+        val facts = JSONObject(PanelAssistantDevice.hardwareJson("x", "11", null, "id", vendorSoftware = state))
+        assertTrue(facts.isNull("vendor_software"))
+        assertFalse(facts.has("vendor_change"))
     }
 }

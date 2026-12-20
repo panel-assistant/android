@@ -19,19 +19,6 @@ import io.panelassistant.android.util.AndroidInput
 import io.panelassistant.android.util.CompanionInstaller
 import io.panelassistant.android.util.HelperClient
 
-/** The vendor-package actuators the hand-back and the reconcile authority drive; [TameController] in production. */
-internal interface TameActuators {
-    fun reconcileBlocklist(packages: Set<String>, stopping: () -> Boolean = { false }): TameReconcileResult
-    fun ownedMarkerSnapshot(): TameOwnedMarkers
-    fun handBackPackageStates(packages: Set<String>): Map<String, HandBackHomePolicy.PackageState>
-    fun handBackHomeCandidates(): List<HandBackHomePolicy.HomeCandidate>?
-    fun restoreEveryOwnedPackage()
-    fun adoptAndEnable(pkg: String): Boolean
-    fun recordExternallyTamed(pkg: String): HandBackHomePolicy.RecordOutcome
-    fun observeDefaultHomeComponent(): String?
-}
-
-
 /**
  * **Taming intrusive vendor packages.** A firmware update can leave a vendor app that relaunches on
  * boot and even draws a floating widget over the dashboard (seen on the NSPanel Pro 120P after a Sonoff
@@ -49,6 +36,18 @@ internal interface TameActuators {
  * telephony, the framework, and ha-paneld itself. Only installed packages are acted on. The feature is
  * **off by default** — the blocklist is empty unless the user deliberately populates it.
  */
+/** The vendor-package actuators the hand-back and the reconcile authority drive; [TameController] in production. */
+internal interface TameActuators {
+    fun reconcileBlocklist(packages: Set<String>, stopping: () -> Boolean = { false }): TameReconcileResult
+    fun ownedMarkerSnapshot(): TameOwnedMarkers
+    fun handBackPackageStates(packages: Set<String>): Map<String, HandBackHomePolicy.PackageState>
+    fun handBackHomeCandidates(): List<HandBackHomePolicy.HomeCandidate>?
+    fun restoreEveryOwnedPackage()
+    fun adoptAndEnable(pkg: String): Boolean
+    fun recordExternallyTamed(pkg: String): HandBackHomePolicy.RecordOutcome
+    fun observeDefaultHomeComponent(): String?
+}
+
 internal class TameController(
     private val context: Context,
     // Invoked right after [reassertTame] disables a package that WAS the current default home (a vendor kiosk

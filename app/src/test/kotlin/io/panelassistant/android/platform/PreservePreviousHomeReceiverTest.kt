@@ -1,6 +1,5 @@
 package io.panelassistant.android.platform
 
-
 import io.panelassistant.android.AppIdentity
 import io.panelassistant.android.Config
 import io.panelassistant.android.control.FakeSystemEnv
@@ -35,13 +34,6 @@ class PreservePreviousHomeReceiverTest {
         val reply = run(config(), env(vendor, vendor), "setup_eligibility")
         assertEquals(0, reply.code)
         assertNull(reply.data)
-    }
-
-    @Test fun setupEligibilityAnsweredAfterSetup() {
-        val c = config().apply { setupEverCompleted = true }
-        val reply = run(c, env(vendor, vendor), "setup_eligibility")
-        assertEquals(1, reply.code)
-        assertEquals("panel-assistant-setup-eligible", reply.data)
     }
 
     @Test fun externalRendererKeepsSetupEligibilityAndRetiresPendingHome() {

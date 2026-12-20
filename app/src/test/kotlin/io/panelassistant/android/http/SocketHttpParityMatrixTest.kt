@@ -18,7 +18,9 @@ import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
 import io.panelassistant.android.ManageKind
 import io.panelassistant.android.ManageTable
+import io.panelassistant.android.dashboard.EntityLearningManager
 import io.panelassistant.android.security.LocalApprovalBroker
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
@@ -79,6 +81,15 @@ class SocketHttpParityMatrixTest {
             ).forEach { (name, value) ->
                 PaneldServer::class.java.getDeclaredField(name).apply { isAccessible = true }.set(fixture.server, value)
             }
+            // The cold manager has no catalogue store; evidence reads should return unavailable on both doors.
+            // Restore the constructor's generation default so that read can reach its absent-store response.
+            val learning = PaneldServer::class.java.getDeclaredField("entityLearning").run {
+                isAccessible = true
+                get(fixture.server) as EntityLearningManager
+            }
+            EntityLearningManager::class.java.getDeclaredField("effectGeneration").apply {
+                isAccessible = true
+            }.set(learning, AtomicLong())
             testApplication {
                 application { fixture.mount(this) }
                 result = withTimeoutOrNull(DEADLINE_MS) { block() }
@@ -190,7 +201,7 @@ class SocketHttpParityMatrixTest {
 
         /** Routes the page transport sends a JSON body to (transport.js `b: "json"`). */
         val JSON_BODY = setOf(
-            "auto_sleep.source", "auto_sleep.presence_sources.choose", "dashboard.entity_filter.set", "dashboard.entities.activate", "dashboard.entities.issues.set", "dashboard.entities.override",
+            "auto_sleep.source", "auto_sleep.presence_sources.choose", "auto_sleep.light_sources.choose", "auto_sleep.light_sources.include", "dashboard.entity_filter.set", "dashboard.entities.activate", "dashboard.entities.issues.set", "dashboard.entities.override",
             "dashboard.entities.overrides", "dashboard.entities.policy", "dashboard.entities.reset", "dashboard.entities.sync.set",
             "profiles.compare", "profiles.preview", "profiles.validate", "profiles.activate", "profiles.delete",
             "profiles.rollback", "profiles.save", "profiles.select", "voice.wake_words.set",
@@ -224,8 +235,7 @@ class SocketHttpParityMatrixTest {
             "page.entities" to "renders from the setup journey, which needs the device profile and an Android context",
             "page.info" to "renders from the setup journey, which needs the device profile and an Android context",
             "page.install" to "renders from the setup journey, which needs the device profile and an Android context",
-            "page.logs" to "renders from the setup journey, which needs the device profile and an Android context",
-            "page.profiles" to "renders from the setup journey, which needs the device profile and an Android context",
+            "page.logs" to "served only to a plain HTTP browser; the socket refuses it by design, which PageRoutesHttpTest drives",
             "page.setup" to "renders from the setup journey, which needs the device profile and an Android context",
             "power_safety.repair" to "the fixture refuses a power-safety repair",
             "sensors" to "needs live sensor readings; the fixture's sensor reporter is allocated without them",

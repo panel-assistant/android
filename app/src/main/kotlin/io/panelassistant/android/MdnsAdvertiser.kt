@@ -5,7 +5,6 @@ import android.net.wifi.WifiManager
 import android.system.ErrnoException
 import android.system.OsConstants
 import android.util.Log
-import io.panelassistant.android.util.Json
 import io.panelassistant.android.util.InstallPresentation
 import io.panelassistant.android.util.MonotonicDeadline
 import io.panelassistant.android.util.RetirableMutationGate
@@ -14,15 +13,11 @@ import io.panelassistant.android.util.localIpv4
 import io.panelassistant.android.util.localIpv6
 import io.panelassistant.android.util.shutdownNowAndAwait
 import io.panelassistant.android.util.submit
-import io.panelassistant.android.metrics.FeatureCostOperation
-import io.panelassistant.android.metrics.FeatureCostOutcome
-import io.panelassistant.android.metrics.FeatureCosts
 import java.io.IOException
 import java.net.InetAddress
 import java.net.SocketException
 import java.net.URI
 import java.security.MessageDigest
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.RejectedExecutionException
@@ -85,6 +80,8 @@ class MdnsAdvertiser(
     // The production cadence is fixed; a shorter interval lets the real responder recovery run in a JVM test.
     private val refreshIntervalMs: Long = REFRESH_MS,
     private val createDns: (InetAddress, String) -> JmDNS = ::MdnsSendRetryDns,
+    // The production retry delays are fixed; shorter ones let a JVM test reach a later attempt and exhaustion.
+    recoveryBackoffMs: LongArray = MdnsLivenessPolicy.BACKOFF_MS,
 ) {
     // The serial learned from this panel's own adbd announcement; the health line reads the same holder.
     private val ownAdbSerial = OwnAdbSerial.shared
@@ -104,13 +101,13 @@ class MdnsAdvertiser(
     private val topology = MdnsTopology()
     @Volatile private var advertisedInstanceName: String? = null
     // A dual-stack panel's IPv6 responder. JmDNS answers only its bound address's family, so this second
-    // instance carries the AAAA record. It only answers: the primary alone browses peers and carries the
-    // liveness probe, so a dual-stack panel's IPv4 advertisement behaves exactly as an IPv4-only one.
+    // instance carries the AAAA record. It only answers: the primary alone browses for its own adbd and carries
+    // the liveness probe, so a dual-stack panel's IPv4 advertisement behaves exactly as an IPv4-only one.
     @Volatile private var secondaryDns: JmDNS? = null
     @Volatile private var secondaryBoundIp: String? = null
     private var advertisedPort: Int? = null
     private var advertisedProps: Map<String, String>? = null
-    private val liveness = MdnsLivenessPolicy()
+    private val liveness = MdnsLivenessPolicy(backoffMs = recoveryBackoffMs)
     private data class RecoveryRequest(
         val dns: JmDNS?,
         val generation: Long,
@@ -131,39 +128,6 @@ class MdnsAdvertiser(
     private fun JmDNS?.isStopped(): Boolean = (this as? JmDNSImpl)?.let {
         it.isCanceling || it.isCanceled || it.isClosing || it.isClosed
     } == true
-
-    // Live roster of discovered ha-paneld panels (keyed by mDNS instance name = panel_id), maintained by a
-    // persistent [peerListener]. Reads are cheap + non-blocking and — unlike a one-shot dns.list, which
-    // returns only what's in this JmDNS's cache within a short window (observed to miss panels a peer sees) —
-    // this converges to the full fleet over the listener's periodic queries and self-prunes on service-removed.
-    private val peerMap = ConcurrentHashMap<String, Peer>()
-
-    private val peerListener = object : ServiceListener {
-        override fun serviceAdded(event: ServiceEvent) {
-            // Resolve OFF the JmDNS packet thread (getServiceInfo blocks) so we never stall mDNS processing.
-            val dns = event.dns.takeIf { it === jmdns } ?: return
-            val type = event.type
-            val name = event.name
-            val executor = resolver ?: return
-            try {
-                executor.execute {
-                    runCatching { dns.getServiceInfo(type, name, RESOLVE_MS) }.getOrNull()?.let {
-                        record(it, name, dns)
-                    }
-                }
-            } catch (_: RejectedExecutionException) {
-                Log.w(TAG, "mDNS resolve queue saturated; dropping $name")
-            }
-        }
-
-        override fun serviceResolved(event: ServiceEvent) {
-            event.info?.let { record(it, event.name, event.dns) } // some paths resolve directly
-        }
-
-        override fun serviceRemoved(event: ServiceEvent) {
-            if (browsing && jmdns === event.dns) peerMap.remove(event.name)
-        }
-    }
 
     // Android's own adbd announces `_adb._tcp` as `adb-<serial>`. Every panel on the link answers, so only
     // a service resolved to an address this advertiser is bound to is ours. The primary alone browses it.
@@ -199,30 +163,6 @@ class MdnsAdvertiser(
         val resolved = info.inetAddresses.orEmpty().map { it.address }
         if (resolved.none { address -> own.any { it.contentEquals(address) } }) return
         ownAdbSerial.learn(info.name ?: return)
-    }
-
-    /** Fold a resolved mDNS record into the roster (needs a resolved IPv4 to be navigable). */
-    private fun record(info: ServiceInfo, fallbackName: String, expectedDns: JmDNS) {
-        if (!browsing || jmdns !== expectedDns) return
-        val p = toPeer(
-            instanceName = info.name ?: fallbackName,
-            txtName = info.getPropertyString("name"),
-            txtVer = info.getPropertyString("ver"),
-            ipv4 = info.inet4Addresses?.firstOrNull()?.hostAddress,
-            port = info.port,
-            selfId = runtimePanelId,
-            selfIp = localIpv4(),
-        )
-        if (p.panelId.isBlank() || p.ip == null) return
-        // Don't DOWNGRADE a resolved friendly name back to the panel_id fallback: a later TXT-less resolve
-        // (common right after a whole-fleet restart floods mDNS) must not clobber a good name. Otherwise store.
-        val existing = peerMap[p.panelId]
-        if (existing == null && peerMap.size >= MAX_PEERS) return
-        val newHasName = p.name != p.panelId
-        val oldHasName = existing != null && existing.name != existing.panelId
-        if (browsing && jmdns === expectedDns && (existing == null || newHasName || !oldHasName)) {
-            peerMap[p.panelId] = p
-        }
     }
 
     /**
@@ -270,11 +210,20 @@ class MdnsAdvertiser(
                     reconcileSecondary(secondaryIp)
                     return@start true
                 }
+                // A scheduled retry owns an undrained teardown for this topology (a changed one resets it), including
+                // one that closed the responder but could not release the multicast lock. A duplicate callback
+                // leaves the teardown to it rather than tearing down early.
+                if (!browsing && liveness.hasPendingRecovery()) return@start false
                 Log.i(TAG, "mDNS address changed or advertiser stopped (bound=$boundIp lan=$lanIp); rebinding")
-                if (!stopResources(MonotonicDeadline(OWNER_STOP_MS))) return@start false
-                // A teardown that could not drain still owns its socket. A later network event can retry;
-                // never stack a second responder on top of it.
-                if (jmdns != null) return@start false
+                if (!stopResources(MonotonicDeadline(OWNER_STOP_MS))) {
+                    // A teardown that could not drain still owns its socket: never stack a second responder on
+                    // top of it. No further network event may come, so this topology retries through the
+                    // bounded recovery circuit once the old work (a resolve, at most RESOLVE_MS) has drained.
+                    liveness.observeTerminalFailure(
+                        monotonicMs(), "responder teardown did not drain", MdnsReasonCode.TEARDOWN_FAILED,
+                    )?.let { submitRecovery(jmdns, "responder teardown did not drain", it) }
+                    return@start false
+                }
             }
             if (resolver?.isShutdown != false) resolver = newResolver()
             try {
@@ -294,8 +243,8 @@ class MdnsAdvertiser(
                     put("ver", appVersion())
                     put("caps", "tts")
                     put("path", "/play")
-                    // Friendly name so a peer's fleet switcher can label this panel nicely (falls back to the
-                    // instance name = panel_id on older panels that don't advertise it). Additive TXT key.
+                    // Friendly name so Panel Assistant's discovery can label this panel (falls back to the
+                    // instance name = panel_id). Additive TXT key.
                     put("name", runtimeFriendlyName.ifBlank { runtimePanelId })
                     put("probe", generationProbeToken)
                     // A stable token lets Panel Assistant distinguish the mutable mDNS instance/name from
@@ -322,36 +271,17 @@ class MdnsAdvertiser(
                 advertisedPort = info.port
                 advertisedProps = props
                 reconcileSecondary(secondaryIp)
-                // Start the persistent peer browse (powers the header switcher) — begins querying immediately
-                // and feeds a cached roster, so UI reads are instant. Completeness is eventual and can take
-                // longer after a whole-fleet restart.
+                // The header switcher's roster comes from Panel Assistant; this panel browses only for
+                // its own adbd's announcement.
                 browsing = true
-                runCatching { dns.addServiceListener(Config.MDNS_SERVICE_TYPE, peerListener) }
                 runCatching { dns.addServiceListener(OwnAdbSerial.SERVICE_TYPE, adbListener) }
-                // Periodic re-browse: dns.list resolves each service fully (incl. TXT), so this refreshes names
-                // and fills any TXT missed during a congested (whole-fleet-restart) window. Merges with the
-                // don't-downgrade rule in record(), so it only closes gaps and never flaps a good name.
+                // Periodic supervision: the on-wire self-probe and the IPv6 responder's rebind.
                 val generation = browseGeneration.incrementAndGet()
                 lateinit var worker: Thread
                 worker = Thread {
                     var secondaryRetryAfterMs = 0L
                     while (mdnsRunCurrent(browseGeneration, generation, browsing, jmdns === dns)) {
                         try { Thread.sleep(refreshIntervalMs) } catch (e: InterruptedException) { break }
-                        if (!mdnsRunCurrent(browseGeneration, generation, browsing, jmdns === dns)) break
-                        val cost = FeatureCosts.registry.span(FeatureCostOperation.MDNS_PEER_REFRESH)
-                        try {
-                            val services = dns.list(Config.MDNS_SERVICE_TYPE, LIST_MS)?.toList().orEmpty()
-                            cost.work(units = services.size.toLong())
-                            if (!mdnsRunCurrent(browseGeneration, generation, browsing, jmdns === dns)) {
-                                cost.outcome(FeatureCostOutcome.CANCELLED)
-                                break
-                            }
-                            services.forEach { record(it, it.name ?: "", dns) }
-                        } catch (failure: Exception) {
-                            cost.outcome(FeatureCostOutcome.FAILURE)
-                        } finally {
-                            cost.close()
-                        }
                         if (!mdnsRunCurrent(browseGeneration, generation, browsing, jmdns === dns)) break
                         when (probeMdnsService(
                                 lanIp, advertisedInstanceName ?: runtimePanelId,
@@ -403,7 +333,7 @@ class MdnsAdvertiser(
                         }
                     }
                     if (refreshThread === worker) refreshThread = null
-                }.apply { isDaemon = true; name = "mdns-peer-refresh" }
+                }.apply { isDaemon = true; name = "mdns-self-probe" }
                 refreshThread = worker
                 worker.start()
                 liveness.onStarted(resetLivenessBudget)
@@ -516,13 +446,15 @@ class MdnsAdvertiser(
                 val currentTopology = topology.snapshot()
                 liveness.isCurrent(request.reservation.token) && mdnsRecoveryStillCurrent(
                     request.epoch, currentTopology.epoch, request.boundIp, currentTopology.lanIp,
-                    request.generation, browseGeneration.get(), request.dns === jmdns,
+                    // With no live responder (a teardown closed it but kept the multicast lock) there is no identity to
+                    // check: a current retry, from whichever responder reserved it, is the way out.
+                    request.generation, browseGeneration.get(), request.dns === jmdns || jmdns == null,
+                    responderStopped = !browsing,
                 )
             },
             onAdmitted = { Log.w(TAG, "mDNS liveness recovery: ${request.reason}") },
-            teardown = {
-                request.dns == null || stopResources(MonotonicDeadline(OWNER_STOP_MS))
-            },
+            // Also with no responder: a teardown that closed it but kept the multicast lock is retried here.
+            teardown = { stopResources(MonotonicDeadline(OWNER_STOP_MS)) },
             restart = {
                 start(request.boundIp, resetLivenessBudget = false, expectedEpoch = request.epoch)
             },
@@ -626,7 +558,6 @@ class MdnsAdvertiser(
         }
         val activeDns = jmdns
         runCatching { activeDns?.setDelegate(null) }
-        runCatching { activeDns?.removeServiceListener(Config.MDNS_SERVICE_TYPE, peerListener) }
         runCatching { activeDns?.removeServiceListener(OwnAdbSerial.SERVICE_TYPE, adbListener) }
         runCatching { activeDns?.unregisterAllServices() }
         if (activeDns != null && runCatching { activeDns.close() }.isFailure) {
@@ -637,7 +568,6 @@ class MdnsAdvertiser(
         advertisedInstanceName = null
         advertisedPort = null
         advertisedProps = null
-        peerMap.clear()
         val activeLock = lock
         if (activeLock != null && runCatching { activeLock() }.isFailure) {
             return false
@@ -710,28 +640,6 @@ class MdnsAdvertiser(
     }
 
     /**
-     * The LAN ha-paneld roster (`_ha-paneld._tcp.local.`) for the header panel switcher — a cheap,
-     * non-blocking snapshot of [peerMap], which [peerListener] keeps converged + fresh in the background.
-     * This panel's own advertised service is included and [Peer.self]-marked against this advertiser's
-     * immutable runtime identity, so a newer config cannot relabel the retiring generation. Never throws.
-     */
-    fun browsePeers(): List<Peer> {
-        if (!browsing) return emptyList()
-        val selfId = runtimePanelId
-        val selfIp = localIpv4()
-        val selfName = runtimeFriendlyName.ifBlank { selfId }
-        return dedupePeers(
-            peerMap.values.map {
-                val self = it.panelId == selfId || (it.ip != null && it.ip == selfIp)
-                // mDNS self-resolution can miss our OWN TXT (name), so a panel would show ITSELF as its
-                // panel_id while peers show its friendly name — making the alphabetical menu order differ
-                // between panels. Force this panel's authoritative friendly name for the self entry.
-                if (self) it.copy(self = true, name = selfName) else it.copy(self = false)
-            },
-        )
-    }
-
-    /**
      * [discoverHaBaseUrl] plus *why* it came back empty, so setup can distinguish "nothing found yet"
      * from "this can never work here" and tell the user to type the address instead of leaving them at a
      * blank field. A panel on a different network segment from Home Assistant is the case that matters:
@@ -760,12 +668,10 @@ class MdnsAdvertiser(
 
     companion object {
         private const val TAG = "ha-paneld/mdns"
-        private const val RESOLVE_MS = 2500L // per-peer mDNS resolve budget (off the JmDNS thread)
+        private const val RESOLVE_MS = 2500L // per-service mDNS resolve budget (off the JmDNS thread)
         private const val RESOLVE_WORKERS = 2
         private const val RESOLVE_QUEUE = 32
-        private const val MAX_PEERS = 64
-        private const val REFRESH_MS = 60_000L // periodic re-browse interval (name refresh / gap fill)
-        private const val LIST_MS = 3000L // dns.list resolve budget per refresh sweep
+        private const val REFRESH_MS = 60_000L // self-probe interval
         private const val DEAD_SWEEPS = 3
         private const val OWNER_STOP_MS = 2_000L
         private const val HA_SERVICE_TYPE = "_home-assistant._tcp.local."
@@ -814,13 +720,7 @@ enum class MdnsReasonCode(val wireValue: String) {
 /** Typed counterpart of [mdnsHealthWarning], preserving its exact precedence and null behavior. */
 internal fun mdnsHealthPresentation(health: MdnsHealth): InstallPresentation? = when {
     health.lanIp == null -> null
-    !health.advertising -> InstallPresentation("status-mdns-not-running")
-    health.boundIp != health.lanIp -> health.boundIp?.let { boundIp ->
-        InstallPresentation.create(
-            "status-mdns-stale-address",
-            mapOf("bound_ip" to boundIp, "lan_ip" to health.lanIp),
-        )
-    }
+    // A teardown that never drained leaves the responder stopped; exhaustion is still the reason to show.
     health.liveness.state == MdnsLivenessState.EXHAUSTED -> InstallPresentation.create(
         "status-mdns-unresponsive",
         mapOf(
@@ -828,6 +728,13 @@ internal fun mdnsHealthPresentation(health: MdnsHealth): InstallPresentation? = 
             "reason_code" to (health.liveness.reasonCode ?: MdnsReasonCode.NO_RESPONSE).wireValue,
         ),
     )
+    !health.advertising -> InstallPresentation("status-mdns-not-running")
+    health.boundIp != health.lanIp -> health.boundIp?.let { boundIp ->
+        InstallPresentation.create(
+            "status-mdns-stale-address",
+            mapOf("bound_ip" to boundIp, "lan_ip" to health.lanIp),
+        )
+    }
     health.liveness.state == MdnsLivenessState.RECOVERING -> InstallPresentation.create(
         "status-mdns-recovering",
         mapOf("reason_code" to (health.liveness.reasonCode ?: MdnsReasonCode.NO_RESPONSE).wireValue),
@@ -839,16 +746,16 @@ internal fun mdnsHealthPresentation(health: MdnsHealth): InstallPresentation? = 
 internal fun mdnsHealthWarning(health: MdnsHealth): String? = when {
     // Before DHCP there is nothing useful to advertise; the network cards already explain that state.
     health.lanIp == null -> null
+    health.liveness.state == MdnsLivenessState.EXHAUSTED ->
+        "⚠ <b>Panel discovery (mDNS) is unresponsive</b> — automatic recovery stopped after " +
+            "${health.liveness.recoveryAttempts} attempts (${health.liveness.lastReason ?: "no response"}). " +
+            "Reconnect the panel to the network or restart Panel Assistant."
     !health.advertising ->
         "⚠ <b>Panel discovery (mDNS) is not running</b> — this panel will not appear in other panels' " +
             "switcher menus or Home Assistant discovery. Reconnect the panel to the network or restart Panel Assistant."
     health.boundIp != health.lanIp ->
         "⚠ <b>Panel discovery (mDNS) has a stale address</b> (${health.boundIp}, now ${health.lanIp}) — " +
             "other panels cannot reach this one from their switcher until it rebinds."
-    health.liveness.state == MdnsLivenessState.EXHAUSTED ->
-        "⚠ <b>Panel discovery (mDNS) is unresponsive</b> — automatic recovery stopped after " +
-            "${health.liveness.recoveryAttempts} attempts (${health.liveness.lastReason ?: "no response"}). " +
-            "Reconnect the panel to the network or restart Panel Assistant."
     health.liveness.state == MdnsLivenessState.RECOVERING ->
         "⚠ <b>Panel discovery (mDNS) is recovering</b> — ${health.liveness.lastReason ?: "no response"}."
     else -> null
@@ -875,7 +782,7 @@ internal data class MdnsRecoveryReservation(val delayMs: Long, val token: Long)
 internal class MdnsLivenessPolicy(
     private val deadSweeps: Int = 3,
     private val maxAttempts: Int = 3,
-    private val backoffMs: LongArray = longArrayOf(0L, 60_000L, 300_000L),
+    private val backoffMs: LongArray = BACKOFF_MS,
 ) {
     private var misses = 0
     private var attempts = 0
@@ -917,6 +824,8 @@ internal class MdnsLivenessPolicy(
     ): MdnsRecoveryReservation? = reserveRecovery(nowMs, failure, code)
 
     @Synchronized fun isCurrent(token: Long): Boolean = recoveryPending && reservationToken == token
+
+    @Synchronized fun hasPendingRecovery(): Boolean = recoveryPending
 
     @Synchronized fun recoveryFinished(token: Long = reservationToken) {
         if (recoveryPending && reservationToken == token) recoveryPending = false
@@ -969,6 +878,10 @@ internal class MdnsLivenessPolicy(
         recoveryPending = true
         reservationToken++
         return MdnsRecoveryReservation(delay, reservationToken)
+    }
+
+    companion object {
+        val BACKOFF_MS = longArrayOf(0L, 60_000L, 300_000L)
     }
 
     private fun resetHealthy() {
@@ -1036,8 +949,11 @@ internal fun mdnsRecoveryStillCurrent(
     expectedGeneration: Long,
     currentGeneration: Long,
     ownsResponder: Boolean,
+    // A teardown that could not drain advances the generation but keeps the responder it stopped; a recovery
+    // for that same responder is still the way out, whoever requested it before the failed attempt.
+    responderStopped: Boolean = false,
 ): Boolean = expectedEpoch == currentEpoch && expectedIp == currentIp &&
-    expectedGeneration == currentGeneration && ownsResponder
+    (expectedGeneration == currentGeneration || responderStopped) && ownsResponder
 
 internal enum class MdnsRecoveryOutcome {
     NOT_ADMITTED, TEARDOWN_FAILED, READY_TO_RESTART, RESTARTED, RESTART_FAILED, SUPERSEDED,
@@ -1212,55 +1128,3 @@ private fun canonicalHaOrigin(uri: URI): String? {
     }
     return URI(scheme, null, host, port, null, null, null).toString()
 }
-
-/** One ha-paneld panel discovered over mDNS (or this panel itself, [self]=true). [ip] is null when the
- *  record didn't resolve to an IPv4 (IPv6-only / unresolved) — such peers aren't navigable in the switcher. */
-data class Peer(
-    val panelId: String,
-    val name: String,
-    val ip: String?,
-    val port: Int,
-    val version: String,
-    val self: Boolean,
-)
-
-/** Pure: dedupe by panel id (a panel can resolve to several records/addresses), preferring the entry with
- *  a resolved IPv4; sort purely by friendly name so the roster is IDENTICAL on every panel (self is flagged,
- *  not reordered — the switcher must look the same everywhere). Blank panel ids are dropped. Unit-tested. */
-internal fun dedupePeers(peers: List<Peer>): List<Peer> {
-    val byId = LinkedHashMap<String, Peer>()
-    for (p in peers) {
-        if (p.panelId.isBlank()) continue
-        val existing = byId[p.panelId]
-        if (existing == null || (existing.ip == null && p.ip != null)) byId[p.panelId] = p
-    }
-    return byId.values.sortedBy { it.name.lowercase() }
-}
-
-/** Pure: serialize the switcher roster to the `/api/v1/peers` JSON array. Kept here beside the peer
- *  mapping (not inline in the HTTP server, which needs a Context) so it's unit-testable without booting
- *  Ktor — `ip`/`url` emit a literal `null` for a peer whose IPv4 didn't resolve (un-navigable). */
-internal fun peersJson(list: List<Peer>): String =
-    list.joinToString(",", "[", "]") { p ->
-        val ip = p.ip?.let { Json.str(it) } ?: "null"
-        val url = p.ip?.let { Json.str("http://$it:${p.port}/") } ?: "null"
-        """{"panel_id":${Json.str(p.panelId)},"name":${Json.str(p.name)},"ip":$ip,"port":${p.port},"url":$url,"version":${Json.str(p.version)},"self":${p.self}}"""
-    }
-
-/** Pure mDNS-record → [Peer] mapper (plain strings, no ServiceInfo) so it's JVM-unit-testable. */
-internal fun toPeer(
-    instanceName: String,
-    txtName: String?,
-    txtVer: String?,
-    ipv4: String?,
-    port: Int,
-    selfId: String,
-    selfIp: String?,
-): Peer = Peer(
-    panelId = instanceName,
-    name = txtName?.takeIf { it.isNotBlank() } ?: instanceName,
-    ip = ipv4,
-    port = port,
-    version = txtVer ?: "",
-    self = instanceName == selfId || (ipv4 != null && ipv4 == selfIp),
-)

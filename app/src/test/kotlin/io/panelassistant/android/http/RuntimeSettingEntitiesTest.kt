@@ -9,10 +9,11 @@ import io.ktor.http.Parameters
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
-import io.panelassistant.android.autoSleep
-import io.panelassistant.android.presenceMode
 import io.panelassistant.android.Config
 import io.panelassistant.android.LiveSettingAuthority
+import io.panelassistant.android.autoSleep
+import io.panelassistant.android.autoSleepTouchDelaySeconds
+import io.panelassistant.android.presenceMode
 import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.panelassistant.PanelAssistantCommandResult
@@ -41,11 +42,20 @@ internal class RuntimeSettingEntitiesTest : PanelRuntimeRig() {
 
     private val timeout = java.util.concurrent.atomic.AtomicInteger(45_000)
 
-    private fun started(hasProximity: Boolean = true, haAreaAssigned: () -> Boolean = { true }, commitsSucceed: () -> Boolean = { true }, configure: (Config) -> Unit = {}): Rig = rig(
+    private fun started(
+        hasSystemBars: Boolean = true,
+        hasProximity: Boolean = true,
+        hasMicrophone: Boolean = true,
+        haAreaAssigned: () -> Boolean = { true },
+        commitsSucceed: () -> Boolean = { true },
+        configure: (Config) -> Unit = {},
+    ): Rig = rig(
         deviceSecure = false,
-        hasProximity = hasProximity,
         haAreaAssigned = haAreaAssigned,
         commitsSucceed = commitsSucceed,
+        hasSystemBars = hasSystemBars,
+        hasProximity = hasProximity,
+        hasMicrophone = hasMicrophone,
         screenOffTimeout = io.panelassistant.android.control.ScreenTimeoutController(
             read = timeout::get,
             write = { timeout.set(it); true },
@@ -204,29 +214,16 @@ internal class RuntimeSettingEntitiesTest : PanelRuntimeRig() {
         assertEquals("unavailable", session.state("dashboard_idle_return").getString("state"))
     }
 
-    /**
-     * Neither entity needs approval on the panel in Hardened mode, so neither is a setting the promise keeps off
-     * Home Assistant; turning Prevent idle dim off from the same session still asks.
-     */
-    @Test fun inHardenedModeTheNewEntitiesApplyWithoutAnApprovalWhilePreventIdleDimStillAsks() {
-        val rig = started { assertTrue(it.setSecurityMode(Config.SecurityMode.HARDENED)) }
-        val broker = LocalApprovalBroker.instance
-        val before = broker.pending().map { it.id }.toSet()
-        try {
-            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "dashboard_theme", "light"))
-            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "dashboard_idle_return", "5"))
-            assertEquals(emptyList<String>(), broker.pending().map { it.id }.filter { it !in before })
-
-            val reduction = submitNative(rig, "prevent_idle_dim", "OFF")
-            assertTrue("$reduction", reduction is PanelAssistantCommandResult.ApprovalPending)
-        } finally {
-            broker.pending().filter { it.id !in before }.forEach { broker.deny(it.id) }
-        }
+    @Test fun dashboardSettingsAndIdleGuardApplyWithLegacyPreference() {
+        val rig = started { it.edit { putBoolean("device_local_hardened_security", true) } }
+        assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "dashboard_theme", "light"))
+        assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "dashboard_idle_return", "5"))
+        assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "prevent_idle_dim", "OFF"))
     }
 
     /**
      * Prevent idle dim holds Android's screen-off timeout at "never", so the number is unavailable while it is on
-     * and follows the timeout both ways once it is off; turning it off stays the approval-gated step.
+     * and follows the timeout both ways once it is off.
      */
     @Test fun theScreenOffTimeoutFollowsAndroidBothWaysOnlyWhilePreventIdleDimIsOff() {
         val rig = started()
@@ -247,10 +244,10 @@ internal class RuntimeSettingEntitiesTest : PanelRuntimeRig() {
         session.value("screen_off_timeout", 900)
     }
 
-    @Test fun inHardenedModeTheScreenOffTimeoutAppliesWithoutAnApprovalOncePreventIdleDimIsOff() {
+    @Test fun screenOffTimeoutAppliesWithLegacyPreferenceOncePreventIdleDimIsOff() {
         val rig = started {
             it.setRaw(requireNotNull(SettingsRegistry.spec("prevent_idle_dim")), "false")
-            assertTrue(it.setSecurityMode(Config.SecurityMode.HARDENED))
+            it.edit { putBoolean("device_local_hardened_security", true) }
         }
         val broker = LocalApprovalBroker.instance
         val before = broker.pending().map { it.id }.toSet()
@@ -262,6 +259,96 @@ internal class RuntimeSettingEntitiesTest : PanelRuntimeRig() {
             broker.pending().filter { it.id !in before }.forEach { broker.deny(it.id) }
         }
     }
+
+    /** Hide Android system bars and the touch inactivity delay (ha-integration #17, the reporter's remaining items). */
+    @Test fun panelAssistantChangesFullscreenAndTouchDelayAndSeesThemBack() {
+        val rig = started()
+        val session = Session(rig)
+        session.value("dashboard_fullscreen", true)
+        session.value("auto_sleep_touch_delay", 30)
+
+        assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "dashboard_fullscreen", "OFF"))
+        assertEquals(false, rig.config.dashboardFullscreen)
+        session.value("dashboard_fullscreen", false)
+
+        val refreshes = rig.autoSleepInputChanges.get()
+        assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "auto_sleep_touch_delay", "120"))
+        assertEquals(120, rig.config.autoSleepTouchDelaySeconds)
+        session.value("auto_sleep_touch_delay", 120)
+        // The running controller re-reads the delay, which replaces its deadline (AutoSleepControllerTest).
+        assertEquals(refreshes + 1, rig.autoSleepInputChanges.get())
+    }
+
+    @Test fun fullscreenAndTouchDelayChangedOnTheSettingsPageReachPanelAssistant() {
+        val rig = started()
+        val session = Session(rig)
+        val keys = setOf("dashboard_fullscreen", "auto_sleep_touch_delay_seconds")
+        val authority = LiveSettingAuthority(keys)
+        val server = routeServer(rig.config) { key, normalized ->
+            val previous = rig.config.getRaw(requireNotNull(SettingsRegistry.spec(key)))
+            authority.applyOrQueueOutcome(key, normalized, previous) { appliedKey, value, before ->
+                rig.commands.applySetting(appliedKey, value, before)
+            }
+        }
+        testApplication {
+            application {
+                routing { route("/api/v1") { with(server) { installDirectConfigPostRoute { Capabilities(hasAndroidStatusBar = true) } } } }
+            }
+            val response = client.submitForm(
+                url = "/api/v1/config",
+                formParameters = Parameters.build {
+                    append("dashboard_fullscreen", "false")
+                    append("auto_sleep_touch_delay_seconds", "45")
+                },
+            ) { accept(ContentType.Application.Json) }
+            assertEquals(response.bodyAsText(), HttpStatusCode.OK, response.status)
+        }
+        session.value("dashboard_fullscreen", false)
+        session.value("auto_sleep_touch_delay", 45)
+        assertEquals(1, rig.autoSleepInputChanges.get())
+    }
+
+    /** Hiding the bars acts only in the built-in renderer, so another dashboard app leaves the switch unavailable. */
+    @Test fun fullscreenIsUnavailableUnderAnotherDashboardApp() {
+        val rig = started { it.setDashboardPackage("com.example.dashboard") }
+        val session = Session(rig)
+        assertEquals("unavailable", session.state("dashboard_fullscreen").getString("state"))
+    }
+
+    /** A panel with no Android bar to hide has nothing for the switch to do. */
+    @Test fun fullscreenIsUnavailableWithoutSystemBars() {
+        val rig = started(hasSystemBars = false)
+        val session = Session(rig)
+        assertEquals("unavailable", session.state("dashboard_fullscreen").getString("state"))
+    }
+
+    /** Neither asks for approval on the panel, with the retired Hardened preference still stored. */
+    @Test fun fullscreenAndTouchDelayApplyWithoutApprovalUnderLegacyPreference() {
+        val rig = started { it.edit { putBoolean("device_local_hardened_security", true) } }
+        val broker = LocalApprovalBroker.instance
+        val before = broker.pending().map { it.id }.toSet()
+        try {
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "dashboard_fullscreen", "OFF"))
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "auto_sleep_touch_delay", "60"))
+            assertEquals(emptyList<String>(), broker.pending().map { it.id }.filter { it !in before })
+        } finally {
+            broker.pending().filter { it.id !in before }.forEach { broker.deny(it.id) }
+        }
+    }
+
+    /** The old auto-sleep source is the presence select (schema 18 migration); it already works both ways. */
+    @Test fun presenceIsTheAutoSleepSourceSelectBothWays() {
+        val rig = started()
+        val session = Session(rig)
+        val switchWrites = rig.autoSleepConfigChanges.get()
+        assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "presence", "off"))
+        assertEquals(io.panelassistant.android.PresenceMode.OFF, rig.config.presenceMode)
+        session.value("presence", "off")
+        // The controller re-reads presence without settling a pending Auto-sleep switch write.
+        assertEquals(1, rig.autoSleepInputChanges.get())
+        assertEquals(switchWrites, rig.autoSleepConfigChanges.get())
+    }
+
     /** As on Configure, the sensor modes need a proximity sensor; Off and Home Assistant device do not. */
     @Test fun presenceRefusesSensorModesWithoutAProximitySensor() {
         val rig = started(hasProximity = false)
@@ -271,6 +358,7 @@ internal class RuntimeSettingEntitiesTest : PanelRuntimeRig() {
             assertTrue(mode, submitNative(rig, "presence", mode) is PanelAssistantCommandResult.Failed)
             assertEquals(before, rig.config.presenceMode)
         }
+        assertEquals(0, rig.autoSleepInputChanges.get())
         assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "presence", "off"))
         session.value("presence", "off")
     }
@@ -289,6 +377,7 @@ internal class RuntimeSettingEntitiesTest : PanelRuntimeRig() {
         assertTrue(submitNative(rig, "presence", "home_assistant") is PanelAssistantCommandResult.Failed)
         assertEquals(io.panelassistant.android.PresenceMode.OFF, rig.config.presenceMode)
         session.value("presence", "off")
+        assertEquals(0, rig.autoSleepInputChanges.get())
 
         // Auto-sleep off, then on with Home Assistant presence chosen: the switch makes the same check.
         assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "auto_sleep", "OFF"))
@@ -308,5 +397,88 @@ internal class RuntimeSettingEntitiesTest : PanelRuntimeRig() {
         Session(rig)
         commits.set(false)
         assertTrue(submitNative(rig, "presence", "off") is PanelAssistantCommandResult.Failed)
+        assertEquals(0, rig.autoSleepInputChanges.get())
+    }
+
+    /** The owner's microphone mute from Home Assistant: stored durably and reported back, both ways. */
+    @Test fun panelAssistantMutesAndUnmutesTheMicrophoneAndSeesItBack() {
+        val rig = started()
+        val session = Session(rig)
+        val spec = requireNotNull(SettingsRegistry.spec("microphone_mute"))
+        assertTrue("served where the panel has a microphone", "microphone_mute" in rig.core.nativeChannelShape().served)
+        session.value("microphone_mute", false)
+
+        assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "microphone_mute", "ON"))
+        assertEquals(true, rig.config.microphoneMute)
+        assertEquals("true", rig.config.getRaw(spec))
+        session.value("microphone_mute", true)
+
+        assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "microphone_mute", "OFF"))
+        assertEquals(false, rig.config.microphoneMute)
+        session.value("microphone_mute", false)
+    }
+
+    /** A mute that does not reach storage is not acknowledged to Home Assistant. */
+    @Test fun aMuteThatCannotBeStoredIsNotApplied() {
+        val commits = java.util.concurrent.atomic.AtomicBoolean(true)
+        val rig = started(commitsSucceed = commits::get)
+        Session(rig)
+        commits.set(false)
+        assertTrue(submitNative(rig, "microphone_mute", "ON") !is PanelAssistantCommandResult.Applied)
+    }
+
+    /** A panel without a microphone states the switch unsupported and refuses it either way, storing nothing. */
+    @Test fun aPanelWithoutAMicrophoneStatesTheMuteUnsupportedAndRefusesIt() {
+        val rig = started(hasMicrophone = false)
+        val shape = rig.core.nativeChannelShape()
+        assertTrue("microphone_mute" in shape.unsupported)
+        assertTrue("microphone_mute" !in shape.served)
+        for (payload in listOf("ON", "OFF")) {
+            assertEquals(
+                payload,
+                PanelAssistantCommandResult.Failed(io.panelassistant.android.panelassistant.PanelAssistantCommandProcessor.CODE_HARDWARE_UNAVAILABLE),
+                submitNative(rig, "microphone_mute", payload),
+            )
+        }
+        assertEquals(false, rig.config.microphoneMute)
+        assertTrue("nothing stored", rig.config.getRaw(requireNotNull(SettingsRegistry.spec("microphone_mute"))) == "false")
+    }
+
+    /** A mute set on the panel's Configure page reaches Panel Assistant at once, both ways. */
+    @Test fun aMuteSetOnTheSettingsPageReachesPanelAssistant() {
+        val rig = started()
+        val session = Session(rig)
+        val spec = requireNotNull(SettingsRegistry.spec("microphone_mute"))
+        val authority = LiveSettingAuthority(setOf(spec.key))
+        val server = routeServer(rig.config) { key, normalized ->
+            authority.applyOrQueueOutcome(key, normalized, rig.config.getRaw(spec)) { appliedKey, value, before ->
+                rig.commands.applySetting(appliedKey, value, before)
+            }
+        }
+        val microphone = Capabilities(microphone = io.panelassistant.android.audio.MicrophonePresence.PROVEN)
+        testApplication {
+            application {
+                routing { route("/api/v1") { with(server) { installDirectConfigPostRoute { microphone } } } }
+            }
+            for (muted in listOf(true, false)) {
+                val response = client.submitForm("/api/v1/config", Parameters.build { append(spec.key, muted.toString()) }) {
+                    accept(ContentType.Application.Json)
+                }
+                assertEquals(response.bodyAsText(), HttpStatusCode.OK, response.status)
+                assertEquals(muted, rig.config.microphoneMute)
+                session.value("microphone_mute", muted)
+            }
+        }
+    }
+
+    /** A mute written outside a command (a bundle import, a restore) is reported once the service refreshes it. */
+    @Test fun aMuteStoredOutsideACommandIsReportedOnRefresh() {
+        val rig = started()
+        val session = Session(rig)
+        session.value("microphone_mute", false)
+        rig.config.setRaw(requireNotNull(SettingsRegistry.spec("microphone_mute")), "true")
+        assertTrue(io.panelassistant.android.configOwnerRefreshPlan(setOf("microphone_mute")).microphoneMute)
+        rig.core.publishMicrophoneMuteState()
+        session.value("microphone_mute", true)
     }
 }

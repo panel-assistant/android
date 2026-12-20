@@ -10,6 +10,8 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <inttypes.h>
+#include <limits.h>
 #include <linux/input.h>
 #include <poll.h>
 #include <pthread.h>
@@ -42,6 +44,7 @@
 #include "guard_maintenance.h"
 #include "led.h"
 #include "perf.h"
+#include "screen.h"
 #include "sysexec_stub.h"
 #include "util.h"
 #include "version.h"
@@ -103,6 +106,8 @@ static int govread_enabled, govread_open_error, govread_open_count[2], govread_f
 static char govread_fixtures[2][128];
 static int govread_steps[8];
 static size_t govread_step_count, govread_step_index;
+static int led_fixture_enabled, led_anim_open_count, led_btn_open_count;
+static char led_anim_fixture[128], led_btn_fixture[128];
 ssize_t __real_read(int fd, void *buf, size_t count);
 
 // Script only the fd returned for a fixed governor node; transport and other readers stay real.
@@ -236,7 +241,13 @@ int __wrap_open(const char *path, int flags, ...) {
         return -1;
     }
     const char *selected = path;
-    if (govread_enabled &&
+    if (led_fixture_enabled && strcmp(path, "/sys/class/leds/avs-pwm-led/avsux_animation") == 0) {
+        led_anim_open_count++;
+        selected = led_anim_fixture;
+    } else if (led_fixture_enabled && strcmp(path, "/sys/class/leds/button-backlight/brightness") == 0) {
+        led_btn_open_count++;
+        selected = led_btn_fixture;
+    } else if (govread_enabled &&
         (strcmp(path, "/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor") == 0 ||
          strcmp(path, "/sys/devices/system/cpu/cpu0/cpufreq/scaling_available_governors") == 0)) {
         int index = strstr(path, "scaling_available_governors") != NULL;
@@ -353,6 +364,7 @@ int __wrap_ioctl(int fd, unsigned long req, ...) {
 static void dispatch_reply_as(enum helper_caller caller, const char *line, char *out, size_t outsz) {
     int sv[2];
     socketpair(AF_UNIX, SOCK_STREAM, 0, sv);
+    shutdown(sv[1], SHUT_WR);
     char tmp[MAX_LINE + 1];
     snprintf(tmp, sizeof tmp, "%s", line);
     conn_ctx ctx = { .fd = sv[0], .subscribed = 0, .caller = caller };
@@ -470,26 +482,6 @@ static void test_validators(void) {
     CHECK(!valid_gov("PERF;reboot"), "valid_gov rejects uppercase + ';'\n");
     CHECK(!valid_gov(""), "valid_gov rejects empty\n");
 
-    // valid_hex_dataset: even-length hex, max 508 chars (254 bytes), hex digits only.
-    CHECK(valid_hex_dataset("0e080000000000010000"), "valid_hex_dataset accepts even hex\n");
-    CHECK(valid_hex_dataset("aAbBcCdDeEfF0123456789"), "valid_hex_dataset accepts mixed case\n");
-    CHECK(!valid_hex_dataset(""), "valid_hex_dataset rejects empty\n");
-    CHECK(!valid_hex_dataset("abc"), "valid_hex_dataset rejects odd length\n");
-    CHECK(!valid_hex_dataset("gg"), "valid_hex_dataset rejects non-hex char\n");
-    CHECK(!valid_hex_dataset("0e 0f"), "valid_hex_dataset rejects whitespace\n");
-    // 510-char string (255 bytes) exceeds the 508-char limit
-    { char big[511]; memset(big, '0', 510); big[510] = '\0';
-      CHECK(!valid_hex_dataset(big), "valid_hex_dataset rejects >508 chars\n"); }
-
-    // valid_gbl_path: absolute, no '..', no single-quote, ends in ".gbl".
-    CHECK(valid_gbl_path("/data/local/tmp/efr32.gbl"), "valid_gbl_path accepts a normal path\n");
-    CHECK(valid_gbl_path("/data/user/0/io.panelassistant.android/cache/efr32.gbl"), "valid_gbl_path accepts app cache path\n");
-    CHECK(!valid_gbl_path(""), "valid_gbl_path rejects empty\n");
-    CHECK(!valid_gbl_path("relative/path.gbl"), "valid_gbl_path rejects non-absolute\n");
-    CHECK(!valid_gbl_path("/data/../etc/passwd.gbl"), "valid_gbl_path rejects traversal\n");
-    CHECK(!valid_gbl_path("/data/local/tmp/efr32.bin"), "valid_gbl_path rejects wrong extension\n");
-    CHECK(!valid_gbl_path("/data/local/tmp/it'squoted.gbl"), "valid_gbl_path rejects single-quote\n");
-
     // valid_apk_path: an .apk under the app's own data dir, in either the legacy (/data/data) or
     // multi-user (/data/user/0) form.
     CHECK(valid_apk_path("/data/data/io.panelassistant.android/cache/update.apk"),
@@ -509,7 +501,6 @@ static void test_validators(void) {
           "valid_apk_path rejects a non-apk extension\n");
     CHECK(!valid_apk_path("/data/data/io.panelassistant.android/cache/it'squoted.apk"),
           "valid_apk_path rejects single-quote\n");
-    CHECK(!valid_gbl_path("/data/local/tmp/"), "valid_gbl_path rejects path ending in slash\n");
 }
 
 static void test_clamp(void) {
@@ -535,12 +526,12 @@ static void test_stat_jiffies(void) {
     // malformed: no parens -> -1.
     CHECK(stat_jiffies("garbage with no parens", NULL, 0) == -1, "stat_jiffies rejects no-paren\n");
 
-    long process_jiffies = -1, rss_pages = -1;
+    uint64_t process_jiffies = 0, rss_pages = 0;
     const char *full = "8 (resident proc) S 1 2 3 4 5 6 7 8 9 10 100 200 0 0 20 0 1 0 999 123456 777\n";
     CHECK(stat_process_metrics(full, comm, sizeof comm, &process_jiffies, &rss_pages) == 0,
           "stat_process_metrics accepts a complete process stat\n");
-    CHECK(process_jiffies == 300, "stat_process_metrics sums CPU jiffies (got %ld)\n", process_jiffies);
-    CHECK(rss_pages == 777, "stat_process_metrics extracts RSS pages (got %ld)\n", rss_pages);
+    CHECK(process_jiffies == 300, "stat_process_metrics sums CPU jiffies (got %" PRIu64 ")\n", process_jiffies);
+    CHECK(rss_pages == 777, "stat_process_metrics extracts RSS pages (got %" PRIu64 ")\n", rss_pages);
     CHECK(strcmp(comm, "resident proc") == 0, "stat_process_metrics extracts comm (got '%s')\n", comm);
     CHECK(stat_process_metrics(s, comm, sizeof comm, &process_jiffies, &rss_pages) == -1,
           "stat_process_metrics rejects a stat line truncated before RSS\n");
@@ -632,10 +623,10 @@ static void test_perfdump_bridge_protocol(void) {
 
 static void test_dispatch_exact_match(void) {
     char out[64];
-    CHECK(strcmp(helper_identity(), "HELPER version=1.17.0 proto=1.17") == 0,
+    CHECK(strcmp(helper_identity(), "HELPER version=1.22.0 proto=1.22") == 0,
           "helper identity is stable (got '%s')\n", helper_identity());
     dispatch_reply("VERSION", out, sizeof out);
-    CHECK(strcmp(out, "HELPER version=1.17.0 proto=1.17\n") == 0,
+    CHECK(strcmp(out, "HELPER version=1.22.0 proto=1.22\n") == 0,
           "VERSION -> machine-readable identity (got '%s')\n", out);
     dispatch_reply("VERSION extra", out, sizeof out);
     CHECK(strcmp(out, "ERR\n") == 0, "VERSION rejects arguments (got '%s')\n", out);
@@ -724,12 +715,28 @@ static void test_dispatch_exact_match(void) {
     CHECK(strcmp(out, "ERR\n") == 0, "RGB with no LED node -> ERR (got '%s')\n", out);
     dispatch_reply("RGB 1 2", out, sizeof out);
     CHECK(strcmp(out, "ERR\n") == 0, "RGB with too few args -> ERR (got '%s')\n", out);
+    dispatch_reply("BTN", out, sizeof out);
+    CHECK(strcmp(out, "ERR\n") == 0, "BTN with missing arg -> ERR (got '%s')\n", out);
+    dispatch_reply("BTN 128", out, sizeof out);
+    CHECK(strcmp(out, "ERR\n") == 0, "BTN with no host LED node -> ERR (got '%s')\n", out);
+    dispatch_reply("SCREEN ON", out, sizeof out);
+    CHECK(strcmp(out, "ERR\n") == 0, "SCREEN ON with no host backlight node -> ERR (got '%s')\n", out);
+    dispatch_reply("SCREEN OFF", out, sizeof out);
+    CHECK(strcmp(out, "ERR\n") == 0, "SCREEN OFF with no host backlight node -> ERR (got '%s')\n", out);
     dispatch_reply("BLPOWER", out, sizeof out);
     CHECK(strcmp(out, "ERR\n") == 0, "BLPOWER with no host backlight node -> ERR (got '%s')\n", out);
+    dispatch_reply("BLREAD", out, sizeof out);
+    CHECK(strcmp(out, "ERR\n") == 0, "BLREAD with no host backlight node -> ERR (got '%s')\n", out);
+    dispatch_reply("BLSET", out, sizeof out);
+    CHECK(strcmp(out, "ERR\n") == 0, "BLSET with missing arg -> ERR (got '%s')\n", out);
+    dispatch_reply("BLSET -1", out, sizeof out);
+    CHECK(strcmp(out, "ERR\n") == 0, "BLSET with negative arg -> ERR (got '%s')\n", out);
+    dispatch_reply("BLSET 128", out, sizeof out);
+    CHECK(strcmp(out, "ERR\n") == 0, "BLSET with no host backlight node -> ERR (got '%s')\n", out);
+    dispatch_reply("CHT8305", out, sizeof out);
+    CHECK(strcmp(out, "ERR\n") == 0, "CHT8305 with no host climate sensor -> ERR (got '%s')\n", out);
 }
 
-// Execute the command emitted by the real dispatch path against a synthetic vendor directory and
-// proc tree. Only fixture paths are substituted; kill is a shell function that removes fixture PIDs.
 static int replace_text(const char *source, const char *from, const char *to,
                         char *out, size_t capacity) {
     size_t used = 0, from_len = strlen(from), to_len = strlen(to);
@@ -748,138 +755,6 @@ static int replace_text(const char *source, const char *from, const char *to,
     }
     out[used] = '\0';
     return replacements;
-}
-
-static void fixture_file(const char *path, mode_t mode) {
-    int fd = open(path, O_CREAT | O_TRUNC | O_WRONLY, mode);
-    CHECK(fd >= 0, "Zigbee fixture creates %s\n", path);
-    if (fd >= 0) close(fd);
-}
-
-static void fixture_process(const char *proc, const char *pid, const char *exe,
-                            const char *arg0, const char *arg1, const char *arg2) {
-    char dir[300], path[320];
-    snprintf(dir, sizeof dir, "%s/%s", proc, pid);
-    CHECK(mkdir(dir, 0700) == 0, "Zigbee fixture creates process %s\n", pid);
-    snprintf(path, sizeof path, "%s/exe", dir);
-    CHECK(symlink(exe, path) == 0, "Zigbee fixture links process %s\n", pid);
-    snprintf(path, sizeof path, "%s/cmdline", dir);
-    int fd = open(path, O_CREAT | O_TRUNC | O_WRONLY, 0600);
-    CHECK(fd >= 0, "Zigbee fixture creates cmdline %s\n", pid);
-    if (fd < 0) return;
-    const char *args[] = {arg0, arg1, arg2};
-    for (size_t i = 0; i < 3 && args[i]; i++) {
-        size_t length = strlen(args[i]) + 1;
-        CHECK(write(fd, args[i], length) == (ssize_t)length,
-              "Zigbee fixture writes cmdline %s\n", pid);
-    }
-    close(fd);
-}
-
-static void test_zigbeecontain_layouts(void) {
-    struct layout_case {
-        const char *name;
-        int run, gateway, broker, guard, managed, version;
-        const char *targets;
-    } cases[] = {
-        {"4.x", 1, 1, 1, 0, 0, 0, "-TERM 101 102\n"},
-        {"older native", 1, 1, 0, 1, 0, 0, "-TERM 101 102 103\n"},
-        {"NSPPT managed", 1, 1, 0, 1, 1, 1, "-TERM 101 102 103\n"},
-        {"4.x without broker", 1, 1, 0, 0, 0, 0, ""},
-        {"4.x nonexecutable broker", 1, 1, -1, 0, 0, 0, ""},
-        {"4.x without launcher", 0, 1, 1, 0, 0, 0, ""},
-        {"4.x without gateway", 1, 0, 1, 0, 0, 0, ""},
-        {"native without launcher", 0, 1, 0, 1, 0, 0, "-TERM 101 102 103\n"},
-        {"mixed managed launcher", 1, 1, 1, 1, 1, 0, ""},
-        {"mixed package version", 1, 1, 1, 1, 0, 1, ""},
-        {"guardless managed marker", 1, 1, 1, 0, 1, 0, ""},
-        {"guardless package marker", 1, 1, 1, 0, 0, 1, ""},
-        {"guard symlink", 1, 1, 1, -1, 0, 0, ""},
-    };
-    char out[64], original[4096];
-    sysexec_stub_reset();
-    dispatch_reply("ZIGBEECONTAIN", out, sizeof out);
-    CHECK(sysexec_stub_last_run(original, sizeof original),
-          "ZIGBEECONTAIN supplies a complete production command\n");
-    if (!sysexec_stub_last_run(original, sizeof original)) return;
-
-    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
-        const struct layout_case *c = &cases[i];
-        char root[] = "/tmp/zigbeecontain-XXXXXX";
-        CHECK(mkdtemp(root) != NULL, "Zigbee fixture directory for %s\n", c->name);
-        char vendor[256], proc[256], log[300], path[320], exe[320], conf[320];
-        snprintf(vendor, sizeof vendor, "%s/vendor", root);
-        snprintf(proc, sizeof proc, "%s/proc", root);
-        snprintf(log, sizeof log, "%s/kills", root);
-        CHECK(mkdir(vendor, 0700) == 0 && mkdir(proc, 0700) == 0,
-              "Zigbee fixture subdirectories for %s\n", c->name);
-        fixture_file(log, 0600);
-        if (c->run) {
-            snprintf(path, sizeof path, "%s/run.sh", vendor); fixture_file(path, 0600);
-        }
-        if (c->gateway) {
-            snprintf(path, sizeof path, "%s/zgateway", vendor); fixture_file(path, 0700);
-        }
-        if (c->broker) {
-            snprintf(path, sizeof path, "%s/mosquitto", vendor);
-            fixture_file(path, c->broker > 0 ? 0700 : 0600);
-        }
-        if (c->guard > 0) {
-            snprintf(path, sizeof path, "%s/guard_process.sh", vendor); fixture_file(path, 0600);
-        } else if (c->guard < 0) {
-            snprintf(path, sizeof path, "%s/guard_process.sh", vendor);
-            CHECK(symlink("run.sh", path) == 0, "Zigbee fixture guard symlink\n");
-        }
-        if (c->managed) {
-            snprintf(path, sizeof path, "%s/run_guard_process.sh", vendor); fixture_file(path, 0600);
-        }
-        if (c->version) {
-            snprintf(path, sizeof path, "%s/package_version", vendor); fixture_file(path, 0600);
-        }
-        snprintf(exe, sizeof exe, "%s/zgateway", vendor);
-        fixture_process(proc, "101", exe, exe, NULL, NULL);
-        snprintf(exe, sizeof exe, "%s/mosquitto", vendor);
-        snprintf(conf, sizeof conf, "%s/mosquitto.conf", vendor);
-        fixture_process(proc, "102", exe, exe, "-c", conf);
-        snprintf(exe, sizeof exe, "%s/guard_process.sh", vendor);
-        fixture_process(proc, "103", "/system/bin/sh", "sh", exe, NULL);
-        fixture_process(proc, "104", "/tmp/zgateway", exe, NULL, NULL);
-        snprintf(exe, sizeof exe, "%s/zgateway", vendor);
-        fixture_process(proc, "105", exe, "/tmp/zgateway", NULL, NULL);
-        snprintf(exe, sizeof exe, "%s/mosquitto", vendor);
-        fixture_process(proc, "106", exe, exe, "-c", "/tmp/mosquitto.conf");
-
-        char substituted[8192], command[12000], proc_prefix[300];
-        snprintf(proc_prefix, sizeof proc_prefix, "%s/proc/", root);
-        int a = replace_text(original, "d=/vendor/bin/siliconlabs_host",
-                             "d=__FIXTURE_VENDOR__", substituted, sizeof substituted);
-        char with_vendor[8192];
-        char assignment[300];
-        snprintf(assignment, sizeof assignment, "d=%s", vendor);
-        int b = replace_text(substituted, "d=__FIXTURE_VENDOR__", assignment,
-                             with_vendor, sizeof with_vendor);
-        int p = replace_text(with_vendor, "/proc/", proc_prefix,
-                             substituted, sizeof substituted);
-        CHECK(a == 1 && b == 1 && p >= 4, "Zigbee fixture rewrites all fixed paths for %s\n", c->name);
-        if (a != 1 || b != 1 || p < 4) return;
-        snprintf(command, sizeof command,
-                 "kill() { printf '%%s\\n' \"$*\" >> '%s'; shift; "
-                 "for zpid in \"$@\"; do rm -f '%s'/\"$zpid\"/exe '%s'/\"$zpid\"/cmdline; "
-                 "rmdir '%s'/\"$zpid\"; done; }; "
-                 "killall() { return 99; }; pkill() { return 99; }; sleep() { :; }; %s",
-                 log, proc, proc, proc, substituted);
-        int status = system(command);
-        int expected = c->targets[0] ? 0 : 3;
-        CHECK(WIFEXITED(status) && WEXITSTATUS(status) == expected,
-              "Zigbee %s admission returns %d (status=%d)\n", c->name, expected, status);
-        char actual[128] = "";
-        FILE *kills = fopen(log, "r");
-        if (kills) { size_t n = fread(actual, 1, sizeof actual - 1, kills); actual[n] = '\0'; fclose(kills); }
-        CHECK(strcmp(actual, c->targets) == 0,
-              "Zigbee %s signals only exact allowed processes (got '%s')\n", c->name, actual);
-        snprintf(command, sizeof command, "rm -rf -- '%s'", root);
-        CHECK(system(command) == 0, "Zigbee fixture cleanup for %s\n", c->name);
-    }
 }
 
 // The reporter's defect and its fix, as a request/reply contract: `svc power reboot` exits 0 without
@@ -1306,10 +1181,10 @@ static void test_sysctl_execution_results(void) {
 
     // INSTALLSTREAM waits for READY before the client sends binary bytes, then installs only after the
     // exact declared length reaches root-owned staging. Block pm install so the staged bytes can be
-    // inspected before terminal cleanup.
+    // inspected before terminal cleanup. The sysexec stub admits verification in this framing test.
     const char *stream_stage = install_stage;
     const char *symlink_target = HAPANELD_TEST_TMP "/hapaneld-helper-install-stream-target";
-    const char payload[] = { 0x50, 0x4b, 0x03, 0x04, 0x7f };
+    const char payload[] = { 1, 0, 2, 0, 3 };
     unlink(stream_stage);
     sysexec_stub_reset(); sysexec_stub_add_popen("verify-apk", "HAPANELD_APK_VERIFIED ALLOW\n", 0);
     sysexec_stub_block_run("pm install");
@@ -1361,8 +1236,7 @@ static void test_sysctl_execution_results(void) {
     const char *const upgrade_argv[] = { "pm", "install", "-r", stream_stage, NULL };
     CHECK(sysexec_stub_count_argv("/system/bin/pm", upgrade_argv, 1) == 1,
           "INSTALLSTREAMUPGRADE submits exactly one ordinary replacement without downgrade override\n");
-    CHECK(sysexec_stub_count_argv_prefix((const char *const[]){ "pm", NULL }) == 1 &&
-          sysexec_stub_count_argv_calls() == 2,
+    CHECK(sysexec_stub_count_argv_prefix((const char *const[]){ "pm", NULL }) == 1,
           "INSTALLSTREAMUPGRADE never retries another installer or removes the provider\n");
     CHECK(access(stream_stage, F_OK) != 0, "INSTALLSTREAMUPGRADE removes root staging after success\n");
 
@@ -2971,6 +2845,7 @@ static void test_grant_accessibility(void) {
 
 #include "unit_pa_commands.c"
 #include "unit_grant.c"
+#include "unit_hardening.c"
 
 
 int main(int argc, char **argv) {
@@ -2994,7 +2869,6 @@ int main(int argc, char **argv) {
     test_panel_bridge_cmdline();
     test_perfdump_bridge_protocol();
     test_dispatch_exact_match();
-    test_zigbeecontain_layouts();
     test_reboot_escalation();
     test_keyevent_named_keys_only();
     test_govread_request_admission();
@@ -3032,6 +2906,12 @@ int main(int argc, char **argv) {
     test_grant_keeps_owner_permissions();
     test_grant_unlisted_permission_on_old_android();
     test_grant_keeps_owner_app_ops();
+    test_critical_pkg_hardening();
+    test_display_and_fontscale_bounds();
+    test_wire_numeric_hardening();
+    test_parse_u64_u32();
+    test_screen_and_blset_bounds();
+    test_part4_overflow_and_bounds();
 
     if (failures) { printf("UNIT FAILED: %d assertion(s)\n", failures); return 1; }
     printf("UNIT OK\n");

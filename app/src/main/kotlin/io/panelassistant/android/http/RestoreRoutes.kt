@@ -1,7 +1,9 @@
 package io.panelassistant.android.http
 
-import io.panelassistant.android.canonicalHaOrigin
+import io.panelassistant.android.CommandOrigin
 import io.panelassistant.android.Config
+import io.panelassistant.android.canonicalHaOrigin
+import io.panelassistant.android.canonicalHaTrustOrigin
 import io.panelassistant.android.planOwnerChoices
 import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.SettingsRegistry
@@ -16,9 +18,7 @@ import io.panelassistant.android.persistence.StateArchiveSection
 import io.panelassistant.android.persistence.BackupIdentity
 import io.panelassistant.android.persistence.ProximityCalibrationBackup
 import io.panelassistant.android.persistence.StateBackupPolicy
-import io.panelassistant.android.security.SensitiveOperation
 import io.panelassistant.android.util.BoundedStreams
-import io.panelassistant.android.util.isLoopbackPeer
 import io.panelassistant.android.util.ByteLimitExceeded
 import io.panelassistant.android.util.InstallPresentation
 import io.panelassistant.android.util.InstallProgress
@@ -31,7 +31,18 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
-import java.security.MessageDigest
+
+/**
+ * A restore body the route fetches itself, of exactly [size] bytes: [fetch] writes it into the route's staging file
+ * once the restore holds admission and the size fits the storage left, and answers null when it arrived intact, else
+ * the refusal. Panel Assistant's session restore fetches its archive this way, so a restore that is refused as busy
+ * or for storage never downloads anything.
+ */
+internal class FetchedRestoreBody(
+    val size: Long,
+    val reclaimPreview: Boolean = false,
+    val fetch: suspend (File) -> ControlPlaneAnswer?,
+)
 
 internal class RestoreRoutes(
     private val cacheDir: File,
@@ -39,8 +50,6 @@ internal class RestoreRoutes(
     private val reader: BackupArchiveReader,
     private val profileAdmin: ProfileAdmin?,
     private val ensureCompanionHelper: () -> Boolean,
-    private val authorizeSensitive: suspend (OpCall, SensitiveOperation, String, String) -> Boolean,
-    private val rejectHardenedNetworkAdb: suspend (OpCall, String?) -> Boolean,
     private val capabilities: () -> Capabilities,
     private val scope: CoroutineScope,
     private val executor: RestoreExecutor,
@@ -50,27 +59,29 @@ internal class RestoreRoutes(
 
     /** Restore endpoint: decrypt + validate; ?dry_run=1 reports contents without writing. A real restore is
      *  DESTRUCTIVE (config rewrite + Companion force-stop/rewrite), run off-thread with InstallProgress. */
-    suspend fun handle(call: OpCall) {
+    suspend fun handle(call: OpCall, fetched: FetchedRestoreBody? = null) {
         // Over HTTP the passphrase rides a header so it never lands in a query log; a managed request carries
         // it as `args.passphrase` and the archive as its `args.blob` (protocol section 20.5).
         val pw = call.args?.optString("passphrase")?.takeIf(String::isNotEmpty)
             ?: call.request.headers["X-Backup-Passphrase"].orEmpty()
         val dryRun = call.request.queryParameters["dry_run"] == "1"
-        // Claim the shared destructive-operation lane before buffering, decrypting, or parsing a bundle.
-        // Otherwise several losing requests can each consume 64 MiB and expensive KDF/JSON work before
-        // discovering that another restore/install already owns admission.
-        val progress = InstallProgress.start(
-            if (dryRun) "Restore preview" else "Restore",
-            InstallPresentation(
-                "operation-working",
-                mapOf("owner" to if (dryRun) "restore-preview" else "restore"),
-            ),
-        )
-            ?: return call.respondText(
+        // The managed reclaim preview holds its own single-reader slot. Its temporary files use the
+        // normal restore writer names, so startup can dispose of them after a process death.
+        val reclaimPreview = fetched?.reclaimPreview == true
+        check(!reclaimPreview || dryRun)
+        val progress = if (reclaimPreview) null else {
+            InstallProgress.start(
+                if (dryRun) "Restore preview" else "Restore",
+                InstallPresentation(
+                    "operation-working",
+                    mapOf("owner" to if (dryRun) "restore-preview" else "restore"),
+                ),
+            ) ?: return call.respondText(
                 """{"status":"busy"}""",
                 ContentType.Application.Json,
                 HttpStatusCode.Conflict,
             )
+        }
         var transferredToJob = false
         var requestAccepted = false
         val restoreFiles = ArrayList<File>(4)
@@ -78,7 +89,7 @@ internal class RestoreRoutes(
         try {
             val receivedFile = File.createTempFile("panel-restore-", ".upload", cacheDir).also(restoreFiles::add)
             val stagingLimit = restoreBodyStagingLimit(cacheDir.usableSpace)
-            val declaredBytes = call.request.headers["Content-Length"]?.toLongOrNull()
+            val declaredBytes = fetched?.size ?: call.request.headers["Content-Length"]?.toLongOrNull()
             if (stagingLimit <= 0L || (declaredBytes != null && declaredBytes > stagingLimit)) {
                 return call.respondText(
                     """{"ok":false,"error":"insufficient-storage"}""",
@@ -86,7 +97,11 @@ internal class RestoreRoutes(
                     HttpStatusCode.InsufficientStorage,
                 )
             }
-            try {
+            // A body the caller fetches itself arrives only now, once this restore holds admission and its size
+            // fits the storage left.
+            if (fetched != null) fetched.fetch(receivedFile)?.let { refusal ->
+                return call.respondText(refusal.body, ContentType.Application.Json, refusal.status)
+            } else try {
                 withContext(Dispatchers.IO) {
                     call.receiveStream().use { input ->
                         receivedFile.outputStream().use { output ->
@@ -208,17 +223,17 @@ internal class RestoreRoutes(
                 ContentType.Application.Json,
                 HttpStatusCode.BadRequest,
             )
-            val configPlan = planRestoreConfig(
+            val plannedConfig = planRestoreConfig(
                 cfgObj, backupSchema, { canonicalHaOrigin(config.haUrl) }, { config.zigbeeRouterConfigured },
             ).let { plan ->
                 SettingsRegistry.automaticBrightnessBoundsError(
                     plan.values, config.autoBrightnessMinimumPercent, config.autoBrightnessMaximumPercent,
                 )?.let { plan.copy(errors = plan.errors + it) } ?: plan
             }
-            if (configPlan.errors.isNotEmpty()) {
+            if (plannedConfig.errors.isNotEmpty()) {
                 return call.respondText(
                     withInstallPresentation(
-                        """{"ok":false,"error":"invalid backup config","errors":${jarr(configPlan.errors)}}""",
+                        """{"ok":false,"error":"invalid backup config","errors":${jarr(plannedConfig.errors)}}""",
                         InstallPresentation("restore-config-invalid"),
                     ),
                     ContentType.Application.Json,
@@ -325,8 +340,8 @@ internal class RestoreRoutes(
                 HttpStatusCode.UnprocessableEntity,
             )
             if (entityState == null && (
-                    configPlan.values["dashboard_entity_overrides"].orEmpty().isNotBlank() ||
-                        configPlan.values["dashboard_entity_learning_applied"] == "true"
+                    plannedConfig.values["dashboard_entity_overrides"].orEmpty().isNotBlank() ||
+                        plannedConfig.values["dashboard_entity_learning_applied"] == "true"
                     )
             ) return call.respondText(
                 withInstallPresentation(
@@ -336,14 +351,9 @@ internal class RestoreRoutes(
                 ContentType.Application.Json,
                 HttpStatusCode.UnprocessableEntity,
             )
-            // New archives use the health protocol's reinstall link, sampled before configuration changes.
-            // Older archives retain their historical pre-restore panel-name classification.
-            val samePanel = BackupIdentity.sameRestoreDevice(
-                obj,
-                config.androidId.takeIf(String::isNotBlank)?.let(::panelAssistantDiscoveryId),
-                obj.optString("panel_id").let { it.isNotEmpty() && it == config.panelId },
-            )
-            val restorableCalibrations = ProximityCalibrationBackup.restorable(obj, samePanel)
+            val samePanel = BackupIdentity.sameRestoreDevice(obj, panelAssistantDiscoveryId(config.deviceUid))
+            val archivedCalibrations = ProximityCalibrationBackup.restorable(obj, samePanel = true)
+            val restorableCalibrations = archivedCalibrations.takeIf { samePanel }.orEmpty()
             var archivedState = emptyList<ConfigVault.StateRow>()
             val restorableState = if (
                 archiveManifest != null && stateDisposition == StateArchiveSection.Disposition.RESTORABLE
@@ -371,6 +381,23 @@ internal class RestoreRoutes(
                     HttpStatusCode.UnprocessableEntity,
                 )
             } else emptyList()
+            val managedSignIn = try {
+                archivedManagedSignIn(obj, plannedConfig.values, archivedState)
+            } catch (_: IllegalArgumentException) {
+                return call.respondText(
+                    withInstallPresentation(
+                        """{"ok":false,"error":"invalid backup config","errors":["invalid HA sign-in metadata"]}""",
+                        InstallPresentation("restore-config-invalid"),
+                    ),
+                    ContentType.Application.Json,
+                    HttpStatusCode.UnprocessableEntity,
+                )
+            }
+            val configPlan = if (managedSignIn != null && !samePanel) {
+                plannedConfig.withoutArchivedManagedSignIn()
+            } else {
+                plannedConfig.copy(managedSignIn = managedSignIn)
+            }
             val ownerProfile = obj.optJSONObject("owner_profile")
             val profileMatches = config.profile?.let { profile ->
                 ownerProfile?.optString("id") == profile.id && ownerProfile?.optString("revision") == profile.revision
@@ -389,7 +416,8 @@ internal class RestoreRoutes(
                 HttpStatusCode.UnprocessableEntity,
             )
             val restorableIssues = io.panelassistant.android.persistence.DashboardIssueBackup.admitted(archivedIssues, entityState)
-            val stateSkipped = ownerChoices.skipped.size + archivedIssues.size - restorableIssues.size +
+            val stateSkipped = archivedCalibrations.size - restorableCalibrations.size +
+                ownerChoices.skipped.size + archivedIssues.size - restorableIssues.size +
                 (StateBackupPolicy.restorableRows(archivedState, true).size -
                     StateBackupPolicy.restorableRows(archivedState, samePanel).size)
             val profilePayload = profilesObj?.let {
@@ -472,8 +500,6 @@ internal class RestoreRoutes(
                 ContentType.Application.Json,
                 HttpStatusCode.ServiceUnavailable,
             )
-            // Security admission reads the original intent before capability omission in either mode.
-            if (rejectHardenedNetworkAdb(call, configPlan.values["network_adb"])) return
             if (companionPlan != null && !withContext(Dispatchers.IO) {
                     companionHelperReady() || capabilities().networkAdb
                 }
@@ -487,8 +513,14 @@ internal class RestoreRoutes(
                     HttpStatusCode.ServiceUnavailable,
                 )
             }
+            val archivedHaUrl = plannedConfig.values["ha_url"]
+            val origin = call.origin
             if (dryRun) {
-                val preview = configPlan.withAvailableLiveSettings(capabilities(), config.adbKeepOff)
+                val preview = config.synchronizedTransaction {
+                    configPlan.withAvailableLiveSettings(capabilities(), config.adbKeepOff)
+                        .admitManagedSignIn(config)
+                        .admitCertificate(origin, archivedHaUrl)
+                }
                 requestAccepted = true
                 return call.respondText(
                     """{"ok":true,"dry_run":true,"panel_id":${Json.str(obj.optString("panel_id"))},""" +
@@ -496,25 +528,9 @@ internal class RestoreRoutes(
                     ContentType.Application.Json,
                 )
             }
-            val restoreDigest = withContext(Dispatchers.IO) {
-                val digest = MessageDigest.getInstance("SHA-256")
-                receivedFile.inputStream().use { input ->
-                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                    while (true) {
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        digest.update(buffer, 0, count)
-                    }
-                }
-                digest.digest().joinToString("") { "%02x".format(it) }
-            }
-            if (!authorizeSensitive(
-                    call,
-                    SensitiveOperation.BACKUP_RESTORE,
-                    exactHttpApprovalPayload(call, restoreDigest),
-                    "Restore this panel backup${if (companionPlan != null) " including the Companion login" else ""}",
-                )
-            ) return
+            // The caller's grant, checked once more after validation and before the first durable step: preparing
+            // the Companion helper can stage it or resume a takeover.
+            if (!call.origin.admitsExecution()) return call.refuseRestOptOut()
             if (companionPlan != null && !withContext(Dispatchers.IO) { ensureCompanionHelper() }) {
                 return call.respondText(
                     withInstallPresentation(
@@ -525,16 +541,18 @@ internal class RestoreRoutes(
                     HttpStatusCode.ServiceUnavailable,
                 )
             }
+            val applyTicket = requireNotNull(progress)
             val job = scope.launch {
                 executor.execute(
                     configPlan, entityState, profilePayload, profilePlan, companionPlan,
                     restorableState, stateUnavailable,
                     restoreWakeWords, wakeWordCatalog,
-                    progress,
+                    applyTicket,
                     restorableCalibrations = restorableCalibrations,
                     ownerChoices = ownerChoices,
                     restorableIssues = restorableIssues,
                     stateSkipped = stateSkipped,
+                    finalizeConfig = { it.admitCertificate(origin, archivedHaUrl) },
                 )
             }
             job.invokeOnCompletion {
@@ -543,11 +561,11 @@ internal class RestoreRoutes(
             }
             transferredToJob = true
             requestAccepted = true
-            InstallProgress.finishOnFailure(progress, job)
+            InstallProgress.finishOnFailure(applyTicket, job)
             call.respondText("""{"status":"started"}""", ContentType.Application.Json)
         } finally {
             if (!transferredToJob) {
-                // Rejected before any restore ran — a bad bundle, a refused approval, a missing helper.
+                // Rejected before any restore ran, for example due to an invalid bundle or missing helper.
                 retainedCompanionPlan?.close()
                 restoreFiles.forEach(File::delete)
                 val result = if (requestAccepted) {
@@ -555,7 +573,7 @@ internal class RestoreRoutes(
                 } else {
                     InstallProgress.OperationResult(InstallProgress.Outcome.FAILED)
                 }
-                InstallProgress.finish(
+                if (progress != null) InstallProgress.finish(
                     progress,
                     if (requestAccepted) "Restore preview complete" else "Restore request rejected",
                     result,
@@ -581,5 +599,26 @@ internal class RestoreRoutes(
         if (presentation == null) return legacyJson
         require(legacyJson.endsWith('}'))
         return legacyJson.dropLast(1) + ",\"presentation\":" + presentation.json() + "}"
+    }
+
+    /** Check the archive's certificate only once we know which HA address and sign-in will survive. */
+    private fun RestoreConfigPlan.admitCertificate(origin: CommandOrigin, archivedHaUrl: String?): RestoreConfigPlan {
+        val current = HaTrustedCertificatesAdmission.Current.of(config)
+        val key = HaTrustedCertificatesAdmission.KEY
+        val skippedAddress = archivedHaUrl != null && "ha_url" !in values &&
+            canonicalHaTrustOrigin(archivedHaUrl) != canonicalHaTrustOrigin(current.haUrl)
+        val requested = values[key]
+        val refusal = if (skippedAddress && requested != null) {
+            "skipped because the backup's Home Assistant address was not restored"
+                .takeIf { requested.trim() != current.certificates.trim() }
+        } else {
+            HaTrustedCertificatesAdmission.refusal(origin, values, current)
+        }
+        val plan = when {
+            refusal != null -> copy(values = values - key, warnings = warnings + "$key: $refusal", skipped = skipped + key)
+            skippedAddress -> copy(values = values - key)
+            else -> this
+        }
+        return plan.copy(values = HaTrustedCertificatesAdmission.withOriginChange(plan.values, current))
     }
 }

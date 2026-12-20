@@ -8,7 +8,8 @@
 
   // English text, the fallback for every configure.voice.tuning.* key.
   var S = {
-    title: "Microphone tuning",
+    title: "Microphone",
+    intro: "Four short steps set the gain and wake sensitivity for this room.",
     start: "Tune the microphone",
     level_show: "Show the microphone level",
     level_stop: "Stop the level",
@@ -87,7 +88,9 @@
   function fixed(n, places) { return n == null || !isFinite(n) ? "–" : Number(n).toFixed(places); }
   function db(n) { return n == null || !isFinite(n) ? "–" : String(Math.round(n)); }
 
+  // The wizard is a basic Configure row; the level meter, the wake-word test and the last command are advanced.
   var root = el("div", { id: "voice-tuning", class: "voice-tuning" });
+  var diagnosticsRoot = el("div", { id: "voice-diagnostics", class: "voice-tuning" });
   var meter = el("meter", { id: "voice-level", min: "-70", max: "0", low: "-45", high: "-6", optimum: "-20", value: "-70", style: "width:100%" });
   var levelText = el("p", { id: "voice-level-text", class: "note", text: L("level_idle") });
   var levelToggle = button("voice-level-toggle", L("level_show"), function () { metering ? stopAll() : act("level"); });
@@ -115,11 +118,14 @@
   [stepTitle, stepText, stepProgress, sourceRow, sourceResults,
     el("div", { class: "prox-learning-actions" }, [nextButton, skipButton, saveButton, cancelButton])].forEach(function (n) { wizardBox.appendChild(n); });
 
-  [el("p", { class: "prox-learning-state", text: L("title") }),
-    el("div", { class: "prox-learning-actions" }, [startButton, levelToggle, wakeToggle]),
-    meter, levelText, wakeText, wizardBox, status,
+  [el("div", { class: "frow frow-action voice-tuning-row" }, [
+      el("div", { class: "flabel" }, [el("span", { text: L("title") }), el("small", { class: "fsum", text: L("intro") })]),
+      el("div", { class: "fctl" }, [startButton])]),
+    wizardBox, status].forEach(function (n) { root.appendChild(n); });
+  [el("div", { class: "prox-learning-actions" }, [levelToggle, wakeToggle]),
+    meter, levelText, wakeText,
     el("p", { class: "prox-learning-state", text: L("last_title") }),
-    lastHeard, lastReply, lastResult].forEach(function (n) { root.appendChild(n); });
+    lastHeard, lastReply, lastResult].forEach(function (n) { diagnosticsRoot.appendChild(n); });
 
   async function post(action, owner) {
     // A read begun before this action must not undo the session state its reply establishes.
@@ -198,6 +204,8 @@
     levelToggle.textContent = metering ? L("level_stop") : L("level_show");
     wakeToggle.textContent = testing ? L("wake_stop") : L("wake_test");
     levelToggle.hidden = wakeToggle.hidden = startButton.hidden = !!wizard;
+    // The row's button styles override the hidden attribute.
+    startButton.style.display = wizard ? "none" : "";
     if (level) {
       meter.value = Math.max(-70, Math.min(0, level.rms_dbfs));
       levelText.textContent = L("level_value", { rms: db(level.rms_dbfs), peak: db(level.peak_dbfs), floor: db(level.floor_dbfs) }) +
@@ -246,7 +254,9 @@
   }
   function wakeWordName() {
     var words = [];
-    try { words = JSON.parse(setting("voice_wake_words") || "[]"); } catch (_) { words = []; }
+    // Panel Assistant's central wake words while it sets them, else the panel's own.
+    if (cfg.voiceCentral) words = cfg.voiceCentral.wake_words;
+    else try { words = JSON.parse(setting("voice_wake_words") || "[]"); } catch (_) { words = []; }
     var id = (latest && latest.wake_test && latest.wake_test.model) || words[0] || "";
     var catalog = Array.isArray(cfg.voiceWakeWordsCatalog) ? cfg.voiceWakeWordsCatalog : [];
     var entry = catalog.filter(function (w) { return w.id === id; })[0];
@@ -562,14 +572,15 @@
   function watchVoice() {
     if (!watch) {
       watch = window.PaneldTransport.subscribe("voice", function (d, state) {
-        if (!root.isConnected) { watch.close(); watch = null; return; }
+        if (!root.isConnected && !diagnosticsRoot.isConnected) { watch.close(); watch = null; return; }
         if (state === "known" && d && typeof d === "object") show(d);
       });
     }
   }
-  cfg.voiceTuningNode = function () {
+  // The Voice card asks for the tuning row while voice is on, and for the diagnostics too in the advanced view.
+  cfg.voiceTuningNodes = function (showDiagnostics) {
     watchVoice();
     paint();
-    return root;
+    return showDiagnostics ? [root, diagnosticsRoot] : [root];
   };
 })(window.ConfigurePage);

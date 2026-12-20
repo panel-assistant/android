@@ -16,12 +16,11 @@ class ApiExplorerI18nContractTest {
             .findAll(script)
             .mapTo(sortedSetOf()) { it.groupValues[1] }
 
-        assertEquals(10, records.size)
+        assertEquals(9, records.size)
         assertEquals(consumers, records)
         assertEquals(
             setOf(
                 "api.action.send",
-                "api.approval.conditional",
                 "api.error.load_spec",
                 "api.group.other",
                 "api.header.back_to_panel",

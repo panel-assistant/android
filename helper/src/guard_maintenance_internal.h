@@ -106,6 +106,12 @@
 #define HELPER_TRANSACTION_LOCK_NAME ".hapaneld-helper-transaction.lock"
 #endif
 #define HELPER_TRANSACTION_LOCK_PID "pid"
+/* An empty transaction lock (no pid record, or an empty one) whose directory is at least this old was
+ * left by a writer killed between its mkdir and its pid write: no caller lets a transaction run longer.
+ * The app's shell writers apply the same bound (BundledHelperInstaller.kt). */
+#define HELPER_TRANSACTION_LOCK_ABANDONED_SECONDS 120
+/* Every reclaim, shell or native, holds an exclusive flock on this file while it reads and replaces the lock. */
+#define HELPER_TRANSACTION_LOCK_RECLAIM HELPER_TRANSACTION_LOCK_NAME ".reclaim"
 #define GUARD_MAX_RECORD_BYTES 4096
 #define GUARD_MAX_APK_BYTES (256ULL * 1024ULL * 1024ULL)
 #define GUARD_MAX_DB_BYTES (64ULL * 1024ULL * 1024ULL)
@@ -294,6 +300,8 @@ int stale_replacement_custody_exact(int parent, int dir, const guard_replacement
     const struct stat *journal, const char *boot);
 int stale_replacement_namespace_exact(int dir);
 int stat_identity_unchanged_strict(const struct stat *before, const struct stat *after);
+int acquire_helper_transaction_lock(helper_transaction_lock *lock);
+int release_helper_transaction_lock(helper_transaction_lock *lock);
 int store_replacement_at(int dir, const guard_replacement *replacement);
 #ifdef HAPANELD_TEST
 extern int guard_test_use_real_pm_path;

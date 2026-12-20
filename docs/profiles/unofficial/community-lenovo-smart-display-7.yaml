@@ -1,0 +1,140 @@
+schema: 2
+id: community.lenovo-smart-display-7
+version: 1.0.0
+display_name: Unofficial Lenovo Smart Display 7 (Android Things OIMC)
+soc_class: MediaTek MT8167S
+soc:
+  model: MediaTek MT8167S
+metadata:
+  author: ha-paneld maintainers
+  license: Apache-2.0
+  maturity: draft
+  tested_firmware: []
+  limitations:
+    - Strictly owner-provisioned community tier. Matches only owner-provisioned userdebug or eng Android Things 8.1 (OIMC) builds on Lenovo Smart Display 7 (ivy, CD-17302F) via ro.product.model=iot_mt8167s_xl, ro.product.device=mt8167s_xl, ro.oem.product.name=CD-17302F, ro.build.display.id starting with OIMC and ro.build.type=userdebug or eng; stock retail user firmware, generic mt8167s_xl SOMs and unmeasured community AOSP builds never match.
+    - Panel Assistant ships zero bootloader-unlock, EDL or flashing tooling. Provisioning, recovery and ROM maintenance remain outside the project.
+    - Derived from static firmware analysis of OIMC.190719.013 (ivy userdebug); no unit has been maintainer-validated or fleet-qualified.
+    - Screen-off defaults to brightness-zero (backlight brightness 0 plus a full-screen black tap-to-wake overlay) because Android Things OIMC PowerManagerService refuses all sleep requests. Community full-AOSP (ivy-aosp81) supports standard Android sleep and its own VCNL4200 ALS driver, but is omitted from automatic matching here until a measured firmware identity is recorded so generic AOSP builds cannot inherit OIMC package advice or the API 27 WebView ceiling.
+    - Keep-list requirement on Android Things OIMC; never disable com.google.android.things.sparrow.oem — it provides the user-space VCNL4200 ambient light sensor (TYPE_LIGHT via ro.hardware.sensors=iot) and physical volume buttons; disabling it kills ALS and volume keys. On ivy-aosp81, VCNL4200 ALS is supplied by the community AOSP driver.
+    - Pure 32-bit armeabi-v7a userspace only (ro.product.cpu.abilist64 is empty); 64-bit arm64-v8a binaries cannot run. WebView is limited to com.android.webview (capped at Chromium 138 on Android 8.1 / API 27) or the armeabi-v7a Built-in Renderer. System CA store includes ISRG Root X1 (6187b673.0) and lacks ISRG Root X2 (8794b4e3.0).
+    - Stock 2019 tzdata on OIMC may cause 1-hour DST drift unless /system/usr/share/zoneinfo/tzdata is refreshed by the owner.
+    - Operates with platform.su_form set to none and platform.app_can_su set to false because userdebug /system/xbin/su is only evidenced for ADB and root shell, not normal app UIDs.
+    - Front camera (with physical privacy shutter) and dual digital microphone (vul-dmic) are left undeclared so Android runtime enumeration decides.
+requires:
+  # oem_product_name, build_type matching and provisioning.software.webview ABI/provider/max_major fields require 1.1.0-rc1+.
+  min_core_version: 1.1.0-rc1
+  drivers:
+    - screen.brightness-zero
+    - sensor.android
+    - update.webview
+match:
+  priority: 500
+  fallback: false
+  any:
+    - priority: 960
+      all:
+        - field: model
+          op: equals
+          values:
+            - iot_mt8167s_xl
+        - field: device
+          op: equals
+          values:
+            - mt8167s_xl
+        - field: oem_product_name
+          op: equals
+          values:
+            - cd-17302f
+        - field: build_display
+          op: starts_with
+          values:
+            - oimc
+        - field: build_type
+          op: equals
+          values:
+            - userdebug
+            - eng
+platform:
+  su_form: none
+  app_can_su: false
+  has_recents: true
+hardware:
+  led:
+    mechanism: none
+    transfer: identity
+  screen_off: brightness-zero
+  local_wake:
+    - touch
+  has_button_backlight: false
+sensors:
+  light_technology: Ambient light (VCNL4200)
+  cht8305: false
+  room_temp_offset_c: 0.0
+identity:
+  manufacturer: Lenovo
+  model: Smart Display 7
+  model_label_strategy: display-name
+input:
+  evdev_buttons: []
+cpu: {}
+display:
+  geometry:
+    - variant: Smart Display 7 (ivy)
+      width_px: 600
+      height_px: 1024
+      active_diagonal_in: 7.0
+      evidence: specification
+      evidence_note: Lenovo Smart Display 7 (CD-17302F, ivy) specification, 7.0-inch 600x1024.
+provisioning:
+  software:
+    webview:
+      # 32-bit armeabi-v7a Android 8.1 (API 27); config_webview_packages.xml whitelists com.android.webview only, capped at Chromium 138.
+      abis:
+        - armeabi-v7a
+      providers:
+        - com.android.webview
+      max_major: 138
+  display: {}
+  # Explicit keep-list on OIMC (never disable): com.google.android.things.sparrow.oem (VCNL4200 ALS + volume keys).
+  packages:
+    - package: com.google.android.apps.quartz
+      desired_state: disabled
+      importance: recommended
+      tags:
+        - vendor
+        - assistant
+        - degoogle
+      note: Stock Android Things smart-display UI shell on OIMC. Safe to disable on owner-provisioned builds; keep com.google.android.things.sparrow.oem enabled for VCNL4200 ALS and volume keys.
+    - package: com.google.assistant.core
+      desired_state: disabled
+      importance: recommended
+      tags:
+        - vendor
+        - assistant
+        - degoogle
+      note: Stock Google Assistant core service on OIMC. Safe to disable on local Home Assistant panels.
+    - package: com.google.android.apps.mediashell
+      desired_state: disabled
+      importance: optional
+      tags:
+        - vendor
+        - cast
+        - degoogle
+      note: Stock Cast receiver shell. Optional to disable if Cast playback is unused.
+    - package: com.google.android.things.checkin
+      desired_state: disabled
+      importance: recommended
+      tags:
+        - vendor
+        - telemetry
+        - degoogle
+      note: Android Things cloud checkin service. Safe to disable on local Home Assistant panels.
+    - package: com.google.android.things.customcheckin
+      desired_state: disabled
+      importance: recommended
+      tags:
+        - vendor
+        - telemetry
+        - degoogle
+      note: OEM Android Things custom checkin service. Safe to disable on local Home Assistant panels.
+  recipes: []

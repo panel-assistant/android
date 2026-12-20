@@ -2,26 +2,28 @@ package io.panelassistant.android.http
 
 import android.content.Context
 import android.util.Log
+import io.panelassistant.android.BuildConfig
 import io.panelassistant.android.Config
-import io.panelassistant.android.haAuthSnapshot
-import io.panelassistant.android.haOriginChanges
-import io.panelassistant.android.withStoredHaUrlSpelling
+import io.panelassistant.android.DashboardEntityBackupState
+import io.panelassistant.android.HA_SIGN_IN_KEYS
+import io.panelassistant.android.HaAuthOwner
+import io.panelassistant.android.HaConnectionRoutes
+import io.panelassistant.android.LOCAL_ENTITY_FILTER_WRITE_KEYS
 import io.panelassistant.android.OwnerChoicesPlan
 import io.panelassistant.android.applyOwnerChoices
+import io.panelassistant.android.backup.CompanionRestore
 import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.SettingsRegistry
-import io.panelassistant.android.DashboardEntityBackupState
-import io.panelassistant.android.backup.CompanionRestore
+import io.panelassistant.android.dashboard.EntityCatalogStore
 import io.panelassistant.android.device.profile.ProfileAdmin
 import io.panelassistant.android.device.profile.ProfileBackupRestoreOutcome
 import io.panelassistant.android.device.profile.ProfileBackupRestorePlan
 import io.panelassistant.android.device.profile.ProfileBackupRestoreResult
-import io.panelassistant.android.dashboard.EntityCatalogStore
 import io.panelassistant.android.persistence.AppState
 import io.panelassistant.android.persistence.CatalogProximityCalibrationCustody
+import io.panelassistant.android.persistence.ConfigVault
 import io.panelassistant.android.persistence.ProximityCalibrationCustody
 import io.panelassistant.android.persistence.ProximityCalibrationRestore
-import io.panelassistant.android.persistence.ConfigVault
 import io.panelassistant.android.util.InstallPresentation
 import io.panelassistant.android.util.InstallProgress
 
@@ -31,9 +33,10 @@ internal fun interface RestoreConfigCommit {
         entityState: DashboardEntityBackupState?,
         expectedRevision: String,
         existingOperationTicket: InstallProgress.Ticket,
-        onDurableRevision: (String, ApplyAcceptedResult.Applied) -> Unit,
+        onDurableRevision: (String, ApplyAcceptedResult.Applied, HaAuthOwner) -> Unit,
         afterCommitBeforeRenderer: (RendererConfigEffects, String) -> Unit,
         afterApply: () -> Unit,
+        expectedHaAuthOwner: HaAuthOwner,
     ): ApplyAcceptedResult.Applied
 }
 
@@ -44,7 +47,7 @@ internal class RestoreExecutor(
     private val capabilities: () -> Capabilities,
     private val revisionValues: (Map<String, String>, DashboardEntityBackupState) -> Map<String, String>,
     private val commitConfig: RestoreConfigCommit,
-    private val rollbackConfig: suspend (Map<String, String>, DashboardEntityBackupState, String, InstallProgress.Ticket) -> Boolean,
+    private val rollbackConfig: suspend (Map<String, String>, DashboardEntityBackupState, String, InstallProgress.Ticket, HaAuthOwner) -> Boolean,
     private val restoreCompanion: (CompanionRestore.Plan) -> CompanionApplyResult,
     private val reconcileAfterCompanionRestore: (RendererConfigEffects?) -> Unit,
     private val profileAdmin: ProfileAdmin?,
@@ -57,21 +60,8 @@ internal class RestoreExecutor(
         io.panelassistant.android.persistence.CatalogDashboardIssueCustody(appContext),
     private val applyState: (List<ConfigVault.StateRow>) -> Int = { AppState.applyRestoredRows(appContext, it) },
     private val journal: RestoreJournal = RestoreJournal { appContext.filesDir },
+    private val nowEpochSec: () -> Long = { System.currentTimeMillis() / 1000 },
 ) {
-    /** An expired archived sign-in must not replace the panel's own when the same server is spelled differently. */
-    private fun RestoreConfigPlan.keepCurrentSignIn(): RestoreConfigPlan {
-        val expiry = values["ha_token_expiry"]?.toLongOrNull() ?: return this
-        if (expiry <= 0L || expiry > System.currentTimeMillis() / 1_000L) return this
-        val current = config.haAuthSnapshot()
-        if (current.accessToken.isEmpty() && current.refreshToken.isEmpty()) return this
-        val restored = values.withStoredHaUrlSpelling(current.url)
-        if (haOriginChanges(current.url, restored["ha_url"])) return this
-        return copy(
-            values = restored - setOf("ha_token", "ha_refresh_token", "ha_token_expiry", "ha_client_id"),
-            warnings = warnings + "the backup's sign-in had expired; the panel's own sign-in was kept",
-        )
-    }
-
     suspend fun execute(
         configPlan: RestoreConfigPlan,
         entityState: DashboardEntityBackupState?,
@@ -87,21 +77,34 @@ internal class RestoreExecutor(
         ownerChoices: OwnerChoicesPlan = OwnerChoicesPlan(emptyMap()),
         restorableIssues: List<io.panelassistant.android.persistence.DashboardIgnoredIssue> = emptyList(),
         stateSkipped: Int = 0,
+        finalizeConfig: (RestoreConfigPlan) -> RestoreConfigPlan = { it },
     ) {
-        val before = currentValues()
-        // Recheck live capabilities and the owner's current choice at execution.
-        val executionCapabilities = capabilities()
-        val keepAdbOff = before["adb_keep_off"] == "true"
-        val admittedPlan = configPlan.withAvailableLiveSettings(executionCapabilities, keepAdbOff)
-            .keepCurrentSignIn()
-        // Initially unavailable live values were never touched. Do not turn a genuine rollback
-        // into another refusal by trying them; previously supported keys remain in rollback even
-        // if their privilege disappears after this snapshot.
-        val rollbackValues = before - unavailableRestoreSettings(before, executionCapabilities).toSet()
+        val (before, initialRoute) = config.synchronizedTransaction {
+            currentValues() to HaConnectionRoutes.current(config)
+        }
         val beforeEntityState = config.dashboardEntityBackupState()
         val beforeRevisionHash = io.panelassistant.android.config.ConfigHash.of(
             revisionValues(before, beforeEntityState),
         )
+        // Recheck live capabilities and the owner's current choice at execution.
+        val executionCapabilities = capabilities()
+        val admittedPlan = config.synchronizedTransaction {
+            configPlan.withAvailableLiveSettings(executionCapabilities, before["adb_keep_off"] == "true")
+                .admitSignIn(config, nowEpochSec())
+                .let(finalizeConfig)
+        }
+        // The archive records a server and dashboard, but cannot bind its entity selection
+        // to the sign-in retained or restored here. Keep the live selection under live custody.
+        val keepLiveEntityState = BuildConfig.ENTITY_FILTER_CENTRAL_ONLY && entityState != null
+        val acceptedValues = if (keepLiveEntityState) admittedPlan.values - LOCAL_ENTITY_FILTER_WRITE_KEYS
+            else admittedPlan.values
+        // Roll back sign-in only if this restore wrote it. In particular, a settings-only
+        // restore must leave a managed sign-in and its live token cache alone.
+        val authKeys = HA_SIGN_IN_KEYS + "ha_url"
+        val untouchedAuth = if (acceptedValues.keys.none(authKeys::contains)) authKeys else emptySet()
+        // Restore never owns these choices, including when rolling back its other writes.
+        val rollbackValues = before - unavailableRestoreSettings(before, executionCapabilities).toSet() - untouchedAuth - SettingsRegistry.ownerOnlyKeys
+        var appliedAuthOwner: HaAuthOwner? = null
         var configCommitted = false
         var configReceipt = ApplyAcceptedResult.Applied(emptyList(), emptyList())
         fun configDetail() = buildList {
@@ -138,6 +141,15 @@ internal class RestoreExecutor(
         var appliedRevisionHash: String? = null
         // Before the first durable write below: if the process ends part way, the next start reports it.
         val alreadyInterrupted = journal.begin()
+        if (alreadyInterrupted == null) {
+            InstallProgress.finish(
+                progress,
+                "Restore failed: could not save the recovery marker",
+                InstallProgress.OperationResult(InstallProgress.Outcome.FAILED),
+                InstallPresentation("restore-failed"),
+            )
+            return
+        }
         // Before the configuration, so a restored `voice_wake_words` selecting an imported id finds
         // its model when the listener rearms. Additive and never fatal: a model the engine refuses is
         // reported in the result, and a later configuration rollback leaves these imports in place,
@@ -164,11 +176,12 @@ internal class RestoreExecutor(
         if (calibrationRestore.inserted > 0 && runCatching { onDurableStateRestored() }.isFailure) stateRefreshFailed = true
         val execution = runCatching {
             configReceipt = commitConfig.apply(
-                admittedPlan.values,
-                entityState,
+                acceptedValues,
+                entityState.takeUnless { keepLiveEntityState },
                 beforeRevisionHash,
                 existingOperationTicket = progress,
-                onDurableRevision = { appliedHash, receipt ->
+                onDurableRevision = { appliedHash, receipt, authOwner ->
+                    appliedAuthOwner = authOwner
                     configCommitted = true
                     appliedRevisionHash = appliedHash
                     configReceipt = receipt
@@ -213,6 +226,7 @@ internal class RestoreExecutor(
                         )?.let { throw ProfileApplyFailed(it) }
                     }
                 },
+                expectedHaAuthOwner = initialRoute.owner,
             )
             RestoreOperationResult(
                 // An archive that marked itself incomplete restored everything it held, and still
@@ -233,12 +247,12 @@ internal class RestoreExecutor(
                     status = if (configReceipt.pendingKeys.isNotEmpty() || admittedPlan.skipped.isNotEmpty() || policySkipIsPartial ||
                         stateComponent()?.status == InstallProgress.Outcome.PARTIAL) InstallProgress.Outcome.PARTIAL
                         else restoreOverallStatus(wakeWordOutcome),
-                    config = if (admittedPlan.skipped.isEmpty() && configReceipt.pendingKeys.isEmpty()) succeededComponent(configReceipt.appliedKeys.size)
-                        else InstallProgress.ComponentResult(
-                            InstallProgress.Outcome.PARTIAL,
-                            configReceipt.appliedKeys.size,
-                            detail = configDetail(),
-                        ),
+                    config = InstallProgress.ComponentResult(
+                        if (admittedPlan.skipped.isEmpty() && configReceipt.pendingKeys.isEmpty()) InstallProgress.Outcome.SUCCEEDED
+                        else InstallProgress.Outcome.PARTIAL,
+                        configReceipt.appliedKeys.size,
+                        detail = configDetail(),
+                    ),
                     profiles = profileComponent(profileResult),
                     companion = companionResult?.component
                         ?: skippedComponent("not present"),
@@ -264,8 +278,9 @@ internal class RestoreExecutor(
             val profileRestartRejection = (error as? ProfileApplyFailed)?.restartRejection
             val rollback = if (configCommitted) {
                 val expected = appliedRevisionHash
-                val restored = expected != null && runCatching {
-                    rollbackConfig(rollbackValues, beforeEntityState, expected, progress)
+                val authOwner = appliedAuthOwner
+                val restored = expected != null && authOwner != null && runCatching {
+                    rollbackConfig(rollbackValues, beforeEntityState, expected, progress, authOwner)
                 }
                     .getOrDefault(false)
                 if (restored) InstallProgress.ComponentResult(InstallProgress.Outcome.ROLLED_BACK)
@@ -303,19 +318,31 @@ internal class RestoreExecutor(
                 presentation = InstallPresentation(if (partial) "restore-partial" else "restore-failed"),
             )
         }
-        Log.i(TAG, "restore: ${operation.message}")
+        // A partial restore can activate managed REST policy before a later step fails. Keep
+        // recovery reachable, including after rollback, while this ticket still excludes owner writes.
+        val restApiRecovered = operation.structured.status == InstallProgress.Outcome.SUCCEEDED ||
+            runCatching { config.commitRaw(requireNotNull(SettingsRegistry.spec("rest_api")), "true") }
+                .onFailure { Log.w(TAG, "restore REST recovery failed", it) }.getOrDefault(false)
+        val finalOperation = if (restApiRecovered) operation else operation.copy(
+            message = "REST API recovery could not be saved; " + operation.message,
+            structured = operation.structured.copy(config = operation.structured.config?.let {
+                it.copy(detail = listOf("REST API recovery could not be saved", it.detail)
+                    .filter(String::isNotEmpty).joinToString("; "))
+            }),
+        )
+        Log.i(TAG, "restore: ${finalOperation.message}")
         // Policy skips can leave a partial result even after all admitted work completed.
         val completed = execution.isSuccess && configReceipt.pendingKeys.isEmpty() &&
             operation.structured.wakeWords?.status != InstallProgress.Outcome.PARTIAL &&
             operation.structured.state?.status != InstallProgress.Outcome.PARTIAL
         // Update custody while this restore still holds the lane. Failed or pending work on a
         // retry keeps the interruption reported alongside the retry's terminal result.
-        val removed = (completed || !alreadyInterrupted) && journal.end()
+        val removed = restApiRecovered && (completed || !alreadyInterrupted) && journal.end()
         InstallProgress.finish(
             progress,
-            operation.message,
-            operation.structured,
-            operation.presentation,
+            finalOperation.message,
+            finalOperation.structured,
+            finalOperation.presentation,
             clearsInterruptedRestore = removed && completed,
         )
     }
@@ -330,11 +357,6 @@ internal class RestoreExecutor(
     private class ProfileApplyFailed(
         val restartRejection: ProfileRestartRejection? = null,
     ) : IllegalStateException(restartRejection?.message ?: "Profile catalog restore failed")
-
-    private fun succeededComponent(items: Int) = InstallProgress.ComponentResult(
-        InstallProgress.Outcome.SUCCEEDED,
-        items,
-    )
 
     private fun skippedComponent(detail: String) = InstallProgress.ComponentResult(
         InstallProgress.Outcome.SKIPPED,

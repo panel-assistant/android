@@ -30,6 +30,17 @@ internal object LedCommandPolicy {
         )
     }
 
+    /** The frame [desired] rests on: its effect's first frame, its solid colour at its level, or off. */
+    fun restingFrame(desired: Desired): LedEffects.Frame = when {
+        !desired.on -> LedEffects.Frame.Off
+        desired.effect != null -> LedEffects.frame(desired.effect, 0, desired.red, desired.green, desired.blue, desired.brightness)
+        else -> LedEffects.Frame.Rgb(
+            desired.red * desired.brightness / 255,
+            desired.green * desired.brightness / 255,
+            desired.blue * desired.brightness / 255,
+        )
+    }
+
     /** A level or colour the command leaves out keeps the previous one; a missing effect clears it. */
     fun command(light: CommandValue.Light, previous: Desired): Desired {
         if (!light.on) return Desired(on = false)

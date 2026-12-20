@@ -1,6 +1,6 @@
 schema: 2
 id: meta-portal
-version: 1.0.1
+version: 1.0.2
 display_name: Meta Portal
 soc_class: "Model-dependent"
 metadata:
@@ -18,19 +18,22 @@ metadata:
     - On Android 10 models (omni, terry, cipher), Meta's volume slider targets stream 7 (0–7 steps) and aliases to media volume (STREAM_MUSIC, 0–15 steps) via portal_sd with 7-step quantization. On 1st gen Android 9 models (aloha), Meta's slider does not change media volume.
     - Portal Go (terry) is battery-powered and uses separate charging and discharging standby sleep timeouts.
 requires:
-  min_core_version: 0.9.5-rc1
+  # provisioning.software.webview ABI/provider fields require the 1.1.0-rc1+ parser (v1.0.8/v1.0.9 reject them).
+  min_core_version: 1.1.0-rc1
   drivers:
     - screen.screen-timeout
+    - update.webview
     - sensor.android
 match:
   # Portals with a screen, matched on Meta's device codename, never the model string: the
   # model reads Portal, Portal+, Portal Go or Portal Mini and the 1st gen also reports Portal.
-  # omni: Android 10 (2nd gen), shared by the 10" (2nd gen) and reportedly the Mini.
-  # terry: Android 10 Portal Go (battery-powered).
-  # cipher: Android 10 Portal+ (2nd gen).
-  # aloha: Android 9 (1st gen) Portal and Portal+.
+  # omni: the Android 10 (2nd gen) image, shared by the 10" (2nd gen) and reportedly the Mini.
+  # terry (Portal Go, battery-powered) has its own profile.
+  # cipher: the Android 10 Portal+ (2nd gen).
+  # aloha: the Android 9 (1st gen) image shared by Portal+ 15.6" (ro.hardware=aloha, 1920x1080) and
+  #   Portal 10.1" (ro.hardware=ohana, 1280x800), which have dedicated profiles outranking this fallback.
   # ripley (Portal TV) has no screen and is deliberately left out.
-  # The exact 10" (2nd gen) branch outranks this one.
+  # Exact Portal profiles (10" 2nd gen, Portal+ 15.6" 1st gen, Portal 10.1" 1st gen) outrank this one.
   priority: 500
   fallback: false
   any:
@@ -40,9 +43,9 @@ match:
           op: equals
           values:
             - omni
-            - terry
             - cipher
             - aloha
+            - ohana
 platform:
   su_form: none
   app_can_su: false
@@ -60,6 +63,7 @@ hardware:
   screen_off: screen-timeout
   has_button_backlight: false
 sensors:
+  proximity: false
   light_technology: Ambient light
   cht8305: false
   room_temp_offset_c: 0.0
@@ -72,7 +76,45 @@ input:
 cpu: {}
 display: {}
 provisioning:
-  software: {}
+  software:
+    webview:
+      # 64-bit arm64-v8a + 32-bit armeabi-v7a userspace; config_webview_packages.xml locks to signature-pinned com.facebook.portal.webview only.
+      abis:
+        - arm64-v8a
+        - armeabi-v7a
+      providers:
+        - com.facebook.portal.webview
   display: {}
-  packages: []
+  # Keep-list: leave com.android.camera2, com.facebook.alohasdk.virtualcameramanager,
+  # com.facebook.alohaapps.settings, com.facebook.aloha.deviceidentity, and
+  # com.facebook.alohaservices.alohausers enabled so Panel Assistant camera/mic and Meta's
+  # account, Settings, and ADB toggle remain usable.
+  packages:
+  - package: com.facebook.portal.aiservice
+    desired_state: disabled
+    importance: recommended
+    tags:
+      - vendor
+      - ai
+      - camera
+      - cpu
+    note: >-
+      Meta WorldModel background camera/AI pipeline (CameraService on Camera ID 1) consuming roughly
+      two CPU cores continuously on Portal OS 1.47.4 (omni, terry, cipher). Keep
+      com.android.camera2, com.facebook.alohasdk.virtualcameramanager,
+      com.facebook.alohaapps.settings, com.facebook.aloha.deviceidentity, and
+      com.facebook.alohaservices.alohausers enabled so camera, mic, account, and ADB settings stay
+      intact.
+  - package: com.facebook.alohaservices.presence
+    desired_state: disabled
+    importance: optional
+    tags:
+      - vendor
+      - presence
+      - boot
+    note: >-
+      Optional boot launcher for Meta's WorldModel CameraService presence pipeline on Portal OS
+      1.47.4. Keep com.facebook.alohaapps.settings, com.facebook.aloha.deviceidentity, and
+      com.facebook.alohaservices.alohausers enabled so Meta account and ADB settings remain
+      accessible.
   recipes: []

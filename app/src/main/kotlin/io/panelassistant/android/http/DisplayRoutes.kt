@@ -6,7 +6,6 @@ import io.panelassistant.android.control.DensityController
 import io.panelassistant.android.control.DisplaySizingObservation
 import io.panelassistant.android.device.DeviceProfile
 import io.panelassistant.android.i18n.Strings
-import io.panelassistant.android.security.SensitiveOperation
 import io.panelassistant.android.util.Cached
 import io.panelassistant.android.util.Json
 import io.ktor.http.ContentType
@@ -30,7 +29,6 @@ internal fun Route.displayRoutes(
     privilegedSizing: () -> Boolean,
     requestStrings: (OpCall) -> Strings,
     snapInvalidate: () -> Unit,
-    authorizeSensitive: suspend (OpCall, SensitiveOperation, String, String) -> Boolean,
     escapeHtml: (String) -> String,
     localizedHref: (String, Strings) -> String,
 ) = ops {
@@ -61,13 +59,6 @@ internal fun Route.displayRoutes(
         val action = p["action"]                          // "reset" | "rec" (buttons)
         val d = p["density"]?.trim()?.toIntOrNull()       // custom density (Apply)
         val f = p["font"]?.trim()?.toFloatOrNull()        // custom font scale (Apply)
-        if (!authorizeSensitive(
-                call,
-                SensitiveOperation.DISPLAY_CONFIGURATION,
-                exactHttpApprovalPayload(call, p.canonicalDigest()),
-                strings.get("install.display.approval"),
-            )
-        ) return@post
         val ok = when (action) {
             "reset" -> DensityController.allApplied(density.reset(), density.resetFontScale())
             "rec" -> DensityController.allApplied(

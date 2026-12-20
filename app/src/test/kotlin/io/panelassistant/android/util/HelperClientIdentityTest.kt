@@ -150,11 +150,13 @@ class HelperClientIdentityTest {
                 version = HelperBootstrapReply.Line(if (legacy) "ERR" else "HELPER version=1.1.0 proto=1.1"),
                 streamReply = DaemonStreamResult.Unsupported,
             )
-            generation.afterStream = {
-                if (legacy) generation.afterPing = { admitted = false }
-                else generation.afterVersion = { admitted = false }
-            }
             val transport = FakeHelperTransport(generation)
+            generation.afterStream = {
+                if (transport.fileCommands.size == 2) {
+                    if (legacy) generation.afterPing = { admitted = false }
+                    else generation.afterVersion = { admitted = false }
+                }
+            }
             val source = temporary.newFile("fallback-$index.apk").apply { writeBytes(byteArrayOf(1, 2)) }
             val directory = temporary.newFolder("fallback-staging-$index")
             val unrelated = File(directory, "owner.apk").apply { writeBytes(byteArrayOf(9, 8)) }
@@ -163,12 +165,12 @@ class HelperClientIdentityTest {
             assertEquals(refusal, HelperInstallTransaction(IdentityAdmittingHelperClient(transport)).install(source, directory) {
                 if (admitted) null else refusal
             })
-            assertEquals(1, transport.fileCommands.size)
+            assertEquals(listOf("INSTALLSTREAM2 2", "INSTALLSTREAM 2"), transport.fileCommands.map { it.command })
             assertTrue(transport.longCommands.isEmpty())
             assertFalse(source.exists())
             assertEquals(listOf(unrelated), directory.listFiles().orEmpty().toList())
             assertContentEquals(byteArrayOf(9, 8), unrelated.readBytes())
-            assertEquals(2, transport.closedSessions.size)
+            assertEquals(3, transport.closedSessions.size)
         }
     }
 

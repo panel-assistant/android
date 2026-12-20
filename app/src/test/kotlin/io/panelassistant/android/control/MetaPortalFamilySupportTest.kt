@@ -51,7 +51,7 @@ internal class MetaPortalFamilySupportTest : PanelRuntimeRig() {
         val ripley = resolveProfile("PortalTV", "ripley")
 
         assertEquals("meta-portal-10-gen2", omni.id)
-        assertEquals("meta-portal", terry.id)
+        assertEquals("meta-portal-go", terry.id)
         assertEquals("meta-portal", cipher.id)
         assertEquals("meta-portal", aloha.id)
         assertEquals("generic", ripley.id)
@@ -65,6 +65,22 @@ internal class MetaPortalFamilySupportTest : PanelRuntimeRig() {
         assertFalse(MetaPortalSupport.isBatteryPortalDevice("omni"))
         assertFalse(MetaPortalSupport.isBatteryPortalDevice("cipher"))
         assertFalse(MetaPortalSupport.isBatteryPortalDevice("aloha"))
+    }
+
+    @Test fun `every bundled Meta Portal profile counts as a Portal and declares ambient light`() {
+        val portalProfiles = io.panelassistant.android.device.profile.BundledProfileFixtures.bundled
+            .map { it.document.id }
+            .filter { it.startsWith("meta-portal") }
+            .toSet()
+        assertEquals(MetaPortalSupport.PORTAL_PROFILES, portalProfiles)
+        for (id in portalProfiles) {
+            val profile = io.panelassistant.android.device.profile.BundledProfileFixtures.profile(id)
+            assertTrue("$id must be recognized as Meta Portal", MetaPortalSupport.isMetaPortalProfile(id))
+            assertEquals("$id declares ambient light", true, profile.lightTech != null)
+        }
+        for (id in listOf("generic", "nspanel-pro")) {
+            assertFalse("$id must not be treated as a Meta Portal", MetaPortalSupport.isMetaPortalProfile(id))
+        }
     }
 
     @Test fun `stock Android Settings and Developer Options intents target com_android_settings on Portal`() {

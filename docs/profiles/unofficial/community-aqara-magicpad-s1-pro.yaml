@@ -1,0 +1,114 @@
+schema: 2
+id: community.aqara-magicpad-s1-pro
+version: 0.1.0
+display_name: Unofficial Aqara MagicPad S1 Pro
+soc_class: MediaTek MT8788
+soc:
+  model: MediaTek MT8788 (mt6771)
+metadata:
+  author: ha-paneld maintainers
+  license: Apache-2.0
+  maturity: draft
+  tested_firmware: []
+  limitations:
+    - >-
+      Cordoned-off owner-provisioned profile: stock Aqara MagicPad S1 Pro (lumi.controller.acn002,
+      JYZHMB02LM, Skyworth Swaiot ODM AIP10A / PF130I, Android 9 / API 28) lacks AOSP Settings.apk
+      and exposes no user-facing ADB toggle in LumiSettings; initial provisioning requires
+      owner-side MediaTek BROM, fastboot or mtkclient unlock outside Panel Assistant's
+      zero-jailbreak core scope. Panel Assistant does not offer bootloader unlocking, flashing,
+      recovery or ROM maintenance.
+    - >-
+      Derived from static firmware analysis of aqara-magicpad-s1-pro-4.1.2_0018.0000
+      (alps/full_tb8788p1_64_bsp/tb8788p1_64_bsp:9/PPR1.180610.011, PF130I.O1.V10.32.RC-V01.8788);
+      no unit has been maintainer-validated or fleet-qualified.
+    - >-
+      Supports both arm64-v8a and armeabi-v7a userspace on Android 9 (API 28) with AOSP
+      com.android.webview. System CA store includes ISRG Root X1 (6187b673.0) and omits ISRG Root
+      X2 (8794b4e3.0).
+    - >-
+      No built-in Zigbee radio (zb_ver=0000), no Apple HomeKit MFi coprocessor, and no onboard or
+      wall-base mains relays exist on MagicPad S1 Pro; the /dev/ttyS0 serial link serves the
+      Skyworth magnetic dock protocol (com.skyworth.dockmanager).
+    - >-
+      Dual-sourced STK3x1x / EPL2219 TYPE_PROXIMITY reports inverted polarity (> 0 = near, <= 0 =
+      clear), captured in sensors.proximity_calibration.
+    - >-
+      Keep com.skyworth.dockmanager, com.lumi.systemmanager and com.lumi.settings (AOSP
+      Settings.apk is absent) enabled when disabling Aqara launcher and UI packages.
+requires:
+  # provisioning.software.webview ABI/provider fields require 1.1.0-rc1+.
+  min_core_version: 1.1.0-rc1
+  drivers:
+    - screen.brightness-zero
+    - sensor.android
+    - update.webview
+match:
+  priority: 500
+  fallback: false
+  any:
+    - priority: 980
+      all:
+        - field: model
+          op: equals
+          values:
+            - aip10a
+        - field: device
+          op: equals
+          values:
+            - tb8788p1_64_bsp
+    - priority: 970
+      all:
+        - field: model
+          op: equals
+          values:
+            - aip10a
+        - field: build_display
+          op: starts_with
+          values:
+            - pf130i.
+platform:
+  su_form: none
+  app_can_su: false
+  has_recents: false
+  launcher:
+    vendor_home_packages:
+      - com.aqara.inhome.launcher
+hardware:
+  led:
+    mechanism: none
+    transfer: identity
+  screen_off: brightness-zero
+  has_button_backlight: false
+sensors:
+  proximity_technology: Infrared
+  proximity_calibration:
+    format_version: 2
+    revision: 1
+    mode: ranged
+    clear_raw: 0.0
+    near_raw: 1.0
+    verification: Aqara MagicPad S1 Pro (lumi.controller.acn002 / AIP10A) STK3x1x/EPL2219 inverted Android HAL proximity (> 0 = near, <= 0 = clear; ranged mode admits any positive reading).
+  light_technology: Ambient light
+  cht8305: false
+  room_temp_offset_c: 0.0
+identity:
+  manufacturer: Aqara
+  model: MagicPad S1 Pro
+  model_label_strategy: display-name
+input:
+  evdev_buttons: []
+cpu: {}
+display: {}
+provisioning:
+  software:
+    webview:
+      # 64-bit arm64-v8a + 32-bit armeabi-v7a Android 9 (API 28); AOSP com.android.webview.
+      abis:
+        - arm64-v8a
+        - armeabi-v7a
+      providers:
+        - com.android.webview
+  display: {}
+  packages: []
+  recipes: []

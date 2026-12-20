@@ -30,10 +30,15 @@ class BackupStagingCleanupTest {
         }
         val old = processStart - 2L * DISPOSABLE_ORPHAN_MINIMUM_AGE_MS
         val abandoned = listOf(
+            payload("entity-served-backup-1.payload", old),
+            payload("entity-served-restore-2.payload", old),
             payload("wake-word-backup-1.payload", old),
             payload("wake-word-restore-2.payload", old),
         )
         val retained = listOf(
+            payload("entity-served-backup-3.payload", processStart - 1_000L),
+            payload("entity-served-restore-4.payload", processStart + 1_000L),
+            payload("entity-served-backup-unknown.payload", old),
             payload("wake-word-backup-3.payload", processStart - 1_000L),
             payload("wake-word-restore-4.payload", processStart + 1_000L),
             payload("wake-word-restore-unknown.payload", old),

@@ -1,5 +1,4 @@
-// The shared app identity table and its exact lookups. Presence checks use both data addresses;
-// peer-credential authentication remains in main.c.
+// The shared app identity table, presence checks, and peer-uid caller resolution.
 #include "identity.h"
 #include <errno.h>
 #include <sys/stat.h>
@@ -31,4 +30,14 @@ int helper_known_package(const char *package) {
     for (size_t i = 0; i < HELPER_APP_PACKAGE_COUNT; i++)
         if (strcmp(package, HELPER_APP_PACKAGES[i].package) == 0) return 1;
     return 0;
+}
+
+enum helper_caller helper_resolve_caller(uid_t uid) {
+    if (uid == 0) return HELPER_CALLER_ROOT;
+    for (size_t i = 0; i < HELPER_APP_PACKAGE_COUNT; i++) {
+        struct stat st;
+        if (stat(HELPER_APP_PACKAGES[i].data_dir, &st) != 0) continue;  // absent pre-install/after uninstall
+        if (uid == st.st_uid) return HELPER_APP_PACKAGES[i].caller;
+    }
+    return HELPER_CALLER_NONE;
 }

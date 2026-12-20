@@ -290,6 +290,22 @@ int sysexec_run_constant(const char *cmd) {
     return 0;
 }
 
+int sysexec_run_constant_deadline(const char *cmd, unsigned deadline_ms, unsigned *elapsed_ms) {
+    pthread_mutex_lock(&run_block_lock);
+    if (deadline_call_count < MAX_DEADLINE_HISTORY)
+        deadline_history[deadline_call_count] = deadline_ms;
+    deadline_call_count++;
+    unsigned elapsed = deadline_elapsed_ms > deadline_ms ? deadline_ms : deadline_elapsed_ms;
+    int timed_out = run_timeout_needle[0] && strstr(cmd, run_timeout_needle) && run_timeout_skip-- <= 0;
+    pthread_mutex_unlock(&run_block_lock);
+    if (elapsed_ms) *elapsed_ms = elapsed;
+    if (timed_out) {
+        (void)sysexec_run_constant(cmd);
+        return -2;
+    }
+    return sysexec_run_constant(cmd);
+}
+
 int sysexec_run_argv(const char *path, const char *const argv[], int quiet) {
     char display[600] = {0};
     pthread_mutex_lock(&run_block_lock);
@@ -458,6 +474,17 @@ int sysexec_capture_argv_io(const char *path, const char *const argv[], char *ou
                                        stdin_fd, merge_stderr, NULL);
 }
 
+int sysexec_capture_argv_result(const char *path, const char *const argv[], char *output,
+                               size_t capacity, size_t *used, unsigned timeout_ms) {
+    int status = sysexec_run_argv_timeout(path, argv, 0, timeout_ms, NULL);
+    const popen_rule *rule = status >= 0 ? find_argv_rule(argv) : NULL;
+    *used = rule ? strlen(rule->output) : 0;
+    if (*used >= capacity) *used = 0;
+    if (*used) memcpy(output, rule->output, *used);
+    output[*used] = '\0';
+    return rule ? rule->close_status : status;
+}
+
 int sysexec_stream_argv(const char *path, const char *const argv[], int output_fd) {
     int run_status = sysexec_run_argv(path, argv, 0);
     const popen_rule *rule = find_argv_rule(argv);
@@ -525,7 +552,7 @@ int sysexec_run_argv_deadline(const char *path, const char *const argv[], int qu
     unsigned elapsed = deadline_elapsed_ms > deadline_ms ? deadline_ms : deadline_elapsed_ms;
     pthread_mutex_unlock(&run_block_lock);
     if (elapsed_ms) *elapsed_ms = elapsed;
-    return sysexec_run_argv(path, argv, quiet);
+    return sysexec_run_argv_timeout(path, argv, quiet, deadline_ms, NULL);
 }
 
 int sysexec_stub_count_deadline_calls(void) {

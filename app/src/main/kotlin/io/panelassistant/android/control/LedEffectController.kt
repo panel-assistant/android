@@ -54,7 +54,7 @@ class LedEffectController(
     enum class Status { IDLE, RUNNING, FAILED, CLOSED }
 
     /** An exclusive claim on the LED for an indication. Close it to give ordinary writers the LED back. */
-    inner class Hold internal constructor() : AutoCloseable {
+    inner class Hold internal constructor(internal val terminal: (() -> LedEffects.Frame?)?) : AutoCloseable {
         /** Solid colour through the hold; refused once the hold is closed or the controller is closed. */
         fun setSolid(r: Int, g: Int, b: Int): Boolean = synchronized(this@LedEffectController) {
             if (holder !== this || status() == Status.CLOSED) return false
@@ -70,16 +70,28 @@ class LedEffectController(
 
         val active: Boolean get() = holder === this
 
+        /**
+         * Give the LED back. A hold with a [terminal] frame writes it before letting go, under the controller's
+         * lock, so the persisted state is on the LED even when the controller closes before the holder's own
+         * re-derivation can run.
+         */
         override fun close() = synchronized(this@LedEffectController) {
-            if (holder === this) holder = null
+            if (holder !== this) return@synchronized
+            if (status() != Status.CLOSED) terminal?.let { frame -> runCatching(frame).getOrNull()?.let { write(it) } }
+            holder = null
         }
     }
 
-    /** Take the LED for an indication; null when closed or already held. Never restores on release. */
+    /**
+     * Take the LED for an indication; null when closed or already held. A plain hold never restores on release.
+     * With [terminal] (the persisted state the holder would restore), that frame is written when the hold is
+     * released and, if the controller closes while it is still taken, as the last write before the LED closes,
+     * so a held frame can outlive neither.
+     */
     @Synchronized
-    fun hold(): Hold? {
+    fun hold(terminal: (() -> LedEffects.Frame?)? = null): Hold? {
         if (status() == Status.CLOSED || holder != null) return null
-        return Hold().also { holder = it }
+        return Hold(terminal).also { holder = it }
     }
 
     /** True while a [Hold] owns the LED and ordinary writes are being refused. */
@@ -149,9 +161,11 @@ class LedEffectController(
     /** Terminally refuse new output and wait for the last owned frame. Idempotent. */
     @Synchronized
     fun close() {
+        val revoked = holder
         holder = null
         if (status() == Status.CLOSED) return
         cancelAndJoinCurrent(Status.CLOSED)
+        revoked?.terminal?.let { terminal -> runCatching(terminal).getOrNull()?.let { write(it) } }
         led.close()
     }
 

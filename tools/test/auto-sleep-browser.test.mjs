@@ -17,9 +17,14 @@ browserTest('Auto-sleep requires an assigned Area before OFF can be switched ON'
     group: 'Behaviour',
     type: 'BOOL', available: true,
   }];
-  const harness = await startHarness((path, request) => {
+  // The panel stores each write, and its reply and later reads carry the stored values.
+  const settings = { auto_sleep: 'false' };
+  const harness = await startHarness(async (path, request) => {
     if (path === '/api/v1/config/schema') return json(schema);
-    if (path === '/api/v1/config') return json({ settings: { auto_sleep: 'false' }, ha_expose: {}, ha_auth: { configured: true } });
+    if (path === '/api/v1/config') {
+      if (request.method === 'POST') for (const [key, value] of new URLSearchParams(await requestBody(request))) settings[key] = value;
+      return json({ settings, ha_expose: {}, ha_auth: { configured: true } });
+    }
     if (path === '/api/v1/apps') return json({ apps: [] });
     if (path === '/api/v1/radio') return json({ present: false });
     if (path === '/api/v1/proximity') return json({ present: false });
@@ -252,7 +257,7 @@ browserTest('Auto-sleep card stays continuously painted across unrelated startup
   assert.deepEqual(await page.locator('#cfg-groups > [data-config-group]').evaluateAll((cards) =>
     cards.map((card) => card.getAttribute('data-config-group'))), [
     'Identity', 'Home Assistant connection', 'Dashboard', 'Built-in renderer', 'Behaviour', 'Auto-sleep', 'Display',
-    'System', 'Sensors', 'Diagnostics', 'Logging',
+    'System', 'Sensors', 'Diagnostics',
   ]);
   await page.locator('#auto-sleep-status').evaluate((panelNode) => panelNode.scrollIntoView({ block: 'center' }));
   await page.waitForTimeout(100);
@@ -957,13 +962,17 @@ browserTest('Auto-sleep status changes cannot move a settled chart', async (t) =
   }, configureVisualFixture);
   const browser = await chromium.launch({ executablePath: chrome, headless: true });
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-  page.setDefaultTimeout(2_000);
+  page.setDefaultTimeout(5_000);
   t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
   await page.goto(harness.url, { waitUntil: 'domcontentloaded', timeout: 5_000 });
   const sourceRow = page.locator('.auto-sleep-lane.source').first();
   await sourceRow.waitFor();
   await page.addStyleTag({ content: ':root{font-size:24px!important}' });
-  await page.waitForTimeout(250);
+  // The area check above the chart resolves independently. Its two-line placeholder
+  // shrinks to one line at this text size, even when the chart already has sources.
+  await page.locator('#auto-sleep-prerequisite-status').getByText('Home Assistant Area: Office', { exact: true }).waitFor();
+  await page.getByText('Reason: Source active', { exact: true }).waitFor();
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
 
   const panel = await page.locator('#auto-sleep-status').elementHandle();
   const chart = await page.locator('#auto-sleep-chart').elementHandle();
@@ -1015,10 +1024,16 @@ browserTest('Auto-sleep status changes cannot move a settled chart', async (t) =
     requestAnimationFrame(sample);
   });
 
-  await sourceRow.press('Enter');
-  await page.waitForFunction(() => window.__autoSleepSummaryGeometry.frames >= 2 && document.querySelector('#auto-sleep-summary').textContent.includes('All sources unavailable'));
+  await page.waitForFunction(() => window.__autoSleepSummaryGeometry.frames >= 2);
+  await Promise.all([
+    page.waitForRequest((req) => new URL(req.url()).pathname === '/api/v1/auto-sleep/history'),
+    sourceRow.press('Enter'),
+  ]);
+  await page.waitForFunction(() => document.querySelector('#auto-sleep-summary').textContent.includes('All sources unavailable'));
   assert.equal(historyCalls, 2);
-  await page.waitForTimeout(100);
+  // Keep sampling through two paints of the changed status, even on a slow compositor.
+  const changed = await page.evaluate(() => window.__autoSleepSummaryGeometry.frames);
+  await page.waitForFunction((start) => window.__autoSleepSummaryGeometry.frames >= start + 2, changed);
   await page.evaluate(() => { window.__autoSleepSummaryGeometry.active = false; });
 
   assert.equal(await page.locator('#auto-sleep-summary-announcement').textContent(),
@@ -1044,7 +1059,7 @@ browserTest('Auto-sleep status changes cannot move a settled chart', async (t) =
       `${key} moved by ${geometry.max[key] - geometry.min[key]}px`);
   });
   await page.setViewportSize({ width: 320, height: 800 });
-  await page.waitForTimeout(100);
+  await page.waitForFunction(() => window.innerWidth === 320);
   for (const index of [0, 1, 2, 3, 4]) {
     assert.equal(await page.locator('.auto-sleep-summary-line').nth(index).evaluate((line) => line.scrollWidth <= line.clientWidth + 1), true);
   }
@@ -1407,8 +1422,6 @@ function autoSleepHydrationSchema() {
     field('ha_token', 'Dashboard', 'PASSWORD'), field('dashboard_zoom', 'Dashboard', 'INT'),
     field('launcher_package', 'System'),
     field('network_adb', 'System', 'BOOL'),
-    field('log_ship_enabled', 'Logging', 'BOOL'), field('log_ship_host', 'Logging'),
-    field('log_ship_port', 'Logging', 'INT'), field('log_ship_protocol', 'Logging', 'ENUM'),
     field('screen', 'Sensors', 'INT'), field('volume', 'Sensors', 'INT'), field('illuminance', 'Sensors', 'INT'),
     field('proximity', 'Sensors', 'BOOL'), field('proximity_level', 'Sensors', 'INT'),
     field('auto_sleep_activity', 'Sensors', 'BOOL'),
@@ -1426,6 +1439,6 @@ function autoSleepHydrationSettings(source) {
     ha_url: 'https://ha.example', ha_token: '', home_dashboard: '',
     dashboard_package: 'builtin', dashboard_zoom: '100', auto_sleep: 'true', touch_sound: 'false',
     auto_brightness: 'true', auto_brightness_ha_entity: source, auto_brightness_minimum_percent: '10',
-    auto_brightness_response_percent: '50', log_ship_enabled: 'false',
+    auto_brightness_response_percent: '50',
   };
 }

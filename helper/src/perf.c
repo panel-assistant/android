@@ -8,6 +8,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,9 +16,21 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+static int parse_stat_u64(const char *p, uint64_t *out) {
+    char tok[24];
+    size_t len = 0;
+    while (p[len] && p[len] != ' ' && p[len] != '\n' && p[len] != '\r' && p[len] != '\t') {
+        if (len >= sizeof tok - 1) return -1;
+        tok[len] = p[len];
+        len++;
+    }
+    tok[len] = '\0';
+    return parse_u64(tok, 0, UINT64_MAX, out);
+}
+
 int stat_process_metrics(const char *buf, char *comm, size_t commsz,
-                         long *jiffies, long *rss_pages) {
-    if (!jiffies) return -1;
+                         uint64_t *jiffies, uint64_t *rss_pages) {
+    if (!buf || !jiffies) return -1;
     const char *lp = strchr(buf, '(');
     const char *rp = strrchr(buf, ')');
     if (!lp || !rp || rp < lp) return -1;
@@ -29,29 +42,40 @@ int stat_process_metrics(const char *buf, char *comm, size_t commsz,
     // Fields after ')': idx0 = state (a char), utime = idx11, stime = idx12, rss = idx21. Walk tokens
     // as strings (state isn't numeric) and convert only the fields needed by the CPU/RAM rankings.
     const char *p = rp + 1;
-    long utime = -1, stime = -1, rss = -1;
+    uint64_t utime = 0, stime = 0, rss = 0;
+    int have_utime = 0, have_stime = 0, have_rss = 0;
     int idx = 0;
     while (*p) {
         while (*p == ' ') p++;
         if (!*p) break;
-        if (idx == 11) utime = strtol(p, NULL, 10);
-        else if (idx == 12) {
-            stime = strtol(p, NULL, 10);
+        if (idx == 11) {
+            if (parse_stat_u64(p, &utime) != 0) return -1;
+            have_utime = 1;
+        } else if (idx == 12) {
+            if (parse_stat_u64(p, &stime) != 0) return -1;
+            have_stime = 1;
             if (!rss_pages) break;
+        } else if (idx == 21) {
+            if (parse_stat_u64(p, &rss) != 0) return -1;
+            have_rss = 1;
+            break;
         }
-        else if (idx == 21) { rss = strtol(p, NULL, 10); break; }
         while (*p && *p != ' ') p++;
         idx++;
     }
-    if (utime < 0 || stime < 0 || (rss_pages && rss < 0)) return -1;
+    if (!have_utime || !have_stime || (rss_pages && !have_rss)) return -1;
+    if (utime > UINT64_MAX - stime) return -1;
     *jiffies = utime + stime;
     if (rss_pages) *rss_pages = rss;
     return 0;
 }
 
 long stat_jiffies(const char *buf, char *comm, size_t commsz) {
-    long jiffies = -1;
-    return stat_process_metrics(buf, comm, commsz, &jiffies, NULL) == 0 ? jiffies : -1;
+    uint64_t jiffies = 0;
+    if (stat_process_metrics(buf, comm, commsz, &jiffies, NULL) != 0 ||
+        jiffies > (uint64_t)LONG_MAX)
+        return -1;
+    return (long)jiffies;
 }
 
 static int ends_with(const char *text, const char *suffix) {
@@ -88,10 +112,8 @@ void cmd_perfdump(conn_ctx *ctx, const char *args) {
     uid_t termux_uid = 0;
     if (args && *args) {
         if (strncmp(args, "BRIDGE ", 7)) { reply(ctx->fd, "ERR\n"); return; }
-        const char *number = args + 7;
-        char *end = NULL;
-        unsigned long parsed = strtoul(number, &end, 10);
-        if (!*number || !end || *end || parsed > 9999999UL) {
+        uint32_t parsed = 0;
+        if (parse_u32(args + 7, 0, 9999999u, &parsed) != 0) {
             reply(ctx->fd, "ERR\n"); return;
         }
         termux_uid = (uid_t)parsed;
@@ -156,7 +178,7 @@ void cmd_perfdump(conn_ctx *ctx, const char *args) {
             ssize_t n = read(f, b, sizeof b - 1); close(f);
             if (n <= 0) { if (termux_owned && bridge_seen == 0) bridge_seen = -1; continue; }
             b[n] = '\0';
-            long j, rss_pages;
+            uint64_t j = 0, rss_pages = 0;
             if (stat_process_metrics(b, comm, sizeof comm, &j, &rss_pages) != 0) {
                 if (termux_owned && bridge_seen == 0) bridge_seen = -1;
                 continue;
@@ -187,11 +209,13 @@ void cmd_perfdump(conn_ctx *ctx, const char *args) {
             else snprintf(name, sizeof name, "%s", comm);
             for (char *t = name; *t; t++) if (*t == '\t') *t = ' ';                // tabs would break parsing
             // RSS is appended so older apps still parse pid/jiffies/name exactly as before.
-            snprintf(out, sizeof out, "%s\t%ld\t%s\t%ld\n", e->d_name, j, name, rss_pages); reply(fd, out);
+            snprintf(out, sizeof out, "%s\t%" PRIu64 "\t%s\t%" PRIu64 "\n", e->d_name, j, name, rss_pages); reply(fd, out);
             // Chromium renderer: main-thread comm is the truncated tail of "…SandboxedProcessService0:N"
             // (e.g. "ocessService0:1") — match "cessService". (cmdline has the full name but the su domain
             // can't read an isolated process's cmdline; comm from stat is readable.)
-            if (rn < 32 && strstr(comm, "cessService")) rend[rn++] = atoi(e->d_name);
+            uint32_t pid = 0;
+            if (rn < 32 && strstr(comm, "cessService") && parse_u32(e->d_name, 1, INT_MAX, &pid) == 0)
+                rend[rn++] = (int)pid;
         }
         closedir(dp);
     }
@@ -215,8 +239,9 @@ void cmd_perfdump(conn_ctx *ctx, const char *args) {
             ssize_t sn = read(sf, sb, sizeof sb - 1); close(sf);
             if (sn <= 0) continue;
             sb[sn] = '\0';
-            long j = stat_jiffies(sb, NULL, 0); if (j < 0) continue;
-            snprintf(out, sizeof out, "%d\t%ld\n", rend[i], j); reply(fd, out);
+            uint64_t j = 0;
+            if (stat_process_metrics(sb, NULL, 0, &j, NULL) != 0) continue;
+            snprintf(out, sizeof out, "%d\t%" PRIu64 "\n", rend[i], j); reply(fd, out);
             break;
         }
         closedir(td);

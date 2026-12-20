@@ -1,6 +1,7 @@
 package io.panelassistant.android.control
 
 import io.panelassistant.android.device.DeviceProfile
+import io.panelassistant.android.device.RelayPolarity
 import io.panelassistant.android.device.SuForm
 import io.panelassistant.android.metrics.FeatureCostOperation
 import io.panelassistant.android.metrics.FeatureCostOutcome
@@ -16,6 +17,29 @@ import io.panelassistant.android.util.MonotonicDeadline
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardOpenOption
+
+/**
+ * Bootloader power-on recovery mode for a qualified sysfs relay class (`/sys/class/st_relay/mode`
+ * on Sonoff NSPanel Pro Gen 2, persisted in Rockchip `vendor_storage` ID 11 and applied in U-Boot
+ * before Linux boots).
+ */
+enum class RelayPowerOnMode(val sysfsCode: Int, val wireValue: String) {
+    OFF(0, "off"),
+    ON(1, "on"),
+    STAY(2, "stay");
+
+    companion object {
+        fun fromSysfsCode(token: String): RelayPowerOnMode? = when (token) {
+            "0" -> OFF
+            "1" -> ON
+            "2" -> STAY
+            else -> null
+        }
+
+        fun fromWire(value: String?): RelayPowerOnMode? =
+            entries.firstOrNull { it.wireValue == value?.trim()?.lowercase() }
+    }
+}
 
 /**
  * On-board relay + button-LED control for profile-declared sysfs paths. The **Smatek S9E**
@@ -56,12 +80,14 @@ class RelayController(
     private val buildDevice: () -> String = { android.os.Build.DEVICE.orEmpty() },
 ) {
 
+    private val profileId: String = profile.id
     // Candidate relay-class bases, primary first. The S9E renamed st_relay -> strelay across firmware,
     // so the profile supplies both; resolution picks the first whose dir actually holds relayN nodes.
     private val candidateBases: List<String> = listOfNotNull(profile.relayBase) + profile.relayBaseFallbacks
     private val ledBase: Int? = profile.buttonLedGpioBase
     // Physical relays the profile declares. Discovery never offers a node above it.
     private val relayCap: Int? = profile.relayCount
+    private val relayPolarity: RelayPolarity = profile.relayPolarity
     private val appCanSu: Boolean = profile.appCanSu
     // Profiles without su (`su_form: none`, `app_can_su: false`) have no privileged write route, so
     // sysfs relays on them are direct-only and never fall back to helper discovery or root writes.
@@ -104,6 +130,10 @@ class RelayController(
             for (candidate in candidateBases) {
                 DIRECT_ONLY_RELAY_NODES[candidate]?.let { nodes ->
                     val count = directOnlyRelayCount(candidate, nodes)
+                    if (count == null) {
+                        probeFailed = true
+                        continue
+                    }
                     if (count > 0) {
                         cost.work(units = adopt(candidate, count, directRead = true, directWrite = true).toLong())
                         return
@@ -117,13 +147,20 @@ class RelayController(
                     continue
                 }
                 val directRwCount = directRelayCount(candidate, requireWritable = true)
+                if (directOnlySysfs) {
+                    if (directRwCount == null) {
+                        probeFailed = true
+                        continue
+                    }
+                    if (directRwCount > 0) {
+                        cost.work(units = adopt(candidate, directRwCount, directRead = true, directWrite = true).toLong())
+                        return
+                    }
+                    continue
+                }
                 if (directRwCount != null && directRwCount > 0) {
                     cost.work(units = adopt(candidate, directRwCount, directRead = true, directWrite = true).toLong())
                     return
-                }
-                if (directOnlySysfs) {
-                    probeFailed = true
-                    continue
                 }
                 val helperCount = try {
                     daemon.relayCount(relayClass)
@@ -170,13 +207,19 @@ class RelayController(
     }
 
     /** Leading named nodes the app opens for writing; their value format is not part of discovery. The
-     *  probe is the write open itself, without creating, truncating or writing the node. */
-    private fun directOnlyRelayCount(base: String, nodes: List<String>): Int = try {
-        nodes.takeWhile { name ->
+     *  probe is the write open itself, without creating, truncating or writing the node. Returns null on
+     *  an access or I/O failure so discovery stays retryable, and 0 only when the leading node is confirmed absent. */
+    private fun directOnlyRelayCount(base: String, nodes: List<String>): Int? = try {
+        var count = 0
+        for (name in nodes) {
             val node = relayFile("$base/$name")
-            node.isFile && node.canRead() && openSysfsRelayOutput(node).use { true }
-        }.size
-    } catch (_: Exception) { 0 }
+            if (Files.notExists(node.toPath())) break
+            if (!node.isFile || !node.canRead() || !node.canWrite()) return null
+            openSysfsRelayOutput(node).use { }
+            count++
+        }
+        count
+    } catch (_: Exception) { null }
 
     /** Open an existing sysfs attribute as the app UID without creating or truncating it. */
     private fun openSysfsRelayOutput(node: File) =
@@ -227,12 +270,12 @@ class RelayController(
     }
 
     private fun setResolved(n: Int, on: Boolean): Boolean {
-        if (gpioRelays.isNotEmpty()) return gpioControl.write(gpioRelays[n - 1], on)
+        if (gpioRelays.isNotEmpty()) return gpioControl.write(gpioRelays[n - 1], relayPolarity.toWire(on))
         val base = resolvedBase ?: return false
         val started = FeatureCosts.registry.beginSynchronous(FeatureCostOperation.RELAY_HARDWARE_WRITE)
         var outcome = FeatureCostOutcome.FAILURE
         try {
-            val value = if (on) "1" else "0"
+            val value = relayPolarity.toSysfsValue(on)
             val ok = if (directWriteRelays) {
                 try {
                     val node = relayFile(relayNode(base, n))
@@ -257,18 +300,19 @@ class RelayController(
     /** Current state of relay [n], retaining the legacy false fallback for existing callers. */
     fun get(n: Int): Boolean = read(n) == true
 
-    /** Physical state, preserving unreadable as null rather than inventing OFF. */
+    /** Physical state translated through [relayPolarity], preserving unreadable as null rather than inventing OFF. */
     fun read(n: Int): Boolean? {
         if (n !in 1..count()) return null
-        if (gpioRelays.isNotEmpty()) return gpioControl.read(gpioRelays[n - 1])
+        if (gpioRelays.isNotEmpty()) return gpioControl.read(gpioRelays[n - 1])?.let(relayPolarity::toLogical)
         val base = resolvedBase ?: return null
         val relayClass = HelperRelayClass.fromSysfsBase(base)
         if (!directReadRelays && (directOnlySysfs || relayClass == null)) return null
         val cost = FeatureCosts.registry.beginSynchronous(FeatureCostOperation.RELAY_STATE_READ)
         var outcome = FeatureCostOutcome.SUCCESS
         return try {
-            (if (directReadRelays || relayClass == null) readDirect(relayFile(relayNode(base, n)))
-            else daemon.relayRead(relayClass, n)).also { if (it == null) outcome = FeatureCostOutcome.FAILURE }
+            val raw = if (directReadRelays || relayClass == null) readDirect(relayFile(relayNode(base, n)))
+            else daemon.relayRead(relayClass, n)
+            raw?.let(relayPolarity::toLogical).also { if (it == null) outcome = FeatureCostOutcome.FAILURE }
         } catch (failure: Exception) {
             outcome = FeatureCostOutcome.FAILURE
             throw failure
@@ -279,6 +323,102 @@ class RelayController(
                 outcome = outcome,
                 workUnits = 1,
             )
+        }
+    }
+
+    /**
+     * Channel count required for `<base>/mode` reads and writes. Requires a qualified profile/base
+     * pair ([QUALIFIED_POWER_ON_MODE_INTERFACES]), a profile-declared fixed `relay_count`, and
+     * complete discovery matching that exact topology so unqualified interfaces (including Smatek
+     * S9E on `S9_Android_1.0.2`/`1.1.0`) and partial discovery never read or emit mode writes.
+     */
+    private fun powerOnModeChannelCount(): Int? {
+        if (gpioRelays.isNotEmpty()) return null
+        val (qualifiedBase, expectedChannels) = QUALIFIED_POWER_ON_MODE_INTERFACES[profileId] ?: return null
+        val declared = relayCap ?: return null
+        if (declared != expectedChannels) return null
+        val discovered = count()
+        if (discovered != declared) return null
+        if (resolvedBase != qualifiedBase) return null
+        return declared
+    }
+
+    /**
+     * Read bootloader power-on modes for all confirmed relays from `<resolvedBase>/mode`
+     * (`<m1>,<m2>` where `0`=off, `1`=on, `2`=stay). Returns null when the relay class does not
+     * expose a readable, well-formed `mode` node matching the full relay topology, or when relays
+     * use `/dev/gpio_control` or a direct-only node list. Never invokes `su` passively.
+     */
+    fun readPowerOnModes(): List<RelayPowerOnMode>? {
+        val n = powerOnModeChannelCount() ?: return null
+        val base = resolvedBase ?: return null
+        if (base in DIRECT_ONLY_RELAY_NODES) return null
+        val node = relayFile("$base/mode")
+        val raw = try {
+            if (!node.isFile || !node.canRead()) return null
+            node.readText()
+        } catch (_: Exception) {
+            return null
+        }
+        return parsePowerOnModes(raw, n)
+    }
+
+    /** Read bootloader power-on mode for relay [n] (1-based), or null if unavailable. */
+    fun readPowerOnMode(n: Int): RelayPowerOnMode? {
+        if (n <= 0) return null
+        return readPowerOnModes()?.getOrNull(n - 1)
+    }
+
+    /**
+     * Persist bootloader power-on modes for all confirmed relays (`<m1>,<m2>`). Validates the full
+     * relay topology and live `mode` vector first, failing closed on partial discovery or any
+     * missing/malformed/mismatched `mode` node. Only called on explicit owner action; discovery
+     * and normal relay switching never touch `mode`.
+     */
+    fun setPowerOnModes(modes: List<RelayPowerOnMode>): Boolean {
+        val total = powerOnModeChannelCount() ?: return false
+        if (modes.size != total) return false
+        return synchronized(this) {
+            val current = readPowerOnModes() ?: return false
+            if (current.size != total) return false
+            writePowerOnModesResolved(modes)
+        }
+    }
+
+    /**
+     * Update a single relay channel's bootloader power-on mode while preserving sibling channels.
+     * Fails closed (returns false without writing) if full topology or current modes cannot be
+     * read cleanly, so a sibling channel's configured mode is never clobbered.
+     */
+    fun setPowerOnMode(n: Int, mode: RelayPowerOnMode): Boolean {
+        val total = powerOnModeChannelCount() ?: return false
+        if (n !in 1..total) return false
+        return synchronized(this) {
+            val current = readPowerOnModes() ?: return false
+            if (current.size != total) return false
+            val updated = current.toMutableList().apply { this[n - 1] = mode }
+            writePowerOnModesResolved(updated)
+        }
+    }
+
+    private fun writePowerOnModesResolved(modes: List<RelayPowerOnMode>): Boolean {
+        val base = resolvedBase ?: return false
+        if (base in DIRECT_ONLY_RELAY_NODES) return false
+        val path = "$base/mode"
+        val node = relayFile(path)
+        if (!node.isFile) return false
+        val payload = formatPowerOnModes(modes)
+        return if (directWriteRelays) {
+            try {
+                node.writeText(payload)
+                true
+            } catch (_: Exception) {
+                false
+            }
+        } else if (directOnlySysfs) {
+            false
+        } else {
+            root.writeSysfs(path, payload)
         }
     }
 
@@ -392,7 +532,7 @@ class RelayController(
         }
     }
 
-    private companion object {
+    internal companion object {
         const val BUTTON_LED_COUNT = 4
         val RELAY_NODE_NAME = Regex("relay[1-9][0-9]*")
 
@@ -400,5 +540,26 @@ class RelayController(
         // green_enable and gpioN_enable on the same base are deliberately absent: on the X2 green_enable
         // switches the same single relay (#228).
         val DIRECT_ONLY_RELAY_NODES = mapOf("/sys/devices/platform/leds" to listOf("red_enable"))
+
+        // Profiles whose `<base>/mode` bootloader power-on contract (`<m1>,<m2>` where 0=off, 1=on,
+        // 2=stay, persisted in Rockchip vendor_storage ID 11) is qualified on named firmware, paired
+        // with their qualified sysfs class and fixed channel count. Smatek S9E (S9_Android_1.0.2 and
+        // 1.1.0) documents 2 physical relays and U-Boot ralaysave=%1d,%1d,%1d,%1d without qualifying
+        // a sysfs mode node, so it stays excluded here.
+        val QUALIFIED_POWER_ON_MODE_INTERFACES: Map<String, Pair<String, Int>> = mapOf(
+            "nspanel-pro-gen2" to ("/sys/class/st_relay" to 2),
+        )
+
+        fun parsePowerOnModes(raw: String, expectedCount: Int): List<RelayPowerOnMode>? {
+            if (expectedCount <= 0) return null
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return null
+            val parts = trimmed.split(',')
+            if (parts.size != expectedCount) return null
+            return parts.map { RelayPowerOnMode.fromSysfsCode(it) ?: return null }
+        }
+
+        fun formatPowerOnModes(modes: List<RelayPowerOnMode>): String =
+            modes.joinToString(",") { it.sysfsCode.toString() }
     }
 }

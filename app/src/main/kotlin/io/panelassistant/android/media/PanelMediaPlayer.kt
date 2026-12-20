@@ -99,6 +99,9 @@ internal class PanelMediaPlayer(
     // Read by the convergence pump.
     @Volatile private var phase = Phase.IDLE
     @Volatile private var laneBusy = false
+
+    /** Home Assistant's media is playing through the speaker (announcements report through their own lane). */
+    val sounding: Boolean get() = phase == Phase.PLAYING
     @Volatile private var listener: () -> Unit = {}
 
     /** Called after every change the `media` observation can show; must return promptly. */
@@ -187,10 +190,21 @@ internal class PanelMediaPlayer(
         when {
             !prepared -> phase = Phase.BUFFERING
             (stream?.durationMs ?: 0) <= 0 -> open(target)
-            else -> {
-                stream?.start()
-                phase = Phase.PLAYING
-            }
+            else -> startStream()
+        }
+    }
+
+    private fun startStream() {
+        val active = stream ?: return
+        val previous = phase
+        phase = Phase.PLAYING
+        listener()
+        try {
+            active.start()
+        } catch (error: Throwable) {
+            phase = previous
+            listener()
+            throw error
         }
     }
 
@@ -219,8 +233,7 @@ internal class PanelMediaPlayer(
             phase = Phase.PAUSED
             return
         }
-        stream?.start()
-        phase = Phase.PLAYING
+        startStream()
     }
 
     private fun end() {

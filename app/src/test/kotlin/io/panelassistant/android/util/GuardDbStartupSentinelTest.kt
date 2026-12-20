@@ -10,6 +10,7 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.file.Files
+import java.security.MessageDigest
 
 class GuardDbStartupSentinelTest {
     @get:Rule val temporary = TemporaryFolder()
@@ -29,7 +30,6 @@ class GuardDbStartupSentinelTest {
         settingsAuthoritySha256 = "c".repeat(64),
         securityAuthorityEpoch = 42L,
         httpPort = 8888,
-        hardened = true,
     )
 
     @Test fun `sentinel is exact candidate bound and checksum protected`() {
@@ -44,6 +44,16 @@ class GuardDbStartupSentinelTest {
         assertNull(parseGuardDbSentinel(encoded.toString(Charsets.US_ASCII)
             .replace("HTTP_PORT 8888", "HTTP_PORT 08888").toByteArray()))
         assertNull(parseGuardDbSentinel(encoded + "TRAILING\n".toByteArray()))
+    }
+
+    @Test fun `v1 sentinel requires the legacy sealed debug-off marker`() {
+        val record = encodeGuardDbSentinel(sentinel).toString(Charsets.US_ASCII)
+        assertEquals("HARDENED 1", record.lineSequence().drop(9).first())
+
+        val payload = record.substringBefore("CHECKSUM ").replace("HARDENED 1\n", "HARDENED 0\n")
+        val checksum = MessageDigest.getInstance("SHA-256").digest(payload.toByteArray(Charsets.US_ASCII))
+            .joinToString("") { "%02x".format(it) }
+        assertNull(parseGuardDbSentinel((payload + "CHECKSUM $checksum\n").toByteArray(Charsets.US_ASCII)))
     }
 
     @Test fun `boot nonce is stable only for one exact kernel boot identity`() {

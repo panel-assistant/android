@@ -448,9 +448,23 @@ fun EntityCatalogStore.truncateWal(): WalCheckpointOutcome {
  * backup a full `VACUUM` requires; it is a tiny text file, so it costs no meaningful space even
  * under pressure. Any failure is simply "no verified backup".
  */
-fun EntityCatalogStore.writeVerifiedConfigurationBackup(now: Long = System.currentTimeMillis()): Boolean = runCatching {
+fun EntityCatalogStore.writeVerifiedConfigurationBackup(now: Long = System.currentTimeMillis()): Boolean =
+    writeVerifiedConfigurationBackup(now) {
+        EntityCatalogStorePreOpen.owedProfiles(appContext.filesDir) + EntityCatalogStorePreOpen.vaultedProfiles(appContext)
+    }
+
+/**
+ * Rows and profile files are read separately, so the rows are read again after the files: a change between
+ * them (a selection moving off a revision that is then deleted) refuses the capture rather than verifying
+ * rows that name a profile the files no longer hold. Profiles a vault restore still owes are carried too.
+ */
+internal fun EntityCatalogStore.writeVerifiedConfigurationBackup(
+    now: Long,
+    readProfiles: () -> Map<String, String>,
+): Boolean = runCatching {
     val rows = exportAppState()
-    val profiles = EntityCatalogStorePreOpen.vaultedProfiles(appContext)
+    val profiles = readProfiles()
+    if (exportAppState() != rows) return false
     val written = ConfigVault.write(
         File(appContext.filesDir, ConfigVault.VAULT_DIRECTORY),
         ConfigVault.Export(rows, profiles),

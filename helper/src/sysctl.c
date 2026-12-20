@@ -3,15 +3,15 @@
 #include "guard_maintenance.h"
 #include "identity.h"
 #include "pa_commands.h"
+#include "props.h"
+#include "server.h"
 #include "sysexec.h"
 #include "util.h"
 
-#ifdef __ANDROID__
-#include <android/api-level.h>
-#endif
 #include <errno.h>
 #include <dirent.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -80,13 +80,14 @@ static int start_component(const char *comp) {
     return command_ok(sysexec_run_argv_timeout("/system/bin/am", argv, 1, HAPANELD_FRAMEWORK_TIMEOUT_MS, NULL)) ? 0 : -1;
 }
 
-// Forced display density (dpi) via `wm density`; arg = a number, or "reset" for the physical default.
+// Forced display density (dpi) via `wm density`; arg = 80..640, or "reset" for the physical default.
 static int set_density(const char *arg) {
     if (strcmp(arg, "reset") == 0) {
         const char *const argv[] = { "wm", "density", "reset", NULL };
         return command_ok(sysexec_run_argv_timeout("/system/bin/wm", argv, 1, HAPANELD_FRAMEWORK_TIMEOUT_MS, NULL)) ? 0 : -1;
     }
-    if (!valid_num(arg)) return -1;
+    uint32_t dpi = 0;
+    if (parse_u32(arg, 80, 640, &dpi) != 0) return -1;
     const char *const argv[] = { "wm", "density", arg, NULL };
     return command_ok(sysexec_run_argv_timeout("/system/bin/wm", argv, 1, HAPANELD_FRAMEWORK_TIMEOUT_MS, NULL)) ? 0 : -1;
 }
@@ -107,7 +108,29 @@ static int get_density(char *out, size_t outsz) {
     return 0;
 }
 
-// System font scale (text size) via `settings system font_scale`; arg = a decimal, or "reset" to
+// Pure-integer canonical decimal check for font_scale in [0.5, 1.5] (matches DensityController):
+// single whole digit '0' or '1', optional '.' followed by one or more digits (MAX_LINE bounds total
+// length, so every IEEE-754 Float.toString() value in [0.5, 1.5] such as 0.50000006 is accepted).
+static int valid_font_scale(const char *s) {
+    if (!s || (s[0] != '0' && s[0] != '1')) return 0;
+    if (s[1] == '\0') return s[0] == '1';
+    if (s[1] != '.') return 0;
+    const char *frac = s + 2;
+    size_t len = strlen(frac);
+    if (len < 1) return 0;
+    for (size_t i = 0; i < len; i++) {
+        if (frac[i] < '0' || frac[i] > '9') return 0;
+    }
+    if (s[0] == '0') return frac[0] >= '5';
+    if (frac[0] < '5') return 1;
+    if (frac[0] > '5') return 0;
+    for (size_t i = 1; i < len; i++) {
+        if (frac[i] != '0') return 0;
+    }
+    return 1;
+}
+
+// System font scale (text size) via `settings system font_scale`; arg = 0.5..1.5, or "reset" to
 // clear the override. Root-only on sandbox-walled panels (the app can't put a system setting there),
 // so it's routed here — the daemon counterpart of the su-direct `settings put system font_scale`.
 static int set_fontscale(const char *arg) {
@@ -115,7 +138,7 @@ static int set_fontscale(const char *arg) {
         const char *const argv[] = { "settings", "delete", "system", "font_scale", NULL };
         return command_ok(sysexec_run_argv_timeout("/system/bin/settings", argv, 1, HAPANELD_FRAMEWORK_TIMEOUT_MS, NULL)) ? 0 : -1;
     }
-    if (!valid_decimal(arg)) return -1;
+    if (!valid_font_scale(arg)) return -1;
     const char *const argv[] = { "settings", "put", "system", "font_scale", arg, NULL };
     return command_ok(sysexec_run_argv_timeout("/system/bin/settings", argv, 1, HAPANELD_FRAMEWORK_TIMEOUT_MS, NULL)) ? 0 : -1;
 }
@@ -123,15 +146,8 @@ static int set_fontscale(const char *arg) {
 #define BOOTCHIME_MAX_VALUE 100U
 
 static int valid_bootchime_value(const char *value) {
-    if (!value || value[0] == '\0') return 0;
-    unsigned parsed = 0;
-    for (const unsigned char *cursor = (const unsigned char *)value; *cursor; cursor++) {
-        if (*cursor < '0' || *cursor > '9') return 0;
-        unsigned digit = (unsigned)(*cursor - '0');
-        if (parsed > (BOOTCHIME_MAX_VALUE - digit) / 10U) return 0;
-        parsed = parsed * 10U + digit;
-    }
-    return 1;
+    uint32_t parsed = 0;
+    return parse_u32(value, 0, BOOTCHIME_MAX_VALUE, &parsed) == 0;
 }
 
 static int valid_bootchime_setting(const char *value) {
@@ -490,21 +506,17 @@ void cmd_appstate(conn_ctx *ctx, const char *args) {
 }
 
 void cmd_density(conn_ctx *ctx, const char *args) {
-    char arg[16] = "";
-    sscanf(args, "%15s", arg);
-    if (arg[0] == '\0') {
+    if (*args == '\0') {
         char out[48];
         reply(ctx->fd, get_density(out, sizeof out) == 0 ? out : "ERR\n");    // get -> "PHYS=.. OVER=.."
-    } else reply(ctx->fd, set_density(arg) == 0 ? "OK\n" : "ERR\n");        // set <n>|reset
+    } else reply(ctx->fd, set_density(args) == 0 ? "OK\n" : "ERR\n");       // set <80..640>|reset
 }
 
 void cmd_fontscale(conn_ctx *ctx, const char *args) {
-    char arg[16] = "";
-    sscanf(args, "%15s", arg);
-    if (arg[0] == '\0') {
+    if (*args == '\0') {
         char out[48];
         reply(ctx->fd, get_fontscale(out, sizeof out) == 0 ? out : "ERR\n");  // get -> "SCALE=.."
-    } else reply(ctx->fd, set_fontscale(arg) == 0 ? "OK\n" : "ERR\n");      // set <scale>|reset
+    } else reply(ctx->fd, set_fontscale(args) == 0 ? "OK\n" : "ERR\n");     // set <0.5..1.5>|reset
 }
 
 void cmd_bootchime(conn_ctx *ctx, const char *args) {
@@ -553,64 +565,158 @@ void cmd_gov(conn_ctx *ctx, const char *args) {
     reply(ctx->fd, set_governor(gov) == 0 ? "OK\n" : "ERR\n");
 }
 
+#ifndef ZIGBEE_TERMUX_BACKUP
+#define ZIGBEE_TERMUX_BACKUP "/vendor/termux_backup.tar.gz"
+#endif
+#ifndef ZIGBEE_TERMUX_BRIDGE
+#define ZIGBEE_TERMUX_BRIDGE "/data/data/com.termux/files/usr/z2m/bridge-cube/dist/index.js"
+#endif
+#ifndef ZIGBEE_TPA10_RST
+#define ZIGBEE_TPA10_RST "/sys/class/gpio/zigbee_rst/value"
+#endif
+/* Shared ceiling across the whole ZIGBEECONTAIN sequence (vendor package force-stops plus the
+ * /proc scan and SIGTERM/SIGKILL shell pass), strictly below the app's 10 s ZIGBEECONTAIN timeout. */
+#define ZIGBEE_CONTAIN_BUDGET_MS 8500U
+
+static int zigbee_stock_termux_present(void) {
+    struct stat tb, bc;
+    return lstat(ZIGBEE_TERMUX_BACKUP, &tb) == 0 && S_ISREG(tb.st_mode) &&
+           lstat(ZIGBEE_TERMUX_BRIDGE, &bc) == 0 && S_ISREG(bc.st_mode);
+}
+
+static int zigbee_tpa10_present(void) {
+    struct stat rst;
+    return lstat(ZIGBEE_TPA10_RST, &rst) == 0 && S_ISREG(rst.st_mode);
+}
+
+static int zigbee_stop_pkgs(const char *const *pkgs, size_t count, unsigned *remaining) {
+    for (size_t i = 0; i < count; i++) {
+        if (*remaining == 0) return -1;
+        const char *const stop_argv[] = { "am", "force-stop", pkgs[i], NULL };
+        unsigned elapsed = 0;
+        int st = sysexec_run_argv_deadline("/system/bin/am", stop_argv, 1, *remaining, &elapsed);
+        if (!command_ok(st)) return -1;
+        *remaining = (elapsed < *remaining) ? (*remaining - elapsed) : 0;
+    }
+    return 0;
+}
+
 void cmd_zigbeecontain(conn_ctx *ctx, const char *args) {
     if (args[0] != '\0') {
         reply(ctx->fd, "ERR\n");
         return;
     }
     /*
-     * Argument-free by design. Admit the captured native, managed, or guardless 4.x Sonoff layout
-     * before signalling anything. The process allowlist remains tied to that vendor directory:
-     * its guard, zgateway, and the broker launched with that directory's config. No caller-controlled
-     * bytes reach this shell. The 4.x run.sh has no stop action, so do not invoke it for containment.
-     *
-     * Exit 0 = every targeted process disappeared. Exit 2 = at least one survived signalling; the
-     * respawner was removed where possible and surviving gateway/broker work was demoted to nice 19
-     * plus Android's background cpuset. Any other result means admission/probing failed.
+     * Argument-free by design. Admit either:
+     *   (a) Tuya TPA10 (/sys/class/gpio/zigbee_rst/value regular non-symlink; sole vendor UART
+     *       holders are com.smartos.xinch.hardware and com.tuya.devicetest, zero GPIO toggle),
+     *   (b) a captured native, managed, or guardless 4.x Sonoff /vendor/bin/siliconlabs_host layout,
+     *   (c) stock Sonoff 4.x / Gen 2 Termux bridge-cube (/vendor/termux_backup.tar.gz plus regular
+     *       /data/data/com.termux/files/usr/z2m/bridge-cube/dist/index.js — never a third-party Termux).
+     * The entire sequence shares ZIGBEE_CONTAIN_BUDGET_MS below the app's 10 s timeout, failing
+     * closed with ERR on failure, timeout, or exhaustion.
      */
+    unsigned remaining = ZIGBEE_CONTAIN_BUDGET_MS;
+    if (zigbee_tpa10_present()) {
+        static const char *const tpa10_pkgs[] = {
+            "com.smartos.xinch.hardware",
+            "com.tuya.devicetest",
+        };
+        reply(ctx->fd, zigbee_stop_pkgs(tpa10_pkgs, sizeof tpa10_pkgs / sizeof tpa10_pkgs[0], &remaining) == 0 ? "OK\n" : "ERR\n");
+        return;
+    }
+    if (zigbee_stock_termux_present()) {
+        static const char *const termux_pkgs[] = {
+            "com.eWeLinkControlPanel",
+            "com.termux.boot",
+            "com.termux",
+        };
+        if (zigbee_stop_pkgs(termux_pkgs, sizeof termux_pkgs / sizeof termux_pkgs[0], &remaining) != 0) {
+            reply(ctx->fd, "ERR\n");
+            return;
+        }
+    }
+    if (remaining == 0) {
+        reply(ctx->fd, "ERR\n");
+        return;
+    }
     const char *cmd =
         "d=/vendor/bin/siliconlabs_host; "
-        "[ -x \"$d/zgateway\" ] && [ ! -L \"$d/zgateway\" ] || exit 3; "
-        "guard=0; if [ -f \"$d/guard_process.sh\" ] && [ ! -L \"$d/guard_process.sh\" ]; then "
-          "guard=1; "
-          "if [ -f \"$d/run_guard_process.sh\" ] && [ ! -L \"$d/run_guard_process.sh\" ] && "
-             "[ -f \"$d/package_version\" ] && [ ! -L \"$d/package_version\" ]; then :; "
-          "else [ ! -e \"$d/run_guard_process.sh\" ] && [ ! -L \"$d/run_guard_process.sh\" ] && "
-               "[ ! -e \"$d/package_version\" ] && [ ! -L \"$d/package_version\" ] || exit 3; fi; "
-        "else "
-          "[ -f \"$d/run.sh\" ] && [ ! -L \"$d/run.sh\" ] && "
-          "[ ! -L \"$d/guard_process.sh\" ] && [ ! -e \"$d/guard_process.sh\" ] && "
-          "[ ! -e \"$d/run_guard_process.sh\" ] && [ ! -L \"$d/run_guard_process.sh\" ] && "
-          "[ ! -e \"$d/package_version\" ] && [ ! -L \"$d/package_version\" ] && "
-          "[ -x \"$d/mosquitto\" ] && [ ! -L \"$d/mosquitto\" ] || exit 3; "
+        "tb=/vendor/termux_backup.tar.gz; "
+        "tu=/data/data/com.termux/files/usr; "
+        "bc=\"$tu/z2m/bridge-cube/dist/index.js\"; "
+        "has_legacy=0; guard=0; "
+        "if [ -x \"$d/zgateway\" ] && [ ! -L \"$d/zgateway\" ]; then "
+          "if [ -f \"$d/guard_process.sh\" ] && [ ! -L \"$d/guard_process.sh\" ]; then "
+            "if [ -f \"$d/run_guard_process.sh\" ] && [ ! -L \"$d/run_guard_process.sh\" ] && "
+               "[ -f \"$d/package_version\" ] && [ ! -L \"$d/package_version\" ]; then "
+              "has_legacy=1; guard=1; "
+            "elif [ ! -e \"$d/run_guard_process.sh\" ] && [ ! -L \"$d/run_guard_process.sh\" ] && "
+                 "[ ! -e \"$d/package_version\" ] && [ ! -L \"$d/package_version\" ]; then "
+              "has_legacy=1; guard=1; "
+            "fi; "
+          "elif [ -f \"$d/run.sh\" ] && [ ! -L \"$d/run.sh\" ] && "
+               "[ ! -L \"$d/guard_process.sh\" ] && [ ! -e \"$d/guard_process.sh\" ] && "
+               "[ ! -e \"$d/run_guard_process.sh\" ] && [ ! -L \"$d/run_guard_process.sh\" ] && "
+               "[ ! -e \"$d/package_version\" ] && [ ! -L \"$d/package_version\" ] && "
+               "[ -x \"$d/mosquitto\" ] && [ ! -L \"$d/mosquitto\" ]; then "
+            "has_legacy=1; "
+          "fi; "
         "fi; "
-        "targets=''; gateways=''; "
-        "for p in /proc/[0-9]*; do "
-          "pid=${p#/proc/}; exe=$(readlink \"$p/exe\" 2>/dev/null || true); "
-          "args=$(tr '\\000' ' ' < \"$p/cmdline\" 2>/dev/null | sed 's/ $//'); "
-          "case \"$exe|$args\" in "
-            "\"$d/zgateway|$d/zgateway\"|\"$d/zgateway|$d/zgateway \"*) "
-              "targets=\"$targets $pid\"; gateways=\"$gateways $pid\" ;; "
-            "\"/system/bin/sh|sh $d/guard_process.sh\"|"
-            "\"/system/bin/sh|/system/bin/sh $d/guard_process.sh\") "
-              "[ \"$guard\" -eq 0 ] || targets=\"$targets $pid\" ;; "
-            "\"$d/mosquitto|$d/mosquitto -c $d/mosquitto.conf\"|"
-            "\"$d/mosquitto|$d/mosquitto -c $d/mosquitto.conf \"*) "
-              "targets=\"$targets $pid\" ;; "
-          "esac; "
-        "done; "
-        "[ -n \"$targets\" ] || exit 0; "
-        "kill -TERM $targets 2>/dev/null || true; sleep 1; "
-        "alive=''; for pid in $targets; do [ -d /proc/$pid ] && alive=\"$alive $pid\"; done; "
-        "[ -z \"$alive\" ] || { kill -KILL $alive 2>/dev/null || true; sleep 1; }; "
-        "alive=''; for pid in $targets; do [ -d /proc/$pid ] && alive=\"$alive $pid\"; done; "
-        "[ -z \"$alive\" ] && exit 0; "
-        "for pid in $gateways; do if [ -d /proc/$pid ]; then "
-          "renice 19 -p $pid >/dev/null 2>&1 || true; "
-          "[ -w /dev/cpuset/background/tasks ] && echo $pid > /dev/cpuset/background/tasks 2>/dev/null || true; "
-        "fi; done; "
-        "exit 2";
-    int status = sysexec_run_constant(cmd);
+        "has_termux=0; "
+        "if [ -f \"$tb\" ] && [ ! -L \"$tb\" ] && [ -f \"$bc\" ] && [ ! -L \"$bc\" ]; then "
+          "has_termux=1; "
+        "fi; "
+        "[ \"$has_legacy\" -eq 1 ] || [ \"$has_termux\" -eq 1 ] || exit 3; "
+        "scan() { "
+          "guards=''; rest=''; gateways=''; "
+          "for p in /proc/[0-9]*; do "
+            "[ -d \"$p\" ] || continue; "
+            "pid=${p#/proc/}; exe=$(readlink \"$p/exe\" 2>/dev/null || true); "
+            "args=$(tr '\\000' ' ' < \"$p/cmdline\" 2>/dev/null | sed 's/ $//'); "
+            "case \"$exe|$args\" in "
+              "\"$d/zgateway|$d/zgateway\"|\"$d/zgateway|$d/zgateway \"*|"
+              "\"$d/zgateway|zgateway\"|\"$d/zgateway|zgateway \"*) "
+                "[ \"$has_legacy\" -eq 0 ] || { rest=\"$rest $pid\"; gateways=\"$gateways $pid\"; } ;; "
+              "\"/system/bin/sh|sh $d/guard_process.sh\"|"
+              "\"/system/bin/sh|/system/bin/sh $d/guard_process.sh\") "
+                "[ \"$guard\" -eq 0 ] || guards=\"$guards $pid\" ;; "
+              "\"$d/mosquitto|$d/mosquitto -c $d/mosquitto.conf\"|"
+              "\"$d/mosquitto|$d/mosquitto -c $d/mosquitto.conf \"*) "
+                "[ \"$has_legacy\" -eq 0 ] || rest=\"$rest $pid\" ;; "
+              "\"$tu/bin/node|$tu/bin/node $bc\"|\"$tu/bin/node|$tu/bin/node $bc \"*|"
+              "\"$tu/bin/node|node $bc\"|\"$tu/bin/node|node $bc \"*) "
+                "[ \"$has_termux\" -eq 0 ] || { rest=\"$rest $pid\"; gateways=\"$gateways $pid\"; } ;; "
+              "\"$tu/bin/mosquitto|$tu/bin/mosquitto \"*|\"$tu/bin/mosquitto|mosquitto \"*) "
+                "[ \"$has_termux\" -eq 0 ] || rest=\"$rest $pid\" ;; "
+            "esac; "
+          "done; "
+        "}; "
+        "stop() { "
+          "kill -TERM \"$@\" 2>/dev/null || true; sleep 1; "
+          "alive=''; for pid in \"$@\"; do [ -d /proc/$pid ] && alive=\"$alive $pid\"; done; "
+          "[ -z \"$alive\" ] || { kill -KILL $alive 2>/dev/null || true; sleep 1; }; "
+          "alive=''; for pid in \"$@\"; do [ -d /proc/$pid ] && alive=\"$alive $pid\"; done; "
+        "}; "
+        "demote() { "
+          "for pid in $gateways; do if [ -d /proc/$pid ]; then "
+            "renice 19 -p $pid >/dev/null 2>&1 || true; "
+            "[ -w /dev/cpuset/background/tasks ] && echo $pid > /dev/cpuset/background/tasks 2>/dev/null || true; "
+          "fi; done; "
+          "exit 2; "
+        "}; "
+        "scan; "
+        "if [ -n \"$guards\" ]; then "
+          "stop $guards; "
+          "scan; "
+          "[ -z \"$guards\" ] || demote; "
+        "fi; "
+        "[ -n \"$rest\" ] || exit 0; "
+        "stop $rest; "
+        "scan; "
+        "[ -z \"$guards$rest\" ] && exit 0; "
+        "demote";
+    int status = sysexec_run_constant_deadline(cmd, remaining, NULL);
     if (command_ok(status)) reply(ctx->fd, "OK\n");
     else if (command_exited_with(status, 2)) reply(ctx->fd, "PARTIAL\n");
     else reply(ctx->fd, "ERR\n");
@@ -806,6 +912,13 @@ static pthread_mutex_t install_lock = PTHREAD_MUTEX_INITIALIZER;
 #define INSTALL_VERIFIER_PATH INSTALL_STAGE_DIR "/" INSTALL_VERIFIER_NAME
 #define MAX_INSTALL_STREAM_BYTES (256ULL * 1024ULL * 1024ULL)
 #define INSTALL_HEADROOM_BYTES   (32ULL * 1024ULL * 1024ULL)
+#ifndef HAPANELD_INSTALL_DRAIN_TIMEOUT_MS
+#define HAPANELD_INSTALL_DRAIN_TIMEOUT_MS (IDLE_SEC * 1000U)
+#endif
+
+static const char *install_stage_error(int error) {
+    return error == ENOSPC ? "FAIL NO_SPACE\n" : "FAIL STAGING_FAILED\n";
+}
 
 /* Build a root-owned 0700 compartment below root-controlled /data/local (production). Opening the
  * directory itself with O_NOFOLLOW rejects a preplanted link. Do not put this below /data/local/tmp:
@@ -819,18 +932,29 @@ static int open_install_dir(void) {
         (parent_st.st_uid != 0 && parent_st.st_uid != geteuid()) ||
         ((parent_st.st_mode & (S_IWGRP | S_IWOTH)) != 0 && (parent_st.st_mode & S_ISVTX) == 0)) {
         close(parent);
+        errno = EACCES;
         return -1;
     }
     if (mkdirat(parent, INSTALL_STAGE_NAME, 0700) != 0 && errno != EEXIST) {
+        int error = errno;
         close(parent);
+        errno = error;
         return -1;
     }
     int fd = openat(parent, INSTALL_STAGE_NAME, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    int error = errno;
     close(parent);
-    if (fd < 0) return -1;
+    if (fd < 0) { errno = error; return -1; }
     struct stat st;
-    if (fstat(fd, &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != geteuid() || fchmod(fd, 0700) != 0) {
+    if (fstat(fd, &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != geteuid()) {
         close(fd);
+        errno = EACCES;
+        return -1;
+    }
+    if (fchmod(fd, 0700) != 0) {
+        error = errno;
+        close(fd);
+        errno = error;
         return -1;
     }
     return fd;
@@ -840,7 +964,9 @@ static int open_install_stage(void) {
     int dir = open_install_dir();
     if (dir < 0) return -1;
     if (unlinkat(dir, INSTALL_APK_NAME, 0) != 0 && errno != ENOENT) {
+        int error = errno;
         close(dir);
+        errno = error;
         return -1;
     }
     int fd = openat(
@@ -849,23 +975,25 @@ static int open_install_stage(void) {
         O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
         0644
     );
+    int error = errno;
     close(dir);
-    if (fd < 0) return -1;
+    if (fd < 0) { errno = error; return -1; }
     struct stat st;
     if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != geteuid() || st.st_nlink != 1) {
         close(fd);
         unlink(INSTALL_STREAM_STAGE);
+        errno = EACCES;
         return -1;
     }
     return fd;
 }
 
 #if !defined(__ANDROID__) && !defined(HAPANELD_TEST)
-// The host compile check has no Android runtime and must refuse every installation.
+// The host compile check has no Android verifier. Refuse installation.
 static const char *verify_install_stage(uint64_t install_deadline, int *companion_downgrade) {
     (void)install_deadline;
     (void)companion_downgrade;
-    return "ERR\n";
+    return "FAIL VERIFY_UNAVAILABLE\n";
 }
 #else
 // The verifier DEX travels inside the helper ELF, so an app process cannot replace its code or
@@ -919,15 +1047,15 @@ static int verifier_verdict_matches(const char *output, size_t used, const char 
 
 static const char *verify_install_stage(uint64_t install_deadline, int *companion_downgrade) {
     char sdk[8] = "";
-#ifdef __ANDROID__
-    int value = android_get_device_api_level();
-    if (value < 26 || value > 99) return "ERR\n";
-    snprintf(sdk, sizeof sdk, "%d", value);
+#ifdef HAPANELD_TEST
+    strcpy(sdk, "26"); // Host fixtures have no Android property area.
 #else
-    strcpy(sdk, "26");
+    if (props_get("ro.build.version.sdk", sdk, sizeof sdk) != 0) return "FAIL VERIFY_UNAVAILABLE\n";
+    uint32_t value = 0;
+    if (parse_u32(sdk, 26, 99, &value) != 0) return "FAIL VERIFY_UNAVAILABLE\n";
 #endif
     if (!framework_remaining(install_deadline) || stage_install_verifier() != 0)
-        return "ERR\n";
+        return "FAIL VERIFY_UNAVAILABLE\n";
     const char *const argv[] = {
         "sh", "-c",
         "CLASSPATH=" INSTALL_VERIFIER_PATH
@@ -951,7 +1079,7 @@ static const char *verify_install_stage(uint64_t install_deadline, int *companio
             return NULL;
         }
     }
-    return "ERR\n";
+    return command_exited_with(status, 10) ? "FAIL APK_REJECTED\n" : "FAIL VERIFY_UNAVAILABLE\n";
 }
 
 #endif
@@ -962,52 +1090,145 @@ void cmd_install(conn_ctx *ctx, const char *args) {
 }
 
 static int parse_install_stream_size(const char *args, uint64_t *size) {
-    if (!args || !*args) return -1;
-    errno = 0;
-    char *end = NULL;
-    unsigned long long value = strtoull(args, &end, 10);
-    if (errno != 0 || end == args || *end != '\0' || value == 0 || value > MAX_INSTALL_STREAM_BYTES)
-        return -1;
-    *size = (uint64_t)value;
-    return 0;
+    return parse_u64(args, 1, MAX_INSTALL_STREAM_BYTES, size);
 }
 
-static int copy_exact(int input, int output, uint64_t remaining) {
-    char buf[65536];
-    while (remaining > 0) {
-        size_t wanted = remaining < sizeof buf ? (size_t)remaining : sizeof buf;
-        ssize_t n = read(input, buf, wanted);
-        if (n < 0) {
+static const char *write_install_chunk(int fd, const char *buf, size_t count) {
+    while (count > 0) {
+        ssize_t written = write(fd, buf, count);
+        if (written < 0) {
             if (errno == EINTR) continue;
-            return -1;
+            return install_stage_error(errno);
         }
-        if (n == 0) return -1;
-        size_t offset = 0;
-        while (offset < (size_t)n) {
-            ssize_t written = write(output, buf + offset, (size_t)n - offset);
-            if (written < 0) {
-                if (errno == EINTR) continue;
-                return -1;
-            }
-            if (written == 0) return -1;
-            offset += (size_t)written;
-        }
-        remaining -= (uint64_t)n;
+        if (written == 0) return "FAIL STAGING_FAILED\n";
+        buf += written;
+        count -= (size_t)written;
     }
-    char extra;
+    return NULL;
+}
+
+static const char *copy_install_payload(int input, int output, uint64_t remaining) {
+    char buf[65536];
+    const char *stage_failure = NULL;
+    uint64_t drain_deadline = 0;
     for (;;) {
-        ssize_t n = read(input, &extra, 1);
-        if (n < 0 && errno == EINTR) continue;
-        return n == 0 ? 0 : -1;
+        if (stage_failure) {
+            // The client reads its reply after writing and half-closing. Discard only the
+            // admitted body within a fixed budget so a stalled sender cannot extend cleanup.
+            unsigned timeout = framework_remaining(drain_deadline);
+            if (!timeout) return stage_failure;
+            struct pollfd event = { .fd = input, .events = POLLIN };
+            int ready = poll(&event, 1, (int)timeout);
+            if (ready < 0 && errno == EINTR) continue;
+            if (ready <= 0) return stage_failure;
+        }
+
+        // EOF after exactly the declared bytes is part of the frame.
+        size_t wanted = remaining == 0 ? 1 : remaining < sizeof buf ? (size_t)remaining : sizeof buf;
+        ssize_t n = stage_failure ? recv(input, buf, wanted, MSG_DONTWAIT) : read(input, buf, wanted);
+        if (n < 0 && (errno == EINTR || (stage_failure && (errno == EAGAIN || errno == EWOULDBLOCK))))
+            continue;
+        if (stage_failure && (n <= 0 || remaining == 0)) return stage_failure;
+        if (n == 0 && remaining == 0) return NULL;
+        if (n <= 0 || remaining == 0) return "FAIL UPLOAD_FAILED\n";
+        remaining -= (uint64_t)n;
+        if (!stage_failure && (stage_failure = write_install_chunk(output, buf, (size_t)n)))
+            drain_deadline = deadline_after(HAPANELD_INSTALL_DRAIN_TIMEOUT_MS);
     }
+}
+
+static int starts_with(const char *text, const char *prefix) {
+    return strncmp(text, prefix, strlen(prefix)) == 0;
+}
+
+static int pm_storage_exception(const char *output) {
+    // Older Java pm prints the session-creation exception as a single Error line. The
+    // package shell command prints the same exception first, followed by its stack trace.
+    if (starts_with(output, "Error: ")) output += strlen("Error: ");
+    else if (starts_with(output, "\nException occurred while executing 'install':\n"))
+        output += strlen("\nException occurred while executing 'install':\n");
+    else if (starts_with(output, "\nException occurred while executing:\n"))
+        output += strlen("\nException occurred while executing:\n");
+    else return 0;
+    if (starts_with(output, "android.os.ParcelableException: "))
+        output += strlen("android.os.ParcelableException: ");
+    const char *prefix = "java.io.IOException: ";
+    if (!starts_with(output, prefix)) return 0;
+    output += strlen(prefix);
+    size_t len = strcspn(output, "\r\n");
+    const char *internal = "Requested internal only, but not enough space";
+    const char *existing = "Not enough space on existing volume ";
+    const char *upgrade = " upgrade";
+    const char *automatic = "No special requests, but no room on allowed volumes. ";
+    return (len == strlen(internal) && starts_with(output, internal)) ||
+        (len > strlen(existing) + strlen(upgrade) && starts_with(output, existing) &&
+         memcmp(output + len - strlen(upgrade), upgrade, strlen(upgrade)) == 0) ||
+        (len >= strlen(automatic) && starts_with(output, automatic));
+}
+
+static int pm_write_no_space(const char *message, const char *end) {
+    // StorageManagerService reports both byte counts in the session write IOException.
+    const char *prefix = "Failed to allocate ";
+    const char *separator = " because only ";
+    const char *suffix = " allocatable";
+    if (!starts_with(message, prefix)) return 0;
+    message += strlen(prefix);
+    size_t digits = strspn(message, "0123456789");
+    if (!digits || !starts_with(message + digits, separator)) return 0;
+    message += digits + strlen(separator);
+    digits = strspn(message, "0123456789");
+    return digits && starts_with(message + digits, suffix) && message + digits + strlen(suffix) == end;
+}
+
+static const char *pm_install_failure(const char *output, size_t used) {
+    // Only a PackageManager result or a known pre-commit failure can resolve this request.
+    // An empty capture (including overflow) or a wrapper/Binder error leaves it uncertain.
+    if (!used || memchr(output, '\0', used)) return NULL;
+    if (pm_storage_exception(output)) return "FAIL NO_SPACE\n";
+
+    if (used > 0 && output[used - 1] == '\n') used--;
+    if (used > 0 && output[used - 1] == '\r') used--;
+    if (memchr(output, '\n', used) || memchr(output, '\r', used)) return NULL;
+
+    const char *write_prefix = "Error: failed to write; ";
+    if (used > strlen(write_prefix) && starts_with(output, write_prefix)) {
+        return pm_write_no_space(output + strlen(write_prefix), output + used)
+            ? "FAIL NO_SPACE\n" : "FAIL PM_FAILED\n";
+    }
+
+    const char *prefix = "Failure [";
+    if (used <= strlen(prefix) + 1 || output[used - 1] != ']' || !starts_with(output, prefix))
+        return NULL;
+    const char *code = output + strlen(prefix);
+    static const struct { const char *code; const char *reply; } reasons[] = {
+        { "INSTALL_FAILED_INSUFFICIENT_STORAGE", "FAIL NO_SPACE\n" },
+        { "INSTALL_FAILED_UPDATE_INCOMPATIBLE", "FAIL SIGNATURE_MISMATCH\n" },
+        { "INSTALL_FAILED_SHARED_USER_INCOMPATIBLE", "FAIL SIGNATURE_MISMATCH\n" },
+        { "INSTALL_FAILED_VERSION_DOWNGRADE", "FAIL VERSION_DOWNGRADE\n" },
+        { "INSTALL_FAILED_INVALID_APK", "FAIL INVALID_APK\n" },
+        { "INSTALL_PARSE_FAILED_NO_CERTIFICATES", "FAIL INVALID_APK\n" },
+    };
+    for (size_t i = 0; i < sizeof reasons / sizeof reasons[0]; i++) {
+        size_t len = strlen(reasons[i].code);
+        const char *end = output + used - 1;
+        if (starts_with(code, reasons[i].code) && (code + len == end ||
+            (end - (code + len) > 2 && code[len] == ':' && code[len + 1] == ' ')))
+            return reasons[i].reply;
+    }
+    return "FAIL PM_FAILED\n";
 }
 
 // Two-phase upload keeps binary bytes out of server.c's line accumulator: the client sends only this
 // command, waits for READY, then writes exactly <bytes>. The app opened its own private file, while
 // this SELinux domain reads only the authenticated socket and writes the root staging path.
-static void install_stream(conn_ctx *ctx, const char *args, int upgrade_only) {
+static void install_stream(conn_ctx *ctx, const char *args, int upgrade_only, int reasoned) {
+    ctx->terminal = 1;
     uint64_t size;
-    if (parse_install_stream_size(args, &size) != 0) {
+    // Preserve a CRLF delimiter already read in full. Any other prefetched bytes arrived
+    // before admission and cannot be a valid body.
+    size_t delimiter_tail = ctx->request_terminator == '\r' && ctx->body_prefix_len &&
+        ctx->body_prefix[0] == '\n' ? 1 : 0;
+    if (ctx->body_prefix_len > delimiter_tail || parse_install_stream_size(args, &size) != 0) {
         reply(ctx->fd, "STREAMERR\n");
         return;
     }
@@ -1022,67 +1243,77 @@ static void install_stream(conn_ctx *ctx, const char *args, int upgrade_only) {
     }
 
     struct statvfs space;
-    if (statvfs(INSTALL_STAGE_PARENT, &space) != 0 ||
-        space.f_bavail == 0 || space.f_frsize == 0 ||
-        size > UINT64_MAX - INSTALL_HEADROOM_BYTES ||
-        (uint64_t)space.f_bavail > UINT64_MAX / (uint64_t)space.f_frsize ||
-        (uint64_t)space.f_bavail * (uint64_t)space.f_frsize < size + INSTALL_HEADROOM_BYTES) {
+    const char *result = NULL;
+    if (statvfs(INSTALL_STAGE_PARENT, &space) != 0 || space.f_frsize == 0) {
+        result = "FAIL STAGING_FAILED\n";
+    } else if ((uint64_t)space.f_bavail < (size + INSTALL_HEADROOM_BYTES - 1) / space.f_frsize + 1) {
+        result = "FAIL NO_SPACE\n";
+    }
+
+    int output = -1;
+    if (!result) {
+        output = open_install_stage();
+        if (output < 0 || fchmod(output, 0644) != 0) {
+            result = install_stage_error(errno);
+            if (output >= 0) close(output);
+            unlink(INSTALL_STREAM_STAGE);
+        }
+    }
+    if (result) {
         pthread_mutex_unlock(&install_lock);
         guard_maintenance_install_end();
-        reply(ctx->fd, "STREAMERR\n");
+        reply(ctx->fd, reasoned ? result : "STREAMERR\n");
         return;
     }
 
-    int output = open_install_stage();
-    if (output < 0 || fchmod(output, 0644) != 0) {
-        if (output >= 0) close(output);
-        unlink(INSTALL_STREAM_STAGE);
-        pthread_mutex_unlock(&install_lock);
-        guard_maintenance_install_end();
-        reply(ctx->fd, "STREAMERR\n");
-        return;
-    }
-
-    reply(ctx->fd, "READY\n");
-    // EOF is part of the frame: it proves the client sent neither fewer nor more bytes than declared.
-    int copied = copy_exact(ctx->fd, output, size) == 0;
-    int synced = copied && fsync(output) == 0;
-    int closed = close(output) == 0;
-    int installed = 0;
-    int uncertain = 0;
-    const char *result = copied && synced && closed ? NULL : "ERR\n";
-    int companion_downgrade = 0;
+    if (reply(ctx->fd, "READY\n") == 0) result = copy_install_payload(ctx->fd, output, size);
+    else result = "FAIL UPLOAD_FAILED\n";
+    if (!result && fsync(output) != 0) result = install_stage_error(errno);
+    if (close(output) != 0 && !result) result = install_stage_error(errno);
     uint64_t install_deadline = deadline_after(HAPANELD_INSTALL_TIMEOUT_MS);
+    int companion_downgrade = 0;
     if (!result) result = verify_install_stage(install_deadline, &companion_downgrade);
-    unsigned remaining = framework_remaining(install_deadline);
-    if (!result && remaining) {
+    if (!result) {
         const char *const upgrade_argv[] = { "pm", "install", "-r", INSTALL_STREAM_STAGE, NULL };
         const char *const replace_argv[] = { "pm", "install", "-r", "-d", INSTALL_STREAM_STAGE, NULL };
-        int status = sysexec_run_argv_timeout("/system/bin/pm",
-            !upgrade_only && companion_downgrade ? replace_argv : upgrade_argv, 1, remaining, NULL);
-        installed = status == 0;
+        const char *const *argv = !upgrade_only && companion_downgrade ? replace_argv : upgrade_argv;
+        char pm_output[4096];
+        size_t used = 0;
+        unsigned remaining = framework_remaining(install_deadline);
+        int status = remaining ? (reasoned
+            ? sysexec_capture_argv_result("/system/bin/pm", argv, pm_output, sizeof pm_output,
+                                          &used, remaining)
+            : sysexec_run_argv_timeout("/system/bin/pm", argv, 1, remaining, NULL)) : -2;
         // A lost wrapper cannot adjudicate PackageManager's work: Binder may already have committed.
         // Final EOF keeps the app's existing may-have-committed recovery rather than a false rejection.
-        uncertain = status < 0;
-    }
+        if (status == 0) result = "OK\n";
+        else if (status >= 0 && (!reasoned || WIFEXITED(status)))
+            result = reasoned ? pm_install_failure(pm_output, used) : "ERR\n";
+    } else if (!reasoned && strcmp(result, "FAIL APK_REJECTED\n") != 0 &&
+               strcmp(result, "FAIL VERIFY_UNAVAILABLE\n") != 0) result = "ERR\n";
     unlink(INSTALL_STREAM_STAGE);
     pthread_mutex_unlock(&install_lock);
     guard_maintenance_install_end();
-    if (uncertain) {
-        shutdown(ctx->fd, SHUT_RDWR);
-        return;
-    }
-    reply(ctx->fd, installed ? "OK\n" : "ERR\n");
+    if (result) reply(ctx->fd, result);
+    else shutdown(ctx->fd, SHUT_RDWR);
 }
 
 void cmd_installstream(conn_ctx *ctx, const char *args) {
-    install_stream(ctx, args, 0);
+    install_stream(ctx, args, 0, 0);
 }
 
 // A provider update must preserve PackageManager's downgrade rejection even if another installer
 // advances the package after the app's last observation. Older helpers refuse this distinct verb.
 void cmd_installstreamupgrade(conn_ctx *ctx, const char *args) {
-    install_stream(ctx, args, 1);
+    install_stream(ctx, args, 1, 0);
+}
+
+void cmd_installstream2(conn_ctx *ctx, const char *args) {
+    install_stream(ctx, args, 0, 1);
+}
+
+void cmd_installstreamupgrade2(conn_ctx *ctx, const char *args) {
+    install_stream(ctx, args, 1, 1);
 }
 
 // Compatibility acknowledgement for clients which clean retained inputs from the removed pathname

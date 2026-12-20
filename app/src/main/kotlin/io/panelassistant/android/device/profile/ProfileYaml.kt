@@ -96,7 +96,7 @@ internal object ProfileYaml {
 
     fun sha256(raw: String): String = sha256(raw.toByteArray(StandardCharsets.UTF_8))
 
-    private fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256")
+    internal fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256")
         .digest(bytes)
         .joinToString("") { "%02x".format(it) }
 
@@ -195,16 +195,16 @@ private class SchemaReader(private val issues: MutableList<ProfileIssue>) {
         val launcher = map(platform["launcher"], "platform.launcher", setOf("vendor_home_packages", "vendor_service")).orEmpty()
         val vendorService = map(launcher["vendor_service"], "platform.launcher.vendor_service", setOf("activity", "port"))
         val hardware = map(root["hardware"], "hardware", setOf(
-            "led", "screen_off", "has_button_backlight", "local_wake", "zigbee_gateway_dir", "relay_base",
-            "relay_base_fallbacks", "relay_count", "relay_gpio_control", "button_led_gpio_base", "touch_click_gain", "camera", "microphone", "speaker",
-            "camera_lens_offset_px", "backlight", "button_backlight", "microphone_capture",
+            "led", "screen_off", "has_button_backlight", "local_wake", "zigbee_gateway_dir", "ezsp_mode", "relay_base",
+            "relay_base_fallbacks", "relay_count", "relay_polarity", "relay_gpio_control", "button_led_gpio_base", "touch_click_gain", "camera", "microphone", "speaker", "battery",
+            "camera_lens_offset_px", "backlight", "min_brightness", "button_backlight", "microphone_capture",
         ), required = true).orEmpty()
         val led = map(hardware["led"], "hardware.led", setOf("mechanism", "transfer", "gamma", "points", "floor", "count"), required = true).orEmpty()
         val sensors = map(
             root["sensors"],
             "sensors",
             setOf(
-                "proximity_technology", "proximity_gpio", "light_technology", "cht8305", "vi530x", "room_temp_offset_c", "proximity_calibration",
+                "proximity", "proximity_technology", "proximity_gpio", "light_technology", "cht8305", "cht8305_android_fallback", "vi530x", "ex_ctl_human", "room_temp_offset_c", "proximity_calibration",
             ) + LEGACY_PROXIMITY_CLASSIFIER_KEYS,
         ).orEmpty()
         val identity = map(root["identity"], "identity", setOf("manufacturer", "model", "model_label_strategy")).orEmpty()
@@ -223,12 +223,12 @@ private class SchemaReader(private val issues: MutableList<ProfileIssue>) {
         val provisioningSoftware = map(
             provisioning["software"],
             "provisioning.software",
-            setOf("webview", "companion"),
+            setOf("webview", "companion", "renderers"),
         ).orEmpty()
         val provisioningWebView = map(
             provisioningSoftware["webview"],
             "provisioning.software.webview",
-            setOf("artifact"),
+            setOf("artifact", "abis", "providers", "max_major"),
         )
         val provisioningCompanion = map(
             provisioningSoftware["companion"],
@@ -323,9 +323,11 @@ private class SchemaReader(private val issues: MutableList<ProfileIssue>) {
                 // Absent stays null (undeclared); an explicit empty list is a declaration of its own.
                 localWake = if (hardware.containsKey("local_wake")) stringList(hardware["local_wake"], "hardware.local_wake") else null,
                 zigbeeGatewayDir = string(hardware, "zigbee_gateway_dir", "hardware"),
+                ezspMode = string(hardware, "ezsp_mode", "hardware"),
                 relayBase = string(hardware, "relay_base", "hardware"),
                 relayBaseFallbacks = stringList(hardware["relay_base_fallbacks"], "hardware.relay_base_fallbacks"),
                 relayCount = integer(hardware, "relay_count", "hardware"),
+                relayPolarity = string(hardware, "relay_polarity", "hardware"),
                 relayGpioControl = intList(hardware["relay_gpio_control"], "hardware.relay_gpio_control"),
                 buttonLedGpioBase = integer(hardware, "button_led_gpio_base", "hardware"),
                 touchClickGain = float(hardware, "touch_click_gain", "hardware"),
@@ -333,18 +335,23 @@ private class SchemaReader(private val issues: MutableList<ProfileIssue>) {
                 microphoneDeclared = boolean(hardware, "microphone", "hardware"),
                 microphoneCapture = microphoneCapture(hardware["microphone_capture"]),
                 hasSpeaker = boolean(hardware, "speaker", "hardware") ?: true,
+                batteryDeclared = boolean(hardware, "battery", "hardware"),
                 cameraLensOffsetPx = integer(hardware, "camera_lens_offset_px", "hardware"),
                 backlight = backlight(hardware["backlight"]),
+                minBrightness = integer(hardware, "min_brightness", "hardware"),
                 buttonBacklight = map(hardware["button_backlight"], "hardware.button_backlight", CURVE_KEYS)
                     ?.let { lightCurve(it, "hardware.button_backlight", transferRequired = true) },
             ),
             sensors = ProfileSensors(
+                proximityDeclared = boolean(sensors, "proximity", "sensors"),
                 proximityTechnology = string(sensors, "proximity_technology", "sensors"),
                 proximityCalibration = proximityCalibration(sensors["proximity_calibration"]),
                 proximityGpio = integer(sensors, "proximity_gpio", "sensors"),
                 lightTechnology = string(sensors, "light_technology", "sensors"),
                 cht8305 = boolean(sensors, "cht8305", "sensors") ?: false,
+                cht8305AndroidFallback = boolean(sensors, "cht8305_android_fallback", "sensors") ?: false,
                 vi530x = boolean(sensors, "vi530x", "sensors") ?: false,
+                exCtlHuman = boolean(sensors, "ex_ctl_human", "sensors") ?: false,
                 roomTempOffsetC = float(sensors, "room_temp_offset_c", "sensors") ?: 0f,
             ),
             identity = ProfileIdentity(
@@ -360,14 +367,30 @@ private class SchemaReader(private val issues: MutableList<ProfileIssue>) {
             ),
             provisioning = ProfileProvisioning(
                 software = ProfileProvisioningSoftware(
+                    renderers = stringList(
+                        provisioningSoftware["renderers"],
+                        "provisioning.software.renderers",
+                    ),
                     webView = provisioningWebView?.let {
                         ProfileWebViewProvisioning(
                             artifact = string(
                                 it,
                                 "artifact",
                                 "provisioning.software.webview",
-                                required = true,
-                            ).orEmpty(),
+                            ),
+                            abis = stringList(
+                                it["abis"],
+                                "provisioning.software.webview.abis",
+                            ),
+                            providers = stringList(
+                                it["providers"],
+                                "provisioning.software.webview.providers",
+                            ),
+                            maxMajor = integer(
+                                it,
+                                "max_major",
+                                "provisioning.software.webview",
+                            ),
                         )
                     },
                     companion = provisioningCompanion?.let {
@@ -829,9 +852,11 @@ internal fun ProfileDocument.toYamlMap(): Map<String, Any?> = linkedMapOf(
         // Null is dropped and an empty list is written, so undeclared and "Home Assistant only" both survive.
         "local_wake" to hardware.localWake,
         "zigbee_gateway_dir" to hardware.zigbeeGatewayDir,
+        "ezsp_mode" to hardware.ezspMode,
         "relay_base" to hardware.relayBase,
         "relay_base_fallbacks" to hardware.relayBaseFallbacks.takeIf { it.isNotEmpty() },
         "relay_count" to hardware.relayCount,
+        "relay_polarity" to hardware.relayPolarity,
         "relay_gpio_control" to hardware.relayGpioControl.takeIf { it.isNotEmpty() },
         "button_led_gpio_base" to hardware.buttonLedGpioBase,
         "touch_click_gain" to hardware.touchClickGain,
@@ -850,13 +875,16 @@ internal fun ProfileDocument.toYamlMap(): Map<String, Any?> = linkedMapOf(
         },
         // Written only when false, so profiles that never declared it keep their canonical form.
         "speaker" to hardware.hasSpeaker.takeUnless { it },
+        "battery" to hardware.batteryDeclared,
         "camera_lens_offset_px" to hardware.cameraLensOffsetPx,
         "backlight" to hardware.backlight?.let { backlight ->
             backlight.curve.toYamlFields().apply { put("route", backlight.route) }.withoutNullValues()
         },
+        "min_brightness" to hardware.minBrightness,
         "button_backlight" to hardware.buttonBacklight?.toYamlFields()?.withoutNullValues(),
     ).withoutNullValues(),
     "sensors" to linkedMapOf(
+        "proximity" to sensors.proximityDeclared,
         "proximity_technology" to sensors.proximityTechnology,
         "proximity_gpio" to sensors.proximityGpio,
         "proximity_calibration" to sensors.proximityCalibration?.let {
@@ -883,7 +911,9 @@ internal fun ProfileDocument.toYamlMap(): Map<String, Any?> = linkedMapOf(
         },
         "light_technology" to sensors.lightTechnology,
         "cht8305" to sensors.cht8305,
+        "cht8305_android_fallback" to sensors.cht8305AndroidFallback.takeIf { it },
         "vi530x" to sensors.vi530x,
+        "ex_ctl_human" to sensors.exCtlHuman.takeIf { it },
         "room_temp_offset_c" to sensors.roomTempOffsetC,
     ).withoutNullValues(),
     "identity" to linkedMapOf(
@@ -919,11 +949,17 @@ internal fun ProfileDocument.toYamlMap(): Map<String, Any?> = linkedMapOf(
     "provisioning" to linkedMapOf(
         "software" to linkedMapOf(
             "webview" to provisioning.software.webView?.let {
-                linkedMapOf("artifact" to it.artifact)
+                linkedMapOf<String, Any?>(
+                    "artifact" to it.artifact,
+                    "abis" to it.abis.takeIf { list -> list.isNotEmpty() },
+                    "providers" to it.providers.takeIf { list -> list.isNotEmpty() },
+                    "max_major" to it.maxMajor,
+                ).withoutNullValues()
             },
             "companion" to provisioning.software.companion?.let {
                 linkedMapOf("max_version" to it.maxVersion)
             },
+            "renderers" to provisioning.software.renderers.takeIf { it.isNotEmpty() },
         ).withoutNullValues(),
         "display" to linkedMapOf(
             "density" to when (val density = provisioning.display.density) {

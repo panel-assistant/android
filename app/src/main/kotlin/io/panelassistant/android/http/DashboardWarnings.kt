@@ -43,6 +43,24 @@ internal fun haSignInBanner(strings: AppStrings): String = notice(
         """<a href="${localizedHref("configure#cfg-ha-oauth", strings)}">${esc(strings.get("dashboard.banner.ha_sign_in.action"))}</a>.""",
 )
 
+/** A measured mismatch still present after the best effort correction, shared by page and status. */
+internal fun haTimeNotice(
+    enabled: Boolean,
+    snapshot: io.panelassistant.android.panelassistant.HaTimeSyncSnapshot,
+    strings: AppStrings,
+): NoticeSpec? {
+    if (!enabled || !snapshot.warning) return null
+    return NoticeSpec(
+        NoticeSeverity.ACTION_NEEDED,
+        title = esc(strings.get("runtime.ha_time.title")),
+        detail = esc(formattedString(strings, "runtime.ha_time.detail",
+            "minutes" to ((snapshot.offsetMs ?: 0L) / 60_000L).toString(),
+            "zone" to (snapshot.timeZone ?: "unknown"),
+            "ha_zone" to (snapshot.haTimeZone ?: "unknown"),
+        )),
+    )
+}
+
 internal fun recoveryNotice(state: PanelStatus.DashboardRecoveryState, strings: AppStrings): NoticeSpec? {
     val key = when (state) {
         PanelStatus.DashboardRecoveryState.NONE -> return null
@@ -117,10 +135,10 @@ internal fun powerSafetyNotice(
     val control = when {
         !inlineRepair -> """<a href="${localizedHref("configure#cfg-keep_awake", strings)}">${esc(strings.get("shell.nav.configure"))} →</a>"""
         advisory.action == PowerSafetyAdvisoryAction.REPAIR ->
-            """<form method="post" action="api/v1/power-safety/repair" data-power-safety-repair style="display:inline"><button class="pbtn" type="submit" data-hardened-approval title="${esc(strings.get("runtime.power_safety.button.repair_title"))}">${esc(strings.get("runtime.power_safety.button.repair"))}</button> <span class="power-safety-repair-result" role="status" aria-live="polite"></span></form>"""
+            """<form method="post" action="api/v1/power-safety/repair" data-power-safety-repair style="display:inline"><button class="pbtn" type="submit" title="${esc(strings.get("runtime.power_safety.button.repair_title"))}">${esc(strings.get("runtime.power_safety.button.repair"))}</button> <span class="power-safety-repair-result" role="status" aria-live="polite"></span></form>"""
         advisory.action == PowerSafetyAdvisoryAction.ACKNOWLEDGE -> {
             val fingerprint = requireNotNull(advisory.acknowledgementFingerprint)
-            """<form method="post" action="api/v1/power-safety/acknowledge" data-power-safety-acknowledge style="display:inline"><input type="hidden" name="fingerprint" value="${esc(fingerprint)}"><button class="pbtn" type="submit" data-hardened-approval title="${esc(strings.get("runtime.power_safety.button.hide_title"))}">${esc(strings.get("runtime.power_safety.button.hide"))}</button> <span class="power-safety-acknowledge-result" role="status" aria-live="polite"></span></form>"""
+            """<form method="post" action="api/v1/power-safety/acknowledge" data-power-safety-acknowledge style="display:inline"><input type="hidden" name="fingerprint" value="${esc(fingerprint)}"><button class="pbtn" type="submit">${esc(strings.get("runtime.power_safety.button.hide"))}</button> <span class="power-safety-acknowledge-result" role="status" aria-live="polite"></span></form>"""
         }
         else -> ""
     }
@@ -141,13 +159,19 @@ internal fun storageBanner(storage: HealthAudit.StoragePresentation, strings: Ap
     storageNotice(storage, strings)?.html(strings).orEmpty()
 
 /** The WebView-too-old notice; its action opens this panel model's update steps ([webViewUpdateSteps]). */
-internal fun webviewOldNotice(detail: String, strings: AppStrings, manageInstall: Boolean, profileId: String): String = notice(
+internal fun webviewOldNotice(
+    detail: String,
+    strings: AppStrings,
+    manageInstall: Boolean,
+    profileId: String,
+    webViewPolicy: io.panelassistant.android.device.WebViewPolicy = io.panelassistant.android.device.WebViewPolicy.EMPTY,
+): String = notice(
     NoticeSeverity.ACTION_NEEDED, strings,
     title = esc(strings.get("dashboard.banner.webview_old.title")),
     detail = """(${esc(detail)}) ${esc(strings.get("dashboard.banner.webview_old.explanation"))} """ +
         """${esc(formattedString(strings, "dashboard.banner.webview_old.target", "version" to PanelHealth.MIN_CHROMIUM.toString()))}.""" +
         (if (manageInstall) """ <a href="${localizedHref("install", strings)}">${esc(strings.get("dashboard.banner.manage_install"))}</a>""" else ""),
-    action = """<a href="${webViewUpdateSteps(profileId)}" target="_blank" rel="noopener">${esc(strings.get("dashboard.banner.webview_old.update_action"))}</a>""",
+    action = """<a href="${webViewUpdateSteps(profileId, webViewPolicy)}" target="_blank" rel="noopener">${esc(strings.get("dashboard.banner.webview_old.update_action"))}</a>""",
 )
 
 internal fun noRendererNotice(strings: AppStrings, action: String = ""): String = notice(
@@ -169,8 +193,15 @@ internal fun schemaRollbackNotice(detail: String, strings: AppStrings): String =
 /** One dashboard banner for a health finding. Update findings link to the Install tab (where the user
  *  manages versions) and carry an "Ignore this version" button — a per-version dismissal that stays
  *  hidden until a newer release ships (see Config.ignoreUpdate / UpdateChecker.visible). */
-internal fun bannerFor(f: HealthAudit.Finding, strings: AppStrings, profileId: () -> String): String = when (f.kind) {
-    HealthAudit.Kind.WEBVIEW_OLD -> webviewOldNotice(f.detail, strings, manageInstall = true, profileId = profileId())
+internal fun bannerFor(
+    f: HealthAudit.Finding,
+    strings: AppStrings,
+    profileId: () -> String,
+    webViewPolicy: () -> io.panelassistant.android.device.WebViewPolicy = { io.panelassistant.android.device.WebViewPolicy.EMPTY },
+): String = when (f.kind) {
+    HealthAudit.Kind.WEBVIEW_OLD -> webviewOldNotice(
+        f.detail, strings, manageInstall = true, profileId = profileId(), webViewPolicy = webViewPolicy(),
+    )
     HealthAudit.Kind.NO_RENDERER -> noRendererNotice(strings)
     HealthAudit.Kind.UPDATE -> {
         val u = f.update!!

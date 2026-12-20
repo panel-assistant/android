@@ -14,6 +14,7 @@ import io.panelassistant.android.control.KioskController
 import io.panelassistant.android.control.LedEffectController
 import io.panelassistant.android.control.NavbarController
 import io.panelassistant.android.control.NavigateController
+import io.panelassistant.android.control.PortalUsbAdbRegistration
 import io.panelassistant.android.control.PrivilegeRoute
 import io.panelassistant.android.control.PrivilegedRouteObservation
 import io.panelassistant.android.control.RelayController
@@ -89,6 +90,9 @@ internal class ServiceSystemControls(
     private val sensors: () -> SensorReporter,
     private val announceRestart: (String, String, Long) -> Unit,
     private val vendorUp: () -> Unit,
+    private val portalUsbAdbRegistration: PortalUsbAdbRegistration = PortalUsbAdbRegistration(
+        isStopping = { teardownBoundary.isStopping },
+    ),
 ) {
     private val core: PanelStateCore get() = runtime().current().core
     private val launcherHomePolicyGeneration = java.util.concurrent.atomic.AtomicLong()
@@ -134,9 +138,6 @@ internal class ServiceSystemControls(
     private var usbDebuggingFeedback: io.panelassistant.android.control.UsbDebuggingFeedback? = null
 
     private val accessibilityRestore = io.panelassistant.android.platform.AccessibilityRestoreRegistration(
-        isStopping = { teardownBoundary.isStopping },
-    )
-    private val portalUsbAdbRegistration = io.panelassistant.android.control.PortalUsbAdbRegistration(
         isStopping = { teardownBoundary.isStopping },
     )
     private val portalUsbAdbLock = Any()
@@ -241,17 +242,14 @@ internal class ServiceSystemControls(
             if (!io.panelassistant.android.control.AndroidUsbAdbStore(service).canWriteSecureSettings()) {
                 return@synchronized io.panelassistant.android.control.ControlApplyOutcome.UNAVAILABLE
             }
-            // Persist opt-in before reconcileNow so the observer's optInEnabled() sees true; roll back on failure.
-            if (!config().setUsbAdbPersist(true)) {
+            // The observer needs opt-in before reconciliation. Only roll back a choice made by this request.
+            val alreadyEnabled = config().usbAdbPersist
+            if (!alreadyEnabled && !config().setUsbAdbPersist(true)) {
                 return@synchronized io.panelassistant.android.control.ControlApplyOutcome.FAILED
             }
-            val handle = openPortalUsbAdbObserver()
-            if (handle == null) {
-                config().setUsbAdbPersist(false)
-                return@synchronized io.panelassistant.android.control.ControlApplyOutcome.FAILED
-            }
-            val outcome = handle.restorer.reconcileNow()
-            if (outcome != io.panelassistant.android.control.ControlApplyOutcome.APPLIED) {
+            val outcome = openPortalUsbAdbObserver()?.restorer?.reconcileNow()
+                ?: io.panelassistant.android.control.ControlApplyOutcome.FAILED
+            if (!alreadyEnabled && outcome != io.panelassistant.android.control.ControlApplyOutcome.APPLIED) {
                 config().setUsbAdbPersist(false)
                 portalUsbAdbRegistration.stop()
             }
@@ -391,6 +389,7 @@ internal class ServiceSystemControls(
         navbar = NavbarController(
             service, system, volume, brightness(), { config().launcherPackage }, { config().dashboardPackage },
             profile().appCanSu, profile().hasRecents,
+            allowSuFallback = profile().suForm != io.panelassistant.android.device.SuForm.NONE,
             onBrightnessChanged = { level ->
                 autoBright().noteExternalBrightness(level, BrightnessPreferenceOrigin.PANEL_CONTROLS)
             },
@@ -469,7 +468,12 @@ internal class ServiceSystemControls(
     }
 
     fun startZigbeeHealth() {
-        if (profile().zigbeeGatewayDir != null) zigbeeHealth.start()
+        // On every panel, not only one with a router: an earlier build may have left the helper's native
+        // EZSP router holding the radio, and this build never starts or controls it.
+        Thread({ runCatching { zigbee.releaseNativeRouter() } }, "zigbee-native-release")
+            .apply { isDaemon = true }
+            .start()
+        if (profile().hasZigbeeRadio) zigbeeHealth.start()
     }
 
     fun startPolicies(kioskRecoveredAtStartup: Boolean) {
@@ -479,6 +483,10 @@ internal class ServiceSystemControls(
         // re-assert it after a delay if it was enabled. The delay leaves an unlocked window each boot so
         // an admin is never stranded; skipped if it was turned off (corner gesture / :8888 / HA) meanwhile.
         if (config().kioskLock || !kioskRecoveredAtStartup) scheduleKioskReassert()
+        // A rootless update that gives up on its confirmation leaves Android's dead prompt in front.
+        io.panelassistant.android.util.ConfirmedSelfInstaller.configuredSurface = {
+            if (!teardownBoundary.isStopping) returnToConfiguredSurface()
+        }
         // Boot recovery gives a durable interrupted-OFF marker priority over the older persisted
         // ownership bit; only a marker-free ON intent may re-enable TCP. See AdbController.reassert.
         runCatching { adb.reassert() }
@@ -492,9 +500,7 @@ internal class ServiceSystemControls(
             .forService(
                 service,
                 profile().vendorService,
-                returnSurface = {
-                    system.returnAfterVendorStart(config().launcherPackage, config().dashboardPackage, config().builtInRendererReady())
-                },
+                returnSurface = ::returnToConfiguredSurface,
                 stopping = { teardownBoundary.isStopping },
                 onUp = { vendorUp() },
                 allowLaunch = { candidate ->
@@ -508,6 +514,9 @@ internal class ServiceSystemControls(
                 },
             ).also { it.request() }
     }
+
+    private fun returnToConfiguredSurface(): () -> Boolean =
+        system.returnToConfiguredSurface(config().launcherPackage, config().dashboardPackage, config().builtInRendererReady())
 
     fun warmUpRelay() {
         // Issue #93: read-only button-LED GPIO proof in its own coroutine, not queued behind prewarm().
@@ -549,6 +558,15 @@ internal class ServiceSystemControls(
 
     fun stopWatchdog(closeOwner: (String, () -> Unit) -> Unit) {
         closeOwner("watchdog") { watchdog.stop() }
+    }
+
+    /** Starts closing this generation's click; [closed] receives the future the service finalizer waits for. */
+    fun closeTouchSound(closeOwner: (String, () -> Unit) -> Unit, closed: java.util.concurrent.atomic.AtomicReference<java.util.concurrent.Future<Unit>?>) {
+        if (!::touchSound.isInitialized) {
+            closed.set(java.util.concurrent.CompletableFuture.completedFuture(Unit))
+            return
+        }
+        closeOwner("touch sound") { closed.set(touchSound.close()) }
     }
 
     fun closeLedEffect(closeOwner: (String, () -> Unit) -> Unit) {

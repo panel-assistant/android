@@ -174,7 +174,8 @@ export async function attachUiSocket(server, answer, { record = process.env.UI_S
         subscriptions.set(id, sub);
         send({ command_id: id, outcome: 'applied', result: { subscription: id } });
         const update = (value, state = 'known') => send({ subscription: id, observations: [{ channel: name, state, value }] });
-        if (family.append) { streamLogs(sub, rest, update); return; }
+        // The logs family has no HTTP route to stand in for it; Panel Assistant serves it over the session.
+        if (family.append) { update(null, 'unavailable'); return; }
         const read = async () => {
           if (sub.stopped) return;
           const reads = family.reads, single = reads.length === 1;
@@ -203,14 +204,6 @@ export async function attachUiSocket(server, answer, { record = process.env.UI_S
       subscriptions.clear();
       if (record && session && session.length) writeFileSync(record, JSON.stringify(session, null, 1) + '\n');
     });
-
-    // The logs family: the fixture's event stream, forwarded as appended line arrays.
-    async function streamLogs(sub, args, update) {
-      const http = tables.httpRequestFor('logs.stream', args);
-      const answered = await answer({ method: 'GET', url: http.url, headers: {}, socketUrl });
-      const lines = String(answered.body || '').split('\n').filter((line) => line.startsWith('data:')).map((line) => line.slice(5).replace(/^ /, ''));
-      if (!sub.stopped) update(lines);
-    }
   });
 
   return { log, close: () => new Promise((done) => blobServer.close(done)) };

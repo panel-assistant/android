@@ -46,11 +46,9 @@ class Ws2812LedControllerTest {
         assertSame(ledjni, LedFactory.appDirect(wf1589t, ledjni, FakeStrip(present = true)))
     }
 
-    @Test fun neitherNodeUsesTheHelperRoute() {
-        val helper = FakeLed(present = true)
-        val chosen = LedFactory.appDirect(wf1589t, FakeLed(present = false), FakeStrip(present = false), helper)
-        assertEquals(LedBackend.LEDJNI, chosen.backend())
-        assertTrue(chosen.available())
+    @Test fun neitherNodeFallsBackToTheHelper() {
+        val chosen = LedFactory.appDirect(wf1589t, FakeLed(present = false), FakeStrip(present = false))
+        assertTrue(chosen is SocketLedController)
     }
 
     @Test fun configuredFrameSizeAppliesToColourAndOff() {

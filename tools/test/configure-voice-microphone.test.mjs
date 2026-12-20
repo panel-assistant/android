@@ -15,7 +15,6 @@ const NOTICE = 'Microphone muted. The panel hears nothing until its microphone i
 const SCRIPTS = ['/configure-state.js', '/configure-view.js', '/configure-help.js', '/configure-controls.js', '/configure-brightness.js', '/configure-auto-sleep.js', '/configure-cards.js', '/configure-render.js', '/configure.js', '/proximity-learning.js'];
 
 const page = `<!doctype html><html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="/info.css">${i18nBridge()}</head><body>
-  <span id="hardened-approval-description"></span><span id="hardened-approval-conditional-description"></span>
   <button id="tab-basic"></button><button id="tab-adv"></button>
   <div id="cfg-status" class="muted"></div><div id="cfg-groups" class="cards"></div>
   <div id="proximity-learning-mount"></div><div id="cfg-msg" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>

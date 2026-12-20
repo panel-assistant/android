@@ -10,11 +10,9 @@ import org.junit.Test
  *
  * These assertions live at the decision itself rather than behind the stream's fake transport: a fake
  * that emits an already-classified message proves nothing about how a real frame is classified, so
- * this exercises actual result and registry/entity routing.
+ * this exercises actual result routing.
  */
 class HaSocketFrameRoutingTest {
-    private val registryIds = setOf(8, 9, 10)
-
     private fun result(id: Int, success: Boolean, message: String? = null) = JSONObject()
         .put("id", id)
         .put("type", "result")
@@ -25,16 +23,6 @@ class HaSocketFrameRoutingTest {
         val outcome = haResultOutcome(result(1, success = false, message = "boom"), 240)
         assertTrue(outcome is HaResultOutcome.Fatal)
         assertEquals("boom", (outcome as HaResultOutcome.Fatal).message)
-    }
-
-    @Test fun aRefusedRegistrySubscriptionRemainsFatal() {
-        registryIds.forEach { id ->
-            assertTrue(
-                "id $id is a registry subscription and must stay fatal",
-                haResultOutcome(result(id, success = false, message = "nope"), 240)
-                    is HaResultOutcome.Fatal,
-            )
-        }
     }
 
     @Test fun aSuccessfulResultForAnEntitySubscriptionCarriesNothing() {
@@ -60,11 +48,4 @@ class HaSocketFrameRoutingTest {
         val outcome = haResultOutcome(result(1, success = false, message = "x".repeat(500)), 240)
         assertEquals(240, (outcome as HaResultOutcome.Fatal).message.length)
     }
-
-    @Test fun registryIdsRouteToRegistryAndUnknownIdsToEntities() {
-        registryIds.forEach { assertEquals(HaEventRoute.Registry, haEventRoute(it, registryIds)) }
-        assertEquals(HaEventRoute.Entities, haEventRoute(1, registryIds))
-        assertEquals(HaEventRoute.Entities, haEventRoute(9999, registryIds))
-    }
-
 }

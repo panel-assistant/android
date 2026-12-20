@@ -10,6 +10,8 @@ import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.AutomaticGainControl
+import android.media.audiofx.NoiseSuppressor
 import android.util.Log
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.StateFlow
@@ -30,10 +32,14 @@ private const val TAG = "ha-paneld/mic"
  * discard and the platform echo canceller. Whatever it chooses, every consumer receives the contract's
  * 16 kHz mono 16-bit stream: a route other than that is converted by [ConvertingCaptureDevice] before
  * the fan-out, and the default route is handed over unconverted, exactly as before routes existed.
+ *
+ * [held] is the owner's microphone mute, read by the fan-out wherever capture could start and for every frame;
+ * [holdChanged] applies a change to it at once.
  */
 class AndroidMicrophoneSource(
     context: Context,
     private val route: CaptureRoute = CaptureRoute(),
+    held: () -> Boolean = { false },
 ) : MicrophoneSource, MicrophoneSourceLifecycle, CaptureRouteReporting {
 
     private val applicationContext = context.applicationContext
@@ -48,9 +54,12 @@ class AndroidMicrophoneSource(
             log = { Log.w(TAG, it) },
         ),
         logger = { message, error -> if (error != null) Log.w(TAG, message, error) else Log.i(TAG, message) },
+        held = held,
     )
 
     override val state: StateFlow<MicState> get() = fanOut.state
+
+    override fun holdChanged() = fanOut.holdChanged()
 
     override fun lease(
         purpose: MicPurpose,
@@ -196,6 +205,9 @@ internal interface PcmRecorder {
 
     /** The platform echo canceller's state, read from the platform now. */
     fun aecState(): AecState = AecState.REQUESTED_OFF
+
+    /** Runtime-probed platform AudioEffect availability (`AEC`/`NS`/`AGC`), or null if unreported. */
+    fun audioEffects(): PlatformAudioEffects? = null
 }
 
 /**
@@ -284,6 +296,7 @@ internal class AudioRecordCaptureDevice(
             routedDevice = it.routedDevice(),
             aec = it.aecState(),
             warmupReads = 0,
+            effects = it.audioEffects(),
         )
     }
 
@@ -488,6 +501,17 @@ internal fun armPlatformAec(
     return ArmedEchoCanceller(effect, AecState.ARMED)
 }
 
+/** Probe runtime availability of Android platform `AEC`, `NS`, and `AGC` without throwing on OEM HAL errors. */
+internal fun probePlatformAudioEffects(
+    aec: () -> Boolean = AcousticEchoCanceler::isAvailable,
+    ns: () -> Boolean = NoiseSuppressor::isAvailable,
+    agc: () -> Boolean = AutomaticGainControl::isAvailable,
+): PlatformAudioEffects = PlatformAudioEffects(
+    aecAvailable = runCatching(aec).getOrDefault(false),
+    nsAvailable = runCatching(ns).getOrDefault(false),
+    agcAvailable = runCatching(agc).getOrDefault(false),
+)
+
 /** [EchoCancellerPlatform] over `android.media.audiofx.AcousticEchoCanceler`. */
 private object AndroidEchoCanceller : EchoCancellerPlatform {
     override fun isAvailable(): Boolean = AcousticEchoCanceler.isAvailable()
@@ -511,6 +535,7 @@ internal class AudioRecordRecorder(
     private val record: AudioRecord,
     override val format: RecorderFormat,
     private val aec: ArmedEchoCanceller,
+    private val effects: PlatformAudioEffects = probePlatformAudioEffects(),
 ) : PcmRecorder {
 
     private val builtRingFrames = record.bufferSizeInFrames
@@ -540,6 +565,8 @@ internal class AudioRecordRecorder(
     override fun routedDevice(): String? = runCatching { record.routedDevice?.let(::describeDevice) }.getOrNull()
 
     override fun aecState(): AecState = aec.state()
+
+    override fun audioEffects(): PlatformAudioEffects = effects
 
     override fun stop() {
         runCatching { record.stop() }.onFailure { Log.w(TAG, "AudioRecord could not be stopped", it) }

@@ -101,9 +101,13 @@ static int set_btn(int level) {
 }
 
 void cmd_rgb(conn_ctx *ctx, const char *args) {
-    int r, g, b;
-    if (sscanf(args, "%d %d %d", &r, &g, &b) == 3)
-        reply(ctx->fd, set_rgb(r, g, b) == 0 ? "OK\n" : "ERR\n");
+    char rs[16] = "", gs[16] = "", bs[16] = "", extra[2] = "";
+    uint32_t r = 0, g = 0, b = 0;
+    if (sscanf(args, "%15s %15s %15s %1s", rs, gs, bs, extra) == 3 &&
+        parse_u32(rs, 0, 255, &r) == 0 &&
+        parse_u32(gs, 0, 255, &g) == 0 &&
+        parse_u32(bs, 0, 255, &b) == 0)
+        reply(ctx->fd, set_rgb((int)r, (int)g, (int)b) == 0 ? "OK\n" : "ERR\n");
     else
         reply(ctx->fd, "ERR\n");
 }
@@ -114,9 +118,9 @@ void cmd_off(conn_ctx *ctx, const char *args) {
 }
 
 void cmd_btn(conn_ctx *ctx, const char *args) {
-    int level;
-    if (sscanf(args, "%d", &level) == 1)
-        reply(ctx->fd, set_btn(level) == 0 ? "OK\n" : "ERR\n");
+    uint32_t level = 0;
+    if (parse_u32(args, 0, 255, &level) == 0)
+        reply(ctx->fd, set_btn((int)level) == 0 ? "OK\n" : "ERR\n");
     else
         reply(ctx->fd, "ERR\n");
 }

@@ -115,6 +115,7 @@ class WatchdogController(
         private const val INTERVAL_MS = 30_000L     // poll cadence
         private const val DEAD_STREAK = 2           // consecutive dead checks before a relaunch
         private const val BG_TIMEOUT_MS = 300_000L  // 5 min backgrounded -> return to dashboard
+
     }
 }
 

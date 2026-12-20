@@ -4,9 +4,7 @@ import io.panelassistant.android.sensors.HaPanelAreaPrerequisite
 import io.panelassistant.android.sensors.HaPanelAreaPrerequisitePhase
 import io.panelassistant.android.sensors.HaPresenceSourceUpdate
 import io.panelassistant.android.sensors.HaPresenceSourceCatalog
-import io.panelassistant.android.sensors.HaPresenceCandidate
-import io.panelassistant.android.sensors.HaPresenceAuthority
-import io.panelassistant.android.sensors.HaPresenceValue
+import io.panelassistant.android.sensors.HaPresencePickerRow
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -40,10 +38,7 @@ class AutoSleepRoutesTest {
             override fun noteAreaChanged() = Unit
             override suspend fun presenceSources() = HaPresenceSourceCatalog(
                 listOf("binary_sensor.kitchen_zone", "binary_sensor.gone"), listOf("binary_sensor.gone"),
-                listOf(HaPresenceCandidate(
-                    "binary_sensor.kitchen_zone", "Kitchen zone", "kitchen", "Kitchen", "occupancy", "group",
-                    HaPresenceAuthority.ASSERT_PRESENCE, HaPresenceValue.OFF,
-                )),
+                listOf(HaPresencePickerRow("binary_sensor.kitchen_zone", "Kitchen zone", "Kitchen", "occupancy", "group")),
             )
             override fun setPresenceSources(entityIds: List<String>): HaPresenceSourceUpdate {
                 chosenSet = entityIds
@@ -123,4 +118,74 @@ class AutoSleepRoutesTest {
             assertEquals(text, response.bodyAsText())
         }
     }
+
+    @Test fun `room light routes validate light ids, report outcomes and list what counts`() = testApplication {
+        var chosen: List<String>? = null
+        var toggled: String? = null
+        var outcome = HaPresenceSourceUpdate.UPDATED
+        val selection = io.panelassistant.android.sensors.HaRoomLightSelection(
+            io.panelassistant.android.sensors.HaRoomLightsPhase.COUNTING,
+            io.panelassistant.android.panelassistant.PanelAssistantLightsResult(
+                "0".repeat(32), "kitchen", "Kitchen", "area",
+                listOf(
+                    io.panelassistant.android.panelassistant.PanelAssistantLight("light.ceiling", "Ceiling", "Kitchen", true),
+                    io.panelassistant.android.panelassistant.PanelAssistantLight("light.lamp", "Lamp", "Kitchen", false),
+                ),
+                emptyList(), null,
+            ),
+        ).let { it.copy(listed = it.result!!.lights, counted = it.result!!.lights.take(1), excluded = setOf("light.lamp")) }
+        val api = object : AutoSleepHttpApi {
+            override fun statusJson() = "{}"
+            override suspend fun historyJson(hours: Int) = "{}"
+            override suspend fun prerequisite() = HaPanelAreaPrerequisite(HaPanelAreaPrerequisitePhase.ASSIGNED, "Kitchen", "ok")
+            override fun setSourceIncluded(areaKey: String, sourceKey: String, included: Boolean) = HaPresenceSourceUpdate.UPDATED
+            override fun noteAreaChanged() = Unit
+            override suspend fun lightSourcesJson() = roomLightsJson(selection, emptyList(), mapOf("light.ceiling" to "on"), true,
+                listOf(RoomLightPickerRow("light.hall", "Hall", "Hall")))
+            override fun setLightSources(entityIds: List<String>): HaPresenceSourceUpdate { chosen = entityIds; return outcome }
+            override fun setLightIncluded(entityId: String, included: Boolean): HaPresenceSourceUpdate {
+                toggled = "$entityId/$included"
+                return outcome
+            }
+        }
+        application {
+            paneldRoot({ emptySet() }, { false }, { "/setup" }) {
+                route("/api/v1") { autoSleepRoutes(api, { true }, { call, _ -> JSONObject(call.http!!.receiveText()) }) }
+            }
+        }
+        suspend fun post(path: String, body: String) = client.post("/api/v1/auto-sleep/light-sources/$path") {
+            header(HttpHeaders.ContentType, "application/json")
+            setBody(body)
+        }
+
+        val listed = JSONObject(client.get("/api/v1/auto-sleep/light-sources").bodyAsText())
+        assertEquals("counting", listed.getString("phase"))
+        assertEquals("area", listed.getString("mode"))
+        assertEquals("Kitchen", listed.getString("area_name"))
+        assertEquals(true, listed.getBoolean("stream_live"))
+        // A light counted a moment ago is not on the stream yet, and a stream that is not live carries nothing to trust.
+        assertEquals(false, JSONObject(roomLightsJson(selection, emptyList(), emptyMap(), true, null)).getBoolean("stream_live"))
+        assertEquals(false, JSONObject(roomLightsJson(selection, emptyList(), mapOf("light.ceiling" to "unavailable"), false, null)).getBoolean("stream_live"))
+        val rows = listed.getJSONArray("lights")
+        assertEquals("on", rows.getJSONObject(0).getString("state"))
+        assertEquals(true, rows.getJSONObject(0).getBoolean("included"))
+        assertEquals(false, rows.getJSONObject(1).getBoolean("included"))
+        assertEquals(true, listed.getBoolean("candidates_available"))
+        assertEquals("light.hall", listed.getJSONArray("candidates").getJSONObject(0).getString("entity_id"))
+
+        assertEquals(HttpStatusCode.BadRequest, post("choose", """{"entity_ids":["binary_sensor.motion"]}""").status)
+        assertEquals(HttpStatusCode.BadRequest, post("choose", """{"entity_ids":[${(0..16).joinToString(",") { "\"light.l$it\"" }}]}""").status)
+        assertEquals(null, chosen)
+        assertEquals("""{"ok":true,"mode":"chosen"}""", post("choose", """{"entity_ids":["light.hall"]}""").bodyAsText())
+        assertEquals(listOf("light.hall"), chosen)
+        assertEquals("""{"ok":true,"mode":"area"}""", post("choose", """{"entity_ids":[]}""").bodyAsText())
+
+        assertEquals(HttpStatusCode.BadRequest, post("include", """{"entity_id":"switch.lamp","included":true}""").status)
+        assertEquals(null, toggled)
+        assertEquals("""{"ok":true,"included":true}""", post("include", """{"entity_id":"light.lamp","included":true}""").bodyAsText())
+        assertEquals("light.lamp/true", toggled)
+        outcome = HaPresenceSourceUpdate.STALE
+        assertEquals(HttpStatusCode.Conflict, post("include", """{"entity_id":"light.other","included":true}""").status)
+    }
+
 }

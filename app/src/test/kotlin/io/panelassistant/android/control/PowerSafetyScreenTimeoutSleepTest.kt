@@ -25,13 +25,13 @@ class PowerSafetyScreenTimeoutSleepTest {
         ScreenOff.SCREEN_TIMEOUT, nap = {}, displacedTimeout = displaced, touchCount = { 0L },
     )
 
-    /** PowerSafetyController.observe needs a real Context; its inputs and substitution rule are shared here. */
+    /** PowerSafetyController.observe needs a real Context; the screen's configured sleep settings are its timeout inputs. */
     private fun observed() = PowerSafetyObservation(
         keepAwakeConfigured = true, wakeLockHeld = true, wifiLockRequired = false, wifiLockHeld = true,
         preventIdleDimConfigured = true,
-        screenOffTimeoutMs = configuredDuringSleep(screen.heldSleepRecord()?.displacedMs ?: -1, power.screenOffTimeoutMs()),
+        screenOffTimeoutMs = screen.configuredSleepSettings().screenOffTimeoutMs,
         interactive = power.isInteractive(), pluggedMask = 1,
-        stayOnWhilePluggedIn = configuredDuringSleep(screen.heldSleepRecord()?.displacedStayOnMask ?: -1, power.stayOnWhilePluggedInMask()),
+        stayOnWhilePluggedIn = screen.configuredSleepSettings().stayOnWhilePluggedIn,
         deviceIdleMode = false, ignoringBatteryOptimizations = false,
         screenOffMechanism = "screen_timeout",
         screenOffSelected = screen.routeSelection().selected?.name?.lowercase(),
@@ -120,6 +120,18 @@ class PowerSafetyScreenTimeoutSleepTest {
         assertTrue("precondition: the retried off is held", screen.isIntendedOff())
         assertEquals("precondition: the record is still kept", Int.MAX_VALUE, displaced.displacedMs)
         assertReportsTheShortTimeout("refused retry")
+    }
+
+    @Test fun aWakeWhoseRestoreAndPulseBothFailStillReportsTheShortTimeout() {
+        screen.sleep()
+        power.canWrite = false
+        power.canWriteSecure = false
+
+        // Android stays asleep: the explicit wake fails after its restore did, so the off keeps its intent and route.
+        assertFalse(screen.wake())
+        assertTrue("precondition: the off still holds", screen.isIntendedOff())
+        assertEquals("precondition: the failed restore kept its record", Int.MAX_VALUE, displaced.displacedMs)
+        assertReportsTheShortTimeout("failed wake")
     }
 
     @Test fun aDeviceAdminFallbackAfterAFailedRestoreReportsTheShortTimeout() {

@@ -181,8 +181,10 @@ class SystemController(
     }
 
     /** Force-stop the dashboard and relaunch it. [reason], when given, is announced on the panel first
-     *  so a deliberate reset can never be mistaken for a crash. */
-    fun reloadDashboard(dashboardPkg: String, reason: String = ""): Boolean {
+     *  so a deliberate reset can never be mistaken for a crash.
+     *  [homeOverBus]: the Dashboard button with the dashboard in front, which a connected built-in page answers by
+     *  going to its home dashboard over the bus instead (DashboardActivity decides); anything else reloads. */
+    fun reloadDashboard(dashboardPkg: String, reason: String = "", homeOverBus: Boolean = false): Boolean {
         val pkg = resolveDashboard(dashboardPkg)
         if (CompanionDataOperationGate.blocks(pkg)) {
             Log.i(TAG, "dashboard reload suppressed while Companion data operation owns $pkg")
@@ -192,7 +194,7 @@ class SystemController(
         // the relaunch as reload-intent, and reaches onNewIntent → fresh page load.
         if (isBuiltin(pkg)) {
             BuiltinDashboard.navPath = null
-            BuiltinDashboard.requestExplicitReload(reason)
+            BuiltinDashboard.requestExplicitReload(reason, homeOverBus)
             val started = startBuiltin()
             if (!started) BuiltinDashboard.consumeSupersededReload()
             return started
@@ -452,8 +454,9 @@ class SystemController(
         setHomeActivity(comp)
     }
 
-    /** Restore the configured surface after a covered vendor launch, with its matching foreground proof. */
-    fun returnAfterVendorStart(launcherPkg: String, dashboardPkg: String, builtinReady: Boolean): () -> Boolean {
+    /** Bring the configured surface back in front of what covered it (a vendor launch, an abandoned install
+     *  prompt), with its matching foreground proof. */
+    fun returnToConfiguredSurface(launcherPkg: String, dashboardPkg: String, builtinReady: Boolean): () -> Boolean {
         val target = resolveDashboard(dashboardPkg)
         if (isAdminLauncherSelection(launcherPkg) || isBuiltin(target) && !builtinReady) {
             launchAdminLauncher()

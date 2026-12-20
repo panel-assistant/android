@@ -245,6 +245,274 @@ static void emit_record_seeds(const char *dir) {
     }
 }
 
+static int pending_stream_fd = -1;
+static const uint8_t *pending_stream_data;
+static size_t pending_stream_len;
+static int pending_stream_extra;
+static int pending_stream_sent;
+
+static void stream_ready_hook(int fd, const char *text) {
+    (void)fd; (void)text;
+    if (pending_stream_sent || pending_stream_fd < 0) return;
+    pending_stream_sent = 1;
+    if (pending_stream_data && pending_stream_len > 0)
+        write_all(pending_stream_fd, pending_stream_data, pending_stream_len);
+    if (pending_stream_extra) {
+        const uint8_t extra = 'Z';
+        write_all(pending_stream_fd, &extra, 1);
+    }
+    (void)shutdown(pending_stream_fd, SHUT_WR);
+}
+
+static void sha256_bytes_hex(const uint8_t *data, size_t len, char hex[65]) {
+    hapaneld_sha256 h; unsigned char digest[32];
+    hapaneld_sha256_init(&h);
+    if (data && len) hapaneld_sha256_update(&h, data, len);
+    hapaneld_sha256_final(&h, digest);
+    hapaneld_sha256_hex(digest, hex);
+}
+
+static void compute_test_boot_nonce(char boot[65]) {
+    static const char prefix[] = "hapaneld-guard-boot-v1";
+    static const char id[] = "00000000-0000-0000-0000-000000000000";
+    hapaneld_sha256 h; unsigned char digest[32];
+    hapaneld_sha256_init(&h);
+    hapaneld_sha256_update(&h, prefix, sizeof prefix); // includes NUL separator
+    hapaneld_sha256_update(&h, id, sizeof id - 1);
+    hapaneld_sha256_final(&h, digest);
+    hapaneld_sha256_hex(digest, boot);
+}
+
+static void ensure_sandbox_dir(const char *rel) {
+    char path[4096];
+    if (snprintf(path, sizeof path, "%s/%s", fuzz_sandbox_root(), rel) >= (int)sizeof path) abort();
+    (void)mkdir(path, 0700);
+}
+
+static void write_sandbox_file(const char *rel, const uint8_t *bytes, size_t n) {
+    char path[4096];
+    if (snprintf(path, sizeof path, "%s/%s", fuzz_sandbox_root(), rel) >= (int)sizeof path) abort();
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0) abort();
+    if (bytes && n) write_all(fd, bytes, n);
+    close(fd);
+}
+
+static void serve_interactive(const char *headers, const uint8_t *stream_body, size_t stream_len, int extra) {
+    int sv[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) abort();
+    if (fcntl(sv[0], F_SETFL, O_NONBLOCK) || fcntl(sv[1], F_SETFL, O_NONBLOCK)) abort();
+    write_all(sv[1], (const uint8_t *)headers, strlen(headers));
+    pending_stream_fd = sv[1];
+    pending_stream_data = stream_body;
+    pending_stream_len = stream_len;
+    pending_stream_extra = extra;
+    pending_stream_sent = 0;
+    fuzz_oracle_set_ready_hook(stream_ready_hook);
+    fuzz_sandbox_enter();
+    server_serve(sv[0], HELPER_CALLER_SUCCESSOR);
+    fuzz_sandbox_leave();
+    fuzz_oracle_set_ready_hook(NULL);
+    pending_stream_fd = -1;
+    close(sv[0]); close(sv[1]);
+}
+
+static void run_guardstream_fixture(uint8_t flags, const uint8_t *payload, size_t plen) {
+    static const uint8_t fallback[] = "S2\n6b|696e74|31\n";
+    if (!plen) { payload = fallback; plen = sizeof fallback - 1; }
+    if (plen > 4096) plen = 4096;
+
+    char boot[65], sha[65], session[65];
+    compute_test_boot_nonce(boot);
+    memset(session, '1', 64); session[64] = '\0';
+    sha256_bytes_hex(payload, plen, sha);
+    char declared_sha[65];
+    memcpy(declared_sha, sha, sizeof declared_sha);
+    if (flags & 4u) declared_sha[0] = (declared_sha[0] == '0') ? '1' : '0';
+
+    size_t deliver_len = (flags & 8u) && plen > 0 ? plen - 1 : plen;
+    int extra = (flags & 16u) != 0;
+    int is_settings = (flags & 1u) != 0;
+    const char *role = is_settings ? "SETTINGS" : ((flags & 2u) ? "B" : "A");
+
+    char headers[2048];
+    if (is_settings) {
+        snprintf(headers, sizeof headers,
+            "GUARDPREPARE %s %s %s 8 %s 14 2 %s %s 900000 2 %zu %s\n"
+            "GUARDSTREAM %s 1 SETTINGS %zu %s\n",
+            session, boot, session, session, session, session, plen, declared_sha,
+            session, plen, declared_sha);
+    } else {
+        snprintf(headers, sizeof headers,
+            "GUARDPREPARE %s %s %s 8 %s 14 2 %s %s 900000 2 3 %s\n"
+            "GUARDDEFINE %s 1 %s %zu %s 568 1 14 14\n"
+            "GUARDSTREAM %s 2 %s %zu %s\n",
+            session, boot, session, session, session, session, session,
+            session, role, plen, declared_sha,
+            session, role, plen, declared_sha);
+    }
+    reset_state();
+    fuzz_sandbox_leave();
+    serve_interactive(headers, payload, deliver_len, extra);
+}
+
+static void run_companion_fixture(uint8_t flags, const uint8_t *data, size_t size) {
+    const char *pkg = (flags & 1u)
+        ? "io.homeassistant.companion.android"
+        : "io.homeassistant.companion.android.minimal";
+    reset_state();
+    fuzz_sandbox_leave();
+
+    ensure_sandbox_dir(".hapaneld-companion-test");
+    ensure_sandbox_dir(".hapaneld-companion-test/data");
+    ensure_sandbox_dir(".hapaneld-companion-test/data/user");
+    ensure_sandbox_dir(".hapaneld-companion-test/data/user/0");
+    char pkg_dir[256], db_dir[300], pref_dir[300], file_rel[360];
+    snprintf(pkg_dir, sizeof pkg_dir, ".hapaneld-companion-test/data/user/0/%s", pkg);
+    snprintf(db_dir, sizeof db_dir, "%s/databases", pkg_dir);
+    snprintf(pref_dir, sizeof pref_dir, "%s/shared_prefs", pkg_dir);
+    ensure_sandbox_dir(pkg_dir);
+    ensure_sandbox_dir(db_dir);
+    ensure_sandbox_dir(pref_dir);
+    ensure_sandbox_dir(".hapaneld-companion-stage-test");
+
+    static const uint8_t live_db[] = "SQLite format 3\0live-db";
+    static const uint8_t live_wal[] = "wal-bytes";
+    static const uint8_t live_xml[] = "<map><string name=\"k\">v</string></map>";
+    char db_sha[65], wal_sha[65];
+    sha256_bytes_hex(live_db, sizeof live_db - 1, db_sha);
+    sha256_bytes_hex(live_wal, sizeof live_wal - 1, wal_sha);
+
+    if (flags & 2u) {
+        snprintf(file_rel, sizeof file_rel, "%s/HomeAssistantDB", db_dir);
+        write_sandbox_file(file_rel, live_db, sizeof live_db - 1);
+        if (flags & 128u) {
+            snprintf(file_rel, sizeof file_rel, "%s/HomeAssistantDB-wal", db_dir);
+            write_sandbox_file(file_rel, live_wal, sizeof live_wal - 1);
+        }
+        snprintf(file_rel, sizeof file_rel, "%s/session_0.xml", pref_dir);
+        write_sandbox_file(file_rel, live_xml, sizeof live_xml - 1);
+        snprintf(file_rel, sizeof file_rel, "%s/integration_0.xml", pref_dir);
+        write_sandbox_file(file_rel, live_xml, sizeof live_xml - 1);
+    }
+
+    size_t pos = 0;
+    if ((flags & 16u) && pos < size) {
+        size_t mlen = data[pos++];
+        if (mlen > size - pos) mlen = size - pos;
+        if (mlen > 192) mlen = 192;
+        const char *mname = (flags & 32u)
+            ? ".hapaneld-companion-stage-test/.companion-restore.committed"
+            : ".hapaneld-companion-stage-test/.companion-restore.prepared";
+        write_sandbox_file(mname, data + pos, mlen);
+        pos += mlen;
+    }
+
+    // Exercise COMPANIONSTATUS reconciliation over any seeded marker before restore.
+    if (flags & 16u) {
+        static const char status_cmd[] = "COMPANIONSTATUS\n";
+        int sv[2];
+        if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) abort();
+        if (fcntl(sv[0], F_SETFL, O_NONBLOCK) || fcntl(sv[1], F_SETFL, O_NONBLOCK)) abort();
+        write_all(sv[1], (const uint8_t *)status_cmd, sizeof status_cmd - 1);
+        shutdown(sv[1], SHUT_WR);
+        fuzz_sandbox_enter();
+        server_serve(sv[0], HELPER_CALLER_SUCCESSOR);
+        fuzz_sandbox_leave();
+        close(sv[0]); close(sv[1]);
+    }
+
+    size_t rem = pos < size ? size - pos : 0;
+    size_t db_len = 0, sess_len = 0, integ_len = 0;
+    if (rem >= 3u) {
+        db_len = data[pos++];
+        sess_len = data[pos++];
+        integ_len = data[pos++];
+        rem = size - pos;
+    }
+    if (rem == 0) {
+        static const uint8_t dummy[] = "abc";
+        data = dummy; pos = 0; rem = 3; db_len = 3; sess_len = 0; integ_len = 0;
+    } else {
+        if (db_len > rem) db_len = rem;
+        if (sess_len > rem - db_len) sess_len = rem - db_len;
+        if (integ_len > rem - db_len - sess_len) integ_len = rem - db_len - sess_len;
+        if (db_len + sess_len + integ_len == 0) db_len = rem;
+    }
+    size_t total = db_len + sess_len + integ_len;
+    size_t deliver = (flags & 64u) && total > 0 ? total - 1 : total;
+    int extra = (flags & 64u) && total == 0;
+
+    char db_arg[24], sess_arg[24], integ_arg[24];
+    if (db_len) snprintf(db_arg, sizeof db_arg, "%zu", db_len); else snprintf(db_arg, sizeof db_arg, "-");
+    if (sess_len) snprintf(sess_arg, sizeof sess_arg, "%zu", sess_len); else snprintf(sess_arg, sizeof sess_arg, "-");
+    if (integ_len) snprintf(integ_arg, sizeof integ_arg, "%zu", integ_len); else snprintf(integ_arg, sizeof integ_arg, "-");
+
+    char header[512];
+    if (flags & 4u) {
+        if (flags & 8u) db_sha[0] = (db_sha[0] == '0') ? '1' : '0';
+        const char *expect_wal = (flags & 128u) ? wal_sha : "-";
+        snprintf(header, sizeof header, "COMPANIONRESTORE %s %s %s %s EXPECT %s %s\n",
+                 pkg, db_arg, sess_arg, integ_arg, db_sha, expect_wal);
+    } else {
+        snprintf(header, sizeof header, "COMPANIONRESTORE %s %s %s %s\n",
+                 pkg, db_arg, sess_arg, integ_arg);
+    }
+    serve_interactive(header, data + pos, deliver, extra);
+}
+
+static void run_zigbee_contain_fixture(uint8_t flags, const uint8_t *data, size_t size) {
+    reset_state();
+    fuzz_sandbox_leave();
+    ensure_sandbox_dir(".hapaneld-zigbee-test");
+    static const uint8_t one[] = "1\n";
+    if (flags & 1u) {
+        if (flags & 8u) {
+            char link[4096];
+            snprintf(link, sizeof link, "%s/.hapaneld-zigbee-test/zigbee_rst_value", fuzz_sandbox_root());
+            if (symlink("/tmp/dangling", link) != 0) abort();
+        } else {
+            write_sandbox_file(".hapaneld-zigbee-test/zigbee_rst_value", one, sizeof one - 1);
+        }
+    }
+    if (flags & 2u) {
+        write_sandbox_file(".hapaneld-zigbee-test/termux_backup.tar.gz", one, sizeof one - 1);
+    }
+    if (flags & 4u) {
+        write_sandbox_file(".hapaneld-zigbee-test/index.js", one, sizeof one - 1);
+    }
+    char cmd[128];
+    if ((flags & 16u) && size > 0) {
+        size_t n = size < 64u ? size : 64u;
+        char arg[65];
+        for (size_t i = 0; i < n; i++) arg[i] = (data[i] && data[i] != '\n' && data[i] != '\r') ? (char)data[i] : 'x';
+        arg[n] = '\0';
+        snprintf(cmd, sizeof cmd, "ZIGBEECONTAIN %s\n", arg);
+    } else {
+        snprintf(cmd, sizeof cmd, "ZIGBEECONTAIN\n");
+    }
+    int sv[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) abort();
+    if (fcntl(sv[0], F_SETFL, O_NONBLOCK) || fcntl(sv[1], F_SETFL, O_NONBLOCK)) abort();
+    write_all(sv[1], (const uint8_t *)cmd, strlen(cmd));
+    shutdown(sv[1], SHUT_WR);
+    fuzz_sandbox_enter();
+    server_serve(sv[0], HELPER_CALLER_SUCCESSOR);
+    fuzz_sandbox_leave();
+    close(sv[0]); close(sv[1]);
+}
+
+static void run_interactive_fixtures(const uint8_t *data, size_t size) {
+    if (size < 3u) return;
+    uint8_t kind = data[1] % 3u;
+    uint8_t flags = data[2];
+    const uint8_t *rest = data + 3u;
+    size_t rlen = size - 3u;
+    if (kind == 0) run_guardstream_fixture(flags, rest, rlen);
+    else if (kind == 1) run_companion_fixture(flags, rest, rlen);
+    else run_zigbee_contain_fixture(flags, rest, rlen);
+}
+
 int LLVMFuzzerInitialize(int *argc, char ***argv) {
     (void)argc; (void)argv;
     initialize();
@@ -256,6 +524,7 @@ int LLVMFuzzerInitialize(int *argc, char ***argv) {
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     initialize();
     if (size > 0 && data[0] == 0) { run_records(data, size); return 0; }
+    if (size > 0 && data[0] == 1) { run_interactive_fixtures(data, size); return 0; }
     run_handle(data, size);
     run_serve(data, size);
     return 0;
@@ -339,7 +608,7 @@ int main(int argc, char **argv) {
         "OVERLAY com.foo allow\n", "OVERLAY com.foo default\n", "OVERLAY com.foo ignore\n",
         "OVERLAY com.foo foreground\n", "OVERLAY com.foo wipe\n", "OVERLAY\n", "OVERLAY com.foo\n",
         "INSTALL /data/user/0/io.panelassistant.android/files/helper-install-staging/update.apk\n",
-        "INSTALLSTREAM 3\n",
+        "INSTALLSTREAM 3\n", "INSTALLSTREAM2 3\n", "INSTALLSTREAMUPGRADE2 3\n",
         "INSTALLGC /data/user/0/io.panelassistant.android/files/helper-install-staging/update.apk\n",
         "COMPANIONBACKUP io.homeassistant.companion.android.minimal\n",
         "COMPANIONBACKUP com.attacker.fake\n",

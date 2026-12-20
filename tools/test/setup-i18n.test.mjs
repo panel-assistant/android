@@ -65,9 +65,10 @@ for (const [engine, browserType] of [['Chromium', chromium], ['WebKit', webkit]]
       assert.equal(await primary.isDisabled(), true, `${engine} refuses Custom ${JSON.stringify(path)}`);
       const before = posts().length;
       // Dispatching bypasses the disabled button so the submit handler's own refusal is exercised too.
-      const noPost = rig.page.waitForRequest((request) => request.method() === 'POST', { timeout: 150 });
-      await primary.dispatchEvent('click');
-      await assert.rejects(noPost, /Timeout/);
+      // Attach the rejection handler before the browser command can outlast this observation window.
+      const noPost = assert.rejects(
+        rig.page.waitForRequest((request) => request.method() === 'POST', { timeout: 150 }), /Timeout/);
+      await Promise.all([primary.dispatchEvent('click'), noPost]);
       assert.equal(posts().length, before, `${engine} does not post ${JSON.stringify(path)}`);
     }
 
@@ -144,7 +145,8 @@ function requestBody(request) {
 
 function fixture(translations, locale, withHelper, withStyles) {
   const strings = withHelper ? translations : {};
-  return `<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${withStyles ? '<link rel="stylesheet" href="/info.css">' : ''}${i18nBridge({ locale, strings })}</head><body>
+  const languages = Object.fromEntries(Object.keys(strings).map(key => [key, locale]));
+  return `<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${withStyles ? '<link rel="stylesheet" href="/info.css">' : ''}${i18nBridge({ locale, strings, languages })}</head><body>
     <div class="wiz" id="wiz"><ol class="wiz-dots" id="wiz-dots"></ol><div id="wiz-step" class="wiz-step"></div>
     <p class="wiz-escape"><a href="/configure">escape</a></p></div>
     <script src="/setup.js"></script>
@@ -302,6 +304,24 @@ for (const [engine, browserType] of [['Chromium', chromium], ['WebKit', webkit]]
   });
 }
 
+for (const [engine, browserType] of [['Chromium', chromium], ['WebKit', webkit]]) {
+  const run = existsSync(browserType === chromium ? chrome : browserType.executablePath()) ? test : test.skip;
+  run(`Setup explains where to sign in with a delivered certificate in ${engine}`, async (t) => {
+    const initial = journey('ha_credentials');
+    const rig = await openRig(t, { initialJourney: initial, withHelper: false, locale: 'en' }, '/', browserType);
+    const recommendation = rig.page.getByText('recommended', { exact: true });
+    const advice = rig.page.getByText('If this browser can’t verify Home Assistant’s certificate, sign in on the panel.');
+    assert.equal(await recommendation.isVisible(), true);
+    assert.equal(await advice.count(), 0);
+
+    await reloadJourney(rig, { ...initial, ha_certificate_delivered: true }, '/');
+    assert.equal(await recommendation.count(), 0);
+    assert.equal(await advice.isVisible(), true);
+    assert.equal(await rig.page.getByRole('button', { name: 'Sign in from this browser' }).isVisible(), true);
+    assert.equal(rig.state.requests.filter((request) => request.method === 'POST').length, 0);
+  });
+}
+
 async function reloadJourney(rig, nextJourney, path = '/?lang=zh-Hans') {
   rig.state.current = nextJourney;
   await rig.page.goto(rig.url + path, { waitUntil: 'domcontentloaded', timeout: 5_000 });
@@ -412,6 +432,21 @@ for (const [engine, browserType] of [['Chromium', chromium], ['WebKit', webkit]]
     assert.doesNotMatch(await rig.page.locator('#hd-area').textContent(), /Local override/);
   });
 }
+
+browserTest('Setup reading progress selects Romanian few and keeps the translated generic form', async (t) => {
+  const reading = (scanned) => journey('render_proof', {
+    statuses: { render_proof: { status: 'in_flight' } },
+    entity_filter: { relevant: true, enabled: true, learning: { scanned, applied: false } },
+  });
+  const translations = {
+    'setup.proof.milestone.reading.few': 'few read so far {count}',
+    'setup.proof.milestone.reading.other': 'generic read so far {count}',
+  };
+  const rig = await openRig(t, { initialJourney: reading(3), translations, locale: 'ro' });
+  assert.equal(await rig.page.locator('.wiz-milestone').first().textContent(), 'few read so far 3');
+  await reloadJourney(rig, reading(22));
+  assert.equal(await rig.page.locator('.wiz-milestone').first().textContent(), 'generic read so far 22');
+});
 
 browserTest('Setup localizes representative cards and stable state tokens with an English identity fallback', async (t) => {
   const translations = {
@@ -831,11 +866,10 @@ browserTest('Setup binds its effective locale and closed return surface to brows
   assert.equal(explicitEnglish.get('preserve_explicit_english'), '1');
 });
 
-browserTest('Setup distinguishes a saved apply-pending 202 from a physical approval challenge', async (t) => {
+browserTest('Setup distinguishes a saved apply-pending 202 from a refused save', async (t) => {
   const translations = {
     'setup.ha_url.title': 'HA 地址',
     'setup.sign_in.title': 'HA 登录',
-    'setup.error.approval_required': '请在面板上批准，然后再次保存。',
   };
   const accepted = await openRig(t, {
     initialJourney: journey('ha_url'),
@@ -857,24 +891,24 @@ browserTest('Setup distinguishes a saved apply-pending 202 from a physical appro
   assert.equal(await accepted.page.locator('#wiz-err').count(), 1);
   assert.equal(await accepted.page.locator('#wiz-err').textContent(), '');
 
-  const challenged = await openRig(t, {
+  const refused = await openRig(t, {
     initialJourney: journey('ha_url'),
     translations,
     discovery: { ha_url: 'http://homeassistant.local:8123' },
     route(url, request) {
       if (url.pathname === '/api/v1/config' && request.method === 'POST') {
-        return json({ ok: false, error: 'approval-required', message: 'SERVER ENGLISH MUST NOT LEAK' }, 202);
+        return json({ ok: false, error: 'rest_api_off', message: 'SERVER ENGLISH MUST NOT LEAK' }, 403);
       }
     },
   });
-  await challenged.page.locator('#wiz-ha_url').fill('http://homeassistant.local:8123');
-  await challenged.page.locator('button.wiz-primary').click();
+  await refused.page.locator('#wiz-ha_url').fill('http://homeassistant.local:8123');
+  await refused.page.locator('button.wiz-primary').click();
   assert.equal(await eventually(
-    () => challenged.page.locator('#wiz-err').textContent(),
+    () => refused.page.locator('#wiz-err').textContent(),
     (value) => value.length > 0,
-  ), '请在面板上批准，然后再次保存。');
-  assert.doesNotMatch(await challenged.page.locator('#wiz-step').textContent(), /SERVER ENGLISH MUST NOT LEAK/);
-  assert.equal(await challenged.page.locator('.card h2').textContent(), 'HA 地址');
+  ), 'rest_api_off');
+  assert.doesNotMatch(await refused.page.locator('#wiz-step').textContent(), /SERVER ENGLISH MUST NOT LEAK/);
+  assert.equal(await refused.page.locator('.card h2').textContent(), 'HA 地址');
 
 });
 
@@ -1089,5 +1123,45 @@ for (const [engine, browserType] of [['Chromium', chromium], ['WebKit', webkit]]
     assert.equal(await save.isDisabled(), true);
     releaseAnswer();
     await rig.page.getByRole('link', { name: 'Configure the panel', exact: true }).waitFor();
+  });
+}
+
+for (const [engine, browserType] of [['Chromium', chromium], ['WebKit', webkit]]) {
+  test(`Retired entity setup bookmark stays on the completed journey in ${engine}`, async (t) => {
+    const rig = await openRig(t, {
+      initialJourney: journey(null, {
+        complete: true,
+        statuses: {
+          entity_filter: { status: 'skipped', detail: 'server_managed' },
+          render_proof: { status: 'satisfied' },
+        },
+        entity_filter: { relevant: false, enabled: false },
+      }),
+    }, '/#optimize', browserType);
+    assert.match(await rig.page.locator('#wiz-step').innerText(), /Home Assistant is rendering/);
+    assert.equal(await rig.page.getByText('Turn on filtering and load the dashboard').count(), 0);
+    assert.equal(rig.state.requests.filter(({method}) => method === 'POST').length, 0);
+  });
+}
+
+for (const [engine, browserType] of [['Chromium', chromium], ['WebKit', webkit]]) {
+  test(`Ordinary foreign-renderer dashboard and filter bookmarks retain their revisit routes in ${engine}`, async (t) => {
+    const rig = await openRig(t, {
+      initialJourney: journey(null, {
+        complete: true,
+        statuses: {
+          home_dashboard: { status: 'skipped', detail: 'foreign_renderer' },
+          entity_filter: { status: 'skipped', detail: 'foreign_renderer' },
+          render_proof: { status: 'satisfied' },
+        },
+        entity_filter: { relevant: false, enabled: false },
+      }),
+    }, '/#dash', browserType);
+    assert.match(await rig.page.locator('#wiz-step').innerText(), /revisiting an earlier step/);
+    assert.equal(await rig.page.locator('#hd-host').count(), 1);
+    await rig.page.evaluate(() => { location.hash = 'optimize'; });
+    await rig.page.locator('#ef-verdict').waitFor();
+    assert.match(await rig.page.locator('#wiz-step').innerText(), /revisiting an earlier step/);
+    assert.equal(rig.state.requests.filter(({ method }) => method === 'POST').length, 0);
   });
 }

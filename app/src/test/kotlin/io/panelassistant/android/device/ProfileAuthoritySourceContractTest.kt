@@ -234,7 +234,15 @@ class ProfileAuthoritySourceContractTest {
                     ?.let(::add)
                 loaded.document.identity.model?.let(::add)
                 loaded.document.match.any.flatMap { it.all }
-                    .filter { it.field == ProfileFact.MODEL || it.field == ProfileFact.DEVICE }.flatMap { it.values }.forEach(::add)
+                    .filter {
+                        it.field == ProfileFact.MODEL ||
+                            it.field == ProfileFact.DEVICE ||
+                            it.field == ProfileFact.LINEAGE_DEVICE ||
+                            it.field == ProfileFact.SYSTEM_DEVICE ||
+                            it.field == ProfileFact.OEM_PRODUCT_BRAND ||
+                            it.field == ProfileFact.OEM_PRODUCT_NAME
+                    }
+                    .flatMap { it.values }.forEach(::add)
             }
         }.map(String::trim).filter { it.length >= 4 }.map(String::lowercase).toSet()
 
@@ -309,7 +317,15 @@ class ProfileAuthoritySourceContractTest {
                 "(?:profile\\.)?)?(?:DeviceProfile|DataDeviceProfile|ProfileDocument)\\b",
         )
         val UNOFFICIAL_PROFILE_IDS = setOf(
+            "community.amazon-echo-show-lineageos18",
+            "community.amazon-echo-spot-lineageos18",
+            "community.aqara-magicpad-s1",
+            "community.aqara-magicpad-s1-pro",
             "community.cronos-lineageos18",
+            "community.jbl-link-view",
+            "community.lenovo-smart-clock-2",
+            "community.lenovo-smart-display-7",
+            "community.lenovo-smart-display-8-10",
             "community.lenovo-thinksmart-view-lineageos",
             "community.rpi4-konstakang-lineageos",
             "community.sunworld-yc-sm55p-p76s01",

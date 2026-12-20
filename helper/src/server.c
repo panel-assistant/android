@@ -36,7 +36,7 @@ int conn_active(void) {
 // oversized lines retain the established discard-through-delimiter behavior.
 static int recovery_header(const char *line, size_t len) {
     while (len && (*line == ' ' || *line == '\t')) { line++; len--; }
-    static const char *const verbs[] = { "ARM", "BEAT", "RECOVER", "STATUS", "SHELL" };
+    static const char *const verbs[] = { "ARM", "BEAT", "RECOVER", "STATUS", "SHELL", "RENEW" };
     for (size_t i = 0; i < sizeof verbs / sizeof verbs[0]; i++) {
         size_t n = strlen(verbs[i]);
         if (len >= n && !memcmp(line, verbs[i], n) &&

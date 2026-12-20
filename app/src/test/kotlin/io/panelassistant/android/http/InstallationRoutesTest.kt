@@ -24,7 +24,6 @@ class InstallationRoutesTest {
                 application { routing {
                     installationRoutes(fixture.context, fixture.config,
                         io.panelassistant.android.control.fakeProfile(), fixture.pending,
-                        authorizeSensitive = { _, _, _, _ -> error("No approval") },
                         versionCatalogue = { _, _ -> error("Retired picker must not read releases") })
                 } }
                 val response = client.get("/install/versions?name=paneld")
@@ -41,7 +40,6 @@ class InstallationRoutesTest {
                     routing {
                         installationRoutes(fixture.context, fixture.config,
                             io.panelassistant.android.control.fakeProfile(), fixture.pending,
-                            authorizeSensitive = { _, _, _, _ -> true },
                             versionCatalogue = { _, _ -> listOf(
                                 io.panelassistant.android.util.ReleaseCatalog.Version("1", "v1", "notes1", false),
                                 io.panelassistant.android.util.ReleaseCatalog.Version("3", "v3", "notes3", false,
@@ -129,7 +127,6 @@ class InstallationRoutesTest {
                 application { routing {
                     installationRoutes(fixture.context, fixture.config,
                         io.panelassistant.android.control.fakeProfile(), fixture.pending,
-                        authorizeSensitive = { _, _, _, _ -> error("No approval") },
                         packageInventory = { PackageInventory(home, apps) },
                         rootAvailable = { activeProbes[0]++; true },
                         rootObserved = { root })
@@ -174,10 +171,6 @@ class InstallationRoutesTest {
                 system or android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP),
         ))
         assertEquals(mapOf("io.homeassistant.companion.android" to false), flags(json))
-    }
-
-    @Test fun `uninstall is reported unavailable without root`() {
-        assertFalse(packages(null, emptyList(), root = false).getBoolean("uninstall_available"))
     }
 
     @Test fun `a cold package list starts no su probe and reports uninstall unavailable`() {

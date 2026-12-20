@@ -7,6 +7,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class UpdateVersionTest {
+    @Test fun dottedPrereleaseIdentifiersUseSemVerPrecedence() {
+        assertTrue(UpdateChecker.isNewer("0.9.3-rc2.1", "0.9.3-rc2"))
+        assertTrue(UpdateChecker.isNewer("1.1.0-rc2.10", "1.1.0-rc2.2"))
+        assertTrue(UpdateChecker.isNewer("1.1.0-rc2.z", "1.1.0-rc2.10"))
+    }
+
     @Test fun numericAndPrereleaseOrderIsDeterministic() {
         assertTrue(UpdateChecker.isNewer("0.9.3", "0.9.2"))
         assertTrue(UpdateChecker.isNewer("0.9.2", "0.9.2-rc4"))

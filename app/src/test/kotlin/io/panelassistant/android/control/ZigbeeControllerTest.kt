@@ -1,7 +1,9 @@
 package io.panelassistant.android.control
 
 import io.panelassistant.android.platform.Daemon
+import io.panelassistant.android.platform.DaemonLongResult
 import io.panelassistant.android.platform.HelperZigbeeState
+import io.panelassistant.android.platform.HelperZigbeeStateRead
 import io.panelassistant.android.util.assertNoZigbeeRootReads
 import io.panelassistant.android.util.managedZigbeeFiles
 import kotlin.test.assertEquals
@@ -23,7 +25,8 @@ class ZigbeeControllerTest {
         val effects: FakeDaemon = FakeDaemon(mapOf("ZIGBEECONTAIN" to "OK")),
     ) : Daemon by effects {
         var roleReads = 0
-        override fun zigbeeState() = state
+        override fun zigbeeStateRead() =
+            state?.let(HelperZigbeeStateRead::Read) ?: HelperZigbeeStateRead.Unavailable()
         override fun zigbeeRole(): String? { roleReads++; return role }
     }
 
@@ -99,7 +102,8 @@ class ZigbeeControllerTest {
                 }
                 nativeFiles -> {
                     assertTrue(root.ran.any { "nohup sh $dir/guard_process.sh" in it })
-                    assertTrue(root.ran.any { "killall -9 zgateway" in it })
+                    assertEquals(listOf("ZIGBEECONTAIN"), daemon.effects.sent)
+                    assertFalse(root.ran.any { "kill" in it })
                 }
                 else -> {
                     assertTrue(root.ran.any { "sh $dir/run.sh" in it })
@@ -179,12 +183,41 @@ class ZigbeeControllerTest {
         assertEquals(ZigbeeJoinOutcome.SEND_FAILED, controller.lastJoin?.outcome)
     }
 
+    @Test fun stockGatewayOffRequiresConfirmedHelperContainment() {
+        for (reply in listOf(
+            DaemonLongResult.Reply("FAILED"), DaemonLongResult.NotSubmitted,
+            DaemonLongResult.Indeterminate, DaemonLongResult.Reply("OK"),
+        )) {
+            val effects = FakeDaemon(longOutcomes = mapOf("ZIGBEECONTAIN" to reply))
+            val daemon = GatewayDaemon(state(nativeFiles, running = true, guard = true), effects = effects)
+            val root = FakeRootShell()
+            val controller = ZigbeeController(fakeProfile(zigbeeGatewayDir = dir), root, daemon)
+
+            assertEquals(reply == DaemonLongResult.Reply("OK"), controller.reconcile(false), reply.toString())
+            assertEquals(listOf("ZIGBEECONTAIN"), effects.sent)
+            assertEquals(listOf(10_000L), effects.longTimeouts)
+            assertTrue(root.ran.isEmpty())
+        }
+    }
+
     @Test fun anOffReconcileIgnoresAJoinRequest() {
         val daemon = GatewayDaemon(state(fourXFiles, running = true), "Repeater")
         val root = FakeRootShell()
         assertTrue(ZigbeeController(fakeProfile(zigbeeGatewayDir = dir), root, daemon).reconcile(false, requestJoin = true))
         assertTrue(root.ran.isEmpty())
         assertEquals(listOf("ZIGBEECONTAIN"), daemon.effects.sent)
+    }
+
+    @Test fun stockGuardLaunchIsNotReplayedWhenItsReplyIsLost() {
+        val daemon = GatewayDaemon(state(nativeFiles))
+        // The guard started, but the shell never confirmed the launch.
+        val root = FakeRootShell(runResult = false, onRun = { daemon.state = state(nativeFiles, guard = true) })
+        val controller = ZigbeeController(fakeProfile(zigbeeGatewayDir = dir), root, daemon)
+
+        assertFalse(controller.reconcile(desiredOn = true))
+        assertTrue(controller.reconcile(desiredOn = true))
+        assertEquals(listOf("nohup sh $dir/guard_process.sh >/dev/null 2>&1 &"), root.ran)
+        assertEquals(root.ran, root.singleAttempts)
     }
 
     @Test fun guardStartupInFlightNeverSpawnsASecondSupervisor() {

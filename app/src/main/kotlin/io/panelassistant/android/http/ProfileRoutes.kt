@@ -11,10 +11,11 @@ import io.panelassistant.android.device.profile.ProfileMutation
 import io.panelassistant.android.device.profile.ProfilePresentation
 import io.panelassistant.android.device.profile.ProfileRef
 import io.panelassistant.android.device.profile.ProfileSelection
+import io.panelassistant.android.device.profile.isProfileId
+import io.panelassistant.android.device.profile.isProfileRevision
 import io.panelassistant.android.device.profile.ProfileStatus
 import io.panelassistant.android.device.profile.ProfileSummary
 import io.panelassistant.android.device.profile.ProfileSoc
-import io.panelassistant.android.security.SensitiveOperation
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -50,7 +51,6 @@ internal data class ProfileRouteDependencies(
     val abortPendingRestart: (String) -> Boolean = { false },
     val readOnly: ProfileRouteReadOnlyProviders = ProfileRouteReadOnlyProviders(),
     val hardMaxYamlBytes: Long = MAX_PROFILE_YAML_BYTES,
-    val authorize: suspend (OpCall, SensitiveOperation, String, String) -> Boolean = { _, _, _, _ -> true },
 )
 
 internal data class ProfileRestartRejection(
@@ -94,8 +94,6 @@ internal fun rejectFailedProfileRestart(
 
 internal const val MAX_PROFILE_YAML_BYTES = 256L * 1024L
 private const val MAX_PROFILE_ACTION_BYTES = 16L * 1024L
-private val PROFILE_ID = Regex("^[a-z0-9](?:[a-z0-9.-]{0,126}[a-z0-9])?$")
-private val PROFILE_REVISION = Regex("^[a-f0-9]{64}$")
 
 /**
  * Profile administration transport. The route owns bounds, explicit confirmations, optimistic
@@ -105,13 +103,31 @@ private val PROFILE_REVISION = Regex("^[a-f0-9]{64}$")
  */
 internal fun Route.profileRoutes(dependencies: ProfileRouteDependencies) {
     val admin = dependencies.admin
+    (admin as? io.panelassistant.android.device.profile.RuntimeProfileRegistry)?.let { registry ->
+        manageTable()?.let { table -> registerManagedProfileOperations(table, registry, dependencies) }
+    }
     route("/profiles") { ops {
         get("") {
+            // Migration and convergence consume the default catalogue under a fixed byte budget.
+            val includeMatchedRule = call.request.queryParameters["include_matched_rule"] == "1"
             val status = admin.status()
             val lastKnownGood = (status.lastKnownGood as? ProfileSelection.Pinned)?.ref
             val body = statusJson(status).apply {
                 put("profiles", JSONArray(admin.list().map { summary ->
-                    summaryJson(summary).put("last_known_good", summary.ref == lastKnownGood)
+                    summaryJson(summary).put("last_known_good", summary.ref == lastKnownGood).apply {
+                        if (includeMatchedRule) summary.matchedRule?.let { rule ->
+                            put("matched_rule", JSONObject().put("priority", rule.priority).put(
+                                "predicates",
+                                JSONArray(rule.predicates.map { predicate ->
+                                    JSONObject()
+                                        .put("field", predicate.field.yamlName)
+                                        .put("op", predicate.op.yamlName)
+                                        .put("value", predicate.value)
+                                        .put("actual", predicate.actual)
+                                }),
+                            ))
+                        }
+                    }
                 }))
             }
             call.respondProfileJson(body)
@@ -251,20 +267,6 @@ private suspend fun handleSelection(
         }
         ProfileSelection.Pinned(ref)
     }
-    val approvalTarget = if (rollback) dependencies.admin.status().lastKnownGood else selection
-    val targetSummary = when (approvalTarget) {
-        ProfileSelection.Auto -> "automatic device matching"
-        is ProfileSelection.Pinned ->
-            "${approvalTarget.ref.id}@${approvalTarget.ref.revision.take(16)}"
-        null -> "no recorded last-known-good profile"
-    }
-    if (!dependencies.authorize(
-            call,
-            SensitiveOperation.PROFILE_ACTIVATE,
-            exactHttpApprovalPayload(call, sha256Hex(request.toString().toByteArray(Charsets.UTF_8))),
-            if (rollback) "Roll back to $targetSummary" else "Activate $targetSummary and restart Panel Assistant",
-        )
-    ) return
     val mutation = if (rollback) {
         dependencies.admin.rollbackToLastKnownGood(expectedRevision)
     } else {
@@ -404,7 +406,7 @@ private fun JSONObject.parseProfileRef(): ProfileRefParse {
     return if (ref.valid()) ProfileRefParse.Valid(ref) else ProfileRefParse.Invalid
 }
 
-private fun ProfileRef.valid(): Boolean = PROFILE_ID.matches(id) && ".." !in id && PROFILE_REVISION.matches(revision)
+private fun ProfileRef.valid(): Boolean = isProfileId(id) && isProfileRevision(revision)
 
 private suspend fun OpCall.respondMutation(
     mutation: ProfileMutation,
@@ -491,10 +493,11 @@ private fun schemaJson(admin: ProfileAdmin): JSONObject {
         }))
 }
 
-private fun statusJson(status: ProfileStatus): JSONObject = JSONObject()
+internal fun statusJson(status: ProfileStatus): JSONObject = JSONObject()
     .put("catalog_revision", status.catalogRevision)
     .put("selection", selectionJson(status.selection))
     .put("active", status.active?.let(::summaryJson) ?: JSONObject.NULL)
+    .put("automatic_ref", status.automaticRef?.let(::refJson) ?: JSONObject.NULL)
     .put("activation", activationJson(status.activation))
     .put("rollback_ref", (status.lastKnownGood as? ProfileSelection.Pinned)?.ref?.let(::refJson) ?: JSONObject.NULL)
     .put("rollback_auto", status.lastKnownGood is ProfileSelection.Auto)
@@ -520,6 +523,9 @@ private fun summaryJson(summary: ProfileSummary): JSONObject = JSONObject()
     .put("schema", summary.schema)
     .put("content_version", summary.contentVersion)
     .put("imported_at", summary.importedAtEpochMs ?: JSONObject.NULL)
+    .put("effective_configuration", summary.effectiveConfiguration?.let {
+        JSONObject().put("version", it.version).put("sha256", it.sha256)
+    } ?: JSONObject.NULL)
     .put("author", summary.author ?: JSONObject.NULL)
     .put("maturity", summary.maturity.name.lowercase())
     .put("trusted_provenance", summary.trustedProvenance)
@@ -592,7 +598,10 @@ private fun reportJson(report: PassiveProfileReport): JSONObject = JSONObject()
     .put("facts", JSONObject()
         .put("model", report.facts.model)
         .put("device", report.facts.device)
-        .put("product_version", report.facts.productVersion))
+        .put("product_version", report.facts.productVersion)
+        .put("lineage_device", report.facts.lineageDevice)
+        .put("system_device", report.facts.systemDevice)
+        .put("oem_product_brand", report.facts.oemProductBrand))
     .put("items", JSONArray(report.observations.map { observation ->
         JSONObject()
             .put("path", observation.path)

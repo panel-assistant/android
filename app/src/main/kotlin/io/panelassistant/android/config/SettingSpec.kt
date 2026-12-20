@@ -83,6 +83,8 @@ data class Capabilities(
     /** Whether the panel has a microphone, proven or not; voice is offered unless it is absent. */
     val microphone: io.panelassistant.android.audio.MicrophonePresence = io.panelassistant.android.audio.MicrophonePresence.ABSENT,
     val hasEvdevButtons: Boolean = false,
+    /** The live Panel Assistant session granted wake clips (protocol section 29). */
+    val wakeClips: Boolean = false,
     val appCanSu: Boolean = false,
     /** A verified privileged install route exists for explicitly requested software updates. */
     val canInstallVerifiedApps: Boolean = false,

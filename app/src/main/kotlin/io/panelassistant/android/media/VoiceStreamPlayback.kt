@@ -15,12 +15,24 @@ internal interface VoiceStreamPlayback {
 
     /** How stream [streamId] ended, once it has. */
     fun ended(streamId: String): VoiceStreamEnd?
+
+    /** Stop a named stream even if its announcement has not begun waiting for it. */
+    fun retire(streamId: String) {}
+
+    suspend fun awaitRetiredOutput() = Unit
 }
 
 /** One streamed announcement in the playback lane: it holds the lane, and so the panel's media, until its end. */
-internal class StreamedSpeechRun(private val source: VoiceStreamPlayback, private val streamId: String) : AudioPlaybackRun {
+internal class StreamedSpeechRun(
+    private val source: VoiceStreamPlayback,
+    private val streamId: String,
+    /** A reply or announcement (adaptive volume) rather than a chime. */
+    private val adaptive: Boolean = true,
+) : AudioPlaybackRun {
     override suspend fun execute() {
-        source.play(streamId)
+        io.panelassistant.android.audio.SpeechGain.streamAdaptive = adaptive
+        val end = source.play(streamId)
+        check(end.outcome == "played") { "Voice stream ended as ${end.outcome}" }
     }
 
     /** The coordinator cancels the run's job as well, which stops the stream. */

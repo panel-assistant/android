@@ -106,13 +106,22 @@ class ReleaseDeviceAdminReceiver(
     }
 }
 
+private fun devicePolicy(context: Context): DevicePolicyManager? =
+    context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+
+private fun deviceAdmin(context: Context) = ComponentName(context, PanelDeviceAdminReceiver::class.java)
+
+/** Read the app's admin grant. Null leaves an unavailable policy observation unknown. */
+internal fun observeDeviceAdminActive(context: Context): Boolean? =
+    runCatching { devicePolicy(context)?.isAdminActive(deviceAdmin(context)) }.getOrNull()
+
 /** Real [ScreenPower] over the Android PowerManager. */
 class AndroidScreenPower(context: Context) : ScreenPower {
     private val app = context.applicationContext ?: context
     private val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
     private val keyguard = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-    private val policy = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
-    private val admin = ComponentName(app, PanelDeviceAdminReceiver::class.java)
+    private val policy = devicePolicy(context)
+    private val admin = deviceAdmin(app)
 
     override fun isInteractive(): Boolean = pm.isInteractive
 

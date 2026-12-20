@@ -1191,6 +1191,20 @@ class SystemControllerTest {
         BuiltinDashboard.recordLoadStart(3_000L)
     }
 
+    @Test fun dashboardButtonInFrontAsksTheActivityToGoHomeAndAPlainReloadDoesNot() {
+        try {
+            val (c, _, d) = sc(FakeSystemEnv(), daemon = mapOf("RELOAD $BUILTIN" to "OK"))
+            assertTrue(c.reloadDashboard(BUILTIN, homeOverBus = true))
+            assertTrue("relaunch via START", d.sent.contains("START $OWN/io.panelassistant.android.DashboardActivity"))
+            assertEquals("the press may go home over the bus", true, BuiltinDashboard.takeReloadRequest())
+            assertTrue(c.reloadDashboard(BUILTIN))
+            assertEquals("a plain reload stays a reload", false, BuiltinDashboard.takeReloadRequest())
+        } finally {
+            BuiltinDashboard.consumeReloadRequest()
+            BuiltinDashboard.consumeReloadReason()
+        }
+    }
+
     @Test fun builtinReloadRelaunchesActivity() {
         // No force-stop / monkey for builtin — a singleTask relaunch is the reload (onNewIntent).
         val (c, root, d) = sc(FakeSystemEnv(), daemon = mapOf("RELOAD $BUILTIN" to "OK"))

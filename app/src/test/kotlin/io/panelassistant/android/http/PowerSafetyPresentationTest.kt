@@ -95,7 +95,6 @@ class PowerSafetyPresentationTest {
         assertTrue(banner.contains("action=\"api/v1/power-safety/acknowledge\""))
         assertTrue(banner.contains("data-power-safety-acknowledge"))
         assertTrue(banner.contains("Hide this caution"))
-        assertTrue(banner.contains("data-hardened-approval"))
         assertFalse(banner.contains("Repair power safety"))
         assertEquals("caution", json.getString("state"))
         assertTrue(json.getBoolean("warning"))

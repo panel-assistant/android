@@ -149,7 +149,7 @@ internal object WakeMediaRecoveryScript {
           };
           const live=video=>{const stream=video.srcObject;return !!(stream&&typeof stream.getVideoTracks==='function'&&stream.getVideoTracks().some(track=>track.readyState==='live'));};
           const visible=video=>{const rect=video.getBoundingClientRect();const style=getComputedStyle(video);return video.isConnected&&rect.width>0&&rect.height>0&&rect.bottom>0&&rect.right>0&&rect.top<innerHeight&&rect.left<innerWidth&&style.display!=='none'&&style.visibility!=='hidden'&&Number(style.opacity)!==0;};
-          const frames=video=>{try{if(typeof video.getVideoPlaybackQuality==='function'){const n=Number(video.getVideoPlaybackQuality().totalVideoFrames);if(Number.isFinite(n))return {supported:true,value:n};}if(typeof video.webkitDecodedFrameCount==='number'&&Number.isFinite(video.webkitDecodedFrameCount))return {supported:true,value:video.webkitDecodedFrameCount};}catch(_){}return {supported:false,value:0};};
+          const frames=video=>{try{if(typeof video.mozPaintedFrames==='number'&&Number.isFinite(video.mozPaintedFrames))return {supported:true,value:video.mozPaintedFrames};if(typeof video.getVideoPlaybackQuality==='function'){const n=Number(video.getVideoPlaybackQuality().totalVideoFrames);if(Number.isFinite(n))return {supported:true,value:n};}if(typeof video.webkitDecodedFrameCount==='number'&&Number.isFinite(video.webkitDecodedFrameCount))return {supported:true,value:video.webkitDecodedFrameCount};}catch(_){}return {supported:false,value:0};};
           visit(document);
           const candidates=videos.filter(video=>visible(video)&&!video.ended&&(!video.paused||video.autoplay||live(video)));
           candidates.forEach(video=>{try{const playing=video.play();if(playing&&typeof playing.catch==='function')playing.catch(()=>{});}catch(_){}});
@@ -166,7 +166,7 @@ internal object WakeMediaRecoveryScript {
           if(!state||state.cycle!==$cycle||!state.samples.length)return -1;
           const live=video=>{const stream=video.srcObject;return !!(stream&&typeof stream.getVideoTracks==='function'&&stream.getVideoTracks().some(track=>track.readyState==='live'));};
           const visible=video=>{const rect=video.getBoundingClientRect();const style=getComputedStyle(video);return video.isConnected&&rect.width>0&&rect.height>0&&rect.bottom>0&&rect.right>0&&rect.top<innerHeight&&rect.left<innerWidth&&style.display!=='none'&&style.visibility!=='hidden'&&Number(style.opacity)!==0;};
-          const frames=video=>{try{if(typeof video.getVideoPlaybackQuality==='function'){const n=Number(video.getVideoPlaybackQuality().totalVideoFrames);if(Number.isFinite(n))return {supported:true,value:n};}if(typeof video.webkitDecodedFrameCount==='number'&&Number.isFinite(video.webkitDecodedFrameCount))return {supported:true,value:video.webkitDecodedFrameCount};}catch(_){}return {supported:false,value:0};};
+          const frames=video=>{try{if(typeof video.mozPaintedFrames==='number'&&Number.isFinite(video.mozPaintedFrames))return {supported:true,value:video.mozPaintedFrames};if(typeof video.getVideoPlaybackQuality==='function'){const n=Number(video.getVideoPlaybackQuality().totalVideoFrames);if(Number.isFinite(n))return {supported:true,value:n};}if(typeof video.webkitDecodedFrameCount==='number'&&Number.isFinite(video.webkitDecodedFrameCount))return {supported:true,value:video.webkitDecodedFrameCount};}catch(_){}return {supported:false,value:0};};
           if(state.samples.some(sample=>!visible(sample.video)||sample.video.ended||(sample.video.paused&&!sample.video.autoplay&&!live(sample.video))))return -1;
           const progress=state.samples.map(sample=>{const now=frames(sample.video);if(sample.frames.supported){if(!now.supported)return null;return now.value>sample.frames.value;}return (Number(sample.video.currentTime)||0)>sample.time+0.05;});
           if(progress.some(value=>value===null))return -1;
@@ -284,7 +284,7 @@ internal fun entityFilterQuestionPending(
     entityFilterAnswered: Boolean,
     setupEverCompleted: Boolean = false,
     entityFilterEnabled: Boolean = false,
-): Boolean = builtinRenderer &&
+): Boolean = !BuildConfig.ENTITY_FILTER_CENTRAL_ONLY && builtinRenderer &&
     // The filter being ON is self-evident proof the question is moot: it cannot be true on a fresh panel
     // (the setting defaults off) and it is true on every panel that has ever been through this. Derived at
     // the moment of the check rather than trusted from a flag written once at startup — which is what failed.
@@ -310,15 +310,21 @@ internal fun entityFilterQuestionPending(
  * of "Use this dashboard": the rest of that step's answers never reached the panel and setup stopped half-way,
  * with the filter on and the question unanswered (bench Shelly X2i, 2026-11-09 and 2026-11-11).
  */
-internal fun setupQuestionHoldsRenderer(config: Config): Boolean = entityFilterQuestionPending(
-    builtinRenderer = true,
-    haUrl = config.haUrl,
-    haToken = config.haToken,
-    haRefreshToken = config.haRefreshToken,
-    entityFilterAnswered = config.setupEntityFilterAnswered,
-    setupEverCompleted = config.setupEverCompleted,
-    entityFilterEnabled = config.dashboardEntityLearningEnabled,
-)
+internal fun setupQuestionHoldsRenderer(config: Config, haUrl: String = config.haUrl): Boolean {
+    if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) {
+        return !config.setupEverCompleted && !config.setupHomeDashboardChosen &&
+            haUrl.isNotBlank() && (config.haToken.isNotBlank() || config.haRefreshToken.isNotBlank())
+    }
+    return entityFilterQuestionPending(
+        builtinRenderer = true,
+        haUrl = haUrl,
+        haToken = config.haToken,
+        haRefreshToken = config.haRefreshToken,
+        entityFilterAnswered = config.setupEntityFilterAnswered,
+        setupEverCompleted = config.setupEverCompleted,
+        entityFilterEnabled = config.dashboardEntityLearningEnabled,
+    )
+}
 
 /**
  * Exact document origins that may inherit panel startup scripts. This mirrors [dashboardNavigationAllowed]:
@@ -1005,4 +1011,41 @@ internal class EntityBootstrapWatchdog(
         resyncs = 0
         probes = 0
     }
+}
+
+/** Exact script the pacer samples while the screen is on. It answers 1 when a visible, unpaused video
+ * with a live track painted frames between two earlier samples and none since the last one. The count is
+ * GeckoView's painted-frame counter; an engine without it has nothing to sample and always answers 0.
+ * A video that never painted (a refused card, an offline camera) is never frozen, so a reload that does
+ * not bring the picture back is not repeated. */
+internal object FrozenMediaScript {
+    private const val STATE = "__haPanelFrozenMedia"
+
+    fun sample(cycle: Long): String =
+        """
+        (()=>{try{
+          const videos=[];
+          const visit=root=>{
+            root.querySelectorAll('video').forEach(video=>videos.push(video));
+            root.querySelectorAll('*').forEach(element=>{if(element.shadowRoot)visit(element.shadowRoot);});
+          };
+          const live=video=>{const stream=video.srcObject;return !!(stream&&typeof stream.getVideoTracks==='function'&&stream.getVideoTracks().some(track=>track.readyState==='live'));};
+          const visible=video=>{const rect=video.getBoundingClientRect();const style=getComputedStyle(video);return video.isConnected&&rect.width>0&&rect.height>0&&rect.bottom>0&&rect.right>0&&rect.top<innerHeight&&rect.left<innerWidth&&style.display!=='none'&&style.visibility!=='hidden'&&Number(style.opacity)!==0;};
+          visit(document);
+          let state=window.$STATE;
+          if(!state||state.cycle!==$cycle)state=window.$STATE={cycle:$cycle,seen:new Map()};
+          const seen=new Map();
+          let frozen=0;
+          videos.forEach(video=>{
+            const frames=video.mozPaintedFrames;
+            if(typeof frames!=='number'||!Number.isFinite(frames)||!visible(video)||video.paused||video.ended||!live(video))return;
+            const before=state.seen.get(video);
+            const moved=!!before&&(before.moved||frames>before.frames);
+            if(before&&before.moved&&frames===before.frames)frozen=1;
+            seen.set(video,{frames,moved});
+          });
+          state.seen=seen;
+          return frozen;
+        }catch(_){return -1;}})()
+        """.trimIndent()
 }

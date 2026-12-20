@@ -1,5 +1,6 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.localEntityFilterWritesBlocked
 import io.panelassistant.android.appVersion
 import io.panelassistant.android.Config
 import io.panelassistant.android.DashboardEntityBackupState
@@ -8,6 +9,7 @@ import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.SettingType
 import io.panelassistant.android.config.SettingSpec
 import io.panelassistant.android.config.SettingsRegistry
+import io.panelassistant.android.gesture.PanelGestures
 import io.panelassistant.android.haRefreshToken
 import io.panelassistant.android.haToken
 import io.panelassistant.android.util.Json
@@ -28,11 +30,8 @@ internal class ConfigValueProjection(
     private val proximityJson: () -> String,
     private val powerSafetyJson: () -> String,
     private val haAreaCatalogJson: () -> String?,
-    // The owner's Keep ADB off lease holds ADB off on this panel (ManagedNetworkAdb).
+    // The helper lease holds ADB off on this panel (ManagedNetworkAdb).
     private val networkAdbManaged: () -> Boolean = { io.panelassistant.android.control.ManagedNetworkAdb.managed },
-    // The owner's Network ADB switch opens it now under the lease sample given; false only while Hardened mode holds it.
-    private val networkAdbOwnerSwitchWorks: (managed: Boolean) -> Boolean =
-        { managed -> io.panelassistant.android.control.ManagedNetworkAdb.ownerSwitchWorks(managed) },
     // ADB listens although this app keeps nothing open, as last observed under the ownership given (persisted
     // Network ADB intent, held lease); false while that ownership is newer than the observation.
     private val networkAdbExternal: (persisted: Boolean, managed: Boolean) -> Boolean = { _, _ -> false },
@@ -40,6 +39,15 @@ internal class ConfigValueProjection(
     private val networkAdbPersisted: (managed: Boolean) -> Boolean =
         { managed -> io.panelassistant.android.control.networkAdbPersisted(config, managed) },
 ) {
+    /**
+     * Every central group's status block (`renderer_central`, `system_central`), each followed by a comma, judged on
+     * the capabilities the server last observed.
+     */
+    private fun centralStatusJson(): String =
+        io.panelassistant.android.panelassistant.CentralGroup.ALL.joinToString("") { group ->
+            "\"${group.STATUS}\":${group.statusJson(config)},"
+        }
+
     fun liveValues(): Map<String, String> = configLiveValues()
 
     /** A setting's effective current value: controller-sourced live state where it exists, identity
@@ -84,7 +92,7 @@ internal class ConfigValueProjection(
     private class AdbState(val persisted: Boolean, val managed: Boolean, val external: Boolean)
 
     private fun adbState(): AdbState {
-        // One sample of the lease decides all of them, so a lease armed or released during the read cannot split them.
+        // One sample of the lease decides all three, so a lease armed or released during the read cannot split them.
         val managed = networkAdbManaged()
         val persisted = networkAdbPersisted(managed)
         // The observation itself excludes a listener this app keeps (it holds only under the ownership it saw).
@@ -98,9 +106,7 @@ internal class ConfigValueProjection(
     /** `"apply_pending":{…},"apply_stalled":[…],"network_adb_managed":…`: the live settings saved but not yet
      *  applied, those stuck, and the state of ADB the Network ADB and Keep ADB off rows explain. While the lease
      *  holds, a desired network_adb value cannot apply, so the row shows why instead of a value waiting forever.
-     *  `network_adb_owner_switch` is `available` while only Keep ADB off holds it (one press opens ADB), null
-     *  otherwise; `network_adb_external` says ADB is open though this app keeps nothing open; `hardened_mode` says
-     *  Hardened mode keeps ADB off. */
+     *  `network_adb_external` says ADB is open though this app keeps nothing open. */
     private fun applyStateJson(adb: AdbState): String {
         val managed = adb.managed
         val pending = pendingLiveSettings().let { all -> if (managed) all - "network_adb" else all }
@@ -109,9 +115,7 @@ internal class ConfigValueProjection(
             "\"apply_stalled\":${jarr(stalledApplyKeys(pending.keys, stalledLiveSettings()))}," +
             "\"network_adb_managed\":$managed," +
             // A state, not a countdown: an open page re-renders the row only when it changes.
-            "\"network_adb_owner_switch\":${if (managed && networkAdbOwnerSwitchWorks(managed)) "\"available\"" else "null"}," +
-            "\"network_adb_external\":${adb.external}," +
-            "\"hardened_mode\":${config.hardenedSecurityEnabled}"
+            "\"network_adb_external\":${adb.external}"
     }
 
     /**
@@ -124,9 +128,11 @@ internal class ConfigValueProjection(
         val adb = adbState()
         val live = configLiveValues()
         return "{\"settings\":${settingsValuesJson(withAdb(live, adb))}," +
+            "\"gesture_actions\":${jarr(PanelGestures.performedActions)}," +
             "\"ha_expose\":${haExposeJson()}," +
             "\"ha_auth\":${haAuthJson()}," +
             "\"ha_area_user_override\":${config.haAreaUserOverride}," +
+            centralStatusJson() +
             applyStateJson(adb) + "," +
             "\"renderer_pending\":${rendererPending?.let { jarr(it.sorted()) } ?: "null"}" +
             "}"
@@ -157,6 +163,7 @@ internal class ConfigValueProjection(
         }
     }
 
+    /** Full in-memory state for restore fencing. [RevisionStore] excludes the HA connection on disk. */
     fun revisionValues(
         values: Map<String, String> = currentValues(),
         state: DashboardEntityBackupState = config.dashboardEntityBackupState(),
@@ -172,6 +179,13 @@ internal class ConfigValueProjection(
         put("$ENTITY_REVISION_PREFIX.applied_owner", state.appliedOwner)
         put("$ENTITY_REVISION_PREFIX.overrides", state.overrides)
         put("$ENTITY_REVISION_PREFIX.override_owner", state.overrideOwner)
+        if (state.servedAuthority.isNotEmpty() || state.servedInstance.isNotEmpty() ||
+            state.servedOrigin.isNotEmpty() || state.servedWantedIds.isNotEmpty()) {
+            put("$ENTITY_REVISION_PREFIX.served_authority", state.servedAuthority)
+            put("$ENTITY_REVISION_PREFIX.served_instance", state.servedInstance)
+            put("$ENTITY_REVISION_PREFIX.served_origin", state.servedOrigin)
+            put("$ENTITY_REVISION_PREFIX.served_wanted_ids", state.servedWantedIds)
+        }
     }
 
     fun concurrencyHash(values: Map<String, String> = currentValues()): String =
@@ -213,18 +227,15 @@ internal class ConfigValueProjection(
             "\"tame_vendor_packages\":${s(config.tameVendorPackagesRaw)}," +
             "\"silence_boot_chime\":${config.silenceBootChime}," +
             "\"keep_awake\":${config.keepAwake}," +
-            "\"log_ship_enabled\":${config.logShipEnabled}," +
-            "\"log_ship_system_enabled\":${config.logShipSystemEnabled}," +
-            "\"log_ship_host\":${s(config.logShipHost)}," +
-            "\"log_ship_port\":${config.logShipPort}," +
-            "\"log_ship_protocol\":${s(config.logShipProtocol)}," +
             "\"ha_auth\":${haAuthJson()}," +
             "\"version\":${s(appVersion())}," +
             "\"proximity\":${proximityJson()}," +
             "\"power_safety\":${powerAdvisory}," +
             // Registry-driven current values + per-key HA-exposure flags for the Configure form.
             "\"settings\":${settingsValuesJson(withAdb(renderedLiveValues(), adb))}," +
+            "\"gesture_actions\":${jarr(PanelGestures.performedActions)}," +
             "\"ha_expose\":${haExposeJson()}," +
+            centralStatusJson() +
             haAreaCatalogJson()?.let { "\"ha_area_catalog\":$it," }.orEmpty() +
             applyStateJson(adb) +
             "}"
@@ -241,12 +252,18 @@ internal class ConfigValueProjection(
         hints: Map<String, String>,
         manufacturer: String?,
         model: String?,
+        /** Whether the viewer is one whose change to an owner-only setting is refused (a page opened from another device). */
+        ownerOnlyLocked: Boolean,
+        /** The panel's own page address; the camera help names its stream at this host, wherever the page is shown. */
+        panelUrl: String? = null,
     ): String {
         fun s(v: String) = Json.str(v)
         val displaySizingAvailable = caps.canSetDisplay
         // Include the settable settings PLUS the read-only HA sensors (diagnostics): the latter carry
         // no editable value but still render an expose pip, so the user can opt them into HA.
-        val schemaSpecs = SettingsRegistry.schemaVisibleSpecs(caps)
+        val schemaSpecs = SettingsRegistry.schemaVisibleSpecs(caps).filterNot {
+            it.key == "dashboard_entity_learning" && config.localEntityFilterWritesBlocked
+        }
         val items = schemaSpecs.joinToString(",") { spec ->
             val options = spec.optionsFor(caps)
             val opts = options.joinToString(",") { s(it) }
@@ -276,6 +293,7 @@ internal class ConfigValueProjection(
             val autoSleepActivityHidden = spec.key == "auto_sleep_activity" && !config.autoSleep
             val available = spec.availableWhen(caps) && !autoSleepActivityHidden
             val displaySizing = spec.key == "dashboard_zoom" && displaySizingAvailable
+            val cameraPanelUrl = panelUrl?.takeIf { spec.key == "camera_enabled" }?.let { "\"panelUrl\":${s(it)}," }.orEmpty()
             val pickerJson = spec.picker?.let { s(it) } ?: nullJson
             val minJson = spec.min?.toString() ?: nullJson
             val maxJson = spec.max?.toString() ?: nullJson
@@ -310,7 +328,9 @@ internal class ConfigValueProjection(
                 "\"secret\":${spec.secret}," +
                 "\"readOnly\":${spec.readOnly}," +
                 "\"available\":$available," +
+                "\"lockedForViewer\":${ownerOnlyLocked && spec.key in SettingsRegistry.ownerOnlyKeys}," +
                 "\"displaySizingAvailable\":$displaySizing," +
+                cameraPanelUrl +
                 "\"options\":[$opts]," +
                 "\"optionLabels\":[$optionLabels]," +
                 "\"picker\":$pickerJson," +

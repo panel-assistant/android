@@ -152,12 +152,14 @@ internal suspend fun readOptionalHaLanguage(socket: HaCurrentUserSocket): String
     null
 }
 
-private class KtorHaCurrentUserTransport(
+internal class KtorHaCurrentUserTransport(
+    private val includeLanguage: Boolean = true,
+    private val tls: HaWebSocketClients.TlsTrust? = null,
     private val socketFamilyPolicy: () -> AddressFamilyPolicy = { AddressFamilyPolicy.AUTOMATIC },
 ) : HaCurrentUserTransport {
     override suspend fun read(baseUrl: String, accessToken: String): HaCurrentUserRead = withContext(Dispatchers.IO) {
         val policy = socketFamilyPolicy()
-        val client = HaWebSocketClients.client(preferIpv4 = policy.initialPreferIpv4, ipv4Only = policy.ipv4Only)
+        val client = HaWebSocketClients.client(preferIpv4 = policy.initialPreferIpv4, ipv4Only = policy.ipv4Only, tls = tls)
         var socket: DefaultClientWebSocketSession? = null
         try {
             val active = withTimeout(TIMEOUT_MS) {
@@ -166,7 +168,7 @@ private class KtorHaCurrentUserTransport(
             socket = active
             val protocol = KtorHaCurrentUserSocket(active)
             val user = withTimeout(TIMEOUT_MS) { readRequiredHaCurrentUser(protocol, accessToken) }
-            HaCurrentUserRead(user, readOptionalHaLanguage(protocol))
+            HaCurrentUserRead(user, if (includeLanguage) readOptionalHaLanguage(protocol) else null)
         } finally {
             runCatching { socket?.close() }
             client.close()

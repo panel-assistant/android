@@ -12,11 +12,16 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
 import org.junit.Assert.*
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
 import java.lang.reflect.Proxy
 
 /** Uses the factory signature shared with the preceding release to pin the endpoint migration. */
 internal class MainRecoveryFactoryCompatibilityTest : PanelRuntimeRig() {
+    @get:Rule val temporary = TemporaryFolder()
+
     @Test fun factoryReadinessUsesTheAdmittedMainTransport() = runTest {
         val requests = java.util.concurrent.CopyOnWriteArrayList<String>()
         val daemon = Proxy.newProxyInstance(Daemon::class.java.classLoader, arrayOf(Daemon::class.java)) { _, method, args ->
@@ -29,7 +34,11 @@ internal class MainRecoveryFactoryCompatibilityTest : PanelRuntimeRig() {
                 else -> if (method.returnType == java.lang.Boolean.TYPE) false else null
             }
         } as Daemon
-        val context = object : ContextWrapper(null) { override fun getApplicationContext(): Context = this }
+        val noBackup = temporary.newFolder()
+        val context = object : ContextWrapper(null) {
+            override fun getApplicationContext(): Context = this
+            override fun getNoBackupFilesDir(): File = noBackup
+        }
         val scope = CoroutineScope(SupervisorJob())
         try {
             val runtime = LocalAdbRuntime.create(context, scope, newConfig(MemoryPreferences(), object : ContentResolver(null) {}), daemon)

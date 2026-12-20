@@ -15,9 +15,33 @@ object ProfileDraftFactory {
             if (normalized.model.isNotBlank()) add(exact(ProfileFact.MODEL, normalized.model))
             if (normalized.device.isNotBlank()) add(exact(ProfileFact.DEVICE, normalized.device))
             if (normalized.productVersion.isNotBlank()) add(exact(ProfileFact.PRODUCT_VERSION, normalized.productVersion))
+            if (normalized.lineageDevice.isNotBlank()) add(exact(ProfileFact.LINEAGE_DEVICE, normalized.lineageDevice))
+            if (normalized.systemDevice.isNotBlank()) add(exact(ProfileFact.SYSTEM_DEVICE, normalized.systemDevice))
+            if (normalized.oemProductBrand.isNotBlank()) add(exact(ProfileFact.OEM_PRODUCT_BRAND, normalized.oemProductBrand))
+            if (normalized.oemProductName.isNotBlank()) add(exact(ProfileFact.OEM_PRODUCT_NAME, normalized.oemProductName))
+            if (normalized.buildType.isNotBlank()) add(exact(ProfileFact.BUILD_TYPE, normalized.buildType))
             if (isEmpty()) add(exact(ProfileFact.MODEL, "unknown"))
         }
-        val seed = listOf(normalized.model, normalized.device, normalized.productVersion).joinToString("|")
+        val seed = if (normalized.lineageDevice.isBlank() && normalized.systemDevice.isBlank() && normalized.oemProductBrand.isBlank()) {
+            listOf(normalized.model, normalized.device, normalized.productVersion).joinToString("|")
+        } else if (normalized.oemProductBrand.isBlank()) {
+            listOf(
+                normalized.model,
+                normalized.device,
+                normalized.productVersion,
+                normalized.lineageDevice,
+                normalized.systemDevice,
+            ).joinToString(prefix = "v2:", separator = ":", transform = ProfileYaml::sha256)
+        } else {
+            listOf(
+                normalized.model,
+                normalized.device,
+                normalized.productVersion,
+                normalized.lineageDevice,
+                normalized.systemDevice,
+                normalized.oemProductBrand,
+            ).joinToString(prefix = "v3:", separator = ":", transform = ProfileYaml::sha256)
+        }
         val hashSuffix = ProfileYaml.sha256(seed).take(10)
         val labelSeed = normalized.model.ifBlank { normalized.device.ifBlank { "unknown-panel" } }
         val slug = labelSeed.lowercase().map { if (it in 'a'..'z' || it in '0'..'9') it else '-' }

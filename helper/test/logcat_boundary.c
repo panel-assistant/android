@@ -111,7 +111,7 @@ static size_t run_dump(const char *command, char *out, size_t capacity, long lon
 
 static void check_dump(void) {
     static char out[400000];
-    const char *refused[] = { "LOGCATDUMP", "LOGCATDUMP 0", "LOGCATDUMP 1001", "LOGCATDUMP 10000",
+    const char *refused[] = { "LOGCATDUMP", "LOGCATDUMP 0", "LOGCATDUMP 05", "LOGCATDUMP 1001", "LOGCATDUMP 10000",
                               "LOGCATDUMP abc", "LOGCATDUMP 300 x", "LOGCATDUMP 300;sh", "LOGCATDUMP -1",
                               "LOGCATDUMP +5", "LOGCATDUMP 99999999999999999999" };
     for (size_t i = 0; i < sizeof refused / sizeof refused[0]; i++) {

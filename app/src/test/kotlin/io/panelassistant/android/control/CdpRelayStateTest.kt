@@ -1,8 +1,6 @@
 package io.panelassistant.android.control
 
 import android.content.ContextWrapper
-import io.panelassistant.android.Config
-import io.panelassistant.android.fakePreferences
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -15,7 +13,7 @@ class CdpRelayStateTest {
     @Test fun startReadsRootAvailabilityWithTheGateAndRelayMonitorFree() {
         val gateFree = mutableListOf<Boolean>()
         val relayMonitorHeld = mutableListOf<Boolean>()
-        val result = CdpRelay.start(ContextWrapper(null), Config(fakePreferences().instance)) {
+        val result = CdpRelay.start(ContextWrapper(null)) {
             gateFree += transitionGateFreeForAnotherThread()
             relayMonitorHeld += Thread.holdsLock(CdpRelay)
             false
@@ -25,63 +23,24 @@ class CdpRelayStateTest {
         assertEquals(listOf(false), relayMonitorHeld)
     }
 
-    @Test fun hardenedModeRefusesStartWithoutCheckingRoot() {
-        val hardened = Config(fakePreferences(mapOf(Config.SECURITY_MODE_PREF to true)).instance)
-        assertTrue(hardened.hardenedSecurityEnabled)
-        var checks = 0
-        assertEquals("failed", CdpRelay.start(ContextWrapper(null), hardened) { checks++; true })
-        assertEquals(0, checks)
-    }
-
-    @Test fun modeOpenedAfterTheEarlyReadTakesARootReadingOutsideBothLocks() {
-        val prefs = fakePreferences(mapOf(Config.SECURITY_MODE_PREF to true))
-        val config = Config(prefs.instance)
-        val gateFree = mutableListOf<Boolean>()
-        val relayMonitorHeld = mutableListOf<Boolean>()
-        var result: String? = null
-        val request = Thread({
-            result = CdpRelay.start(ContextWrapper(null), config) {
-                gateFree += transitionGateFreeForAnotherThread()
-                relayMonitorHeld += Thread.holdsLock(CdpRelay)
-                false
-            }
-        }, "relay-start")
-        RemoteDebugSecurityTransitionGate.withLock {
-            // The request reads Hardened before the gate, then waits for the gated check.
-            request.start()
-            val deadline = System.currentTimeMillis() + 2_000L
-            while (request.state != Thread.State.BLOCKED && System.currentTimeMillis() < deadline) Thread.sleep(1)
-            assertEquals(Thread.State.BLOCKED, request.state)
-            prefs.values[Config.SECURITY_MODE_PREF] = false
-            assertFalse(config.hardenedSecurityEnabled)
-        }
-        request.join(5_000L)
-        assertEquals("needs-root", result)
-        assertEquals(listOf(true), gateFree)
-        assertEquals(listOf(false), relayMonitorHeld)
-    }
-
-    @Test fun hardenedSealCommittedDuringTheRootReadingSurvivesTheRefusal() = withAuthorityStore {
-        val prefs = fakePreferences()
-        val config = Config(prefs.instance)
-        val result = CdpRelay.start(ContextWrapper(null), config) {
-            // Hardened mode is entered and sealed while the reading runs with the gate free.
-            prefs.values[Config.SECURITY_MODE_PREF] = true
+    @Test fun debugOffSealCommittedDuringTheRootReadingSurvivesTheRefusal() = withAuthorityStore {
+        val result = CdpRelay.start(ContextWrapper(null)) {
+            // The debug-off authority is sealed while the reading runs with the gate free.
             RemoteDebugSecurityTransitionGate.mutate { Unit }
-            assertTrue(RemoteDebugSecurityTransitionGate.sealHardened())
-            true
+            assertTrue(RemoteDebugSecurityTransitionGate.sealDebugOff())
+            false
         }
-        assertEquals("failed", result)
-        assertNotNull(RemoteDebugSecurityTransitionGate.hardenedAuthorityEpoch())
+        assertEquals("needs-root", result)
+        assertNotNull(RemoteDebugSecurityTransitionGate.debugOffAuthorityEpoch())
     }
 
-    @Test fun steadyHardenedRefusalKeepsTheSeal() = withAuthorityStore {
-        val config = Config(fakePreferences(mapOf(Config.SECURITY_MODE_PREF to true)).instance)
+    @Test fun steadyNeedsRootRefusalKeepsTheSeal() = withAuthorityStore {
         RemoteDebugSecurityTransitionGate.mutate { Unit }
-        assertTrue(RemoteDebugSecurityTransitionGate.sealHardened())
-        val sealed = RemoteDebugSecurityTransitionGate.hardenedAuthorityEpoch()
-        assertEquals("failed", CdpRelay.start(ContextWrapper(null), config) { error("no root check in Hardened") })
-        assertEquals(sealed, RemoteDebugSecurityTransitionGate.hardenedAuthorityEpoch())
+        assertTrue(RemoteDebugSecurityTransitionGate.sealDebugOff())
+        val sealed = RemoteDebugSecurityTransitionGate.debugOffAuthorityEpoch()
+        assertNotNull(sealed)
+        assertEquals("needs-root", CdpRelay.start(ContextWrapper(null)) { false })
+        assertEquals(sealed, RemoteDebugSecurityTransitionGate.debugOffAuthorityEpoch())
     }
 
     private fun withAuthorityStore(body: () -> Unit) {
@@ -257,36 +216,6 @@ class CdpRelayStateTest {
     @Test fun `socket selection requires a renderer pid match`() {
         assertNull(CdpRelay.selectDevToolsSocket("@webview_devtools_remote_111", setOf(222)))
         assertNull(CdpRelay.selectDevToolsSocket("@webview_devtools_remote_111", emptySet()))
-    }
-
-    @Test fun `never-rooted panel without a listener can enter Hardened mode`() {
-        assertTrue(
-            noRootRelayAbsent(
-                priorRelayArtifact = false,
-                listenerProbes = listOf(LocalRelayListenerState.ABSENT, LocalRelayListenerState.ABSENT),
-            ),
-        )
-    }
-
-    @Test fun `no-root admission rejects prior relay evidence listener and probe failure`() {
-        assertFalse(
-            noRootRelayAbsent(
-                priorRelayArtifact = true,
-                listenerProbes = listOf(LocalRelayListenerState.ABSENT, LocalRelayListenerState.ABSENT),
-            ),
-        )
-        assertFalse(
-            noRootRelayAbsent(
-                priorRelayArtifact = false,
-                listenerProbes = listOf(LocalRelayListenerState.ABSENT, LocalRelayListenerState.PRESENT),
-            ),
-        )
-        assertFalse(
-            noRootRelayAbsent(
-                priorRelayArtifact = false,
-                listenerProbes = listOf(LocalRelayListenerState.ABSENT, LocalRelayListenerState.UNKNOWN),
-            ),
-        )
     }
 
     @Test fun `process exit ignores stale source artifact only after repeated listener absence`() {

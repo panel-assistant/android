@@ -21,6 +21,7 @@ body:
       options:
         - Not hardware-specific
         - Sonoff NSPanel Pro (86P / 120P, PX30 / rk3326)
+        - Sonoff NSPanel Pro Gen2 (86, RK3326-S)
         - Tuya TPA10 (rk3566)
         - Electron / ELCLCD WF1589T (rk3576)
         - ZHICAI SMT1019 / WF2489T

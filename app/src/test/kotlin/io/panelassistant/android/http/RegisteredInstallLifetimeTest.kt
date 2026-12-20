@@ -3,14 +3,23 @@ package io.panelassistant.android.http
 import io.panelassistant.android.*
 import io.panelassistant.android.panelassistant.PanelAssistantCommand
 import io.panelassistant.android.panelassistant.PanelAssistantCommandResult
-import io.panelassistant.android.security.ApprovalBroker
+import io.panelassistant.android.util.AppInstaller
 import io.panelassistant.android.util.InstallProgress
+import io.ktor.client.plugins.websocket.WebSockets
+import io.ktor.client.plugins.websocket.webSocket
+import io.ktor.client.request.header
+import io.ktor.http.HttpHeaders
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
+import io.ktor.websocket.Frame
+import io.ktor.websocket.readText
+import io.ktor.websocket.send
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule
@@ -21,27 +30,204 @@ import java.util.concurrent.TimeUnit
 import io.panelassistant.android.panelassistant.*
 import io.panelassistant.android.sensors.HaApiSession
 import io.panelassistant.android.sensors.HaApiSessionProvider
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 class RegisteredInstallLifetimeTest {
     @get:Rule val temporary = TemporaryFolder()
 
-    @Test fun closedRelayWithdrawsTheRegisteredInstallApproval() = probe(close = true)
-    @Test fun liveRelayStartsRegisteredCommitOnceAsPositiveControl() = probe(close = false)
+    @Test fun liveRelayStartsTheRegisteredCommitOnce() = probe(closeDuringInstall = false)
+    @Test fun anAdmittedInstallCompletesAfterItsManagementSessionEnds() = probe(closeDuringInstall = true)
 
-    @Test fun aLiveConnectionKeepsItsIdenticalSharedApprovalWhenAnotherConnectionEnds() = probe(close = true, shared = true)
-
-    @Test fun endingTheManagementSessionWithdrawsARegisteredCommit() = probe(close = true, sessionClose = true)
-
-    @Test fun anAdmittedInstallCompletesAfterItsManagementSessionEnds() = probe(close = false, sessionClose = true, started = true)
-
-    private fun probe(close: Boolean, shared: Boolean = false, sessionClose: Boolean = false, started: Boolean = false) = testApplication {
+    @Test fun anAuthorizedDirectApkFetchIsStagedAndReplayedAfterDisconnect() = testApplication {
         val table = ManageTable()
-        val broker = ApprovalBroker(monotonicMs = { System.nanoTime() / 1_000_000 })
+        val operations = ManageOperations(table)
+        val inspectionStarted = CompletableDeferred<Unit>()
+        val releaseInspection = CompletableDeferred<Unit>()
+        val socketClosed = CompletableDeferred<Unit>()
+        val firstReply = CompletableDeferred<Unit>()
+        val fetches = AtomicInteger()
+        val restOff = AtomicBoolean(false)
+        val restChanged = AtomicReference<() -> Unit>()
+        val stage = temporary.newFile("download.apk")
+        val pending = PendingUploadStore(monotonicMs = { 0 }, newToken = { "staged" }).apply { open() }
+        val routes = ControlPlaneRouteDependencies(
+            playAudio = { true }, installComponent = { _, _, _ -> false },
+            installedComponentVersion = { null }, buildBackup = { _, _ -> error("unused") },
+            backupFileStem = { "unused" },
+            apkUpload = ApkUploadRouteDependencies(
+                enabled = { true }, rootAvailable = { true }, ownPackage = "example.panel", pending = pending,
+                createStagingFile = { stage },
+                inspect = {
+                    inspectionStarted.complete(Unit)
+                    releaseInspection.await()
+                    UploadedApkIdentity("example.panel", "1.2.3", null)
+                },
+                startInstall = { _, _ -> error("no install requested") },
+                fetch = { _, target, _, _ ->
+                    fetches.incrementAndGet()
+                    target.writeText("downloaded APK bytes")
+                    AppInstaller.DownloadResult.Succeeded
+                },
+            ),
+        )
+        val dispatcher = operations.managementDoor()
+        val door = object : ManageDoor by dispatcher {
+            override fun manage(
+                commandId: String, op: String, args: JSONObject, origin: CommandOrigin,
+                blobs: ManageBlobs?, done: (ManageReply) -> Unit,
+            ) = dispatcher.manage(commandId, op, args, origin, blobs) { reply ->
+                done(reply)
+                firstReply.complete(Unit)
+            }
+
+            override fun closeOrigin(origin: CommandOrigin) {
+                dispatcher.closeOrigin(origin)
+                socketClosed.complete(Unit)
+            }
+        }
+        application {
+            routing {
+                serveOperations(table)
+                controlPlaneRoutes(routes)
+                stubRoutes(
+                    door = { door }, blobs = StubBlobs(), health = { "ok" }, diag = { "" },
+                    restApiOff = restOff::get, directPeer = { "192.168.50.20" },
+                    observeRestApi = { changed ->
+                        restChanged.set(changed)
+                        AutoCloseable { restChanged.set(null) }
+                    },
+                )
+            }
+        }
+        val browser = createClient { install(WebSockets) }
+        val args = JSONObject().put("url", "https://example.invalid/panel.apk").put("request", "receipt")
+        val request = JSONObject().put("kind", "manage").put("command_id", "apk")
+            .put("op", "install.apk.from_url").put("args", args).toString()
+        try {
+            browser.webSocket("/ui", request = { header(HttpHeaders.Host, "localhost") }) {
+                send(Frame.Text(request))
+                withTimeout(5_000) { inspectionStarted.await() }
+                assertNotNull("the route observed REST changes while the socket was open", restChanged.get())
+            }
+            withTimeout(5_000) { socketClosed.await() }
+            releaseInspection.complete(Unit)
+            withTimeout(5_000) { firstReply.await() }
+
+            browser.webSocket("/ui", request = { header(HttpHeaders.Host, "localhost") }) {
+                send(Frame.Text(request))
+                val replay = withTimeout(5_000) { JSONObject((incoming.receive() as Frame.Text).readText()) }
+                assertEquals("apk", replay.getString("command_id"))
+                val result = replay.getJSONObject("result")
+                assertEquals(1, fetches.get())
+                assertEquals("staged", result.getString("token"))
+                assertEquals("downloaded APK bytes", pending.peek("staged")?.file?.readText())
+            }
+        } finally {
+            releaseInspection.complete(Unit)
+            operations.stop()
+            pending.close()
+        }
+    }
+
+    @Test fun aDirectVisitLeavesTheApkPendingIfRestIsTurnedOffBeforeClaim() = testApplication {
+        val table = ManageTable()
+        val operations = ManageOperations(table)
+        val door = operations.managementDoor()
+        val restOff = AtomicBoolean(false)
+        val restChanged = AtomicReference<() -> Unit>()
+        val checkingAvailability = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val stagingFiles = AtomicInteger()
+        val installs = AtomicInteger()
+        val pending = PendingUploadStore(monotonicMs = { 0 }, newToken = { "staged" }).apply { open() }
+        val lease = (pending.begin() as PendingUploadStore.BeginResult.Granted).lease
+        val staged = temporary.newFile("staged.apk").apply { writeText("test APK bytes") }
+        assertNotNull(pending.stage(lease, staged, UploadedApkIdentity("example.panel", "1.2.3", null)))
+        fun waitForAvailability(): Boolean {
+            checkingAvailability.countDown()
+            return release.await(5, TimeUnit.SECONDS)
+        }
+        val routes = ControlPlaneRouteDependencies(
+            playAudio = { true }, installComponent = { _, _, _ -> false },
+            installedComponentVersion = { null }, buildBackup = { _, _ -> error("unused") },
+            backupFileStem = { "unused" },
+            apkUpload = ApkUploadRouteDependencies(
+                enabled = { waitForAvailability() },
+                rootAvailable = { true },
+                pending = pending,
+                createStagingFile = { stagingFiles.incrementAndGet(); temporary.newFile() },
+                inspect = { error("no receipt before staging") },
+                startInstall = { entry, ticket ->
+                    installs.incrementAndGet()
+                    InstallProgress.finish(ticket, "test install")
+                    entry.file.delete()
+                },
+                fetch = { _, _, _, _ -> AppInstaller.DownloadResult.Failed },
+            ),
+        )
+        application {
+            routing {
+                serveOperations(table)
+                controlPlaneRoutes(routes)
+                stubRoutes(
+                    door = { door }, blobs = StubBlobs(), health = { "ok" }, diag = { "" },
+                    restApiOff = restOff::get, directPeer = { "192.168.50.20" },
+                    observeRestApi = { changed ->
+                        restChanged.set(changed)
+                        AutoCloseable { restChanged.set(null) }
+                    },
+                )
+            }
+        }
+        try {
+            val browser = createClient { install(WebSockets) }
+            browser.webSocket("/ui", request = { header(HttpHeaders.Host, "localhost") }) {
+                val request = JSONObject().put("kind", "manage").put("command_id", "apk")
+                    .put("op", "install.apk.commit").put("args", JSONObject().put("token", "staged"))
+                send(Frame.Text(request.toString()))
+                assertTrue("the registered route began while REST was enabled", checkingAvailability.await(5, TimeUnit.SECONDS))
+                restOff.set(true)
+                requireNotNull(restChanged.get()).invoke()
+                release.countDown()
+
+                val refused = withTimeout(5_000) { JSONObject((incoming.receive() as Frame.Text).readText()) }
+                assertEquals("apk", refused.getString("command_id"))
+                assertEquals("refused", refused.getString("outcome"))
+                assertEquals(403, refused.getInt("status"))
+                assertEquals("rest_api_off", refused.getJSONObject("result").getString("error"))
+                assertEquals(0, stagingFiles.get())
+                assertEquals(0, installs.get())
+                assertNotNull("the same staged token remains discardable", pending.peek("staged"))
+            }
+        } finally {
+            release.countDown()
+            operations.stop()
+            pending.close()
+        }
+    }
+
+    private fun ManageOperations.managementDoor(): ManageDoor = object : ManageDoor {
+        override fun manage(commandId: String, op: String, args: JSONObject, origin: CommandOrigin, blobs: ManageBlobs?, done: (ManageReply) -> Unit) =
+            this@managementDoor.manage(commandId, op, args, origin, blobs, done)
+        override fun submit(command: PanelAssistantCommand, origin: CommandOrigin, done: (PanelAssistantCommandResult) -> Unit) = error("not a channel command")
+        override fun subscribe(family: String, origin: CommandOrigin, args: JSONObject, sink: ManageSink) =
+            this@managementDoor.subscribe(family, origin, args, sink)
+        override fun closeOrigin(origin: CommandOrigin) = this@managementDoor.closeOrigin(origin)
+        override fun onStopped(action: () -> Unit) = this@managementDoor.onStopped(action)
+    }
+
+    @Test fun anAdmittedInstallCompletesWhenShutdownRacesWithCallbackRemoval() =
+        probe(closeDuringInstall = true, removeDuringStop = true)
+
+    private fun probe(closeDuringInstall: Boolean, removeDuringStop: Boolean = false) = testApplication {
+        val table = ManageTable()
         val effects = AtomicInteger()
-        val entered = java.util.concurrent.CountDownLatch(1)
-        val release = java.util.concurrent.CountDownLatch(1)
-        val finished = java.util.concurrent.CountDownLatch(1)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val finished = CountDownLatch(1)
         val pending = PendingUploadStore(newToken = { "stage-token" }).apply { open() }
         val lease = (pending.begin() as PendingUploadStore.BeginResult.Granted).lease
         val file = temporary.newFile("staged.apk").apply { writeText("probe bytes, never installed") }
@@ -57,35 +243,21 @@ class RegisteredInstallLifetimeTest {
                     assertEquals("stage-token", entry.token)
                     effects.incrementAndGet()
                     entered.countDown()
-                    if (started) check(release.await(5, TimeUnit.SECONDS))
+                    if (closeDuringInstall) check(release.await(5, TimeUnit.SECONDS))
                     InstallProgress.finish(ticket, "probe effect, no installation")
                     finished.countDown()
                 },
             ),
-            authorize = { call, operation, payload, summary ->
-                authorizeSensitiveRequest(call, true, operation, payload, summary, broker)
-            },
         )
         application { routing { serveOperations(table); controlPlaneRoutes(routes) } }
         startApplication()
         assertNotNull(table["install.apk.commit"])
-        val operations = ManageOperations(table, { broker }, approvalPollMs = 5)
-        val door = object : ManageDoor {
-            override fun manage(commandId: String, op: String, args: JSONObject, origin: CommandOrigin, blobs: ManageBlobs?, onPending: () -> Unit, done: (ManageReply) -> Unit) =
-                operations.manage(commandId, op, args, origin, blobs, onPending, done)
-            override fun submit(command: PanelAssistantCommand, origin: CommandOrigin, done: (PanelAssistantCommandResult) -> Unit) = error("not a channel command")
-            override fun subscribe(family: String, origin: CommandOrigin, args: JSONObject, sink: ManageSink) = operations.subscribe(family, origin, args, sink)
-            override fun closeOrigin(origin: CommandOrigin) = operations.closeOrigin(origin)
-            override fun onStopped(action: () -> Unit) = operations.onStopped(action)
-        }
+        val operations = ManageOperations(table)
+        val door = operations.managementDoor()
         val relayScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
         val sent = LinkedBlockingQueue<JSONObject>()
         val frames = UiFrames(door, CommandOrigin.user("administrator").withConnection("relay-1"), relayScope) { frame, delivered ->
             sent.put(frame); delivered()
-        }
-        val otherSent = LinkedBlockingQueue<JSONObject>()
-        val other = UiFrames(door, CommandOrigin.user("administrator").withConnection("relay-2"), relayScope) { frame, delivered ->
-            otherSent.put(frame); delivered()
         }
         val requests = PanelAssistantManagementRequests(
             relayScope,
@@ -94,51 +266,27 @@ class RegisteredInstallLifetimeTest {
             PanelAssistantSession(5, "test-session", listOf("management", "ui_subscribe", "ui_bundle"), "1.0.0"),
             { System.nanoTime() / 1_000_000 },
         )
-        fun sessionAnswer(): JSONObject? {
-            val until = System.nanoTime() + 5_000_000_000L
-            while (System.nanoTime() < until) {
-                requests.next(2L)?.let { return JSONObject(it) }
-                Thread.sleep(5)
-            }
-            return null
-        }
         try {
             val request = JSONObject().put("kind", "manage").put("command_id", "commit-1")
                 .put("op", "install.apk.commit").put("args", JSONObject().put("token", "stage-token"))
-            if (sessionClose) {
+            if (closeDuringInstall) {
                 request.put("session", "test-session").put("origin", JSONObject().put("user", "administrator").put("connection", "relay-1"))
                 val frame = JSONObject().put("id", 1).put("type", "event").put("event", request)
                 requests.onRequest(PanelAssistantTransportProtocol.sessionEvent(frame, 1L) as PanelAssistantSessionEvent.Manage)
             } else frames.handle(request, null)
-            assertEquals("pending_approval", (if (sessionClose) sessionAnswer() else sent.poll(5, TimeUnit.SECONDS))?.optString("outcome"))
-            assertEquals(0, effects.get())
-            val approval = broker.pending().single()
-            if (shared) {
-                other.handle(JSONObject().put("kind", "manage").put("command_id", "commit-2")
-                    .put("op", "install.apk.commit").put("args", JSONObject().put("token", "stage-token")), null)
-                assertEquals("pending_approval", otherSent.poll(5, TimeUnit.SECONDS)?.optString("outcome"))
-                assertEquals(1, broker.pending().size)
-            }
-            if (close) { if (sessionClose) requests.close() else frames.close() }
-            if (shared) {
-                assertTrue(broker.approve(approval.id))
-                assertEquals("applied", otherSent.poll(5, TimeUnit.SECONDS)?.optString("outcome"))
-                assertEquals(1, effects.get())
-            } else if (close) {
-                assertFalse(broker.approve(approval.id))
-                assertNotNull(pending.peek("stage-token"))
-                assertEquals(0, effects.get())
+            if (closeDuringInstall) {
+                assertTrue("install began", entered.await(5, TimeUnit.SECONDS))
+                if (removeDuringStop) stopWithConcurrentCallbackRemoval(operations, requests::close)
+                requests.close()
+                release.countDown()
+                assertTrue("admitted install finished", finished.await(5, TimeUnit.SECONDS))
             } else {
-                assertTrue(broker.approve(approval.id))
-                if (started) {
-                    assertTrue(entered.await(5, TimeUnit.SECONDS))
-                    requests.close()
-                    release.countDown()
-                    assertTrue(finished.await(5, TimeUnit.SECONDS))
-                } else assertEquals("applied", sent.poll(5, TimeUnit.SECONDS)?.optString("outcome"))
-                assertEquals(1, effects.get())
-                assertNull(pending.peek("stage-token"))
+                assertEquals("applied", sent.poll(5, TimeUnit.SECONDS)?.optString("outcome"))
+                frames.handle(request, null)
+                assertEquals("applied", sent.poll(5, TimeUnit.SECONDS)?.optString("outcome"))
             }
-        } finally { release.countDown(); requests.close(); frames.close(); other.close(); relayScope.cancel(); operations.stop(); pending.close() }
+            assertEquals(1, effects.get())
+            assertNull(pending.peek("stage-token"))
+        } finally { release.countDown(); requests.close(); frames.close(); relayScope.cancel(); operations.stop(); pending.close() }
     }
 }

@@ -47,7 +47,7 @@ class ProximityRoutesTest {
         startApplication()
         val answers = java.util.concurrent.LinkedBlockingQueue<io.panelassistant.android.ManageReply>()
         // The relay's origin: the Home Assistant user Panel Assistant checked, on its relay connection.
-        io.panelassistant.android.ManageOperations(table, { io.panelassistant.android.security.LocalApprovalBroker.instance }).manage(
+        io.panelassistant.android.ManageOperations(table).manage(
             "p1", "proximity.calibration", org.json.JSONObject().put("action", "start").put("sessionId", "session-4"),
             io.panelassistant.android.CommandOrigin.user("0123456789abcdef0123456789abcdef").withConnection("relay-1"),
         ) { answers.put(it) }

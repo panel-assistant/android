@@ -67,6 +67,7 @@ object HealthAudit {
         toSchema: Int? = null,
         /** Pass [UpdateChecker.UpdateInfo.component] for an update finding after the producer resolves it. */
         updateComponent: String? = null,
+        guideUrl: String? = null,
     ): InstallPresentation? = when (finding.kind) {
         Kind.SCHEMA_ROLLED_BACK -> {
             if (fromSchema == null || toSchema == null) null else InstallPresentation.create(
@@ -77,10 +78,11 @@ object HealthAudit {
         Kind.WEBVIEW_OLD -> {
             if (targetChromium == null) null else InstallPresentation.create(
                 "status-webview-old",
-                mapOf(
-                    "current_engine" to finding.detail,
-                    "target_chromium" to targetChromium.toString(),
-                ),
+                buildMap {
+                    put("current_engine", finding.detail)
+                    put("target_chromium", targetChromium.toString())
+                    if (!guideUrl.isNullOrBlank()) put("guide_url", guideUrl)
+                },
             )
         }
         Kind.NO_RENDERER -> InstallPresentation("status-no-renderer")

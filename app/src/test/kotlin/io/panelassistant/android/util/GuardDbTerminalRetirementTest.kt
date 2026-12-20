@@ -191,19 +191,55 @@ class GuardDbTerminalRetirementTest {
         assertTrue(pending.isFile)
     }
 
-    @Test fun `malformed pending retirement is fail closed and preserved`() {
-        val directory = temporary.newFolder("retirement-pending-malformed")
+    @Test fun `a torn pending write is discarded unless the committed record is corrupt`() {
+        val complete = intent.copy(state = GuardDbTerminalRetirementState.COMPLETE)
+        data class Row(val name: String, val pending: ByteArray, val record: ByteArray?, val after: GuardDbTerminalRetirementLoad)
+        listOf(
+            Row("empty pending, no record", ByteArray(0), null, GuardDbTerminalRetirementLoad.Absent),
+            Row("short pending, no record", encodeGuardDbTerminalRetirement(intent).copyOf(40), null,
+                GuardDbTerminalRetirementLoad.Absent),
+            Row("malformed pending, no record", "malformed\n".toByteArray(), null, GuardDbTerminalRetirementLoad.Absent),
+            Row("short pending over a committed intent", encodeGuardDbTerminalRetirement(complete).copyOf(40),
+                encodeGuardDbTerminalRetirement(intent), GuardDbTerminalRetirementLoad.Valid(intent)),
+            Row("short pending over a corrupt record", encodeGuardDbTerminalRetirement(intent).copyOf(40),
+                "corrupt\n".toByteArray(), GuardDbTerminalRetirementLoad.Corrupt),
+        ).forEachIndexed { index, row ->
+            val directory = temporary.newFolder("retirement-pending-torn-$index")
+            val pending = directory.resolve(".guard-db-terminal-retirement.v1.pending")
+            row.record?.let { writeFsynced(directory.resolve("guard-db-terminal-retirement.v1"), it) }
+            writeFsynced(pending, row.pending)
+            val store = GuardDbTerminalRetirementStore(
+                directory,
+                syncDirectory = { true },
+                validateFile = { it.isFile },
+            )
+
+            assertEquals(row.name, row.after, store.load())
+            val corrupt = row.after == GuardDbTerminalRetirementLoad.Corrupt
+            assertEquals(row.name, corrupt, pending.isFile)
+            if (row.after == GuardDbTerminalRetirementLoad.Absent) assertTrue(row.name, store.writeIntent(intent))
+            if (corrupt) assertFalse(row.name, store.writeIntent(intent))
+        }
+    }
+
+    @Test fun `a torn pending write whose discard sync fails answers corrupt once and then the record`() {
+        val directory = temporary.newFolder("retirement-pending-sync")
         val pending = directory.resolve(".guard-db-terminal-retirement.v1.pending")
-        writeFsynced(pending, "malformed\n".toByteArray())
+        writeFsynced(pending, encodeGuardDbTerminalRetirement(intent).copyOf(40))
+        var syncs = 0
         val store = GuardDbTerminalRetirementStore(
             directory,
-            syncDirectory = { true },
+            syncDirectory = { ++syncs > 1 },
             validateFile = { it.isFile },
         )
 
         assertTrue(store.load() is GuardDbTerminalRetirementLoad.Corrupt)
-        assertFalse(store.writeIntent(intent))
-        assertTrue(pending.isFile)
+        assertFalse(pending.exists())
+        assertEquals(GuardDbTerminalRetirementLoad.Absent, store.load())
+        assertEquals(1, syncs)
+        // A new command still needs a durable INTENT first.
+        assertTrue(store.writeIntent(intent))
+        assertEquals(GuardDbTerminalRetirementLoad.Valid(intent), store.load())
     }
 
     @Test fun `dangling retirement record is corrupt and cannot authorize replacement`() {

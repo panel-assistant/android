@@ -19,6 +19,10 @@ import io.panelassistant.android.hardware.LedBackend
 import io.panelassistant.android.input.ButtonCaptureHealth
 import io.panelassistant.android.input.EvdevButtonClient
 import io.panelassistant.android.metrics.PanelMetrics
+import io.panelassistant.android.platform.AndroidVendorSoftwareStore
+import io.panelassistant.android.platform.PublicVendorMetadata
+import io.panelassistant.android.platform.VendorSoftwareState
+import io.panelassistant.android.storage.EmmcWearSnapshot
 import io.panelassistant.android.storage.StorageHealthSnapshot
 import io.panelassistant.android.util.CompanionInstaller
 import io.panelassistant.android.util.HelperClient
@@ -200,11 +204,12 @@ object DiagReader {
      * than blanking a backlight, and what a person standing at the panel can do to wake it is
      * genuinely different. That difference is the part worth stating on a panel's own diagnostics.
      *
-     * The two unprivileged Android-sleep routes report the route that a screen-off will take from the
-     * grants in hand (screen-timeout falls back to the device-admin lock), and add the PIN-on-wake
-     * consequence where a screen lock credential is set. That is a note, not a refusal. A stay-on-
-     * while-plugged-in setting the app cannot clear defeats the timeout, so the route reported is
-     * then the fallback the screen-off will actually take.
+     * The unprivileged Android-sleep routes report the route that a screen-off will take from the
+     * grants in hand (screen-timeout falls back to device-admin; accessibility-lock is opt-in and
+     * falls back to device-admin), and add the PIN-on-wake consequence where a screen lock credential
+     * is set. That is a note, not a refusal. A stay-on-while-plugged-in setting the app cannot clear
+     * defeats the timeout, so the route reported is then the fallback the screen-off will actually
+     * take.
      */
     internal fun screenOnOffCapability(
         route: ScreenOff,
@@ -238,7 +243,6 @@ object DiagReader {
             ScreenOff.SCREEN_TIMEOUT -> when {
                 canWriteSettings && !stayOnDefeatsTimeout -> androidSleep("android_timeout")
                 deviceAdminActive -> androidSleep("device_admin_lock")
-                accessibilityLockReady -> androidSleep("accessibility_lock")
                 else -> dimOnly("dim_android_sleep_grant")
             }
             ScreenOff.DEVICE_ADMIN ->
@@ -246,7 +250,7 @@ object DiagReader {
             ScreenOff.ACCESSIBILITY_LOCK -> when {
                 accessibilityLockReady -> androidSleep("accessibility_lock")
                 deviceAdminActive -> androidSleep("device_admin_lock")
-                else -> dimOnly("dim_android_sleep_grant")
+                else -> dimOnly("dim_accessibility_lock_grant")
             }
             // Whether the vendor answers is known only at the next off, which falls back on its own.
             ScreenOff.VENDOR_RPC -> Cap("screen_power", "ok", note("backlight_off_vendor"))
@@ -299,8 +303,11 @@ object DiagReader {
         vendorService: String? = null,
         /** The `[voice]` line ([io.panelassistant.android.http.voiceDiagnosticLine]), if built. */
         voice: String? = null,
+        emmcWear: EmmcWearSnapshot? = null,
     ): String {
         val deadline = MonotonicDeadline(DUMP_TIMEOUT_MS)
+        val vendorSoftware = AndroidVendorSoftwareStore.readState(ctx)
+        val vendorMetadata = PublicVendorMetadata.from(vendorSoftware, profile.vendorHomePackages)
         val routes = privilege
         val su = routes.directSuReady
         val daemon = routes.helperRootReady
@@ -314,16 +321,35 @@ object DiagReader {
         if (facts.isNotEmpty()) {
             appendLine()
             appendLine("[panel]")
-            for ((k, v) in publicPanelFacts(facts, wifiStabilityChronic)) appendLine("$k=$v")
+            for ((k, v) in publicPanelFacts(facts, wifiStabilityChronic)) {
+                val value = when (k) {
+                    "System WebView" -> publicWebViewDisplay(v, vendorMetadata)
+                    "HA Companion" -> {
+                        // PanelInfo includes the ID of a supported Companion after its version.
+                        val suffix = CompanionInstaller.SUPPORTED_PACKAGES.map { " ($it)" }.firstOrNull(v::endsWith)
+                        val version = suffix?.let(v::removeSuffix) ?: v
+                        vendorMetadata.text(v)?.takeIf { vendorMetadata.vendorText(version) != null }
+                    }
+                    in VENDOR_PANEL_FACTS -> vendorMetadata.vendorText(v)
+                    else -> vendorMetadata.text(v)
+                }
+                appendLine("$k=${value ?: "?"}")
+            }
         }
         appendLine()
-        appendLine("[build] fingerprint=${Build.FINGERPRINT}")
-        appendLine("board=${Build.BOARD} product=${Build.PRODUCT} hardware=${Build.HARDWARE} abis=${Build.SUPPORTED_ABIS.joinToString(",")}")
+        appendLine("[build] fingerprint=${vendorMetadata.vendorText(Build.FINGERPRINT) ?: "?"}")
+        appendLine(
+            "board=${vendorMetadata.vendorText(Build.BOARD) ?: "?"} product=${vendorMetadata.vendorText(Build.PRODUCT) ?: "?"} " +
+                "hardware=${vendorMetadata.vendorText(Build.HARDWARE) ?: "?"} " +
+                "abis=${Build.SUPPORTED_ABIS.joinToString(",") { vendorMetadata.vendorText(it) ?: "?" }}",
+        )
         appendLine(PanelInfo.webViewSigningLine(ctx))
-        appendLine(profileLine(profile))
+        appendLine(PanelInfo.tlsTrustLine())
+        appendLine(profileLine(profile, vendorMetadata))
         appendLine(bootSecurityLine(SystemProps::get, Build.TYPE))
         val evdev = EvdevButtonClient.snapshot()
         appendLine("[adb lease] ${io.panelassistant.android.panelassistant.LocalAdbLeaseDiagnosticHolder.summary()}")
+        appendLine(localAdbRecoveryCacheLine({ ctx.cacheDir }, { ctx.noBackupFilesDir }))
         appendLine("[helper install] ${io.panelassistant.android.util.BundledHelperInstaller.diagnostics.summary()}")
         io.panelassistant.android.util.BundledHelperInstaller.diagnostics.detailLines().forEach(::appendLine)
         appendLine("[env] selinux=${PanelMetrics.shared.selinuxEnforce() ?: "?"} su=$su write_settings=${Settings.System.canWrite(ctx)} ${io.panelassistant.android.platform.AndroidDeviceName.of(ctx).diagnostic()} a11y=${a11yEnabled(ctx)} daemon=$daemon evdev=${evdev.state.name.lowercase()}/${evdev.mode?.name?.lowercase() ?: "none"}")
@@ -346,6 +372,7 @@ object DiagReader {
         voice?.let { appendLine(it) }
         zigbee?.let { appendLine(it.diagnosticLine()) }
         appendLine(HealthAudit.storage(storage).diagnosticLine())
+        emmcWear?.let { appendLine("[storage wear] ${it.diagnosticSummary()}") }
         powerSafety?.let { appendLine(PowerSafetyPresentation.diagnosticLine(it)) }
         evdevRequestDescription(profile)?.let { requested ->
             appendLine("[evdev] requested=$requested state=${evdev.state.name.lowercase()} mode=${evdev.mode?.name?.lowercase() ?: "none"} error=${evdev.lastError ?: "-"}")
@@ -379,7 +406,7 @@ object DiagReader {
             appendLine("  value_nodes: ${valueNodes.ifBlank { "(none)" }}")
         }
         appendLine("[packages] " + CompanionInstaller.SUPPORTED_PACKAGES
-            .joinToString(" ") { "${it.substringAfterLast('.')}=${pkgVer(ctx, it)}" })
+            .joinToString(" ") { "${it.substringAfterLast('.')}=${vendorMetadata.vendorText(pkgVer(ctx, it)) ?: "?"}" })
         // Keep profile package identifiers out of the public report: a custom profile can contain a private
         // package namespace. Counts retain the useful "is this candidate present/active?" evidence.
         val tameCandidates = profile.tameVendorCandidates
@@ -388,7 +415,8 @@ object DiagReader {
         }
         vendorService?.let { appendLine(it) }
         // On a Shelly the vendor app's version is the firmware version; Build.DISPLAY does not change.
-        profile.vendorHomePackages.firstOrNull()?.let { appendLine(vendorAppLine(pkgVer(ctx, it))) }
+        profile.vendorHomePackages.firstOrNull()?.let { appendLine(vendorAppLine(pkgVer(ctx, it), vendorMetadata)) }
+        vendorSoftware?.let { vendorSoftwareLines(it, vendorMetadata).forEach(::appendLine) }
         appendLine("[capabilities] " + capabilityRows.joinToString(" | ") { "${it.name(english)}=${it.status}" })
         val updates = UpdateChecker.current(ctx)   // revalidated: no stale entry for an uninstalled Companion
         if (updates.isNotEmpty()) {
@@ -405,8 +433,10 @@ object DiagReader {
             "${java.time.Instant.ofEpochSecond(attempt.atMs / 1000)}: ${attempt.result}"
 
     /** Which profile the panel matched, so a report from an unknown panel shows a generic fallback. */
-    internal fun profileLine(profile: DeviceProfile): String =
-        "[profile] id=${profile.id} revision=${profile.revision.take(12)}"
+    internal fun profileLine(
+        profile: DeviceProfile,
+        metadata: PublicVendorMetadata = PublicVendorMetadata(profile.vendorHomePackages),
+    ): String = "[profile] id=${metadata.vendorText(profile.id) ?: "?"} revision=${metadata.vendorText(profile.revision)?.take(12) ?: "?"}"
 
     /** SELinux labels of the LED and backlight nodes. A node this model lacks is dropped; a denied
      *  read is kept, because it says the app cannot see nodes that exist. */
@@ -416,7 +446,23 @@ object DiagReader {
             .joinToString(" ").ifEmpty { "none" }
 
     /** Version only: a custom profile's package id stays out of the report. */
-    internal fun vendorAppLine(version: String): String = "[vendor-app] version=$version"
+    internal fun vendorAppLine(version: String, packageNames: Collection<String>): String =
+        vendorAppLine(version, PublicVendorMetadata(packageNames))
+
+    private fun vendorAppLine(version: String, metadata: PublicVendorMetadata): String =
+        "[vendor-app] version=${metadata.vendorText(version) ?: "?"}"
+
+    /** The vendor software baseline and its recorded changes, newest last. */
+    internal fun vendorSoftwareLines(
+        state: VendorSoftwareState,
+        metadata: PublicVendorMetadata = PublicVendorMetadata.from(state),
+    ): List<String> =
+        listOf("[vendor-baseline] ${state.baseline.describe(metadata)} since=${java.time.Instant.ofEpochMilli(state.sinceMs)}") +
+            state.transitions.map { t ->
+                "[vendor-transition] ${java.time.Instant.ofEpochMilli(t.atMs)} ${t.describe(metadata)} checks=" +
+                    (t.checks?.let(metadata::checks)?.entries?.joinToString(",") { (k, v) -> "$k=$v" } ?: "pending")
+            }
+
     /** The last Companion servers read's `sqlite3` failure, if it failed. */
     internal fun companionDbLine(observation: io.panelassistant.android.control.CompanionDb.ServerObservation?): String? =
         observation?.failure?.let { "[companion-db] read failed: $it" }
@@ -463,10 +509,13 @@ object DiagReader {
 
     private val PUBLIC_PANEL_FACTS = setOf(
         "ha-paneld", "Android", "Firmware", "Device", "CPU", "RAM", "Storage", "Display",
-        "System WebView", "HA Companion", "Security mode", "Keep panel responsive", "Prevent idle dim", "Android dashboard lock",
+        "System WebView", "HA Companion", "Keep panel responsive", "Prevent idle dim", "Android dashboard lock",
         "LED", "Nav actions (a11y)", "Navbar", "Zigbee", "Relays", "Network ADB", "USB debugging", "Audio playback",
         "App database", "Product version", "Local-state sync", WIFI_STABILITY_FACT,
     )
+
+    /** Facts that include vendor-controlled build properties or package metadata. */
+    private val VENDOR_PANEL_FACTS = setOf("Android", "Firmware", "Device", "CPU", "Product version")
 
     /**
      * The public-safe subset of [facts] for the pasted report.

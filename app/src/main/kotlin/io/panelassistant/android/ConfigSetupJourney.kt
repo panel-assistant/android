@@ -1,5 +1,6 @@
 package io.panelassistant.android
 
+import android.content.SharedPreferences
 import android.util.Log
 import io.panelassistant.android.Config.Companion.CONFIG_LOCK
 import io.panelassistant.android.Config.Companion.TAG
@@ -184,6 +185,10 @@ var Config.setupRenderAttestation: String
         prefs.edit().putString(SETUP_RENDER_ATTESTED_PREF, value).commit()
         Unit
     }
+
+internal fun clearSetupRenderAttestation(editor: SharedPreferences.Editor) {
+    editor.remove(SETUP_RENDER_ATTESTED_PREF)
+}
 
 private const val SETUP_IDENTITY_CONFIRMED_PREF = "device_local_setup_identity_confirmed"
 private const val SETUP_ENTITY_FILTER_ANSWERED_PREF = "device_local_setup_entity_filter_answered"

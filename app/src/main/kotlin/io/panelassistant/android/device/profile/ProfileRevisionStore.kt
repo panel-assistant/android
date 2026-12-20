@@ -15,6 +15,13 @@ internal interface ProfileRevisionPersistence {
     fun syncDirectory(directory: File)
 }
 
+/**
+ * One placement at a time under the profile directories. An import and a vault restore each check a revision's name
+ * and then place a file there; the check means nothing if the other can place between the two, so both hold this
+ * around check and rename. Both run in the app process.
+ */
+internal val PROFILE_PLACEMENT = Any()
+
 internal object FileProfileRevisionPersistence : ProfileRevisionPersistence {
     override fun createDirectory(directory: File): Boolean = directory.isDirectory || directory.mkdir()
 
@@ -35,6 +42,21 @@ internal object FileProfileRevisionPersistence : ProfileRevisionPersistence {
             channel.force(true)
         }
     }
+}
+
+/** Creates each missing directory down to [directory], syncing its parent after each one so the new entry
+ *  survives an interruption. */
+internal fun createDirectoriesDurably(directory: File, persistence: ProfileRevisionPersistence): Boolean {
+    if (directory.isDirectory) return true
+    val missing = generateSequence(directory) { it.parentFile }
+        .takeWhile { !it.exists() }
+        .toList()
+    missing.asReversed().forEach { candidate ->
+        val parent = candidate.parentFile ?: return false
+        if (!persistence.createDirectory(candidate)) return false
+        persistence.syncDirectory(parent)
+    }
+    return directory.isDirectory
 }
 
 /**
@@ -63,9 +85,18 @@ internal class ProfileRevisionStore(
 
     fun writeImported(ref: ProfileRef, raw: String): Boolean = writeImmutable(importedFile(ref), raw)
 
+    fun confirmImported(ref: ProfileRef): Boolean = runCatching {
+        val file = importedFile(ref)
+        if (!file.isFile || ProfileYaml.sha256(readBoundedBytes(file)) != ref.revision) return@runCatching false
+        revisionPersistence.syncDirectory(requireNotNull(file.parentFile))
+        true
+    }.getOrDefault(false)
+
     fun writeRollback(ref: ProfileRef, raw: String): Boolean = writeImmutable(rollbackFile(ref), raw)
 
-    private fun readBounded(file: File): String {
+    private fun readBounded(file: File): String = readBoundedBytes(file).toString(Charsets.UTF_8)
+
+    private fun readBoundedBytes(file: File): ByteArray {
         if (file.length() > ProfileMetadata.MAX_BYTES) error("profile is too large")
         val bytes = ByteArrayOutputStream(minOf(file.length().coerceAtLeast(0).toInt(), ProfileMetadata.MAX_BYTES))
         FileInputStream(file).use { input ->
@@ -79,7 +110,7 @@ internal class ProfileRevisionStore(
                 bytes.write(buffer, 0, read)
             }
         }
-        return bytes.toString(Charsets.UTF_8.name())
+        return bytes.toByteArray()
     }
 
     fun readCatalogFile(file: File): String = catalogFileReader?.invoke(file) ?: readBounded(file)
@@ -91,10 +122,14 @@ internal class ProfileRevisionStore(
     private fun writeImmutable(target: File, raw: String): Boolean = runCatching {
         val parent = target.parentFile ?: error("revision has no parent directory")
         if (!createDirectoriesDurably(parent)) error("could not create revision directory")
+        synchronized(PROFILE_PLACEMENT) { placeImmutable(parent, target, raw) }
+    }.getOrDefault(false)
+
+    private fun placeImmutable(parent: File, target: File, raw: String): Boolean {
         if (target.exists()) {
-            if (readBounded(target) != raw) return@runCatching false
+            if (readBounded(target) != raw) return false
             revisionPersistence.syncDirectory(parent)
-            return@runCatching true
+            return true
         }
         val staging = File(parent, ".${target.name}.${System.nanoTime()}.tmp")
         try {
@@ -106,21 +141,10 @@ internal class ProfileRevisionStore(
         } finally {
             if (staging.exists()) revisionPersistence.delete(staging)
         }
-        true
-    }.getOrDefault(false)
-
-    private fun createDirectoriesDurably(directory: File): Boolean {
-        if (directory.isDirectory) return true
-        val missing = generateSequence(directory) { it.parentFile }
-            .takeWhile { !it.exists() }
-            .toList()
-        missing.asReversed().forEach { candidate ->
-            val parent = candidate.parentFile ?: return false
-            if (!revisionPersistence.createDirectory(candidate)) return false
-            revisionPersistence.syncDirectory(parent)
-        }
-        return directory.isDirectory
+        return true
     }
+
+    private fun createDirectoriesDurably(directory: File): Boolean = createDirectoriesDurably(directory, revisionPersistence)
 
     fun deleteImmutable(file: File): Boolean = runCatching {
         val parent = file.parentFile ?: error("revision has no parent directory")
@@ -132,11 +156,21 @@ internal class ProfileRevisionStore(
         true
     }.getOrDefault(false)
 
+    /** A previous unlink can have succeeded just before its directory sync failed. */
+    fun removeImportedIfPresent(ref: ProfileRef): Boolean {
+        val file = importedFile(ref)
+        if (expectedRef(file) != ref) return false
+        if (file.exists()) return deleteImmutable(file)
+        return runCatching {
+            val directory = if (file.parentFile.isDirectory) file.parentFile else importedDir
+            if (directory.isDirectory) revisionPersistence.syncDirectory(directory)
+        }.isSuccess
+    }
+
     fun expectedRef(file: File): ProfileRef? {
         val id = file.parentFile?.name ?: return null
         val revision = file.name.removeSuffix(".yaml")
-        if (!Regex("^[a-z0-9](?:[a-z0-9.-]{0,126}[a-z0-9])?$").matches(id) || ".." in id) return null
-        if (!Regex("^[0-9a-f]{64}$").matches(revision)) return null
+        if (!isProfileId(id) || !isProfileRevision(revision)) return null
         return ProfileRef(id, revision)
     }
 }

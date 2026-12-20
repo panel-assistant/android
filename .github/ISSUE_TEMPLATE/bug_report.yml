@@ -26,6 +26,7 @@ body:
       description: See the [hardware references](https://panel-assistant.io/go/docs?page=hardware/readme) if unsure. The diagnostics dump below names the profile the panel matched.
       options:
         - Sonoff NSPanel Pro (86P / 120P, PX30 / rk3326)
+        - Sonoff NSPanel Pro Gen2 (86, RK3326-S)
         - Tuya TPA10 (rk3566)
         - Electron / ELCLCD WF1589T (rk3576)
         - Meta Portal (Portal, Portal+, Portal Mini, Portal 10" 2nd gen)

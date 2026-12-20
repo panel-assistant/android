@@ -58,6 +58,21 @@ class StringsTest {
         }
     }
 
+    @Test fun `reviewed early access displays English until the target is cross checked`() {
+        val source = SourceCatalogue.parse(english)
+        val key = "settings.example.help"
+        val translated = "Behåll {name} på HTTP."
+        fun strings(state: String) = Strings(source, TargetCatalogue.parse(
+            target(translated, state).replace("\"locale\":\"de\"", "\"locale\":\"sv\""),
+            source,
+        ))
+
+        assertEquals("en", strings("machine-draft").locale)
+        assertEquals(LocalizedText("Keep {name} on HTTP.", "en"), strings("machine-draft").resolve(key))
+        assertEquals("sv", strings("machine-cross-checked").locale)
+        assertEquals(LocalizedText(translated, "sv"), strings("machine-cross-checked").resolve(key))
+    }
+
     @Test fun `missing target key falls back per key`() {
         val source = SourceCatalogue.parse(english)
         val emptyTarget = target("{name} auf HTTP behalten.", "machine-draft")
@@ -169,8 +184,12 @@ class StringsTest {
         val source = SourceCatalogue.parse(File("src/main/assets/i18n/en.json").readText())
         // Keys awaiting their translation pass are treated as reviewed here, so this proves the promotion
         // rule rather than the current translation backlog.
-        val promotedJson = Regex("(\"settings\\.(?:adb_keep_off|network_adb|usb_adb_persist)\\.[^\"]+\": \\{[^}]*\"state\": )\"english-fallback\"")
-            .replace(File("src/main/assets/i18n/de.json").readText()) { it.groupValues[1] + "\"machine-cross-checked\"" }
+        val pendingSettingsKeys = REST_API_PENDING_TRANSLATION +
+            listOf("label", "summary", "help").flatMap { listOf("settings.gesture_overrides.$it", "settings.voice_wake_clips_until.$it", "settings.room_lights_presence.$it", "settings.usb_adb_persist.$it") }
+        val promotedJson = pendingSettingsKeys.fold(File("src/main/assets/i18n/de.json").readText()) { json, key ->
+            Regex("(\"" + Regex.escape(key) + "\": \\{[^}]*\"state\": )\"english-fallback\"")
+                .replace(json) { it.groupValues[1] + "\"machine-cross-checked\"" }
+        }
         val draftJson = promotedJson.replace("\"state\": \"machine-cross-checked\"", "\"state\": \"machine-draft\"")
         val partial = TargetCatalogue.parse(
             draftJson.replaceFirst("\"state\": \"machine-draft\"", "\"state\": \"machine-cross-checked\""),

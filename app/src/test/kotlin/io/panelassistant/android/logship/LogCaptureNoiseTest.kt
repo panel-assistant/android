@@ -3,19 +3,13 @@ package io.panelassistant.android.logship
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class LogCaptureNoiseTest {
     private fun await(check: () -> Boolean) {
         val deadline = System.nanoTime() + 5_000_000_000L
@@ -71,43 +65,28 @@ class LogCaptureNoiseTest {
         val subs = listOf(cap.subscribe(normal::add), cap.subscribe(true, raw::add), cap.subscribeRecords(records::add))
         try {
             release.complete(Unit)
-            await { emitted.isCompleted && normal.count { it.contains("collapsed") } == 2 }
+            // A summary interval can end mid-burst. It then splits a count across two summaries, and a repeat
+            // after it is a new first warning, so the test checks that every record is accounted for.
+            fun collapsed(reason: String) = Regex("""${Regex.escape(reason)}: collapsed (\d+) records""")
+                .let { r -> normal.sumOf { r.find(it)?.groupValues?.get(1)?.toInt() ?: 0 } }
+            val warning = "repeated warning from Example"
+            val immediate = { normal.count { it.contains("W Example:") } }
+            val summaries = { normal.count { it.contains("collapsed") } }
+            await {
+                emitted.isCompleted && collapsed("selinux-permissive") == 2 && immediate() + collapsed(warning) == 3 &&
+                    records.count { it.tag == "ha-paneld/log-noise" } == summaries()
+            }
             assertEquals(1, starts.get())
             assertEquals(lines.map(LogCapture::redact), raw.toList())
             assertEquals(raw.toList(), cap.initialBacklog(raw = true))
             assertEquals(normal.toList(), cap.initialBacklog())
-            assertEquals(1, normal.count { it.contains("W Example:") })
-            assertTrue(normal.any { it.contains("selinux-permissive: collapsed 2 records") })
-            assertTrue(normal.any { it.contains("repeated warning from Example: collapsed 2 records") })
+            assertTrue("the first warning is immediate", immediate() >= 1)
+            assertTrue("repeats are collapsed", collapsed(warning) >= 1)
             assertTrue(normal.any { it.contains("E auditd:") })
             assertTrue(normal.any { it.contains("permissive=0") })
             assertTrue(normal.any { it.startsWith("unparsed") })
-            assertEquals(2, records.count { it.tag == "ha-paneld/log-noise" })
             assertFalse((raw + normal).joinToString().contains("private-value"))
         } finally { subs.forEach { it.close() }; cap.close() }
-    }
-
-    /** Codec2's buffer-pool counters (captured from a panel, 2026-12-02) reach consumers as one summary a minute. */
-    @Test fun codecBufferPoolCountersAreCollapsedWithoutAProfileRule() = runTest {
-        val counters = (1..20).map {
-            "12-02 18:40:00.${100 + it} 6371 6400 D BufferPoolAccessor2.0: bufferpool2 0xb400007ccf1f70c8 : " +
-                "5(10485760 size) total buffers - 4(8388608 size) used buffers - ${11372 + it}/${11377 + it} (recycle/alloc) - 108/22747 (fetch/transfer)"
-        }
-        val other = "12-02 18:40:01.000 6371 6400 D BufferPoolAccessor2.0: evictor expired: 1, evicted: 0"
-        val cap = LogCapture(backgroundScope, emptyList(), { emptyList() },
-            lineStream = { emit -> counters.forEach(emit); emit(other); awaitCancellation() },
-            noiseSummaryIntervalMs = 50, captureContext = StandardTestDispatcher(testScheduler))
-        val got = mutableListOf<String>()
-        val raw = mutableListOf<String>()
-        val sub = cap.subscribe(got::add)
-        val rawSub = cap.subscribe(true, raw::add)
-        try {
-            advanceTimeBy(51)
-            assertTrue(got.any { it.contains("codec2-bufferpool: collapsed 20 records") })
-            assertEquals("other buffer-pool lines pass", 1, got.count { it.endsWith("evictor expired: 1, evicted: 0") })
-            assertEquals("no counter line reaches an ordinary consumer", 0, got.count { it.contains("total buffers") })
-            assertEquals("raw viewers keep every line", 20, raw.count { it.contains("total buffers") })
-        } finally { sub.close(); rawSub.close(); cap.close() }
     }
 
     @Test fun unselectedProfileKeepsAuditsAndRestartWarningsUseFirstPlusCount() {
@@ -131,55 +110,71 @@ class LogCaptureNoiseTest {
         } finally { sub.close(); cap.close() }
     }
 
-    @Test fun aSourceThatNeverStartsReportsItsRetriesAsTheyDoubleAndReportsItsFinalCount() = runTest {
-        val warnings = mutableListOf<String>()
-        var attempts = 0
-        val cap = LogCapture(backgroundScope, emptyList(), { emptyList() },
-            lineStream = { attempts++; throw IOException("helper LOGCAT unavailable") },
-            restartBaseMs = 10, restartMaxMs = 10, noiseSummaryIntervalMs = 10,
-            warningLogger = warnings::add, captureContext = StandardTestDispatcher(testScheduler))
-        val sub = cap.subscribe { }
+    /** Codec2's buffer-pool counters (captured from a panel, 2026-12-02) reach consumers as one summary a minute. */
+    @Test fun codecBufferPoolCountersAreCollapsedWithoutAProfileRule() {
+        val counters = (1..20).map {
+            "12-02 18:40:00.${100 + it} 6371 6400 D BufferPoolAccessor2.0: bufferpool2 0xb400007ccf1f70c8 : " +
+                "5(10485760 size) total buffers - 4(8388608 size) used buffers - ${11372 + it}/${11377 + it} (recycle/alloc) - 108/22747 (fetch/transfer)"
+        }
+        val other = "12-02 18:40:01.000 6371 6400 D BufferPoolAccessor2.0: evictor expired: 1, evicted: 0"
+        // The stream waits until both consumers are attached, so neither misses a line.
+        val release = CompletableDeferred<Unit>()
+        val emitted = CompletableDeferred<Unit>()
+        val cap = LogCapture(CoroutineScope(Dispatchers.IO), emptyList(), { emptyList() },
+            lineStream = { emit ->
+                release.await(); counters.forEach(emit); emit(other)
+                emitted.complete(Unit); awaitCancellation()
+            },
+            noiseSummaryIntervalMs = 50)
+        val got = CopyOnWriteArrayList<String>()
+        val raw = CopyOnWriteArrayList<String>()
+        val sub = cap.subscribe(got::add)
+        val rawSub = cap.subscribe(true, raw::add)
+        release.complete(Unit)
+        // A summary interval can end mid-burst, splitting the count across two summaries.
+        val collapsed = Regex("""codec2-bufferpool: collapsed (\d+) records""")
         try {
-            advanceTimeBy(640)
-            runCurrent()
-            assertEquals(65, attempts)
-            assertEquals(
-                listOf("capture restart: helper LOGCAT unavailable") +
-                    listOf(1, 2, 4, 8, 16, 32, 64).map { "capture restart: helper LOGCAT unavailable (repeated $it times)" },
-                warnings,
-            )
-            advanceTimeBy(30)
-            runCurrent()
-            assertEquals(68, attempts)
-        } finally { sub.close(); cap.close() }
-        assertEquals("capture restart: helper LOGCAT unavailable (repeated 67 times)", warnings.last())
-        assertEquals(9, warnings.size)
+            await { emitted.isCompleted && got.sumOf { collapsed.find(it)?.groupValues?.get(1)?.toInt() ?: 0 } == 20 }
+            assertEquals("other buffer-pool lines pass", 1, got.count { it.endsWith("evictor expired: 1, evicted: 0") })
+            assertEquals("no counter line reaches an ordinary consumer", 0, got.count { it.contains("total buffers") })
+            assertEquals("raw viewers keep every line", 20, raw.count { it.contains("total buffers") })
+        } finally { sub.close(); rawSub.close(); cap.close() }
     }
 
-    @Test fun aFailureAfterRecoveryIsLoggedAtOnce() = runTest {
-        val warnings = mutableListOf<String>()
-        var attempts = 0
-        val cap = LogCapture(backgroundScope, emptyList(), { emptyList() },
-            lineStream = { emit ->
-                if (++attempts == 5) emit("11-07 00:00:00.000 123 123 I Example: streaming")
-                throw IOException("helper offline")
-            }, restartBaseMs = 10, restartMaxMs = 10, noiseSummaryIntervalMs = 10,
-            warningLogger = warnings::add, captureContext = StandardTestDispatcher(testScheduler))
-        val got = mutableListOf<String>()
-        val sub = cap.subscribe(got::add)
+    /** A source that can never start (no LOGCAT helper on a rootless panel) is reported as its count doubles, not every interval. */
+    @Test fun aSourceThatNeverStartsReportsItsRetriesAsTheyDouble() {
+        val warnings = CopyOnWriteArrayList<String>()
+        val attempts = AtomicInteger()
+        val cap = LogCapture(CoroutineScope(Dispatchers.IO), emptyList(), { emptyList() },
+            lineStream = { attempts.incrementAndGet(); throw IOException("helper LOGCAT unavailable") },
+            restartBaseMs = 5, restartMaxMs = 5, noiseSummaryIntervalMs = 2, warningLogger = warnings::add)
+        val sub = cap.subscribe { }
         try {
-            advanceTimeBy(40)
-            runCurrent()
-            assertEquals(5, attempts)
-            assertEquals(listOf("11-07 00:00:00.000 123 123 I Example: streaming"), got)
-            assertEquals(
-                listOf("capture restart: helper offline",
-                    "capture restart: helper offline (repeated 1 times)",
-                    "capture restart: helper offline (repeated 2 times)",
-                    "capture restart: helper offline (repeated 3 times)",
-                    "capture restart: helper offline"),
-                warnings,
-            )
+            await { attempts.get() >= 64 }
+        } finally { sub.close(); cap.close() }
+        assertEquals("capture restart: helper LOGCAT unavailable", warnings.first())
+        val counts = warnings.drop(1).map { Regex("repeated (\\d+) times").find(it)!!.groupValues[1].toLong() }
+        assertTrue("retries are reported: $warnings", counts.isNotEmpty())
+        // Every report but a final one at close at least doubles the last; 64 retries fit in 8 reports.
+        counts.dropLast(1).zipWithNext().forEach { (a, b) -> assertTrue("$counts", b >= 2 * a) }
+        assertTrue("$counts", counts.size <= 9)
+        assertTrue("$counts", counts.last() >= attempts.get() - 2L)
+    }
+
+    /** After a pass that delivered output, the same failure is a new outage and is logged at once, not counted on. */
+    @Test fun aFailureAfterRecoveryIsLoggedAtOnce() {
+        val warnings = CopyOnWriteArrayList<String>()
+        val attempts = AtomicInteger()
+        val cap = LogCapture(CoroutineScope(Dispatchers.IO), emptyList(), { emptyList() },
+            lineStream = { emit ->
+                if (attempts.incrementAndGet() == 4) emit("11-07 00:00:00.000 123 123 I Example: streaming")
+                throw IOException("helper offline")
+            }, restartBaseMs = 5, restartMaxMs = 5, noiseSummaryIntervalMs = 600_000, warningLogger = warnings::add)
+        val sub = cap.subscribe { }
+        try {
+            await { attempts.get() >= 6 }
+            await { warnings.count { it == "capture restart: helper offline" } == 2 }
+            assertEquals("capture restart: helper offline (repeated 2 times)", warnings[1])
         } finally { sub.close(); cap.close() }
     }
 

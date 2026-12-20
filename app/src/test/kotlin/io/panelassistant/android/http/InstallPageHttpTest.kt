@@ -12,6 +12,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class InstallPageHttpTest {
+    @Test fun `install supplies the localized WebView guide action for asynchronous audits`() {
+        PaneldServerHttpFixture().use { fixture ->
+            fixture.enablePages()
+            fixture.enableInstallPage(root = false)
+            testApplication {
+                application { fixture.server.mount(this) }
+                val html = client.get("/install?lang=de") { header(HttpHeaders.Cookie, "wiz_escape=1") }.bodyAsText()
+                val bridge = html.substringAfter("<script id=\"ha-i18n\" type=\"application/json\">").substringBefore("</script>")
+                val strings = org.json.JSONObject(bridge).getJSONObject("strings")
+                assertEquals("Wie und warum aktualisieren", strings.optString("dashboard.banner.webview_old.update_action"))
+            }
+        }
+    }
+
     @Test fun `install renders real privilege gated cards and rejects foreign hosts`() {
         for (root in listOf(false, true)) {
             PaneldServerHttpFixture().use { fixture ->

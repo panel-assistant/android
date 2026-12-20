@@ -1,6 +1,9 @@
 #define _GNU_SOURCE
 #include "adb_recovery.h"
+#include "guard_maintenance.h"
 #include "identity.h"
+#include "props.h"
+#include "util.h"
 #include "version.h"
 #include <errno.h>
 #include <dirent.h>
@@ -21,6 +24,7 @@
 #include <inttypes.h>
 #include <pthread.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/vfs.h>
 #include <sys/un.h>
 #include <sys/wait.h>
@@ -37,14 +41,11 @@
 #ifndef ADB_RECOVERY_LEASE_MS
 #define ADB_RECOVERY_LEASE_MS 300000
 #endif
-#ifndef ADB_RECOVERY_SHELL
-#define ADB_RECOVERY_SHELL "/system/bin/sh"
-#endif
 #ifndef ADB_RECOVERY_SETPROP
 #define ADB_RECOVERY_SETPROP "/system/bin/setprop"
 #endif
-#ifndef ADB_RECOVERY_GETPROP
-#define ADB_RECOVERY_GETPROP "/system/bin/getprop"
+#ifndef ADB_RECOVERY_SHELL
+#define ADB_RECOVERY_SHELL "/system/bin/sh"
 #endif
 #define OUTPUT_LIMIT 32768
 #define COMMAND_LIMIT 65536
@@ -136,12 +137,7 @@ static int read_line(int fd, char *out, size_t capacity) {
 static int peer_allowed(int fd) {
     struct ucred peer; socklen_t size = sizeof peer;
     if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &size)) return 0;
-    if (!peer.uid) return 1;
-    for (size_t i = 0; i < HELPER_APP_PACKAGE_COUNT; i++) {
-        struct stat st;
-        if (!stat(HELPER_APP_PACKAGES[i].data_dir, &st) && st.st_uid == peer.uid) return 1;
-    }
-    return 0;
+    return helper_resolve_caller(peer.uid) != HELPER_CALLER_NONE;
 }
 /* The lifecycle owner forks executors, so it must never create a reaper thread.
  * A stuck killed child occupies a bounded slot until a later tick reaps it. */
@@ -231,13 +227,12 @@ static int capture(const char *path, char *const argv[], unsigned timeout, unsig
     if (executing_slot >= 0) atomic_store(&lease->groups[executing_slot], 0);
     return !*timed_out && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
+/* Reads come from the property area in process: a memory read that waits on init only while init
+ * writes that same property, so it holds the actuator no longer than the old getprop child did. */
 static int property(const char *name, char *out, size_t capacity) {
-    char *const argv[] = { (char *)ADB_RECOVERY_GETPROP, (char *)name, NULL };
-    size_t used; int timeout, truncated;
-    int rc = capture(ADB_RECOVERY_GETPROP, argv, 2000, (unsigned char *)out, capacity - 1, &used, &timeout, &truncated);
-    if (rc || timeout || truncated) return -1;
-    out[used] = 0; out[strcspn(out, "\r\n")] = 0; return 0;
+    return props_get(name, out, capacity);
 }
+/* Writes stay a setprop child the 2 s capture can kill, so a stalled init never holds the actuator. */
 static int set_property(const char *name, const char *value) {
     char *const argv[] = { (char *)ADB_RECOVERY_SETPROP, (char *)name, (char *)value, NULL };
     unsigned char ignored[128]; size_t used; int timeout, truncated;
@@ -334,6 +329,13 @@ static int set_network(int on) {
         char state[32];
         if (!property("init.svc.adbd", state, sizeof state) && !strcmp(state, "running") &&
             tcp_listener(1) == 1) return 0;
+    } else {
+        /* Every BEAT closes again: when adbd is already stopped with its runtime port off and no
+         * listener, the writes would change nothing, so none is made. */
+        char state[32], port[32];
+        if (!property("init.svc.adbd", state, sizeof state) && !strcmp(state, "stopped") &&
+            !property("service.adb.tcp.port", port, sizeof port) && !strcmp(port, "-1") &&
+            tcp_listener(0) == 0) return 0;
     }
     if ((on && set_property("service.adb.listen_addrs", "")) ||
         set_property("service.adb.tcp.port", on ? "5555" : "-1") ||
@@ -357,6 +359,9 @@ static int nonce_valid(const char *nonce) {
     for (size_t i = 0; i < 64; i++) if (!((nonce[i] >= '0' && nonce[i] <= '9') || (nonce[i] >= 'a' && nonce[i] <= 'f'))) return 0;
     return 1;
 }
+/* SHELL runs the caller's bytes as a root shell program. It is the one place in the helper where
+ * request bytes reach a shell: admission is only the kernel peer uid (root or the app), not a fixed
+ * command grammar. */
 static int execute_shell(int fd, unsigned timeout, size_t bytes, const unsigned char *prefix, size_t prefix_len) {
     char *command = malloc(bytes + 1);
     if (!command) return -1;
@@ -377,8 +382,9 @@ static void close_child_descriptors(int keep) {
     if (!directory) _exit(1);
     struct dirent *entry;
     while ((entry = readdir(directory))) {
-        char *end; long fd = strtol(entry->d_name, &end, 10);
-        if (!*end && fd > 2 && fd <= INT_MAX && fd != keep && fd != dirfd(directory)) close((int)fd);
+        uint64_t fd = 0;
+        if (parse_u64(entry->d_name, 3, INT_MAX, &fd) == 0 && (int)fd != keep && (int)fd != dirfd(directory))
+            close((int)fd);
     }
     closedir(directory);
 }
@@ -393,8 +399,8 @@ static pid_t start_guardian(int server) {
         for (;;) {
             int owner_dead = getppid() != owner;
             int expired = atomic_load(&lease->armed);
-            long long expiry_observed_at = now_ms();
             unsigned expiry_renewed_at = atomic_load(&lease->renewed);
+            long long expiry_observed_at = now_ms();
             expired = expired &&
                 (unsigned)((unsigned)expiry_observed_at - expiry_renewed_at) >= ADB_RECOVERY_LEASE_MS;
             if (owner_dead && !atomic_load(&lease->ever_armed)) _exit(0);
@@ -402,6 +408,17 @@ static pid_t start_guardian(int server) {
                 int expected = 0;
                 if (!owner_dead && !atomic_compare_exchange_strong(&lease->actuator, &expected, 2)) { usleep(20000); continue; }
                 if (owner_dead) atomic_store(&lease->actuator, 2);
+                else {
+                    // A renewal can complete after the expiry sample and before the actuator is acquired.
+                    expiry_renewed_at = atomic_load(&lease->renewed);
+                    expiry_observed_at = now_ms();
+                    if (!atomic_load(&lease->armed) ||
+                        (unsigned)((unsigned)expiry_observed_at - expiry_renewed_at) < ADB_RECOVERY_LEASE_MS) {
+                        atomic_store(&lease->actuator, 0);
+                        usleep(20000);
+                        continue;
+                    }
+                }
                 note_recovery_cause(owner_dead ? 2 : 1);
                 atomic_store(&lease->recovering, 1);
                 atomic_store(&lease->recovered, 1);
@@ -574,8 +591,8 @@ static int stale_processes(const struct stat *old) {
         errno = 0;
         entry = readdir(proc);
         if (!entry) { if (errno) found = -1; break; }
-        char *end; long pid = strtol(entry->d_name, &end, 10);
-        if (!entry->d_name[0] || *end || pid <= 0) continue;
+        uint64_t pid = 0;
+        if (parse_u64(entry->d_name, 1, INT_MAX, &pid) != 0) continue;
         int process = openat(dirfd(proc), entry->d_name, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
         if (process < 0) {
             if (errno == ENOENT || errno == ESRCH || errno == ENOTDIR) continue;
@@ -601,6 +618,52 @@ static int stale_processes(const struct stat *old) {
     closedir(proc); return found;
 }
 #define REPLACEMENT_RETIRING ".replacement-retiring"
+#define REPLACEMENT_RETIRING_TMP ".replacement-retiring.tmp"
+#ifndef RENAME_NOREPLACE
+#define RENAME_NOREPLACE 1U
+#endif
+static int rename_retiring_noreplace(int directory, const char *tmp) {
+#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 28))
+    return renameat2(directory, tmp, directory, REPLACEMENT_RETIRING, RENAME_NOREPLACE);
+#elif defined(SYS_renameat2)
+    return (int)syscall(SYS_renameat2, directory, tmp, directory, REPLACEMENT_RETIRING, RENAME_NOREPLACE);
+#else
+    (void)directory; (void)tmp;
+    errno = ENOSYS;
+    return -1;
+#endif
+}
+static int publish_retiring_tmp(int directory, const char *tmp) {
+    if (!rename_retiring_noreplace(directory, tmp)) return 0;
+    if (errno != ENOSYS && errno != EINVAL) return -1;
+    if (linkat(directory, tmp, directory, REPLACEMENT_RETIRING, 0)) return -1;
+    (void)unlinkat(directory, tmp, 0);
+    return 0;
+}
+/* Finish an interrupted fallback linkat(tmp, .replacement-retiring) before unlinkat(tmp).
+ * Only unlinks a sibling matching our own temp name and exact (dev, ino); any foreign link
+ * leaves st_nlink != 1 so retiring_inode still fails closed. */
+static void reap_retiring_tmp_link(int directory, const struct stat *metadata) {
+    int duplicate = openat(directory, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (duplicate < 0) return;
+    DIR *stream = fdopendir(duplicate);
+    if (!stream) { close(duplicate); return; }
+    static const char prefix[] = REPLACEMENT_RETIRING_TMP ".";
+    int unlinked = 0;
+    struct dirent *entry;
+    while ((entry = readdir(stream)) != NULL) {
+        if (strncmp(entry->d_name, prefix, sizeof prefix - 1) != 0) continue;
+        uint64_t pid = 0;
+        if (parse_u64(entry->d_name + sizeof prefix - 1, 1, INT_MAX, &pid) != 0) continue;
+        struct stat st;
+        if (fstatat(directory, entry->d_name, &st, AT_SYMLINK_NOFOLLOW) == 0 &&
+            st.st_dev == metadata->st_dev && st.st_ino == metadata->st_ino &&
+            unlinkat(directory, entry->d_name, 0) == 0)
+            unlinked = 1;
+    }
+    closedir(stream);
+    if (unlinked) (void)fsync(directory);
+}
 /* This is only the inode still owed a drain, not a process id or permission to signal.
  * A durable receipt prevents a failed launcher from losing custody after its owner exits. */
 static int retiring_inode(int directory, struct stat *old, struct stat *receipt) {
@@ -609,7 +672,12 @@ static int retiring_inode(int directory, struct stat *old, struct stat *receipt)
     struct stat metadata;
     char text[128], expected[128]; uintmax_t device, inode; char extra;
     if (fstat(fd, &metadata) || !S_ISREG(metadata.st_mode) || metadata.st_uid || metadata.st_gid ||
-        metadata.st_nlink != 1 || (metadata.st_mode & 07777) != 0600) { close(fd); return -1; }
+        (metadata.st_mode & 07777) != 0600) { close(fd); return -1; }
+    if (metadata.st_nlink == 2) {
+        reap_retiring_tmp_link(directory, &metadata);
+        if (fstat(fd, &metadata)) { close(fd); return -1; }
+    }
+    if (metadata.st_nlink != 1) { close(fd); return -1; }
     ssize_t n = read(fd, text, sizeof text - 1);
     close(fd);
     if (n <= 0 || metadata.st_size != n) return -1;
@@ -637,16 +705,24 @@ static int record_retiring_inode(int directory, const struct stat *old) {
         if (fd >= 0 && close(fd)) failed = 1;
         return failed || fsync(directory) ? -1 : 0;
     }
-    int fd = openat(directory, REPLACEMENT_RETIRING, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    char tmp[64];
+    snprintf(tmp, sizeof tmp, REPLACEMENT_RETIRING_TMP ".%ld", (long)getpid());
+    (void)unlinkat(directory, tmp, 0);
+    int fd = openat(directory, tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (fd < 0) return -1;
     struct stat metadata;
     char text[128];
     int count = snprintf(text, sizeof text, "RETIRING 1 %ju %ju\n", (uintmax_t)old->st_dev, (uintmax_t)old->st_ino);
-    int failed = fstat(fd, &metadata) || !S_ISREG(metadata.st_mode) || metadata.st_uid || metadata.st_gid ||
+    int failed = count <= 0 || (size_t)count >= sizeof text ||
+        fstat(fd, &metadata) || !S_ISREG(metadata.st_mode) || metadata.st_uid || metadata.st_gid ||
         metadata.st_nlink != 1 || (metadata.st_mode & 07777) != 0600 ||
         write(fd, text, (size_t)count) != count || fsync(fd);
     if (close(fd)) failed = 1;
-    return failed || fsync(directory) ? -1 : 0;
+    if (failed || publish_retiring_tmp(directory, tmp)) {
+        (void)unlinkat(directory, tmp, 0);
+        return -1;
+    }
+    return fsync(directory) ? -1 : 0;
 }
 static int drain_retiring_inode(int directory, const struct stat *old, long long deadline) {
     struct stat recorded, receipt, current;
@@ -694,7 +770,7 @@ static int recovery_image(const char *executable) {
 static int ensure_startup_current(int directory);
 static int ensure_wait(int fd, short events, long long deadline);
 static int connect_bounded(int fd, const struct sockaddr *address, socklen_t length, long long deadline) {
-    if (deadline <= 0) return connect(fd, address, length);
+    if (deadline <= 0) deadline = now_ms() + 5000;
     if (!connect(fd, address, length)) return 0;
     if (errno != EINPROGRESS || ensure_wait(fd, POLLOUT, deadline)) return -1;
     int error = 0; socklen_t size = sizeof error;
@@ -703,10 +779,11 @@ static int connect_bounded(int fd, const struct sockaddr *address, socklen_t len
 /* 1: already current; 0: safely retired; -1: refuse. RECOVER is supported by shipped daemons. */
 static int replace_incumbent(const struct sockaddr_un *address, socklen_t length, int directory,
                              pid_t expected_owner, long long deadline) {
-    int flags = SOCK_STREAM | SOCK_CLOEXEC | (deadline > 0 ? SOCK_NONBLOCK : 0);
+    long long io_deadline = deadline > 0 ? deadline : now_ms() + 5000;
+    int flags = SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK;
     int fd = socket(AF_UNIX, flags, 0), process = -1, result = -1;
     if (fd < 0) return -1;
-    if (connect_bounded(fd, (const struct sockaddr *)address, length, deadline)) goto done;
+    if (connect_bounded(fd, (const struct sockaddr *)address, length, io_deadline)) goto done;
     struct timeval timeout = { .tv_sec = deadline > 0 ? 2 : 5 };
     (void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout);
     struct ucred peer; socklen_t size = sizeof peer;
@@ -726,7 +803,7 @@ static int replace_incumbent(const struct sockaddr_un *address, socklen_t length
         (old.st_mode & 07777) != 0700 || old.st_nlink > 1 ||
         process_state(process, &state, &started) || state == 'Z') goto done;
     char response[160], build[65], extra; int managed, hold, security;
-    read_deadline = deadline > 0 ? deadline : now_ms() + 5000;
+    read_deadline = io_deadline;
     if (write_all(fd, "STATUS\n", 7) || read_line(fd, response, sizeof response) ||
         sscanf(response, "READY 1 %64s %d %d %d %c", build, &managed, &hold, &security, &extra) != 4 ||
         !nonce_valid(build) || managed < 0 || managed > 1 || hold < 0 || hold > 1 || security < 0 || security > 1) goto done;
@@ -737,10 +814,10 @@ static int replace_incumbent(const struct sockaddr_un *address, socklen_t length
     if ((expected_owner > 1 && !ensure_startup_current(directory)) ||
         existing < 0 || (existing && (recorded.st_dev != old.st_dev || recorded.st_ino != old.st_ino))) goto done;
     close(fd); fd = socket(AF_UNIX, flags, 0);
-    if (fd < 0 || connect_bounded(fd, (const struct sockaddr *)address, length, deadline) ||
+    if (fd < 0 || connect_bounded(fd, (const struct sockaddr *)address, length, io_deadline) ||
         getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &size) || peer.uid || peer.pid != owner) goto done;
     (void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout);
-    read_deadline = deadline > 0 ? deadline : now_ms() + 5000;
+    read_deadline = io_deadline;
     const char *recover = "RECOVER 0000000000000000000000000000000000000000000000000000000000000000\n";
     if (write_all(fd, recover, strlen(recover)) || read_line(fd, response, sizeof response) || strcmp(response, "OK")) goto done;
     char service[32];
@@ -1375,6 +1452,27 @@ static void owner_tick(void) {
             else if (absent) retirement_after_ms = now_ms() + 1000;
         }
 }
+static int effective_managed(void) {
+    char service[32];
+    return managed && !hold && atomic_load(&lease->armed) &&
+        !atomic_load(&lease->recovering) && !atomic_load(&lease->recovered) &&
+        (unsigned)((unsigned)now_ms() - atomic_load(&lease->renewed)) < ADB_RECOVERY_LEASE_MS &&
+        !property("init.svc.adbd", service, sizeof service) && !strcmp(service, "stopped") && tcp_listener(0) == 0;
+}
+static int parse_shell_header(const char *line, unsigned *timeout, size_t *bytes) {
+    if (strncmp(line, "SHELL ", 6) != 0) return 0;
+    const char *p = line + 6;
+    const char *sp = strchr(p, ' ');
+    if (!sp || sp == p || (size_t)(sp - p) >= 16 || strchr(sp + 1, ' ') != NULL) return 0;
+    char tbuf[16];
+    memcpy(tbuf, p, (size_t)(sp - p));
+    tbuf[sp - p] = '\0';
+    uint32_t t = 0, b = 0;
+    if (parse_u32(tbuf, 1, 180000u, &t) != 0 || parse_u32(sp + 1, 1, COMMAND_LIMIT, &b) != 0) return 0;
+    *timeout = t;
+    *bytes = b;
+    return 1;
+}
 static void owner_request(int fd, const char *line, const unsigned char *prefix, size_t prefix_len) {
     struct timeval wait = { .tv_sec = 2 };
     (void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &wait, sizeof wait);
@@ -1384,12 +1482,8 @@ static void owner_request(int fd, const char *line, const unsigned char *prefix,
         unsigned timeout; size_t bytes;
         const char *reply = "ERR\n";
         if (!strcmp(line, "STATUS")) {
-            char response[160], service[32];
-            int effective_managed = managed && !hold && atomic_load(&lease->armed) &&
-                !atomic_load(&lease->recovering) && !atomic_load(&lease->recovered) &&
-                (unsigned)((unsigned)now_ms() - atomic_load(&lease->renewed)) < ADB_RECOVERY_LEASE_MS &&
-                !property("init.svc.adbd", service, sizeof service) && !strcmp(service, "stopped") && tcp_listener(0) == 0;
-            int n = snprintf(response, sizeof response, "READY 1 %s %d %d %d\n", helper_build_id(), effective_managed, hold, atomic_load(&lease->security_unverified));
+            char response[160];
+            int n = snprintf(response, sizeof response, "READY 1 %s %d %d %d\n", helper_build_id(), effective_managed(), hold, atomic_load(&lease->security_unverified));
             (void)write_all(fd, response, (size_t)n);
         } else if (sscanf(line, "ARM %64s %c", candidate, &extra) == 1 && nonce_valid(candidate)) {
             if (strcmp(candidate, nonce)) {
@@ -1424,6 +1518,20 @@ static void owner_request(int fd, const char *line, const unsigned char *prefix,
             }
             else if (hold) reply = "HELD\n";
             (void)write_all(fd, reply, strlen(reply));
+        } else if (sscanf(line, "RENEW %64s %c", candidate, &extra) == 1 && nonce_valid(candidate) && !strcmp(candidate, nonce)) {
+            // An existing owner-OFF lease can extend its deadline without taking control of adbd.
+            if (owner_actuator()) {
+                if (!recovery_pending && !atomic_load(&lease->security_unverified) && effective_managed()) {
+                    long long now = now_ms();
+                    if (now - renewed < ADB_RECOVERY_LEASE_MS) {
+                        renewed = now;
+                        atomic_store(&lease->renewed, (unsigned)renewed);
+                        reply = "OK\n";
+                    }
+                }
+                atomic_store(&lease->actuator, 0);
+            }
+            (void)write_all(fd, reply, strlen(reply));
         } else if (sscanf(line, "RECOVER %64s %c", candidate, &extra) == 1 && nonce_valid(candidate)) {
             /* Recovery may also precede the first ARM, e.g. removal immediately after bootstrap. */
             {
@@ -1433,7 +1541,7 @@ static void owner_request(int fd, const char *line, const unsigned char *prefix,
                 else { note_recovery_cause(2); recovery_pending = 1; }
             }
             (void)write_all(fd, reply, strlen(reply));
-        } else if (sscanf(line, "SHELL %u %zu %c", &timeout, &bytes, &extra) == 2 && timeout >= 1 && timeout <= 180000 && bytes >= 1 && bytes <= COMMAND_LIMIT) {
+        } else if (parse_shell_header(line, &timeout, &bytes)) {
             int slot = 0; while (slot < MAX_EXECUTORS && workers[slot] > 0) slot++;
             if (slot == MAX_EXECUTORS) (void)write_all(fd, "BUSY\n", 5);
             else {
@@ -1460,7 +1568,7 @@ typedef struct {
     unsigned char prefix[256];
 } recovery_request;
 static unsigned recovery_operation(const char *line, size_t length) {
-    const char *verbs[] = {"ARM", "BEAT", "RECOVER", "STATUS", "SHELL"};
+    const char *verbs[] = {"ARM", "BEAT", "RECOVER", "STATUS", "SHELL", "RENEW"};
     for (unsigned i = 0; i < sizeof verbs / sizeof *verbs; i++) {
         size_t n = strlen(verbs[i]);
         if (length >= n && !memcmp(line, verbs[i], n) && (length == n || line[n] == ' ')) return i + 1;
@@ -1558,30 +1666,87 @@ void adb_recovery_owner_worker(void) {
     if (owner_channel >= 0) close(owner_channel);
     server = owner_channel = -1;
 }
-int adb_recovery_owner_recover(void) {
-    if (!lease || lease == MAP_FAILED) return -1;
-    note_recovery_cause(2);
-    recovery_pending = 1;
-    if (!owner_actuator()) return -1;
+int adb_recovery_worker_replacement_blocked(void) {
+    /* The supervisor rechecks its local recovery state under the actuator before exec. */
+    return worker_channel < 0 || atomic_load(&lease->actuator) ||
+        atomic_load(&lease->armed) || atomic_load(&lease->recovering);
+}
+static int recover_with_actuator(void) {
     int result = set_network(1);
     if (!result) {
         managed = 0; recovery_pending = 0;
         atomic_store(&lease->armed, 0); atomic_store(&lease->recovered, 1);
+        atomic_store(&lease->recovering, 0);
     }
-    atomic_store(&lease->actuator, 0);
     return result;
 }
-int adb_recovery_owner_worker_lost(void) {
-    if (atomic_load(&lease->ever_armed) && adb_recovery_owner_recover()) return -1;
+int adb_recovery_owner_reset_worker(int worker_lost, int preserve_lease) {
+    if (!preserve_lease) {
+        if (!owner_actuator()) return -1;
+        int result = 0;
+        if (atomic_load(&lease->armed) || atomic_load(&lease->recovering) ||
+            (worker_lost && atomic_load(&lease->ever_armed))) {
+            note_recovery_cause(2);
+            recovery_pending = 1;
+            result = recover_with_actuator();
+        }
+        atomic_store(&lease->actuator, 0);
+        if (result) return -1;
+    }
     if (owner_channel >= 0) close(owner_channel);
     if (worker_channel >= 0) close(worker_channel);
     owner_channel = worker_channel = -1;
     owner_draining = 0;
     return owner_channel_open();
 }
-int adb_recovery_owner_drain(void) {
+static int owner_work_pending(void) {
+    for (int i = 0; i < MAX_EXECUTORS; i++) {
+        if (workers[i] > 0 || atomic_load(&lease->groups[i]) > 1) return 1;
+    }
+    for (int i = 0; i < REAP_LIMIT; i++) if (pending_reaps[i]) return 1;
+    return 0;
+}
+static int owner_drain_preserving(void) {
+    if (managed || recovery_pending || owner_work_pending() || !owner_actuator()) return -1;
+    int result = -1;
+    if (!atomic_load(&lease->armed) && !atomic_load(&lease->recovering)) {
+        if (guardian > 0 && kill(guardian, SIGKILL) == 0) {
+            /* The guardian is idle and the actuator is ours. Its intentional shutdown
+             * must never become unexpected-loss recovery, even when reaping is delayed. */
+            pid_t retiring = guardian;
+            guardian = -1;
+            result = bounded_reap(retiring, NULL) == 0 ? 0 : -1;
+        } else if (guardian < 0) {
+            result = 0;
+        }
+        owner_draining = result == 0;
+    }
+    atomic_store(&lease->actuator, 0);
+    return result;
+}
+int adb_recovery_owner_drain(enum adb_recovery_drain mode) {
+    if (mode == ADB_RECOVERY_DRAIN_PRESERVING_REPLACEMENT) return owner_drain_preserving();
     owner_draining = 1;
-    if (adb_recovery_owner_recover()) return -1;
+    /* The guardian clears armed before it reopens ADB. Own the actuator across the
+     * decision and the guardian's retirement, or expiry can still be in flight. */
+    long long until = now_ms() + 6000;
+    while (!owner_actuator()) {
+        if (now_ms() >= until) return -1;
+        usleep(20000);
+    }
+    int failed = 0;
+    if (mode == ADB_RECOVERY_DRAIN_UNINSTALL || atomic_load(&lease->armed) || atomic_load(&lease->recovering)) {
+        note_recovery_cause(2);
+        recovery_pending = 1;
+        failed = recover_with_actuator();
+    }
+    if (!failed && guardian > 0) {
+        (void)kill(guardian, SIGKILL);
+        if (bounded_reap(guardian, NULL) < 0) failed = 1;
+        else guardian = -1;
+    }
+    atomic_store(&lease->actuator, 0);
+    if (failed) return -1;
     for (int i = 0; i < MAX_EXECUTORS; i++) {
         int group = atomic_exchange(&lease->groups[i], 0);
         if (group > 1) (void)kill(-group, SIGKILL);
@@ -1590,11 +1755,6 @@ int adb_recovery_owner_drain(void) {
             if (bounded_reap(workers[i], NULL) < 0) return -1;
             workers[i] = 0;
         }
-    }
-    if (guardian > 0) {
-        (void)kill(guardian, SIGKILL);
-        if (bounded_reap(guardian, NULL) < 0) return -1;
-        guardian = -1;
     }
     (void)reap_capacity();
     for (int i = 0; i < REAP_LIMIT; i++) if (pending_reaps[i]) return -1;
@@ -1624,7 +1784,7 @@ int adb_recovery_main(void) {
         adb_recovery_owner_poll(100);
         if (helper_app_data_absent() && now_ms() >= retirement_after_ms) {
             retirement_after_ms = now_ms() + 1000;
-            if (!adb_recovery_owner_drain() && !retire_files()) return 0;
+            if (!adb_recovery_owner_drain(ADB_RECOVERY_DRAIN_UNINSTALL) && !retire_files()) return 0;
         }
     }
 }
@@ -1699,6 +1859,12 @@ static int retire_stale_launch(pid_t incumbent, int directory, long long deadlin
     close(process);
     return result;
 }
+static int bootstrap_adb_listener_open(void) {
+    char service[32];
+    return !property("init.svc.adbd", service, sizeof service) &&
+        !strcmp(service, "running") && tcp_listener(1) == 1;
+}
+
 #define BOOTSTRAP_BUDGET_MS 6000
 /* 0: exact merged main already serves; 2: safe secondary bootstrap; 1: refuse.
  * An occupied main socket is never a licence to replace or kill an installed helper outside
@@ -1744,13 +1910,24 @@ int adb_recovery_bootstrap(void) {
     if (read_deadline > deadline) read_deadline = deadline;
     char response[160], expected[160];
     unsigned major = 0, minor = 0; char version[32], extra;
-    int identified = !write_all(fd, "VERSION\n", 8) && !read_line(fd, response, sizeof response) &&
-        sscanf(response, "HELPER version=%31s proto=%u.%u %c", version, &major, &minor, &extra) == 3 && major == 1 && minor >= 16;
-    identified = identified && !write_all(fd, "BUILDID\n", 8) && !read_line(fd, response, sizeof response);
+    int version_ok = !write_all(fd, "VERSION\n", 8) && !read_line(fd, response, sizeof response) &&
+        sscanf(response, "HELPER version=%31s proto=%u.%u %c", version, &major, &minor, &extra) == 3 && major == 1;
+    int identified = version_ok && minor >= 16;
+    int build_ok = version_ok && !write_all(fd, "BUILDID\n", 8) && !read_line(fd, response, sizeof response);
     snprintf(expected, sizeof expected, "BUILDID %s", helper_build_id());
     /* Ordinary BUILDID carries the exact build identity. */
-    int matched = identified && !strcmp(response, expected);
-    identified = identified && !write_all(fd, "STATUS\n", 7) && !read_line(fd, response, sizeof response);
+    int matched = build_ok && !strcmp(response, expected);
+    if (build_ok && !matched && ensure_startup_current(directory)) {
+        long long remaining = deadline - now_ms();
+        if (remaining > 0) {
+            /* Canonical /data/local/hapaneld-helper upgrades only via its own Guard replacement. */
+            if (!guard_maintenance_bootstrap_upgrade_app(
+                    peer.pid, name, bootstrap_adb_listener_open, (unsigned)remaining)) {
+                close(fd); close(directory); return 0;
+            }
+        }
+    }
+    identified = identified && build_ok && !write_all(fd, "STATUS\n", 7) && !read_line(fd, response, sizeof response);
     if (identified && (!strncmp(response, "UNAVAILABLE ", 12) || !strcmp(response, "ERR"))) {
         close(fd);
         int result = matched ? (!strncmp(response, "UNAVAILABLE ", 12) ? 0 : 1)

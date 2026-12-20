@@ -1,12 +1,11 @@
 package io.panelassistant.android.http
 
 import io.panelassistant.android.backup.PanelBackup
-import io.panelassistant.android.security.SensitiveOperation
-import io.panelassistant.android.util.InstallOutcome
-import kotlinx.coroutines.runBlocking
 import io.panelassistant.android.util.AppInstaller
 import io.panelassistant.android.util.ByteLimitExceeded
 import io.panelassistant.android.util.BoundedStreams
+import io.panelassistant.android.util.InstallOutcome
+import io.panelassistant.android.util.InstallPresentation
 import io.panelassistant.android.util.InstallProgress
 import io.ktor.client.request.get
 import io.ktor.client.request.post
@@ -20,12 +19,14 @@ import io.ktor.http.contentType
 import io.ktor.server.routing.routing
 import io.ktor.server.routing.post
 import io.ktor.server.response.respondText
-import io.ktor.server.application.ApplicationCall
+import io.ktor.server.application.call
 import io.ktor.server.testing.testApplication
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.launch
+import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
@@ -34,6 +35,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayInputStream
+import java.io.File
 
 class ControlPlaneRoutesTest {
     @get:Rule val temporary = TemporaryFolder()
@@ -80,12 +82,10 @@ class ControlPlaneRoutesTest {
     fun componentRouteValidatesBeforeAdmissionAndPreservesBusyContract() = testApplication {
         val admitted = mutableListOf<Triple<String, String, String>>()
         var admitting = true
-        var approvals = 0
         application {
             routing {
                 controlPlaneRoutes(
                     dependencies(
-                        authorize = { _, _, _, _ -> approvals++; true },
                         installedComponentVersion = { name -> if (name == "companion") "0.9.3" else null },
                         installComponent = { name, action, version ->
                             admitted += Triple(name, action, version)
@@ -97,7 +97,6 @@ class ControlPlaneRoutesTest {
         }
 
         assertJsonPost("name=paneld", HttpStatusCode.BadRequest, """{"status":"bad-component"}""")
-        assertEquals(0, approvals)
         assertTrue(admitted.isEmpty())
         assertJsonPost("name=unknown", HttpStatusCode.BadRequest, """{"status":"bad-component"}""")
         assertJsonPost("name=companion&action=remove", HttpStatusCode.BadRequest, """{"status":"bad-action"}""")
@@ -303,7 +302,6 @@ class ControlPlaneRoutesTest {
     @Test
     fun backupRouteCarriesAnOmittedCompanionRequestApartFromExplicitOnesAndRefusesUninterpretableValues() = testApplication {
         val buildCalls = mutableListOf<CompanionBackupRequest>()
-        val authorized = mutableListOf<SensitiveOperation>()
         application {
             routing {
                 controlPlaneRoutes(
@@ -316,10 +314,6 @@ class ControlPlaneRoutesTest {
                                 },
                                 "zip",
                             )
-                        },
-                        authorize = { _, operation, _, _ ->
-                            authorized += operation
-                            true
                         },
                     ),
                 )
@@ -360,7 +354,6 @@ class ControlPlaneRoutesTest {
         )
 
         buildCalls.clear()
-        authorized.clear()
         // "yes"/"TRUE" are the values a caller reaches for when they mean the login is wanted, and "" is
         // what a half-built form submits. Reading any of them as "exclude" is the silent downgrade.
         listOf("yes", "TRUE", "", "no", "on", "2").forEach { raw ->
@@ -376,11 +369,6 @@ class ControlPlaneRoutesTest {
             "no archive may be built from a request that was not understood",
             emptyList<CompanionBackupRequest>(),
             buildCalls,
-        )
-        assertEquals(
-            "an uninterpretable request must not spend an approval challenge",
-            emptyList<SensitiveOperation>(),
-            authorized,
         )
         assertFalse(BackupDeliveryGate.occupied())
     }
@@ -505,13 +493,16 @@ class ControlPlaneRoutesTest {
     }
 
     @Test
-    fun aRootlessPanelStagesOnlyItsOwnUpdateForTheConfirmedInstallRoute() = testApplication {
+    fun reviewedUploadsRequireAPermittedInstallRouteBeforeIssuingAToken() = testApplication {
+        var helper = false
         var confirmed = false
         var identity = UploadedApkIdentity("own.panel", "1.0.1", null)
         val pending = PendingUploadStore { "upload-token" }.also { it.open() }
         val upload = ApkUploadRouteDependencies(
             enabled = { true },
-            rootAvailable = { false },
+            rootAvailable = { helper },
+            directSuAvailable = { false },
+            confirmOtherUpload = { confirmed },
             confirmedSelfUpdate = { confirmed },
             ownPackage = "own.panel",
             pending = pending,
@@ -536,6 +527,17 @@ class ControlPlaneRoutesTest {
         // Any other package is still refused: the tap route carries the app's own update only.
         identity = UploadedApkIdentity("other.app", "2.0", null)
         assertUpload("apk", HttpStatusCode.ServiceUnavailable, """{"ok":false,"error":"no-root"}""")
+
+        helper = true
+        confirmed = false
+        assertUpload("apk", HttpStatusCode.ServiceUnavailable, """{"ok":false,"error":"panel-confirmation-unavailable"}""")
+        assertEquals(null, pending.pendingSummary())
+        confirmed = true
+        assertUpload(
+            "apk",
+            HttpStatusCode.OK,
+            """{"ok":true,"token":"upload-token","package":"other.app","version":"2.0","signer":"unsigned"}""",
+        )
     }
 
     /** A URL is a source for the SAME review flow, so it must reach the same staged file, the same
@@ -552,8 +554,6 @@ class ControlPlaneRoutesTest {
         var usableSpace = Long.MAX_VALUE
         var installed: PendingUploadStore.Entry? = null
         var fileId = 0
-        var approved = true
-        val approvalAsked = mutableListOf<Triple<SensitiveOperation, String, String>>()
         val stagedFiles = mutableListOf<java.io.File>()
         val fetched = mutableListOf<Pair<String, Long>>()
         val pending = PendingUploadStore { "fetch-token" }
@@ -580,22 +580,7 @@ class ControlPlaneRoutesTest {
         )
         application {
             routing {
-                controlPlaneRoutes(
-                    dependencies(
-                        apkUpload = upload,
-                        authorize = { call, operation, payload, summary ->
-                            approvalAsked += Triple(operation, payload, summary)
-                            if (approved) true else {
-                                call.respondText(
-                                    """{"ok":false,"error":"approval-required"}""",
-                                    ContentType.Application.Json,
-                                    HttpStatusCode.Accepted,
-                                )
-                                false
-                            }
-                        },
-                    ),
-                )
+                controlPlaneRoutes(dependencies(apkUpload = upload))
             }
         }
         val url = "https://example.test/app.apk"
@@ -616,33 +601,6 @@ class ControlPlaneRoutesTest {
         // A malformed owner identifier is refused as input, never silently replaced with an unowned fetch.
         assertFetch(url, HttpStatusCode.BadRequest, """{"ok":false,"error":"invalid-request"}""", request = "")
         assertFetch(url, HttpStatusCode.BadRequest, """{"ok":false,"error":"invalid-request"}""", request = "bad id!")
-
-        // THE gate this whole revision exists for: authority is settled BEFORE the panel is aimed at
-        // anything. An unapproved caller must not be able to make the panel emit even one request.
-        approved = false
-        assertFetch(url, HttpStatusCode.Accepted, """{"ok":false,"error":"approval-required"}""")
-        assertEquals(0, fetched.size)
-        // The approver is told which host the panel would be aimed at, under its own operation.
-        assertEquals(SensitiveOperation.APK_FETCH, approvalAsked.last().first)
-        assertEquals("Download an APK from example.test", approvalAsked.last().third)
-
-        // What is approved must be THE DESTINATION. An approval bound to anything else would let a
-        // granted approval be replayed to send the panel somewhere the operator never saw.
-        val approvedPayload = approvalAsked.last().second
-        assertFetch("https://elsewhere.test/app.apk", HttpStatusCode.Accepted, """{"ok":false,"error":"approval-required"}""")
-        assertNotEquals(
-            "a different destination must not reuse the same approval payload",
-            approvedPayload,
-            approvalAsked.last().second,
-        )
-        assertFetch(url, HttpStatusCode.Accepted, """{"ok":false,"error":"approval-required"}""")
-        assertEquals(
-            "the same destination must present the same approval payload, so an approval is usable on retry",
-            approvedPayload,
-            approvalAsked.last().second,
-        )
-        assertEquals(0, fetched.size)
-        approved = true
 
         assertFetch(url, HttpStatusCode.ServiceUnavailable, """{"ok":false,"error":"stopping"$OWNER}""")
 
@@ -809,7 +767,6 @@ class ControlPlaneRoutesTest {
     @Test fun apkDiscardRetiresOnlyThePendingEntryAndThePendingProbeNeverLeaksTheToken() = testApplication {
         var enabled = true
         var fileId = 0
-        var discardDuringAuthorize = false
         val stagedFiles = mutableListOf<java.io.File>()
         var installed: PendingUploadStore.Entry? = null
         val pending = PendingUploadStore(newDiscardId = { "probe-ref" }, newToken = { "secret-token" })
@@ -827,17 +784,7 @@ class ControlPlaneRoutesTest {
         )
         application {
             routing {
-                controlPlaneRoutes(
-                    dependencies(
-                        apkUpload = upload,
-                        // Models the operator discarding WHILE the commit awaits its Hardened approval
-                        // — the reorder's remaining race, forced deterministically.
-                        authorize = { _, _, _, _ ->
-                            if (discardDuringAuthorize) pending.discard("secret-token")
-                            true
-                        },
-                    ),
-                )
+                controlPlaneRoutes(dependencies(apkUpload = upload))
             }
         }
 
@@ -906,15 +853,6 @@ class ControlPlaneRoutesTest {
             InstallProgress.finish(held, "released")
         }
         assertCommit("secret-token", HttpStatusCode.Conflict, """{"status":"stale-or-missing"}""")
-
-        // The reorder's remaining race: the operator discards while the commit is awaiting approval.
-        // The claim then finds nothing — and the just-taken operation lane must be released, because a
-        // stranded lane would block every later install, repair and restore.
-        assertUpload("approved-away", HttpStatusCode.OK, inspected)
-        discardDuringAuthorize = true
-        assertCommit("secret-token", HttpStatusCode.Conflict, """{"status":"stale-or-missing"}""")
-        discardDuringAuthorize = false
-        assertFalse(stagedFiles.last().exists())
         assertOperationLaneReleased()
     }
 
@@ -1026,56 +964,51 @@ class ControlPlaneRoutesTest {
         assertEquals(0L, uploadStagingLimit(usableBytes = Long.MAX_VALUE, maxPayloadBytes = -1L))
     }
 
-    @Test fun apkCommitApprovalNamesTheInspectedPackageVersionAndSigner() = testApplication {
-        val pending = PendingUploadStore(newToken = { "inspected-token" }).apply { open() }
-        val lease = (pending.begin() as PendingUploadStore.BeginResult.Granted).lease
-        val identity = UploadedApkIdentity("com.example.panel", "2.4.1", "abcdef0123456789deadbeef")
-        pending.stage(lease, temporary.newFile("inspected.apk").apply { writeText("apk") }, identity)
-        var summary = ""
-        val upload = ApkUploadRouteDependencies(
-            enabled = { true },
-            rootAvailable = { true },
-            pending = pending,
-            createStagingFile = { error("unused") },
-            inspect = { error("unused") },
-            startInstall = { _, ticket -> InstallProgress.finish(ticket, "done") },
-        )
-        application {
-            routing {
-                controlPlaneRoutes(dependencies(apkUpload = upload, authorize = { _, _, _, value ->
-                    summary = value
-                    true
-                }))
-            }
+    @Test fun aBackupCancelledAsItsBuildHandsBackIsDeletedAndReleasesTheLane() = runBlocking {
+        val file = File(temporary.root, "cancelled-backup.hpb")
+        lateinit var request: kotlinx.coroutines.Job
+        request = launch {
+            deliverBackupInLane(
+                build = {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        file.writeText("sensitive archive")
+                        // The request ends while the IO build is handing its artifact back.
+                        request.cancel()
+                        java.io.Closeable { file.delete() }
+                    }
+                },
+                stateUnavailable = { false },
+                deliver = { _, release ->
+                    kotlinx.coroutines.delay(1)
+                    release()
+                },
+            )
         }
-
-        assertCommit("inspected-token", HttpStatusCode.OK, """{"status":"started"}""")
-        assertTrue(summary.contains("com.example.panel"))
-        assertTrue(summary.contains("2.4.1"))
-        assertTrue(summary.contains("abcdef0123456789"))
+        request.join()
+        assertFalse("the cancelled backup's file was deleted", file.exists())
+        assertFalse("the operation lane was released", InstallProgress.running)
     }
 
-    @Test fun apkApprovalSummaryStripsDisplayControlsBoundsEveryFieldAndKeepsSignerAheadOfVersion() {
-        val summary = uploadedApkApprovalSummary(
-            UploadedApkIdentity(
-                pkg = "p".repeat(32) + "\u202E\n" + "p".repeat(64),
-                signerSha256 = "a".repeat(32) + "\u2066\u0000" + "a".repeat(64),
-                version = "v".repeat(10) + "\u202D\u2029" + "v".repeat(64),
-            ),
+    @Test fun uploadedApkReturnsItsBoundedFailureReasonForProgressAndReleasesInput() = runBlocking {
+        val pending = PendingUploadStore(monotonicMs = { 0L }).apply { open() }
+        val lease = (pending.begin() as PendingUploadStore.BeginResult.Granted).lease
+        val file = temporary.newFile("failed-upload.apk").apply { writeText("apk") }
+        val token = checkNotNull(pending.stage(lease, file, null)).token
+        val entry = checkNotNull(pending.claim(token))
+        val reason = InstallPresentation(
+            "install-retryable-failure",
+            mapOf("component" to "apk", "install_reason" to "no_space"),
         )
+        val outcome = InstallOutcome.Retryable("install failed: insufficient free storage on the panel", reason)
 
-        val boundedPackage = "p".repeat(64)
-        val boundedSigner = "a".repeat(64)
-        val boundedVersion = "v".repeat(20)
-        assertEquals(
-            "Install $boundedPackage (signer $boundedSigner) version $boundedVersion",
-            summary,
-        )
-        assertTrue(summary.indexOf(boundedPackage) < summary.indexOf(boundedSigner))
-        assertTrue(summary.indexOf(boundedSigner) < summary.indexOf(boundedVersion))
-        assertTrue("summary must fit the approval broker's 180-character cap", summary.length <= 180)
-        assertFalse(summary.any { Character.getType(it) == Character.CONTROL.toInt() })
-        assertFalse(summary.any { Character.getType(it) == Character.FORMAT.toInt() })
+        val result = installUploadedApk(entry) { input ->
+            assertEquals("apk", input.readText())
+            outcome
+        }
+
+        assertEquals(outcome.message, result.message)
+        assertEquals(reason, result.presentation)
+        assertFalse(file.exists())
     }
 
     /**
@@ -1205,7 +1138,6 @@ class ControlPlaneRoutesTest {
             PanelBackup.Artifact(temporary.newFile("unused-backup.hpb"))
         },
         apkUpload: ApkUploadRouteDependencies = unusedApkUpload(),
-        authorize: suspend (OpCall, SensitiveOperation, String, String) -> Boolean = { _, _, _, _ -> true },
     ) = ControlPlaneRouteDependencies(
         playAudio = playAudio,
         installComponent = installComponent,
@@ -1213,7 +1145,6 @@ class ControlPlaneRoutesTest {
         buildBackup = buildBackup,
         backupFileStem = { "test-panel" },
         apkUpload = apkUpload,
-        authorize = authorize,
     )
 
     private fun unusedApkUpload() = ApkUploadRouteDependencies(
@@ -1310,7 +1241,11 @@ class ControlPlaneRoutesTest {
             setBody("token=$token")
         }
         assertEquals(status, response.status)
-        assertEquals(responseBody, response.bodyAsText())
+        val body = JSONObject(response.bodyAsText())
+        if (body.optString("status") == "started") {
+            assertEquals(JSONObject(InstallProgress.json()).getString("attempt_id"), body.remove("attempt_id"))
+        }
+        assertEquals(JSONObject(responseBody).toString(), body.toString())
     }
 
     private fun assertOperationLaneReleased() {

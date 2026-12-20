@@ -7,6 +7,10 @@ import io.panelassistant.android.platform.RootShell
 import io.panelassistant.android.util.HelperClient
 import io.panelassistant.android.platform.HELPER_ZIGBEE_DIRECTORY
 import io.panelassistant.android.platform.HelperZigbeeState
+import io.panelassistant.android.platform.HelperZigbeeStateRead
+import io.panelassistant.android.platform.HelperEzspState
+import io.panelassistant.android.platform.HelperEzspStatusRead
+import io.panelassistant.android.platform.zigbeeContain
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -19,10 +23,17 @@ internal data class ZigbeeObservation(
     val running: Boolean,
     val driver: String?,
     val role: String?,
+    val unavailableReason: HelperZigbeeStateRead.Reason? = null,
 ) {
     val status: String
         get() {
-            if (!probeSucceeded) return "gateway · status unavailable"
+            if (!probeSucceeded) return "gateway · status unavailable" + when (unavailableReason) {
+                null -> ""
+                is HelperZigbeeStateRead.Reason.HelperTooOld ->
+                    " · helper ${unavailableReason.helperVersion} predates Zigbee reads"
+                is HelperZigbeeStateRead.Reason.Refused ->
+                    " · helper ${unavailableReason.helperVersion} refused the read"
+            }
             if (!present) return "none"
             if (layout == ZigbeeGatewayLayout.UNKNOWN) return "gateway · unknown layout: ${driver.orEmpty()}"
             val roleSuffix = role?.let { " · $it" }.orEmpty()
@@ -41,7 +52,7 @@ internal data class ZigbeeObservation(
  *     is uninstalled. Start/stop via `run_guard_process.sh [stop]`.
  *   - **vendor-native** — stock firmware ships `guard_process.sh` (a while-true supervisor), no
  *     managed launcher or `package_version`. Boot-started by a vendor hook (reparented to init). It has
- *     **no stop argument**, so disable = kill the guard (so it can't respawn) then `zgateway`.
+ *     **no stop argument**, so the helper stops the guard and gateway.
  *     (Note: on 120P/3.7.1 the vendor guard has a CPU-spin defect — disabling it is a real win.)
  *   - **vendor-native 4.x** — `run.sh` starts a broker and gateway without a persistent guard. The
  *     script has no stop argument. Stop uses the helper's exact-path process containment.
@@ -99,15 +110,18 @@ class ZigbeeController(
     }
 
     /** One bounded, complete helper observation. Direct su readiness does not gate the helper. */
-    internal fun observe(includeRole: Boolean): ZigbeeObservation {
-        val state = state() ?: return UNKNOWN_OBSERVATION
-        return observation(state, if (includeRole && state.running) role() else null)
+    internal fun observe(includeRole: Boolean): ZigbeeObservation = when (val read = stateRead()) {
+        is HelperZigbeeStateRead.Unavailable -> UNKNOWN_OBSERVATION.copy(unavailableReason = read.reason)
+        is HelperZigbeeStateRead.Read ->
+            observation(read.state, if (includeRole && read.state.running) role() else null)
     }
 
-    internal fun state(): HelperZigbeeState? = when (dir) {
-        null -> HelperZigbeeState(emptySet(), false, false, null)
-        HELPER_ZIGBEE_DIRECTORY -> daemon.zigbeeState()
-        else -> null
+    internal fun state(): HelperZigbeeState? = (stateRead() as? HelperZigbeeStateRead.Read)?.state
+
+    private fun stateRead(): HelperZigbeeStateRead = when (dir) {
+        null -> HelperZigbeeStateRead.Read(HelperZigbeeState(emptySet(), false, false, null))
+        HELPER_ZIGBEE_DIRECTORY -> daemon.zigbeeStateRead()
+        else -> HelperZigbeeStateRead.Unavailable()
     }
 
     /** Unreachable metadata cannot establish capability; a declared profile remains separately known. */
@@ -137,7 +151,7 @@ class ZigbeeController(
         }
         val ok = alreadyRunning || when (layout) {
             ZigbeeGatewayLayout.MANAGED -> root.run("sh $dir/run_guard_process.sh")
-            ZigbeeGatewayLayout.VENDOR_NATIVE -> root.run("nohup sh $dir/guard_process.sh >/dev/null 2>&1 &")
+            ZigbeeGatewayLayout.VENDOR_NATIVE -> root.runSingleAttempt("nohup sh $dir/guard_process.sh >/dev/null 2>&1 &")
             // run.sh sleeps while it starts the broker and gateway; wait for it once before role control.
             // Its console output is the only record of what the radio does: keep it in a fresh root-owned file,
             // appended so it can be cut, and start the gateway without it when that file cannot be made.
@@ -169,7 +183,7 @@ class ZigbeeController(
      */
     private fun search(dir: String, join: JoinRun, stillWanted: () -> Boolean): Boolean {
         val (generation, requestedAt) = join
-        if (!stillWanted()) {
+        if (!isNewest(generation) || !stillWanted()) {
             Log.i(TAG, "zigbee join: cancelled before the search (router off or app stopping)")
             record(generation, ZigbeeJoinAttempt(requestedAt, ZigbeeJoinOutcome.CANCELLED))
             return true
@@ -180,8 +194,8 @@ class ZigbeeController(
         val offsets = root.runOutputIsolatedBounded(offsetsCommand(), READ_MAX_BYTES, READ_TIMEOUT_MS)?.lines()
         val offset = offsets?.getOrNull(0)?.trim()?.toLongOrNull()
         val capture = Capture.parse(offsets?.getOrNull(1))
-        // Both reads block; an OFF, a stop or a newer runtime during them still cancels the search.
-        if (!stillWanted()) {
+        // Both reads block; an OFF (even followed by ON), a stop or a newer runtime during them still cancels the search.
+        if (!isNewest(generation) || !stillWanted()) {
             Log.i(TAG, "zigbee join: cancelled before the search (router off or app stopping)")
             record(generation, ZigbeeJoinAttempt(requestedAt, ZigbeeJoinOutcome.CANCELLED, ready))
             return true
@@ -293,8 +307,8 @@ class ZigbeeController(
 
     /**
      * Stop the gateway, freeing the radio (and, on the buggy vendor guard, the CPU). NSPPT-managed:
-     * `run_guard_process.sh stop`. Vendor-native has no stop arg → kill the guard first (so it can't
-     * respawn zgateway) then zgateway itself.
+     * `run_guard_process.sh stop`. Stock firmware's shell cannot always signal the gateway,
+     * so both vendor layouts require confirmed helper containment.
      */
     fun disable(): Boolean = state()?.let(::disable) ?: false
 
@@ -303,20 +317,10 @@ class ZigbeeController(
         val layout = ZigbeeGatewayLayout.fromFiles(state.files)
         if (layout == ZigbeeGatewayLayout.UNKNOWN) return false
         endJoinLook()
-        // NSPPT-managed: the clean stop script. Vendor-native (no stop arg): kill the guard — it's the
-        // supervisor + CPU hog + respawner, and it's killable (shell domain). Match it by full cmdline via
-        // ps, EXCLUDING our own su/sh shells (`-c`) and grep, so we don't kill the shell running this (the
-        // bug pkill -f had: its cmdline contains "guard_process.sh"). Then best-effort SIGKILL the radio —
-        // but on stock firmware zgateway runs in the init domain and the vendor `su` returns EPERM, so this
-        // is a no-op there and the radio persists until reboot (a firmware limit surfaced in status).
         return when (layout) {
             ZigbeeGatewayLayout.MANAGED -> root.run("sh $dir/run_guard_process.sh stop")
-            ZigbeeGatewayLayout.VENDOR_NATIVE -> root.run(
-                "for p in \$(ps -A -o PID=,ARGS= 2>/dev/null | grep guard_process.sh | grep -v ' -c ' | " +
-                    "grep -v grep | awk '{print \$1}'); do kill -9 \$p 2>/dev/null; done; " +
-                    "killall -9 zgateway 2>/dev/null; true",
-            )
-            ZigbeeGatewayLayout.VENDOR_4X -> daemon.send("ZIGBEECONTAIN") == "OK"
+            ZigbeeGatewayLayout.VENDOR_NATIVE,
+            ZigbeeGatewayLayout.VENDOR_4X -> daemon.zigbeeContain() == "OK"
             ZigbeeGatewayLayout.UNKNOWN -> false
         }
     }
@@ -329,6 +333,8 @@ class ZigbeeController(
      * owner's explicit Request join; it never comes from a boot or switch reconcile.
      */
     fun reconcile(desiredOn: Boolean, requestJoin: Boolean = false, joinStillWanted: () -> Boolean = { true }): Boolean {
+        // The vendor gateway cannot open the radio while a native router an earlier build left holds it.
+        if (desiredOn) releaseNativeRouter()
         // An accepted join starts its record here, so a run that fails before the search never leaves the
         // previous attempt standing as if it were this one.
         val join = if (requestJoin && desiredOn) JoinRun(newJoin(), clock.wallMs()) else null
@@ -340,6 +346,24 @@ class ZigbeeController(
             state.running || state.guardRunning -> disable(state)
             else -> true
         }
+    }
+
+    /**
+     * Stop a native EZSP router that an earlier build left running in the helper, so the vendor gateway can
+     * open the radio again. This build never starts one. A vendor gateway holding the radio reads as busy and
+     * is left alone; a helper that predates the native router is never asked, and a 1.20 helper, which cannot
+     * say whether one runs, is asked to stop, which is harmless when none does.
+     */
+    fun releaseNativeRouter() {
+        val running = when (val read = daemon.ezspStatusRead()) {
+            is HelperEzspStatusRead.Read ->
+                read.status.state == HelperEzspState.RUNNING || read.status.state == HelperEzspState.STARTING
+            is HelperEzspStatusRead.Unavailable ->
+                (read.reason as? HelperZigbeeStateRead.Reason.HelperTooOld)?.helperVersion?.startsWith("1.20.") == true
+        }
+        if (!running) return
+        Log.i(TAG, "zigbee: stopping a native EZSP router an earlier build left running")
+        if (!daemon.ezspStop()) Log.w(TAG, "zigbee: the helper did not confirm the native EZSP router stopped")
     }
 
     /** One accepted Request join: its generation and the wall time that is also its reqSequence. */

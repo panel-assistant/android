@@ -2,8 +2,11 @@ package io.panelassistant.android.http
 
 import android.util.Log
 import android.content.Context
+import io.panelassistant.android.BuildConfig
+import io.panelassistant.android.CommandOrigin
 import io.panelassistant.android.Config
 import io.panelassistant.android.DashboardEntityBackupState
+import io.panelassistant.android.LOCAL_ENTITY_FILTER_WRITE_KEYS
 import io.panelassistant.android.HaAuthOwner
 import io.panelassistant.android.LiveSettingRequestOutcome
 import io.panelassistant.android.NativeLocale
@@ -23,7 +26,6 @@ import io.panelassistant.android.control.BuiltinDashboard
 import io.panelassistant.android.control.SystemController
 import io.panelassistant.android.device.profile.ProfileAdmin
 import io.panelassistant.android.dashboard.EntityLearningManager
-import io.panelassistant.android.security.SensitiveOperation
 import io.panelassistant.android.util.InstallProgress
 import io.panelassistant.android.util.RendererPreparationCoordinator
 import io.ktor.server.application.ApplicationCall
@@ -34,6 +36,7 @@ internal sealed interface ApplyAcceptedResult {
     data class Applied(val appliedKeys: List<String>, val pendingKeys: List<String>) : ApplyAcceptedResult
     data object Stale : ApplyAcceptedResult
     data object CommitFailed : ApplyAcceptedResult
+    data class HaCertificateRefused(val message: String) : ApplyAcceptedResult
     data class CompatibilityRefused(val message: String) : ApplyAcceptedResult
 }
 
@@ -71,10 +74,11 @@ internal class AcceptedConfigTransaction(
         autoBrightnessHttpApi: AutoBrightnessHttpApi,
         onboarding: DirectConfigOnboarding,
         capabilities: () -> Capabilities,
-        authorizeSensitive: suspend (OpCall, SensitiveOperation, String, String) -> Boolean,
-        rejectHardenedNetworkAdb: suspend (OpCall, String?) -> Boolean,
         onHaAreaCommitted: () -> Unit,
         pressNetworkAdbOn: (io.panelassistant.android.CommandOrigin) -> LiveSettingRequestOutcome = { applySetting("network_adb", "true") },
+        clearRendererOwn: suspend (String, () -> Boolean) -> String? = { _, _ ->
+            io.panelassistant.android.panelassistant.PanelAssistantCommandProcessor.CODE_NOT_COMMANDABLE
+        },
     ): DirectConfigPost = DirectConfigPost(
         config = config,
         revisions = revisions,
@@ -86,10 +90,9 @@ internal class AcceptedConfigTransaction(
         capabilities = capabilities,
         directMutationValues = { values.directMutationValues() },
         revisionValues = { values.revisionValues() },
-        authorizeSensitive = authorizeSensitive,
-        rejectHardenedNetworkAdb = rejectHardenedNetworkAdb,
         applySetting = applySetting,
         pressNetworkAdbOn = pressNetworkAdbOn,
+        clearRendererOwn = clearRendererOwn,
         applyRendererEffects = ::applyRendererEffects,
         onEntityTargetChanged = onEntityTargetChanged,
         setEntityLearningEnabled = setEntityLearningEnabled,
@@ -114,12 +117,17 @@ internal class AcceptedConfigTransaction(
         expectedHaAuthOwner: HaAuthOwner? = null,
         expectedHaOAuthEpoch: Long? = null,
         entityState: DashboardEntityBackupState? = null,
+        rollbackEntityState: Boolean = false,
         existingOperationTicket: InstallProgress.Ticket? = null,
-        onDurableRevision: (String, ApplyAcceptedResult.Applied) -> Unit = { _, _ -> },
+        haBindingOwnerAuthorized: Boolean = false,
+        importCertificateOrigin: CommandOrigin? = null,
+        onDurableRevision: (String, ApplyAcceptedResult.Applied, HaAuthOwner) -> Unit = { _, _, _ -> },
         afterCommitBeforeRenderer: (RendererConfigEffects, String) -> Unit = { _, _ -> },
         afterApply: () -> Unit = {},
-        /** Checked once every lock is held, immediately before the commit: false makes the whole call [ApplyAcceptedResult.Stale]. */
-        admit: () -> Boolean = { true },
+        /** The caller's authority, checked once every lock is held, immediately before the commit: false makes the
+         *  whole call [ApplyAcceptedResult.Stale]. Required so that no LAN-admitted caller silently commits after its
+         *  REST grant is withdrawn; a caller that owns its authority (an admitted restore, a rollback) says so. */
+        admit: () -> Boolean,
     ): ApplyAcceptedResult = withContext(Dispatchers.IO) {
         if (existingOperationTicket != null && !InstallProgress.owns(existingOperationTicket)) {
             return@withContext ApplyAcceptedResult.CompatibilityRefused(
@@ -136,7 +144,6 @@ internal class AcceptedConfigTransaction(
         val result = rendererPreparation.transaction {
             var earlyResult: ApplyAcceptedResult? = null
             var committed: AcceptedCommit? = null
-            var accepted = requested
             config.synchronizedTransaction {
                 if (!admit()) {
                     earlyResult = ApplyAcceptedResult.Stale
@@ -162,9 +169,38 @@ internal class AcceptedConfigTransaction(
                     earlyResult = ApplyAcceptedResult.Stale
                     return@synchronizedTransaction
                 }
-                // An OAuth completion owns its explicit address. Imports and restores keep an equivalent spelling.
-                if (expectedHaOAuthEpoch == null && "ha_url" in requested) {
-                    accepted = requested.withStoredHaUrlSpelling(config.haAuthSnapshot().url)
+                // Another spelling of the stored address is no move: the learned route and sign-in stay.
+                val respelled = requested.withStoredHaUrlSpelling(config.haAuthSnapshot().url)
+                val accepted = if (importCertificateOrigin != null) {
+                    // Certificate delivery over the authenticated Home Assistant session can land while this import waits.
+                    val current = HaTrustedCertificatesAdmission.Current.of(config)
+                    HaTrustedCertificatesAdmission.refusal(importCertificateOrigin, respelled, current)?.let { reason ->
+                        earlyResult = ApplyAcceptedResult.HaCertificateRefused(reason)
+                        return@synchronizedTransaction
+                    }
+                    HaTrustedCertificatesAdmission.withOriginChange(respelled, current)
+                } else respelled
+                val restoredEntityLearning = if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY || entityState?.servedAuthority == "server" || rollbackEntityState) {
+                    accepted["dashboard_entity_learning"]?.let { raw ->
+                        SettingValue.parseBool(raw) ?: error("validated automatic entity-filter value became invalid")
+                    }
+                } else null
+                val localKeysWithoutCustody = if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY && entityState == null) {
+                    accepted.keys.intersect(LOCAL_ENTITY_FILTER_WRITE_KEYS)
+                } else emptySet()
+                val conflictingLocalKey = localKeysWithoutCustody.firstOrNull { key ->
+                    if (key == "dashboard_entity_learning") {
+                        restoredEntityLearning != config.dashboardEntityLearningEnabled
+                    } else {
+                        val spec = SettingsRegistry.spec(key)
+                        spec == null || config.getRaw(spec) != accepted[key]
+                    }
+                }
+                if (conflictingLocalKey != null) {
+                    earlyResult = ApplyAcceptedResult.CompatibilityRefused(
+                        "$conflictingLocalKey: entity filtering is managed by Panel Assistant",
+                    )
+                    return@synchronizedTransaction
                 }
                 SettingsRegistry.automaticBrightnessBoundsError(
                     accepted, config.autoBrightnessMinimumPercent, config.autoBrightnessMaximumPercent,
@@ -182,9 +218,15 @@ internal class AcceptedConfigTransaction(
                     when {
                         key == "panel_id" -> config.stagePanelId(editor, value)
                         SettingsRegistry.isPersistedExposure(key) -> editor.putBoolean(key, SettingValue.parseBool(value) == true)
-                        // EntityLearningManager owns enable/disable transition semantics and commits this
-                        // preference after the ordinary bundle transaction succeeds.
-                        key == "dashboard_entity_learning" -> Unit
+                        // A legacy snapshot may repeat retired settings alongside ordinary settings.
+                        key in localKeysWithoutCustody -> Unit
+                        // Server custody blocks local changes. Rollback also needs the exact snapshot:
+                        // asking the learner to turn off would disable a restored manual filter.
+                        key == "dashboard_entity_learning" -> {
+                            if (entityState != null && restoredEntityLearning != null) {
+                                editor.putBoolean(key, restoredEntityLearning)
+                            }
+                        }
                         key in liveKeys -> {
                             if (key == "auto_brightness_minimum_percent" || key == "auto_brightness_maximum_percent") {
                                 config.stage(editor, requireNotNull(SettingsRegistry.spec(key)), value)
@@ -197,6 +239,7 @@ internal class AcceptedConfigTransaction(
                     }
                 }
                 config.stageImportDependencies(editor, accepted)
+                if (expectedHaOAuthEpoch != null && haBindingOwnerAuthorized) config.stageReaddSetupProof(editor)
                 entityState?.let { config.stageDashboardEntityBackupState(editor, it) }
                 if (!config.commit(
                         editor,
@@ -212,21 +255,24 @@ internal class AcceptedConfigTransaction(
                 }
                 committed = AcceptedCommit(
                     previous = previous,
+                    accepted = accepted,
                     live = live,
                     effects = RendererConfigEffects.between(previous.values, accepted),
+                    authOwner = config.haAuthSnapshot().stableOwner(),
                 )
             }
             earlyResult?.let { return@transaction it }
             val phase = requireNotNull(committed)
+            val accepted = phase.accepted
             revisions.snapshot(phase.previous)
             var rendererFailure: Throwable? = null
             val appliedKeys = accepted.keys.filterTo(ArrayList()) {
-                it !in liveKeys && it != "dashboard_entity_learning"
+                it !in liveKeys && (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY || it != "dashboard_entity_learning")
             }
             val pendingKeys = ArrayList<String>()
             fun receipt() = ApplyAcceptedResult.Applied(appliedKeys.toList(), pendingKeys.toList())
             fun publishDurableRevision() = onDurableRevision(
-                io.panelassistant.android.config.ConfigHash.of(values.revisionValues()), receipt(),
+                io.panelassistant.android.config.ConfigHash.of(values.revisionValues()), receipt(), phase.authOwner,
             )
             runCatching {
                 // The base transaction deliberately excludes live keys. Publish every actually durable
@@ -252,7 +298,7 @@ internal class AcceptedConfigTransaction(
                     normalizeDashboardEntityPath(previousHome)
                 val credentialsChanged = RendererConfigEffects.credentialsChanged(phase.previous.values, accepted)
                 if (homeChanged || credentialsChanged) onEntityTargetChanged()
-                accepted["dashboard_entity_learning"]?.let { raw ->
+                accepted["dashboard_entity_learning"]?.takeUnless { BuildConfig.ENTITY_FILTER_CENTRAL_ONLY }?.let { raw ->
                     val enabled = SettingValue.parseBool(raw)
                         ?: error("validated automatic entity-filter value became invalid")
                     if (enabled != config.dashboardEntityLearningEnabled && !setEntityLearningEnabled(enabled)) {
@@ -284,8 +330,10 @@ internal class AcceptedConfigTransaction(
 
     private data class AcceptedCommit(
         val previous: ConfigBundle,
+        val accepted: Map<String, String>,
         val live: List<Pair<String, String>>,
         val effects: RendererConfigEffects,
+        val authOwner: HaAuthOwner,
     )
 
     /** Apply renderer changes only after their preferences commit. A dashboard switch dominates all
@@ -374,29 +422,36 @@ internal class AcceptedConfigTransaction(
             capabilities = capabilities,
             revisionValues = { values, state -> transaction().values.revisionValues(values, state) },
             commitConfig = RestoreConfigCommit { accepted, entityState, expectedRevision,
-                existingOperationTicket, onDurableRevision, afterCommitBeforeRenderer, afterApply ->
+                existingOperationTicket, onDurableRevision, afterCommitBeforeRenderer, afterApply, expectedHaAuthOwner ->
                 val result = transaction().applyAccepted(
                     accepted,
                     expectedRevision = expectedRevision,
                     entityState = entityState,
                     existingOperationTicket = existingOperationTicket,
+                    expectedHaAuthOwner = expectedHaAuthOwner,
                     onDurableRevision = onDurableRevision,
                     afterCommitBeforeRenderer = afterCommitBeforeRenderer,
                     afterApply = afterApply,
+                    // The restore claimed its authority with its operation ticket and owns its writes and rollback.
+                    admit = { true },
                 )
                 check(result is ApplyAcceptedResult.Applied) {
-                    if (result is ApplyAcceptedResult.CompatibilityRefused) {
-                        "configuration refused: ${result.message}"
-                    } else "configuration commit failed"
+                    when (result) {
+                        is ApplyAcceptedResult.CompatibilityRefused -> "configuration refused: ${result.message}"
+                        else -> "configuration commit failed"
+                    }
                 }
                 result
             },
-            rollbackConfig = { before, entityState, expectedRevision, ticket ->
+            rollbackConfig = { before, entityState, expectedRevision, ticket, expectedHaAuthOwner ->
                 transaction().applyAccepted(
                     before,
                     expectedRevision = expectedRevision,
                     entityState = entityState,
+                    rollbackEntityState = true,
                     existingOperationTicket = ticket,
+                    expectedHaAuthOwner = expectedHaAuthOwner,
+                    admit = { true },
                 ) is ApplyAcceptedResult.Applied
             },
             restoreCompanion = restoreCompanion,

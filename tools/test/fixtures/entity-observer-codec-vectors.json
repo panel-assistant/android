@@ -1,0 +1,153 @@
+{
+  "version": "pa-lovelace-source-v1",
+  "vectors": [
+    {
+      "name": "null",
+      "value": null,
+      "encodedHex": "70612d6c6f76656c6163652d736f757263652d7631006e",
+      "hash": "0747c4ecc180928eccf269fe3ee9815b72a4a99ebe840de20adf1deb7c3b5a27"
+    },
+    {
+      "name": "false",
+      "value": false,
+      "encodedHex": "70612d6c6f76656c6163652d736f757263652d76310066",
+      "hash": "d54dc8abf86969c1731795aeb90c304b5a8416654863bb643e16a9c596c2e986"
+    },
+    {
+      "name": "true",
+      "value": true,
+      "encodedHex": "70612d6c6f76656c6163652d736f757263652d76310074",
+      "hash": "04f6988b33c47082f2b4785ca48b1d57bdfc8eb0b2c4cbfaa2bbb2311896230f"
+    },
+    {
+      "name": "integer_one",
+      "value": 1,
+      "encodedHex": "70612d6c6f76656c6163652d736f757263652d763100643ff0000000000000",
+      "hash": "f3feb6ae7bb86b50aa5e63019b80ae0871fb62da67d36cdff99980312710e6c9"
+    },
+    {
+      "name": "float_one",
+      "value": 1.0,
+      "encodedHex": "70612d6c6f76656c6163652d736f757263652d763100643ff0000000000000",
+      "hash": "f3feb6ae7bb86b50aa5e63019b80ae0871fb62da67d36cdff99980312710e6c9"
+    },
+    {
+      "name": "positive_zero",
+      "value": 0,
+      "encodedHex": "70612d6c6f76656c6163652d736f757263652d763100640000000000000000",
+      "hash": "770d01ce1efb6f4945b440a70cb1acb61f5d6349c2174f85bd9d51b6cd4c3c09"
+    },
+    {
+      "name": "negative_zero",
+      "value": null,
+      "encodedHex": "70612d6c6f76656c6163652d736f757263652d763100640000000000000000",
+      "hash": "770d01ce1efb6f4945b440a70cb1acb61f5d6349c2174f85bd9d51b6cd4c3c09",
+      "negativeZero": true
+    },
+    {
+      "name": "safe_max_integer",
+      "value": 9007199254740991,
+      "encodedHex": "70612d6c6f76656c6163652d736f757263652d76310064433fffffffffffff",
+      "hash": "92f441c4ab2300d4f7535b4278781dd22b8660b279d7c1b396d351d9a14d2340"
+    },
+    {
+      "name": "safe_max_float",
+      "value": 9007199254740991.0,
+      "encodedHex": "70612d6c6f76656c6163652d736f757263652d76310064433fffffffffffff",
+      "hash": "92f441c4ab2300d4f7535b4278781dd22b8660b279d7c1b396d351d9a14d2340"
+    },
+    {
+      "name": "safe_min_integer",
+      "value": -9007199254740991,
+      "encodedHex": "70612d6c6f76656c6163652d736f757263652d76310064c33fffffffffffff",
+      "hash": "387724c98149fb0f05eb0fce0a7d45fc646af55482e8343c196da0c545f66410"
+    },
+    {
+      "name": "fraction",
+      "value": 0.1,
+      "encodedHex": "70612d6c6f76656c6163652d736f757263652d763100643fb999999999999a",
+      "hash": "d43c3982ced252d209ca54b56ff90ddd5b0c64bae2e8a1f08eeb19853540b8b9"
+    },
+    {
+      "name": "smallest_subnormal",
+      "value": 5e-324,
+      "encodedHex": "70612d6c6f76656c6163652d736f757263652d763100640000000000000001",
+      "hash": "d6fd170ff8425bea9ed0dece3a25ef9cd02874c7543cd6cbd5e16ab457a370e7"
+    },
+    {
+      "name": "unicode_keys",
+      "value": {
+        "𐀀": "astral",
+        "": "\u0062mp",
+        "2": true,
+        "10": false
+      },
+      "encodedHex": "70612d6c6f76656c6163652d736f757263652d7631006f343a73323a31306673313a327473333aee808073333a626d7073343af090808073363a61737472616c",
+      "hash": "d444f926c66a248735dcab9979a0d54a3e2b0f52557520360d6f968e62a22229"
+    },
+    {
+      "name": "unicode_keys_permuted",
+      "value": {
+        "10": false,
+        "2": true,
+        "": "\u0062mp",
+        "𐀀": "astral"
+      },
+      "encodedHex": "70612d6c6f76656c6163652d736f757263652d7631006f343a73323a31306673313a327473333aee808073333a626d7073343af090808073363a61737472616c",
+      "hash": "d444f926c66a248735dcab9979a0d54a3e2b0f52557520360d6f968e62a22229"
+    },
+    {
+      "name": "unicode_not_normalized",
+      "value": [
+        "é",
+        "é",
+        "🙂"
+      ],
+      "encodedHex": "70612d6c6f76656c6163652d736f757263652d76310061333a73323ac3a973333a65cc8173343af09f9982",
+      "hash": "a71391a403a28f8b82f6c107993157382810e239a9eea59a9cdbb0173c7e9c22"
+    },
+    {
+      "name": "nested_strategy",
+      "value": {
+        "title": "Home",
+        "strategy": {
+          "type": "areas",
+          "include": [
+            "kitchen",
+            "living_room"
+          ],
+          "hide_entities_without_area": false
+        },
+        "views": []
+      },
+      "encodedHex": "70612d6c6f76656c6163652d736f757263652d7631006f333a73383a73747261746567796f333a7332363a686964655f656e7469746965735f776974686f75745f617265616673373a696e636c75646561323a73373a6b69746368656e7331313a6c6976696e675f726f6f6d73343a7479706573353a617265617373353a7469746c6573343a486f6d6573353a766965777361303a",
+      "hash": "cd1c454ad8500974104289c193e8f1ded6874a119eae71a16189977b329b8f53"
+    },
+    {
+      "name": "array_forward",
+      "value": [
+        "light.kitchen",
+        null,
+        1,
+        {
+          "x": true
+        }
+      ],
+      "encodedHex": "70612d6c6f76656c6163652d736f757263652d76310061343a7331333a6c696768742e6b69746368656e6e643ff00000000000006f313a73313a7874",
+      "hash": "90bf10a984d6f663586acebfd9fbb533d28407d3982f03fd64ad6f5b3e0295e1"
+    },
+    {
+      "name": "array_reverse",
+      "value": [
+        {
+          "x": true
+        },
+        1,
+        null,
+        "light.kitchen"
+      ],
+      "encodedHex": "70612d6c6f76656c6163652d736f757263652d76310061343a6f313a73313a7874643ff00000000000006e7331333a6c696768742e6b69746368656e",
+      "hash": "0a444a3bf3cbe4125898af17e1bfb74d5a91c6d29706b158976fddc3e90b98b3"
+    }
+  ]
+}

@@ -116,8 +116,13 @@ class FirmwareDrivenBacklightTest {
             .filter { it.profile().backlightRoute == BacklightRoute.SETTING }
             .map { it.document.id }
             .toSet()
-        // Measured on 2026-12-09 for the NSPanel 86, TPA10 and WF1589T; the Gen2 from its owner's report.
-        assertEquals(setOf("nspanel-pro", "nspanel-pro-gen2", "tpa10", "wf1589t"), declared)
+        // Measured on 2026-12-09 for the NSPanel 86, TPA10 and WF1589T; the Gen2 from its owner's report; Portal+
+        // Gen 1 from a firmware reading of its 60 hardware floor with Android software dimming below it; the Fire HD 10
+        // (trona) from a firmware reading: no /sys/class/backlight node, Settings.System brightness 3..255.
+        assertEquals(
+            setOf("amazon-fire-hd-10-trona", "meta-portal-plus-gen1", "nspanel-pro", "nspanel-pro-gen2", "tpa10", "wf1589t"),
+            declared,
+        )
         for (id in declared) {
             val panel = Panel(start = 255)
             val brightness = brightnessFor(id, panel)
@@ -130,7 +135,7 @@ class FirmwareDrivenBacklightTest {
     }
 
     @Test fun profilesWithoutTheSettingRouteStillWriteTheNode() {
-        // Shelly, Portal, S9E, ZX and generic panels: nothing says their firmware follows the setting, so the
+        // Shelly, the other Portals, S9E, ZX and generic panels: nothing says their firmware follows the setting, so the
         // node write stays as it was (on a panel with no helper it reaches nothing either way).
         val others = BundledProfileFixtures.bundled.filter { it.profile().backlightRoute == BacklightRoute.NODE }
         assertTrue(others.any { it.document.id.startsWith("shelly-") })

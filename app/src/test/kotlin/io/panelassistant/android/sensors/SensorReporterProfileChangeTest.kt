@@ -94,6 +94,48 @@ class SensorReporterProfileChangeTest {
         assertTrue("begin must succeed on the preserved session: ${running.json()}", running.reporter.proximityCalibrationAction("begin"))
     }
 
+    @Test fun existingShellyBinaryHalRecoversAfterOneNegativeSample() =
+        verifyBinaryRecovery(BundledProfileFixtures.profile("shelly-wall-display-d1"))
+
+    @Test fun gen2BinaryHalRecoversAfterOneNegativeSample() = verifyBinaryRecovery(after)
+
+    private fun verifyBinaryRecovery(profile: DeviceProfile) {
+        val running = Panel().reporter(profile)
+        running.hold(0f, 1_000)
+        assertTrue("binary HAL before the sample: ${running.json()}", running.reporter.proximityPresenceReady())
+        assertEquals("profile", running.json().getString("calibrationSource"))
+        assertFalse(running.reporter.proximityPresenceNear())
+        running.sensors.emit(-1f)
+        advance(5)
+        running.hold(0f, 1_000)
+        val recovered = running.json()
+        assertEquals(recovered.toString(), "profile", recovered.getString("calibrationSource"))
+        assertEquals("a rejected reading is not ranged evidence", "android_binary", recovered.getString("acquisition_tier"))
+        assertTrue(recovered.toString(), running.reporter.proximityPresenceReady())
+        assertTrue(recovered.toString(), recovered.getBoolean("profileDefaultAvailable"))
+        assertFalse(running.reporter.proximityPresenceNear())
+        running.hold(1f, 1_000)
+        assertTrue("binary near after recovery: ${running.json()}", running.reporter.proximityPresenceNear())
+    }
+
+    @Test fun aNegativeSampleDuringIntroKeepsTheSessionAndTheBinaryDefault() {
+        val running = Panel().reporter(after)
+        running.hold(0f, 1_000)
+        assertTrue(running.reporter.startProximityCalibration())
+        val session = running.json().getString("sessionId")
+        running.sensors.emit(-1f)
+        advance(5)
+        running.reporter.proximityCalibrationHeartbeat(session)
+        running.reporter.proximityCalibrationVisible()
+        running.hold(0f, 1_000)
+        val intro = running.json()
+        assertEquals(intro.toString(), "intro", intro.getString("stage"))
+        assertEquals(session, intro.getString("sessionId"))
+        assertEquals("profile", intro.getString("calibrationSource"))
+        assertEquals("android_binary", intro.getString("acquisition_tier"))
+        assertTrue("begin must succeed on the preserved session: $intro", running.reporter.proximityCalibrationAction("begin"))
+    }
+
     @Test fun aSetupSavedUnderTheFirstGenerationProfileIsStillTheCalibrationAfterTheSwitch() {
         val panel = Panel()
         // The panel's other source, from before a firmware update: the table keeps two, and must keep this one.
@@ -289,9 +331,28 @@ class SensorReporterProfileChangeTest {
             true, 1L,
         )
 
-        // The Gen2's identity as its update packages require it. The old catalogue is 1.0.4's: no Gen2 profile.
         val GEN2 = DeviceFacts("unknown", "PX30_Android11", "")
-        val before: DeviceProfile by lazy { resolve { it - "nspanel-pro-gen2.yaml" } }
+        val before: DeviceProfile by lazy {
+            resolve { catalogue ->
+                // Before Gen2 had its own profile, the Gen1 PX30 device fallback matched it.
+                val gen1Name = "nspanel-pro.yaml"
+                val gen1 = catalogue.getValue(gen1Name)
+                val currentMatch = Regex("(?ms)^match:\n.*?(?=^platform:)").find(gen1)!!
+                val historicalMatch = """
+                    match:
+                      priority: 500
+                      fallback: false
+                      any:
+                        - priority: 910
+                          all:
+                            - field: device
+                              op: contains
+                              values: [px30, rk3326]
+                """.trimIndent() + "\n"
+                catalogue - "nspanel-pro-gen2.yaml" +
+                    (gen1Name to gen1.replaceRange(currentMatch.range, historicalMatch))
+            }
+        }
         val after: DeviceProfile by lazy { resolve { it } }
 
         fun resolve(catalogue: (Map<String, String>) -> Map<String, String>): DeviceProfile = RuntimeProfileRegistry(

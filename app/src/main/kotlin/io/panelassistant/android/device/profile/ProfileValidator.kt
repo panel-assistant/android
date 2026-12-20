@@ -7,8 +7,10 @@ import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.config.Validation
 import io.panelassistant.android.device.LedMechanism
 import io.panelassistant.android.device.LocalWake
+import io.panelassistant.android.device.RelayPolarity
 import io.panelassistant.android.device.ScreenOff
 import io.panelassistant.android.device.SuForm
+import io.panelassistant.android.platform.EzspSerialMode
 import io.panelassistant.android.audio.CaptureDownmix
 import io.panelassistant.android.audio.CaptureRoute
 import io.panelassistant.android.audio.PlatformAecMode
@@ -16,6 +18,7 @@ import io.panelassistant.android.audio.PreferredMicDevice
 import io.panelassistant.android.hardware.LedTransfer
 import io.panelassistant.android.hardware.TransferCurve
 import io.panelassistant.android.hardware.Ws2812LedController
+import io.panelassistant.android.util.UpdateChecker
 import java.net.URI
 
 internal object ProfileValidator {
@@ -25,6 +28,8 @@ internal object ProfileValidator {
         val spec = SettingsRegistry.spec(key) ?: return Validation.Bad("$key: unknown setting")
         if (spec.readOnly || spec.transient) return Validation.Bad("$key: setting is not persistent and writable")
         if (key in SettingsRegistry.machineOwnedKeys) return Validation.Bad("$key: setting is machine-owned state")
+        if (key in SettingsRegistry.ownerOnlyKeys) return Validation.Bad("$key: only the panel's owner sets this")
+        if (key == "bluetooth_proxy") return Validation.Bad("$key: requires explicit opt-in")
         val typeMatches = when (spec.type) {
             SettingType.BOOL -> value is Boolean
             SettingType.INT, SettingType.LONG -> value is Int || value is Long || value is java.math.BigInteger
@@ -39,7 +44,6 @@ internal object ProfileValidator {
         return admitted
     }
 
-    private val idPattern = Regex("^[a-z0-9](?:[a-z0-9.-]{0,126}[a-z0-9])?$")
     private val packagePattern = Regex("^[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z0-9_]+)+$")
     // An instance name glob (letters, digits, hyphens and *) then a DNS-SD service: ShellyWallDisplay-*._shelly._tcp.
     private val vendorMdnsPattern = Regex("^[A-Za-z0-9*-]{1,63}\\._[a-z0-9-]{1,15}\\._(?:tcp|udp)$")
@@ -98,7 +102,7 @@ internal object ProfileValidator {
             "unsupported-schema",
             mapOf("actual" to document.schema.toString(), "expected" to ProfileMetadata.SCHEMA.toString()),
         )
-        if (!idPattern.matches(document.id) || ".." in document.id) reject("id", "Use 1-128 lowercase letters or digits with interior dots and hyphens; consecutive dots are not allowed.", "profile-id-invalid")
+        if (!isProfileId(document.id)) reject("id", "Use 1-128 lowercase letters or digits with interior dots and hyphens; consecutive dots are not allowed.", "profile-id-invalid")
         if (!contentVersionPattern.matches(document.version)) reject("version", "Expected semantic version MAJOR.MINOR.PATCH.", "semantic-version-required")
         fun boundedRequiredText(value: String, path: String, max: Int = 100) {
             if (value.isBlank() || value.length > max) {
@@ -180,6 +184,9 @@ internal object ProfileValidator {
         document.match.any.forEachIndexed { groupIndex, group ->
             if (group.priority !in 0..1000) reject("match.any[$groupIndex].priority", "Must be between 0 and 1000.", "match-priority-range")
             if (group.all.isEmpty()) reject("match.any[$groupIndex].all", "A group must contain at least one predicate.", "match-predicate-required")
+            if (group.all.isNotEmpty() && group.all.none { it.op != ProfileMatchOp.NOT_EQUALS }) {
+                reject("match.any[$groupIndex].all", "A group must contain at least one positive match predicate.", "match-positive-predicate-required")
+            }
             if (group.all.size > 8) reject("match.any[$groupIndex].all", "At most 8 predicates are allowed per group.", "match-predicate-count-limit")
             group.all.forEachIndexed { predicateIndex, predicate ->
                 val path = "match.any[$groupIndex].all[$predicateIndex].values"
@@ -191,7 +198,7 @@ internal object ProfileValidator {
         }
         document.requires.minCoreVersion?.let {
             if (it.length > 64 || !versionPattern.matches(it)) reject("requires.min_core_version", "Expected a bounded dotted release version.", "dotted-release-version-required")
-            else if (compareVersions(coreVersion, it) < 0) reject(
+            else if ((UpdateChecker.compareVersions(coreVersion, it) ?: -1) < 0) reject(
                 "requires.min_core_version",
                 "Requires Panel Assistant $it or newer; this core is $coreVersion.",
                 "core-version-required",
@@ -240,6 +247,11 @@ internal object ProfileValidator {
                 reject("hardware.backlight.route", "Unknown backlight route '${backlight.route}'; expected setting or node.")
             } else if (backlight.route == null && curve != null && curve != TransferCurve.Identity) {
                 reject("hardware.backlight.route", "A backlight curve must name its route: setting or node.")
+            }
+        }
+        document.hardware.minBrightness?.let { min ->
+            if (min !in 1..127) {
+                reject("hardware.min_brightness", "Minimum brightness must be between 1 and 127.", "min-brightness-range")
             }
         }
         document.hardware.microphoneCapture?.let { capture ->
@@ -299,6 +311,16 @@ internal object ProfileValidator {
             setOf("/vendor/bin/siliconlabs_host"),
             issues,
         )
+        document.hardware.ezspMode?.let { mode ->
+            if (EzspSerialMode.ofYaml(mode) == null) {
+                reject(
+                    "hardware.ezsp_mode",
+                    "Unknown EZSP serial mode '$mode'; expected ${EzspSerialMode.entries.joinToString(", ") { it.wireValue }}.",
+                    "unknown-ezsp-mode",
+                    mapOf("value" to mode),
+                )
+            }
+        }
         val relayClasses = setOf("/sys/class/relay", "/sys/class/st_relay", "/sys/class/strelay", "/sys/devices/platform/leds")
         validateAllowedPath(document.hardware.relayBase, "hardware.relay_base", relayClasses, issues)
         document.hardware.relayBaseFallbacks.forEachIndexed { index, path ->
@@ -311,6 +333,14 @@ internal object ProfileValidator {
         document.hardware.relayCount?.let { count ->
             if (count !in 1..16) reject("hardware.relay_count", "Expected 1 through 16 relays.", "relay-count-range")
             if (document.hardware.relayBase == null && document.hardware.relayGpioControl.isEmpty()) reject("hardware.relay_count", "A relay count needs hardware.relay_base or hardware.relay_gpio_control.", "relay-count-needs-base")
+        }
+        document.hardware.relayPolarity?.let { polarity ->
+            if (RelayPolarity.ofYaml(polarity) == null) {
+                reject("hardware.relay_polarity", "Unknown relay polarity '$polarity'; expected normal or inverted.", "unknown-relay-polarity", mapOf("value" to polarity))
+            }
+            if (document.hardware.relayBase == null && document.hardware.relayGpioControl.isEmpty()) {
+                reject("hardware.relay_polarity", "Relay polarity needs hardware.relay_base or hardware.relay_gpio_control.", "relay-polarity-needs-base")
+            }
         }
         document.hardware.relayGpioControl.takeIf { it.isNotEmpty() }?.let { gpios ->
             // Only reviewed board mappings: these GPIOs switch mains loads, and an imported profile also
@@ -332,6 +362,29 @@ internal object ProfileValidator {
         document.hardware.buttonLedGpioBase?.let { if (it !in 0..4092) reject("hardware.button_led_gpio_base", "GPIO block base must be between 0 and 4092.", "gpio-block-base-range") }
         document.sensors.proximityGpio?.let {
             if (it !in 0..4095) reject("sensors.proximity_gpio", "GPIO must be between 0 and 4095.", "gpio-range")
+        }
+        if (document.sensors.proximityDeclared == false) {
+            if (document.sensors.proximityTechnology != null) {
+                reject("sensors.proximity_technology", "A proximity technology cannot be declared when sensors.proximity is false.")
+            }
+            if (document.sensors.proximityCalibration != null) {
+                reject("sensors.proximity_calibration", "A proximity calibration cannot be declared when sensors.proximity is false.")
+            }
+            if (document.sensors.proximityGpio != null) {
+                reject("sensors.proximity_gpio", "A proximity GPIO cannot be declared when sensors.proximity is false.")
+            }
+            if (document.sensors.vi530x) {
+                reject("sensors.vi530x", "VI530x proximity cannot be enabled when sensors.proximity is false.")
+            }
+            if (document.sensors.exCtlHuman) {
+                reject("sensors.ex_ctl_human", "/sys/ex_ctl/human presence cannot be enabled when sensors.proximity is false.")
+            }
+            if (document.input.proximityKeys != null) {
+                reject("input.proximity_keys", "Proximity keys cannot be declared when sensors.proximity is false.")
+            }
+            if (LocalWake.PROXIMITY.yamlName in document.hardware.localWake.orEmpty()) {
+                reject("hardware.local_wake", "Proximity wake cannot be declared when sensors.proximity is false.")
+            }
         }
         document.sensors.proximityCalibration?.let { calibration ->
             val path = "sensors.proximity_calibration"
@@ -397,6 +450,9 @@ internal object ProfileValidator {
                 if (wave.cooldownMs !in 200..10000) reject("$wavePath.cooldown_ms", "Cooldown must be 200-10000 ms.")
                 if (wave.maxInterWaveGapMs !in 300..10000) reject("$wavePath.max_inter_wave_gap_ms", "Inter-wave gap must be 300-10000 ms.")
             }
+        }
+        if (document.sensors.cht8305AndroidFallback && !document.sensors.cht8305) {
+            reject("sensors.cht8305_android_fallback", "CHT8305 Android SensorManager fallback requires sensors.cht8305 to be true.")
         }
         if (document.sensors.roomTempOffsetC !in -30f..30f) reject("sensors.room_temp_offset_c", "Offset must be between -30 and 30 °C.", "room-temperature-offset-range")
         boundedText(document.sensors.proximityTechnology, "sensors.proximity_technology")
@@ -477,9 +533,67 @@ internal object ProfileValidator {
             if (tier !in setOf("Performance", "Efficiency", "Auto")) reject("cpu.governors.$tier", "Unknown HA CPU tier.", "unknown-ha-cpu-tier")
             if (!Regex("^[a-z][a-z0-9_-]{0,31}$").matches(governor)) reject("cpu.governors.$tier", "Invalid Linux governor name.", "linux-governor-name-invalid")
         }
-        document.provisioning.software.webView?.artifact?.let { artifact ->
-            if (artifact !in ProfileArtifacts.webViews) {
-                reject("provisioning.software.webview.artifact", "Unknown core-owned WebView artifact '$artifact'.", "unknown-webview-artifact", mapOf("value" to artifact))
+        document.provisioning.software.renderers.let { renderers ->
+            val known = ProfileProvisioningSoftware.KNOWN_RENDERERS
+            if (renderers.size > known.size) {
+                reject("provisioning.software.renderers", "At most ${known.size} renderers are allowed.")
+            }
+            renderers.forEachIndexed { index, renderer ->
+                val path = "provisioning.software.renderers[$index]"
+                if (renderer !in known) {
+                    reject(path, "Unknown renderer '$renderer'; expected one of ${known.joinToString()}.")
+                } else if (renderers.indexOf(renderer) != index) {
+                    reject(path, "Duplicate renderer '$renderer'.")
+                }
+            }
+        }
+        document.provisioning.software.webView?.let { webView ->
+            if (webView.artifact == null && webView.abis.isEmpty() && webView.providers.isEmpty() && webView.maxMajor == null) {
+                reject("provisioning.software.webview", "Declare at least one of artifact, abis, providers or max_major.")
+            }
+            if (webView.abis.size > ProfileWebViewProvisioning.KNOWN_ABIS.size) {
+                reject("provisioning.software.webview.abis", "At most ${ProfileWebViewProvisioning.KNOWN_ABIS.size} WebView ABIs are allowed.")
+            }
+            webView.abis.forEachIndexed { index, abi ->
+                val path = "provisioning.software.webview.abis[$index]"
+                if (abi !in ProfileWebViewProvisioning.KNOWN_ABIS) {
+                    reject(path, "Unknown Android ABI '$abi'; expected one of ${ProfileWebViewProvisioning.KNOWN_ABIS.sorted().joinToString()}.")
+                } else if (webView.abis.indexOf(abi) != index) {
+                    reject(path, "Duplicate WebView ABI '$abi'.")
+                }
+            }
+            if (webView.providers.size > ProfileWebViewProvisioning.MAX_PROVIDERS) {
+                reject("provisioning.software.webview.providers", "At most ${ProfileWebViewProvisioning.MAX_PROVIDERS} WebView provider packages are allowed.")
+            }
+            webView.providers.forEachIndexed { index, pkg ->
+                val path = "provisioning.software.webview.providers[$index]"
+                if (!packagePattern.matches(pkg)) {
+                    reject(path, "Invalid Android package name.", "android-package-name-invalid")
+                } else if (webView.providers.indexOf(pkg) != index) {
+                    reject(path, "Duplicate WebView provider package '$pkg'.")
+                }
+            }
+            webView.maxMajor?.let { maxMajor ->
+                if (maxMajor !in 1..ProfileWebViewProvisioning.MAX_MAJOR_UPPER_BOUND) {
+                    reject("provisioning.software.webview.max_major", "Maximum Chromium major must be between 1 and ${ProfileWebViewProvisioning.MAX_MAJOR_UPPER_BOUND}.")
+                }
+            }
+            webView.artifact?.let { artifact ->
+                val spec = ProfileArtifacts.webViews[artifact]
+                if (spec == null) {
+                    reject("provisioning.software.webview.artifact", "Unknown core-owned WebView artifact '$artifact'.", "unknown-webview-artifact", mapOf("value" to artifact))
+                } else {
+                    if (webView.abis.isNotEmpty() && !spec.abis.containsAll(webView.abis)) {
+                        val missing = webView.abis.filterNot { it in spec.abis }.joinToString()
+                        reject("provisioning.software.webview.artifact", "WebView artifact '$artifact' does not provide required ABI(s): $missing.")
+                    }
+                    if (webView.providers.isNotEmpty() && spec.packageName !in webView.providers) {
+                        reject("provisioning.software.webview.artifact", "WebView artifact '$artifact' package '${spec.packageName}' is not allowed by provisioning.software.webview.providers.")
+                    }
+                    if (webView.maxMajor != null && (spec.major <= 0 || spec.major > webView.maxMajor)) {
+                        reject("provisioning.software.webview.artifact", "WebView artifact '$artifact' Chromium major ${spec.major} exceeds provisioning.software.webview.max_major (${webView.maxMajor}).")
+                    }
+                }
             }
         }
         document.provisioning.software.companion?.maxVersion?.let { version ->
@@ -515,14 +629,17 @@ internal object ProfileValidator {
     }
 
     fun risks(document: ProfileDocument, overridesBundled: Boolean): Set<ProfileRisk> = buildSet {
-        if (document.platform.appCanSu || document.hardware.screenOff != "brightness-zero" || document.requires.drivers.any { ProfileMetadata.drivers.find { d -> d.id == it }?.privileged == true }) add(ProfileRisk.ROOT_PATHS)
+        val screenOffPrivileged = ScreenOff.ofYaml(document.hardware.screenOff)?.let {
+            it == ScreenOff.SU_BLPOWER || it == ScreenOff.DAEMON_BLPOWER || it == ScreenOff.KEYEVENT
+        } == true
+        if (document.platform.appCanSu || screenOffPrivileged || document.requires.drivers.any { ProfileMetadata.drivers.find { d -> d.id == it }?.privileged == true }) add(ProfileRisk.ROOT_PATHS)
         if (document.hardware.relayBase != null || document.hardware.relayBaseFallbacks.isNotEmpty() || document.hardware.relayGpioControl.isNotEmpty() || document.hardware.buttonLedGpioBase != null || document.sensors.proximityGpio != null) add(ProfileRisk.RELAY_OR_GPIO_WRITES)
         if (document.input.evdevButtons.any { it.deviceName == null }) add(ProfileRisk.EVDEV_READ)
         if (document.input.evdevButtons.any { it.grab }) add(ProfileRisk.EVDEV_GRAB)
         if (document.provisioning.packages.any { it.importance == ProfileProvisioningImportance.RECOMMENDED }) {
             add(ProfileRisk.PACKAGE_DISABLE_RECOMMENDATIONS)
         }
-        if (document.provisioning.software.webView != null) add(ProfileRisk.WEBVIEW_INSTALL)
+        if (document.provisioning.software.webView?.artifact != null) add(ProfileRisk.WEBVIEW_INSTALL)
         if (overridesBundled) add(ProfileRisk.OVERRIDES_BUNDLED)
     }
 
@@ -533,12 +650,13 @@ internal object ProfileValidator {
         }
         if (document.hardware.led.mechanism != "none") add("led.${document.hardware.led.mechanism}")
         add("screen.${document.hardware.screenOff}")
+        if (document.hardware.ezspMode != null) add("radio.ezsp-daemon")
         if (document.hardware.zigbeeGatewayDir != null) add("radio.siliconlabs-host")
         if (document.hardware.relayBase != null || document.hardware.relayBaseFallbacks.isNotEmpty()) add("relay.sysfs")
         if (document.hardware.relayGpioControl.isNotEmpty()) add("relay.gpio-control")
         if (document.hardware.buttonLedGpioBase != null) add("relay.gpio-button-led")
         if (document.hardware.hasButtonBacklight) add("input.button-backlight")
-        if (document.sensors.proximityTechnology != null || document.sensors.lightTechnology != null) add("sensor.android")
+        if (document.sensors.proximityTechnology != null || document.sensors.lightTechnology != null || document.sensors.cht8305AndroidFallback) add("sensor.android")
         if (document.sensors.proximityGpio != null) add("sensor.gpio-proximity")
         if (document.sensors.cht8305) add("sensor.cht8305-daemon")
         if (document.sensors.vi530x) add("sensor.vi530x-daemon")
@@ -567,69 +685,6 @@ internal object ProfileValidator {
         }
     }
 
-    internal fun compareVersions(left: String, right: String): Int {
-        val a = ParsedVersion.parse(left)
-        val b = ParsedVersion.parse(right)
-        if (a == null || b == null) return if (left == right) 0 else left.compareTo(right)
-        for (index in 0 until maxOf(a.release.size, b.release.size)) {
-            val compared = (a.release.getOrNull(index) ?: 0).compareTo(b.release.getOrNull(index) ?: 0)
-            if (compared != 0) return compared
-        }
-        if (a.preRelease == null && b.preRelease == null) return 0
-        if (a.preRelease == null) return 1
-        if (b.preRelease == null) return -1
-        for (index in 0 until maxOf(a.preRelease.size, b.preRelease.size)) {
-            val x = a.preRelease.getOrNull(index) ?: return -1
-            val y = b.preRelease.getOrNull(index) ?: return 1
-            val xNumber = x.toIntOrNull()
-            val yNumber = y.toIntOrNull()
-            val compared = when {
-                xNumber != null && yNumber != null -> xNumber.compareTo(yNumber)
-                xNumber != null -> -1
-                yNumber != null -> 1
-                else -> comparePreReleaseIdentifier(x, y)
-            }
-            if (compared != 0) return compared
-        }
-        return 0
-    }
-
-    private fun comparePreReleaseIdentifier(left: String, right: String): Int {
-        val token = Regex("[A-Za-z-]+|[0-9]+")
-        val a = token.findAll(left).map { it.value }.toList()
-        val b = token.findAll(right).map { it.value }.toList()
-        for (index in 0 until maxOf(a.size, b.size)) {
-            val x = a.getOrNull(index) ?: return -1
-            val y = b.getOrNull(index) ?: return 1
-            val xNumeric = x.all(Char::isDigit)
-            val yNumeric = y.all(Char::isDigit)
-            val compared = when {
-                xNumeric && yNumeric -> compareNumericText(x, y)
-                xNumeric -> -1
-                yNumeric -> 1
-                else -> x.compareTo(y)
-            }
-            if (compared != 0) return compared
-        }
-        return left.compareTo(right)
-    }
-
-    private fun compareNumericText(left: String, right: String): Int {
-        val a = left.trimStart('0').ifEmpty { "0" }
-        val b = right.trimStart('0').ifEmpty { "0" }
-        return a.length.compareTo(b.length).takeIf { it != 0 } ?: a.compareTo(b)
-    }
-
-    private data class ParsedVersion(val release: List<Int>, val preRelease: List<String>?) {
-        companion object {
-            fun parse(value: String): ParsedVersion? {
-                if (!versionPattern.matches(value)) return null
-                val release = value.substringBefore('-').split('.').map { it.toIntOrNull() ?: return null }
-                val suffix = value.substringAfter('-', "").takeIf { '-' in value }?.split('.')
-                return ParsedVersion(release, suffix)
-            }
-        }
-    }
 }
 
 internal val BACKLIGHT_ROUTES = setOf("setting", "node")

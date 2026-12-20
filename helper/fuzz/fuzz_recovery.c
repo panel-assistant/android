@@ -82,9 +82,8 @@ static unsigned exercise(const uint8_t *data, size_t size) {
         if (request_fd < 0) abort();
         owner_request(request_fd, line, NULL, 0);
         check_owner_reply(pair[1], line);
-        unsigned timeout; size_t bytes; char extra;
-        if (refused_forks && sscanf(line, "SHELL %u %zu %c", &timeout, &bytes, &extra) == 2 &&
-                timeout >= 1 && timeout <= 180000 && bytes >= 1 && bytes <= COMMAND_LIMIT) {
+        unsigned timeout; size_t bytes;
+        if (refused_forks && parse_shell_header(line, &timeout, &bytes)) {
             read_deadline = now_ms() + 100;
             (void)execute_shell(pair[0], timeout, bytes, NULL, 0);
         }

@@ -8,7 +8,9 @@ import io.panelassistant.android.hardware.LedTransfer
 import io.panelassistant.android.hardware.Ws2812LedController
 import io.panelassistant.android.device.SuForm
 import io.panelassistant.android.device.LocalWake
+import io.panelassistant.android.device.RelayPolarity
 import io.panelassistant.android.device.ScreenOff
+import io.panelassistant.android.platform.EzspSerialMode
 
 /** Core-owned vocabulary available to untrusted profile files. */
 object ProfileMetadata {
@@ -42,6 +44,7 @@ object ProfileMetadata {
         ProfileDriverDescriptor("led.rk3576-ioctl-daemon", ProfileDriverKind.LED, "Helper-backed /dev/ledjni ioctl protocol", true, ProfileHelperAuthorityDemand.REQUIRED),
         ProfileDriverDescriptor("led.sysfs-daemon", ProfileDriverKind.LED, "Helper-backed supported RGB sysfs protocol", true, ProfileHelperAuthorityDemand.REQUIRED),
         ProfileDriverDescriptor("led.ws2812-pwm", ProfileDriverKind.LED, "App-direct /dev/ws2812_pwm RGB strip, probed by autodetect and rk3576-ioctl", false, ProfileHelperAuthorityDemand.NONE),
+        ProfileDriverDescriptor("radio.ezsp-daemon", ProfileDriverKind.RADIO, "Helper-backed zero-flash ASHv2/EZSP Zigbee router on /dev/ttyS5", true, ProfileHelperAuthorityDemand.REQUIRED),
         ProfileDriverDescriptor("radio.siliconlabs-host", ProfileDriverKind.RADIO, "Sonoff Silicon Labs gateway directory", true, ProfileHelperAuthorityDemand.NONE),
         ProfileDriverDescriptor("relay.gpio-control", ProfileDriverKind.RELAY, "Vendor /dev/gpio_control relay ioctl", false, ProfileHelperAuthorityDemand.NONE),
         ProfileDriverDescriptor("relay.sysfs", ProfileDriverKind.RELAY, "Supported relay sysfs class", true, ProfileHelperAuthorityDemand.NONE),
@@ -84,7 +87,7 @@ object ProfileMetadata {
             field("version", "version", true, "Semantic version of this profile's content."),
             field("display_name", "string", true, "Human-readable panel name."),
             field("soc_class", "string", true, "Human-readable SoC family."),
-            field("setting_defaults", "object", false, "Defaults keyed by the settings reference's persistent setting keys. Values must use the setting's YAML scalar type and declared range; unknown, retired, read-only, transient and machine-owned keys are refused. Stored choices always win, including a choice equal to the app default. Profile changes affect only absent keys. Identity, migrations, owner-scoped state and live controllers retain their existing authority; network ADB remains off in Hardened mode, and an untouched vendor Zigbee gateway is never stopped by a default."),
+            field("setting_defaults", "object", false, "Defaults keyed by the settings reference's persistent setting keys. Values must use the setting's YAML scalar type and declared range; unknown, retired, read-only, transient and machine-owned keys are refused. Stored choices always win, including a choice equal to the app default. Profile changes affect only absent keys. Identity, migrations, owner-scoped state and live controllers retain their existing authority. An untouched vendor Zigbee gateway is never stopped by a default."),
             field("logging.known_noise", "string[]", false, "Core-owned vendor log-noise rule IDs. Rules must be unique; profiles cannot supply patterns. Empty or absent applies no rules.", ProfileLogging.KNOWN_RULES.sorted()),
             field("soc.model", "string", false, "Profile-evidenced SoC model; never runtime-fetched."),
             field("soc.introduced_year", "integer", false, "Public introduction year when evidenced."),
@@ -126,6 +129,7 @@ object ProfileMetadata {
             field("hardware.backlight.gamma", "number", false, "Power-law exponent for transfer gamma, 0.2 through 5.0."),
             field("hardware.backlight.points", "integer[][]", false, "Control points for transfer points: [request, hardware] pairs from [0, 0] to [255, 255]."),
             field("hardware.backlight.floor", "integer", false, "Hardware level, 0 through 127, that the lowest non-zero brightness lands on; not with points."),
+            field("hardware.min_brightness", "integer", false, "Hardware minimum visible backlight level on the 0..255 scale, 1 through 127; defaults to 10."),
             field("hardware.button_backlight.transfer", "enum", false, "Key-backlight transfer curve; needs has_button_backlight.", CURVE_NAMES),
             field("hardware.button_backlight.gamma", "number", false, "Power-law exponent for transfer gamma, 0.2 through 5.0."),
             field("hardware.button_backlight.points", "integer[][]", false, "Control points for transfer points: [request, hardware] pairs from [0, 0] to [255, 255]."),
@@ -143,14 +147,18 @@ object ProfileMetadata {
             field("hardware.microphone_capture.warmup_reads", "integer", false, "Reads discarded after every open, 0 through 200; defaults to 16."),
             field("hardware.microphone_capture.platform_aec", "enum", false, "Platform echo canceller: auto attaches it when available, kept only when it reads back enabled.", PlatformAecMode.entries.map { it.wireValue }),
             field("hardware.speaker", "boolean", false, "Board carries a loudspeaker, offered as a media player; defaults to true, so only a board without one declares false."),
+            field("hardware.battery", "boolean", false, "Board carries a real battery; true enables battery entities when Android reports one, false suppresses them, and omitted falls back to plausibility checks."),
             field("hardware.camera_lens_offset_px", "integer", false, "Screen pixels from the top of the active area up to the camera lens centre; centres the camera-in-use light on the lens."),
             field("hardware.zigbee_gateway_dir", "path", false, "Supported Sonoff gateway directory."),
+            field("hardware.ezsp_mode", "enum", false, "Allowlisted serial mode for the helper-backed zero-flash EZSP Zigbee router on /dev/ttyS5.", EzspSerialMode.entries.map { it.wireValue }),
             field("hardware.relay_base", "path", false, "Preferred supported relay sysfs class."),
             field("hardware.relay_base_fallbacks", "path[]", false, "Alternative relay sysfs classes."),
             field("hardware.relay_gpio_control", "integer[]", false, "GPIOs of relays on the vendor /dev/gpio_control ioctl, relay 1 first."),
             field("hardware.relay_count", "integer", false, "Relays the board carries, 1 through 16; nodes above it are never offered."),
+            field("hardware.relay_polarity", "enum", false, "Logic level for on-board relays: normal (1 = on, 0 = off) or inverted (0 = on, 1 = off).", RelayPolarity.entries.map { it.yamlName }),
             field("hardware.button_led_gpio_base", "integer", false, "First GPIO in a button LED block."),
             field("hardware.touch_click_gain", "number", false, "Touch-click feedback volume, 0.05 through 1.0."),
+            field("sensors.proximity", "boolean", false, "Board carries a proximity sensor; false suppresses proximity even when Android enumerates a stub HAL sensor."),
             field("sensors.proximity_technology", "string", false, "Author-declared proximity technology."),
             field("sensors.proximity_gpio", "integer", false, "Supported raw binary proximity GPIO."),
             field("sensors.proximity_calibration.presence_supported", "boolean", false, "Defaults true. False requires format 2 with verified wave capability and suppresses ordinary presence."),
@@ -180,8 +188,10 @@ object ProfileMetadata {
             field("sensors.proximity_calibration.maximum_near_ms", "integer", false, "Maximum gesture interval, 200-10000 ms; default 4000."),
             field("sensors.proximity_calibration.cooldown_ms", "integer", false, "Completed gesture cooldown, 200-10000 ms; default 1000."),
             field("sensors.vi530x", "boolean", false, "Expose a helper-started VI530x time-of-flight range source."),
+            field("sensors.ex_ctl_human", "boolean", false, "Probe /sys/ex_ctl/human active-low digital presence input when present."),
             field("sensors.light_technology", "string", false, "Author-declared ambient light technology."),
             field("sensors.cht8305", "boolean", false, "Expose a supported authenticated room-climate input layout."),
+            field("sensors.cht8305_android_fallback", "boolean", false, "Fall back to Android SensorManager ambient temperature/humidity for room climate when the helper is absent."),
             field("sensors.room_temp_offset_c", "number", false, "Profile baseline temperature correction."),
             field("identity.manufacturer", "string", false, "Default HA manufacturer; null means infer."),
             field("identity.model", "string", false, "Default HA model; null means infer."),
@@ -206,6 +216,10 @@ object ProfileMetadata {
             field("display.geometry[].evidence", "enum", true, "Where the active size comes from.", listOf("measured", "module", "specification", "approximate")),
             field("display.geometry[].evidence_note", "string", false, "Bounded citation for the evidence."),
             field("provisioning.software.webview.artifact", "enum", false, "Core-owned APK artifact and signer trust root.", ProfileArtifacts.webViews.keys.sorted()),
+            field("provisioning.software.webview.abis", "string[]", false, "Android ABIs this panel's userspace requires a WebView APK to provide.", ProfileWebViewProvisioning.KNOWN_ABIS.sorted()),
+            field("provisioning.software.webview.providers", "package-name[]", false, "WebView provider package names accepted by this firmware's config_webview_packages.xml."),
+            field("provisioning.software.webview.max_major", "integer", false, "Maximum Chromium major version supported on this panel's OS/API level (for example 138 on Android 8.1 / API 27)."),
+            field("provisioning.software.renderers", "string[]", false, "Engines that may draw the dashboard, most preferred first; Panel Assistant uses the first it can achieve. Omitted means the system WebView.", ProfileProvisioningSoftware.KNOWN_RENDERERS),
             field("provisioning.software.companion.max_version", "version", false, "Newest known-good Companion version."),
             field("provisioning.display.density", "integer|strategy", false, "Recommended fixed dpi or nspanel-variant strategy."),
             field("provisioning.display.font_scale", "number", false, "Recommended WebView text scale."),

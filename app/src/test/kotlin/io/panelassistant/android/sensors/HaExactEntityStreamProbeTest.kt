@@ -261,7 +261,7 @@ class HaExactEntityStreamProbeTest {
         owner.bindNetworkPath(observer)
         // Binding with no demand reports STOPPED, and nothing is measured until a socket is LIVE.
         assertEquals(listOf(HaSocketState.STOPPED), observer.reports.socketTransitions())
-        owner.replacePresenceRegistryWatch(true)
+        owner.replacePresenceDemand(setOf(PRESENCE))
         runCurrent()
         assertEquals(HaSocketState.LIVE, observer.reports.of("socket").last())
         owner.replaceAmbientSource(ENTITY_A)
@@ -278,10 +278,10 @@ class HaExactEntityStreamProbeTest {
         assertEquals("dropping one of two demands must not stop the measurement", 1, stopsSoFar)
         assertEquals(HaSocketState.LIVE, observer.reports.of("socket").last())
         // Dropping the LAST demand stops it.
-        owner.replacePresenceRegistryWatch(false)
+        owner.replacePresenceDemand(emptySet())
         runCurrent()
         assertEquals(HaSocketState.STOPPED, observer.reports.of("socket").last())
-        owner.replacePresenceRegistryWatch(true)
+        owner.replacePresenceDemand(setOf(PRESENCE))
         runCurrent()
         assertEquals(HaSocketState.LIVE, observer.reports.of("socket").last())
         // Closing the owner ends it too.
@@ -371,15 +371,7 @@ class HaExactEntityStreamProbeTest {
         val subscribeErrors = ArrayDeque<Exception>()
         var subscribeCount = 0
 
-        override suspend fun subscribe(baseUrl: String, accessToken: String, entityIds: Set<String>): HaExactEntityConnection =
-            subscribe(baseUrl, accessToken, entityIds, false)
-
-        override suspend fun subscribe(
-            baseUrl: String,
-            accessToken: String,
-            entityIds: Set<String>,
-            watchRegistry: Boolean,
-        ): HaExactEntityConnection {
+        override suspend fun subscribe(baseUrl: String, accessToken: String, entityIds: Set<String>): HaExactEntityConnection {
             subscribeCount++
             if (rejectSubscriptions-- > 0) throw HaAuthenticationException("rejected")
             if (subscribeTimeouts-- > 0) awaitCancellation()
@@ -392,6 +384,7 @@ class HaExactEntityStreamProbeTest {
     }
 
     private companion object {
+        const val PRESENCE = "binary_sensor.hall_motion"
         const val ENTITY_A = "sensor.room_illuminance"
         val OWNER = HaAuthOwner("https://ha.example", "refresh", "client", "")
         fun state(entityId: String, value: String) = JSONObject()

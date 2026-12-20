@@ -142,10 +142,17 @@ internal object DatabaseCompatibility {
             )
         }
 
-        val newest = newestEligibleRecovery(observation.recoveries, boundary)
-            ?: return DatabaseCompatibilityDecision.Refuse(
-                DatabaseCompatibilityRefusal.PRIMARY_ABOVE_MAXIMUM_WITHOUT_PREMIGRATE,
-            )
+        return decideRecovery(boundary, newestEligibleRecovery(observation.recoveries, boundary))
+    }
+
+    /** The selected rollback snapshot must independently qualify as recoverable. */
+    fun decideRecovery(
+        boundary: DatabaseCompatibilityBoundary,
+        newest: RecoveryDatabaseObservation?,
+    ): DatabaseCompatibilityDecision {
+        if (newest == null) return DatabaseCompatibilityDecision.Refuse(
+            DatabaseCompatibilityRefusal.PRIMARY_ABOVE_MAXIMUM_WITHOUT_PREMIGRATE,
+        )
         val refusal = when {
             // DB_COMPAT_MUTATION_ANCHOR: RECOVERY_INCOMPLETE
             newest.incompleteClaim -> DatabaseCompatibilityRefusal.NEWEST_PREMIGRATE_INCOMPLETE
@@ -260,12 +267,21 @@ private fun inspectSqlite(file: File): DatabaseFileInspection? = runCatching {
             cursor.moveToFirst() && cursor.getString(0).equals("ok", ignoreCase = true) &&
                 !cursor.moveToNext()
         }
-        val hasSchemaObjects = database.rawQuery("SELECT count(*) FROM sqlite_master", emptyArray()).use { cursor ->
+        // Android's own locale table is created when the helper opens the file, before onCreate's transaction, so a
+        // creation that failed or died leaves it alone at user_version 0. Only that exact table is passed over: one
+        // of any other shape could hold data, and the next locale refresh would erase it.
+        val hasSchemaObjects = database.rawQuery(
+            "SELECT count(*) FROM sqlite_master WHERE NOT (type = 'table' AND name = 'android_metadata' AND sql = ?)",
+            arrayOf(ANDROID_LOCALE_TABLE_SQL),
+        ).use { cursor ->
             !cursor.moveToFirst() || cursor.getLong(0) > 0
         }
         DatabaseFileInspection(database.version, integrityValid, hasSchemaObjects)
     }
 }.getOrNull()
+
+/** How Android's helper records its locale table in `sqlite_master` (`CREATE TABLE IF NOT EXISTS android_metadata (locale TEXT)`). */
+internal const val ANDROID_LOCALE_TABLE_SQL = "CREATE TABLE android_metadata (locale TEXT)"
 
 /** The isolated inspection's scratch directory, `<prefix><digits>` directly inside the cache directory. */
 internal const val RECOVERY_INSPECTION_DIRECTORY_PREFIX = "database-compatibility-"
@@ -337,7 +353,7 @@ private fun inspectRecoveryDirectForTests(
     return IsolatedRecoveryInspection(inspected, digestBefore, bytesBefore)
 }
 
-private fun recoveryCompanionsAbsent(source: File): Boolean =
+internal fun recoveryCompanionsAbsent(source: File): Boolean =
     listOf("-wal", "-shm", "-journal", ".tmp").all { suffix ->
         Files.notExists(File(source.path + suffix).toPath(), LinkOption.NOFOLLOW_LINKS)
     }
@@ -392,7 +408,7 @@ private data class RecoveryInventory(
     val complete: Boolean,
 )
 
-private fun newestEligibleRecovery(
+internal fun newestEligibleRecovery(
     recoveries: List<RecoveryDatabaseObservation>,
     boundary: DatabaseCompatibilityBoundary,
 ): RecoveryDatabaseObservation? = recoveries.asSequence()

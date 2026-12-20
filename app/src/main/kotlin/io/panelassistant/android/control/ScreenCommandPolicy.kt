@@ -14,8 +14,8 @@ internal object ScreenCommandPolicy {
     /** [brightness] is null when the command did not carry one. A present value is already floored. */
     data class Command(val on: Boolean, val brightness: Int?)
 
-    fun parse(light: CommandValue.Light): Command =
-        Command(light.on, light.brightness?.coerceIn(BrightnessController.MIN_VISIBLE, 255))
+    fun parse(light: CommandValue.Light, minVisible: Int = BrightnessController.MIN_VISIBLE): Command =
+        Command(light.on, light.brightness?.coerceIn(minVisible.coerceIn(1, 255), 255))
 
     /**
      * Run an ON command against the screen. The screen is lit first if it is not already; a bare ON on
@@ -37,8 +37,10 @@ internal object ScreenCommandPolicy {
         if (ensureOn() == WakeOutcome.ACTUATION_FAILED) return false
         val explicit = command.brightness
         if (explicit != null && !setBrightness(explicit)) return false
-        val level = explicit ?: commandedLevel().coerceAtLeast(1)
-        noteLevel(level)
+        val commanded = explicit ?: commandedLevel()
+        val level = commanded.coerceAtLeast(1)
+        // A zero reading means an off raced in after ensureOn; it is not a level for the next wake.
+        noteLevel(commanded)
         publish(level)
         return true
     }

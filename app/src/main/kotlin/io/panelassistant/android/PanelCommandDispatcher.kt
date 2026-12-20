@@ -3,8 +3,6 @@ package io.panelassistant.android
 import android.util.Log
 import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.ChannelOption
-import io.panelassistant.android.config.SettingSpec
-import io.panelassistant.android.config.SettingType
 import io.panelassistant.android.config.SettingValue
 import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.config.Validation
@@ -18,11 +16,8 @@ import io.panelassistant.android.control.CpuController
 import io.panelassistant.android.control.DeviceCredentialRebootRefusalException
 import io.panelassistant.android.control.LedCommandPolicy
 import io.panelassistant.android.control.NavbarController
-import io.panelassistant.android.control.NavbarModeApplyOutcome
-import io.panelassistant.android.control.NavbarModeApplyStatus
 import io.panelassistant.android.control.NavigateController
 import io.panelassistant.android.control.openForNetworkAdbOn
-import io.panelassistant.android.control.PowerSafetyMutationPolicy
 import io.panelassistant.android.control.RelayController
 import io.panelassistant.android.control.ScreenController
 import io.panelassistant.android.control.SystemController
@@ -34,6 +29,7 @@ import io.panelassistant.android.metrics.FeatureCostOperation
 import io.panelassistant.android.metrics.FeatureCostOutcome
 import io.panelassistant.android.metrics.FeatureCosts
 import io.panelassistant.android.panelassistant.CommandValue
+import io.panelassistant.android.panelassistant.HaTimeSyncStatus
 import io.panelassistant.android.panelassistant.PanelAssistantCommand
 import io.panelassistant.android.panelassistant.PanelAssistantCommandProcessor
 import io.panelassistant.android.panelassistant.PanelAssistantCommandResult
@@ -49,7 +45,6 @@ import io.panelassistant.android.util.submit
 import java.util.WeakHashMap
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.math.roundToInt
 
 /**
  * The panel's one ordered command authority for a network runtime generation, keyed by channel id.
@@ -80,7 +75,8 @@ internal class PanelCommandDispatcher(
     private val buttonBacklightTransfer: io.panelassistant.android.hardware.TransferCurve =
         io.panelassistant.android.hardware.TransferCurve.Identity,
     // The profile-authoritative microphone capability, captured per runtime generation: a profile switch
-    // already forces a fresh one. Gates the voice_enabled live-setting handler, which refuses ON without it.
+    // already forces a fresh one. Gates the voice_enabled live-setting handler, which refuses ON without it,
+    // and the microphone_mute handler, which refuses both ways without it.
     private val hasMicrophone: Boolean = false,
     // The panel's media player, or null when the profile declares no speaker.
     private val media: io.panelassistant.android.media.PanelMediaPlayer? = null,
@@ -102,6 +98,8 @@ internal class PanelCommandDispatcher(
     private val goBack: () -> Boolean = { false },
     // Android's Recents through the same routes; false when none acted.
     private val goRecents: () -> Boolean = { false },
+    /** Show the panel's identify overlay with this name; false when it could not be shown. */
+    private val identify: (String) -> Boolean = { false },
     private val kioskRecover: (legacyMayBeActive: Boolean) -> Boolean,
     // A successfully executed remote setting is newer truth than any HTTP generation which timed out
     // ahead of it, even though their dispatcher conflation keys intentionally differ.
@@ -109,24 +107,30 @@ internal class PanelCommandDispatcher(
     private val onZigbeeExplicitRetry: () -> Unit = {},
     // The root helper's command line, for the button backlight.
     private val helperSend: (String) -> String? = HelperClient::send,
-    private val haAreaAssigned: () -> Boolean = { false },
     private val onAutoSleepConfigChanged: (Boolean) -> Unit = {},
+    // Re-reads an auto-sleep input (presence mode, touch delay) into the running controller, leaving any
+    // pending Auto-sleep switch write alone.
+    private val onAutoSleepInputsChanged: () -> Unit = {},
+    // Re-reads the room noise and adaptive-volume settings into the running monitor.
+    private val onRoomNoiseConfigChanged: () -> Unit = {},
+    // Whether this panel has a Home Assistant Area, the check Configure makes before auto-sleep starts
+    // following Home Assistant presence. Blocks on Home Assistant; called only for that transition.
+    private val haAreaAssigned: () -> Boolean = { false },
+    // The Bluetooth proxy follows its persisted switch; told after each committed change.
+    private val onBluetoothProxyChanged: (offerPermissions: Boolean) -> Unit = {},
     private val applyUsbAdbPersist: (Boolean) -> io.panelassistant.android.control.ControlApplyOutcome = {
         io.panelassistant.android.control.ControlApplyOutcome.UNAVAILABLE
     },
     // The named operations the HTTP routes register (protocol section 20.3), served by [manage].
     manageTable: ManageTable = ManageTable(),
     manageFamilies: Map<String, ManageFamily> = ManageFamilies.DEFAULT,
-    approvalPollMs: Long = 1_000,
     // Where a command's outcome lines go; a test passes its own to read them.
     private val commandLog: CommandLog = CommandLog.Android,
 ) : LiveSettingHandlers, ManageDoor {
     enum class Kind { LATEST, ACTION }
 
     private val lifecycle = RetirableMutationGate()
-    private val operations = ManageOperations(
-        manageTable, { LocalApprovalBroker.instance }, manageFamilies, approvalPollMs = approvalPollMs,
-    )
+    private val operations = ManageOperations(manageTable, manageFamilies)
 
     /**
      * The one entry every door calls for a named read or command (protocol section 20.2): see
@@ -138,9 +142,8 @@ internal class PanelCommandDispatcher(
         args: org.json.JSONObject,
         origin: CommandOrigin,
         blobs: ManageBlobs?,
-        onPending: () -> Unit,
         done: (ManageReply) -> Unit,
-    ) = operations.manage(commandId, op, args, origin, blobs, onPending, done)
+    ) = operations.manage(commandId, op, args, origin, blobs, done)
 
     /** Follow a subscription family (protocol section 20.4); see [ManageOperations.subscribe]. */
     override fun subscribe(family: String, origin: CommandOrigin, args: org.json.JSONObject, sink: ManageSink): ManageSubscription? =
@@ -216,7 +219,7 @@ internal class PanelCommandDispatcher(
 
     /**
      * Run one channel command from [origin]. Stateful commands conflate by channel; reload and reboot use the
-     * action queue. [done] receives exactly one result. Approvals a sensitive command needs bind to
+     * action queue. [done] receives exactly one result. The camera's on-panel approval binds to
      * [origin]'s approval key.
      */
     override fun submit(
@@ -366,14 +369,11 @@ internal class PanelCommandDispatcher(
             "navigate" -> handleNavigate(value.expect<CommandValue.Text>(channel).text)
             "volume" -> handleVolume(value.expect<CommandValue.Quantity>(channel).value.toInt())
             "reload" -> {
-                authorizeRemoteSensitive(
-                    SensitiveOperation.DASHBOARD_RELOAD,
-                    PRESS_BINDING,
-                    "Reload the dashboard renderer from Home Assistant",
-                )
                 system.endDream()
                 if (!system.reloadDashboard(config.dashboardPackage)) throw LiveSettingUnavailableException("reload")
             }
+            // Applied once the overlay is showing; the episode then ends on its own countdown or a touch.
+            "identify" -> if (!identify(config.friendlyName)) throw LiveSettingUnavailableException(channel)
             // Kiosk lock keeps the panel on its dashboard, so neither leaves it while the lock is on.
             "android_settings" -> if (config.kioskLock || !system.launchAndroidSettings()) throw LiveSettingUnavailableException(channel)
             "launcher" -> if (config.kioskLock || !system.launchLauncher(config.launcherPackage)) throw LiveSettingUnavailableException(channel)
@@ -391,11 +391,6 @@ internal class PanelCommandDispatcher(
             }
             "reboot" -> {
                 system.requireRebootAllowed()
-                authorizeRemoteSensitive(
-                    SensitiveOperation.DEVICE_REBOOT,
-                    PRESS_BINDING,
-                    "Reboot this panel from Home Assistant",
-                )
                 if (!system.reboot()) throw LiveSettingUnavailableException("reboot")
             }
             "buttons" -> if (hasButtonBacklight) handleButtons(value.expect(channel))
@@ -406,7 +401,7 @@ internal class PanelCommandDispatcher(
     }
 
     private fun handleScreen(light: CommandValue.Light) {
-        val command = io.panelassistant.android.control.ScreenCommandPolicy.parse(light)
+        val command = io.panelassistant.android.control.ScreenCommandPolicy.parse(light, brightness.minVisibleLevel)
         if (!command.on) {
             val outcome = screen.sleep()
             core.publishScreenOff()
@@ -422,9 +417,10 @@ internal class PanelCommandDispatcher(
         val delivered = io.panelassistant.android.control.ScreenCommandPolicy.executeOn(
             command,
             ensureOn = { screen.ensureOn(command.brightness) },
-            setBrightness = brightness::trySetBrightness,
+            setBrightness = { level -> screen.applyExplicitBrightness(level, brightness::trySetBrightness) },
             commandedLevel = brightness::getCommanded,
-            noteLevel = screen::noteLevel,
+            // An explicit level is the owner's and always kept; a bare ON's reading yields to an off that overtook it.
+            noteLevel = if (command.brightness != null) screen::noteLevel else screen::noteObservedLevel,
             publish = core::publishScreenBrightness,
         )
         check(delivered) { "screen actuation failed; requested brightness not published" }
@@ -469,7 +465,7 @@ internal class PanelCommandDispatcher(
         }
         requireHaPresenceAdmission(config.autoSleep, option.code)
         check(config.commitRaw(spec, option.code)) { "presence mode could not be persisted" }
-        onAutoSleepConfigChanged(config.autoSleep)
+        onAutoSleepInputsChanged()
         core.reconcile("auto_sleep")
         core.reconcile("presence")
     }
@@ -486,20 +482,7 @@ internal class PanelCommandDispatcher(
         }
     }
 
-    override fun handlePreventIdleDim(on: Boolean, approvalRequired: Boolean) {
-        if (approvalRequired && PowerSafetyMutationPolicy.requestsSafetyReduction(
-                keepAwake = config.keepAwake,
-                requestedKeepAwake = null,
-                preventIdleDim = config.preventIdleDim,
-                requestedPreventIdleDim = on,
-            )
-        ) {
-            authorizeRemoteSensitive(
-                SensitiveOperation.POWER_CONFIGURATION,
-                "prevent_idle_dim\u0000${if (on) "on" else "off"}",
-                "Disable the panel's native screen-timeout guard from Home Assistant",
-            )
-        }
+    override fun handlePreventIdleDim(on: Boolean) {
         check(config.commitRaw(config.specOf("prevent_idle_dim"), on.toString())) {
             "prevent_idle_dim intent could not be persisted"
         }
@@ -527,6 +510,13 @@ internal class PanelCommandDispatcher(
         externalIntentCommitted.set("touch_sound")
         requireControlApplied("touch_sound", touchSound.apply(on)) { "touch sound transition failed" }
         core.reconcile("touch_sound")
+    }
+
+    override fun handleBluetoothProxy(on: Boolean) {
+        check(config.commitBluetoothProxy(on)) { "bluetooth proxy intent could not be persisted" }
+        // Restores and queued settings use the same handler without a live command origin.
+        onBluetoothProxyChanged(on && currentOrigin.get()?.isPanelAssistant == true)
+        core.reconcile("bluetooth_proxy")
     }
 
     override fun handleWatchdog(on: Boolean) {
@@ -559,6 +549,19 @@ internal class PanelCommandDispatcher(
         }
     }
 
+    /** The owner's microphone mute, from Home Assistant or the Configure page. A panel without a microphone has
+     *  nothing to mute, so it refuses either way and stores nothing. */
+    override fun handleMicrophoneMute(on: Boolean) {
+        if (!hasMicrophone) {
+            Log.w(TAG, "ignoring microphone_mute command without a microphone")
+            throw LiveSettingUnavailableException("microphone_mute")
+        }
+        check(config.commitRaw(requireNotNull(SettingsRegistry.spec("microphone_mute")), on.toString())) {
+            "microphone mute could not be persisted"
+        }
+        core.reconcile("microphone_mute")
+    }
+
     override fun handleKiosk(on: Boolean) {
         // An ON stores itself only if no OFF was stored ahead of its command while it locked; else it rolls back.
         val offs = config.kioskOffsStoredAhead()
@@ -570,18 +573,14 @@ internal class PanelCommandDispatcher(
         }
     }
 
-    /** The camera master switch, commanded from Home Assistant. Enabling arms the camera and nothing more:
-     *  Android still withholds the camera until somebody grants the permission at the panel, and every
-     *  enable direction waits for a local approval first, so no remote message alone can put this panel's
-     *  camera into service. Disabling ends a live session immediately. */
+    /** The camera master switch as a command, from Home Assistant or a `/ui` frame. Enabling arms the camera and
+     *  nothing more: Android still withholds the camera until somebody grants the permission at the panel, and a
+     *  command waits for a local approval first. A settings write admitted under the owner's REST opt-in can set
+     *  `camera_enabled` without that approval; on a private network that is the opt-in's trust. Disabling ends a
+     *  live session immediately. */
     private fun handleCameraEnabled(on: Boolean) {
         requireCameraEnableAdmission(on, hasCamera() == true) {
-            authorizeRemoteSensitive(
-                SensitiveOperation.CAMERA_ENABLE,
-                "camera_enabled\u0000enable",
-                "Serve this panel's camera to Home Assistant",
-                always = true,
-            )
+            requireCameraApproval()
         }
         check(config.commitCameraEnabled(on)) { "camera switch could not be persisted" }
         // The same actuation the HTTP reconfigure path performs, so both routes converge on one owner.
@@ -678,11 +677,12 @@ internal class PanelCommandDispatcher(
     // been CONFIGURED — we never disable a stock vendor gateway by our default. Slow lifecycle off-thread.
     fun reconcileZigbeeBoot() {
         if (!core.capabilityShape.current().live.zigbee || !config.zigbeeRouterConfigured) return
-        val running = zigbee.running() ?: return // An unreadable gateway is never proof of OFF.
+        val state = zigbee.state() ?: return // An unreadable gateway is never proof of OFF.
         // Read the intent after the slow read, beside its writers, so a stale snapshot never queues.
         synchronized(zigbeeIntentLock) {
             val want = config.zigbeeRouterEnabled
-            if (want == running) return // already in the desired state
+            if (want && state.running) return
+            if (!want && !state.running && !state.guardRunning) return
             admitZigbee(ZigbeeWant(want))
         }
     }
@@ -774,9 +774,6 @@ internal class PanelCommandDispatcher(
         val live = currentOrigin.get() != null
         // Any Network ADB request is an owner ADB choice: the one migration never runs after one.
         Config.adbOwnerChoiceEpoch.incrementAndGet()
-        if (on && config.hardenedSecurityEnabled) {
-            throw HardenedModeRefusalException("network ADB cannot be enabled while Hardened mode is active")
-        }
         // Only a live press ends a lease: Home Assistant's own command here (it carries its origin), the settings
         // page's ON as the same live command (pressNetworkAdbOn). A replayed, restored or imported
         // ON reaches this handler with no origin and never asks the helper to reopen ADB; while a lease holds it
@@ -798,7 +795,7 @@ internal class PanelCommandDispatcher(
             if (on && live && !openForNetworkAdbOn(config)) {
                 requireControlApplied("network_adb", ControlApplyOutcome.FAILED) { "network adb lease release failed" }
             }
-            requireControlApplied("network_adb", adb.set(on)) { "network adb transition failed" }
+            requireControlApplied("network_adb", adb.set(on, recordOwnerOff = !on)) { "network adb transition failed" }
             // An ON that took effect retires a Keep ADB off still queued from before it, as Keep ADB off retires a
             // queued ON: a replay of the older choice must never undo this one.
             if (on) onExternalSettingApplied("adb_keep_off")
@@ -832,7 +829,7 @@ internal class PanelCommandDispatcher(
                 if (config.networkAdbEnabled || config.adbOpenedByHelper) {
                     if (managed.managed) config.setNetworkAdbEnabled(false) else runCatching { adb.set(false) }
                 }
-            } else if (previousValue == "true" && managed.managed && !config.hardenedSecurityEnabled) {
+            } else if (previousValue == "true" && managed.managed) {
                 config.setAdbKeepOff(true)
             }
             core.reconcile("network_adb")
@@ -846,26 +843,19 @@ internal class PanelCommandDispatcher(
         core.reconcile("diag_usb_debugging")
     }
 
-    /** A sensitive command's one-shot panel approval binds to the approval key of the origin that sent it;
-     * service-side replays of already-approved HTTP writes bypass this helper. A dispatch with no origin is
-     * a programming error, never a reason to borrow another principal. */
-    private fun authorizeRemoteSensitive(
-        operation: SensitiveOperation,
-        payload: String,
-        summary: String,
-        always: Boolean = false,
-    ) {
-        if (!always && !config.hardenedSecurityEnabled) return
-        val origin = checkNotNull(currentOrigin.get()) { "sensitive ${operation.name} dispatched without an origin" }
-        // Protocol section 20.2: a loopback peer (the stub in hardened mode) is exempt, as it is over HTTP.
-        if (!always && origin.isLoopback) return
-        // A relayed Home Assistant administrator is exempt for the same operations as on the manage path.
-        if (!always && io.panelassistant.android.http.relayedAdministratorExempt(origin, operation)) return
-        val (decision, approvalId) = LocalApprovalBroker.instance.request(operation, origin.approvalKey, payload, summary)
+    /** A one-shot panel approval binds to the origin that requested camera activation. */
+    private fun requireCameraApproval() {
+        val operation = SensitiveOperation.CAMERA_ENABLE
+        val origin = checkNotNull(currentOrigin.get()) { "camera enable dispatched without an origin" }
+        // A socket frame's approval is scoped to its own replay (CommandOrigin.approvalScope).
+        val payload = origin.approvalScope?.let { "camera_enabled\u0000enable\u0000$it" } ?: "camera_enabled\u0000enable"
+        val (decision, approvalId) = LocalApprovalBroker.instance.request(
+            operation, origin.approvalKey, payload, "Serve this panel's camera to Home Assistant",
+        )
         if (decision != ApprovalBroker.Decision.APPROVED) {
             throw SensitiveApprovalPendingException(
                 approvalId,
-                "approval required on the panel before ${operation.label.lowercase()}",
+                "approval required on the panel before enabling the panel camera",
             )
         }
     }
@@ -931,6 +921,16 @@ internal class PanelCommandDispatcher(
         core.reconcile("screen_off_timeout")
     }
 
+    override fun handleHaTimeSync(on: Boolean) {
+        config.synchronizedTransaction {
+            val changed = config.haTimeSyncEnabled != on
+            check(config.commitRaw(requireNotNull(SettingsRegistry.spec(SettingsRegistry.HA_TIME_SYNC_KEY)), on.toString())) {
+                "Home Assistant time preference could not be persisted"
+            }
+            if (changed) HaTimeSyncStatus.preferenceChanged(on)
+        }
+    }
+
     /** Nothing to actuate: the server owns HA registry write-back. */
     override fun handleHaAreaPublishOnly() = Unit
 
@@ -948,6 +948,46 @@ internal class PanelCommandDispatcher(
             "idle return could not be persisted"
         }
         core.reconcile("dashboard_idle_return")
+    }
+
+    // The dashboard's preference listener re-applies the system bars from the stored value.
+    override fun handleDashboardFullscreen(on: Boolean) {
+        check(config.commitRaw(requireNotNull(SettingsRegistry.spec("dashboard_fullscreen")), on.toString())) {
+            "dashboard fullscreen could not be persisted"
+        }
+        core.reconcile("dashboard_fullscreen")
+    }
+
+    override fun handleRoomNoiseSensor(on: Boolean) = commitRoomNoise("room_noise_sensor", "room_noise_sensor", on.toString())
+
+    override fun handleAdaptiveVolume(on: Boolean) = commitRoomNoise("adaptive_volume", "adaptive_volume", on.toString())
+
+    override fun handleAdaptiveVolumeQuiet(percent: Int) =
+        commitRoomNoise("adaptive_volume_quiet_percent", "adaptive_volume_quiet", percent.toString())
+
+    private fun commitRoomNoise(key: String, channel: String, value: String) {
+        check(config.commitRaw(requireNotNull(SettingsRegistry.spec(key)), value)) { "$key could not be persisted" }
+        onRoomNoiseConfigChanged()
+        core.reconcile(channel)
+        if (key == "room_noise_sensor") core.reconcile("room_noise_level")
+    }
+
+    override fun handleAutoSleepTouchDelay(seconds: Int) {
+        check(config.commitRaw(requireNotNull(SettingsRegistry.spec("auto_sleep_touch_delay_seconds")), seconds.toString())) {
+            "touch inactivity delay could not be persisted"
+        }
+        // The running deadline was armed from the old delay; the controller re-arms it from the new one.
+        onAutoSleepInputsChanged()
+        core.reconcile("auto_sleep_touch_delay")
+    }
+
+    override fun handleRoomLightsPresence(on: Boolean) {
+        check(config.commitRaw(requireNotNull(SettingsRegistry.spec(ROOM_LIGHTS_PRESENCE_KEY)), on.toString())) {
+            "room lights presence could not be persisted"
+        }
+        // The lights offer, its stream demand and the policy's light sources follow the switch.
+        onAutoSleepInputsChanged()
+        core.reconcile("room_lights_presence")
     }
 
     private fun handleNavigate(target: String) {
@@ -1038,7 +1078,6 @@ internal class PanelCommandDispatcher(
                     key = key,
                     value = liveSettingValue(requireNotNull(SettingsRegistry.spec(key)), value),
                     previousValue = previousValue,
-                    sensitiveApprovalRequired = false,
                     handlers = this,
                 )
             } catch (e: LiveSettingUnavailableException) {
@@ -1140,416 +1179,24 @@ internal class PanelCommandDispatcher(
 
     companion object {
         private const val TAG = "ha-paneld/commands"
-        /** The approval binding of a press, which carries no value of its own. */
-        private const val PRESS_BINDING = "press"
         private const val MAX_DYNAMIC_COMMAND_INDEX = 64
-        /** Channels whose commands conflate: the newest value for a channel is the one that runs. */
+        /** Channels whose commands conflate: the newest value for a channel is the one that runs. Every
+         *  registry live-setting channel is one, from its one definition, so a new one cannot be described
+         *  to Panel Assistant and still be refused here as unknown (as `presence` was). */
         private val STATE_CHANNELS = setOf(
             "cpu_governor", "network_adb", "screen", "led", "navigate", "volume", "home_dashboard",
-            "buttons", "navbar", "presence", "wake_on_wave", "auto_sleep", "touch_sound", "watchdog", "kiosk_lock",
+            "buttons", "navbar", "wake_on_wave", "auto_sleep", "touch_sound", "watchdog", "kiosk_lock",
             "silence_boot_chime", "prevent_idle_dim", "zigbee_router", "auto_brightness",
             "camera_enabled", "dashboard_theme", "dashboard_idle_return", "screen_off_timeout",
-        )
+            "bluetooth_proxy",
+        ) + externalLiveSettingOwners.keys
         /** Channels whose commands never conflate. */
-        private val ACTION_CHANNELS = setOf("reload", "reboot", "android_settings", "launcher", "dashboard", "back", "recents")
+        private val ACTION_CHANNELS = setOf("reload", "identify", "reboot", "android_settings", "launcher", "dashboard", "back", "recents")
 
         /** Keys accepted by [applySetting], declared once by [SettingsRegistry]. */
         internal val APPLY_SETTING_KEYS = SettingsRegistry.liveApplyKeys().toSet()
     }
 }
-
-/** Independent, production-used map from registry live keys to their concrete dispatcher effect owner.
- * Keeping dispatch exhaustive over this enum means a newly declared live setting cannot acquire HTTP
- * and remote-command classification merely because both classifications derive from the same registry flag. */
-internal enum class LiveSettingEffectOwner(val settingKey: String) {
-    WAKE_ON_WAVE("wake_on_wave"),
-    AUTO_SLEEP("auto_sleep"),
-    PRESENCE_MODE(PresenceMode.KEY),
-    PREVENT_IDLE_DIM("prevent_idle_dim"),
-    WATCHDOG("watchdog_enabled"),
-    KIOSK("kiosk_lock"),
-    BOOT_CHIME("silence_boot_chime"),
-    AUTO_BRIGHTNESS("auto_brightness"),
-    TOUCH_SOUND("touch_sound"),
-    VOICE("voice_enabled"),
-    NETWORK_ADB("network_adb"),
-    ADB_KEEP_OFF("adb_keep_off"),
-    USB_ADB_PERSIST("usb_adb_persist"),
-    ZIGBEE("zigbee_router"),
-    AUTO_BRIGHTNESS_MINIMUM("auto_brightness_minimum_percent"),
-    AUTO_BRIGHTNESS_MAXIMUM("auto_brightness_maximum_percent"),
-    AUTO_BRIGHTNESS_RESPONSE("auto_brightness_response_percent"),
-    AUTO_BRIGHTNESS_HA_ENTITY("auto_brightness_ha_entity"),
-    CPU_GOVERNOR("cpu_governor"),
-    NAVBAR("navbar_mode"),
-    HOME_DASHBOARD("home_dashboard"),
-    HA_AREA_PUBLISH_ONLY("ha_area"),
-    DASHBOARD_THEME("dashboard_theme"),
-    IDLE_RETURN("dashboard_idle_return_min"),
-    ;
-
-    companion object {
-        private val bySettingKey = entries.associateBy(LiveSettingEffectOwner::settingKey)
-        internal val settingKeys: Set<String> = bySettingKey.keys
-
-        fun requireFor(key: String): LiveSettingEffectOwner =
-            bySettingKey[key] ?: error("live setting declared without a dispatcher: $key")
-    }
-}
-
-/**
- * The complete remote command surface (Panel Assistant) for registry-backed live
- * settings, keyed by command channel.
- *
- * This is deliberately narrower than [LiveSettingEffectOwner]: HTTP can apply adaptive-brightness
- * tuning/source fields, while `ha_area` is followed by server-owned HA registry work and its dispatcher
- * owner is intentionally publish-only. The wildcard subscription must not turn those HTTP-only/no-op
- * owners into undocumented remote writers.
- */
-internal val externalLiveSettingOwners: Map<String, String> = linkedMapOf(
-    "cpu_governor" to "cpu_governor",
-    "network_adb" to "network_adb",
-    "home_dashboard" to "home_dashboard",
-    "navbar" to "navbar_mode",
-    "presence" to PresenceMode.KEY,
-    "wake_on_wave" to "wake_on_wave",
-    "auto_sleep" to "auto_sleep",
-    "touch_sound" to "touch_sound",
-    "watchdog" to "watchdog_enabled",
-    "kiosk_lock" to "kiosk_lock",
-    "silence_boot_chime" to "silence_boot_chime",
-    "prevent_idle_dim" to "prevent_idle_dim",
-    "zigbee_router" to "zigbee_router",
-    "auto_brightness" to "auto_brightness",
-    "dashboard_theme" to "dashboard_theme",
-    "dashboard_idle_return" to "dashboard_idle_return_min",
-)
-
-/**
- * The key a *failed* external command must still supersede, or null.
- *
- * A handler that persists intent before actuating leaves newer durable truth behind even when the
- * actuation then fails — and that failure throws straight past the supersession step that normally
- * retires the older queued HTTP value. Left alone, startup replay commits the stale HTTP value over the
- * newer external one, inverting last-write-wins on the durable setting.
- *
- * Both arguments are required to agree. [committedKey] alone would let a key committed by an earlier
- * dispatch retire a pending value the current command never touched, and [commandKey] alone would retire
- * one for a command that threw before committing anything — an unauthorized or refused command must
- * leave HTTP intent exactly where it was.
- */
-internal fun supersededKeyAfterFailedDispatch(commandKey: String?, committedKey: String?): String? =
-    commandKey?.takeIf { it == committedKey }
-
-/** Resolve a remote command channel to the same registry key used by HTTP live application. */
-internal fun externalLiveSettingKey(channel: String): String? = externalLiveSettingOwners[channel]
-
-private val settingChannels: Map<String, String> = externalLiveSettingOwners.entries.associate { (channel, key) -> key to channel }
-
-/**
- * The command-queue key a setting conflates under, whichever door it arrived through: its channel when Panel
- * Assistant can command it, else its own registry key, which no channel shares (protocol section 20.2,
- * "Conflation"). One key per setting makes queue order the order its values are stored in.
- */
-internal fun settingConflationKey(key: String): String = settingChannels[key] ?: key
-
-/**
- * The concrete live-setting owners. [PanelCommandDispatcher] implements these methods itself, so production has no
- * second key-to-method adapter that can be swapped independently of the behaviour tested by the router.
- */
-internal interface LiveSettingHandlers {
-    fun handleWakeOnWave(on: Boolean)
-    fun handleAutoSleep(on: Boolean)
-    fun handlePresenceMode(option: ChannelOption)
-    fun handlePreventIdleDim(on: Boolean, approvalRequired: Boolean = true)
-    fun handleWatchdog(on: Boolean)
-    fun handleKiosk(on: Boolean)
-    fun handleSilenceBootChime(on: Boolean)
-    fun handleAutoBright(on: Boolean)
-    fun handleTouchSound(on: Boolean)
-    fun handleVoiceEnabled(on: Boolean)
-    fun handleNetAdb(on: Boolean)
-    fun handleAdbKeepOff(on: Boolean, previousValue: String? = null)
-    fun handleUsbAdbPersist(on: Boolean)
-    fun handleZigbee(on: Boolean)
-    fun handleAutoBrightnessMaximum(percent: Int)
-    fun handleAutoBrightnessMinimum(percent: Int)
-    fun handleAutoBrightnessSensitivity(percent: Int)
-    fun handleAutoBrightnessHaEntity(entityId: String)
-    fun handleCpuGov(option: ChannelOption)
-    fun handleNavbar(option: ChannelOption)
-    fun handleHomeDashboard(payload: String, previousValue: String? = null)
-    fun handleHaAreaPublishOnly()
-    fun handleDashboardTheme(option: ChannelOption)
-    fun handleIdleReturn(minutes: Int)
-}
-
-/** [this] as the kind [T] the [target] takes; any other kind is refused as an invalid value. */
-internal inline fun <reified T : CommandValue> CommandValue.expect(target: String): T =
-    requireNotNull(this as? T) { "$target does not take ${this::class.simpleName}" }
-
-/**
- * The typed value of a registry-normalized [normalized] string, as the HTTP config route, the :8888 form and
- * the live-setting journal carry it: a switch, an integer, the option whose label it names, or text. Throws
- * when the string does not fit [spec].
- */
-internal fun liveSettingValue(spec: SettingSpec, normalized: String): CommandValue {
-    val options = spec.ha?.facts?.options
-    return when {
-        spec.type == SettingType.BOOL -> CommandValue.Switch(
-            requireNotNull(SettingValue.parseBool(normalized)) { "${spec.key} requires a normalized boolean" },
-        )
-        spec.type == SettingType.INT -> CommandValue.Quantity(normalized.toInt().toDouble())
-        spec.type == SettingType.ENUM && options != null -> CommandValue.Option(
-            // Most selects store the option's label; presence stores its code.
-            requireNotNull(options.firstOrNull { it.label.equals(normalized, ignoreCase = true) || it.code == normalized }) {
-                "${spec.key} has no option $normalized"
-            },
-        )
-        else -> CommandValue.Text(normalized)
-    }
-}
-
-/** Route one typed setting value to exactly one typed effect handler. */
-internal fun dispatchLiveSetting(
-    key: String,
-    value: CommandValue,
-    previousValue: String? = null,
-    sensitiveApprovalRequired: Boolean = true,
-    handlers: LiveSettingHandlers,
-) {
-    fun on() = value.expect<CommandValue.Switch>(key).on
-    fun integer(): Int {
-        val number = value.expect<CommandValue.Quantity>(key).value
-        val spec = requireNotNull(SettingsRegistry.spec(key))
-        require(spec.type == SettingType.INT && number.isFinite()) { "$key requires a finite integer setting" }
-        // Match Configure's whole-number rounding, then use the setting's ordinary validation.
-        val validated = SettingValue.validate(spec, number.roundToInt().toString())
-        require(validated is Validation.Ok) { (validated as Validation.Bad).reason }
-        return validated.normalized.toInt()
-    }
-    fun text() = value.expect<CommandValue.Text>(key).text
-    fun option() = value.expect<CommandValue.Option>(key).option
-    when (LiveSettingEffectOwner.requireFor(key)) {
-        LiveSettingEffectOwner.WAKE_ON_WAVE -> handlers.handleWakeOnWave(on())
-        LiveSettingEffectOwner.AUTO_SLEEP -> handlers.handleAutoSleep(on())
-        LiveSettingEffectOwner.PRESENCE_MODE -> handlers.handlePresenceMode(option())
-        LiveSettingEffectOwner.PREVENT_IDLE_DIM -> handlers.handlePreventIdleDim(on(), sensitiveApprovalRequired)
-        LiveSettingEffectOwner.WATCHDOG -> handlers.handleWatchdog(on())
-        LiveSettingEffectOwner.KIOSK -> handlers.handleKiosk(on())
-        LiveSettingEffectOwner.BOOT_CHIME -> handlers.handleSilenceBootChime(on())
-        LiveSettingEffectOwner.AUTO_BRIGHTNESS -> handlers.handleAutoBright(on())
-        LiveSettingEffectOwner.TOUCH_SOUND -> handlers.handleTouchSound(on())
-        LiveSettingEffectOwner.VOICE -> handlers.handleVoiceEnabled(on())
-        LiveSettingEffectOwner.NETWORK_ADB -> handlers.handleNetAdb(on())
-        LiveSettingEffectOwner.ADB_KEEP_OFF -> handlers.handleAdbKeepOff(on(), previousValue)
-        LiveSettingEffectOwner.USB_ADB_PERSIST -> handlers.handleUsbAdbPersist(on())
-        LiveSettingEffectOwner.ZIGBEE -> handlers.handleZigbee(on())
-        LiveSettingEffectOwner.AUTO_BRIGHTNESS_MINIMUM -> handlers.handleAutoBrightnessMinimum(integer())
-        LiveSettingEffectOwner.AUTO_BRIGHTNESS_MAXIMUM -> handlers.handleAutoBrightnessMaximum(integer())
-        LiveSettingEffectOwner.AUTO_BRIGHTNESS_RESPONSE -> handlers.handleAutoBrightnessSensitivity(integer())
-        LiveSettingEffectOwner.AUTO_BRIGHTNESS_HA_ENTITY -> handlers.handleAutoBrightnessHaEntity(text())
-        LiveSettingEffectOwner.CPU_GOVERNOR -> handlers.handleCpuGov(option())
-        LiveSettingEffectOwner.NAVBAR -> handlers.handleNavbar(option())
-        LiveSettingEffectOwner.HOME_DASHBOARD -> handlers.handleHomeDashboard(text(), previousValue)
-        LiveSettingEffectOwner.HA_AREA_PUBLISH_ONLY -> handlers.handleHaAreaPublishOnly()
-        LiveSettingEffectOwner.DASHBOARD_THEME -> handlers.handleDashboardTheme(option())
-        LiveSettingEffectOwner.IDLE_RETURN -> handlers.handleIdleReturn(integer())
-    }
-}
-
-/**
- * A live-setting handler failed because this panel has no path to the hardware at all.
- *
- * The classification is thrown rather than returned because the command dispatcher between the handler
- * and the live-setting journal reports one boolean per command. Throwing carries the distinction across
- * that boundary without giving every command a typed result it has no use for; on the plain
- * command path, where nothing is journalled, it is an ordinary failure.
- */
-internal class LiveSettingUnavailableException(val key: String) :
-    IllegalStateException("$key has no apply path on this hardware")
-
-/** Fail a handler while preserving whether the attempt found no path at all. */
-internal fun requireControlApplied(
-    key: String,
-    outcome: io.panelassistant.android.control.ControlApplyOutcome,
-    message: () -> String,
-) {
-    when (outcome) {
-        io.panelassistant.android.control.ControlApplyOutcome.APPLIED -> Unit
-        io.panelassistant.android.control.ControlApplyOutcome.UNAVAILABLE ->
-            throw LiveSettingUnavailableException(key)
-        io.panelassistant.android.control.ControlApplyOutcome.FAILED -> error(message())
-    }
-}
-
-internal fun liveSettingApplyResult(
-    result: CommandQueue.RunResult,
-    unavailable: () -> Boolean = { false },
-): LiveSettingApplyResult = when {
-    result.admission == CommandQueue.Admission.CLOSED ||
-        result.admission == CommandQueue.Admission.REJECTED ->
-        LiveSettingApplyResult.DEFERRED
-    result.execution == CommandQueue.Execution.PENDING ->
-        LiveSettingApplyResult.DEFERRED
-    result.execution == CommandQueue.Execution.SUCCEEDED ->
-        LiveSettingApplyResult.APPLIED
-    // A newer value for the same setting, from any origin, was admitted under the same conflation key and
-    // ran in this one's place: nothing of this value remains to apply or replay.
-    result.execution == CommandQueue.Execution.SUPERSEDED ->
-        LiveSettingApplyResult.APPLIED
-    // Only a handler that ran and failed can report unavailability. Superseded and never-admitted work
-    // observed no hardware at all, so it stays an ordinary retryable failure whatever the flag says.
-    result.execution == CommandQueue.Execution.FAILED && unavailable() ->
-        LiveSettingApplyResult.UNAVAILABLE
-    else -> LiveSettingApplyResult.FAILED
-}
-
-internal fun liveSettingApplication(
-    result: CommandQueue.RunResult,
-    unavailable: () -> Boolean = { false },
-): LiveSettingApplication {
-    val initial = liveSettingApplyResult(result, unavailable)
-    if (result.execution != CommandQueue.Execution.PENDING) {
-        return LiveSettingApplication.immediate(initial)
-    }
-    return LiveSettingApplication(initial) { observer ->
-        result.observeLateCompletion { terminal ->
-            observer(
-                liveSettingApplyResult(
-                    CommandQueue.RunResult(result.admission, terminal),
-                    unavailable,
-                ),
-            )
-        }
-    }
-}
-
-internal fun applyAutoSleepSetting(
-    desired: Boolean,
-    write: (Boolean) -> AutoSleepWriteResult,
-    onCommitted: (Boolean) -> Unit,
-) {
-    when (write(desired)) {
-        AutoSleepWriteResult.UNCHANGED -> Unit
-        AutoSleepWriteResult.COMMITTED -> onCommitted(desired)
-        AutoSleepWriteResult.FAILED -> error("auto_sleep setting commit failed")
-    }
-}
-
-/** Kiosk ON is durable only after privileged actuation accepts it; OFF remains fail-safe and retryable. */
-internal fun applyAcknowledgedKioskSetting(
-    on: Boolean,
-    actuate: (Boolean) -> Boolean,
-    persist: (Boolean) -> Boolean,
-    reconcile: () -> Unit,
-): Boolean {
-    if (on) {
-        if (!runCatching { actuate(true) }.getOrDefault(false)) return false
-        if (!runCatching { persist(true) }.getOrDefault(false)) {
-            // Actuation owns a durable recovery marker. Roll back local enforcement and retry
-            // uncertain platform cleanup without ever acknowledging an ON that config did not commit.
-            // SharedPreferences may update its in-memory map even when commit() reports disk failure,
-            // so explicitly restore OFF before cleanup as well as returning a failed acknowledgement.
-            runCatching { persist(false) }
-            runCatching { actuate(false) }
-            return false
-        }
-    } else {
-        // OFF is fail-safe: persistence failure must never prevent local/persistent cleanup.
-        val persisted = runCatching { persist(false) }.getOrDefault(false)
-        runCatching { actuate(false) }
-        // Report whatever is stored now: an OFF stored ahead of this command may have landed even if this write did not.
-        runCatching(reconcile)
-        return persisted
-    }
-    runCatching(reconcile)
-    return true
-}
-
-/**
- * voice_enabled ON is durable only once [commit] (the durable [io.panelassistant.android.Config.
- * commitVoiceEnabled], never the fire-and-forget async write) accepts it AND the live runtime generation
- * has a microphone; [reconcile] runs on every path — success, capability refusal, or commit failure —
- * so the voice_enabled channel is never left echoing a value nothing actually took effect for, whether
- * that is a stale reported ON from before a profile switch removed the capability, or an in-memory
- * SharedPreferences value that changed even though its commit() reported failure (the same hazard
- * [applyAcknowledgedKioskSetting] guards against). A `false` return means the caller must report the
- * request as failed/refused rather than applied — see handleVoiceEnabled.
- */
-internal fun applyAcknowledgedVoiceEnabled(
-    on: Boolean,
-    hasMicrophone: Boolean,
-    commit: (Boolean) -> Boolean,
-    reconcile: () -> Unit,
-): Boolean {
-    if (on && !hasMicrophone) {
-        runCatching(reconcile)
-        return false
-    }
-    if (!runCatching { commit(on) }.getOrDefault(false)) {
-        runCatching(reconcile)
-        return false
-    }
-    runCatching(reconcile)
-    return true
-}
-
-/** Camera OFF is always immediate. Camera ON is admitted only on a camera-capable profile and only
- * after the local approval broker accepts the exact request. The caller performs no state mutation
- * until this function returns, so a missing capability or pending/refused approval cannot pre-arm a
- * hidden camera setting. */
-internal fun requireCameraEnableAdmission(
-    on: Boolean,
-    hasCamera: Boolean,
-    authorize: () -> Unit,
-) {
-    if (!on) return
-    check(hasCamera) { "this panel has no camera capability" }
-    authorize()
-}
-
-internal fun applyAcknowledgedNavbarMode(
-    payload: String,
-    previousMode: String,
-    actuate: (String) -> CompletableFuture<NavbarModeApplyOutcome>,
-    rollback: (expectedMode: String, previousMode: String) -> CompletableFuture<NavbarModeApplyOutcome>,
-    persist: (String) -> Boolean,
-    reconcile: () -> Unit,
-    timeoutMs: Long = NAVBAR_ACK_TIMEOUT_MS,
-) {
-    fun await(
-        future: CompletableFuture<NavbarModeApplyOutcome>,
-        label: String,
-    ): NavbarModeApplyOutcome = try {
-        future.get(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
-    } catch (failure: Exception) {
-        throw IllegalStateException("navbar $label acknowledgement failed", failure)
-    }
-
-    val outcome = try {
-        await(actuate(payload), "actuation")
-    } catch (failure: IllegalStateException) {
-        // Conditional rollback supersedes this request only if it is still the controller's latest
-        // desired mode. A newer HTTP or Home Assistant request remains authoritative and returns SUPERSEDED here.
-        runCatching { await(rollback(payload, previousMode), "timeout rollback") }
-        throw failure
-    }
-    check(outcome.status == NavbarModeApplyStatus.APPLIED) {
-        "navbar transition ${outcome.status.name.lowercase()}"
-    }
-    val persisted = runCatching { persist(outcome.mode) }.getOrDefault(false)
-    if (!persisted) {
-        val restored = await(rollback(outcome.mode, previousMode), "persistence rollback")
-        check(restored.status == NavbarModeApplyStatus.APPLIED ||
-            restored.status == NavbarModeApplyStatus.SUPERSEDED
-        ) { "navbar persistence failed and rollback ${restored.status.name.lowercase()}" }
-        error("navbar persistence failed")
-    }
-    reconcile()
-}
-
-private const val NAVBAR_ACK_TIMEOUT_MS = 20_000L
 
 /** Serializes Zigbee actuation across replaceable runtime generations. Invalidation is non-blocking;
  * a newer lease waits behind any old uninterruptible call and therefore always owns the final state. */
@@ -1586,17 +1233,12 @@ private object ZigbeeActuationCoordinators {
 /** A sensitive remote command is waiting for [approvalId] to be approved on the panel's own screen. */
 internal class SensitiveApprovalPendingException(val approvalId: String, message: String) : IllegalStateException(message)
 
-/** A remote command Hardened mode refuses outright, with no approval that could allow it. */
-internal class HardenedModeRefusalException(message: String) : IllegalStateException(message)
-
 internal class ScreenSleepRefusalException : IllegalStateException("screen off was refused")
 
 /** How a command handler's outcome reads on the native transport. */
 internal fun panelAssistantCommandResult(failure: Exception?): PanelAssistantCommandResult = when (failure) {
     null -> PanelAssistantCommandResult.Applied
     is SensitiveApprovalPendingException -> PanelAssistantCommandResult.ApprovalPending(failure.approvalId)
-    is HardenedModeRefusalException ->
-        PanelAssistantCommandResult.Refused(PanelAssistantCommandProcessor.CODE_REFUSED_HARDENED)
     is DeviceCredentialRebootRefusalException ->
         PanelAssistantCommandResult.Refused(PanelAssistantCommandProcessor.CODE_NOT_COMMANDABLE)
     is ScreenSleepRefusalException ->

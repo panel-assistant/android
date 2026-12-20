@@ -22,11 +22,7 @@ internal class DirectAppCommands(
 
     fun getprop(vararg fixedArguments: String): String? = execute(
         listOf("/system/bin/getprop", *fixedArguments), readTimeoutMs,
-    ) { readBounded(it, 128)?.trim() }
-
-    fun tcpInventory(fixedPath: String): String? = execute(
-        listOf("/system/bin/cat", fixedPath), readTimeoutMs,
-    ) { readBounded(it, MAX_TCP_INVENTORY_BYTES) }
+    ) { readBoundedText(it, 128)?.trim() }
 
     private fun execute(
         argv: List<String>,
@@ -60,17 +56,18 @@ internal class DirectAppCommands(
             },
         )
     }
+}
 
-    private fun readBounded(input: InputStream, maxBytes: Int): String? {
-        val bytes = ByteArray(maxBytes + 1)
-        var size = 0
-        while (size < bytes.size) {
-            val count = input.read(bytes, size, bytes.size - size)
-            if (count < 0) break
-            size += count
-        }
-        return if (size > maxBytes) null else String(bytes, 0, size, Charsets.UTF_8)
+/** Reads at most [maxBytes]; more than that is null rather than a truncated value. */
+internal fun readBoundedText(input: InputStream, maxBytes: Int): String? {
+    val bytes = ByteArray(maxBytes + 1)
+    var size = 0
+    while (size < bytes.size) {
+        val count = input.read(bytes, size, bytes.size - size)
+        if (count < 0) break
+        size += count
     }
+    return if (size > maxBytes) null else String(bytes, 0, size, Charsets.UTF_8)
 }
 
 internal const val MAX_TCP_INVENTORY_BYTES = 64 * 1024

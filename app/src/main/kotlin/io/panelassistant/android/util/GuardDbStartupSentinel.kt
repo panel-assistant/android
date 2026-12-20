@@ -1,14 +1,18 @@
 package io.panelassistant.android.util
 
+import io.panelassistant.android.kernelBootIdentity
+import io.panelassistant.android.readKernelBootIdentity
 import android.content.Context
 import android.system.Os
 import android.system.OsConstants
 import android.os.Process
 import java.io.File
-import java.io.FileOutputStream
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicReference
 
@@ -30,7 +34,6 @@ internal data class GuardDbStartupSentinel(
     val settingsAuthoritySha256: String,
     val securityAuthorityEpoch: Long,
     val httpPort: Int,
-    val hardened: Boolean,
 ) {
     init {
         require(GuardDbMaintenanceProtocol.validSession(session))
@@ -44,7 +47,6 @@ internal data class GuardDbStartupSentinel(
         require(GuardDbMaintenanceProtocol.validSha256(settingsAuthoritySha256))
         require(securityAuthorityEpoch > 0L)
         require(httpPort in 1..65535)
-        require(hardened)
     }
 }
 
@@ -66,6 +68,7 @@ internal fun encodeGuardDbSentinel(sentinel: GuardDbStartupSentinel): ByteArray 
             "${sentinel.settingsAuthoritySha256}\n")
         append("SECURITY_EPOCH ${sentinel.securityAuthorityEpoch}\n")
         append("HTTP_PORT ${sentinel.httpPort}\n")
+        // The v1 format marks a sentinel bound to a sealed debug-off epoch.
         append("HARDENED 1\n")
     }
     return (payload + "CHECKSUM ${guardDbSentinelDigest(payload.toByteArray(Charsets.US_ASCII))}\n")
@@ -121,7 +124,6 @@ internal fun parseGuardDbSentinel(bytes: ByteArray?): GuardDbStartupSentinel? {
             settingsAuthoritySha256 = settings[2],
             securityAuthorityEpoch = securityEpoch,
             httpPort = port,
-            hardened = true,
         )
     }.getOrNull()
 }
@@ -135,13 +137,9 @@ private fun guardDbSentinelDigest(bytes: ByteArray): String = MessageDigest.getI
     .digest(bytes).joinToString("") { "%02x".format(it) }
 
 internal fun guardDbBootNonce(
-    readBootId: () -> String? = {
-        runCatching { File("/proc/sys/kernel/random/boot_id").readText().trim() }.getOrNull()
-    },
+    readBootId: () -> String? = ::readKernelBootIdentity,
 ): String? {
-    val bootId = readBootId()?.takeIf {
-        Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}").matches(it)
-    } ?: return null
+    val bootId = kernelBootIdentity(readBootId) ?: return null
     return guardDbSentinelDigest("hapaneld-guard-boot-v1\u0000$bootId".toByteArray(Charsets.US_ASCII))
 }
 
@@ -152,12 +150,22 @@ internal class GuardDbSentinelStore(
 ) {
     private val marker = File(directory, "guard-db-maintenance.v1")
     private val temporary = File(directory, ".guard-db-maintenance.v1.pending")
+    private val staging = File(directory, ".guard-db-maintenance.v1.staging")
 
     /**
-     * Whether the record or its pending write exists at all, read without reconciling either. The
-     * pending write is looked at first: a publish moves it onto the record, never the other way.
+     * Checks for the legacy `.pending` marker first, then the record, without reconciling either.
+     * [reconcilePending] can move that marker onto the record. [publish] moves the synced `.staging` file.
      */
     fun present(): Boolean = listOf(temporary, marker).any { !Files.notExists(it.toPath(), LinkOption.NOFOLLOW_LINKS) }
+
+    /**
+     * Removes what a cut publication left at the staging name, which admission never reads. Process birth
+     * only: a later call could remove another store instance's publication in progress.
+     */
+    @Synchronized
+    fun discardStaging() {
+        if (runCatching { Files.deleteIfExists(staging.toPath()) }.getOrDefault(false)) syncDirectory(directory)
+    }
 
     @Synchronized
     fun load(): GuardDbSentinelLoad {
@@ -211,20 +219,32 @@ internal class GuardDbSentinelStore(
         // never fsynced into its parent.
         if (!directory.isDirectory || Files.isSymbolicLink(directory.toPath())) return false
         if (!Files.notExists(temporary.toPath(), LinkOption.NOFOLLOW_LINKS)) return false
-        return runCatching {
-            FileOutputStream(temporary).use { output ->
-                output.write(encodeGuardDbSentinel(sentinel))
-                Os.chmod(temporary.absolutePath, 0x180) // 0600, before file fsync
-                output.fd.sync()
+        // A cut can leave any prefix of the bytes. They are written under a name admission never reads,
+        // and only a complete, synced file is moved onto the record. CREATE_NEW keeps one publication at
+        // a time across store instances; startup removes a cut publication's residue.
+        val created = runCatching {
+            FileChannel.open(staging.toPath(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+        }.getOrNull() ?: return false
+        val moved = runCatching {
+            created.use { channel ->
+                Os.chmod(staging.absolutePath, 0x180) // 0600, before file fsync
+                val bytes = ByteBuffer.wrap(encodeGuardDbSentinel(sentinel))
+                while (bytes.hasRemaining()) channel.write(bytes)
+                channel.force(true)
             }
             Files.move(
-                temporary.toPath(),
+                staging.toPath(),
                 marker.toPath(),
                 StandardCopyOption.ATOMIC_MOVE,
                 StandardCopyOption.REPLACE_EXISTING,
             )
-            syncDirectory(directory)
-        }.getOrDefault(false).also { temporary.delete() }
+        }.isSuccess
+        // This writer owns the staging name only until the move; after it a successor may hold it.
+        if (!moved) {
+            staging.delete()
+            return false
+        }
+        return runCatching { syncDirectory(directory) }.getOrDefault(false)
     }
 
     @Synchronized
@@ -288,9 +308,13 @@ internal object GuardDbProcessAdmission {
         GuardDbTerminalRetirementLoad.Absent,
     )
 
-    fun prime(context: Context): GuardDbSentinelLoad {
-        terminalRetirement.set(guardDbTerminalRetirementStore(context).load())
-        return guardDbSentinelStore(context).load().also(sentinel::set)
+    fun prime(context: Context): GuardDbSentinelLoad =
+        prime(guardDbSentinelStore(context), guardDbTerminalRetirementStore(context))
+
+    fun prime(store: GuardDbSentinelStore, retirement: GuardDbTerminalRetirementStore): GuardDbSentinelLoad {
+        terminalRetirement.set(retirement.load())
+        store.discardStaging()
+        return store.load().also(sentinel::set)
     }
     fun current(): GuardDbSentinelLoad = sentinel.get()
     fun maintenanceRequired(): Boolean = current() !is GuardDbSentinelLoad.Absent

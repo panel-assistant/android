@@ -163,7 +163,7 @@ object Migrations {
                     "unrecognised-shape values may be ignored",
             )
         }
-        m.keys.removeAll(SettingsRegistry::isRetired)
+        m.keys.removeAll { SettingsRegistry.isRetired(it) || it in SettingsRegistry.LEGACY_LOG_SINK_KEYS }
         return m to warnings
     }
 }

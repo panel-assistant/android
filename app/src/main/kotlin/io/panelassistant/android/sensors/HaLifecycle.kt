@@ -87,8 +87,6 @@ internal class HaLifecycle(
      */
     data class Snapshot(
         val state: HaLifecycleState,
-        /** Legacy diagnostic field; direct Core subscriptions are no longer requested. */
-        val refused: Boolean,
         val revision: Long,
         val backOnlineRemainingMs: Long,
         val offlineGraceRemainingMs: Long = 0L,
@@ -105,7 +103,7 @@ internal class HaLifecycle(
     )
 
     fun snapshot(nowMs: Long): Snapshot = synchronized(lock) {
-        Snapshot(stateLocked(nowMs), false, revision, remainingLocked(nowMs),
+        Snapshot(stateLocked(nowMs), revision, remainingLocked(nowMs),
             if (current == HaLifecycleState.CONNECTION_LOST) (OFFLINE_GRACE_MS - (nowMs - lostSinceMs).coerceAtLeast(0L)).coerceAtLeast(0L) else 0L,
             notice?.reason ?: HaLifecycleReason.UNKNOWN,
             notice?.elapsedMs?.let { elapsed ->

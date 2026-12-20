@@ -1,0 +1,26 @@
+{
+  "area": {
+    "id": "kitchen",
+    "name": "Kitchen"
+  },
+  "mode": "area",
+  "lights": [
+    {
+      "entity_id": "light.kitchen_ceiling",
+      "name": "Kitchen ceiling",
+      "area_name": "Kitchen",
+      "available": true
+    },
+    {
+      "entity_id": "light.kitchen_lamp",
+      "name": "Kitchen lamp",
+      "area_name": "Kitchen",
+      "available": false
+    }
+  ],
+  "missing": [
+    "light.kitchen_pendant"
+  ],
+  "failure": null,
+  "digest": "5f87bb68c6ca72f73d29dcd1163f0489"
+}

@@ -81,7 +81,8 @@ run_integrated_checks_step() {
   printf '%s\n' \
     '#!/usr/bin/env bash' \
     'case "$*" in' \
-    '  *check-runs*) sed -n "p" "$MOCK_CHECKS_FILE" ;;' \
+    '  *check-runs*) pages="$MOCK_CHECKS_FILE"; [[ "$*" == *--paginate* ]] && pages="$pages $MOCK_CHECKS_PAGE2"' \
+    '    for page in $pages; do if [[ "$*" == *--jq* ]]; then jq -c ".check_runs[]" "$page"; else sed -n "p" "$page"; fi; done ;;' \
     '  *actions/runs\?head_sha=*) sed -n "p" "$MOCK_RUNS_FILE" ;;' \
     '  *code-scanning/alerts*) printf "%s\n" 0 ;;' \
     '  *) printf "unexpected gh invocation: %s\n" "$*" >&2; exit 2 ;;' \
@@ -90,6 +91,7 @@ run_integrated_checks_step() {
   PATH="$mock_bin:$PATH" \
     MOCK_CHECKS_FILE="$checks_file" \
     MOCK_RUNS_FILE="$runs_file" \
+    MOCK_CHECKS_PAGE2="${4:-}" \
     SOURCE_COMMIT=1111111111111111111111111111111111111111 \
     GITHUB_REPOSITORY=maxlyth/ha-paneld \
     GITHUB_ENV="$TMP/github-env" \
@@ -278,6 +280,79 @@ else
   fail_test "integrated gate ignores runs that are not the main push"
 fi
 
+# A commit gathers check-runs from every nightly, so the gate reads every page of them: the push lint's
+# success on page two still counts, and a newer failure of another check on page two still refuses.
+jq -cn --argjson names "$required_check_names" '
+  {check_runs: ([$names[] as $name | select($name != "Android lint") |
+    {id: 100, name: $name, head_sha: "1111111111111111111111111111111111111111", app: {slug: "github-actions"}, status: "completed", conclusion: "success"}] +
+    [{id: 200, name: "Android lint", head_sha: "1111111111111111111111111111111111111111", app: {slug: "github-actions"}, status: "completed", conclusion: "timed_out"}])}' > "$TMP/paged-first.json"
+printf '%s\n' '{"check_runs":[{"id":50,"name":"Android lint","head_sha":"1111111111111111111111111111111111111111","app":{"slug":"github-actions"},"status":"completed","conclusion":"success"}]}' > "$TMP/paged-lint-success.json"
+printf '%s\n' '{"check_runs":[{"id":50,"name":"Android lint","head_sha":"1111111111111111111111111111111111111111","app":{"slug":"github-actions"},"status":"completed","conclusion":"success"},{"id":300,"name":"Android build","head_sha":"1111111111111111111111111111111111111111","app":{"slug":"github-actions"},"status":"completed","conclusion":"failure"}]}' > "$TMP/paged-build-failure.json"
+{ main_run 10 1 CI main completed success; main_run 14 5 Lint main completed success; } | main_runs > "$TMP/runs-paged.json"
+if run_integrated_checks_step "$TMP/paged-first.json" "$TMP/paged-lint.log" "$TMP/runs-paged.json" "$TMP/paged-lint-success.json" && \
+   ! run_integrated_checks_step "$TMP/paged-first.json" "$TMP/paged-build.log" "$TMP/runs-paged.json" "$TMP/paged-build-failure.json" && \
+   grep -Fq 'Latest required Android build check for 1111111111111111111111111111111111111111 completed as failure' "$TMP/paged-build.log"; then
+  pass "integrated gate reads every page of check-runs, for the push lint success and for a newer failure"
+else
+  sed -n '1,20p' "$TMP/paged-lint.log" "$TMP/paged-build.log" >&2
+  fail_test "integrated gate reads every page of check-runs, for the push lint success and for a newer failure"
+fi
+
+# The nightly lint re-lints a commit whose push lint already passed. A later Android lint check-run that
+# timed out, was cancelled or failed on the same source no longer refuses the release: Android lint is
+# judged by any exact-source success, while the main push Lint run must still have passed and finished.
+lint_rerun_checks() {  # file older_conclusion newer_status newer_conclusion
+  jq -cn --argjson names "$required_check_names" --arg older "$2" --arg status "$3" --arg conclusion "$4" '
+    {check_runs: ([$names[] as $name |
+      {id: 100, name: $name, head_sha: "1111111111111111111111111111111111111111", app: {slug: "github-actions"}, status: "completed",
+       conclusion: (if $name == "Android lint" then $older else "success" end)}] +
+      [{id: 200, name: "Android lint", head_sha: "1111111111111111111111111111111111111111", app: {slug: "github-actions"}, status: $status,
+        conclusion: (if $conclusion == "" then null else $conclusion end)}])}' > "$1"
+}
+{ main_run 10 1 CI main completed success; main_run 14 5 Lint main completed success; } | main_runs > "$TMP/runs-lint-green.json"
+for newer in timed_out cancelled failure; do
+  lint_rerun_checks "$TMP/lint-rerun-$newer.json" success completed "$newer"
+  if run_integrated_checks_step "$TMP/lint-rerun-$newer.json" "$TMP/lint-rerun-$newer.log" "$TMP/runs-lint-green.json"; then
+    pass "integrated gate accepts a passed push lint when a later nightly lint of the same source completed as $newer"
+  else
+    sed -n '1,20p' "$TMP/lint-rerun-$newer.log" >&2
+    fail_test "integrated gate accepts a passed push lint when a later nightly lint of the same source completed as $newer"
+  fi
+done
+
+lint_rerun_checks "$TMP/lint-rerun-queued.json" success queued ""
+if run_integrated_checks_step "$TMP/lint-rerun-queued.json" "$TMP/lint-rerun-queued.log" "$TMP/runs-lint-green.json"; then
+  pass "integrated gate does not wait for a later nightly lint once the push lint passed"
+else
+  sed -n '1,20p' "$TMP/lint-rerun-queued.log" >&2
+  fail_test "integrated gate does not wait for a later nightly lint once the push lint passed"
+fi
+
+lint_rerun_checks "$TMP/lint-no-success.json" failure completed timed_out
+if ! run_integrated_checks_step "$TMP/lint-no-success.json" "$TMP/lint-no-success.log" "$TMP/runs-lint-green.json" && \
+   grep -Fq 'Latest required Android lint check for 1111111111111111111111111111111111111111 completed as timed_out' "$TMP/lint-no-success.log"; then
+  pass "integrated gate refuses Android lint when no exact-source lint check succeeded"
+else
+  fail_test "integrated gate refuses Android lint when no exact-source lint check succeeded"
+fi
+
+lint_rerun_checks "$TMP/lint-rerun-timed-out.json" success completed timed_out
+{ main_run 10 1 CI main completed success; main_run 14 5 Lint main completed failure; } | main_runs > "$TMP/runs-lint-failed.json"
+if ! run_integrated_checks_step "$TMP/lint-rerun-timed-out.json" "$TMP/lint-push-failed.log" "$TMP/runs-lint-failed.json" && \
+   grep -Fq 'did not pass: Lint completed as failure' "$TMP/lint-push-failed.log"; then
+  pass "integrated gate refuses a failed main push Lint run even when an exact-source lint check succeeded"
+else
+  fail_test "integrated gate refuses a failed main push Lint run even when an exact-source lint check succeeded"
+fi
+
+{ main_run 10 1 CI main completed success; main_run 14 5 Lint main in_progress ""; } | main_runs > "$TMP/runs-lint-pending.json"
+if ! run_integrated_checks_step "$TMP/lint-rerun-timed-out.json" "$TMP/lint-push-pending.log" "$TMP/runs-lint-pending.json" && \
+   grep -Fq 'Lint workflow (in_progress)' "$TMP/lint-push-pending.log"; then
+  pass "integrated gate waits for a running main push Lint run even when an exact-source lint check succeeded"
+else
+  fail_test "integrated gate waits for a running main push Lint run even when an exact-source lint check succeeded"
+fi
+
 verify_job="$(awk '/^  verify:$/ { in_job=1 } /^  package:$/ { exit } in_job' "$WORKFLOW")"
 package_job="$(awk '/^  package:$/ { in_job=1 } /^  sign-and-publish:$/ { exit } in_job' "$WORKFLOW")"
 publish_job="$(awk '/^  sign-and-publish:$/ { in_job=1 } in_job' "$WORKFLOW")"
@@ -461,15 +536,15 @@ import sys
 
 path = Path(sys.argv[1])
 source = path.read_text(encoding="utf-8")
-policy = re.search(r'^LOCALES = (\{.+\})$', source, re.MULTILINE)
+# The set may sit on one line or be wrapped over several, with or without a trailing comma.
+pattern = re.compile(r'^LOCALES = \{(?P<values>[^{}]+?),?\s*\}$', re.MULTILINE)
+policy = pattern.search(source)
 assert policy is not None
-assert "test-Latn" not in ast.literal_eval(policy.group(1))
-source, replacements = re.subn(
-    r'^LOCALES = \{(?P<values>.+)\}$',
+assert "test-Latn" not in ast.literal_eval("{" + policy.group("values") + "}")
+source, replacements = pattern.subn(
     lambda match: f'LOCALES = {{{match.group("values")}, "test-Latn"}}',
     source,
     count=1,
-    flags=re.MULTILINE,
 )
 assert replacements == 1
 path.write_text(source, encoding="utf-8")
@@ -601,7 +676,7 @@ asset_step="$(extract_named_step 'Sign and validate release APK')"
 if grep -Fq '/usr/bin/install -d -m 0755 dist' <<<"$asset_step" && \
    grep -Fq 'apk_idsig="$signed_apk.idsig"' <<<"$asset_step" && \
    grep -Fq 'APK Signature Scheme v4 sidecar is not one regular nofollow file.' <<<"$asset_step" && \
-   grep -Fq 'APK Signature Scheme v4 sidecar is empty or exceeds 1 MiB.' <<<"$asset_step" && \
+   grep -Fq 'APK Signature Scheme v4 sidecar is empty or exceeds its size limit.' <<<"$asset_step" && \
    [ "$(grep -Fc -- '--v4-signature-file "$apk_idsig"' <<<"$asset_step")" -eq 2 ] && \
    grep -Fq '/usr/bin/chmod 0644 "$signed_apk" "$apk_idsig"' <<<"$asset_step" && \
    grep -Fq 'subject_idsig="$subject_apk.idsig"' <<<"$proof_step" && \
@@ -662,6 +737,30 @@ if [ "${shell_step_syntax_failed:-0}" -eq 0 ]; then
   pass "descriptor release workflow shell is syntactically valid"
 fi
 
+seal_case="$TMP/renderer-seal"
+mkdir -p "$seal_case/release-input"
+for input in android-gradle-runtime.cdx.json generate_install_descriptor.py panel-assistant-unsigned.apk \
+    profile-editor-runtime.cdx.json release-body.md gecko-{arm64-v8a,armeabi-v7a}.{apk,cdx.json}; do
+  printf '%s\n' "$input" > "$seal_case/release-input/$input"
+done
+seal_step=$(extract_named_step 'Seal exact release inputs')
+download_step=$(extract_named_step 'Verify exact release inputs')
+if (
+  set -euo pipefail
+  cd "$seal_case"
+  GITHUB_OUTPUT="$seal_case/output" bash -e <<<"$seal_step"
+  EXPECTED_MANIFEST_SHA256=$(cut -d= -f2 output)
+  export EXPECTED_MANIFEST_SHA256
+  bash -e <<<"$download_step"
+  printf 'different APK\n' > release-input/gecko-arm64-v8a.apk
+  ! bash -e <<<"$download_step"
+) > "$seal_case/result" 2>&1 && grep -Fq 'gecko-arm64-v8a.apk: FAILED' "$seal_case/result"; then
+  pass "release seals both GeckoView APKs and SBOMs and refuses changed bytes on download"
+else
+  cat "$seal_case/result" >&2
+  fail_test "release seals both GeckoView APKs and SBOMs and refuses changed bytes on download"
+fi
+
 descriptor_case="$TMP/descriptor-contract"
 mkdir -p "$descriptor_case/release-input" "$descriptor_case/dist" \
   "$descriptor_case/android/build-tools/36.0.0" "$descriptor_case/runner-temp" \
@@ -712,11 +811,16 @@ native-code: 'arm64-v8a' 'armeabi-v7a'
 OLD_ID_BADGING
       exit 0
     fi
-    cat <<'BADGING'
+    native="native-code: 'arm64-v8a' 'armeabi-v7a'"
+    case "$apk_path" in
+      *arm64-v8a.gecko.bin) native="native-code: 'arm64-v8a'" ;;
+      *armeabi-v7a.gecko.bin) native="native-code: 'armeabi-v7a'" ;;
+    esac
+    cat <<BADGING
 package: name='io.panelassistant.android' versionCode='701' versionName='1.2.3-rc1' platformBuildVersionName='17' platformBuildVersionCode='37' compileSdkVersion='37' compileSdkVersionCodename='17'
 sdkVersion:'26'
 launchable-activity: name='io.panelassistant.android.MainActivity'  label='' icon=''
-native-code: 'arm64-v8a' 'armeabi-v7a'
+$native
 BADGING
     ;;
   *"dump xmltree"*)
@@ -860,6 +964,13 @@ printf '{}\n' > "$descriptor_case/dist/ha-paneld-v1.2.3-rc1-android-gradle-runti
 printf '{}\n' > "$descriptor_case/dist/ha-paneld-v1.2.3-rc1-profile-editor-runtime.cdx.json"
 printf 'APK Signature Scheme v4 fixture\n' > "$descriptor_case/dist/$apk_name.idsig"
 (cd "$descriptor_case/dist" && sha256sum "$apk_name" > "$apk_name.sha256")
+export GITHUB_SHA=0123456789012345678901234567890123456789
+for abi in arm64-v8a armeabi-v7a; do
+  variant="ha-paneld-v1.2.3-rc1-$abi.gecko.bin"
+  printf '%s\n' "$abi" > "$descriptor_case/dist/$variant"
+  cp "$descriptor_case/dist/$apk_name.idsig" "$descriptor_case/dist/$variant.idsig"
+  printf '{}\n' > "$descriptor_case/dist/ha-paneld-v1.2.3-rc1-$abi-gecko.cdx.json"
+done
 keystore_b64=$(base64 -w 0 "$key_store")
 test_proof_step=$(sed \
   "s/502bf38874682ff337f187022b904adbc3ab0b387fd7ceb4043ce722997273f3/$test_public_key_sha256/g" \
@@ -1006,6 +1117,27 @@ else
   fail_test "final pre-upload step behaviorally verifies the exact asset set, checksums, APK signer, and signatures"
 fi
 
+if jq -e --arg commit "$GITHUB_SHA" '
+    .schema == "panel-assistant-renderers-v1" and .channel == "release" and
+    (.builds | length) == 1 and (.builds[0] | .commit == $commit and
+      .versionCode == 701 and .versionName == "1.2.3-rc1" and
+      (.variants | map(.abi)) == ["arm64-v8a","armeabi-v7a"] and
+      all(.variants[]; .renderer == "gecko" and .minSdk == 26 and .protocolMin == 3 and .protocolMax == 3))
+  ' "$descriptor_case/dist/ha-paneld-v1.2.3-rc1-renderers.json" >/dev/null; then
+  pass "the signed renderer companion binds both ARM targets to the release"
+else
+  fail_test "the signed renderer companion binds both ARM targets to the release"
+fi
+cp "$descriptor_case/dist/$variant" "$descriptor_case/original-gecko"
+printf 'changed bytes\n' > "$descriptor_case/dist/$variant"
+if (cd "$descriptor_case" && ANDROID_HOME="$descriptor_case/android" RELEASE_TAG=v1.2.3-rc1 \
+    RUNNER_TEMP="$descriptor_case/runner-temp" bash <<<"$test_final_step") >/dev/null 2>&1; then
+  fail_test "final verification refuses a changed GeckoView asset"
+else
+  pass "final verification refuses a changed GeckoView asset"
+fi
+cp "$descriptor_case/original-gecko" "$descriptor_case/dist/$variant"
+
 # The retired bridge assets cannot come back: a leftover bridge APK or bridge descriptor fails the exact
 # inventory before publication.
 retired_inventory_refused=1
@@ -1143,17 +1275,17 @@ collect_step="$(extract_named_step 'Collect unsigned release inputs')"
 ordering_step="$(extract_named_step 'Verify shipped updaters find no installable APK')"
 package_apk_job="$(awk '/^  package-apk:$/ { in_job=1 } /^  seal:$/ { exit } in_job' "$WORKFLOW")"
 
-if grep -Fqx './gradlew :app:assembleRelease -x lintVitalRelease --stacktrace' <<<"$build_step" && \
+if grep -Fqx './gradlew ${GRADLE_OFFLINE:+--offline} :app:assembleRelease -x lintVitalRelease --stacktrace' <<<"$build_step" && \
    ! grep -Fq 'appIdentity' "$WORKFLOW" && \
-   ! grep -Eq '^    strategy:|matrix' <<<"$package_apk_job" && \
+   grep -Fq 'target: [webview, arm64-v8a, armeabi-v7a]' <<<"$package_apk_job" && \
    [ "$(grep -Fxc '          path: release-build/' <<<"$package_job")" -eq 1 ] && \
    [ "$(grep -Fxc '          path: release-build' <<<"$package_job")" -eq 1 ] && \
    grep -Fq 'cp "${unsigned_apks[0]}" release-input/panel-assistant-unsigned.apk' <<<"$collect_step" && \
    grep -Fq 'if [ "$application_id" != io.panelassistant.android ]; then' <<<"$collect_step" && \
    grep -Fq 'Unsigned APK versionName is' <<<"$collect_step"; then
-  pass "the package job builds one APK and asserts its application id"
+  pass "the package job builds the default and two GeckoView APKs and checks default identity"
 else
-  fail_test "the package job builds one APK and asserts its application id"
+  fail_test "the package job builds the default and two GeckoView APKs and checks default identity"
 fi
 
 if grep -Fq 'release-input/panel-assistant-unsigned.apk' <<<"$asset_step" && \
@@ -1172,20 +1304,59 @@ else
   fail_test "publication is followed by the no-APK-asset check and no step names a .apk asset"
 fi
 
-# The release jobs restore the basic Gradle cache CI writes on main and never write one. Full lint runs
-# on every push to main, never on tags, so the verify gate finds a finished "Android lint" check for the
-# exact commit instead of waiting on a run the tag started.
+# The release jobs restore the Gradle home CI saves on main and never save one: setup-gradle caches
+# nothing, and the release-gradle-home action runs only in its default read mode. Full lint runs on every
+# push to main, never on tags, so the verify gate finds a finished "Android lint" check for the exact
+# commit instead of waiting on a run the tag started.
 LINT_WORKFLOW="${RELEASE_LINT_WORKFLOW_UNDER_TEST:-$ROOT/.github/workflows/lint.yml}"
 if [ "$(grep -Fc 'uses: gradle/actions/setup-gradle@' "$WORKFLOW")" -eq 2 ] && \
    [ "$(grep -Fxc '          cache-provider: basic' "$WORKFLOW")" -eq 2 ] && \
-   [ "$(grep -Fxc '          cache-read-only: true' "$WORKFLOW")" -eq 2 ] && \
-   ! grep -Fq 'cache-write-only' "$WORKFLOW" && \
+   [ "$(grep -Fxc '          cache-disabled: true' "$WORKFLOW")" -eq 2 ] && \
+   [ "$(grep -Fxc '        uses: ./.github/actions/release-gradle-home' "$WORKFLOW")" -eq 2 ] && \
+   ! grep -Eq 'cache-write-only|mode: (save|lookup)|actions/cache/save@' "$WORKFLOW" && \
    grep -Fqx '    name: Android lint' "$LINT_WORKFLOW" && \
    [ "$(grep -Fxc '    branches: [main]' "$LINT_WORKFLOW")" -eq 2 ] && \
    ! grep -Eq '^[[:space:]]+tags:' "$LINT_WORKFLOW"; then
   pass "release builds only read main's Gradle cache and publication waits on lint from main"
 else
   fail_test "release builds only read main's Gradle cache and publication waits on lint from main"
+fi
+
+# The nightly lint skips the Gradle lint for a commit whose push lint already passed, so it never re-lints
+# that commit cold on the hosted runner (366 to 654 s against the 600 s cap). Schedules stay hosted and
+# the lint job keeps its cap; a commit without a passed push lint, or a failed look-up, is still linted.
+lint_job="$(awk '/^  lint:$/ { in_job=1; next } /^  [A-Za-z0-9_-]+:$/ { in_job=0 } in_job' "$LINT_WORKFLOW")"
+pushed_job="$(awk '/^  already-linted:$/ { in_job=1; next } /^  [A-Za-z0-9_-]+:$/ { in_job=0 } in_job' "$LINT_WORKFLOW")"
+run_push_lint_lookup() {  # gh_output gh_status output_file
+  lookup_bin="$TMP/lookup-bin"
+  mkdir -p "$lookup_bin"
+  printf '%s\n' '#!/usr/bin/env bash' 'printf "%s\n" "$*" >> "$LOOKUP_CALLS"' 'printf "%s\n" "$LOOKUP_OUTPUT"' 'exit "$LOOKUP_STATUS"' > "$lookup_bin/gh"
+  chmod +x "$lookup_bin/gh"
+  : > "$3"
+  : > "$TMP/lookup-calls"
+  PATH="$lookup_bin:$PATH" LOOKUP_OUTPUT="$1" LOOKUP_STATUS="$2" LOOKUP_CALLS="$TMP/lookup-calls" GITHUB_OUTPUT="$3" \
+    GITHUB_REPOSITORY=panel-assistant/android GITHUB_SHA=1111111111111111111111111111111111111111 \
+    bash <(awk '$0 == "        run: |" { in_script=1; next } in_script && /^      - / { exit } in_script { print substr($0, 11) }' <<<"$pushed_job") > /dev/null 2>&1
+}
+run_push_lint_lookup 1 0 "$TMP/lookup-passed.out"; lookup_passed=$?
+passed_call="$(cat "$TMP/lookup-calls")"
+run_push_lint_lookup 0 0 "$TMP/lookup-none.out"; lookup_none=$?
+run_push_lint_lookup "" 1 "$TMP/lookup-error.out"; lookup_error=$?
+if [ "$lookup_passed" -eq 0 ] && [ "$(cat "$TMP/lookup-passed.out")" = "linted=true" ] && \
+   grep -Fq 'actions/workflows/lint.yml/runs?head_sha=1111111111111111111111111111111111111111&event=push&branch=main&status=success' <<<"$passed_call" && \
+   [ "$lookup_none" -eq 0 ] && [ "$(cat "$TMP/lookup-none.out")" = "linted=false" ] && \
+   [ "$lookup_error" -ne 0 ] && ! grep -Fq 'linted=true' "$TMP/lookup-error.out" && \
+   grep -Fqx "    if: github.event_name == 'schedule'" <<<"$pushed_job" && \
+   grep -Fqx "    runs-on: ubuntu-24.04" <<<"$pushed_job" && \
+   grep -Fqx "      actions: read" <<<"$pushed_job" && \
+   grep -Fqx "      linted: \${{ steps.push-lint.outputs.linted }}" <<<"$pushed_job" && \
+   grep -Fqx "    needs: already-linted" <<<"$lint_job" && \
+   grep -Fqx "    if: \${{ !cancelled() && needs.already-linted.outputs.linted != 'true' }}" <<<"$lint_job" && \
+   grep -Fqx "    timeout-minutes: 10" <<<"$lint_job" && \
+   grep -Fq "runs-on: \${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && " <<<"$lint_job"; then
+  pass "the nightly lint skips a commit whose push lint passed, lints any other, and keeps its 10-minute cap"
+else
+  fail_test "the nightly lint skips a commit whose push lint passed, lints any other, and keeps its 10-minute cap"
 fi
 
 # Each job starts from a clean checkout of the tag, or none at all. A step may read a repository path
@@ -1303,6 +1474,15 @@ gate_apk=panel-assistant-v1.2.3-rc1-manual-setup-required.apk.bin
 gate_others="ha-paneld-v1.2.3-rc1-android-gradle-runtime.cdx.json ha-paneld-v1.2.3-rc1-install.json ha-paneld-v1.2.3-rc1-install.json.sig ha-paneld-v1.2.3-rc1-protocol.json ha-paneld-v1.2.3-rc1-protocol.json.sig"
 gate_companions="$gate_apk.idsig $gate_apk.sha256 $gate_apk.sha256.sig"
 gate_release="$gate_others $gate_companions $gate_apk"
+if run_ordering_case "$gate_release" || ! grep -Fq 'Missing renderer asset' "$ordering_case/ordering.log"; then
+  fail_test "the release must include the renderer companion"
+else
+  pass "the release must include the renderer companion"
+fi
+gate_release+=" ha-paneld-v1.2.3-rc1-renderers.json ha-paneld-v1.2.3-rc1-renderers.json.sig"
+for abi in arm64-v8a armeabi-v7a; do
+  gate_release+=" ha-paneld-v1.2.3-rc1-$abi.gecko.bin ha-paneld-v1.2.3-rc1-$abi.gecko.bin.idsig ha-paneld-v1.2.3-rc1-$abi-gecko.cdx.json"
+done
 
 if run_ordering_case "$gate_release"; then
   pass "no-APK-asset guard accepts a release whose only APK is the one .apk.bin"

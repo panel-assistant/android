@@ -1,0 +1,22 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="ha_reason_restart">A Home Assistant újraindítása</string>
+    <string name="ha_reason_host_reboot">A gazdagép újraindítása</string>
+    <string name="ha_reason_core_update">A Home Assistant Core frissítése</string>
+    <string name="ha_reason_unknown">Az ok ismeretlen</string>
+    <string name="ha_not_measured">Még nincs mérési adat a helyreállás idejéről</string>
+    <string name="ha_taking_longer">A szokásosnál tovább tart</string>
+    <string name="ha_step_stopping">Leállítás</string>
+    <string name="ha_step_starting">Indítás</string>
+    <string name="ha_step_reloading">Újratöltés</string>
+    <string name="ha_step_offline">Offline</string>
+    <string name="ha_step_retrying">Újrapróbálkozás</string>
+    <string name="ha_unreachable_retrying">Nem érhető el a Home Assistant</string>
+    <string name="ha_until_back">a Home Assistant visszatéréséig</string>
+    <string name="ha_past_usual">Már eltelt a szokásos idő</string>
+    <string name="ha_reloading_detail">Az irányítópult újratöltődik</string>
+    <string name="ha_usually">%1$s · általában %2$s</string>
+    <string name="ha_restarted_in">Újraindult ennyi idő alatt: %1$s</string>
+    <string name="ha_exact_seconds">%1$d másodperc</string>
+    <string name="ha_exact_minutes_seconds">%1$d perc %2$d mp</string>
+</resources>

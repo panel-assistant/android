@@ -2,7 +2,6 @@ package io.panelassistant.android.control
 
 import io.panelassistant.android.util.PanelAssistantDevice
 import java.io.File
-import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -54,27 +53,27 @@ class NetworkMacsTest {
         assertFalse(hardwareBlock(root).has("network_macs"))
     }
 
-    @Test fun aPermissionDenialIsNotRepeatedOnLaterStatuses() {
+    @Test fun aPanelThatCannotListItsInterfacesSendsNone() {
+        assertEquals(emptyList<String>(), NetworkMacs(File("/nonexistent/sys/class/net")).read())
+    }
+
+    /** Each refused listing is an audit record in the panel's system log, so a refusal is not repeated every status. */
+    @Test fun aRefusedListingIsNotRetriedOnLaterStatuses() {
         var listings = 0
-        val macs = NetworkMacs(File("/sys/class/net")) { root ->
-            listings++
-            throw AccessDeniedException(root.path)
+        val refused = object : File("/sys/class/net") {
+            override fun listFiles(): Array<File>? { listings++; return null }
         }
+        val macs = NetworkMacs(refused)
         repeat(3) { assertFalse(hardwareBlock(macs).has("network_macs")) }
         assertEquals(1, listings)
     }
 
-    @Test fun aMissingInterfaceDirectoryCanRecoverAndReportLaterInterfaces() {
-        val root = File(sysfs(), "net")
+    /** A listing that works is read again on every status, so an interface that appears later is reported. */
+    @Test fun anInterfaceThatAppearsLaterIsReported() {
+        val root = sysfs()
         val macs = NetworkMacs(root)
         assertFalse(hardwareBlock(macs).has("network_macs"))
         File(root, "wlan0").apply { mkdirs() }.resolve("address").writeText("00:1a:2b:3c:4d:5e\n")
         assertEquals("00:1a:2b:3c:4d:5e", hardwareBlock(macs).getJSONArray("network_macs").getString(0))
-        File(root, "eth0").apply { mkdirs() }.resolve("address").writeText("00:1a:2b:3c:4d:5d\n")
-        assertEquals(2, hardwareBlock(macs).getJSONArray("network_macs").length())
-    }
-
-    @Test fun aPanelThatCannotListItsInterfacesSendsNone() {
-        assertEquals(emptyList<String>(), NetworkMacs(File("/nonexistent/sys/class/net")).read())
     }
 }

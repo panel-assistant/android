@@ -1,0 +1,108 @@
+schema: 2
+id: meta-portal-go
+version: 1.0.1
+display_name: Meta Portal Go
+soc_class: qcs605
+metadata:
+  author: ha-paneld maintainers
+  license: Apache-2.0
+  maturity: experimental
+  tested_firmware: []
+  limitations:
+    - Derived from stock Portal OS 1.47.4 firmware analysis; not yet verified on live hardware.
+    - Camera and microphone stay off until they are checked on this model.
+    - Network (TCP) ADB does not survive a restart. USB ADB can be restored across restarts and vendor sync resets with the optional Keep USB ADB on setting when WRITE_SECURE_SETTINGS is granted.
+    - Stock Android Settings and Developer options are exported directly and provide a visible USB debugging toggle; Meta's Settings › Debug switch (behind the Meta account PIN) still shows no on or off state.
+    - Once initial setup is complete, the panel runs offline without vendor cloud access. Avoid factory-resetting a provisioned unit because out-of-box setup requires online sign-in.
+    - Meta's volume slider targets stream 7 (0–7 steps) and aliases to media volume (STREAM_MUSIC, 0–15 steps) via portal_sd with 7-step quantization.
+    - Battery-powered, with separate charging and discharging standby sleep timeouts.
+requires:
+  # hardware.battery and provisioning.software.webview ABI/provider fields require the 1.1.0-rc1+ parser.
+  min_core_version: 1.1.0-rc1
+  drivers:
+    - screen.screen-timeout
+    - sensor.android
+    - update.webview
+match:
+  # Portal Go (`terry`) shares `ro.product.board=cipher` with Portal+ 2nd gen, so match `device=terry`.
+  priority: 500
+  fallback: false
+  any:
+    - priority: 950
+      all:
+        - field: device
+          op: equals
+          values:
+            - terry
+platform:
+  su_form: none
+  app_can_su: false
+  has_recents: true
+  has_native_navbar: false
+  launcher:
+    # Meta's launcher registers as Home but is a clock face, not an app drawer.
+    # The Launcher button skips it and opens the admin launcher.
+    vendor_home_packages:
+      - com.facebook.alohaapps.launcher
+hardware:
+  led:
+    mechanism: none
+    transfer: identity
+  screen_off: screen-timeout
+  battery: true
+  has_button_backlight: false
+sensors:
+  light_technology: Ambient light
+  cht8305: false
+  room_temp_offset_c: 0.0
+identity:
+  manufacturer: Meta
+  model: Portal Go
+  model_label_strategy: display-name
+input:
+  evdev_buttons: []
+cpu: {}
+display: {}
+provisioning:
+  software:
+    webview:
+      # 64-bit arm64-v8a + 32-bit armeabi-v7a userspace; config_webview_packages.xml locks to signature-pinned com.facebook.portal.webview only.
+      abis:
+        - arm64-v8a
+        - armeabi-v7a
+      providers:
+        - com.facebook.portal.webview
+  display: {}
+  # Keep-list: leave com.android.camera2, com.facebook.alohasdk.virtualcameramanager,
+  # com.facebook.alohaapps.settings, com.facebook.aloha.deviceidentity, and
+  # com.facebook.alohaservices.alohausers enabled so Panel Assistant camera/mic and Meta's
+  # account, Settings, and ADB toggle remain usable.
+  packages:
+  - package: com.facebook.portal.aiservice
+    desired_state: disabled
+    importance: recommended
+    tags:
+      - vendor
+      - ai
+      - camera
+      - cpu
+    note: >-
+      Meta WorldModel background camera/AI pipeline (CameraService on Camera ID 1) consuming roughly
+      two CPU cores continuously on Portal OS 1.47.4 (high off-dock battery drain on Portal Go).
+      Keep com.android.camera2, com.facebook.alohasdk.virtualcameramanager,
+      com.facebook.alohaapps.settings, com.facebook.aloha.deviceidentity, and
+      com.facebook.alohaservices.alohausers enabled so camera, mic, account, and ADB settings stay
+      intact.
+  - package: com.facebook.alohaservices.presence
+    desired_state: disabled
+    importance: optional
+    tags:
+      - vendor
+      - presence
+      - boot
+    note: >-
+      Optional boot launcher for Meta's WorldModel CameraService presence pipeline on Portal OS
+      1.47.4. Keep com.facebook.alohaapps.settings, com.facebook.aloha.deviceidentity, and
+      com.facebook.alohaservices.alohausers enabled so Meta account and ADB settings remain
+      accessible.
+  recipes: []

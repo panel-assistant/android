@@ -27,7 +27,7 @@ internal class AndroidCameraAudioSource(
         MediaCodecList(MediaCodecList.REGULAR_CODECS).findEncoderForFormat(format()) != null
     }.getOrDefault(false)
 
-    override fun start(output: (ByteArray, Long) -> Unit): AutoCloseable? {
+    override fun start(output: (ByteArray, Long) -> Unit, retired: () -> Unit): AutoCloseable? {
         if (!available() || !foreground(true)) return null
         var codec: MediaCodec? = null
         try {
@@ -53,7 +53,11 @@ internal class AndroidCameraAudioSource(
                 // A fatal first callback can precede lease() returning. That acquisition path closes
                 // the newly handed-back lease before dropping standing, rather than orphaning it.
                 if (release.second) foreground(false)
-                if (message != null) log(message, error)
+                if (message != null) {
+                    log(message, error)
+                    // Only a self-retirement has a message; the owner's close() already knows.
+                    retired()
+                }
             }
             // Camera video uses elapsed realtime; source PCM timestamps use nanoTime. Sample the
             // relation once per encode so both tracks share a capture-time origin, including sleep.

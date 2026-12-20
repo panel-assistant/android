@@ -1,8 +1,9 @@
 // JNI bridge for media/SendspinNative.kt: one sendspin-cpp player client per handle.
 //
-// Threads: nCreate, nClientId, nConnect, nLoop, nNextEvent, nServerId and nDestroy run on one
-// dedicated Kotlin thread (the library's main-loop thread). nRead, nPlayed and nNowUs run on the
-// audio writer thread. nWriteRecord runs while no instance is alive for its directory.
+// Threads: nCreate, nClientId, nConnect, nLoop, nNextEvent, nLastEventReceivedUs, nServerId and
+// nDestroy run on one dedicated Kotlin thread (the library's main-loop thread). nRead, nPlayed
+// and nNowUs run on the audio writer thread. nWriteRecord runs while no instance is alive for
+// its directory.
 //
 // Lifetime: nDestroy frees the instance, so nothing may use the handle during or after it. The shim
 // does not enforce that itself; the Kotlin side does. Every call from a thread other than the loop
@@ -177,7 +178,7 @@ struct Instance;
 struct PlayerListener : PlayerRoleListener {
     Instance* inst = nullptr;
     size_t on_audio_write(uint8_t* data, size_t length, uint32_t timeout_ms) override;
-    void on_stream_start() override;
+    void on_stream_start_received(int64_t received_us) override;
     void on_stream_end() override;
 };
 
@@ -187,6 +188,11 @@ struct ClientListener : SendspinClientListener {
 };
 
 struct Instance {
+    struct Event {
+        int code;
+        int64_t received_us;
+    };
+
     FileStore store;
     Net net;
     Ring ring;
@@ -195,14 +201,15 @@ struct Instance {
     SendspinClient client;
     PlayerRole* player = nullptr;
     std::mutex events_mutex;
-    std::deque<int> events;
+    std::deque<Event> events;
+    int64_t last_event_received_us = 0;  // loop thread only
 
     Instance(SendspinClientConfig cfg, size_t ring_bytes, size_t frame_bytes)
         : ring(ring_bytes, frame_bytes), client(std::move(cfg)) {}
 
-    void push_event(int e) {
+    void push_event(int code, int64_t received_us = 0) {
         std::lock_guard<std::mutex> lk(events_mutex);
-        events.push_back(e);
+        events.push_back({code, received_us});
     }
 };
 
@@ -210,11 +217,11 @@ size_t PlayerListener::on_audio_write(uint8_t* data, size_t length, uint32_t tim
     return inst->ring.write(data, length, timeout_ms);
 }
 
-void PlayerListener::on_stream_start() {
+void PlayerListener::on_stream_start_received(int64_t received_us) {
     const auto& p = inst->player->get_current_stream_params();
     const int sr = static_cast<int>(p.sample_rate.value_or(0));
     const int ch = static_cast<int>(p.channels.value_or(0));
-    inst->push_event(kEventStreamStart | ((ch & 0xF) << 4) | (sr << 8));
+    inst->push_event(kEventStreamStart | ((ch & 0xF) << 4) | (sr << 8), received_us);
 }
 
 void PlayerListener::on_stream_end() {
@@ -296,10 +303,18 @@ extern "C" JNIEXPORT jint JNICALL JNI_FN(nNextEvent)(JNIEnv*, jclass, jlong hand
     if (handle == 0) return 0;
     Instance* inst = from(handle);
     std::lock_guard<std::mutex> lk(inst->events_mutex);
-    if (inst->events.empty()) return 0;
-    const int e = inst->events.front();
+    if (inst->events.empty()) {
+        inst->last_event_received_us = 0;
+        return 0;
+    }
+    const auto event = inst->events.front();
     inst->events.pop_front();
-    return e;
+    inst->last_event_received_us = event.received_us;
+    return event.code;
+}
+
+extern "C" JNIEXPORT jlong JNICALL JNI_FN(nLastEventReceivedUs)(JNIEnv*, jclass, jlong handle) {
+    return handle == 0 ? 0 : from(handle)->last_event_received_us;
 }
 
 extern "C" JNIEXPORT jstring JNICALL JNI_FN(nServerId)(JNIEnv* env, jclass, jlong handle) {

@@ -110,7 +110,7 @@ internal class ServiceStorageHealth(
             tag = TAG,
             name = "storage-health",
             // The shared health authority already retains a controlled failure category. Do not copy
-            // SQLite messages or app-private paths into log shipping/support output.
+            // SQLite messages or app-private paths into forwarded logs or support output.
             onError = { error -> Log.w(TAG, "storage health check failed (${error.javaClass.simpleName})") },
         ) {
             repeat(STORAGE_HEALTH_CHECK_ATTEMPTS) { index ->
@@ -173,14 +173,13 @@ internal class ServiceStorageHealth(
             // Only files written before this process existed can be orphans, judged against its start
             // in the oldest clock epoch it has run in. With no captured start nothing is provably
             // orphaned, so nothing is swept.
-            val processStart = ProcessStartWallClock.orphanBoundary(
+            fun boundary() = ProcessStartWallClock.orphanBoundary(
                 System.currentTimeMillis(),
                 android.os.SystemClock.elapsedRealtime(),
-            ) ?: return emptyList()
-            val sweeper = DisposableFileSweeper(processStart)
-            val pairUnarmable = { guardDbAppStaging(context).unarmable(File(context.applicationInfo.sourceDir)) }
+            )
+            val sweeper = DisposableFileSweeper(boundary() ?: return emptyList(), liveProcessStart = ::boundary)
             val files = appOwnedDisposableFileRules(
-                context.cacheDir, context.filesDir, pairUnarmable,
+                context.cacheDir, context.filesDir, guardDbAppStaging(context),
                 installedApk = File(context.applicationInfo.sourceDir),
                 guardDbFileOwned = ::validGuardDbAppFile,
             ).map(sweeper::sweep)

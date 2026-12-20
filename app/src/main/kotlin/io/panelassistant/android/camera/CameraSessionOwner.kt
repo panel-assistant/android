@@ -118,6 +118,7 @@ class CameraSessionOwner(
     private var boundTarget: CameraResolution? = null
     private var boundFps = 15
 
+
     /** Repeating requests issued so far, by every attempt; written on the camera thread. Lets a test tell a re-issue from none. */
     @Volatile
     internal var requestsIssued = 0
@@ -125,7 +126,6 @@ class CameraSessionOwner(
 
     /** The demand and exposure bias one repeating request was built from; the bias is sampled once per build. */
     private data class AppliedRequest(val forStream: Boolean, val exposureEv: Float)
-
     /**
      * Paces delivery to the session's bound rate. A [FramePacer] rather than a bare "at least one interval
      * since the last delivery" comparison: the sensor ticks every 33.3 ms and a 15 fps interval is 66 ms,
@@ -360,15 +360,15 @@ class CameraSessionOwner(
 
     // ---- lifecycle used by the service --------------------------------------------------------------
 
+    /**
+     * The master switch moved. Off ends a live or opening session at once; on clears the switch's own
+     * refusal from the outcome, republishes the prompt and listens.
+     */
     /** The exposure setting was saved: a live session re-issues its request with the new bias; others build with it. */
     fun onExposureChanged() {
         synchronized(lock) { state.currentAttempt }?.let { refreshProcessing(it) }
     }
 
-    /**
-     * The master switch moved. Off ends a live or opening session at once; on clears the switch's own
-     * refusal from the outcome, republishes the prompt and listens.
-     */
     fun onEnabledChanged() {
         if (enabled()) {
             // The switch is re-read inside the lock that stores the outcome, so a disable landing

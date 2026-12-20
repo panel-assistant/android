@@ -58,11 +58,7 @@
     back_online: { key: "shell.runtime.ha_lifecycle.back_online", text: "Home Assistant is back online." }
   };
   var HA_TEXT_OFFLINE = { key: "shell.runtime.ha_lifecycle.offline", text: "Home Assistant has gone offline — controls may be temporarily unavailable.", step: "stopping" };
-  // The diagnostics row's idle wording, kept here so the row and the banner are rendered from the SAME
-  // /health observation. A server-rendered advisory used to sit beside them; it could not retract
-  // itself after recovery, so it was removed rather than kept in step.
-  var HA_ROW_REFUSED = "watching; Home Assistant does not permit WebSocket lifecycle events for this user";
-  function haBanner(state, refused, notice) {
+  function haBanner(state, notice) {
     var copy = ownValue(HA_TEXT, state);
     if (notice && state === "connection_lost") copy = HA_TEXT_OFFLINE;
     var outage = notice && (state === "shutting_down" || state === "starting" || state === "connection_lost");
@@ -103,9 +99,7 @@
       return;
     }
     if (state === "normal") {
-      row.textContent = refused
-        ? i18nText("dashboard.runtime.ha_events_refused", HA_ROW_REFUSED)
-        : i18nText("dashboard.runtime.ha_watching", "watching");
+      row.textContent = i18nText("dashboard.runtime.ha_watching", "watching");
       return;
     }
     row.textContent = "";
@@ -258,13 +252,12 @@
   function vc(t) {
     if (typeof t !== "string") return;
     var mh = t.match(/ha=(\S+)/);
-    var mr = t.match(/ha_refused=1/);
     var reason = t.match(/(?:^|\s)ha_reason=(\S+)/);
     function timingToken(name) {
       var match = t.match(new RegExp("(?:^|\\s)" + name + "=(\\d+)(?:\\s|$)"));
       return match ? Number(match[1]) : null;
     }
-    haBanner(mh ? mh[1] : "", !!mr, reason ? {
+    haBanner(mh ? mh[1] : "", reason ? {
       reason:reason[1], elapsed:timingToken("ha_elapsed_ms"), expected:timingToken("ha_expected_ms"), grace:timingToken("ha_grace_ms") || 0
     } : null);
     var mn = t.match(/ha_net=(\S+)/);

@@ -9,11 +9,15 @@ import io.panelassistant.android.util.GuardDbMaintenanceClient
 import io.panelassistant.android.util.GuardDbMaintenanceProtocol
 import io.panelassistant.android.util.GuardDbMaintenanceTransport
 import io.panelassistant.android.util.GuardDbProcessAdmission
+import io.panelassistant.android.util.GuardDbPublishCutMain
 import io.panelassistant.android.util.GuardDbSentinelLoad
+import io.panelassistant.android.util.GuardDbSentinelStore
 import io.panelassistant.android.util.GuardDbTerminalRetirement
 import io.panelassistant.android.util.GuardDbTerminalRetirementLoad
 import io.panelassistant.android.util.GuardDbTerminalRetirementState
 import io.panelassistant.android.util.GuardDbTerminalRetirementStore
+import io.panelassistant.android.util.GuardDbWriteCut
+import io.panelassistant.android.util.encodeGuardDbTerminalRetirement
 import io.panelassistant.android.util.InstallProgress
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -24,12 +28,12 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.plugins.mutableOriginConnectionPoint
-import io.ktor.server.plugins.origin
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import java.io.File
+import java.io.FileOutputStream
 import java.security.SecureRandom
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -148,7 +152,7 @@ class GuardDbTerminalRetirementRoutesTest {
             HttpStatusCode.PayloadTooLarge,
             postRetirement("{" + "x".repeat(4096) + "}", DIRECT_PEER).status,
         )
-        fixture.hardened = false
+        fixture.debugOff = false
         assertEquals(HttpStatusCode.PreconditionFailed, postRetirement(fixture.body, DIRECT_PEER).status)
         assertTrue(fixture.broker.pending().isEmpty())
         assertTrue(fixture.transport.longCommands.isEmpty())
@@ -488,6 +492,117 @@ class GuardDbTerminalRetirementRoutesTest {
             assertFalse(InstallProgress.running)
         }
 
+    @Test fun `an opt-out after approval refuses retirement before its intent is written`() = testApplication {
+        val fixture = fixture()
+        val restOff = java.util.concurrent.atomic.AtomicBoolean(false)
+        application {
+            intercept(ApplicationCallPipeline.Setup) { context.mutableOriginConnectionPoint.remoteAddress = DIRECT_PEER }
+            paneldRoot(
+                allowedHosts = { emptySet() }, setupNeedsUser = { false }, setupRedirectLocation = { "/setup" },
+                restApiAuthorization = {
+                    io.panelassistant.android.RestApiAuthorization(restOff.get(), null, 0, null, emptyList())
+                },
+                directPeer = { DIRECT_PEER },
+            ) {
+                route("/api/v1/guard-db") { guardDbTerminalRetirementRoute(fixture.dependencies(), fixture.staging) }
+            }
+        }
+        assertEquals(HttpStatusCode.Accepted, postRetirement(fixture.body, DIRECT_PEER).status)
+        assertTrue(fixture.broker.approve(fixture.broker.pending().single().id))
+        fixture.afterApproved = { restOff.set(true) }
+
+        val refused = postRetirement(fixture.body, DIRECT_PEER)
+        assertEquals(HttpStatusCode.Forbidden, refused.status)
+        assertEquals(RestApiGate.OFF_BODY, refused.bodyAsText())
+        assertEquals(GuardDbTerminalRetirementLoad.Absent, fixture.store.load())
+        assertTrue(fixture.transport.longCommands.isEmpty())
+    }
+
+    @Test fun `an interrupted retirement record write never strands the panel and a committed intent fences until settled`() {
+        // [fenced]: a durable INTENT exists after restart. [helperEmpty]: the helper already retired the
+        // evidence, so the retry settles without approval or a command; otherwise it asks and sends one.
+        data class Row(val name: String, val fenced: Boolean, val helperEmpty: Boolean, val interrupt: (File, Fixture) -> Unit)
+        val rows = listOf(
+            Row("first intent, killed before any bytes", fenced = false, helperEmpty = false) { directory, _ ->
+                GuardDbWriteCut.run(temporary.root, directory, GuardDbPublishCutMain::class.java, "retirement-intent", 0)
+            },
+            Row("first intent, killed after a short write", fenced = false, helperEmpty = false) { directory, _ ->
+                GuardDbWriteCut.run(temporary.root, directory, GuardDbPublishCutMain::class.java, "retirement-intent", 64)
+            },
+            Row("completion, killed after a short write", fenced = true, helperEmpty = true) { directory, fixture ->
+                assertTrue(fixture.store.writeIntent(fixture.intent))
+                GuardDbWriteCut.run(temporary.root, directory, GuardDbPublishCutMain::class.java, "retirement-complete", 64)
+            },
+            // The control: a first intent whose bytes were fsynced before the kill, so it was written whole.
+            Row("first intent, killed after its fsync before the move", fenced = true, helperEmpty = false) { directory, fixture ->
+                FileOutputStream(File(directory, ".guard-db-terminal-retirement.v1.pending")).use { output ->
+                    output.write(encodeGuardDbTerminalRetirement(fixture.intent))
+                    output.fd.sync()
+                }
+            },
+        )
+        rows.forEachIndexed { index, row ->
+            val directory = temporary.newFolder("cut-$index")
+            val fixture = fixture(directory = directory)
+            row.interrupt(directory, fixture)
+            try {
+                // The next process: admission primed from fresh stores over the same directory, as
+                // Application.attachBaseContext does. Only a committed intent fences ordinary mutations.
+                reopen(directory)
+                assertEquals(row.name, !row.fenced, GuardDbProcessAdmission.ordinaryMutationsAllowed())
+
+                testApplication {
+                    install(fixture)
+                    if (row.helperEmpty) {
+                        fixture.transport.statusReply = fixture.emptyStatus
+                    } else {
+                        assertEquals(row.name, HttpStatusCode.Accepted, postRetirement(fixture.body, DIRECT_PEER).status)
+                        assertTrue(row.name, fixture.broker.approve(fixture.broker.pending().single().id))
+                    }
+                    assertEquals(row.name, HttpStatusCode.OK, postRetirement(fixture.body, DIRECT_PEER).status)
+                }
+                assertEquals(
+                    row.name,
+                    GuardDbTerminalRetirementState.COMPLETE,
+                    (fixture.store.load() as GuardDbTerminalRetirementLoad.Valid).retirement.state,
+                )
+                assertEquals(row.name, if (row.helperEmpty) 0 else 1, fixture.transport.longCommands.size)
+                assertTrue(row.name, GuardDbProcessAdmission.ordinaryMutationsAllowed())
+            } finally {
+                GuardDbProcessAdmission.update(GuardDbSentinelLoad.Absent)
+                GuardDbProcessAdmission.updateTerminalRetirement(GuardDbTerminalRetirementLoad.Absent)
+            }
+        }
+    }
+
+    @Test fun `a torn pending write beside a corrupt committed record still fences and refuses`() = testApplication {
+        val directory = temporary.newFolder("corrupt-record")
+        File(directory, "guard-db-terminal-retirement.v1").writeText("corrupt\n")
+        File(directory, ".guard-db-terminal-retirement.v1.pending").writeText("malformed\n")
+        val fixture = fixture(directory = directory)
+        try {
+            reopen(directory)
+            assertFalse(GuardDbProcessAdmission.ordinaryMutationsAllowed())
+            install(fixture)
+
+            val refused = postRetirement(fixture.body, DIRECT_PEER)
+            assertEquals(HttpStatusCode.Locked, refused.status)
+            assertTrue(refused.bodyAsText().contains("retirement-record-corrupt"))
+            assertTrue(fixture.broker.pending().isEmpty())
+            assertTrue(fixture.transport.longCommands.isEmpty())
+        } finally {
+            GuardDbProcessAdmission.update(GuardDbSentinelLoad.Absent)
+            GuardDbProcessAdmission.updateTerminalRetirement(GuardDbTerminalRetirementLoad.Absent)
+        }
+    }
+
+    private fun reopen(directory: File) {
+        GuardDbProcessAdmission.prime(
+            GuardDbSentinelStore(directory, syncDirectory = { true }, validateMarker = { it.isFile }),
+            GuardDbTerminalRetirementStore(directory, syncDirectory = { true }, validateFile = { it.isFile }),
+        )
+    }
+
     private fun ApplicationTestBuilder.install(fixture: Fixture) {
         application {
             intercept(ApplicationCallPipeline.Setup) {
@@ -509,13 +624,16 @@ class GuardDbTerminalRetirementRoutesTest {
             setBody(body)
         }
 
-    private fun fixture(syncDirectory: (File) -> Boolean = { true }): Fixture {
+    private fun fixture(
+        syncDirectory: (File) -> Boolean = { true },
+        directory: File = temporary.newFolder("retirement-${System.nanoTime()}"),
+    ): Fixture {
         if (RemoteDebugSecurityTransitionGate.authorityEpoch() <= 0L) {
             RemoteDebugSecurityTransitionGate.mutate {}
         }
         return Fixture(
             store = GuardDbTerminalRetirementStore(
-                temporary.newFolder("retirement-${System.nanoTime()}"),
+                directory,
                 syncDirectory = syncDirectory,
                 validateFile = { it.isFile },
             ),
@@ -582,24 +700,16 @@ class GuardDbTerminalRetirementRoutesTest {
             "{\"session\":\"$session\",\"generation\":20,\"evidence_sha256\":\"$evidenceSha256\"}"
         val retireCommand = "GUARDRETIRE TERMINAL $session 20 $evidenceSha256"
         val broker = ApprovalBroker(monotonicMs = { 1_000L }, random = SecureRandom())
-        var hardened = true
+        var debugOff = true
         var afterApproved: () -> Unit = {}
 
         fun dependencies() = GuardDbTerminalRetirementRouteDependencies(
             client = GuardDbMaintenanceClient(transport),
             store = store,
-            hardened = { hardened },
-            securityEpoch = { securityEpoch },
-            authorize = { call, operation, payload, summary ->
-                val authorized = authorizeSensitiveRequest(
-                    call = call,
-                    hardened = true,
-                    peer = call.request.origin.remoteAddress,
-                    operation = operation,
-                    payload = payload,
-                    summary = summary,
-                    broker = broker,
-                )
+            establishSecurityEpoch = { securityEpoch.takeIf { debugOff } },
+            securityReady = { debugOff && it == securityEpoch },
+            authorize = { call, payload, summary ->
+                val authorized = call.approvedOnPanel(broker, payload, summary)
                 if (authorized) afterApproved()
                 authorized
             },

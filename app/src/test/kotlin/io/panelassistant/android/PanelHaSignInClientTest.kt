@@ -22,10 +22,10 @@ class PanelHaSignInClientTest {
     private val retries = mutableListOf<Long>()
     private var unreachable = 0
     private val client = PanelHaSignInClient(HA, 8889, object : PanelHaSignInClient.Host {
-        override fun isCurrent(view: WebView) = true
-        override fun retryLater(view: WebView, delayMs: Long) { retries += delayMs }
+        override fun isCurrent(view: DashboardSurface) = true
+        override fun retryLater(view: DashboardSurface, delayMs: Long) { retries += delayMs }
         override fun showUnreachable() { unreachable++ }
-        override fun onSignedIn(view: WebView) = error("no sign-in completes here")
+        override fun onSignedIn(view: DashboardSurface) = error("no sign-in completes here")
     })
     private val start = panelHaOAuthStartUrl(HA, 8889, startToken = "t")
     private val page = RecordingWebView(start)
@@ -90,10 +90,10 @@ class PanelHaSignInClientTest {
     @Test fun everyLoadOfTheStartPageCarriesAFreshToken() {
         var issued = 0
         val signIn = PanelHaSignInClient(HA, 8889, object : PanelHaSignInClient.Host {
-            override fun isCurrent(view: WebView) = true
-            override fun retryLater(view: WebView, delayMs: Long) = Unit
+            override fun isCurrent(view: DashboardSurface) = true
+            override fun retryLater(view: DashboardSurface, delayMs: Long) = Unit
             override fun showUnreachable() = Unit
-            override fun onSignedIn(view: WebView) = Unit
+            override fun onSignedIn(view: DashboardSurface) = Unit
         }, startToken = { "token-${++issued}" })
 
         assertTrue(signIn.startUrl().endsWith("&start_token=token-1"))
@@ -109,7 +109,7 @@ class PanelHaSignInClientTest {
     }
 
     /** A sign-in page whose callback reports [status] the way the panel's callback page marks it. */
-    private class CallbackPage(private val status: String) : WebView(ContextWrapper(null)) {
+    private class CallbackPage(private val status: String) : SystemDashboardSurface(ContextWrapper(null)) {
         override fun evaluateJavascript(script: String, resultCallback: ValueCallback<String>?) {
             resultCallback?.onReceiveValue("\"$status\"")
         }
@@ -141,11 +141,11 @@ class PanelHaSignInClientTest {
         var signedIn = 0
         val restarts = mutableListOf<Long>()
         val lan = PanelHaSignInClient(HA, 8889, object : PanelHaSignInClient.Host {
-            override fun isCurrent(view: WebView) = true
-            override fun retryLater(view: WebView, delayMs: Long) { restarts += delayMs }
+            override fun isCurrent(view: DashboardSurface) = true
+            override fun retryLater(view: DashboardSurface, delayMs: Long) { restarts += delayMs }
             override fun showUnreachable() { unreachable++ }
-            override fun onSignedIn(view: WebView) { signedIn++ }
-        }, panelHost = panelSignInHost(listenerOffLan = false, lanIpv4 = "192.168.1.20"))
+            override fun onSignedIn(view: DashboardSurface) { signedIn++ }
+        }, panelHost = panelSignInHost("192.168.1.20"))
 
         val lanStart = lan.startUrl()
         assertTrue(lanStart, lanStart.startsWith("http://192.168.1.20:8889/api/v1/ha/oauth/panel-start?"))
@@ -162,14 +162,88 @@ class PanelHaSignInClientTest {
     @Test fun aSuccessfulCallbackHandsOverWithoutRestarting() {
         var signedIn = 0
         val signingIn = PanelHaSignInClient(HA, 8889, object : PanelHaSignInClient.Host {
-            override fun isCurrent(view: WebView) = true
-            override fun retryLater(view: WebView, delayMs: Long) { retries += delayMs }
+            override fun isCurrent(view: DashboardSurface) = true
+            override fun retryLater(view: DashboardSurface, delayMs: Long) { retries += delayMs }
             override fun showUnreachable() { unreachable++ }
-            override fun onSignedIn(view: WebView) { signedIn++ }
+            override fun onSignedIn(view: DashboardSurface) { signedIn++ }
         })
         signingIn.onPageFinished(CallbackPage("success"), callback)
 
         assertEquals(1, signedIn)
         assertEquals(emptyList<Long>(), retries)
+    }
+
+    // --- A bundled engine's surface: its pages report their own outcome ---------------------------------
+
+    /** A surface that keeps what the sign-in installed, so a test can speak as the page. */
+    private class ReportingSurface(var page: String) : RecordingWebView(page) {
+        var listener: SurfaceMessageListener? = null
+        var origins = emptySet<String>()
+        override fun getUrl() = page
+        override fun addMessageListener(name: String, origins: Set<String>, listener: SurfaceMessageListener) {
+            this.listener = listener
+            this.origins = origins
+        }
+        override fun addDocumentStartScript(source: String, origins: Set<String>) = SurfaceScript { }
+        fun report(http: Int, status: String = "", mainFrame: Boolean = true) =
+            listener!!.onMessage(this, """{"http":$http,"status":"$status"}""", android.net.DashboardPageOrigin(page), mainFrame) { }
+    }
+
+    private fun bundled(url: String) = ReportingSurface(url).also(client::reportFrom)
+
+    @Test fun onABundledEngineARefusedStartPageIsRetriedWhicheverOrderItsEventsArrive() {
+        val surface = bundled(start)
+        val events = client.surfaceEvents()
+        repeat(2) { surface.report(403); events.pageFinished(surface) }
+        repeat(2) { events.pageFinished(surface); surface.report(403) }
+        assertEquals("each refusal retried quietly", List(4) { PanelHaSignInClient.LOAD_RETRY_MS }, retries)
+        surface.report(403)
+        assertEquals("a refusal that keeps coming gives the verdict, once", 1, unreachable)
+    }
+
+    @Test fun onABundledEngineFailuresCountInARowAndAWorkingPageRestoresTheBudget() {
+        val surface = bundled(start)
+        val events = client.surfaceEvents()
+        fun failed() { events.loadFailed(surface, "error"); events.pageFinished(surface) }
+        repeat(4) { failed() }
+        surface.report(200); events.pageFinished(surface)
+        repeat(4) { failed() }
+        assertEquals(8, retries.size)
+        assertEquals("the sign-in stayed", 0, unreachable)
+        failed()
+        assertEquals(1, unreachable)
+    }
+
+    @Test fun onABundledEngineOnlyTheCallbackPagesOwnTopFrameCompletesTheSignIn() {
+        var signedIn = 0
+        val signingIn = PanelHaSignInClient(HA, 8889, object : PanelHaSignInClient.Host {
+            override fun isCurrent(view: DashboardSurface) = true
+            override fun retryLater(view: DashboardSurface, delayMs: Long) { retries += delayMs }
+            override fun showUnreachable() { unreachable++ }
+            override fun onSignedIn(view: DashboardSurface) { signedIn++ }
+        }, panelHost = "192.168.1.20")
+        val surface = ReportingSurface(signingIn.startUrl()).also(signingIn::reportFrom)
+        assertEquals(
+            setOf("http://127.0.0.1:8889", "http://localhost:8889", "http://192.168.1.20:8889"), surface.origins,
+        )
+
+        surface.report(200, "success")
+        assertEquals("the start page cannot claim the sign-in", 0, signedIn)
+        surface.page = "http://192.168.1.20:8889/api/v1/ha/oauth/callback"
+        surface.report(200, "success", mainFrame = false)
+        assertEquals("nor can a frame inside the callback", 0, signedIn)
+        surface.report(200, "success")
+        assertEquals(1, signedIn)
+
+        surface.report(400, "failure")
+        assertEquals("a failed callback starts a fresh sign-in", listOf(PanelHaSignInClient.CALLBACK_RESTART_MS), retries)
+    }
+
+    @Test fun onABundledEngineTheSignInStaysOnHomeAssistantAndThePanelsCallback() {
+        val surface = bundled(start)
+        val events = client.surfaceEvents()
+        assertTrue(events.loadAllowed(surface, "$HA/auth/authorize?client_id=x", mainFrame = true))
+        assertTrue(events.loadAllowed(surface, callback, mainFrame = true))
+        assertEquals(false, events.loadAllowed(surface, "https://example.com/", mainFrame = true))
     }
 }

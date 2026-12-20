@@ -14,6 +14,13 @@ import java.util.Locale
 internal object MetaPortalSupport {
     const val PROFILE_FAMILY = "meta-portal"
     const val PROFILE_10_GEN2 = "meta-portal-10-gen2"
+    const val PROFILE_GO = "meta-portal-go"
+    const val PROFILE_10_GEN1 = "meta-portal-10-gen1"
+    const val PROFILE_PLUS_GEN1 = "meta-portal-plus-gen1"
+
+    /** Every bundled Meta Portal screen profile: the family fallback and the exact model profiles. */
+    val PORTAL_PROFILES: Set<String> =
+        setOf(PROFILE_FAMILY, PROFILE_10_GEN2, PROFILE_GO, PROFILE_10_GEN1, PROFILE_PLUS_GEN1)
 
     /** Device codenames (`ro.product.device`) of Meta Portal models with a screen. */
     val PORTAL_FAMILY_DEVICES: Set<String> = setOf("omni", "terry", "cipher", "aloha")
@@ -21,8 +28,7 @@ internal object MetaPortalSupport {
     /** Battery-powered dockable Portal Go codename, which adds discharging sleep timeout settings. */
     const val DEVICE_PORTAL_GO = "terry"
 
-    fun isMetaPortalProfile(profileId: String): Boolean =
-        profileId == PROFILE_FAMILY || profileId == PROFILE_10_GEN2
+    fun isMetaPortalProfile(profileId: String): Boolean = profileId in PORTAL_PROFILES
 
     fun isMetaPortalDevice(device: String?): Boolean =
         device?.trim()?.lowercase(Locale.ROOT) in PORTAL_FAMILY_DEVICES

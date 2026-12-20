@@ -15,7 +15,6 @@ import io.panelassistant.android.ManageSink
 import io.panelassistant.android.ManageTable
 import io.panelassistant.android.panelassistant.PanelAssistantCommand
 import io.panelassistant.android.panelassistant.PanelAssistantCommandResult
-import io.panelassistant.android.security.LocalApprovalBroker
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 
@@ -23,14 +22,13 @@ import org.json.JSONObject
 internal fun tableDoor(
     table: ManageTable,
     families: Map<String, io.panelassistant.android.ManageFamily> = io.panelassistant.android.ManageFamilies.DEFAULT,
-    approvalPollMs: Long = 1_000,
-    operations: ManageOperations = ManageOperations(table, { LocalApprovalBroker.instance }, families, approvalPollMs = approvalPollMs),
+    operations: ManageOperations = ManageOperations(table, families),
 ): ManageDoor {
     return object : ManageDoor {
         override fun manage(
             commandId: String, op: String, args: JSONObject, origin: CommandOrigin,
-            blobs: ManageBlobs?, onPending: () -> Unit, done: (ManageReply) -> Unit,
-        ) = operations.manage(commandId, op, args, origin, blobs, onPending, done)
+            blobs: ManageBlobs?, done: (ManageReply) -> Unit,
+        ) = operations.manage(commandId, op, args, origin, blobs, done)
         override fun submit(command: PanelAssistantCommand, origin: CommandOrigin, done: (PanelAssistantCommandResult) -> Unit) =
             done(PanelAssistantCommandResult.Failed("failed"))
         override fun subscribe(family: String, origin: CommandOrigin, args: JSONObject, sink: ManageSink) =

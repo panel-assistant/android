@@ -13,6 +13,7 @@
 #include <errno.h>
 #include <stdarg.h>
 #include <sys/file.h>
+#include <time.h>
 static const char *fixture_path(const char *name) {
     static char paths[4][512]; static unsigned next;
     char *path = paths[next++ % 4];
@@ -170,6 +171,62 @@ int __android_log_write(int priority, const char *tag, const char *text) {
     if (fd < 0 || length < 0 || (size_t)length >= sizeof line || write(fd, line, (size_t)length) != length) abort();
     close(fd); return 1;
 }
+/* init's side of properties: reads in process, as the helper reads the property area; writes from
+ * the setprop child the helper starts (main below), which the 2 s capture can kill. */
+static void fixture_put(const char *name, const char *value) {
+    FILE *f = fopen(fixture_path(name), "w"); if (!f) abort(); fputs(value, f); fclose(f);
+}
+int fixture_props_get(const char *name, char *out, size_t capacity) {
+    if (!strcmp(name, "init.svc.adbd")) {
+        FILE *sf = fopen(fixture_path("close-adb-when-staged"), "r");
+        if (sf) {
+            char stage[700] = "";
+            if (fgets(stage, sizeof stage, sf)) {
+                stage[strcspn(stage, "\r\n")] = 0;
+                if (stage[0] && access(stage, F_OK) == 0) {
+                    fclose(sf);
+                    if (capacity < 8) return -1;
+                    memcpy(out, "stopped", 8);
+                    return 0;
+                }
+            }
+            fclose(sf);
+        }
+    }
+    char text[1024] = ""; FILE *f = fopen(fixture_path(name), "r");
+    if (f) { if (!fgets(text, sizeof text, f)) text[0] = 0; fclose(f); }
+    text[strcspn(text, "\r\n")] = 0;
+    if (strlen(text) >= capacity) return -1;
+    memcpy(out, text, strlen(text) + 1);
+    return 0;
+}
+int fixture_props_set(const char *name, const char *value) {
+    FILE *log = fopen(fixture_path("props.writes"), "a");
+    if (!log || fprintf(log, "%s=%s\n", name, value) < 0 || fclose(log)) abort();
+    if (!strcmp(name, "ctl.stop")) {
+        fixture_put("init.svc.adbd", "stopped"); fixture_put("tcp", "");
+        DIR *members = opendir(getenv("HAPANELD_ADB_FIXTURE")); struct dirent *entry;
+        while (members && (entry = readdir(members))) {
+            long pid = 0; char extra, kind[16] = "";
+            if (sscanf(entry->d_name, "custody-%ld%c", &pid, &extra) != 1 || pid <= 1) continue;
+            FILE *f = fopen(fixture_path(entry->d_name), "r");
+            if (f) { if (!fgets(kind, sizeof kind, f)) kind[0] = 0; fclose(f); }
+            if (!strcmp(kind, "service")) (void)kill((pid_t)pid, SIGKILL);
+        }
+        if (members) closedir(members);
+    } else if (!strcmp(name, "ctl.restart")) {
+        int calls = open(fixture_path("restart.calls"), O_WRONLY | O_CREAT | O_APPEND, 0600);
+        if (calls < 0 || write(calls, "restart\n", 8) != 8) abort();
+        close(calls);
+        while (access(fixture_path("pause-restart"), F_OK) == 0) usleep(5000);
+        if (access(fixture_path("no_backup/network-adb-recovery.fence"), F_OK) ||
+            access(fixture_path("no_backup/.remote-debug-security-authority.v1.publish"), F_OK)) fixture_put("unfenced-reopen", "yes");
+        fixture_put("init.svc.adbd", "running");
+        fixture_put("tcp", access(fixture_path("loopback-only"), F_OK) == 0 ? "0: 0100007F:15B3 00000000:0000 0A\n" : "0: 00000000:15B3 00000000:0000 0A\n");
+    } else fixture_put(name, value);
+    return 0;
+}
+#define props_get fixture_props_get
 #define close fixture_close
 #define fstatfs fixture_fstatfs
 #define write fixture_write
@@ -267,6 +324,7 @@ static void prepare(void) {
     unlink(fixture_path("no_backup/network-adb-recovery.fence"));
     unlink(fixture_path("no_backup/.remote-debug-security-authority.v1.publish"));
     unlink(fixture_path("unfenced-reopen"));
+    unlink(fixture_path("getprop-child")); unlink(fixture_path("setprop-child")); unlink(fixture_path("props.writes"));
     put("init.svc.adbd","running");put("persist.adb.tcp.port","");put("service.adb.tcp.port","5555");
     put("tcp","0: 00000000:15B3 00000000:0000 0A\n");put("tcp6","");
     if (mkdir(ADB_RECOVERY_DIRECTORY,0700) && errno != EEXIST) abort();
@@ -305,6 +363,11 @@ static void arm(void) {
     CHECK(!request(command,response,sizeof response)&&!strcmp(response,"OK"),"lease arms before runtime close");
     CHECK(network_is("stopped"),"managed lease closes adbd");
     CHECK(!strcmp(get("persist.adb.tcp.port"),"5555"),"closure preserves positive reboot fallback");
+    CHECK(access(fixture_path("getprop-child"),F_OK)!=0,"the lease reads properties without a getprop child");
+    char writes[4096]=""; FILE *log=fopen(fixture_path("props.writes"),"r");
+    if(log){size_t n=fread(writes,1,sizeof writes-1,log);writes[n]=0;fclose(log);}
+    CHECK(strstr(writes,"persist.adb.tcp.port=5555\n")&&strstr(writes,"service.adb.tcp.port=-1\nctl.stop=adbd\n"),
+          "closure asks init for the boot fallback, the runtime port and the adbd stop, in that order");
 }
 /* Observe lease deadlines, with margins for property subprocesses and host scheduling. */
 static void wait_until(long long deadline) {
@@ -418,6 +481,32 @@ static void reopen_diagnostic_tests(void) {
     CHECK(reopen_log_count() == 0, "app-removal recovery crossing expiry retains its initiating nonlease cause");
     stop();
 }
+/* The steady state: the app beats every 30 s while network ADB is already closed. A beat then
+ * starts no property child and writes nothing; a beat after something reopened adbd closes it again. */
+static void steady_beat_tests(void) {
+    char command[100], response[160];
+    start(); arm();
+    unlink(fixture_path("getprop-child")); unlink(fixture_path("setprop-child")); unlink(fixture_path("props.writes"));
+    snprintf(command, sizeof command, "BEAT %s\n", fixture_nonce);
+    CHECK(!request(command,response,sizeof response) && !strcmp(response,"OK"), "a beat on a closed network renews the lease");
+    CHECK(access(fixture_path("getprop-child"),F_OK)!=0 && access(fixture_path("setprop-child"),F_OK)!=0,
+          "a beat on an already closed network starts no property child");
+    CHECK(access(fixture_path("props.writes"),F_OK)!=0, "a beat on an already closed network writes no property");
+    CHECK(network_is("stopped"), "a closed network stays closed across beats");
+    /* Something else changed one part of the closed state: the next beat closes it all again. */
+    const char *const cases[3][4] = {
+        { "init.svc.adbd", "running", "", "a beat closes adbd that something else restarted" },
+        { "service.adb.tcp.port", "5555", "", "a beat resets a runtime port something else set" },
+        { "tcp", "0: 00000000:15B3 00000000:0000 0A\n", "", "a beat closes a listener something else opened" },
+    };
+    for (int i = 0; i < 3; i++) {
+        put(cases[i][0], cases[i][1]); unlink(fixture_path("props.writes"));
+        CHECK(!request(command,response,sizeof response) && !strcmp(response,"OK"), "a beat after an outside change renews the lease");
+        CHECK(access(fixture_path("props.writes"),F_OK)==0 && network_is("stopped") &&
+              !strcmp(get("service.adb.tcp.port"),"-1") && !*get("tcp"), cases[i][3]);
+    }
+    stop();
+}
 static void heartbeat_tests(void) {
     const char *second = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
     char command[100], response[160];
@@ -448,6 +537,44 @@ static void heartbeat_tests(void) {
     CHECK(network_is("stopped"),"current heartbeat keeps ADB closed beyond the original lease");
     wait_until(beat_at + 850);
     CHECK(network_is("running"),"current heartbeat renewal eventually expires");
+    stop();
+}
+static void passive_renewal_tests(void) {
+    const char *other_nonce = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    const char *outside_listener = "0: 00000000:15B3 00000000:0000 0A\n";
+    char command[100], response[160];
+
+    start(); arm();
+    long long armed_at = now_ms();
+    snprintf(command, sizeof command, "RENEW %s\n", other_nonce);
+    CHECK(!request(command, response, sizeof response) && !strcmp(response, "ERR"),
+          "an unrelated nonce cannot renew the recovery lease");
+    wait_until(armed_at + 350);
+    unlink(fixture_path("props.writes"));
+    snprintf(command, sizeof command, "RENEW %s\n", fixture_nonce);
+    CHECK(!request(command, response, sizeof response) && !strcmp(response, "OK"),
+          "the exact lease nonce renews while the listener is closed");
+    CHECK(access(fixture_path("props.writes"), F_OK) != 0, "passive renewal writes no property");
+    long long renewed_at = now_ms();
+    wait_until(armed_at + 750);
+    CHECK(network_is("stopped"), "passive renewal keeps ADB closed beyond the original lease");
+    wait_until(renewed_at + 850);
+    CHECK(network_is("running"), "passive renewal still expires when the app goes away");
+    stop();
+
+    start(); arm();
+    put("tcp", outside_listener);
+    unlink(fixture_path("props.writes"));
+    CHECK(!request(command, response, sizeof response) && !strcmp(response, "ERR"),
+          "passive renewal refuses a listener opened by another actor");
+    CHECK(!strcmp(get("tcp"), outside_listener) && access(fixture_path("props.writes"), F_OK) != 0,
+          "passive renewal leaves the outside listener untouched");
+    snprintf(command, sizeof command, "RECOVER %s\n", other_nonce);
+    CHECK(!request(command, response, sizeof response) && !strcmp(response, "OK"),
+          "intentional recovery still opens ADB");
+    snprintf(command, sizeof command, "RENEW %s\n", fixture_nonce);
+    CHECK(!request(command, response, sizeof response) && !strcmp(response, "ERR") && network_is("running"),
+          "a superseded nonce cannot interfere with intentional recovery");
     stop();
 }
 static void absent_data_test(void) {
@@ -634,7 +761,7 @@ static void guardian_drain_exec_test(void) {
         if (adb_recovery_owner_init()) _exit(91);
         pid_t previous = guardian; long long until = now_ms() + 3000;
         int result;
-        do { result = adb_recovery_owner_drain(); if (result) adb_recovery_owner_poll(10); } while (result && now_ms() < until);
+        do { result = adb_recovery_owner_drain(1); if (result) adb_recovery_owner_poll(10); } while (result && now_ms() < until);
         if (result || previous <= 1 || kill(previous, 0) == 0) _exit(92);
         for (int i = 0; i < 4; i++) adb_recovery_owner_poll(10);
         if (guardian > 0) _exit(93);
@@ -762,6 +889,8 @@ static void malformed_request_tests(void) {
         {"SHELL 0 %zu\n",n,n,program,"ERR"}, {"SHELL 180001 %zu\n",n,n,program,"ERR"},
         {"SHELL 1000 0\n",0,n,program,"ERR"}, {"SHELL 1000 65537\n",0,n,program,"ERR"},
         {"SHELL 1000 %zu x\n",n,n,program,"ERR"}, {"SHELL 1000\n",0,n,program,"ERR"},
+        {"SHELL +1000 %zu\n",n,n,program,"ERR"}, {"SHELL 01000 %zu\n",n,n,program,"ERR"},
+        {"SHELL 1000 0%zu\n",n,n,program,"ERR"}, {"SHELL 1000  %zu\n",n,n,program,"ERR"},
         {"shell 1000 %zu\n",n,n,program,"ERR"}, {"SHELLX 1000 %zu\n",n,n,program,"ERR"},
         {"SHELL 1000 %zu\n",n,n-1,program,""}, {"SHELL 1000 %zu\n",n+2,n+2,with_nul,""},
         {"SHELL 1000 %zu\r\n",n,n,program,""}, {"SHELL\t1000\t%zu\x01\n",n,n,program,""},
@@ -781,7 +910,7 @@ static void malformed_request_tests(void) {
     char overlong[400];memset(overlong,'S',sizeof overlong-2);overlong[sizeof overlong-2]='\n';overlong[sizeof overlong-1]=0;
     send_framed(overlong,NULL,0,&bad_reply);
     /* Deterministic pseudo-random lines over the protocol's own alphabet. */
-    static const char alphabet[]="SHELLARMBEATRECOVERSTATUS 0123456789abcdef\t-+x";
+    static const char alphabet[]="SHELLARMBEATRECOVERSTATUSRENEW 0123456789abcdef\t-+x";
     unsigned seed=0x5eed1234u;
     for(int i=0;i<300;i++){
         char line[200];size_t length=(seed=seed*1103515245u+12345u)%170;
@@ -1131,6 +1260,7 @@ static void bootstrap_retires_stale_launch_test(void) {
         {1, "ready-custody-denied", 0, 0, "a setup launch whose own cgroup custody is denied never retires a READY older recovery build"},
         {1, "ready-corrupt-receipt", 0, 0, "a setup launch refuses to replace an older recovery build over a corrupt retiring receipt"},
         {1, "ready-foreign-receipt", 0, 0, "a setup launch refuses to replace an older recovery build over a foreign retiring receipt"},
+        {1, "ready-foreign-hardlink-receipt", 0, 0, "a setup launch refuses to replace an older recovery build over a foreign hardlinked retiring receipt"},
         {1, "ready-superseded", 0, 0, "a superseded setup launch never touches an armed older recovery build"},
         {1, "ready-superseded-mid", 0, 0, "a setup launch superseded before RECOVER never mutates an armed older recovery build"},
         {1, "refused-corrupt-receipt", 0, 0, "a setup launch refuses to retire a stale launch over a corrupt retiring receipt"},
@@ -1146,6 +1276,7 @@ static void bootstrap_retires_stale_launch_test(void) {
                                  !strcmp(cases[i].mode, "ready-custody-denied") ||
                                  !strcmp(cases[i].mode, "ready-corrupt-receipt") ||
                                  !strcmp(cases[i].mode, "ready-foreign-receipt") ||
+                                 !strcmp(cases[i].mode, "ready-foreign-hardlink-receipt") ||
                                  !strcmp(cases[i].mode, "ready-superseded") ||
                                  !strcmp(cases[i].mode, "ready-superseded-mid") ? "ready" :
                                  !strcmp(cases[i].mode, "refused-corrupt-receipt") ? "refused" : cases[i].mode;
@@ -1168,6 +1299,7 @@ static void bootstrap_retires_stale_launch_test(void) {
                              !strcmp(cases[i].mode, "ready-custody-denied") ||
                              !strcmp(cases[i].mode, "ready-corrupt-receipt") ||
                              !strcmp(cases[i].mode, "ready-foreign-receipt") ||
+                             !strcmp(cases[i].mode, "ready-foreign-hardlink-receipt") ||
                              !strcmp(cases[i].mode, "ready-superseded") ||
                              !strcmp(cases[i].mode, "ready-superseded-mid");
         if (!strcmp(cases[i].mode, "ready-armed") || preserve_armed) {
@@ -1188,6 +1320,16 @@ static void bootstrap_retires_stale_launch_test(void) {
         if (!strcmp(cases[i].mode, "ready-foreign-receipt")) {
             int rfd = open(fixture_path("helper/.replacement-retiring"), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0600);
             if (rfd < 0 || write(rfd, "RETIRING 1 999999 999999\n", 25) != 25 || close(rfd)) abort();
+        }
+        if (!strcmp(cases[i].mode, "ready-foreign-hardlink-receipt")) {
+            char exe_path[64], body[128];
+            struct stat inc_exe;
+            snprintf(exe_path, sizeof exe_path, "/proc/%ld/exe", (long)incumbent);
+            if (stat(exe_path, &inc_exe)) abort();
+            int len = snprintf(body, sizeof body, "RETIRING 1 %ju %ju\n", (uintmax_t)inc_exe.st_dev, (uintmax_t)inc_exe.st_ino);
+            int rfd = open(fixture_path("helper/.replacement-retiring"), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0600);
+            if (rfd < 0 || write(rfd, body, (size_t)len) != len || close(rfd)) abort();
+            if (link(fixture_path("helper/.replacement-retiring"), fixture_path("helper/foreign-hardlink"))) abort();
         }
         if (!strcmp(cases[i].mode, "ready-superseded")) put("superseded", "yes");
         if (!strcmp(cases[i].mode, "ready-superseded-mid")) put("superseded-mid", "yes");
@@ -1249,12 +1391,261 @@ static void bootstrap_retires_stale_launch_test(void) {
         unlink(fixture_path("superseded-mid"));
         unlink(fixture_path("loopback-only"));
         unlink(fixture_path("helper/.replacement-retiring"));
+        unlink(fixture_path("helper/foreign-hardlink"));
         kill_lifecycle(&incumbent); clear_custody_receipts();
         for (int wait = 0; wait < 200 && custody_lock_held(); wait++) usleep(10000);
     }
     unlink(fixture_path("cgroup/cgroup.procs")); rmdir(fixture_path("cgroup"));
     unlink(installed); prepare();
     fixture_custody = 0; fixture_magic = 0x63677270;
+}
+#include "guard_maintenance_internal.h"
+/* Stand-in for a canonical /data/local/hapaneld-helper exercising adb_recovery_bootstrap()'s
+ * Guard-protocol in-place upgrade choreography. */
+static int canonical_helper_standin(const char *main_name, const char *mode) {
+    int listener = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    struct sockaddr_un address = { .sun_family = AF_UNIX };
+    size_t length = strlen(main_name);
+    if (listener < 0 || length + 1 > sizeof address.sun_path) return 94;
+    memcpy(address.sun_path + 1, main_name, length);
+    if (bind(listener, (struct sockaddr *)&address, offsetof(struct sockaddr_un, sun_path) + 1 + length) ||
+        listen(listener, 8)) return 95;
+    uint64_t self_bytes = 0, self_dev = 0, self_ino = 0;
+    char self_sha[65] = "";
+    int parent = open_app_helper_parent();
+    if (parent < 0 || app_helper_identity_at(parent, GUARD_APP_HELPER_LIVE,
+            &self_bytes, self_sha, &self_dev, &self_ino) != 0) return 93;
+    close(parent);
+    int upgraded = 0;
+    char new_build[65] = "";
+    char ticket_nonce[65] = "";
+    const char *permit = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+    int preserving = !strcmp(mode, "preserving-closed") || !strcmp(mode, "preserving-busy");
+    for (;;) {
+        int fd = accept4(listener, NULL, NULL, SOCK_CLOEXEC);
+        if (fd < 0) { if (errno == EINTR) continue; return 96; }
+        char line[320];
+        for (;;) {
+            read_deadline = now_ms() + 2000;
+            if (read_line(fd, line, sizeof line)) break;
+            if (!strcmp(line, "VERSION")) {
+                const char *v = (upgraded || preserving)
+                    ? "HELPER version=1.22.0 proto=1.22\n"
+                    : "HELPER version=1.3.0 proto=1.3\n";
+                (void)write_all(fd, v, strlen(v));
+            } else if (!strcmp(line, "BUILDID")) {
+                char out[96];
+                int n = snprintf(out, sizeof out, "BUILDID %s\n", upgraded ? new_build : helper_build_id());
+                if (n > 0) (void)write_all(fd, out, (size_t)n);
+            } else if (!strcmp(line, "STATUS")) {
+                if (upgraded) {
+                    char out[128];
+                    int n = snprintf(out, sizeof out, "READY 1 %s 0 0 0\n", new_build);
+                    if (n > 0) (void)write_all(fd, out, (size_t)n);
+                } else if (preserving) {
+                    char out[128];
+                    int n = snprintf(out, sizeof out, "READY 1 %s 1 0 0\n", helper_build_id());
+                    if (n > 0) (void)write_all(fd, out, (size_t)n);
+                } else {
+                    (void)write_all(fd, "ERR\n", 4);
+                }
+            } else if (!strcmp(line, "GUARDSELF")) {
+                if (!strcmp(mode, "pre-guard")) {
+                    (void)write_all(fd, "ERR\n", 4);
+                } else {
+                    char out[256];
+                    int n = snprintf(out, sizeof out, "OK GUARDSELF 1 %" PRIu64 " %s %s\n",
+                                     self_bytes, self_sha, helper_build_id());
+                    if (n > 0) (void)write_all(fd, out, (size_t)n);
+                }
+            } else if (!strcmp(line, "GUARDSTATUS")) {
+                const char *st = !strcmp(mode, "guard-armed")
+                    ? "OK GUARDSTATUS 1 PREPARED NONE NONE NONE NONE 0 0 0 NONE NONE 0 0\n"
+                    : "OK GUARDSTATUS 0 EMPTY NONE NONE NONE NONE 0 0 0 NONE NONE 0 0\n";
+                (void)write_all(fd, st, strlen(st));
+            } else if (!strcmp(line, "GUARDRETIRE APP_CAPS")) {
+                const char *caps = preserving
+                    ? "OK GUARDRETIRE 3 APP_PRESERVE\n"
+                    : "ERR ARGS retire\n";
+                (void)write_all(fd, caps, strlen(caps));
+            } else if (!strncmp(line, "GUARDRETIRE APP_TICKET ", 23)) {
+                char n[65], b[65], extra;
+                if (preserving && sscanf(line + 23, "%64s %64s %c", n, b, &extra) == 2 &&
+                    !strcmp(b, helper_build_id())) {
+                    snprintf(ticket_nonce, sizeof ticket_nonce, "%s", n);
+                    char out[192];
+                    int len = snprintf(out, sizeof out, "OK GUARDRETIRE 3 TICKET %s %s\n", n, permit);
+                    if (len > 0) (void)write_all(fd, out, (size_t)len);
+                } else {
+                    (void)write_all(fd, "ERR ARGS retire\n", 16);
+                }
+            } else if (!strncmp(line, "GUARDRETIRE APP_RECONCILE ", 26)) {
+                char n[65], p[65], b[65], extra;
+                if (preserving && sscanf(line + 26, "%64s %64s %64s %c", n, p, b, &extra) == 3 &&
+                    !strcmp(n, ticket_nonce) && !strcmp(p, permit) && !strcmp(b, helper_build_id())) {
+                    put("reconciled-ticket", "yes");
+                    char out[192];
+                    int len = snprintf(out, sizeof out, "OK GUARDRETIRE 3 FENCED %s %s\n", n, permit);
+                    if (len > 0) (void)write_all(fd, out, (size_t)len);
+                } else {
+                    (void)write_all(fd, "ERR ARGS retire\n", 16);
+                }
+            } else if (!strncmp(line, "GUARDRETIRE APP_PRESERVE ", 25)) {
+                char n[65], s[65], b[65], p[65], extra;
+                put("retire-sent", "preserve");
+                if (!strcmp(mode, "preserving-busy")) {
+                    (void)write_all(fd, "ERR BUSY replacement\n", 21);
+                    continue;
+                }
+                int stage_ok = 0;
+                if (preserving && sscanf(line + 25, "%64s %64s %64s %64s %c", n, s, b, p, &extra) == 4 &&
+                    !strcmp(n, ticket_nonce) && !strcmp(p, permit)) {
+                    int pd = open_app_helper_parent();
+                    uint64_t sb = 0, sd = 0, si = 0; char ss[65];
+                    stage_ok = pd >= 0 && app_helper_identity_at(pd, GUARD_APP_HELPER_STAGE, &sb, ss, &sd, &si) == 0 &&
+                        !strcmp(ss, s);
+                    if (pd >= 0) close(pd);
+                }
+                if (stage_ok) {
+                    snprintf(new_build, sizeof new_build, "%s", b);
+                    upgraded = 1;
+                    (void)write_all(fd, "OK GUARDRETIRE 1 REQUESTED\n", 27);
+                    break;
+                }
+                (void)write_all(fd, "ERR HOLD replacement\n", 21);
+            } else if (!strncmp(line, "GUARDRETIRE APP ", 16)) {
+                char n[65], s[65], b[65], extra;
+                put("retire-sent", "app");
+                int stage_ok = 0;
+                if (!preserving && sscanf(line + 16, "%64s %64s %64s %c", n, s, b, &extra) == 3) {
+                    int pd = open_app_helper_parent();
+                    uint64_t sb = 0, sd = 0, si = 0; char ss[65];
+                    stage_ok = pd >= 0 && app_helper_identity_at(pd, GUARD_APP_HELPER_STAGE, &sb, ss, &sd, &si) == 0 &&
+                        !strcmp(ss, s);
+                    if (pd >= 0) close(pd);
+                }
+                if (stage_ok) {
+                    snprintf(new_build, sizeof new_build, "%s", b);
+                    upgraded = 1;
+                    (void)write_all(fd, "OK GUARDRETIRE 1 REQUESTED\n", 27);
+                    break;
+                }
+                (void)write_all(fd, "ERR HOLD replacement\n", 21);
+            } else {
+                (void)write_all(fd, "ERR\n", 4);
+                break;
+            }
+        }
+        close(fd);
+    }
+}
+
+static void clean_canonical_helper_fixture(void) {
+    unlink(GUARD_APP_HELPER_PARENT "/" GUARD_APP_HELPER_LIVE);
+    unlink(GUARD_APP_HELPER_PARENT "/" GUARD_APP_HELPER_STAGE);
+    unlink(GUARD_APP_HELPER_PARENT "/" GUARD_APP_HELPER_PREVIOUS);
+    unlink(GUARD_APP_HELPER_PARENT "/" GUARD_APP_HELPER_PREVIOUS_TMP);
+    unlink(GUARD_APP_HELPER_PARENT "/.hapaneld-helper.legacy-takeover");
+    unlink(GUARD_APP_HELPER_PARENT "/.hapaneld-helper.legacy-takeover.tmp");
+    unlink(GUARD_APP_HELPER_PARENT "/.hapaneld-helper.custody-migration");
+    unlink(GUARD_APP_HELPER_PARENT "/.hapaneld-helper.custody-migration.tmp");
+    unlink(GUARD_APP_HELPER_PARENT "/.hapaneld-helper-manual-upgrade");
+    unlink(GUARD_DIR "/" GUARD_REPLACEMENT);
+    unlink(GUARD_DIR "/" GUARD_REPLACEMENT_TMP);
+    unlink(GUARD_DIR "/" GUARD_OWNER_LOCK);
+    rmdir(GUARD_DIR);
+}
+
+static void bootstrap_upgrades_canonical_helper_test(void) {
+    prepare();
+    if (setenv("HAPANELD_FIXTURE_SOCKET", fixture_socket, 1) ||
+        setenv("HAPANELD_FIXTURE_MAIN_SOCKET", fixture_main_socket, 1)) abort();
+    const struct {
+        const char *mode;
+        int adb_open;
+        int loopback_only;
+        const char *foreign_journal;
+        int expect_rc;
+        int expect_staged;
+        int expect_retire;
+        int expect_reconcile;
+        const char *message;
+    } cases[] = {
+        {"released-open", 1, 0, NULL, 0, 1, 1, 0,
+            "bootstrap upgrades a canonical pre-1.1 helper through GUARDRETIRE APP when network ADB is open"},
+        {"released-closed", 0, 0, NULL, 1, 0, 0, 0,
+            "bootstrap refuses GUARDRETIRE APP when adbd is stopped"},
+        {"released-loopback", 1, 1, NULL, 1, 0, 0, 0,
+            "bootstrap refuses GUARDRETIRE APP when TCP 5555 is loopback-only"},
+        {"released-closed-mid-stage", 1, 0, NULL, 1, 1, 0, 0,
+            "bootstrap rechecks network ADB after staging and refuses GUARDRETIRE APP if closed"},
+        {"preserving-closed", 0, 0, NULL, 0, 1, 1, 0,
+            "bootstrap upgrades a canonical 1.1+ helper through ticketed APP_PRESERVE even when network ADB is closed"},
+        {"preserving-busy", 0, 0, NULL, 1, 1, 1, 1,
+            "bootstrap fences its APP_TICKET with APP_RECONCILE when APP_PRESERVE is refused"},
+        {"guard-armed", 1, 0, NULL, 1, 0, 0, 0,
+            "bootstrap refuses to upgrade while Guard DB maintenance is not EMPTY"},
+        {"pre-guard", 1, 0, NULL, 1, 0, 0, 0,
+            "bootstrap refuses a pre-Guard helper that does not answer GUARDSELF"},
+        {"released-open", 1, 0, GUARD_DIR "/" GUARD_REPLACEMENT, 1, 0, 0, 0,
+            "bootstrap refuses to stage while replacement.v1 exists"},
+        {"released-open", 1, 0, GUARD_APP_HELPER_PARENT "/" GUARD_APP_HELPER_PREVIOUS, 1, 0, 0, 0,
+            "bootstrap refuses to stage while .previous exists"},
+        {"released-open", 1, 0, GUARD_APP_HELPER_PARENT "/.hapaneld-helper.legacy-takeover", 1, 0, 0, 0,
+            "bootstrap refuses to stage while .legacy-takeover exists"},
+        {"released-open", 1, 0, GUARD_APP_HELPER_PARENT "/.hapaneld-helper-manual-upgrade", 1, 0, 0, 0,
+            "bootstrap refuses to stage while a manual-upgrade journal exists"},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
+        clean_canonical_helper_fixture();
+        if (mkdir(GUARD_DIR, 0700) != 0 && errno != EEXIST) abort();
+        image_copy(GUARD_APP_HELPER_PARENT "/" GUARD_APP_HELPER_LIVE, 1);
+        publish_image(0);
+        put("init.svc.adbd", cases[i].adb_open ? "running" : "stopped");
+        put("tcp", cases[i].loopback_only
+            ? "0: 0100007F:15B3 00000000:0000 0A\n"
+            : cases[i].adb_open ? "0: 00000000:15B3 00000000:0000 0A\n" : "");
+        put("tcp6", "");
+        unlink(fixture_path("retire-sent"));
+        unlink(fixture_path("reconciled-ticket"));
+        unlink(fixture_path("close-adb-when-staged"));
+        if (!strcmp(cases[i].mode, "released-closed-mid-stage"))
+            put("close-adb-when-staged", GUARD_APP_HELPER_PARENT "/" GUARD_APP_HELPER_STAGE);
+        if (cases[i].foreign_journal) {
+            int jfd = open(cases[i].foreign_journal, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0600);
+            if (jfd < 0 || close(jfd) != 0) abort();
+        }
+        pid_t incumbent = fork();
+        if (incumbent < 0) abort();
+        if (!incumbent) {
+            execl(GUARD_APP_HELPER_PARENT "/" GUARD_APP_HELPER_LIVE,
+                  "hapaneld-helper", "--canonical-helper", cases[i].mode, NULL);
+            _exit(99);
+        }
+        CHECK(main_answers("BUILDID\n", "BUILDID bbbb", 3000), "canonical helper fixture answers BUILDID");
+        pid_t launch = fork();
+        if (!launch) _exit(adb_recovery_bootstrap());
+        int status = -1;
+        waitpid(launch, &status, 0);
+        int code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+        int staged = access(GUARD_APP_HELPER_PARENT "/" GUARD_APP_HELPER_STAGE, F_OK) == 0;
+        int retired = access(fixture_path("retire-sent"), F_OK) == 0;
+        int reconciled = access(fixture_path("reconciled-ticket"), F_OK) == 0;
+        CHECK(code == cases[i].expect_rc &&
+              staged == cases[i].expect_staged &&
+              retired == cases[i].expect_retire &&
+              reconciled == cases[i].expect_reconcile,
+              cases[i].message);
+        if (cases[i].expect_rc == 0) {
+            CHECK(main_answers("BUILDID\n", "BUILDID aaaa", 1000),
+                  "upgraded canonical helper serves the new build id");
+        }
+        kill_lifecycle(&incumbent);
+    }
+    clean_canonical_helper_fixture();
+    unlink(fixture_path("retire-sent"));
+    unlink(fixture_path("reconciled-ticket"));
+    prepare();
 }
 /* Minimal pre-1.0.9 main socket stand-in: answers VERSION/BUILDID/STATUS(ERR) as 1.0.7 did without custody. */
 static int legacy_err_stale_launch(const char *main_name) {
@@ -1286,6 +1677,13 @@ static int legacy_err_stale_launch(const char *main_name) {
 /* A stale launch takes a moment to stop, so a launch that does not wait for it would bind too soon. */
 static void stale_launch_stops_slowly(int signal_number) { (void)signal_number; usleep(300000); _exit(0); }
 int main(int argc,char **argv) {
+    if (argc == 3 && !strcmp(argv[1], "--canonical-helper")) {
+        const char *directory = getenv("HAPANELD_ADB_FIXTURE"),
+                   *main_name = getenv("HAPANELD_FIXTURE_MAIN_SOCKET");
+        if (!directory || !main_name) return 90;
+        snprintf(fixture_main_socket, sizeof fixture_main_socket, "%s", main_name);
+        return canonical_helper_standin(main_name, argv[2]);
+    }
     if (argc == 3 && !strcmp(argv[1], "--stale-launch")) {
         signal(SIGTERM, stale_launch_stops_slowly);
         const char *directory = getenv("HAPANELD_ADB_FIXTURE"), *name = getenv("HAPANELD_FIXTURE_SOCKET"),
@@ -1335,30 +1733,9 @@ int main(int argc,char **argv) {
         return adb_recovery_main();
     }
     int serve = argc == 2 && !strcmp(argv[1], "--serve");
-    if(argc==2 && !serve){fputs(get(argv[1]),stdout);put("getprop.calls","yes");return 0;}
-    if(argc==3){
-        if(!strcmp(argv[1],"ctl.stop")){
-            put("init.svc.adbd","stopped");put("tcp","");
-            DIR *members = opendir(getenv("HAPANELD_ADB_FIXTURE")); struct dirent *entry;
-            while (members && (entry = readdir(members))) {
-                long pid = 0; char extra;
-                if (sscanf(entry->d_name,"custody-%ld%c",&pid,&extra) == 1 && pid > 1 &&
-                    !strcmp(get(entry->d_name),"service")) (void)kill((pid_t)pid,SIGKILL);
-            }
-            if (members) closedir(members);
-        }
-        else if(!strcmp(argv[1],"ctl.restart")){
-            int calls = open(fixture_path("restart.calls"), O_WRONLY | O_CREAT | O_APPEND, 0600);
-            if (calls < 0 || write(calls, "restart\n", 8) != 8) abort();
-            close(calls);
-            while (access(fixture_path("pause-restart"), F_OK) == 0) usleep(5000);
-            if(access(fixture_path("no_backup/network-adb-recovery.fence"),F_OK) || access(fixture_path("no_backup/.remote-debug-security-authority.v1.publish"),F_OK)) put("unfenced-reopen","yes");
-            put("init.svc.adbd","running");
-            put("tcp",access(fixture_path("loopback-only"),F_OK)==0 ? "0: 0100007F:15B3 00000000:0000 0A\n" : "0: 00000000:15B3 00000000:0000 0A\n");
-        }
-        else put(argv[1],argv[2]);
-        return 0;
-    }
+    /* The helper once ran getprop and setprop as children of itself: mark any such child. */
+    if(argc==2 && !serve){put("getprop-child","yes");char value[1024];if(fixture_props_get(argv[1],value,sizeof value))return 1;fputs(value,stdout);return 0;}
+    if(argc==3){put("setprop-child","yes");return fixture_props_set(argv[1],argv[2]) ? 1 : 0;}
     prctl(PR_SET_CHILD_SUBREAPER,1);
     char directory[]="/tmp/adb-recovery-XXXXXX";if(!mkdtemp(directory)||setenv("HAPANELD_ADB_FIXTURE",directory,1))abort();
     if(setenv("ANDROID_ROOT","/poison-root",1)||setenv("ANDROID_DATA","/poison-data",1)||setenv("CLASSPATH","/poison-classpath",1))abort();
@@ -1412,15 +1789,18 @@ int main(int argc,char **argv) {
     }
     if (getenv("HAPANELD_RETRY_ONLY")) {
         retry_refused_incumbent_test(); retry_same_build_owner_test(); retry_custody_lock_test();
-        retry_reason_follows_test(); refused_shape_reason_test(); bootstrap_reuses_unready_test(); bootstrap_retires_stale_launch_test();
+        retry_reason_follows_test(); refused_shape_reason_test(); bootstrap_reuses_unready_test();
+        bootstrap_retires_stale_launch_test(); bootstrap_upgrades_canonical_helper_test();
         char command[700]; snprintf(command, sizeof command, "rm -rf -- '%s'", directory); if (system(command)) failures++;
         if (!failures) puts("adb recovery retry contracts passed");
         return failures ? 1 : 0;
     }
     retry_refused_incumbent_test(); retry_same_build_owner_test(); retry_custody_lock_test();
-    retry_reason_follows_test(); refused_shape_reason_test(); bootstrap_reuses_unready_test(); bootstrap_retires_stale_launch_test();
+    retry_reason_follows_test(); refused_shape_reason_test(); bootstrap_reuses_unready_test();
+    bootstrap_retires_stale_launch_test(); bootstrap_upgrades_canonical_helper_test();
     ipc_peer_test(); occupied_main_test(); main_worker_loss_test(); guardian_drain_exec_test(); successor_guardian_test();
-    custody_tests(); heartbeat_tests(); reopen_diagnostic_tests(); absent_data_test(); managed_absent_trigger_test();
+    custody_tests(); steady_beat_tests(); heartbeat_tests(); passive_renewal_tests();
+    reopen_diagnostic_tests(); absent_data_test(); managed_absent_trigger_test();
     start();unauthorized_test();combined_frame_test();shell_tests();malformed_request_tests();worker_death_test();stop();start();arm();
     int slow=connect_owner();write_all(slow,"S",1);
     long long slow_deadline = now_ms() + 1200;

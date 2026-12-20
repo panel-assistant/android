@@ -38,10 +38,11 @@ const samples = Object.freeze({
 });
 
 // Cases come from the published English catalogue, independently of install.js's private tables.
-// These ten protocol codes intentionally reuse a different catalogue family or a plural selector.
+// Some protocol codes reuse a catalogue message or use a plural selector.
 async function presentationCases() {
   const catalogue = JSON.parse(await readFile(`${catalogueDir}/en.json`, 'utf8')).strings;
   const aliases = {
+    'backup-catalog-changed-selection-unchanged': ['install.presentation.restore_partial'],
     'restore-completed-with-state': ['install.restore.state_values.one', 'install.restore.state_values.other'],
     'destructive-operation-in-progress': ['profiles.result.destructive-operation-in-progress'],
     'profile-restart-unavailable': ['profiles.result.profile-restart-unavailable'],
@@ -74,7 +75,7 @@ async function rig(t, options = {}) {
   const languages = {};
   for (const { code, keys } of cases) {
     for (const key of keys) {
-      strings[key] = `LOC:${code}:${Object.keys(samples).map((name) => `{${name}}`).join('|')}`;
+      strings[key] ??= `LOC:${code}:${Object.keys(samples).map((name) => `{${name}}`).join('|')}`;
       languages[key] = 'zh-Hans';
     }
   }
@@ -280,9 +281,10 @@ for (const engine of ['Chromium', 'WebKit']) {
   });
 }
 
-browserTest('Install localizes closed wire tokens from the real German catalogue projection', async (t) => {
+for (const engine of ['Chromium', 'WebKit']) browserTest(`Install localizes closed wire tokens from the real German catalogue projection in ${engine}`, async (t) => {
   const projection = await realCatalogueProjection('de', ['shell.', 'install.']);
   const { page } = await rig(t, {
+    engine,
     projection,
     radio: { present: true, status: 'ready', state: 'degraded_unjoined' },
     html: '<div id="radiocard" style="display:none"><span id="radio-status"></span><span id="radio-health"></span></div><div id="bk-msg"></div>',
@@ -294,23 +296,37 @@ browserTest('Install localizes closed wire tokens from the real German catalogue
 
   const restore = await page.evaluate(() => {
     window.HaPaneldInstallPresentation.renderRestoreResult({
-      message: 'complete',
-      presentation: { code: 'restore-completed', params: {} },
-      result: { config: { status: 'rollback_failed' } },
+      message: 'Restore partially completed.',
+      presentation: { code: 'restore-partial', params: {} },
+      result: {
+        config: { status: 'rollback_failed' },
+        profiles: {
+          status: 'partial',
+          items: 0,
+          detail: 'The profile catalog changed before restore could finish. Selection was unchanged.',
+          presentation: { code: 'backup-catalog-changed-selection-unchanged', params: {} },
+        },
+      },
     });
     return document.getElementById('bk-msg').textContent;
   });
   assert.match(restore, /Rollback fehlgeschlagen/);
   assert.doesNotMatch(restore, /rollback_failed/);
+  assert.equal(await page.getByText(
+    'Profiles: teilweise abgeschlossen · 0 · Wiederherstellung teilweise abgeschlossen',
+    { exact: true },
+  ).count(), 1);
 });
 
 browserTest('Install accepts every published presentation code with its catalogue parameter shape', async (t) => {
   const { page, cases } = await rig(t);
-  assert.equal(cases.length, 115, 'the published protocol vocabulary is nonempty and complete');
+  assert.equal(cases.length, 116, 'the published protocol vocabulary is nonempty and complete');
   const outcomes = await page.evaluate((items) => items.map((envelope) => window.HaPaneldInstallPresentation.present(envelope, `RAW:${envelope.code}`)), cases.map(({ code, params }) => ({ code, params })));
   outcomes.forEach((outcome, index) => {
-    assert.equal(outcome.fallback, false, `${cases[index].code} unexpectedly fell back`);
-    assert.match(outcome.text, new RegExp(`^LOC:${cases[index].code}:`));
+    const { code } = cases[index];
+    const messageCode = code === 'backup-catalog-changed-selection-unchanged' ? 'restore-partial' : code;
+    assert.equal(outcome.fallback, false, `${code} unexpectedly fell back`);
+    assert.match(outcome.text, new RegExp(`^LOC:${messageCode}:`));
   });
 });
 
@@ -410,6 +426,39 @@ browserTest('Install warning overlay localizes valid entries and preserves exact
   assert.equal(await page.locator('#audit-out i').count(), 1, 'legacy fallback retains its byte-compatible server HTML path');
 });
 
+browserTest('Install plural warnings use approved variants and preserve untranslated compatibility text', async (t) => {
+  const mDns = 'runtime.mdns.unresponsive';
+  const companion = 'install.status.companion_url_missing';
+  const setupCase = (attempts) => ({ code: 'status-mdns-unresponsive', params: { attempts, reason_code: 'timeout' } });
+  const status = {
+    warnings: ['legacy 22', 'legacy 12', 'legacy 21', '<b>Exact compatibility text</b>'],
+    warning_presentations: [setupCase('22'), setupCase('12'), setupCase('21'),
+      { code: 'status-companion-url-missing', params: { count: '22' } }],
+  };
+  const strings = {
+    [mDns + '.one']: 'one {attempts} {reason_code}',
+    [mDns + '.few']: 'few {attempts} {reason_code}',
+    [mDns + '.many']: 'English fallback {attempts} {reason_code}',
+    [mDns + '.other']: 'generic {attempts} {reason_code}',
+    [companion + '.few']: 'English fallback {count}',
+  };
+  const languages = {
+    [mDns + '.one']: 'uk', [mDns + '.few']: 'uk', [mDns + '.many']: 'en', [mDns + '.other']: 'uk',
+    [companion + '.few']: 'en',
+  };
+  for (const engine of ['Chromium', 'WebKit']) {
+    await t.test(engine, async (subtest) => {
+      const { page } = await rig(subtest, { engine, status, projection: { locale: 'uk', strings, languages } });
+      await page.evaluate(() => healthAudit({ disabled: false }));
+      await page.waitForFunction(() => document.querySelectorAll('#audit-out .notice').length === 4);
+      const rows = page.locator('#audit-out .notice-text');
+      assert.deepEqual(await rows.allTextContents(), ['few 22 timeout', 'generic 12 timeout', 'one 21 timeout', 'Exact compatibility text']);
+      assert.equal(await rows.nth(3).getAttribute('lang'), 'en');
+      assert.equal(await rows.nth(3).locator('b').textContent(), 'Exact compatibility text');
+    });
+  }
+});
+
 browserTest('Install power warnings require matching typed advisory state and retain its dynamic prose as exact evidence', async (t) => {
   const typed = {
     state: 'caution', warning: true,
@@ -495,6 +544,29 @@ browserTest('Install APK and uninstall results localize their controlled summary
   assert.equal(await page.locator('#uninst-msg i').count(), 0, 'raw uninstall evidence must remain inert text');
 });
 
+browserTest('A helper-only upload without Android confirmation shows the refusal before offering Install', async (t) => {
+  // The refusal in whatever language the German catalogue holds for it: a translation, or English until one lands.
+  const projection = await realCatalogueProjection('de', ['install.']);
+  const refusal = projection.strings['install.apk.panel_confirmation'];
+  assert.ok(refusal, 'the catalogue names the confirmation refusal');
+  for (const engine of ['Chromium', 'WebKit']) {
+    const { page } = await rig(t, {
+      engine,
+      route(_request, response, url) {
+        if (url.pathname !== '/api/v1/install/apk/from-url') return false;
+        response.writeHead(503, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ ok: false, error: 'panel-confirmation-unavailable' }));
+        return true;
+      },
+      projection,
+      html: '<input id="apk-url" value="https://example.org/app.apk"><button id="fetch" onclick="apkFetchUrl()">Fetch</button><div id="apk-preview"></div>',
+    });
+    await page.click('#fetch');
+    await page.locator('#apk-preview').filter({ hasText: refusal }).waitFor();
+    assert.equal(await page.locator('#apk-preview [data-token]').count(), 0);
+  }
+});
+
 browserTest('Install APK progress shows panel confirmation instructions and keeps generic running fallbacks', async (t) => {
   const hostile = '<img src=x onerror=window.__apkOwned=1>';
   const statuses = [
@@ -515,7 +587,7 @@ browserTest('Install APK progress shows panel confirmation instructions and keep
         if (url.pathname !== '/api/v1/install/status') return false;
         reads++; response.writeHead(200, { 'content-type': 'application/json' }); response.end(JSON.stringify(statuses[current])); return true;
       },
-      extraStrings: { 'install.presentation.install_awaiting_confirmation': 'LOC confirm {component} on the panel', 'install.apk.dynamic.installing': 'LOC installing', 'install.apk.dynamic.result_label': 'LOC result:' },
+      extraStrings: { 'install.apk.dynamic.installing': 'LOC installing', 'install.apk.dynamic.result_label': 'LOC result:' },
       html: '<div id="apk-msg"></div><div id="apk-preview"><button id="install" data-token="token" onclick="apkInstall(this)">Install</button><button id="discard">Discard</button></div>',
     });
     for (current = 0; current < statuses.length; current++) {
@@ -524,7 +596,7 @@ browserTest('Install APK progress shows panel confirmation instructions and keep
       await (await nextStatus).finished();
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       const text = await page.locator('#apk-msg').textContent();
-      if (current === 0) assert.equal(text, 'LOC confirm APK on the panel', engine + ': pending system confirmation must tell the operator what to do');
+      if (current === 0) assert.equal(text, 'Tap Install on the panel to install this APK.', engine + ': pending system confirmation must tell the operator what to do');
       else if (statuses[current].running) assert.equal(text, 'LOC installing', engine + ': invalid or absent running presentation keeps the localized generic fallback');
       else assert.match(text, /^LOC result: LOC:managed-install-committed:/);
       assert.equal(await page.locator('#apk-msg').getAttribute('lang'), null);
@@ -566,7 +638,7 @@ for (const engine of ['Chromium', 'WebKit']) for (const [endpoint, fields] of [
   ['/api/v1/display/density', { density: '240', font: '1', action: 'reset' }],
   ['/api/v1/tame', { pkg: 'io.example.vendor', action: 'tame' }],
 ]) {
-  browserTest(`Protected forms ${endpoint} localize failures and preserve approval guidance in ${engine}`, async (t) => {
+  browserTest(`Install forms ${endpoint} show progress and localize failures in ${engine}`, async (t) => {
     for (const locale of ['de', 'es', 'fr', 'it', 'nl', 'pl', 'uk', 'cs', 'pt-BR', 'zh-Hans']) {
       await t.test(locale, async (t) => {
         const projection = await realCatalogueProjection(locale, ['install.']);
@@ -582,7 +654,7 @@ for (const engine of ['Chromium', 'WebKit']) for (const [endpoint, fields] of [
         for (const [kind, status, body, expected] of [
           ['network', 0, null, engine === 'WebKit' ? 'Load failed' : 'Failed to fetch'],
           ['rejected', 500, { message: diagnostic }, diagnostic],
-          ['challenge', 202, { error: 'approval-required' }, projection.strings['install.progress.approval_retry']],
+          ['rest-off', 403, { error: 'rest_api_off' }, 'rest_api_off'],
         ]) {
           const requests = [];
           let answer;
@@ -594,7 +666,7 @@ for (const engine of ['Chromium', 'WebKit']) for (const [endpoint, fields] of [
           });
           await button.click();
           assert.equal(await button.isDisabled(), true, `${locale}/${kind}: submission is held`);
-          assert.equal(await note.textContent(), projection.strings['install.approval.waiting']);
+          assert.equal(await note.textContent(), projection.strings['install.backup.dynamic.form_applying']);
           // The click dispatches the request asynchronously: on a busy machine it reaches the
           // route after the held state has rendered, so wait for it rather than assume it is there.
           for (const deadline = Date.now() + 5_000; !answer && Date.now() < deadline;) await page.waitForTimeout(20);
@@ -602,17 +674,12 @@ for (const engine of ['Chromium', 'WebKit']) for (const [endpoint, fields] of [
           answer();
           await button.waitFor({ state: 'visible' });
           await page.waitForFunction((action) => !document.querySelector(`form[action="${action}"] button`).disabled, endpoint);
-          if (kind === 'network' || kind === 'rejected') {
-            assert.equal(await note.locator('[lang="en"]').count(), 1, 'a failure keeps its exact diagnostic separate from localized framing');
-            assert.equal(await note.locator('span').first().textContent(), projection.strings['install.backup.dynamic.form_failed']);
-            assert.equal(await note.locator('[lang="en"]').textContent(), expected);
-            assert.equal(await note.getAttribute('lang'), null);
-            assert.equal(await note.locator('img').count(), 0);
-            assert.equal(await page.evaluate(() => window.__formOwned), undefined);
-          } else {
-            assert.equal(await note.textContent(), expected, `${locale}/${kind}: keep localized approval guidance`);
-            assert.equal(await note.locator('[lang="en"]').count(), 0);
-          }
+          assert.equal(await note.locator('[lang="en"]').count(), 1, 'a failure keeps its exact diagnostic separate from localized framing');
+          assert.equal(await note.locator('span').first().textContent(), projection.strings['install.backup.dynamic.form_failed']);
+          assert.equal(await note.locator('[lang="en"]').textContent(), expected);
+          assert.equal(await note.getAttribute('lang'), null);
+          assert.equal(await note.locator('img').count(), 0);
+          assert.equal(await page.evaluate(() => window.__formOwned), undefined);
           // Check for an immediate retry or navigation after the failed submission.
           await page.waitForTimeout(120);
           assert.deepEqual(requests, [{ method: 'POST', fields }]);
@@ -785,7 +852,6 @@ browserTest('Install power-safety alerts localize repair and acknowledgement sta
     'runtime.power_safety.repair.applying': 'LOC applying',
     'runtime.power_safety.repair.partial': 'LOC partial',
     'runtime.power_safety.button.hide': 'LOC hide caution',
-    'runtime.power_safety.button.hide_title': 'LOC hide title',
     'runtime.power_safety.ack.saving': 'LOC saving',
     'runtime.power_safety.ack.not_hidden': 'LOC not hidden',
   };
@@ -820,7 +886,7 @@ browserTest('Install power-safety alerts localize repair and acknowledgement sta
   await page.click('button[type="submit"]');
   await page.waitForFunction(() => document.querySelector('.power-safety-acknowledge-result')?.textContent === 'LOC partial');
   assert.equal(await page.locator('button[type="submit"]').textContent(), 'LOC hide caution');
-  assert.equal(await page.locator('button[type="submit"]').getAttribute('title'), 'LOC hide title');
+  assert.equal(await page.locator('button[type="submit"]').getAttribute('title'), null);
   await page.click('button[type="submit"]');
   await page.waitForFunction(() => document.querySelector('.power-safety-acknowledge-result')?.textContent === 'LOC not hidden');
   assert.deepEqual(calls, ['/api/v1/power-safety/repair', '/api/v1/power-safety/acknowledge']);
@@ -913,4 +979,25 @@ browserTest('Import shows queued work as pending alongside the acknowledged appl
   await page.waitForFunction(() => document.querySelector('#cfg-import-result [lang="en"]'));
   assert.match(await page.locator('#cfg-import-result').textContent(), /applied 1, skipped 0/);
   assert.equal(await page.locator('#cfg-import-result [lang="en"]').textContent(), 'pending:\n  kiosk_lock');
+});
+
+browserTest('Health Audit localizes the server-selected WebView link and preserves legacy links', async (t) => {
+  const projection = await realCatalogueProjection('de', ['install.', 'dashboard.banner.webview_old.']);
+  const guide = 'https://panel-assistant.io/go/docs?page=hardware/tpa10#webview-update-this-first';
+  const legacy = 'https://panel-assistant.io/go/update-webview';
+  const status = {
+    warnings: ['Old WebView', `<a href="${legacy}">Legacy steps</a>`],
+    warning_presentations: [
+      { code: 'status-webview-old', params: { current_engine: '80', target_chromium: '120', guide_url: guide } },
+      null,
+    ],
+  };
+  const { page } = await rig(t, { projection, status });
+  await page.evaluate(() => healthAudit({ disabled: false }));
+  const links = page.locator('#audit-out a');
+  await links.first().waitFor();
+  assert.deepEqual(await links.evaluateAll(nodes => nodes.map(a => [a.textContent, a.href])), [
+    ['Wie und warum aktualisieren', guide],
+    ['Legacy steps', legacy],
+  ]);
 });

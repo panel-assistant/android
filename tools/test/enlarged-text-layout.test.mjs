@@ -1,17 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { BROWSERS, launch, loadCatalogues, startLayoutServer } from './language-layout/harness.mjs';
+import { BROWSERS, PAGE_WAIT_MS, launch, loadCatalogues, startLayoutServer } from './language-layout/harness.mjs';
 import configure from './language-layout/pages/configure.mjs';
 import dashboard from './language-layout/pages/dashboard.mjs';
 import entities from './language-layout/pages/entities.mjs';
-import logs from './language-layout/pages/logs.mjs';
 
 const checks = [
   { page: dashboard, locale: 'nl', selector: '#noisyentities th.rate', container: 'th' },
   { page: dashboard, locale: 'cs', selector: '#noisyentities th.payload', container: 'th' },
   { page: entities, locale: 'uk', selector: '[data-table="current"] .col-override button[data-sort]', container: 'th' },
   { page: entities, locale: 'de', selector: '.entity-issue-head .pill', container: '.entity-issues', box: true },
-  { page: logs, locale: 'en', selector: '.note code', container: '.note' },
   { page: configure, locale: 'de', selector: '#cfg-voice_pipelines .flabel-tail', container: '.frow', box: true, width: 320, fontSize: 24 },
 ];
 
@@ -19,10 +17,10 @@ for (const engine of BROWSERS) {
   test(`${engine}: existing app pages fit enlarged browser text on a phone`, async (t) => {
     const browser = await launch(engine);
     const { catalogues, locales } = await loadCatalogues();
-    const server = await startLayoutServer([configure, dashboard, entities, logs], catalogues, locales);
+    const server = await startLayoutServer([configure, dashboard, entities], catalogues, locales);
     t.after(async () => { await browser.close(); await new Promise((resolve) => server.close(resolve)); });
     const page = await browser.newPage({ viewport: { width: 390, height: 840 } });
-    page.setDefaultTimeout(5000);
+    page.setDefaultTimeout(PAGE_WAIT_MS);
     const failures = [];
     for (const check of checks) {
       await page.setViewportSize({ width: check.width ?? 390, height: 840 });

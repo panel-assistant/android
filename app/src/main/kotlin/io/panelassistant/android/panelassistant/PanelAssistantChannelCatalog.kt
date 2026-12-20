@@ -6,6 +6,8 @@ import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.control.SCREEN_OFF_TIMEOUT_MAX_S
 import io.panelassistant.android.control.SCREEN_OFF_TIMEOUT_MIN_S
 import io.panelassistant.android.control.ZigbeeHealthState
+import io.panelassistant.android.gesture.PanelGestures
+import io.panelassistant.android.sensors.BatteryTelemetry
 import io.panelassistant.android.state.SoftwareComponent
 import io.panelassistant.android.storage.StorageHealthSeverity
 import org.json.JSONArray
@@ -182,6 +184,20 @@ internal object PanelAssistantChannelCatalog {
     /** A value set whose state payloads are already the codes. */
     private fun sameAsCode(codes: List<String>) = codes.map { ChannelOption(it, it) }
 
+    private fun batteryMeasurement(channel: String, deviceClass: String, unit: String) =
+        PanelAssistantChannelDescriptor(
+            channel = channel, platform = "sensor", translationKey = channel, uniqueSuffix = channel,
+            kind = PanelAssistantValueKind.NUMBER, entityCategory = "diagnostic",
+            deviceClass = deviceClass, unit = unit, stateClass = "measurement",
+        )
+
+    private fun batteryEnum(channel: String, codes: Collection<String>) =
+        PanelAssistantChannelDescriptor(
+            channel = channel, platform = "sensor", translationKey = channel, uniqueSuffix = channel,
+            kind = PanelAssistantValueKind.OPTION, entityCategory = "diagnostic",
+            deviceClass = "enum", choices = sameAsCode(codes.toList()),
+        )
+
     private val HAND_WRITTEN: Map<String, PanelAssistantChannelDescriptor> = listOf(
         PanelAssistantChannelDescriptor(
             channel = "diag_usb_debugging", platform = "binary_sensor", translationKey = "usb_debugging",
@@ -221,6 +237,11 @@ internal object PanelAssistantChannelCatalog {
             channel = "reload", platform = "button", translationKey = "reload",
             uniqueSuffix = "reload", kind = PanelAssistantValueKind.BUTTON,
         ),
+        // Shows the panel's name full screen so an owner can tell which physical panel is which.
+        PanelAssistantChannelDescriptor(
+            channel = "identify", platform = "button", translationKey = "identify",
+            uniqueSuffix = "identify", kind = PanelAssistantValueKind.BUTTON, deviceClass = "identify",
+        ),
         // Voice commands open these over the panel's own dashboard; the buttons stay off by default.
         PanelAssistantChannelDescriptor(
             channel = "android_settings", platform = "button", translationKey = "android_settings",
@@ -257,7 +278,21 @@ internal object PanelAssistantChannelCatalog {
             uniqueSuffix = "zigbee_gateway_health", kind = PanelAssistantValueKind.OPTION,
             entityCategory = "diagnostic", choices = sameAsCode(ZigbeeHealthState.entries.map { it.wireValue }),
         ),
+        batteryMeasurement("battery_level", "battery", "%"),
+        batteryMeasurement("battery_temperature", "temperature", "°C"),
+        batteryEnum("battery_status", BatteryTelemetry.statusCodes.values),
+        batteryEnum("battery_health", BatteryTelemetry.healthCodes.values),
+        PanelAssistantChannelDescriptor(
+            channel = "external_power", platform = "binary_sensor", translationKey = "external_power",
+            uniqueSuffix = "external_power", kind = PanelAssistantValueKind.BOOLEAN,
+            entityCategory = "diagnostic", deviceClass = "plug",
+        ),
         buttonDescriptor(),
+        // The configurable gestures whose action runs in Home Assistant (Central panel gesture configuration).
+        PanelAssistantChannelDescriptor(
+            channel = "gesture", platform = "event", translationKey = "gesture", uniqueSuffix = "gesture",
+            kind = PanelAssistantValueKind.EVENT, choices = sameAsCode(PanelGestures.TRIGGERS),
+        ),
         wireOnly("watchdog", "switch"),
         wireOnly("silence_boot_chime", "switch"),
         wireOnly("prevent_idle_dim", "switch"),

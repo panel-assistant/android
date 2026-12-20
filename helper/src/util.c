@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <time.h>
@@ -94,6 +95,26 @@ int cat_to(int out, const char *path) {
     return result;
 }
 
+int parse_u64(const char *text, uint64_t minimum, uint64_t maximum, uint64_t *value) {
+    if (!text || !*text || !value || minimum > maximum) return -1;
+    if (text[0] == '0' && text[1] != '\0') return -1;
+    for (const char *p = text; *p; p++) if (*p < '0' || *p > '9') return -1;
+    errno = 0;
+    char *end = NULL;
+    unsigned long long parsed = strtoull(text, &end, 10);
+    if (errno != 0 || !end || *end != '\0' || parsed < minimum || parsed > maximum) return -1;
+    *value = (uint64_t)parsed;
+    return 0;
+}
+
+int parse_u32(const char *text, uint32_t minimum, uint32_t maximum, uint32_t *value) {
+    if (!value) return -1;
+    uint64_t parsed;
+    if (parse_u64(text, minimum, maximum, &parsed) != 0) return -1;
+    *value = (uint32_t)parsed;
+    return 0;
+}
+
 // Android package name chars only — rejects malformed targets before structural argv execution.
 int valid_pkg(const char *s) {
     if (!*s) return 0;
@@ -145,6 +166,9 @@ int is_critical_pkg(const char *s) {
         "com.android.systemui",
         "com.android.settings",
         "com.android.phone",
+        "com.android.webview",
+        "com.google.android.webview",
+        "com.android.providers.settings",
     };
     for (size_t i = 0; i < sizeof CRIT / sizeof CRIT[0]; i++)
         if (strcmp(s, CRIT[i]) == 0) return 1;
@@ -156,31 +180,6 @@ int valid_gov(const char *s) {
     if (!*s) return 0;
     for (const char *p = s; *p; p++)
         if (!((*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9') || *p == '_')) return 0;
-    return 1;
-}
-
-// Even-length hex string of at most 508 characters (= 254 raw dataset bytes). Only [0-9a-fA-F] are
-// accepted — safe to pass as-is to a shell command.
-int valid_hex_dataset(const char *s) {
-    if (!s || !*s) return 0;
-    size_t n = strlen(s);
-    if (n % 2 != 0 || n > 508) return 0;
-    for (size_t i = 0; i < n; i++) {
-        char c = s[i];
-        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')))
-            return 0;
-    }
-    return 1;
-}
-
-// Absolute path to a GBL firmware image: must start with '/', contain no ".." component, contain no
-// single-quote (the path is interpolated inside a single-quoted cp argument), and end with ".gbl".
-int valid_gbl_path(const char *s) {
-    if (!s || s[0] != '/') return 0;
-    if (strstr(s, "..")) return 0;
-    size_t n = strlen(s);
-    if (n < 5 || strcmp(s + n - 4, ".gbl") != 0) return 0;
-    for (size_t i = 0; i < n; i++) if (s[i] == '\'') return 0;
     return 1;
 }
 

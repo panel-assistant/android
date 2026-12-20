@@ -14,6 +14,12 @@
 #define GUARD_REPLACEMENT_EXIT 75
 #define GUARD_REPLACEMENT_LEASE_FD 3
 
+enum guard_worker_retirement {
+    GUARD_WORKER_RETIRE_LEGACY = 1,
+    GUARD_WORKER_RETIRE_PRESERVING_ADB,
+    GUARD_WORKER_PUBLISHING_PRESERVING_ADB,
+};
+
 enum guard_replacement_parent_result {
     GUARD_REPLACEMENT_HOLD = -1,
     GUARD_REPLACEMENT_NONE = 0,
@@ -48,6 +54,7 @@ const char *guard_phase_name(enum guard_phase phase);
 /* Reconcile durable state and start the deadline worker. Must run before the accept loop. */
 int guard_maintenance_init(void);
 void guard_maintenance_set_supervised(int supervised);
+void guard_maintenance_set_worker_retirement(_Atomic int *retirement);
 int guard_maintenance_supervised(void);
 void guard_maintenance_set_supervisor_owner(void);
 int guard_maintenance_supervisor_authoritative(void);
@@ -93,6 +100,7 @@ void guard_maintenance_install_end(void);
 int guard_maintenance_replacement_safe(void);
 // Supervisor only, with its worker/executor reaped. Returns zero only after owned files retire.
 int guard_maintenance_retire_uninstalled(void);
+int guard_maintenance_replacement_parent_requested(void);
 int guard_maintenance_replacement_parent_grant(char nonce[65]);
 int guard_maintenance_replacement_export_lease(void);
 int guard_maintenance_replacement_parent_abort(const char nonce[65]);
@@ -103,6 +111,14 @@ int guard_maintenance_replacement_startup_reconcile_app(char nonce[65]);
 /* Fixed root bootstrap only. Abort an exact orphaned pre-swap transaction, preserving both
  * helper binaries. Returns 1 reconciled, 0 truly empty, -1 HOLD; never resumes or launches. */
 int guard_maintenance_reconcile_stale_replacement(void);
+/* Fixed root bootstrap only (--adb-recovery). Upgrade a canonical /data/local/hapaneld-helper
+ * in place through its own Guard replacement protocol; never signals or kills the incumbent.
+ * Returns 0 once helper_build_id() serves socket_name, -1 otherwise. */
+int guard_maintenance_bootstrap_upgrade_app(
+    pid_t peer_pid,
+    const char *socket_name,
+    int (*adb_listener_open)(void),
+    unsigned timeout_ms);
 
 enum guard_test_fault {
     GUARD_TEST_FAULT_NONE = 0,

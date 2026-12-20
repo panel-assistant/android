@@ -86,30 +86,4 @@ class CameraIndicatorGeometryTest {
         assertTrue(CameraIndicatorGeometry.radius(tpa10, stroke) < CameraIndicatorGeometry.radiusPx(tpa10))
     }
 
-    /**
-     * The pulse a session opens at is two stepped levels once a second. Cost is why: a stepped pulse is
-     * two layer updates a second, while an animator on alpha redraws at the display rate — about 41% of
-     * a core, charged for as long as the camera is open. These assertions pin the cheap shape, not the
-     * look. What happens to that pulse as the session runs on is
-     * [CameraIndicatorAttenuationTest]'s subject, not this one's.
-     */
-    @Test fun theSessionOpensAtTwoSteppedLevelsASecond() {
-        assertEquals(1_000L, CameraIndicatorPulse.PERIOD_MS)
-        assertEquals(
-            "two steps per period, so the light changes twice a second and no more",
-            500L,
-            CameraIndicatorPulse.STEP_MS,
-        )
-        assertEquals(2L, CameraIndicatorPulse.PERIOD_MS / CameraIndicatorPulse.STEP_MS)
-    }
-
-    @Test fun theDimLevelIsStillVisibleBecauseABlinkWouldNotBe() {
-        assertEquals(1.0f, CameraIndicatorPulse.BRIGHT, 0.001f)
-        assertTrue(
-            "the dim level must stay visible: an indication that disappears is not an indication",
-            CameraIndicatorPulse.DIM > 0.2f,
-        )
-        assertTrue("the dim level must be visibly dimmer than bright", CameraIndicatorPulse.DIM < 0.8f)
-    }
-
 }

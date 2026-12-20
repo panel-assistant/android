@@ -5,6 +5,12 @@ import io.panelassistant.android.platform.DaemonStreamResult
 import io.panelassistant.android.control.RemoteDebugAuthorityResult
 import io.panelassistant.android.control.RemoteDebugSecurityTransitionGate
 import io.panelassistant.android.security.ApprovalBroker
+import io.panelassistant.android.storage.ProcessStartBoundary
+import io.panelassistant.android.storage.appOwnedDisposableFileRules
+import io.panelassistant.android.storage.DisposableSweepResult
+import io.panelassistant.android.storage.DisposableFileRule
+import io.panelassistant.android.storage.DisposableFileSweeper
+import io.panelassistant.android.storage.DISPOSABLE_ORPHAN_MINIMUM_AGE_MS
 import io.panelassistant.android.util.GuardDbAppStaging
 import io.panelassistant.android.util.AppInstaller
 import io.panelassistant.android.util.GuardDbCandidateInspection
@@ -24,16 +30,20 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.plugins.mutableOriginConnectionPoint
-import io.ktor.server.plugins.origin
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import java.io.File
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -115,9 +125,9 @@ class GuardDbBootstrapRoutesTest {
         val role = GuardDbMaintenanceProtocol.Role.A
         val candidate = requireNotNull(fixture.staging.load(role))
         assertEquals(HttpStatusCode.Forbidden, discard("127.0.0.1").status)
-        fixture.hardened = false
+        fixture.debugOff = false
         assertEquals(HttpStatusCode.PreconditionFailed, discard().status)
-        fixture.hardened = true
+        fixture.debugOff = true
         assertTrue(fixture.broker.pending().isEmpty())
         assertTrue(candidate.file.exists())
         assertEquals(HttpStatusCode.Accepted, discard().status)
@@ -140,6 +150,140 @@ class GuardDbBootstrapRoutesTest {
         assertTrue(!InstallProgress.running)
         assertEquals(HttpStatusCode.Conflict, discard().status)
         assertTrue(fixture.broker.pending().isEmpty())
+    }
+
+    @Test fun `a storage sweep never removes a pair member a discard and claim changed after it judged the pair`() {
+        // The panel's installed APK is the upload the owner stages; the staged A from before this process
+        // differs from it, so the sweep first judges the aged pair unarmable.
+        val installedBytes = byteArrayOf(1, 2, 3, 4)
+        data class Row(
+            val name: String,
+            val replace: String?,
+            val sessionRecordAppears: Boolean,
+            val aKept: Boolean,
+            val bKept: Boolean,
+            val clockStepBackMs: Long = 0L,
+            /** Step the clock back this far while the sweep's delete re-reads the session record. */
+            val stepBackDuringVerdictMs: Long = 0L,
+        )
+        listOf(
+            Row("A replaced by the installed APK mid-sweep", replace = "A", sessionRecordAppears = false, aKept = true, bKept = true),
+            Row("B replaced mid-sweep while A still differs", replace = "B", sessionRecordAppears = false, aKept = false, bKept = true),
+            // A 10:20 sweep of a 10:00 process: the clock steps back 100 minutes and B is restaged at 08:40,
+            // which the sweep's starting view would call 100 minutes old and older than the process.
+            Row(
+                "B restaged under a clock stepped back while A still differs", replace = "B",
+                sessionRecordAppears = false, aKept = false, bKept = true, clockStepBackMs = 100L * 60_000L,
+            ),
+            // The aged B is 180 minutes old; 200 minutes back puts it after the live process boundary.
+            Row(
+                "the clock steps back while the delete re-proves the pair", replace = null,
+                sessionRecordAppears = false, aKept = true, bKept = true, stepBackDuringVerdictMs = 200L * 60_000L,
+            ),
+            Row("a session record appears mid-sweep", replace = null, sessionRecordAppears = true, aKept = true, bKept = true),
+            Row("nothing changes mid-sweep", replace = null, sessionRecordAppears = false, aKept = false, bKept = false),
+        ).forEach { row ->
+            val directory = temporary.newFolder("${System.nanoTime()}-pair")
+            val installed = temporary.newFile("${System.nanoTime()}-base.apk").apply { writeBytes(installedBytes) }
+            val aged = System.currentTimeMillis() - 3 * DISPOSABLE_ORPHAN_MINIMUM_AGE_MS
+            val a = File(directory, "guard-db-candidate-a.apk").apply { writeBytes(byteArrayOf(9, 9, 9, 9)); setLastModified(aged) }
+            val b = File(directory, "guard-db-candidate-b.apk").apply { writeBytes(byteArrayOf(5, 6, 7, 8)); setLastModified(aged) }
+            var sessionRecord = false
+            var verdictStepBack = 0L
+            var stepBack = 0L
+            // The sweep's own staging instance, as ServiceStorageHealth builds one apart from the routes'.
+            val sweepStaging = GuardDbAppStaging(
+                directory,
+                inspect = { null },
+                validateFile = { it.isFile },
+                sessionRecordPresent = {
+                    if (verdictStepBack > 0L) stepBack = verdictStepBack
+                    sessionRecord
+                },
+            )
+            val production = appOwnedDisposableFileRules(
+                temporary.newFolder("${System.nanoTime()}-cache"), directory, sweepStaging, installed,
+                guardDbFileOwned = { it.isFile },
+            ).single { it.ownedName.matches(b.name) }
+            val judged = CountDownLatch(1)
+            val resume = CountDownLatch(1)
+            // The production pair rule, its sweep paused at its first delete: after the sweep listed the pair,
+            // judged it unarmable and found that member old enough, before the staging lock is taken.
+            val pairRule = DisposableFileRule(
+                production.dataClass, production.directory, production.ownedName,
+                ownedFile = production.ownedFile,
+                delete = { file, stillEligible ->
+                    if (judged.count > 0L) {
+                        judged.countDown()
+                        check(resume.await(30, TimeUnit.SECONDS)) { "the sweep was never resumed" }
+                    }
+                    production.delete(file, stillEligible)
+                },
+                deleteLast = production.deleteLast,
+            )
+            // The production boundary over a wall clock the row can step back; elapsed time keeps running.
+            val processStart = System.currentTimeMillis()
+            val wall = { System.currentTimeMillis() - stepBack }
+            val boundary = ProcessStartBoundary(processStart, 0L)
+            val sweeper = DisposableFileSweeper(
+                processStart,
+                nowMillis = wall,
+                liveProcessStart = { boundary.observe(wall(), System.currentTimeMillis() - processStart) },
+            )
+            var swept: DisposableSweepResult? = null
+            val sweep = thread(name = "pair-sweep") { swept = sweeper.sweep(pairRule) }
+            try {
+                assertTrue(row.name, judged.await(30, TimeUnit.SECONDS))
+                testApplication {
+                    val fixture = stageFixture(directory)
+                    installRoutes(fixture)
+                    row.replace?.let { role ->
+                        suspend fun discard() = client.post("/api/v1/guard-db/discard") {
+                            header(TEST_PEER_HEADER, DIRECT_PEER)
+                            contentType(ContentType.Application.Json)
+                            setBody("{\"role\":\"$role\"}")
+                        }
+                        assertEquals(row.name, HttpStatusCode.Accepted, discard().status)
+                        assertTrue(row.name, fixture.broker.approve(fixture.broker.pending().single().id))
+                        assertEquals(row.name, HttpStatusCode.OK, discard().status)
+                        assertEquals(row.name, HttpStatusCode.Accepted, postStage(fixture.token, role, DIRECT_PEER).status)
+                        assertTrue(row.name, fixture.broker.approve(fixture.broker.pending().single().id))
+                        assertEquals(row.name, HttpStatusCode.OK, postStage(fixture.token, role, DIRECT_PEER).status)
+                        if (row.clockStepBackMs > 0L) {
+                            stepBack = row.clockStepBackMs
+                            File(directory, "guard-db-candidate-${role.lowercase()}.apk").setLastModified(wall())
+                        }
+                    }
+                    if (row.sessionRecordAppears) sessionRecord = true
+                    verdictStepBack = row.stepBackDuringVerdictMs
+                    resume.countDown()
+                    sweep.join(30_000)
+                }
+                val result = requireNotNull(swept) { row.name }
+                assertEquals(row.name, row.aKept, a.exists())
+                assertEquals(row.name, row.bKept, b.exists())
+                if (row.replace == "A") assertEquals(row.name, AppInstaller.sha256(installed), AppInstaller.sha256(a))
+                if (row.replace == "B") assertEquals(row.name, AppInstaller.sha256(installed), AppInstaller.sha256(b))
+                assertEquals(row.name, listOf(row.aKept, row.bKept).count { !it }, result.filesDeleted)
+                assertEquals(row.name, 0, result.deleteFailures)
+
+                // The mounted ARM preview over the same staging, each file and the installed APK inspected by
+                // its own size and digest: only a whole pair whose A is the installed APK reaches the
+                // physical approval challenge.
+                testApplication {
+                    val arm = armFixture(directory, installed)
+                    installRoutes(arm.dependencies())
+                    val preview = postArm("1".repeat(64), MIN_OVERALL_BUDGET_MS, DIRECT_PEER)
+                    val challenged = preview.status == HttpStatusCode.Accepted &&
+                        preview.bodyAsText().contains("approval-required")
+                    assertEquals(row.name, row.aKept && row.bKept && row.replace == "A", challenged)
+                    assertEquals(row.name, if (challenged) 1 else 0, arm.broker.pending().size)
+                }
+            } finally {
+                resume.countDown()
+                sweep.join(30_000)
+            }
+        }
     }
 
     @Test fun `Hardened stage consumes only the exact direct LAN replay once`() = testApplication {
@@ -215,20 +359,29 @@ class GuardDbBootstrapRoutesTest {
         assertEquals(0, fixture.authorizationCalls)
     }
 
-    @Test fun `Relaxed mode cannot create or seed a stage approval`() = testApplication {
-        val fixture = stageFixture().apply { hardened = false }
+    @Test fun `unproven debug absence cannot create or seed a stage approval`() = testApplication {
+        val fixture = stageFixture().apply { debugOff = false }
         installRoutes(fixture)
 
         val refused = postStage(fixture.token, "A", DIRECT_PEER)
         assertEquals(HttpStatusCode.PreconditionFailed, refused.status)
-        assertTrue(refused.bodyAsText().contains("hardened-required"))
+        assertTrue(refused.bodyAsText().contains("hardened-debug-off-proof-required"))
         assertTrue(fixture.broker.pending().isEmpty())
         assertEquals(0, fixture.authorizationCalls)
 
-        fixture.hardened = true
+        fixture.debugOff = true
         assertEquals(HttpStatusCode.Accepted, postStage(fixture.token, "A", DIRECT_PEER).status)
         assertEquals(1, fixture.authorizationCalls)
         assertEquals(1, fixture.broker.pending().size)
+
+        assertTrue(fixture.broker.approve(fixture.broker.pending().single().id))
+        fixture.afterApproved = { fixture.debugOff = false }
+        assertEquals(HttpStatusCode.Conflict, postStage(fixture.token, "A", DIRECT_PEER).status)
+        assertNotNull(fixture.pending.peek(fixture.token))
+        assertNull(fixture.staging.load(GuardDbMaintenanceProtocol.Role.A))
+        fixture.debugOff = true
+        fixture.afterApproved = {}
+        assertEquals(HttpStatusCode.Accepted, postStage(fixture.token, "A", DIRECT_PEER).status)
     }
 
     @Test fun `ARM approval cannot be spent by changed session boot candidate or peer`() = testApplication {
@@ -348,7 +501,7 @@ class GuardDbBootstrapRoutesTest {
         assertEquals(HttpStatusCode.ServiceUnavailable, getEvidence("1".repeat(64), peer).status)
     }
 
-    @Test fun `Hardened to Relaxed to Hardened transition invalidates a staged approval`() = testApplication {
+    @Test fun `a debug transition invalidates approval even after debug is off again`() = testApplication {
         val fixture = stageFixture()
         installRoutes(fixture)
 
@@ -356,8 +509,8 @@ class GuardDbBootstrapRoutesTest {
         val stale = fixture.broker.pending().single()
         assertTrue(fixture.broker.approve(stale.id))
 
-        RemoteDebugSecurityTransitionGate.mutate { fixture.hardened = false }
-        RemoteDebugSecurityTransitionGate.mutate { fixture.hardened = true }
+        RemoteDebugSecurityTransitionGate.mutate { fixture.debugOff = false }
+        RemoteDebugSecurityTransitionGate.mutate { fixture.debugOff = true }
 
         val replay = postStage(fixture.token, "A", DIRECT_PEER)
         assertEquals(HttpStatusCode.Accepted, replay.status)
@@ -401,6 +554,81 @@ class GuardDbBootstrapRoutesTest {
         assertTrue(!InstallProgress.running)
     }
 
+    @Test fun `an opt-out after approval refuses the stage and keeps the upload`() = testApplication {
+        val fixture = stageFixture()
+        val restOff = java.util.concurrent.atomic.AtomicBoolean(false)
+        installRoutesUnderRest(fixture.dependencies(), restOff)
+        assertEquals(HttpStatusCode.Accepted, postStage(fixture.token, "A", DIRECT_PEER).status)
+        assertTrue(fixture.broker.approve(fixture.broker.pending().single().id))
+        fixture.afterApproved = { restOff.set(true) }
+
+        val refused = postStage(fixture.token, "A", DIRECT_PEER)
+        assertEquals(HttpStatusCode.Forbidden, refused.status)
+        assertEquals(RestApiGate.OFF_BODY, refused.bodyAsText())
+        assertTrue(fixture.pending.peek(fixture.token) != null)
+        assertTrue(fixture.staging.load(GuardDbMaintenanceProtocol.Role.A) == null)
+        assertTrue(!InstallProgress.running)
+    }
+
+    @Test fun `an opt-out after approval refuses the discard and keeps the candidate`() = testApplication {
+        val fixture = stageFixture()
+        val restOff = java.util.concurrent.atomic.AtomicBoolean(false)
+        installRoutesUnderRest(fixture.dependencies(), restOff)
+        suspend fun discard() = client.post("/api/v1/guard-db/discard") {
+            contentType(ContentType.Application.Json)
+            setBody("{\"role\":\"A\"}")
+        }
+        assertEquals(HttpStatusCode.Accepted, postStage(fixture.token, "A", DIRECT_PEER).status)
+        assertTrue(fixture.broker.approve(fixture.broker.pending().single().id))
+        assertEquals(HttpStatusCode.OK, postStage(fixture.token, "A", DIRECT_PEER).status)
+        val candidate = requireNotNull(fixture.staging.load(GuardDbMaintenanceProtocol.Role.A))
+        assertEquals(HttpStatusCode.Accepted, discard().status)
+        assertTrue(fixture.broker.approve(fixture.broker.pending().single().id))
+        fixture.afterApproved = { restOff.set(true) }
+
+        val refused = discard()
+        assertEquals(HttpStatusCode.Forbidden, refused.status)
+        assertEquals(RestApiGate.OFF_BODY, refused.bodyAsText())
+        assertTrue(candidate.file.exists())
+        assertEquals(candidate, fixture.staging.load(GuardDbMaintenanceProtocol.Role.A))
+    }
+
+    @Test fun `an opt-out after ARM approval refuses before the sentinel is written`() = testApplication {
+        val fixture = armFixture()
+        val restOff = java.util.concurrent.atomic.AtomicBoolean(false)
+        installRoutesUnderRest(fixture.dependencies(), restOff)
+        val session = "1".repeat(64)
+        assertEquals(HttpStatusCode.Accepted, postArm(session, MIN_OVERALL_BUDGET_MS, DIRECT_PEER).status)
+        assertTrue(fixture.broker.approve(fixture.broker.pending().single().id))
+        fixture.afterApproved = { restOff.set(true) }
+
+        val refused = postArm(session, MIN_OVERALL_BUDGET_MS, DIRECT_PEER)
+        assertEquals(HttpStatusCode.Forbidden, refused.status)
+        assertEquals(RestApiGate.OFF_BODY, refused.bodyAsText())
+        assertEquals(0, fixture.sentinelCommitCalls)
+        assertTrue(fixture.sentinel.load() is io.panelassistant.android.util.GuardDbSentinelLoad.Absent)
+        assertTrue(!InstallProgress.running)
+    }
+
+    /** Mounted under the production root, so a direct LAN request carries the REST opt-in as it stands. */
+    private fun ApplicationTestBuilder.installRoutesUnderRest(
+        dependencies: GuardDbBootstrapRouteDependencies,
+        restOff: java.util.concurrent.atomic.AtomicBoolean,
+    ) {
+        application {
+            intercept(ApplicationCallPipeline.Setup) {
+                context.mutableOriginConnectionPoint.remoteAddress = DIRECT_PEER
+            }
+            paneldRoot(
+                allowedHosts = { emptySet() }, setupNeedsUser = { false }, setupRedirectLocation = { "/setup" },
+                restApiAuthorization = {
+                    io.panelassistant.android.RestApiAuthorization(restOff.get(), null, 0, null, emptyList())
+                },
+                directPeer = { DIRECT_PEER },
+            ) { guardDbBootstrapRoutes(dependencies) }
+        }
+    }
+
     private fun ApplicationTestBuilder.installRoutes(fixture: StageFixture) {
         installRoutes(fixture.dependencies())
     }
@@ -438,7 +666,7 @@ class GuardDbBootstrapRoutesTest {
             setBody("{\"session\":\"$session\",\"overall_budget_ms\":$budget}")
         }
 
-    private fun stageFixture(): StageFixture {
+    private fun stageFixture(stagingDirectory: File = temporary.newFolder("${System.nanoTime()}-staging")): StageFixture {
         val token = "guard-upload-token"
         val pending = PendingUploadStore(newToken = { token }, newDiscardId = { "discard" })
         pending.open()
@@ -447,7 +675,6 @@ class GuardDbBootstrapRoutesTest {
             writeBytes(byteArrayOf(1, 2, 3, 4))
         }
         check(pending.stage(lease, source)?.token == token)
-        val stagingDirectory = temporary.newFolder("${System.nanoTime()}-staging")
         lateinit var fixture: StageFixture
         val staging = GuardDbAppStaging(
             directory = stagingDirectory,
@@ -470,10 +697,15 @@ class GuardDbBootstrapRoutesTest {
         return fixture
     }
 
-    private fun armFixture(): ArmFixture {
-        val directory = temporary.newFolder("${System.nanoTime()}-arm-staging")
-        File(directory, "guard-db-candidate-a.apk").writeBytes(byteArrayOf(1, 2, 3, 4))
-        File(directory, "guard-db-candidate-b.apk").writeBytes(byteArrayOf(5, 6, 7, 8))
+    /**
+     * Over a fresh staged pair, or over [staged] exactly as it is (each staged role inspects as A or B). Given
+     * [installed], every file inspects by its own size and digest, so A matches only the installed bytes.
+     */
+    private fun armFixture(staged: File? = null, installed: File? = null): ArmFixture {
+        val directory = staged ?: temporary.newFolder("${System.nanoTime()}-arm-staging").also { directory ->
+            File(directory, "guard-db-candidate-a.apk").writeBytes(byteArrayOf(1, 2, 3, 4))
+            File(directory, "guard-db-candidate-b.apk").writeBytes(byteArrayOf(5, 6, 7, 8))
+        }
         lateinit var fixture: ArmFixture
         val staging = GuardDbAppStaging(
             directory = directory,
@@ -482,7 +714,7 @@ class GuardDbBootstrapRoutesTest {
                     "guard-db-candidate-a.apk" -> fixture.a
                     "guard-db-candidate-b.apk" -> fixture.b
                     else -> null
-                }
+                }?.let { canned -> if (installed == null) canned else canned.ownedBy(file) }
             },
             syncDirectory = { true },
             copyAndSync = { _, _ -> false },
@@ -505,8 +737,12 @@ class GuardDbBootstrapRoutesTest {
                 )
             },
         )
+        installed?.let { fixture.installed = fixture.a.ownedBy(it) }
         return fixture
     }
+
+    private fun GuardDbCandidateInspection.ownedBy(file: File) =
+        copy(bytes = file.length(), sha256 = AppInstaller.sha256(file))
 
     private class StageFixture(
         val token: String,
@@ -516,7 +752,7 @@ class GuardDbBootstrapRoutesTest {
     ) {
         val broker = ApprovalBroker(monotonicMs = { 1_000L }, random = SecureRandom())
         var authorizationCalls = 0
-        var hardened = true
+        var debugOff = true
         var afterApproved: () -> Unit = {}
         var inspection = GuardDbCandidateInspection(
             bytes = 4,
@@ -544,20 +780,12 @@ class GuardDbBootstrapRoutesTest {
             bootNonce = { null },
             monotonicMs = { 1_000L },
             httpPort = { 8888 },
-            hardened = { hardened },
-            securityEpoch = RemoteDebugSecurityTransitionGate::authorityEpoch,
+            establishSecurityEpoch = { RemoteDebugSecurityTransitionGate.authorityEpoch().takeIf { debugOff } },
+            securityReady = { expected -> debugOff && RemoteDebugSecurityTransitionGate.authorityEpoch() == expected },
             commitSentinel = { _, _ -> GuardDbSentinelCommit.SecurityRefused },
-            authorize = { call, operation, payload, summary ->
+            authorize = { call, payload, summary ->
                 authorizationCalls++
-                val authorized = authorizeSensitiveRequest(
-                    call = call,
-                    hardened = true,
-                    peer = call.request.origin.remoteAddress,
-                    operation = operation,
-                    payload = payload,
-                    summary = summary,
-                    broker = broker,
-                )
+                val authorized = call.approvedOnPanel(broker, payload, summary)
                 if (authorized) afterApproved()
                 authorized
             },
@@ -580,6 +808,7 @@ class GuardDbBootstrapRoutesTest {
         var now = 1_000L
         var afterApproved: () -> Unit = {}
         var sentinelCommitCalls = 0
+        var installed: GuardDbCandidateInspection? = null
         var a = GuardDbCandidateInspection(
             bytes = 4,
             sha256 = "a".repeat(64),
@@ -609,15 +838,15 @@ class GuardDbBootstrapRoutesTest {
             pendingUploads = PendingUploadStore().apply { open() },
             staging = staging,
             inspectPending = { null },
-            inspectInstalled = { a },
+            inspectInstalled = { installed ?: a },
             settingsAuthority = { settingsAuthority },
             client = GuardDbMaintenanceClient(ReadyHelperTransport),
             sentinelStore = sentinel,
             bootNonce = { boot },
             monotonicMs = { now },
             httpPort = { 8888 },
-            hardened = { true },
-            securityEpoch = { securityEpoch },
+            establishSecurityEpoch = { securityEpoch },
+            securityReady = { it == securityEpoch },
             commitSentinel = { expectedEpoch, _ ->
                 when (val commit = RemoteDebugSecurityTransitionGate.withEpoch(expectedEpoch) {
                     sentinelCommitCalls++
@@ -627,16 +856,8 @@ class GuardDbBootstrapRoutesTest {
                     is RemoteDebugAuthorityResult.Value -> commit.value
                 }
             },
-            authorize = { call, operation, payload, summary ->
-                val authorized = authorizeSensitiveRequest(
-                    call = call,
-                    hardened = true,
-                    peer = call.request.origin.remoteAddress,
-                    operation = operation,
-                    payload = payload,
-                    summary = summary,
-                    broker = broker,
-                )
+            authorize = { call, payload, summary ->
+                val authorized = call.approvedOnPanel(broker, payload, summary)
                 if (authorized) afterApproved()
                 authorized
             },

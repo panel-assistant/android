@@ -49,14 +49,6 @@ class HealthAuditTest {
         assertEquals(update, f[0].update)
     }
 
-    @Test fun findingsAreOrderedWebViewThenRendererThenUpdates() {
-        val f = HealthAudit.evaluate(webViewTooOld = true, webViewDisplay = "107", hasRenderer = false, homeAssistantConfigured = true, updates = listOf(update))
-        assertEquals(
-            listOf(HealthAudit.Kind.WEBVIEW_OLD, HealthAudit.Kind.NO_RENDERER, HealthAudit.Kind.UPDATE),
-            f.map { it.kind },
-        )
-    }
-
     @Test fun schemaRollbackIsReportedFirstAndCarriesTheVersionDetail() {
         val f = HealthAudit.evaluate(
             webViewTooOld = true, webViewDisplay = "107", hasRenderer = false, homeAssistantConfigured = true,
@@ -76,8 +68,4 @@ class HealthAuditTest {
         )
     }
 
-    @Test fun noSchemaRollbackFindingByDefault() {
-        val f = HealthAudit.evaluate(webViewTooOld = false, webViewDisplay = "", hasRenderer = true, homeAssistantConfigured = true, updates = emptyList())
-        assertTrue(f.none { it.kind == HealthAudit.Kind.SCHEMA_ROLLED_BACK })
-    }
 }

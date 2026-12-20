@@ -14,11 +14,11 @@ import org.junit.Test
 class SettingRowFormatterTest {
 
     @Test fun aFormatterCannotBeBuiltForABoolSetting() {
-        // The exact historical defect: log_ship_enabled is BOOL, so its row can never reach a formatter.
-        val failure = runCatching { SettingRowFormatter.of("log_ship_enabled") { "$it (live)" } }
+        // The historical defect was a BOOL key: its row can never reach a formatter.
+        val failure = runCatching { SettingRowFormatter.of("touch_sound") { "$it (live)" } }
             .exceptionOrNull()
         assertTrue("expected construction to be rejected", failure is IllegalArgumentException)
-        assertTrue(failure!!.message!!, failure.message!!.contains("log_ship_enabled"))
+        assertTrue(failure!!.message!!, failure.message!!.contains("touch_sound"))
         assertTrue(failure.message!!, failure.message!!.contains("BOOL"))
     }
 

@@ -11,7 +11,7 @@ import org.junit.Test
 
 /**
  * A recorder the platform refuses when a lease first opens it is retried on the fan-out's backoff timer, and
- * only the newest timer may start that retry. A timer that the last release, shutdown or a newer
+ * only the newest timer may start that retry. A timer that a hold, the last release, shutdown or a newer
  * failure has replaced can still have its callback run, here in any order the test chooses: it must open
  * nothing, and must leave the newer timer and its backoff in charge.
  */
@@ -27,6 +27,7 @@ class MicrophoneFanOutRetryTimerTest {
         val opens = AtomicInteger()
         /** Devices made; the fan-out makes one in the same critical section that starts its capture. */
         val devices = AtomicInteger()
+        val muted = AtomicBoolean(false)
         val timers = CopyOnWriteArrayList<Timer>()
         /** Every capture thread the fan-out started, so a test can wait for a refused one to finish leaving. */
         val captures = CopyOnWriteArrayList<Thread>()
@@ -41,6 +42,7 @@ class MicrophoneFanOutRetryTimerTest {
                 val timer = Timer(delayMs, task).also { timers += it }
                 AutoCloseable { timer.cancelled.set(true) }
             },
+            held = { muted.get() },
         )
 
         private inner class Device : PcmCaptureDevice {
@@ -93,6 +95,14 @@ class MicrophoneFanOutRetryTimerTest {
                 rig.lease(MicPurpose.STREAM)
                 rig.awaitOpens(2) && rig.awaitTimers(2)
             }, expectedReplacementDelayMs = 500L),
+            Row("a hold cancels it, and the open on release is refused", { rig ->
+                rig.muted.set(true)
+                rig.fan.holdChanged()
+                rig.refusals.set(1)
+                rig.muted.set(false)
+                rig.fan.holdChanged()
+                rig.awaitOpens(2) && rig.awaitTimers(2)
+            }, expectedReplacementDelayMs = 250L),
             Row("the last lease closes, and a new lease's open is refused", { rig ->
                 rig.wake?.close()
                 rig.refusals.set(1)

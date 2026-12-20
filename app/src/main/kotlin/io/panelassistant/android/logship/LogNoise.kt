@@ -53,7 +53,11 @@ internal class LogNoise(private val render: (LogCaptureRecord) -> String) {
             return "audit\u0000$prefix${stamp.groupValues[1]}${record.message.substring(stamp.range.last + 1)}"
         }
 
-        // Codec2 prints these counters every few seconds while decoding video.
+        /**
+         * Android's Codec2 buffer pool prints its counters at debug level every few seconds while this process
+         * decodes video: 43% of one Android 14 panel's records from 2026-11-29 to 12-02, and about half of those it kept
+         * through a two-hour Home Assistant outage on 12-01. Every panel that decodes with Codec2 prints them.
+         */
         private const val CODEC_BUFFER_POOL = "codec2-bufferpool"
         private fun isCodecBufferPoolStatistics(record: LogCaptureRecord): Boolean =
             record.priority <= 3 && record.tag == "BufferPoolAccessor2.0" && record.message.startsWith("bufferpool2 ")

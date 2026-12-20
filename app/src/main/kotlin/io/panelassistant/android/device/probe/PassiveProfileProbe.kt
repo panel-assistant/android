@@ -8,6 +8,7 @@ import io.panelassistant.android.device.profile.DeviceFacts
 import io.panelassistant.android.device.profile.PassiveProfileConfidence
 import io.panelassistant.android.device.profile.PassiveProfileObservation
 import io.panelassistant.android.device.profile.PassiveProfileReport
+import io.panelassistant.android.device.profile.Px30EvbDisambiguator
 import io.panelassistant.android.util.SystemProps
 import java.io.File
 
@@ -42,6 +43,14 @@ object PassiveProfileReportFactory {
             add(observed("match.any[].all[].field = model", snapshot.facts.model, "android.os.Build.MODEL"))
             add(observed("match.any[].all[].field = device", snapshot.facts.device, "android.os.Build.DEVICE"))
             add(observed("match.any[].all[].field = product_version", snapshot.facts.productVersion, "ro.product.version"))
+            add(observed("match.any[].all[].field = lineage_device", snapshot.facts.lineageDevice, "ro.lineage.device"))
+            add(observed("match.any[].all[].field = system_device", snapshot.facts.systemDevice, "ro.product.system.device"))
+            add(observed("match.any[].all[].field = oem_product_brand", snapshot.facts.oemProductBrand, "ro.oem.product.brand"))
+            add(observed("match.any[].all[].field = oem_product_name", snapshot.facts.oemProductName, "ro.oem.product.name"))
+            add(observed("match.any[].all[].field = build_type", snapshot.facts.buildType, "android.os.Build.TYPE"))
+            add(observed("match.any[].all[].field = hardware", snapshot.facts.hardware, "android.os.Build.HARDWARE"))
+            add(observed("match.any[].all[].field = board", snapshot.facts.board, "android.os.Build.BOARD"))
+            add(observed("match.any[].all[].field = product", snapshot.facts.product, "android.os.Build.PRODUCT"))
             add(observed("evidence.android_sdk", snapshot.androidSdk.toString(), "android.os.Build.VERSION.SDK_INT"))
             add(observed("evidence.abis", snapshot.abis.joinToString(","), "android.os.Build.SUPPORTED_ABIS"))
             add(observed("evidence.board", snapshot.board, "android.os.Build.BOARD"))
@@ -72,6 +81,36 @@ object PassiveProfileReportFactory {
     )
 }
 
+internal fun readPassiveDeviceFacts(
+    model: String = Build.MODEL.orEmpty(),
+    device: String = Build.DEVICE.orEmpty(),
+    buildDisplay: String = Build.DISPLAY.orEmpty(),
+    buildType: String = Build.TYPE.orEmpty(),
+    hardware: String = Build.HARDWARE.orEmpty(),
+    board: String = Build.BOARD.orEmpty(),
+    product: String = Build.PRODUCT.orEmpty(),
+    systemProp: (String) -> String = SystemProps::get,
+    context: Context? = null,
+): DeviceFacts {
+    val productVersion = systemProp("ro.product.version")
+    return DeviceFacts(
+        model = model,
+        device = device,
+        productVersion = productVersion,
+        buildDisplay = buildDisplay,
+        lineageDevice = systemProp("ro.lineage.device"),
+        systemDevice = systemProp("ro.product.system.device"),
+        smatekShowNavigationBar = systemProp("persist.smatek.show.navigationbar"),
+        oemProductBrand = systemProp("ro.oem.product.brand"),
+        oemProductName = systemProp("ro.oem.product.name"),
+        buildType = buildType,
+        hardware = hardware,
+        board = board,
+        product = product,
+        px30EvbVariant = Px30EvbDisambiguator.fromContext(context, model, device, productVersion),
+    )
+}
+
 /**
  * Deliberately does not call su, the helper, Shizuku, Accessibility, a shell, or any write API.
  * Missing/unreadable evidence stays absent rather than triggering an active characterization probe.
@@ -98,7 +137,7 @@ class AndroidPassiveProfileProbe(private val context: Context) {
         val rgbNodes = listOf("red", "green", "blue").map { File("/sys/class/leds/$it") }
         return PassiveProbeSnapshot(
             generatedAtEpochMs = nowEpochMs,
-            facts = DeviceFacts(Build.MODEL.orEmpty(), Build.DEVICE.orEmpty(), SystemProps.get("ro.product.version"), Build.DISPLAY.orEmpty()),
+            facts = readPassiveDeviceFacts(context = context),
             androidSdk = Build.VERSION.SDK_INT,
             abis = Build.SUPPORTED_ABIS.orEmpty().map(::clean).filter(String::isNotBlank).take(MAX_ABIS),
             board = clean(Build.BOARD.orEmpty()),

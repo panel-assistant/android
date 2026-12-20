@@ -1,6 +1,6 @@
 package io.panelassistant.android.http
 
-import io.panelassistant.android.Config
+import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.security.LocalApprovalBroker
 import io.panelassistant.android.control.InteractiveController
 import io.panelassistant.android.control.SystemController
@@ -24,6 +24,8 @@ import io.ktor.http.Parameters
 import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.plugins.mutableOriginConnectionPoint
 import io.ktor.server.testing.testApplication
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 import org.junit.Test
 import kotlin.test.assertEquals
@@ -34,7 +36,7 @@ class RemoteControlFullMountTest {
     private var stopping = true
 
     @Test fun `credentialed reboot returns a reason before approval or privileged execution`() {
-        for (hardened in listOf(false, true)) {
+        for (legacyMode in listOf(false, true)) {
             PaneldServerHttpFixture().use { fixture ->
                 val power = FakeScreenPower(deviceSecure = true)
                 val daemon = FakeDaemon(replies = mapOf("REBOOT AWAIT" to "OK"))
@@ -47,7 +49,7 @@ class RemoteControlFullMountTest {
                     stepVolume = {}, stopping = { false }, cacheScreenshot = { null },
                 )
                 field(fixture.server, "remoteControlRoutes", owner)
-                if (hardened) assertTrue(fixture.config.setSecurityMode(Config.SecurityMode.HARDENED))
+                if (legacyMode) fixture.config.edit { putBoolean("device_local_hardened_security", true) }
                 LocalApprovalBroker.instance.clear()
                 try {
                     testApplication {
@@ -69,6 +71,47 @@ class RemoteControlFullMountTest {
             }
         }
     }
+
+    @Test fun `REST opt-in lets an unsecured panel reboot from LAN on the first request`() {
+        PaneldServerHttpFixture().use { fixture ->
+            val lanPeer = "192.168.50.20"
+            val rebooted = CountDownLatch(1)
+            val daemon = FakeDaemon(replies = mapOf("REBOOT AWAIT" to "OK")) {
+                if (it == "REBOOT AWAIT") rebooted.countDown()
+            }
+            val owner = RemoteControlRoutes(
+                fixture.config, InteractiveController(canSu = false),
+                SystemController(FakeSystemEnv(), FakeRootShell(), daemon, isDeviceSecure = { false }),
+                stepVolume = {}, stopping = { false }, cacheScreenshot = { null },
+            )
+            field(fixture.server, "remoteControlRoutes", owner)
+            fixture.config.edit { putBoolean("device_local_hardened_security", true) }
+            activateManagedRestPolicy(fixture.config)
+            assertTrue(fixture.config.commitRaw(requireNotNull(SettingsRegistry.spec("rest_api")), "true"))
+            val broker = LocalApprovalBroker.instance
+            val before = broker.pending().map { it.id }.toSet()
+            try {
+                testApplication {
+                    application {
+                        intercept(ApplicationCallPipeline.Setup) {
+                            context.mutableOriginConnectionPoint.remoteAddress = lanPeer
+                        }
+                        fixture.server.mount(this) { lanPeer }
+                    }
+                    val response = client.submitForm("/api/v1/action", Parameters.build { append("a", "reboot") })
+                    assertEquals(HttpStatusCode.Accepted, response.status, response.bodyAsText())
+                    assertEquals("accepted\n", response.bodyAsText())
+                    assertTrue(rebooted.await(10, TimeUnit.SECONDS))
+                    assertEquals(1, daemon.sent.count { it == "REBOOT AWAIT" })
+                    assertEquals(before, broker.pending().map { it.id }.toSet())
+                }
+            } finally {
+                owner.closeAndJoin(1_000)
+                broker.pending().filter { it.id !in before }.forEach { broker.deny(it.id) }
+            }
+        }
+    }
+
     @Test fun `full mount validates remote input and actions behind root guards and bounded readers`() {
         PaneldServerHttpFixture().use { fixture ->
             closedControls(fixture)
@@ -93,40 +136,6 @@ class RemoteControlFullMountTest {
                 val oversized = form("input", "x=" + "1".repeat(PaneldServer.MAX_SMALL_FORM_POST_BODY_BYTES.toInt()))
                 assertEquals(HttpStatusCode.PayloadTooLarge, oversized.status)
                 assertEquals("request too large\n", oversized.bodyAsText())
-            }
-        }
-    }
-
-    @Test fun `full mount refuses hardened remote taps and requires physical approval for reboot`() {
-        PaneldServerHttpFixture().use { fixture ->
-            closedControls(fixture)
-            assertTrue(fixture.config.setSecurityMode(Config.SecurityMode.HARDENED))
-            LocalApprovalBroker.instance.clear()
-            try {
-                testApplication {
-                    application {
-                        intercept(ApplicationCallPipeline.Setup) {
-                            context.mutableOriginConnectionPoint.remoteAddress = "192.168.50.20"
-                        }
-                        fixture.mount(this)
-                    }
-                    val tap = client.submitForm("/api/v1/input", Parameters.build {
-                        append("x", "1"); append("y", "2"); append("capture", "1")
-                    })
-                    assertEquals(HttpStatusCode.Forbidden, tap.status)
-                    assertEquals("remote-input-disabled", JSONObject(tap.bodyAsText()).getString("error"))
-                    suspend fun reboot() = client.submitForm("/api/v1/action", Parameters.build { append("a", "reboot") })
-                    val pending = reboot()
-                    assertEquals(HttpStatusCode.Accepted, pending.status)
-                    val body = JSONObject(pending.bodyAsText())
-                    assertEquals("approval-required", body.getString("error"))
-                    assertTrue(LocalApprovalBroker.instance.approve(body.getString("approval_id")))
-                    val approved = reboot()
-                    assertEquals(HttpStatusCode.ServiceUnavailable, approved.status)
-                    assertEquals("control queue busy\n", approved.bodyAsText())
-                }
-            } finally {
-                LocalApprovalBroker.instance.clear()
             }
         }
     }

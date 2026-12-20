@@ -26,8 +26,9 @@ class ProximityLearningI18nContractTest {
                 permittedSourceIdentical,
                 keys.filterTo(sortedSetOf()) { key ->
                     val translated = target.strings.getValue(key)
-                    translated.text == source.strings.getValue(key).text &&
-                        !EarlyAccessReviewHold.holds(locale, key, translated)
+                    val permittedFallback = EarlyAccessReviewHold.holds(locale, key, translated) ||
+                        approvedClassCSourceHold(locale, key, translated)
+                    translated.text == source.strings.getValue(key).text && !permittedFallback
                 },
             )
         }

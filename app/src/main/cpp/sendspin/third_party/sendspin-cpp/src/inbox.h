@@ -95,6 +95,8 @@ struct InboxEvent {
     /// consumer drops a mismatch so an event queued before a teardown cannot act after it (see
     /// event_is_current()).
     uint32_t epoch{0};
+    /// Transport receipt of a player STREAM_START. Other events leave this zero.
+    int64_t received_us{0};
 };
 
 // ============================================================================
@@ -243,22 +245,23 @@ private:
     std::atomic<uint32_t> pending_{0};
 };
 
-/// @brief Pushes a payload-free lifecycle event, logging a drop if the ring is full
+/// @brief Pushes a lifecycle event, logging a drop if the ring is full
 ///
 /// Shared by the role stream-event and cleared-event producers. `epoch` stamps the producing
 /// role's teardown generation onto the event for event_is_current() to check; it is required,
 /// not defaulted, because an event stamped 0 by omission reads as "the role was never torn
 /// down". `error_level` logs the drop at ERROR rather than WARN: use it for events whose loss
 /// wedges the stream (player START/END), not for the idempotent CLEARED events. `serial` is the
-/// event's InboxEvent::serial.
+/// event's InboxEvent::serial. `received_us` is the event's InboxEvent::received_us.
 inline void push_event_or_log(Inbox* inbox, InboxEventType type, uint8_t code, const char* tag,
                               const char* what, uint32_t epoch, bool error_level = false,
-                              uint16_t serial = 0) {
+                              uint16_t serial = 0, int64_t received_us = 0) {
     InboxEvent event{};
     event.type = type;
     event.code = code;
     event.serial = serial;
     event.epoch = epoch;
+    event.received_us = received_us;
     if (inbox == nullptr || !inbox->push_event(event)) {
         if (error_level) {
             SS_LOGE(tag, "Inbox event ring full; dropping %s", what);

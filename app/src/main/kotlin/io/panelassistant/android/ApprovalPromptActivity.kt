@@ -17,8 +17,7 @@ import io.panelassistant.android.security.PendingApproval
 
 /**
  * Raises each approval the broker starts waiting for on the panel's own screen: wakes the display, then brings
- * [ApprovalPromptActivity] up over whatever is showing. Approvals used to be pull-only (Settings, then the menu,
- * Security mode, Review approvals), so a sidebar restore on a Hardened panel waited unseen until it expired.
+ * [ApprovalPromptActivity] up over whatever is showing. Settings also lists requests under Review approvals.
  * [post] moves the work off the requester's thread: the broker tells this from inside a request.
  */
 internal class ApprovalPrompt(

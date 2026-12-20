@@ -1,0 +1,272 @@
+schema: 2
+id: amazon-fire-hd-10-trona
+version: 1.0.1
+display_name: Amazon Fire HD 10 (11th Gen)
+soc_class: mt8183
+soc:
+  model: MediaTek MT8183
+  introduced_year: 2018
+  cpu_cores:
+    - architecture: Arm Cortex-A73
+      count: 4
+    - architecture: Arm Cortex-A53
+      count: 4
+metadata:
+  author: ha-paneld maintainers
+  source: https://panel-assistant.io/hardware/panels/amazon/fire-hd-10-gen11/
+  license: Apache-2.0
+  maturity: experimental
+  tested_firmware: []
+  limitations:
+    - Derived from stock Fire OS 7.3.3.1 (PS7331.4494N, Android 9 API 28) firmware analysis; not yet verified on live hardware.
+    - No hardware proximity sensor, gyroscope, magnetometer, vibrator, relays, or built-in Ethernet. Use touch, optional front-camera streaming/motion (2 MP front Camera2 FULL), or external Home Assistant triggers.
+    - Accelerometer and ambient light sensor (TYPE_LIGHT) are exposed via standard Android SensorManager for rotation and adaptive dimming.
+    - System WebView is restricted by config_webview_packages.xml to com.amazon.webview.chromium only (Chromium 120 on PS7331.4494N); Google Play and AOSP com.android.webview cannot become the system provider. The OS CA store includes ISRG Root X1 but lacks ISRG Root X2.
+    - Enforcing SELinux on locked stock Fire OS denies eMMC sysfs wear nodes to ordinary apps; storage telemetry degrades cleanly to StatFs("/data") free and total headroom.
+    - Brightness uses Android Settings.System (3..255, default 77) with no /sys/class/backlight node. Media volume uses 25 steps (ro.config.media_vol_steps=25) with safe media volume active; Panel Assistant reads AudioManager.getStreamMaxVolume() dynamically.
+    - Fire OS 7.3.2.2+ blocks pm disable-user --user 0 on com.amazon.firelauncher, Amazon OTA packages, com.amazon.kindle.kso, and com.amazon.dcp; keep those out of taming lists and leave com.amazon.webview.chromium, Settings, SystemUI, com.android.launcher3, com.amazon.platform, and com.amazon.venezia enabled.
+    - For reliable 24/7 wall-panel use, disable Fire OS Smart Suspend (disconnects Wi-Fi overnight), exempt Panel Assistant from Doze, set Screen Lock to None on an ad-free lockscreen (or dim to brightness 3 without sleeping), disable Show Mode and Dreams, keep magnets away from the Hall cover sensor, and cycle a smart plug between 20% and 80% for battery care.
+requires:
+  # hardware.battery, hardware.min_brightness, and provisioning.software.webview ABI/provider fields require the 1.1.0-rc1+ parser.
+  min_core_version: 1.1.0-rc1
+  drivers:
+    - screen.screen-timeout
+    - sensor.android
+    - update.webview
+match:
+  # Match Amazon Fire HD 10 (11th Gen, 2021) exact model KFTRWI on board/device trona so other Fire tablets do not collide.
+  priority: 500
+  fallback: false
+  any:
+    - priority: 950
+      all:
+        - field: model
+          op: equals
+          values:
+            - kftrwi
+        - field: device
+          op: equals
+          values:
+            - trona
+platform:
+  # Stock Fire OS is a locked, SELinux-enforcing user build with no app su.
+  su_form: none
+  app_can_su: false
+  has_recents: true
+  launcher:
+    # Fire Launcher is Amazon's home screen; the navbar Launcher button skips it and opens the admin launcher.
+    vendor_home_packages:
+      - com.amazon.firelauncher
+hardware:
+  led:
+    mechanism: none
+    transfer: identity
+  screen_off: screen-timeout
+  # No /sys/class/backlight node; Fire OS drives backlight through Settings.System.SCREEN_BRIGHTNESS (3..255).
+  backlight:
+    transfer: identity
+    route: setting
+  min_brightness: 3
+  # 6300 mAh Li-ion battery exposed via BatteryManager for Home Assistant 20-80% smart-plug charge care.
+  battery: true
+  has_button_backlight: false
+sensors:
+  proximity: false
+  light_technology: Ambient light
+  cht8305: false
+  room_temp_offset_c: 0.0
+identity:
+  manufacturer: Amazon
+  model: Fire HD 10 (11th Gen)
+  model_label_strategy: display-name
+input:
+  evdev_buttons: []
+  has_physical_buttons: true
+cpu: {}
+display:
+  geometry:
+    - variant: KFTRWI
+      width_px: 1200
+      height_px: 1920
+      active_diagonal_in: 10.1
+      factory_base_dpi: 240
+      evidence: specification
+      evidence_note: Amazon Fire HD 10 (11th Gen, trona / KFTRWI) 10.1-inch 1200x1920 IPS LCD (ro.sf.lcd_density=240).
+provisioning:
+  software:
+    webview:
+      # 64-bit arm64-v8a + 32-bit armeabi-v7a userspace; config_webview_packages.xml allowlists com.amazon.webview.chromium only.
+      abis:
+        - arm64-v8a
+        - armeabi-v7a
+      providers:
+        - com.amazon.webview.chromium
+    # Most preferred first. Amazon's WebView cannot be updated, so GeckoView is expected to serve this
+    # tablet better; this order has not yet been measured on the hardware.
+    renderers:
+      - gecko
+      - webview
+  display: {}
+  # Safe rootless vendor app taming presets for dedicated wall-dashboard use (pm disable-user --user 0).
+  # Excludes Fire OS 7.3.2.2+ protected packages (com.amazon.firelauncher, com.amazon.device.software.ota,
+  # com.amazon.device.software.ota.override, com.amazon.kindle.otter.oobe.forced.ota, com.amazon.kindle.kso,
+  # com.amazon.dcp) and OS/WebView/UI keep-list packages (com.amazon.webview.chromium, com.amazon.settings,
+  # com.android.settings, com.android.systemui, com.android.launcher3, com.amazon.platform, com.amazon.venezia).
+  packages:
+    - package: com.amazon.alexa.multimodal.gemini
+      desired_state: disabled
+      importance: recommended
+      tags:
+        - vendor
+        - ai
+        - overlay
+        - boot
+      note: Show Mode and multimodal Alexa overlay (180 MB); can take foreground focus on power or dock transitions.
+    - package: com.amazon.dee.app
+      desired_state: disabled
+      importance: recommended
+      tags:
+        - vendor
+        - ai
+      note: Amazon Alexa companion app; unnecessary on a dedicated Home Assistant wall dashboard.
+    - package: com.amazon.kor.demo
+      desired_state: disabled
+      importance: recommended
+      tags:
+        - vendor
+        - demo
+      note: Amazon Retail Demo app; safe to disable on owner hardware.
+    - package: com.amazon.advertisingidsettings
+      desired_state: disabled
+      importance: recommended
+      tags:
+        - vendor
+        - telemetry
+      note: Amazon advertising ID settings service; safe to disable for dedicated wall-panel use.
+    - package: com.amazon.hybridadidservice
+      desired_state: disabled
+      importance: recommended
+      tags:
+        - vendor
+        - telemetry
+      note: Amazon hybrid advertising ID service; safe to disable for dedicated wall-panel use.
+    - package: com.amazon.device.metrics
+      desired_state: disabled
+      importance: recommended
+      tags:
+        - vendor
+        - telemetry
+      note: Amazon device metrics collector; safe to disable for dedicated wall-panel use.
+    - package: com.amazon.client.metrics
+      desired_state: disabled
+      importance: recommended
+      tags:
+        - vendor
+        - telemetry
+      note: Amazon client metrics collector; safe to disable for dedicated wall-panel use.
+    - package: com.amazon.wirelessmetrics.service
+      desired_state: disabled
+      importance: recommended
+      tags:
+        - vendor
+        - telemetry
+      note: Amazon wireless metrics service; safe to disable for dedicated wall-panel use.
+    - package: com.amazon.kindle
+      desired_state: disabled
+      importance: optional
+      tags:
+        - vendor
+        - media
+      note: Amazon Kindle reader app (158 MB); safe to disable when the tablet is dedicated to Home Assistant.
+    - package: com.amazon.mp3
+      desired_state: disabled
+      importance: optional
+      tags:
+        - vendor
+        - media
+      note: Amazon Music app (145 MB); safe to disable for dedicated wall-panel use.
+    - package: com.amazon.cloud9
+      desired_state: disabled
+      importance: optional
+      tags:
+        - vendor
+        - browser
+      note: Amazon Silk Browser (119 MB); safe to disable when Panel Assistant owns the dashboard.
+    - package: com.amazon.cloud9.kids
+      desired_state: disabled
+      importance: optional
+      tags:
+        - vendor
+        - kids
+      note: Amazon Silk Browser Kids profile; safe to disable for dedicated wall-panel use.
+    - package: com.amazon.comms.kids
+      desired_state: disabled
+      importance: optional
+      tags:
+        - vendor
+        - kids
+      note: Amazon Kids communications app (86 MB); safe to disable for dedicated wall-panel use.
+    - package: com.amazon.avod
+      desired_state: disabled
+      importance: optional
+      tags:
+        - vendor
+        - media
+      note: Amazon Prime Video app (47 MB); safe to disable for dedicated wall-panel use.
+    - package: com.audible.application.kindle
+      desired_state: disabled
+      importance: optional
+      tags:
+        - vendor
+        - media
+      note: Audible audiobook app (36 MB); safe to disable for dedicated wall-panel use.
+    - package: com.amazon.tahoe
+      desired_state: disabled
+      importance: optional
+      tags:
+        - vendor
+        - kids
+      note: Amazon Kids / FreeTime app (36 MB); safe to disable for dedicated wall-panel use.
+    - package: com.amazon.imdb.tv.mobile.app
+      desired_state: disabled
+      importance: optional
+      tags:
+        - vendor
+        - media
+      note: Amazon Freevee / IMDb TV app; safe to disable for dedicated wall-panel use.
+    - package: com.amazon.photos
+      desired_state: disabled
+      importance: optional
+      tags:
+        - vendor
+        - media
+      note: Amazon Photos app; safe to disable for dedicated wall-panel use.
+    - package: com.amazon.ags.app
+      desired_state: disabled
+      importance: optional
+      tags:
+        - vendor
+        - media
+      note: Amazon GameCircle app; safe to disable for dedicated wall-panel use.
+    - package: com.amazon.windowshop
+      desired_state: disabled
+      importance: optional
+      tags:
+        - vendor
+        - media
+      note: Amazon Shopping app; safe to disable for dedicated wall-panel use.
+    - package: com.amazon.weather
+      desired_state: disabled
+      importance: optional
+      tags:
+        - vendor
+        - media
+      note: Amazon Weather app; safe to disable for dedicated wall-panel use.
+    - package: com.kingsoft.office.amz
+      desired_state: disabled
+      importance: optional
+      tags:
+        - vendor
+        - bloat
+      note: Bundled WPS Office app; safe to disable for dedicated wall-panel use.
+  recipes: []

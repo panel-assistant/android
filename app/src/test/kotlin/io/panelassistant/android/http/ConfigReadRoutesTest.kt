@@ -64,8 +64,9 @@ class ConfigReadRoutesTest {
                         requestStrings = { call ->
                             resolvedRequestStrings(call, persisted, device, allowPseudo = false, catalogueLoader = loader)
                         },
-                        schemaJson = ::renderSyntheticSchema,
+                        schemaJson = { strings, _ -> renderSyntheticSchema(strings) },
                         homeDashboards = { error("the schema read must not query home dashboards") },
+                        gestures = { error("the schema read must not read gestures") },
                         discover = { error("the schema read must not run discovery") },
                         rememberDiscovery = { error("the schema read must not record discovery") },
                     )
@@ -100,12 +101,13 @@ class ConfigReadRoutesTest {
         persisted = "auto"
         assertSchema("/api/v1/config/schema?ha_lang=it", "es", "it:Checked", "en, it")
         // Without an HA choice, Accept-Language wins the Android/device locale.
-        assertSchema("/api/v1/config/schema", "sv, es-MX;q=.8", "es:Checked", "en, es")
+        assertSchema("/api/v1/config/schema", "tr, es-MX;q=.8", "es:Checked", "en, es")
+        assertSchema("/api/v1/config/schema", "sv-SE", "sv:Checked", "en, sv")
         // Unsupported inherited languages fall through to the Android/device locale.
-        assertSchema("/api/v1/config/schema", "sv", "zh-Hans:Checked", "en, zh-Hans")
+        assertSchema("/api/v1/config/schema", "tr", "zh-Hans:Checked", "en, zh-Hans")
         // English is the final fallback when every signal is unsupported.
         device = "ja-JP"
-        assertSchema("/api/v1/config/schema?ha_lang=sv", "ar", "en:Checked", "en")
+        assertSchema("/api/v1/config/schema?ha_lang=tr", "ar", "en:Checked", "en")
     }
 
     private fun renderSyntheticSchema(strings: Strings): String {

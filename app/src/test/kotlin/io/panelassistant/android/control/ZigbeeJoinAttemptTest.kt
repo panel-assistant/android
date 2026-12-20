@@ -2,6 +2,7 @@ package io.panelassistant.android.control
 
 import io.panelassistant.android.platform.Daemon
 import io.panelassistant.android.platform.HelperZigbeeState
+import io.panelassistant.android.platform.HelperZigbeeStateRead
 import io.panelassistant.android.platform.RootShell
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -42,8 +43,9 @@ class ZigbeeJoinAttemptTest {
     private class Gateway(var role: String = "Repeater") : Daemon by FakeDaemon() {
         var running = true
         var readable = true
-        override fun zigbeeState() =
-            if (readable) HelperZigbeeState(setOf("run.sh", "zgateway", "mosquitto"), running, false, null) else null
+        override fun zigbeeStateRead() =
+            if (readable) HelperZigbeeStateRead.Read(HelperZigbeeState(setOf("run.sh", "zgateway", "mosquitto"), running, false, null))
+            else HelperZigbeeStateRead.Unavailable()
         override fun zigbeeRole() = role
     }
 

@@ -219,6 +219,7 @@ data class ProfilePresentation(
             "backup-restore-reservation-failed",
             "backup-revision-store-failed",
             "backup-post-write-coherency-failed",
+            "backup-catalog-changed-selection-unchanged",
             "backup-import-partial-selection-unchanged",
             "backup-restored-selection-unchanged",
             "backup-restored-selection-staged",
@@ -330,6 +331,15 @@ enum class ProfileRisk {
     OVERRIDES_BUNDLED,
 }
 
+data class ProfileMatchedRule(val priority: Int, val predicates: List<ProfileMatchedPredicate>)
+
+data class ProfileMatchedPredicate(
+    val field: ProfileFact,
+    val op: ProfileMatchOp,
+    val value: String,
+    val actual: String,
+)
+
 data class ProfileSummary(
     val ref: ProfileRef,
     val displayName: String,
@@ -357,6 +367,8 @@ data class ProfileSummary(
      * signal, and a backup restore rewrites it, so equal values must fall back to a stable tiebreak.
      */
     val importedAtEpochMs: Long? = null,
+    val effectiveConfiguration: ProfileEffectiveConfiguration? = null,
+    val matchedRule: ProfileMatchedRule? = null,
 )
 
 enum class ProfileDriverKind { LED, SCREEN, RADIO, RELAY, SENSOR, INPUT, UPDATE, ACCESS }
@@ -416,6 +428,8 @@ data class ProfileStatus(
     val issues: List<ProfileIssue> = emptyList(),
     /** Previous proven selection available as an explicit one-step rollback target. */
     val lastKnownGood: ProfileSelection? = null,
+    /** Bundled revision Auto would resolve for this device, or null for the emergency profile. */
+    val automaticRef: ProfileRef? = null,
 )
 
 /** One immutable imported revision carried by a full panel backup. */
@@ -582,19 +596,17 @@ data class ProfileBackup(
         ): ProfileRef? {
             val id = value.opt("id") as? String ?: ""
             val revision = value.opt("revision") as? String ?: ""
-            if (!PROFILE_ID.matches(id) || ".." in id) {
+            if (!isProfileId(id)) {
                 issues += backupIssue("$path.id", "Profile id is invalid.", "backup-profile-id-invalid")
             }
-            if (!REVISION.matches(revision)) {
+            if (!isProfileRevision(revision)) {
                 issues += backupIssue("$path.revision", "Revision must be a lowercase SHA-256.", "backup-revision-sha256-invalid")
             }
-            return if (PROFILE_ID.matches(id) && ".." !in id && REVISION.matches(revision)) {
+            return if (isProfileId(id) && isProfileRevision(revision)) {
                 ProfileRef(id, revision)
             } else null
         }
 
-        private val PROFILE_ID = Regex("^[a-z0-9](?:[a-z0-9.-]{0,126}[a-z0-9])?$")
-        private val REVISION = Regex("^[0-9a-f]{64}$")
     }
 }
 
@@ -724,15 +736,42 @@ data class DeviceFacts(
     val productVersion: String,
     /** `ro.build.display.id` (Android `Build.DISPLAY`): the only fact that tells some vendor boards apart. */
     val buildDisplay: String = "",
+    /** `ro.lineage.device`: set only by LineageOS builds, separating owner-installed builds from stock firmware. */
+    val lineageDevice: String = "",
+    /** `ro.product.system.device`: Android 10+ system-partition device codename. */
+    val systemDevice: String = "",
     /** `persist.smatek.show.navigationbar`: separates Smatek panels from generic Rockchip boards. */
     val smatekShowNavigationBar: String = "",
+    /** `ro.oem.product.brand`: separates OEM brands that share a generic SoM model/device identity. */
+    val oemProductBrand: String = "",
+    /** Core-classified `px30_evb` board family (`smatek-t6e`, `sznaner`, or empty for Sonoff/other). */
+    val px30EvbVariant: String = "",
+    /** `ro.oem.product.name`: OEM hardware model code on Android Things and Treble vendor partitions. */
+    val oemProductName: String = "",
+    /** `ro.build.type` (Android `Build.TYPE`): distinguishes `userdebug`/`eng` owner-provisioned builds from `user` retail firmware. */
+    val buildType: String = "",
+    /** `ro.hardware` (Android `Build.HARDWARE`): distinguishes boards that share `ro.product.device` (e.g. Meta Portal Gen 1 `aloha` vs `ohana`). */
+    val hardware: String = "",
+    /** `ro.product.board` (Android `Build.BOARD`): distinguishes SoC/board platforms when model is generic. */
+    val board: String = "",
+    /** `ro.product.name` (Android `Build.PRODUCT`): distinguishes board products (e.g. Allwinner A133 `ceres_b3`). */
+    val product: String = "",
 ) {
     fun normalized(): DeviceFacts = DeviceFacts(
         model = model.lowercase(),
         device = device.lowercase(),
         productVersion = productVersion.lowercase(),
         buildDisplay = buildDisplay.lowercase(),
+        lineageDevice = lineageDevice.lowercase(),
+        systemDevice = systemDevice.lowercase(),
         smatekShowNavigationBar = smatekShowNavigationBar.lowercase(),
+        oemProductBrand = oemProductBrand.lowercase(),
+        px30EvbVariant = px30EvbVariant.lowercase(),
+        oemProductName = oemProductName.lowercase(),
+        buildType = buildType.lowercase(),
+        hardware = hardware.lowercase(),
+        board = board.lowercase(),
+        product = product.lowercase(),
     )
 }
 
@@ -773,3 +812,12 @@ data class PassiveProfileDraft(
     val report: PassiveProfileReport,
     val issues: List<ProfileIssue>,
 )
+
+private val PROFILE_ID = Regex("^[a-z0-9](?:[a-z0-9.-]{0,126}[a-z0-9])?$")
+private val PROFILE_REVISION = Regex("^[0-9a-f]{64}$")
+
+/** The one profile id rule: lowercase alphanumerics, dots and dashes, no leading or trailing dot or dash, no "..". */
+internal fun isProfileId(id: String): Boolean = PROFILE_ID.matches(id) && ".." !in id
+
+/** A profile revision is the lowercase SHA-256 of its raw bytes. */
+internal fun isProfileRevision(revision: String): Boolean = PROFILE_REVISION.matches(revision)

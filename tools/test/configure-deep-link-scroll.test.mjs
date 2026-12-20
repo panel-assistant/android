@@ -18,7 +18,6 @@ const TARGET = 'g11_f11';
 function page() {
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
     <link rel="stylesheet" href="/info.css">${i18nBridge()}</head><body>
-    <span id="hardened-approval-description"></span><span id="hardened-approval-conditional-description"></span>
     <button id="tab-basic"></button><button id="tab-adv"></button>
     <div id="cfg-status" class="muted"></div><div id="cfg-groups" class="cards"></div>
     <div id="proximity-learning-mount"></div><div id="cfg-msg" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>

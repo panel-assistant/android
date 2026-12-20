@@ -47,19 +47,17 @@ data class LogCaptureRecord(
 
 /**
  * Shared, demand-driven logcat capture. ONE subprocess and ONE redaction pass feed every consumer —
- * the remote [LogShipper] and any live viewers on the `:8888` Logs tab — plus a bounded ring of
+ * the Panel Assistant log stream and any live `logs` subscribers on the panel's session — plus a bounded ring of
  * recent lines so a viewer that attaches while capture is already running gets instant backlog.
  *
- * Runs only while it has subscribers (idle-stop): with log shipping off and no viewer connected
+ * Runs only while it has subscribers (idle-stop): with no Panel Assistant log grant and no viewer connected
  * there is no logcat subprocess at all. Two sources exist as separate instances:
  *  - [app]: ha-paneld's own-process logcat (its `Log.*` output + the Ktor SLF4J lines) —
  *    own-uid, so readable with no `READ_LOGS` permission and no root.
  *  - [system]: full system logcat through the authenticated helper; unavailable without its LOGCAT capability.
- *  - [webView]: the dashboard WebView's JavaScript console, read over the CDP relay by an in-process
- *    [lineStream] instead of a subprocess (see [WebViewConsoleStream]).
  *
  * Every line is [redact]ed for tokens / passwords / URL secrets as it is captured, so both the
- * remote sink AND the local browser view only ever see scrubbed lines.
+ * remote sink AND every live viewer only ever see scrubbed lines.
  */
 class LogCapture(
     private val scope: CoroutineScope,
@@ -91,7 +89,7 @@ class LogCapture(
     private val knownNoise: () -> Set<String> = { emptySet() },
     private val noiseSummaryIntervalMs: Long = 60_000L,
     private val warningLogger: (String) -> Unit = { Log.w(TAG, it); Unit },
-    /** Where the capture loop runs; defaults to IO for blocking log sources. */
+    /** Where the capture loop runs; tests pass a virtual-time dispatcher to drive the restart backoff. */
     private val captureContext: CoroutineContext = Dispatchers.IO,
 ) {
     init {
@@ -203,15 +201,16 @@ class LogCapture(
             selected.add(listener)
             if (run == null) start()
         }
+        val released = AtomicBoolean(false)
         return AutoCloseable {
-            synchronized(this) {
+            if (released.compareAndSet(false, true)) synchronized(this) {
                 selected.remove(listener)
                 if (listeners.isEmpty() && rawListeners.isEmpty()) stop()
             }
         }
     }
 
-    /** Structured events from the same capture and redaction pass as the raw viewer and shipper.
+    /** Structured events from the same capture and redaction pass as the raw viewer and the Panel Assistant stream.
      * Banners, malformed headers and standalone continuation lines have no native event metadata. */
     fun subscribeRecords(listener: (LogCaptureRecord) -> Unit): AutoCloseable = subscribe { line ->
         parseRecord(line)?.let(listener)
@@ -442,11 +441,9 @@ class LogCapture(
                     } catch (e: Exception) {
                         failure = "capture restart: ${e.message}"
                     }
-                    // Output ends the previous outage, even when the source fails again on this pass.
-                    if (emitted.get() != emittedBefore) {
-                        failures = 0
-                        restartRecovered(r)
-                    }
+                    // A pass that produced output was healthy; one that failed or ended silently repeats.
+                    // A healthy pass ends the earlier outage, so its own failure is the first of a new one.
+                    if (emitted.get() != emittedBefore) { failures = 0; restartRecovered(r) }
                     failure?.let { warnRestart(r, it) }
                     val wait = min(restartBaseMs shl min(failures, 20), restartMaxMs)
                     failures++
@@ -549,22 +546,24 @@ class LogCapture(
         }
     }
 
+    /** A source that produced output has recovered: report what is left, so its next failure is logged as new. */
     private fun restartRecovered(source: Run) = synchronized(this) {
         if (closed || run !== source || restartWarning == null) return@synchronized
         flushRestartWarning(final = true)
         restartWarning = null
     }
 
-    /** Report at most when the count doubles, with the final total before moving to a new outage. */
+    /**
+     * A source that cannot start (no LOGCAT helper on a rootless panel) retries once a minute for the
+     * life of the process. Its count is reported when it has doubled since the last report, so a day
+     * of retries logs 12 records rather than 1440; a change of warning or a stop reports what is left.
+     */
     private fun flushRestartWarning(final: Boolean = false) {
         if (restartRepeats > restartReported && (final || restartRepeats >= 2 * restartReported)) {
             warningLogger("$restartWarning (repeated $restartRepeats times)")
             restartReported = restartRepeats
         }
-        if (final) {
-            restartRepeats = 0
-            restartReported = 0
-        }
+        if (final) { restartRepeats = 0; restartReported = 0 }
     }
 
     private fun renderRecord(record: LogCaptureRecord): String {
@@ -599,7 +598,7 @@ class LogCapture(
         private const val CAPTURE_WORK_BYTES_MAX = 4L * 1024 * 1024
 
         /** Own-process logcat — no `READ_LOGS` / root. `-T 1` starts at "now" so a restart doesn't
-         *  replay the whole ring buffer into the shipper. */
+         *  replay the whole ring buffer into its consumers. */
         fun app(scope: CoroutineScope, knownNoise: () -> Set<String> = { emptySet() }) = LogCapture(
             scope,
             listOf("logcat", "-v", "threadtime", "-T", "1", "*:V"),
@@ -628,15 +627,6 @@ class LogCapture(
             longLogcatRecords = true,
             helperDump = helperDump,
             knownNoise = knownNoise,
-        )
-
-        /** Dashboard WebView console over the CDP relay. [enabled] keeps it idle unless log shipping is
-         *  configured; it never starts the relay itself. */
-        fun webView(scope: CoroutineScope, enabled: () -> Boolean) = LogCapture(
-            scope,
-            streamCmd = emptyList(),
-            dumpCmd = { emptyList() },
-            lineStream = WebViewConsoleStream(enabled)::run,
         )
 
         /**

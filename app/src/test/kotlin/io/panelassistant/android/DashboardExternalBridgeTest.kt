@@ -296,7 +296,6 @@ class DashboardV2CompatibilityProbeTest {
     private class ConfigTransport(private val call: ConfigCall) : HaAmbientTransport {
         override suspend fun config(baseUrl: String, accessToken: String): JSONObject = call.run()
         override suspend fun state(baseUrl: String, accessToken: String, entityId: String): JSONObject? = null
-        override suspend fun states(baseUrl: String, accessToken: String): JSONArray = JSONArray()
     }
 
     private companion object { const val URL = "https://ha.example" }
@@ -485,6 +484,56 @@ class ExternalAppV2ProtocolTest {
 }
 
 class HaPaneldV2ProtocolTest {
+    @Test fun `a card tap names the item, a tap token, the action and only a same-HA uri`() {
+        fun parse(payload: String) = HaPaneldV2Protocol.parse("""{"type":"notificationCallback","payload":$payload}""")
+        assertEquals(
+            HaPaneldV2Protocol.Incoming.NotificationCallback(
+                io.panelassistant.android.panelassistant.PanelNotificationCallback("n1", "ab12_-", "CLOSE"), null),
+            parse("""{"id":"n1","tap":"ab12_-","action":"CLOSE"}"""))
+        assertEquals(
+            HaPaneldV2Protocol.Incoming.NotificationCallback(
+                io.panelassistant.android.panelassistant.PanelNotificationCallback("n1", "t", null), null),
+            parse("""{"id":"n1","tap":"t"}"""))
+        assertEquals("/lovelace/cameras",
+            (parse("""{"id":"n1","tap":"t","action":"URI","uri":"/lovelace/cameras"}""") as HaPaneldV2Protocol.Incoming.NotificationCallback).uri)
+        listOf(
+            """{"tap":"t","action":"A"}""", """{"id":"","tap":"t"}""", """{"id":"n1","tap":"bad tap"}""",
+            """{"id":"n1","tap":"${"t".repeat(65)}"}""", """{"id":"n1","tap":"t","action":""}""",
+            """{"id":"n1","tap":"t","action":"A","uri":"/x"}""", """{"id":"n1","tap":"t","action":"URI","uri":"https://e"}""",
+            """{"id":"n1","tap":"t","action":"URI","uri":"//e/x"}""", """{"id":"n1","tap":"t","extra":1}""", "\"x\"",
+        ).forEach { payload ->
+            assertTrue(payload, parse(payload) is HaPaneldV2Protocol.Incoming.Malformed)
+        }
+    }
+
+    @Test fun `notification action geometry accepts ordered viewport bounds or explicit release only`() {
+        fun parse(value: String) = HaPaneldV2Protocol.parse("""{"type":"notificationActions","payload":{"bounds":$value}}""")
+        assertEquals(HaPaneldV2Protocol.Incoming.NotificationActions(null), parse("null"))
+        assertEquals(HaPaneldV2Protocol.Incoming.NotificationActions(0.5 to 1.0), parse("""{"top":0.5,"bottom":1}"""))
+        for (value in listOf("""{"top":-0.01,"bottom":1}""", """{"top":0.8,"bottom":0.5}""", """{"top":0.5,"bottom":1.01}""",
+            """{"top":"0.5","bottom":1}""", "true", "{}", "[]"))
+            assertTrue(value, parse(value) is HaPaneldV2Protocol.Incoming.Malformed)
+        assertTrue(HaPaneldV2Protocol.parse("""{"type":"notificationActions","payload":{}}""") is HaPaneldV2Protocol.Incoming.Malformed)
+    }
+
+    @Test fun `a card that left unseen names its notification`() {
+        fun parse(payload: String) = HaPaneldV2Protocol.parse("""{"type":"notificationUnseen","payload":$payload}""")
+        assertEquals(HaPaneldV2Protocol.Incoming.NotificationUnseen("n1"), parse("""{"id":"n1"}"""))
+        for (payload in listOf("{}", """{"id":""}""", """{"id":1}""", "null"))
+            assertTrue(payload, parse(payload) is HaPaneldV2Protocol.Incoming.Malformed)
+    }
+
+    @Test fun `notification readiness requires typed supported renderer version`() {
+        for (ready in listOf(true, false)) {
+            assertEquals(HaPaneldV2Protocol.Incoming.NotificationRendererReady(ready),
+                HaPaneldV2Protocol.parse("""{"type":"notificationRendererReady","payload":{"ready":$ready,"version":2}}"""))
+        }
+        for (payload in listOf("{}", "{\"ready\":\"true\",\"version\":2}", "{\"ready\":true,\"version\":1}")) {
+            assertTrue(HaPaneldV2Protocol.parse("""{"type":"notificationRendererReady","payload":$payload}""")
+                is HaPaneldV2Protocol.Incoming.Malformed)
+        }
+    }
+
     @Test fun `private telemetry has typed bounded envelopes`() {
         assertEquals(
             HaPaneldV2Protocol.Incoming.EntityFilterSubscriptionModified,

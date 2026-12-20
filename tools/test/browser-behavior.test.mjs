@@ -102,7 +102,6 @@ browserTest('Configure enum labels fit a 1361px viewport at large text in every 
     ['dashboard_theme', 'Dashboard', ['Follow Home Assistant', 'Dark', 'Light']],
     ['voice_audio_source', 'Voice', ['voice_recognition', 'mic', 'voice_communication']],
     ['voice_sensitivity', 'Voice', ['low', 'normal', 'high']],
-    ['log_ship_protocol', 'Logging', ['syslog-udp', 'syslog-tcp', 'http']],
   ];
   const schema = enumSpecs.map(([key, group, options]) => ({
     key, group, options, label: key, help: `${key} help`, tier: 'BASIC', type: 'ENUM', available: true,
@@ -127,7 +126,7 @@ browserTest('Configure enum labels fit a 1361px viewport at large text in every 
     const page = await browser.newPage({ viewport: { width: 480, height: 900 } });
     try {
       await page.goto(harness.url, { waitUntil: 'domcontentloaded', timeout: 5_000 });
-      await page.locator('#cfg-log_ship_protocol select').waitFor();
+      await page.locator('#cfg-voice_sensitivity select').waitFor();
       await page.evaluate(() => { document.documentElement.style.fontSize = '24px'; });
       const geometries = await page.locator('.frow select').evaluateAll((selects) => selects.map((select) => {
         const row = select.closest('.frow');
@@ -335,14 +334,14 @@ browserTest('Unrelated and refused sends preserve the supported browser language
 
 function localizedDashboardHydrationFixture(locale) {
   return screenshotFixture({ locale }).replace(
-    '<body data-hardened="0">',
-    '<body data-hardened="0" data-hydrate="1"><div id="bannerzone"></div>',
+    '<body>',
+    '<body data-hydrate="1"><div id="bannerzone"></div>',
   );
 }
 
 function controlsFixture() {
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-    <link rel="stylesheet" href="/info.css">${i18nBridge()}</head><body data-hardened="0">
+    <link rel="stylesheet" href="/info.css">${i18nBridge()}</head><body>
     <canvas id="perfchart" width="600" height="96"></canvas><canvas id="respchart" width="600" height="150"></canvas>
     <table id="perf"></table><table id="smtbl"></table><table id="streamtbl"></table><table id="topproc"></table><table id="noisyentities"></table>
     <small id="smhdr"></small><small id="perfage"></small><small id="sensage"></small><small id="insthdr"></small><table id="senstbl"></table><p id="insthint"></p>
@@ -362,7 +361,7 @@ function cardMemoryFixture(cold) {
   return `<!doctype html><html><head><style>
     #dashboard-cards{width:820px}.card{box-sizing:border-box;width:400px;min-height:80px;border:1px solid transparent;padding:10px}
     .top-process-card tr{height:34px}
-  </style>${i18nBridge()}</head><body data-hydrate="${cold ? 'cold' : '0'}" data-hardened="0">
+  </style>${i18nBridge()}</head><body data-hydrate="${cold ? 'cold' : '0'}">
     <div id="bannerzone"></div><div id="dashboard-cards" data-card-size-page="dashboard" data-card-size-epoch="1" data-card-size-restore="1">
       <div class="card" data-layout-key="panel-info"${cold ? '' : ' style="height:220px"'}><table id="infotbl"><tr><td>reading…</td></tr></table></div>
       <div class="card" data-layout-key="live-metrics">
@@ -401,7 +400,7 @@ function installCardMemoryFixture(compact) {
 
 function powerSafetyFixture() {
   return `<!doctype html><html><head><meta charset="utf-8">${i18nBridge()}</head><body>
-    <div class="notice" data-severity="action_needed" data-power-safety-banner><span class="notice-pill">Action needed</span><span class="notice-text"><b class="notice-title">Panel power safety: at risk</b> <span class="notice-detail">Panel power safety needs attention.</span></span><span class="notice-action"><form method="post" action="/api/v1/power-safety/repair" data-power-safety-repair style="display:inline"><button class="pbtn" type="submit" data-hardened-approval>Repair power safety</button> <span class="power-safety-repair-result" role="status" aria-live="polite"></span></form></span></div>
+    <div class="notice" data-severity="action_needed" data-power-safety-banner><span class="notice-pill">Action needed</span><span class="notice-text"><b class="notice-title">Panel power safety: at risk</b> <span class="notice-detail">Panel power safety needs attention.</span></span><span class="notice-action"><form method="post" action="/api/v1/power-safety/repair" data-power-safety-repair style="display:inline"><button class="pbtn" type="submit">Repair power safety</button> <span class="power-safety-repair-result" role="status" aria-live="polite"></span></form></span></div>
     <script src="/power-safety.js"></script>
   </body></html>`;
 }
@@ -473,7 +472,7 @@ browserTest('Power safety partial repair offers and submits the exact acknowledg
   await acknowledgeForm.waitFor();
   assert.equal(await acknowledgeForm.locator('input[name="fingerprint"]').inputValue(), fingerprint);
   const hideButton = page.getByRole('button', { name: 'Hide this caution' });
-  assert.equal(await hideButton.getAttribute('data-hardened-approval'), '');
+  assert.equal(await hideButton.getAttribute('data-hardened-approval'), null);
   assert.equal(await hideButton.isEnabled(), true);
 
   await hideButton.click();
@@ -496,13 +495,13 @@ for (const scenario of [
     message: 'The app-owned guard could not be verified.',
   },
   {
-    name: '202 physical approval challenge',
+    name: '403 admission refusal',
     responses: [{
-      status: 202,
-      body: { error: 'approval-required', message: 'Approve this request physically on the panel.' },
+      status: 403,
+      body: { error: 'rest_api_off', message: 'REST API access is off.' },
     }],
     button: 'Repair power safety',
-    message: 'Approve this request physically on the panel.',
+    message: 'REST API access is off.',
   },
   {
     name: '409 stale acknowledgement',
@@ -1002,32 +1001,6 @@ browserTest('Sensitivity preview survives transient HA source loss after its sen
   assert.equal(await page.locator('[data-config-group="Display"]').count(), 1);
   assert.equal(sensitivity, '10');
 });
-browserTest('Configure shows a localized approval challenge on the row and puts the panel value back', async (t) => {
-  const schema = [{ key: 'ha_url', label: 'Home Assistant URL', group: 'Dashboard', type: 'STRING', available: true }];
-  const harness = await startHarness((path, request) => {
-    if (path === '/api/v1/config/schema') return json(schema);
-    if (path === '/api/v1/config') {
-      if (request.method === 'POST') return json({ error: 'approval-required', message: 'Approve this change on the panel.' }, 202);
-      return json({ settings: { ha_url: 'http://ha.local:8123' }, ha_expose: {}, ha_auth: {} });
-    }
-    if (path === '/api/v1/apps') return json({ apps: [] });
-    if (path === '/api/v1/radio') return json({ present: false });
-    if (path === '/api/v1/proximity') return json({ present: false });
-  }, () => fixture({ 'configure.approval.retry': '请在面板上批准此请求，然后重试。' }));
-  const browser = await chromium.launch({ executablePath: chrome, headless: true });
-  const page = await browser.newPage();
-  page.setDefaultTimeout(1_500);
-  t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
-  await page.goto(harness.url, { waitUntil: 'domcontentloaded', timeout: 5_000 });
-  const address = page.locator('#cfg-ha_url input');
-  await address.fill('http://new-ha.local:8123');
-  await address.press('Tab');
-  const challenge = '请在面板上批准此请求，然后重试。';
-  await page.locator('#cfg-ha_url .cfg-row-message').getByText(challenge, { exact: true }).waitFor();
-  await page.waitForFunction((text) => document.getElementById('cfg-msg').textContent === text, challenge);
-  assert.equal(await address.inputValue(), 'http://ha.local:8123', 'an unapproved change is not shown as the panel value');
-});
-
 browserTest('Configure preserves the selected locale in its Display Sizing deep link', async (t) => {
   const schema = [{
     key: 'dashboard_zoom', label: '缩放', help: '帮助', helpLanguage: 'zh-Hans', group: 'Dashboard',
@@ -1296,17 +1269,60 @@ browserTest('OAuth, auto-brightness and proximity journeys use their bounded loc
   });
   const browser = await chromium.launch({ executablePath: chrome, headless: true });
   const page = await browser.newPage();
-  page.setDefaultTimeout(1_500);
+  page.setDefaultTimeout(5_000);
   t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
+  // History loads independently of both button journeys.
+  const history = page.waitForRequest((req) => new URL(req.url()).pathname === '/api/v1/auto-brightness/history');
   await page.goto(harness.url, { waitUntil: 'domcontentloaded', timeout: 5_000 });
-  await page.getByRole('button', { name: 'Connect' }).click();
+  await Promise.all([history, page.getByRole('button', { name: 'Connect' }).click()]);
   await assert.doesNotReject(page.getByText('Sign-in link ready. Open it normally or copy it into a private window.').waitFor());
   await assert.doesNotReject(page.getByRole('link', { name: 'Open sign-in' }).getAttribute('href').then((href) => assert.match(href, /state=opaque/)));
-  await page.getByRole('button', { name: 'Set up proximity on panel' }).click();
+  await page.getByText('Proximity is ready', { exact: true }).waitFor();
+  // Headless Chromium can stop delivering animation frames after OAuth's
+  // scroll. Use native keyboard activation so this endpoint journey does not
+  // depend on compositor stability polling.
+  await page.getByRole('button', { name: 'Set up proximity on panel' }).press('Enter');
   await assert.doesNotReject(page.getByText('Ready to begin on the panel').waitFor());
   assert.ok(calls.includes('POST /api/v1/ha/oauth/start'));
   assert.ok(calls.includes('GET /api/v1/auto-brightness'));
   assert.ok(calls.includes('GET /api/v1/auto-brightness/history'));
+  assert.ok(calls.includes('POST /api/v1/proximity/calibration'));
+});
+
+browserTest('Proximity setup button keeps focus across a concurrent Configure re-render', async (t) => {
+  const calls = [];
+  let releaseApps;
+  const appsGate = new Promise((resolve) => { releaseApps = resolve; });
+  let proximity = { present: true, phase: 'ready', requiredGestures: 3, acceptedGestures: 3, session: { active: false } };
+  const schema = [
+    { key: 'ha_url', label: 'Home Assistant URL', group: 'Dashboard', type: 'STRING', available: true },
+    { key: 'auto_brightness', label: 'Adaptive brightness', group: 'Display', type: 'BOOL', available: true },
+  ];
+  const harness = await startHarness(async (path, request) => {
+    calls.push(`${request.method} ${path}`);
+    if (path === '/api/v1/config/schema') return json(schema);
+    if (path === '/api/v1/config') return json({ settings: { ha_url: 'https://ha.example', auto_brightness: 'true' }, ha_expose: {}, ha_auth: {} });
+    if (path === '/api/v1/apps') { await appsGate; return json({ apps: [] }); }
+    if (path === '/api/v1/radio') return json({ present: false });
+    if (path === '/api/v1/auto-brightness') return json({ available: true, state: 'learning', source_label: 'panel sensor', sourceAvailable: true, latestLux: 42 });
+    if (path.startsWith('/api/v1/auto-brightness/history')) return json({ points: [], bucket_minutes: 5 });
+    if (path === '/api/v1/proximity') return json(proximity);
+    if (path === '/api/v1/proximity/calibration') { proximity = { ...proximity, phase: 'calibrating', stage: 'intro', sessionActive: true, sessionId: 'test-session' }; return json(proximity); }
+  });
+  const browser = await chromium.launch({ executablePath: chrome, headless: true });
+  const page = await browser.newPage();
+  page.setDefaultTimeout(1_500);
+  t.after(async () => { releaseApps(); await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
+  await page.goto(harness.url, { waitUntil: 'domcontentloaded', timeout: 5_000 });
+  await page.getByText('Proximity is ready', { exact: true }).waitFor();
+  const startButton = page.getByRole('button', { name: 'Set up proximity on panel' });
+  await startButton.focus();
+  // Release a late /api/v1/apps response so Configure runs render() while the proximity button holds focus.
+  releaseApps();
+  await page.locator('#cfg-auto_brightness').waitFor();
+  assert.equal(await startButton.evaluate((el) => el === document.activeElement), true);
+  await page.keyboard.press('Enter');
+  await assert.doesNotReject(page.getByText('Ready to begin on the panel').waitFor());
   assert.ok(calls.includes('POST /api/v1/proximity/calibration'));
 });
 
@@ -1456,45 +1472,6 @@ browserTest('Persistent pending apply does not rebuild auto-sleep or reset the H
   assert.equal(await page.locator('#cfg-touch_sound .apply-pending-status').count(), 1);
   assert.equal(await page.locator('#cfg-ha-oauth .ha-oauth-status').textContent(), 'Connected as Panel User');
   assert.equal(await page.locator('#auto-sleep-prerequisite-status').textContent(), 'Home Assistant Area: Office');
-});
-
-browserTest('Logging Configure card omits sink actions and Dashboard-owned live state', async (t) => {
-  let statusCalls = 0;
-  const schema = [
-    { key: 'log_ship_enabled', label: 'Ship logs', group: 'Logging', type: 'BOOL', available: true },
-    { key: 'log_ship_host', label: 'Sink host', group: 'Logging', type: 'STRING', available: true },
-    { key: 'log_ship_port', label: 'Sink port', group: 'Logging', type: 'INT', available: true, min: 1, max: 65535 },
-    { key: 'log_ship_protocol', label: 'Protocol', group: 'Logging', type: 'ENUM', available: true,
-      options: ['syslog-udp', 'syslog-tcp', 'http'] },
-  ];
-  const harness = await startHarness((path) => {
-    if (path === '/api/v1/config/schema') return json(schema);
-    if (path === '/api/v1/config') return json({
-      settings: { log_ship_enabled: true, log_ship_host: 'collector.lan', log_ship_port: 514,
-        log_ship_protocol: 'syslog-tcp' },
-      ha_expose: {}, ha_auth: { configured: false },
-    });
-    if (path === '/api/v1/apps') return json({ apps: [] });
-    if (path === '/api/v1/radio') return json({ present: false });
-    if (path === '/api/v1/proximity') return json({ present: false });
-    if (path === '/api/v1/logship/status') {
-      statusCalls++;
-      return json({ enabled: true, configured: true, text: 'tcp://collector.lan:514 · connected · 1 line sent' });
-    }
-  });
-  const browser = await chromium.launch({ executablePath: chrome, headless: true });
-  const page = await browser.newPage();
-  page.setDefaultTimeout(7_000);
-  t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
-  await page.goto(harness.url, { waitUntil: 'domcontentloaded', timeout: 5_000 });
-  await page.evaluate(() => window.cfgTab(true));
-  const card = page.locator('[data-config-group="Logging"]');
-  await card.waitFor();
-  assert.equal(await card.getByText('Check the sink', { exact: true }).count(), 0);
-  assert.equal(await card.getByRole('button', { name: 'Test sink' }).count(), 0);
-  assert.equal(await card.getByText('Current state', { exact: true }).count(), 0);
-  await page.waitForTimeout(50);
-  assert.equal(statusCalls, 0);
 });
 
 // ---------------------------------------------------------------------------
@@ -1673,7 +1650,6 @@ browserTest('dashboard scroll position survives a reload at every narrow width',
 function apkInstallCardFixture() {
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
     <link rel="stylesheet" href="/info.css">${i18nBridge()}</head><body>
-    <span id="hardened-approval-description"></span>
     <div id="install-cards">
       <div class="card" data-layout-key="apk-install"><h2>Install an APK</h2>
         <label style="display:flex;flex-direction:row;gap:8px;align-items:center"><input type="checkbox" id="apk-allow" checked onchange="apkAllow(this)"> Enable APK install on this panel</label>
@@ -1719,9 +1695,8 @@ browserTest('APK preview offers Install and Cancel, and Cancel discards the exac
   const cancel = page.getByRole('button', { name: 'Cancel' });
   await install.waitFor();
   assert.equal(await cancel.count(), 1, 'the inspected preview must offer Cancel beside Install');
-  assert.equal(await install.getAttribute('data-hardened-approval'), '', 'installing is the approval-gated act');
-  assert.equal(await cancel.getAttribute('data-hardened-approval'), null,
-    'cancel removes uncommitted bytes and must stay available in Hardened mode');
+  assert.equal(await install.getAttribute('data-hardened-approval'), null);
+  assert.equal(await cancel.getAttribute('data-hardened-approval'), null);
   assert.match(await page.locator('#apk-preview').textContent(), /choose another file or link/);
 
   await cancel.click();
@@ -2420,9 +2395,16 @@ browserTest('Panel proximity Auto-sleep works without HA prerequisites or an HA 
     { key: 'presence_mode', label: 'Auto-sleep presence source', group: 'Behaviour', type: 'ENUM', available: true, options: ['automatic', 'home_assistant', 'off'], optionLabels: ['Automatic', 'Home Assistant device', 'Off'] },
     { key: 'auto_sleep', label: 'Auto sleep', group: 'Behaviour', type: 'BOOL', available: true },
   ];
-  const harness = await startHarness((path) => {
+  // The panel stores each write, and its reply and later reads carry the stored values.
+  const settings = { auto_sleep: true, presence_mode: 'automatic' };
+  const harness = await startHarness(async (path, request) => {
     if (path === '/api/v1/config/schema') return json(schema);
-    if (path === '/api/v1/config') return json({ settings: { auto_sleep: true, presence_mode: 'automatic' }, ha_expose: {} });
+    if (path === '/api/v1/config') {
+      if (request.method === 'POST') {
+        for (const [key, value] of new URLSearchParams(await requestBody(request))) settings[key] = key === 'auto_sleep' ? value === 'true' : value;
+      }
+      return json({ settings, ha_expose: {} });
+    }
     if (path === '/api/v1/apps') return json({ apps: [] });
     if (path === '/api/v1/radio' || path === '/api/v1/proximity') return json({ present: false });
     if (path === '/api/v1/auto-sleep/prerequisite') { prerequisiteGets++; return json({ eligible: false, phase: 'unassigned' }); }
@@ -2500,10 +2482,14 @@ for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
     const maximum = page.locator('#cfg-auto_brightness_maximum_percent input');
     await page.waitForFunction(() => document.querySelector('#cfg-auto_brightness_maximum_percent input')?.disabled === false);
     const preview = page.waitForRequest((request) => new URL(request.url()).searchParams.get('maximum_percent') === '70');
-    const committed = page.waitForResponse((response) => response.url().endsWith('/api/v1/config') && response.request().method() === 'POST');
-    await maximum.fill('70'); await maximum.press('Enter');
+    // Observe the debounced preview before committing. Saving also requests history.
+    await maximum.fill('70');
     assert.equal(new URL((await preview).url()).searchParams.get('minimum_percent'), '12');
-    await committed;
+    assert.deepEqual(posts, []);
+    await Promise.all([
+      page.waitForResponse((response) => response.url().endsWith('/api/v1/config') && response.request().method() === 'POST'),
+      maximum.press('Enter'),
+    ]);
     assert.deepEqual(posts, [{ auto_brightness_maximum_percent: '70' }]);
     for (const width of [320, 768, 1200]) {
       await page.setViewportSize({ width, height: 600 });
@@ -2519,21 +2505,21 @@ for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
     await maximum.fill('12'); await maximum.press('Enter');
     const refusal = 'Not saved: auto_brightness_maximum_percent: must be above the minimum level';
     await page.locator('#cfg-auto_brightness_maximum_percent .cfg-row-message').getByText(refusal, { exact: true }).waitFor();
-    await page.waitForFunction((text) => document.getElementById('cfg-msg').textContent === text, refusal);
+    await page.waitForFunction((text) => document.getElementById('cfg-msg').textContent === text, refusal, { polling: 50 });
     assert.equal(await maximum.inputValue(), '70');
     assert.deepEqual(posts, [{ auto_brightness_maximum_percent: '70' }, { auto_brightness_maximum_percent: '12' }]);
     // An out-of-range maximum is never sent: the row names the rule and the stored maximum comes back.
     await maximum.fill('101'); await maximum.press('Enter');
     const rule = 'Maximum level must be a whole number between 5 and 100.';
     await page.locator('#cfg-auto_brightness_maximum_percent .cfg-row-message').getByText(rule, { exact: true }).waitFor();
-    await page.waitForFunction((text) => document.getElementById('cfg-msg').textContent === text, rule);
+    await page.waitForFunction((text) => document.getElementById('cfg-msg').textContent === text, rule, { polling: 50 });
     assert.equal(await maximum.inputValue(), '70');
     assert.equal(posts.length, 2);
     const sent = page.waitForResponse((response) => response.url().endsWith('/api/v1/config') && response.request().method() === 'POST');
     await maximum.fill('60'); await maximum.press('Enter');
     await sent;
     assert.deepEqual(posts.at(-1), { auto_brightness_maximum_percent: '60' });
-    await page.waitForFunction(() => !document.querySelector('#cfg-auto_brightness_maximum_percent .cfg-row-message'));
+    await settled(page, () => !document.querySelector('#cfg-auto_brightness_maximum_percent .cfg-row-message'));
     await page.reload({ waitUntil: 'domcontentloaded' });
     assert.equal(await maximum.inputValue(), '60');
   });

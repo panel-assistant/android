@@ -14,7 +14,6 @@ import io.panelassistant.android.CommandOrigin
 import io.panelassistant.android.ManageOperations
 import io.panelassistant.android.ManageReply
 import io.panelassistant.android.ManageTable
-import io.panelassistant.android.security.LocalApprovalBroker
 import io.ktor.client.request.forms.submitForm
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -73,7 +72,6 @@ class VoiceRoutesTest {
                         voiceTest = VoiceTestTrigger { triggered++; VoiceTestTrigger.Result.Accepted },
                         wakeWords = null,
                         onWakeWordsChanged = {},
-                        authorize = { _, _, _, _ -> true },
                         voiceDiagnostics = control,
                     )
                 }
@@ -146,7 +144,7 @@ class VoiceRoutesTest {
         val relay = CommandOrigin.user("0123456789abcdef0123456789abcdef").withConnection("relay-1")
         fun manage(op: String, args: JSONObject = JSONObject()): ManageReply {
             val answers = LinkedBlockingQueue<ManageReply>()
-            ManageOperations(table, { LocalApprovalBroker.instance }).manage("v-$op", op, args, relay) { answers.put(it) }
+            ManageOperations(table).manage("v-$op", op, args, relay) { answers.put(it) }
             return requireNotNull(answers.poll(10, TimeUnit.SECONDS)) { "$op answered" }
         }
 

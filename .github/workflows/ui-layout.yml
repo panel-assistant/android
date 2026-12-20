@@ -34,65 +34,39 @@ defaults:
 # playwright-core version (a test in tools/test enforces it). Chromium is that image's build, passed to the
 # tests as CHROME.
 jobs:
-  # The rest of tools/test: behaviour tests and the layout gate's own negative controls, in three shards.
-  suite:
+  # One job, so a runner that runs a workflow's jobs one after another still runs these legs together. A
+  # `shard` leg runs the rest of tools/test, behaviour tests and the layout gate's own negative controls; a
+  # `browser` leg runs a group of one browser's pages for the layout gate, two at a time, each in its own
+  # process and fixture server. Legs are listed slowest first, so a runner that holds some back starts the
+  # long ones first and the short ones fill in behind them.
+  browser-tests:
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !endsWith(github.actor, '[bot]') && !endsWith(github.triggering_actor, '[bot]') && vars.CI_RUNNER == 'blacksmith' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     container:
-      image: mcr.microsoft.com/playwright:v1.65.2-noble@sha256:d25b33f3d4d72b7cdc149823ebe8ced8df5d9cd2ceb543cfc92e1bfac071d2e5
+      image: mcr.microsoft.com/playwright:v1.64.1-noble@sha256:47b510dd9230bf0b9bfc9b20102241e577ea7a99334ab4c3ca19f19770e9b8ea
       options: --ipc=host
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
-    name: suite · ${{ matrix.shard }}/3
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '22.23.2'
-      - name: Install playwright-core
-        run: cd tools/test && npm ci --ignore-scripts
-      - name: Restore the DejaVu font packages
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: /tmp/fonts-dejavu
-          key: fonts-dejavu-2.37-8-40049660c194-8a599d655330
-      - name: Install the hosted runners' default font
-        run: .github/scripts/install-dejavu-fonts.sh /tmp/fonts-dejavu
-      - name: Run tools/test
-        run: |
-          cd tools/test
-          export CHROME="$(node -e "console.log(require('playwright-core').chromium.executablePath())")"
-          test -x "$CHROME"
-          # Tests that read app/build/test-fixtures need the JVM unit tests' output, so ci.yml runs them.
-          tests=()
-          for test in ./*.test.mjs; do grep -q 'test-fixtures' "$test" || tests+=("$test"); done
-          node --test --test-shard=${{ matrix.shard }}/3 "${tests[@]}"
-
-  # Each job runs a group of one browser's pages two at a time, each in its own process and fixture server.
-  layout:
-    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !endsWith(github.actor, '[bot]') && !endsWith(github.triggering_actor, '[bot]') && vars.CI_RUNNER == 'blacksmith' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
-    container:
-      image: mcr.microsoft.com/playwright:v1.65.2-noble@sha256:d25b33f3d4d72b7cdc149823ebe8ced8df5d9cd2ceb543cfc92e1bfac071d2e5
-      options: --ipc=host
-    timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        # Each browser's pages split by measured gate time so no group runs much past two minutes.
-        # Keep in step with tools/test/language-layout/pages/index.mjs (a test in tools/test enforces it).
+        # A browser group runs its pages in two processes, each page starting when a process is free, so
+        # the pages are grouped by measured gate time for both processes to finish together. `page@K/N`
+        # is one of N parts of a page's languages: WebKit's Configure over eighteen languages took longer
+        # than this job's ten minutes on its own, so it is split over three legs and Install over two, with
+        # the short pages filling in behind the third Configure part. In halves, a Configure leg took 8.5
+        # minutes alone on the private runner (2026-12-18) and ran past ten beside the emulators.
+        # Keep the browser groups in step with tools/test/language-layout/pages/index.mjs and the shards
+        # with the count passed to suite-shard.mjs below (tests in tools/test enforce both).
         include:
-          - { browser: webkit, pages: configure }
-          - { browser: webkit, pages: install setup }
-          - { browser: webkit, pages: logs entities }
-          - { browser: webkit, pages: profiles api dashboard }
+          - { shard: 1 }
+          - { shard: 2 }
+          - { shard: 3 }
+          - { browser: webkit, pages: configure@1/3 install@1/2 }
+          - { browser: webkit, pages: configure@2/3 install@2/2 }
+          - { browser: webkit, pages: configure@3/3 api setup }
           - { browser: chromium, pages: configure install }
-          - { browser: chromium, pages: profiles logs }
           - { browser: chromium, pages: api entities setup dashboard }
-    name: layout · ${{ matrix.browser }} · ${{ matrix.pages }}
+          - { browser: webkit, pages: dashboard entities }
+    name: ${{ matrix.shard && format('suite · {0}/3', matrix.shard) || format('layout · {0} · {1}', matrix.browser, matrix.pages) }}
     env:
       LAYOUT_PAGE_LIST: ${{ matrix.pages }}
       LAYOUT_BROWSERS: ${{ matrix.browser }}
@@ -112,39 +86,59 @@ jobs:
           key: fonts-dejavu-2.37-8-40049660c194-8a599d655330
       - name: Install the hosted runners' default font
         run: .github/scripts/install-dejavu-fonts.sh /tmp/fonts-dejavu
+      - name: Run tools/test
+        if: matrix.shard
+        run: |
+          cd tools/test
+          export CHROME="$(node -e "console.log(require('playwright-core').chromium.executablePath())")"
+          test -x "$CHROME"
+          # Tests that read app/build/test-fixtures need the JVM unit tests' output, so ci.yml runs them;
+          # suite-shard.mjs leaves them out and deals the rest into shards by measured time.
+          list="$(node suite-shard.mjs ${{ matrix.shard }} 3)"
+          test -n "$list"
+          mapfile -t tests <<<"$list"
+          # node --test otherwise runs one file per reported CPU, and most files start their own Chromium: a
+          # container reports every host core, so 15 browsers shared two CPUs on the private runner.
+          node --test --test-concurrency=4 "${tests[@]}"
       - name: Language layout gate
+        if: matrix.browser
         run: |
           cd tools/test
           export CHROME="$(node -e "console.log(require('playwright-core').chromium.executablePath())")"
           test -x "$CHROME"
           mkdir -p layout-out
-          printf '%s\n' $LAYOUT_PAGE_LIST | xargs -P 2 -I{} sh -c \
-            'LAYOUT_PAGES={} node --test language-layout-gate.mjs > layout-out/{}.log 2>&1; echo $? > layout-out/{}.rc'
+          # A leg item is a page, or page@K/N for one part of its languages.
+          printf '%s\n' $LAYOUT_PAGE_LIST | xargs -P 2 -n 1 sh -c \
+            'item="$1"; page="${item%@*}"; part=""; [ "$page" = "$item" ] || part="${item#*@}"; out="layout-out/$(printf %s "$item" | tr "@/" "--")"
+             LAYOUT_PAGES="$page" LAYOUT_LOCALE_PART="$part" node --test language-layout-gate.mjs > "$out.log" 2>&1; echo $? > "$out.rc"' sh
           status=0
           for page in $LAYOUT_PAGE_LIST; do
-            echo "::group::$page · $LAYOUT_BROWSERS"; cat "layout-out/$page.log"; echo "::endgroup::"
-            if [ "$(cat "layout-out/$page.rc" 2>/dev/null)" != 0 ]; then
+            out="layout-out/$(printf %s "$page" | tr "@/" "--")"
+            echo "::group::$page · $LAYOUT_BROWSERS"; cat "$out.log"; echo "::endgroup::"
+            if [ "$(cat "$out.rc" 2>/dev/null)" != 0 ]; then
               echo "::error::layout gate failed for $page in $LAYOUT_BROWSERS"; status=1
             fi
           done
           exit $status
 
-  # The single check to require: green only when every layout shard and the suite passed.
+  # The single check to require: green only when every suite shard and layout group passed.
   ui-layout:
     if: always()
-    needs: [suite, layout]
+    needs: [browser-tests]
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
       - name: Every layout and suite job passed
         run: |
-          echo "suite=${{ needs.suite.result }} layout=${{ needs.layout.result }}"
-          test "${{ needs.suite.result }}" = success
-          test "${{ needs.layout.result }}" = success
+          echo "browser-tests=${{ needs.browser-tests.result }}"
+          test "${{ needs.browser-tests.result }}" = success
 
-  # Report-only layout stability; not part of the aggregate and not run on pushes to main.
+  # Report-only layout stability; not part of the aggregate and not run on pushes to main. A private CI
+  # rehearsal (CI_REHEARSAL) skips it too: nobody reads its report there, and it added 4.5 minutes.
   cls:
-    if: github.event_name != 'push'
+    if: github.event_name != 'push' && vars.CI_REHEARSAL != 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -168,7 +162,7 @@ jobs:
   # slowdown shows on the push that caused it rather than in the next weekly check. GitHub-hosted on purpose.
   budget:
     if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-    needs: [suite, layout, ui-layout, cls]
+    needs: [browser-tests, ui-layout, cls]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

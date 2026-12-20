@@ -4,16 +4,32 @@ import io.panelassistant.android.device.profile.ProfileActivationPhase
 import io.panelassistant.android.device.profile.ProfileActivationState
 import io.panelassistant.android.device.profile.ProfileAdmin
 import io.panelassistant.android.device.profile.ProfileBackup
+import io.panelassistant.android.device.profile.ProfileBackupRestoreOutcome
+import io.panelassistant.android.device.profile.ProfileBackupRestorePlan
+import io.panelassistant.android.device.profile.ProfileBackupRestoreResult
 import io.panelassistant.android.device.profile.ProfileRef
 import io.panelassistant.android.device.profile.ProfileSelection
 import io.panelassistant.android.device.profile.ProfileStatus
 
+import io.panelassistant.android.BuildConfig
 import io.panelassistant.android.CommandOrigin
 import io.panelassistant.android.Config
+import io.panelassistant.android.HaConnectionAdvertisement
+import io.panelassistant.android.HaConnectionRoutes
 import io.panelassistant.android.ManageReply
+import io.panelassistant.android.commitPanelLocalAccount
+import io.panelassistant.android.commitServedEntityFilter
+import io.panelassistant.android.dashboard.EntityFilterProtocol
+import io.panelassistant.android.dashboardEntityFilterIds
+import io.panelassistant.android.dashboardEntityServerManaged
+import io.panelassistant.android.dashboardEntityTargetKey
+import io.panelassistant.android.haAuthSnapshot
+import io.panelassistant.android.prepareDashboardEntityInstance
+import io.panelassistant.android.setDashboardEntityLearningEnabled
+import io.panelassistant.android.setHaConnection
 import io.panelassistant.android.backup.PanelBackup
 import io.panelassistant.android.config.SettingsRegistry
-import io.panelassistant.android.security.LocalApprovalBroker
+import io.panelassistant.android.security.HaServerTrust
 import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
 import io.ktor.client.plugins.websocket.WebSockets as ClientWebSockets
 import io.ktor.client.plugins.websocket.webSocket
@@ -23,12 +39,15 @@ import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
 import java.security.MessageDigest
-import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
-import org.junit.After
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import io.ktor.client.request.post
 import io.ktor.client.request.header
 import io.ktor.client.request.setBody
@@ -44,7 +63,144 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PaneldServerBackupRestoreRoutesTest {
-    @After fun clearApprovals() = LocalApprovalBroker.instance.clear()
+    @Test fun `LAN restore preview admits only settings for the retained managed sign-in`() {
+        PaneldServerHttpFixture().use { fixture ->
+            val config = fixture.config
+            val currentUrl = "https://current-ha.test"
+            val instance = "a".repeat(32)
+            val user = "c".repeat(32)
+            val key = HaServerTrust.SETTING_KEY
+            fun certificate(name: String): String = HaServerTrust.toPem(HaServerTrust.parsePem(
+                checkNotNull(javaClass.getResource("/ha-server-trust/$name.pem")).readText(),
+            ))
+            val currentCertificate = certificate("selfA")
+            assertTrue(config.setHaConnection(currentUrl, "initial-access"))
+            assertTrue(HaConnectionRoutes.learn(
+                config, HaConnectionRoutes.current(config),
+                HaConnectionAdvertisement(instance, "b".repeat(32), listOf(currentUrl)),
+            ))
+            assertTrue(config.commitPanelLocalAccount(
+                HaConnectionRoutes.current(config),
+                config.haAuthSnapshot().copy(accessToken = "managed-access", refreshToken = "managed-refresh"),
+                instance, user,
+            ) { true })
+            config.setRaw(requireNotNull(SettingsRegistry.spec(key)), currentCertificate)
+            val currentSignIn = config.haAuthSnapshot()
+            testApplication {
+                application {
+                    intercept(io.ktor.server.application.ApplicationCallPipeline.Setup) {
+                        context.mutableOriginConnectionPoint.remoteAddress = "192.168.50.20"
+                    }
+                    fixture.mount(this)
+                }
+                for (archivedCertificate in listOf(certificate("selfB"), null)) {
+                    val archived = JSONObject().put("ha_url", "https://archived-ha.test")
+                        .put("friendly_name", "Restored name")
+                    archivedCertificate?.let { archived.put(key, it) }
+                    val backup = JSONObject().put("kind", "ha-paneld-backup")
+                        .put("schema", SettingsRegistry.SCHEMA).put("config", archived).toString()
+                    val response = client.post("/api/v1/restore?dry_run=1") { setBody(backup) }
+                    val body = response.bodyAsText()
+                    assertEquals(body, HttpStatusCode.OK, response.status)
+                    val preview = JSONObject(body)
+                    assertEquals(body, 1, preview.getInt("config_keys"))
+                    assertEquals(archivedCertificate != null, preview.getJSONArray("config_skipped").toString().contains(key))
+                    assertEquals(currentSignIn, config.haAuthSnapshot())
+                    assertTrue(config.stringPref(key) == currentCertificate)
+                }
+            }
+        }
+    }
+
+    @Test fun `a full archive cannot select entities for the retained live account in central-only mode`() {
+        withFullReadServer { config, fixture ->
+            val url = "http://ha.example:8123"
+            assertTrue(config.setHaConnection(url, "archive-account"))
+            config.setHomeDashboard("/lovelace")
+            config.setDashboardEntityLearningEnabled(true)
+            val instance = requireNotNull(config.prepareDashboardEntityInstance(url, "/lovelace", "test-ha"))
+            fun serve(ids: List<String>) {
+                val publication = config.commitServedEntityFilter(
+                    instance, ids, EntityFilterProtocol.hash(ids), expectedFirstTarget = config.dashboardEntityTargetKey,
+                )
+                assertTrue(publication.toString(), publication.changed)
+                assertEquals(ids, config.dashboardEntityFilterIds)
+            }
+            val archivedIds = listOf("sensor.archive_account")
+            serve(archivedIds)
+            val name = requireNotNull(SettingsRegistry.spec("friendly_name"))
+            config.setRaw(name, "Archived name")
+            val builder = fixture.backupBuilder(null, config = config, exportState = { emptyList() }) { spec, live ->
+                effectiveSettingValue(config, spec, live)
+            }
+            fun archive() = builder.build(CompanionBackupRequest.EXCLUDED, "").use { it.file.readBytes() }
+            val validBackup = archive()
+            config.setRaw(requireNotNull(SettingsRegistry.spec("ha_token_expiry")), "1")
+            val expiredBackup = archive()
+
+            assertTrue(config.setHaConnection(url, "live-account"))
+            config.setRaw(name, "Changed name")
+            fixture.enableRestoreCapabilityRefresh()
+            testApplication {
+                application { fixture.mount(this) }
+                suspend fun restore(backup: ByteArray, expectedToken: String) {
+                    val response = client.post("/api/v1/restore") { setBody(backup) }
+                    val body = response.bodyAsText()
+                    assertEquals(body, HttpStatusCode.OK, response.status)
+                    assertEquals("started", JSONObject(body).getString("status"))
+                    withTimeout(5_000) { while (InstallProgress.running) delay(10) }
+                    val progress = InstallProgress.json()
+                    assertTrue(progress, JSONObject(progress).optJSONObject("result")?.optString("status")
+                        in setOf("succeeded", "partial"))
+                    assertEquals("Archived name", config.friendlyName)
+                    assertEquals(progress, expectedToken, config.haAuthSnapshot().accessToken)
+                }
+
+                restore(expiredBackup, "live-account")
+                if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) {
+                    assertFalse(config.dashboardEntityServerManaged)
+                    assertTrue(config.dashboardEntityFilterIds.isEmpty())
+                    val liveIds = listOf("sensor.live_account")
+                    serve(liveIds)
+                    restore(expiredBackup, "live-account")
+                    assertTrue(config.dashboardEntityServerManaged)
+                    assertEquals(liveIds, config.dashboardEntityFilterIds)
+
+                    restore(validBackup, "archive-account")
+                    assertFalse(config.dashboardEntityServerManaged)
+                    assertTrue(config.dashboardEntityFilterIds.isEmpty())
+                } else {
+                    assertTrue(config.dashboardEntityServerManaged)
+                    assertEquals(archivedIds, config.dashboardEntityFilterIds)
+                }
+            }
+        }
+    }
+
+    @Test fun `a backup with the same IPv6 origin cannot replace trust through a peer restore`() {
+        PaneldServerHttpFixture().use { fixture ->
+            val config = fixture.config
+            val currentUrl = "https://[2001:db8::1]"
+            val key = HaServerTrust.SETTING_KEY
+            fun certificate(name: String) = HaServerTrust.toPem(HaServerTrust.parsePem(
+                checkNotNull(javaClass.getResource("/ha-server-trust/$name.pem")).readText(),
+            ))
+            val currentCertificate = certificate("selfA")
+            assertTrue(config.setHaConnection(currentUrl, "access-token"))
+            config.setRaw(requireNotNull(SettingsRegistry.spec(key)), currentCertificate)
+            testApplication {
+                application { fixture.mount(this) }
+                val backup = JSONObject().put("kind", "ha-paneld-backup").put("schema", SettingsRegistry.SCHEMA)
+                    .put("config", JSONObject().put("ha_url", "https://[2001:0db8:0:0:0:0:0:1]:443").put(key, certificate("selfB")))
+                val response = client.post("/api/v1/restore?dry_run=1") { setBody(backup.toString()) }
+                val body = response.bodyAsText()
+                assertEquals(body, HttpStatusCode.OK, response.status)
+                assertEquals(key, JSONObject(body).getJSONArray("config_skipped").getString(0))
+            }
+            assertEquals(currentUrl, config.haAuthSnapshot().url)
+            assertEquals(currentCertificate, config.stringPref(key))
+        }
+    }
 
     @Test fun `full mount requires an explicit backup request before capture`() {
         PaneldServerHttpFixture().use { fixture ->
@@ -199,25 +355,6 @@ class PaneldServerBackupRestoreRoutesTest {
         }
     }
 
-    @Test fun `rootless preview and real restore refuse requested network adb in hardened mode`() {
-        PaneldServerHttpFixture().use { fixture ->
-            assertTrue(fixture.config.setSecurityMode(Config.SecurityMode.HARDENED))
-            testApplication {
-                application { fixture.mount(this) }
-                for (suffix in listOf("?dry_run=1", "")) {
-                    val response = client.post("/api/v1/restore$suffix") {
-                        setBody("""{"kind":"ha-paneld-backup","schema":15,"config":{"network_adb":"true","friendly_name":"Must not apply"}}""")
-                    }
-                    val text = response.bodyAsText()
-                    assertEquals(text, HttpStatusCode.Conflict, response.status)
-                    assertEquals("network-adb-incompatible-with-hardened-mode", JSONObject(text).getString("error"))
-                    assertEquals("contract-panel", fixture.config.panelId)
-                    assertEquals(false, InstallProgress.running)
-                }
-            }
-        }
-    }
-
     @Test fun `full mount refuses malformed restore then releases admission for another request`() {
         PaneldServerHttpFixture().use { fixture ->
             testApplication {
@@ -237,6 +374,85 @@ class PaneldServerBackupRestoreRoutesTest {
     }
 
     // ---- the same restore and backup over the stub socket (protocol section 20.5) ----
+
+    @Test fun `an opt-out during validation refuses a Visit restore before it writes`() {
+        withFullReadServer { config, fixture ->
+            fixture.enableRestoreCapabilityRefresh()
+            val restSetting = requireNotNull(SettingsRegistry.spec("rest_api"))
+            activateManagedRestPolicy(config)
+            assertTrue(config.commitRaw(restSetting, "true"))
+            val before = "Live panel"
+            assertTrue(config.commitRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), before))
+            val validating = CompletableDeferred<Unit>()
+            val releaseValidation = CountDownLatch(1)
+            val firstPlan = AtomicBoolean(true)
+            val profileApplies = AtomicInteger()
+            val status = ProfileStatus(1, ProfileSelection.Auto, null, ProfileActivationState(ProfileActivationPhase.ACTIVE))
+            val admin = object : ProfileAdmin {
+                override fun schema() = error("unused")
+                override fun drivers() = error("unused")
+                override fun status() = status
+                override fun list() = error("unused")
+                override fun preview(rawYaml: String) = error("unused")
+                override fun importProfile(rawYaml: String, previewToken: String) = error("unused")
+                override fun exportProfile(ref: ProfileRef) = error("unused")
+                override fun select(selection: ProfileSelection, expectedCatalogRevision: Long) = error("unused")
+                override fun rollbackToLastKnownGood(expectedCatalogRevision: Long) = error("unused")
+                override fun deleteProfile(ref: ProfileRef, expectedCatalogRevision: Long) = error("unused")
+                override fun planBackupRestore(payload: ProfileBackup): ProfileBackupRestorePlan {
+                    if (firstPlan.getAndSet(false)) {
+                        validating.complete(Unit)
+                        check(releaseValidation.await(10, TimeUnit.SECONDS))
+                    }
+                    return ProfileBackupRestorePlan(
+                        status, 1, true, emptyList(), emptyList(), emptyList(), false, payload.selection,
+                    )
+                }
+                override fun restoreBackup(payload: ProfileBackup, expectedCatalogRevision: Long): ProfileBackupRestoreResult {
+                    profileApplies.incrementAndGet()
+                    return ProfileBackupRestoreResult(
+                        ProfileBackupRestoreOutcome.SUCCEEDED, status, emptyList(), emptyList(), emptyList(),
+                        selectionStaged = false, restartRequired = false, message = "Profiles restored",
+                    )
+                }
+            }
+            val profiles = ProfileBackup(revisions = emptyList(), selection = ProfileSelection.Auto, active = null, lastKnownGood = null)
+            val bytes = JSONObject().put("kind", "ha-paneld-backup").put("schema", 15)
+                .put("config", JSONObject().put("friendly_name", "Restore candidate"))
+                .put("profiles", profiles.toJson()).toString().toByteArray()
+            testApplication {
+                application {
+                    fixture.server.mount(this) { "192.168.50.20" }
+                    PaneldServer::class.java.getDeclaredField("profileAdmin").apply { isAccessible = true }.set(fixture.server, admin)
+                }
+                socket {
+                    val args = JSONObject().put("blob", upload(client, bytes))
+                    val pending = async { manage("deferred-restore", "restore", args) }
+                    try {
+                        withTimeout(5_000) { validating.await() }
+                        assertTrue(config.commitRaw(restSetting, "false"))
+                    } finally {
+                        releaseValidation.countDown()
+                    }
+
+                    val refused = pending.await()
+                    withTimeout(5_000) { while (InstallProgress.running) delay(10) }
+                    assertEquals(refused.toString(), before, config.friendlyName)
+                    assertEquals(0, profileApplies.get())
+                    assertEquals(refused.toString(), 403, refused.optInt("status"))
+                    assertEquals("rest_api_off", resultOf(refused).getString("error"))
+
+                    assertTrue(config.commitRaw(restSetting, "true"))
+                    val fresh = manage("fresh-restore", "restore", JSONObject().put("blob", upload(client, bytes)))
+                    assertEquals(fresh.toString(), "applied", fresh.getString("outcome"))
+                    assertEquals("started", resultOf(fresh).getString("status"))
+                    withTimeout(5_000) { while (InstallProgress.running) delay(10) }
+                    assertEquals("Restore candidate", config.friendlyName)
+                    assertEquals(1, profileApplies.get())
+                }
+            }
+        }
+    }
 
     @Test fun `a sealed backup previews over the socket from a blob with its passphrase in args`() {
         PaneldServerHttpFixture().use { fixture ->
@@ -317,9 +533,9 @@ class PaneldServerBackupRestoreRoutesTest {
         }
     }
 
-    @Test fun `restore over the socket refuses network adb in hardened mode before anything changes`() {
+    @Test fun `restore preview over the socket honors Keep ADB off`() {
         PaneldServerHttpFixture().use { fixture ->
-            assertTrue(fixture.config.setSecurityMode(Config.SecurityMode.HARDENED))
+            assertTrue(fixture.config.setAdbKeepOff(true))
             testApplication {
                 application {
                     intercept(io.ktor.server.application.ApplicationCallPipeline.Setup) {
@@ -327,64 +543,18 @@ class PaneldServerBackupRestoreRoutesTest {
                     }
                     fixture.mount(this)
                 }
-                val reply = socket { manage("a1", "restore", JSONObject().put("blob", upload(client, NETWORK_ADB_BACKUP.toByteArray()))) }
-
-                assertEquals(reply.toString(), "refused", reply.optString("outcome"))
-                assertEquals("not_commandable", reply.optString("code"))
-                assertEquals("network-adb-incompatible-with-hardened-mode", resultOf(reply).optString("error"))
-                assertEquals("contract-panel", fixture.config.panelId)
-                assertEquals(false, InstallProgress.running)
-            }
-        }
-    }
-
-    @Test fun `restore over the managed door from a LAN peer in hardened mode waits for an approval bound to that peer`() {
-        PaneldServerHttpFixture().use { fixture ->
-            assertTrue(fixture.config.setSecurityMode(Config.SecurityMode.HARDENED))
-            testApplication {
-                application { fixture.mount(this) }
-                startApplication()
-                val bytes = NAMED_BACKUP.toByteArray()
-                val blobs = StubBlobs()
-                fun restore(id: String, peer: String): ManageReply {
-                    val token = blobs.mintUpload("application/octet-stream")!!.getString("url").substringAfterLast('/')
-                    val args = JSONObject().put("blob", blobs.fill(token, bytes.size.toLong(), bytes.inputStream())!!)
-                    val answer = LinkedBlockingQueue<ManageReply>()
-                    fixture.door.manage(id, "restore", args, CommandOrigin.peer(peer), blobs, {}) { answer.put(it) }
-                    val reply = answer.poll(20, TimeUnit.SECONDS)
-                    assertNotNull("$id answered", reply)
-                    return reply!!
+                val bytes = NETWORK_ADB_BACKUP.toByteArray()
+                val reply = socket {
+                    manage("a1", "restore", JSONObject().put("blob", upload(client, bytes)).put("dry_run", 1))
                 }
 
-                val first = restore("h1", "192.0.2.9")
-                assertEquals("pending_approval", first.outcome)
-                val approvalId = (first.result as? JSONObject)?.optString("approval_id").orEmpty()
-                assertTrue(first.result.toString(), approvalId.isNotEmpty())
-                assertTrue(LocalApprovalBroker.instance.approve(approvalId))
-                // Another peer sending the same restore cannot spend the first peer's approval.
-                assertEquals("pending_approval", restore("h2", "192.0.2.10").outcome)
-                assertEquals("contract-panel", fixture.config.panelId)
+                assertEquals(reply.toString(), "applied", reply.optString("outcome"))
+                val result = resultOf(reply)
+                assertEquals(1, result.getInt("config_keys"))
+                val skipped = result.getJSONArray("config_skipped")
+                assertEquals(setOf("network_adb", "adb_keep_off"), (0 until skipped.length()).map(skipped::getString).toSet())
+                assertTrue(fixture.config.adbKeepOff)
                 assertFalse(InstallProgress.running)
-            }
-        }
-    }
-
-    @Test fun `restore over HTTP from a LAN peer in hardened mode answers the approval challenge and changes nothing`() {
-        PaneldServerHttpFixture().use { fixture ->
-            assertTrue(fixture.config.setSecurityMode(Config.SecurityMode.HARDENED))
-            testApplication {
-                application {
-                    intercept(io.ktor.server.application.ApplicationCallPipeline.Setup) {
-                        context.mutableOriginConnectionPoint.remoteAddress = "192.168.50.20"
-                    }
-                    fixture.mount(this)
-                }
-                val response = client.post("/api/v1/restore") { setBody(NAMED_BACKUP) }
-                val text = response.bodyAsText()
-                assertEquals(text, HttpStatusCode.Accepted, response.status)
-                assertEquals("approval-required", JSONObject(text).optString("error"))
-                assertEquals("contract-panel", fixture.config.panelId)
-                assertEquals(false, InstallProgress.running)
             }
         }
     }
@@ -426,8 +596,7 @@ class PaneldServerBackupRestoreRoutesTest {
     private companion object {
         const val PASSPHRASE = "correct horse"
         const val LEGACY_BACKUP = """{"kind":"ha-paneld-backup","schema":1,"panel_id":"source","config":{"panel_id":"restored"}}"""
-        const val NAMED_BACKUP = """{"kind":"ha-paneld-backup","schema":15,"config":{"friendly_name":"Must not apply"}}"""
-        const val NETWORK_ADB_BACKUP = """{"kind":"ha-paneld-backup","schema":15,"config":{"network_adb":"true","friendly_name":"Must not apply"}}"""
+        const val NETWORK_ADB_BACKUP = """{"kind":"ha-paneld-backup","schema":15,"config":{"network_adb":"true","adb_keep_off":"false","friendly_name":"Restore candidate"}}"""
     }
     @Test fun `full mount refuses a sealed backup with the wrong passphrase before parsing it`() {
         PaneldServerHttpFixture().use { fixture ->

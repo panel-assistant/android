@@ -19,6 +19,20 @@ internal data class CommandOrigin private constructor(
      * operation sees as its request's headers: never `args`, so no handler reads them as a body or parameters.
      */
     val headers: Map<String, String> = emptyMap(),
+    /** Rechecked by managed profile admission after waiting for the registry owner. */
+    val admitsManagedProfile: () -> Boolean = { true },
+    /**
+     * Whether the REST opt-in that admitted a direct LAN write still stands. A write checks it once, where it
+     * commits; reads and work already admitted do not.
+     */
+    val admitsExecution: () -> Boolean = { true },
+    /**
+     * Admitted as a recorded Home Assistant peer's read while REST is off: it may read, but it starts no side
+     * effect (guided-setup presence, Area reconciliation).
+     */
+    val readOnly: Boolean = false,
+    /** Local approval acquired by a socket frame is usable only by the replay of that frame. */
+    val approvalScope: String? = null,
 ) {
     val isPanelAssistant: Boolean get() = approvalKey == PANEL_ASSISTANT
     val isUser: Boolean get() = approvalKey.startsWith(USER_PREFIX)
@@ -29,11 +43,25 @@ internal data class CommandOrigin private constructor(
      */
     val isLoopback: Boolean get() = peerAddress?.let(::isLoopbackPeer) == true
 
+    /** The settings and recovery callers authorized to replace a managed panel's Home Assistant sign-in. */
+    val canChangeHaBinding: Boolean get() = isLoopback || isUser || isPanelAssistant
+
+    /** Whether this caller may change the owner-only settings (`SettingsRegistry.ownerOnlyKeys`). */
+    val canChangeOwnerOnlySettings: Boolean get() = isLoopback || isUser
+
     /**
      * Who owns a subscription (protocol section 20.9 check 4): the connection when there is one, so two tabs
      * from one address hold, cap and close their own; the approval principal otherwise.
      */
     val subscriptionOwner: String get() = connection?.let { "$approvalKey#$it" } ?: approvalKey
+
+    fun withManagedProfileAdmission(admit: () -> Boolean) = copy(admitsManagedProfile = admit)
+
+    fun withExecutionAdmission(admit: () -> Boolean) = copy(admitsExecution = admit)
+
+    fun asReadOnly() = copy(readOnly = true)
+
+    fun withApprovalScope(scope: String) = copy(approvalScope = scope)
 
     fun withRequestId(requestId: String?): CommandOrigin = copy(requestId = requestId)
 

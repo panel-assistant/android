@@ -6,7 +6,6 @@ import io.ktor.http.ContentType
 import io.ktor.server.routing.route
 import io.ktor.server.testing.testApplication
 import io.panelassistant.android.CommandOrigin
-import io.panelassistant.android.Config
 import io.panelassistant.android.LiveSettingApplyResult
 import io.panelassistant.android.ManageFamily
 import io.panelassistant.android.ManageLogSource
@@ -52,15 +51,14 @@ internal class ManageDoorTest : PanelRuntimeRig() {
         families: Map<String, ManageFamily> = emptyMap(),
         rebootSucceeds: Boolean = true,
         touchSound: TouchSoundHardware? = null,
-        configure: (Config) -> Unit = {},
+        hasCamera: Boolean = false,
     ): Rig = rig(
         manageTable = table,
         manageFamilies = families,
-        approvalPollMs = 20,
         rebootSucceeds = rebootSucceeds,
         deviceSecure = false,
         touchSoundHardware = touchSound,
-        configure = configure,
+        hasCamera = hasCamera,
     ).also { it.start(); rigs += it }
 
     private fun manage(rig: Rig, commandId: String, op: String, origin: CommandOrigin, args: JSONObject = JSONObject()): ManageReply {
@@ -130,16 +128,16 @@ internal class ManageDoorTest : PanelRuntimeRig() {
         assertEquals(2, runs.get())
     }
 
-    @Test fun anApprovalEarnedByOneOriginCannotBeConsumedByAnother() {
-        val rig = managedRig { it.setSecurityMode(Config.SecurityMode.HARDENED) }
+    @Test fun cameraApprovalEarnedByOneOriginCannotBeConsumedByAnother() {
+        val rig = managedRig(hasCamera = true)
         val earner = CommandOrigin.user("a")
 
-        val held = submit(rig, "reboot", "PRESS", earner) as PanelAssistantCommandResult.ApprovalPending
+        val held = submit(rig, "camera_enabled", "ON", earner) as PanelAssistantCommandResult.ApprovalPending
         assertTrue(LocalApprovalBroker.instance.approve(held.approvalId))
 
-        assertTrue(submit(rig, "reboot", "PRESS", CommandOrigin.panelAssistant()) is PanelAssistantCommandResult.ApprovalPending)
-        assertTrue(submit(rig, "reboot", "PRESS", CommandOrigin.peer("192.0.2.8")) is PanelAssistantCommandResult.ApprovalPending)
-        assertEquals(PanelAssistantCommandResult.Applied, submit(rig, "reboot", "PRESS", earner))
+        assertTrue(submit(rig, "camera_enabled", "ON", CommandOrigin.panelAssistant()) is PanelAssistantCommandResult.ApprovalPending)
+        assertTrue(submit(rig, "camera_enabled", "ON", CommandOrigin.peer("192.0.2.8")) is PanelAssistantCommandResult.ApprovalPending)
+        assertEquals(PanelAssistantCommandResult.Applied, submit(rig, "camera_enabled", "ON", earner))
     }
 
     @Test fun aFailedRebootFailsWhateverItsOrigin() {
@@ -307,8 +305,8 @@ internal class ManageDoorTest : PanelRuntimeRig() {
             "page.info", "page.configure", "page.setup", "page.profiles", "page.install", "page.logs", "page.entities",
             "health", "info", "settings", "diag", "status", "peers", "apps", "radio", "radio.join",
             "setup", "setup.attest", "setup.identity", "setup.home_dashboard", "setup.entity_filter",
-            "config", "config.values", "config.schema", "config.discovery", "config.home_dashboards", "config.ha_area",
-            "config.export", "config.import", "ha.oauth.status", "ha.oauth.start", "ha.oauth.panel_start",
+            "config", "config.values", "config.schema", "config.discovery", "config.home_dashboards", "config.gestures", "config.ha_area",
+            "config.export", "config.import", "ha.oauth.status", "ha.oauth.start",
             "install.component", "install.apk", "install.apk.from_url", "install.apk.fetch.cancel",
             "install.apk.discard", "install.apk.pending", "install.apk.commit", "install.apk.allow",
             "install.versions", "install.status", "backup", "updates.ignore", "packages", "uninstall",
@@ -316,6 +314,7 @@ internal class ManageDoorTest : PanelRuntimeRig() {
             "dashboard.clear_storage", "companion.repair_url", "tame", "tame.record", "tame.suggest",
             "hand_back_home", "display", "display.density",
             "dashboard.entity_filter", "dashboard.entity_filter.set", "dashboard.entities",
+            "dashboard.entities.evidence",
             "dashboard.entities.sync", "dashboard.entities.sync.set", "dashboard.entities.issues",
             "dashboard.entities.issues.set", "dashboard.entities.activate", "dashboard.entities.policy",
             "dashboard.entities.override", "dashboard.entities.overrides", "dashboard.entities.reset",
@@ -326,6 +325,7 @@ internal class ManageDoorTest : PanelRuntimeRig() {
             "auto_brightness.reset", "auto_brightness.resume",
             "auto_sleep", "auto_sleep.history", "auto_sleep.prerequisite", "auto_sleep.source",
             "auto_sleep.presence_sources", "auto_sleep.presence_sources.choose",
+            "auto_sleep.light_sources", "auto_sleep.light_sources.choose", "auto_sleep.light_sources.include",
             "voice.pipelines", "voice.microphone", "voice.wake_words", "voice.wake_words.set", "voice.test",
             "voice.diagnostics", "voice.diagnostics.set", "restore", "support_report",
         )

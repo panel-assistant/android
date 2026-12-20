@@ -1,6 +1,6 @@
 schema: 2
 id: meta-portal-10-gen2
-version: 1.0.2
+version: 1.0.4
 display_name: Meta Portal 10" (2nd gen)
 soc_class: qcs605
 setting_defaults:
@@ -20,10 +20,12 @@ metadata:
     - Meta's quick-controls volume slider targets stream 7 (0–7 steps), which portal_sd aliases to media volume (STREAM_MUSIC, 0–15 steps) with 7-step quantization; Panel Assistant controls media volume directly via AudioManager.
     - "Hardware reset: hold both volume keys while plugging in power, with no computer connected by USB. With a computer connected, the same keys start Qualcomm's emergency download mode instead; unplug power to leave it."
 requires:
-  min_core_version: 0.9.5-rc1
+  # provisioning.software.webview ABI/provider fields require the 1.1.0-rc1+ parser (v1.0.8/v1.0.9 reject them).
+  min_core_version: 1.1.0-rc1
   drivers:
     - screen.screen-timeout
     - sensor.android
+    - update.webview
 match:
   # Lower-case identity reported by the 10" (2nd gen) itself.
   priority: 500
@@ -72,9 +74,51 @@ cpu: {}
 display:
   physical_ppi: 149
 provisioning:
-  software: {}
+  software:
+    webview:
+      # 64-bit arm64-v8a + 32-bit armeabi-v7a userspace; config_webview_packages.xml locks to signature-pinned com.facebook.portal.webview only.
+      abis:
+        - arm64-v8a
+        - armeabi-v7a
+      providers:
+        - com.facebook.portal.webview
+    # Most preferred first. The firmware's own WebView cannot be replaced; on this panel it matched
+    # or beat GeckoView on camera video.
+    renderers:
+      - webview
+      - gecko
   # Native density 160 is kept: 140 matched the dashboard but made Android's own screens
   # (the admin launcher) blurry. Dashboard scale is set with the app's dashboard zoom instead.
   display: {}
-  packages: []
+  # Keep-list: leave com.android.camera2, com.facebook.alohasdk.virtualcameramanager,
+  # com.facebook.alohaapps.settings, com.facebook.aloha.deviceidentity, and
+  # com.facebook.alohaservices.alohausers enabled so Panel Assistant camera/mic and Meta's
+  # account, Settings, and ADB toggle remain usable.
+  packages:
+  - package: com.facebook.portal.aiservice
+    desired_state: disabled
+    importance: recommended
+    tags:
+      - vendor
+      - ai
+      - camera
+      - cpu
+    note: >-
+      Meta WorldModel background camera/AI pipeline (CameraService on Camera ID 1) consuming roughly
+      two CPU cores continuously on Portal OS 1.47.4. Keep com.android.camera2,
+      com.facebook.alohasdk.virtualcameramanager, com.facebook.alohaapps.settings,
+      com.facebook.aloha.deviceidentity, and com.facebook.alohaservices.alohausers enabled so
+      camera, mic, account, and ADB settings remain intact.
+  - package: com.facebook.alohaservices.presence
+    desired_state: disabled
+    importance: optional
+    tags:
+      - vendor
+      - presence
+      - boot
+    note: >-
+      Optional boot launcher for Meta's WorldModel CameraService presence pipeline on Portal OS
+      1.47.4. Keep com.facebook.alohaapps.settings, com.facebook.aloha.deviceidentity, and
+      com.facebook.alohaservices.alohausers enabled so Meta account and ADB settings remain
+      accessible.
   recipes: []

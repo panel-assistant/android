@@ -17,7 +17,6 @@ const scripts = ['configure-state', 'configure-view', 'configure-help', 'configu
 function page() {
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
     <link rel="stylesheet" href="/info.css">${i18nBridge()}</head><body>
-    <span id="hardened-approval-description"></span><span id="hardened-approval-conditional-description"></span>
     <button id="tab-basic"></button><button id="tab-adv"></button>
     <div id="cfg-status" class="muted"></div><div id="cfg-groups" class="cards"></div>
     <div id="proximity-learning-mount"></div><div id="cfg-msg" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
@@ -26,11 +25,11 @@ function page() {
   </body></html>`;
 }
 
-// Tall groups before and after the card (it sits before Logging), so it sits below the first screen and can centre.
+// Tall groups before and after the card (it sits after Behaviour), so it sits below the first screen and can centre.
 function schema() {
   const fields = [];
   for (let g = 0; g < 8; g++) for (let f = 0; f < 8; f++) fields.push({
-    key: `g${g}_f${f}`, label: `Setting ${g}.${f}`, group: g === 7 ? 'Logging' : `Group ${g}`, type: 'BOOL', tier: 'BASIC', available: true,
+    key: `g${g}_f${f}`, label: `Setting ${g}.${f}`, group: g === 3 ? 'Behaviour' : `Group ${g}`, type: 'BOOL', tier: 'BASIC', available: true,
     help: 'A deliberately long help text that wraps over several lines on a narrow panel so the card is tall. '.repeat(3),
   });
   return fields;
@@ -102,8 +101,9 @@ async function open(engine, t, viewport, colorScheme, hash) {
 for (const engine of engines) for (const vp of viewports) for (const scheme of ['light', 'dark']) {
   (engine.available ? test : test.skip)(`${engine.name} ${vp.name} ${scheme}: /configure#cfg-proximity-learning flashes and shows the setup card`, async (t) => {
     const { p, errors } = await open(engine, t, vp, scheme, ID);
-    await p.waitForFunction((id) => document.getElementById(id)?.classList.contains('flash'), ID, { timeout: 5000 });
-    await p.waitForTimeout(1500); // settle: the jump repeats for 1400 ms after each render
+    // Read the recorded animation after it ends: a busy runner may return from page load
+    // after the class has already gone. The jump's 1400 ms settle window has also ended.
+    await p.waitForFunction(() => window.__flash.off, null, { timeout: 3000 });
     const box = await p.evaluate((id) => {
       const el = document.getElementById(id), r = el.getBoundingClientRect();
       const button = [...el.querySelectorAll('button')].find((b) => !b.hidden);
@@ -115,7 +115,6 @@ for (const engine of engines) for (const vp of viewports) for (const scheme of [
     assert.ok(box.left >= 0 && box.right <= vp.width && box.scrollW <= vp.width, `card must not overflow horizontally: ${JSON.stringify(box)}`);
     assert.equal(box.text, startText);
     assert.equal(box.disabled, false, 'a panel that needs calibration offers an enabled setup button');
-    await p.waitForFunction(() => window.__flash.off, null, { timeout: 3000 });
     const flash = await p.evaluate(() => window.__flash.off - window.__flash.on);
     assert.ok(flash >= 1500, `the card must flash for about 1.8 s, not ${Math.round(flash)} ms`);
     assert.deepEqual(errors, []);

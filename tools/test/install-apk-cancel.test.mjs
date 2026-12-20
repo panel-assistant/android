@@ -1,5 +1,4 @@
-// The real Install page and transport in Panel Assistant's sidebar: an APK URL request waits for
-// on-panel approval while Cancel gets its own response. Only an accepted cancellation ends that UI.
+// The real Install page and transport in Panel Assistant's sidebar. Only an accepted Cancel ends a pending APK fetch.
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { existsSync } from 'node:fs';
@@ -37,7 +36,7 @@ async function rig(t, engine) {
     }
     response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
     response.end(path === '/panel'
-      ? `<!doctype html><html lang="en"><head>${i18nBridge({})}</head><body data-ui-relay data-embedded data-hardened>` +
+      ? `<!doctype html><html lang="en"><head>${i18nBridge({})}</head><body data-ui-relay data-embedded>` +
         '<input id="apk-url" value="https://example.org/app.apk"><button id="fetch" onclick="apkFetchUrl()">Fetch APK</button><div id="apk-preview"></div><p id="apk-msg"></p>' +
         '<script>window.CardColumnAlignment={attach:()=>()=>{}};</script><script src="/install.js"></script></body></html>'
       : SIDEBAR);
@@ -54,7 +53,7 @@ async function rig(t, engine) {
   const panel = sidebar.frameLocator('#frame');
   await panel.locator('#fetch').click();
   await sidebar.waitForFunction(() => window.fetches.length === 1);
-  await panel.locator('#apk-msg').filter({ hasText: "panel's screen" }).waitFor({ timeout: 1000 });
+  assert.match(await panel.locator('#apk-preview').textContent(), /Downloading \+ inspecting/);
   await panel.locator('#apk-preview button').filter({ hasText: /^Cancel$/ }).click();
   await sidebar.waitForFunction(() => window.cancels.length === 1);
   assert.equal(await sidebar.evaluate(() => window.cancels[0].args.request),
@@ -63,7 +62,7 @@ async function rig(t, engine) {
 }
 
 for (const engine of ['Chromium', 'WebKit']) {
-  browserTest(`Accepted sidebar Cancel ends the approval wait and ignores its eventual APK preview in ${engine}`, async (t) => {
+  browserTest(`Accepted sidebar Cancel ends the pending fetch and ignores its eventual APK preview in ${engine}`, async (t) => {
     const { sidebar, panel } = await rig(t, engine);
     await sidebar.evaluate(() => window.answerCancel(0, { outcome: 'applied', result: { ok: true, cancelled: true } }));
     await panel.locator('#apk-preview').filter({ hasText: /Download cancelled/ }).waitFor({ timeout: 1500 });
@@ -84,7 +83,7 @@ for (const engine of ['Chromium', 'WebKit']) {
     await panel.locator('button[data-token="new-preview"]').filter({ hasText: /Install/ }).waitFor({ timeout: 1500 });
   });
 
-  browserTest(`An older Cancel answer preserves a newer sidebar fetch and its approval hint in ${engine}`, async (t) => {
+  browserTest(`An older Cancel answer preserves a newer sidebar fetch and its progress in ${engine}`, async (t) => {
     const { sidebar, panel } = await rig(t, engine);
     await panel.locator('#apk-url').fill('https://example.org/new.apk');
     await panel.locator('#fetch').click();
@@ -93,7 +92,7 @@ for (const engine of ['Chromium', 'WebKit']) {
     await sidebar.locator('#frame').evaluate(async (frame) => {
       await new Promise((done) => frame.contentWindow.requestAnimationFrame(() => frame.contentWindow.requestAnimationFrame(done)));
     });
-    assert.match(await panel.locator('#apk-msg').textContent(), /panel's screen/, 'the newer approval hint survives the older Cancel reply');
+    assert.match(await panel.locator('#apk-preview').textContent(), /Downloading \+ inspecting/, 'the newer download progress survives the older Cancel reply');
     await panel.locator('#apk-preview button').filter({ hasText: /^Cancel$/ }).click();
     await sidebar.waitForFunction(() => window.cancels.length === 2);
     assert.equal(await sidebar.evaluate(() => window.cancels[1].args.request),

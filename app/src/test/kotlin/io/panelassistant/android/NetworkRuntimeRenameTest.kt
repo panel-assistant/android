@@ -23,7 +23,6 @@ import io.panelassistant.android.util.RetirableMutationGate
 import io.panelassistant.android.util.ServiceRuntimeOwner
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
@@ -430,7 +429,6 @@ internal class NetworkRuntimeRenameTest : io.panelassistant.android.testsupport.
         setOn(core, "config", config)
         setOn(core, "lifecycle", RetirableMutationGate())
         setOn(core, "converger", io.panelassistant.android.state.StateConverger())
-        setOn(core, "haLinkResolutionThread", AtomicReference<Thread?>())
     }
 
     /** A command dispatcher with nothing queued. */
@@ -440,7 +438,7 @@ internal class NetworkRuntimeRenameTest : io.panelassistant.android.testsupport.
         setOn(commands, "zigbeeActuation", zigbee)
         setOn(commands, "zigbeeLease", zigbee.activate())
         setOn(commands, "queue", CommandQueue())
-        setOn(commands, "operations", ManageOperations(ManageTable(), { io.panelassistant.android.security.LocalApprovalBroker.instance }))
+        setOn(commands, "operations", ManageOperations(ManageTable()))
         setOn(commands, "zigbeeWorker", io.panelassistant.android.util.LatestDispatcher.singleSlot<Boolean>("rename-test-zigbee", consume = {}))
     }
 

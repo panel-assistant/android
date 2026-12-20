@@ -1,11 +1,12 @@
 package io.panelassistant.android
 
 import android.content.SharedPreferences
-import java.net.URI
 import io.panelassistant.android.Config.Companion.CONFIG_LOCK
 import io.panelassistant.android.config.SettingValue
 import io.panelassistant.android.config.Validation
+import io.panelassistant.android.control.BuiltinDashboard
 import io.panelassistant.android.dashboard.HomeDashboardLaunchCache
+import io.panelassistant.android.security.HaServerTrust
 import io.panelassistant.android.util.HaLink
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -13,29 +14,22 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.net.URI
 
 // The Home Assistant connection: address, handover, credentials and their ownership snapshots, connection
 // routes, and the cached links and launch path owned by that connection.
 
-/** Cached HA device-settings URL. [haDeviceLinkTarget] records which configured HA endpoint and
- *  panel identity produced the random device-registry id so a renderer/server change cannot leave
+/** Cached HA device-settings URL, from the device id Panel Assistant states. [haDeviceLinkTarget] records which
+ *  configured HA endpoint and Panel Assistant entry it belongs to, so a renderer/server change cannot leave
  *  "Open in HA" pointing at a device which does not exist on the new server. */
 val Config.haDeviceUrl: String get() = prefs.getString("ha_device_url", "")!!
 val Config.haDeviceLinkTarget: String get() = prefs.getString("ha_link_target", "")!!
-/** When [haDeviceUrl] was last resolved — drives a periodic re-resolve so a link left stale by an HA
- *  device delete+recreate (the id changes without a panel_id change) self-heals. */
-val Config.haLinkResolvedAt: Long get() = prefs.getLong("ha_link_at", 0L)
 fun Config.setHaDeviceUrl(url: String, target: String) {
     prefs.edit()
         .putString("ha_device_url", url)
         .putString("ha_link_target", target)
-        .putLong("ha_link_at", System.currentTimeMillis())
         .apply()
 }
-
-/** A pre-ownership (legacy) cache is deliberately stale so the first upgraded start repairs it. */
-fun Config.haDeviceLinkIsFresh(target: String, nowMs: Long, ttlMs: Long): Boolean =
-    haDeviceUrl.isNotBlank() && haDeviceLinkTarget == target && nowMs - haLinkResolvedAt in 0 until ttlMs
 
 /** HA's frontend URL as the Companion knows it (its internal/external_url), resolved from the Companion
  *  DB + cached. The header "Open in HA" button falls back to this when [haDeviceUrl] (the panel's own
@@ -207,14 +201,44 @@ val Config.haClientId: String get() = stringPref("ha_client_id")
 
 internal val Config.haEffectiveUrl: String get() = HaConnectionRoutes.current(this).url
 
+internal fun Config.managedHaRefreshFingerprint(): String =
+    prefs.getString(HaConnectionRoutes.MANAGED_REFRESH_KEY, "").orEmpty()
+
 internal fun Config.haConnectionRecord(): String = prefs.getString(HaConnectionRoutes.RECORD_KEY, "").orEmpty()
+/** The last Home Assistant facts Panel Assistant stated, with the account they belong to ([io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore]). */
+internal fun Config.panelAssistantHaFactsRecord(): String =
+    prefs.getString(io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.PREF, "").orEmpty()
+internal fun Config.commitPanelAssistantHaFacts(value: String): Boolean = synchronized(CONFIG_LOCK) {
+    if (panelAssistantHaFactsRecord() == value) return@synchronized true
+    durableCommit { putString(io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.PREF, value) }
+}
+/** The last presence result Panel Assistant stated, with its request and account ([io.panelassistant.android.panelassistant.PanelAssistantPresenceStore]). */
+internal fun Config.panelAssistantPresenceRecord(): String =
+    prefs.getString(io.panelassistant.android.panelassistant.PanelAssistantPresenceStore.PREF, "").orEmpty()
+internal fun Config.commitPanelAssistantPresence(value: String): Boolean = synchronized(CONFIG_LOCK) {
+    if (panelAssistantPresenceRecord() == value) return@synchronized true
+    durableCommit { putString(io.panelassistant.android.panelassistant.PanelAssistantPresenceStore.PREF, value) }
+}
+/** The last lights result Panel Assistant stated, with its request and account ([io.panelassistant.android.panelassistant.PanelAssistantLightsStore]). */
+internal fun Config.panelAssistantLightsRecord(): String =
+    prefs.getString(io.panelassistant.android.panelassistant.PanelAssistantLightsStore.PREF, "").orEmpty()
+internal fun Config.commitPanelAssistantLights(value: String): Boolean = synchronized(CONFIG_LOCK) {
+    if (panelAssistantLightsRecord() == value) return@synchronized true
+    durableCommit { putString(io.panelassistant.android.panelassistant.PanelAssistantLightsStore.PREF, value) }
+}
 internal fun Config.haRouteEpoch(): Long = prefs.getLong(HaConnectionRoutes.EPOCH_KEY, 0L)
-internal fun Config.commitHaConnectionRecord(expected: HaConnectionRoute, value: String, changedRoute: Boolean): Boolean =
+internal fun Config.commitHaConnectionRecord(
+    expected: HaConnectionRoute,
+    value: String,
+    changedRoute: Boolean,
+    update: (SharedPreferences.Editor.() -> Unit)? = null,
+): Boolean =
     synchronized(CONFIG_LOCK) {
         if (!HaConnectionRoutes.isCurrent(this, expected)) return@synchronized false
         durableCommit {
             putString(HaConnectionRoutes.RECORD_KEY, value)
             if (changedRoute) putLong(HaConnectionRoutes.EPOCH_KEY, expected.epoch + 1)
+            update?.invoke(this)
         }
     }
 
@@ -247,6 +271,33 @@ private fun haAddressKey(raw: String): String {
     return origin + path
 }
 
+/** Certificate ownership uses the same canonical host as the TLS clients. */
+internal fun canonicalHaTrustOrigin(raw: String): String? {
+    val origin = canonicalHaOrigin(raw) ?: return null
+    val host = HaServerTrust.hostOf(origin) ?: return null
+    val uri = URI(origin)
+    return URI(uri.scheme, null, host, uri.port, null, null, null).toString()
+}
+
+/** Trust belongs to the configured HTTP origin, or to the pending HTTPS host during setup. */
+internal fun haTrustAddressChanges(
+    previousUrl: String,
+    previousHandoverUrl: String,
+    newUrl: String?,
+    newHandoverUrl: String?,
+): Boolean {
+    if (previousUrl.isNotBlank()) {
+        if (newUrl == null) return false
+        val previousOrigin = canonicalHaTrustOrigin(previousUrl)
+        return if (previousOrigin == null) haOriginChanges(previousUrl, newUrl)
+        else previousOrigin != canonicalHaTrustOrigin(newUrl)
+    }
+    val pendingHost = HaServerTrust.httpsHostOf(previousHandoverUrl)
+    if (pendingHost == null) return !newUrl.isNullOrBlank() || !newHandoverUrl.isNullOrBlank()
+    val pendingAddress = newUrl ?: newHandoverUrl ?: return false
+    return HaServerTrust.httpsHostOf(pendingAddress) != pendingHost
+}
+
 /** The sign-in left after [incoming] moves the panel from [previousUrl] to another Home Assistant: each
  * credential [incoming] carries, and a blank for every one it does not, so the previous account's tokens never
  * reach the new address. Null when the origin does not change. The one rule for the Configure door and for
@@ -263,10 +314,64 @@ internal fun haSignInAfterOriginChange(previousUrl: String, incoming: Map<String
     )
 }
 
+/** The sign-in settings, which move together: an access token, its refresh token, its expiry and its client. */
+internal val HA_SIGN_IN_KEYS = setOf("ha_token", "ha_refresh_token", "ha_token_expiry", "ha_client_id")
+
+/**
+ * [restored] with the backup's sign-in kept only when it can still sign the panel in (maintainer, 2026-11-18: "if
+ * the token is expired on restore then the one that was valid just before the restore should be used", and "a
+ * restore should provide a running panel where nothing else has changed"). The group moves whole, never mixed:
+ * - The backup moves the panel to another Home Assistant: the panel's own sign-in belongs to the old address and
+ *   the address rule ([haSignInAfterOriginChange]) clears it, so the backup's group is the only one that can sign
+ *   in there and is applied whatever its expiry.
+ * - The panel holds no sign-in: the backup's group is its only chance and is applied.
+ * - Otherwise the backup's group is applied when it works: a long-lived token, which has no expiry
+ *   ([DashboardAuth]'s static model, `ha_token_expiry` 0), or an access token whose expiry is still ahead of
+ *   [nowEpochSec]. A group that does not work is left out, so the panel keeps the group it held, untouched.
+ * The rule for every restore path.
+ */
+internal fun restoredSignIn(restored: Map<String, String>, current: HaAuthSnapshot, nowEpochSec: Long): Map<String, String> {
+    if (HA_SIGN_IN_KEYS.none(restored::containsKey)) return restored
+    if (haSignInAfterOriginChange(current.url, restored) != null) return restored
+    if (current.accessToken.isEmpty() && current.refreshToken.isEmpty()) return restored
+    return if (restoredSignInWorks(restored, nowEpochSec)) restored else restored - HA_SIGN_IN_KEYS
+}
+
+private fun restoredSignInWorks(restored: Map<String, String>, nowEpochSec: Long): Boolean {
+    if (restored["ha_token"].isNullOrEmpty() && restored["ha_refresh_token"].isNullOrEmpty()) return false
+    val expiry = restored["ha_token_expiry"]?.toLongOrNull() ?: 0L
+    return expiry <= 0L || expiry > nowEpochSec
+}
+
 internal fun Config.forgetHaRoutes(editor: SharedPreferences.Editor) {
+    // An explicit credential replacement can select a different HA user on the same instance.
+    // Keep the old IDs and manual intent for custody, but require a fresh server selection for this user.
+    if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) {
+        val previousSelection = dashboardEntityServerManaged ||
+            (prefs.getBoolean("dashboard_entity_learning", false) && prefs.getBoolean("dashboard_entity_filter_enabled", false) &&
+                prefs.getBoolean("dashboard_entity_learning_applied", false))
+        if (previousSelection) {
+            clearServedEntityFilter(editor)
+            editor.putBoolean("dashboard_entity_filter_enabled", false)
+            editor.putBoolean("dashboard_entity_learning_applied", false)
+        }
+    }
     editor.remove(HaConnectionRoutes.RECORD_KEY)
-    // A new binding reopens the REST routes until its Panel Assistant grants both UI families (section 20.8).
-    editor.remove(Config.UI_ROUTES_CLOSED_PREF)
+    // Facts Panel Assistant stated belong to the account that learned them.
+    editor.remove(io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.PREF)
+    editor.remove(io.panelassistant.android.panelassistant.PanelAssistantPresenceStore.PREF)
+    editor.remove(io.panelassistant.android.panelassistant.PanelAssistantLightsStore.PREF)
+    // The owner's REST policy stays on the panel.
+    forgetRestApiFallback(editor)
+    // A shared-settings revision belongs to the Home Assistant that sent it (section 25.1).
+    editor.remove(io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsStore.ID_PREF)
+    editor.remove(io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsStore.REVISION_PREF)
+    editor.remove(io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsStore.GESTURES_PREF)
+    editor.remove(io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsStore.VOICE_PREF)
+    io.panelassistant.android.panelassistant.CentralGroup.ALL.forEach { group ->
+        editor.remove(group.FLEET_PREF)
+        editor.remove(group.OWN_PREF)
+    }
     editor.putLong(HaConnectionRoutes.EPOCH_KEY, haRouteEpoch() + 1)
 }
 
@@ -322,6 +427,48 @@ internal fun Config.setHaRefreshedTokenIfOwned(
         putString("ha_token", access)
         putLong("ha_token_expiry", expiryEpochSec)
     }
+}
+
+/** Replace the live auth and route in one durable write without recording an import/restore revision. */
+internal fun Config.commitPanelLocalAccount(
+    expected: HaConnectionRoute,
+    candidate: HaAuthSnapshot,
+    instanceId: String,
+    userId: String,
+    isSessionCurrent: () -> Boolean,
+): Boolean = synchronized(CONFIG_LOCK) {
+    if (HaConnectionRoutes.localAccountCutoverRoute(this, expected, instanceId, userId) != expected) return@synchronized false
+    val serving = admittedHaUrl(candidate.url) ?: return@synchronized false
+    if (serving != candidate.url || serving != HaConnectionRoutes.httpsOrigin(expected.url) ||
+        !isSessionCurrent()
+    ) return@synchronized false
+    // The configured HTTPS origin remains recoverable independently of later advertisements.
+    val configured = expected.owner.url.takeIf { HaConnectionRoutes.httpsOrigin(it) != null } ?: serving
+    val owner = candidate.copy(url = configured).stableOwner()
+    if (owner == expected.owner) return@synchronized false
+    val record = HaConnectionRoutes.localAccountConnectionRecord(this, expected.owner, owner, serving, instanceId, userId)
+        ?: return@synchronized false
+    val committed = durableCommit {
+        forgetHaRoutes(this)
+        putString(HaConnectionRoutes.RECORD_KEY, record)
+        // The transport policy survives edits that discard learned routes while retaining this grant.
+        putString(HaConnectionRoutes.MANAGED_REFRESH_KEY, HaConnectionRoutes.refreshFingerprint(owner.refreshToken))
+        stageDashboardEntityHaUrlChange(this, configured)
+        clearHaDeviceLink(this)
+        clearSetupRenderAttestation(this)
+        remove("dashboard_launch_path")
+        remove("dashboard_launch_path_owner")
+        putString("ha_url", configured)
+        putString("ha_token", candidate.accessToken)
+        putString("ha_refresh_token", candidate.refreshToken)
+        putLong("ha_token_expiry", candidate.tokenExpiry)
+        putString("ha_client_id", candidate.clientId)
+    }
+    if (committed) {
+        haOAuthAttemptEpoch.incrementAndGet()
+        BuiltinDashboard.invalidateSetupRenderProof()
+    }
+    committed
 }
 
 /** Set (or clear, with "") the OAuth refresh token — provisioning path. */

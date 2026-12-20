@@ -1,5 +1,6 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.dashboardEntityServerManaged
 import android.util.Log
 import io.panelassistant.android.Config
 import io.panelassistant.android.DashboardIdleReturnPolicy
@@ -15,7 +16,6 @@ import io.panelassistant.android.haRefreshToken
 import io.panelassistant.android.haToken
 import io.panelassistant.android.haUrl
 import io.panelassistant.android.sensors.HaPanelAreaPrerequisitePhase
-import io.panelassistant.android.HaAuthOwner
 import io.panelassistant.android.LiveSettingRequestOutcome
 import io.panelassistant.android.setHaSetupHandover
 import io.panelassistant.android.setHaUrlHandover
@@ -26,8 +26,8 @@ import io.panelassistant.android.config.ConfigBundle
 import io.panelassistant.android.config.SettingValue
 import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.config.Validation
-import io.panelassistant.android.control.PowerSafetyMutationPolicy
-import io.panelassistant.android.security.SensitiveOperation
+import io.panelassistant.android.security.HaServerTrust
+import io.panelassistant.android.panelassistant.CentralGroup
 import io.panelassistant.android.util.InstallProgress
 import io.panelassistant.android.util.Json
 import io.panelassistant.android.util.RendererPreparationCoordinator
@@ -50,11 +50,11 @@ internal class DirectConfigPost(
     private val capabilities: () -> Capabilities,
     private val directMutationValues: () -> Map<String, String>,
     private val revisionValues: () -> Map<String, String>,
-    private val authorizeSensitive: suspend (OpCall, SensitiveOperation, String, String) -> Boolean,
-    private val rejectHardenedNetworkAdb: suspend (OpCall, String?) -> Boolean,
     private val applySetting: (String, String) -> LiveSettingRequestOutcome,
     // The owner's Network ADB ON from this page, made as Home Assistant's switch makes it: one live command.
     private val pressNetworkAdbOn: (io.panelassistant.android.CommandOrigin) -> LiveSettingRequestOutcome,
+    // Reset beside "All panels: {value}.": the panel follows All panels again for one central renderer setting.
+    private val clearRendererOwn: suspend (String, () -> Boolean) -> String?,
     private val applyRendererEffects: (RendererConfigEffects) -> Unit,
     private val onEntityTargetChanged: () -> Unit,
     private val setEntityLearningEnabled: (Boolean) -> Boolean,
@@ -76,10 +76,14 @@ internal class DirectConfigPost(
         capabilityProvider: (() -> Capabilities)? = null,
     ) {
         val received = receiveBoundedConfigParameters(call) ?: return
+        CentralGroup.ALL.firstOrNull { received.contains(it.CLEAR_OWN) }?.let { group ->
+            resetCentralOwn(call, received, group)
+            return
+        }
         // Same capability snapshot the Configure form was rendered from, so a choice the form offered is
         // the same set this admission step accepts.
         val postCaps = capabilityProvider?.invoke() ?: capabilities()
-        val normalizedPost = when (val result = normalizeConfigPostParameters(received, postCaps)) {
+        val normalizedPost = when (val result = normalizeConfigPostParameters(received, postCaps, config.dashboardEntityServerManaged)) {
             is ConfigPostParameters.Ok -> result.values
             is ConfigPostParameters.Bad -> {
                 call.respondText("${result.reason}\n", status = HttpStatusCode.BadRequest)
@@ -88,41 +92,92 @@ internal class DirectConfigPost(
         }
         // Fence every baseline-dependent admission decision below. The direct mutation lane rechecks
         // this complete effective snapshot before persistence, so a concurrent save cannot bypass an
-        // Area prerequisite or hardened approval by changing the value while this request waits. It is
+        // Area prerequisite by changing the value while this request waits. It is
         // taken before the handover probe, which waits on the network: a save that lands during the
         // probe (an address typed while the handover was checking its own) must refuse this commit
         // rather than become its baseline and be overwritten.
-        val admissionBaselineHash = io.panelassistant.android.config.ConfigHash.of(directMutationValues())
+        val (admissionBaseline, certificateBaseline) = config.synchronizedTransaction {
+            directMutationValues() to HaTrustedCertificatesAdmission.Current.of(config)
+        }
+        val currentHaUrl = certificateBaseline.haUrl
+        val admissionBaselineHash = io.panelassistant.android.config.ConfigHash.of(admissionBaseline)
+        val offeredHaUrl = normalizedPost["ha_url_handover"]
         // Settle a handed-over Home Assistant URL before anything else looks at `ha_url`: every
         // admission decision below reads the posted parameters, and a handover that verified is an
         // ordinary `ha_url` write from here on.
-        val handoverPost = onboarding.augmentPostWithVerifiedHandover(normalizedPost)
-        val parameters = handoverPost.parameters
-        val postedUrl = parameters["ha_url"]
-        val keptUrl = postedUrl?.let { storedHaUrlSpelling(config.haUrl, it) }
-        val p = if (keptUrl == null || keptUrl == postedUrl) parameters else io.ktor.http.Parameters.build {
-            for (name in parameters.names()) {
-                if (name == "ha_url") append(name, keptUrl) else appendAll(name, parameters.getAll(name).orEmpty())
+        val handoverPost = onboarding.augmentPostWithVerifiedHandover(normalizedPost, currentHaUrl)
+        var p = handoverPost.parameters
+        // Another spelling of the stored address is no move: the learned route and sign-in stay.
+        p["ha_url"]?.let { posted ->
+            val kept = storedHaUrlSpelling(currentHaUrl, posted)
+            if (kept != posted) {
+                val respelled = p
+                p = io.ktor.http.Parameters.build {
+                    for (name in respelled.names()) {
+                        if (name == "ha_url") append(name, kept) else respelled.getAll(name).orEmpty().forEach { append(name, it) }
+                    }
+                }
+            }
+        }
+        // Judged on the rewritten parameters: on a configured panel a handover is dropped but anything posted with
+        // it is still carried, so only what this save would actually write decides.
+        val ignored = ArrayList<String>()
+        val refusal = HaTrustedCertificatesAdmission.refusal(
+            call.origin, p.names().associateWith { p[it].orEmpty() }, certificateBaseline,
+        )
+        val primaryTlsHost = HaServerTrust.httpsHostOf(offeredHaUrl)
+        val configuredHaUrl = p["ha_url"] ?: currentHaUrl
+        val effectiveHaUrl = configuredHaUrl.ifBlank { p["ha_url_handover"] ?: certificateBaseline.handoverUrl }
+        val unrelatedCertificate = !offeredHaUrl.isNullOrBlank() && HaTrustedCertificatesAdmission.KEY in p &&
+            (primaryTlsHost == null || primaryTlsHost != HaServerTrust.httpsHostOf(effectiveHaUrl))
+        if (refusal != null || unrelatedCertificate) {
+            if (refusal != null && offeredHaUrl.isNullOrBlank()) {
+                call.respondText(
+                    """{"ok":false,"error":${Json.str(HaTrustedCertificatesAdmission.REFUSAL_CODE)},"message":${Json.str(refusal)}}""",
+                    ContentType.Application.Json,
+                    HttpStatusCode.Forbidden,
+                )
+                return
+            }
+            // An explicit address can survive a failed probe, and an alternate can answer instead.
+            // Keep the supplied certificate only when its primary HTTPS host owns the final binding.
+            Log.w(TAG, "config: ignored ${HaTrustedCertificatesAdmission.KEY} from Home Assistant handover")
+            val kept = p
+            p = io.ktor.http.Parameters.build {
+                for (name in kept.names()) {
+                    if (name != HaTrustedCertificatesAdmission.KEY) kept.getAll(name).orEmpty().forEach { append(name, it) }
+                }
+            }
+            ignored += HaTrustedCertificatesAdmission.KEY
+        }
+        if (HaTrustedCertificatesAdmission.clearsOnOriginChange(
+                p.names().associateWith { p[it].orEmpty() }, certificateBaseline,
+            )
+        ) {
+            val moving = p
+            p = io.ktor.http.Parameters.build {
+                appendAll(moving)
+                append(HaTrustedCertificatesAdmission.KEY, "")
             }
         }
         val postedValues = p.names().associateWith { p[it].orEmpty() }
+        val writesTrustBinding = "ha_url" in postedValues || "ha_url_handover" in postedValues ||
+            HaTrustedCertificatesAdmission.KEY in postedValues
         SettingsRegistry.automaticBrightnessBoundsError(
             postedValues, config.autoBrightnessMinimumPercent, config.autoBrightnessMaximumPercent,
         )?.let { reason ->
             call.respondText("$reason\n", status = HttpStatusCode.BadRequest)
             return
         }
-        if (rejectHardenedNetworkAdb(call, p["network_adb"])) return
+        if (rejectOwnerOnlySettings(call, postedValues, admissionBaseline)) return
+        if (rejectCentralVoiceSettings(call, postedValues, admissionBaseline)) return
         val requestedAutoSleepSource = p[PresenceMode.KEY] ?: config.presenceMode.wire
         val requestedAutoSleep = p["auto_sleep"]?.let(SettingValue::parseBool) ?: config.autoSleep
         val enablingAutoSleep = autoSleepRequiresHaAdmission(
             config.autoSleep, config.presenceMode.wire, requestedAutoSleep, requestedAutoSleepSource,
         )
-        var autoSleepPrerequisiteOwner: HaAuthOwner? = null
-        var prerequisiteDeviceUid: String? = null
         val prerequisitePanelId = config.panelId
         if (enablingAutoSleep) {
-            prerequisiteDeviceUid = config.deviceUid
             val connectionChanged = p["ha_url"]?.trimEnd('/')?.let { it != config.haUrl.trimEnd('/') } == true ||
                 listOf("ha_token", "ha_refresh_token", "ha_token_expiry", "ha_client_id").any { p[it] != null }
             val identityChanged = p["panel_id"]?.let { it != prerequisitePanelId } == true
@@ -140,7 +195,8 @@ internal class DirectConfigPost(
             val prerequisite = autoSleepHttpApi.prerequisite()
             when (prerequisite.phase) {
                 HaPanelAreaPrerequisitePhase.ASSIGNED -> {
-                    autoSleepPrerequisiteOwner = prerequisite.authOwner ?: run {
+                    // A connection that changed during the check fails the admission baseline at commit.
+                    if (prerequisite.authOwner == null) {
                         call.respondText(
                             autoSleepConfigErrorJson(
                                 "auto-sleep-prerequisite-stale",
@@ -177,7 +233,6 @@ internal class DirectConfigPost(
             }
         }
         val previousAmbientSource = config.autoBrightnessHaEntity
-        var ambientSourceOwner: io.panelassistant.android.HaAuthOwner? = null
         p["auto_brightness_ha_entity"]?.takeIf { it.isNotBlank() && it != previousAmbientSource }?.let { entityId ->
             val connectionChangesBesideSource = p["ha_url"]?.trimEnd('/')?.let { it != config.haUrl.trimEnd('/') } == true ||
                 listOf("ha_token", "ha_refresh_token", "ha_token_expiry", "ha_client_id").any { p[it] != null }
@@ -194,7 +249,7 @@ internal class DirectConfigPost(
                 respondAutoBrightnessAction(call, validation.action)
                 return
             }
-            ambientSourceOwner = validation.authOwner ?: run {
+            if (validation.authOwner == null) {
                 call.respondText(
                     """{"ok":false,"error":"ha-source-validation-stale","message":"Home Assistant settings changed during the check. Try again."}""",
                     ContentType.Application.Json,
@@ -207,7 +262,7 @@ internal class DirectConfigPost(
         if (builtinRendererNeedsConnection(
                 currentPackage = config.dashboardPackage,
                 currentHaUrl = config.haUrl,
-                // The commit clears the stored credentials on an origin change in every security mode.
+                // The commit clears the stored credentials on an origin change.
                 currentHasCredentials = (config.haToken.isNotBlank() || config.haRefreshToken.isNotBlank()) &&
                     !haOriginChanges(config.haUrl, p["ha_url"]),
                 requestedPackage = dashboardPackage,
@@ -233,48 +288,6 @@ internal class DirectConfigPost(
             )
             return
         }
-        val tamePackagesChanged = p["tame_vendor_packages"]?.split(' ')?.filter(String::isNotBlank)?.toSet()
-            ?.let { requested -> requested != config.tameVendorPackages.toSet() } == true
-        val powerSafetyReduction = PowerSafetyMutationPolicy.requestsSafetyReduction(
-            keepAwake = config.keepAwake,
-            requestedKeepAwake = p["keep_awake"]?.let(SettingValue::parseBool),
-            preventIdleDim = config.preventIdleDim,
-            requestedPreventIdleDim = p["prevent_idle_dim"]?.let(SettingValue::parseBool),
-        )
-        val sensitiveOperations = buildList {
-            if (powerSafetyReduction) add(SensitiveOperation.POWER_CONFIGURATION)
-            if (tamePackagesChanged) add(SensitiveOperation.PACKAGE_TAME)
-        }
-        val approvalPayload = exactHttpApprovalPayload(call, p.canonicalDigest())
-        when (ConfigSensitiveAdmission.authorize(
-            hardenedSecurityEnabled = config.hardenedSecurityEnabled,
-            loopbackPeer = call.origin.isLoopback,
-            requestedOperations = sensitiveOperations,
-            exempt = { operation -> relayedAdministratorExempt(call.origin, operation) },
-            authorize = { operation ->
-                authorizeSensitive(
-                    call,
-                    operation,
-                    approvalPayload,
-                    when (operation) {
-                        SensitiveOperation.POWER_CONFIGURATION -> "Disable a panel power-safety guard"
-                        SensitiveOperation.PACKAGE_TAME -> "Change the persistent vendor package blocklist"
-                        else -> error("Unexpected Configure approval operation")
-                    },
-                )
-            },
-        )) {
-            ConfigSensitiveAdmissionResult.SEPARATE_SENSITIVE_CHANGES -> {
-                call.respondText(
-                    """{"ok":false,"error":"separate-sensitive-changes","message":"Save power-safety reductions separately from vendor-package changes."}""",
-                    ContentType.Application.Json,
-                    HttpStatusCode.Conflict,
-                )
-                return
-            }
-            ConfigSensitiveAdmissionResult.DENIED -> return
-            ConfigSensitiveAdmissionResult.AUTHORIZED -> Unit
-        }
         val configMutationTicket = InstallProgress.startConfigMutation()
         if (configMutationTicket == null) {
             respondConfigMutation(
@@ -290,7 +303,6 @@ internal class DirectConfigPost(
         }
         try {
         lateinit var mutationPlan: DirectConfigMutationPlan
-        lateinit var expectedReadBack: Map<String, String>
         // Partial-merge: apply ONLY keys present, so a fleet tool can set one field without clobbering
         // the rest. The UI form sends every key (blank = clear), preserving its full-replace behaviour.
         // Persisted fields are staged into one editor and committed atomically, so a power loss mid-apply
@@ -306,15 +318,22 @@ internal class DirectConfigPost(
         val liveApplied = ArrayList<String>()
         val livePending = ArrayList<String>()
         val liveRejected = ArrayList<String>()
-        var ambientSourceValidationStale = false
-        var autoSleepPrerequisiteStale = false
         var directAdmissionStale = false
+        var executionRefused = false
         var previous: ConfigBundle? = null
         val committed = withContext(Dispatchers.IO) {
             synchronized(directConfigMutationLock) {
                 val saved = rendererPreparation.transaction {
                     val persisted = config.synchronizedTransaction {
-                    if (io.panelassistant.android.config.ConfigHash.of(directMutationValues()) != admissionBaselineHash ||
+                    if (!call.origin.admitsExecution()) {
+                        executionRefused = true
+                        return@synchronizedTransaction false
+                    }
+                    val currentValues = directMutationValues()
+                    // The effective settings hash omits the pending handover address. Compare the
+                    // complete trust binding before using admission or its derived certificate clear.
+                    if ((writesTrustBinding && HaTrustedCertificatesAdmission.Current.of(config) != certificateBaseline) ||
+                        io.panelassistant.android.config.ConfigHash.of(currentValues) != admissionBaselineHash ||
                         SettingsRegistry.automaticBrightnessBoundsError(
                             postedValues, config.autoBrightnessMinimumPercent, config.autoBrightnessMaximumPercent,
                         ) != null
@@ -324,7 +343,7 @@ internal class DirectConfigPost(
                     }
                     mutationPlan = planDirectConfigMutation(
                         posted = postedValues,
-                        before = directMutationValues().let { before ->
+                        before = currentValues.let { before ->
                             // An ON the door let through while Panel Assistant manages network ADB is the
                             // owner's press (PaneldServer refuses it otherwise). ADB is off, so compare it with
                             // off: an ON queued while the lease held (a restore, say) would otherwise make the
@@ -335,22 +354,8 @@ internal class DirectConfigPost(
                             ) before + ("network_adb" to "false") else before
                         },
                     )
-                    expectedReadBack = directConfigExpectedReadBack(config, postedValues)
                     if (mutationPlan.isNoOp) return@synchronizedTransaction true
-                    if (ambientSourceOwner != null &&
-                        (config.haAuthSnapshot().stableOwner() != ambientSourceOwner || config.autoBrightnessHaEntity != previousAmbientSource)
-                    ) {
-                        ambientSourceValidationStale = true
-                        return@synchronizedTransaction false
-                    }
-                    if (autoSleepPrerequisiteOwner != null &&
-                        (config.haAuthSnapshot().stableOwner() != autoSleepPrerequisiteOwner ||
-                            config.deviceUid != prerequisiteDeviceUid || config.panelId != prerequisitePanelId ||
-                            (config.autoSleep && config.presenceMode == PresenceMode.HOME_ASSISTANT))
-                    ) {
-                        autoSleepPrerequisiteStale = true
-                        return@synchronizedTransaction false
-                    }
+                    val credentials = planDirectCredentialSettings(config.haAuthSnapshot(), postedValues)
                     previous = ConfigBundle.fromValues(
                         revisionValues(), kind = ConfigBundle.KIND_REVISION,
                         exportedAt = System.currentTimeMillis().toString(), exportedBy = config.panelId,
@@ -361,9 +366,11 @@ internal class DirectConfigPost(
                             p["ui_language"]?.let(NativeLocale::apply)
                         },
                     ) {
-                    // Every registered setting that changed is written once, here; the bespoke writes
-                    // below are only for keys with no spec, coupled groups and live keys.
-                    stageDirectConfigRegistryValues(config, postedValues, mutationPlan.changedKeys)
+                    // An explicitly supplied PEM also accompanies a rebind when its bytes match the old PEM.
+                    val registryKeys = if (HaTrustedCertificatesAdmission.KEY in postedValues) {
+                        mutationPlan.changedKeys + HaTrustedCertificatesAdmission.KEY
+                    } else mutationPlan.changedKeys
+                    stageDirectConfigRegistryValues(config, postedValues, registryKeys)
                     // Commit the coupled range before either live handler schedules a new evaluation.
                     p["auto_brightness_minimum_percent"]?.toInt()?.let(config::setAutoBrightnessMinimumPercent)
                     p["auto_brightness_maximum_percent"]?.toInt()?.let(config::setAutoBrightnessMaximumPercent)
@@ -391,11 +398,10 @@ internal class DirectConfigPost(
                         // defeating its fresh-opt-in latch reset and bootstrap semantics.
                         entityLearningChanged = postedEntityLearning
                     }
-                    stageDirectLogShipping(config, postedValues)
                     // Credential groups carry dependent-clear semantics which cannot be represented as
                     // independent generic keys. Keep their actual owner in one production-used helper so
                     // the behavioural contract can prove the HA session transitions.
-                    credentialsChanged = stageDirectCredentialSettings(config, postedValues).haChanged
+                    credentialsChanged = stageDirectCredentialSettings(config, postedValues, credentials).haChanged
 
                     // Per-row "expose to HA" toggles (ha_expose_<key>=true|false); a sensor's pip withholds its
                     // reading, and the reconfigure re-reports that channel.
@@ -526,23 +532,8 @@ internal class DirectConfigPost(
                 saved
             }
         }
-        if (ambientSourceValidationStale) {
-            call.respondText(
-                """{"ok":false,"error":"ha-source-validation-stale","message":"Home Assistant settings changed during the check. Try again."}""",
-                ContentType.Application.Json,
-                HttpStatusCode.Conflict,
-            )
-            return
-        }
-        if (autoSleepPrerequisiteStale) {
-            call.respondText(
-                autoSleepConfigErrorJson(
-                    "auto-sleep-prerequisite-stale",
-                    "Home Assistant settings changed during the Area check. Try again.",
-                ),
-                ContentType.Application.Json,
-                status = HttpStatusCode.Conflict,
-            )
+        if (executionRefused) {
+            call.respondText(RestApiGate.OFF_BODY, ContentType.Application.Json, HttpStatusCode.Forbidden)
             return
         }
         if (directAdmissionStale) {
@@ -562,7 +553,7 @@ internal class DirectConfigPost(
             return
         }
         if (mutationPlan.isNoOp) {
-            respondConfigMutation(call, "no-op", emptyList(), emptyList(), emptyList(), null)
+            respondConfigMutation(call, "no-op", emptyList(), emptyList(), emptyList(), null, ignored = ignored)
             return
         }
         // Ordinary preferences are named only after committed read-back matches the normalized request.
@@ -572,7 +563,6 @@ internal class DirectConfigPost(
             config,
             postedValues,
             mutationPlan.changedKeys,
-            expectedReadBack,
         )
         liveApplied.addAll(0, ordinaryOutcomes.applied)
         ordinaryOutcomes.rejected.filterNot(liveRejected::contains).forEach(liveRejected::add)
@@ -609,6 +599,7 @@ internal class DirectConfigPost(
                 liveRejected,
                 failureMessage,
                 HttpStatusCode.InternalServerError,
+                ignored,
             )
             return
         }
@@ -639,10 +630,59 @@ internal class DirectConfigPost(
             emptyList(),
             pendingMessage ?: handoverMessage ?: portMessage,
             if (livePending.isEmpty()) HttpStatusCode.OK else HttpStatusCode.Accepted,
+            ignored,
         )
         } finally {
             InstallProgress.finishConfigMutation(configMutationTicket)
         }
+    }
+
+    /**
+     * Only the panel itself and authenticated sidebar users change an owner-only setting. Every origin may submit
+     * its unchanged value with other settings. Compare with the baseline the commit rechecks before writing.
+     * The page words the refusal from its catalogue (`configure.owner_only.change_elsewhere`), by the error code.
+     */
+    private suspend fun rejectOwnerOnlySettings(
+        call: OpCall,
+        posted: Map<String, String>,
+        admissionBaseline: Map<String, String>,
+    ): Boolean {
+        if (call.origin.canChangeOwnerOnlySettings) return false
+        val changed = SettingsRegistry.ownerOnlyKeys.filter { key ->
+            val value = posted[key] ?: return@filter false
+            val spec = SettingsRegistry.spec(key) ?: return@filter false
+            (SettingValue.validate(spec, value) as? Validation.Ok)?.normalized != admissionBaseline[key]
+        }
+        if (changed.isEmpty()) return false
+        call.respondText(
+            """{"ok":false,"error":"owner-only-setting","rejected":["${changed.joinToString("\",\"")}"]}""",
+            ContentType.Application.Json,
+            HttpStatusCode.Forbidden,
+        )
+        return true
+    }
+
+    /**
+     * While Panel Assistant sets the wake words, their pipelines and the stop word for every panel, a save that
+     * changes one of them is refused; one that repeats the panel's own stored value is not a change.
+     */
+    private suspend fun rejectCentralVoiceSettings(
+        call: OpCall,
+        posted: Map<String, String>,
+        admissionBaseline: Map<String, String>,
+    ): Boolean {
+        val refused = io.panelassistant.android.assist.CentralVoice.refusedKeys(config, posted) { admissionBaseline[it] }
+        if (refused.isEmpty()) return false
+        call.respondText(
+            org.json.JSONObject().put("ok", false)
+                .put("error", io.panelassistant.android.assist.CentralVoice.CODE_MANAGED_CENTRALLY)
+                .put("rejected", org.json.JSONArray(refused))
+                .put("message", io.panelassistant.android.assist.CentralVoice.MANAGED_MESSAGE)
+                .toString(),
+            ContentType.Application.Json,
+            HttpStatusCode.Conflict,
+        )
+        return true
     }
 
     private fun recordLiveApplyOutcome(
@@ -659,6 +699,26 @@ internal class DirectConfigPost(
         }
     }
 
+    /**
+     * Configure's Reset for a central setting: `<group>_own_clear=<key>` (`renderer_own_clear`, `system_own_clear`),
+     * alone. It clears the key from the panel's own set explicitly, so the panel follows All panels again even when its
+     * own value equals the All panels value (a save of an unchanged value changes nothing), then answers the config
+     * with the value it now shows.
+     */
+    private suspend fun resetCentralOwn(call: OpCall, received: io.ktor.http.Parameters, group: CentralGroup) {
+        val key = received[group.CLEAR_OWN]
+        if (received.names().size != 1 || key !in group.KEYS) {
+            call.respondText("${group.CLEAR_OWN}: name one central ${group.SECTION} setting, alone\n", status = HttpStatusCode.BadRequest)
+            return
+        }
+        when (clearRendererOwn(requireNotNull(key)) { call.origin.admitsExecution() }) {
+            null -> respondConfigMutation(call, "saved", listOf(group.CLEAR_OWN), emptyList(), emptyList(), null)
+            io.panelassistant.android.panelassistant.PanelAssistantCommandProcessor.CODE_EXPIRED ->
+                call.respondText(RestApiGate.OFF_BODY, ContentType.Application.Json, HttpStatusCode.Forbidden)
+            else -> call.respondText("configuration commit failed\n", status = HttpStatusCode.InternalServerError)
+        }
+    }
+
     private suspend fun respondConfigMutation(
         call: OpCall,
         status: String,
@@ -667,18 +727,27 @@ internal class DirectConfigPost(
         rejected: List<String>,
         message: String?,
         httpStatus: HttpStatusCode = HttpStatusCode.OK,
+        /** Posted keys this save did not write, each refused by [HaTrustedCertificatesAdmission]. */
+        ignored: List<String> = emptyList(),
     ) {
         val resolvedMessage = message ?: when (status) {
             "no-op" -> "No settings changed."
             else -> "Settings saved."
+        }
+        // A form post (Panel Assistant's handover) gets HTML, so the header carries the same note there.
+        if (ignored.isNotEmpty()) {
+            call.response.headers.append(
+                IGNORED_HEADER, ignored.joinToString(",") { "$it=${HaTrustedCertificatesAdmission.REFUSAL_CODE}" },
+            )
         }
         val jsonResponse = configMutationWantsJson(
             call.request.headers["Accept"],
             call.request.headers["Content-Type"],
         )
         if (jsonResponse) {
+            val body = configJson(status, applied, pending, rejected, resolvedMessage)
             call.respondText(
-                configJson(status, applied, pending, rejected, resolvedMessage),
+                if (ignored.isEmpty()) body else "{" + ignoredJson(ignored) + "," + body.removePrefix("{"),
                 ContentType.Application.Json,
                 httpStatus,
             )
@@ -693,5 +762,13 @@ internal class DirectConfigPost(
 
     private companion object {
         const val TAG = "ha-paneld/http"
+
+        /** Names each posted key a save ignored, as `key=code`. */
+        const val IGNORED_HEADER = "X-ha-paneld-Ignored"
+
+        /** `"ignored":[keys],"ignored_reasons":{key:code}`: machine-readable, so Panel Assistant and logs see it. */
+        fun ignoredJson(keys: List<String>): String =
+            "\"ignored\":[${keys.joinToString(",") { Json.str(it) }}]," +
+                "\"ignored_reasons\":{${keys.joinToString(",") { "${Json.str(it)}:${Json.str(HaTrustedCertificatesAdmission.REFUSAL_CODE)}" }}}"
     }
 }

@@ -12,8 +12,8 @@ Both modes also hold each set-up step (checkout, toolchain, image pull, cache
 restore) to a per-step budget, "setup_step" in the budget file. A whole
 workflow can stay inside its budget while one download grows from 2 s to 30 s,
 and that is the slowdown nobody looks for. The weekly check fails on a step
-whose median over the sampled runs is over and whose newest run still is;
---this-run warns on this run's.
+seen in at least two sampled runs whose median is over and whose newest run
+still is; --this-run warns on this run's.
 """
 
 from __future__ import annotations
@@ -179,7 +179,7 @@ def setup_step_times(
 
 
 def slow_setup_steps(
-    samples: list[dict[tuple[str, str], float]], budget: int
+    samples: list[dict[tuple[str, str], float]], budget: int, runs_needed: int = 1
 ) -> list[tuple[str, str, float]]:
     """Return (job, step, median seconds) for each set-up step over budget.
 
@@ -187,8 +187,12 @@ def slow_setup_steps(
     runs is over and its newest run is too. The median keeps one cold-cache run
     from failing the weekly check on its own. The newest run keeps a step that
     has since been cut from failing it until half the sample has turned over,
-    which is weeks for a workflow that runs only when its paths change. A single
-    sample is judged as it stands.
+    which is weeks for a workflow that runs only when its paths change.
+
+    A step seen in fewer than runs_needed runs is not judged. The weekly check
+    asks for two: a step just added or renamed has one run, often a cold one,
+    and one run must not fail the check on its own. That run's own push warning
+    still reports it, because --this-run judges its single sample as it stands.
     """
     by_step: dict[tuple[str, str], list[float]] = {}
     for sample in samples:
@@ -196,6 +200,8 @@ def slow_setup_steps(
             by_step.setdefault(key, []).append(seconds)
     rows = []
     for (job, step), values in sorted(by_step.items()):
+        if len(values) < runs_needed:
+            continue
         seconds = statistics.median(values)
         if seconds > budget and values[0] > budget:
             rows.append((job, step, seconds))
@@ -412,7 +418,9 @@ def main(argv: list[str] | None = None) -> int:
     rule = config.get("setup_step")
     for workflow, runs in by_workflow.items() if rule else ():
         samples = [setup_step_times(jobs_of(run), rule) for run in runs]
-        for job, step, seconds in slow_setup_steps(samples, rule["budget_seconds"]):
+        for job, step, seconds in slow_setup_steps(
+            samples, rule["budget_seconds"], runs_needed=2
+        ):
             print(
                 f"SETUP    {workflow} / {job} / {step}: median {seconds:g}s "
                 f"> {rule['budget_seconds']}s per step ({len(samples)} runs)"

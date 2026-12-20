@@ -1,5 +1,7 @@
 #define _GNU_SOURCE
 #include "guard_maintenance_internal.h"
+#include "adb_recovery.h"
+#include <stdatomic.h>
 #include <stddef.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -14,6 +16,10 @@ int guard_initialized;
 static int guard_supervised;
 static int guard_supervisor_owner;
 static pid_t guard_supervisor_pid = -1;
+static _Atomic int *guard_worker_retirement;
+/* The socket worker owns one unsubmitted permit. The supervisor never inherits it. */
+static char replacement_ticket_nonce[65];
+static char replacement_ticket[65];
 int guard_owner_fd = -1;
 
 int known_file_present(int dir, const char *name);
@@ -43,25 +49,6 @@ static uint64_t test_now_ms;
 static int test_pm_process_state, test_app_autonomous_profile;
 int guard_test_use_real_pm_path;
 #endif
-
-static int parse_u64(const char *text, uint64_t minimum, uint64_t maximum, uint64_t *value) {
-    if (!text || !*text) return -1;
-    if (text[0] == '0' && text[1] != '\0') return -1;
-    for (const char *p = text; *p; p++) if (*p < '0' || *p > '9') return -1;
-    errno = 0;
-    char *end = NULL;
-    unsigned long long parsed = strtoull(text, &end, 10);
-    if (errno != 0 || !end || *end != '\0' || parsed < minimum || parsed > maximum) return -1;
-    *value = (uint64_t)parsed;
-    return 0;
-}
-
-static int parse_u32(const char *text, uint32_t minimum, uint32_t maximum, uint32_t *value) {
-    uint64_t parsed;
-    if (parse_u64(text, minimum, maximum, &parsed) != 0) return -1;
-    *value = (uint32_t)parsed;
-    return 0;
-}
 
 static int split_tokens(const char *args, char storage[513], char *tokens[], size_t capacity) {
     if (!args || strlen(args) > 512) return -1;
@@ -1047,13 +1034,9 @@ static int namespace_has_only_known_names(int dir) {
     return safe;
 }
 
-static int remove_reconciled_temps(int dir, const guard_plan *plan) {
-    if (hash_regular_at(dir, GUARD_A_APK, plan->a.bytes, plan->a.sha) != 0 ||
-        hash_regular_at(dir, GUARD_B_APK, plan->b.bytes, plan->b.sha) != 0 ||
-        hash_regular_at(dir, GUARD_BASELINE, plan->baseline_bytes, plan->baseline_sha) != 0 ||
-        !plan->settings_authority_staged ||
-        validate_settings_authority_at(dir, plan) != 0)
-        return -1;
+/* Only load_manifest_reconciled calls this, after it has hashed every staged artifact
+ * and validated the settings authority under the same guard lock. */
+static int remove_reconciled_temps(int dir) {
     static const char *const names[] = {
         GUARD_DRAFT_TMP, GUARD_MANIFEST_TMP, GUARD_JOURNAL_TMP, GUARD_CAPTURE_TMP,
         GUARD_A_UPLOAD, GUARD_B_UPLOAD, GUARD_BASELINE_TMP,
@@ -1125,7 +1108,7 @@ static int load_manifest_reconciled(int dir, guard_plan *plan, guard_journal *jo
     }
     if (journal_state != 1 || !journal_matches_plan(plan, journal) ||
         !journal_custody_exact(dir, plan, journal)) return -1;
-    if (remove_reconciled_temps(dir, plan) != 0) return -1;
+    if (remove_reconciled_temps(dir) != 0) return -1;
     if (cleanup_committed_capture_at(dir, draft_state == 1, capture_state == 1) !=
         GUARD_PUBLISH_COMMITTED) return -1;
     return 1;
@@ -4950,209 +4933,6 @@ int open_app_helper_parent(void) {
     return dir;
 }
 
-static int helper_transaction_lock_namespace_exact(int dir) {
-    int duplicate = openat(dir, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    if (duplicate < 0) return 0;
-    DIR *stream = fdopendir(duplicate);
-    if (!stream) { close(duplicate); return 0; }
-    int exact = 1;
-    errno = 0;
-    for (struct dirent *entry = readdir(stream); entry; entry = readdir(stream)) {
-        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0 ||
-            strcmp(entry->d_name, HELPER_TRANSACTION_LOCK_PID) == 0) {
-            errno = 0;
-            continue;
-        }
-        exact = 0;
-        break;
-    }
-    if (errno != 0) exact = 0;
-    closedir(stream);
-    return exact;
-}
-
-static int helper_transaction_lock_dir_exact(int parent, int dir, struct stat *snapshot) {
-    struct stat held, named;
-    int exact = fstat(dir, &held) == 0 &&
-        fstatat(parent, HELPER_TRANSACTION_LOCK_NAME, &named, AT_SYMLINK_NOFOLLOW) == 0 &&
-        S_ISDIR(held.st_mode) && held.st_uid == geteuid() && held.st_gid == getegid() &&
-        (held.st_mode & (S_IWGRP | S_IWOTH)) == 0 &&
-        stat_identity_unchanged_strict(&held, &named);
-    if (exact && snapshot) *snapshot = held;
-    return exact;
-}
-
-static int helper_transaction_lock_pid_exact(int dir, pid_t *holder,
-                                             struct stat *snapshot) {
-    int fd = openat(dir, HELPER_TRANSACTION_LOCK_PID,
-        O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-    struct stat before, after, named;
-    char record[32];
-    int exact = fd >= 0 && fstat(fd, &before) == 0 && S_ISREG(before.st_mode) &&
-        before.st_uid == geteuid() && before.st_gid == getegid() && before.st_nlink == 1 &&
-        (before.st_mode & (S_IWGRP | S_IWOTH)) == 0 && before.st_size >= 2 &&
-        before.st_size < (off_t)sizeof record;
-    size_t used = 0;
-    while (exact && used < (size_t)before.st_size) {
-        ssize_t count = read(fd, record + used, (size_t)before.st_size - used);
-        if (count < 0 && errno == EINTR) continue;
-        if (count <= 0) { exact = 0; break; }
-        used += (size_t)count;
-    }
-    unsigned char extra;
-    ssize_t extra_count = -1;
-    if (exact) {
-        do extra_count = read(fd, &extra, 1); while (extra_count < 0 && errno == EINTR);
-        exact = extra_count == 0 && fstat(fd, &after) == 0 &&
-            fstatat(dir, HELPER_TRANSACTION_LOCK_PID, &named, AT_SYMLINK_NOFOLLOW) == 0 &&
-            stat_identity_unchanged_strict(&before, &after) &&
-            stat_identity_unchanged_strict(&before, &named);
-    }
-    if (fd >= 0) close(fd);
-    if (!exact || used < 2 || record[used - 1] != '\n') return -1;
-    record[used - 1] = '\0';
-    uint64_t parsed = 0;
-    if (parse_u64(record, 2, INT_MAX, &parsed) != 0) return -1;
-    if (holder) *holder = (pid_t)parsed;
-    if (snapshot) *snapshot = before;
-    return 0;
-}
-
-static int open_helper_transaction_lock_parent(void) {
-    int parent = open(HELPER_TRANSACTION_LOCK_PARENT,
-        O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    struct stat st;
-    int exact = parent >= 0 && fstat(parent, &st) == 0 && S_ISDIR(st.st_mode) &&
-        st.st_uid == geteuid() && st.st_gid == getegid() &&
-        ((st.st_mode & (S_IWGRP | S_IWOTH)) == 0 || (st.st_mode & S_ISVTX) != 0);
-    if (!exact && parent >= 0) { close(parent); parent = -1; }
-    return parent;
-}
-
-static int write_helper_transaction_lock_pid(int dir, struct stat *snapshot) {
-    int fd = openat(dir, HELPER_TRANSACTION_LOCK_PID,
-        O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
-    char record[32];
-    int length = snprintf(record, sizeof record, "%ld\n", (long)getpid());
-    int exact = fd >= 0 && length > 1 && (size_t)length < sizeof record &&
-        fchmod(fd, 0600) == 0;
-    size_t used = 0;
-    while (exact && used < (size_t)length) {
-        ssize_t count = write(fd, record + used, (size_t)length - used);
-        if (count < 0 && errno == EINTR) continue;
-        if (count <= 0) { exact = 0; break; }
-        used += (size_t)count;
-    }
-    if (fd >= 0 && close(fd) != 0) exact = 0;
-    pid_t holder = -1;
-    return exact && helper_transaction_lock_pid_exact(dir, &holder, snapshot) == 0 &&
-        holder == getpid() ? 0 : -1;
-}
-
-static void close_helper_transaction_lock(helper_transaction_lock *lock) {
-    if (lock->dir >= 0) close(lock->dir);
-    if (lock->parent >= 0) close(lock->parent);
-    lock->dir = -1;
-    lock->parent = -1;
-}
-
-static int release_helper_transaction_lock(helper_transaction_lock *lock) {
-    struct stat dir_stat, pid_stat;
-    pid_t holder = -1;
-    int exact = lock && lock->parent >= 0 && lock->dir >= 0 &&
-        helper_transaction_lock_dir_exact(lock->parent, lock->dir, &dir_stat) &&
-        stat_identity_unchanged_strict(&lock->dir_stat, &dir_stat) &&
-        helper_transaction_lock_namespace_exact(lock->dir) &&
-        helper_transaction_lock_pid_exact(lock->dir, &holder, &pid_stat) == 0 &&
-        holder == getpid() && stat_identity_unchanged_strict(&lock->pid_stat, &pid_stat);
-    int removed = exact && unlinkat(lock->dir, HELPER_TRANSACTION_LOCK_PID, 0) == 0 &&
-        unlinkat(lock->parent, HELPER_TRANSACTION_LOCK_NAME, AT_REMOVEDIR) == 0;
-    close_helper_transaction_lock(lock);
-    return removed ? 0 : -1;
-}
-
-static int create_helper_transaction_lock(int parent, helper_transaction_lock *lock) {
-    if (mkdirat(parent, HELPER_TRANSACTION_LOCK_NAME, 0700) != 0) return -1;
-    int dir = openat(parent, HELPER_TRANSACTION_LOCK_NAME,
-        O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    helper_transaction_lock created = { .parent = parent, .dir = dir };
-    int exact = dir >= 0 && helper_transaction_lock_dir_exact(
-        parent, dir, NULL) &&
-        write_helper_transaction_lock_pid(dir, &created.pid_stat) == 0 &&
-        helper_transaction_lock_dir_exact(parent, dir, &created.dir_stat) &&
-        helper_transaction_lock_namespace_exact(dir);
-    if (!exact) {
-        if (dir >= 0) {
-            pid_t holder = -1;
-            struct stat ignored;
-            if (helper_transaction_lock_pid_exact(dir, &holder, &ignored) == 0 &&
-                holder == getpid()) (void)unlinkat(dir, HELPER_TRANSACTION_LOCK_PID, 0);
-            close(dir);
-        }
-        (void)unlinkat(parent, HELPER_TRANSACTION_LOCK_NAME, AT_REMOVEDIR);
-        return -1;
-    }
-    *lock = created;
-    return 0;
-}
-
-static int acquire_helper_transaction_lock(helper_transaction_lock *lock) {
-    memset(lock, 0, sizeof *lock);
-    lock->parent = -1;
-    lock->dir = -1;
-    int parent = open_helper_transaction_lock_parent();
-    if (parent < 0) return HELPER_TRANSACTION_LOCK_HOLD;
-    if (create_helper_transaction_lock(parent, lock) == 0)
-        return HELPER_TRANSACTION_LOCK_ACQUIRED;
-    if (errno != EEXIST) {
-        close(parent);
-        return HELPER_TRANSACTION_LOCK_HOLD;
-    }
-
-    int dir = openat(parent, HELPER_TRANSACTION_LOCK_NAME,
-        O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    struct stat dir_before, pid_before, dir_after, pid_after;
-    pid_t holder = -1, rebound_holder = -1;
-    int exact = dir >= 0 && helper_transaction_lock_dir_exact(parent, dir, &dir_before) &&
-        helper_transaction_lock_namespace_exact(dir) &&
-        helper_transaction_lock_pid_exact(dir, &holder, &pid_before) == 0;
-    if (!exact) {
-        if (dir >= 0) close(dir);
-        close(parent);
-        return HELPER_TRANSACTION_LOCK_HOLD;
-    }
-    errno = 0;
-    if (kill(holder, 0) == 0 || errno == EPERM) {
-        close(dir);
-        close(parent);
-        return HELPER_TRANSACTION_LOCK_BUSY;
-    }
-    if (errno != ESRCH) {
-        close(dir);
-        close(parent);
-        return HELPER_TRANSACTION_LOCK_HOLD;
-    }
-    errno = 0;
-    if (kill(holder, 0) == 0 || errno != ESRCH ||
-        !helper_transaction_lock_dir_exact(parent, dir, &dir_after) ||
-        !stat_identity_unchanged_strict(&dir_before, &dir_after) ||
-        !helper_transaction_lock_namespace_exact(dir) ||
-        helper_transaction_lock_pid_exact(dir, &rebound_holder, &pid_after) != 0 ||
-        holder != rebound_holder || !stat_identity_unchanged_strict(&pid_before, &pid_after) ||
-        unlinkat(dir, HELPER_TRANSACTION_LOCK_PID, 0) != 0 ||
-        unlinkat(parent, HELPER_TRANSACTION_LOCK_NAME, AT_REMOVEDIR) != 0) {
-        close(dir);
-        close(parent);
-        return HELPER_TRANSACTION_LOCK_HOLD;
-    }
-    close(dir);
-    if (create_helper_transaction_lock(parent, lock) != 0) {
-        close(parent);
-        return HELPER_TRANSACTION_LOCK_HOLD;
-    }
-    return HELPER_TRANSACTION_LOCK_ACQUIRED;
-}
-
 int app_helper_identity_at(int dir, const char *name, uint64_t *bytes,
                                   char sha[65], uint64_t *dev, uint64_t *ino) {
     int fd = openat(dir, name, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
@@ -5244,6 +5024,19 @@ static int seal_app_helper_stage_at(int parent, uint64_t bytes, const char *sha,
 int replacement_boot_current(const guard_replacement *replacement) {
     char boot[65];
     return current_boot_nonce(boot) == 0 && strcmp(boot, replacement->boot) == 0;
+}
+
+int guard_maintenance_replacement_parent_requested(void) {
+    if (!guard_maintenance_supervisor_authoritative()) return 0;
+    int dir = open_guard_dir();
+    if (dir < 0) return 0;
+    guard_replacement replacement;
+    /* This only identifies the reaped worker's publication. Do not promote a temporary record. */
+    int requested = load_replacement_at(dir, &replacement) == 1 &&
+        replacement.phase == GUARD_REPLACEMENT_REQUESTED && replacement.generation == 1 &&
+        replacement_boot_current(&replacement);
+    close(dir);
+    return requested;
 }
 
 int replacement_request_topology_exact(const guard_replacement *replacement) {
@@ -5646,11 +5439,92 @@ int guard_maintenance_replacement_safe(void) {
     return safe ? 0 : 1;
 }
 
+static int read_replacement_ticket(char ticket[65]) {
+    int fd = open("/dev/urandom", O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return -1;
+    unsigned char random[32];
+    size_t used = 0;
+    while (used < sizeof random) {
+        ssize_t count = read(fd, random + used, sizeof random - used);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) { close(fd); return -1; }
+        used += (size_t)count;
+    }
+    close(fd);
+    hapaneld_sha256_hex(random, ticket);
+    return 0;
+}
+
+/* Called with guard_lock held. A matching permit can be submitted or fenced once. */
+static int consume_replacement_ticket(const char *nonce, const char *ticket) {
+    if (strcmp(replacement_ticket_nonce, nonce) != 0 || strcmp(replacement_ticket, ticket) != 0)
+        return 0;
+    replacement_ticket_nonce[0] = '\0';
+    replacement_ticket[0] = '\0';
+    return 1;
+}
+
+static void cmd_guardretire_ticket(conn_ctx *ctx, const char *nonce, const char *ticket,
+                                   const char *incumbent_build) {
+    if (strcmp(helper_build_id(), incumbent_build) != 0) {
+        error_reply(ctx, "STALE", "replacement");
+        return;
+    }
+    pthread_mutex_lock(&guard_lock);
+    int dir = open_guard_dir();
+    int ready = guard_initialized && guard_worker_retirement && dir >= 0 &&
+        known_file_present(dir, GUARD_REPLACEMENT) == 0 &&
+        known_file_present(dir, GUARD_REPLACEMENT_TMP) == 0;
+    if (dir >= 0) close(dir);
+    if (!ready) {
+        pthread_mutex_unlock(&guard_lock);
+        error_reply(ctx, "HOLD", "replacement");
+        return;
+    }
+    const char *kind = "FENCED";
+    if (ticket) {
+        /* A mismatching permit is already fenced, including after worker restart. */
+        (void)consume_replacement_ticket(nonce, ticket);
+    } else {
+        if (strcmp(replacement_ticket_nonce, nonce) != 0) {
+            if (read_replacement_ticket(replacement_ticket) != 0) {
+                pthread_mutex_unlock(&guard_lock);
+                error_reply(ctx, "HOLD", "replacement");
+                return;
+            }
+            memcpy(replacement_ticket_nonce, nonce, sizeof replacement_ticket_nonce);
+        }
+        kind = "TICKET";
+        ticket = replacement_ticket;
+    }
+    char line[160];
+    snprintf(line, sizeof line, "OK GUARDRETIRE 3 %s %s %s\n", kind, nonce, ticket);
+    pthread_mutex_unlock(&guard_lock);
+    reply(ctx->fd, line);
+}
+
 static void cmd_guardretire_app(conn_ctx *ctx, const char *args) {
-    char storage[513], *tokens[4];
-    int count = split_tokens(args, storage, tokens, 4);
-    if (count != 4 || strcmp(tokens[0], "APP") != 0 || !lower_hex_64(tokens[1]) ||
-        !lower_hex_64(tokens[2]) || !lower_hex_64(tokens[3])) {
+    char storage[513], *tokens[5];
+    int count = split_tokens(args, storage, tokens, 5);
+    if (count == 1 && strcmp(tokens[0], "APP_CAPS") == 0) {
+        reply(ctx->fd, "OK GUARDRETIRE 3 APP_PRESERVE\n");
+        return;
+    }
+    if (count == 3 && strcmp(tokens[0], "APP_TICKET") == 0 &&
+        lower_hex_64(tokens[1]) && lower_hex_64(tokens[2])) {
+        cmd_guardretire_ticket(ctx, tokens[1], NULL, tokens[2]);
+        return;
+    }
+    if (count == 4 && strcmp(tokens[0], "APP_RECONCILE") == 0 &&
+        lower_hex_64(tokens[1]) && lower_hex_64(tokens[2]) && lower_hex_64(tokens[3])) {
+        cmd_guardretire_ticket(ctx, tokens[1], tokens[2], tokens[3]);
+        return;
+    }
+    int preserve_adb = (count == 4 || count == 5) && strcmp(tokens[0], "APP_PRESERVE") == 0;
+    int ticketed = preserve_adb && count == 5;
+    if ((!preserve_adb && (count != 4 || strcmp(tokens[0], "APP") != 0)) ||
+        (ticketed && !lower_hex_64(tokens[4])) ||
+        !lower_hex_64(tokens[1]) || !lower_hex_64(tokens[2]) || !lower_hex_64(tokens[3])) {
         error_reply(ctx, "ARGS", "retire");
         return;
     }
@@ -5671,7 +5545,20 @@ static void cmd_guardretire_app(conn_ctx *ctx, const char *args) {
         pthread_mutex_unlock(&package_gate);
         return;
     }
+    if (preserve_adb && (!guard_worker_retirement || adb_recovery_worker_replacement_blocked())) {
+        (void)release_helper_transaction_lock(&transaction_lock);
+        pthread_mutex_unlock(&package_gate);
+        error_reply(ctx, "BUSY", "replacement");
+        return;
+    }
     pthread_mutex_lock(&guard_lock);
+    if (ticketed && !consume_replacement_ticket(tokens[1], tokens[4])) {
+        pthread_mutex_unlock(&guard_lock);
+        (void)release_helper_transaction_lock(&transaction_lock);
+        pthread_mutex_unlock(&package_gate);
+        error_reply(ctx, "STALE", "replacement");
+        return;
+    }
     int dir = open_guard_dir();
     int safe = dir >= 0 && replacement_namespace_empty(dir);
     if (!safe) {
@@ -5706,7 +5593,15 @@ static void cmd_guardretire_app(conn_ctx *ctx, const char *args) {
     if (valid) valid = seal_app_helper_stage_at(parent, replacement.new_bytes,
         replacement.new_sha, replacement.new_dev, replacement.new_ino) == 0;
     if (parent >= 0) close(parent);
+    /* Let the parent check the final record if the worker dies during publication. */
+    if (valid && preserve_adb)
+        atomic_store(guard_worker_retirement, GUARD_WORKER_PUBLISHING_PRESERVING_ADB);
     int published = valid ? store_replacement_at(dir, &replacement) : GUARD_PUBLISH_FAILED;
+    if (guard_worker_retirement && published == GUARD_PUBLISH_COMMITTED)
+        atomic_store(guard_worker_retirement, preserve_adb
+            ? GUARD_WORKER_RETIRE_PRESERVING_ADB : GUARD_WORKER_RETIRE_LEGACY);
+    else if (valid && preserve_adb && published == GUARD_PUBLISH_FAILED)
+        atomic_store(guard_worker_retirement, 0);
     if (dir >= 0) close(dir);
     if (published != GUARD_PUBLISH_COMMITTED) {
         pthread_mutex_unlock(&guard_lock);
@@ -5850,6 +5745,10 @@ void guard_maintenance_set_supervised(int supervised) {
     guard_supervised = supervised == 1;
     guard_supervisor_owner = 0;
     guard_supervisor_pid = guard_supervised ? getppid() : -1;
+}
+
+void guard_maintenance_set_worker_retirement(_Atomic int *retirement) {
+    guard_worker_retirement = retirement;
 }
 
 void guard_maintenance_set_supervisor_owner(void) {

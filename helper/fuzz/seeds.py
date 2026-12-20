@@ -28,6 +28,7 @@ args = {
     'GRANT': 'io.panelassistant.android WRITESETTINGS',
     'INSTALL': '/data/user/0/io.panelassistant.android/files/helper-install-staging/update.apk',
     'INSTALLSTREAM': '3', 'INSTALLSTREAMUPGRADE': '3',
+    'INSTALLSTREAM2': '3', 'INSTALLSTREAMUPGRADE2': '3',
     'INSTALLGC': '/data/user/0/io.panelassistant.android/files/helper-install-staging/update.apk',
     'COMPANIONBACKUP': pkg,
     'COMPANIONRESTORE': f'{pkg} 3 0 0',
@@ -41,11 +42,11 @@ args = {
     'FONTSCALE': '1.15', 'BOOTCHIME': 'RESTORE 1 1 1 7 7', 'GOV': 'schedutil',
     'GOVREAD': 'CURRENT', 'RELAYREAD': 'RELAY COUNT',
     'GPIOREAD': '0', 'GFXINFO': 'SELF',
-    'ARM': h, 'BEAT': h, 'RECOVER': h, 'SHELL': '100 3',
+    'ARM': h, 'BEAT': h, 'RECOVER': h, 'RENEW': h, 'SHELL': '100 3',
     'PA_REPAIR': '1 0', 'PA_HOME': '1 repair', 'PA_VENDOR': 'setup', 'PA_RESTORE': 'vendor',
     'PA_OBSERVE': 'move', 'PA_HANDBACK': 'component com.example.home/.Home',
 }
-noargs = set('COMPANIONSTATUS ZIGBEECONTAIN OFF LEDPROBE BLPOWER BLREAD SCREENCAP LOGCATCAPS LOGCAT COMPANIONCAPS BUILDID GUARDCAPS GUARDSELF GUARDSTATUS INPUTV2 INPUTV3 WATCHRESET SUBSCRIBE GPIOV1 GPIORESET GPIOSUBSCRIBE REBOOT ZIGBEESTATE ZIGBEEHEALTH ZIGBEEROLE WIFISTATUS ADBSTATE PERFDUMP CHT8305 VI530X VERSION PING CDPSTATE ADBRECOVERYENSURE STATUS PA_IDENTITY PA_ADMIN'.split())
+noargs = set('COMPANIONSTATUS ZIGBEECONTAIN OFF LEDPROBE BLPOWER BLREAD SCREENCAP LOGCATCAPS LOGCAT COMPANIONCAPS BUILDID GUARDCAPS GUARDSELF GUARDSTATUS INPUTV2 INPUTV3 WATCHRESET SUBSCRIBE GPIOV1 GPIORESET GPIOSUBSCRIBE REBOOT ZIGBEESTATE ZIGBEEHEALTH ZIGBEEROLE WIFISTATUS ADBSTATE PERFDUMP CHT8305 VI530X STKI2C EMMCSTAT VERSION PING CDPSTATE ADBRECOVERYENSURE STATUS PA_IDENTITY PA_ADMIN EZSPSTOP EZSPSTATUS'.split())
 assert set(verbs) == set(args) | noargs, 'Add a reviewed argument seed/no-argument declaration for new verbs'
 
 def put(name, value):
@@ -107,6 +108,25 @@ put('recovery-header-overflow-body', 'SHELL ' + '1' * 600 + '\nPING\nOFF\n')
 put('transport-reply-flood', 'PING\n' * 1500)
 put('transport-overlong-recovery', 'X' * 8192 + '\nPING\n')
 put('transport-binary', b'\xff\xfe\x00\x01\r\nRGB 1 2 3\x00OFF\n')
+# Interactive 0x01 fixtures reach GUARDSTREAM, COMPANIONRESTORE, and all ZIGBEECONTAIN branches.
+put('interactive-guardstream-apk-a', b'\x01\x00\x00PK\x03\x04dummy-apk-a')
+put('interactive-guardstream-apk-b-badsha', b'\x01\x00\x06PK\x03\x04dummy-apk-b')
+put('interactive-guardstream-settings-valid', b'\x01\x00\x01S2\n6b|696e74|31\n7a|737472696e67|6869\n')
+put('interactive-guardstream-settings-unsorted', b'\x01\x00\x01S2\n7a|696e74|31\n6b|696e74|32\n')
+put('interactive-guardstream-settings-extra-byte', b'\x01\x00\x11S2\n6b|696e74|31\n')
+put('interactive-guardstream-truncated', b'\x01\x00\x09S2\n6b|696e74|31\n')
+put('interactive-companion-commit', b'\x01\x01\x02\x08\x05\x05SQLite3!sess!intg!')
+put('interactive-companion-expect-match', b'\x01\x01\x86\x06\x04\x04dbdataxxxxxml!')
+put('interactive-companion-expect-mismatch', b'\x01\x01\x0e\x06\x04\x04dbdataxxxxxml!')
+valid_marker = f'V1 {pkg} 1f 1f\n'.encode()
+put('interactive-companion-prepared-marker', b'\x01\x01\x12' + bytes([len(valid_marker)]) + valid_marker + b'\x04\x00\x00abcd')
+put('interactive-companion-committed-marker', b'\x01\x01\x32' + bytes([len(valid_marker)]) + valid_marker + b'\x04\x00\x00abcd')
+put('interactive-companion-corrupt-marker', b'\x01\x01\x12\x0cV1 bad 0 0\n!\x04\x00\x00abcd')
+put('interactive-zigbeecontain-tpa10', b'\x01\x02\x01')
+put('interactive-zigbeecontain-tpa10-symlink', b'\x01\x02\x09')
+put('interactive-zigbeecontain-termux', b'\x01\x02\x06')
+put('interactive-zigbeecontain-legacy', b'\x01\x02\x00')
+put('interactive-zigbeecontain-extra-arg', b'\x01\x02\x10extra')
 (out.parent / 'corpus-summary.tsv').write_text('\n'.join(summary) + '\n')
 # libFuzzer's dictionary keeps structured tokens reachable while mutation optimizes branches.
 with (out.parent / 'commands.dict').open('w') as dictionary:

@@ -30,8 +30,8 @@ internal sealed interface RemoteDebugSecurityAuthorityLoad {
 
 /**
  * DB-free, crash-durable authority for Guard DB control-plane admission. A transition record is
- * published before any security-mode, relay, or network-ADB mutation. HARDENED is published only after
- * the SQLite-backed mode/ownership commits and the live relay/property/listener proof have completed.
+ * published before any relay or network-ADB mutation. The on-disk HARDENED token records successful
+ * live relay, property, and listener proof after the debug-control preferences have been committed.
  */
 internal class RemoteDebugSecurityAuthorityStore(
     noBackupFilesDir: File,

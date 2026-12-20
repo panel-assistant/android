@@ -72,8 +72,10 @@ export function create(parent, options = {}) {
     { tag: [tags.operator, tags.punctuation], color: "#24292f" },
   ]);
   const media = typeof window !== "undefined" && window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+  const normalizeTheme = (value) => (value === "dark" || value === "light" ? value : null);
+  let explicitTheme = normalizeTheme(options.theme);
   const currentTheme = () => {
-    const forced = typeof document !== "undefined" ? document.documentElement.getAttribute("data-theme") : null;
+    const forced = explicitTheme || (typeof document !== "undefined" ? document.documentElement.getAttribute("data-theme") : null);
     const dark = forced === "dark" || (forced !== "light" && media && media.matches);
     return dark ? [darkTheme, syntaxHighlighting(darkHighlight)] : [lightTheme, syntaxHighlighting(lightHighlight)];
   };
@@ -132,6 +134,10 @@ export function create(parent, options = {}) {
           EditorView.editable.of(!value),
         ]),
       });
+    },
+    setTheme(value) {
+      explicitTheme = normalizeTheme(value);
+      onThemeChange();
     },
     setSchema(fields) {
       schemaFields = Array.isArray(fields) ? fields : [];

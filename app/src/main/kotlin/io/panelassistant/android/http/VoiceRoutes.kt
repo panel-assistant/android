@@ -2,7 +2,6 @@ package io.panelassistant.android.http
 
 import io.panelassistant.android.util.ByteLimitExceeded
 import io.panelassistant.android.util.Json
-import io.panelassistant.android.security.SensitiveOperation
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.call
@@ -26,9 +25,12 @@ internal fun Route.voiceRoutes(
     voiceTest: io.panelassistant.android.assist.VoiceTestTrigger,
     wakeWords: io.panelassistant.android.assist.wakeword.WakeWordCatalog?,
     onWakeWordsChanged: () -> Unit,
-    authorize: suspend (OpCall, SensitiveOperation, String, String) -> Boolean,
     voiceDiagnostics: io.panelassistant.android.assist.VoiceDiagnosticsControl =
         io.panelassistant.android.assist.VoiceDiagnosticsControl.NONE,
+    /** Wake clip status as JSON for the Voice card, or null on a panel that keeps none. */
+    wakeClips: () -> String? = { null },
+    /** Panel Assistant's central voice record, or null while the panel uses its own voice settings. */
+    centralVoice: () -> io.panelassistant.android.assist.CentralVoice? = { null },
 ) {
     // Home Assistant Assist pipelines for the Configure voice_pipelines picker, through the
     // injected directory rather than talking to Home Assistant here.
@@ -49,7 +51,7 @@ internal fun Route.voiceRoutes(
     // What the panel has and what its own capture check found, so the Voice card can say why it is
     // quiet: no microphone, or one that recorded silence or delivered nothing when checked.
     get("/voice/microphone") {
-        call.respondText(voiceMicrophoneJson(microphone()), ContentType.Application.Json)
+        call.respondText(voiceMicrophoneJson(microphone(), wakeClips()), ContentType.Application.Json)
     }
     // The owner's diagnostics for the Voice card: the level meter and wake-word test a tuning session runs,
     // and the last command the panel heard, which is held in memory only.
@@ -120,13 +122,18 @@ internal fun Route.voiceRoutes(
             call.respondText("{\"error\":\"unavailable\"}", ContentType.Application.Json, HttpStatusCode.ServiceUnavailable)
             return@get
         }
-        val (status, body) = withContext(Dispatchers.IO) { wakeWordsResponse(catalog) }
+        val (status, body) = withContext(Dispatchers.IO) { wakeWordsResponse(catalog, centralVoice()) }
         call.respondText(body, ContentType.Application.Json, status)
     }
     post("/voice/wake-words", name = "voice.wake_words.set") {
         val catalog = wakeWords
         if (catalog == null || !hasMicrophone()) {
             call.respondText("{\"error\":\"unavailable\"}", ContentType.Application.Json, HttpStatusCode.ServiceUnavailable)
+            return@post
+        }
+        // Panel Assistant installs the wake words every panel uses while it sets them; a panel adds none of its own.
+        if (centralVoice() != null) {
+            call.respondText(wakeWordsManagedCentrally(), ContentType.Application.Json, HttpStatusCode.Conflict)
             return@post
         }
         val received = java.io.ByteArrayOutputStream()
@@ -144,10 +151,8 @@ internal fun Route.voiceRoutes(
             return@post
         }
         val result = withContext(Dispatchers.IO) {
-            wakeWordImportResponse(catalog, received.toByteArray(), onWakeWordsChanged) { payload, summary ->
-                authorize(call, SensitiveOperation.WAKE_WORD_IMPORT, payload, summary)
-            }
-        } ?: return@post
+            wakeWordImportResponse(catalog, received.toByteArray(), onWakeWordsChanged)
+        }
         call.respondText(result.second, ContentType.Application.Json, result.first)
     }
     }

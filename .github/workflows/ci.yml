@@ -25,9 +25,9 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  # The Android build runs on the project's self-hosted runner when one is online: a single ten-core
-  # job with a persistent Gradle home and a preinstalled toolchain finishes the whole Android surface
-  # sooner than four hosted splits. Everything else stays hosted. Pull requests, including Dependabot
+  # The Android build runs on the project's self-hosted runner when one is online: two jobs, the unit
+  # tests and the APKs, with a persistent Gradle home and a preinstalled toolchain. (One job doing both
+  # took 10 to 11 minutes on the private CI, over the ten-minute limit every CI job keeps.) Everything else stays hosted. Pull requests, including Dependabot
   # and forks, always use hosted runners so outside code never runs on the project machine.
   #
   # The two Android jobs below are fixed rather than built from this job's output, so the workflow also
@@ -113,15 +113,27 @@ jobs:
     needs: android-runner
     if: needs.android-runner.outputs.choice == 'self-hosted'
     runs-on: [self-hosted, Linux, X64, ms01-i9]
-    timeout-minutes: 30
+    timeout-minutes: 10
     strategy:
+      fail-fast: false
+      # Two Gradle builds at a time: three at once beside the browser tests used all 20 GiB of the runner and
+      # every leg passed ten minutes; two at once peaked at 15.8 GiB.
+      max-parallel: 2
       matrix:
+        # Legs start in this order. The APKs build beside the first shard, so the second shard starts after
+        # them and takes the debug and unit-test classes the first shard compiled from the shared build cache
+        # rather than compiling them a second time beside it. Run in the old order (both shards together,
+        # then the APKs), the matrix took 12 minutes privately: the shards compiled the same test classes
+        # side by side, and the APKs waited for both. `checks` marks the one leg that runs the
+        # once-per-workflow checks before its Gradle task; the first shard has the most time to spare.
         include:
-          - name: build and tests
+          - {name: unit tests 1/2, tasks: ":app:testDebugUnitTest -Phapaneld.testShard=1/2", apks: "no", fixtures: true, checks: true}
+          - name: assemble APKs
             tasks: >-
-              :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
+              :app:assembleDebug :app:assembleDebugAndroidTest
               :app:assembleRelease -x lintVitalRelease
             apks: both
+          - {name: unit tests 2/2, tasks: ":app:testDebugUnitTest -Phapaneld.testShard=2/2", apks: "no"}
     steps: &android-steps
       # The Gradle step runs as root and hands the tree back in an EXIT trap, but a cancelled run (a newer
       # push supersedes it) is killed before the trap runs. On a reused workspace the root-owned build
@@ -135,6 +147,7 @@ jobs:
           persist-credentials: false
 
       - name: Enforce GitHub Actions policy
+        if: matrix.checks
         shell: bash
         run: |
           failed=0
@@ -169,6 +182,7 @@ jobs:
       # is checkable. `node --check` catches JS syntax errors (e.g. an apostrophe in a single-quoted
       # string) that the Kotlin build would otherwise pass straight through. Fails fast, before Gradle.
       - name: Validate front-end assets
+        if: matrix.checks
         run: |
           find app/src/main/assets -type f -name '*.js' -print0 | xargs -0 -n1 node --check
           find app/src/main/assets -type f -name '*.json' -print0 | xargs -0 -n1 node -e 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))'
@@ -177,9 +191,14 @@ jobs:
           python3 tools/brand/sync.py check
           # The Pickles artwork is a pinned copy of maxlyth/pickles; fail when it was edited or lags its pin.
           node tools/pickles/sync.mjs --check
+          # Refresh with Panel Assistant frontend/sync-widgets.mjs when a shared asset changes.
+          sha256sum --check tools/shared-widgets.sha256
           python3 tools/tests/brand_sync_test.py
 
+      # This Node runs the two checks below and the unit tests' Node contract scripts (app/src/test/js);
+      # the APK builds never call it.
       - name: Set up Node.js for the embedded profile editor
+        if: matrix.checks || matrix.apks == 'no'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22.23.2'
@@ -187,6 +206,7 @@ jobs:
           cache-dependency-path: tools/profile-editor/package-lock.json
 
       - name: Verify the embedded profile editor and runtime inventory
+        if: matrix.checks
         working-directory: tools/profile-editor
         run: |
           npm ci --ignore-scripts --audit=false --fund=false
@@ -195,6 +215,7 @@ jobs:
           npm run sbom
 
       - name: Test the log-shipping receiver
+        if: matrix.checks
         run: node --test tools/logship-receiver/receiver.test.mjs
 
       - name: Set up JDK 17
@@ -313,7 +334,7 @@ jobs:
 
       # The fixture browser tests render the pages and responses this JVM run produced.
       - name: Upload the JVM test fixtures
-        if: contains(matrix.tasks, ':app:testDebugUnitTest')
+        if: matrix.fixtures
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: jvm-test-fixtures
@@ -356,6 +377,14 @@ jobs:
             echo 'Release APK unexpectedly contains emulator-only x86_64 native code.' >&2
             exit 1
           fi
+          # GeckoView belongs only to the bundled-renderer build (-Phapaneld.renderer=gecko).
+          release_dex="$(mktemp)"
+          unzip -p "$release_apk" 'classes*.dex' >"$release_dex"
+          if grep -Eq '(^|/)libxul\.so$|^assets/omni\.ja$' <<<"$release_files" ||
+            grep -aq 'Lorg/mozilla/geckoview/' "$release_dex"; then
+            echo 'Mainline release APK unexpectedly contains GeckoView.' >&2
+            exit 1
+          fi
           readelf="$ANDROID_HOME/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
           # Standard NDK note: "Android\0" followed by little-endian API level 26.
           for binary in \
@@ -391,18 +420,22 @@ jobs:
     # resolves to auto (dispatch input first, then CI_ANDROID_RUNNER) and CI_RUNNER is blacksmith. A runs-on cannot read the selector's
     # output on runners that expand jobs before any job runs, so the precedence is restated, not shared.
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !endsWith(github.actor, '[bot]') && !endsWith(github.triggering_actor, '[bot]') && vars.CI_RUNNER == 'blacksmith' && (github.event.inputs.android_runner != '' && github.event.inputs.android_runner != 'repository setting' && github.event.inputs.android_runner || vars.CI_ANDROID_RUNNER || 'auto') == 'auto' && (vars.CI_BLACKSMITH_HEAVY_RUNNER || 'blacksmith-4vcpu-ubuntu-2404') || 'ubuntu-24.04' }}
-    timeout-minutes: 30
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
         # The debug and release APKs share almost no tasks, so they build on separate hosted runners.
         # Full lint runs beside CI in lint.yml, so the release build skips its duplicate fatal lint pass.
         # The release unit tests repeat the debug suite against the release variant; they run nightly
-        # in release-unit-tests.yml rather than on every push.
+        # in release-unit-tests.yml rather than on every push. The debug unit tests run in two shards
+        # (app/build.gradle.kts, hapaneld.testShard): one took up to 9.9 minutes on a standard runner.
         include:
-          - {name: debug unit tests, tasks: ":app:testDebugUnitTest", apks: "no"}
+          - {name: debug unit tests 1/2, tasks: ":app:testDebugUnitTest -Phapaneld.testShard=1/2", apks: "no", fixtures: true}
+          - {name: debug unit tests 2/2, tasks: ":app:testDebugUnitTest -Phapaneld.testShard=2/2", apks: "no"}
           - {name: assemble debug, tasks: ":app:assembleDebug :app:assembleDebugAndroidTest", apks: debug}
-          - {name: assemble release, tasks: ":app:assembleRelease -x lintVitalRelease", apks: release}
+          # The once-per-workflow checks before Gradle run in one leg (`checks`), the release build, which
+          # finishes before the unit-test shards.
+          - {name: assemble release, tasks: ":app:assembleRelease -x lintVitalRelease", apks: release, checks: true}
     steps: *android-steps
 
   # Renders the JVM-produced pages and responses in Chromium and WebKit: every tools/test file that reads
@@ -417,9 +450,9 @@ jobs:
     # system libraries. Installing WebKit's dependencies from the Ubuntu mirror took 29 of this job's 32 s of
     # setup (175 packages, 129 MB); Blacksmith starts the image in 1 to 3 s. Chromium is the image's build.
     container:
-      image: mcr.microsoft.com/playwright:v1.65.2-noble@sha256:d25b33f3d4d72b7cdc149823ebe8ced8df5d9cd2ceb543cfc92e1bfac071d2e5
+      image: mcr.microsoft.com/playwright:v1.64.1-noble@sha256:47b510dd9230bf0b9bfc9b20102241e577ea7a99334ab4c3ca19f19770e9b8ea
       options: --ipc=host
-    timeout-minutes: 15
+    timeout-minutes: 10
     defaults:
       run:
         shell: bash
@@ -452,7 +485,7 @@ jobs:
           tests=()
           for test in ./*.test.mjs; do if grep -q 'test-fixtures' "$test"; then tests+=("$test"); fi; done
           test "${#tests[@]}" -gt 0
-          node --test "${tests[@]}"
+          node --test --test-concurrency=4 "${tests[@]}"
 
   android-build:
     name: Android build
@@ -497,7 +530,7 @@ jobs:
           set -euo pipefail
           host=true
           if [ "$EVENT" = pull_request ]; then
-            if [ "$(git rev-list --parents -n 1 HEAD | wc -w)" -eq 3 ] && changed="$(git diff --name-only HEAD^1 HEAD)"; then
+            if [ "$(git rev-list --parents -n 1 HEAD | wc -w)" -eq 3 ] && changed="$(git diff --no-renames --name-only HEAD^1 HEAD)"; then
               pattern='^(helper/|\.github/workflows/|app/src/main/kotlin/)'
               grep -Eq "$pattern" <<<"$changed" || host=false
             else
@@ -508,16 +541,15 @@ jobs:
           echo "host=$host" >> "$GITHUB_OUTPUT"
 
   # The root helper (helper/src/) is C, never touched by the Gradle build. This job is the only place
-  # it's compiler-checked and unit-tested — host-native (gcc), so it's fast and needs no NDK. The unit
-  # tests also run the robustness tests (helper/fuzz): the deterministic parser corpus plus a bounded
-  # coverage-guided run of the command parser, the recovery endpoint parser and the CDP relay, each
-  # with sanitizers and rule checks, beside the unit targets. The evolved corpus is cached between runs.
+  # it's compiler-checked and unit-tested — host-native (gcc), so it's fast and needs no NDK. `make test`
+  # includes deterministic sanitizer corpus replay with rule checks (helper/fuzz); coverage-guided
+  # libFuzzer campaigns run only on the private runner's scheduled job when helper/ changes.
   helper:
     name: Helper units
     needs: changes
     if: needs.changes.outputs.host == 'true'
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !endsWith(github.actor, '[bot]') && !endsWith(github.triggering_actor, '[bot]') && vars.CI_RUNNER == 'blacksmith' && (vars.CI_BLACKSMITH_HEAVY_RUNNER || 'blacksmith-4vcpu-ubuntu-2404') || 'ubuntu-24.04' }}
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -527,7 +559,7 @@ jobs:
         run: make -C helper
 
       - name: Set up JDK 17
-        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '17'
@@ -543,60 +575,20 @@ jobs:
       # The helper takes its transaction lock under a root-owned parent and checks the
       # directory is owned by the calling user, which holds on a panel because the
       # daemon is root. Hosted runners are unprivileged, so the suite runs as root.
-      # Each run restores the newest corpus and saves its own, so coverage accumulates across runs.
-      - name: Restore robustness corpus
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: helper/fuzz/build/*/corpus
-          key: helper-fuzz-corpus-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: helper-fuzz-corpus-
-
-      # The helper takes its transaction lock under a root-owned parent and checks the
-      # directory is owned by the calling user, which holds on a panel because the
-      # daemon is root. Hosted runners are unprivileged, so the suite runs as root.
       - name: Unit tests
-        env:
-          FUZZ_SECONDS: ${{ vars.HELPER_FUZZ_SECONDS || '35' }}
-          RUN_NUMBER: ${{ github.run_number }}
         run: |
           trap 'sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE" || true' EXIT
-          # Coverage-guided runs need clang with libFuzzer; fail here rather than mid-suite.
-          printf 'int LLVMFuzzerTestOneInput(const char *d, unsigned long n) { (void)d; (void)n; return 0; }\n' > "$RUNNER_TEMP/probe.c"
-          clang-18 -fsanitize=fuzzer "$RUNNER_TEMP/probe.c" -o "$RUNNER_TEMP/probe"
-          # Below four CPUs the two fuzz slots starve the recovery tests' real deadlines, so a smaller
-          # machine (the private CI has two) runs units only; its nightly campaign fuzzes instead.
-          if [ "$(nproc)" -lt 4 ]; then
-            echo "::notice::$(nproc) CPUs: robustness fuzzing skipped in this step"
-            FUZZ_SECONDS=0
-          fi
-          # A new seed each run explores new paths; the run number reproduces it.
-          # sudo resets PATH; the verifier looks up javac and D8 looks up java.
-          suite=(env "JAVA_HOME=$JAVA_HOME" "PATH=$JAVA_HOME/bin:$PATH"
-            make -C helper test FUZZ_SECONDS="$FUZZ_SECONDS" CLANG=clang-18 FUZZ_FLAGS="-seed=$RUN_NUMBER")
+          suite=(env ANDROID_SDK_ROOT="$ANDROID_HOME" JAVA_HOME="$JAVA_HOME"
+                 PATH="$JAVA_HOME/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+                 make -C helper test)
           # The recovery daemon starts only when init sits at the cgroup root, as on a panel; a
           # systemd runner keeps init in /init.scope, so run the suite in its own PID and cgroup namespace.
           # Containers (the private CI) already put init at the root and may refuse new namespaces.
           if sudo unshare --pid --fork --mount-proc --cgroup true; then
-            sudo ANDROID_SDK_ROOT="$ANDROID_HOME" unshare --pid --fork --mount-proc --cgroup "${suite[@]}"
+            sudo unshare --pid --fork --mount-proc --cgroup "${suite[@]}"
           else
-            sudo ANDROID_SDK_ROOT="$ANDROID_HOME" "${suite[@]}"
+            sudo "${suite[@]}"
           fi
-
-      - name: Save robustness corpus
-        if: always()
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: helper/fuzz/build/*/corpus
-          key: helper-fuzz-corpus-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-
-      # A crash or rule-check input reproduces with helper/fuzz/run.sh --target <t> --replay <file>.
-      - name: Upload robustness failure inputs
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: helper-fuzz-artifacts
-          path: helper/fuzz/build/*/artifacts
-          if-no-files-found: ignore
 
       - name: App↔daemon contract cross-check
         run: helper/test/contract-check.sh
@@ -624,7 +616,7 @@ jobs:
   dependency-integrity:
     name: Dependency integrity
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !endsWith(github.actor, '[bot]') && !endsWith(github.triggering_actor, '[bot]') && vars.CI_RUNNER == 'blacksmith' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -743,28 +735,36 @@ jobs:
             test "$HELPER_RESULT" = success
           fi
 
-  # The Release workflow's package jobs use the open-source basic cache provider and only read it. Basic
-  # caching keys one Gradle home by the build files and never updates an entry, so this job writes that
-  # entry from main when none exists yet for the current build files: the first push after a build-file
-  # change. Every later push restores it and stops. Tag runs can read main's entries; pull requests
-  # cannot write them, and this job runs only for pushes to main of the public repository.
+  # Saves the Gradle home the Release package jobs and the CodeQL java-kotlin build restore, once per set of
+  # build files, from the first push to main after they change. It is saved only after the release and
+  # analysis tasks built with it, so an exact entry holds every dependency they resolve and readers build
+  # offline. Tag runs can read main's entries; pull requests cannot write them, and this job runs only for
+  # pushes to main of the public repository.
   release-cache:
     name: Release Gradle cache
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'panel-assistant/android'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
+      - name: Look up the release Gradle home
+        id: home
+        uses: ./.github/actions/release-gradle-home
+        with:
+          mode: lookup
+
       - name: Set up JDK 17
+        if: steps.home.outputs.cache-hit != 'true'
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '17'
 
       - name: Set up Android SDK
+        if: steps.home.outputs.cache-hit != 'true'
         uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
         with:
           # The action's default package list includes the retired `tools` package, which sdkmanager
@@ -772,22 +772,32 @@ jobs:
           packages: platform-tools
 
       - name: Install Android build toolchain
+        if: steps.home.outputs.cache-hit != 'true'
         run: .github/scripts/install-android-sdk.sh "platforms;android-37.0" "build-tools;36.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
 
       - name: Set up Gradle
+        if: steps.home.outputs.cache-hit != 'true'
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
           cache-provider: basic
+          cache-disabled: true
 
-      - name: Build the release APK into the Gradle home
+      # The release package jobs' tasks, then the CodeQL java-kotlin build's.
+      - name: Build the release and analysis tasks into the Gradle home
+        if: steps.home.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
-          if [ -d "${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2" ]; then
-            echo "A release Gradle home for these build files is already cached; nothing to write."
-            exit 0
-          fi
           ./gradlew :app:assembleRelease -x lintVitalRelease --stacktrace
           ./gradlew :app:cyclonedxDirectBom --stacktrace
+          ./gradlew :app:compileDebugKotlin :app:compileDebugJavaWithJavac --no-build-cache --stacktrace \
+            -x :app:verifyBundledRootHelperBuildIdentity -x :app:compileCdpRelay
+
+      - name: Save the release Gradle home
+        if: steps.home.outputs.cache-hit != 'true'
+        uses: ./.github/actions/release-gradle-home
+        with:
+          mode: save
+          key: ${{ steps.home.outputs.key }}
 
   # Warns, never fails, when this push to main has taken longer than the workflow's budget in
   # .github/ci-budget.json, or when one of its set-up steps took longer than the per-step budget, so a

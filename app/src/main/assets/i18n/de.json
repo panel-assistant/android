@@ -8,11 +8,6 @@
       "sourceHash": "7365a088061c87f7f525e3a06863526ab9eafcf28af995c47c8854f5cf927e6a",
       "state": "machine-cross-checked"
     },
-    "api.approval.conditional": {
-      "text": "Einige Anfragewerte müssen bei aktiviertem Hardened-Modus direkt am Panel freigegeben werden; andere werden möglicherweise ohne Freigabe verarbeitet oder sind nicht verfügbar.",
-      "sourceHash": "2916fbdbb0372eb477cc499739145c72bd292b53044ea30adc345777c4be1bf9",
-      "state": "machine-cross-checked"
-    },
     "api.error.load_spec": {
       "text": "{path} konnte nicht geladen werden: {error}",
       "sourceHash": "a1a41d5d73294149e5c159405074dafa40e17ff4a15a341e44f36671c0a84c65",
@@ -39,8 +34,8 @@
       "state": "machine-cross-checked"
     },
     "api.intro.network": {
-      "text": "Keine Authentifizierung; nur im LAN.",
-      "sourceHash": "e7668612168c85895e82396278494d86417ce8ea9a061693d39cdc18638abff6",
+      "text": "Nur im LAN und bei aktiver REST API.",
+      "sourceHash": "c24f7fdf36f9ae54f042d7711c4e940df91f349442aa06c27f38ed4ecfd3ddbf",
       "state": "machine-cross-checked"
     },
     "api.request.body": {
@@ -333,6 +328,101 @@
       "sourceHash": "4d8fa2ee7835714feea3cc80f75f7b012694800508fd59de772e5d8d57e4b289",
       "state": "machine-cross-checked"
     },
+    "configure.auto_sleep.lights_add": {
+      "text": "Leuchte auswählen",
+      "sourceHash": "f0d3c61974a16865c0764bf6602ce3474fd20d9b915aea87748a536ad4e6f35f",
+      "state": "machine-cross-checked"
+    },
+    "configure.auto_sleep.lights_add_placeholder": {
+      "text": "Leuchte auswählen…",
+      "sourceHash": "f0e8d28f64d3b76b6ceb2a2850b1e584d6c92652974ee9f2602cc8ce78b742ae",
+      "state": "machine-cross-checked"
+    },
+    "configure.auto_sleep.lights_all_unavailable": {
+      "text": "Alle einbezogenen Leuchten sind nicht verfügbar und tragen daher gerade nichts zur Anwesenheit bei.",
+      "sourceHash": "142c20ea0a559fae5ba0f111ec2596fcb282cac756d54285c1aebdf272ee46b5",
+      "state": "machine-cross-checked"
+    },
+    "configure.auto_sleep.lights_area": {
+      "text": "Leuchten im Bereich dieses Panels werden einbezogen.",
+      "sourceHash": "0e866b306fdf02dd6b30da089d852585cf554f0766361f0badb3fd4cf2809871",
+      "state": "machine-cross-checked"
+    },
+    "configure.auto_sleep.lights_area_button": {
+      "text": "Zurück zu den Leuchten im Bereich",
+      "sourceHash": "3df419ba6141feffc1eb6fd6cdc0bfabf69058bf685a79e2888b9a65939cf127",
+      "state": "machine-cross-checked"
+    },
+    "configure.auto_sleep.lights_chosen": {
+      "text": "Nur die ausgewählten Leuchten werden einbezogen.",
+      "sourceHash": "76a589d440c5a7456ea9960d1e816753bad81cd6b8e3d57752c6e88c3c040a3d",
+      "state": "machine-cross-checked"
+    },
+    "configure.auto_sleep.lights_count": {
+      "text": "Einbeziehen",
+      "sourceHash": "37bac4952becf21ac5838d3c9ba82811bc421c857571e89634dcbe346681d54c",
+      "state": "machine-cross-checked"
+    },
+    "configure.auto_sleep.lights_count_label": {
+      "text": "{name} einbeziehen",
+      "sourceHash": "adeb753d407d087babbc3e4727e68e9d2ebe53e8929da48049922b2bf8a180bd",
+      "state": "machine-cross-checked"
+    },
+    "configure.auto_sleep.lights_heading": {
+      "text": "Einbezogene Leuchten",
+      "sourceHash": "f689c6d61c4e558c2e5f529a916b28ade934b719bcf719b258f667f6792fa7d1",
+      "state": "machine-cross-checked"
+    },
+    "configure.auto_sleep.lights_loading": {
+      "text": "Leuchten werden geladen…",
+      "sourceHash": "bf9f1e653b3cff132cf64c9a280a4d30630fd64eabdfefee4a40d57b79ea48a5",
+      "state": "machine-cross-checked"
+    },
+    "configure.auto_sleep.lights_no_area": {
+      "text": "Diesem Panel ist kein Bereich zugeordnet. Es werden keine Leuchten einbezogen. Weise einen Bereich zu oder wähle Leuchten aus.",
+      "sourceHash": "8c31b149c0cd158a4ededfb477f0d77e62c89ebf93c26c9114d0f8eecdd74393",
+      "state": "machine-cross-checked"
+    },
+    "configure.auto_sleep.lights_none_in_area": {
+      "text": "Im Bereich dieses Panels wurden keine Leuchten gefunden. Wähle sie stattdessen selbst aus.",
+      "sourceHash": "7163877124482df56540b6e9754c7c4aa873b56ebe73cad039bda1fb789115a0",
+      "state": "machine-cross-checked"
+    },
+    "configure.auto_sleep.lights_not_counted": {
+      "text": "Nicht einbezogen",
+      "sourceHash": "31110ef91ad7af6525ba28d272dc5788bdddd86a33564691d0011b35d142313e",
+      "state": "machine-cross-checked"
+    },
+    "configure.auto_sleep.lights_pending": {
+      "text": "Es wird auf die Leuchtenliste von Panel Assistant für dieses Panel gewartet…",
+      "sourceHash": "c0f7fb001bcce83e986132a9ef8163e5dde4dc5c4f0674362764fc3e69cbe114",
+      "state": "machine-cross-checked"
+    },
+    "configure.auto_sleep.lights_save_failed": {
+      "text": "Die Leuchtenauswahl konnte nicht gespeichert werden.",
+      "sourceHash": "600acc2fdf74ee096a49df2d22e52b39327827d6a4fbb6807d292c2049cefd59",
+      "state": "machine-cross-checked"
+    },
+    "configure.auto_sleep.lights_state_off": {
+      "text": "Aus",
+      "sourceHash": "ca7981b46ecf2c1787b6d76d81d9fd7fa0ca95842e2fcc2a452869891a9334d1",
+      "state": "machine-cross-checked"
+    },
+    "configure.auto_sleep.lights_state_on": {
+      "text": "An",
+      "sourceHash": "130011756125313c72f2cab730db4347e2841526d236a89cb25f38789fa49229",
+      "state": "machine-cross-checked"
+    },
+    "configure.auto_sleep.lights_too_old": {
+      "text": "Aktualisiere Panel Assistant, um Leuchten im Raum einzubeziehen.",
+      "sourceHash": "e9ed4751d90c286537e7649f39d00616d4eb3ca745ce610f7f822a8cbb10be94",
+      "state": "machine-cross-checked"
+    },
+    "configure.auto_sleep.lights_unavailable": {
+      "text": "Die Leuchtenliste ist nicht verfügbar.",
+      "sourceHash": "2448e57ae17def04f264299853b5f2550b51a5aca1507e4b82e44535145511aa",
+      "state": "machine-cross-checked"
+    },
     "configure.auto_sleep.manual_override": {
       "text": "Manuelle Übersteuerung: {state}",
       "sourceHash": "4bc8faafa960b63173114d6ddc443e477303a41f4e648438e74c819aec55edb1",
@@ -616,6 +706,11 @@
     "configure.auto_sleep.value.reconnecting": {
       "text": "Verbindung wird erneuert",
       "sourceHash": "afb118fcb16c3727d83bb343ea009c7367ed3c0e6de14a5dcdb3fff5bab6edf5",
+      "state": "machine-cross-checked"
+    },
+    "configure.auto_sleep.value.room_light_on": {
+      "text": "Raumlicht an",
+      "sourceHash": "83f67bebf559c038f491a3e0b5be97d4c2cab7813351dd10408c8d2ae0a7fce7",
       "state": "machine-cross-checked"
     },
     "configure.auto_sleep.value.source_active": {
@@ -1073,21 +1168,6 @@
       "sourceHash": "dbcd5e7bb7a0f538810de44c3efbd813037ee3fa358747bb71fa58e157af45f7",
       "state": "machine-cross-checked"
     },
-    "configure.enum.log_ship_protocol.http": {
-      "text": "HTTP-Protokoll",
-      "sourceHash": "cfaf50c20af6e519ca09653e2cb00d5453a3068c4d973d456b959a53b72e7718",
-      "state": "machine-cross-checked"
-    },
-    "configure.enum.log_ship_protocol.syslog_tcp": {
-      "text": "Syslog über TCP",
-      "sourceHash": "91de40e260ce02c13911216393666f52c0a32e6d3b3dd7cfc5dd02711f58f2b5",
-      "state": "machine-cross-checked"
-    },
-    "configure.enum.log_ship_protocol.syslog_udp": {
-      "text": "Syslog über UDP",
-      "sourceHash": "cdd9bce57411aec9a0af3472b278942d976f8f616cb462feebc82082714b7df7",
-      "state": "machine-cross-checked"
-    },
     "configure.enum.network_address_family.automatic": {
       "text": "Automatisch",
       "sourceHash": "d461a493a3753877c9486cffa3444265a33370af8a7fff242fb119b71750839c",
@@ -1243,11 +1323,6 @@
       "sourceHash": "999f23fcd7bec7075e54bb5dea0d9c548bfe7261f95b911ed8e23d2f4188724f",
       "state": "machine-cross-checked"
     },
-    "configure.group.logging": {
-      "text": "Protokollierung",
-      "sourceHash": "d3ef01b4a9c9910364c9b26b2499c8787a0461d2d24ab80376fff736a288b34c",
-      "state": "machine-cross-checked"
-    },
     "configure.group.sensors": {
       "text": "Sensoren",
       "sourceHash": "76140e34f635bb941ff5b06eb58aa6c34d688acd2c6c72d4ded71b0d7410b287",
@@ -1261,16 +1336,6 @@
     "configure.group.voice": {
       "text": "Sprachassistent",
       "sourceHash": "87bf2bc08589f0bd4a078db145c34ad5e14b8fda53c3ae65b78601294913df95",
-      "state": "machine-cross-checked"
-    },
-    "configure.hardened.action_approval": {
-      "text": "Bei aktiviertem Hardened-Modus muss diese Aktion direkt am Panel bestätigt werden.",
-      "sourceHash": "767aa74fd80b54cf8f98cff7e097ab3c8344984f69e496be02fefc7fe4cb51aa",
-      "state": "machine-cross-checked"
-    },
-    "configure.hardened.setting_approval": {
-      "text": "Das Ändern dieser Einstellung muss bei aktiviertem Hardened-Modus möglicherweise direkt am Panel bestätigt werden.",
-      "sourceHash": "945c00063ff9caeec6ab547988a7285b401de138fdd0090be0531f103d74f5f9",
       "state": "machine-cross-checked"
     },
     "configure.help.about": {
@@ -1433,6 +1498,11 @@
       "sourceHash": "e2b9e9791e874c4492bfb91dd1846a5fdcae2b1cf5055b427a39fd201e2f670e",
       "state": "machine-cross-checked"
     },
+    "configure.owner_only.change_elsewhere": {
+      "text": "Ändere diese Einstellung direkt am Panel oder in Panel Assistant auf der Seite „Konfiguration“ dieses Panels.",
+      "sourceHash": "10475b5b95f86995f9ad96b41a6fc2c50f68b09a5a97ee4bfb764b3c9da24c11",
+      "state": "machine-cross-checked"
+    },
     "configure.package.auto_detect": {
       "text": "Automatisch erkennen",
       "sourceHash": "89ebfb7a88ca8e6cafba752d40719e9ebdbf1d4250b0b3a275566a9b7c00b5c4",
@@ -1441,6 +1511,16 @@
     "configure.package.not_installed": {
       "text": "{package} · (nicht installiert)",
       "sourceHash": "7d6b4370772768097a87613b0af4c0681f124f9c02dbbd5a55b7ce8e982aa34b",
+      "state": "machine-cross-checked"
+    },
+    "configure.panel_assistant_update.body": {
+      "text": "Aktualisiere die Integration auf Version 1.1 oder neuer, um gesprochene Ansagen, den Bereich des Panels, den automatischen Ruhemodus anhand der Anwesenheit und den Verlauf des Lichtsensors zu nutzen.",
+      "sourceHash": "3b6ef8245ec49833a76d910240a4995751c62ab3079dc543d8d0eff1fcbe7b75",
+      "state": "machine-cross-checked"
+    },
+    "configure.panel_assistant_update.title": {
+      "text": "Panel Assistant in Home Assistant aktualisieren",
+      "sourceHash": "9e5baf25006cbe9202151128c4fd93615a382223e4cf5bcecc5f235dac5e6f15",
       "state": "machine-cross-checked"
     },
     "configure.proximity.action.cancel_teaching": {
@@ -1973,6 +2053,11 @@
       "sourceHash": "e71a13459ccdcc885ea1f141d67fe1a6a6fd78e70d584abdf05324561b2b4309",
       "state": "machine-cross-checked"
     },
+    "configure.system.central.adb_keep_off_network_adb": {
+      "text": "Beim Einschalten von Netzwerk-ADB festgelegt.",
+      "sourceHash": "b6f031194f9d2c73b5758693b57c566772a5576cca4ea5963138332e569f7857",
+      "state": "machine-cross-checked"
+    },
     "configure.tab.advanced": {
       "text": "Erweitert",
       "sourceHash": "9f088dbebd6c3c70a5ddbc2c943b11e4ca9acea5757b0b4f2b32479f0dbb747e",
@@ -2026,6 +2111,36 @@
     "configure.validation.whole_range": {
       "text": "{label} muss eine ganze Zahl zwischen {min} und {max} sein.",
       "sourceHash": "f50400f2dd16ee35194f64bbdd54ea514a8d29ac8ff70edfa9af83e7df2b8ec3",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.central.change": {
+      "text": "Unter „All panels“ ändern",
+      "sourceHash": "e5ff31f994a1ccd1d116b4f8dee2374e0057ed27d1dc08591d5d30d4c24e0dbf",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.central.chosen": {
+      "text": "Für alle Panels festgelegt.",
+      "sourceHash": "f8ddbf6c0cc20b83948b891d7b023703a8dd6979155a87802c6e7374e8afa4d8",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.central.off": {
+      "text": "Aus",
+      "sourceHash": "ca7981b46ecf2c1787b6d76d81d9fd7fa0ca95842e2fcc2a452869891a9334d1",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.central.on": {
+      "text": "Ein",
+      "sourceHash": "130011756125313c72f2cab730db4347e2841526d236a89cb25f38789fa49229",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.central.stop_word": {
+      "text": "Stoppwort",
+      "sourceHash": "bb8f307d8c38b68b8aa9279862f49272db3c3033bab7a5ab9aa8ce310c8dffcd",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.central.wake_words": {
+      "text": "Aktivierungswörter",
+      "sourceHash": "f5f0563199a5b4036385d27a248bbd762d55e3ce50e2ece6c2f15d903d1f9b31",
       "state": "machine-cross-checked"
     },
     "configure.voice.configure_wake_word_first": {
@@ -2156,6 +2271,11 @@
     "configure.voice.tuning.cancelled": {
       "text": "Abgebrochen. Die Einstellungen sind wie zuvor.",
       "sourceHash": "a9d6b965359b47a782f9cbbfdc34fb1f3e47b8d5a42963250b12a6463c1d6bc8",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.tuning.intro": {
+      "text": "In vier kurzen Schritten Verstärkung und Aktivierungsempfindlichkeit auf diesen Raum abstimmen.",
+      "sourceHash": "1df7f963b24f71d9f6347a911d242630e7fd46f613552bdd4c99257d8c7f034d",
       "state": "machine-cross-checked"
     },
     "configure.voice.tuning.last_heard": {
@@ -2394,8 +2514,8 @@
       "state": "machine-cross-checked"
     },
     "configure.voice.tuning.title": {
-      "text": "Mikrofonabstimmung",
-      "sourceHash": "638873145d7801932a520590c4fbb735bb9c1c46d330fa43ca8e960aa90522b4",
+      "text": "Mikrofon",
+      "sourceHash": "186352a881d0550e2da1f74e5c317770702bc2a0f9c3da69a10e27c14a217bac",
       "state": "machine-cross-checked"
     },
     "configure.voice.tuning.wake_done": {
@@ -2493,11 +2613,6 @@
       "sourceHash": "cae7d57bc067a514b8e34c9589631a95c7dc051638ddd2a190773269279a99df",
       "state": "machine-cross-checked"
     },
-    "dashboard.actions.approve_on_panel": {
-      "text": "Bestätige diese Anfrage am Panel und versuche es erneut.",
-      "sourceHash": "be7545a353d7b786a59ce8893679e105d9fe23794cee284b5127c4037408f353",
-      "state": "machine-cross-checked"
-    },
     "dashboard.actions.confirm_reboot": {
       "text": "Dieses Panel jetzt neu starten?",
       "sourceHash": "1005666f1c1eb74e930eede648c7fbab791726a9211b7a9aee33d912b79a31a3",
@@ -2511,16 +2626,6 @@
     "dashboard.actions.failed_network": {
       "text": "Aktion fehlgeschlagen (Netzwerk).",
       "sourceHash": "2b0dade9b2c0baf781c16069035169f50760e7c1fc1dd275c5b3b034a6e00cd0",
-      "state": "machine-cross-checked"
-    },
-    "dashboard.actions.hardened_approval": {
-      "text": "Der Hardened-Modus erfordert eine Bestätigung direkt an diesem Panel; eine Fernbestätigung ist nicht möglich.",
-      "sourceHash": "7cebbbb063c4ee4afd81e5f244967f8c1c8d281e01b51785e00b8e97f7618d4e",
-      "state": "machine-cross-checked"
-    },
-    "dashboard.actions.remote_input_disabled": {
-      "text": "Im Hardened-Modus sind Tippeingaben aus dem Netzwerk deaktiviert.",
-      "sourceHash": "3aaa115bb156e96c5f3b2f9a1daa5d19806a92e5f1a47f6cd80066b36cc9e209",
       "state": "machine-cross-checked"
     },
     "dashboard.banner.auth_rejected.action": {
@@ -3088,11 +3193,6 @@
       "sourceHash": "7d2a3e8e8db5f55f008dcd361b641663d406588f505f18d559eec33473ccee9b",
       "state": "machine-cross-checked"
     },
-    "dashboard.camera.watchers.many": {
-      "text": "{count} Verbindungen",
-      "sourceHash": "e24f8a5e7a214a3d03428892622c755fed0bf51840c925fa0bc5c244ba147a25",
-      "state": "machine-cross-checked"
-    },
     "dashboard.camera.watchers.none": {
       "text": "niemand sieht zu",
       "sourceHash": "0423798ddfc186bd693d4beac49de719162a89bb78b51ce9abfd776da79944b6",
@@ -3101,6 +3201,11 @@
     "dashboard.camera.watchers.one": {
       "text": "{count} Verbindung",
       "sourceHash": "f6ae85d9ce781a95153ffe8cbfbbfcc4c3bd347e96729f4a7eb1ac0b05c92c38",
+      "state": "machine-cross-checked"
+    },
+    "dashboard.camera.watchers.other": {
+      "text": "{count} Verbindungen",
+      "sourceHash": "e24f8a5e7a214a3d03428892622c755fed0bf51840c925fa0bc5c244ba147a25",
       "state": "machine-cross-checked"
     },
     "dashboard.camera.watchers.streaming": {
@@ -3126,6 +3231,11 @@
     "dashboard.capability.note.accessibility_lock_wake": {
       "text": "Android-Ruhezustand über die Bildschirmsperre der Bedienungshilfen; {wake}",
       "sourceHash": "827a7c3a80bb01ca5316d101d9fffaceb9ff4a90e2b39048c21bba1c9c812b39",
+      "state": "machine-cross-checked"
+    },
+    "dashboard.capability.note.dim_accessibility_lock_grant": {
+      "text": "benötigt den Bedienungshilfendienst von Panel Assistant (Android 9+) oder einen aktiven Geräteadministrator, damit Android in den Ruhezustand gehen kann",
+      "sourceHash": "afc4bbb05f7df0f77d08a982da617ebbb7579d21451ce41f6b1723c5aae4b685",
       "state": "machine-cross-checked"
     },
     "dashboard.capability.note.android_sleep": {
@@ -3783,11 +3893,6 @@
       "sourceHash": "d6669e4250bce3cd7d1d101ab9a296f0040770664053d24793f3ffdeafd85761",
       "state": "machine-cross-checked"
     },
-    "dashboard.fact.log_shipping": {
-      "text": "Log-Weiterleitung",
-      "sourceHash": "5920a9f0c9fb9680781176adb10176b3eb5a2c7f2bfcf39e3f720fcdc7d37e97",
-      "state": "machine-cross-checked"
-    },
     "dashboard.fact.mdns": {
       "text": "mDNS",
       "sourceHash": "738a8d7c6853a421b73d91990afba3d73f37ed9ec7305ecfd3284408e3315992",
@@ -3836,11 +3941,6 @@
     "dashboard.fact.releases_on_github": {
       "text": "Versionen auf GitHub",
       "sourceHash": "ff84d5159927d35667e17745a56a937ad177ed6cac7decd6706a7ba2a8761954",
-      "state": "machine-cross-checked"
-    },
-    "dashboard.fact.security_mode": {
-      "text": "Sicherheitsmodus",
-      "sourceHash": "8612eb7c794913308500198a622fb2dfe8be0515a9a944ae23e715c1ddc03b88",
       "state": "machine-cross-checked"
     },
     "dashboard.fact.soc": {
@@ -3906,11 +4006,6 @@
     "dashboard.inspect.enable_in_companion": {
       "text": "Aktiviere es zuerst im Dashboard: Companion → Einstellungen → Fehlerbehebung → \"WebView-Remote-Debugging\". Starte dann das Dashboard neu und tippe erneut auf Aktivieren.",
       "sourceHash": "760752b57777587b23fb91a39c73f1865016cc24324d3bf3e64d4d55fb5fcc74",
-      "state": "machine-cross-checked"
-    },
-    "dashboard.inspect.hardened_disabled": {
-      "text": "Im Hardened-Modus nicht verfügbar. Wechsle in den Relaxed-Modus, bevor du WebView-Entwicklertools im LAN freigibst.",
-      "sourceHash": "ee70f4d65d45904d8878a2146235add5ac0fc61183d50fc2d7c7369eb52b0970",
       "state": "machine-cross-checked"
     },
     "dashboard.inspect.instructions": {
@@ -4018,6 +4113,46 @@
       "sourceHash": "0689cb4c56fa65718de91eaf61efdc8ec712b2f74c43f211aa556b360e85606e",
       "state": "machine-cross-checked"
     },
+    "dashboard.notification.close": {
+      "text": "Schließen",
+      "sourceHash": "7d9eb7acb13e24625c404401d8e88b2350e32162455885f18276cf802f7701ed",
+      "state": "machine-cross-checked"
+    },
+    "dashboard.notification.critical": {
+      "text": "Kritisch",
+      "sourceHash": "427dd2969bd140bec3c1bcc7983da982f4815938cd4510ad0b2bad48ac5b55f9",
+      "state": "machine-cross-checked"
+    },
+    "dashboard.notification.dismiss": {
+      "text": "Entfernen",
+      "sourceHash": "48845bff334a50a59aaecf499f28a7a24c3b4b891b8b18a9f1169ad8e8a6b261",
+      "state": "machine-cross-checked"
+    },
+    "dashboard.notification.empty": {
+      "text": "Keine Benachrichtigungen",
+      "sourceHash": "cbce2040cca5abeaaebd74253d23b90e1c8bab6f304468d9e6bc6fbde3764c79",
+      "state": "machine-cross-checked"
+    },
+    "dashboard.notification.expired": {
+      "text": "Die Benachrichtigung ist abgelaufen oder wurde entfernt.",
+      "sourceHash": "6fe6f709847c9635edbb344ef5307dbe7dbed7adc1a9bff112a94ff40cf12d54",
+      "state": "machine-cross-checked"
+    },
+    "dashboard.notification.reminder": {
+      "text": "Benachrichtigung",
+      "sourceHash": "7d31b83313991d4c969b95ff28385ff891514dbe7a93c93c5db8145ad031420f",
+      "state": "machine-cross-checked"
+    },
+    "dashboard.notification.surface": {
+      "text": "Panel-Benachrichtigungen",
+      "sourceHash": "71012433a9dddd5d0de1b9e511cf005b3782b1641a7c82a6303c7e015992b2f7",
+      "state": "machine-cross-checked"
+    },
+    "dashboard.notification.time_sensitive": {
+      "text": "Zeitkritisch",
+      "sourceHash": "a3676111e52d93cbc55922deaf89c799332c6997e6ae4312d5b4b75b86d97d79",
+      "state": "machine-cross-checked"
+    },
     "dashboard.open_in_ha.title": {
       "text": "Home Assistant öffnen (wenn bekannt, die Geräteseite dieses Panels)",
       "sourceHash": "c1ebd660a6252ac9e9206b75eb08e9460c1207531d23e63f3f8cc137463f61c6",
@@ -4121,11 +4256,6 @@
     "dashboard.proximity.waiting_readings": {
       "text": "Warten auf verlässliche Näherungswerte",
       "sourceHash": "b2803f401b72d6508d6f33e032bfaeee7cb22ae465701f8ff614d8dcadf427c9",
-      "state": "machine-cross-checked"
-    },
-    "dashboard.remote_webview.hardened_unavailable": {
-      "text": "Im Hardened-Modus nicht verfügbar",
-      "sourceHash": "c033a99023a02ded9ca4812bb3edd59772517da8470986440a9fd03cebf32722",
       "state": "machine-cross-checked"
     },
     "dashboard.renderer.core_percent": {
@@ -4438,11 +4568,6 @@
       "sourceHash": "fbe3bc3f09bc50985c450238be89be3c60b2291e769203da0f8865d147a0cc36",
       "state": "machine-cross-checked"
     },
-    "dashboard.runtime.ha_events_refused": {
-      "text": "Überwachung aktiv; Home Assistant erlaubt diesem Benutzer keine WebSocket-Lebenszyklusereignisse",
-      "sourceHash": "cbd643272d6e1a58b031a7fabd38d256b9f99cb469f80990e5f286fde3c55b32",
-      "state": "machine-cross-checked"
-    },
     "dashboard.runtime.ha_network_failing": {
       "text": "gestört; {evidence}",
       "sourceHash": "6f6d79370acaca16ce643baf92f423497ffa6ac5091490b6892d5ccc8782d337",
@@ -4588,16 +4713,6 @@
       "sourceHash": "b65f8770c0d567f700d2f20e7e522d6afeb982ebe8210b632c41f937c7f5d599",
       "state": "machine-cross-checked"
     },
-    "dashboard.runtime.security_hardened": {
-      "text": "Hardened · weitreichende Fernaktionen erfordern physische Bestätigung am Panel",
-      "sourceHash": "b227adf21bf39d75dc6caf09d98bb407d924a63fb17dfc7c83d9e1bcba6aaaa6",
-      "state": "machine-cross-checked"
-    },
-    "dashboard.runtime.security_relaxed": {
-      "text": "Relaxed-Modus",
-      "sourceHash": "43ddd4ca77f3867dc868038ee29f599d6827cea28b5d00e7ad1827fa9373b76d",
-      "state": "machine-cross-checked"
-    },
     "dashboard.screenshot.alt": {
       "text": "Panel-Screenshot",
       "sourceHash": "3fd1aece0d335af6c5ec4a5aa8f59b5d74fe77ce9035967bd8de4c2572c851fa",
@@ -4658,11 +4773,6 @@
       "sourceHash": "35f2bb7b769820ffaac1665e2b02f1f6527413c71a61954dbb52e2e200a66f4d",
       "state": "machine-cross-checked"
     },
-    "dashboard.screenshot.remote_input_disabled": {
-      "text": "Ferneingabe ist im Hardened-Modus deaktiviert.",
-      "sourceHash": "5d609daee3c51423c9b0ebb999e71eed684b12917155d781cab803d35bfefda9",
-      "state": "machine-cross-checked"
-    },
     "dashboard.screenshot.sending_tap": {
       "text": "Tippen wird gesendet…",
       "sourceHash": "81ec0be711d2fc286778b6320d32278ae3c709ce29782268fa59d706a44b7ba6",
@@ -4691,11 +4801,6 @@
     "dashboard.screenshot.updated": {
       "text": "Screenshot aktualisiert.",
       "sourceHash": "1c710725855d308099b76fe9e35300237c2df62e6739c4f30082bb2c2ede523e",
-      "state": "machine-cross-checked"
-    },
-    "dashboard.screenshot.view_only": {
-      "text": "Nur Ansicht — Ferneingabe ist im Hardened-Modus deaktiviert.",
-      "sourceHash": "2f4ca77457f5d3fc7b1c457c80ca61dc1db05f16d7b5682219a71740c6866fed",
       "state": "machine-cross-checked"
     },
     "dashboard.secrets.hide": {
@@ -6108,6 +6213,11 @@
       "sourceHash": "116d030af30a47c77e4b40b6783fbab3837e71cf38b5c7b3d5408ac7f9cd3831",
       "state": "machine-cross-checked"
     },
+    "install.apk.awaiting_panel_tap": {
+      "sourceHash": "0027d9c814491bed34b8867c1c409189501b72e8af8b9c6bcfaf2b962f11d274",
+      "state": "machine-cross-checked",
+      "text": "Tippe auf dem Panel auf „Installieren“, um diese APK zu installieren."
+    },
     "install.apk.choose": {
       "sourceHash": "93bc2050724e81c543daf449e7bac462859143e1c137bbc254b2660661e4d9dc",
       "state": "machine-cross-checked",
@@ -6263,15 +6373,20 @@
       "state": "machine-cross-checked",
       "text": "Oder über einen Link abrufen"
     },
+    "install.apk.panel_confirmation": {
+      "sourceHash": "6b0bd52cbad7fb20c1a1d423e34171168ddc896b1d629c12bc512067bcd068ac",
+      "state": "machine-cross-checked",
+      "text": "Um andere Apps zu installieren, erlaube Panel Assistant in den Android-Einstellungen, unbekannte Apps zu installieren. Manche verwaltete Panels können den nötigen Dialog trotzdem nicht anzeigen. Lade per LAN nur APKs hoch, denen du vertraust."
+    },
     "install.apk.root_unavailable": {
       "sourceHash": "12253abdd5c23f5aa5f4fab0e662da4ee9d6ac2716392c0e7e95b205a51a5f04",
       "state": "machine-cross-checked",
       "text": "Die Installation einer beliebigen APK benötigt root oder den Hilfsdienst; beides ist auf diesem Panel nicht verfügbar."
     },
     "install.apk.security_future_auth": {
-      "sourceHash": "56e615ce71344c71a91105c99eb7f66925d8af8316ec1938f60eba17238be309",
+      "sourceHash": "cedd7af866e68e00127d10096e9689ca190473b8c77b56be6c5da6ca1f9cf88a",
       "state": "machine-cross-checked",
-      "text": "Der Panelzugriff ist derzeit nur im LAN möglich; ein authentifizierter Zugriff ist für eine spätere Version geplant."
+      "text": "Der direkte Zugriff auf die Weboberfläche des Panels im LAN erfordert keine Anmeldung. Der Zugriff über Home Assistant nutzt deine bestehende Home Assistant-Sitzung."
     },
     "install.apk.security_title": {
       "sourceHash": "a1ac876477c082d29fe65395e2b030bc26158edf67a218cb4bc5e95e911fb92f",
@@ -6279,9 +6394,9 @@
       "text": "Sicherheit:"
     },
     "install.apk.security_warning": {
-      "sourceHash": "80705f000b7eea37fd3ac7d2a71bd56b067ab318ecef4b6eeff8af9f6b8bfdb3",
+      "sourceHash": "9ffe36ac1ef1c8b6a174df635f9a12bc014f951017172057d990da9f9ab04165",
       "state": "machine-cross-checked",
-      "text": "Damit wird jede ausgewählte APK per root über die nicht authentifizierte LAN-Weboberfläche des Panels installiert. Installiere nur APKs, denen du vertraust."
+      "text": "Diese Funktion kann APKs mit root-Rechten installieren. Installiere nur APKs, denen du vertraust."
     },
     "install.apk.title": {
       "sourceHash": "f2cca01cdf3f8a3350968f38c63fc602cd8aaddf08ac2f183f8f20f8380b9c55",
@@ -6852,11 +6967,6 @@
       "sourceHash": "31e392d1c0378beca611de66c0f4c71cba29159905cc54242d9bddee5b23d851",
       "state": "machine-cross-checked",
       "text": "Anwenden"
-    },
-    "install.display.approval": {
-      "sourceHash": "815c1f48a68f28f90917791a55c702e08b9b4acf37701d75caaa925a6a29ae73",
-      "state": "machine-cross-checked",
-      "text": "Dauerhafte Anzeigedichte oder Textgröße ändern"
     },
     "install.display.default_scale": {
       "sourceHash": "0c38c1867edacb328ec3f26ead7251ce282076b4533f6f4ae5dc503b88bd2d11",
@@ -7483,11 +7593,6 @@
       "sourceHash": "7ec0261b8e8aa3e0b1affde5f18ca1930ae73d81a5303d667aae9ffd2803cbc7",
       "state": "machine-cross-checked"
     },
-    "install.progress.approval_retry": {
-      "text": "Bestätige diese Anfrage am Panel und versuche es dann erneut.",
-      "sourceHash": "be7545a353d7b786a59ce8893679e105d9fe23794cee284b5127c4037408f353",
-      "state": "machine-cross-checked"
-    },
     "install.progress.audit_checking": {
       "text": "Wird geprüft…",
       "sourceHash": "ec963ffc911b840134fc738b41a8bb0493489c402a4a761efd36c16dea7d984b",
@@ -7823,16 +7928,6 @@
       "state": "machine-cross-checked",
       "text": "Einschränken"
     },
-    "install.tame.approval.package": {
-      "sourceHash": "699fa472f4a1b392599fc62e2cbbd912a7658ef16b5276c0d156da5090153d15",
-      "state": "machine-cross-checked",
-      "text": "Herstellerpaket {package}: {action}"
-    },
-    "install.tame.approval.recommended": {
-      "sourceHash": "3a77da60cbcfc809f72b7fd8d18d38f88119734d8ec517da65b2653c1bdcc833",
-      "state": "machine-cross-checked",
-      "text": "Die vom Profil empfohlenen Herstellerpakete einschränken"
-    },
     "install.tame.badge.recommended": {
       "sourceHash": "dd6d876548037ec722252b45795206575e7040eba1ca076cf1732a4a903cadba",
       "state": "machine-cross-checked",
@@ -8073,149 +8168,9 @@
       "state": "machine-cross-checked",
       "text": "der Fortschritt wird unten unter „Verwaltete Komponenten“ angezeigt."
     },
-    "logs.action.clear": {
-      "text": "Leeren",
-      "sourceHash": "83b12c2216efb4fdc924e1deb5182e905e4926ed0c1c324d467107f46d5a26a9",
-      "state": "machine-cross-checked"
-    },
-    "logs.action.follow": {
-      "text": "Folgen",
-      "sourceHash": "641d1ef657bdfd9fa2064ab5ae3f0e44186e5161dcd36b63839f3a76a79883bc",
-      "state": "machine-cross-checked"
-    },
-    "logs.action.pause": {
-      "text": "Pausieren",
-      "sourceHash": "858e4ba7a29fd38b630ed73a79e2738333b3fc6778fafa90252f5556c1262fdc",
-      "state": "machine-cross-checked"
-    },
-    "logs.action.resume": {
-      "text": "Fortsetzen",
-      "sourceHash": "d640c7421da066618a39daf4266da5f61f66a9b1afcd626481b831a17064965d",
-      "state": "machine-cross-checked"
-    },
-    "logs.filter.placeholder": {
-      "text": "Text filtern…",
-      "sourceHash": "ae971215cb8c61ad320d3ed1a22ba7d9c064a1861809d9c178f32fbc7336a516",
-      "state": "machine-cross-checked"
-    },
-    "logs.level.debug": {
-      "text": "Debug+",
-      "sourceHash": "650078a3fdbf539835537f5e636170771cb7f187d982e13c51bf67cb8dd60d75",
-      "state": "machine-cross-checked"
-    },
-    "logs.level.error": {
-      "text": "Fehler+",
-      "sourceHash": "2d606673e9efb04b58a12d914f2db444d1beb1cc5006d23845493ab2e680279c",
-      "state": "machine-cross-checked"
-    },
-    "logs.level.info": {
-      "text": "Info+",
-      "sourceHash": "b7fd9a78a43453084006ae6dcbd6d1d75473cb1451483461da02e3a7a9c83437",
-      "state": "machine-cross-checked"
-    },
-    "logs.level.minimum": {
-      "text": "Mindeststufe",
-      "sourceHash": "b7bfe49aa148fc0b3b356e5a96f8227b2f9fec03c55364bda8724496fa699791",
-      "state": "machine-cross-checked"
-    },
-    "logs.level.verbose": {
-      "text": "Ausführlich+",
-      "sourceHash": "f48e7c4847225d28a324d11ea52ca7e3b95594e1796e80ba100908a54d70e620",
-      "state": "machine-cross-checked"
-    },
-    "logs.level.warning": {
-      "text": "Warnung+",
-      "sourceHash": "299907c3fb2181750e03f743656f907b8048bfca575a6e4c5409ebe66c398cf0",
-      "state": "machine-cross-checked"
-    },
-    "logs.note.privacy": {
-      "text": "Tokens/Passwörter werden vor der Anzeige geschwärzt; der Stream ist nur im LAN verfügbar und endet beim Schließen dieser Seite.",
-      "sourceHash": "17998dd43d953a451f90eb220c1f9575589f7e9c9eb7916357833d75fd9f548a",
-      "state": "machine-cross-checked"
-    },
-    "logs.note.raw_stream": {
-      "text": "Rohdatenstream:",
-      "sourceHash": "274e34ddb494266b9106b7319dd1c673e96b57c7205322db619d39a63e8e4a4c",
-      "state": "machine-cross-checked"
-    },
-    "logs.note.sources": {
-      "text": "App = das eigene Prozessprotokoll von Panel Assistant (kein root erforderlich). System = das vollständige logcat des Geräts (root). Browser-Konsole = die JavaScript-Konsole des Dashboards (erfordert konfigurierte Protokollübertragung).",
-      "sourceHash": "bc3fafe4a43cf34de976ae7f51161722867dca7fd1ea468c328e5a47a4043a2d",
-      "state": "machine-cross-checked"
-    },
-    "logs.source.app": {
-      "text": "App",
-      "sourceHash": "0d04bfeb7d64b71c74fc925cca93d683154e8cc7e6e5838faced498e34c9984d",
-      "state": "machine-cross-checked"
-    },
-    "logs.source.system": {
-      "text": "System",
-      "sourceHash": "6725e7bbcd28f3a8a586fa34bf191fd72dde8b61756932cd3237c17a6f196f1a",
-      "state": "machine-cross-checked"
-    },
-    "logs.source.system_root_check": {
-      "text": "Die Verfügbarkeit von root wird beim Öffnen des Streams geprüft",
-      "sourceHash": "f74d2182c66a5b84c7bfb6d61a1a87b50aafacf82d60f7b9d8df62239008a259",
-      "state": "machine-cross-checked"
-    },
-    "logs.source.webview": {
-      "text": "Browser-Konsole",
-      "sourceHash": "6fd4e6a13f23312fb198b6fb47a5013687d31f5c9a8b389bce479772da5a14d6",
-      "state": "machine-cross-checked"
-    },
-    "logs.source.webview_hint": {
-      "text": "Dashboard-JavaScript-Konsole; erfordert die Konfiguration der Protokollübertragung und den Betrieb des DevTools-Relays",
-      "sourceHash": "5e04aff148bc43faa3aef257af4b79aae5c01fe4e902c4faa5c3399caac59908",
-      "state": "machine-cross-checked"
-    },
-    "logs.state.app_live": {
-      "text": "App · live",
-      "sourceHash": "30f051b05d0ec7e9b1931b2d8f036f92ba4b3d8987408e6b778a36aeea0a1f73",
-      "state": "machine-cross-checked"
-    },
-    "logs.state.app_paused": {
-      "text": "App · pausiert",
-      "sourceHash": "4d106ae829cf0ba1564dca282f36069b544c5abadc2847f4c3c323c680aaf286",
-      "state": "machine-cross-checked"
-    },
-    "logs.state.connecting": {
-      "text": "Verbinden…",
-      "sourceHash": "4b6394535d80d9a6d4d5f7adf96ceb8ff432ad9ab70e47bfe2c2391acdb52ea0",
-      "state": "machine-cross-checked"
-    },
-    "logs.state.hidden": {
-      "text": "Pausiert (Tab ausgeblendet)",
-      "sourceHash": "173ed65ff0dab272a14111375a074c8f1bee5b1b470f5b7027165f6bab55f818",
-      "state": "machine-cross-checked"
-    },
-    "logs.state.reconnecting": {
-      "text": "Erneut verbinden…",
-      "sourceHash": "9e2607d856198562d72be58e0efeb56ffc393906cf3eabfbd497d55796c666e3",
-      "state": "machine-cross-checked"
-    },
-    "logs.state.system_live": {
-      "text": "System · live",
-      "sourceHash": "7d6dd07af12bbd5a399eeb87620bd266881ce893d1215a33320003c82781b163",
-      "state": "machine-cross-checked"
-    },
-    "logs.state.system_paused": {
-      "text": "System · pausiert",
-      "sourceHash": "c12ac7b68e0bd60dd136296827ac6fc6e67e3c6a121c57d7e27c8ed39c9eb74d",
-      "state": "machine-cross-checked"
-    },
-    "logs.state.webview_live": {
-      "text": "Browser · live",
-      "sourceHash": "0892a17cf3398b2c81d85b1822f633ce9c2bc65894f2167eb5f2c23f4a386e98",
-      "state": "machine-cross-checked"
-    },
-    "logs.state.webview_paused": {
-      "text": "Browser · pausiert",
-      "sourceHash": "784bfaddb8a895cca3c82ed554dd6ba636d45067f4ce072aa700d4100a7e084c",
-      "state": "machine-cross-checked"
-    },
-    "logs.title": {
-      "text": "Live-Protokolle",
-      "sourceHash": "a60eb9b8f87dc926287ed3ef7acfa1ebadd4007139e8423e99f09b33f47fd7c0",
+    "logs.management.central": {
+      "text": "Die Live-Protokollanzeige ist zu Panel Assistant umgezogen. Aktualisiere Panel Assistant auf die neueste Version, um dort die Protokolle dieses Panels zu lesen. Ohne Verbindung zu Panel Assistant kannst du das vollständige Protokoll per adb logcat von einem Computer mit ADB-Zugriff auf das Panel lesen. Bei aktiver REST API kannst du aktuelle Protokollzeilen über das Dashboard des Panels an den Entwickler senden, um Hilfe zu bekommen.",
+      "sourceHash": "0844764922ff0d8297a4162fcb21ef9b62366fd33fd34c3861a838136ca861db",
       "state": "machine-cross-checked"
     },
     "oauth.callback.action.back_to_configure": {
@@ -8293,29 +8248,9 @@
       "sourceHash": "24433c70eba5b15368fe2e1dda94fe3d61db2357aa144363b9ab487e60235ab2",
       "state": "machine-cross-checked"
     },
-    "profiles.action.cancel": {
-      "text": "Abbrechen",
-      "sourceHash": "19766ed6ccb2f4a32778eed80d1928d2c87a18d7c275ccb163ec6709d3eb2e27",
-      "state": "machine-cross-checked"
-    },
     "profiles.action.compare": {
       "text": "Vergleichen",
       "sourceHash": "e888155d8c7d2e3c3f9eb1bf57e8d81ba1a3c182b5e94b01e09de2cb2cca81f9",
-      "state": "machine-cross-checked"
-    },
-    "profiles.action.confirm": {
-      "text": "Bestätigen",
-      "sourceHash": "eebdd24a77d9ad32222660c07777163bf5f6732df2b172351f3f8d5783e4f529",
-      "state": "machine-cross-checked"
-    },
-    "profiles.action.confirm_restart": {
-      "text": "Bestätigen und neu starten",
-      "sourceHash": "acaaded18333f207fd4295f1fc8f5258236341051e2d2b542ec3e62d01fc5d1d",
-      "state": "machine-cross-checked"
-    },
-    "profiles.action.confirm_rollback": {
-      "text": "Rollback bestätigen",
-      "sourceHash": "294bceb0244a2f4aedefc8213cfddb6647f09493c58308ff2481fd3ee1ddf2b1",
       "state": "machine-cross-checked"
     },
     "profiles.action.copy_draft": {
@@ -8338,18 +8273,13 @@
       "sourceHash": "464c4ffd019e1e9691dcf0537c797353ef2b1c1d4833d3d463e5b74ae4547344",
       "state": "machine-cross-checked"
     },
-    "profiles.action.export": {
-      "text": "Exportieren",
-      "sourceHash": "3664895579f0a7e68c4aa09c91316e20239bc74499010e6423ece40cad7c28f7",
-      "state": "machine-cross-checked"
-    },
     "profiles.action.fork": {
       "text": "Fork erstellen",
       "sourceHash": "8e5b1a73152cf01c1ce614f31711fc4159e8ecc177cd4c02975ed0145b3d3d45",
       "state": "machine-cross-checked"
     },
     "profiles.action.generate_draft": {
-      "text": "Profilentwurf fürs Gerät erstellen",
+      "text": "Geräteentwurf erstellen",
       "sourceHash": "bcecae09789b6ba68b4901ebb2e3db9766d4f1ddbc9cdd5568c9a63b6981cf23",
       "state": "machine-cross-checked"
     },
@@ -8373,29 +8303,9 @@
       "sourceHash": "eb074fcae339a541f74c2d85c18a4720e883249aa98c215df93ac2c29412f97a",
       "state": "machine-cross-checked"
     },
-    "profiles.action.use_automatic": {
-      "text": "Automatik verwenden",
-      "sourceHash": "539ca38b10265667d2ecca6424e6bec15d47aaed08577648ad463be14c6b75b2",
-      "state": "machine-cross-checked"
-    },
     "profiles.action.validate_yaml": {
       "text": "YAML validieren",
       "sourceHash": "679c47605ba71c0f34b0d814e33481caf9be394b2dcd02077eadd7640ccea284",
-      "state": "machine-cross-checked"
-    },
-    "profiles.activation.applying": {
-      "text": "wird angewendet",
-      "sourceHash": "61c1c8cded1d1a291011fa526f8332d7b515decf6398f0a31953862c661c88ad",
-      "state": "machine-cross-checked"
-    },
-    "profiles.activation.pending": {
-      "text": "ausstehend",
-      "sourceHash": "62a2fed3d6e08c44835fce71f02210b1ddabfb066e39edf1e6c261988f824dd3",
-      "state": "machine-cross-checked"
-    },
-    "profiles.approval.retry": {
-      "text": "Bestätige diese Anfrage am Panel und versuche es dann erneut.",
-      "sourceHash": "be7545a353d7b786a59ce8893679e105d9fe23794cee284b5127c4037408f353",
       "state": "machine-cross-checked"
     },
     "profiles.catalog.healthy": {
@@ -8618,26 +8528,6 @@
       "sourceHash": "964b668e53a234e345ed1baf6482fedb7c654894af88673f4c36ee7bcdfe9197",
       "state": "machine-cross-checked"
     },
-    "profiles.error.activation_catalog_changed": {
-      "text": "Der Profilkatalog wurde in einem anderen Tab geändert. Lade neu und bestätige erneut.",
-      "sourceHash": "215620db13fa4503cad47cf1e43ea580030eb7b320873482e52b1423f322ca2e",
-      "state": "machine-cross-checked"
-    },
-    "profiles.error.activation_failed": {
-      "text": "Aktivierung fehlgeschlagen: {error}",
-      "sourceHash": "5a21d4f81c0f4e6d08025ce49dafc5d5eb287eac47c088a21b113dfe30a50e9d",
-      "state": "machine-cross-checked"
-    },
-    "profiles.error.activation_wrong_device": {
-      "text": "Aktivierung blockiert: Dieses importierte Profil entspricht nicht der unveränderlichen Build-Identität dieses Geräts.",
-      "sourceHash": "4b7e21806ed40bcf34f0604610805002d92144677fe4fc49d8b46bb6dc750428",
-      "state": "machine-cross-checked"
-    },
-    "profiles.error.auto_rollback": {
-      "text": "Der Kandidat hat keinen fehlerfreien Zustand erreicht; Panel Assistant hat automatisch das zuletzt als fehlerfrei bekannte Profil wiederhergestellt.",
-      "sourceHash": "3b57c670932a72ccb49f158e7e64d09a97887662c0ce068cda2553844affe071",
-      "state": "machine-cross-checked"
-    },
     "profiles.error.build_draft": {
       "text": "Der passive Entwurf konnte nicht erstellt werden: {error}",
       "sourceHash": "c8b730122d1ca3eaf1f0e9667215ce13d2fe469876be1a98b97a36f0367c151d",
@@ -8663,16 +8553,6 @@
       "sourceHash": "d9df8d88fd764eaa40677f0612d7e4983588c7698a9f43c6a4c76c10112f9b26",
       "state": "machine-cross-checked"
     },
-    "profiles.error.load_catalog": {
-      "text": "Profile konnten nicht geladen werden: {error}",
-      "sourceHash": "a856264b55e0d7c154b75aae0dddb4ddbeed2401499c38f3324d0ef517c5dc8b",
-      "state": "machine-cross-checked"
-    },
-    "profiles.error.load_profile": {
-      "text": "Profil konnte nicht geladen werden: {error}",
-      "sourceHash": "1347c80a39b758ddf59a3edf3ab76dfb8d01a3d31d9c0c078ec2294e2f6112cd",
-      "state": "machine-cross-checked"
-    },
     "profiles.error.must_validate": {
       "text": "Das Profil muss vor dem Speichern erfolgreich validiert werden",
       "sourceHash": "481d9b91ba9125d86b9a808e0d35c0d90638d50c0aa5e1dbd5aff39f18485c2a",
@@ -8681,11 +8561,6 @@
     "profiles.error.read_file": {
       "text": "Profil konnte nicht gelesen werden: {error}",
       "sourceHash": "cb71bdeb76675f671de3a755ff244be09a9897b9bf686f0668e7b8b8d370160c",
-      "state": "machine-cross-checked"
-    },
-    "profiles.error.restart_slow": {
-      "text": "Der Neustart dauert länger als erwartet. Lade neu, um das aktive Profil zu prüfen.",
-      "sourceHash": "27fc3e61492dee6b8a0d3b60c126eae440ed79b51f9910a1b48fcf4811f46be4",
       "state": "machine-cross-checked"
     },
     "profiles.error.save_failed": {
@@ -8734,8 +8609,8 @@
       "state": "machine-cross-checked"
     },
     "profiles.issue.activation-device-mismatch": {
-      "text": "Das importierte Profil entspricht nicht der unveränderlichen Build-Identität dieses Geräts.",
-      "sourceHash": "803a8a72d48933f8471295da61e5dc1e708e154c948cbf3acc63756ed871f562",
+      "text": "Das Profil entspricht nicht der unveränderlichen Build-Identität dieses Geräts.",
+      "sourceHash": "ac0be9b302fe146698edad789e59ac962fc2268d1332fd65c2034ea90a4d56fb",
       "state": "machine-cross-checked"
     },
     "profiles.issue.activation-incompatible-recovery-persist-failed": {
@@ -8839,7 +8714,7 @@
       "state": "machine-cross-checked"
     },
     "profiles.issue.daemon-led-sandbox-only": {
-      "text": "LED-Steuerungswege, die ausschließlich über den Daemon laufen, sind Profilen mit Sandbox-Abschirmung vorbehalten.",
+      "text": "Nur für Daemons vorgesehene LED-Pfade sind für Profile mit Sandbox-Abschirmung reserviert.",
       "sourceHash": "39c4bdc0afab7d3f0cd4c25aa1e581a0d92aaed66740404a32d6c6ca1ab5f023",
       "state": "machine-cross-checked"
     },
@@ -8874,12 +8749,12 @@
       "state": "machine-cross-checked"
     },
     "profiles.issue.duplicate-profile-link-label": {
-      "text": "Die Beschriftungen der im Profil angegebenen Links müssen eindeutig sein.",
+      "text": "Beschriftungen von Profilverweisen müssen eindeutig sein.",
       "sourceHash": "2fa81ad14e17d0e926078cf99bd8c5e0c7cb3ba0989909b80d7941210f8c07e2",
       "state": "machine-cross-checked"
     },
     "profiles.issue.duplicate-profile-link-url": {
-      "text": "Eine im Profil angegebene Link-URL ist doppelt vorhanden.",
+      "text": "Doppelte URL des Profilverweises.",
       "sourceHash": "a887c4540ffcf7cd9528eccb49c13636129c8a7671a3d83db62ed1e03831d5de",
       "state": "machine-cross-checked"
     },
@@ -8979,7 +8854,7 @@
       "state": "machine-cross-checked"
     },
     "profiles.issue.imported-document-id-mismatch": {
-      "text": "Die Dokument-ID „{document_id}“ stimmt nicht mit der ID „{storage_id}“ im Dateipfad überein.",
+      "text": "Dokument-ID '{document_id}' stimmt nicht mit Speicher-ID '{storage_id}' überein.",
       "sourceHash": "1e601c4ec30da79526a540ba571d8711c1c7b713b1e31bb3a11af6a54c0a13d8",
       "state": "machine-cross-checked"
     },
@@ -9353,6 +9228,16 @@
       "sourceHash": "8dcc0f365a8b784611d40796c3fbf3a4939d47732150f588df1cf5c6cefea373",
       "state": "machine-cross-checked"
     },
+    "profiles.management.central": {
+      "text": "Verwalte Profile in Panel Assistant: Wähle „Alle Panels“ und dann „Profile“.",
+      "sourceHash": "300cc6041fda9bfb73c6812e3f3b2197f33e6c9caa2a07e47450f0262cb0f06f",
+      "state": "machine-cross-checked"
+    },
+    "profiles.management.update_integration": {
+      "text": "Aktualisiere die Integration Panel Assistant in Home Assistant, um Profile zu verwalten.",
+      "sourceHash": "7a780b773b67845e9816ed50ca7cbc04c498613cba6fa67480f2a3ba85b005e2",
+      "state": "machine-cross-checked"
+    },
     "profiles.maturity.draft": {
       "text": "Entwurf",
       "sourceHash": "7743ce348d9284d677a185f33295b92266cc435a5b5f775029b300066d26693a",
@@ -9373,11 +9258,6 @@
       "sourceHash": "79b46a980fb01f245384e906d3625227c032be5bacd019030aa8c228cf5ad942",
       "state": "machine-cross-checked"
     },
-    "profiles.modal.activate_title": {
-      "text": "Profil aktivieren?",
-      "sourceHash": "ac56d653cda06155eab8c306c769cd96cd766ca06a0e0b21f819cf2e74b97030",
-      "state": "machine-cross-checked"
-    },
     "profiles.modal.compare_title": {
       "text": "Mit aktivem Profil vergleichen",
       "sourceHash": "456ab4b961c8ed538ac3b99bcef537031b14adfbb63d8d9c6f4ca4e99849fff0",
@@ -9396,56 +9276,6 @@
     "profiles.modal.delete_title": {
       "text": "Inaktive Profilrevision löschen?",
       "sourceHash": "795b8e62bdfa34949363beec88f202c706bb44d841c8b027264d5720134e7405",
-      "state": "machine-cross-checked"
-    },
-    "profiles.modal.hardened_body": {
-      "text": "Geschützte Aktion: Wenn der Hardened-Modus aktiviert ist, bestätige diese Anfrage am physischen Panel.",
-      "sourceHash": "d7a635498b39f7becc2aeedb410c1f6903cc6cc9206021ed223f22c500009274",
-      "state": "machine-cross-checked"
-    },
-    "profiles.modal.hardened_title": {
-      "text": "Erfordert für diese Aktion eine physische Bestätigung am Panel, wenn der Hardened-Modus aktiviert ist.",
-      "sourceHash": "767aa74fd80b54cf8f98cff7e097ab3c8344984f69e496be02fefc7fe4cb51aa",
-      "state": "machine-cross-checked"
-    },
-    "profiles.modal.no_risks_line": {
-      "text": "Privilegien-/Risiko-Flags: keine deklariert",
-      "sourceHash": "058a077a112bcaf6030b110fcaf3f2dec2df3d44093026b3b2f5fd48b07eeead",
-      "state": "machine-cross-checked"
-    },
-    "profiles.modal.profile_auto_line": {
-      "text": "Profil: automatische Gerätezuordnung",
-      "sourceHash": "ff5123bf9104a7dd83004fec2b2731da4ee50af00fac9a3832f31702da62d4a6",
-      "state": "machine-cross-checked"
-    },
-    "profiles.modal.profile_line": {
-      "text": "Profil: {profile}",
-      "sourceHash": "d55d35ec5b3e8f7adaa02ab9dcb9f7b53697fdaa5f7d7c2e706f1b7f37ce36ba",
-      "state": "machine-cross-checked"
-    },
-    "profiles.modal.restart_warning": {
-      "text": "Der Paneldienst wird neu gestartet. Wenn die Revision keinen gesunden Zustand erreicht, kehrt Panel Assistant zum zuletzt als gesund bekannten Profil zurück.",
-      "sourceHash": "9e5d170f1bd135db3e5579a04d8fc9f5be6139ba2b870e143dd07c67530dbb3f",
-      "state": "machine-cross-checked"
-    },
-    "profiles.modal.revision_auto_line": {
-      "text": "Revision: das beim Neustart ausgewählte beste kompatible Profil",
-      "sourceHash": "6b0bbe1c04809906049a2a7ee0be7e25513a77b63f482220f338e57e52b47f06",
-      "state": "machine-cross-checked"
-    },
-    "profiles.modal.revision_line": {
-      "text": "Profilrevision: sha256:{sha256}",
-      "sourceHash": "ac2bf07cc8f5be2bce6a7cc7c8af8eae01c3e904f8fad5b0e7e9206b60054466",
-      "state": "machine-cross-checked"
-    },
-    "profiles.modal.risks_line": {
-      "text": "Privilegien-/Risiko-Flags: {risks}",
-      "sourceHash": "debc03c985ce26a22f5f17e5a5e311b19a64693760cc24489b7aa9a68026ee90",
-      "state": "machine-cross-checked"
-    },
-    "profiles.modal.rollback_title": {
-      "text": "Profil-Rollback durchführen?",
-      "sourceHash": "3cc17c41ff0e2a2c29ab8d6beb9949c17924c6e96c2bc8109b8fb654bf310a49",
       "state": "machine-cross-checked"
     },
     "profiles.observed.note": {
@@ -9694,7 +9524,7 @@
       "state": "machine-cross-checked"
     },
     "profiles.result.passive-device-draft-unavailable": {
-      "text": "Profilentwurf aus passiv erfassten Gerätedaten nicht verfügbar.",
+      "text": "Passiver Geräteentwurf nicht verfügbar.",
       "sourceHash": "b8bb6737f402799876f373a45b2c5ace7a87e7d1775ab7cc1c414269d5184086",
       "state": "machine-cross-checked"
     },
@@ -9814,7 +9644,7 @@
       "state": "machine-cross-checked"
     },
     "profiles.risk.evdev_grab": {
-      "text": "Exklusiver evdev-Zugriff",
+      "text": "evdev-Zugriffssperre",
       "sourceHash": "97e9718b523627243120eb0b090b1cf3f2e63b925532fc1569304387967b5d6e",
       "state": "machine-cross-checked"
     },
@@ -9943,11 +9773,6 @@
       "sourceHash": "4bd9354bb652233497a0f42647464b81b83a83654fcf1511263a5d0120d74c91",
       "state": "machine-cross-checked"
     },
-    "profiles.state.active": {
-      "text": "Aktiv",
-      "sourceHash": "92340695899bd2d86223e4a007620e0d6502fc0e08809773634c7e0743764a9c",
-      "state": "machine-cross-checked"
-    },
     "profiles.state.does_not_match": {
       "text": "Passt nicht zu diesem Gerät",
       "sourceHash": "deaea6df3b48541ef017ec6c6c19c97065bf2b29163bf56def023e0854f05d67",
@@ -9963,29 +9788,9 @@
       "sourceHash": "6f1d5befd2ffa600d40d2e5d377425c1dda51b4509448bf52999178fdcf70f85",
       "state": "machine-cross-checked"
     },
-    "profiles.state.last_known_good": {
-      "text": "Zuletzt als fehlerfrei bekannt",
-      "sourceHash": "f352aca110ce966b98af6211665ab16a127210a9b397d9cb50d4f009cf2537ea",
-      "state": "machine-cross-checked"
-    },
     "profiles.state.no_profiles": {
       "text": "Es sind keine Profile verfügbar.",
       "sourceHash": "d0501e246b22c5ffff9bcabf7bb715500a6b298dd840c38a5bdf5363d765ff4a",
-      "state": "machine-cross-checked"
-    },
-    "profiles.state.selected": {
-      "text": "Ausgewählt",
-      "sourceHash": "57fd7a0cf33f2666eede69e44f8857159653f2f28e4fd7482a5e16d4af628d2a",
-      "state": "machine-cross-checked"
-    },
-    "profiles.status.activating": {
-      "text": "Profil wird aktiviert…",
-      "sourceHash": "32e115cfe78b0d2eeb09595c07b0954643a91bc484f26d2135bb29200c85ffa6",
-      "state": "machine-cross-checked"
-    },
-    "profiles.status.active_healthy": {
-      "text": "Das Profil ist aktiv und fehlerfrei.",
-      "sourceHash": "d096359d35956b7ee6fa95e303fb32ec41f4ca116a5dee0333b61917c5ffd393",
       "state": "machine-cross-checked"
     },
     "profiles.status.deleted": {
@@ -10018,11 +9823,6 @@
       "sourceHash": "1f1966898c27b3db2d4b64795097ae2403379e3c49ebc90c9d073d3ab35ea662",
       "state": "machine-cross-checked"
     },
-    "profiles.status.loading_catalog": {
-      "text": "Profile werden geladen…",
-      "sourceHash": "16b0bbfd1d1194f9a0945fd375147f113cf0a53efff54cdfb07642aba2ad1570",
-      "state": "machine-cross-checked"
-    },
     "profiles.status.loading_profile": {
       "text": "{id} wird geladen…",
       "sourceHash": "55b0ded7e248acb17b82596a8937412fac9eb3a79bf8a2046feb1398c9a39ee8",
@@ -10038,11 +9838,6 @@
       "sourceHash": "86e4a415aa81649dc516c636f55d1833452124e77a938d6e890484745d34049a",
       "state": "machine-cross-checked"
     },
-    "profiles.status.rollback_starting": {
-      "text": "Rollback wird gestartet…",
-      "sourceHash": "eae5ea3e45366eab4999c68790d0a1eaf14bdb42234f20b2efceed47b40adf03",
-      "state": "machine-cross-checked"
-    },
     "profiles.status.saved": {
       "text": "Profilrevision gespeichert.",
       "sourceHash": "2f3e54b7b64e95df6f4fb4180a1b245c4f137b22441b3e5c1d76ce7d29fe7bae",
@@ -10051,11 +9846,6 @@
     "profiles.status.saving": {
       "text": "Unveränderliche Revision wird gespeichert…",
       "sourceHash": "8f24c49de2a7a8e15cb0e529555b2e87d2c33f97b0436901e55742571918b348",
-      "state": "machine-cross-checked"
-    },
-    "profiles.status.selection_saved": {
-      "text": "Auswahl gespeichert; Neustart des Paneldienstes steht noch aus.",
-      "sourceHash": "199716428c521ddcaff134cb1c9249987690802e8ce6ad48e1915fc57b684514",
       "state": "machine-cross-checked"
     },
     "profiles.status.valid_hash": {
@@ -10223,11 +10013,6 @@
       "sourceHash": "65150e117bf29d5f27999ac819fbee19c26f1709364a6873d7a8519e4c4fe04c",
       "state": "machine-cross-checked"
     },
-    "runtime.power_safety.button.hide_title": {
-      "text": "Diesen unveränderten Vorsichtshinweis auf den Panel-Webseiten ausblenden; der Hardened-Modus erfordert eine Freigabe direkt am Panel",
-      "sourceHash": "b813ee640e36ac9f14fe39e0c557cae18c1b9fbc1daed8a0d5aea590d20c1a84",
-      "state": "machine-cross-checked"
-    },
     "runtime.power_safety.button.repair": {
       "text": "Energieschutz reparieren",
       "sourceHash": "78117082fe884a581b10c60db104c3165410016e0970ffad2e7ea68bd0ed29c8",
@@ -10256,11 +10041,6 @@
     "runtime.power_safety.repair.applying": {
       "text": "Wird angewendet und geprüft…",
       "sourceHash": "0a4d00786291e3748e44cb8c56ceb349eda167603ba5e2bc79779a6c46ee8447",
-      "state": "machine-cross-checked"
-    },
-    "runtime.power_safety.repair.approval": {
-      "text": "Bestätige diese Anfrage direkt am Panel und tippe dann erneut auf „Energieschutz reparieren“.",
-      "sourceHash": "9854df3fa47cffaa031f533eca3ae94ef3a434487c78482f5810ca91afbbac8b",
       "state": "machine-cross-checked"
     },
     "runtime.power_safety.repair.endpoint_failed": {
@@ -10451,6 +10231,21 @@
     "settings.auto_sleep_activity.summary": {
       "text": "Ob der automatische Ruhemodus das Panel wach hält.",
       "sourceHash": "505de923eb7e143bb6607cc1871c1616f853d12d28fc40a81d3198e0c6477af3",
+      "state": "machine-cross-checked"
+    },
+    "settings.dashboard_microphone.help": {
+      "text": "Erlaubt dem Home Assistant-Dashboard auf diesem Panel Aufnahmen über das Mikrofon. So funktionieren Karten mit Audioeingabe, etwa Gegensprechanlagen, wie im Browser. Nur die eigenen Seiten von Home Assistant dürfen aufnehmen. Das gilt nicht für andere Websites, die das Dashboard verlinkt oder einbettet. Die Erkennung des Aktivierungsworts pausiert während einer Aufnahme und setzt danach wieder ein.\n\nIst der Sprachassistent des Panels eingeschaltet, nutzt ihn die Assist-Schaltfläche im Dashboard, unabhängig von der Adresse. Dashboard-Seiten können nur über eine sichere Adresse (HTTPS) aufnehmen. Schalte diese Option aus, um Aufnahmen durch Dashboard-Seiten zu verhindern.",
+      "sourceHash": "9c2ce4c1e3fb7bcd602bb48d8b17a1f0ad0ddd033a37b8d1f9fe6d75e61b7708",
+      "state": "machine-cross-checked"
+    },
+    "settings.dashboard_microphone.label": {
+      "text": "Dashboard-Mikrofon",
+      "sourceHash": "fc2c38002c555280d5dd9ffba1f1b4d3eeda568c9cb7911a1991d8b809b79cb9",
+      "state": "machine-cross-checked"
+    },
+    "settings.dashboard_microphone.summary": {
+      "text": "Karten wie Gegensprechanlagen dürfen das Mikrofon verwenden.",
+      "sourceHash": "f000821fac9d004fc313edd5f41738ab7b0da74ad32a107b0abfeb3b0ac7fea5",
       "state": "machine-cross-checked"
     },
     "settings.presence_mode.help": {
@@ -10908,6 +10703,16 @@
       "state": "machine-cross-checked",
       "text": "Ablauf des HA-Zugriffstokens"
     },
+    "settings.ha_trusted_certificates.help": {
+      "text": "Panel Assistant übermittelt das Zertifikat, das Home Assistant vorlegt. Das Panel vertraut ihm nur für die Adresse von Home Assistant und nur, wenn der Zertifikatsspeicher von Android ihm nicht vertraut.",
+      "sourceHash": "9d5c25c6fefbd41932d6aaf27a591f381adaf0c1116f28c4e2926dc9bb7ce4f3",
+      "state": "machine-cross-checked"
+    },
+    "settings.ha_trusted_certificates.label": {
+      "text": "Home Assistant-Zertifikat",
+      "sourceHash": "2dce56e8046e60615a87712165e25844ceb9ec1fdd34901eb0b47e7b85040df2",
+      "state": "machine-cross-checked"
+    },
     "settings.ha_url.help": {
       "sourceHash": "40a81730fa85a59b7700f7979f11fa32decd4fb16d42f44036e4262862a47747",
       "state": "machine-cross-checked",
@@ -10998,76 +10803,6 @@
       "sourceHash": "b2dadcf62b45755d46bca03a6522073177068495b10956c04c39699194956d04",
       "state": "machine-cross-checked"
     },
-    "settings.log_ship_enabled.help": {
-      "text": "Leitet das eigene Prozessprotokoll von Panel Assistant – nicht das vollständige Systemprotokoll – an einen zentralen Protokollsammler weiter (LAN-only, Token und Passwörter geschwärzt).",
-      "sourceHash": "8df33e7d8c2821dd9e70fd2ac3723c8be878bce9105bdd332732f4f6bea21421",
-      "state": "machine-cross-checked"
-    },
-    "settings.log_ship_enabled.label": {
-      "sourceHash": "ee4fd7d2333c7de7c8d74fd95cfb065c2be72bd2e52dc3b58cf06c0e1d3d3634",
-      "state": "machine-cross-checked",
-      "text": "Protokolle senden"
-    },
-    "settings.log_ship_enabled.summary": {
-      "text": "Eigenes Protokoll von Panel Assistant an einen Collector im Netzwerk senden.",
-      "sourceHash": "29c261aab6016eeed9cb01834c51e09ad646b4f4bbf315c70e9f3bb8feb556e1",
-      "state": "machine-cross-checked"
-    },
-    "settings.log_ship_host.help": {
-      "sourceHash": "0294f7fbe925135c5f7f310e2a92a2078b168792888dd39d6e41976875b3afaa",
-      "state": "machine-cross-checked",
-      "text": "Host des Protokollsammlers; bei leerem Feld bleibt die Weiterleitung inaktiv. Ein Schema oder :port wird hier berücksichtigt (udp://collector, collector:1514)."
-    },
-    "settings.log_ship_host.label": {
-      "text": "Protokollsammler-Host",
-      "sourceHash": "a5ac18cf8b00d13179cc0e076721d00782af377366831a3a6a0a9d39237f973c",
-      "state": "machine-cross-checked"
-    },
-    "settings.log_ship_host.summary": {
-      "text": "Adresse des Log-Collectors. Leer deaktiviert das Senden.",
-      "sourceHash": "2de7304ca6cbdb82707a94e19b7e94df4ae18b8d408730c04fe716f554625fba",
-      "state": "machine-cross-checked"
-    },
-    "settings.log_ship_port.label": {
-      "text": "Protokollsammler-Port",
-      "sourceHash": "5746057fdae096de43671f56d408c9ca3f8ef27531f2f5b11b2deb8dc3b3cd82",
-      "state": "machine-cross-checked"
-    },
-    "settings.log_ship_port.summary": {
-      "text": "Port des Log-Collectors.",
-      "sourceHash": "4cf403c3eedb4aae0bc497387596f2a6d1bcc5908d9b883f821e381e733cc4a3",
-      "state": "machine-cross-checked"
-    },
-    "settings.log_ship_protocol.help": {
-      "text": "TCP ist Standard, da es meldet, wenn ein Protokollsammler die Verbindung ablehnt oder nicht erreichbar ist. UDP kann das nicht, weshalb eine falsche Einstellung unbemerkt fehlschlägt. Port 514 unterstützt beide.",
-      "sourceHash": "da7a0fd613d1904e5f6c2e7502bf4f1949584eb8f4326de2e56ee51d49397b1a",
-      "state": "machine-cross-checked"
-    },
-    "settings.log_ship_protocol.label": {
-      "sourceHash": "cf0883343f4abef779b777c35764f86c9f1f4324e8b5490840245d02ad2f7c6f",
-      "state": "machine-cross-checked",
-      "text": "Protokoll"
-    },
-    "settings.log_ship_protocol.summary": {
-      "text": "Übertragung an den Protokollsammler. TCP meldet, wenn er ablehnt.",
-      "sourceHash": "5bec87aa9a018b8b5b0da91108c8a767503882098e12e591d58363b9025d7eee",
-      "state": "machine-cross-checked"
-    },
-    "settings.log_ship_system_enabled.help": {
-      "text": "Android-Systemprotokolle an denselben Protokollsammler weiterleiten, wenn „Protokolle senden“ aktiv ist.\n\n- Standardmäßig aus.\n- Erfordert TCP oder HTTP sowie Root oder den installierten Helfer.\n- Einträge werden geschwärzt; bei hohem Aufkommen können sie verworfen werden.",
-      "sourceHash": "51072217eb6ba0f7ad594b0903524921774b8437d14b20c5c12894c59d3bef42",
-      "state": "machine-cross-checked"
-    },
-    "settings.log_ship_system_enabled.label": {
-      "sourceHash": "a70c0a4788dfe35c2e82417373e842d10e46c33ac5754a61f524905a418470d6",
-      "state": "machine-cross-checked",
-      "text": "Systemprotokolle senden"
-    },
-    "settings.log_ship_system_enabled.summary": {
-      "text": "Auch Android-Systemprotokolle an den Collector senden.",
-      "sourceHash": "a172f1f97d43da721b10903ca5c2268afbd25f6b77048716ceb1c9526bdf13da",
-      "state": "machine-cross-checked"
-    },
     "settings.manufacturer.help": {
       "sourceHash": "8bc18ea3fa4542ad27907e0ee82537e8430e18693d4465fa6021b045b19e5a6f",
       "state": "machine-cross-checked",
@@ -11081,6 +10816,21 @@
     "settings.manufacturer.summary": {
       "text": "Hersteller auf der Home Assistant-Gerätekarte überschreiben.",
       "sourceHash": "3228d0bdc49534bc5cb89d049c2c41fd1a0015338b353ca03a442f71fa7a33f6",
+      "state": "machine-cross-checked"
+    },
+    "settings.microphone_mute.help": {
+      "text": "Bei aktiver Stummschaltung hört das Panel nicht auf das Aktivierungswort, Assist hört nicht mehr zu und Kamerastreams sind tonlos. Ein Anruf auf dem Dashboard, etwa per Gegensprechkarte, bleibt verbunden, sendet aber nur Stille. Android kann daher weiter Mikrofonzugriff anzeigen. Du kannst die Stummschaltung jederzeit aufheben. Die eigene Mikrofon-Stummschaltung von Android ist, falls vorhanden, unabhängig.",
+      "sourceHash": "8b1783c70dfe61fa13cbf6c3760df062cecd2e5ec913e97aa98a1c8cfdb296b7",
+      "state": "machine-cross-checked"
+    },
+    "settings.microphone_mute.label": {
+      "text": "Mikrofon stummschalten",
+      "sourceHash": "ed1bbea85b5d1138bd297620f5b7e563fe5136ca983a424877f687688e8fa83a",
+      "state": "machine-cross-checked"
+    },
+    "settings.microphone_mute.summary": {
+      "text": "Stoppt jedes Mithören: Sprachassistent, Raumton der Kamera und Dashboard-Seiten.",
+      "sourceHash": "f96d733625e77cfdad538cf79e8a079a9d8d66cb520937d336139243e0c78220",
       "state": "machine-cross-checked"
     },
     "settings.model.help": {
@@ -11143,6 +10893,21 @@
       "sourceHash": "250b529bc20ca9c15907bc27d7c024d9e622fe48a4e9f595959542ddb237adb2",
       "state": "machine-cross-checked"
     },
+    "settings.notifications_enabled.help": {
+      "text": "Zeigt Benachrichtigungen über dem Dashboard an und erlaubt Hinweistöne. Schließe Meldungen in der Benachrichtigungsliste von Home Assistant.",
+      "sourceHash": "bae5186d6cdeedcb5e0ef9a32303a5a43a7c001a4d615f4eedd9522339c6cbec",
+      "state": "machine-cross-checked"
+    },
+    "settings.notifications_enabled.label": {
+      "text": "Panel-Benachrichtigungen",
+      "sourceHash": "71012433a9dddd5d0de1b9e511cf005b3782b1641a7c82a6303c7e015992b2f7",
+      "state": "machine-cross-checked"
+    },
+    "settings.notifications_enabled.summary": {
+      "text": "Panel-Meldungen anzeigen und Töne abspielen.",
+      "sourceHash": "8d33e21c75455c9332dc3988b978674d739991b0f1f805be06cdcf87356d156b",
+      "state": "machine-cross-checked"
+    },
     "settings.panel_id.help": {
       "sourceHash": "f6f3b34b5d382474a82ac87481b3a630471efddad5ca8ed1b5cccdf94edae85e",
       "state": "machine-cross-checked",
@@ -11201,6 +10966,21 @@
     "settings.room_humidity.summary": {
       "text": "Raumluftfeuchtigkeit vom Klimasensor.",
       "sourceHash": "bbd12dbcdf9562005a6f6db920aef531ee0cdf0286244dec929a88e66f6a678d",
+      "state": "machine-cross-checked"
+    },
+    "settings.room_lights_presence.help": {
+      "text": "Bei aktivem automatischem Ruhemodus gilt eine eingeschaltete, einbezogene Leuchte in jedem Anwesenheitsmodus als Zeichen für Anwesenheit. Geht eine einbezogene Leuchte an, wacht der Bildschirm auf. Sind alle einbezogenen Leuchten aus und erkennt keine andere Quelle jemanden, geht der Bildschirm aus, frühestens nach Ablauf der Berührungsverzögerung seit der letzten Berührung. Einbezogen werden die Leuchten im Bereich dieses Panels oder die Leuchten, die du auswählst. Bei ausgeschaltetem automatischem Ruhemodus hat dies keine Wirkung.",
+      "sourceHash": "c8c975a6c3ff233aa7cb3c755b0e5d1d825d93c7d4a389e74ea3102736f04bd9",
+      "state": "machine-cross-checked"
+    },
+    "settings.room_lights_presence.label": {
+      "text": "Raumlicht als Anwesenheitssignal",
+      "sourceHash": "b09a1b6939c7389c6e5169275f8229056cd85f305a340a17f0d5d69f7ae0f3af",
+      "state": "machine-cross-checked"
+    },
+    "settings.room_lights_presence.summary": {
+      "text": "Lass den Bildschirm eingeschaltet, solange im Raum eine Leuchte an ist.",
+      "sourceHash": "57cae22f285702e68ee655da4fc8c6d9ae56ae706ccc1204d72c63eff3957b3a",
       "state": "machine-cross-checked"
     },
     "settings.room_temp.help": {
@@ -11304,7 +11084,7 @@
       "state": "machine-cross-checked"
     },
     "settings.usb_adb_persist.help": {
-      "text": "**Optional:** Diese Option ist standardmäßig aus. Auf Meta Portal können Herstellerdienste das USB-Debugging beim Start oder bei der Hintergrundsynchronisierung ausschalten.\n\n**Funktionsweise:** Solange die Option aktiv ist, stellt Panel Assistant die Android-Einstellung für USB-Debugging (`adb_enabled`) beim Start und nachdem es ausgeschaltet wurde wieder her. Dazu nutzt die App die bei der Installation erteilte Berechtigung `WRITE_SECURE_SETTINGS`.\n\n**Nur USB:** Eine gewöhnliche App kann ADB über das Netzwerk (TCP) nicht über Neustarts hinweg aktiv halten. Wiederhergestellt wird nur das USB-Debugging.\n\n**Option ausschalten:** Das USB-Debugging wird nicht mehr wiederhergestellt. Sein aktueller Zustand in Android bleibt dabei unverändert.",
+      "text": "**Optional:** standardmäßig ausgeschaltet. Auf Meta Portal-Geräten können Herstellerdienste beim Start oder bei der Synchronisierung im Hintergrund das USB-Debugging ausschalten.\n\n**So funktioniert es:** Solange die Option aktiv ist, schaltet Panel Assistant das USB-Debugging unter Android (`adb_enabled`) beim Start und nach jedem Abschalten wieder ein. Dazu nutzt die App die bei der Installation erteilte Berechtigung `WRITE_SECURE_SETTINGS`.\n\n**Nur USB:** Eine gewöhnliche App kann ADB über das Netzwerk (TCP) nicht über Neustarts hinweg eingeschaltet lassen. Nur das USB-Debugging wird wiederhergestellt.\n\n**Option ausschalten:** Das USB-Debugging wird nicht mehr wiederhergestellt. Sein aktueller Zustand in Android bleibt erhalten.",
       "sourceHash": "077a36d0c82f684ac8b58ccdd47c557fa36581ec1bc9f923c9ec9fcdc4edc235",
       "state": "machine-cross-checked"
     },
@@ -11314,7 +11094,7 @@
       "state": "machine-cross-checked"
     },
     "settings.usb_adb_persist.summary": {
-      "text": "USB-Debugging auf Meta Portal nach Neustart oder Reset durch den Hersteller reaktivieren.",
+      "text": "USB-Debugging nach Meta Portal-Neustart oder Abschalten durch den Hersteller reaktivieren.",
       "sourceHash": "0f5883d719d5c9faa6ce27a818814ab39fc7a4b01a4243a75c8a9c0005e02e58",
       "state": "machine-cross-checked"
     },
@@ -11723,11 +11503,6 @@
       "sourceHash": "c6ad1bbcbe7c666057dd4fb83add8e06c1d7b2d57ec8fd18222ab62bed902316",
       "state": "machine-cross-checked"
     },
-    "setup.error.approval_required": {
-      "text": "Bestätige diese Anfrage am Panel und speichere erneut.",
-      "sourceHash": "f13edc21eed9b6db17aafc75e5fdd3e20121e23c18732d4ececf3bc3a40d3f99",
-      "state": "machine-cross-checked"
-    },
     "setup.error.http_refused": {
       "text": "Das Panel hat dies abgelehnt (HTTP {status}).",
       "sourceHash": "d643704f298cf69c67b9220ee7cc8736b29796a7ad39cffb95b424da6dc3842e",
@@ -12009,13 +11784,13 @@
       "state": "machine-cross-checked"
     },
     "setup.identity.lead": {
-      "text": "Ein Name, dein Home Assistant-Server samt Anmeldung und das anzuzeigende Dashboard — danach bist du fertig. Du kannst unterbrechen und zurückkommen; nichts geht verloren.",
-      "sourceHash": "acc139244fe4230509a2b21f2ad451c65787d637f60920f7d98f76afe9c14c2d",
+      "text": "Wähle einen Namen für dieses Panel. Wähle „Speichern und weiter“, bevor du diese Seite verlässt. Ungespeicherte Änderungen können verloren gehen.",
+      "sourceHash": "a2f754de64b7359d28499e9119a97fc33674c33c27448ea06b21a85fb69e4049",
       "state": "machine-cross-checked"
     },
     "setup.identity.panel_id.consequence": {
-      "text": "Du kannst dies später ändern, aber dadurch werden alle diese Entitäten umbenannt. Alles, was bereits auf sie verweist (Automatisierungen, Dashboards, Skripte), müsste ebenfalls angepasst werden. Die meisten legen die ID einmalig hier fest.",
-      "sourceHash": "11391c9e4db33e3d19c5a78512029ed387422d250909887f45dc4564c19d14a4",
+      "text": "Du kannst die Panel-ID später ändern. Prüfe die tatsächlichen Entitäts-IDs in Home Assistant, bevor du sie in Automatisierungen, Dashboards oder Skripten verwendest.",
+      "sourceHash": "a3850be0670432fb689f423a1efcd1c5b9d3af0d77487bda71d88259f0e792f8",
       "state": "machine-cross-checked"
     },
     "setup.identity.panel_id.help": {
@@ -12029,8 +11804,8 @@
       "state": "machine-cross-checked"
     },
     "setup.identity.preview_intro": {
-      "text": "Home Assistant leitet daraus die Namen aller Elemente dieses Panels ab:",
-      "sourceHash": "e7f49c706a6165932f89dfca00f5e5860835e3ac7a7152aba9652ba9a08be786",
+      "text": "Beispiele für Entitäts-IDs mit dieser Panel-ID:",
+      "sourceHash": "c97fb733929ced6fc32356c6be92cefb901308c6f267e4f3226b52a304748c55",
       "state": "machine-cross-checked"
     },
     "setup.identity.title": {
@@ -12208,6 +11983,11 @@
       "sourceHash": "2156d3d0ffec67754113b031381746b97f114d4f288f7ef1440cca95d4de94ad",
       "state": "machine-cross-checked"
     },
+    "setup.sign_in.certificate": {
+      "text": "Kann dieser Browser das Zertifikat von Home Assistant nicht prüfen, melde dich am Panel an.",
+      "sourceHash": "a6753d12d081702b787ada17475e5836baf46ffdbd644d9e9828e8836fa2b1d5",
+      "state": "machine-cross-checked"
+    },
     "setup.sign_in.lead": {
       "text": "Das integrierte Dashboard benötigt Lesezugriff auf deinen Home Assistant.",
       "sourceHash": "088032bf3fc995e05ac29732a9b253cb50aa22702caa3b62d039b28e3d9bdda4",
@@ -12301,21 +12081,6 @@
     "shell.microphone_on": {
       "text": "Mikrofon an",
       "sourceHash": "891fd461293ab50a940b8a7db6d1513909268125ef98bd74d8c803639719c098",
-      "state": "machine-cross-checked"
-    },
-    "shell.hardened.key": {
-      "text": "Geschützte Aktionen müssen im Hardened-Modus direkt an diesem Panel freigegeben werden; eine Fernfreigabe ist nicht möglich.",
-      "sourceHash": "1cad2d18d4f0144e285115b035fa35f596fd66292288a07b1e25dd45b569f51a",
-      "state": "machine-cross-checked"
-    },
-    "shell.hardened.section": {
-      "text": "Aktionen in diesem Abschnitt müssen bei aktiviertem Hardened-Modus direkt am Panel freigegeben werden.",
-      "sourceHash": "7d68d1ace31daad34bfbf4b938bf1533316b87dd4c607a7e2a62db4fa5569085",
-      "state": "machine-cross-checked"
-    },
-    "shell.hardened.section_conditional": {
-      "text": "Einige Aktionen in diesem Abschnitt müssen bei aktiviertem Hardened-Modus direkt am Panel freigegeben werden.",
-      "sourceHash": "d1dfc54a70bcb22ca82d3019290ef1a41372f7e12c9ac81e97948543baa0e1f7",
       "state": "machine-cross-checked"
     },
     "shell.menu.label": {
@@ -12584,8 +12349,8 @@
       "state": "machine-cross-checked"
     },
     "install.tame.hand_back.failed": {
-      "text": "Der Startbildschirm wurde nicht wiederhergestellt. Es wurde nichts geändert.",
-      "sourceHash": "6c9f87a31f1499cbf6a865211a7ee725207affa224f4257af92b067cbeab8118",
+      "text": "Wiederherstellung des Startbildschirms nicht bestätigt. Änderungen könnten erfolgt sein.",
+      "sourceHash": "e4f7c0ae62fd608afbba9209fcf1ffefd011d4673926f96775e01cdcee85e150",
       "state": "machine-cross-checked"
     },
     "install.tame.hand_back.scope": {
@@ -12599,8 +12364,8 @@
       "state": "machine-cross-checked"
     },
     "install.tame.hand_back.warning": {
-      "text": "Führe dies aus, bevor du „Panel Assistant“ entfernst. Sonst hat das Panel keinen Startbildschirm.",
-      "sourceHash": "8b16c4d51ccdd47fca4d075d3bd39208e6edb450a07bec2cd4c90dbfea65b867",
+      "text": "Stelle den Startbildschirm wieder her, bevor du Panel Assistant entfernst. Sonst hat das Panel möglicherweise keinen Startbildschirm mehr.",
+      "sourceHash": "1dff886343307a9f2f7b5b651e1331165d477e448833a08a961012e2067a367e",
       "state": "machine-cross-checked"
     },
     "configure.auto_sleep.fixed_delay": {
@@ -12641,21 +12406,6 @@
     "shell.dashboard_substitute.title": {
       "text": "Dashboard nicht gefunden",
       "sourceHash": "c947e038fffab8a5ec7abf38c5198354fe76061a2d636673487d485d7172730a",
-      "state": "machine-cross-checked"
-    },
-    "install.approval.waiting": {
-      "text": "Bestätige das auf dem Bildschirm des Panels. Das Panel wartet bis zu 10 Minuten darauf.",
-      "sourceHash": "18d37aa301c3d51358478f0194c3d317cbb9e1c29702910c567daf08b9f03579",
-      "state": "machine-cross-checked"
-    },
-    "install.approval.denied": {
-      "text": "Nicht gestartet: Es wurde am Panel abgelehnt. Es wurde nichts geändert.",
-      "sourceHash": "5d07f4dc1083f9adea785dd045ca0d230d1a3e37bd574e141f2dded6ffaa327c",
-      "state": "machine-cross-checked"
-    },
-    "install.approval.expired": {
-      "text": "Nicht gestartet: Es wurde am Panel nicht rechtzeitig bestätigt. Es wurde nichts geändert.",
-      "sourceHash": "e07cad6b74d46511394598dd94d73f230e86d71c2c4e5ede5891d53694ce85b1",
       "state": "machine-cross-checked"
     },
     "shell.runtime.ha_network_echo_evidence": {
@@ -12778,9 +12528,14 @@
       "sourceHash": "ddeaab442a03d6c16a7808ed57f5f1fdf5490efc0fec43acaa57fcdf2271c369",
       "state": "machine-cross-checked"
     },
-    "configure.adb_keep_off.hardened": {
-      "text": "Der Hardened-Modus hält ADB ausgeschaltet. Wechsle am Panel in den Relaxed-Modus, um das zu ändern.",
-      "sourceHash": "f704d983d727c746f0c4b8ac8c894eadfca06968c6ea6e48c63640b09d9d7389",
+    "settings.bluetooth_proxy.label": {
+      "text": "Bluetooth-Proxy",
+      "sourceHash": "240d6a778dd30be63df0dd27f0cf4e6a796d3789fa9d4e1bfb2d0f4ae6145a54",
+      "state": "machine-cross-checked"
+    },
+    "settings.bluetooth_proxy.summary": {
+      "text": "Leitet Bluetooth-Broadcasts aus der Nähe an Home Assistant weiter.",
+      "sourceHash": "c4b61d39684323920aaa2696c582c651797e96ceb7d666548cefba0bf8be1517",
       "state": "machine-cross-checked"
     },
     "configure.network_adb.external": {
@@ -12791,16 +12546,6 @@
     "configure.network_adb.external_closing": {
       "text": "Das Panel meldet, dass ADB im Netzwerk eingeschaltet ist, aber nicht über „Netzwerk-ADB“. „ADB ausgeschaltet lassen“ ist aktiv, hat den Zugang aber noch nicht geschlossen.",
       "sourceHash": "3278a8209e07e1bbe5985f1732c8e56552a71d1ddb150d9d00a18a9118f7ae43",
-      "state": "machine-cross-checked"
-    },
-    "configure.network_adb.hardened": {
-      "text": "Der Hardened-Modus hält ADB ausgeschaltet. Wechsle am Panel in den Relaxed-Modus, um „Netzwerk-ADB“ einzuschalten.",
-      "sourceHash": "d7f1c233561f6c39879253427c1d0830b804c38bba2f48d5e92a9d348d89c605",
-      "state": "machine-cross-checked"
-    },
-    "configure.network_adb.hardened_open": {
-      "text": "Das Panel meldet, dass ADB im Netzwerk eingeschaltet ist. Der Hardened-Modus hat den Zugang noch nicht geschlossen. Wechsle am Panel in den Relaxed-Modus, um „Netzwerk-ADB“ einzuschalten.",
-      "sourceHash": "66e688ffee8f2ec76f2d2ddd4cc696f88447280314f6611440d9f48d74e92b18",
       "state": "machine-cross-checked"
     },
     "configure.network_adb.kept_off": {
@@ -12828,19 +12573,429 @@
       "sourceHash": "da281ed78209d7b536a1abb9f153dc6184db7141b457e44690af6cd9ae4893b0",
       "state": "machine-cross-checked"
     },
-    "dashboard.support_report.send": {
-      "text": "An Entwickler senden",
-      "sourceHash": "fe807f247619b6c13c4b9fc4d3db8bf965509e33a49d8c42f91e4ecd3fb4d62d",
+    "settings.rest_api.help": {
+      "text": "**Was ist das?** Die HTTP-API des Panels für eigene Skripte und Werkzeuge (Port 8888). Panel Assistant braucht sie nicht und verwaltet das Panel über seine eigene Verbindung zu Home Assistant.\n\n**Wenn aus:** Bei der Einrichtung mit Panel Assistant bleibt sie verfügbar, bis Panel Assistant ab Version 1.1 das Panel verwaltet. Hast du dich mit deinem eigenen Konto bei Home Assistant angemeldet und hat Panel Assistant die Verbindung geprüft, kann das Entfernen aus Panel Assistant die API bis zur nächsten Einrichtung wieder einschalten. Die Option zeigt weiter „Aus“. Bei verwalteter Einrichtung bleibt die API nach dem Entfernen aus.\n\n**Wenn du sie einschaltest:** Jeder in deinem Netzwerk kann sie ohne Passwort aufrufen.",
+      "sourceHash": "d7571eaa6b84a52fa9acb9dc3ba419bcdc04cce622b5d08c671e5bd08557ec44",
+      "state": "machine-cross-checked"
+    },
+    "settings.rest_api.label": {
+      "text": "REST API",
+      "sourceHash": "41a52587276c392bfdf0c5086b78662e089895fe2bf22e3d413af8e75f98bc3d",
+      "state": "machine-cross-checked"
+    },
+    "settings.rest_api.summary": {
+      "text": "Die HTTP-API des Panels für deine Skripte. Panel Assistant benötigt sie nicht.",
+      "sourceHash": "ba06a9e1c26c2b602898682603ee714db1a9d0bc87e7a84e3bbf2aac290cb451",
+      "state": "machine-cross-checked"
+    },
+    "configure.group.gestures": {
+      "text": "Gesten",
+      "sourceHash": "19f425135f78d2b1d6874131c4f7e2a73fd064057c651e08d388449ebf18c606",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger.edge_top": {
+      "text": "Vom oberen Rand nach unten ziehen",
+      "sourceHash": "b31f5d091349eba338db6533c303325691b79c5c9f67734865090894d42dcf7d",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger_summary.edge_top": {
+      "text": "Höchstens 24 dp vom oberen Rand entfernt ansetzen und nach unten ziehen.",
+      "sourceHash": "7751f71ed7198a669ff1dc78b7191ac5402a9ae38f6e3cd0ba99fa6514a2cd83",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger.edge_left": {
+      "text": "Vom linken Rand nach innen wischen",
+      "sourceHash": "170e4da1499cff8ccc4504ed94f7142ff06b9acaf6b99d7256b02d1c5705285a",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger_summary.edge_left": {
+      "text": "Mit einem Finger vom linken Rand aus wischen.",
+      "sourceHash": "68e768a8eaa88444c3b34da9c5f4615cd80a8b95ee50890f799ad6f55714802a",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger.edge_right": {
+      "text": "Vom rechten Rand nach innen wischen",
+      "sourceHash": "1cd322a3e7b9c0fa74d52c91fad776bbed8b5e651a8b0ebb3912e6d787e0cece",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger_summary.edge_right": {
+      "text": "Mit einem Finger vom rechten Rand aus wischen.",
+      "sourceHash": "ecbab07969e76349dbb2f64afea08f6523160fcd50542e99729587ee34517426",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger.two_left": {
+      "text": "Mit zwei Fingern nach links wischen",
+      "sourceHash": "04f66e702e45e7b27e1d8f78bc94f0bd7affd714903c48af0a7ae16a603a8c2e",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger_summary.two_left": {
+      "text": "An beliebiger Stelle auf dem Dashboard.",
+      "sourceHash": "68e8fa22098ec4c8adf991b3bfff6fdee6e04ff019a5856f00ea75a4571ecba6",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger.two_right": {
+      "text": "Mit zwei Fingern nach rechts wischen",
+      "sourceHash": "ba201c9fd92404dd0a59f7542ef2389dc6a41740fc177a2d1ff57e53cd6cae7c",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger_summary.two_right": {
+      "text": "An beliebiger Stelle auf dem Dashboard.",
+      "sourceHash": "68e8fa22098ec4c8adf991b3bfff6fdee6e04ff019a5856f00ea75a4571ecba6",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger.two_up": {
+      "text": "Mit zwei Fingern nach oben wischen",
+      "sourceHash": "a5f781f463e4a231c803348a2f426cecefb29b7d696dc61949175072b6db70a7",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger_summary.two_up": {
+      "text": "An beliebiger Stelle auf dem Dashboard.",
+      "sourceHash": "68e8fa22098ec4c8adf991b3bfff6fdee6e04ff019a5856f00ea75a4571ecba6",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger.two_down": {
+      "text": "Mit zwei Fingern nach unten wischen",
+      "sourceHash": "0dff38366501a72cd1bd948d4bd43b18db6ef152d51cf85d8c121411d39a06e8",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger_summary.two_down": {
+      "text": "An beliebiger Stelle auf dem Dashboard.",
+      "sourceHash": "68e8fa22098ec4c8adf991b3bfff6fdee6e04ff019a5856f00ea75a4571ecba6",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger.two_double_tap": {
+      "text": "Mit zwei Fingern doppelt tippen",
+      "sourceHash": "93014f7d6ab5d4c762022661cf1127f5b31cf5f61105c1af47eaf3137985c980",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger_summary.two_double_tap": {
+      "text": "An beliebiger Stelle auf dem Dashboard.",
+      "sourceHash": "68e8fa22098ec4c8adf991b3bfff6fdee6e04ff019a5856f00ea75a4571ecba6",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger.hold_top_left": {
+      "text": "Obere linke Ecke gedrückt halten",
+      "sourceHash": "91239aa248c21843a0a14b877c2854c1975546620f04822f961ebff3c5572844",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger_summary.hold_top_left": {
+      "text": "Etwa eine Sekunde. Wenn du hier siebenmal schnell hintereinander tippst, wird die Dashboard-Sperre wie bisher aufgehoben.",
+      "sourceHash": "5c48279cfcbced84f42f5481e926b158e37cafcf430a6730a38044cd68e8f78e",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger.hold_top_right": {
+      "text": "Obere rechte Ecke gedrückt halten",
+      "sourceHash": "a44c1de6813519c75dcaa489e9e8151ff41c6f05276c93fd3b338594f35ea39a",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger_summary.hold_top_right": {
+      "text": "Etwa eine Sekunde.",
+      "sourceHash": "03657c6634bdd5395b1dd4e31c1e47d678cefa24487557689f8808af372d6e63",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger.hold_bottom_left": {
+      "text": "Untere linke Ecke gedrückt halten",
+      "sourceHash": "c3055f8d7dea711ea91cd8c3c7c54014d658050c8632f48fb491f2d12e1ef09a",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger_summary.hold_bottom_left": {
+      "text": "Etwa eine Sekunde.",
+      "sourceHash": "03657c6634bdd5395b1dd4e31c1e47d678cefa24487557689f8808af372d6e63",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger.hold_bottom_right": {
+      "text": "Untere rechte Ecke gedrückt halten",
+      "sourceHash": "ae6c6a163c5e4cafa1f13a82f9feebfa2131fa4766c384ae088df8be6c6514e0",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger_summary.hold_bottom_right": {
+      "text": "Etwa eine Sekunde.",
+      "sourceHash": "03657c6634bdd5395b1dd4e31c1e47d678cefa24487557689f8808af372d6e63",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger.wave": {
+      "text": "Bei dunklem Display winken",
+      "sourceHash": "87936eb7089e3d19a88ec527534a26ac24332a200f76932b700b37348d870d8f",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger_summary.wave": {
+      "text": "Bei ausgeschaltetem Bildschirm die Hand über das Panel bewegen. Nur bei Panels mit Näherungssensor.",
+      "sourceHash": "5f7a515c854359e85a5556ddecae9a09b3ee4f484ab52b6697798b3afba7aa7d",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.none": {
+      "text": "Aus",
+      "sourceHash": "ca7981b46ecf2c1787b6d76d81d9fd7fa0ca95842e2fcc2a452869891a9334d1",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.back": {
+      "text": "Zurück",
+      "sourceHash": "76900f1bfd16c8d4dd3d25e6f46638d7165aee23883ccea6bfe071c514421769",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.next_view": {
+      "text": "Nächste Ansicht",
+      "sourceHash": "37d655edd1fec225bdea4e95eb2281bc9e1cd87e958316fc5653ef5b052ef590",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.previous_view": {
+      "text": "Vorherige Ansicht",
+      "sourceHash": "7c57bf9dbb757fd6f2795a648e59695b1df208822aa320a374546fc901a9bc87",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.default_dashboard": {
+      "text": "Standard-Dashboard",
+      "sourceHash": "4913c67008f3ac58e570bd6ad4335646c4aa83985939b355bf7b7e5b06735817",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.reload": {
+      "text": "Seite neu laden",
+      "sourceHash": "fdb615579fd060a0426aa7deaeb1e67dcd274d3d22340ab71ba3b5f224bdb88b",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.search": {
+      "text": "Schnellsuche",
+      "sourceHash": "7d186b29779eee7f661d3d81ce1e8cc0cdeb9fd6914d391236eac867147f8a1e",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.wake": {
+      "text": "Bildschirm einschalten",
+      "sourceHash": "56f02b29b1ab23bf39c5d1937cbf27bc5e36b5527e04d21b5cfa79d7cc967ef3",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.screen_off": {
+      "text": "Bildschirm ausschalten",
+      "sourceHash": "60b978d865ae80e7c940b2fd6f15f6be66519be121bd614978f2edc29658cf2d",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.screensaver": {
+      "text": "Bildschirmschoner starten oder beenden",
+      "sourceHash": "9dcb13d7840ac3b40693f738f56cb34c9c79da7a0ef8c6e606236d13cfccb4ce",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.brightness_up": {
+      "text": "Helligkeit erhöhen",
+      "sourceHash": "8ec60b0889be8db021ae3da6d11e46f11dbedfaee2d05277d67142758031b282",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.brightness_down": {
+      "text": "Helligkeit verringern",
+      "sourceHash": "02012c97e8ae41f383022a04b9f45db6b19af452b1acf4c2fd59c031a9b5b5ee",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.navbar": {
+      "text": "Navigationsleiste anzeigen",
+      "sourceHash": "e790ac719ea6d376c8d8488dc85d4c593592d62706661ebdf440c5bc53a223f1",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.settings": {
+      "text": "Panel-Einstellungen öffnen",
+      "sourceHash": "c6330de5351ce17edd287eaabd5723dd21ae9fb619898fd5163d5375eef7c5d1",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.launcher": {
+      "text": "App-Übersicht",
+      "sourceHash": "b559ca8dd4023dd67928859f91c1b68ac277c7223badb1c654db8e2fc6d0aca3",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.lock": {
+      "text": "Dashboard sperren oder entsperren",
+      "sourceHash": "76fbc012674b740a64eed615bab99aa1813766593d3323f0a9dd9e173a8945b2",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.guide": {
+      "text": "Gestenübersicht anzeigen",
+      "sourceHash": "452255e87a05667e69ec48af3bb5df44262db1600a8c9d73479856b4e39f41f7",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.assist": {
+      "text": "Assist starten",
+      "sourceHash": "13f546b9555e88fabd9d338f3b9a42a497213a02cd1a8577f589ff5dcfde4084",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.assist_stop": {
+      "text": "Assist beenden",
+      "sourceHash": "b403c50c7178e758c702b8ccd676dad5f0eedc127bedf14e7f0d2e7d037ae0f6",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.area_lights_off": {
+      "text": "Licht in diesem Bereich ausschalten",
+      "sourceHash": "7945cab4cb5cf98b1f5cbc130464969d1e122bcc4a15d6a3416839b0f8e80c6a",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.area_lights_on": {
+      "text": "Licht in diesem Bereich einschalten",
+      "sourceHash": "aba800fb8961e5cea8be69b5cfa33c6bd26a38330d3ce88e22011bfe7e15a5bd",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.event": {
+      "text": "Gestenereignis senden",
+      "sourceHash": "0b521c20a580d5f19db051ec89c649473e8d75563aa642e72c8d05f1e2324b12",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.play_pause": {
+      "text": "Medien dieses Panels wiedergeben oder pausieren",
+      "sourceHash": "b6332525347618b2b3ac626f0d1b5e7247856687b9632f50978c0db327d83c4a",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.group.navigation": {
+      "text": "Navigation",
+      "sourceHash": "3db65f8c2a7d1861b4bca37da3adec5aa7905931eb6faddbc595a35f75e6ca40",
+      "state": "english-fallback"
+    },
+    "configure.gestures.group.dashboards": {
+      "text": "Dashboards",
+      "sourceHash": "a53bcafb67d960dfa5c39237f0ec8ed84f32b49ed717e09913441d86ebaa327a",
+      "state": "english-fallback"
+    },
+    "configure.gestures.group.screen": {
+      "text": "Bildschirm",
+      "sourceHash": "6e56137e21d3222a2e3135fc3458286fc3fb6b2e2c679e9ae28db268fe982af7",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.group.panel": {
+      "text": "Panel",
+      "sourceHash": "d0d91173008b6f839a8380e77582a9072bef1d0971459683f35ca072792818f5",
+      "state": "english-fallback"
+    },
+    "configure.gestures.group.cameras": {
+      "text": "Kameras",
+      "sourceHash": "a9b675db7c20dfbdc4a742e2b59345ed29b2530f02d4cef11519c2154c08da61",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.group.assist": {
+      "text": "Assist",
+      "sourceHash": "ac9e2cacfba09524c9ce8f3c7ed4a567ddf99881b99e412423ed7d38a2dfc181",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.group.scripts": {
+      "text": "Skripte",
+      "sourceHash": "8d0e6b4ab60543cfb39c28fc2f8bc370ec1291fd6fc9ee2ab089c460b50710b5",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.group.automations": {
+      "text": "Automatisierungen",
+      "sourceHash": "ad1fb9ec0cb3c7a4747e4c161c83af164f3f49b2b88ed79f26c2af640a7af57e",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.group.area": {
+      "text": "Bereich dieses Panels",
+      "sourceHash": "dae3a6c0bb5cb468e0a52ba78fdb4d8fc692b931ec2d7131851e8ae608ee981d",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.group.home_assistant": {
+      "text": "Home Assistant",
+      "sourceHash": "2a366abb0cd47f51f3725bf0fb7ebcb4fefa6e20f4971e25fe2bb8da8145ce2b",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.group.media": {
+      "text": "Medien",
+      "sourceHash": "d357175cfe8978d39b0f86552dcd9404973493e2816101d9ff6c05ee248ef6bd",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.target.dashboard": {
+      "text": "{name} öffnen",
+      "sourceHash": "f687d18152a5b541e172a5468106160deb5dd30fdee78ecb4596cdc835a4c013",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.target.camera": {
+      "text": "{name} anzeigen",
+      "sourceHash": "94cf7a9396b0b6468e9d130ca2ea73ca85eb19f59e7b23d998c31b2c49939a5c",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.target.script": {
+      "text": "{name} ausführen",
+      "sourceHash": "7e8d49b80b7db8ae0f9f855dcea020d9a124fca1f7bf1ecb15a63ed0a88afb11",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.target.automation": {
+      "text": "{name} auslösen",
+      "sourceHash": "8e3e9cfd84cd5910747f3b0722f6c5fbd348d2dbd8feddd6438f71ffcceea702",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.target_not_listed": {
+      "text": "{target} · nicht in der Liste von Home Assistant",
+      "sourceHash": "8fd56b6ad3b934b260140100363ea189ac3709a4fd7c8d17d4d694da69bede09",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.this_panel": {
+      "text": "Dieses Panel",
+      "sourceHash": "07b0bb2d72884e16eacd20c0500f0118952f2b0c04adfd3827b66e4286178bf4",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.all_panels_value": {
+      "text": "Alle Panels: {action}.",
+      "sourceHash": "130911b123f42b6980b0a63cebbb180eac30dd05745824e45f508b894d002e34",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.reset": {
+      "text": "Zurücksetzen",
+      "sourceHash": "daee7606b339f3c339076fe2c9f372a3ff40c8ee896005d829c7481b64ca5303",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.reset_label": {
+      "text": "{gesture} auf den Wert unter „Alle Panels“ zurücksetzen",
+      "sourceHash": "33113638c5eba10d7d23d30fb432957adfb7561aaf9b7ed0666f30143e082525",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.set": {
+      "text": "Für dieses Panel festlegen",
+      "sourceHash": "707466cec0c67bc399c0a2aa00b2e1ff6a279dcd84bc7bad9d033929762f32a9",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.set_summary": {
+      "text": "Wähle eine Geste, die hier eine andere Aktion auslösen soll. Alle anderen übernehmen die Einstellung unter „Alle Panels“.",
+      "sourceHash": "62ba5e0ab14f8d150b2d514e3fabddf760e9cfd878892a364528394cc1f606eb",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.choose": {
+      "text": "Auswählen…",
+      "sourceHash": "7ca41615c19be38d63b5defd85e2db57712e18014c8d9e985f449245c0fdabc4",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.show_followed": {
+      "text": "{count} Gesten nach „Alle Panels“ anzeigen",
+      "sourceHash": "1c18c44d31286db230d45ebce831b51515228f76414dd80e3f1f64c9523d8495",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.show_followed_one": {
+      "text": "1 Geste nach „Alle Panels“ anzeigen",
+      "sourceHash": "6bd3ba4311b8eb892c8b8aa2462a9e0f10012c04acb54c32a716770cc1c3a1a8",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.hide_followed": {
+      "text": "Gesten nach „Alle Panels“ ausblenden",
+      "sourceHash": "8df6a3b40a62ec8dbcedabf14170b3bd3aee8f9360ce884a60577cebb063b146",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.help_ha": {
+      "text": "Home Assistant führt Skripte, Automatisierungen und Bereichsaktionen aus und löst Gestenereignisse aus. Das Panel übergibt dabei seinen Namen, seinen Bereich und die Geste. So funktioniert dieselbe Auswahl in jedem Raum.",
+      "sourceHash": "f2d6d67a844ffa63ac96e34dea898a0ee66f5809628839869858d0e36e4f77ef",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.unavailable": {
+      "text": "Die Gesten unter „Alle Panels“ konnten nicht von diesem Panel abgerufen werden.",
+      "sourceHash": "a7b4ecb82dd3e7869e8de78142b2af6382956edcc7622c78e868844752685ddd",
+      "state": "machine-cross-checked"
+    },
+    "settings.gesture_overrides.label": {
+      "text": "Gesten auf diesem Panel",
+      "sourceHash": "c71843d2e0a6b829faf0d83d7597c5a159abba90942204ad8e8f43b8fa90e419",
+      "state": "machine-cross-checked"
+    },
+    "settings.gesture_overrides.summary": {
+      "text": "Gesten, die auf diesem Panel eine andere Aktion auslösen.",
+      "sourceHash": "2e58a818460807a32a58dd9f0b76fc481074b066d559a884a8a1b2fc3bc0f7a3",
+      "state": "machine-cross-checked"
+    },
+    "settings.gesture_overrides.help": {
+      "text": "Eine hier festgelegte Geste löst für dieses Panel eine eigene Aktion aus. Alle anderen Gesten übernehmen die Einstellungen unter „Alle Panels“ in Panel Assistant.",
+      "sourceHash": "f216759543ff9660c81af67c634650627c9eb09dd4904e1c1020a0da127a7d8d",
       "state": "machine-cross-checked"
     },
     "dashboard.support_report.cancel": {
       "text": "Abbrechen",
       "sourceHash": "19766ed6ccb2f4a32778eed80d1928d2c87a18d7c275ccb163ec6709d3eb2e27",
-      "state": "machine-cross-checked"
-    },
-    "dashboard.support_report.explanation": {
-      "text": "Gibt es ein Problem mit diesem Panel? Sende den Diagnosebericht und aktuelle Protokollzeilen an den Entwickler.",
-      "sourceHash": "fa387c61f3768fb4102b5c50c2c994b2cb2d5cda99defe05d459353dbb0385ee",
       "state": "machine-cross-checked"
     },
     "dashboard.support_report.confirm": {
@@ -12853,6 +13008,21 @@
       "sourceHash": "ce970ad6c7dc5ece559234fae1972107f062e3beec436722b379013fcdc386bc",
       "state": "machine-cross-checked"
     },
+    "dashboard.support_report.explanation": {
+      "text": "Gibt es ein Problem mit diesem Panel? Sende den Diagnosebericht und aktuelle Protokollzeilen an den Entwickler.",
+      "sourceHash": "fa387c61f3768fb4102b5c50c2c994b2cb2d5cda99defe05d459353dbb0385ee",
+      "state": "machine-cross-checked"
+    },
+    "dashboard.support_report.failed": {
+      "text": "Der Bericht konnte nicht gesendet werden. Lade stattdessen den Diagnosebericht oben herunter und hänge ihn an ein Issue auf GitHub an.",
+      "sourceHash": "6910cdfb64c55f077093204950ce6801af9a3d7a6e01b9ee40196bf91f8a3277",
+      "state": "machine-cross-checked"
+    },
+    "dashboard.support_report.send": {
+      "text": "An Entwickler senden",
+      "sourceHash": "fe807f247619b6c13c4b9fc4d3db8bf965509e33a49d8c42f91e4ecd3fb4d62d",
+      "state": "machine-cross-checked"
+    },
     "dashboard.support_report.sending": {
       "text": "Wird gesendet …",
       "sourceHash": "b8ed5279e897be5def6b902caa5121b3c1ee6957209f715187878a93ae0ca8be",
@@ -12863,9 +13033,309 @@
       "sourceHash": "0cfc2a147b37f55cf7aa919f5b0bdd6042fa5bde61549f6bd6325c238601ceef",
       "state": "machine-cross-checked"
     },
-    "dashboard.support_report.failed": {
-      "text": "Der Bericht konnte nicht gesendet werden. Lade stattdessen den Diagnosebericht oben herunter und hänge ihn an ein Issue auf GitHub an.",
-      "sourceHash": "6910cdfb64c55f077093204950ce6801af9a3d7a6e01b9ee40196bf91f8a3277",
+    "configure.voice.wake_clips.command": {
+      "text": "es folgte ein Befehl",
+      "sourceHash": "76da9ad6d6e0987998e59f496f1d30154e91e7c40ee75ed7083788c8684d779d",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.count": {
+      "text": "Clips in Home Assistant ({count})",
+      "sourceHash": "b6f1992899f7f7a54fc73b1774c431d7537733fb3f0e0252ca9fa112b0800b00",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.day": {
+      "text": "Für 1 Tag",
+      "sourceHash": "1a0558fa1cfbd64c67900c6ffd5d20b2639931df948c81fcfcd281332ebdd7c2",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.day_from_now": {
+      "text": "Ab jetzt für 1 Tag",
+      "sourceHash": "a4c71e10c0cc6d4120d16fe917f7b9cb1f008ad2e0b485c01da8816ab2b1cf42",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.delete": {
+      "text": "Löschen",
+      "sourceHash": "e2d0a54968ead24efc0dffa6ac78fc606dceec34a0f586177a74a54cc2272cf8",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.delete_all": {
+      "text": "Alle löschen",
+      "sourceHash": "978111835dfadd7a1327db1cd6613b6109d92a0dfe4c627f64eaeae6056bff21",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.delete_all_confirm": {
+      "text": "Alle {count} Aktivierungsclips dieses Panels aus Home Assistant löschen?",
+      "sourceHash": "f4c9d5200c92e032e93989a95e6040d7e1597fcfdce189a917666c1730b21810",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.download": {
+      "text": "Alle herunterladen",
+      "sourceHash": "f7917eced9c2ee6916055f126745292488c68801263a37927ed2739ada50c232",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.download_help": {
+      "text": "Jeder Clip enthält den unverstärkten Ton, den die Aktivierungswort-Erkennung gehört hat. Der Download enthält WAV-Dateien und eine Liste mit Zeitpunkten, Aktivierungswörtern und Erkennungswerten.",
+      "sourceHash": "a3f6a9944eb8fab85216f2ffedd5aae38ea856abf6ab991e67677607b56c4106",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.empty": {
+      "text": "Noch keine Clips. Bei jeder Sprachaktivierung wird ein Clip gespeichert.",
+      "sourceHash": "6347c7dbfbda9a2dc25cb1a291900f8013220b770fb71d868d0a251c022be258",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.hour": {
+      "text": "Für 1 Stunde",
+      "sourceHash": "445a11fd9d5e53b109a52eebe461b3261d1b9b79cb4c2648cbb9d68f433de1e6",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.hour_from_now": {
+      "text": "Ab jetzt für 1 Stunde",
+      "sourceHash": "6730892da755c28bc6031556aa3271e2b516f277ab80b6a0832e90d7a3559ac2",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.in_panel_assistant": {
+      "text": "Unter „Konfiguration“ für dieses Panel in Panel Assistant kannst du Clips abspielen, herunterladen oder löschen.",
+      "sourceHash": "407afc2b8d807a067719544cdd6f6b9a04a04c6eaf8ce1c40c55ae0637c19eb2",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.keeping": {
+      "text": "Bis {time} speichert das Panel bei jeder Sprachaktivierung einen Clip.",
+      "sourceHash": "888d8461b80c266c6ae1d1ea5bf5a2942df05de15d58ae4a50992ec945e40de3",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.last_handover": {
+      "text": "Zuletzt hat Home Assistant einen Clip abgeholt: {time}.",
+      "sourceHash": "12acf66bf89f7bda5b6c691f3abf9288ce29853f22dca670c4c6d157569a903f",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.more": {
+      "text": "{count} ältere Clips anzeigen",
+      "sourceHash": "e7dbe19ac85ed44e3c1fd4fc1cc022186a9ad88848be0ad1b75cf4ef09dffa71",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.no_command": {
+      "text": "danach wurde nichts gesagt",
+      "sourceHash": "e0aac524afa9f981aacd0de3494d4d30b2c8a80ce677ba621a25bbed6890862d",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.off": {
+      "text": "Aus",
+      "sourceHash": "ca7981b46ecf2c1787b6d76d81d9fd7fa0ca95842e2fcc2a452869891a9334d1",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.on": {
+      "text": "Ein",
+      "sourceHash": "130011756125313c72f2cab730db4347e2841526d236a89cb25f38789fa49229",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.on_until": {
+      "text": "Ein bis {time}",
+      "sourceHash": "25d4bed92e57688c44addd3556b2b67092a17a0cb8141e8af625cd3b13762d62",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.paused_full": {
+      "text": "Auf diesem Panel warten {count} Clips. Das ist die Obergrenze. Das Speichern ist pausiert, bis Home Assistant sie abholt.",
+      "sourceHash": "d7bf20bef4900c6dc773d169969b2a57e4967581d257a579b995e986f2838d4f",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.paused_not_granted": {
+      "text": "Das Panel speichert erst wieder Clips, wenn Panel Assistant verbunden ist und Aktivierungsclips annimmt.",
+      "sourceHash": "286a472635f68c0afd6cb61ece1c364acbb3b18abe75a304809b768d88bc96d7",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.paused_storage": {
+      "text": "Das Panel speichert keine Clips, solange ihm Speicherplatz fehlt.",
+      "sourceHash": "f8e6ec839cf0603b9137a6e9dac561d8fe243b17f75aff41ee69bcb4bbcc9ed7",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.play": {
+      "text": "Abspielen",
+      "sourceHash": "436e61016e26fcb773b9725745cbbf0afe7f001ea26041a814a7712c2925c442",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.score": {
+      "text": "Erkennungswert {score}, nötig {cutoff}",
+      "sourceHash": "b3d43f1d2930ec30d85fcc71606dd3b57ca536b768b842b54bbdb000a0385936",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.stop": {
+      "text": "Jetzt stoppen",
+      "sourceHash": "6ebe38635e6234cdfb08342a0d1f55baafcecf8ced7dd38094f9f382994a2040",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.stop_link": {
+      "text": "Stoppen",
+      "sourceHash": "cae7d57bc067a514b8e34c9589631a95c7dc051638ddd2a190773269279a99df",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.title": {
+      "text": "Aktivierungsclips",
+      "sourceHash": "3b93b174fad36fea4f868bc7cd63ef021d9d77980bb6b3b191697fca12410b56",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.waiting": {
+      "text": "{count} Clips warten auf diesem Panel.",
+      "sourceHash": "03583868198be34de821f345280c3ce47f8647e4b6ab36cca8101f1ca088e8e8",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.week": {
+      "text": "Für 7 Tage",
+      "sourceHash": "8098d29ff93012ed3657c20493416ef7391e1646c976dbf5051117f33834b3b2",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.week_from_now": {
+      "text": "Ab jetzt für 7 Tage",
+      "sourceHash": "62c02f19ff17c50730b2cfe512ff3151278f39497ed9d77de316e20632403e93",
+      "state": "machine-cross-checked"
+    },
+    "settings.voice_wake_clips_until.help": {
+      "text": "Speichert die 3 Sekunden Ton vor jeder Sprachaktivierung, die einen Sprachdialog startet. Der Clip wird an Home Assistant gesendet, damit du den Auslöser hören kannst. Home Assistant löscht jeden Clip 30 Tage nach der Aufnahme.\n\nDas Sammeln endet spätestens nach 7 Tagen automatisch. Solange Home Assistant keine Clips entgegennehmen kann, speichert das Panel höchstens 25 Clips und danach keine weiteren, bis sie abgeholt werden.",
+      "sourceHash": "41f54f9c2954db6b07004fd6635fe0756fa2e57bddd1b2030b160458845e5ac1",
+      "state": "machine-cross-checked"
+    },
+    "settings.voice_wake_clips_until.label": {
+      "text": "Aktivierungsclips speichern",
+      "sourceHash": "07a4d96df76be02abebe58d5d5c0de34520f5048517464be43fce27875b54fc8",
+      "state": "machine-cross-checked"
+    },
+    "settings.voice_wake_clips_until.summary": {
+      "text": "Home Assistant speichert 3 s Ton vor jeder Sprachaktivierung. So hörst du den Auslöser.",
+      "sourceHash": "28b8f1170f961ef7550a367f56e2fdad3c55ccb8ac2801e27a8c4a77af24d3b4",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.ignore": {
+      "text": "Nichts",
+      "sourceHash": "67e1bca0889ba21ce995cb2e05f0a0f19aad003a39ddcd8a336eaadb9c8a1b4f",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.add": {
+      "text": "Hinzufügen",
+      "sourceHash": "9fd728c66c9a256b121472dabf32a34317aed01d8427d70ec830289cf23a7cc8",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.ignore_note": {
+      "text": "Abgefangen und ignoriert. Die Geste erreicht das Dashboard nicht.",
+      "sourceHash": "90b55543a38e49bd8a4af4d4b7d6ce5cb5c1c5453c7a7d020e59a551cb3467af",
+      "state": "machine-cross-checked"
+    },
+    "configure.renderer.central.follows": {
+      "text": "Aus „Alle Panels“.",
+      "sourceHash": "b1e05b7f246bd5ea0eb299105fb84142eb335266849f8c5e5908b4abc1eb8008",
+      "state": "machine-cross-checked"
+    },
+    "configure.renderer.central.this_panel": {
+      "text": "Dieses Panel",
+      "sourceHash": "07b0bb2d72884e16eacd20c0500f0118952f2b0c04adfd3827b66e4286178bf4",
+      "state": "machine-cross-checked"
+    },
+    "configure.renderer.central.all_panels_value": {
+      "text": "Alle Panels: {value}.",
+      "sourceHash": "a4b98e0cd6226b1051e1099f23dfc608faf8c5ea1dcd4e2cb9c09958a1228704",
+      "state": "machine-cross-checked"
+    },
+    "configure.renderer.central.reset": {
+      "text": "Zurücksetzen",
+      "sourceHash": "daee7606b339f3c339076fe2c9f372a3ff40c8ee896005d829c7481b64ca5303",
+      "state": "machine-cross-checked"
+    },
+    "configure.renderer.central.reset_label": {
+      "text": "{setting} auf den Wert unter „Alle Panels“ zurücksetzen",
+      "sourceHash": "9f643c92e7cb7313125a807c9f3d464d1fb9985871064850ba28a8c3df53226c",
+      "state": "machine-cross-checked"
+    },
+    "configure.renderer.central.on": {
+      "text": "Ein",
+      "sourceHash": "130011756125313c72f2cab730db4347e2841526d236a89cb25f38789fa49229",
+      "state": "machine-cross-checked"
+    },
+    "configure.renderer.central.off": {
+      "text": "Aus",
+      "sourceHash": "ca7981b46ecf2c1787b6d76d81d9fd7fa0ca95842e2fcc2a452869891a9334d1",
+      "state": "machine-cross-checked"
+    },
+    "settings.adaptive_volume.help": {
+      "text": "Passt die Lautstärke der Antworten und Ansagen des Sprachassistenten über den Raumgeräuschsensor an. In einem ruhigen Raum sind sie leiser, in einem lauten Raum steigt ihre Lautstärke bis zur Panel-Lautstärke. Musik und andere Medien bleiben auf Panel-Lautstärke.\n\nWenn du die Panel-Lautstärke von Hand änderst, bleibt sie auf diesem Wert, bis es im Raum merklich lauter oder leiser wird. Der Raumgeräuschsensor muss eingeschaltet sein.",
+      "sourceHash": "ffb6e8c980c8cb053b49e473bbc8c6bc26c6ce7d8346558d627ee4391c664a7b",
+      "state": "machine-cross-checked"
+    },
+    "settings.adaptive_volume.label": {
+      "text": "Adaptive Sprachlautstärke",
+      "sourceHash": "9c1ddaa306738cfde61a3d40e9b132effbae6070dd8b00bd5adf724344960beb",
+      "state": "machine-cross-checked"
+    },
+    "settings.adaptive_volume.summary": {
+      "text": "Antworten und Ansagen in einem ruhigen Raum leiser ausgeben.",
+      "sourceHash": "16651b9610663fde38ff317f33229dd197272227407a8cef38503353da4f1d30",
+      "state": "machine-cross-checked"
+    },
+    "settings.adaptive_volume_quiet_percent.help": {
+      "text": "Lautstärke der Antworten und Ansagen in einem ruhigen Raum, in Prozent der Panel-Lautstärke. Wird es im Raum lauter, steigt sie bis zur vollen Panel-Lautstärke.",
+      "sourceHash": "91b2ffaf1ba14ff597c81b439032a7fa68ef75b2c1ce84e51fa8e04bad7db648",
+      "state": "machine-cross-checked"
+    },
+    "settings.adaptive_volume_quiet_percent.label": {
+      "text": "Adaptive Lautstärke, ruhiger Raum (%)",
+      "sourceHash": "5b8f89d5b8f90e9de59dcdbac8ef9a786a549f138c028bd9559275be775df9ee",
+      "state": "machine-cross-checked"
+    },
+    "settings.adaptive_volume_quiet_percent.summary": {
+      "text": "Antwortlautstärke im ruhigen Raum als Anteil der Panel-Lautstärke.",
+      "sourceHash": "1717234bce801923ed5a2436fec7f47c832394e10bc6b831e3bf61655e1ecb7d",
+      "state": "machine-cross-checked"
+    },
+    "settings.room_noise_level.help": {
+      "text": "Dezibel über dem eigenen Ruhepegel dieses Panels. Der Wert wird nur gemeldet, wenn der Raumgeräuschsensor eingeschaltet ist.",
+      "sourceHash": "fd9a08a5b7633b7ff658b1fdb36031147cda1d44f9efe336774c79cce0db4666",
+      "state": "machine-cross-checked"
+    },
+    "settings.room_noise_level.label": {
+      "text": "Raumgeräuschpegel",
+      "sourceHash": "f75786f7484899b2c7168d496cf9de951d5a95a187374b3b5f6785483d2873aa",
+      "state": "machine-cross-checked"
+    },
+    "settings.room_noise_level.summary": {
+      "text": "Geräuschpegel im Raum über dem Ruhepegel dieses Panels.",
+      "sourceHash": "a4a64caf719e33b02a107c2712619de86c440021dc70f5ac84e2a80e6584422e",
+      "state": "machine-cross-checked"
+    },
+    "settings.room_noise_sensor.help": {
+      "text": "Misst den Geräuschpegel im Raum in Dezibel über dem eigenen Ruhepegel dieses Panels und meldet den Messwert an Home Assistant.\n\nNur der Messwert verlässt das Panel. Es wird kein Ton aufgezeichnet oder übertragen. Wenn der Sprachassistent ausgeschaltet ist, wird das Mikrofon beim Einschalten des Sensors nur für die Messung aktiviert. Die eigenen Antworten und Ansagen des Panels fließen nicht in die Messung ein.",
+      "sourceHash": "9b0a0430525d3b7ae5e3c222d2eb5b3485f41b0b51e61e78f26c152502067524",
+      "state": "machine-cross-checked"
+    },
+    "settings.room_noise_sensor.label": {
+      "text": "Raumgeräuschsensor",
+      "sourceHash": "4e741024c9b091f60c1358ab12a04bfe36aa2089978cf4ee13badab064eb6a68",
+      "state": "machine-cross-checked"
+    },
+    "settings.room_noise_sensor.summary": {
+      "text": "Meldet den Geräuschpegel im Raum an Home Assistant.",
+      "sourceHash": "9e5c6111ac0af70e23e83f34e8f907a8a138207b67fb3432ee4d6cb878b67cc5",
+      "state": "machine-cross-checked"
+    },
+    "runtime.ha_time.detail": {
+      "text": "Die automatische Korrektur konnte eine Abweichung der Uhrzeit oder Zeitzone nicht beheben. Zeitdifferenz: {minutes} min (Panel minus Home Assistant). Panel-Zeitzone: {zone}; Home Assistant-Zeitzone: {ha_zone}. Prüfe die Android-Einstellungen für Datum und Uhrzeit. Der vorhandene NTP-Server und die Einstellungen zur automatischen Uhrzeit wurden beibehalten.",
+      "sourceHash": "7811ac0ebd59d870d309580a31367e577d9698a8fc7708ed3502299122dd74ee",
+      "state": "machine-cross-checked"
+    },
+    "runtime.ha_time.title": {
+      "text": "Panel-Uhrzeit weicht von Home Assistant ab",
+      "sourceHash": "11c6cfbf5e02e3448acda3613fd95ded3c4450cd6d93139824295531203d28f6",
+      "state": "machine-cross-checked"
+    },
+    "settings.ha_time_sync.help": {
+      "text": "Prüft die Uhrzeit von Home Assistant alle fünf Minuten über die bestehende Verbindung. Passt Uhrzeit und Zeitzone an, soweit Android-Berechtigungen oder vorhandener Root-Zugriff es erlauben. Fehler werden protokolliert; eine große verbleibende Zeitabweichung oder eine abweichende Zeitzone löst eine Warnung aus. Die Einstellungen zur automatischen Uhrzeit von Android und ein konfigurierter NTP-Server bleiben erhalten. Schalte dies aus, um Android die Zeitverwaltung zu überlassen. Verhindert eine falsche Uhrzeit eine sichere Verbindung, kann eine manuelle Korrektur nötig sein.",
+      "sourceHash": "a2b18ee2281ecb2b01ac33f5a5e8303ea3020c3fa0f57c770734b5d870de69d6",
+      "state": "machine-cross-checked"
+    },
+    "settings.ha_time_sync.label": {
+      "text": "Uhrzeit und Zeitzone von Home Assistant verwenden",
+      "sourceHash": "98a39fb530d2019ebb41c310d7111dfc54fbd897b132c534766e90a396d0dbe0",
+      "state": "machine-cross-checked"
+    },
+    "settings.ha_time_sync.summary": {
+      "text": "Uhrzeit und Zeitzone dieses Panels mit Home Assistant abgleichen.",
+      "sourceHash": "b48c666d4078891283887e70ce96dc1cf1440968a555977e2bfcaa31422b905d",
       "state": "machine-cross-checked"
     }
   }

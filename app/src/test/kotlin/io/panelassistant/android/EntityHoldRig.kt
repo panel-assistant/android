@@ -44,6 +44,7 @@ internal class EntityHoldRig(
     val shown = mutableListOf<EntityHoldKind>()
     val admitted = mutableListOf<String>()
     var reconciles = 0
+    var beforeConfigRead: () -> Unit = {}
 
     /** The setup-question screen's actions as last painted, by label; and every settings path opened. */
     var question: List<Pair<Int, () -> Unit>>? = null
@@ -72,7 +73,7 @@ internal class EntityHoldRig(
             override fun teardownWeb() = Unit
             override fun reconcile() { reconciles++ }
         },
-        readConfig = { config },
+        readConfig = { beforeConfigRead(); config },
         timers = timers,
         learner = object : EntityHoldLearner {
             override fun blockingIssueCount() = blockingIssues
@@ -114,7 +115,7 @@ internal class EntityHoldRig(
         }
         gate.onRendererAdmitted()
         try {
-            gate.installDocumentStartFilter(allocate(WebView::class.java), config, setOf("http://ha.local:8123"))
+            gate.installDocumentStartFilter(allocate(SystemDashboardSurface::class.java), config, setOf("http://ha.local:8123"))
         } catch (_: EntityFilterInterceptorUnavailable) {
             gate.showWaitingForEntityBootstrap()
             return

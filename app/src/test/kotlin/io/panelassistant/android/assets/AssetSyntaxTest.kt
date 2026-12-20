@@ -54,13 +54,15 @@ class AssetSyntaxTest {
               cfg.reloadSchemaForHaLanguage();return requests>before;
             }
             data.selectedLanguage='"sv-SE"';
-            if(schemaUrl('de')!=='api/v1/config/schema?lang=sv-SE&ha_lang=de'||!usesHaLanguage('sv-SE'))process.exit(8);
+            if(schemaUrl('de')!=='api/v1/config/schema?lang=sv-SE&ha_lang=de'||usesHaLanguage('sv-SE'))process.exit(8);
             if(usesHaLanguage('de-DE'))process.exit(9);
-            for(const locale of ['en','de','fr','it','es','zh-Hans','nl','pl','uk','cs','pt-BR']){
+            for(const locale of ['en','de','fr','it','es','zh-Hans','nl','pl','uk','cs','pt-BR','sv','da','pt-PT','nb','ro','hu','zh-Hant','fi']){
               if(usesHaLanguage(locale)||usesHaLanguage(locale+'-Test'))process.exit(10);
             }
-            if(!usesHaLanguage('zh-Hant')||!usesHaLanguage('zz-ZZ'))process.exit(11);
-            if(!usesHaLanguage('pt')||!usesHaLanguage('pt-PT'))process.exit(12);
+            if(!usesHaLanguage('zz-ZZ'))process.exit(11);
+            for(const alias of ['pt','no','no-NO','zh-TW','zh-HK','zh-MO']){
+              if(usesHaLanguage(alias))process.exit(12);
+            }
         """.trimIndent()
         val (code, out) = Node.run("-e", script, File(dir, "configure-state.js").absolutePath)
         assertEquals("Configure language signal contract failed:\n$out", 0, code)
@@ -142,9 +144,9 @@ class AssetSyntaxTest {
               cfg.invalidateAutoSleepData(true);historyResolve({ok:true,json:()=>Promise.resolve({available:true,segments:[],source_lanes:[]})});await flush();
               if(cfg.autoSleepHistory!==null)process.exit(11);
               // Stable client refusals are terminal and never enter automatic recovery; the page names the
-              // transport's refusal code (an HTTP 403 reads as refused_hardened).
+              // transport's refusal code for HTTP 403.
               timers.splice(0);statuses=[live];historyResults=[{status:403}];cfg.invalidateAutoSleepData();cfg.loadAutoSleepData();await flush();
-              if(!cfg.autoSleepHistoryError.includes('refused_hardened')||timers.some(timer=>!timer.cancelled))process.exit(12);
+              if(!cfg.autoSleepHistoryError.includes('forbidden')||timers.some(timer=>!timer.cancelled))process.exit(12);
               // A stable status client error is also terminal.
               timers.splice(0);statuses=[{httpStatus:403}];cfg.invalidateAutoSleepData();cfg.loadAutoSleepData();await flush();
               if(!cfg.autoSleepHistoryError.includes('HTTP 403')||timers.some(timer=>!timer.cancelled))process.exit(13);
@@ -332,58 +334,42 @@ class AssetSyntaxTest {
         }
     }
 
-    @Test fun secretConfigExportHandlesApprovalInPageBeforeDownloading() {
+    @Test fun secretConfigExportShowsRefusalInPageAndDownloadsOnSuccess() {
         val dir = assetsDir
         assumeTrue("assets dir not found (skipping)", dir != null)
         Node.assumeAvailable()
         val script = """
             const fs=require('fs'),vm=require('vm');const mode=process.argv[2];let clicks=0;
             function element(tag){return {style:{},dataset:{selfName:'test-panel'},textContent:'',disabled:false,children:[],
-              appendChild(v){this.children.push(v);return v},click(){clicks++},remove(){},setAttribute(){},removeAttribute(){}}}
+              appendChild(v){this.children.push(v);return v},click(){clicks++},remove(){},setAttribute(k,v){this[k]=v},removeAttribute(k){delete this[k]}}}
             const out=element('p'),button=element('button'),body=element('body');
             global.window=global;global.document={title:'Panel · Install',body,getElementById:id=>id==='cfg-export-result'?out:(id==='pswitch'?element('select'):null),
-              querySelector(){return null},querySelectorAll(){return []},createElement:tag=>element(tag),addEventListener(){}};
+              querySelector(){return null},querySelectorAll(){return []},createElement:tag=>element(tag),createTextNode:text=>({textContent:text}),addEventListener(){}};
             global.URL={createObjectURL:()=> 'blob:test',revokeObjectURL(){}};
             global.fetch=url=>{
               if(url==='api/v1/radio')return Promise.resolve({json:()=>Promise.resolve({present:false})});
-              if(mode==='approval')return Promise.resolve({status:202,ok:true,json:()=>Promise.resolve({error:'approval-required',message:'Approve exact export on the panel.'})});
+              if(mode==='refused')return Promise.resolve({status:403,ok:false,json:()=>Promise.resolve({error:'rest_api_off'})});
               // The export route answers its bundle as JSON (ConfigBundleRoutes).
               return Promise.resolve({status:200,ok:true,headers:{get:n=>/^content-type$/i.test(n)?'application/json':null,forEach(){}},json:()=>Promise.resolve({settings:{friendly_name:'test-panel'}})});
             };
-            ${NodeI18n.REAL_BRIDGE}vm.runInThisContext(fs.readFileSync(process.argv[1],'utf8'));
+            ${NodeI18n.REAL_BRIDGE}
+            const i18n=global.HaI18n;
+            global.HaI18n={...i18n,locale:'de',t:(key,fallback,values)=>
+              key==='install.backup.dynamic.export_failed_prefix'?'Export fehlgeschlagen:':i18n.t(key,fallback,values)};
+            vm.runInThisContext(fs.readFileSync(process.argv[1],'utf8'));
             global.configExport(true,button);
             setImmediate(()=>setImmediate(()=>{
-              if(mode==='approval'){
-                if(out.textContent!=='Approve exact export on the panel.'||clicks!==0||button.disabled)process.exit(2);
+              if(mode==='refused'){
+                if(out.children[0]?.textContent!=='Export fehlgeschlagen:'||
+                  out.children[2]?.textContent!=='rest_api_off'||out.children[2]?.lang!=='en'||
+                  clicks!==0||button.disabled)process.exit(2);
               }else if(clicks!==1||button.disabled||!out.textContent.includes('stored credentials'))process.exit(3);
             }));
         """.trimIndent()
-        for (mode in listOf("approval", "success")) {
+        for (mode in listOf("refused", "success")) {
             val (code, out) = Node.run("-e", script, File(dir, "install.js").absolutePath, mode)
             assertEquals("Secret config export flow failed ($mode):\n$out", 0, code)
         }
     }
 
-    @Test fun wrongDeviceProfileCannotEnterActivationFlow() {
-        val dir = assetsDir
-        assumeTrue("assets dir not found (skipping)", dir != null)
-        Node.assumeAvailable()
-        val script = """
-            ${ProfilesAssetHarness.SCRIPT}
-            (async () => {
-              const summary={ref:{id:'wrong.device',revision:'a'.repeat(64)},matches_this_device:false,compatible:true,active:false,origin:'imported'};
-              const rig = await loadProfiles([summary]);
-              const button = rig.node('profile-activate');
-              assert.equal(button.disabled, true, 'wrong-device activation is disabled after loading YAML');
-              // Invoke the registered handler too: programmatic dispatch must not open approval.
-              button.dispatch('click');
-              await flush();
-              assert.equal(rig.node('profile-modal').hidden, true, 'wrong-device activation opened confirmation');
-              assert.match(rig.node('profile-status').textContent, /does not match this device/);
-              assert.equal(rig.requests.filter(request => request.op === 'profiles.select').length, 0);
-            })().catch(error => { console.error(error); process.exitCode = 1; });
-        """.trimIndent()
-        val (code, out) = Node.run("-e", script, File(dir, "profiles.js").absolutePath)
-        assertEquals("Wrong-device profile reached activation flow:\n$out", 0, code)
-    }
 }

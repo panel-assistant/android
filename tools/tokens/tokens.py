@@ -9,7 +9,10 @@ Outputs:
     and dp();
   * tools/tokens/tokens.css — the web custom properties, the copy Panel Assistant takes;
   * the same CSS between the `tokens:begin` and `tokens:end` markers in app/src/main/assets/info.css,
-    the one stylesheet every `:8888` page loads, so it gets its tokens without a second request.
+    the one stylesheet every `:8888` page loads, so it gets its tokens without a second request;
+  * the native Notice palette, the warning dot and the critical edge as script constants between the
+    same markers in app/src/main/assets/notifications.js, so the dashboard's notification card is drawn
+    in the Notice's colours rather than a copy of them.
 
 tokens.json is the only place a value is written. Its sections:
   * `scale.baselineEdgePx` — the shortest edge, in pixels at density 1, that native baseline sizes
@@ -34,6 +37,7 @@ SOURCE = ROOT / "tools/tokens/tokens.json"
 KOTLIN = ROOT / "app/src/main/kotlin/io/panelassistant/android/PanelTokens.kt"
 CSS = ROOT / "tools/tokens/tokens.css"
 INFO_CSS = ROOT / "app/src/main/assets/info.css"
+NOTIFICATIONS_JS = ROOT / "app/src/main/assets/notifications.js"
 BEGIN = "/* tokens:begin"
 END = "/* tokens:end */"
 NOTICE = "Generated from tools/tokens/tokens.json by tools/tokens/tokens.py; do not edit."
@@ -65,6 +69,31 @@ def css(tokens: dict) -> str:
         + block(":root:not([data-theme=dark]),:host(:not([theme=dark]))", "light", light) + "}",
         block(":root[data-theme=light],:host([theme=light])", "light", light),
         "",
+    ])
+
+
+def script(tokens: dict) -> str:
+    """The Notice colours for the notification renderer: DARK is the dark card, LIGHT the light one."""
+    def pair(field: object) -> tuple[str, str]:
+        if isinstance(field, dict) and "dark" in field:
+            return field["dark"], field["light"]
+        raise SystemExit(f"tokens: expected a themed field, got {field!r}")
+
+    notice = tokens["native"]["notice"]["fields"]
+    themes = {theme: {name: pair(value)[index] for name, value in notice.items()}
+              for index, theme in enumerate(("dark", "light"))}
+    warn = pair(tokens["native"]["chip"]["fields"]["warningBorder"])
+    critical = tokens["web"]["fixed"].get("edge-crit") or tokens["web"]["themed"]["edge-crit"]
+    critical = critical if isinstance(critical, str) else critical["dark"]
+
+    def obj(values: dict) -> str:
+        return "{" + ", ".join(f"{name}: '{value}'" for name, value in values.items()) + "}"
+
+    return "".join([
+        f"  // {NOTICE}\n",
+        f"  var NOTICE = {{dark: {obj(themes['dark'])},\n    light: {obj(themes['light'])}}};\n",
+        f"  var NOTICE_WARN = {{dark: '{warn[0]}', light: '{warn[1]}'}}, NOTICE_CRITICAL = '{critical}';\n",
+        "  ",
     ])
 
 
@@ -177,6 +206,7 @@ def main(argv: list[str]) -> int:
         KOTLIN: kotlin(tokens),
         CSS: sheet,
         INFO_CSS: with_region(INFO_CSS, sheet),
+        NOTIFICATIONS_JS: with_region(NOTIFICATIONS_JS, script(tokens)),
     }
     stale = [path for path, text in wanted.items()
              if not path.exists() or path.read_text(encoding="utf-8") != text]

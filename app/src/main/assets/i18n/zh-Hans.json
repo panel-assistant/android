@@ -8,11 +8,6 @@
       "state": "machine-cross-checked",
       "text": "发送 {method} 请求"
     },
-    "api.approval.conditional": {
-      "sourceHash": "2916fbdbb0372eb477cc499739145c72bd292b53044ea30adc345777c4be1bf9",
-      "state": "machine-cross-checked",
-      "text": "启用强化模式时，某些请求值需在面板上亲自批准；其他值可能无需批准，也可能不可用。"
-    },
     "api.error.load_spec": {
       "sourceHash": "a1a41d5d73294149e5c159405074dafa40e17ff4a15a341e44f36671c0a84c65",
       "state": "machine-cross-checked",
@@ -39,9 +34,9 @@
       "text": "面板上的实时 API 浏览器。"
     },
     "api.intro.network": {
-      "sourceHash": "e7668612168c85895e82396278494d86417ce8ea9a061693d39cdc18638abff6",
+      "sourceHash": "c24f7fdf36f9ae54f042d7711c4e940df91f349442aa06c27f38ed4ecfd3ddbf",
       "state": "machine-cross-checked",
-      "text": "无需身份验证；仅限 LAN。"
+      "text": "仅限 LAN 访问，且须开启 REST API。"
     },
     "api.request.body": {
       "sourceHash": "7fee98b74029a31776212fad2d26b6e5dde5accfa5a1096746c6ac5bcbcbdf39",
@@ -333,6 +328,101 @@
       "state": "machine-cross-checked",
       "text": "{label}{kind}{state}，过去 {hours} 小时：{detail}"
     },
+    "configure.auto_sleep.lights_add": {
+      "text": "选择灯具",
+      "sourceHash": "f0d3c61974a16865c0764bf6602ce3474fd20d9b915aea87748a536ad4e6f35f",
+      "state": "machine-cross-checked"
+    },
+    "configure.auto_sleep.lights_add_placeholder": {
+      "text": "选择灯具…",
+      "sourceHash": "f0e8d28f64d3b76b6ceb2a2850b1e584d6c92652974ee9f2602cc8ce78b742ae",
+      "state": "machine-cross-checked"
+    },
+    "configure.auto_sleep.lights_all_unavailable": {
+      "text": "所有纳入判断的灯具都不可用，因此目前灯具不影响在场判断。",
+      "sourceHash": "142c20ea0a559fae5ba0f111ec2596fcb282cac756d54285c1aebdf272ee46b5",
+      "state": "machine-cross-checked"
+    },
+    "configure.auto_sleep.lights_area": {
+      "text": "此面板所在区域的灯具会纳入在场判断。",
+      "sourceHash": "0e866b306fdf02dd6b30da089d852585cf554f0766361f0badb3fd4cf2809871",
+      "state": "machine-cross-checked"
+    },
+    "configure.auto_sleep.lights_area_button": {
+      "text": "恢复使用区域内的灯具",
+      "sourceHash": "3df419ba6141feffc1eb6fd6cdc0bfabf69058bf685a79e2888b9a65939cf127",
+      "state": "machine-cross-checked"
+    },
+    "configure.auto_sleep.lights_chosen": {
+      "text": "只有你选择的灯具才会纳入在场判断。",
+      "sourceHash": "76a589d440c5a7456ea9960d1e816753bad81cd6b8e3d57752c6e88c3c040a3d",
+      "state": "machine-cross-checked"
+    },
+    "configure.auto_sleep.lights_count": {
+      "text": "纳入",
+      "sourceHash": "37bac4952becf21ac5838d3c9ba82811bc421c857571e89634dcbe346681d54c",
+      "state": "machine-cross-checked"
+    },
+    "configure.auto_sleep.lights_count_label": {
+      "text": "纳入 {name}",
+      "sourceHash": "adeb753d407d087babbc3e4727e68e9d2ebe53e8929da48049922b2bf8a180bd",
+      "state": "machine-cross-checked"
+    },
+    "configure.auto_sleep.lights_heading": {
+      "text": "纳入判断的灯具",
+      "sourceHash": "f689c6d61c4e558c2e5f529a916b28ade934b719bcf719b258f667f6792fa7d1",
+      "state": "machine-cross-checked"
+    },
+    "configure.auto_sleep.lights_loading": {
+      "text": "正在加载灯具…",
+      "sourceHash": "bf9f1e653b3cff132cf64c9a280a4d30630fd64eabdfefee4a40d57b79ea48a5",
+      "state": "machine-cross-checked"
+    },
+    "configure.auto_sleep.lights_no_area": {
+      "text": "此面板未分配区域，因此没有灯具纳入判断。请分配区域或选择灯具。",
+      "sourceHash": "8c31b149c0cd158a4ededfb477f0d77e62c89ebf93c26c9114d0f8eecdd74393",
+      "state": "machine-cross-checked"
+    },
+    "configure.auto_sleep.lights_none_in_area": {
+      "text": "此面板所在区域没有找到灯具，请手动选择灯具。",
+      "sourceHash": "7163877124482df56540b6e9754c7c4aa873b56ebe73cad039bda1fb789115a0",
+      "state": "machine-cross-checked"
+    },
+    "configure.auto_sleep.lights_not_counted": {
+      "text": "未纳入",
+      "sourceHash": "31110ef91ad7af6525ba28d272dc5788bdddd86a33564691d0011b35d142313e",
+      "state": "machine-cross-checked"
+    },
+    "configure.auto_sleep.lights_pending": {
+      "text": "正在等待 Panel Assistant 列出此面板的灯具…",
+      "sourceHash": "c0f7fb001bcce83e986132a9ef8163e5dde4dc5c4f0674362764fc3e69cbe114",
+      "state": "machine-cross-checked"
+    },
+    "configure.auto_sleep.lights_save_failed": {
+      "text": "无法保存灯具选择。",
+      "sourceHash": "600acc2fdf74ee096a49df2d22e52b39327827d6a4fbb6807d292c2049cefd59",
+      "state": "machine-cross-checked"
+    },
+    "configure.auto_sleep.lights_state_off": {
+      "text": "熄灭",
+      "sourceHash": "ca7981b46ecf2c1787b6d76d81d9fd7fa0ca95842e2fcc2a452869891a9334d1",
+      "state": "machine-cross-checked"
+    },
+    "configure.auto_sleep.lights_state_on": {
+      "text": "亮起",
+      "sourceHash": "130011756125313c72f2cab730db4347e2841526d236a89cb25f38789fa49229",
+      "state": "machine-cross-checked"
+    },
+    "configure.auto_sleep.lights_too_old": {
+      "text": "请更新 Panel Assistant，以便将房间灯具纳入在场判断。",
+      "sourceHash": "e9ed4751d90c286537e7649f39d00616d4eb3ca745ce610f7f822a8cbb10be94",
+      "state": "machine-cross-checked"
+    },
+    "configure.auto_sleep.lights_unavailable": {
+      "text": "灯具列表不可用。",
+      "sourceHash": "2448e57ae17def04f264299853b5f2550b51a5aca1507e4b82e44535145511aa",
+      "state": "machine-cross-checked"
+    },
     "configure.auto_sleep.manual_override": {
       "sourceHash": "4bc8faafa960b63173114d6ddc443e477303a41f4e648438e74c819aec55edb1",
       "state": "machine-cross-checked",
@@ -617,6 +707,11 @@
       "sourceHash": "afb118fcb16c3727d83bb343ea009c7367ed3c0e6de14a5dcdb3fff5bab6edf5",
       "state": "machine-cross-checked",
       "text": "正在重新连接"
+    },
+    "configure.auto_sleep.value.room_light_on": {
+      "text": "房间灯亮着",
+      "sourceHash": "83f67bebf559c038f491a3e0b5be97d4c2cab7813351dd10408c8d2ae0a7fce7",
+      "state": "machine-cross-checked"
     },
     "configure.auto_sleep.value.source_active": {
       "sourceHash": "3cf692cffb7214057f5c017549507d3e467026f6860f1a03925d962290fcb899",
@@ -1048,21 +1143,6 @@
       "sourceHash": "dbcd5e7bb7a0f538810de44c3efbd813037ee3fa358747bb71fa58e157af45f7",
       "state": "machine-cross-checked"
     },
-    "configure.enum.log_ship_protocol.http": {
-      "text": "HTTP 协议",
-      "sourceHash": "cfaf50c20af6e519ca09653e2cb00d5453a3068c4d973d456b959a53b72e7718",
-      "state": "machine-cross-checked"
-    },
-    "configure.enum.log_ship_protocol.syslog_tcp": {
-      "text": "基于 TCP 的 Syslog",
-      "sourceHash": "91de40e260ce02c13911216393666f52c0a32e6d3b3dd7cfc5dd02711f58f2b5",
-      "state": "machine-cross-checked"
-    },
-    "configure.enum.log_ship_protocol.syslog_udp": {
-      "text": "基于 UDP 的 Syslog",
-      "sourceHash": "cdd9bce57411aec9a0af3472b278942d976f8f616cb462feebc82082714b7df7",
-      "state": "machine-cross-checked"
-    },
     "configure.enum.network_address_family.automatic": {
       "text": "自动",
       "sourceHash": "d461a493a3753877c9486cffa3444265a33370af8a7fff242fb119b71750839c",
@@ -1218,11 +1298,6 @@
       "state": "machine-cross-checked",
       "text": "身份"
     },
-    "configure.group.logging": {
-      "sourceHash": "d3ef01b4a9c9910364c9b26b2499c8787a0461d2d24ab80376fff736a288b34c",
-      "state": "machine-cross-checked",
-      "text": "日志"
-    },
     "configure.group.sensors": {
       "sourceHash": "76140e34f635bb941ff5b06eb58aa6c34d688acd2c6c72d4ded71b0d7410b287",
       "state": "machine-cross-checked",
@@ -1237,16 +1312,6 @@
       "sourceHash": "87bf2bc08589f0bd4a078db145c34ad5e14b8fda53c3ae65b78601294913df95",
       "state": "machine-cross-checked",
       "text": "语音"
-    },
-    "configure.hardened.action_approval": {
-      "sourceHash": "767aa74fd80b54cf8f98cff7e097ab3c8344984f69e496be02fefc7fe4cb51aa",
-      "state": "machine-cross-checked",
-      "text": "启用强化模式时，此操作需在面板上亲自批准。"
-    },
-    "configure.hardened.setting_approval": {
-      "sourceHash": "945c00063ff9caeec6ab547988a7285b401de138fdd0090be0531f103d74f5f9",
-      "state": "machine-cross-checked",
-      "text": "启用强化模式时，更改此设置可能需在面板上亲自批准。"
     },
     "configure.help.about": {
       "text": "关于{label}",
@@ -1407,6 +1472,11 @@
       "sourceHash": "e2b9e9791e874c4492bfb91dd1846a5fdcae2b1cf5055b427a39fd201e2f670e",
       "state": "machine-cross-checked",
       "text": "自动（{value}）"
+    },
+    "configure.owner_only.change_elsewhere": {
+      "text": "请直接在面板上更改此选项，或前往 Panel Assistant 中此面板的“设置”页面更改。",
+      "sourceHash": "10475b5b95f86995f9ad96b41a6fc2c50f68b09a5a97ee4bfb764b3c9da24c11",
+      "state": "machine-cross-checked"
     },
     "configure.package.auto_detect": {
       "sourceHash": "89ebfb7a88ca8e6cafba752d40719e9ebdbf1d4250b0b3a275566a9b7c00b5c4",
@@ -1893,6 +1963,16 @@
       "state": "machine-cross-checked",
       "text": "留空则保持当前值"
     },
+    "configure.panel_assistant_update.body": {
+      "text": "请将集成更新到 1.1 或更高版本，以使用语音播报、面板所在区域、基于人员在场的自动休眠和光照传感器历史记录。",
+      "sourceHash": "3b6ef8245ec49833a76d910240a4995751c62ab3079dc543d8d0eff1fcbe7b75",
+      "state": "machine-cross-checked"
+    },
+    "configure.panel_assistant_update.title": {
+      "text": "在 Home Assistant 中更新 Panel Assistant",
+      "sourceHash": "9e5baf25006cbe9202151128c4fd93615a382223e4cf5bcecc5f235dac5e6f15",
+      "state": "machine-cross-checked"
+    },
     "configure.setup.explanation": {
       "sourceHash": "06f97d616bdc1eb895f8ae22cd297c486eda4a15e5915f73eb92c9d73a71187b",
       "state": "machine-cross-checked",
@@ -1948,6 +2028,11 @@
       "state": "machine-cross-checked",
       "text": "正在加载设置…"
     },
+    "configure.system.central.adb_keep_off_network_adb": {
+      "text": "在开启网络调试时设定。",
+      "sourceHash": "b6f031194f9d2c73b5758693b57c566772a5576cca4ea5963138332e569f7857",
+      "state": "machine-cross-checked"
+    },
     "configure.tab.advanced": {
       "sourceHash": "9f088dbebd6c3c70a5ddbc2c943b11e4ca9acea5757b0b4f2b32479f0dbb747e",
       "state": "machine-cross-checked",
@@ -2001,6 +2086,36 @@
     "configure.validation.whole_range": {
       "text": "{label} 必须是 {min} 到 {max} 之间的整数。",
       "sourceHash": "f50400f2dd16ee35194f64bbdd54ea514a8d29ac8ff70edfa9af83e7df2b8ec3",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.central.change": {
+      "text": "在 All panels 中更改",
+      "sourceHash": "e5ff31f994a1ccd1d116b4f8dee2374e0057ed27d1dc08591d5d30d4c24e0dbf",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.central.chosen": {
+      "text": "所选唤醒词适用于所有面板。",
+      "sourceHash": "f8ddbf6c0cc20b83948b891d7b023703a8dd6979155a87802c6e7374e8afa4d8",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.central.off": {
+      "text": "关闭",
+      "sourceHash": "ca7981b46ecf2c1787b6d76d81d9fd7fa0ca95842e2fcc2a452869891a9334d1",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.central.on": {
+      "text": "开启",
+      "sourceHash": "130011756125313c72f2cab730db4347e2841526d236a89cb25f38789fa49229",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.central.stop_word": {
+      "text": "停止词",
+      "sourceHash": "bb8f307d8c38b68b8aa9279862f49272db3c3033bab7a5ab9aa8ce310c8dffcd",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.central.wake_words": {
+      "text": "唤醒词",
+      "sourceHash": "f5f0563199a5b4036385d27a248bbd762d55e3ce50e2ece6c2f15d903d1f9b31",
       "state": "machine-cross-checked"
     },
     "configure.voice.configure_wake_word_first": {
@@ -2131,6 +2246,11 @@
     "configure.voice.tuning.cancelled": {
       "text": "已取消。设置已恢复原样。",
       "sourceHash": "a9d6b965359b47a782f9cbbfdc34fb1f3e47b8d5a42963250b12a6463c1d6bc8",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.tuning.intro": {
+      "text": "只需四个简短步骤，即可为此房间设置增益和唤醒词灵敏度。",
+      "sourceHash": "1df7f963b24f71d9f6347a911d242630e7fd46f613552bdd4c99257d8c7f034d",
       "state": "machine-cross-checked"
     },
     "configure.voice.tuning.last_heard": {
@@ -2369,8 +2489,8 @@
       "state": "machine-cross-checked"
     },
     "configure.voice.tuning.title": {
-      "text": "麦克风调校",
-      "sourceHash": "638873145d7801932a520590c4fbb735bb9c1c46d330fa43ca8e960aa90522b4",
+      "text": "麦克风",
+      "sourceHash": "186352a881d0550e2da1f74e5c317770702bc2a0f9c3da69a10e27c14a217bac",
       "state": "machine-cross-checked"
     },
     "configure.voice.tuning.wake_done": {
@@ -2468,11 +2588,6 @@
       "state": "machine-cross-checked",
       "text": "停止"
     },
-    "dashboard.actions.approve_on_panel": {
-      "sourceHash": "be7545a353d7b786a59ce8893679e105d9fe23794cee284b5127c4037408f353",
-      "state": "machine-cross-checked",
-      "text": "请在面板上批准此请求，然后重试。"
-    },
     "dashboard.actions.confirm_reboot": {
       "sourceHash": "1005666f1c1eb74e930eede648c7fbab791726a9211b7a9aee33d912b79a31a3",
       "state": "machine-cross-checked",
@@ -2487,16 +2602,6 @@
       "sourceHash": "2b0dade9b2c0baf781c16069035169f50760e7c1fc1dd275c5b3b034a6e00cd0",
       "state": "machine-cross-checked",
       "text": "操作失败（网络错误）。"
-    },
-    "dashboard.actions.hardened_approval": {
-      "sourceHash": "7cebbbb063c4ee4afd81e5f244967f8c1c8d281e01b51785e00b8e97f7618d4e",
-      "state": "machine-cross-checked",
-      "text": "强化模式要求直接在此面板上批准，无法远程批准。"
-    },
-    "dashboard.actions.remote_input_disabled": {
-      "sourceHash": "3aaa115bb156e96c5f3b2f9a1daa5d19806a92e5f1a47f6cd80066b36cc9e209",
-      "state": "machine-cross-checked",
-      "text": "强化模式下，网络客户端无法进行远程点击操作。"
     },
     "dashboard.banner.auth_rejected.action": {
       "sourceHash": "521df20fbc23f0d26403dd8d82708d66019af14cc2081330ea88e5f3854d719a",
@@ -3063,11 +3168,6 @@
       "state": "machine-cross-checked",
       "text": "摄像头视频流"
     },
-    "dashboard.camera.watchers.many": {
-      "sourceHash": "e24f8a5e7a214a3d03428892622c755fed0bf51840c925fa0bc5c244ba147a25",
-      "state": "machine-cross-checked",
-      "text": "{count} 个客户端"
-    },
     "dashboard.camera.watchers.none": {
       "sourceHash": "0423798ddfc186bd693d4beac49de719162a89bb78b51ce9abfd776da79944b6",
       "state": "machine-cross-checked",
@@ -3075,6 +3175,11 @@
     },
     "dashboard.camera.watchers.one": {
       "sourceHash": "f6ae85d9ce781a95153ffe8cbfbbfcc4c3bd347e96729f4a7eb1ac0b05c92c38",
+      "state": "machine-cross-checked",
+      "text": "{count} 个客户端"
+    },
+    "dashboard.camera.watchers.other": {
+      "sourceHash": "e24f8a5e7a214a3d03428892622c755fed0bf51840c925fa0bc5c244ba147a25",
       "state": "machine-cross-checked",
       "text": "{count} 个客户端"
     },
@@ -3101,6 +3206,11 @@
     "dashboard.capability.note.accessibility_lock_wake": {
       "text": "通过无障碍屏幕锁定使 Android 休眠；{wake}",
       "sourceHash": "827a7c3a80bb01ca5316d101d9fffaceb9ff4a90e2b39048c21bba1c9c812b39",
+      "state": "machine-cross-checked"
+    },
+    "dashboard.capability.note.dim_accessibility_lock_grant": {
+      "text": "需要 Panel Assistant 无障碍服务（Android 9+）或已启用的设备管理员才能让 Android 休眠",
+      "sourceHash": "afc4bbb05f7df0f77d08a982da617ebbb7579d21451ce41f6b1723c5aae4b685",
       "state": "machine-cross-checked"
     },
     "dashboard.capability.note.android_sleep": {
@@ -3758,11 +3868,6 @@
       "state": "machine-cross-checked",
       "text": "本地状态同步"
     },
-    "dashboard.fact.log_shipping": {
-      "sourceHash": "5920a9f0c9fb9680781176adb10176b3eb5a2c7f2bfcf39e3f720fcdc7d37e97",
-      "state": "machine-cross-checked",
-      "text": "日志转发"
-    },
     "dashboard.fact.mdns": {
       "sourceHash": "738a8d7c6853a421b73d91990afba3d73f37ed9ec7305ecfd3284408e3315992",
       "state": "machine-cross-checked",
@@ -3812,11 +3917,6 @@
       "sourceHash": "ff84d5159927d35667e17745a56a937ad177ed6cac7decd6706a7ba2a8761954",
       "state": "machine-cross-checked",
       "text": "GitHub 上的发布版本"
-    },
-    "dashboard.fact.security_mode": {
-      "sourceHash": "8612eb7c794913308500198a622fb2dfe8be0515a9a944ae23e715c1ddc03b88",
-      "state": "machine-cross-checked",
-      "text": "安全模式"
     },
     "dashboard.fact.soc": {
       "sourceHash": "2600f7e4db554c9760c141813188c03fb71f9694f085ca541eba178333899c5c",
@@ -3882,11 +3982,6 @@
       "text": "请先在仪表盘中启用：配套应用 → 设置 → 故障排除 →“WebView 远程调试”，然后重新启动仪表盘并再次按“启用”。",
       "sourceHash": "760752b57777587b23fb91a39c73f1865016cc24324d3bf3e64d4d55fb5fcc74",
       "state": "machine-cross-checked"
-    },
-    "dashboard.inspect.hardened_disabled": {
-      "sourceHash": "ee70f4d65d45904d8878a2146235add5ac0fc61183d50fc2d7c7369eb52b0970",
-      "state": "machine-cross-checked",
-      "text": "强化模式启用时不可用。请先切换到宽松模式，再向 LAN 开放 WebView 开发者工具。"
     },
     "dashboard.inspect.instructions": {
       "text": "如需深入检查，请打开 chrome://inspect → Configure…，添加 {host}，然后按“启用”。配套应用还需启用“设置 → 故障排除 → WebView 远程调试”，并重新启动仪表盘。中继需要 root 权限。",
@@ -3993,6 +4088,46 @@
       "state": "machine-cross-checked",
       "text": "排名靠前的实体"
     },
+    "dashboard.notification.close": {
+      "text": "关闭",
+      "sourceHash": "7d9eb7acb13e24625c404401d8e88b2350e32162455885f18276cf802f7701ed",
+      "state": "machine-cross-checked"
+    },
+    "dashboard.notification.critical": {
+      "text": "严重",
+      "sourceHash": "427dd2969bd140bec3c1bcc7983da982f4815938cd4510ad0b2bad48ac5b55f9",
+      "state": "machine-cross-checked"
+    },
+    "dashboard.notification.dismiss": {
+      "text": "清除",
+      "sourceHash": "48845bff334a50a59aaecf499f28a7a24c3b4b891b8b18a9f1169ad8e8a6b261",
+      "state": "machine-cross-checked"
+    },
+    "dashboard.notification.empty": {
+      "text": "没有通知",
+      "sourceHash": "cbce2040cca5abeaaebd74253d23b90e1c8bab6f304468d9e6bc6fbde3764c79",
+      "state": "machine-cross-checked"
+    },
+    "dashboard.notification.expired": {
+      "text": "通知已过期或已被清除。",
+      "sourceHash": "6fe6f709847c9635edbb344ef5307dbe7dbed7adc1a9bff112a94ff40cf12d54",
+      "state": "machine-cross-checked"
+    },
+    "dashboard.notification.reminder": {
+      "text": "通知",
+      "sourceHash": "7d31b83313991d4c969b95ff28385ff891514dbe7a93c93c5db8145ad031420f",
+      "state": "machine-cross-checked"
+    },
+    "dashboard.notification.surface": {
+      "text": "面板通知",
+      "sourceHash": "71012433a9dddd5d0de1b9e511cf005b3782b1641a7c82a6303c7e015992b2f7",
+      "state": "machine-cross-checked"
+    },
+    "dashboard.notification.time_sensitive": {
+      "text": "紧急",
+      "sourceHash": "a3676111e52d93cbc55922deaf89c799332c6997e6ae4312d5b4b75b86d97d79",
+      "state": "machine-cross-checked"
+    },
     "dashboard.open_in_ha.title": {
       "sourceHash": "c1ebd660a6252ac9e9206b75eb08e9460c1207531d23e63f3f8cc137463f61c6",
       "state": "machine-cross-checked",
@@ -4097,11 +4232,6 @@
       "sourceHash": "b2803f401b72d6508d6f33e032bfaeee7cb22ae465701f8ff614d8dcadf427c9",
       "state": "machine-cross-checked",
       "text": "正在等待可信的接近感应读数"
-    },
-    "dashboard.remote_webview.hardened_unavailable": {
-      "sourceHash": "c033a99023a02ded9ca4812bb3edd59772517da8470986440a9fd03cebf32722",
-      "state": "machine-cross-checked",
-      "text": "启用 Hardened 模式时不可用"
     },
     "dashboard.renderer.core_percent": {
       "sourceHash": "6768dbdc201c72ab2e61e69193ae0470f855a0171afd83ed0cc67d1c1fbcc6cc",
@@ -4413,11 +4543,6 @@
       "state": "machine-cross-checked",
       "text": "连接已断开"
     },
-    "dashboard.runtime.ha_events_refused": {
-      "sourceHash": "cbd643272d6e1a58b031a7fabd38d256b9f99cb469f80990e5f286fde3c55b32",
-      "state": "machine-cross-checked",
-      "text": "正在监听；Home Assistant 不允许此用户订阅 WebSocket 生命周期事件"
-    },
     "dashboard.runtime.ha_network_failing": {
       "text": "出现故障；{evidence}",
       "sourceHash": "6f6d79370acaca16ce643baf92f423497ffa6ac5091490b6892d5ccc8782d337",
@@ -4563,16 +4688,6 @@
       "sourceHash": "b65f8770c0d567f700d2f20e7e522d6afeb982ebe8210b632c41f937c7f5d599",
       "state": "machine-cross-checked"
     },
-    "dashboard.runtime.security_hardened": {
-      "sourceHash": "b227adf21bf39d75dc6caf09d98bb407d924a63fb17dfc7c83d9e1bcba6aaaa6",
-      "state": "machine-cross-checked",
-      "text": "强化 · 高影响远程操作需在面板上亲自批准"
-    },
-    "dashboard.runtime.security_relaxed": {
-      "sourceHash": "43ddd4ca77f3867dc868038ee29f599d6827cea28b5d00e7ad1827fa9373b76d",
-      "state": "machine-cross-checked",
-      "text": "宽松"
-    },
     "dashboard.screenshot.alt": {
       "sourceHash": "3fd1aece0d335af6c5ec4a5aa8f59b5d74fe77ce9035967bd8de4c2572c851fa",
       "state": "machine-cross-checked",
@@ -4633,11 +4748,6 @@
       "state": "machine-cross-checked",
       "text": "正在刷新截图…"
     },
-    "dashboard.screenshot.remote_input_disabled": {
-      "sourceHash": "5d609daee3c51423c9b0ebb999e71eed684b12917155d781cab803d35bfefda9",
-      "state": "machine-cross-checked",
-      "text": "强化模式下远程输入已禁用。"
-    },
     "dashboard.screenshot.sending_tap": {
       "sourceHash": "81ec0be711d2fc286778b6320d32278ae3c709ce29782268fa59d706a44b7ba6",
       "state": "machine-cross-checked",
@@ -4667,11 +4777,6 @@
       "sourceHash": "1c710725855d308099b76fe9e35300237c2df62e6739c4f30082bb2c2ede523e",
       "state": "machine-cross-checked",
       "text": "截图已更新。"
-    },
-    "dashboard.screenshot.view_only": {
-      "sourceHash": "2f4ca77457f5d3fc7b1c457c80ca61dc1db05f16d7b5682219a71740c6866fed",
-      "state": "machine-cross-checked",
-      "text": "仅查看 — 强化模式下远程输入已禁用。"
     },
     "dashboard.secrets.hide": {
       "sourceHash": "ac20a57bfde0bbc40bfe70895eb1cfacc944aaff06ca784053623c569b3e1b3d",
@@ -6083,6 +6188,11 @@
       "state": "machine-cross-checked",
       "text": "建议的仪表盘实体"
     },
+    "install.apk.awaiting_panel_tap": {
+      "sourceHash": "0027d9c814491bed34b8867c1c409189501b72e8af8b9c6bcfaf2b962f11d274",
+      "state": "machine-cross-checked",
+      "text": "在面板上点按“安装”以安装此 APK。"
+    },
     "install.apk.choose": {
       "sourceHash": "93bc2050724e81c543daf449e7bac462859143e1c137bbc254b2660661e4d9dc",
       "state": "machine-cross-checked",
@@ -6238,15 +6348,20 @@
       "state": "machine-cross-checked",
       "text": "或从链接获取"
     },
+    "install.apk.panel_confirmation": {
+      "sourceHash": "6b0bd52cbad7fb20c1a1d423e34171168ddc896b1d629c12bc512067bcd068ac",
+      "state": "machine-cross-checked",
+      "text": "如需安装其他应用，请在 Android 设置中允许 Panel Assistant 安装未知应用。即使已授予此权限，部分受管理的面板也无法显示所需的确认提示。请仅通过 LAN 上传您信任的 APK。"
+    },
     "install.apk.root_unavailable": {
       "sourceHash": "12253abdd5c23f5aa5f4fab0e662da4ee9d6ac2716392c0e7e95b205a51a5f04",
       "state": "machine-cross-checked",
       "text": "安装任意 APK 需要 root 或辅助守护进程——此面板上不可用。"
     },
     "install.apk.security_future_auth": {
-      "sourceHash": "56e615ce71344c71a91105c99eb7f66925d8af8316ec1938f60eba17238be309",
+      "sourceHash": "cedd7af866e68e00127d10096e9689ca190473b8c77b56be6c5da6ca1f9cf88a",
       "state": "machine-cross-checked",
-      "text": "此面板目前仅允许通过 LAN 访问；计划在后续版本中提供身份验证访问。"
+      "text": "通过 LAN 直接访问面板的网页界面无需登录。通过 Home Assistant 访问时，会使用你现有的 Home Assistant 会话。"
     },
     "install.apk.security_title": {
       "sourceHash": "a1ac876477c082d29fe65395e2b030bc26158edf67a218cb4bc5e95e911fb92f",
@@ -6254,9 +6369,9 @@
       "text": "安全性："
     },
     "install.apk.security_warning": {
-      "sourceHash": "80705f000b7eea37fd3ac7d2a71bd56b067ab318ecef4b6eeff8af9f6b8bfdb3",
+      "sourceHash": "9ffe36ac1ef1c8b6a174df635f9a12bc014f951017172057d990da9f9ab04165",
       "state": "machine-cross-checked",
-      "text": "此操作会通过面板上未经身份验证的 LAN 网页界面，以 root 权限安装您选择的任何 APK。请只安装您信任的 APK。"
+      "text": "此功能可以使用 root 权限安装 APK。请仅安装你信任的 APK。"
     },
     "install.apk.title": {
       "sourceHash": "f2cca01cdf3f8a3350968f38c63fc602cd8aaddf08ac2f183f8f20f8380b9c55",
@@ -6827,11 +6942,6 @@
       "sourceHash": "31e392d1c0378beca611de66c0f4c71cba29159905cc54242d9bddee5b23d851",
       "state": "machine-cross-checked",
       "text": "应用"
-    },
-    "install.display.approval": {
-      "sourceHash": "815c1f48a68f28f90917791a55c702e08b9b4acf37701d75caaa925a6a29ae73",
-      "state": "machine-cross-checked",
-      "text": "更改显示密度或文字大小（重启后保留）"
     },
     "install.display.default_scale": {
       "sourceHash": "0c38c1867edacb328ec3f26ead7251ce282076b4533f6f4ae5dc503b88bd2d11",
@@ -7458,11 +7568,6 @@
       "state": "machine-cross-checked",
       "text": "升级"
     },
-    "install.progress.approval_retry": {
-      "sourceHash": "be7545a353d7b786a59ce8893679e105d9fe23794cee284b5127c4037408f353",
-      "state": "machine-cross-checked",
-      "text": "请在面板上批准此请求，然后重试。"
-    },
     "install.progress.audit_checking": {
       "sourceHash": "ec963ffc911b840134fc738b41a8bb0493489c402a4a761efd36c16dea7d984b",
       "state": "machine-cross-checked",
@@ -7798,16 +7903,6 @@
       "state": "machine-cross-checked",
       "text": "停用"
     },
-    "install.tame.approval.package": {
-      "sourceHash": "699fa472f4a1b392599fc62e2cbbd912a7658ef16b5276c0d156da5090153d15",
-      "state": "machine-cross-checked",
-      "text": "{action}厂商软件包 {package}"
-    },
-    "install.tame.approval.recommended": {
-      "sourceHash": "3a77da60cbcfc809f72b7fd8d18d38f88119734d8ec517da65b2653c1bdcc833",
-      "state": "machine-cross-checked",
-      "text": "停用配置文件建议的厂商软件包"
-    },
     "install.tame.badge.recommended": {
       "sourceHash": "dd6d876548037ec722252b45795206575e7040eba1ca076cf1732a4a903cadba",
       "state": "machine-cross-checked",
@@ -8048,150 +8143,10 @@
       "state": "machine-cross-checked",
       "text": "进度显示在下方的“托管组件”中。"
     },
-    "logs.action.clear": {
-      "sourceHash": "83b12c2216efb4fdc924e1deb5182e905e4926ed0c1c324d467107f46d5a26a9",
-      "state": "machine-cross-checked",
-      "text": "清除"
-    },
-    "logs.action.follow": {
-      "sourceHash": "641d1ef657bdfd9fa2064ab5ae3f0e44186e5161dcd36b63839f3a76a79883bc",
-      "state": "machine-cross-checked",
-      "text": "跟随"
-    },
-    "logs.action.pause": {
-      "sourceHash": "858e4ba7a29fd38b630ed73a79e2738333b3fc6778fafa90252f5556c1262fdc",
-      "state": "machine-cross-checked",
-      "text": "暂停"
-    },
-    "logs.action.resume": {
-      "sourceHash": "d640c7421da066618a39daf4266da5f61f66a9b1afcd626481b831a17064965d",
-      "state": "machine-cross-checked",
-      "text": "继续"
-    },
-    "logs.filter.placeholder": {
-      "sourceHash": "ae971215cb8c61ad320d3ed1a22ba7d9c064a1861809d9c178f32fbc7336a516",
-      "state": "machine-cross-checked",
-      "text": "筛选文本…"
-    },
-    "logs.level.debug": {
-      "sourceHash": "650078a3fdbf539835537f5e636170771cb7f187d982e13c51bf67cb8dd60d75",
-      "state": "machine-cross-checked",
-      "text": "调试及以上"
-    },
-    "logs.level.error": {
-      "sourceHash": "2d606673e9efb04b58a12d914f2db444d1beb1cc5006d23845493ab2e680279c",
-      "state": "machine-cross-checked",
-      "text": "错误及以上"
-    },
-    "logs.level.info": {
-      "sourceHash": "b7fd9a78a43453084006ae6dcbd6d1d75473cb1451483461da02e3a7a9c83437",
-      "state": "machine-cross-checked",
-      "text": "信息及以上"
-    },
-    "logs.level.minimum": {
-      "sourceHash": "b7bfe49aa148fc0b3b356e5a96f8227b2f9fec03c55364bda8724496fa699791",
-      "state": "machine-cross-checked",
-      "text": "最低级别"
-    },
-    "logs.level.verbose": {
-      "sourceHash": "f48e7c4847225d28a324d11ea52ca7e3b95594e1796e80ba100908a54d70e620",
-      "state": "machine-cross-checked",
-      "text": "详细及以上"
-    },
-    "logs.level.warning": {
-      "sourceHash": "299907c3fb2181750e03f743656f907b8048bfca575a6e4c5409ebe66c398cf0",
-      "state": "machine-cross-checked",
-      "text": "警告及以上"
-    },
-    "logs.note.privacy": {
-      "sourceHash": "17998dd43d953a451f90eb220c1f9575589f7e9c9eb7916357833d75fd9f548a",
-      "state": "machine-cross-checked",
-      "text": "令牌和密码会在显示前被隐去；日志流仅限 LAN 访问，并会在此页面关闭时停止。"
-    },
-    "logs.note.raw_stream": {
-      "sourceHash": "274e34ddb494266b9106b7319dd1c673e96b57c7205322db619d39a63e8e4a4c",
-      "state": "machine-cross-checked",
-      "text": "原始日志流："
-    },
-    "logs.note.sources": {
-      "text": "应用 = Panel Assistant 自身的进程日志（无需 root）。系统 = 完整的设备 logcat（需要 root）。浏览器控制台 = 仪表盘的 JavaScript 控制台（需要配置日志传输）。",
-      "sourceHash": "bc3fafe4a43cf34de976ae7f51161722867dca7fd1ea468c328e5a47a4043a2d",
+    "logs.management.central": {
+      "text": "实时日志查看功能已移至 Panel Assistant。请将 Panel Assistant 更新到最新版本，即可在其中查看此面板的日志。未连接 Panel Assistant 时，可在能通过 ADB 访问此面板的电脑上运行 adb logcat，查看完整日志。面板的 REST API 开启时，可通过其“仪表盘”页面将近期日志发送给开发者以获取支持。",
+      "sourceHash": "0844764922ff0d8297a4162fcb21ef9b62366fd33fd34c3861a838136ca861db",
       "state": "machine-cross-checked"
-    },
-    "logs.source.app": {
-      "sourceHash": "0d04bfeb7d64b71c74fc925cca93d683154e8cc7e6e5838faced498e34c9984d",
-      "state": "machine-cross-checked",
-      "text": "应用"
-    },
-    "logs.source.system": {
-      "sourceHash": "6725e7bbcd28f3a8a586fa34bf191fd72dde8b61756932cd3237c17a6f196f1a",
-      "state": "machine-cross-checked",
-      "text": "系统"
-    },
-    "logs.source.system_root_check": {
-      "sourceHash": "f74d2182c66a5b84c7bfb6d61a1a87b50aafacf82d60f7b9d8df62239008a259",
-      "state": "machine-cross-checked",
-      "text": "打开日志流时会检查 root 是否可用"
-    },
-    "logs.source.webview": {
-      "text": "浏览器控制台",
-      "sourceHash": "6fd4e6a13f23312fb198b6fb47a5013687d31f5c9a8b389bce479772da5a14d6",
-      "state": "machine-cross-checked"
-    },
-    "logs.source.webview_hint": {
-      "text": "仪表盘 JavaScript 控制台；需要配置日志传输并运行 DevTools 中继",
-      "sourceHash": "5e04aff148bc43faa3aef257af4b79aae5c01fe4e902c4faa5c3399caac59908",
-      "state": "machine-cross-checked"
-    },
-    "logs.state.app_live": {
-      "sourceHash": "30f051b05d0ec7e9b1931b2d8f036f92ba4b3d8987408e6b778a36aeea0a1f73",
-      "state": "machine-cross-checked",
-      "text": "应用 · 实时"
-    },
-    "logs.state.app_paused": {
-      "sourceHash": "4d106ae829cf0ba1564dca282f36069b544c5abadc2847f4c3c323c680aaf286",
-      "state": "machine-cross-checked",
-      "text": "应用 · 已暂停"
-    },
-    "logs.state.connecting": {
-      "sourceHash": "4b6394535d80d9a6d4d5f7adf96ceb8ff432ad9ab70e47bfe2c2391acdb52ea0",
-      "state": "machine-cross-checked",
-      "text": "正在连接…"
-    },
-    "logs.state.hidden": {
-      "sourceHash": "173ed65ff0dab272a14111375a074c8f1bee5b1b470f5b7027165f6bab55f818",
-      "state": "machine-cross-checked",
-      "text": "已暂停（标签页隐藏）"
-    },
-    "logs.state.reconnecting": {
-      "sourceHash": "9e2607d856198562d72be58e0efeb56ffc393906cf3eabfbd497d55796c666e3",
-      "state": "machine-cross-checked",
-      "text": "正在重新连接…"
-    },
-    "logs.state.system_live": {
-      "sourceHash": "7d6dd07af12bbd5a399eeb87620bd266881ce893d1215a33320003c82781b163",
-      "state": "machine-cross-checked",
-      "text": "系统 · 实时"
-    },
-    "logs.state.system_paused": {
-      "sourceHash": "c12ac7b68e0bd60dd136296827ac6fc6e67e3c6a121c57d7e27c8ed39c9eb74d",
-      "state": "machine-cross-checked",
-      "text": "系统 · 已暂停"
-    },
-    "logs.state.webview_live": {
-      "text": "浏览器 · 实时",
-      "sourceHash": "0892a17cf3398b2c81d85b1822f633ce9c2bc65894f2167eb5f2c23f4a386e98",
-      "state": "machine-cross-checked"
-    },
-    "logs.state.webview_paused": {
-      "text": "浏览器 · 已暂停",
-      "sourceHash": "784bfaddb8a895cca3c82ed554dd6ba636d45067f4ce072aa700d4100a7e084c",
-      "state": "machine-cross-checked"
-    },
-    "logs.title": {
-      "sourceHash": "a60eb9b8f87dc926287ed3ef7acfa1ebadd4007139e8423e99f09b33f47fd7c0",
-      "state": "machine-cross-checked",
-      "text": "实时日志"
     },
     "oauth.callback.action.back_to_configure": {
       "text": "返回设置",
@@ -8268,30 +8223,10 @@
       "state": "machine-cross-checked",
       "text": "激活"
     },
-    "profiles.action.cancel": {
-      "sourceHash": "19766ed6ccb2f4a32778eed80d1928d2c87a18d7c275ccb163ec6709d3eb2e27",
-      "state": "machine-cross-checked",
-      "text": "取消"
-    },
     "profiles.action.compare": {
       "sourceHash": "e888155d8c7d2e3c3f9eb1bf57e8d81ba1a3c182b5e94b01e09de2cb2cca81f9",
       "state": "machine-cross-checked",
       "text": "比较"
-    },
-    "profiles.action.confirm": {
-      "sourceHash": "eebdd24a77d9ad32222660c07777163bf5f6732df2b172351f3f8d5783e4f529",
-      "state": "machine-cross-checked",
-      "text": "确认"
-    },
-    "profiles.action.confirm_restart": {
-      "sourceHash": "acaaded18333f207fd4295f1fc8f5258236341051e2d2b542ec3e62d01fc5d1d",
-      "state": "machine-cross-checked",
-      "text": "确认并重启"
-    },
-    "profiles.action.confirm_rollback": {
-      "sourceHash": "294bceb0244a2f4aedefc8213cfddb6647f09493c58308ff2481fd3ee1ddf2b1",
-      "state": "machine-cross-checked",
-      "text": "确认回滚"
     },
     "profiles.action.copy_draft": {
       "sourceHash": "2e79c38a5baffb1dbf4ced3cdc5bf4376fbebdd108ebe2d1d1772d99edce0b8c",
@@ -8312,11 +8247,6 @@
       "sourceHash": "464c4ffd019e1e9691dcf0537c797353ef2b1c1d4833d3d463e5b74ae4547344",
       "state": "machine-cross-checked",
       "text": "编辑"
-    },
-    "profiles.action.export": {
-      "sourceHash": "3664895579f0a7e68c4aa09c91316e20239bc74499010e6423ece40cad7c28f7",
-      "state": "machine-cross-checked",
-      "text": "导出"
     },
     "profiles.action.fork": {
       "sourceHash": "8e5b1a73152cf01c1ce614f31711fc4159e8ecc177cd4c02975ed0145b3d3d45",
@@ -8348,30 +8278,10 @@
       "state": "machine-cross-checked",
       "text": "保存修订版"
     },
-    "profiles.action.use_automatic": {
-      "sourceHash": "539ca38b10265667d2ecca6424e6bec15d47aaed08577648ad463be14c6b75b2",
-      "state": "machine-cross-checked",
-      "text": "使用自动匹配"
-    },
     "profiles.action.validate_yaml": {
       "sourceHash": "679c47605ba71c0f34b0d814e33481caf9be394b2dcd02077eadd7640ccea284",
       "state": "machine-cross-checked",
       "text": "验证 YAML"
-    },
-    "profiles.activation.applying": {
-      "sourceHash": "61c1c8cded1d1a291011fa526f8332d7b515decf6398f0a31953862c661c88ad",
-      "state": "machine-cross-checked",
-      "text": "正在应用"
-    },
-    "profiles.activation.pending": {
-      "sourceHash": "62a2fed3d6e08c44835fce71f02210b1ddabfb066e39edf1e6c261988f824dd3",
-      "state": "machine-cross-checked",
-      "text": "待处理"
-    },
-    "profiles.approval.retry": {
-      "sourceHash": "be7545a353d7b786a59ce8893679e105d9fe23794cee284b5127c4037408f353",
-      "state": "machine-cross-checked",
-      "text": "请在面板上批准此请求，然后重试。"
     },
     "profiles.catalog.healthy": {
       "text": "配置文件目录和当前运行状态均正常。",
@@ -8593,26 +8503,6 @@
       "state": "machine-cross-checked",
       "text": "未保存的配置文件"
     },
-    "profiles.error.activation_catalog_changed": {
-      "text": "配置文件目录已在另一个标签页中更改。请重新加载并再次确认。",
-      "sourceHash": "215620db13fa4503cad47cf1e43ea580030eb7b320873482e52b1423f322ca2e",
-      "state": "machine-cross-checked"
-    },
-    "profiles.error.activation_failed": {
-      "sourceHash": "5a21d4f81c0f4e6d08025ce49dafc5d5eb287eac47c088a21b113dfe30a50e9d",
-      "state": "machine-cross-checked",
-      "text": "激活失败：{error}"
-    },
-    "profiles.error.activation_wrong_device": {
-      "sourceHash": "4b7e21806ed40bcf34f0604610805002d92144677fe4fc49d8b46bb6dc750428",
-      "state": "machine-cross-checked",
-      "text": "无法激活：此导入的配置文件与本设备不可变的构建标识不匹配。"
-    },
-    "profiles.error.auto_rollback": {
-      "sourceHash": "3b57c670932a72ccb49f158e7e64d09a97887662c0ce068cda2553844affe071",
-      "state": "machine-cross-checked",
-      "text": "候选配置文件未能进入正常状态；Panel Assistant 已自动恢复最近一次已知正常的配置文件。"
-    },
     "profiles.error.build_draft": {
       "sourceHash": "c8b730122d1ca3eaf1f0e9667215ce13d2fe469876be1a98b97a36f0367c151d",
       "state": "machine-cross-checked",
@@ -8638,16 +8528,6 @@
       "state": "machine-cross-checked",
       "text": "HTTP 状态 {status}"
     },
-    "profiles.error.load_catalog": {
-      "sourceHash": "a856264b55e0d7c154b75aae0dddb4ddbeed2401499c38f3324d0ef517c5dc8b",
-      "state": "machine-cross-checked",
-      "text": "无法加载配置文件：{error}"
-    },
-    "profiles.error.load_profile": {
-      "sourceHash": "1347c80a39b758ddf59a3edf3ab76dfb8d01a3d31d9c0c078ec2294e2f6112cd",
-      "state": "machine-cross-checked",
-      "text": "无法加载配置文件：{error}"
-    },
     "profiles.error.must_validate": {
       "sourceHash": "481d9b91ba9125d86b9a808e0d35c0d90638d50c0aa5e1dbd5aff39f18485c2a",
       "state": "machine-cross-checked",
@@ -8657,11 +8537,6 @@
       "sourceHash": "cb71bdeb76675f671de3a755ff244be09a9897b9bf686f0668e7b8b8d370160c",
       "state": "machine-cross-checked",
       "text": "无法读取配置文件：{error}"
-    },
-    "profiles.error.restart_slow": {
-      "sourceHash": "27fc3e61492dee6b8a0d3b60c126eae440ed79b51f9910a1b48fcf4811f46be4",
-      "state": "machine-cross-checked",
-      "text": "重启所需时间超出预期。请重新加载以检查已激活的配置文件。"
     },
     "profiles.error.save_failed": {
       "sourceHash": "d3527caef1b39a8d11c6345604d18ee58a3accefb05973f04c2c0d929ccaa6ef",
@@ -8709,9 +8584,9 @@
       "text": "无法暂存自动更新的配置文件；已保留先前修订版。"
     },
     "profiles.issue.activation-device-mismatch": {
-      "sourceHash": "803a8a72d48933f8471295da61e5dc1e708e154c948cbf3acc63756ed871f562",
+      "sourceHash": "ac0be9b302fe146698edad789e59ac962fc2268d1332fd65c2034ea90a4d56fb",
       "state": "machine-cross-checked",
-      "text": "导入的配置文件与此设备的不可变构建标识不匹配。"
+      "text": "配置文件与此设备的不可变构建标识不匹配。"
     },
     "profiles.issue.activation-incompatible-recovery-persist-failed": {
       "sourceHash": "364d3f68b8536527a8aa81433ab372a3ae5c915c63bedaa4083ad36472f02eb9",
@@ -8816,7 +8691,7 @@
     "profiles.issue.daemon-led-sandbox-only": {
       "sourceHash": "39c4bdc0afab7d3f0cd4c25aa1e581a0d92aaed66740404a32d6c6ca1ab5f023",
       "state": "machine-cross-checked",
-      "text": "仅通过守护进程执行的 LED 路由仅供沙盒隔离的配置文件使用。"
+      "text": "守护进程专用的 LED 路由仅供沙盒隔离的配置文件使用。"
     },
     "profiles.issue.density-range": {
       "sourceHash": "1625bf8ef923d238548f956c43c57a920741ee682be625ff2fc9bfe6b0bfe990",
@@ -8949,7 +8824,7 @@
       "text": "已跳过导入的修订版：超出总字节配额。"
     },
     "profiles.issue.imported-catalog-count-quota": {
-      "text": "已跳过导入的修订版：超出目录中可收录的导入修订版数量上限。",
+      "text": "已跳过导入的修订版：超出目录数量配额。",
       "sourceHash": "536d670d0640dc96e81d50c05dd5bfb15f1e99af48d784d45ff09443bfb2bb2d",
       "state": "machine-cross-checked"
     },
@@ -9328,6 +9203,16 @@
       "state": "machine-cross-checked",
       "text": "字符串超过 {max} 个字符。"
     },
+    "profiles.management.central": {
+      "text": "在 Panel Assistant 中管理配置文件：选择“所有面板”，然后选择“配置文件”。",
+      "sourceHash": "300cc6041fda9bfb73c6812e3f3b2197f33e6c9caa2a07e47450f0262cb0f06f",
+      "state": "machine-cross-checked"
+    },
+    "profiles.management.update_integration": {
+      "text": "请更新 Home Assistant 中的 Panel Assistant 集成以管理配置文件。",
+      "sourceHash": "7a780b773b67845e9816ed50ca7cbc04c498613cba6fa67480f2a3ba85b005e2",
+      "state": "machine-cross-checked"
+    },
     "profiles.maturity.draft": {
       "sourceHash": "7743ce348d9284d677a185f33295b92266cc435a5b5f775029b300066d26693a",
       "state": "machine-cross-checked",
@@ -9348,11 +9233,6 @@
       "state": "machine-cross-checked",
       "text": "✓ 已验证"
     },
-    "profiles.modal.activate_title": {
-      "sourceHash": "ac56d653cda06155eab8c306c769cd96cd766ca06a0e0b21f819cf2e74b97030",
-      "state": "machine-cross-checked",
-      "text": "激活配置文件？"
-    },
     "profiles.modal.compare_title": {
       "sourceHash": "456ab4b961c8ed538ac3b99bcef537031b14adfbb63d8d9c6f4ca4e99849fff0",
       "state": "machine-cross-checked",
@@ -9372,56 +9252,6 @@
       "sourceHash": "795b8e62bdfa34949363beec88f202c706bb44d841c8b027264d5720134e7405",
       "state": "machine-cross-checked",
       "text": "删除未激活的配置文件修订版？"
-    },
-    "profiles.modal.hardened_body": {
-      "sourceHash": "d7a635498b39f7becc2aeedb410c1f6903cc6cc9206021ed223f22c500009274",
-      "state": "machine-cross-checked",
-      "text": "受保护的操作：启用 Hardened 模式时，请直接在实体面板上批准此请求。"
-    },
-    "profiles.modal.hardened_title": {
-      "sourceHash": "767aa74fd80b54cf8f98cff7e097ab3c8344984f69e496be02fefc7fe4cb51aa",
-      "state": "machine-cross-checked",
-      "text": "启用 Hardened 模式时，此操作需要直接在实体面板上批准。"
-    },
-    "profiles.modal.no_risks_line": {
-      "sourceHash": "058a077a112bcaf6030b110fcaf3f2dec2df3d44093026b3b2f5fd48b07eeead",
-      "state": "machine-cross-checked",
-      "text": "特权/风险标志：未声明"
-    },
-    "profiles.modal.profile_auto_line": {
-      "sourceHash": "ff5123bf9104a7dd83004fec2b2731da4ee50af00fac9a3832f31702da62d4a6",
-      "state": "machine-cross-checked",
-      "text": "配置文件：自动设备匹配"
-    },
-    "profiles.modal.profile_line": {
-      "sourceHash": "d55d35ec5b3e8f7adaa02ab9dcb9f7b53697fdaa5f7d7c2e706f1b7f37ce36ba",
-      "state": "machine-cross-checked",
-      "text": "配置文件：{profile}"
-    },
-    "profiles.modal.restart_warning": {
-      "sourceHash": "9e5d170f1bd135db3e5579a04d8fc9f5be6139ba2b870e143dd07c67530dbb3f",
-      "state": "machine-cross-checked",
-      "text": "面板服务将重启。如果该修订版未进入正常状态，Panel Assistant 将恢复最近一次已知正常的配置文件。"
-    },
-    "profiles.modal.revision_auto_line": {
-      "sourceHash": "6b0bbe1c04809906049a2a7ee0be7e25513a77b63f482220f338e57e52b47f06",
-      "state": "machine-cross-checked",
-      "text": "修订版：重启时选择的最佳兼容配置文件"
-    },
-    "profiles.modal.revision_line": {
-      "sourceHash": "ac2bf07cc8f5be2bce6a7cc7c8af8eae01c3e904f8fad5b0e7e9206b60054466",
-      "state": "machine-cross-checked",
-      "text": "修订版：sha256:{sha256}"
-    },
-    "profiles.modal.risks_line": {
-      "sourceHash": "debc03c985ce26a22f5f17e5a5e311b19a64693760cc24489b7aa9a68026ee90",
-      "state": "machine-cross-checked",
-      "text": "特权/风险标志：{risks}"
-    },
-    "profiles.modal.rollback_title": {
-      "sourceHash": "3cc17c41ff0e2a2c29ab8d6beb9949c17924c6e96c2bc8109b8fb654bf310a49",
-      "state": "machine-cross-checked",
-      "text": "回滚配置文件？"
     },
     "profiles.observed.note": {
       "sourceHash": "ca3df739093d38d007d7eec57c053e79f6d7f14cf3e3ddabf6bcec3fdc87a448",
@@ -9918,11 +9748,6 @@
       "state": "machine-cross-checked",
       "text": "警告"
     },
-    "profiles.state.active": {
-      "sourceHash": "92340695899bd2d86223e4a007620e0d6502fc0e08809773634c7e0743764a9c",
-      "state": "machine-cross-checked",
-      "text": "已激活"
-    },
     "profiles.state.does_not_match": {
       "sourceHash": "deaea6df3b48541ef017ec6c6c19c97065bf2b29163bf56def023e0854f05d67",
       "state": "machine-cross-checked",
@@ -9938,30 +9763,10 @@
       "state": "machine-cross-checked",
       "text": "配置文件状态"
     },
-    "profiles.state.last_known_good": {
-      "sourceHash": "f352aca110ce966b98af6211665ab16a127210a9b397d9cb50d4f009cf2537ea",
-      "state": "machine-cross-checked",
-      "text": "最近一次已知正常"
-    },
     "profiles.state.no_profiles": {
       "sourceHash": "d0501e246b22c5ffff9bcabf7bb715500a6b298dd840c38a5bdf5363d765ff4a",
       "state": "machine-cross-checked",
       "text": "没有可用的配置文件。"
-    },
-    "profiles.state.selected": {
-      "sourceHash": "57fd7a0cf33f2666eede69e44f8857159653f2f28e4fd7482a5e16d4af628d2a",
-      "state": "machine-cross-checked",
-      "text": "已选择"
-    },
-    "profiles.status.activating": {
-      "sourceHash": "32e115cfe78b0d2eeb09595c07b0954643a91bc484f26d2135bb29200c85ffa6",
-      "state": "machine-cross-checked",
-      "text": "正在激活配置文件…"
-    },
-    "profiles.status.active_healthy": {
-      "sourceHash": "d096359d35956b7ee6fa95e303fb32ec41f4ca116a5dee0333b61917c5ffd393",
-      "state": "machine-cross-checked",
-      "text": "配置文件已激活且状态正常。"
     },
     "profiles.status.deleted": {
       "sourceHash": "b9a52154180b4282c4b65837593c33c8dd0c2c5b552b5ef36ab2367d1882888c",
@@ -9993,11 +9798,6 @@
       "state": "machine-cross-checked",
       "text": "配置文件不兼容；请修复已报告的问题。"
     },
-    "profiles.status.loading_catalog": {
-      "sourceHash": "16b0bbfd1d1194f9a0945fd375147f113cf0a53efff54cdfb07642aba2ad1570",
-      "state": "machine-cross-checked",
-      "text": "正在加载配置文件…"
-    },
     "profiles.status.loading_profile": {
       "sourceHash": "55b0ded7e248acb17b82596a8937412fac9eb3a79bf8a2046feb1398c9a39ee8",
       "state": "machine-cross-checked",
@@ -10013,11 +9813,6 @@
       "state": "machine-cross-checked",
       "text": "基于被动采集信息的 Generic 草稿 · 只读 · 未知硬件仍标记为 TODO。"
     },
-    "profiles.status.rollback_starting": {
-      "sourceHash": "eae5ea3e45366eab4999c68790d0a1eaf14bdb42234f20b2efceed47b40adf03",
-      "state": "machine-cross-checked",
-      "text": "正在启动回滚…"
-    },
     "profiles.status.saved": {
       "sourceHash": "2f3e54b7b64e95df6f4fb4180a1b245c4f137b22441b3e5c1d76ce7d29fe7bae",
       "state": "machine-cross-checked",
@@ -10027,11 +9822,6 @@
       "sourceHash": "8f24c49de2a7a8e15cb0e529555b2e87d2c33f97b0436901e55742571918b348",
       "state": "machine-cross-checked",
       "text": "正在保存不可变修订版…"
-    },
-    "profiles.status.selection_saved": {
-      "sourceHash": "199716428c521ddcaff134cb1c9249987690802e8ce6ad48e1915fc57b684514",
-      "state": "machine-cross-checked",
-      "text": "选择已保存；正在等待面板服务重启。"
     },
     "profiles.status.valid_hash": {
       "sourceHash": "0f2eb65e017e26b0530f6405e41d63939dcfcd8e611f50111192cbf51772cb34",
@@ -10094,7 +9884,7 @@
       "text": "配置文件修订版"
     },
     "profiles.toolbar.show_superseded": {
-      "text": "显示已被取代的修订版",
+      "text": "显示已取代的修订版",
       "sourceHash": "45e23ea6f6e48b9a82ac11ec04490dad65aa20aef837ccfe94f9c4596fd0c58f",
       "state": "machine-cross-checked"
     },
@@ -10198,11 +9988,6 @@
       "sourceHash": "65150e117bf29d5f27999ac819fbee19c26f1709364a6873d7a8519e4c4fe04c",
       "state": "machine-cross-checked"
     },
-    "runtime.power_safety.button.hide_title": {
-      "text": "在面板网页中隐藏此项未变化的注意事项；Hardened 模式需要在面板上亲自批准",
-      "sourceHash": "b813ee640e36ac9f14fe39e0c557cae18c1b9fbc1daed8a0d5aea590d20c1a84",
-      "state": "machine-cross-checked"
-    },
     "runtime.power_safety.button.repair": {
       "text": "修复电源安全",
       "sourceHash": "78117082fe884a581b10c60db104c3165410016e0970ffad2e7ea68bd0ed29c8",
@@ -10232,11 +10017,6 @@
       "sourceHash": "0a4d00786291e3748e44cb8c56ceb349eda167603ba5e2bc79779a6c46ee8447",
       "state": "machine-cross-checked",
       "text": "正在应用并验证…"
-    },
-    "runtime.power_safety.repair.approval": {
-      "text": "请在面板上亲自批准此请求，然后再次点击“修复电源安全”。",
-      "sourceHash": "9854df3fa47cffaa031f533eca3ae94ef3a434487c78482f5810ca91afbbac8b",
-      "state": "machine-cross-checked"
     },
     "runtime.power_safety.repair.endpoint_failed": {
       "sourceHash": "00806a21056ce5e3b5faab1e9e31ac1d324b0fef358891ee76b07f9dbfca386c",
@@ -10426,6 +10206,21 @@
     "settings.auto_sleep_activity.summary": {
       "text": "自动休眠功能是否保持面板处于唤醒状态。",
       "sourceHash": "505de923eb7e143bb6607cc1871c1616f853d12d28fc40a81d3198e0c6477af3",
+      "state": "machine-cross-checked"
+    },
+    "settings.dashboard_microphone.help": {
+      "text": "允许此面板上的 Home Assistant 仪表盘通过麦克风录音，让对讲等需要收听声音的卡片像在浏览器中一样工作。只有 Home Assistant 自身的页面可以录音，仪表盘链接或嵌入的其他网站均不可录音。页面录音期间会暂停检测唤醒词，停止录音后会恢复检测。\n\n面板的语音助手开启时，仪表盘上的 Assist 按钮会改用面板的语音助手，不受页面地址限制。仪表盘页面则只能在安全地址 (HTTPS) 上录音。关闭此选项可禁止仪表盘页面录音。",
+      "sourceHash": "9c2ce4c1e3fb7bcd602bb48d8b17a1f0ad0ddd033a37b8d1f9fe6d75e61b7708",
+      "state": "machine-cross-checked"
+    },
+    "settings.dashboard_microphone.label": {
+      "text": "仪表盘麦克风",
+      "sourceHash": "fc2c38002c555280d5dd9ffba1f1b4d3eeda568c9cb7911a1991d8b809b79cb9",
+      "state": "machine-cross-checked"
+    },
+    "settings.dashboard_microphone.summary": {
+      "text": "允许对讲等需要收听声音的仪表盘卡片使用麦克风。",
+      "sourceHash": "f000821fac9d004fc313edd5f41738ab7b0da74ad32a107b0abfeb3b0ac7fea5",
       "state": "machine-cross-checked"
     },
     "settings.presence_mode.help": {
@@ -10908,6 +10703,16 @@
       "state": "machine-cross-checked",
       "text": "HA 访问令牌到期时间"
     },
+    "settings.ha_trusted_certificates.help": {
+      "sourceHash": "9d5c25c6fefbd41932d6aaf27a591f381adaf0c1116f28c4e2926dc9bb7ce4f3",
+      "state": "machine-cross-checked",
+      "text": "Panel Assistant 会将 Home Assistant 提供的证书交给面板。只有在 Android 自带的证书存储不信任该证书时，面板才会信任它，且仅限用于 Home Assistant 的地址。"
+    },
+    "settings.ha_trusted_certificates.label": {
+      "sourceHash": "2dce56e8046e60615a87712165e25844ceb9ec1fdd34901eb0b47e7b85040df2",
+      "state": "machine-cross-checked",
+      "text": "Home Assistant 证书"
+    },
     "settings.ha_url.help": {
       "sourceHash": "40a81730fa85a59b7700f7979f11fa32decd4fb16d42f44036e4262862a47747",
       "state": "machine-cross-checked",
@@ -10998,76 +10803,6 @@
       "sourceHash": "b2dadcf62b45755d46bca03a6522073177068495b10956c04c39699194956d04",
       "state": "machine-cross-checked"
     },
-    "settings.log_ship_enabled.help": {
-      "text": "将 Panel Assistant 自身的进程日志（而非完整系统日志）转发到中央日志收集器（LAN-only，令牌和密码会被隐去）。",
-      "sourceHash": "8df33e7d8c2821dd9e70fd2ac3723c8be878bce9105bdd332732f4f6bea21421",
-      "state": "machine-cross-checked"
-    },
-    "settings.log_ship_enabled.label": {
-      "sourceHash": "ee4fd7d2333c7de7c8d74fd95cfb065c2be72bd2e52dc3b58cf06c0e1d3d3634",
-      "state": "machine-cross-checked",
-      "text": "转发日志"
-    },
-    "settings.log_ship_enabled.summary": {
-      "text": "将 Panel Assistant 自身的日志发送至您网络上的收集器。",
-      "sourceHash": "29c261aab6016eeed9cb01834c51e09ad646b4f4bbf315c70e9f3bb8feb556e1",
-      "state": "machine-cross-checked"
-    },
-    "settings.log_ship_host.help": {
-      "sourceHash": "0294f7fbe925135c5f7f310e2a92a2078b168792888dd39d6e41976875b3afaa",
-      "state": "machine-cross-checked",
-      "text": "日志收集器主机；留空则不转发日志。此处指定的协议前缀或 :port 将生效（udp://collector、collector:1514）。"
-    },
-    "settings.log_ship_host.label": {
-      "text": "日志收集器主机",
-      "sourceHash": "a5ac18cf8b00d13179cc0e076721d00782af377366831a3a6a0a9d39237f973c",
-      "state": "machine-cross-checked"
-    },
-    "settings.log_ship_host.summary": {
-      "text": "日志收集器地址。留空将关闭日志发送功能。",
-      "sourceHash": "2de7304ca6cbdb82707a94e19b7e94df4ae18b8d408730c04fe716f554625fba",
-      "state": "machine-cross-checked"
-    },
-    "settings.log_ship_port.label": {
-      "text": "日志收集器端口",
-      "sourceHash": "5746057fdae096de43671f56d408c9ca3f8ef27531f2f5b11b2deb8dc3b3cd82",
-      "state": "machine-cross-checked"
-    },
-    "settings.log_ship_port.summary": {
-      "text": "日志收集器端口。",
-      "sourceHash": "4cf403c3eedb4aae0bc497387596f2a6d1bcc5908d9b883f821e381e733cc4a3",
-      "state": "machine-cross-checked"
-    },
-    "settings.log_ship_protocol.help": {
-      "text": "默认使用 TCP，因为它能报告收集器拒绝连接或无法访问；UDP 无法报告，因此设置错误时会静默失败。端口 514 同时支持两者。",
-      "sourceHash": "da7a0fd613d1904e5f6c2e7502bf4f1949584eb8f4326de2e56ee51d49397b1a",
-      "state": "machine-cross-checked"
-    },
-    "settings.log_ship_protocol.label": {
-      "sourceHash": "cf0883343f4abef779b777c35764f86c9f1f4324e8b5490840245d02ad2f7c6f",
-      "state": "machine-cross-checked",
-      "text": "协议"
-    },
-    "settings.log_ship_protocol.summary": {
-      "text": "到收集器的传输协议。TCP 会报告收集器拒绝连接。",
-      "sourceHash": "5bec87aa9a018b8b5b0da91108c8a767503882098e12e591d58363b9025d7eee",
-      "state": "machine-cross-checked"
-    },
-    "settings.log_ship_system_enabled.help": {
-      "text": "启用“转发日志”后，将 Android 系统日志转发到同一收集器。\n\n- 默认关闭。\n- 需要 TCP 或 HTTP，以及超级用户权限或已安装的辅助程序。\n- 日志条目会脱敏，高流量时部分条目可能被丢弃。",
-      "sourceHash": "51072217eb6ba0f7ad594b0903524921774b8437d14b20c5c12894c59d3bef42",
-      "state": "machine-cross-checked"
-    },
-    "settings.log_ship_system_enabled.label": {
-      "sourceHash": "a70c0a4788dfe35c2e82417373e842d10e46c33ac5754a61f524905a418470d6",
-      "state": "machine-cross-checked",
-      "text": "转发系统日志"
-    },
-    "settings.log_ship_system_enabled.summary": {
-      "text": "同时将 Android 系统日志发送至收集器。",
-      "sourceHash": "a172f1f97d43da721b10903ca5c2268afbd25f6b77048716ceb1c9526bdf13da",
-      "state": "machine-cross-checked"
-    },
     "settings.manufacturer.help": {
       "text": "覆盖 HA 设备卡片中的制造商（留空表示使用配置文件或自动值）。",
       "sourceHash": "8bc18ea3fa4542ad27907e0ee82537e8430e18693d4465fa6021b045b19e5a6f",
@@ -11081,6 +10816,21 @@
     "settings.manufacturer.summary": {
       "text": "覆盖 Home Assistant 设备卡片上的制造商。",
       "sourceHash": "3228d0bdc49534bc5cb89d049c2c41fd1a0015338b353ca03a442f71fa7a33f6",
+      "state": "machine-cross-checked"
+    },
+    "settings.microphone_mute.help": {
+      "text": "开启后，面板不再监听唤醒词，Assist 停止聆听，摄像头的视频流不再传输声音。仪表盘上的通话（例如通过对讲卡片发起的通话）仍会保持连接，但只会传输无声的音频，因此 Android 可能仍会显示麦克风正在使用。您可以随时取消静音。如果面板提供 Android 自带的麦克风静音功能，该功能独立于此设置。",
+      "sourceHash": "8b1783c70dfe61fa13cbf6c3760df062cecd2e5ec913e97aa98a1c8cfdb296b7",
+      "state": "machine-cross-checked"
+    },
+    "settings.microphone_mute.label": {
+      "text": "麦克风静音",
+      "sourceHash": "ed1bbea85b5d1138bd297620f5b7e563fe5136ca983a424877f687688e8fa83a",
+      "state": "machine-cross-checked"
+    },
+    "settings.microphone_mute.summary": {
+      "text": "停止所有拾音：语音助手、摄像头的环境音频和仪表盘页面。",
+      "sourceHash": "f96d733625e77cfdad538cf79e8a079a9d8d66cb520937d336139243e0c78220",
       "state": "machine-cross-checked"
     },
     "settings.model.help": {
@@ -11143,6 +10893,21 @@
       "sourceHash": "250b529bc20ca9c15907bc27d7c024d9e622fe48a4e9f595959542ddb237adb2",
       "state": "machine-cross-checked"
     },
+    "settings.notifications_enabled.help": {
+      "text": "在仪表板上叠加显示通知，并允许播放提示音。请在 Home Assistant 的通知列表中关闭消息。",
+      "sourceHash": "bae5186d6cdeedcb5e0ef9a32303a5a43a7c001a4d615f4eedd9522339c6cbec",
+      "state": "machine-cross-checked"
+    },
+    "settings.notifications_enabled.label": {
+      "text": "面板通知",
+      "sourceHash": "71012433a9dddd5d0de1b9e511cf005b3782b1641a7c82a6303c7e015992b2f7",
+      "state": "machine-cross-checked"
+    },
+    "settings.notifications_enabled.summary": {
+      "text": "显示面板通知并播放提示音。",
+      "sourceHash": "8d33e21c75455c9332dc3988b978674d739991b0f1f805be06cdcf87356d156b",
+      "state": "machine-cross-checked"
+    },
     "settings.panel_id.help": {
       "sourceHash": "f6f3b34b5d382474a82ac87481b3a630471efddad5ca8ed1b5cccdf94edae85e",
       "state": "machine-cross-checked",
@@ -11201,6 +10966,21 @@
     "settings.room_humidity.summary": {
       "text": "来自环境传感器的室内湿度。",
       "sourceHash": "bbd12dbcdf9562005a6f6db920aef531ee0cdf0286244dec929a88e66f6a678d",
+      "state": "machine-cross-checked"
+    },
+    "settings.room_lights_presence.help": {
+      "text": "开启自动休眠后，在任何在场感应模式下，纳入判断的灯具亮着都视为有人在场。纳入判断的灯具从熄灭变为亮起时会唤醒屏幕。当所有纳入判断的灯具都熄灭，且其他来源均未检测到有人时，屏幕会关闭，但上次触摸后必须至少经过设定的延迟。纳入判断的灯具来自此面板所在区域，或由你自行选择。关闭自动休眠时，此设置不起作用。",
+      "sourceHash": "c8c975a6c3ff233aa7cb3c755b0e5d1d825d93c7d4a389e74ea3102736f04bd9",
+      "state": "machine-cross-checked"
+    },
+    "settings.room_lights_presence.label": {
+      "text": "将房间灯光作为在场信号",
+      "sourceHash": "b09a1b6939c7389c6e5169275f8229056cd85f305a340a17f0d5d69f7ae0f3af",
+      "state": "machine-cross-checked"
+    },
+    "settings.room_lights_presence.summary": {
+      "text": "房间里有灯亮着时保持屏幕开启。",
+      "sourceHash": "57cae22f285702e68ee655da4fc8c6d9ae56ae706ccc1204d72c63eff3957b3a",
       "state": "machine-cross-checked"
     },
     "settings.room_temp.help": {
@@ -11304,7 +11084,7 @@
       "state": "machine-cross-checked"
     },
     "settings.usb_adb_persist.help": {
-      "text": "**可选：** 此选项默认关闭。在 Meta Portal 设备上，厂商服务可能会在启动或后台同步时关闭 USB 调试。\n\n**工作方式：** 启用此选项后，Panel Assistant 会在启动时以及 该调试功能被关闭后恢复 Android 的 USB 调试设置（`adb_enabled`）。应用会使用安装时授予的 `WRITE_SECURE_SETTINGS` 权限。\n\n**仅限 USB：** 普通应用无法让网络 ADB（TCP）在重启后保持开启。此选项只会恢复 USB 调试。\n\n**关闭此选项：** 此后将不再恢复 USB 调试，其在 Android 中的当前状态保持不变。",
+      "text": "**可选：** 此选项默认关闭。在 Meta Portal 设备上，厂商服务可能会在启动时或后台同步期间关闭 USB 调试。\n\n**作用：** 此选项开启时，每当设备启动或 Android 的 USB 调试设置（`adb_enabled`）被关闭，Panel Assistant 都会使用安装时授予的 `WRITE_SECURE_SETTINGS` 权限，重新开启这项设置。\n\n**仅限 USB：** 普通应用无法在设备重启后让网络 ADB（TCP）保持开启，此选项只恢复 USB 调试。\n\n**关闭此选项：** 不再恢复 USB 调试，Android 中这项设置的当前状态保持不变。",
       "sourceHash": "077a36d0c82f684ac8b58ccdd47c557fa36581ec1bc9f923c9ec9fcdc4edc235",
       "state": "machine-cross-checked"
     },
@@ -11314,7 +11094,7 @@
       "state": "machine-cross-checked"
     },
     "settings.usb_adb_persist.summary": {
-      "text": "在 Meta Portal 重启或厂商服务重置设置后恢复 USB 调试。",
+      "text": "在 Meta Portal 重启或厂商服务关闭 USB 调试后，重新开启该设置。",
       "sourceHash": "0f5883d719d5c9faa6ce27a818814ab39fc7a4b01a4243a75c8a9c0005e02e58",
       "state": "machine-cross-checked"
     },
@@ -11723,11 +11503,6 @@
       "state": "machine-cross-checked",
       "text": "✓ 此面板已设置完成"
     },
-    "setup.error.approval_required": {
-      "sourceHash": "f13edc21eed9b6db17aafc75e5fdd3e20121e23c18732d4ececf3bc3a40d3f99",
-      "state": "machine-cross-checked",
-      "text": "请在面板上批准此请求，然后再次保存。"
-    },
     "setup.error.http_refused": {
       "sourceHash": "d643704f298cf69c67b9220ee7cc8736b29796a7ad39cffb95b424da6dc3842e",
       "state": "machine-cross-checked",
@@ -12009,14 +11784,14 @@
       "state": "machine-cross-checked"
     },
     "setup.identity.lead": {
-      "sourceHash": "acc139244fe4230509a2b21f2ad451c65787d637f60920f7d98f76afe9c14c2d",
+      "sourceHash": "a2f754de64b7359d28499e9119a97fc33674c33c27448ea06b21a85fb69e4049",
       "state": "machine-cross-checked",
-      "text": "依次设置名称、Home Assistant 服务器和登录，以及要显示的仪表盘——然后就完成了。可以随时退出后再回来，不会丢失任何内容。"
+      "text": "请为此面板选择一个名称。离开此页面前，请点击“保存并继续”。未保存的更改可能会丢失。"
     },
     "setup.identity.panel_id.consequence": {
-      "sourceHash": "11391c9e4db33e3d19c5a78512029ed387422d250909887f45dc4564c19d14a4",
+      "sourceHash": "a3850be0670432fb689f423a1efcd1c5b9d3af0d77487bda71d88259f0e792f8",
       "state": "machine-cross-checked",
-      "text": "以后可以修改，但这会重命名所有这些实体，因此任何已经引用它们的内容（自动化、仪表盘、脚本）也都需要更新。大多数人只在这里设置一次。"
+      "text": "你可以稍后更改面板标识符。在自动化、仪表盘或脚本中使用实体标识符前，请先在 Home Assistant 中核对实际的实体标识符。"
     },
     "setup.identity.panel_id.help": {
       "sourceHash": "6b8a1893b1ff302f07af0482468ae3e77a15d0b326a7d1ff3c970b231d48cdea",
@@ -12029,9 +11804,9 @@
       "text": "面板 ID"
     },
     "setup.identity.preview_intro": {
-      "sourceHash": "e7f49c706a6165932f89dfca00f5e5860835e3ac7a7152aba9652ba9a08be786",
+      "sourceHash": "c97fb733929ced6fc32356c6be92cefb901308c6f267e4f3226b52a304748c55",
       "state": "machine-cross-checked",
-      "text": "Home Assistant 会据此命名此面板上的所有内容："
+      "text": "使用此面板标识符的实体标识符示例："
     },
     "setup.identity.title": {
       "sourceHash": "42054cbac53831e343a3982e3c7326fdeb206ef490271d88aaed7b799f5951d4",
@@ -12208,6 +11983,11 @@
       "state": "machine-cross-checked",
       "text": "从此浏览器登录"
     },
+    "setup.sign_in.certificate": {
+      "text": "如果此浏览器无法验证 Home Assistant 的证书，请在面板上登录。",
+      "sourceHash": "a6753d12d081702b787ada17475e5836baf46ffdbd644d9e9828e8836fa2b1d5",
+      "state": "machine-cross-checked"
+    },
     "setup.sign_in.lead": {
       "text": "内置仪表盘需要读取您的 Home Assistant 的权限。",
       "sourceHash": "088032bf3fc995e05ac29732a9b253cb50aa22702caa3b62d039b28e3d9bdda4",
@@ -12302,21 +12082,6 @@
       "text": "麦克风已开启",
       "sourceHash": "891fd461293ab50a940b8a7db6d1513909268125ef98bd74d8c803639719c098",
       "state": "machine-cross-checked"
-    },
-    "shell.hardened.key": {
-      "sourceHash": "1cad2d18d4f0144e285115b035fa35f596fd66292288a07b1e25dd45b569f51a",
-      "state": "machine-cross-checked",
-      "text": "受保护的操作在 Hardened 模式下需在此面板上亲自批准；无法远程批准。"
-    },
-    "shell.hardened.section": {
-      "sourceHash": "7d68d1ace31daad34bfbf4b938bf1533316b87dd4c607a7e2a62db4fa5569085",
-      "state": "machine-cross-checked",
-      "text": "启用 Hardened 模式时，本节中的操作均需在面板上亲自批准。"
-    },
-    "shell.hardened.section_conditional": {
-      "sourceHash": "d1dfc54a70bcb22ca82d3019290ef1a41372f7e12c9ac81e97948543baa0e1f7",
-      "state": "machine-cross-checked",
-      "text": "启用 Hardened 模式时，本节中的部分操作需在面板上亲自批准。"
     },
     "shell.menu.label": {
       "sourceHash": "99af6606ff9d6cd5154d4d4e9c21e325086d3e904677cdb41d363c8a3480f862",
@@ -12554,9 +12319,9 @@
       "text": "完成。该面板再次拥有了自己的主屏幕。"
     },
     "install.tame.hand_back.failed": {
-      "sourceHash": "6c9f87a31f1499cbf6a865211a7ee725207affa224f4257af92b067cbeab8118",
+      "sourceHash": "e4f7c0ae62fd608afbba9209fcf1ffefd011d4673926f96775e01cdcee85e150",
       "state": "machine-cross-checked",
-      "text": "主屏幕未恢复。没有任何更改。"
+      "text": "无法确认主屏幕是否已恢复。可能已进行部分更改。"
     },
     "install.tame.hand_back.scope": {
       "sourceHash": "b9cb065b203403ed171a476f9f380cbd0a71dfc58adf14536b66ca4c3cd75d7d",
@@ -12569,9 +12334,9 @@
       "text": "恢复此面板自带的主屏幕"
     },
     "install.tame.hand_back.warning": {
-      "sourceHash": "8b16c4d51ccdd47fca4d075d3bd39208e6edb450a07bec2cd4c90dbfea65b867",
+      "sourceHash": "1dff886343307a9f2f7b5b651e1331165d477e448833a08a961012e2067a367e",
       "state": "machine-cross-checked",
-      "text": "在移除Panel Assistant之前请执行此操作。否则，该面板将没有主屏幕。"
+      "text": "请先恢复主屏幕，再移除 Panel Assistant。否则，面板可能会没有主屏幕。"
     },
     "configure.auto_sleep.fixed_delay": {
       "text": "连续 {count} 秒未触摸后关闭屏幕。",
@@ -12641,21 +12406,6 @@
     "shell.dashboard_substitute.title": {
       "text": "未找到仪表盘",
       "sourceHash": "c947e038fffab8a5ec7abf38c5198354fe76061a2d636673487d485d7172730a",
-      "state": "machine-cross-checked"
-    },
-    "install.approval.waiting": {
-      "text": "请在面板屏幕上批准此操作。面板最多等待 10 分钟。",
-      "sourceHash": "18d37aa301c3d51358478f0194c3d317cbb9e1c29702910c567daf08b9f03579",
-      "state": "machine-cross-checked"
-    },
-    "install.approval.denied": {
-      "text": "未开始：已在面板上被拒绝。未做任何更改。",
-      "sourceHash": "5d07f4dc1083f9adea785dd045ca0d230d1a3e37bd574e141f2dded6ffaa327c",
-      "state": "machine-cross-checked"
-    },
-    "install.approval.expired": {
-      "text": "未开始：未在面板上及时批准。未做任何更改。",
-      "sourceHash": "e07cad6b74d46511394598dd94d73f230e86d71c2c4e5ede5891d53694ce85b1",
       "state": "machine-cross-checked"
     },
     "shell.runtime.ha_network_echo_evidence": {
@@ -12778,10 +12528,15 @@
       "sourceHash": "ddeaab442a03d6c16a7808ed57f5f1fdf5490efc0fec43acaa57fcdf2271c369",
       "state": "machine-cross-checked"
     },
-    "configure.adb_keep_off.hardened": {
-      "text": "强化模式会让 ADB 保持关闭。要更改此状态，请在面板上切换到宽松模式。",
-      "sourceHash": "f704d983d727c746f0c4b8ac8c894eadfca06968c6ea6e48c63640b09d9d7389",
-      "state": "machine-cross-checked"
+    "settings.bluetooth_proxy.label": {
+      "sourceHash": "240d6a778dd30be63df0dd27f0cf4e6a796d3789fa9d4e1bfb2d0f4ae6145a54",
+      "state": "machine-cross-checked",
+      "text": "Bluetooth 代理"
+    },
+    "settings.bluetooth_proxy.summary": {
+      "sourceHash": "c4b61d39684323920aaa2696c582c651797e96ceb7d666548cefba0bf8be1517",
+      "state": "machine-cross-checked",
+      "text": "将附近的 Bluetooth 广播转发给 Home Assistant。"
     },
     "configure.network_adb.external": {
       "text": "面板报告 ADB 已在网络上开启，但并非通过“网络 ADB”开启。你所在网络中的任何人都可能使用它。下方的“保持 ADB 关闭”可以关闭此访问。",
@@ -12791,16 +12546,6 @@
     "configure.network_adb.external_closing": {
       "text": "面板报告 ADB 已在网络上开启，但并非通过“网络 ADB”开启。“保持 ADB 关闭”已开启，但尚未关闭此访问。",
       "sourceHash": "3278a8209e07e1bbe5985f1732c8e56552a71d1ddb150d9d00a18a9118f7ae43",
-      "state": "machine-cross-checked"
-    },
-    "configure.network_adb.hardened": {
-      "text": "强化模式会让 ADB 保持关闭。要开启“网络 ADB”，请在面板上切换到宽松模式。",
-      "sourceHash": "d7f1c233561f6c39879253427c1d0830b804c38bba2f48d5e92a9d348d89c605",
-      "state": "machine-cross-checked"
-    },
-    "configure.network_adb.hardened_open": {
-      "text": "面板报告 ADB 已在网络上开启，强化模式尚未关闭它。要开启“网络 ADB”，请在面板上切换到宽松模式。",
-      "sourceHash": "66e688ffee8f2ec76f2d2ddd4cc696f88447280314f6611440d9f48d74e92b18",
       "state": "machine-cross-checked"
     },
     "configure.network_adb.kept_off": {
@@ -12828,19 +12573,429 @@
       "sourceHash": "da281ed78209d7b536a1abb9f153dc6184db7141b457e44690af6cd9ae4893b0",
       "state": "machine-cross-checked"
     },
-    "dashboard.support_report.send": {
-      "text": "发送给开发者",
-      "sourceHash": "fe807f247619b6c13c4b9fc4d3db8bf965509e33a49d8c42f91e4ecd3fb4d62d",
+    "settings.rest_api.help": {
+      "text": "**这是什么？** 这是面板的 HTTP API。你可以用自己的脚本和工具通过 8888 端口调用它。Panel Assistant 无需使用此接口。它通过自己与 Home Assistant 的连接管理面板。\n\n**此选项关闭时会怎样？** Panel Assistant 配置面板期间，此接口仍可用。Panel Assistant 1.1 或更高版本开始管理面板后，此接口会关闭。 如果你使用自己的 Home Assistant 账户登录，且 Panel Assistant 已验证连接，从 Panel Assistant 移除面板可能会重新启用 API，直到你再次配置面板为止。此选项仍显示为关闭。使用托管设置时，移除面板后 API 仍保持关闭。\n\n**打开此选项会怎样？** 接入你所在网络的任何人都可以调用此接口，无需密码。",
+      "sourceHash": "d7571eaa6b84a52fa9acb9dc3ba419bcdc04cce622b5d08c671e5bd08557ec44",
+      "state": "machine-cross-checked"
+    },
+    "settings.rest_api.label": {
+      "text": "REST API",
+      "sourceHash": "41a52587276c392bfdf0c5086b78662e089895fe2bf22e3d413af8e75f98bc3d",
+      "state": "machine-cross-checked"
+    },
+    "settings.rest_api.summary": {
+      "text": "供您自己的脚本使用的面板 HTTP API。Panel Assistant 无需使用它。",
+      "sourceHash": "ba06a9e1c26c2b602898682603ee714db1a9d0bc87e7a84e3bbf2aac290cb451",
+      "state": "machine-cross-checked"
+    },
+    "configure.group.gestures": {
+      "text": "手势",
+      "sourceHash": "19f425135f78d2b1d6874131c4f7e2a73fd064057c651e08d388449ebf18c606",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger.edge_top": {
+      "text": "从顶部边缘向下滑动",
+      "sourceHash": "b31f5d091349eba338db6533c303325691b79c5c9f67734865090894d42dcf7d",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger_summary.edge_top": {
+      "text": "从距顶部边缘不超过 24 dp 的位置向下滑动。",
+      "sourceHash": "7751f71ed7198a669ff1dc78b7191ac5402a9ae38f6e3cd0ba99fa6514a2cd83",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger.edge_left": {
+      "text": "从左侧边缘向内滑动",
+      "sourceHash": "170e4da1499cff8ccc4504ed94f7142ff06b9acaf6b99d7256b02d1c5705285a",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger_summary.edge_left": {
+      "text": "用一根手指从左侧边缘向内滑动。",
+      "sourceHash": "68e768a8eaa88444c3b34da9c5f4615cd80a8b95ee50890f799ad6f55714802a",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger.edge_right": {
+      "text": "从右侧边缘向内滑动",
+      "sourceHash": "1cd322a3e7b9c0fa74d52c91fad776bbed8b5e651a8b0ebb3912e6d787e0cece",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger_summary.edge_right": {
+      "text": "用一根手指从右侧边缘向内滑动。",
+      "sourceHash": "ecbab07969e76349dbb2f64afea08f6523160fcd50542e99729587ee34517426",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger.two_left": {
+      "text": "双指向左滑动",
+      "sourceHash": "04f66e702e45e7b27e1d8f78bc94f0bd7affd714903c48af0a7ae16a603a8c2e",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger_summary.two_left": {
+      "text": "可在仪表盘上的任意位置操作。",
+      "sourceHash": "68e8fa22098ec4c8adf991b3bfff6fdee6e04ff019a5856f00ea75a4571ecba6",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger.two_right": {
+      "text": "双指向右滑动",
+      "sourceHash": "ba201c9fd92404dd0a59f7542ef2389dc6a41740fc177a2d1ff57e53cd6cae7c",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger_summary.two_right": {
+      "text": "可在仪表盘上的任意位置操作。",
+      "sourceHash": "68e8fa22098ec4c8adf991b3bfff6fdee6e04ff019a5856f00ea75a4571ecba6",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger.two_up": {
+      "text": "双指向上滑动",
+      "sourceHash": "a5f781f463e4a231c803348a2f426cecefb29b7d696dc61949175072b6db70a7",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger_summary.two_up": {
+      "text": "可在仪表盘上的任意位置操作。",
+      "sourceHash": "68e8fa22098ec4c8adf991b3bfff6fdee6e04ff019a5856f00ea75a4571ecba6",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger.two_down": {
+      "text": "双指向下滑动",
+      "sourceHash": "0dff38366501a72cd1bd948d4bd43b18db6ef152d51cf85d8c121411d39a06e8",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger_summary.two_down": {
+      "text": "可在仪表盘上的任意位置操作。",
+      "sourceHash": "68e8fa22098ec4c8adf991b3bfff6fdee6e04ff019a5856f00ea75a4571ecba6",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger.two_double_tap": {
+      "text": "双指双击",
+      "sourceHash": "93014f7d6ab5d4c762022661cf1127f5b31cf5f61105c1af47eaf3137985c980",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger_summary.two_double_tap": {
+      "text": "可在仪表盘上的任意位置操作。",
+      "sourceHash": "68e8fa22098ec4c8adf991b3bfff6fdee6e04ff019a5856f00ea75a4571ecba6",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger.hold_top_left": {
+      "text": "按住左上角",
+      "sourceHash": "91239aa248c21843a0a14b877c2854c1975546620f04822f961ebff3c5572844",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger_summary.hold_top_left": {
+      "text": "按住约一秒。快速点按此处七次仍可解锁仪表盘。",
+      "sourceHash": "5c48279cfcbced84f42f5481e926b158e37cafcf430a6730a38044cd68e8f78e",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger.hold_top_right": {
+      "text": "按住右上角",
+      "sourceHash": "a44c1de6813519c75dcaa489e9e8151ff41c6f05276c93fd3b338594f35ea39a",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger_summary.hold_top_right": {
+      "text": "按住约一秒。",
+      "sourceHash": "03657c6634bdd5395b1dd4e31c1e47d678cefa24487557689f8808af372d6e63",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger.hold_bottom_left": {
+      "text": "按住左下角",
+      "sourceHash": "c3055f8d7dea711ea91cd8c3c7c54014d658050c8632f48fb491f2d12e1ef09a",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger_summary.hold_bottom_left": {
+      "text": "按住约一秒。",
+      "sourceHash": "03657c6634bdd5395b1dd4e31c1e47d678cefa24487557689f8808af372d6e63",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger.hold_bottom_right": {
+      "text": "按住右下角",
+      "sourceHash": "ae6c6a163c5e4cafa1f13a82f9feebfa2131fa4766c384ae088df8be6c6514e0",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger_summary.hold_bottom_right": {
+      "text": "按住约一秒。",
+      "sourceHash": "03657c6634bdd5395b1dd4e31c1e47d678cefa24487557689f8808af372d6e63",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger.wave": {
+      "text": "熄屏时挥手",
+      "sourceHash": "87936eb7089e3d19a88ec527534a26ac24332a200f76932b700b37348d870d8f",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.trigger_summary.wave": {
+      "text": "屏幕关闭时，在面板前挥手。仅适用于带有接近传感器的面板。",
+      "sourceHash": "5f7a515c854359e85a5556ddecae9a09b3ee4f484ab52b6697798b3afba7aa7d",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.none": {
+      "text": "关闭",
+      "sourceHash": "ca7981b46ecf2c1787b6d76d81d9fd7fa0ca95842e2fcc2a452869891a9334d1",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.back": {
+      "text": "返回",
+      "sourceHash": "76900f1bfd16c8d4dd3d25e6f46638d7165aee23883ccea6bfe071c514421769",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.next_view": {
+      "text": "下一个视图",
+      "sourceHash": "37d655edd1fec225bdea4e95eb2281bc9e1cd87e958316fc5653ef5b052ef590",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.previous_view": {
+      "text": "上一个视图",
+      "sourceHash": "7c57bf9dbb757fd6f2795a648e59695b1df208822aa320a374546fc901a9bc87",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.default_dashboard": {
+      "text": "默认仪表盘",
+      "sourceHash": "4913c67008f3ac58e570bd6ad4335646c4aa83985939b355bf7b7e5b06735817",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.reload": {
+      "text": "重新加载页面",
+      "sourceHash": "fdb615579fd060a0426aa7deaeb1e67dcd274d3d22340ab71ba3b5f224bdb88b",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.search": {
+      "text": "快速搜索",
+      "sourceHash": "7d186b29779eee7f661d3d81ce1e8cc0cdeb9fd6914d391236eac867147f8a1e",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.wake": {
+      "text": "唤醒屏幕",
+      "sourceHash": "56f02b29b1ab23bf39c5d1937cbf27bc5e36b5527e04d21b5cfa79d7cc967ef3",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.screen_off": {
+      "text": "关闭屏幕",
+      "sourceHash": "60b978d865ae80e7c940b2fd6f15f6be66519be121bd614978f2edc29658cf2d",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.screensaver": {
+      "text": "启动或停止屏保",
+      "sourceHash": "9dcb13d7840ac3b40693f738f56cb34c9c79da7a0ef8c6e606236d13cfccb4ce",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.brightness_up": {
+      "text": "调高亮度",
+      "sourceHash": "8ec60b0889be8db021ae3da6d11e46f11dbedfaee2d05277d67142758031b282",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.brightness_down": {
+      "text": "调低亮度",
+      "sourceHash": "02012c97e8ae41f383022a04b9f45db6b19af452b1acf4c2fd59c031a9b5b5ee",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.navbar": {
+      "text": "显示导航栏",
+      "sourceHash": "e790ac719ea6d376c8d8488dc85d4c593592d62706661ebdf440c5bc53a223f1",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.settings": {
+      "text": "打开面板设置",
+      "sourceHash": "c6330de5351ce17edd287eaabd5723dd21ae9fb619898fd5163d5375eef7c5d1",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.launcher": {
+      "text": "应用启动器",
+      "sourceHash": "b559ca8dd4023dd67928859f91c1b68ac277c7223badb1c654db8e2fc6d0aca3",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.lock": {
+      "text": "锁定或解锁仪表盘",
+      "sourceHash": "76fbc012674b740a64eed615bab99aa1813766593d3323f0a9dd9e173a8945b2",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.guide": {
+      "text": "显示手势指南",
+      "sourceHash": "452255e87a05667e69ec48af3bb5df44262db1600a8c9d73479856b4e39f41f7",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.assist": {
+      "text": "启动 Assist",
+      "sourceHash": "13f546b9555e88fabd9d338f3b9a42a497213a02cd1a8577f589ff5dcfde4084",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.assist_stop": {
+      "text": "停止 Assist",
+      "sourceHash": "b403c50c7178e758c702b8ccd676dad5f0eedc127bedf14e7f0d2e7d037ae0f6",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.area_lights_off": {
+      "text": "关闭此区域的灯",
+      "sourceHash": "7945cab4cb5cf98b1f5cbc130464969d1e122bcc4a15d6a3416839b0f8e80c6a",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.area_lights_on": {
+      "text": "打开此区域的灯",
+      "sourceHash": "aba800fb8961e5cea8be69b5cfa33c6bd26a38330d3ce88e22011bfe7e15a5bd",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.event": {
+      "text": "发送手势事件",
+      "sourceHash": "0b521c20a580d5f19db051ec89c649473e8d75563aa642e72c8d05f1e2324b12",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.play_pause": {
+      "text": "播放或暂停此面板的媒体",
+      "sourceHash": "b6332525347618b2b3ac626f0d1b5e7247856687b9632f50978c0db327d83c4a",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.group.navigation": {
+      "text": "导航",
+      "sourceHash": "3db65f8c2a7d1861b4bca37da3adec5aa7905931eb6faddbc595a35f75e6ca40",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.group.dashboards": {
+      "text": "仪表盘",
+      "sourceHash": "a53bcafb67d960dfa5c39237f0ec8ed84f32b49ed717e09913441d86ebaa327a",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.group.screen": {
+      "text": "屏幕",
+      "sourceHash": "6e56137e21d3222a2e3135fc3458286fc3fb6b2e2c679e9ae28db268fe982af7",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.group.panel": {
+      "text": "面板",
+      "sourceHash": "d0d91173008b6f839a8380e77582a9072bef1d0971459683f35ca072792818f5",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.group.cameras": {
+      "text": "摄像头",
+      "sourceHash": "a9b675db7c20dfbdc4a742e2b59345ed29b2530f02d4cef11519c2154c08da61",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.group.assist": {
+      "text": "Assist",
+      "sourceHash": "ac9e2cacfba09524c9ce8f3c7ed4a567ddf99881b99e412423ed7d38a2dfc181",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.group.scripts": {
+      "text": "脚本",
+      "sourceHash": "8d0e6b4ab60543cfb39c28fc2f8bc370ec1291fd6fc9ee2ab089c460b50710b5",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.group.automations": {
+      "text": "自动化",
+      "sourceHash": "ad1fb9ec0cb3c7a4747e4c161c83af164f3f49b2b88ed79f26c2af640a7af57e",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.group.area": {
+      "text": "此面板所在的区域",
+      "sourceHash": "dae3a6c0bb5cb468e0a52ba78fdb4d8fc692b931ec2d7131851e8ae608ee981d",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.group.home_assistant": {
+      "text": "Home Assistant",
+      "sourceHash": "2a366abb0cd47f51f3725bf0fb7ebcb4fefa6e20f4971e25fe2bb8da8145ce2b",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.group.media": {
+      "text": "媒体",
+      "sourceHash": "d357175cfe8978d39b0f86552dcd9404973493e2816101d9ff6c05ee248ef6bd",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.target.dashboard": {
+      "text": "打开 {name}",
+      "sourceHash": "f687d18152a5b541e172a5468106160deb5dd30fdee78ecb4596cdc835a4c013",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.target.camera": {
+      "text": "显示 {name}",
+      "sourceHash": "94cf7a9396b0b6468e9d130ca2ea73ca85eb19f59e7b23d998c31b2c49939a5c",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.target.script": {
+      "text": "运行 {name}",
+      "sourceHash": "7e8d49b80b7db8ae0f9f855dcea020d9a124fca1f7bf1ecb15a63ed0a88afb11",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.target.automation": {
+      "text": "触发 {name}",
+      "sourceHash": "8e3e9cfd84cd5910747f3b0722f6c5fbd348d2dbd8feddd6438f71ffcceea702",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.target_not_listed": {
+      "text": "{target} · 不在 Home Assistant 列表中",
+      "sourceHash": "8fd56b6ad3b934b260140100363ea189ac3709a4fd7c8d17d4d694da69bede09",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.this_panel": {
+      "text": "此面板",
+      "sourceHash": "07b0bb2d72884e16eacd20c0500f0118952f2b0c04adfd3827b66e4286178bf4",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.all_panels_value": {
+      "text": "所有面板：{action}。",
+      "sourceHash": "130911b123f42b6980b0a63cebbb180eac30dd05745824e45f508b894d002e34",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.reset": {
+      "text": "重置",
+      "sourceHash": "daee7606b339f3c339076fe2c9f372a3ff40c8ee896005d829c7481b64ca5303",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.reset_label": {
+      "text": "将“{gesture}”重置为“所有面板”的设置",
+      "sourceHash": "33113638c5eba10d7d23d30fb432957adfb7561aaf9b7ed0666f30143e082525",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.set": {
+      "text": "为此面板设置",
+      "sourceHash": "707466cec0c67bc399c0a2aa00b2e1ff6a279dcd84bc7bad9d033929762f32a9",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.set_summary": {
+      "text": "选择要在此面板上执行不同操作的手势。其余手势沿用“所有面板”的设置。",
+      "sourceHash": "62ba5e0ab14f8d150b2d514e3fabddf760e9cfd878892a364528394cc1f606eb",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.choose": {
+      "text": "选择…",
+      "sourceHash": "7ca41615c19be38d63b5defd85e2db57712e18014c8d9e985f449245c0fdabc4",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.show_followed": {
+      "text": "显示沿用“所有面板”设置的 {count} 个手势",
+      "sourceHash": "1c18c44d31286db230d45ebce831b51515228f76414dd80e3f1f64c9523d8495",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.show_followed_one": {
+      "text": "显示沿用“所有面板”设置的 1 个手势",
+      "sourceHash": "6bd3ba4311b8eb892c8b8aa2462a9e0f10012c04acb54c32a716770cc1c3a1a8",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.hide_followed": {
+      "text": "隐藏沿用“所有面板”设置的手势",
+      "sourceHash": "8df6a3b40a62ec8dbcedabf14170b3bd3aee8f9360ce884a60577cebb063b146",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.help_ha": {
+      "text": "脚本、自动化、区域操作和手势事件都在 Home Assistant 中处理，使用此面板的名称、所在区域和触发手势。因此，同一设置适用于每个房间。",
+      "sourceHash": "f2d6d67a844ffa63ac96e34dea898a0ee66f5809628839869858d0e36e4f77ef",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.unavailable": {
+      "text": "无法从此面板读取“所有面板”的手势设置。",
+      "sourceHash": "a7b4ecb82dd3e7869e8de78142b2af6382956edcc7622c78e868844752685ddd",
+      "state": "machine-cross-checked"
+    },
+    "settings.gesture_overrides.label": {
+      "text": "此面板上的手势",
+      "sourceHash": "c71843d2e0a6b829faf0d83d7597c5a159abba90942204ad8e8f43b8fa90e419",
+      "state": "machine-cross-checked"
+    },
+    "settings.gesture_overrides.summary": {
+      "text": "在此面板上执行不同操作的手势。",
+      "sourceHash": "2e58a818460807a32a58dd9f0b76fc481074b066d559a884a8a1b2fc3bc0f7a3",
+      "state": "machine-cross-checked"
+    },
+    "settings.gesture_overrides.help": {
+      "text": "在此设置的手势会执行此面板专用的操作。其余手势沿用 Panel Assistant 中“所有面板”的设置。",
+      "sourceHash": "f216759543ff9660c81af67c634650627c9eb09dd4904e1c1020a0da127a7d8d",
       "state": "machine-cross-checked"
     },
     "dashboard.support_report.cancel": {
       "text": "取消",
       "sourceHash": "19766ed6ccb2f4a32778eed80d1928d2c87a18d7c275ccb163ec6709d3eb2e27",
-      "state": "machine-cross-checked"
-    },
-    "dashboard.support_report.explanation": {
-      "text": "此面板遇到问题？请将诊断信息和近期日志发送给开发者。",
-      "sourceHash": "fa387c61f3768fb4102b5c50c2c994b2cb2d5cda99defe05d459353dbb0385ee",
       "state": "machine-cross-checked"
     },
     "dashboard.support_report.confirm": {
@@ -12853,6 +13008,21 @@
       "sourceHash": "ce970ad6c7dc5ece559234fae1972107f062e3beec436722b379013fcdc386bc",
       "state": "machine-cross-checked"
     },
+    "dashboard.support_report.explanation": {
+      "text": "此面板遇到问题？请将诊断信息和近期日志发送给开发者。",
+      "sourceHash": "fa387c61f3768fb4102b5c50c2c994b2cb2d5cda99defe05d459353dbb0385ee",
+      "state": "machine-cross-checked"
+    },
+    "dashboard.support_report.failed": {
+      "text": "无法发送报告。请改为下载上方的诊断信息，并将其作为附件添加到 GitHub 议题。",
+      "sourceHash": "6910cdfb64c55f077093204950ce6801af9a3d7a6e01b9ee40196bf91f8a3277",
+      "state": "machine-cross-checked"
+    },
+    "dashboard.support_report.send": {
+      "text": "发送给开发者",
+      "sourceHash": "fe807f247619b6c13c4b9fc4d3db8bf965509e33a49d8c42f91e4ecd3fb4d62d",
+      "state": "machine-cross-checked"
+    },
     "dashboard.support_report.sending": {
       "text": "正在发送…",
       "sourceHash": "b8ed5279e897be5def6b902caa5121b3c1ee6957209f715187878a93ae0ca8be",
@@ -12863,9 +13033,309 @@
       "sourceHash": "0cfc2a147b37f55cf7aa919f5b0bdd6042fa5bde61549f6bd6325c238601ceef",
       "state": "machine-cross-checked"
     },
-    "dashboard.support_report.failed": {
-      "text": "无法发送报告。请改为下载上方的诊断信息，并将其作为附件添加到 GitHub 议题。",
-      "sourceHash": "6910cdfb64c55f077093204950ce6801af9a3d7a6e01b9ee40196bf91f8a3277",
+    "configure.voice.wake_clips.command": {
+      "text": "唤醒后有语音命令",
+      "sourceHash": "76da9ad6d6e0987998e59f496f1d30154e91e7c40ee75ed7083788c8684d779d",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.count": {
+      "text": "Home Assistant 中有 {count} 段",
+      "sourceHash": "b6f1992899f7f7a54fc73b1774c431d7537733fb3f0e0252ca9fa112b0800b00",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.day": {
+      "text": "收集 1 天",
+      "sourceHash": "1a0558fa1cfbd64c67900c6ffd5d20b2639931df948c81fcfcd281332ebdd7c2",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.day_from_now": {
+      "text": "从现在起收集 1 天",
+      "sourceHash": "a4c71e10c0cc6d4120d16fe917f7b9cb1f008ad2e0b485c01da8816ab2b1cf42",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.delete": {
+      "text": "删除",
+      "sourceHash": "e2d0a54968ead24efc0dffa6ac78fc606dceec34a0f586177a74a54cc2272cf8",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.delete_all": {
+      "text": "全部删除",
+      "sourceHash": "978111835dfadd7a1327db1cd6613b6109d92a0dfe4c627f64eaeae6056bff21",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.delete_all_confirm": {
+      "text": "从 Home Assistant 中删除此面板的全部 {count} 段唤醒录音？",
+      "sourceHash": "f4c9d5200c92e032e93989a95e6040d7e1597fcfdce189a917666c1730b21810",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.download": {
+      "text": "全部下载",
+      "sourceHash": "f7917eced9c2ee6916055f126745292488c68801263a37927ed2739ada50c232",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.download_help": {
+      "text": "每段录音都是唤醒词检测器听到的声音，未经增益处理。下载内容包括 WAV 文件，以及记录时间、唤醒词和得分的列表。",
+      "sourceHash": "a3f6a9944eb8fab85216f2ffedd5aae38ea856abf6ab991e67677607b56c4106",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.empty": {
+      "text": "暂无录音。每次语音唤醒时都会保存一段录音。",
+      "sourceHash": "6347c7dbfbda9a2dc25cb1a291900f8013220b770fb71d868d0a251c022be258",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.hour": {
+      "text": "收集 1 小时",
+      "sourceHash": "445a11fd9d5e53b109a52eebe461b3261d1b9b79cb4c2648cbb9d68f433de1e6",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.hour_from_now": {
+      "text": "从现在起收集 1 小时",
+      "sourceHash": "6730892da755c28bc6031556aa3271e2b516f277ab80b6a0832e90d7a3559ac2",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.in_panel_assistant": {
+      "text": "在 Panel Assistant 中打开此面板的“设置”页面，即可播放、下载或删除录音。",
+      "sourceHash": "407afc2b8d807a067719544cdd6f6b9a04a04c6eaf8ce1c40c55ae0637c19eb2",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.keeping": {
+      "text": "每次语音唤醒都会保存唤醒前的声音，收集持续到 {time}。",
+      "sourceHash": "888d8461b80c266c6ae1d1ea5bf5a2942df05de15d58ae4a50992ec945e40de3",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.last_handover": {
+      "text": "Home Assistant 上次接收录音的时间为 {time}。",
+      "sourceHash": "12acf66bf89f7bda5b6c691f3abf9288ce29853f22dca670c4c6d157569a903f",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.more": {
+      "text": "显示较早的 {count} 段录音",
+      "sourceHash": "e7dbe19ac85ed44e3c1fd4fc1cc022186a9ad88848be0ad1b75cf4ef09dffa71",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.no_command": {
+      "text": "唤醒后没有说话",
+      "sourceHash": "e0aac524afa9f981aacd0de3494d4d30b2c8a80ce677ba621a25bbed6890862d",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.off": {
+      "text": "关闭",
+      "sourceHash": "ca7981b46ecf2c1787b6d76d81d9fd7fa0ca95842e2fcc2a452869891a9334d1",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.on": {
+      "text": "开启",
+      "sourceHash": "130011756125313c72f2cab730db4347e2841526d236a89cb25f38789fa49229",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.on_until": {
+      "text": "开启至 {time}",
+      "sourceHash": "25d4bed92e57688c44addd3556b2b67092a17a0cb8141e8af625cd3b13762d62",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.paused_full": {
+      "text": "此面板上有 {count} 段录音等待接收，已达上限。Home Assistant 取走这些录音前，保存已暂停。",
+      "sourceHash": "d7bf20bef4900c6dc773d169969b2a57e4967581d257a579b995e986f2838d4f",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.paused_not_granted": {
+      "text": "保存已暂停，直到 Panel Assistant 连接并接受唤醒录音。",
+      "sourceHash": "286a472635f68c0afd6cb61ece1c364acbb3b18abe75a304809b768d88bc96d7",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.paused_storage": {
+      "text": "面板存储空间不足，已暂停保存。",
+      "sourceHash": "f8e6ec839cf0603b9137a6e9dac561d8fe243b17f75aff41ee69bcb4bbcc9ed7",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.play": {
+      "text": "播放",
+      "sourceHash": "436e61016e26fcb773b9725745cbbf0afe7f001ea26041a814a7712c2925c442",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.score": {
+      "text": "得分 {score}，阈值 {cutoff}",
+      "sourceHash": "b3d43f1d2930ec30d85fcc71606dd3b57ca536b768b842b54bbdb000a0385936",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.stop": {
+      "text": "立即停止",
+      "sourceHash": "6ebe38635e6234cdfb08342a0d1f55baafcecf8ced7dd38094f9f382994a2040",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.stop_link": {
+      "text": "停止",
+      "sourceHash": "cae7d57bc067a514b8e34c9589631a95c7dc051638ddd2a190773269279a99df",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.title": {
+      "text": "唤醒录音",
+      "sourceHash": "3b93b174fad36fea4f868bc7cd63ef021d9d77980bb6b3b191697fca12410b56",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.waiting": {
+      "text": "此面板上有 {count} 段录音等待接收。",
+      "sourceHash": "03583868198be34de821f345280c3ce47f8647e4b6ab36cca8101f1ca088e8e8",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.week": {
+      "text": "收集 7 天",
+      "sourceHash": "8098d29ff93012ed3657c20493416ef7391e1646c976dbf5051117f33834b3b2",
+      "state": "machine-cross-checked"
+    },
+    "configure.voice.wake_clips.week_from_now": {
+      "text": "从现在起收集 7 天",
+      "sourceHash": "62c02f19ff17c50730b2cfe512ff3151278f39497ed9d77de316e20632403e93",
+      "state": "machine-cross-checked"
+    },
+    "settings.voice_wake_clips_until.help": {
+      "text": "每次语音唤醒启动对话时，保存唤醒前 3 秒的声音并发送到 Home Assistant，方便回听触发唤醒的声音。Home Assistant 会在每段录音录制完成 30 天后将其删除。\n\n录音收集最迟在 7 天后自动停止。Home Assistant 无法接收时，面板最多暂存 25 段录音。暂存满后，在这些录音被取走之前，面板不会保存新录音。",
+      "sourceHash": "41f54f9c2954db6b07004fd6635fe0756fa2e57bddd1b2030b160458845e5ac1",
+      "state": "machine-cross-checked"
+    },
+    "settings.voice_wake_clips_until.label": {
+      "text": "保存唤醒录音",
+      "sourceHash": "07a4d96df76be02abebe58d5d5c0de34520f5048517464be43fce27875b54fc8",
+      "state": "machine-cross-checked"
+    },
+    "settings.voice_wake_clips_until.summary": {
+      "text": "将每次语音唤醒前 3 秒的声音保存到 Home Assistant，方便回听触发唤醒的声音。",
+      "sourceHash": "28b8f1170f961ef7550a367f56e2fdad3c55ccb8ac2801e27a8c4a77af24d3b4",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.action.ignore": {
+      "text": "无操作",
+      "sourceHash": "67e1bca0889ba21ce995cb2e05f0a0f19aad003a39ddcd8a336eaadb9c8a1b4f",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.add": {
+      "text": "添加",
+      "sourceHash": "9fd728c66c9a256b121472dabf32a34317aed01d8427d70ec830289cf23a7cc8",
+      "state": "machine-cross-checked"
+    },
+    "configure.gestures.ignore_note": {
+      "text": "手势会被拦截并忽略，仪表盘不会收到该手势。",
+      "sourceHash": "90b55543a38e49bd8a4af4d4b7d6ce5cb5c1c5453c7a7d020e59a551cb3467af",
+      "state": "machine-cross-checked"
+    },
+    "configure.renderer.central.follows": {
+      "text": "来自“所有面板”。",
+      "sourceHash": "b1e05b7f246bd5ea0eb299105fb84142eb335266849f8c5e5908b4abc1eb8008",
+      "state": "machine-cross-checked"
+    },
+    "configure.renderer.central.this_panel": {
+      "text": "此面板",
+      "sourceHash": "07b0bb2d72884e16eacd20c0500f0118952f2b0c04adfd3827b66e4286178bf4",
+      "state": "machine-cross-checked"
+    },
+    "configure.renderer.central.all_panels_value": {
+      "text": "所有面板：{value}。",
+      "sourceHash": "a4b98e0cd6226b1051e1099f23dfc608faf8c5ea1dcd4e2cb9c09958a1228704",
+      "state": "machine-cross-checked"
+    },
+    "configure.renderer.central.reset": {
+      "text": "重置",
+      "sourceHash": "daee7606b339f3c339076fe2c9f372a3ff40c8ee896005d829c7481b64ca5303",
+      "state": "machine-cross-checked"
+    },
+    "configure.renderer.central.reset_label": {
+      "text": "将“{setting}”重置为“所有面板”的设置",
+      "sourceHash": "9f643c92e7cb7313125a807c9f3d464d1fb9985871064850ba28a8c3df53226c",
+      "state": "machine-cross-checked"
+    },
+    "configure.renderer.central.on": {
+      "text": "开启",
+      "sourceHash": "130011756125313c72f2cab730db4347e2841526d236a89cb25f38789fa49229",
+      "state": "machine-cross-checked"
+    },
+    "configure.renderer.central.off": {
+      "text": "关闭",
+      "sourceHash": "ca7981b46ecf2c1787b6d76d81d9fd7fa0ca95842e2fcc2a452869891a9334d1",
+      "state": "machine-cross-checked"
+    },
+    "settings.adaptive_volume.help": {
+      "text": "根据室内噪声传感器的测量值调节助手回复和播报的音量。房间安静时音量较低，嘈杂时最高可达到当前面板音量。音乐和其他媒体仍按面板音量播放。\n\n手动调节面板音量后，所选音量会保持到房间明显变吵或变安静。此功能需要启用室内噪声传感器。",
+      "sourceHash": "ffb6e8c980c8cb053b49e473bbc8c6bc26c6ce7d8346558d627ee4391c664a7b",
+      "state": "machine-cross-checked"
+    },
+    "settings.adaptive_volume.label": {
+      "text": "自适应语音音量",
+      "sourceHash": "9c1ddaa306738cfde61a3d40e9b132effbae6070dd8b00bd5adf724344960beb",
+      "state": "machine-cross-checked"
+    },
+    "settings.adaptive_volume.summary": {
+      "text": "房间安静时降低回复和播报的音量。",
+      "sourceHash": "16651b9610663fde38ff317f33229dd197272227407a8cef38503353da4f1d30",
+      "state": "machine-cross-checked"
+    },
+    "settings.adaptive_volume_quiet_percent.help": {
+      "text": "房间安静时，回复和播报的音量占面板音量的百分比。房间越吵，回复和播报的音量就越高，直至达到当前面板音量。",
+      "sourceHash": "91b2ffaf1ba14ff597c81b439032a7fa68ef75b2c1ce84e51fa8e04bad7db648",
+      "state": "machine-cross-checked"
+    },
+    "settings.adaptive_volume_quiet_percent.label": {
+      "text": "安静时的自适应音量 (%)",
+      "sourceHash": "5b8f89d5b8f90e9de59dcdbac8ef9a786a549f138c028bd9559275be775df9ee",
+      "state": "machine-cross-checked"
+    },
+    "settings.adaptive_volume_quiet_percent.summary": {
+      "text": "房间安静时，回复音量占面板音量的比例。",
+      "sourceHash": "1717234bce801923ed5a2436fec7f47c832394e10bc6b831e3bf61655e1ecb7d",
+      "state": "machine-cross-checked"
+    },
+    "settings.room_noise_level.help": {
+      "text": "室内噪声比此面板在安静时的基准高出的分贝数。仅在启用「室内噪声传感器」时上报。",
+      "sourceHash": "fd9a08a5b7633b7ff658b1fdb36031147cda1d44f9efe336774c79cce0db4666",
+      "state": "machine-cross-checked"
+    },
+    "settings.room_noise_level.label": {
+      "text": "室内噪声水平",
+      "sourceHash": "f75786f7484899b2c7168d496cf9de951d5a95a187374b3b5f6785483d2873aa",
+      "state": "machine-cross-checked"
+    },
+    "settings.room_noise_level.summary": {
+      "text": "室内噪声比此面板在安静时的基准高出多少。",
+      "sourceHash": "a4a64caf719e33b02a107c2712619de86c440021dc70f5ac84e2a80e6584422e",
+      "state": "machine-cross-checked"
+    },
+    "settings.room_noise_sensor.help": {
+      "text": "测量室内噪声比此面板在安静时的基准高出的分贝数，并将测量值上报给 Home Assistant。\n\n面板只发送测量值，声音不会被录制或发送。语音助手关闭时，启用此传感器也会开启麦克风，但仅用于测量。面板自身的回复和播报不计入测量结果。",
+      "sourceHash": "9b0a0430525d3b7ae5e3c222d2eb5b3485f41b0b51e61e78f26c152502067524",
+      "state": "machine-cross-checked"
+    },
+    "settings.room_noise_sensor.label": {
+      "text": "室内噪声传感器",
+      "sourceHash": "4e741024c9b091f60c1358ab12a04bfe36aa2089978cf4ee13badab064eb6a68",
+      "state": "machine-cross-checked"
+    },
+    "settings.room_noise_sensor.summary": {
+      "text": "向 Home Assistant 上报室内噪声水平。",
+      "sourceHash": "9e5c6111ac0af70e23e83f34e8f907a8a138207b67fb3432ee4d6cb878b67cc5",
+      "state": "machine-cross-checked"
+    },
+    "runtime.ha_time.detail": {
+      "text": "自动校正未能消除时钟或时区差异。时钟差值：{minutes} 分钟（面板时间减去 Home Assistant 时间）。面板时区：{zone}；Home Assistant 时区：{ha_zone}。请检查 Android 的日期和时间设置。现有 NTP 服务器和自动时间设置均已保留。",
+      "sourceHash": "7811ac0ebd59d870d309580a31367e577d9698a8fc7708ed3502299122dd74ee",
+      "state": "machine-cross-checked"
+    },
+    "runtime.ha_time.title": {
+      "text": "面板时间与 Home Assistant 不同",
+      "sourceHash": "11c6cfbf5e02e3448acda3613fd95ded3c4450cd6d93139824295531203d28f6",
+      "state": "machine-cross-checked"
+    },
+    "settings.ha_time_sync.help": {
+      "text": "每五分钟通过现有连接检查 Home Assistant 的时间。在 Android 权限或已有超级用户权限允许的情况下，更改时间和时区。失败会记入日志；若仍有较大时钟误差或时区差异，则显示警告。保留 Android 的自动时间设置及已配置的 NTP 服务器。关闭此项可将计时交由 Android 管理。如果时钟错误导致无法建立安全连接，可能需要手动校正。",
+      "sourceHash": "a2b18ee2281ecb2b01ac33f5a5e8303ea3020c3fa0f57c770734b5d870de69d6",
+      "state": "machine-cross-checked"
+    },
+    "settings.ha_time_sync.label": {
+      "text": "使用 Home Assistant 的时间和时区",
+      "sourceHash": "98a39fb530d2019ebb41c310d7111dfc54fbd897b132c534766e90a396d0dbe0",
+      "state": "machine-cross-checked"
+    },
+    "settings.ha_time_sync.summary": {
+      "text": "使此面板的时钟和时区与 Home Assistant 保持一致。",
+      "sourceHash": "b48c666d4078891283887e70ce96dc1cf1440968a555977e2bfcaa31422b905d",
       "state": "machine-cross-checked"
     }
   }

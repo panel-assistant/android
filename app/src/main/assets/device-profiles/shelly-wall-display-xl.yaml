@@ -1,6 +1,6 @@
 schema: 2
 id: shelly-wall-display-xl
-version: 1.0.1
+version: 1.2.0
 display_name: Shelly Wall Display XL
 soc_class: Unconfirmed
 metadata:
@@ -9,13 +9,16 @@ metadata:
   license: Apache-2.0
   maturity: experimental
   limitations:
-    - Named button and proximity inputs are based on XL Linux input captures. Android accessibility delivery on the XL still needs live-hardware confirmation.
-    - The on-board relay uses inverted polarity and is not offered by this profile.
-    - Proximity uses normal polarity via gpio_keys F5 near and F6 far pulses (mapped to 1 = near, 0 = clear by the Android key router); calibrate on the panel before using proximity wake.
+    - The five numbered firmware inputs are one wired SW switch input (input:0, delivered by firmware as Android KeyEvent KEYCODE_1 or KEYCODE_BOOKMARK) plus four side bezel buttons (input:1 to input:4, KEYCODE_F1 to KEYCODE_F4 on adc-keys); the power key is separate (KEYCODE_F10 on rk805 pwrkey). Android accessibility delivery on the XL still needs live-hardware confirmation.
+    - One on-board relay is offered directly via /sys/class/strelay/relay1 with inverted polarity (0 = on, 1 = off) only when the app can read and write the node without privilege; relay terminals are inert on USB power.
+    - Proximity uses normal radar polarity via gpio_keys F5 near and F6 far pulses (mapped to 1 = near, 0 = clear by the Android key router); calibrate on the panel before using proximity wake.
+    - Radar configuration uses UART /dev/ttyS0 at 115200 baud 8N1 (0x58 request / 0x59 reply with 16-bit LE additive checksum); any SensorManager TYPE_PROXIMITY listener must be unregistered while /dev/ttyS0 is open.
+    - Display orientation mapping swaps landscape and portrait relative to Stargate (UP=0, RIGHT=1, DOWN=8, LEFT=9); no accelerometer is fitted.
     - Screen and Stargate service routes follow the shared modern Shelly firmware behavior; runtime checks determine availability.
 requires:
   min_core_version: 1.0.0
   drivers:
+    - relay.sysfs
     - screen.vendor-rpc
     - sensor.android
     - input.android-keys
@@ -62,22 +65,26 @@ platform:
       activity: cloud.shelly.stargate/.activities.MainActivity
       port: 8021
 hardware:
+  relay_base: /sys/class/strelay
+  relay_count: 1
+  relay_polarity: inverted
   led:
     mechanism: none
     transfer: identity
   # Projected from the X2i: Stargate's Ui.Screen.Set, confirmed on the backlight node. Falls back to
   # the screen timeout, then to dimming when Android does not sleep or the secure-settings grant is missing.
   screen_off: vendor-rpc
+  min_brightness: 1
   has_button_backlight: false
 sensors:
-  proximity_technology: Infrared
+  proximity_technology: Radar
   proximity_calibration:
     format_version: 2
     revision: 1
     mode: binary
     clear_raw: 0.0
     near_raw: 1.0
-    verification: Shelly Wall Display XL (Blake) normal proximity via gpio_keys (F5 near -> 1, F6 far -> 0).
+    verification: Shelly Wall Display XL (Blake) normal radar proximity via gpio_keys (F5 near -> 1, F6 far -> 0).
   light_technology: Ambient light
   cht8305: false
   room_temp_offset_c: 0.0

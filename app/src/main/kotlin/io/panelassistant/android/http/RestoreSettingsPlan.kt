@@ -33,11 +33,16 @@ internal fun restorableSettingValue(key: String, value: String, configuredOrigin
         else -> value
     }
 
-/** Live settings the panel cannot apply because it lacks the required capability. */
+/**
+ * Live settings the panel cannot apply because it lacks the required capability. A renderer setting is
+ * only stored for the renderer to read, so it travels with the archive even where this panel hides it
+ * (Hide Android system bars on a panel with no bar), as it did before it became live.
+ */
 internal fun unavailableRestoreSettings(values: Map<String, String>, capabilities: Capabilities): List<String> =
     values.filter { (key, value) ->
         SettingsRegistry.spec(key)?.let {
-            it.liveApply && !it.canApplyValue(value, capabilities) &&
+            it.liveApply && it.renderer == io.panelassistant.android.config.RendererApply.NONE &&
+                !it.canApplyValue(value, capabilities) &&
                 // Restoring the off/default state of Meta Portal's opt-in USB ADB setting is a safe
                 // no-op on non-Portal panels; only an ON ("true") choice requires Portal + permission.
                 !(key == "usb_adb_persist" && value == "false")
@@ -60,6 +65,10 @@ internal fun RestoreConfigPlan.withAvailableLiveSettings(
             skippedReasons["adb_keep_off"] = "adb_keep_off: skipped to preserve Keep ADB off"
         }
     }
+    val restoringKeepOff = values["adb_keep_off"] == "true" && "adb_keep_off" !in skippedReasons
+    if (values["usb_adb_persist"] == "true" && (keepAdbOff || restoringKeepOff)) {
+        skippedReasons["usb_adb_persist"] = "usb_adb_persist: skipped because Keep ADB off is enabled"
+    }
     if (skippedReasons.isEmpty()) return this
     return copy(
         values = values - skippedReasons.keys,
@@ -78,6 +87,8 @@ internal fun planRestoreSettings(
     for ((key, value) in migrated) {
         val spec = SettingsRegistry.spec(key)
         when {
+            // Archives cannot set owner-only choices; restore recovery controls REST separately.
+            key in SettingsRegistry.ownerOnlyKeys -> Unit
             SettingsRegistry.isPersistedExposure(key) -> {
                 val normalized = SettingValue.parseBool(value)?.toString()
                 if (normalized == null) errors += "$key: expected a boolean" else accepted[key] = normalized

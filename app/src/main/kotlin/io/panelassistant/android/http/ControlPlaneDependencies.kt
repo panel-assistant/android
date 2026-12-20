@@ -5,13 +5,15 @@ import android.util.Log
 import io.panelassistant.android.Config
 import io.panelassistant.android.backup.PanelBackup
 import io.panelassistant.android.control.Su
-import io.panelassistant.android.security.SensitiveOperation
+import io.panelassistant.android.device.WebViewPolicy
+import io.panelassistant.android.util.AndroidWebViewUpdateIo
 import io.panelassistant.android.util.AppInstaller
 import io.panelassistant.android.util.CompanionInstaller
 import io.panelassistant.android.util.ConfirmedSelfInstaller
 import io.panelassistant.android.util.HelperClient
+import io.panelassistant.android.util.InstallOperationResult
 import io.panelassistant.android.util.InstallProgress
-import io.ktor.server.application.ApplicationCall
+import io.panelassistant.android.util.WebViewObservation
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -25,7 +27,11 @@ internal fun controlPlaneDependencies(
     playAudio: (String) -> Boolean,
     onInstallComponent: (String, String, String) -> Boolean,
     buildBackupArtifact: (CompanionBackupRequest, String) -> PanelBackup.Artifact,
-    authorizeSensitive: suspend (OpCall, SensitiveOperation, String, String) -> Boolean,
+    streamableBackup: () -> PanelBackupBuilder.Streamable,
+    webViewPolicy: () -> WebViewPolicy = { WebViewPolicy.EMPTY },
+    currentWebViewPackage: () -> String? = AndroidWebViewUpdateIo::currentWebViewPackage,
+    observeWebView: () -> WebViewObservation? = { AndroidWebViewUpdateIo.observe(appContext) },
+    observeWebViewPackage: (String) -> WebViewObservation? = { AndroidWebViewUpdateIo.observe(appContext, pkg = it) },
 ): ControlPlaneRouteDependencies = ControlPlaneRouteDependencies(
     playAudio = playAudio,
     installComponent = onInstallComponent,
@@ -46,34 +52,47 @@ internal fun controlPlaneDependencies(
             buildBackupArtifact(request, passphrase)
         }
     },
+    streamableBackup = { withContext(Dispatchers.IO) { streamableBackup() } },
     backupFileStem = { config.panelId },
-    authorize = authorizeSensitive,
+    supersededBackups = { io.panelassistant.android.dashboard.SupersededDatabaseBackups(appContext) },
     apkUpload = ApkUploadRouteDependencies(
         enabled = { config.apkUploadAllowed },
         rootAvailable = { HelperClient.available() || Su.availableCachedIsolated() },
         confirmedSelfUpdate = { ConfirmedSelfInstaller.available(appContext) },
         ownPackage = appContext.packageName,
+        directSuAvailable = { Su.availableCachedIsolated() },
+        confirmOtherUpload = { ConfirmedSelfInstaller.available(appContext, otherPackage = true) },
         pending = pendingApks,
         createStagingFile = { ApkUploadStaging.create(appContext.cacheDir) },
         inspect = { staged ->
             withContext(Dispatchers.IO) { AppInstaller.inspect(appContext, staged.absolutePath) }?.let {
-                UploadedApkIdentity(it.pkg, it.version, it.signerSha256, it.signerSha256s, it.versionCode)
+                UploadedApkIdentity(it.pkg, it.version, it.signerSha256, it.signerSha256s, it.versionCode, it.minSdk, it.abis)
             }
         },
+        webViewPolicy = webViewPolicy,
+        currentWebViewPackage = currentWebViewPackage,
+        observeWebView = observeWebView,
+        observeWebViewPackage = observeWebViewPackage,
         startInstall = { claimed, progress ->
             val apk = claimed.file
             val job = scope.launch {
                 val result = runCatching {
-                    installUploadedApk(
-                        claimed,
-                        install = { AppInstaller.installLocalApk(appContext, it) },
-                    )
+                    installUploadedApk(claimed) { file ->
+                        AppInstaller.installLocalApk(
+                            context = appContext,
+                            apk = file,
+                            webViewPolicy = webViewPolicy,
+                            observeWebView = observeWebView,
+                            observeWebViewPackage = observeWebViewPackage,
+                            currentWebViewPackage = currentWebViewPackage,
+                        )
+                    }
                 }.getOrElse {
                     apk.delete()
-                    "error: ${it.message}"
+                    InstallOperationResult("error: ${it.message}")
                 }
-                Log.i("ha-paneld/http", "APK upload install: $result")
-                InstallProgress.finish(progress, result)
+                Log.i("ha-paneld/http", "APK upload install: ${result.message}")
+                InstallProgress.finish(progress, result.message, presentation = result.presentation)
             }
             job.invokeOnCompletion { cause -> if (cause != null) apk.delete() }
             InstallProgress.finishOnFailure(progress, job)

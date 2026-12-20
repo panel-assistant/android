@@ -112,6 +112,47 @@ class DiagCapabilityPolicyTest {
         val pin = DiagReader.screenOnOffCapability(ScreenOff.DEVICE_ADMIN, false, false, deviceAdminActive = true, deviceSecure = true)
         assertEquals("ok", pin.status)
         assertTrue(pin.note(englishCatalogue), pin.note(englishCatalogue).endsWith("a screen lock PIN is set, so waking needs that PIN"))
+
+        // Screen-timeout keeps accessibility lock opt-in: without WRITE_SETTINGS or device admin it stays degraded.
+        val timeoutA11y = DiagReader.screenOnOffCapability(
+            ScreenOff.SCREEN_TIMEOUT, false, false,
+            canWriteSettings = true, stayOnDefeatsTimeout = true, accessibilityLockReady = true,
+        )
+        assertEquals("degraded", timeoutA11y.status)
+        assertEquals(
+            "DIM ONLY — needs WRITE_SETTINGS or an active device admin to let Android sleep",
+            timeoutA11y.note(englishCatalogue),
+        )
+
+        // Explicit accessibility-lock reports ready, device-admin fallback, PIN note, and its own actionable degraded grant note.
+        val a11yReady = DiagReader.screenOnOffCapability(
+            ScreenOff.ACCESSIBILITY_LOCK, false, false,
+            accessibilityLockReady = true, deviceSecure = true, localWake = setOf(LocalWake.TOUCH, LocalWake.PROXIMITY),
+        )
+        assertEquals("ok", a11yReady.status)
+        assertEquals(
+            "Android sleep via the accessibility screen lock; any touch wakes it; a wave wakes it once proximity is calibrated; Home Assistant always wakes it; a screen lock PIN is set, so waking needs that PIN",
+            a11yReady.note(englishCatalogue),
+        )
+
+        val a11yAdminFallback = DiagReader.screenOnOffCapability(
+            ScreenOff.ACCESSIBILITY_LOCK, false, false,
+            deviceAdminActive = true, accessibilityLockReady = false,
+        )
+        assertEquals("ok", a11yAdminFallback.status)
+        assertTrue(a11yAdminFallback.note(englishCatalogue), a11yAdminFallback.note(englishCatalogue).contains("device-admin screen lock"))
+
+        // Explicit accessibility-lock with only WRITE_SETTINGS (or API < 28 / disconnected) must not offer WRITE_SETTINGS.
+        val a11yDegraded = DiagReader.screenOnOffCapability(
+            ScreenOff.ACCESSIBILITY_LOCK, su = true, daemon = true,
+            canWriteSettings = true, deviceAdminActive = false, accessibilityLockReady = false,
+        )
+        assertEquals("degraded", a11yDegraded.status)
+        assertEquals(
+            "DIM ONLY — needs the Panel Assistant accessibility service (Android 9+) or an active device admin to let Android sleep",
+            a11yDegraded.note(englishCatalogue),
+        )
+        assertFalse(a11yDegraded.note(englishCatalogue).contains("WRITE_SETTINGS"))
     }
 
     /** A profile's `hardware.local_wake` replaces the generic "only where the touchscreen is a wake source" wording. */
@@ -334,7 +375,7 @@ class DiagCapabilityPolicyTest {
         val privateValue = "private-room-or-network.example"
         val facts = linkedMapOf(
             "ha-paneld" to "0.9.5-rc1 (build 294)",
-            "Security mode" to "Hardened · high-impact remote actions need physical on-panel approval",
+            "Security mode" to privateValue,
             "Prevent idle dim" to "on · timeout 60s (not applied)",
             "Platform" to privateValue,
             "Model" to privateValue,
@@ -347,7 +388,7 @@ class DiagCapabilityPolicyTest {
 
         val public = DiagReader.publicPanelFacts(facts)
 
-        assertEquals(listOf("ha-paneld", "Security mode", "Prevent idle dim"), public.keys.toList())
+        assertEquals(listOf("ha-paneld", "Prevent idle dim"), public.keys.toList())
         assertFalse(public.values.joinToString().contains(privateValue))
     }
 
@@ -410,7 +451,7 @@ class DiagCapabilityPolicyTest {
     }
 
     @Test fun theVendorAppLineCarriesTheVersionButNotThePackage() {
-        assertEquals("[vendor-app] version=2.8.0", DiagReader.vendorAppLine("2.8.0"))
+        assertEquals("[vendor-app] version=2.8.0", DiagReader.vendorAppLine("2.8.0", listOf("com.private.launcher")))
     }
 
     @Test fun theVoiceLineSaysWhyAPanelDoesNotHear() {

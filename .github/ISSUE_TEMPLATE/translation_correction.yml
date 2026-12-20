@@ -23,6 +23,14 @@ body:
         - Ukrainian (uk)
         - Czech (cs)
         - Brazilian Portuguese (pt-BR)
+        - Swedish (sv)
+        - Danish (da)
+        - European Portuguese (pt-PT)
+        - Norwegian Bokmål (nb)
+        - Romanian (ro)
+        - Hungarian (hu)
+        - Traditional Chinese (zh-Hant)
+        - Finnish (fi)
     validations:
       required: true
 

@@ -56,12 +56,6 @@ class ManagementHttpTest {
 
     @Test fun statusSaysWhetherKeepAdbOffHoldsAdbAndWhetherTheOwnersSwitchOpensItNow() {
         val adb = io.panelassistant.android.control.ManagedNetworkAdb
-        fun owner(hardened: Boolean) = object : io.panelassistant.android.control.ManagedNetworkAdb.Owner {
-            override fun hardened() = hardened
-            override fun release() = false
-            override fun reconcile() {}
-            override fun <T> turn(refuseIfLate: Boolean, waiting: T, press: () -> T): T = press()
-        }
         PaneldServerHttpFixture().use { fixture ->
             fixture.useManagementStatus { error("Passive status read must not refresh storage") }
             testApplication {
@@ -70,16 +64,12 @@ class ManagementHttpTest {
                 try {
                     read().let { assertFalse(it.getBoolean("managed")); assertTrue(it.isNull("owner_switch_wait_s")) }
                     adb.managed = true
-                    adb.owner = owner(hardened = false)
                     read().let { assertTrue(it.getBoolean("managed")); assertEquals(0, it.getInt("owner_switch_wait_s")) }
-                    adb.owner = owner(hardened = true)
-                    read().let { assertTrue(it.getBoolean("managed")); assertTrue(it.isNull("owner_switch_wait_s")) }
                     // Nothing held: the switch has nothing to wait for.
                     adb.managed = false
                     assertTrue(read().isNull("owner_switch_wait_s"))
                 } finally {
                     adb.managed = false
-                    adb.owner = null
                 }
             }
         }

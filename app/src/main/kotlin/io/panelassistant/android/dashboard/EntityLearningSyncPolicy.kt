@@ -163,8 +163,18 @@ internal const val ROUTE_CHANGED_RERUN_REASON = "route-changed"
  * way a new generation does, so it reruns once on the new route instead of persisting `degraded`; a
  * rerun that loses its route again persists, so a flapping route cannot loop.
  */
-internal fun entityLearningRerunAfterFailure(error: Throwable, reason: String): String? =
-    ROUTE_CHANGED_RERUN_REASON.takeIf { error is EntityLearningRouteChanged && reason != ROUTE_CHANGED_RERUN_REASON }
+internal fun entityLearningRerunAfterFailure(error: Throwable, reason: String): String? = when {
+    error !is EntityLearningRouteChanged -> null
+    reason == ROUTE_CHANGED_RERUN_REASON || reason == UNKNOWN_READ_ROUTE_RETRY -> null
+    // A card-read lookup's retry stays a lookup, so it still answers to the owner's filter switch.
+    reason == UNKNOWN_READ_SYNC -> UNKNOWN_READ_ROUTE_RETRY
+    else -> ROUTE_CHANGED_RERUN_REASON
+}
+
+internal const val UNKNOWN_READ_ROUTE_RETRY = "unknown-entity-read-route-changed"
+
+/** A sync a card's unknown read asked for, or its route retry: it runs only while the lookup is allowed. */
+internal fun isUnknownReadSync(reason: String) = reason == UNKNOWN_READ_SYNC || reason == UNKNOWN_READ_ROUTE_RETRY
 
 /** Persist failures only for the generation and target that admitted the scan. */
 internal fun shouldPersistEntityLearningFailure(

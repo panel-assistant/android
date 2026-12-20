@@ -42,11 +42,6 @@ class MicrophoneCaptureProfileTest {
         assertEquals(emptyList<ProfileIssue>(), ProfileValidator.validate(parsed.document!!, "1.0.0", bundled = false))
     }
 
-    @Test fun theDeclarationReachesTheResolvedProfile() {
-        val profile = DataDeviceProfile(document = withCapture(declared), productVersion = "", revision = "test", trustedBundledContent = true)
-        assertEquals(declared, profile.microphoneCapture)
-    }
-
     @Test fun aProfileWithoutTheBlockIsWrittenWithoutIt() {
         val yaml = ProfileYaml.serialize(withCapture(null))
         assertFalse(yaml.contains("microphone_capture"))

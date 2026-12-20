@@ -88,6 +88,17 @@ class ProfileYamlSecurityTest {
         }
     }
 
+    @Test fun `profile defaults cannot opt the owner into Bluetooth proxying`() {
+        val document = testProfileDocument().copy(settingDefaults = mapOf("bluetooth_proxy" to true))
+        val parsed = ProfileYaml.parse(ProfileYaml.serialize(document))
+        assertTrue(parsed.issues.toString(), parsed.issues.isEmpty())
+
+        val issues = ProfileValidator.validate(requireNotNull(parsed.document), "1.0.0", bundled = false)
+        assertTrue(issues.toString(), issues.any {
+            it.severity == ProfileIssueSeverity.ERROR && it.path == "setting_defaults.bluetooth_proxy"
+        })
+    }
+
     @Test fun `profile setting defaults require a key value mapping`() {
         for (section in listOf("[]", "85", "null", "true")) {
             val raw = ProfileYaml.serialize(testProfileDocument()) + "\nsetting_defaults: $section\n"
@@ -318,7 +329,7 @@ class ProfileYamlSecurityTest {
     }
 
     /** The unprivileged Android-sleep routes validate on a sandboxed profile, require their own driver,
-     *  and reach their own runtime route. */
+     *  do not raise a root-paths risk, and reach their own runtime route. */
     @Test fun `screen-timeout and device-admin validate without su and reach their routes`() {
         mapOf(
             "screen-timeout" to ScreenOff.SCREEN_TIMEOUT,
@@ -332,6 +343,10 @@ class ProfileYamlSecurityTest {
                 requires = ProfileRequirements(drivers = setOf("screen.$token")),
             )
             assertEquals(token, emptyList<ProfileIssue>(), ProfileValidator.validate(document, "1.0.0", bundled = false))
+            assertFalse(
+                "unprivileged $token must not raise ROOT_PATHS",
+                ProfileRisk.ROOT_PATHS in ProfileValidator.risks(document, overridesBundled = false),
+            )
             assertTrue(
                 "an undeclared screen.$token driver must be rejected",
                 ProfileValidator.validate(document.copy(requires = ProfileRequirements(drivers = setOf("screen.brightness-zero"))), "1.0.0", bundled = false)
@@ -581,16 +596,6 @@ class ProfileYamlSecurityTest {
             ProfileMetadata.helperAuthorityDemand[document.requires.drivers.single { it.startsWith("sensor.") }])
     }
 
-    @Test fun `room climate requires the helper`() {
-        val document = testProfileDocument().copy(
-            requires = ProfileRequirements(drivers = setOf("screen.brightness-zero", "sensor.cht8305-daemon")),
-            sensors = ProfileSensors(cht8305 = true),
-        )
-
-        assertEquals(ProfileHelperAuthorityDemand.REQUIRED,
-            ProfileMetadata.helperAuthorityDemand[document.requires.drivers.single { it.startsWith("sensor.") }])
-    }
-
     @Test fun `the core version gate admits a core at or above the profile minimum`() {
         fun admits(core: String, minimum: String) = ProfileValidator.validate(
             testProfileDocument().let { it.copy(requires = it.requires.copy(minCoreVersion = minimum)) },
@@ -647,6 +652,7 @@ class ProfileYamlSecurityTest {
             "led.rk3576-ioctl-daemon" to ProfileHelperAuthorityDemand.REQUIRED,
             "led.sysfs-daemon" to ProfileHelperAuthorityDemand.REQUIRED,
             "led.ws2812-pwm" to ProfileHelperAuthorityDemand.NONE,
+            "radio.ezsp-daemon" to ProfileHelperAuthorityDemand.REQUIRED,
             "radio.siliconlabs-host" to ProfileHelperAuthorityDemand.NONE,
             "relay.gpio-control" to ProfileHelperAuthorityDemand.NONE,
             "relay.sysfs" to ProfileHelperAuthorityDemand.NONE,
@@ -657,7 +663,7 @@ class ProfileYamlSecurityTest {
             // Added 2026-08-17: the keyevent route injects through root where the app has it and the
             // helper daemon otherwise, so the helper is a fallback rather than a requirement.
             "screen.keyevent" to ProfileHelperAuthorityDemand.SANDBOX_FALLBACK,
-            // Added 2026-10-08: unprivileged Android sleep (WRITE_SETTINGS, device admin); no helper.
+            // Added 2026-10-08: unprivileged Android sleep (WRITE_SETTINGS, device admin, accessibility lock); no helper.
             "screen.screen-timeout" to ProfileHelperAuthorityDemand.NONE,
             "screen.device-admin" to ProfileHelperAuthorityDemand.NONE,
             "screen.accessibility-lock" to ProfileHelperAuthorityDemand.NONE,
@@ -674,6 +680,5 @@ class ProfileYamlSecurityTest {
         assertEquals(ProfileMetadata.drivers.map { it.id }.toSet(), expected.keys)
         assertEquals(expected, ProfileMetadata.helperAuthorityDemand)
     }
-
 
 }

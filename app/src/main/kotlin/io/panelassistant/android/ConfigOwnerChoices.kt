@@ -1,5 +1,6 @@
 package io.panelassistant.android
 
+import io.panelassistant.android.device.DeviceProfile
 import io.panelassistant.android.device.LedMechanism
 import io.panelassistant.android.hardware.LedEffects
 import io.panelassistant.android.http.PaneldServer
@@ -16,6 +17,7 @@ internal fun Config.planOwnerChoices(
     rows: List<ConfigVault.StateRow>,
     samePanel: Boolean,
     profileMatches: Boolean = false,
+    profile: DeviceProfile? = this.profile,
 ): OwnerChoicesPlan {
     val selected = rows.filter { it.namespace == "config" && isOwnerChoice(it.key) }
     require(selected.map { it.key }.distinct().size == selected.size) { "duplicate owner choice" }
@@ -36,6 +38,7 @@ internal fun Config.planOwnerChoices(
                 when (row.key) {
                     "auto_sleep_source_exclusions_v1" -> normalizeAutoSleepExclusions(text)
                     PRESENCE_HA_SOURCES_PREF -> normalizePresenceHaSources(text)
+                    PRESENCE_LIGHT_SOURCES_PREF -> normalizePresenceLightSources(text)
                     "update_ignored" -> normalizeIgnoredUpdates(text)
                     "last_led" -> text.also(::validateStoredLed)
                     "last_led_effect" -> text.also {
@@ -95,6 +98,7 @@ private const val BUTTON_LIGHT_PREFIX = "last_button_backlight."
 private fun isOwnerChoice(key: String): Boolean = key in setOf(
     "auto_sleep_source_exclusions_v1", "update_ignored", "last_led", "last_led_effect",
     "ui_dashboard_layout", "allow_apk_upload", PRESENCE_HA_SOURCES_PREF,
+    PRESENCE_LIGHT_SOURCES_PREF,
 ) || key.startsWith(BUTTON_LIGHT_PREFIX)
 
 private fun validateStoredLed(text: String) {

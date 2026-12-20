@@ -56,11 +56,16 @@ class ZigbeeHelperReadBehaviorTest {
     }
 
     @Test fun missingOldRefusedAndMalformedHelpersRemainUnknownWithoutSuOrReconcileActions() {
-        for (mode in listOf("missing", "old", "refused", "malformed")) {
+        for (mode in listOf("missing", "old", "pre-zigbee", "newer-major", "refused", "no-reply", "malformed")) {
             val wire = ZigbeeReadFixture()
             when (mode) {
                 "missing" -> wire.missing = true
-                "old" -> wire.version = "HELPER version=1.5.0 proto=1.5"
+                // An older helper identity, as left in /system/bin on some Sonoff panels.
+                "old" -> wire.version = "HELPER version=1.3.0 proto=1.3"
+                // Protocol 1.7 never shipped; the verbs arrived together in 1.8.
+                "pre-zigbee" -> wire.version = "HELPER version=1.7.0 proto=1.7"
+                "newer-major" -> wire.version = "HELPER version=2.0.0 proto=2.8"
+                "no-reply" -> wire.replies["ZIGBEESTATE"] = null
                 "refused" -> wire.replies["ZIGBEESTATE"] = "ERR\n".toByteArray()
                 "malformed" -> wire.replies["ZIGBEESTATE"] = "ZIGBEESTATE 1\nrunning=0\nEND\n".toByteArray()
             }
@@ -69,7 +74,16 @@ class ZigbeeHelperReadBehaviorTest {
             repeat(3) {
                 val observed = controller.observe(includeRole = true)
                 assertFalse(observed.probeSucceeded, mode)
-                assertEquals("gateway · status unavailable", observed.status)
+                assertEquals(
+                    when (mode) {
+                        "old" -> "gateway · status unavailable · helper 1.3.0 predates Zigbee reads"
+                        "pre-zigbee" -> "gateway · status unavailable · helper 1.7.0 predates Zigbee reads"
+                        "refused" -> "gateway · status unavailable · helper 1.8.0 refused the read"
+                        else -> "gateway · status unavailable"
+                    },
+                    observed.status,
+                    mode,
+                )
                 assertFalse(controller.present(), mode)
                 assertNull(controller.running(), mode)
                 assertFalse(controller.reconcile(false), mode)
@@ -152,6 +166,31 @@ internal fun zigbeeHealthWire(
     appendLine("END")
 }.toByteArray()
 
+internal fun ezspWire(
+    verb: String = "EZSPSTATUS",
+    state: String = "stopped",
+    mode: String = "-",
+    ezsp: Int = 0,
+    stack: String = "-",
+    eui64: String = "-",
+    joined: String = "unknown",
+    role: String = "none",
+    pan: String = "-",
+    epan: String = "-",
+    channel: Int = 0,
+    node: String = "-",
+    join: String? = if (verb == "EZSPSTATUS") "idle" else null,
+    joinSeq: Long = 0L,
+    rx: Long = 0L,
+    tx: Long = 0L,
+    errors: Long = 0L,
+): ByteArray = buildString {
+    append("$verb state=$state mode=$mode ezsp=$ezsp stack=$stack eui64=$eui64 ")
+    append("joined=$joined role=$role pan=$pan epan=$epan channel=$channel node=$node")
+    if (join != null) append(" join=$join join_seq=$joinSeq rx=$rx tx=$tx errors=$errors")
+    append('\n')
+}.toByteArray()
+
 internal class ZigbeeReadFixture : HelperCommandTransport {
     var version = "HELPER version=1.8.0 proto=1.8"
     var missing = false
@@ -172,7 +211,6 @@ internal class ZigbeeReadFixture : HelperCommandTransport {
         if (missing) return null
         val session = ++opened
         val identity = version
-        val snapshot = synchronized(replies) { replies.toMap() }
         return object : HelperCommandSession {
             override fun bootstrap(command: String, deadline: MonotonicDeadline): HelperBootstrapReply {
                 bootstraps += session to command
@@ -182,10 +220,15 @@ internal class ZigbeeReadFixture : HelperCommandTransport {
             override fun sendBytes(cmd: String, maxBytes: Long): ByteArray? {
                 bytes += Triple(session, cmd, maxBytes)
                 onRead(cmd)
-                return snapshot[cmd]
+                return synchronized(replies) { replies[cmd] }
             }
-            override fun send(cmd: String): String? { rawCommands += cmd; onSend(cmd); return null }
-            override fun sendLong(cmd: String, timeoutMs: Long) = DaemonLongResult.NotSubmitted
+            override fun send(cmd: String): String? { rawCommands += cmd; onSend(cmd); return synchronized(replies) { replies[cmd]?.let { String(it).trimEnd('\n') } } }
+            override fun sendLong(cmd: String, timeoutMs: Long): DaemonLongResult {
+                rawCommands += cmd
+                onSend(cmd)
+                return synchronized(replies) { replies[cmd]?.let { DaemonLongResult.Reply(String(it).trimEnd('\n')) } }
+                    ?: DaemonLongResult.NotSubmitted
+            }
             override fun sendFile(cmd: String, source: File, timeoutMs: Long) = DaemonStreamResult.NotSubmitted
             override fun readLogcatLine(): String? = null
             override fun backupCompanion(packageName: String, cacheDir: File, timeoutMs: Long, hold: Boolean): CompanionHelperProtocol.BackupResult = error("unexpected backup")

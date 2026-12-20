@@ -230,7 +230,6 @@ class GuardDbStartupHealthTest {
             settingsAuthoritySha256 = "c".repeat(64),
             securityAuthorityEpoch = 42L,
             httpPort = 8888,
-            hardened = true,
         )
         val status = GuardDbMaintenanceProtocol.Status(
             generation = 20L,

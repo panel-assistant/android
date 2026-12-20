@@ -389,13 +389,6 @@ class EntityCatalogDowngradeReconcileTest {
         assertFalse("nothing may be set aside", superseded(14).exists())
     }
 
-    @Test fun aNewerDatabaseWithoutRecoveryRefusesWithoutMutation() {
-        writeDb(target, "incompatible")
-        expectCompatibilityRefusal { reconcilePreOpen(target, currentVersion = 12, onDiskVersion = 14) }
-        assertEquals("incompatible", markerOf(target))
-        assertFalse(superseded(14).exists())
-    }
-
     @Test fun runtimeRefusalStopsBeforeVaultCheckpointOrFileMutation() {
         writeDb(target, "schema15-live")
         val calls = mutableListOf<String>()

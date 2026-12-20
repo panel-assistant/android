@@ -64,4 +64,16 @@ class MicrophonePresenceTest {
         mute.refresh()
         assertEquals(emptyList<Boolean>(), published)
     }
+
+    @Test fun `known unmuted only from a reading, never from the default`() {
+        var reading = true
+        val mute = MicrophoneMute(read = { reading }, publish = { _, _ -> })
+        assertEquals(false, mute.knownUnmuted)
+        mute.refresh()
+        assertEquals("a muted first reading is never unmuted, at any point", false, mute.knownUnmuted)
+        assertEquals(true, mute.muted)
+        reading = false
+        mute.refresh()
+        assertEquals(true, mute.knownUnmuted)
+    }
 }

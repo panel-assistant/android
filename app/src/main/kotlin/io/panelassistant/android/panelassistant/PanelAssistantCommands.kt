@@ -1,6 +1,7 @@
 package io.panelassistant.android.panelassistant
 
 import android.util.Log
+import io.panelassistant.android.security.ApprovalBroker
 import io.panelassistant.android.config.ChannelOption
 import io.panelassistant.android.media.PanelMediaCommand
 import kotlinx.coroutines.channels.Channel
@@ -20,8 +21,6 @@ internal sealed interface PanelAssistantCommandResult {
     /** The command needs a physical approval on this panel first; [approvalId] names the broker record. */
     data class ApprovalPending(val approvalId: String) : PanelAssistantCommandResult
 }
-
-internal enum class PanelAssistantApprovalState { PENDING, APPROVED, ABSENT }
 
 /**
  * One command's value, decoded once at the door it arrived through into the shape its channel takes. Handlers
@@ -69,7 +68,7 @@ internal interface PanelAssistantCommandSink {
     /** Queue [command] beside commands from every other transport; [done] is called at most once, on any thread. */
     fun submit(command: PanelAssistantCommand, done: (PanelAssistantCommandResult) -> Unit)
 
-    fun approvalState(approvalId: String): PanelAssistantApprovalState
+    fun approvalState(approvalId: String): ApprovalBroker.State
 
     /** Remove a pending approval nobody can use any more, so it cannot be approved by mistake. */
     fun withdrawApproval(approvalId: String)
@@ -158,6 +157,7 @@ internal class PanelAssistantCommandProcessor(
     private val baseUrl: String? = null,
     private val maxRemembered: Int = 256,
     private val log: (String) -> Unit = { message -> Log.i(PanelAssistantTransportOwner.TAG, message) },
+    private val acceptVoiceStream: (String) -> Boolean = { true },
 ) {
     /** Conflated wake-up for the session coroutine; a spare wake-up costs one loop iteration. */
     val wake = Channel<Unit>(Channel.CONFLATED)
@@ -220,6 +220,11 @@ internal class PanelAssistantCommandProcessor(
             synchronized(lock) {
                 finishLocked(commandId, PanelAssistantTransportProtocol.OUTCOME_REFUSED, CODE_INVALID_VALUE)
             }
+            return
+        }
+        val stream = ((value as? CommandValue.Media)?.command as? PanelMediaCommand.Play)?.stream
+        if (stream != null && !acceptVoiceStream(stream)) {
+            synchronized(lock) { finishLocked(commandId, PanelAssistantTransportProtocol.OUTCOME_REFUSED, CODE_FAILED) }
             return
         }
         val request = Request(descriptor.channel, value, requireNotNull(event.deadlineMs))
@@ -295,15 +300,15 @@ internal class PanelAssistantCommandProcessor(
             for ((commandId, state) in commands.entries.toList()) {
                 val held = state as? State.Held ?: continue
                 when (sink.approvalState(held.approvalId)) {
-                    PanelAssistantApprovalState.PENDING -> Unit
-                    PanelAssistantApprovalState.APPROVED -> {
+                    ApprovalBroker.State.PENDING -> Unit
+                    ApprovalBroker.State.APPROVED -> {
                         val running = State.Running(held.request, held.attempt + 1, approved = true)
                         commands[commandId] = running
                         approved += commandId to running
                     }
                     // The broker keeps no denied state: a record gone before its lifetime ran out was
                     // denied (or displaced by newer approvals), one gone after it expired.
-                    PanelAssistantApprovalState.ABSENT -> finishLocked(
+                    ApprovalBroker.State.ABSENT -> finishLocked(
                         commandId,
                         PanelAssistantTransportProtocol.OUTCOME_REFUSED,
                         if (now - held.heldAt >= approvalTtlMs) CODE_APPROVAL_TIMEOUT else CODE_APPROVAL_DENIED,
@@ -366,7 +371,6 @@ internal class PanelAssistantCommandProcessor(
         const val CODE_EXPIRED = "expired"
         const val CODE_APPROVAL_DENIED = "approval_denied"
         const val CODE_APPROVAL_TIMEOUT = "approval_timeout"
-        const val CODE_REFUSED_HARDENED = "refused_hardened"
         const val CODE_HARDWARE_UNAVAILABLE = "hardware_unavailable"
         const val CODE_FAILED = "failed"
     }

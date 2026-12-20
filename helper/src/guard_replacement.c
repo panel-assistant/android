@@ -568,3 +568,365 @@ int guard_reconcile_prior_boot_stale_tmp_at(int parent, int dir) {
     }
     return guard_reconcile_prior_boot_stale_at(parent, dir, &replacement, &journal, boot);
 }
+
+static uint64_t bootstrap_now_ms(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
+    return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL;
+}
+
+static int bootstrap_connect_main(const char *socket_name, uint64_t deadline_ms) {
+    uint64_t now = bootstrap_now_ms();
+    if (!now || now >= deadline_ms) return -1;
+    struct sockaddr_un address;
+    memset(&address, 0, sizeof address);
+    address.sun_family = AF_UNIX;
+    size_t length = strlen(socket_name);
+    if (!length || length + 1 > sizeof address.sun_path) return -1;
+    memcpy(address.sun_path + 1, socket_name, length);
+    uint64_t rem = deadline_ms - now;
+    unsigned connect_ms = rem > 2000ULL ? 2000U : (unsigned)rem;
+    int fd = guard_connect_socket_bounded(&address,
+        (socklen_t)(offsetof(struct sockaddr_un, sun_path) + 1 + length), connect_ms);
+    if (fd < 0) return -1;
+    struct ucred peer;
+    socklen_t size = sizeof peer;
+    if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &size) != 0 ||
+        peer.uid != geteuid() || peer.pid <= 1) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+static int bootstrap_write_all(int fd, const char *data, size_t len, uint64_t deadline_ms) {
+    size_t sent = 0;
+    while (sent < len) {
+        uint64_t now = bootstrap_now_ms();
+        if (!now || now >= deadline_ms) return -1;
+        uint64_t rem = deadline_ms - now;
+        struct pollfd pfd = { .fd = fd, .events = POLLOUT };
+        int ready = poll(&pfd, 1, rem > (uint64_t)INT_MAX ? INT_MAX : (int)rem);
+        if (ready < 0 && errno == EINTR) continue;
+        if (ready <= 0) return -1;
+        ssize_t n = send(fd, data + sent, len - sent, MSG_NOSIGNAL);
+        if (n < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) continue;
+        if (n <= 0) return -1;
+        sent += (size_t)n;
+    }
+    return 0;
+}
+
+static int bootstrap_read_line(int fd, char *out, size_t capacity, uint64_t deadline_ms) {
+    size_t used = 0;
+    while (used + 1 < capacity) {
+        uint64_t now = bootstrap_now_ms();
+        if (!now || now >= deadline_ms) return -1;
+        uint64_t rem = deadline_ms - now;
+        struct pollfd pfd = { .fd = fd, .events = POLLIN };
+        int ready = poll(&pfd, 1, rem > (uint64_t)INT_MAX ? INT_MAX : (int)rem);
+        if (ready < 0 && errno == EINTR) continue;
+        if (ready <= 0) return -1;
+        char c;
+        ssize_t n = recv(fd, &c, 1, MSG_DONTWAIT);
+        if (n < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) continue;
+        if (n <= 0) return -1;
+        if (c == '\n') {
+            out[used] = '\0';
+            return 0;
+        }
+        if (c == '\0' || c == '\r') return -1;
+        out[used++] = c;
+    }
+    return -1;
+}
+
+static int bootstrap_exchange(int fd, const char *request, char *reply, size_t capacity,
+                              uint64_t deadline_ms) {
+    return bootstrap_write_all(fd, request, strlen(request), deadline_ms) == 0 &&
+        bootstrap_read_line(fd, reply, capacity, deadline_ms) == 0 ? 0 : -1;
+}
+
+static int bootstrap_random_hex_64(char out[65]) {
+    unsigned char raw[32];
+    int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return -1;
+    size_t used = 0;
+    while (used < sizeof raw) {
+        ssize_t n = read(fd, raw + used, sizeof raw - used);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) { close(fd); return -1; }
+        used += (size_t)n;
+    }
+    close(fd);
+    static const char hex[] = "0123456789abcdef";
+    for (size_t i = 0; i < sizeof raw; i++) {
+        out[i * 2] = hex[raw[i] >> 4];
+        out[i * 2 + 1] = hex[raw[i] & 0x0f];
+    }
+    out[64] = '\0';
+    return 0;
+}
+
+static int bootstrap_self_identity(uint64_t *bytes, char sha[65]) {
+    int fd = open("/proc/self/exe", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return -1;
+    struct stat st;
+    int ok = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) &&
+        st.st_size > 0 && (uint64_t)st.st_size <= GUARD_REPLACEMENT_MAX_BINARY_BYTES &&
+        hapaneld_sha256_fd(fd, (uint64_t)st.st_size, sha) == 0;
+    if (ok) *bytes = (uint64_t)st.st_size;
+    close(fd);
+    return ok ? 0 : -1;
+}
+
+static int bootstrap_foreign_journals_absent(int parent, int guard_dir) {
+    if (known_file_present(guard_dir, GUARD_REPLACEMENT) != 0 ||
+        known_file_present(guard_dir, GUARD_REPLACEMENT_TMP) != 0) return 0;
+    static const char *const parent_authorities[] = {
+        GUARD_APP_HELPER_PREVIOUS,
+        GUARD_APP_HELPER_PREVIOUS_TMP,
+        ".hapaneld-helper.legacy-takeover",
+        ".hapaneld-helper.legacy-takeover.tmp",
+        ".hapaneld-helper.custody-migration",
+        ".hapaneld-helper.custody-migration.tmp",
+        ".hapaneld-helper-manual-upgrade",
+    };
+    for (size_t i = 0; i < sizeof parent_authorities / sizeof parent_authorities[0]; i++) {
+        if (known_file_present(parent, parent_authorities[i]) != 0) return 0;
+    }
+#ifndef HAPANELD_TEST
+    static const char *const installer_journals[] = {
+        "/system/bin/.hapaneld-helper-upgrade",
+        "/system/bin/.hapaneld-helper-manual-upgrade",
+        "/data/adb/hapaneld/.helper-upgrade.marker",
+        "/data/adb/hapaneld/.helper-hybrid-upgrade.marker",
+        "/data/adb/hapaneld/.helper-manual-upgrade.marker",
+    };
+    for (size_t i = 0; i < sizeof installer_journals / sizeof installer_journals[0]; i++) {
+        struct stat st;
+        if (lstat(installer_journals[i], &st) == 0 ||
+            (errno != ENOENT && errno != ENOTDIR)) return 0;
+    }
+#endif
+    return 1;
+}
+
+static int bootstrap_stage_self(int parent, uint64_t self_bytes, const char self_sha[65]) {
+    helper_transaction_lock lock;
+    if (acquire_helper_transaction_lock(&lock) != HELPER_TRANSACTION_LOCK_ACQUIRED) return -1;
+    int guard_dir = open_guard_dir();
+    if (guard_dir < 0 || !bootstrap_foreign_journals_absent(parent, guard_dir)) {
+        if (guard_dir >= 0) close(guard_dir);
+        (void)release_helper_transaction_lock(&lock);
+        return -1;
+    }
+    char upload_name[128];
+    snprintf(upload_name, sizeof upload_name, ".hapaneld-helper.app-stage-%s", self_sha);
+    if (remove_fixed_nondir(parent, upload_name) != 0) {
+        close(guard_dir);
+        (void)release_helper_transaction_lock(&lock);
+        return -1;
+    }
+    int source = open("/proc/self/exe", O_RDONLY | O_CLOEXEC);
+    int output = openat(parent, upload_name,
+        O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0700);
+    uint64_t remaining = self_bytes;
+    hapaneld_sha256 hash;
+    hapaneld_sha256_init(&hash);
+    unsigned char buffer[65536];
+    int copied = source >= 0 && output >= 0;
+    while (copied && remaining > 0) {
+        size_t wanted = remaining < sizeof buffer ? (size_t)remaining : sizeof buffer;
+        ssize_t count = read(source, buffer, wanted);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0 || write_complete(output, buffer, (size_t)count) != 0) {
+            copied = 0;
+            break;
+        }
+        hapaneld_sha256_update(&hash, buffer, (size_t)count);
+        remaining -= (uint64_t)count;
+    }
+    unsigned char digest[32];
+    char actual[65];
+    hapaneld_sha256_final(&hash, digest);
+    hapaneld_sha256_hex(digest, actual);
+    int ok = copied && remaining == 0 && strcmp(actual, self_sha) == 0 &&
+        fchmod(output, 0700) == 0 && fsync(output) == 0;
+    if (source >= 0) close(source);
+    if (output >= 0 && close(output) != 0) ok = 0;
+    if (ok) {
+        struct stat existing;
+        int stage_present = fstatat(parent, GUARD_APP_HELPER_STAGE, &existing, AT_SYMLINK_NOFOLLOW);
+        if (stage_present == 0 && !S_ISREG(existing.st_mode)) ok = 0;
+        else if (stage_present != 0 && errno != ENOENT) ok = 0;
+    }
+    if (ok && (!bootstrap_foreign_journals_absent(parent, guard_dir) ||
+               renameat(parent, upload_name, parent, GUARD_APP_HELPER_STAGE) != 0 ||
+               fsync(parent) != 0)) {
+        ok = 0;
+    }
+    if (ok) {
+        uint64_t staged_bytes = 0, staged_dev = 0, staged_ino = 0;
+        char staged_sha[65];
+        ok = app_helper_identity_at(parent, GUARD_APP_HELPER_STAGE,
+                &staged_bytes, staged_sha, &staged_dev, &staged_ino) == 0 &&
+            staged_bytes == self_bytes && strcmp(staged_sha, self_sha) == 0;
+    }
+    if (!ok) (void)unlinkat(parent, upload_name, 0);
+    close(guard_dir);
+    (void)release_helper_transaction_lock(&lock);
+    return ok ? 0 : -1;
+}
+
+static int bootstrap_wait_settled(const char *socket_name, uint64_t deadline_ms) {
+    char expected_build[128], expected_ready[128];
+    snprintf(expected_build, sizeof expected_build, "BUILDID %s", helper_build_id());
+    snprintf(expected_ready, sizeof expected_ready, "READY 1 %s ", helper_build_id());
+    for (;;) {
+        uint64_t now = bootstrap_now_ms();
+        if (!now || now >= deadline_ms) return -1;
+        int fd = bootstrap_connect_main(socket_name, deadline_ms);
+        if (fd >= 0) {
+            char reply[192], version[32], extra;
+            unsigned major = 0, minor = 0;
+            int version_ok = bootstrap_exchange(fd, "VERSION\n", reply, sizeof reply, deadline_ms) == 0 &&
+                sscanf(reply, "HELPER version=%31s proto=%u.%u %c", version, &major, &minor, &extra) == 3 &&
+                major == 1 && minor >= 16;
+            int build_ok = version_ok &&
+                bootstrap_exchange(fd, "BUILDID\n", reply, sizeof reply, deadline_ms) == 0 &&
+                strcmp(reply, expected_build) == 0;
+            int status_ok = build_ok &&
+                bootstrap_exchange(fd, "STATUS\n", reply, sizeof reply, deadline_ms) == 0 &&
+                (strncmp(reply, expected_ready, strlen(expected_ready)) == 0 ||
+                 strncmp(reply, "UNAVAILABLE ", 12) == 0);
+            close(fd);
+            if (status_ok) return 0;
+        }
+        now = bootstrap_now_ms();
+        if (!now || now >= deadline_ms) return -1;
+        uint64_t rem = deadline_ms - now;
+        usleep((useconds_t)((rem < 50ULL ? rem : 50ULL) * 1000ULL));
+    }
+}
+
+int guard_maintenance_bootstrap_upgrade_app(
+        pid_t peer_pid,
+        const char *socket_name,
+        int (*adb_listener_open)(void),
+        unsigned timeout_ms) {
+    if (peer_pid <= 1 || !socket_name || !*socket_name || timeout_ms == 0) return -1;
+#ifndef HAPANELD_TEST
+    if (geteuid() != 0) return -1;
+#endif
+    uint64_t started = bootstrap_now_ms();
+    if (!started) return -1;
+    uint64_t deadline_ms = started + timeout_ms;
+
+    int parent = open_app_helper_parent();
+    if (parent < 0) return -1;
+    uint64_t live_bytes = 0, live_dev = 0, live_ino = 0;
+    char live_sha[65];
+    char exe_path[64];
+    struct stat peer_exe;
+    snprintf(exe_path, sizeof exe_path, "/proc/%ld/exe", (long)peer_pid);
+    if (app_helper_identity_at(parent, GUARD_APP_HELPER_LIVE,
+            &live_bytes, live_sha, &live_dev, &live_ino) != 0 ||
+        stat(exe_path, &peer_exe) != 0 ||
+        peer_exe.st_dev != live_dev || peer_exe.st_ino != live_ino) {
+        close(parent);
+        return -1;
+    }
+
+    uint64_t self_bytes = 0;
+    char self_sha[65];
+    if (bootstrap_self_identity(&self_bytes, self_sha) != 0 ||
+        strcmp(self_sha, live_sha) == 0) {
+        close(parent);
+        return -1;
+    }
+
+    /* Probe the incumbent's exact Guard identity, idle state and retirement capability before
+     * touching disk. */
+    int fd = bootstrap_connect_main(socket_name, deadline_ms);
+    if (fd < 0) { close(parent); return -1; }
+    char reply[256];
+    uint64_t reported_bytes = 0;
+    char reported_sha[65], incumbent_build[65], extra;
+    int self_ok = bootstrap_exchange(fd, "GUARDSELF\n", reply, sizeof reply, deadline_ms) == 0 &&
+        sscanf(reply, "OK GUARDSELF 1 %" SCNu64 " %64s %64s %c",
+               &reported_bytes, reported_sha, incumbent_build, &extra) == 3 &&
+        reported_bytes == live_bytes && strcmp(reported_sha, live_sha) == 0 &&
+        lower_hex_64(incumbent_build) && strcmp(incumbent_build, helper_build_id()) != 0;
+    int idle_ok = self_ok &&
+        bootstrap_exchange(fd, "GUARDSTATUS\n", reply, sizeof reply, deadline_ms) == 0 &&
+        strncmp(reply, "OK GUARDSTATUS 0 EMPTY ", 23) == 0;
+    enum { CAP_NONE = 0, CAP_PRESERVE, CAP_RELEASED } cap = CAP_NONE;
+    if (idle_ok &&
+        bootstrap_exchange(fd, "GUARDRETIRE APP_CAPS\n", reply, sizeof reply, deadline_ms) == 0) {
+        if (strcmp(reply, "OK GUARDRETIRE 3 APP_PRESERVE") == 0) cap = CAP_PRESERVE;
+        else if (strcmp(reply, "ERR ARGS retire") == 0 &&
+                 adb_listener_open && adb_listener_open()) cap = CAP_RELEASED;
+    }
+    close(fd);
+    if (cap == CAP_NONE) { close(parent); return -1; }
+
+    char nonce[65];
+    if (bootstrap_random_hex_64(nonce) != 0 ||
+        bootstrap_stage_self(parent, self_bytes, self_sha) != 0) {
+        close(parent);
+        return -1;
+    }
+    close(parent);
+
+    fd = bootstrap_connect_main(socket_name, deadline_ms);
+    if (fd < 0) return -1;
+    char request[320];
+    int submitted = 0;
+    if (cap == CAP_PRESERVE) {
+        snprintf(request, sizeof request, "GUARDRETIRE APP_TICKET %s %s\n", nonce, incumbent_build);
+        char ticket_nonce[65], permit[65];
+        if (bootstrap_exchange(fd, request, reply, sizeof reply, deadline_ms) != 0 ||
+            sscanf(reply, "OK GUARDRETIRE 3 TICKET %64s %64s %c",
+                   ticket_nonce, permit, &extra) != 2 ||
+            strcmp(ticket_nonce, nonce) != 0 || !lower_hex_64(permit)) {
+            close(fd);
+            return -1;
+        }
+        snprintf(request, sizeof request, "GUARDRETIRE APP_PRESERVE %s %s %s %s\n",
+                 nonce, self_sha, helper_build_id(), permit);
+        if (bootstrap_write_all(fd, request, strlen(request), deadline_ms) == 0) {
+            if (bootstrap_read_line(fd, reply, sizeof reply, deadline_ms) == 0) {
+                if (strcmp(reply, "OK GUARDRETIRE 1 REQUESTED") == 0) {
+                    submitted = 1;
+                } else {
+                    snprintf(request, sizeof request, "GUARDRETIRE APP_RECONCILE %s %s %s\n",
+                             nonce, permit, incumbent_build);
+                    (void)bootstrap_exchange(fd, request, reply, sizeof reply, deadline_ms);
+                }
+            } else {
+                /* Write succeeded and peer closed or timed out; poll settlement below. */
+                submitted = 1;
+            }
+        }
+    } else {
+        /* Recheck network ADB immediately before legacy GUARDRETIRE APP submission:
+         * an owner may have closed ADB while staging ran. */
+        if (!adb_listener_open || !adb_listener_open()) {
+            close(fd);
+            return -1;
+        }
+        snprintf(request, sizeof request, "GUARDRETIRE APP %s %s %s\n",
+                 nonce, self_sha, helper_build_id());
+        if (bootstrap_write_all(fd, request, strlen(request), deadline_ms) == 0) {
+            if (bootstrap_read_line(fd, reply, sizeof reply, deadline_ms) == 0) {
+                submitted = strcmp(reply, "OK GUARDRETIRE 1 REQUESTED") == 0;
+            } else {
+                submitted = 1;
+            }
+        }
+    }
+    close(fd);
+    if (!submitted) return -1;
+    return bootstrap_wait_settled(socket_name, deadline_ms);
+}

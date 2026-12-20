@@ -46,6 +46,10 @@ class TouchSoundController(context: Context, clickGain: Float) {
     private var clickId = 0
     @Volatile private var clickReady = false
     private var touchSubscription: PanelTouchObserver.Subscription? = null
+    /** Main thread only. Set by [close]: a stopped service's controller never subscribes its click again. */
+    private var closed = false
+    /** Touches that reached this controller's click. Device tests read it. */
+    internal val touchesHeard = java.util.concurrent.atomic.AtomicInteger()
 
     /**
      * What the platform flag says right now, or null when it cannot be read.
@@ -167,9 +171,10 @@ class TouchSoundController(context: Context, clickGain: Float) {
     }
 
     private fun enableOverlay() = main.post {
-        if (touchSubscription != null) return@post
+        if (closed || touchSubscription != null) return@post
         ensurePool()
         touchSubscription = touchObserver.subscribe {
+            touchesHeard.incrementAndGet()
             Log.d(TAG, "tap -> click")
             pool?.takeIf { clickId != 0 && clickReady }
                 ?.play(clickId, clickGain, clickGain, 1, 0, 1f)
@@ -177,10 +182,43 @@ class TouchSoundController(context: Context, clickGain: Float) {
         if (touchSubscription == null) Log.w(TAG, "touch-click overlay unavailable")
     }
 
-    private fun disableOverlay() = main.post {
-        touchSubscription?.close()
-        touchSubscription = null
+    private fun disableOverlay() = main.post { closeSubscription() }
+
+    /**
+     * Service teardown. The touch observer is process-wide and survives a same-process service restart, so the
+     * click this controller subscribed would otherwise keep playing after the successor turns touch sound off.
+     * Both are main-thread state, and teardown runs while the service's onDestroy can still hold the main thread,
+     * so this only posts the work. The returned future completes once the click is unsubscribed and its pool
+     * released; the service finalizer waits for it, inside its own deadline, before a successor may start.
+     */
+    fun close(): java.util.concurrent.Future<Unit> {
+        val done = java.util.concurrent.CompletableFuture<Unit>()
+        val posted = main.post {
+            try {
+                closed = true
+                closeSubscription()
+                pool?.release()
+                pool = null
+                clickId = 0
+                clickReady = false
+                done.complete(Unit)
+            } catch (error: Throwable) {
+                done.completeExceptionally(error)
+            }
+        }
+        if (!posted) done.completeExceptionally(IllegalStateException("main looper is not running"))
+        return done
     }
+
+    private fun closeSubscription() {
+        val subscription = touchSubscription ?: return
+        touchSubscription = null
+        subscription.close()
+    }
+
+    /** The pool and loaded click this controller plays, once the click is ready. Main thread only; device tests
+     *  hold it across [close] to check the pool was released. */
+    internal fun loadedClick(): Pair<SoundPool, Int>? = pool?.takeIf { clickReady && clickId != 0 }?.let { it to clickId }
 
     companion object {
         private const val TAG = "ha-paneld/touchsound"

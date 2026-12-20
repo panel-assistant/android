@@ -36,11 +36,6 @@
     catch (_) { return Number(value).toLocaleString(); }
   }
 
-  function pluralCategory(value) {
-    try { return new Intl.PluralRules(requestedLocale()).select(Number(value)); }
-    catch (_) { return Number(value) === 1 ? "one" : "other"; }
-  }
-
   /* Authored links stay in the request locale. Opaque external OAuth and discovered URLs never pass
    * through this helper. Fragment-only links already retain the current query by browser semantics. */
   function internalHref(path) {
@@ -98,8 +93,7 @@
   function postFormAttempt(name, fields, retriesLeft) {
     return transport.request(name, fields).then(function (r) {
       var body = r.result && typeof r.result === "object" ? r.result : {};
-      if (r.outcome === "pending_approval") throw { approval: true, message: i18nText("setup.error.approval_required", "Approve this request on the panel, then save again.") };
-      if (r.outcome !== "applied") throw { message: body.error || body.message || i18nText("setup.error.http_refused", "The panel refused this (HTTP {status}).", { status: r.code || r.outcome }) };
+      if (r.outcome !== "applied") throw { message: body.error || body.message || i18nText("setup.error.http_refused", "The panel refused this (HTTP {status}).", { status: r.status || r.code || r.outcome }) };
       return body;
     }, function (networkError) {
       // A network-level failure rejects the fetch itself with a TypeError whose text is browser-specific
@@ -186,6 +180,7 @@
   function forcedRevisitKey() {
     var key = KEY_OF_HASH[(location.hash || "").replace("#", "")];
     if (!key || !journey || journey.repair) return null;
+    if (key === "entity_filter" && step(key).detail === "server_managed") return null;
     var currentIdx = journey.complete ? 99 : (DOT_OF_STAGE[journey.next] !== undefined ? DOT_OF_STAGE[journey.next] : 99);
     return DOT_OF_KEY[key] < currentIdx ? key : null;
   }
@@ -286,7 +281,7 @@
       var s = slug(v) || "panel";
       preview.textContent = "";
       preview.appendChild(document.createTextNode(i18nText("setup.identity.preview_intro",
-        "Home Assistant will name everything on this panel from it:")));
+        "Example entity IDs using this panel ID:")));
       ["sensor." + s + "_temperature", "light." + s + "_screen", "button." + s + "_restart"]
         .forEach(function (entityId) {
           preview.appendChild(el("br"));
@@ -296,9 +291,7 @@
     }
     paint(id);
     var body = card(i18nText("setup.identity.title", "Name this panel"),
-      // Matches the real journey (the dots above): name, what the screen shows, the sign-in and the
-      // dashboard. No count: a Companion-app renderer skips steps.
-      i18nText("setup.identity.lead", "A name, your Home Assistant server and sign-in, and the dashboard to show — and you’re done. You can stop and come back; nothing is lost."), [
+      i18nText("setup.identity.lead", "Choose a name for this panel. Use Save and continue before leaving this page. Unsaved changes may be lost."), [
       el("fieldset", { id: "wiz-fs", style: "border:0;padding:0;margin:0" }, [
         field("panel_id", i18nText("setup.identity.panel_id.label", "Panel ID"),
           i18nText("setup.identity.panel_id.help", "Pick something you’ll recognise in a long list — where it is, usually. Lowercase letters, digits and underscores."),
@@ -310,7 +303,7 @@
             oninputExtra: function (e) { paint(e.target.value); },
           }),
         preview,
-        el("p", { class: "wiz-consequence", text: i18nText("setup.identity.panel_id.consequence", "You can change this later, but it renames every one of those entities, so anything already pointing at them (automations, dashboards, scripts) would need updating too. Most people set it once, here.") }),
+        el("p", { class: "wiz-consequence", text: i18nText("setup.identity.panel_id.consequence", "You can change the panel ID later. Check the actual entity IDs in Home Assistant before using them in automations, dashboards or scripts.") }),
         field("friendly_name", i18nText("setup.identity.friendly_name.label", "Friendly name"), i18nText("setup.identity.friendly_name.help", "Just the label in Home Assistant. Safe to change any time."),
           { value: typed.friendly_name !== undefined ? typed.friendly_name : (journey.panel && journey.panel.name || "") }),
         primary(i18nText("setup.action.save_continue", "Save and continue"), saveIdentity),
@@ -447,9 +440,11 @@
     // Browser sign-in returns to the panel's own address, which Panel Assistant's sidebar cannot reach, and the
     // integration never signs a panel in; embedded, only the on-panel route is offered.
     var embedded = document.body.hasAttribute("data-embedded");
-    var browserRoute = embedded ? null : el("div", { class: "wiz-route recommended" }, [
+    var deliveredCertificate = journey.ha_certificate_delivered === true;
+    var browserRoute = embedded ? null : el("div", { class: deliveredCertificate ? "wiz-route" : "wiz-route recommended" }, [
       el("b", { text: i18nText("setup.sign_in.browser.title", "Sign in from this browser") }),
-      el("span", { class: "pill", text: i18nText("setup.sign_in.recommended", "recommended") }),
+      deliveredCertificate ? null : el("span", { class: "pill", text: i18nText("setup.sign_in.recommended", "recommended") }),
+      deliveredCertificate ? el("p", { text: i18nText("setup.sign_in.certificate", "If this browser can’t verify Home Assistant’s certificate, sign in on the panel.") }) : null,
       el("p", { text: i18nText("setup.sign_in.browser.explanation", "You’ll get the Home Assistant login here — sign in as whichever account you want the panel to use. You’ll leave this page and come back automatically.") }),
       el("p", { class: "muted", text: i18nText("setup.sign_in.browser.account_note", "If this browser is already signed in to Home Assistant, the panel may connect as you. To keep the panel on its own account, sign in as that account when the login appears.") }),
       el("button", { class: "wiz-primary", type: "button", text: i18nText("setup.sign_in.browser.action", "Sign in from this browser"), onclick: function (e) {
@@ -490,15 +485,15 @@
     var expected = typeof l.expected_total === "number" && Number.isInteger(l.expected_total) && l.expected_total > 0 ? l.expected_total : null;
     if (l.scanned >= 0) {
       steps.push(expected ? i18nText("setup.proof.milestone.reading_total", "● Reading your entities — {count} of about {total}", { count: localizedNumber(l.scanned), total: localizedNumber(expected) }) :
-        i18nText(pluralCategory(l.scanned) === "one" ? "setup.proof.milestone.reading.one" : "setup.proof.milestone.reading.other", "● Reading your entities — {count} so far", { count: localizedNumber(l.scanned) }));
+        window.HaI18n.plural("setup.proof.milestone.reading", l.scanned, "● Reading your entities — {count} so far", "● Reading your entities — {count} so far", { count: localizedNumber(l.scanned) }));
       steps.push(i18nText("setup.proof.milestone.build_pending", "○ Build the filtered set"));
       steps.push(i18nText("setup.proof.milestone.apply_pending", "○ Apply it — the dashboard will reload"));
     } else if (!l.applied) {
-      steps.push(l.catalog >= 0 ? i18nText(pluralCategory(l.catalog) === "one" ? "setup.proof.milestone.entities_read_count.one" : "setup.proof.milestone.entities_read_count.other", "✓ Entities read ({count})", { count: localizedNumber(l.catalog) }) : i18nText("setup.proof.milestone.entities_read", "✓ Entities read"));
+      steps.push(l.catalog >= 0 ? window.HaI18n.plural("setup.proof.milestone.entities_read_count", l.catalog, "✓ Entities read ({count})", "✓ Entities read ({count})", { count: localizedNumber(l.catalog) }) : i18nText("setup.proof.milestone.entities_read", "✓ Entities read"));
       steps.push(i18nText("setup.proof.milestone.building", "● Building the filtered set…"));
       steps.push(i18nText("setup.proof.milestone.apply_pending", "○ Apply it — the dashboard will reload"));
     } else {
-      steps.push(l.catalog >= 0 ? i18nText(pluralCategory(l.catalog) === "one" ? "setup.proof.milestone.entities_read_count.one" : "setup.proof.milestone.entities_read_count.other", "✓ Entities read ({count})", { count: localizedNumber(l.catalog) }) : i18nText("setup.proof.milestone.entities_read", "✓ Entities read"));
+      steps.push(l.catalog >= 0 ? window.HaI18n.plural("setup.proof.milestone.entities_read_count", l.catalog, "✓ Entities read ({count})", "✓ Entities read ({count})", { count: localizedNumber(l.catalog) }) : i18nText("setup.proof.milestone.entities_read", "✓ Entities read"));
       steps.push(i18nText("setup.proof.milestone.applied", "✓ Filtered set applied"));
       steps.push(i18nText("setup.proof.milestone.loading", "● Loading the dashboard — it may reload once or twice more as the panel fine-tunes"));
     }

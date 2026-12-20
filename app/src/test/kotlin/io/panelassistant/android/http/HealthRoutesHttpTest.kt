@@ -3,6 +3,11 @@ package io.panelassistant.android.http
 import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.BuildConfig
 import io.panelassistant.android.Config
+import io.panelassistant.android.HaCredentialManager
+import io.panelassistant.android.LoopbackHa
+import io.panelassistant.android.setHaConnection
+import io.panelassistant.android.setHaRefreshToken
+import io.panelassistant.android.setHaTokenExpiry
 import io.panelassistant.android.setupEverCompleted
 import io.panelassistant.android.preservePreviousHome
 import io.panelassistant.android.completeHomeTakeover
@@ -128,6 +133,31 @@ class HealthRoutesHttpTest {
             "mqtt_broker" to "tcp://ha.local:1883",
             "last_discovery_version" to "0.9.11",
         )
+    }
+
+    @Test fun `health reports a sign-in Home Assistant refused until the panel signs in again`() {
+        LoopbackHa().use { ha ->
+            HaCredentialManager.forgetRefusal()
+            PaneldServerHttpFixture().use { fixture ->
+                initializeHealth(fixture)
+                val config = fixture.config
+                assertTrue(config.setHaConnection(ha.url, "stale-access"))
+                config.setHaRefreshToken("refused-refresh")
+                config.setHaTokenExpiry(1L)
+                testApplication {
+                    application { fixture.mount(this) }
+                    assertFalse(client.get("/health").bodyAsText().contains("ha_signin="))
+                    ha.answer(400, """{"error":"invalid_request","error_description":"Invalid client id"}""")
+                    assertTrue(HaCredentialManager.resolve(config, force = true).rejected)
+                    for (path in listOf("/health", "/api/v1/health")) {
+                        assertTrue(client.get(path).bodyAsText().contains(" ha_signin=rejected"))
+                    }
+                    config.setHaRefreshToken("new-sign-in")
+                    assertFalse(client.get("/health").bodyAsText().contains("ha_signin="))
+                }
+            }
+            HaCredentialManager.forgetRefusal()
+        }
     }
 
     private fun initializeHealth(fixture: PaneldServerHttpFixture) {

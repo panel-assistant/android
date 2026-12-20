@@ -85,17 +85,17 @@ if [[ -n $dispatcher ]]; then
     cp="$dir/classes:$apksig"
     # Each call uploads binary APK bytes over the helper socket. The child maps app_process to
     # the host JVM; only the PackageManager endpoint is an observation-only actuator.
-    for verb in INSTALLSTREAM INSTALLSTREAMUPGRADE; do
+    for verb in INSTALLSTREAM INSTALLSTREAM2 INSTALLSTREAMUPGRADE INSTALLSTREAMUPGRADE2; do
         "$dispatcher" "$java_bin" "$cp" "$verb" $'OK\n' < v2.apk
-        "$dispatcher" "$java_bin" "$cp" "$verb" $'ERR\n' < wrong-package.apk
+        "$dispatcher" "$java_bin" "$cp" "$verb" $'FAIL APK_REJECTED\n' < wrong-package.apk
     done
     for file in wrong-signer modified v1 multiple; do
-        "$dispatcher" "$java_bin" "$cp" INSTALLSTREAM $'ERR\n' < "$file.apk"
+        "$dispatcher" "$java_bin" "$cp" INSTALLSTREAM2 $'FAIL APK_REJECTED\n' < "$file.apk"
     done
-    "$dispatcher" "$java_bin" "$cp" INSTALLSTREAM $'OK\n' companion < companion.apk
-    "$dispatcher" "$java_bin" "$cp" INSTALLSTREAMUPGRADE $'OK\n' companion < companion.apk
-    "$dispatcher" "$java_bin" "$cp" INSTALLSTREAM $'ERR\n' < companion-wrong-signer.apk
-    "$dispatcher" "$dir/unavailable-java" "$cp" INSTALLSTREAM $'ERR\n' < v2.apk
+    "$dispatcher" "$java_bin" "$cp" INSTALLSTREAM2 $'OK\n' companion < companion.apk
+    "$dispatcher" "$java_bin" "$cp" INSTALLSTREAMUPGRADE2 $'OK\n' companion < companion.apk
+    "$dispatcher" "$java_bin" "$cp" INSTALLSTREAM2 $'FAIL APK_REJECTED\n' < companion-wrong-signer.apk
+    "$dispatcher" "$dir/unavailable-java" "$cp" INSTALLSTREAM2 $'FAIL VERIFY_UNAVAILABLE\n' < v2.apk
 fi
 
 expect 0 $'HAPANELD_APK_VERIFIED ALLOW\n' 26 "$dir/v2.apk"

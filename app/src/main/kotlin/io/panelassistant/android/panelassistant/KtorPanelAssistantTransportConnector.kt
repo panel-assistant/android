@@ -30,9 +30,12 @@ internal class KtorPanelAssistantTransportConnector(
      */
     override suspend fun connect(baseUrl: String, accessToken: String): PanelAssistantTransportConnection {
         val policy = socketFamilyPolicy()
+        // The route publishes synchronously inside open(), once the upgrade is validated: the one surviving socket.
+        var peer: java.net.InetAddress? = null
         val client = HaWebSocketClients.client(
             preferIpv4 = policy.initialPreferIpv4,
             ipv4Only = policy.ipv4Only,
+            onRouteConnected = { address, _ -> peer = address },
         )
         var socket: DefaultClientWebSocketSession? = null
         try {
@@ -41,7 +44,7 @@ internal class KtorPanelAssistantTransportConnector(
             } ?: throw IOException("Home Assistant WebSocket connect timed out")
             socket = active
             authenticate(active, accessToken)
-            return KtorConnection(client, active)
+            return KtorConnection(client, active, peer)
         } catch (failure: Throwable) {
             runCatching { socket?.close() }
             client.close()
@@ -63,6 +66,7 @@ internal class KtorPanelAssistantTransportConnector(
     private class KtorConnection(
         private val client: HttpClient,
         private val socket: DefaultClientWebSocketSession,
+        override val connectedPeer: java.net.InetAddress?,
     ) : PanelAssistantTransportConnection {
         override suspend fun send(text: String) {
             socket.send(Frame.Text(text))

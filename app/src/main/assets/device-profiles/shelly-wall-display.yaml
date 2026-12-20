@@ -1,6 +1,6 @@
 schema: 2
 id: shelly-wall-display
-version: 2.2.0
+version: 2.2.1
 display_name: Shelly Wall Display (legacy)
 soc_class: "Model-dependent (known: MT6580 / SC7731E)"
 metadata:
@@ -29,7 +29,6 @@ match:
           values:
             - stargate
             - pegasus
-            - atlantis
     - priority: 960
       all:
         - field: device
@@ -37,14 +36,12 @@ match:
           values:
             - stargate
             - pegasus
-            - atlantis
     - priority: 960
       all:
         - field: model
           op: starts_with
           values:
             - sawd-0
-            - sawd-1
             - sawd-2
     - priority: 960
       all:
@@ -52,7 +49,6 @@ match:
           op: starts_with
           values:
             - sawd-0
-            - sawd-1
             - sawd-2
     - priority: 960
       all:

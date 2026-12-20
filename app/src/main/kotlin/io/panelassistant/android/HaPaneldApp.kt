@@ -9,6 +9,7 @@ import android.os.Build
 import io.panelassistant.android.storage.ProcessStartWallClock
 import androidx.appcompat.app.AppCompatDelegate
 import io.panelassistant.android.control.RemoteDebugSecurityTransitionGate
+import io.panelassistant.android.security.HaServerTrust
 import io.panelassistant.android.util.GuardDbProcessAdmission
 import io.panelassistant.android.util.GuardDbSentinelLoad
 
@@ -33,17 +34,23 @@ class HaPaneldApp : Application() {
             startElapsed,
         )
         io.panelassistant.android.control.Su.installBootHistory(base.noBackupFilesDir)
-        // Installed before providers/components: every security/debug mutation publishes a durable
-        // TRANSITION epoch, and maintenance successors can authenticate HARDENED without opening DB.
+        // Install before providers and components so debug mutations publish a durable transition
+        // epoch and Guard maintenance successors can verify the sealed epoch without opening the DB.
         RemoteDebugSecurityTransitionGate.install(base.noBackupFilesDir)
         // This is earlier than ContentProvider creation. Merely finding a valid or corrupt marker
         // closes ordinary DB/service admission until onCreate reconciles the root journal.
         GuardDbProcessAdmission.prime(base)
+        // Before anything builds an SSLContext or TrustManagerFactory (the WebView included). The
+        // snapshot is read lazily at the first refused handshake, never here: no database at attach.
+        HaServerTrust.install()
+        val config by lazy { Config(this) }
+        HaServerTrust.setSource { config.haTrustBinding() }
     }
 
     override fun onCreate() {
         super.onCreate()
         observeWallClockSteps()
+        io.panelassistant.android.util.ConfirmedSelfInstaller.watchActivities(this)
         // Guard DB recovery returns before Config may open the protected database. Its UI and foreground
         // notification still need the last selected language, so restore it from the pre-database settings
         // file before taking that early return.
@@ -104,4 +111,13 @@ class HaPaneldApp : Application() {
             }
         }
     }
+}
+
+/** Bind the delivered certificate to the URL from the same settings snapshot. */
+internal fun Config.haTrustBinding(): HaServerTrust.Binding {
+    val settings = prefs.all
+    return HaServerTrust.Binding(
+        settings["ha_url"] as? String ?: "",
+        settings[HaServerTrust.SETTING_KEY] as? String ?: "",
+    )
 }

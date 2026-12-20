@@ -3,7 +3,9 @@ package io.panelassistant.android.http
 import io.panelassistant.android.BuildConfig
 import io.panelassistant.android.i18n.AppLocale
 import io.panelassistant.android.i18n.Strings as AppStrings
+import io.panelassistant.android.panelassistant.PanelAssistantSession
 import io.ktor.http.ContentType
+import io.ktor.http.HttpStatusCode
 import io.ktor.http.HttpHeaders
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.call
@@ -15,7 +17,7 @@ import kotlinx.coroutines.withContext
 
 internal fun Route.dashboardPageRoute(
     requestStrings: (OpCall) -> AppStrings,
-    render: (AppStrings, EmbedMode?, String?) -> String,
+    render: (AppStrings, EmbedMode?) -> String,
 ) {
     ops { served("/", name = "page.info") {
         val strings = requestStrings(call)
@@ -24,7 +26,7 @@ internal fun Route.dashboardPageRoute(
             HttpHeaders.ContentLanguage,
             strings.languages(setOf("shell.", "dashboard.")).joinToString(", "),
         )
-        call.respondText(render(strings, call.embedMode(), call.origin.peerAddress), ContentType.Text.Html)
+        call.respondText(render(strings, call.embedMode()), ContentType.Text.Html)
     } }
 }
 
@@ -70,7 +72,6 @@ internal fun Route.configurePageRoute(
                 body = body(strings, call.embedMode() != null),
                 strings = strings,
                 embed = call.embedMode(),
-                peer = call.origin.peerAddress,
             ),
             ContentType.Text.Html,
         )
@@ -104,26 +105,47 @@ internal fun Route.setupPageRoute(
                 translationPrefixes = setOf("shell.", "setup.", "runtime.", "configure.area."),
                 preserveExplicitEnglish = preserveExplicitEnglish,
                 embed = call.embedMode(),
-                peer = call.origin.peerAddress,
             ),
             ContentType.Text.Html,
         )
     }
 }
 
+/** Central guidance unless a connected management session lacks the `managed_profiles` grant. */
+internal fun profilesManagementGuidanceKey(managementSession: PanelAssistantSession?): String =
+    if (managementSession != null && !managementSession.managedProfiles) "profiles.management.update_integration"
+    else "profiles.management.central"
+
 internal fun Route.profilesPageRoute(
     requestStrings: (OpCall) -> AppStrings,
     pages: () -> PageShell,
+    buildToken: () -> String,
+    managementSession: () -> PanelAssistantSession?,
 ) = ops {
     served("/profiles", name = "page.profiles") {
+        // Older Panel Assistant versions can still request this page over the embed transport.
+        val embed = call.embedMode()
+        if (!call.origin.isUser || embed == null) {
+            return@served call.respondText("", status = HttpStatusCode.NotFound)
+        }
         val strings = requestStrings(call)
+        val managementGuidance = strings.get(profilesManagementGuidanceKey(managementSession()))
         call.response.headers.append(HttpHeaders.Vary, HttpHeaders.AcceptLanguage)
         call.response.headers.append(
             HttpHeaders.ContentLanguage,
-            strings.languages(setOf("shell.", "configure.hardened.", "profiles.")).joinToString(", "),
+            strings.languages(setOf("shell.", "profiles.management.")).joinToString(", "),
         )
         call.respondText(
-            pages().page("profiles", strings.get("shell.nav.profile"), profilesBody(strings), strings, call.embedMode(), call.origin.peerAddress),
+            pages().pageShell(
+                // Older PA proxies redirect an embedded page whose navigation has no active tab.
+                active = null,
+                sectionTitle = strings.get("shell.nav.profile"),
+                bodyAttrs = """data-build="${buildToken()}"""",
+                rightControls = "",
+                body = profilesBody(strings, managementGuidance),
+                strings = strings,
+                embed = embed,
+            ),
             ContentType.Text.Html,
         )
     }
@@ -142,7 +164,6 @@ internal fun Route.installPageRoute(
             (strings.languages(
                 setOf(
                     "shell.",
-                    "configure.hardened.",
                     "dashboard.banner.",
                     "install.",
                     "runtime.",
@@ -152,7 +173,7 @@ internal fun Route.installPageRoute(
         )
         call.respondText(
             withContext(Dispatchers.IO) {
-                pages().page("install", strings.get("shell.nav.install"), body(strings), strings, call.embedMode(), call.origin.peerAddress)
+                pages().page("install", strings.get("shell.nav.install"), body(strings), strings, call.embedMode())
             },
             ContentType.Text.Html,
         )
@@ -162,17 +183,34 @@ internal fun Route.installPageRoute(
 internal fun Route.logsPageRoute(
     requestStrings: (OpCall) -> AppStrings,
     pages: () -> PageShell,
-    httpPort: () -> Int,
+    buildToken: () -> String,
 ) = ops {
     served("/logs", name = "page.logs") {
+        // Older Panel Assistant versions can still request this page over the embed transport, and link a browser
+        // to it from a Repair.
+        val embed = call.embedMode()
+        // A plain browser on the stub's HTTP door (a peer with no socket connection) gets the page too.
+        val browser = embed == null && call.origin.peerAddress != null && call.origin.connection == null
+        if (!browser && (!call.origin.isUser || embed == null)) {
+            return@served call.respondText("", status = HttpStatusCode.NotFound)
+        }
         val strings = requestStrings(call)
         call.response.headers.append(HttpHeaders.Vary, HttpHeaders.AcceptLanguage)
         call.response.headers.append(
             HttpHeaders.ContentLanguage,
-            strings.languages(setOf("shell.", "configure.hardened.", "logs.")).joinToString(", "),
+            strings.languages(setOf("shell.", "logs.management.")).joinToString(", "),
         )
         call.respondText(
-            pages().page("logs", strings.get("shell.nav.logs"), logsBody(strings, httpPort()), strings, call.embedMode(), call.origin.peerAddress),
+            pages().pageShell(
+                // Older PA proxies redirect an embedded page whose navigation has no active tab.
+                active = null,
+                sectionTitle = strings.get("shell.nav.logs"),
+                bodyAttrs = """data-build="${buildToken()}"""",
+                rightControls = "",
+                body = logsBody(strings),
+                strings = strings,
+                embed = embed,
+            ),
             ContentType.Text.Html,
         )
     }
@@ -181,15 +219,18 @@ internal fun Route.logsPageRoute(
 internal fun Route.entitiesPageRoute(
     requestStrings: (OpCall) -> AppStrings,
     pages: () -> PageShell,
+    localEditsBlocked: () -> Boolean = { false },
     enabled: () -> Boolean,
 ) = ops {
+    if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) return@ops
     served("/entities", name = "page.entities") {
+        if (localEditsBlocked()) return@served call.respondText(StubEndpoints.GONE_BODY, ContentType.Application.Json, HttpStatusCode.Gone)
         val strings = requestStrings(call)
         call.response.headers.append(HttpHeaders.Vary, HttpHeaders.AcceptLanguage)
         call.response.headers.append(
             HttpHeaders.ContentLanguage,
             (
-                strings.languages(setOf("shell.", "configure.hardened.", "entities.")) +
+                strings.languages(setOf("shell.", "entities.")) +
                     strings.resolve("settings.dashboard_entity_learning.label").language +
                     strings.resolve("configure.group.dashboard").language +
                     AppLocale.ENGLISH
@@ -197,7 +238,7 @@ internal fun Route.entitiesPageRoute(
                 .distinct().sorted().joinToString(", "),
         )
         call.respondText(
-            pages().page("entities", strings.get("shell.nav.entities"), entitiesBody(strings, enabled()), strings, call.embedMode(), call.origin.peerAddress),
+            pages().page("entities", strings.get("shell.nav.entities"), entitiesBody(strings, enabled()), strings, call.embedMode()),
             ContentType.Text.Html,
         )
     }
@@ -210,7 +251,7 @@ internal fun Route.apiPageRoute(
 ) {
     get("/api") {
         val strings = requestStrings(call)
-        val projectionPrefixes = setOf("api.", "configure.hardened.", "shell.hardened.", "shell.pickles.")
+        val projectionPrefixes = setOf("api.", "configure.approval.", "shell.pickles.")
         call.response.headers.append(HttpHeaders.Vary, HttpHeaders.AcceptLanguage)
         call.response.headers.append(
             HttpHeaders.ContentLanguage,

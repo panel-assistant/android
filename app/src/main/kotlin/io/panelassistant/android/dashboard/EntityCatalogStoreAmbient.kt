@@ -134,8 +134,12 @@ internal fun EntityCatalogStore.ambientHistory(
 } }
 
 /** Retain the complete active seven-day partition first and every irreplaceable panel-sensor
- * minute second, then spend the fixed remainder on recoverable inactive HA evidence. A clock that moved back cannot distinguish real history
- * from rows a fast clock wrote. Retain both and let readers stop at the current minute. */
+ * minute second, then spend the fixed remainder on recoverable inactive HA evidence.
+ *
+ * A minute ahead of the wall clock is kept: a clock that is behind (an old boot date, or a step back)
+ * cannot tell real history from rows a fast clock wrote, and deleting would lose irreplaceable panel
+ * evidence for good. Readers stop at the current minute, so rows ahead of the clock stay hidden until
+ * it reaches them. */
 internal fun pruneAmbientHistory(
     execute: (String, Array<Any>) -> Unit,
     nowMinute: Long,

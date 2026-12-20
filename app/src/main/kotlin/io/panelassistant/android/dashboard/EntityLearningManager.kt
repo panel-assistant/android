@@ -2,11 +2,28 @@ package io.panelassistant.android.dashboard
 
 import android.content.Context
 import android.os.CancellationSignal
+import android.os.SystemClock
 import android.util.Log
 import io.panelassistant.android.Config
+import io.panelassistant.android.LegacyEntityAddPolicy
+import io.panelassistant.android.ServedEntityFilterResult
+import io.panelassistant.android.ServedEntityFilterStatus
+import io.panelassistant.android.canAcceptFirstServedEntityFilter
+import io.panelassistant.android.commitServedEntityFilter
+import io.panelassistant.android.releaseServedEntityFilter
+import io.panelassistant.android.BuildConfig
+import io.panelassistant.android.dashboardEntityServerManaged
+import io.panelassistant.android.abandonLegacyAutoHold
+import io.panelassistant.android.activeLegacyAutoHoldToken
+import io.panelassistant.android.armLegacyAutoHold
+import io.panelassistant.android.legacyAutoSelectionHeld
+import io.panelassistant.android.localEntityFilterWritesBlocked
 import io.panelassistant.android.adoptDashboardEntityInstance
 import io.panelassistant.android.clearDashboardEntityDefaultResolverRebootstrapPending
 import io.panelassistant.android.commitDashboardEntityEvidenceReset
+import io.panelassistant.android.dashboardEntityOverridesHiddenUntilIdentified
+import io.panelassistant.android.clearDashboardEntityScanResetPending
+import io.panelassistant.android.dashboardEntityScanResetPending
 import io.panelassistant.android.commitDashboardEntityLearningMode
 import io.panelassistant.android.commitDashboardEntityPromotionPolicy
 import io.panelassistant.android.commitDashboardEntitySubscription
@@ -18,6 +35,8 @@ import io.panelassistant.android.dashboardEntityFilterEnabled
 import io.panelassistant.android.dashboardEntityFilterIds
 import io.panelassistant.android.dashboardEntityInitialActivationPending
 import io.panelassistant.android.dashboardEntityInstanceKey
+import io.panelassistant.android.dashboardEntityInstanceOrigin
+import io.panelassistant.android.dashboardEntityInstanceUuid
 import io.panelassistant.android.dashboardEntityLearningApplied
 import io.panelassistant.android.dashboardEntityLearningEnabled
 import io.panelassistant.android.dashboardEntityOverrides
@@ -97,18 +116,34 @@ class EntityLearningManager(
     @Volatile private var dynamicExpressionsJson = "[]"
     private var promotionWindowStart = 0L
     private var promotionsInWindow = 0
-    private val unknownReadRefresh = UnknownEntityReadRefresh(
-        recheckMs = HOURLY_CHECK_MS,
-        spacingMs = PROMOTION_WINDOW_MS / MAX_PROMOTIONS,
-        debounceMs = PROMOTION_DEBOUNCE_MS,
-        capacity = MAX_TELEMETRY_IDS,
+    /** Catalogue syncs launched so far; the unknown-read replay waits for one launched after its reads. */
+    private var syncLaunches = 0L
+    /**
+     * The instance key the running sync moved from and to when it adopted Home Assistant's UUID (the same
+     * HA, origin, dashboard and credential, re-keyed in place). Set and read only under [syncMutex].
+     */
+    private var syncAdoptedInstance: Pair<String, String>? = null
+    private val unknownReads = UnknownEntityReadLookup(
+        UnknownEntityReadRefresh(
+            recheckMs = HOURLY_CHECK_MS,
+            spacingMs = PROMOTION_WINDOW_MS / MAX_PROMOTIONS,
+            debounceMs = PROMOTION_DEBOUNCE_MS,
+            capacity = EntityLearningProtocol.MAX_OBSERVER_MISSING_IDS,
+        ),
+        scope = scope,
+        lock = this,
+        clock = SystemClock::elapsedRealtime,
+        current = { target ->
+            !closed && target == currentTelemetryTarget() && unknownEntityReadLookupAllowed(config)
+        },
+        launches = { syncLaunches },
+        startSync = { syncNow(UNKNOWN_READ_SYNC) },
     )
-    @Volatile private var unknownReadRefreshJob: Job? = null
     private val telemetryStoreGate = EntityTelemetryStoreGate()
     // Entity access/metric telemetry has one bounded owner and drain worker.
     private val telemetryPipeline = EntityTelemetryPipeline(
         scope = scope,
-        accumulator = EntityTelemetryAccumulator(MAX_TELEMETRY_IDS, unknownReadRefresh::canonical),
+        accumulator = EntityTelemetryAccumulator(MAX_TELEMETRY_IDS),
         hasPending = { it.size() > 0 },
         drain = ::drainTelemetry,
     )
@@ -149,8 +184,11 @@ class EntityLearningManager(
         store.snapshot(instance(), dashboardPath()).catalogCount.takeIf { it > 0 }
     }.getOrNull()
     private var periodicJob: Job? = null
+    private var legacyHandoverDeadline: Job? = null
+    private var legacyHandoverDeadlineToken: String? = null
 
     fun start() {
+        if (config.localEntityFilterWritesBlocked) return
         if (!shouldInitializeEntityLearningOnStart(config.dashboardEntityLearningEnabled)) return
         ensureInitialized()
     }
@@ -158,6 +196,7 @@ class EntityLearningManager(
     /** Lazily open and inspect the rebuildable catalog only when learning or an admin surface needs it. */
     private fun ensureInitialized(): Boolean = synchronized(this) {
         check(!closed) { "entity-learning manager is closed" }
+        if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) return@synchronized false
         if (initialized) {
             ensurePeriodicSyncLocked()
             return@synchronized false
@@ -167,8 +206,14 @@ class EntityLearningManager(
         // observations and ignored issues, which no rescan can reproduce.
         applyScopeNamespaceMigration()
         prepareCurrentTarget()
+        runCatching { forgetScanFromEarlierVisit() }
+            .onFailure { Log.w(TAG, "entity-learning earlier scan not forgotten: ${it.message}") }
         val resolverMigration = applyDefaultResolverMigration()
         refreshTargetDiagnostics()
+        if (BuildConfig.ENTITY_FILTER_PROTOTYPE) {
+            config.armLegacyAutoHold(verifyRows = store::provesLegacyAutoIdentity)
+            scheduleLegacyHandoverDeadline()
+        }
         initialized = true
         ensurePeriodicSyncLocked()
         val snapshot = store.snapshot(instance(), dashboardPath())
@@ -232,13 +277,13 @@ class EntityLearningManager(
     }
 
     private fun ensurePeriodicSyncLocked() {
-        if (!config.dashboardEntityLearningEnabled || periodicJob?.isActive == true) return
+        if (config.localEntityFilterWritesBlocked || !config.dashboardEntityLearningEnabled || periodicJob?.isActive == true) return
         periodicJob = scope.launch {
             while (true) {
                 delay(HOURLY_CHECK_MS)
-                if (!config.dashboardEntityLearningEnabled || BuiltinDashboard.screenAwakeNow) continue
+                if (config.localEntityFilterWritesBlocked || !config.dashboardEntityLearningEnabled || BuiltinDashboard.screenAwakeNow) continue
                 val s = store.snapshot(instance(), dashboardPath())
-                if (!isActive || !config.dashboardEntityLearningEnabled) continue
+                if (!isActive || config.localEntityFilterWritesBlocked || !config.dashboardEntityLearningEnabled) continue
                 when (periodicMaintenanceAction(
                     sinceLastSyncMs = System.currentTimeMillis() - s.lastSyncAt,
                     dailyMs = DAILY_SYNC_MS,
@@ -252,6 +297,19 @@ class EntityLearningManager(
         }
     }
 
+    @Synchronized private fun scheduleLegacyHandoverDeadline() {
+        val token = config.activeLegacyAutoHoldToken() ?: return
+        if (closed || (token == legacyHandoverDeadlineToken && legacyHandoverDeadline?.isActive == true)) return
+        legacyHandoverDeadline?.cancel()
+        legacyHandoverDeadlineToken = token
+        legacyHandoverDeadline = scope.launch {
+            delay(SYNC_TIMEOUT_MS)
+            synchronized(this@EntityLearningManager) {
+                if (!closed && config.abandonLegacyAutoHold(token)) syncNow("legacy-handover-deadline")
+            }
+        }
+    }
+
     private fun cancelPeriodicSyncLocked() {
         periodicJob?.cancel()
         periodicJob = null
@@ -260,12 +318,11 @@ class EntityLearningManager(
     fun close() {
         synchronized(this) {
             closed = true
+            legacyHandoverDeadline?.cancel()
             cancelPeriodicSyncLocked()
             effectGeneration.incrementAndGet()
             promotionJob?.cancel()
             promotionJob = null
-            unknownReadRefreshJob?.cancel()
-            unknownReadRefreshJob = null
             syncJob = supersedeEntityLearningSync(syncJob) { syncRerunReason = null }
             probeJob?.cancel()
             probeJob = null
@@ -284,11 +341,21 @@ class EntityLearningManager(
     /** Rebind owner-scoped state before a renderer is relaunched for a new HA URL/dashboard. */
     fun onTargetConfigurationChanged() {
         synchronized(this) {
+            if (config.localEntityFilterWritesBlocked) {
+                invalidateEffects()
+                cancelPeriodicSyncLocked()
+                // A virgin assessment target gets its identity from the authenticated hello. Creating
+                // a URL-derived namespace here would make it indistinguishable from old local data.
+                if (!BuildConfig.ENTITY_FILTER_CENTRAL_ONLY || config.dashboardEntityServerManaged) prepareCurrentTarget()
+                return
+            }
             if (!initialized && !config.dashboardEntityLearningEnabled) return
             ensureInitialized()
             invalidateEffects(cancelSync = true)
             runCatching { prepareCurrentTarget() }
                 .onFailure { Log.w(TAG, "entity-learning target preparation failed: ${it.message}") }
+            runCatching { forgetScanFromEarlierVisit() }
+                .onFailure { Log.w(TAG, "entity-learning earlier scan not forgotten: ${it.message}") }
             val resolverMigration = applyDefaultResolverMigration()
             refreshTargetDiagnostics()
             if (config.dashboardEntityLearningEnabled &&
@@ -300,6 +367,85 @@ class EntityLearningManager(
                 })
             }
         }
+    }
+
+    /** Store an accepted set after the caller admits its native session. No transport registers this entry. */
+    @Synchronized internal fun applyServedFilter(
+        expectedInstance: String,
+        entityIds: Collection<String>,
+        expectedHash: String,
+        defer: Boolean = false,
+        expectedOrigin: String? = null,
+        expectedFirstTarget: String? = null,
+        expectedFirstCustodyHash: String? = null,
+        expectedConsumption: String? = null,
+        expectedLegacyAddPolicy: LegacyEntityAddPolicy? = null,
+        withConsumed: ((String, () -> ServedEntityFilterResult) -> ServedEntityFilterResult?)? = null,
+        admit: () -> Boolean = { true },
+    ): ServedEntityFilterResult {
+        if (!admit()) return ServedEntityFilterResult(ServedEntityFilterStatus.EXPIRED)
+        if (closed) return ServedEntityFilterResult(ServedEntityFilterStatus.NOT_COMMANDABLE)
+        if (expectedConsumption != null && (expectedFirstTarget == null || withConsumed == null)) {
+            return ServedEntityFilterResult(ServedEntityFilterStatus.NOT_COMMANDABLE)
+        }
+        val result = if (expectedFirstTarget == null && expectedFirstCustodyHash == null) {
+            config.commitServedEntityFilter(
+                expectedInstance, entityIds, expectedHash, defer, expectedOrigin, admit,
+                expectedLegacyAddPolicy = expectedLegacyAddPolicy,
+            )
+        } else config.synchronizedTransaction {
+            // The manager monitor serializes catalog overrides and the Config lock serializes
+            // durable preference writes until the same-target first-set commit.
+            if (expectedFirstTarget == null || expectedFirstCustodyHash == null ||
+                !config.canAcceptFirstServedEntityFilter(expectedFirstTarget)
+            ) return@synchronizedTransaction ServedEntityFilterResult(ServedEntityFilterStatus.NOT_COMMANDABLE)
+            val custodyHash = JSONObject(firstSetEvidenceJson()).optJSONObject("custody_cohort")?.optString("sha256")
+            when {
+                !admit() -> ServedEntityFilterResult(ServedEntityFilterStatus.EXPIRED)
+                custodyHash != expectedFirstCustodyHash -> ServedEntityFilterResult(ServedEntityFilterStatus.NOT_COMMANDABLE)
+                else -> {
+                    val commit = {
+                        config.commitServedEntityFilter(
+                            expectedInstance, entityIds, expectedHash, defer, expectedOrigin, admit,
+                            expectedFirstTarget = expectedFirstTarget, expectedLegacyAddPolicy = expectedLegacyAddPolicy,
+                        )
+                    }
+                    // Retiring the captured load and this final preference write serialize on
+                    // the native reporter. A prior server ACK cannot authorize a later page.
+                    if (expectedConsumption == null) commit()
+                    else withConsumed!!.invoke(expectedConsumption, commit)
+                        ?: ServedEntityFilterResult(ServedEntityFilterStatus.NOT_COMMANDABLE)
+                }
+            }
+        }
+        if (result.status == ServedEntityFilterStatus.APPLIED && result.changed) {
+            // A failed write must leave the old scan, promotion and generation fully intact.
+            invalidateEffects()
+            cancelPeriodicSyncLocked()
+            if (result.streamChanged) onFilterChanged()
+        }
+        return result
+    }
+
+    /** Release retains the accepted set as the resumed analyzer's durable baseline. */
+    @Synchronized internal fun releaseServedFilter(
+        expectedInstance: String,
+        expectedOrigin: String? = null,
+        admit: () -> Boolean = { true },
+    ): ServedEntityFilterResult {
+        if (!admit()) return ServedEntityFilterResult(ServedEntityFilterStatus.EXPIRED)
+        if (closed) return ServedEntityFilterResult(ServedEntityFilterStatus.NOT_COMMANDABLE)
+        val result = config.releaseServedEntityFilter(expectedInstance, expectedOrigin, admit)
+        if (result.status == ServedEntityFilterStatus.APPLIED && result.changed) {
+            invalidateEffects()
+            if (!BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) {
+                ensureInitialized()
+                ensurePeriodicSyncLocked()
+                syncNow("served-release")
+            }
+            if (result.streamChanged) onFilterChanged()
+        }
+        return result
     }
 
     fun blockingIssueCount(): Int = bootstrapBlockingIssues
@@ -314,6 +460,7 @@ class EntityLearningManager(
     }.getOrNull()
 
     fun setEnabled(enabled: Boolean): Boolean = withEntityLearningMutationLock(this) {
+        if (config.localEntityFilterWritesBlocked) return false
         val wasEnabled = config.dashboardEntityLearningEnabled
         // A new opt-in clears a stale activation latch. Synchronization may bootstrap an empty
         // installation narrowly, but it never silently replaces a stored manual list. Disable mode
@@ -378,6 +525,7 @@ class EntityLearningManager(
 
     /** Explicitly promote the policy-selected evidence set, primarily for existing manual filters. */
     @Synchronized fun activate(confirm: Boolean): String {
+        requireLocalFilterAuthority()
         ensureInitialized()
         require(config.dashboardEntityLearningEnabled) { "automatic learning is not enabled" }
         require(canActivateLearnedEntitySet(config.dashboardEntityDefaultResolverRebootstrapPending)) {
@@ -405,7 +553,12 @@ class EntityLearningManager(
     }
 
     fun syncNow(reason: String = "manual"): Boolean = synchronized(this) {
+        if (config.localEntityFilterWritesBlocked) return@synchronized false
         ensureInitialized()
+        if (config.legacyAutoSelectionHeld) return@synchronized false
+        // A lookup's request, and its latched rerun, re-check the policy: the owner may have turned the
+        // filter off while it waited, and a scan then could switch it back on.
+        if (!lookupScanMayRun(reason, config)) return@synchronized false
         if (syncJob?.isActive == true) {
             // A rerun latch, never a silent drop. The enable-time bootstrap once no-opped here against a
             // still-running count scan — which, having started with learning OFF, commits no applied
@@ -416,23 +569,37 @@ class EntityLearningManager(
             return@synchronized false
         }
         val requestGeneration = effectGeneration.get()
+        val launch = ++syncLaunches
+        val requestTarget = EntityTelemetryTarget(requestGeneration, instance(), dashboardPath())
         // Lifecycle forensics: this sync has died silently twice on hardware (no scan, no commit, no
         // log). Every launch and outcome names itself, at INFO, so the next death is attributable.
         Log.i(TAG, "entity catalog sync launched ($reason)")
-        val job = scope.launch {
+        syncJob = scope.launch {
             syncMutex.withLock {
+                // Checked again where the scan starts work: the owner may turn the filter off while this
+                // job waits for dispatch or for the scan ahead of it.
+                if (!synchronized(this@EntityLearningManager) { lookupScanMayRun(reason, config) }) return@withLock
                 val fallbackInstance = instance(); val fallbackPath = dashboardPath()
-                runCatching { withEntityLearningDeadline(SYNC_TIMEOUT_MS) { synchronize(requestGeneration) } }
-                    .onSuccess { Log.i(TAG, "entity catalog sync completed ($reason)") }
+                syncAdoptedInstance = null
+                runCatching { withEntityLearningDeadline(SYNC_TIMEOUT_MS) { synchronize(lookup = isUnknownReadSync(reason)) } }
+                    .onSuccess {
+                        Log.i(TAG, "entity catalog sync completed ($reason)")
+                        // A first UUID adoption re-keyed the same HA mid-scan (and moved the reads): match the new key.
+                        val committedTarget = syncAdoptedInstance
+                            ?.takeIf { (from, _) -> from == requestTarget.instance }
+                            ?.let { (_, to) -> requestTarget.copy(instance = to) }
+                            ?: requestTarget
+                        unknownReads.replayAfter(launch, committedTarget) { target, ids ->
+                            admitTelemetry(missing = ids, target = target)
+                        }
+                    }
                     .onFailure {
                         if (it is CancellationException && it !is TimeoutCancellationException) return@onFailure
                         Log.w(TAG, "entity catalog sync failed ($reason): ${it.message}")
                         val rerun = entityLearningRerunAfterFailure(it, reason)
                         if (rerun != null) {
                             // Picked up by the completion latch below, like a request that arrived mid-scan.
-                            synchronized(this@EntityLearningManager) {
-                                if (requestGeneration == effectGeneration.get() && syncRerunReason == null) syncRerunReason = rerun
-                            }
+                            synchronized(this@EntityLearningManager) { if (syncRerunReason == null) syncRerunReason = rerun }
                         } else if (shouldPersistEntityLearningFailure(
                                 // A superseded request must not stamp its failure onto the newly-selected target.
                                 requestGeneration,
@@ -446,18 +613,15 @@ class EntityLearningManager(
                         }
                     }
             }
-        }
-        syncJob = job
-        job.invokeOnCompletion { cause ->
-            // Normal completion only: a CANCELLED sync (shutdown, target swap) must not resurrect
-            // itself. Runs after the job is no longer active, so the recursive call proceeds.
-            if (cause == null) {
-                synchronized(this@EntityLearningManager) {
-                    if (syncJob === job && !closed && requestGeneration == effectGeneration.get()) {
-                        val rerun = syncRerunReason
-                        syncRerunReason = null
-                        if (rerun != null) syncNow(rerun)
+        }.also { job ->
+            job.invokeOnCompletion { cause ->
+                // Normal completion only: a CANCELLED sync (shutdown, target swap) must not resurrect
+                // itself. Runs after the job is no longer active, so the recursive call proceeds.
+                if (cause == null) {
+                    val rerun = synchronized(this@EntityLearningManager) {
+                        syncRerunReason.also { syncRerunReason = null }
                     }
+                    if (rerun != null) syncNow(rerun)
                 }
             }
         }
@@ -484,6 +648,8 @@ class EntityLearningManager(
      * hold screen names the sign-in rather than the decision.
      */
     fun probeDashboardChange(reason: String): Boolean = synchronized(this) {
+        if (config.legacyAutoSelectionHeld) return@synchronized false
+        if (config.localEntityFilterWritesBlocked) return@synchronized false
         ensureInitialized()
         if (syncJob?.isActive == true || probeJob?.isActive == true) return@synchronized false
         val requestGeneration = effectGeneration.get()
@@ -601,12 +767,14 @@ class EntityLearningManager(
         return true
     }
 
-    private suspend fun synchronize(requestGeneration: Long) = withContext(Dispatchers.IO) {
+    private suspend fun synchronize(lookup: Boolean = false) = withContext(Dispatchers.IO) {
+        requireLocalFilterAuthority()
         val syncCost = FeatureCosts.registry.span(FeatureCostOperation.ENTITY_SYNC)
         var syncWork = 0L
         try {
-        val target = captureAuthenticatedTarget(requestGeneration)
-        val scanStartedAt = unknownReadRefresh.elapsedMs()
+        val target = captureAuthenticatedTarget()
+        // Authentication can suspend for a token refresh; the owner may turn the filter off meanwhile.
+        requireLookupAuthority(lookup)
         val fetched = fetchStates(target.baseUrl, target.authToken, target.route)
         val states = fetched.rows
         syncWork += states.size
@@ -619,6 +787,7 @@ class EntityLearningManager(
         val resolvedUuid = resolveInstanceUuid(identityCandidates)
         val adoptedTarget = if (resolvedUuid.isNullOrBlank()) target else adoptStableTarget(target, resolvedUuid)
         val snapshot = captureSyncSnapshot(adoptedTarget)
+        requireLookupAuthority(lookup)
         require(snapshot.matchesCurrent(effectGeneration.get(), currentEffectState())) { "entity-learning target or policy changed" }
 
         val dashboardCost = FeatureCosts.registry.span(FeatureCostOperation.ENTITY_DASHBOARD_FETCH_PARSE)
@@ -720,6 +889,7 @@ class EntityLearningManager(
                 check(snapshot.matchesCurrent(effectGeneration.get(), currentEffectState())) {
                     "entity-learning target or policy changed before commit"
                 }
+                requireLookupAuthority(lookup)
             },
             commitSync = {
                 store.commitSync(
@@ -741,11 +911,6 @@ class EntityLearningManager(
                     issues = effectiveIssues,
                     defaultIgnoredFingerprints = defaultIgnoredFingerprints,
                 )
-                if (snapshot.autoRuntime) {
-                    val scope = EntityTelemetryTarget(snapshot.generation, snapshot.instanceKey, snapshot.dashboardPath)
-                    val votes = unknownReadRefresh.confirmed(scope, catalogIds, scanStartedAt)
-                    if (votes.isNotEmpty()) store.recordAccess(scope.instance, scope.path, votes, now)
-                }
             },
             applyStoredOverrides = {
                 applyStoredOverrides(snapshot.instanceKey, snapshot.dashboardPath, snapshot.overrides)
@@ -776,11 +941,16 @@ class EntityLearningManager(
             check(snapshot.matchesCurrent(effectGeneration.get(), currentEffectState())) {
                 "entity-learning target or policy changed before apply"
             }
+            // Under the lock that commits: a lookup scan never turns a filter the owner switched off back on.
+            requireLookupAuthority(lookup)
             if (snapshot.applied || bootstrap) {
                 val changed = active != snapshot.filterIds || !snapshot.filterEnabled
-                check(config.commitDashboardEntitySubscription(true, active, applied = true)) {
-                    "failed to commit automatic entity set"
-                }
+                val committed = config.commitDashboardEntitySubscription(
+                    true, active, applied = true,
+                    onlyIf = if (lookup) ({ unknownEntityReadLookupAllowed(this) }) else null,
+                )
+                if (!committed && lookup && !unknownEntityReadLookupAllowed(config)) throw UnknownReadLookupWithdrawn()
+                check(committed) { "failed to commit automatic entity set" }
                 if (snapshot.forceBootstrap) {
                     check(config.clearDashboardEntityDefaultResolverRebootstrapPending()) {
                         "failed to clear default-dashboard replacement latch"
@@ -799,7 +969,7 @@ class EntityLearningManager(
     }
 
     fun recordAccessBatch(text: String) {
-        if (!config.dashboardEntityLearningEnabled) return
+        if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY || !config.dashboardEntityLearningEnabled) return
         val span = FeatureCosts.registry.span(FeatureCostOperation.ENTITY_ACCESS_PARSE)
         val parsed = runCatching { EntityLearningProtocol.parseAccessBatch(text) }.getOrElse {
             span.outcome(FeatureCostOutcome.FAILURE).work(bytes = text.length.toLong()).close()
@@ -810,7 +980,7 @@ class EntityLearningManager(
     }
 
     fun recordMetricBatch(text: String) {
-        if (!config.dashboardEntityLearningEnabled) return
+        if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY || !config.dashboardEntityLearningEnabled) return
         val span = FeatureCosts.registry.span(FeatureCostOperation.ENTITY_METRIC_PARSE)
         val envelope = runCatching { EntityLearningProtocol.parseMetricEnvelope(text) }.getOrElse {
             span.outcome(FeatureCostOutcome.FAILURE).work(bytes = text.length.toLong()).close()
@@ -828,11 +998,14 @@ class EntityLearningManager(
         accessed: Map<String, Long> = emptyMap(),
         missing: Set<String> = emptySet(),
         metrics: Map<String, Pair<Long, Long>> = emptyMap(),
-    ) {
-        val target = EntityTelemetryTarget(effectGeneration.get(), instance(), dashboardPath())
+        target: EntityTelemetryTarget? = null,
+    ) = synchronized(this) {
+        // The target is read and the batch queued in one step under the manager lock, the lock an
+        // in-place re-key holds while it publishes the new key and moves the queue with it.
+        val bound = target ?: currentTelemetryTarget()
         telemetryPipeline.admit(
             onOpen = { pending ->
-                val admission = pending.admit(target, accessed, missing, metrics)
+                val admission = pending.admit(bound, accessed, missing, metrics)
                 if (admission.coalesced > 0) {
                     FeatureCosts.registry.recordCoalesced(FeatureCostOperation.ENTITY_TELEMETRY_FLUSH, admission.coalesced)
                 }
@@ -939,10 +1112,8 @@ class EntityLearningManager(
                         .getOrNull()?.let(::queuePromotion)
                 }
                 val unknownMissing = batch.missing - known
-                if (unknownMissing.isNotEmpty() && config.dashboardEntityLearningApplied &&
-                    (config.dashboardEntityAutoRuntime || config.dashboardEntityAutoStatic)
-                ) {
-                    queueUnknownReadRefresh(batch.target, unknownMissing)
+                if (unknownMissing.isNotEmpty() && unknownEntityReadLookupAllowed(config)) {
+                    unknownReads.onUnknownReads(unknownMissing, batch.target)
                 }
             },
         )
@@ -951,24 +1122,12 @@ class EntityLearningManager(
         }
     }
 
-    /** A card read ids the catalogue lacks: sync once so an entity created since the last sync can join. */
-    private fun queueUnknownReadRefresh(read: EntityTelemetryTarget, ids: Set<String>) {
-        fun current() = if (closed) null else EntityTelemetryTarget(effectGeneration.get(), instance(), dashboardPath())
-        synchronized(this) {
-            val wait = unknownReadRefresh.admit(read, current(), ids) ?: return
-            unknownReadRefreshJob = scope.launch {
-                delay(wait)
-                synchronized(this@EntityLearningManager) {
-                    if (unknownReadRefresh.start(read, current())) {
-                        syncNow("unknown-entity-read")
-                    }
-                }
-            }
-        }
-    }
+    private fun currentTelemetryTarget() = EntityTelemetryTarget(effectGeneration.get(), instance(), dashboardPath())
 
     private fun queuePromotion(snapshot: EntityLearningPromotionSnapshot) {
         synchronized(this) {
+            if (config.legacyAutoSelectionHeld) return
+            if (config.localEntityFilterWritesBlocked) return
             if (!snapshot.isEligible(effectGeneration.get(), currentEffectState(), bootstrapBlockingIssues)) return
             // Trailing-edge coalescing: a newer snapshot SUPERSEDES a pending one and restarts the wait,
             // so promotions batch until the telemetry quiets down. The old leading-edge admit (drop
@@ -1039,7 +1198,9 @@ class EntityLearningManager(
     }
 
     private fun applyOverrides(ids: List<String>, override: String, force: Boolean) = synchronized(this) {
+        requireLocalFilterAuthority()
         ensureInitialized()
+        requireSavedOverridesVisible()
         require(override in setOf("auto", "pinned", "forced_exclude")) { "invalid override" }
         require(override != "forced_exclude" || force) { "force confirmation required" }
         val previousOverrides = config.dashboardEntityOverrides
@@ -1067,11 +1228,36 @@ class EntityLearningManager(
         if (applied && active != previousFilter) onFilterChanged()
     }
 
+    /**
+     * Saved pins and exclusions belong to the Home Assistant this panel last identified. After an address change they
+     * stay hidden until the first completed scan at the new address identifies that instance again; an edit or a
+     * reset before then would replace them unseen, so it is refused until that scan. Only a scan at this binding
+     * counts: the address save asks for every earlier scan to be forgotten, whichever instance or dashboard the
+     * panel then reads, and edits wait while that request is outstanding. No wall-clock order is involved. A scan that completes without an identity ends the wait, so a panel that can never
+     * identify its Home Assistant is not locked out.
+     */
+    private fun requireSavedOverridesVisible() {
+        if (config.dashboardEntityOverridesHiddenUntilIdentified() && (config.dashboardEntityScanResetPending != 0L ||
+                store.snapshot(instance(), dashboardPath()).lastSyncAt == 0L)) {
+            throw EntityEditAwaitingIdentification()
+        }
+    }
+
+    /** Settle an address save's request: the catalogue forgets every scan kept from before it. */
+    private fun forgetScanFromEarlierVisit() {
+        val pending = config.dashboardEntityScanResetPending
+        if (pending == 0L) return
+        store.forgetSyncTimes()
+        config.clearDashboardEntityScanResetPending(pending)
+    }
+
     /** Tester recovery/reset: discard derived dashboard evidence, never credentials or the HA catalog. */
     fun resetEvidence(confirm: Boolean, clearFilter: Boolean = false): String =
         withEntityLearningMutationLock(this) {
+            requireLocalFilterAuthority()
             if (!confirm) return JSONObject().put("ok", false).put("confirmation_required", true).toString()
             ensureInitialized()
+            requireSavedOverridesVisible()
             check(syncJob?.isActive != true) { "synchronization is running" }
             val preferenceSnapshot = config.dashboardEntityBackupState()
             val previousBootstrapPending = resetBootstrapPending
@@ -1111,6 +1297,7 @@ class EntityLearningManager(
 
     /** Change which evidence sources may promote entities. Collection and review continue regardless. */
     @Synchronized fun setPromotionPolicy(staticRefs: Boolean, runtimeRefs: Boolean): String {
+        requireLocalFilterAuthority()
         ensureInitialized()
         val applied = config.dashboardEntityLearningApplied
         val active = desiredIds(
@@ -1154,7 +1341,7 @@ class EntityLearningManager(
             )
             val visibleIssueJson = visibleIssues.toString()
             val visibleIssueCounts = EntityCatalogIssuePersistence.counts(visibleIssueJson)
-            val held = shouldHoldRendererForEntityBootstrap(config)
+            val held = reportingEntityBootstrapHold(config)
             // Released past its time limit, the renderer runs unfiltered while learning still waits; the
             // reason is what it waits for, and the stream is what Home Assistant actually sends.
             val rendererHold = RendererEntityHold.snapshot()
@@ -1198,7 +1385,7 @@ class EntityLearningManager(
                 .put("automatic_activation_blocked", s.blockingIssueCount > 0)
                 .put("stream_mode", streamMode)
                 .put("strategy_selector_ignored", strategySelectorAllowed(streamMode, visibleIssues))
-                .put("hold_reason", holdReason?.wireName ?: JSONObject.NULL)
+                .put("hold_reason", holdReason?.wireName ?: rendererHold?.takeIf { it.serverTarget != null && (held || released) }?.kind ?: JSONObject.NULL)
                 .put("resync_suspended", holdReason == EntityBootstrapHoldReason.DECISION)
                 .put("renderer_hold", rendererHold?.kind ?: JSONObject.NULL)
                 .put("renderer_hold_released", released)
@@ -1223,7 +1410,7 @@ class EntityLearningManager(
         ensureInitialized()
         // A renderer released past its hold's time limit streams unfiltered whatever the filter says.
         val filtered = config.dashboardEntityFilterEnabled && RendererEntityHold.released == null
-        val held = shouldHoldRendererForEntityBootstrap(config)
+        val held = reportingEntityBootstrapHold(config)
         return strategySelectorAllowed(
             entityStreamMode(held, filtered),
             visibleDashboardIssues(store.issuesJson(instance(), dashboardPath()), showAdvisories = false),
@@ -1253,6 +1440,7 @@ class EntityLearningManager(
     fun vacuumDatabase(): VacuumOutcome = store.vacuumDatabase()
 
     @Synchronized fun setIssueIgnored(fingerprint: String, ignored: Boolean): String {
+        requireLocalFilterAuthority()
         ensureInitialized()
         val targetInstance = instance()
         val targetPath = dashboardPath()
@@ -1267,6 +1455,7 @@ class EntityLearningManager(
     }
 
     @Synchronized fun ignoreAllBlockingIssues(): Boolean {
+        requireLocalFilterAuthority()
         ensureInitialized()
         val targetInstance = instance()
         val targetPath = dashboardPath()
@@ -1289,6 +1478,58 @@ class EntityLearningManager(
     private fun encodeDynamicExpressions(expressions: List<EntityLearningProtocol.DynamicExpression>): String =
         JSONArray(expressions.take(MAX_DYNAMIC_EXPRESSIONS).map(EntityLearningProtocol.DynamicExpression::toJson)).toString()
 
+    /** Read only existing committed evidence; obtaining a receipt must never initialize or sync. */
+    internal fun evidenceJson(includeCustody: Boolean = false): String {
+        val generation = effectGeneration.get()
+        val state = currentEffectState()
+        val receipt = try {
+            store.evidenceJson(state.instanceKey, state.dashboardPath, includeCustody)
+        } catch (_: Exception) {
+            return EntityCatalogEvidence.unavailable("read_failed")
+        }
+        return if (generation == effectGeneration.get() && state == currentEffectState()) receipt
+        else EntityCatalogEvidence.unavailable("scope_changed")
+    }
+
+    /** Initial automatic intent has no dashboard source until the first scan commits. */
+    @Synchronized internal fun firstSetEvidenceJson(): String {
+        val before = firstSetEvidenceSnapshot()
+            ?: return EntityCatalogEvidence.unavailable("first_set_unavailable")
+        val receipt = try {
+            val configEvidence = if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) {
+                io.panelassistant.android.persistence.AppState.existingFirstSetEvidence(store.appContext, before.target)
+            } else null
+            configEvidence ?: store.firstSetEvidenceJson(before.target)
+        } catch (_: Exception) {
+            return EntityCatalogEvidence.unavailable("read_failed")
+        }
+        return if (before == firstSetEvidenceSnapshot()) receipt else EntityCatalogEvidence.unavailable("scope_changed")
+    }
+
+    private data class FirstSetEvidenceSnapshot(
+        val generation: Long,
+        val route: HaConnectionRoute,
+        val target: EntityCatalogEvidence.FirstSetTarget,
+    )
+
+    private fun firstSetEvidenceSnapshot(): FirstSetEvidenceSnapshot? = config.synchronizedTransaction {
+        val instance = config.dashboardEntityInstanceKey
+        val uuid = config.dashboardEntityInstanceUuid
+        val path = dashboardPath()
+        if (closed || uuid.isBlank() || instance != EntityLearningProtocol.hash("ha-instance:${uuid.lowercase()}") ||
+            path == "/" || path != config.dashboardEntityDashboardPath ||
+            (if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) !AutoScopeVerification.centralHomeVerified(config)
+                else AutoScopeVerification.unverified(config.homeDashboard)) ||
+            !config.canAcceptFirstServedEntityFilter(config.dashboardEntityTargetKey)
+        ) return@synchronizedTransaction null
+        val stream = entityStreamMode(reportingEntityBootstrapHold(config), filtered = false)
+        FirstSetEvidenceSnapshot(
+            effectGeneration.get(),
+            HaConnectionRoutes.current(config),
+            EntityCatalogEvidence.FirstSetTarget(instance, path, config.dashboardEntityInstanceOrigin, uuid, stream),
+        )
+    }
+
     fun entitiesJson(
         query: String,
         filter: String,
@@ -1303,7 +1544,7 @@ class EntityLearningManager(
         val filtered = config.dashboardEntityFilterEnabled
         // What the dashboard is subscribed to: everything while its renderer is released unfiltered.
         val streamed = filtered && RendererEntityHold.released == null
-        val held = shouldHoldRendererForEntityBootstrap(config)
+        val held = reportingEntityBootstrapHold(config)
         val effectiveFilter = when {
             filter == "candidate" && query.isBlank() -> "candidate"
             filter == "candidate" -> "unpinned"
@@ -1483,8 +1724,6 @@ class EntityLearningManager(
             effectGeneration.incrementAndGet()
             promotionJob?.cancel()
             promotionJob = null
-            unknownReadRefreshJob?.cancel()
-            unknownReadRefreshJob = null
             if (cancelSync) {
                 syncJob = supersedeEntityLearningSync(syncJob) { syncRerunReason = null }
                 probeJob?.cancel()
@@ -1518,6 +1757,64 @@ class EntityLearningManager(
             check(stillCurrent() && HaConnectionRoutes.isCurrent(config, route)) { "home-dashboard authority changed during catalog read" }
             catalog
         }.getOrDefault(HomeDashboardCatalog())
+    }
+
+    /** The Configure gesture menu's Home Assistant targets, read with the panel's account; not queried on failure. */
+    internal suspend fun gestureTargets(): io.panelassistant.android.gesture.GestureTargets = withContext(Dispatchers.IO) {
+        val none = io.panelassistant.android.gesture.GestureTargets()
+        if (config.haUrl.isBlank()) return@withContext none
+        val auth = HaCredentialManager.resolve(config)
+        val token = auth.session?.accessToken ?: return@withContext none
+        val route = auth.route ?: return@withContext none
+        runCatching {
+            var targets = none
+            withHaSocket(config, route.url, token, route) { request ->
+                val dashboards = readHomeDashboardCatalog(request).items
+                val states = request(JSONObject().put("type", "get_states")).optJSONArray("result")
+                    ?: error("Home Assistant state list missing result")
+                targets = io.panelassistant.android.gesture.GestureTargets.from(dashboards, states)
+            }
+            targets
+        }.getOrDefault(none)
+    }
+
+    internal suspend fun bindLegacyAutoIdentity(
+        route: io.panelassistant.android.HaConnectionRoute,
+        accepted: io.panelassistant.android.panelassistant.PanelAssistantSession,
+        whileCurrent: (() -> Unit) -> Unit,
+    ): (() -> Unit)? {
+        // HELLO may precede the service's normal start job. Open the evidence through its
+        // existing owner, arming the guard before a local Auto scan can write a new selection.
+        whileCurrent { if (!closed) ensureInitialized() }
+        val pending = config.activeLegacyAutoHoldToken()
+        val verified = io.panelassistant.android.bindLegacyAutoIdentity(config, route, accepted, { action ->
+            whileCurrent { if (!closed) action() }
+        }, { home, current ->
+            resolveHomeDashboard(home, current, forceLive = true)
+        }, { legacy, stable, path, record, ids ->
+            // This is the authorized grant after the account/home checks. Reinstate custody if
+            // the same account previously answered without the grant.
+            store.provesLegacyAutoIdentity(legacy, stable, path, record, ids) &&
+                config.armLegacyAutoHold(forceGranted = true) { old, new, dashboard, owner, selected ->
+                    old == legacy && new == stable && dashboard == path && owner == record && selected == ids
+                }
+        })
+        if (!verified) {
+            if (pending != null && config.activeLegacyAutoHoldToken() == null) syncNow("legacy-handover-home-changed")
+            return null
+        }
+        scheduleLegacyHandoverDeadline()
+        val hold = config.activeLegacyAutoHoldToken() ?: return null
+        // Verify Auto for this admitted grant before the transport wakes the renderer.
+        return {
+            whileCurrent {
+                config.synchronizedTransaction {
+                    val matches = !closed && config.activeLegacyAutoHoldToken() == hold &&
+                        HaConnectionRoutes.isCurrent(config, route) && HaConnectionRoutes.panelAssistantEntryId(config) == accepted.entryId
+                    if (matches) AutoScopeVerification.markVerified(config.homeDashboard)
+                }
+            }
+        }
     }
 
     /** Resolve from the authenticated legal list without initializing or reading entity-learning state. */
@@ -1561,6 +1858,10 @@ class EntityLearningManager(
             configuredPath = homeDashboard.trim(),
         )
 
+    private fun requireLocalFilterAuthority() {
+        check(!config.localEntityFilterWritesBlocked) { "entity filtering is managed in Panel Assistant" }
+    }
+
     private fun currentEffectState(): EntityLearningEffectState = EntityLearningEffectState(
         origin = runCatching { EntityFilterProtocol.origin(config.haUrl) }.getOrDefault(""),
         routeEpoch = HaConnectionRoutes.current(config).epoch,
@@ -1568,7 +1869,7 @@ class EntityLearningManager(
         targetKey = config.dashboardEntityTargetKey,
         dashboardPath = dashboardPath(),
         credentialFingerprint = credentialFingerprint(config),
-        learningEnabled = config.dashboardEntityLearningEnabled,
+        learningEnabled = config.dashboardEntityLearningEnabled && !config.localEntityFilterWritesBlocked,
         applied = config.dashboardEntityLearningApplied,
         filterEnabled = config.dashboardEntityFilterEnabled,
         filterIds = config.dashboardEntityFilterIds,
@@ -1580,8 +1881,8 @@ class EntityLearningManager(
         upgradeRebootstrapPending = config.dashboardEntityDefaultResolverRebootstrapPending,
     )
 
-    private suspend fun captureAuthenticatedTarget(generation: Long = effectGeneration.get()): AuthenticatedTarget {
-        check(generation == effectGeneration.get()) { "entity-learning target changed before discovery" }
+    private suspend fun captureAuthenticatedTarget(): AuthenticatedTarget {
+        val generation = effectGeneration.get()
         val base = config.haUrl.trim().trimEnd('/')
         require(base.isNotBlank()) { "Home Assistant URL is not configured" }
         val origin = EntityFilterProtocol.origin(base)
@@ -1622,7 +1923,7 @@ class EntityLearningManager(
         )
     }
 
-    private fun adoptStableTarget(target: AuthenticatedTarget, uuid: String): AuthenticatedTarget = synchronized(this) {
+    private fun adoptStableTarget(target: AuthenticatedTarget, uuid: String): AuthenticatedTarget {
         if (!HaConnectionRoutes.isCurrent(config, target.route)) throw EntityLearningRouteChanged()
         check(target.generation == effectGeneration.get()) { "entity-learning target changed during discovery" }
         check(EntityFilterProtocol.origin(config.haUrl) == target.origin && dashboardPath() == target.dashboardPath) {
@@ -1630,24 +1931,30 @@ class EntityLearningManager(
         }
         check(credentialFingerprint(config) == target.credentialFingerprint) { "Home Assistant credential changed during discovery" }
         val stableKey = EntityLearningProtocol.hash("ha-instance:${uuid.lowercase()}")
-        fun commitIdentity() {
+        // Publishing the new key and moving the lookup's reads to it are one step under the manager lock:
+        // a timer or report taking that lock sees either the old key on both sides or the new key on both.
+        synchronized(this) {
+            val before = currentTelemetryTarget()
             check(config.adoptDashboardEntityInstance(
                 target.origin, target.dashboardPath, uuid, target.legacyKey, stableKey,
             )) { "Home Assistant identity changed during discovery" }
-        }
-        if (target.instanceKey == target.legacyKey) {
-            // The first UUID-key admission must see the mapping as soon as it sees the new preference.
-            synchronized(telemetryPending) {
-                commitIdentity()
-                unknownReadRefresh.adopt(
-                    EntityTelemetryTarget(target.generation, target.legacyKey, target.dashboardPath), stableKey,
-                )
+            if (config.dashboardEntityInstanceKey != target.instanceKey) {
+                syncAdoptedInstance = target.instanceKey to config.dashboardEntityInstanceKey
             }
-        } else commitIdentity()
-        target.copy(
+            val after = currentTelemetryTarget()
+            unknownReads.rekey(before, after)
+            // Renderer reads still queued under the origin key are the same HA's; a new-key report must
+            // join them rather than clear them. Admission takes this lock too, so none lands in between.
+            telemetryPending.rekey(before, after)
+        }
+        return target.copy(
             instanceKey = config.dashboardEntityInstanceKey,
             targetKey = config.dashboardEntityTargetKey,
         )
+    }
+
+    private fun requireLookupAuthority(lookup: Boolean) {
+        if (lookup && !synchronized(this) { unknownEntityReadLookupAllowed(config) }) throw UnknownReadLookupWithdrawn()
     }
 
     private fun captureSyncSnapshot(target: AuthenticatedTarget): EntityLearningSyncSnapshot {
@@ -2307,3 +2614,28 @@ internal fun recordBrowserObserverCosts(
     registry.recordDropped(FeatureCostOperation.ENTITY_BROWSER_OBSERVER, observer.dropped)
     registry.recordCoalesced(FeatureCostOperation.ENTITY_BROWSER_OBSERVER, observer.coalesced)
 }
+
+internal const val UNKNOWN_READ_SYNC = "unknown-entity-read"
+
+/** A card-read lookup scan stops cleanly (no degraded status, no rerun) once its policy refuses it. */
+internal class EntityEditAwaitingIdentification : IllegalStateException(
+    "Saved pins and exclusions are hidden until the panel confirms which Home Assistant it reaches at the new " +
+        "address. That happens on the next completed scan; try again after it.",
+)
+
+internal class UnknownReadLookupWithdrawn : CancellationException("card-read lookup no longer allowed")
+
+/** Any scan may run except a card-read lookup (or its route retry) once the lookup policy refuses it. */
+internal fun lookupScanMayRun(reason: String, config: io.panelassistant.android.Config): Boolean =
+    !isUnknownReadSync(reason) || unknownEntityReadLookupAllowed(config)
+
+/**
+ * Whether a card's read of an unknown entity may start, or still run, a catalogue lookup: the owner's
+ * filter switch is on, learned subscriptions are applied with an automatic mode, and the panel filters
+ * locally. Checked when a read arms the lookup, when its wait ends, and when its sync (or latched
+ * rerun) is requested, so a filter turned off while a lookup waits starts no scan.
+ */
+internal fun unknownEntityReadLookupAllowed(config: io.panelassistant.android.Config): Boolean =
+    config.dashboardEntityFilterEnabled && config.dashboardEntityLearningApplied &&
+        (config.dashboardEntityAutoRuntime || config.dashboardEntityAutoStatic) &&
+        !config.legacyAutoSelectionHeld && !config.localEntityFilterWritesBlocked
