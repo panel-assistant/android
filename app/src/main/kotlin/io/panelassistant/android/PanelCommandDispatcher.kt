@@ -96,6 +96,7 @@ internal class PanelCommandDispatcher(
     private val kioskApply: (Boolean) -> Boolean,
     // Android's Back through the panel's live input route (InteractiveController.back); false when none acted.
     private val goBack: () -> Boolean = { false },
+    private val restartApp: () -> Boolean,
     // Android's Recents through the same routes; false when none acted.
     private val goRecents: () -> Boolean = { false },
     /** Show the panel's identify overlay with this name; false when it could not be shown. */
@@ -371,6 +372,11 @@ internal class PanelCommandDispatcher(
             "reload" -> {
                 system.endDream()
                 if (!system.reloadDashboard(config.dashboardPackage)) throw LiveSettingUnavailableException("reload")
+            }
+            "restart_app" -> {
+                if (currentOrigin.get()?.isPanelAssistant != true || !core.canRestartApp(fresh = true) || !restartApp()) {
+                    throw LiveSettingUnavailableException(channel)
+                }
             }
             // Applied once the overlay is showing; the episode then ends on its own countdown or a touch.
             "identify" -> if (!identify(config.friendlyName)) throw LiveSettingUnavailableException(channel)
@@ -1191,7 +1197,7 @@ internal class PanelCommandDispatcher(
             "bluetooth_proxy",
         ) + externalLiveSettingOwners.keys
         /** Channels whose commands never conflate. */
-        private val ACTION_CHANNELS = setOf("reload", "identify", "reboot", "android_settings", "launcher", "dashboard", "back", "recents")
+        private val ACTION_CHANNELS = setOf("restart_app", "reload", "identify", "reboot", "android_settings", "launcher", "dashboard", "back", "recents")
 
         /** Keys accepted by [applySetting], declared once by [SettingsRegistry]. */
         internal val APPLY_SETTING_KEYS = SettingsRegistry.liveApplyKeys().toSet()

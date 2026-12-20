@@ -345,6 +345,15 @@ internal class PanelStateCore(
 
     fun reconcileAll() = converger.reconcileAll()
 
+    // Descriptor refresh runs on every transport wake. Cache the Android queries like canReboot,
+    // but check them afresh when the command actually runs.
+    private val relaunchAvailable = io.panelassistant.android.util.Cached(60_000L, supplier = system::canRelaunchDashboard)
+
+    fun canRestartApp(fresh: Boolean): Boolean =
+        config.haUrl.isNotBlank() && !system.isAdminLauncherSelection(config.launcherPackage) &&
+            system.isBuiltinDashboardTarget(config.dashboardPackage) &&
+            (if (fresh) system.canRelaunchDashboard() else relaunchAvailable.get())
+
     /** The registered channels, which grow as hardware capabilities are confirmed. */
     fun stateChannelKeys(): Set<String> = converger.keys()
 
@@ -357,7 +366,9 @@ internal class PanelStateCore(
         val learned = runCatching(learnedProximityState).getOrNull()
         val keys = converger.keys().filterNot { it in PROVEN_ONLY_CHANNELS && hardwareAvailability(it, learned) == null }
         val (unsupported, served) = keys.partition { hardwareAvailability(it, learned) == false }
-        val actions = listOf("reload" to system.canReloadDashboard(config.dashboardPackage), "reboot" to system.canReboot(), "identify" to true, "android_settings" to true, "launcher" to true, "dashboard" to true,
+        val actions = listOf(
+            "reload" to system.canReloadDashboard(config.dashboardPackage), "restart_app" to canRestartApp(fresh = false),
+            "reboot" to system.canReboot(), "identify" to true, "android_settings" to true, "launcher" to true, "dashboard" to true,
             // The built-in dashboard goes back to its own previous page with no privileged route.
             "back" to (canBack() || system.isBuiltinDashboardTarget(config.dashboardPackage)), "recents" to true)
         // A panel profiled without physical keys never fires a key event, so the entity would only sit unknown.
