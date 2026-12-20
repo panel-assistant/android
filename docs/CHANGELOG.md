@@ -2,7 +2,17 @@
 
 The full notes for every release and pre-release, from 1.0.0 on, are on [panel-assistant.io](https://panel-assistant.io/go/release-notes). Each section here is a short summary with a link to them; earlier sections are the full notes as they were released.
 
-## v1.1.0-rc1
+## v1.1.0-rc1 - 2026-12-20
+
+The first release candidate of the 1.1 panel app, for testing alongside Panel Assistant 1.1.0-rc1, which it needs for spoken announcements, the panel's Area and presence-based Auto sleep.
+
+- **Gestures you choose**: edge swipes, two-finger swipes and double taps, held corners and a wave while the screen is dark, each set to an action such as the next view or a script.
+- **The dashboard's Assist button and listening cards use the microphone**, even on a plain HTTP address, and the wake word steps aside while a card records. Thank you to @Kpe3uK for the request.
+- **Voice**: a Microphone mute setting that stops all listening, an optional room noise sensor with adaptive reply volume, and opt-in wake clips so you can hear what set the wake word off. Thank you to @Ste05 for the wake clip idea.
+- **Battery entities** on panels with a real battery, a Bluetooth proxy you can turn on, room lights that keep Auto sleep awake, and a clock that follows Home Assistant. Thank you to @deadlypantsd for the battery work (32f165c, 9871b62).
+- **Eight more interface languages**: Danish, Finnish, Hungarian, Norwegian Bokmål, European Portuguese, Romanian, Swedish and Traditional Chinese.
+
+[Full release notes](https://panel-assistant.io/go/release-notes?v=1.1.0-rc1&component=panel-app)
 
 ## v1.0.10 - 2026-12-16
 
