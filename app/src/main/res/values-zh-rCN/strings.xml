@@ -186,7 +186,7 @@
     <string name="dashboard_assist_unavailable">语音助手目前无法聆听</string>
     <string name="dashboard_assist_other_assistant">此按钮请求使用的助手并非面板语音助手所用的助手</string>
     <string name="identify_pill">识别</string>
-    <string name="identify_line">This is the panel you picked in Panel Assistant.</string>
+    <string name="identify_line">这就是您在 Panel Assistant 中选择的面板。</string>
     <string name="identify_done">完成 · %1$s</string>
     <string name="identify_wifi">Wi-Fi %1$s</string>
 </resources>
