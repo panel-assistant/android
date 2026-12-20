@@ -65,18 +65,26 @@ class LogCaptureNoiseTest {
         val subs = listOf(cap.subscribe(normal::add), cap.subscribe(true, raw::add), cap.subscribeRecords(records::add))
         try {
             release.complete(Unit)
-            await { emitted.isCompleted && normal.count { it.contains("collapsed") } == 2 }
+            // A summary interval can end mid-burst. It then splits a count across two summaries, and a repeat
+            // after it is a new first warning, so the test checks that every record is accounted for.
+            fun collapsed(reason: String) = Regex("""${Regex.escape(reason)}: collapsed (\d+) records""")
+                .let { r -> normal.sumOf { r.find(it)?.groupValues?.get(1)?.toInt() ?: 0 } }
+            val warning = "repeated warning from Example"
+            val immediate = { normal.count { it.contains("W Example:") } }
+            val summaries = { normal.count { it.contains("collapsed") } }
+            await {
+                emitted.isCompleted && collapsed("selinux-permissive") == 2 && immediate() + collapsed(warning) == 3 &&
+                    records.count { it.tag == "ha-paneld/log-noise" } == summaries()
+            }
             assertEquals(1, starts.get())
             assertEquals(lines.map(LogCapture::redact), raw.toList())
             assertEquals(raw.toList(), cap.initialBacklog(raw = true))
             assertEquals(normal.toList(), cap.initialBacklog())
-            assertEquals(1, normal.count { it.contains("W Example:") })
-            assertTrue(normal.any { it.contains("selinux-permissive: collapsed 2 records") })
-            assertTrue(normal.any { it.contains("repeated warning from Example: collapsed 2 records") })
+            assertTrue("the first warning is immediate", immediate() >= 1)
+            assertTrue("repeats are collapsed", collapsed(warning) >= 1)
             assertTrue(normal.any { it.contains("E auditd:") })
             assertTrue(normal.any { it.contains("permissive=0") })
             assertTrue(normal.any { it.startsWith("unparsed") })
-            assertEquals(2, records.count { it.tag == "ha-paneld/log-noise" })
             assertFalse((raw + normal).joinToString().contains("private-value"))
         } finally { subs.forEach { it.close() }; cap.close() }
     }
