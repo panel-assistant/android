@@ -1171,6 +1171,15 @@ static void test_govread_no_exec(void) {
 
 static void test_sysctl_execution_results(void) {
     char out[128];
+    // START takes a pkg/cls component; a bare package (the app's own id or a critical one) never
+    // reaches `am start`.
+    const char *const bare_starts[] = { "START io.panelassistant.android", "START android", "START com.example.app" };
+    for (size_t i = 0; i < sizeof bare_starts / sizeof bare_starts[0]; i++) {
+        sysexec_stub_reset();
+        dispatch_reply(bare_starts[i], out, sizeof out);
+        CHECK(strcmp(out, "ERR\n") == 0, "%s is refused (got '%s')\n", bare_starts[i], out);
+        CHECK(sysexec_stub_count_argv_calls() == 0, "%s runs no command\n", bare_starts[i]);
+    }
     const struct { const char *line; const char *exec_match; } cases[] = {
         { "START com.example/.Main", "am start" },
         { "DENSITY 240", "wm density 240" },
