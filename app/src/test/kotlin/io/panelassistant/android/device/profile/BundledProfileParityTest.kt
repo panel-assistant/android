@@ -13,6 +13,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 /**
@@ -335,6 +336,16 @@ class BundledProfileParityTest {
         val ids = bundled.map { it.document.id }
         val hashes = bundled.map { it.rawSha256 }
         assertEquals("bundled profile catalog changed", EXPECTED_BUNDLED_IDS, ids.toSet())
+        val rawEntries = BundledProfileFixtures.assetsDirectory.walkTopDown()
+            .filter { it.isFile }
+            .map { it.relativeTo(BundledProfileFixtures.assetsDirectory).invariantSeparatorsPath }
+            .sorted()
+            .toList()
+        assertEquals(
+            "bundled profile directory must contain only flat .yaml profiles matching the golden",
+            EXPECTED_BUNDLED_SHA256.keys.sorted(),
+            rawEntries,
+        )
         assertEquals(
             "bundled profile bytes changed without updating the migration golden",
             EXPECTED_BUNDLED_SHA256,
@@ -1030,6 +1041,96 @@ class BundledProfileParityTest {
         }
     }
 
+    @Test fun crossRepoProfileCatalogParityFailsOnMissingExtraOrModifiedProfiles() {
+        val paRepo = scratchDirectory("pa-profile-parity").toFile()
+        try {
+            val paProfiles = File(paRepo, PA_PROFILES_TREE_PATH).apply { mkdirs() }
+            val bundledBytes = mapOf("a.yaml" to "a\n".toByteArray(), "b.yaml" to "b\n".toByteArray())
+            bundledBytes.forEach { (name, bytes) -> File(paProfiles, name).writeBytes(bytes) }
+            runGit(paRepo, "init", "-q")
+            runGit(paRepo, "add", ".")
+            runGit(paRepo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "seed")
+            // Dirty working tree is ignored; the Git ref is authoritative.
+            File(paProfiles, "a.yaml").writeText("dirty checkout ignored\n")
+            assertEquals(
+                emptyList<String>(),
+                compareProfileCatalogs(bundledBytes, readGitProfileTree(paRepo, "HEAD", PA_PROFILES_TREE_PATH)),
+            )
+
+            assertEquals(
+                listOf("missing in Panel Assistant: b.yaml"),
+                compareProfileCatalogs(bundledBytes, mapOf("a.yaml" to "a\n".toByteArray())),
+            )
+            assertEquals(
+                listOf("missing in app: extra.yaml"),
+                compareProfileCatalogs(bundledBytes, bundledBytes + ("extra.yaml" to "x\n".toByteArray())),
+            )
+            assertEquals(
+                listOf("content differs: b.yaml"),
+                compareProfileCatalogs(bundledBytes, bundledBytes + ("b.yaml" to "b\n\n".toByteArray())),
+            )
+        } finally {
+            paRepo.deleteRecursively()
+        }
+    }
+
+    @Test fun bundledProfilesMatchPairedPanelAssistantRefWhenConfigured() {
+        val paRepoPath = System.getProperty("panelAssistant.paRepo")
+            ?: System.getenv("PANEL_ASSISTANT_PA_REPO")
+        assumeTrue("Set PANEL_ASSISTANT_PA_REPO to check live parity against Panel Assistant.", !paRepoPath.isNullOrBlank())
+        val paRef = System.getProperty("panelAssistant.paRef")
+            ?: System.getenv("PANEL_ASSISTANT_PA_REF")?.takeIf { it.isNotBlank() }
+            ?: "main"
+        val bundledBytes = BundledProfileFixtures.assetsDirectory.walkTopDown()
+            .filter { it.isFile }
+            .associate {
+                it.relativeTo(BundledProfileFixtures.assetsDirectory).invariantSeparatorsPath to it.readBytes()
+            }
+        val paBytes = readGitProfileTree(File(paRepoPath!!), paRef, PA_PROFILES_TREE_PATH)
+        val diffs = compareProfileCatalogs(bundledBytes, paBytes)
+        assertEquals("Bundled profiles drifted from Panel Assistant at $paRef:\n${diffs.joinToString("\n")}", emptyList<String>(), diffs)
+    }
+
+    private fun compareProfileCatalogs(
+        bundledByName: Map<String, ByteArray>,
+        suppliedByName: Map<String, ByteArray>,
+    ): List<String> {
+        val problems = mutableListOf<String>()
+        (bundledByName.keys - suppliedByName.keys).sorted().forEach {
+            problems += "missing in Panel Assistant: $it"
+        }
+        (suppliedByName.keys - bundledByName.keys).sorted().forEach {
+            problems += "missing in app: $it"
+        }
+        (bundledByName.keys intersect suppliedByName.keys).sorted().forEach { name ->
+            if (!bundledByName.getValue(name).contentEquals(suppliedByName.getValue(name))) {
+                problems += "content differs: $name"
+            }
+        }
+        return problems
+    }
+
+    private fun readGitProfileTree(repo: File, ref: String, treePath: String): Map<String, ByteArray> {
+        val revision = runGit(repo, "rev-parse", "--verify", "$ref^{commit}").toString(Charsets.UTF_8).trim()
+        val names = runGit(repo, "ls-tree", "-r", "--name-only", "$revision:$treePath")
+            .toString(Charsets.UTF_8)
+            .lineSequence()
+            .filter { it.isNotBlank() }
+            .toList()
+        return names.associateWith { name -> runGit(repo, "show", "$revision:$treePath/$name") }
+    }
+
+    private fun runGit(repo: File, vararg args: String): ByteArray {
+        val builder = ProcessBuilder(listOf("git", "-C", repo.absolutePath) + args)
+        builder.environment().keys.removeAll(setOf("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"))
+        val process = builder.start()
+        val stdout = process.inputStream.readBytes()
+        val stderr = process.errorStream.readBytes()
+        val code = process.waitFor()
+        check(code == 0) { "git ${args.joinToString(" ")} failed ($code): ${stderr.toString(Charsets.UTF_8)}" }
+        return stdout
+    }
+
     /**
      * Product-specific rows pin the externally observed fingerprints. The labelled collision rows are
      * especially important: they prove exact product/device and firmware branches outrank broad shared
@@ -1277,6 +1378,7 @@ class BundledProfileParityTest {
     }
 
     private companion object {
+        const val PA_PROFILES_TREE_PATH = "custom_components/panel_assistant/device_profiles"
         val CORE_VERSION: String = BuildConfig.VERSION_NAME
         val OFF_CENTRE_LENS_IDS = setOf("meta-portal-10-gen2")
         val EXPECTED_BUNDLED_IDS = setOf(
