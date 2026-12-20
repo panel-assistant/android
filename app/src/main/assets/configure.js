@@ -226,10 +226,12 @@
     var applied = !!reply && (reply.outcome === "applied" || partial);
     var value;
     if (applied) {
-      // As Home Assistant does, the row keeps the value it sent until the next push; a push that arrived during
-      // the hold and moved off the old value already carries the panel's newer (or normalised) value.
+      // The row takes the value as the panel stored it (a Panel ID becomes its slug), from the reply when it
+      // carries one, else the value sent; a push that arrived during the hold and moved off the old value
+      // already carries the panel's newer value.
       var latest = expose ? cfg.panelExpose[key] : cfg.panel[key];
-      value = hold.pushed && latest !== hold.before ? latest : hold.sent;
+      var stored = expose ? null : panelValues(body)[key];
+      value = hold.pushed && latest !== hold.before ? latest : stored != null ? stored : hold.sent;
       var field = fieldOf(key);
       if (!expose && field && field.secret) value = "";   // a secret is never shown back; blank keeps it
       if (expose) cfg.panelExpose[key] = value;

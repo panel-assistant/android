@@ -302,30 +302,42 @@ for (const engine of engines) {
   });
 
   // The first value is applied while a second is queued behind it; the panel refuses the second. The row
-  // goes back to the value the panel now holds, so the next update leaves the refusal on the row.
-  engineTest(`${engine.name}: a refused queued value puts back the value applied before it`, async (t) => {
-    let count = 0;
-    const h = await open(engine, t, {
-      onPost: async (form, { apply }) => {
-        if (++count === 1) { await new Promise((resolve) => setTimeout(resolve, 1000)); return apply(form); }
-        return { status: 400, body: { ok: false, message: 'Frame rate is busy' } };
-      },
+  // goes back to the value the panel now holds, as the panel stored it (a Panel ID is stored as its slug),
+  // so the next update leaves the refusal on the row.
+  const queuedRefusals = [
+    { title: 'a refused queued value puts back the value applied before it', key: 'camera_fps', first: '16', stored: '16', second: '17', reason: 'Frame rate is busy' },
+    { title: 'a refused queued value puts back the value as the panel stored it', key: 'panel_id', first: 'Porch Display', stored: 'porch_display', second: '!!!', reason: 'panel_id: must contain a letter or digit',
+      store: (state) => { state.settings.panel_id = state.settings.panel_id.toLowerCase().replace(/[^a-z0-9]+/g, '_'); } },
+  ];
+  for (const c of queuedRefusals) {
+    engineTest(`${engine.name}: ${c.title}`, async (t) => {
+      let count = 0, release;
+      const h = await open(engine, t, {
+        onPost: async (form, { apply, state }) => {
+          if (++count > 1) return { status: 400, body: { ok: false, message: c.reason } };
+          await new Promise((resolve) => { release = resolve; });
+          const reply = await apply(form);
+          if (c.store) c.store(state);
+          return reply;
+        },
+      });
+      const input = h.p.locator(`#cfg-${c.key} input`);
+      const message = h.p.locator(`#cfg-${c.key} .cfg-row-message`);
+      await input.fill(c.first); await input.press('Tab');
+      await until('the first value in flight', () => h.posts.length === 1);
+      await input.fill(c.second); await input.press('Tab');
+      release();   // the second value was committed while the first was still in flight
+      await until('the refusal on the row', async () => (await message.count()) === 1, 4000);
+      assert.deepEqual(h.posts, [{ [c.key]: c.first }, { [c.key]: c.second }]);
+      assert.equal(String(h.state.settings[c.key]), c.stored);
+      assert.equal(await input.inputValue(), c.stored, 'the row shows what the panel holds');
+      const reads = h.reads();
+      await until('an update from the panel after the refusal', () => h.reads() >= reads + 2, 3000);
+      assert.equal(await message.count(), 1, 'the refusal stays on the row');
+      assert.equal(await message.textContent(), `Not saved: ${c.reason}`);
+      assert.equal(await input.inputValue(), c.stored);
     });
-    const fps = h.p.locator('#cfg-camera_fps input');
-    const message = h.p.locator('#cfg-camera_fps .cfg-row-message');
-    await fps.fill('16'); await fps.press('Tab');
-    await until('the first value in flight', () => h.posts.length === 1);
-    await fps.fill('17'); await fps.press('Tab');
-    await until('the refusal on the row', async () => (await message.count()) === 1, 4000);
-    assert.deepEqual(h.posts, [{ camera_fps: '16' }, { camera_fps: '17' }]);
-    assert.equal(h.state.settings.camera_fps, 16);
-    assert.equal(await fps.inputValue(), '16', 'the row shows what the panel holds');
-    const reads = h.reads();
-    await until('an update from the panel after the refusal', () => h.reads() >= reads + 2, 3000);
-    assert.equal(await message.count(), 1, 'the refusal stays on the row');
-    assert.equal(await message.textContent(), 'Not saved: Frame rate is busy');
-    assert.equal(await fps.inputValue(), '16');
-  });
+  }
 
   engineTest(`${engine.name}: a sent secret is not shown back`, async (t) => {
     const h = await open(engine, t, { onPost: async (form, { state }) => ({ status: 200, body: { ok: true, status: 'saved', applied: [...form.keys()], pending: [], rejected: [] } }) });

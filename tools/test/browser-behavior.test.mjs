@@ -2395,9 +2395,16 @@ browserTest('Panel proximity Auto-sleep works without HA prerequisites or an HA 
     { key: 'presence_mode', label: 'Auto-sleep presence source', group: 'Behaviour', type: 'ENUM', available: true, options: ['automatic', 'home_assistant', 'off'], optionLabels: ['Automatic', 'Home Assistant device', 'Off'] },
     { key: 'auto_sleep', label: 'Auto sleep', group: 'Behaviour', type: 'BOOL', available: true },
   ];
-  const harness = await startHarness((path) => {
+  // The panel stores each write, and its reply and later reads carry the stored values.
+  const settings = { auto_sleep: true, presence_mode: 'automatic' };
+  const harness = await startHarness(async (path, request) => {
     if (path === '/api/v1/config/schema') return json(schema);
-    if (path === '/api/v1/config') return json({ settings: { auto_sleep: true, presence_mode: 'automatic' }, ha_expose: {} });
+    if (path === '/api/v1/config') {
+      if (request.method === 'POST') {
+        for (const [key, value] of new URLSearchParams(await requestBody(request))) settings[key] = key === 'auto_sleep' ? value === 'true' : value;
+      }
+      return json({ settings, ha_expose: {} });
+    }
     if (path === '/api/v1/apps') return json({ apps: [] });
     if (path === '/api/v1/radio' || path === '/api/v1/proximity') return json({ present: false });
     if (path === '/api/v1/auto-sleep/prerequisite') { prerequisiteGets++; return json({ eligible: false, phase: 'unassigned' }); }
