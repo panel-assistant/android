@@ -301,6 +301,32 @@ for (const engine of engines) {
     await until('the change made elsewhere on the row', async () => await fps.inputValue() === '22', 3000);
   });
 
+  // The first value is applied while a second is queued behind it; the panel refuses the second. The row
+  // goes back to the value the panel now holds, so the next update leaves the refusal on the row.
+  engineTest(`${engine.name}: a refused queued value puts back the value applied before it`, async (t) => {
+    let count = 0;
+    const h = await open(engine, t, {
+      onPost: async (form, { apply }) => {
+        if (++count === 1) { await new Promise((resolve) => setTimeout(resolve, 1000)); return apply(form); }
+        return { status: 400, body: { ok: false, message: 'Frame rate is busy' } };
+      },
+    });
+    const fps = h.p.locator('#cfg-camera_fps input');
+    const message = h.p.locator('#cfg-camera_fps .cfg-row-message');
+    await fps.fill('16'); await fps.press('Tab');
+    await until('the first value in flight', () => h.posts.length === 1);
+    await fps.fill('17'); await fps.press('Tab');
+    await until('the refusal on the row', async () => (await message.count()) === 1, 4000);
+    assert.deepEqual(h.posts, [{ camera_fps: '16' }, { camera_fps: '17' }]);
+    assert.equal(h.state.settings.camera_fps, 16);
+    assert.equal(await fps.inputValue(), '16', 'the row shows what the panel holds');
+    const reads = h.reads();
+    await until('an update from the panel after the refusal', () => h.reads() >= reads + 2, 3000);
+    assert.equal(await message.count(), 1, 'the refusal stays on the row');
+    assert.equal(await message.textContent(), 'Not saved: Frame rate is busy');
+    assert.equal(await fps.inputValue(), '16');
+  });
+
   engineTest(`${engine.name}: a sent secret is not shown back`, async (t) => {
     const h = await open(engine, t, { onPost: async (form, { state }) => ({ status: 200, body: { ok: true, status: 'saved', applied: [...form.keys()], pending: [], rejected: [] } }) });
     const token = h.p.locator('#cfg-ha_token input');

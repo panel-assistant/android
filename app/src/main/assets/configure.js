@@ -221,8 +221,6 @@
     var hold = holds[id];
     if (!hold || hold.call !== call) return;
     hold.flight = false;
-    // A gesture finished while this one was in flight goes now; its answer settles the row.
-    if (hold.queued) { var next = hold.queued; hold.queued = null; send(key, expose, next); return; }
     var body = reply && reply.result && typeof reply.result === "object" ? reply.result : {};
     var partial = body.status === "saved-partial" && Array.isArray(body.applied) && body.applied.indexOf(id) >= 0;
     var applied = !!reply && (reply.outcome === "applied" || partial);
@@ -237,10 +235,12 @@
       if (expose) cfg.panelExpose[key] = value;
       else cfg.panel[key] = value;
     }
-    // A newer change still being stepped or typed keeps the hold. The panel now holds what this send applied,
-    // so a refusal of that newer change puts this value back, not the one from before it.
-    if (hold.timer || hold.local) {
+    // A gesture finished while this one was in flight goes now, and its answer settles the row; a newer change
+    // still being stepped or typed keeps the hold. Either way the panel now holds what this send applied, so a
+    // refusal of the newer change puts this value back, not the one from before it.
+    if (hold.queued || hold.timer || hold.local) {
       if (applied) { hold.before = value; hold.pushed = false; }
+      if (hold.queued) { var next = hold.queued; hold.queued = null; send(key, expose, next); }
       return;
     }
     delete holds[id];
