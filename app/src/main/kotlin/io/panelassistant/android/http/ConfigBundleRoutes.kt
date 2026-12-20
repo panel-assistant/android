@@ -7,6 +7,7 @@ import io.panelassistant.android.DashboardEntityBackupState
 import io.panelassistant.android.HA_SIGN_IN_KEYS
 import io.panelassistant.android.HaConnectionRoutes
 import io.panelassistant.android.LOCAL_ENTITY_FILTER_WRITE_KEYS
+import io.panelassistant.android.dashboardEntityServerManaged
 import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.ConfigBundle
 import io.panelassistant.android.config.Migrations
@@ -146,6 +147,14 @@ internal class ConfigBundleRoutes(
                 }
                 is Validation.Bad -> errors.add(v.reason)
             }
+        }
+        // Panel Assistant owns a served panel's entity filter, and the commit refuses a local filter write
+        // unless the import also moves the panel off that Home Assistant, which releases the filter.
+        val serverKeepsEntityFilter = config.synchronizedTransaction {
+            config.dashboardEntityServerManaged && !config.haUrlReleasesEntityInstance(accepted["ha_url"])
+        }
+        if (serverKeepsEntityFilter) {
+            skipped += LOCAL_ENTITY_FILTER_WRITE_KEYS.filter { accepted.remove(it) != null }
         }
         if (preserveUnconfiguredZigbeeOwnership(accepted, config.zigbeeRouterConfigured)) {
             skipped.add("zigbee_router")
