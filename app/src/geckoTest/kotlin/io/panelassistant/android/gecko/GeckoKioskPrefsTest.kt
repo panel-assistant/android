@@ -11,6 +11,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -18,6 +19,7 @@ import org.mozilla.gecko.util.DebugConfig
 import org.mozilla.gecko.util.GeckoBundle
 import org.mozilla.geckoview.GeckoSession
 import java.io.File
+import java.io.IOException
 import java.lang.reflect.Proxy
 
 /**
@@ -136,6 +138,43 @@ class GeckoKioskPrefsTest {
         retry!!.invoke()
         callbacks.last().invoke(null)
         assertEquals(listOf("192.168.1.50", "", ""), pushed)
+    }
+
+    @Test fun warmYamlIoFailureStillPushesLiveAllowlistWithoutAbortingSurfaceCreation() {
+        val pushed = mutableListOf<String>()
+        val callbacks = mutableListOf<(Throwable?) -> Unit>()
+        val sync = GeckoRuntimePrefsSync { allowlist, done ->
+            pushed += allowlist
+            callbacks += done
+        }
+        val writableFile = File(temp.root, "cold-${BundledGeckoRuntime.CONFIG_FILE}")
+        sync.prepareForStart(writableFile, "ha-one.local")
+
+        // A directory at the config file path forces IOException on readText/writeText.
+        val unwritableDir = temp.newFolder("unwritable-gecko-config")
+
+        // Unchanged address tolerates warm YAML I/O failure without throwing or pushing.
+        assertEquals(null, sync.syncLive(unwritableDir, "ha-one.local"))
+        assertEquals(emptyList<String>(), pushed)
+
+        // Changed address tolerates warm YAML I/O failure and still pushes the live pref and settles loads.
+        val push = sync.syncLive(unwritableDir, "192.168.1.99")
+        assertNotNull("warm YAML I/O failure must still push live allowlist", push)
+        val loads = mutableListOf<String>()
+        sync.whenSettled { loads += "dashboard" }
+        assertEquals(emptyList<String>(), loads)
+        push!!.invoke()
+        assertEquals(listOf("192.168.1.99"), pushed)
+        callbacks.single().invoke(null)
+        assertEquals(listOf("dashboard"), loads)
+
+        // Cold startup still propagates YAML I/O failures so GeckoRuntime does not start with missing prefs.
+        try {
+            sync.prepareForStart(unwritableDir, "192.168.1.99")
+            fail("cold startup prepareForStart must still propagate IOException")
+        } catch (_: IOException) {
+            // expected
+        }
     }
 
     @Test fun geckoBeforeUnloadPromptAnswersLeaveWithoutDialog() {

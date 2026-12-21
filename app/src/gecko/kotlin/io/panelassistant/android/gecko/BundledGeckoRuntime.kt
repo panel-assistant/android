@@ -13,6 +13,7 @@ import org.mozilla.geckoview.GeckoPreferenceController
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoRuntimeSettings
 import java.io.File
+import java.io.IOException
 import java.net.IDN
 import java.net.URI
 import java.util.Locale
@@ -154,10 +155,16 @@ internal class GeckoRuntimePrefsSync(
 
     /**
      * Rewrite [configFile] when needed and return a runnable that pushes the live pref when [allowlist]
-     * differs from what is currently applied (invoked outside the runtime lock).
+     * differs from what is currently applied (invoked outside the runtime lock). A warm YAML I/O failure
+     * (e.g. full disk) is logged and skipped so the live pref push still runs instead of aborting surface
+     * creation.
      */
     fun syncLive(configFile: File, allowlist: String): (() -> Unit)? {
-        writeIfChanged(configFile, BundledGeckoRuntime.configYaml(allowlist))
+        try {
+            writeIfChanged(configFile, BundledGeckoRuntime.configYaml(allowlist))
+        } catch (error: IOException) {
+            Log.w(DashboardActivity.TAG, "GeckoView ${BundledGeckoRuntime.CONFIG_FILE} not rewritten", error)
+        }
         val seq = synchronized(this) {
             if (allowlist == appliedAllowlist) return null
             appliedAllowlist = allowlist
