@@ -249,7 +249,7 @@
       }
     }
   ],
-  "sourceRevision": "6bbaa9b4636e38334b94f6c3e0ce7d7574f338c9",
+  "sourceRevision": "87f469d19f87208d786b9f4910e3923d0535e6ee",
   "channelDescriptors": [
     {
       "entity_category": "config",
@@ -1285,6 +1285,24 @@
       "translation_key": "reload",
       "step": null,
       "enabled_default": true,
+      "state_class": null,
+      "family": null,
+      "force_update": false
+    },
+    {
+      "entity_category": null,
+      "unique_suffix": "restart_app",
+      "max": null,
+      "channel": "restart_app",
+      "index": null,
+      "platform": "button",
+      "unit": null,
+      "min": null,
+      "options": null,
+      "device_class": "restart",
+      "translation_key": "restart_app",
+      "step": null,
+      "enabled_default": false,
       "state_class": null,
       "family": null,
       "force_update": false
