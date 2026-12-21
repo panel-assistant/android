@@ -1328,6 +1328,30 @@ object SettingsRegistry {
             },
         ),
         SettingSpec(
+            key = "diag_app_start", type = SettingType.STRING, group = "Diagnostics",
+            shortDescriptionUsefulInPopover = true,
+            tier = Tier.ADVANCED, summary = "When the panel app started, even if the panel stayed on.",
+            label = "App start time", default = "",
+            haExposedByDefault = false,
+            ha = haEntity("sensor", "diag_app_start", readOnly = true) {
+                deviceClass("timestamp")
+                textValue()
+                entityCategory("diagnostic")
+            },
+        ),
+        SettingSpec(
+            key = "diag_app_exit", type = SettingType.STRING, group = "Diagnostics",
+            shortDescriptionUsefulInPopover = true,
+            tier = Tier.ADVANCED, summary = "Why the panel app last stopped, if Android recorded a reason.",
+            label = "Last app exit reason", default = "",
+            haExposedByDefault = false,
+            availableWhen = { it.hasAppExitInfo },
+            ha = haEntity("sensor", "diag_app_exit", readOnly = true) {
+                textValue()
+                entityCategory("diagnostic")
+            },
+        ),
+        SettingSpec(
             key = "diag_wifi_ssid", type = SettingType.STRING, group = "Diagnostics",
             tier = Tier.ADVANCED, summary = "Current Wi-Fi network name.",
             label = "Wi-Fi network", default = "",

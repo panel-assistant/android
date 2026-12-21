@@ -25,14 +25,16 @@ class HaPaneldApp : Application() {
     internal var guardDbFreshStartupPending = false
         private set
 
+    internal lateinit var processDiagnostics: AppProcessDiagnostics
+        private set
+
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(base)
         // The earliest point this process runs; storage remediation proves files orphaned against it.
         val startElapsed = android.os.Process.getStartElapsedRealtime()
-        ProcessStartWallClock.capture(
-            System.currentTimeMillis() - (android.os.SystemClock.elapsedRealtime() - startElapsed),
-            startElapsed,
-        )
+        val startMillis = System.currentTimeMillis() - (android.os.SystemClock.elapsedRealtime() - startElapsed)
+        ProcessStartWallClock.capture(startMillis, startElapsed)
+        processDiagnostics = AppProcessDiagnostics.capture(base, startMillis)
         io.panelassistant.android.control.Su.installBootHistory(base.noBackupFilesDir)
         // Install before providers and components so debug mutations publish a durable transition
         // epoch and Guard maintenance successors can verify the sealed epoch without opening the DB.

@@ -78,6 +78,18 @@ class SettingsRegistryPresentationTest {
         assertTrue(spec.ha!!.readOnly)
     }
 
+    @Test fun appStartIsAlwaysAvailableAndExitRequiresAndroidExitHistory() {
+        val start = SettingsRegistry.spec("diag_app_start")!!
+        val exit = SettingsRegistry.spec("diag_app_exit")!!
+        assertTrue(start.availableWhen(Capabilities()))
+        assertFalse(exit.availableWhen(Capabilities()))
+        assertTrue(exit.availableWhen(Capabilities(hasAppExitInfo = true)))
+        for (spec in listOf(start, exit)) {
+            assertEquals("Diagnostics", spec.group)
+            assertTrue(spec.ha!!.readOnly)
+        }
+    }
+
     @Test fun sensorsCardImmediatelyPrecedesDiagnosticsAndContainsOnlySensorReadings() {
         val groups = SettingsRegistry.SPECS.map { it.group }.distinct()
         assertTrue(groups.indexOf("Sensors") < groups.indexOf("Diagnostics"))

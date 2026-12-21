@@ -986,6 +986,7 @@ class PaneldService internal constructor(
         // Button backlight is a distinct profiled node (TPA10), not a property of the RGB backend:
         // SMT1019 also uses SocketLedController for RGB but has no button-backlight node.
         profile.hasButtonBacklight,
+        processDiagnostics = (application as HaPaneldApp).processDiagnostics,
         buttonBacklightTransfer = profile.buttonBacklightTransfer,
         media = voiceAudio.media.takeIf { profile.hasSpeaker },
         hasCamera = { cameraReason().takeUnless { it == CameraCapabilityReason.UNDETERMINED }?.capable },
@@ -1662,6 +1663,7 @@ class PaneldService internal constructor(
                 } ?: (profile.hasZigbeeRadio && zigbeePresence.get() == true),
                 relays = controllers?.relayCount ?: controls.relay.count(),
                 buttonLeds = controllers?.buttonLedCount ?: controls.relay.ledCount(),
+                hasAppExitInfo = Build.VERSION.SDK_INT >= 30,
                 hasSystemDarkMode = Build.VERSION.SDK_INT >= 29,   // Android 10+ has the system dark/light setting
                 hasSpeaker = profile.hasSpeaker,
                 canInstallVerifiedApps = typedShellControlReady,
