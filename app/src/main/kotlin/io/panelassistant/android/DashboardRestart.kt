@@ -1,6 +1,7 @@
 package io.panelassistant.android
 
 import android.content.Context
+import android.content.SharedPreferences
 import io.panelassistant.android.dashboard.EntityLearningProtocol
 import io.panelassistant.android.sensors.HaLifecycle
 import io.panelassistant.android.sensors.HaLifecycleState
@@ -9,6 +10,7 @@ import io.panelassistant.android.sensors.HaLifecycleState
 internal class DashboardRestart(
     val episode: Long,
     history: String,
+    private val save: (String) -> Unit = {},
 ) {
     private val samples = history.split(';').mapNotNull { row ->
         val times = row.split(',').map { it.toLongOrNull() }
@@ -55,7 +57,6 @@ internal class DashboardRestart(
         snap: HaLifecycle.Snapshot,
         probe: ((Boolean) -> Unit) -> Unit,
         clock: () -> Long,
-        save: (String) -> Unit,
     ) {
         if (disconnected || !reconnected || usableAtMs != null) return
         val requested = clock()
@@ -77,9 +78,10 @@ internal class DashboardRestart(
 }
 
 /** Keep only the current installation and dashboard's short per-reason history, outside settings exports. */
-internal class RestartHistory(context: Context) {
-    private val prefs = context.getSharedPreferences("dashboard_restart", Context.MODE_PRIVATE)
-    private val scope = Config(context).run {
+internal class RestartHistory(config: Config, private val prefs: SharedPreferences) {
+    constructor(context: Context) : this(Config(context), context.getSharedPreferences("dashboard_restart", Context.MODE_PRIVATE))
+
+    private val scope = config.run {
         EntityLearningProtocol.hash("${dashboardEntityInstanceKey.ifBlank { haEffectiveUrl }}|$homeDashboard")
     }
     fun load(reason: String) = if (prefs.getString("scope", null) == scope) prefs.getString(reason, "").orEmpty() else ""

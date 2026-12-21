@@ -212,7 +212,19 @@ internal class HaLifecycleBar private constructor(
     private var shownStep: HaRestartStep? = null
     private var dashboardConnected = false
     private var restart: DashboardRestart? = null
-    private val history by lazy { runCatching { RestartHistory(view.context) }.getOrNull() }
+
+    /** A connected page can outlive a home change. Read and write the same scope for one episode. */
+    internal fun restartFor(
+        snap: HaLifecycle.Snapshot,
+        openHistory: () -> RestartHistory = { RestartHistory(view.context) },
+    ): DashboardRestart {
+        restart?.takeIf { it.episode == snap.episode }?.let { return it }
+        val history = runCatching(openHistory).getOrNull()
+        val reason = snap.reason.wireValue
+        return DashboardRestart(snap.episode, history?.load(reason).orEmpty()) { sample ->
+            history?.save(reason, sample)
+        }.also { restart = it }
+    }
 
     /**
      * The back-online step retires on read in the state machine, which pushes nothing when it lapses.
@@ -242,9 +254,7 @@ internal class HaLifecycleBar private constructor(
         tail.visibility = View.GONE
         if (snap != null && (snap.state == HaLifecycleState.SHUTTING_DOWN || snap.state == HaLifecycleState.STARTING ||
                 snap.state == HaLifecycleState.BACK_ONLINE)) {
-            val reason = snap.reason.wireValue
-            val progress = restart?.takeIf { it.episode == snap.episode }
-                ?: DashboardRestart(snap.episode, history?.load(reason).orEmpty()).also { restart = it }
+            val progress = restartFor(snap)
             progress.observe(snap, dashboardConnected) { surface?.evaluate(it, null) }
             if (surface != null && dashboardConnected) {
                 progress.check(snap, { result ->
@@ -253,7 +263,7 @@ internal class HaLifecycleBar private constructor(
                             surface.whenDrawable { if (restart === progress) result(true) }
                         }
                     }
-                }, SystemClock::elapsedRealtime) { sample -> history?.save(reason, sample) }
+                }, SystemClock::elapsedRealtime)
             }
         } else restart = null
         if (state == null || state == HaLifecycleState.NORMAL) {

@@ -5,6 +5,9 @@ import android.widget.ScrollView
 import android.widget.TextView
 import io.panelassistant.android.DashboardRendererRig.Companion.allocate
 import io.panelassistant.android.control.BuiltinDashboard
+import io.panelassistant.android.sensors.HaLifecycle
+import io.panelassistant.android.sensors.HaLifecycleReason
+import io.panelassistant.android.sensors.HaLifecycleState
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -36,6 +39,38 @@ class HaLifecycleBarTickTest {
         tick.run()
 
         assertEquals("the old card hid instead of showing the replacement's state", listOf(false), shown)
+    }
+
+    @Test fun aRetainedCardLearnsOnlyFromTheHomeAtEachRestart() {
+        val config = Config(fakePreferences(mapOf("dashboard_entity_instance" to "server")).instance)
+        val prefs = fakePreferences().instance
+        fun history() = RestartHistory(config, prefs)
+        val bar = card(old) {}
+        val reason = HaLifecycleReason.RESTART
+        fun start(id: Long) = HaLifecycle.Snapshot(HaLifecycleState.SHUTTING_DOWN, id, 0L,
+            episode = id, reason = reason, elapsedMs = 0L)
+        fun learn(id: Long, elapsed: Long, beforeDraw: () -> Unit = {}) {
+            val shutdown = start(id)
+            bar.restartFor(shutdown, ::history).observe(shutdown, false)
+            val online = shutdown.copy(state = HaLifecycleState.BACK_ONLINE, elapsedMs = elapsed)
+            val progress = bar.restartFor(online, ::history)
+            progress.observe(online, true)
+            progress.check(online, { drawn -> beforeDraw(); drawn(true) }, { elapsed })
+        }
+
+        config.setHomeDashboard("/dashboard-a")
+        val a = history()
+        learn(1, 20_000)
+        assertEquals("20000,0,0", a.load(reason.wireValue))
+        assertEquals(listOf(20_000L, 0L, 0L), bar.restartFor(start(2), ::history).durations)
+
+        learn(2, 30_000) { config.setHomeDashboard("/dashboard-b") }
+        assertEquals("20000,0,0;30000,0,0", a.load(reason.wireValue))
+        assertEquals(null, bar.restartFor(start(3), ::history).durations)
+        learn(3, 50_000)
+        assertEquals("50000,0,0", history().load(reason.wireValue))
+        assertEquals("", a.load(reason.wireValue))
+        assertEquals(listOf(50_000L, 0L, 0L), bar.restartFor(start(4), ::history).durations)
     }
 
     /** The card as [HaLifecycleBar.attach] builds it, minus the views the JVM cannot inflate. */

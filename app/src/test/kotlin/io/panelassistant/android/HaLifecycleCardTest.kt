@@ -17,7 +17,8 @@ import org.junit.Test
  */
 class HaLifecycleCardTest {
     private val max = HA_LIFECYCLE_PROGRESS_MAX
-    private val restart = DashboardRestart(1, "20000,60000,20000")
+    private val saved = mutableListOf<String>()
+    private val restart = DashboardRestart(1, "20000,60000,20000", saved::add)
 
     private fun HaLifecycle.notice(phase: HaLifecyclePhase, nowMs: Long, elapsedMs: Long? = 0L, expectedMs: Long? = 100_000L) =
         onNativeNotice(HaLifecycleNotice(phase, HaLifecycleReason.RESTART, elapsedMs, expectedMs), nowMs)
@@ -51,7 +52,7 @@ class HaLifecycleCardTest {
 
     @Test fun usableStopsTheClockAndTeachesOnlyTheDashboardTime() {
         val tracker = HaLifecycle().apply { notice(HaLifecyclePhase.SHUTTING_DOWN, 0L, expectedMs = 355_000) }
-        val first = DashboardRestart(1, "")
+        val first = DashboardRestart(1, "", saved::add)
         fun observe(at: Long, connected: Boolean): HaLifecycleCard {
             val snap = tracker.snapshot(at)
             first.observe(snap, connected)
@@ -63,22 +64,21 @@ class HaLifecycleCardTest {
         assertEquals(HaRestartStep.RELOADING, observe(20_000, true).step)
         val starting = HaLifecycleNotice(HaLifecyclePhase.STARTING, HaLifecycleReason.RESTART, 22_000, 355_000, listOf("Vacuum"))
         tracker.onNativeNotice(starting, 22_000)
-        val saved = mutableListOf<String>()
-        first.check(tracker.snapshot(22_000), { it(false) }, { 0L }, saved::add)
+        first.check(tracker.snapshot(22_000), { it(false) }, { 0L })
         assertEquals(R.string.ha_reloading_detail, haLifecycleDetail(observe(22_000, true)))
         var stale: ((Boolean) -> Unit)? = null
-        first.check(tracker.snapshot(23_000), { stale = it }, { 0L }, saved::add)
+        first.check(tracker.snapshot(23_000), { stale = it }, { 0L })
         observe(24_000, false)
         observe(25_000, true)
         stale!!(true)
         assertTrue(saved.isEmpty())
-        first.check(tracker.snapshot(27_000), { it(true) }, { 0L }, saved::add)
+        first.check(tracker.snapshot(27_000), { it(true) }, { 0L })
         val usable = observe(320_000, true)
         assertEquals(R.string.ha_dashboard_ready, haLifecycleDetail(usable))
         assertEquals(listOf("Vacuum"), usable.startingIntegrations)
         assertNull(usable.overdueMs)
         assertEquals(listOf(max, max, max), usable.fills)
-        first.check(tracker.snapshot(320_000), { it(true) }, { 0L }, saved::add)
+        first.check(tracker.snapshot(320_000), { it(true) }, { 0L })
         assertEquals("20000,0,7000", saved.single())
         val next = DashboardRestart(2, saved.single())
         assertEquals(27_000L, haLifecycleCard(HaLifecycleState.SHUTTING_DOWN, tracker.snapshot(1), restart = next).usualMs)
@@ -126,11 +126,10 @@ class HaLifecycleCardTest {
         """.trimIndent())
         assertEquals(output, 0, code)
         val (cached, fresh) = output.trim().lines().map { it.toBooleanStrict() }
-        val saved = mutableListOf<String>()
-        restart.check(tracker.snapshot(200), { it(cached) }, { 200L }, saved::add)
+        restart.check(tracker.snapshot(200), { it(cached) }, { 200L })
         assertEquals(false, cardAt(tracker, 200, true)!!.usable)
         assertTrue(saved.isEmpty())
-        restart.check(tracker.snapshot(300), { it(fresh) }, { 300L }, saved::add)
+        restart.check(tracker.snapshot(300), { it(fresh) }, { 300L })
         assertTrue(cardAt(tracker, 300, true)!!.usable)
         assertEquals("20000,60000,20000;200,0,100", saved.single())
     }
@@ -172,11 +171,10 @@ class HaLifecycleCardTest {
 
         val tracker = HaLifecycle().apply { notice(HaLifecyclePhase.SHUTTING_DOWN, 0L) }
         cardAt(tracker, 1, false)
-        val saved = mutableListOf<String>()
         for ((i, fresh) in results.withIndex()) {
             val at = 1000L + i * 1000L
             cardAt(tracker, at, true)
-            restart.check(tracker.snapshot(at), { it(fresh) }, { at }, saved::add)
+            restart.check(tracker.snapshot(at), { it(fresh) }, { at })
             assertEquals(i == results.lastIndex, cardAt(tracker, at, true)!!.usable)
             assertEquals(i == results.lastIndex, saved.isNotEmpty())
         }
@@ -195,7 +193,8 @@ class HaLifecycleCardTest {
     @Test fun anUnmeasuredStartupCanBecomeUsableWithoutTeachingAPartialSample() {
         val tracker = HaLifecycle().apply { notice(HaLifecyclePhase.STARTING, 0L, null) }
         assertEquals(HaRestartStep.RELOADING, cardAt(tracker, 10_000, true)!!.step)
-        restart.check(tracker.snapshot(10_000), { it(true) }, { 10_000L }) { error("no shutdown stamp") }
+        restart.check(tracker.snapshot(10_000), { it(true) }, { 10_000L })
+        assertTrue(saved.isEmpty())
         assertTrue(cardAt(tracker, 11_000, true)!!.usable)
     }
 
