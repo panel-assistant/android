@@ -249,7 +249,7 @@
       }
     }
   ],
-  "sourceRevision": "db738e9041fd4c22dac76c35c8799bd4ae5557b6",
+  "sourceRevision": "4e9699eebd6b2549aeb29fca75b8564d4fcbbfeb",
   "channelDescriptors": [
     {
       "entity_category": "config",
@@ -318,6 +318,24 @@
       "device_class": null,
       "translation_key": "auto_brightness",
       "step": null,
+      "enabled_default": false,
+      "state_class": null,
+      "family": null,
+      "force_update": false
+    },
+    {
+      "entity_category": "config",
+      "unique_suffix": "auto_brightness_maximum_percent",
+      "max": 100,
+      "channel": "auto_brightness_maximum_percent",
+      "index": null,
+      "platform": "number",
+      "unit": "%",
+      "min": 5,
+      "options": null,
+      "device_class": null,
+      "translation_key": "auto_brightness_maximum_percent",
+      "step": 1,
       "enabled_default": false,
       "state_class": null,
       "family": null,
@@ -678,6 +696,24 @@
       "device_class": null,
       "translation_key": "dashboard_theme",
       "step": null,
+      "enabled_default": false,
+      "state_class": null,
+      "family": null,
+      "force_update": false
+    },
+    {
+      "entity_category": "config",
+      "unique_suffix": "dashboard_zoom",
+      "max": 300,
+      "channel": "dashboard_zoom",
+      "index": null,
+      "platform": "number",
+      "unit": "%",
+      "min": 50,
+      "options": null,
+      "device_class": null,
+      "translation_key": "dashboard_zoom",
+      "step": 1,
       "enabled_default": false,
       "state_class": null,
       "family": null,
