@@ -31,17 +31,25 @@ internal class DashboardRestart(
     private var generation = 0L
 
     /** A connected level left over from before shutdown cannot advance the restart. */
-    fun observe(snap: HaLifecycle.Snapshot, connected: Boolean) {
+    fun observe(snap: HaLifecycle.Snapshot, connected: Boolean, onDisconnect: (String) -> Unit = {}) {
         if (snap.state == HaLifecycleState.SHUTTING_DOWN) sawShutdown = true
         if (!connected) {
+            if (disconnected) return
             disconnected = true
             generation++
             usableAtMs = null
-        } else if ((disconnected || !sawShutdown) && !reconnected) {
+            // The old socket may have delivered more updates after the shutdown announcement.
+            onDisconnect(probe(arm = true))
+            return
+        }
+        if ((disconnected || !sawShutdown) && !reconnected) {
             reconnected = true
             reconnectedMs = snap.elapsedMs
         }
+        disconnected = false
     }
+
+    fun probe(arm: Boolean = false) = dashboardRestartJs(arm, episode, generation)
 
     fun check(
         snap: HaLifecycle.Snapshot,
@@ -49,7 +57,7 @@ internal class DashboardRestart(
         clock: () -> Long,
         save: (String) -> Unit,
     ) {
-        if (!reconnected || usableAtMs != null) return
+        if (disconnected || !reconnected || usableAtMs != null) return
         val requested = clock()
         val connection = generation
         probe { usable ->
@@ -88,7 +96,7 @@ internal class RestartHistory(context: Context) {
  * nor values leave the page. On a new view or page, the first sighting only establishes a baseline.
  * Without a later update the card waits for Core, as it does on unsupported dashboards.
  */
-internal fun dashboardRestartJs(arm: Boolean, episode: Long) = """
+private fun dashboardRestartJs(arm: Boolean, episode: Long, generation: Long) = """
     (() => {
       const root = document.querySelector('home-assistant')?.shadowRoot?.querySelector('home-assistant-main')
         ?.shadowRoot?.querySelector('ha-panel-lovelace')?.shadowRoot?.querySelector('hui-root');
@@ -103,9 +111,12 @@ internal fun dashboardRestartJs(arm: Boolean, episode: Long) = """
         else if (value && typeof value === 'object') Object.keys(value).forEach(k => collect(value[k], k));
       }
       collect(view);
-      if ($arm || root.__panelRestart?.episode !== $episode) {
-        root.__panelRestart = {episode: $episode, stamps: new Map()};
+      const cycle = '$episode:$generation';
+      if ($arm || hass.connected !== true || root.__panelRestart?.cycle !== cycle) {
+        root.__panelRestart = {cycle, stamps: new Map()};
       }
+      // Native page loss can precede the last update on a still-connected document.
+      if ($arm && hass.connected !== false) return false;
       const before = root.__panelRestart.stamps;
       let ready = !$arm && hass.connected === true && ids.size > 0;
       for (const id of ids) {

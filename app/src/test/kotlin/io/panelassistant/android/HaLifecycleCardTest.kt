@@ -84,6 +84,57 @@ class HaLifecycleCardTest {
         assertEquals(27_000L, haLifecycleCard(HaLifecycleState.SHUTTING_DOWN, tracker.snapshot(1), restart = next).usualMs)
     }
 
+    @Test fun aLastUpdateDuringShutdownIsStillCachedOnReconnect() {
+        Node.assumeAvailable()
+        val tracker = HaLifecycle().apply { notice(HaLifecyclePhase.SHUTTING_DOWN, 0L) }
+        cardAt(tracker, 1, true)
+        val initial = restart.probe()
+        val captures = mutableListOf<String>()
+        restart.observe(tracker.snapshot(100), false, captures::add)
+        restart.observe(tracker.snapshot(150), false, captures::add)
+        val drop = captures.single()
+        cardAt(tracker, 200, true)
+        val probe = restart.probe()
+        val later = DashboardRestart(1, "")
+        later.observe(tracker.snapshot(100), false)
+        later.observe(tracker.snapshot(200), true)
+        later.observe(tracker.snapshot(300), false, captures::add)
+        val secondDrop = captures[1]
+        val next = later.probe()
+        val (code, output) = Node.run(stdin = """
+            const sensor = {state:'12', last_updated:'A'};
+            const root = {hass:{connected:true, states:{'sensor.temperature':sensor}}, _curView:0,
+                lovelace:{config:{views:[{entity:'sensor.temperature'}]}}};
+            const document = {querySelector: key => key === 'hui-root' ? root : {shadowRoot:document}};
+            $initial;
+            sensor.last_updated = 'B'; // Last update on the old socket.
+            root.hass.connected = false;
+            $drop;
+            root.hass.connected = true;
+            console.log($probe);
+            sensor.last_updated = 'C';
+            console.log($probe);
+            const assert = require('node:assert/strict');
+            // A second drop missed the page entirely. The first probe must seed again.
+            assert.equal($next, false);
+            // Or native loss arrived before the old page saw its socket close.
+            $secondDrop;
+            sensor.last_updated = 'D';
+            assert.equal($next, false);
+            sensor.last_updated = 'E';
+            assert.equal($next, true);
+        """.trimIndent())
+        assertEquals(output, 0, code)
+        val (cached, fresh) = output.trim().lines().map { it.toBooleanStrict() }
+        val saved = mutableListOf<String>()
+        restart.check(tracker.snapshot(200), { it(cached) }, { 200L }, saved::add)
+        assertEquals(false, cardAt(tracker, 200, true)!!.usable)
+        assertTrue(saved.isEmpty())
+        restart.check(tracker.snapshot(300), { it(fresh) }, { 300L }, saved::add)
+        assertTrue(cardAt(tracker, 300, true)!!.usable)
+        assertEquals("20000,60000,20000;200,0,100", saved.single())
+    }
+
     @Test fun aMissingEntityBaselineCannotDeclareReadyOrTeachAFalseTime() {
         Node.assumeAvailable()
         val (code, output) = Node.run(stdin = """
@@ -93,8 +144,8 @@ class HaLifecycleCardTest {
             let root = {hass:{connected:true, states}, _curView:0,
                 lovelace:{config:{views:[{entity:'light.room'}, {entities:['light.study']}]}}};
             const document = {querySelector: key => key === 'hui-root' ? root : {shadowRoot:document}};
-            const arm = () => ${dashboardRestartJs(true, 1L)};
-            const probe = () => ${dashboardRestartJs(false, 1L)};
+            const arm = () => ${restart.probe(arm = true)};
+            const probe = () => ${restart.probe()};
             console.log(probe()); // No shutdown on this page.
             arm();
             console.log(probe());
@@ -112,7 +163,7 @@ class HaLifecycleCardTest {
             console.log(probe());
             states['light.desk'] = {state:'off', last_updated:'newer'};
             console.log(probe());
-            const nextEpisode = () => ${dashboardRestartJs(false, 2L)};
+            const nextEpisode = () => ${DashboardRestart(2, "").probe()};
             require('node:assert/strict').equal(nextEpisode(), false);
         """.trimIndent())
         assertEquals(output, 0, code)
