@@ -33,8 +33,9 @@ import io.panelassistant.android.storage.StorageUsageSample
 import org.json.JSONObject
 
 /** Live, read-only commissioning facts for the authenticated Panel Assistant session. */
-internal fun deviceSetupStatus(context: Context): JSONObject? {
+internal fun deviceSetupStatus(context: Context, adminRequired: () -> Boolean): JSONObject? {
     val adminActive = observeDeviceAdminActive(context) ?: return null
+    val required = runCatching(adminRequired).getOrNull() ?: return null
     val device = Build.DEVICE
     // Match the Meta Portal and Shelly recipes in PA_VENDOR and Panel Assistant's ADB fallback.
     val vendorRequired = if (device == "omni" || device == "aloha") true else try {
@@ -46,7 +47,10 @@ internal fun deviceSetupStatus(context: Context): JSONObject? {
     } catch (_: RuntimeException) {
         return null
     }
-    return JSONObject().put("admin_active", adminActive).put("vendor_setup_required", vendorRequired)
+    return JSONObject()
+        .put("admin_active", adminActive)
+        .put("admin_required", required)
+        .put("vendor_setup_required", vendorRequired)
 }
 
 /** Health inputs and live observations read at their original positions in the status response. */

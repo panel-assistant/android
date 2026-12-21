@@ -37,6 +37,7 @@ fun fakeProfile(
     hasButtonBacklight: Boolean = false,
     recommendedDensity: Int? = null,
     recommendedFontScale: Float? = null,
+    screenOff: ScreenOff = ScreenOff.BRIGHTNESS_ZERO,
 ): DeviceProfile = object : DeviceProfile {
     override val id = id
     override val revision = revision
@@ -45,7 +46,7 @@ fun fakeProfile(
     override val suForm = if (appCanSu) SuForm.TOOLBOX else SuForm.NONE
     override val appCanSu = appCanSu
     override val ledMechanism = LedMechanism.NONE
-    override val screenOff = ScreenOff.BRIGHTNESS_ZERO
+    override val screenOff = screenOff
     override val zigbeeGatewayDir = zigbeeGatewayDir
     override val ezspMode = ezspMode
     override val relayBase = relayBase

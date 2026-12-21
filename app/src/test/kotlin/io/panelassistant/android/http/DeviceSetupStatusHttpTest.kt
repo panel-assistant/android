@@ -1,12 +1,23 @@
 package io.panelassistant.android.http
 
 import android.app.admin.TestDevicePolicyManager
+import android.content.ContentResolver
+import android.content.ContextWrapper
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import android.test.mock.MockPackageManager
+import io.panelassistant.android.ServiceVendorSoftware
+import io.panelassistant.android.control.FakeRootShell
+import io.panelassistant.android.control.FakeSystemEnv
+import io.panelassistant.android.control.PrivilegedRouteObservation
+import io.panelassistant.android.control.SystemController
 import io.panelassistant.android.control.fakeProfile
+import io.panelassistant.android.device.ScreenOff
+import io.panelassistant.android.i18n.AppLocale
+import io.panelassistant.android.i18n.CatalogueLoader
 import io.panelassistant.android.sensors.HaApiSessionProvider
+import io.panelassistant.android.testsupport.TestSources
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
@@ -15,6 +26,7 @@ import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import sun.misc.Unsafe
 
@@ -27,18 +39,119 @@ class DeviceSetupStatusHttpTest {
             fixture.platformDevicePolicy = TestDevicePolicyManager { adminActive }
             fixture.platformPackages = packages(stargateInstalled = false)
             withDevice("nspanel") {
-                assertSetupStatus(fixture, adminActive = false, vendorRequired = false)
+                assertSetupStatus(fixture, adminActive = false, adminRequired = false, vendorRequired = false)
                 adminActive = true
-                assertSetupStatus(fixture, adminActive = true, vendorRequired = false)
+                assertSetupStatus(fixture, adminActive = true, adminRequired = false, vendorRequired = false)
                 fixture.platformPackages = packages(stargateInstalled = true)
-                assertSetupStatus(fixture, adminActive = true, vendorRequired = true)
+                assertSetupStatus(fixture, adminActive = true, adminRequired = false, vendorRequired = true)
             }
             fixture.platformPackages = packages(stargateInstalled = false)
             for (device in listOf("omni", "aloha")) {
                 withDevice(device) {
-                    assertSetupStatus(fixture, adminActive = true, vendorRequired = true)
+                    assertSetupStatus(fixture, adminActive = true, adminRequired = false, vendorRequired = true)
                 }
             }
+        }
+    }
+
+    @Test fun `authenticated status reports admin_required from the active profile screen-off route`() = runBlocking {
+        for (route in ScreenOff.entries) {
+            val profile = fakeProfile(id = "route-${route.yamlName}", screenOff = route)
+            PaneldServerHttpFixture(statusProfile = profile).use { fixture ->
+                fixture.configureVendorStatus(profile)
+                fixture.platformDevicePolicy = TestDevicePolicyManager { false }
+                fixture.platformPackages = packages(stargateInstalled = false)
+                withDevice("nspanel") {
+                    assertSetupStatus(
+                        fixture,
+                        adminActive = false,
+                        adminRequired = route.usesDeviceAdmin,
+                        vendorRequired = false,
+                    )
+                }
+            }
+        }
+    }
+
+    @Test fun `diagnostics env line and vendor check reflect device admin state and profile need`() {
+        // Source-text reason: diagnostics consumes the shipped catalogue as mounted status does.
+        val catalogue = CatalogueLoader { TestSources.asset(it).readText() }
+        val english = catalogue.strings(AppLocale.ENGLISH)
+        PaneldServerHttpFixture().use { fixture ->
+            fixture.platformPackages = packages(stargateInstalled = false)
+            val diagContext = object : ContextWrapper(fixture.context) {
+                override fun getPackageName(): String = fixture.context.packageName
+                override fun getPackageManager(): PackageManager = fixture.context.packageManager
+                override fun getSystemService(name: String): Any? = fixture.context.getSystemService(name)
+                override fun getFilesDir() = fixture.context.filesDir
+                override fun getCacheDir() = fixture.context.cacheDir
+                override fun getNoBackupFilesDir() = fixture.context.noBackupFilesDir
+                override fun getContentResolver(): ContentResolver = object : ContentResolver(null) {}
+            }
+            fun envLine(route: ScreenOff): String = DiagReader.dump(
+                diagContext,
+                fakeProfile(screenOff = route),
+                privilege = PrivilegedRouteObservation(false, false),
+                capabilityRows = emptyList(),
+                english = english,
+            ).lineSequence().single { it.startsWith("[env] ") }
+
+            withDiagBuildFields {
+                fixture.platformDevicePolicy = TestDevicePolicyManager { true }
+                assertTrue(envLine(ScreenOff.SCREEN_TIMEOUT).contains("device_admin=active/required"))
+                assertTrue(envLine(ScreenOff.BRIGHTNESS_ZERO).contains("device_admin=active/not_needed"))
+
+                fixture.platformDevicePolicy = TestDevicePolicyManager { false }
+                assertTrue(envLine(ScreenOff.DAEMON_BLPOWER).contains("device_admin=inactive/not_needed"))
+                assertTrue(envLine(ScreenOff.VENDOR_RPC).contains("device_admin=inactive/required"))
+
+                fixture.platformDevicePolicy = null
+                assertTrue(envLine(ScreenOff.SU_BLPOWER).contains("device_admin=unknown/not_needed"))
+
+                fixture.platformDevicePolicy = TestDevicePolicyManager { throw SecurityException() }
+                assertTrue(envLine(ScreenOff.ACCESSIBILITY_LOCK).contains("device_admin=unknown/required"))
+            }
+
+            val system = SystemController(FakeSystemEnv(), FakeRootShell(runResult = false))
+            fixture.platformDevicePolicy = TestDevicePolicyManager { true }
+            assertEquals(
+                "ok",
+                ServiceVendorSoftware.checks(
+                    fixture.context,
+                    { fakeProfile(screenOff = ScreenOff.BRIGHTNESS_ZERO) },
+                    { system },
+                    { fixture.config },
+                )["admin"],
+            )
+            fixture.platformDevicePolicy = TestDevicePolicyManager { false }
+            assertEquals(
+                "not_needed",
+                ServiceVendorSoftware.checks(
+                    fixture.context,
+                    { fakeProfile(screenOff = ScreenOff.BRIGHTNESS_ZERO) },
+                    { system },
+                    { fixture.config },
+                )["admin"],
+            )
+            assertEquals(
+                "inactive",
+                ServiceVendorSoftware.checks(
+                    fixture.context,
+                    { fakeProfile(screenOff = ScreenOff.SCREEN_TIMEOUT) },
+                    { system },
+                    { fixture.config },
+                )["admin"],
+            )
+            fixture.platformDevicePolicy = null
+            assertEquals(
+                "unknown",
+                ServiceVendorSoftware.checks(
+                    fixture.context,
+                    { fakeProfile(screenOff = ScreenOff.BRIGHTNESS_ZERO) },
+                    { system },
+                    { fixture.config },
+                )["admin"],
+            )
         }
     }
 
@@ -80,12 +193,34 @@ class DeviceSetupStatusHttpTest {
     private suspend fun assertSetupStatus(
         fixture: PaneldServerHttpFixture,
         adminActive: Boolean,
+        adminRequired: Boolean,
         vendorRequired: Boolean,
     ) {
         for (status in authenticatedStatuses(fixture)) {
             val setup = status.getJSONObject("device_setup")
             assertEquals(adminActive, setup.get("admin_active"))
+            assertEquals(adminRequired, setup.get("admin_required"))
             assertEquals(vendorRequired, setup.get("vendor_setup_required"))
+        }
+    }
+
+    private fun withDiagBuildFields(block: () -> Unit) {
+        val values = mapOf(
+            "FINGERPRINT" to "test/panel:11/test",
+            "DISPLAY" to "test-display",
+            "TYPE" to "user",
+            "SUPPORTED_ABIS" to arrayOf("arm64-v8a"),
+        )
+        val originals = values.map { (name, value) ->
+            val field = Build::class.java.getDeclaredField(name)
+            val owner = unsafe.staticFieldBase(field)
+            val offset = unsafe.staticFieldOffset(field)
+            Triple(owner, offset, unsafe.getObject(owner, offset)).also { unsafe.putObject(owner, offset, value) }
+        }
+        try {
+            block()
+        } finally {
+            originals.forEach { (owner, offset, previous) -> unsafe.putObject(owner, offset, previous) }
         }
     }
 
