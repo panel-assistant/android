@@ -889,7 +889,7 @@ class DashboardActivity private constructor(
         if (shownHome != null) {
             resolveHomeBehindPage(config, shownHome)
         } else if (causes.isNotEmpty()) {
-            rebuildFor(causes, config, prepared)
+            rebuildFor(causes, config, prepared, reconciling = intent == null)
             return
         }
         if (!dashboardBuilt && prepared.signature != entityGate.preparedSignature) {
@@ -1035,12 +1035,27 @@ class DashboardActivity private constructor(
     }
 
     /** Rebuild the renderer once for every cause [handleNewIntent] found, resetting what they need. */
-    private fun rebuildFor(causes: List<RendererRebuildCause>, config: Config, prepared: PreparedEntityFilter) {
-        Log.i(TAG, "renderer no longer embodies its configuration (${causes.joinToString { it.name.lowercase() }}) — rebuilding")
+    private fun rebuildFor(
+        causes: List<RendererRebuildCause>,
+        config: Config,
+        prepared: PreparedEntityFilter,
+        reconciling: Boolean,
+    ) {
         // A rebuild satisfies a pending reload request. The learner's reload lands here with its reason
         // pending: only it is a learning restart; a hand edit or a settings change announces as a lone one.
         val explicitReload = BuiltinDashboard.consumeReloadRequest()
         val explicitNavigate = BuiltinDashboard.navPath != null
+        // The frontend caches hasAssist for one document. When the service first offers it,
+        // reload the connected route on its existing surface. Keep teardown for capture and fullscreen.
+        if (reconciling && !explicitReload && !explicitNavigate && phase == RendererPhase.CONNECTED &&
+            dashboardNativeAssist == false && causes.singleOrNull() == RendererRebuildCause.NATIVE_ASSIST &&
+            pageMicrophoneOwner == null && customView == null
+        ) {
+            dashboardNativeAssist = true
+            pacer.reload("native Assist available")
+            return
+        }
+        Log.i(TAG, "renderer no longer embodies its configuration (${causes.joinToString { it.name.lowercase() }}) — rebuilding")
         val superseded = BuiltinDashboard.consumeSupersededReload()
         when {
             RendererRebuildCause.ROUTE in causes || RendererRebuildCause.ENDPOINT in causes ->
