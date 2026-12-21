@@ -244,13 +244,13 @@ internal class HaLifecycleBar private constructor(
                 snap.state == HaLifecycleState.BACK_ONLINE)) {
             val reason = snap.reason.wireValue
             val progress = restart?.takeIf { it.episode == snap.episode } ?: run {
-                if (snap.state == HaLifecycleState.SHUTTING_DOWN) surface?.evaluate(dashboardRestartJs(true), null)
+                if (snap.state == HaLifecycleState.SHUTTING_DOWN) surface?.evaluate(dashboardRestartJs(true, snap.episode), null)
                 DashboardRestart(snap.episode, history?.load(reason).orEmpty()).also { restart = it }
             }
             progress.observe(snap, dashboardConnected)
             if (surface != null && dashboardConnected) {
                 progress.check(snap, { result ->
-                    surface.evaluate(dashboardRestartJs(false)) { value ->
+                    surface.evaluate(dashboardRestartJs(false, snap.episode)) { value ->
                         if (value == "true" && restart === progress) {
                             surface.whenDrawable { if (restart === progress) result(true) }
                         }

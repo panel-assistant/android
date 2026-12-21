@@ -85,9 +85,10 @@ internal class RestartHistory(context: Context) {
 /**
  * Read only the mounted Lovelace view. A page can retain all its old states across a socket drop.
  * Remember the previous update stamps on that page and wait for replacement states. Neither names
- * nor values leave the page. Unsupported dashboards use the ordinary Core-ready fallback.
+ * nor values leave the page. On a new view or page, the first sighting only establishes a baseline.
+ * Without a later update the card waits for Core, as it does on unsupported dashboards.
  */
-internal fun dashboardRestartJs(arm: Boolean) = """
+internal fun dashboardRestartJs(arm: Boolean, episode: Long) = """
     (() => {
       const root = document.querySelector('home-assistant')?.shadowRoot?.querySelector('home-assistant-main')
         ?.shadowRoot?.querySelector('ha-panel-lovelace')?.shadowRoot?.querySelector('hui-root');
@@ -102,14 +103,17 @@ internal fun dashboardRestartJs(arm: Boolean) = """
         else if (value && typeof value === 'object') Object.keys(value).forEach(k => collect(value[k], k));
       }
       collect(view);
-      const before = root.__panelRestart;
-      if ($arm) {
-        root.__panelRestart = new Map(Array.from(ids, id => [id, hass.states[id]?.last_updated]));
-        return false;
+      if ($arm || root.__panelRestart?.episode !== $episode) {
+        root.__panelRestart = {episode: $episode, stamps: new Map()};
       }
-      return hass.connected === true && ids.size > 0 && Array.from(ids).every(id => {
+      const before = root.__panelRestart.stamps;
+      let ready = !$arm && hass.connected === true && ids.size > 0;
+      for (const id of ids) {
         const state = hass.states[id];
-        return state?.last_updated && state.state !== 'unavailable' && state.last_updated !== before?.get(id);
-      });
+        const stamp = state?.last_updated;
+        if (stamp && !before.has(id)) before.set(id, stamp);
+        if (!stamp || stamp === before.get(id) || state.state === 'unavailable') ready = false;
+      }
+      return ready;
     })()
 """.trimIndent()

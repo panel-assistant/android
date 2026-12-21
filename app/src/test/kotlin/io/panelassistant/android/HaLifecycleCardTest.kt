@@ -5,6 +5,7 @@ import io.panelassistant.android.sensors.HaLifecycleNotice
 import io.panelassistant.android.sensors.HaLifecyclePhase
 import io.panelassistant.android.sensors.HaLifecycleReason
 import io.panelassistant.android.sensors.HaLifecycleState
+import io.panelassistant.android.testsupport.Node
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -81,6 +82,54 @@ class HaLifecycleCardTest {
         assertEquals("20000,0,7000", saved.single())
         val next = DashboardRestart(2, saved.single())
         assertEquals(27_000L, haLifecycleCard(HaLifecycleState.SHUTTING_DOWN, tracker.snapshot(1), restart = next).usualMs)
+    }
+
+    @Test fun aMissingEntityBaselineCannotDeclareReadyOrTeachAFalseTime() {
+        Node.assumeAvailable()
+        val (code, output) = Node.run(stdin = """
+            const room = {state:'on', last_updated:'old'};
+            const study = {state:'off', last_updated:'old'};
+            const states = {'light.room':room, 'light.study':study};
+            let root = {hass:{connected:true, states}, _curView:0,
+                lovelace:{config:{views:[{entity:'light.room'}, {entities:['light.study']}]}}};
+            const document = {querySelector: key => key === 'hui-root' ? root : {shadowRoot:document}};
+            const arm = () => ${dashboardRestartJs(true, 1L)};
+            const probe = () => ${dashboardRestartJs(false, 1L)};
+            console.log(probe()); // No shutdown on this page.
+            arm();
+            console.log(probe());
+            root._curView = 1;
+            console.log(probe());
+            study.last_updated = 'new';
+            root.lovelace.config.views[1].entities.push('light.desk');
+            states['light.desk'] = {state:'on', last_updated:'old'};
+            console.log(probe()); // The desk first appeared after arming.
+            root = {hass:root.hass, lovelace:root.lovelace, _curView:1};
+            console.log(probe()); // A reload lost all earlier observations.
+            study.last_updated = 'newer';
+            console.log(probe()); // Only one of two refreshed.
+            states['light.desk'] = {state:'unavailable', last_updated:'new'};
+            console.log(probe());
+            states['light.desk'] = {state:'off', last_updated:'newer'};
+            console.log(probe());
+            const nextEpisode = () => ${dashboardRestartJs(false, 2L)};
+            require('node:assert/strict').equal(nextEpisode(), false);
+        """.trimIndent())
+        assertEquals(output, 0, code)
+        val results = output.trim().lines().map { it.toBooleanStrict() }
+        assertEquals(List(7) { false } + true, results)
+
+        val tracker = HaLifecycle().apply { notice(HaLifecyclePhase.SHUTTING_DOWN, 0L) }
+        cardAt(tracker, 1, false)
+        val saved = mutableListOf<String>()
+        for ((i, fresh) in results.withIndex()) {
+            val at = 1000L + i * 1000L
+            cardAt(tracker, at, true)
+            restart.check(tracker.snapshot(at), { it(fresh) }, { at }, saved::add)
+            assertEquals(i == results.lastIndex, cardAt(tracker, at, true)!!.usable)
+            assertEquals(i == results.lastIndex, saved.isNotEmpty())
+        }
+        assertEquals("20000,60000,20000;1000,0,7000", saved.single())
     }
 
     @Test fun nativeAuthWithAnOldConnectedPageStillNeedsAFreshRendererConnection() {
