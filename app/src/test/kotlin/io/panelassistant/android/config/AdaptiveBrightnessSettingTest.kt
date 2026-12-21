@@ -47,7 +47,7 @@ class AdaptiveBrightnessSettingTest {
         assertEquals(5.0, spec.min)
         assertEquals(100.0, spec.max)
         assertEquals(Scope.DEVICE, spec.scope)
-        assertNull(spec.ha)
+        assertEquals(spec.key, spec.ha?.channel)
         listOf("5", "60", "100").forEach {
             assertTrue(SettingValue.validate(spec, it) is Validation.Ok)
         }

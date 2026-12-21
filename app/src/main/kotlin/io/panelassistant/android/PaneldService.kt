@@ -1349,7 +1349,7 @@ class PaneldService internal constructor(
         // Home Assistant too; otherwise its switch keeps a position the panel has already left.
         if (ownerRefresh.camera) runCatching { core.publishCameraState() }
         if (ownerRefresh.microphoneMute) runCatching { core.publishMicrophoneMuteState() }
-        runCatching { core.publishExposureChanges(changedKeys) }
+        runCatching { core.publishConfigurationChanges(changedKeys) }
         if (ownerRefresh.androidDeviceName) {
             val outcome = androidDeviceName.follow(config.chosenFriendlyName)
             if (outcome != AndroidDeviceName.Outcome.NOT_CHOSEN && outcome != AndroidDeviceName.Outcome.UNCHANGED) {

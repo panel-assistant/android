@@ -86,6 +86,7 @@ internal val externalLiveSettingOwners: Map<String, String> = linkedMapOf(
     "zigbee_router" to "zigbee_router",
     "bluetooth_proxy" to "bluetooth_proxy",
     "auto_brightness" to "auto_brightness",
+    "auto_brightness_maximum_percent" to "auto_brightness_maximum_percent",
     "dashboard_theme" to "dashboard_theme",
     "dashboard_idle_return" to "dashboard_idle_return_min",
     "dashboard_fullscreen" to "dashboard_fullscreen",

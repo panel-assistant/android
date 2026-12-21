@@ -140,6 +140,8 @@ internal class PanelStateCore(
     internal val capabilityShape = CapabilityShape()
     private val capabilityChannelLock = Any()
 
+    internal fun automaticLightSource(): Boolean? = if (config.autoBrightnessHaEntity.isNotBlank()) true else lightChannel()
+
     // Last brightness reported on the screen channel (-1 = screen reported OFF); the local pass reconciles
     // the effective hardware backlight against this so firmware dims are reported between commands.
     @Volatile private var lastScreenBrightness = -1
@@ -252,6 +254,10 @@ internal class PanelStateCore(
         channel("silence_boot_chime") { known(if (bootChime.isEnabled()) "ON" else "OFF") }
         channel("prevent_idle_dim") { known(if (config.preventIdleDim) "ON" else "OFF") }
         channel("auto_brightness") { known(if (config.autoBrightness) "ON" else "OFF") }
+        channel("auto_brightness_maximum_percent") {
+            if (automaticLightSource() == true) known(config.autoBrightnessMaximumPercent.toString())
+            else Observation.Unavailable
+        }
         channel("camera_enabled") { known(if (config.cameraEnabled) "ON" else "OFF") }
         channel("microphone_mute") { known(if (config.microphoneMute) "ON" else "OFF") }
         channel("auto_sleep_activity") {
@@ -265,6 +271,7 @@ internal class PanelStateCore(
         channel("presence") {
             known(SettingsRegistry.PRESENCE_OPTIONS.first { it.code == config.presenceMode.wire }.label)
         }
+        channel("dashboard_zoom") { known(config.dashboardZoom.toString()) }
         // The stored choice, so an Ambient flip, which changes only the effective scheme, leaves it alone.
         channel("dashboard_theme") { known(config.dashboardTheme) }
         // Prevent idle dim holds Android's screen-off timeout at "never", so the number is usable only while it is off.
@@ -387,6 +394,7 @@ internal class PanelStateCore(
         "microphone_mute" -> microphoneOffered
         "proximity", "proximity_level" -> learnedProximity
         "illuminance" -> lightChannel()
+        "auto_brightness_maximum_percent" -> automaticLightSource()
         in BatteryTelemetry.channels -> battery?.present
         "led" -> if (led.confirmedAbsent) false else null
         SoftwareUpdates.stateChannelKey(SoftwareComponent.COMPANION) ->
@@ -612,9 +620,11 @@ internal class PanelStateCore(
         }
     }
 
-    /** An exposure pip changed: re-report its channel so Panel Assistant drops a hidden value at once. */
-    fun publishExposureChanges(changedKeys: Set<String>) {
-        val channels = changedKeys.mapNotNull { SettingsRegistry.parseExposure(it)?.ha?.channel }
+    /** Zoom and exposure changes arrive outside live dispatch, including on a bundle restore. */
+    fun publishConfigurationChanges(changedKeys: Set<String>) {
+        val channels = changedKeys.mapNotNull {
+            if (it == "dashboard_zoom") it else SettingsRegistry.parseExposure(it)?.ha?.channel
+        }.distinct()
         if (channels.isNotEmpty()) dispatchStateWork { channels.forEach { reconcile(it) } }
     }
 
@@ -691,6 +701,7 @@ internal class PanelStateCore(
     fun notifyLightAvailabilityChanged() {
         lifecycle.runIfOpen(Unit) {
             capabilities.invalidate()
+            reconcile("auto_brightness_maximum_percent")
         }
     }
 
@@ -1000,7 +1011,7 @@ internal class PanelStateCore(
          * first reading, because its answer can settle absent seconds after a hello, and describing it first would end that
          * session and create then remove its entity on every start.
          */
-        private val PROVEN_ONLY_CHANNELS = setOf("illuminance") + BatteryTelemetry.channels
+        private val PROVEN_ONLY_CHANNELS = setOf("illuminance", "auto_brightness_maximum_percent") + BatteryTelemetry.channels
         private const val SCREEN_DRIFT = 2   // reconcile threshold (0-255 scale) — ignore rounding jitter
         private const val SETTLE_BAND = 6    // "still moving" if the value shifted more than this since last tick
         // Diagnostic sensors (all default local-only).

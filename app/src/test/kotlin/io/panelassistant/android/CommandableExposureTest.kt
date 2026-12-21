@@ -17,11 +17,11 @@ internal class CommandableExposureTest : PanelRuntimeRig() {
             rig.core.addStateSink { key, value -> seen[key] = value }
             assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "screen", io.panelassistant.android.panelassistant.CommandValue.Light(on = false)))
             assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "volume", "36"))
-            rig.core.publishExposureChanges(setOf("ha_expose_screen", "ha_expose_volume"))
+            rig.core.publishConfigurationChanges(setOf("ha_expose_screen", "ha_expose_volume"))
             assertTrue("screen is still reported: $seen", seen["screen"] is Observation.Known)
             assertEquals(Observation.Known("36"), seen["volume"])
             rig.config.setHaExposed("illuminance", false)
-            rig.core.publishExposureChanges(setOf("ha_expose_illuminance"))
+            rig.core.publishConfigurationChanges(setOf("ha_expose_illuminance"))
             drainStatePump()
             assertEquals(Observation.NoReading(io.panelassistant.android.state.StateConverger.NoReadingReason.NOT_SHARED), seen["illuminance"])
         } finally { rig.close() }
