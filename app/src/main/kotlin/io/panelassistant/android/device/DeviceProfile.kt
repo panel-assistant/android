@@ -478,6 +478,10 @@ enum class ScreenOff(val yamlName: String) {
     val sleepsAndroid: Boolean get() =
         this == KEYEVENT || this == SCREEN_TIMEOUT || this == DEVICE_ADMIN || this == ACCESSIBILITY_LOCK
 
+    /** True for routes whose screen-off chain can call `DevicePolicyManager.lockNow()`. */
+    val usesDeviceAdmin: Boolean get() =
+        this == SCREEN_TIMEOUT || this == DEVICE_ADMIN || this == ACCESSIBILITY_LOCK || this == VENDOR_RPC
+
     companion object {
         /** The one list of accepted `hardware.screen_off` names; null for anything else. */
         fun ofYaml(name: String): ScreenOff? = entries.firstOrNull { it.yamlName == name }

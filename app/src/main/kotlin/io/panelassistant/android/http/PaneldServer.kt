@@ -743,7 +743,7 @@ class PaneldServer internal constructor(
             }) else null,
             english = catalogueLoader.strings(AppLocale.ENGLISH),
             includeVendorPackages = authenticated,
-            deviceSetup = if (authenticated) deviceSetupStatus(appContext) else null,
+            deviceSetup = if (authenticated) deviceSetupStatus(appContext) { profile.screenOff.usesDeviceAdmin } else null,
             vendorSoftware = AndroidVendorSoftwareStore.readState(appContext),
             profileId = { profile.id },
             webViewPolicy = { profile.webViewPolicy },

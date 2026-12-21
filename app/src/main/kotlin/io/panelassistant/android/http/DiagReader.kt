@@ -353,7 +353,13 @@ object DiagReader {
         appendLine(localAdbRecoveryCacheLine({ ctx.cacheDir }, { ctx.noBackupFilesDir }))
         appendLine("[helper install] ${io.panelassistant.android.util.BundledHelperInstaller.diagnostics.summary()}")
         io.panelassistant.android.util.BundledHelperInstaller.diagnostics.detailLines().forEach(::appendLine)
-        appendLine("[env] selinux=${PanelMetrics.shared.selinuxEnforce() ?: "?"} su=$su write_settings=${Settings.System.canWrite(ctx)} ${io.panelassistant.android.platform.AndroidDeviceName.of(ctx).diagnostic()} a11y=${a11yEnabled(ctx)} daemon=$daemon evdev=${evdev.state.name.lowercase()}/${evdev.mode?.name?.lowercase() ?: "none"}")
+        val deviceAdminState = when (io.panelassistant.android.platform.observeDeviceAdminActive(ctx)) {
+            true -> "active"
+            false -> "inactive"
+            null -> "unknown"
+        }
+        val deviceAdminNeed = if (profile.screenOff.usesDeviceAdmin) "required" else "not_needed"
+        appendLine("[env] selinux=${PanelMetrics.shared.selinuxEnforce() ?: "?"} su=$su write_settings=${Settings.System.canWrite(ctx)} ${io.panelassistant.android.platform.AndroidDeviceName.of(ctx).diagnostic()} a11y=${a11yEnabled(ctx)} device_admin=$deviceAdminState/$deviceAdminNeed daemon=$daemon evdev=${evdev.state.name.lowercase()}/${evdev.mode?.name?.lowercase() ?: "none"}")
         displaySizing?.let { appendLine(displaySizingLine(it, profile)) }
         // The renderer/Home Assistant line leads the health block deliberately: a pasted report whose
         // dashboard is down should answer that question before it answers anything about storage or

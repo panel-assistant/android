@@ -2020,20 +2020,20 @@ class PaneldService internal constructor(
             }
             // The HTTP surface, network owner, sensors, evdev and periodic safety owners have all been
             // constructed successfully. Only now may a pending profile replace the previous LKG target.
-            profileActivationGeneration?.let { generation ->
-                if (profileRegistry.markActivationHealthy(generation)) {
+            io.panelassistant.android.platform.commitProfileStartupAndReconcileAdmin(
+                profileRegistry, profileActivationGeneration, config, profile,
+                io.panelassistant.android.platform.AndroidScreenPower(this@PaneldService),
+                onActivationMarkedHealthy = { generation ->
                     Log.i(TAG, "profile activation generation $generation is healthy")
                     profileActivationGeneration = null
-                } else {
+                },
+                onActivationHealthPersistFailed = { generation ->
                     Log.w(TAG, "profile activation generation $generation could not be marked healthy")
-                    throw IllegalStateException("profile activation health state could not be persisted")
-                }
-            }
-            if (profileActivationGeneration == null) {
-                if (!profileRegistry.markResolvedStartupHealthy()) {
+                },
+                onStartupSnapshotPersistFailed = {
                     Log.w(TAG, "could not persist the healthy profile revision snapshot")
-                }
-            }
+                },
+            )
             // Best-effort observation belongs after the required control plane and every active owner.
             // It must not contend with helper migration, live-setting replay, ADB reassertion or profile
             // activation proof. This uses the existing service scope and owns no retry/lifecycle.
