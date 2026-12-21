@@ -147,6 +147,10 @@ class DashboardObserverReloadTest {
         mountedDashboardOnSuccessorGrant("/lovelace", initiallyGranted = false)
     }
 
+    @Test fun retainedServerManagedIdsStillNeedTheFirstGrantToCaptureTheDocument() = runTest {
+        mountedDashboardOnSuccessorGrant(home = "", initiallyGranted = false, serverManaged = true)
+    }
+
     @Test fun mountedServerManagedDashboardKeepsItsPageWhenTheGrantReturnsAfterASessionReset() = runTest {
         mountedDashboardOnSuccessorGrant("", initiallyGranted = true, serverManaged = true)
     }
@@ -297,7 +301,9 @@ class DashboardObserverReloadTest {
                     assertTrue(initial.contexts.isEmpty())
                     null
                 }
-                val initialRegistration = f.platform.active.single()
+                // A retained server filter has no local learner to install before the first grant.
+                val initialScripts = f.platform.active
+                assertEquals(if (serverManaged && !initiallyGranted) 0 else 1, initialScripts.size)
                 val documentCount = f.documents.size
                 assertTrue(f.view.calls.isEmpty())
 
@@ -309,20 +315,20 @@ class DashboardObserverReloadTest {
                     advanceTimeBy(1_100)
                     runCurrent()
                     SystemClock.advanceSensorTest(0)
-                    assertKeptAndRebound(f, initialDocument!!, initialHandle!!, initialRegistration, documentCount, successor)
+                    assertKeptAndRebound(f, initialDocument!!, initialHandle!!, initialScripts.single(), documentCount, successor)
                     return@use
                 }
                 SystemClock.advanceSensorTest(0)
                 val localFallback = initiallyGranted && !serverManaged
-                val afterLoss = f.platform.active.single()
+                val afterLoss = f.platform.active
                 if (localFallback) {
                     // The pacer's load-start path resumes the owner's timers and arms the handshake watchdog.
                     assertEquals(listOf("reload", "resumeTimers"), f.view.calls)
-                    assertTrue(initialRegistration.removed)
-                    assertNotSame(initialRegistration, afterLoss)
+                    assertTrue(initialScripts.all { it.removed })
+                    assertNotSame(initialScripts.single(), afterLoss.single())
                 } else {
                     assertTrue(f.view.calls.isEmpty())
-                    assertSame(initialRegistration, afterLoss)
+                    assertEquals(initialScripts, afterLoss)
                 }
                 f.view.calls.clear()
                 assertEquals(documentCount, f.documents.size)
@@ -342,13 +348,13 @@ class DashboardObserverReloadTest {
                 SystemClock.advanceSensorTest(0)
 
                 if (initialDocument != null && initialHandle != null && serverManaged) {
-                    assertKeptAndRebound(f, initialDocument, initialHandle, initialRegistration, documentCount, successor)
+                    assertKeptAndRebound(f, initialDocument, initialHandle, initialScripts.single(), documentCount, successor)
                     return@use
                 }
                 // The pacer's load-start path resumes the owner's timers and arms the handshake watchdog.
                 assertEquals(listOf("reload", "resumeTimers"), f.view.calls)
-                assertTrue(initialRegistration.removed)
-                assertTrue(afterLoss.removed)
+                assertTrue(initialScripts.all { it.removed })
+                assertTrue(afterLoss.all { it.removed })
                 assertEquals(1, f.filterRegistrations)
                 assertEquals(1, f.platform.active.size)
                 assertEquals(documentCount + 1, f.documents.size)

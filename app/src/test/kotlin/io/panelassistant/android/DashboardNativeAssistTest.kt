@@ -131,7 +131,7 @@ class DashboardNativeAssistTest {
 
     private inner class Bridge(
         val takesAssist: Boolean,
-        config: Config = Config(fakePreferences(DashboardRendererRig.SIGNED_IN).instance),
+        val config: Config = Config(fakePreferences(DashboardRendererRig.SIGNED_IN).instance),
     ) {
         val page = ScriptRecordingWebView()
         val pressed = mutableListOf<ExternalBusProtocol.Incoming.AssistShow>()
@@ -196,15 +196,25 @@ class DashboardNativeAssistTest {
 
     @Test fun onlyTheLiveDocumentCanPressTheButton() {
         val b = Bridge(takesAssist = true)
+        b.deliver("""{"id":4,"type":"config/get"}""")
         b.deliver("""{"type":"assist/show","payload":{"pipeline_id":"preferred","start_listening":true}}""")
         assertEquals(listOf(ExternalBusProtocol.Incoming.AssistShow("preferred", true)), b.pressed)
         b.deliver("""{"type":"assist/show"}""", generation = 2L)
-        b.deliver("""{"type":"assist/show"}""", to = ExternalBusController.Session(9, 9))
-        assertEquals("a replaced renderer or document presses nothing", 1, b.pressed.size)
+        // Model the listener already attached to this surface when the pacer reloads it.
+        DashboardFrontendBridge::class.java.getDeclaredField("v2ListenerView")
+            .apply { isAccessible = true }.set(b.bridge, b.page)
+        val next = b.bridge.beginDocument(b.page, b.config, 1L)
+        b.deliver("""{"type":"assist/show"}""")
+        b.deliver("""{"type":"assist/show"}""", to = next)
+        assertEquals("neither the retired page nor a page awaiting config can press", 1, b.pressed.size)
+        b.deliver("""{"id":5,"type":"config/get"}""", to = next)
+        b.deliver("""{"type":"assist/show"}""", to = next)
+        assertEquals(2, b.pressed.size)
     }
 
     @Test fun aPageNotToldThePanelTakesTheButtonCannotPressIt() {
         val b = Bridge(takesAssist = false)
+        b.deliver("""{"id":4,"type":"config/get"}""")
         b.deliver("""{"type":"assist/show","payload":{"start_listening":true}}""")
         assertEquals(emptyList<ExternalBusProtocol.Incoming.AssistShow>(), b.pressed)
     }
@@ -241,12 +251,15 @@ class DashboardNativeAssistTest {
 
     private fun DashboardRendererRig.reconcile() { runCatching { relaunch(null) } }
 
-    @Test fun thePanelTakingTheButtonReplacesAPageBuiltWithout() {
+    @Test fun takingTheButtonRefreshesTheDocumentOnceOnTheConnectedSurface() {
         for (filtering in listOf(false, true)) {
             val (r, page) = connected(built = false, filtering = filtering)
             DashboardAssist.serveWith({ true }) { VoiceTestTrigger.Result.Accepted }
-            r.reconcile()
-            assertEquals("filtering=$filtering: ${page.calls}", 1, page.calls.count { it == "destroy" })
+            r.relaunch(null)
+            assertEquals("filtering=$filtering: ${page.calls}", listOf("reload", "resumeTimers"), page.calls)
+            assertEquals(RendererPhase.LOADING, r.phase)
+            r.relaunch(null)
+            assertEquals("no second refresh during the handshake", listOf("reload", "resumeTimers"), page.calls)
             r.close(); rig = null
             DashboardAssist.reset()
         }

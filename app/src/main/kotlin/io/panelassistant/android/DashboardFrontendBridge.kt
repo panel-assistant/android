@@ -43,6 +43,7 @@ private data class V2BridgeDocument(
     var committed: Boolean = false,
     var loaded: Boolean = false,
     var recoveryShown: Boolean = false,
+    var assistAdvertised: Boolean = false,
 )
 
 private class ObserverBridgeDocument(
@@ -795,16 +796,20 @@ internal class DashboardFrontendBridge(
     ) {
         if (!current(generation, session)) return
         when (incoming) {
-            is ExternalBusProtocol.Incoming.ConfigGet ->
-                host.currentWeb()?.evaluate(
+            is ExternalBusProtocol.Incoming.ConfigGet -> {
+                val view = host.currentWeb() ?: return
+                val hasAssist = host.nativeAssist()
+                v2BridgeDocument?.assistAdvertised = hasAssist
+                view.evaluate(
                     ExternalBusProtocol.configResult(
                         incoming.id,
                         appVersion(),
-                        hasAssist = host.nativeAssist(),
+                        hasAssist = hasAssist,
                         hasSplashscreen = host.hasSplashscreen,
                     ),
                     null,
                 )
+            }
             ExternalBusProtocol.Incoming.ConfigScreenShow -> runCatching { host.openConfigScreen() }
             is ExternalBusProtocol.Incoming.ConnectionStatus ->
                 host.onConnectionStatus(incoming.event, generation, session)
@@ -814,7 +819,8 @@ internal class DashboardFrontendBridge(
             }
             ExternalBusProtocol.Incoming.ThemeUpdate -> host.onThemeUpdate(generation, session)
             // Only a page told the panel takes the button may hand it a press.
-            is ExternalBusProtocol.Incoming.AssistShow -> if (host.nativeAssist()) host.showAssist(incoming)
+            is ExternalBusProtocol.Incoming.AssistShow ->
+                if (v2BridgeDocument?.assistAdvertised == true && host.nativeAssist()) host.showAssist(incoming)
             is ExternalBusProtocol.Incoming.Result ->
                 handleBusCompletion(session, externalBus.onResult(session, incoming))
             is ExternalBusProtocol.Incoming.Malformed ->
