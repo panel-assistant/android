@@ -2498,7 +2498,7 @@ class DashboardActivity private constructor(
         // Attached to the same frame the fullscreen-video view uses, so the dashboard keeps rendering
         // underneath. Seeded from the CURRENT state because a renderer rebuilt mid-outage must not come
         // up looking calm.
-        lifecycleBar = HaLifecycleBar.attach(this, container, ::ownAdmission) { visible ->
+        lifecycleBar = HaLifecycleBar.attach(this, container, ::ownAdmission, w) { visible ->
             if (rendererCurrent(generation, w)) {
                 w.evaluate(InjectionScript.lifecycleNoticeJs(visible), null)
             }

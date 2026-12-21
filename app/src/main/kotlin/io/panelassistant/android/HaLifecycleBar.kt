@@ -15,6 +15,7 @@ import io.panelassistant.android.sensors.HaLifecycle
 import io.panelassistant.android.sensors.HaLifecycleReason
 import io.panelassistant.android.sensors.HaLifecycleRuntime
 import io.panelassistant.android.sensors.HaLifecycleState
+import io.panelassistant.android.util.DashboardTheme
 
 /**
  * How long this panel's dashboard has been disconnected from Home Assistant, or null while it is not, or
@@ -54,7 +55,7 @@ internal fun haLifecycleNoticeState(
 internal enum class HaRestartStep { STOPPING, STARTING, RELOADING }
 
 /**
- * What the restart card shows, decided from the lifecycle snapshot alone.
+ * What the restart card shows, decided from lifecycle and dashboard observations.
  *
  * Pure and Android-free, so every state is assertable without inflating a view — unit-tested in
  * `HaLifecycleCardTest`. The view only turns this into words and pixels.
@@ -77,37 +78,16 @@ internal data class HaLifecycleCard(
     val usualMs: Long?,
     val restartedInMs: Long?,
     val offlineMs: Long? = null,
+    val usable: Boolean = false,
+    val startingIntegrations: List<String> = emptyList(),
 )
 
 internal const val HA_LIFECYCLE_PROGRESS_MAX = 10_000
 
 /**
- * Decide the card for [state].
- *
- * Reloading is when the dashboard redraws. Home Assistant reconnects the dashboard while it is still
- * starting (seen on hardware: cameras live and lights "Unavailable" a minute before Panel Assistant
- * reported it ready), so a reconnected dashboard during startup IS the Reloading step, and the card
- * closes when Home Assistant is ready. Only if the dashboard has not reconnected by then does Reloading
- * continue over the back-online window.
- *
- * The track is ONE timeline, elapsed ÷ usual time spread evenly across the three parts, with one floor:
- * every part behind this panel's step is full. Only the whole restart is measured, not each step, so the
- * timeline can lag a restart that beats the usual time; without the floor the pill said "Reloading" over a
- * bar still in the middle part (maintainer, 2026-12-18). The card on one panel never contradicts itself,
- * and that wins over panels agreeing: panels watching one restart show the same timeline, but one whose
- * dashboard has reconnected fills the Starting part ahead of one whose has not. The current part still
- * follows the timeline, so panels in the same step agree. The track is full past the usual time (progress
- * is capped there) and once Home Assistant is ready, and never runs backwards. With no measurement there
- * is no timeline, so the floor alone marks the steps behind.
- *
- * Only Stopping and Starting count down. Reloading shows the step word instead: the countdown is to the
- * whole restart's usual time, and a dashboard already redrawing has either beaten it or is about to, so a
- * clock still counting there read as frozen. Keying it to the step rather than to the timeline means the
- * hero never flips from the word back to a clock when the timeline catches up. Past the usual time every
- * step counts up instead.
- *
- * @param dashboardConnected whether this panel's dashboard is connected to Home Assistant right now
- * @param dashboardLostMs how long this panel's dashboard has been disconnected, or null
+ * A step advances on evidence. Its fill uses this dashboard's own measured time for that step.
+ * Never predict the next step or count down after the dashboard reconnects. Core's whole-start
+ * estimate can include minutes of unrelated work, so it cannot stand in for a dashboard sample.
  */
 internal fun haLifecycleCard(
     state: HaLifecycleState,
@@ -115,25 +95,37 @@ internal fun haLifecycleCard(
     dashboardConnected: Boolean = false,
     backOnlineWindowMs: Long = HaLifecycle.DEFAULT_BACK_ONLINE_WINDOW_MS,
     dashboardLostMs: Long? = null,
+    restart: DashboardRestart? = null,
 ): HaLifecycleCard {
     val step = when (state) {
-        HaLifecycleState.SHUTTING_DOWN -> HaRestartStep.STOPPING
-        HaLifecycleState.STARTING -> if (dashboardConnected) HaRestartStep.RELOADING else HaRestartStep.STARTING
+        HaLifecycleState.SHUTTING_DOWN -> if (restart?.reconnected == true) HaRestartStep.RELOADING else HaRestartStep.STOPPING
+        HaLifecycleState.STARTING -> if (restart?.reconnected ?: dashboardConnected) HaRestartStep.RELOADING else HaRestartStep.STARTING
         HaLifecycleState.BACK_ONLINE -> HaRestartStep.RELOADING
         HaLifecycleState.CONNECTION_LOST, HaLifecycleState.NORMAL -> null
     }
     val ready = state == HaLifecycleState.BACK_ONLINE
-    val expected = snap?.expectedMs?.takeIf { it > 0L }
+    val usable = restart?.usableAtMs != null && dashboardConnected && !ready
+    val durations = restart?.durations
+    val expected = durations?.sum()?.takeIf { it > 0L && snap?.elapsedMs != null }
     val elapsed = snap?.elapsedMs?.coerceAtLeast(0L)
     val measured = expected != null && elapsed != null
     val max = HA_LIFECYCLE_PROGRESS_MAX
-    val progress = if (measured) (minOf(elapsed!!, expected!!) * max / expected).toInt() else 0
-    val overdue = measured && !ready && step != null && elapsed!! > expected!!
-    val fills = when {
-        step == null -> listOf(0, 0, 0)
-        // Ready is reported to every panel at once, so a full track is the same everywhere too.
-        ready -> listOf(max, max, max)
-        else -> List(3) { i -> if (i < step.ordinal) max else (progress * 3 - i * max).coerceIn(0, max) }
+    val overdue = measured && !ready && !usable && step != null && elapsed!! > expected!!
+    val start = when (step) {
+        HaRestartStep.STARTING -> snap?.stoppingMs
+        HaRestartStep.RELOADING -> restart?.reconnectedMs
+        else -> 0L
+    }
+    val fills = List(3) { i ->
+        when {
+            step == null -> 0
+            ready || usable || overdue || i < step.ordinal -> max
+            i > step.ordinal || start == null || elapsed == null || durations == null -> 0
+            else -> {
+                val usual = durations[i].coerceAtLeast(1)
+                ((elapsed - start).coerceIn(0, usual) * max / usual).toInt()
+            }
+        }
     }
     val restartedIn = if (ready && elapsed != null) {
         val sinceBack = backOnlineWindowMs - (snap?.backOnlineRemainingMs ?: 0L).coerceIn(0L, backOnlineWindowMs)
@@ -147,6 +139,8 @@ internal fun haLifecycleCard(
         usualMs = expected,
         restartedInMs = restartedIn,
         offlineMs = dashboardLostMs.takeIf { step == null },
+        usable = usable,
+        startingIntegrations = snap?.startingIntegrations.orEmpty(),
     )
 }
 
@@ -158,9 +152,10 @@ internal fun haLifecycleCard(
 @StringRes
 internal fun haLifecycleDetail(card: HaLifecycleCard): Int = when {
     card.step == null -> if (card.offlineMs != null) R.string.ha_unreachable_retrying else R.string.ha_offline
+    card.usable -> R.string.ha_dashboard_ready
     card.overdueMs != null -> R.string.ha_past_usual
     card.step == HaRestartStep.RELOADING -> R.string.ha_reloading_detail
-    card.remainingMs != null -> R.string.ha_until_back
+    card.remainingMs != null -> R.string.ha_until_dashboard
     else -> R.string.ha_not_measured
 }
 
@@ -206,6 +201,8 @@ internal class HaLifecycleBar private constructor(
     private val sub: TextView,
     private val track: NoticeTrack,
     private val footer: TextView,
+    private val tail: TextView,
+    private val surface: DashboardSurface?,
     /** This card's own renderer state: its activity's, never a replacement's. */
     private val renderer: () -> RendererAdmissionRuntime.Live?,
     private val onVisibilityChanged: (Boolean) -> Unit,
@@ -214,6 +211,8 @@ internal class HaLifecycleBar private constructor(
     private var segmentAnimator: ValueAnimator? = null
     private var shownStep: HaRestartStep? = null
     private var dashboardConnected = false
+    private var restart: DashboardRestart? = null
+    private val history by lazy { runCatching { RestartHistory(view.context) }.getOrNull() }
 
     /**
      * The back-online step retires on read in the state machine, which pushes nothing when it lapses.
@@ -239,6 +238,24 @@ internal class HaLifecycleBar private constructor(
         val now = SystemClock.elapsedRealtime()
         val state = haLifecycleNoticeState(snap, renderer, now)
         val dashboardLost = haDashboardLostMs(snap, renderer, now)
+        dashboardConnected = renderer?.frontendConnected == true
+        tail.visibility = View.GONE
+        if (snap != null && (snap.state == HaLifecycleState.SHUTTING_DOWN || snap.state == HaLifecycleState.STARTING ||
+                snap.state == HaLifecycleState.BACK_ONLINE)) {
+            val reason = snap.reason.wireValue
+            val progress = restart?.takeIf { it.episode == snap.episode }
+                ?: DashboardRestart(snap.episode, history?.load(reason).orEmpty()).also { restart = it }
+            progress.observe(snap, dashboardConnected) { surface?.evaluate(it, null) }
+            if (surface != null && dashboardConnected) {
+                progress.check(snap, { result ->
+                    surface.evaluate(progress.probe()) { value ->
+                        if (value == "true" && restart === progress) {
+                            surface.whenDrawable { if (restart === progress) result(true) }
+                        }
+                    }
+                }, SystemClock::elapsedRealtime) { sample -> history?.save(reason, sample) }
+            }
+        } else restart = null
         if (state == null || state == HaLifecycleState.NORMAL) {
             segmentAnimator?.cancel()
             shownStep = null
@@ -246,18 +263,32 @@ internal class HaLifecycleBar private constructor(
             // Wake when a grace runs out, since nothing else pushes then.
             listOfNotNull(snap?.offlineGraceRemainingMs, dashboardLost?.let { HaLifecycle.OFFLINE_GRACE_MS - it })
                 .filter { it > 0L }.minOrNull()?.let { view.postDelayed(hide, it) }
+            if (snap?.state == HaLifecycleState.BACK_ONLINE && restart?.usableAtMs == null) view.postDelayed(hide, TICK_MS)
             return
         }
-        dashboardConnected = renderer?.frontendConnected == true
-        val card = haLifecycleCard(state, snap, dashboardConnected, dashboardLostMs = dashboardLost)
+        val card = haLifecycleCard(state, snap, dashboardConnected, dashboardLostMs = dashboardLost, restart = restart)
+        val usableAt = restart?.usableAtMs
+        if (card.usable && usableAt != null && now - usableAt >= READY_DISPLAY_MS) {
+            segmentAnimator?.cancel()
+            visibility(false)
+            if (card.startingIntegrations.isNotEmpty()) {
+                tail.text = startingText(card)
+                tail.visibility = View.VISIBLE
+            }
+            view.postDelayed(hide, TICK_MS)
+            return
+        }
         render(card, state, snap)
         visibility(true)
         view.postDelayed(hide, TICK_MS)
     }
 
+    private fun startingText(card: HaLifecycleCard) =
+        view.context.getString(R.string.ha_still_starting, card.startingIntegrations.joinToString())
+
     private fun render(card: HaLifecycleCard, state: HaLifecycleState, snap: HaLifecycle.Snapshot?) {
         val context = view.context
-        val stepWord = when (card.step) {
+        val stepWord = if (card.usable) context.getString(R.string.ha_step_ready) else when (card.step) {
             HaRestartStep.STOPPING -> context.getString(R.string.ha_step_stopping)
             HaRestartStep.STARTING -> context.getString(R.string.ha_step_starting)
             HaRestartStep.RELOADING -> context.getString(R.string.ha_step_reloading)
@@ -276,6 +307,7 @@ internal class HaLifecycleBar private constructor(
         })
         footer.text = when {
             card.step == null -> ""
+            card.startingIntegrations.isNotEmpty() -> startingText(card)
             card.restartedInMs != null ->
                 context.getString(R.string.ha_restarted_in, exact(card.restartedInMs))
             card.usualMs != null -> context.getString(R.string.ha_usually, reason, exact(card.usualMs))
@@ -284,6 +316,7 @@ internal class HaLifecycleBar private constructor(
         // INVISIBLE, never GONE: the card wraps its content, so a track or footer leaving would shrink it.
         footer.visibility = if (footer.text.isEmpty()) View.INVISIBLE else View.VISIBLE
         track.view.visibility = if (card.step == null) View.INVISIBLE else View.VISIBLE
+        track.setDurations(restart?.durations)
         track.show(card.step?.ordinal)
         fill(card, state, snap)
     }
@@ -326,7 +359,7 @@ internal class HaLifecycleBar private constructor(
             elapsedMs = snap.elapsedMs?.plus(TICK_MS),
             backOnlineRemainingMs = (snap.backOnlineRemainingMs - TICK_MS).coerceAtLeast(0L),
         )
-        val later = haLifecycleCard(state, ahead, dashboardConnected)
+        val later = haLifecycleCard(state, ahead, dashboardConnected, restart = restart)
         return if (later.step == card.step) later.fills else card.fills
     }
 
@@ -334,11 +367,13 @@ internal class HaLifecycleBar private constructor(
         segmentAnimator?.cancel()
         view.removeCallbacks(hide)
         visibility(false)
+        restart = null
+        (tail.parent as? ViewGroup)?.removeView(tail)
         (scroll.parent as? ViewGroup)?.removeView(scroll)
     }
 
     companion object {
-        /** How often the card re-reads the snapshot, and so how far ahead a step animates. */
+        private const val READY_DISPLAY_MS = HaLifecycle.DEFAULT_BACK_ONLINE_WINDOW_MS / 2
         private const val TICK_MS = 1_000L
 
         /** Attach a hidden card to [root], showing the state [renderer] reads. */
@@ -346,11 +381,15 @@ internal class HaLifecycleBar private constructor(
             context: Context,
             root: ViewGroup,
             renderer: () -> RendererAdmissionRuntime.Live?,
+            surface: DashboardSurface? = null,
             onVisibilityChanged: (Boolean) -> Unit = {},
         ): HaLifecycleBar {
             // Direct Boot: settings unreadable means the dark dashboard, and so the light card.
-            val dashboardDark = runCatching { Config(context).dashboardThemeDark }.getOrNull() ?: true
-            val notice = Notice(context, dashboardDark, NoticeForm.OVERLAY)
+            val dashboardDark = runCatching {
+                Config(context).run { DashboardTheme.forcedDark(dashboardThemeEffective) ?: dashboardThemeDark }
+            }.getOrNull() ?: true
+            // A reconnect can put the loading screen's own timer directly behind the countdown.
+            val notice = Notice(context, dashboardDark, NoticeForm.OVERLAY, surfaceAlpha = 0xFF)
             // The hero's height is fixed at the countdown's, so switching between a countdown and the step in
             // words never resizes the card.
             val hero = notice.hero("").apply {
@@ -379,7 +418,15 @@ internal class HaLifecycleBar private constructor(
                 scroll,
                 FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP),
             )
-            return HaLifecycleBar(notice, scroll, hero, sub, track, footer, renderer, onVisibilityChanged)
+            val tail = notice.footer("").apply {
+                visibility = View.GONE
+                setBackgroundColor(noticeWithAlpha(notice.colours.surface, NOTICE_COMPACT_ALPHA))
+                setPadding(margin, margin / 2, margin, margin / 2)
+                maxLines = 2
+            }
+            root.addView(tail, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+            return HaLifecycleBar(notice, scroll, hero, sub, track, footer, tail, surface, renderer, onVisibilityChanged)
         }
     }
 }

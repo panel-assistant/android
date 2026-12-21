@@ -12,11 +12,15 @@
     <string name="ha_step_offline">Hors ligne</string>
     <string name="ha_step_retrying">Nouvelle tentative</string>
     <string name="ha_unreachable_retrying">Impossible de joindre Home Assistant</string>
-    <string name="ha_until_back">avant le retour de Home Assistant</string>
     <string name="ha_past_usual">Plus long que d’habitude</string>
     <string name="ha_reloading_detail">Votre tableau de bord se recharge</string>
     <string name="ha_usually">%1$s · habituellement %2$s</string>
     <string name="ha_restarted_in">Redémarré en %1$s</string>
     <string name="ha_exact_seconds">%1$d secondes</string>
     <string name="ha_exact_minutes_seconds">%1$d min %2$d s</string>
+    <!-- English fallback pending translation. -->
+    <string name="ha_step_ready">Ready</string>
+    <string name="ha_until_dashboard">until your dashboard is ready</string>
+    <string name="ha_dashboard_ready">Dashboard ready</string>
+    <string name="ha_still_starting">Still starting: %1$s</string>
 </resources>
