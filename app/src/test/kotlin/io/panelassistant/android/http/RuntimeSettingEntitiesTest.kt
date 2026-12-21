@@ -9,6 +9,9 @@ import io.ktor.http.Parameters
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
+import io.panelassistant.android.LiveSettingApplyResult
+import io.panelassistant.android.control.BuiltinDashboard
+import io.panelassistant.android.panelassistant.CommandValue
 import io.panelassistant.android.Config
 import io.panelassistant.android.LiveSettingAuthority
 import io.panelassistant.android.autoSleep
@@ -120,6 +123,76 @@ internal class RuntimeSettingEntitiesTest : PanelRuntimeRig() {
         session.value("dashboard_idle_return", 15)
     }
 
+    @Test fun zoomReloadsOnlyTheBuiltInDashboardAndOnlyWhenChanged() {
+        val rig = started()
+        val session = Session(rig)
+        val key = "dashboard_zoom"
+        val before = BuiltinDashboard.reloadRequests()
+        try {
+            for (percent in listOf(50, 100, 300, 300)) {
+                assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, key, percent.toString()))
+                assertEquals(percent, rig.config.dashboardZoom)
+                session.value(key, percent)
+            }
+            assertEquals(before + 3, BuiltinDashboard.reloadRequests())
+            for (invalid in listOf(49.0, 100.5, 301.0)) {
+                assertEquals(PanelAssistantCommandResult.Refused("invalid_value"), submitNative(rig, key, CommandValue.Quantity(invalid)))
+            }
+            assertEquals(300, rig.config.dashboardZoom)
+            rig.config.setDashboardPackage("com.example.dashboard")
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, key, "90"))
+            assertEquals(before + 3, BuiltinDashboard.reloadRequests())
+            Session(rig).value(key, 90)
+        } finally {
+            BuiltinDashboard.consumeSupersededReload()
+        }
+    }
+
+    @Test fun ceilingPreservesAutomaticModeAndRefusesAnEmptyRange() {
+        val key = "auto_brightness_maximum_percent"
+        val rig = rig(lightChannel = { false }, configure = {
+            it.setAutoBrightness(true)
+            it.setAutoBrightnessMinimumPercent(30)
+            it.setAutoBrightnessHaEntity("sensor.lux")
+        }).also { rigs += it; it.start() }
+        val session = Session(rig)
+        for (invalid in listOf(29.0, 30.0, 70.5, 101.0)) {
+            assertEquals(PanelAssistantCommandResult.Refused("invalid_value"), submitNative(rig, key, CommandValue.Quantity(invalid)))
+            assertEquals(30, rig.config.autoBrightnessMinimumPercent)
+            assertEquals(100, rig.config.autoBrightnessMaximumPercent)
+        }
+        assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, key, "31"))
+        assertTrue(rig.config.autoBrightness)
+        assertEquals(30, rig.config.autoBrightnessMinimumPercent)
+        session.value(key, 31)
+        Session(rig).value(key, 31)
+
+        assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "auto_brightness", "OFF"))
+        assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, key, "70"))
+        assertEquals(false, rig.config.autoBrightness)
+        session.value(key, 70)
+        assertEquals(LiveSettingApplyResult.APPLIED, rig.commands.applySetting("auto_brightness_ha_entity", ""))
+        assertTrue(key in rig.core.nativeChannelShape().unsupported)
+        assertEquals(LiveSettingApplyResult.APPLIED, rig.commands.applySetting("auto_brightness_ha_entity", "sensor.lux"))
+        Session(rig).value(key, 70)
+    }
+
+    @Test fun ceilingWithoutAnyLightSourceIsUnavailable() {
+        val key = "auto_brightness_maximum_percent"
+        var light: Boolean? = null
+        val rig = rig(lightChannel = { light }).also { rigs += it; it.start() }
+        assertTrue(key !in rig.core.nativeChannelShape().served)
+        assertTrue(key !in rig.core.nativeChannelShape().unsupported)
+        light = true
+        rig.core.notifyLightAvailabilityChanged()
+        Session(rig).value(key, 100)
+        light = false
+        rig.core.notifyLightAvailabilityChanged()
+        assertTrue(key in rig.core.nativeChannelShape().unsupported)
+        assertEquals(PanelAssistantCommandResult.Failed("hardware_unavailable"), submitNative(rig, key, "50"))
+        assertEquals(100, rig.config.autoBrightnessMaximumPercent)
+    }
+
     @Test fun fractionalIdleReturnCommandsAgreeWithConfigureCanonicalSaves() {
         val rig = started()
         val session = Session(rig)
@@ -177,6 +250,7 @@ internal class RuntimeSettingEntitiesTest : PanelRuntimeRig() {
             }
         }
 
+        fixtureSetField(server, "onReconfigure", rig.core::publishConfigurationChanges)
         testApplication {
             application {
                 routing { route("/api/v1") { with(server) { installDirectConfigPostRoute { Capabilities() } } } }
@@ -185,6 +259,7 @@ internal class RuntimeSettingEntitiesTest : PanelRuntimeRig() {
                 url = "/api/v1/config",
                 formParameters = Parameters.build {
                     append("dashboard_theme", "Light")
+                    append("dashboard_zoom", "120")
                     append("dashboard_idle_return_min", "20")
                 },
             ) { accept(ContentType.Application.Json) }
@@ -194,6 +269,7 @@ internal class RuntimeSettingEntitiesTest : PanelRuntimeRig() {
         assertEquals("Light", rig.config.dashboardTheme)
         session.value("dashboard_theme", "light")
         session.value("dashboard_idle_return", 20)
+        session.value("dashboard_zoom", 120)
     }
 
     /** The select shows the owner's choice; an Ambient flip changes only the scheme it resolves to. */

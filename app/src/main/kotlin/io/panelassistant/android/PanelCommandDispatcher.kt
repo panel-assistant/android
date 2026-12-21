@@ -357,6 +357,12 @@ internal class PanelCommandDispatcher(
         if (channel.startsWith("button_led")) {
             handleButtonLed(channel, value.expect<CommandValue.Switch>(channel).on); return
         }
+        if (channel == "dashboard_zoom" || channel == "auto_brightness_maximum_percent") {
+            val number = value.expect<CommandValue.Quantity>(channel).value
+            require(number == number.toInt().toDouble()) { "$channel requires a whole percentage" }
+            if (channel == "dashboard_zoom") return handleDashboardZoom(number.toInt())
+            if (core.automaticLightSource() != true) throw LiveSettingUnavailableException(channel)
+        }
         // Every registry-declared live setting, whether it arrived remotely or over HTTP, reaches the same
         // exhaustive owner mapping. Action commands and non-live camera control remain below.
         externalLiveSettingKey(channel)?.let { key ->
@@ -610,7 +616,22 @@ internal class PanelCommandDispatcher(
     }
 
     override fun handleAutoBrightnessMaximum(percent: Int) {
-        config.setAutoBrightnessMaximumPercent(percent)
+        val key = "auto_brightness_maximum_percent"
+        val changed = config.synchronizedTransaction {
+            // Configure and restore commit both bounds together before dispatching their live effects.
+            if (config.autoBrightnessMaximumPercent == percent) return@synchronizedTransaction false
+            val error = SettingsRegistry.automaticBrightnessBoundsError(
+                mapOf(key to percent.toString()), config.autoBrightnessMinimumPercent, config.autoBrightnessMaximumPercent,
+            )
+            require(error == null) { error.orEmpty() }
+            check(config.commitRaw(requireNotNull(SettingsRegistry.spec(key)), percent.toString()))
+            true
+        }
+        if (currentOrigin.get() != null) {
+            if (!changed) return
+            externalIntentCommitted.set(key)
+        }
+        core.reconcile(key)
         autoBright.reapplyLatest()
     }
 
@@ -622,6 +643,7 @@ internal class PanelCommandDispatcher(
     override fun handleAutoBrightnessHaEntity(entityId: String) {
         config.setAutoBrightnessHaEntity(entityId.trim().trim('"'))
         onAutoBrightnessConfigChanged()
+        core.reconcile("auto_brightness_maximum_percent")
         autoBright.reapplyLatest()
     }
 
@@ -934,6 +956,21 @@ internal class PanelCommandDispatcher(
     /** Nothing to actuate: the server owns HA registry write-back. */
     override fun handleHaAreaPublishOnly() = Unit
 
+    private fun handleDashboardZoom(percent: Int) {
+        val spec = requireNotNull(SettingsRegistry.spec("dashboard_zoom"))
+        val validated = SettingValue.validate(spec, percent.toString())
+        require(validated is Validation.Ok) { (validated as Validation.Bad).reason }
+        val changed = config.synchronizedTransaction {
+            if (config.dashboardZoom == percent) return@synchronizedTransaction false
+            check(config.commitRaw(spec, validated.normalized))
+            true
+        }
+        core.reconcile(spec.key)
+        if (changed && system.isBuiltinDashboardTarget(config.dashboardPackage)) {
+            check(system.reloadDashboard(SystemController.BUILTIN_DASHBOARD, reason = "applying your settings"))
+        }
+    }
+
     // Both take effect from the stored value alone: the renderer rebuilds for a new theme from its own
     // preference listener, and the idle check reads the minutes on every tick.
     override fun handleDashboardTheme(option: ChannelOption) {
@@ -1187,7 +1224,7 @@ internal class PanelCommandDispatcher(
             "cpu_governor", "network_adb", "screen", "led", "navigate", "volume", "home_dashboard",
             "buttons", "navbar", "wake_on_wave", "auto_sleep", "touch_sound", "watchdog", "kiosk_lock",
             "silence_boot_chime", "prevent_idle_dim", "zigbee_router", "auto_brightness",
-            "camera_enabled", "dashboard_theme", "dashboard_idle_return", "screen_off_timeout",
+            "camera_enabled", "dashboard_theme", "dashboard_idle_return", "screen_off_timeout", "dashboard_zoom",
             "bluetooth_proxy",
         ) + externalLiveSettingOwners.keys
         /** Channels whose commands never conflate. */

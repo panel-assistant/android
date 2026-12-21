@@ -36,6 +36,12 @@ internal fun normalizedHaAreaName(raw: String): String =
  */
 object SettingsRegistry {
 
+    private fun SettingSpec.percentageChannel() = copy(ha = haEntity("number", key) {
+        range(requireNotNull(min).toInt(), requireNotNull(max).toInt(), requireNotNull(step).toInt())
+        unit("%")
+        entityCategory("config")
+    })
+
     /**
      * The specs the generated Configure form is built from.
      *
@@ -599,7 +605,7 @@ object SettingsRegistry {
             liveApply = true,
             scope = Scope.DEVICE,
             help = "Highest automatic screen level as a percentage. Proposals scale between the minimum and maximum; manual brightness can still go higher.",
-        ),
+        ).percentageChannel(),
         SettingSpec(
             key = RESPONSE_PERCENT_KEY, type = SettingType.INT, group = "Display",
             tier = Tier.ADVANCED, summary = "How strongly the screen follows a real change in room light.",
@@ -924,7 +930,7 @@ object SettingsRegistry {
             promoteWhen = { !it.canSetDisplay },
             promotedHelp = "How you size the dashboard on this panel, which cannot change its display density. " +
                 "Lower it to fit more on screen; raise it to enlarge.",
-        ),
+        ).percentageChannel(),
 
         // ---- System ------------------------------------------------------------------------------
         SettingSpec(

@@ -11,6 +11,9 @@ import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.control.AdbController
 import io.panelassistant.android.control.AutoBrightnessController
+import io.panelassistant.android.control.ManualBrightnessAuthority
+import io.panelassistant.android.control.ManualBrightnessPreferenceRecord
+import io.panelassistant.android.control.ManualBrightnessPreferenceStore
 import io.panelassistant.android.control.BootChimeController
 import io.panelassistant.android.control.BootChimeHardware
 import io.panelassistant.android.control.BootChimeState
@@ -135,6 +138,7 @@ internal abstract class PanelRuntimeRig {
 
     protected class Rig(
         val tmp: File,
+        private val automatic: AutoBrightnessController?,
         val config: Config,
         val sysfs: SysfsRootShell,
         val core: io.panelassistant.android.PanelStateCore,
@@ -163,6 +167,7 @@ internal abstract class PanelRuntimeRig {
         fun close() {
             runCatching { commands.stop(MonotonicDeadline(1_000)) }
             runCatching { core.stop(MonotonicDeadline(1_000)) }
+            automatic?.close()
             tmp.deleteRecursively()
         }
     }
@@ -454,6 +459,14 @@ internal abstract class PanelRuntimeRig {
             battery = battery,
             roomClimate = roomClimate,
         )
+        val automatic = if (config.autoBrightness) AutoBrightnessController(
+            context, brightness, config,
+            preference = ManualBrightnessAuthority(object : ManualBrightnessPreferenceStore {
+                override fun load(): ManualBrightnessPreferenceRecord? = null
+                override fun save(record: ManualBrightnessPreferenceRecord) = Unit
+                override fun clear() = Unit
+            }, System::currentTimeMillis, { 0L }, { 1 }),
+        ) else null
         val commands = io.panelassistant.android.PanelCommandDispatcher(
             config = config,
             core = core,
@@ -479,8 +492,7 @@ internal abstract class PanelRuntimeRig {
             hasMicrophone = hasMicrophone,
             media = media,
             hasCamera = cameraAvailability,
-            // Automatic brightness is disabled; the real command's preference capture reads that Config.
-            autoBright = allocate(AutoBrightnessController::class.java).also { controller ->
+            autoBright = automatic ?: allocate(AutoBrightnessController::class.java).also { controller ->
                 AutoBrightnessController::class.java.getDeclaredField("config").apply { isAccessible = true }.set(controller, config)
             },
             kioskApply = kioskApply,
@@ -501,7 +513,7 @@ internal abstract class PanelRuntimeRig {
             commandLog = commandLog,
         )
         return Rig(
-            tmp, config, sysfs, core, commands, storage, storageReads, updateSources, autoSleepConfigChanges,
+            tmp, automatic, config, sysfs, core, commands, storage, storageReads, updateSources, autoSleepConfigChanges,
             context.audio, metrics, screen, cpuShell, adb, autoSleepInputChanges,
         )
     }
