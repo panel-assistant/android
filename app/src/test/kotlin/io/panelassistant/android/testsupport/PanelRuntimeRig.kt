@@ -220,6 +220,8 @@ internal abstract class PanelRuntimeRig {
         rebootSucceeds: Boolean = true,
         /** Whether the panel has a lock credential, which refuses every reboot. */
         deviceSecure: Boolean = true,
+        sdkInt: Int = android.os.Build.VERSION.SDK_INT,
+        restartApp: () -> Boolean = { false },
         /** Touch-sound hardware; null leaves the controller unconstructed, as no touch_sound command is sent. */
         touchSoundHardware: io.panelassistant.android.control.TouchSoundHardware? = null,
         /** Whether the panel has a proximity source; false is a profile with none. */
@@ -331,7 +333,7 @@ internal abstract class PanelRuntimeRig {
             systemEnv, FakeRootShell(runResult = rebootSucceeds), systemDaemon,
             builtinForeground = { false }, homeDashboard = { config.homeDashboard },
             onCompanionHome = { pkg, path -> companionHomeReturns?.add("$pkg:$path") },
-            isDeviceSecure = { deviceSecure }, accessibility = systemAccessibility,
+            sdkInt = sdkInt, isDeviceSecure = { deviceSecure }, accessibility = systemAccessibility,
         )
         val bootChime = if (bootChimeHardware != null) {
             BootChimeController(
@@ -499,6 +501,7 @@ internal abstract class PanelRuntimeRig {
             },
             kioskApply = kioskApply,
             goBack = navigation::back,
+            restartApp = restartApp,
             kioskRecover = kioskRecover,
             onAutoSleepConfigChanged = { autoSleepConfigChanges.incrementAndGet() },
             onAutoSleepInputsChanged = { autoSleepInputChanges.incrementAndGet() },

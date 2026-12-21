@@ -110,6 +110,7 @@ import io.panelassistant.android.util.OwnedThread
 import io.panelassistant.android.util.awaitSuccessful
 import io.panelassistant.android.util.awaitTrue
 import io.panelassistant.android.util.ProfileRestartCoordinator
+import io.panelassistant.android.util.scheduleDashboardAppRestart
 import io.panelassistant.android.util.ServiceRestartBarrier
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -1036,6 +1037,20 @@ class PaneldService internal constructor(
     private fun buildCommands(core: PanelStateCore): PanelCommandDispatcher = PanelCommandDispatcher(
         config, core, displayPower.brightness, displayPower.screen, controls.navigate, controls.volume, controls.system, controls.navbar,
         controls.watchdog, controls.touchSound, controls.bootChime, controls.zigbee, controls.relay, controls.cpu, controls.adb,
+        restartApp = {
+            scheduleDashboardAppRestart(
+                schedule = { delay, action -> mainHandler.postDelayed(action, delay) },
+                safe = {
+                    !teardownBoundary.isStopping && GuardDbProcessAdmission.ordinaryMutationsAllowed() &&
+                        !UpgradeShutdownCoordinator.isArmed() &&
+                        !GuidedSetupPresence.activelyWalked(android.os.SystemClock.elapsedRealtime())
+                },
+                restart = {
+                    core.canRestartApp(fresh = true) &&
+                        requestSafeProcessBoundary("dashboard app restart requested by Home Assistant", "recovery")
+                },
+            )
+        },
         hasProximity = sensors.hasProximity(),
         // Button backlight is a distinct profiled node (TPA10), not a property of the RGB backend:
         // SMT1019 also uses SocketLedController for RGB but has no button-backlight node.
@@ -2624,8 +2639,8 @@ class PaneldService internal constructor(
      * synchronous admission now prevents new hardware work before the main-loop stop reaches onDestroy;
      * onDestroy remains the only owner of producer drains, final state flush, checkpoint and exit proof.
      */
-    private fun requestSafeProcessBoundary(reason: String, noticeReason: String) {
-        if (!teardownBoundary.requestExplicitBoundary()) return
+    private fun requestSafeProcessBoundary(reason: String, noticeReason: String): Boolean {
+        if (!teardownBoundary.requestExplicitBoundary()) return false
         // Accepting the request makes this process terminal — serviceTeardownDisposition always EXITs on
         // an explicit boundary — so every service generation created in it from here on must stand down.
         // Only this branch may commit: an ordinary clean stop RELEASEs a same-process successor and never
@@ -2636,6 +2651,7 @@ class PaneldService internal constructor(
         Log.i(TAG, "safe process restart requested: $reason")
         closeServiceAdmissions()
         mainHandler.post { stopSelf() }
+        return true
     }
 
     private fun announcePanelAssistantRestart(scope: String, reason: String, expectedBackMs: Long) {

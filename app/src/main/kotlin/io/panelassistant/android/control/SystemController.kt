@@ -233,6 +233,12 @@ class SystemController(
         return isBuiltin(pkg) || AndroidInput.isPackage(pkg) && privilegedRouteAvailable.get()
     }
 
+    // After process death there is no live activity. Require a HOME start that works from
+    // the background without relying on a surviving task or a privileged fallback.
+    internal fun canRelaunchDashboard(): Boolean =
+        sdkInt >= Build.VERSION_CODES.Q && env.homeTakeoverAllowed() &&
+            screenLockSecure() == false && builtinInHomeTask()
+
     /** The same helper and root routes [reboot] will try. */
     fun canReboot(): Boolean = privilegedRouteAvailable.get()
 

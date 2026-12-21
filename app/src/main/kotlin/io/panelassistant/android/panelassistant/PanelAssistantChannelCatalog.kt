@@ -237,6 +237,11 @@ internal object PanelAssistantChannelCatalog {
             channel = "reload", platform = "button", translationKey = "reload",
             uniqueSuffix = "reload", kind = PanelAssistantValueKind.BUTTON,
         ),
+        PanelAssistantChannelDescriptor(
+            channel = "restart_app", platform = "button", translationKey = "restart_app",
+            uniqueSuffix = "restart_app", kind = PanelAssistantValueKind.BUTTON,
+            deviceClass = "restart", enabledDefault = false,
+        ),
         // Shows the panel's name full screen so an owner can tell which physical panel is which.
         PanelAssistantChannelDescriptor(
             channel = "identify", platform = "button", translationKey = "identify",
