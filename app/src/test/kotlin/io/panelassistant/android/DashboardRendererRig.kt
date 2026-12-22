@@ -101,6 +101,11 @@ internal class DashboardRendererRig(
     /** Tear the WebView down and put [view] in a new root, as every rebuild of the renderer does. */
     fun rebuild(view: RecordingWebView) {
         call("teardownWeb")
+        mount(view)
+    }
+
+    /** Put [view] in a new root once the WebView before it is gone. */
+    fun mount(view: RecordingWebView) {
         val next = mutableListOf<View>()
         call("replaceRoot", pageRoot(next))
         covers = next

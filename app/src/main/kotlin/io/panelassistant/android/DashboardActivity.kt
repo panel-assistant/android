@@ -371,7 +371,6 @@ class DashboardActivity private constructor(
     private var copyFrame: (android.app.Activity, View?, (android.graphics.Bitmap?) -> Unit) -> Unit = ::copyDashboardFrame
     private var newLoadingScreen: (AppCompatActivity, Config) -> DashboardCover = ::DashboardLoadingScreen
     // The loading surface sits immediately above the WebView, below lifecycle and network notices.
-    private val pageRoot get() = (root as? ViewGroup)?.takeIf { swipe != null }
     private val loadingScreen get() = (root as? ViewGroup)?.getChildAt(1) as? DashboardCover
 
     /** Make [container] the page's root, still under whatever covers the launch screen or page it replaces. */
@@ -420,7 +419,7 @@ class DashboardActivity private constructor(
     }
 
     private fun addCover(cover: DashboardCover) {
-        (pageRoot ?: return).addView(cover, 1)
+        (root as? ViewGroup ?: return).addView(cover, 1)
         cover.opening(pacer.screenAwake)
     }
 
@@ -428,11 +427,14 @@ class DashboardActivity private constructor(
     private fun holdDashboardFrame() {
         holdingFrame = true
         heldCards = 1
+        val page = root
         web?.evaluate(DRAWN_CARDS_JS) { result -> result?.toIntOrNull()?.takeIf { it > 0 }?.let { heldCards = it } }
         // The bundled engine draws on its own surface, which a copy of this window would show as a hole.
         copyFrame(this, swipe.takeIf { web is WebView }) { frame ->
             holdingFrame = false
-            if (!destroyed && phase == RendererPhase.LOADING && loadingScreen == null) {
+            // A rebuild that is still preparing leaves the old page's root up, to hand its cover to the new one.
+            val rebuilding = phase == RendererPhase.NONE && root === page
+            if (!destroyed && (phase == RendererPhase.LOADING || rebuilding) && loadingScreen == null) {
                 addCover(frame?.let { DashboardHeldFrame(this, it) } ?: newLoadingScreen(this, activityConfig))
             }
         }
@@ -2603,7 +2605,7 @@ class DashboardActivity private constructor(
         }
         redrawLifecycleBar()
         whenTextReady {
-            if (root !== container || networkChip != null) return@whenTextReady
+            if (!rendererCurrent(generation, w) || networkChip != null) return@whenTextReady
             w.installNotificationLabels(
                 io.panelassistant.android.i18n.CatalogueLoader.assets(this)
                     .strings(io.panelassistant.android.i18n.CatalogueLoader.nativeLocale(config.uiLanguage)),

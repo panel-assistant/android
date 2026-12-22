@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Handler
 import android.webkit.WebView
 import androidx.appcompat.app.AppCompatActivity
+import io.panelassistant.android.control.BuiltinDashboard
 import io.panelassistant.android.dashboard.EntityFilterAppliedAuthority
 import io.panelassistant.android.dashboard.EntityFilterProtocol
 import io.panelassistant.android.dashboard.EntityFilterTelemetry
@@ -291,6 +292,41 @@ class DashboardPendingFilterCreateTest {
                 assertEquals(generation, rig.get("rendererGeneration"))
                 assertEquals(SELECTED, rig.config.dashboardEntityFilterIds)
                 assertTrue(requireNotNull(rig.config.servedEntityFilterState()).pending)
+                gate.stopLease()
+            }
+        } finally {
+            scope.cancel()
+            dispatcher.drainCancelled()
+        }
+    }
+
+    @Test fun aPictureThatArrivesWhileTheRebuildPreparesItsFilterCoversTheNewPage() {
+        val dispatcher = QueuedDispatcher()
+        val scope = CoroutineScope(SupervisorJob() + dispatcher)
+        try {
+            DashboardRendererRig(prefs = INITIAL, activityScope = scope).use { rig ->
+                acceptPendingRemoval(rig.config)
+                val gate = rig.get("entityGate") as DashboardEntityGate
+                set(gate, "documentStartSupported", { true })
+                rig.install()
+                rig.show(RecordingWebView("$ORIGIN/lovelace"))
+                rig.admitted("lovelace")
+                rig.phase = RendererPhase.CONNECTED
+
+                rig.set("dashboardNativeAssist", true) // the voice service has since stopped
+                // The secure bridge does not exist on a plain JVM, so the rebuild stops there and its create is called.
+                runCatching { rig.relaunch(null) }
+                rig.call("buildCompatibleAndLoad", rig.config, "lovelace")
+                assertNull("the old page is gone", rig.get("web"))
+                assertTrue("the new one waits for its filter", requireNotNull(rig.get("rendererCreateJob") as? Job).isActive)
+                rig.frameRequests.single()(DashboardRendererRig.allocate(android.graphics.Bitmap::class.java))
+                val held = rig.covers.single()
+                assertTrue(held is DashboardHeldFrame)
+
+                rig.mount(RecordingWebView("$ORIGIN/lovelace"))
+                rig.pace("loadStarted", DashboardRendererPacer.INITIAL_HANDSHAKE_MS, BuiltinDashboard.NO_RELOADS_SATISFIED)
+                assertSame(held, rig.covers.single())
+                assertEquals(0, rig.loadingScreensMade)
                 gate.stopLease()
             }
         } finally {
