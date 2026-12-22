@@ -1,6 +1,5 @@
 package io.panelassistant.android.http
 
-import io.ktor.client.HttpClient
 import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.client.request.accept
 import io.ktor.client.request.forms.submitForm
@@ -19,6 +18,9 @@ import io.panelassistant.android.LiveSettingAuthority
 import io.panelassistant.android.LiveSettingRequestOutcome
 import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.SettingsRegistry
+import io.panelassistant.android.configOwnerRefreshPlan
+import io.panelassistant.android.haAuthSnapshot
+import io.panelassistant.android.haRouteEpoch
 import io.panelassistant.android.haToken
 import io.panelassistant.android.haUrl
 import io.panelassistant.android.panelassistant.HaTimeSyncStatus
@@ -92,38 +94,28 @@ internal class LiveSettingsRouteTest : PanelRuntimeRig() {
         }
 
     @Test fun `time sync defaults on and Configure opt-out survives a durable reload without reconnect`() =
-        withRouteConfig { config, persistence, _, live ->
-            withTimePreferenceServer(config, live) { server ->
-                fixtureSetField(server, "onReconfigure", { _: Set<String> -> live += "reconfigure" })
+        withRouteConfig { config, persistence, _, _ ->
+            withTimePreferenceServer(config) { save ->
                 assertTrue(config.haTimeSyncEnabled)
-                testApplication {
-                    application {
-                        paneldRoot({ emptySet() }, { false }, { "/setup" }) {
-                            route("/api/v1") { with(server) { installDirectConfigPostRoute { Capabilities() } } }
-                        }
-                    }
-                    client.saveTimePreference(false)
-                    assertEquals(false, config.haTimeSyncEnabled)
-                    val reopenedWriter = java.util.concurrent.Executors.newSingleThreadExecutor()
-                    try {
-                        val reopened = io.panelassistant.android.Config(
-                            io.panelassistant.android.persistence.SqliteStatePreferences(persistence, reopenedWriter),
-                        )
-                        assertEquals(false, reopened.haTimeSyncEnabled)
-                    } finally {
-                        reopenedWriter.shutdownNow()
-                    }
-                    assertEquals(listOf("ha_time_sync"), live, "opt-out is live and must not rebuild the HA connection")
+                save(false)
+                val reopenedWriter = java.util.concurrent.Executors.newSingleThreadExecutor()
+                try {
+                    val reopened = io.panelassistant.android.Config(
+                        io.panelassistant.android.persistence.SqliteStatePreferences(persistence, reopenedWriter),
+                    )
+                    assertEquals(false, reopened.haTimeSyncEnabled)
+                } finally {
+                    reopenedWriter.shutdownNow()
                 }
             }
         }
 
     @Test fun `Configure off and on during the poll delay discards the previous warning even if the next read fails`() =
-        withTimeWorker { http, worker ->
+        withTimeWorker { save, worker ->
             worker.answerTime()
             assertTrue(HaTimeSyncStatus.snapshot().warning)
-            http.saveTimePreference(false)
-            http.saveTimePreference(true)
+            save(false)
+            save(true)
             assertFalse(HaTimeSyncStatus.snapshot().warning, "re-enabling must not revive the old warning")
 
             worker.nextPoll()
@@ -138,13 +130,13 @@ internal class LiveSettingsRouteTest : PanelRuntimeRig() {
         }
 
     @Test fun `Configure off and on discards a time result requested under the old preference`() =
-        withTimeWorker { http, worker ->
+        withTimeWorker { save, worker ->
             worker.answerTime()
             assertTrue(HaTimeSyncStatus.snapshot().warning)
             worker.nextPoll()
             assertEquals(2, worker.requests, "the old request must be in flight before toggling")
-            http.saveTimePreference(false)
-            http.saveTimePreference(true)
+            save(false)
+            save(true)
             worker.answerTime()
             assertEquals(1, worker.clockWrites, "a retired poll must not set the clock after the toggle")
             assertEquals(1, worker.zoneWrites, "a retired poll must not set the timezone after the toggle")
@@ -201,11 +193,16 @@ internal class LiveSettingsRouteTest : PanelRuntimeRig() {
             }
         }
 
-    private fun withTimePreferenceServer(config: Config, live: MutableList<String>, block: (PaneldServer) -> Unit) {
+    private fun withTimePreferenceServer(config: Config, block: suspend (suspend (Boolean) -> Unit) -> Unit) {
+        assertTrue(config.setHaConnection("http://ha.test:8123", "test-token"))
+        val connection = config.haAuthSnapshot()
+        val epoch = config.haRouteEpoch()
         val authority = LiveSettingAuthority(SettingsRegistry.liveApplyKeys().toSet())
         val runtime = rig(sharedConfig = config, onExternalSettingApplied = authority::discard)
         try {
-            block(routeServer(config) { key, value ->
+            var outcome: LiveSettingRequestOutcome? = null
+            var refresh = emptySet<String>()
+            val server = routeServer(config) { key, value ->
                 requestLiveSetting(
                     authority,
                     config,
@@ -214,44 +211,66 @@ internal class LiveSettingsRouteTest : PanelRuntimeRig() {
                     value,
                     unlockKiosk = { error("Unexpected kiosk unlock") },
                     refreshAutoSleep = { error("Unexpected auto-sleep refresh") },
-                ).also { if (it == LiveSettingRequestOutcome.APPLIED) live += key }
-            })
+                ).also { outcome = it }
+            }
+            fixtureSetField(server, "onReconfigure", { keys: Set<String> -> refresh = keys })
+            testApplication {
+                application {
+                    paneldRoot({ emptySet() }, { false }, { "/setup" }) {
+                        route("/api/v1") { with(server) { installDirectConfigPostRoute { Capabilities() } } }
+                    }
+                }
+                block { enabled ->
+                    outcome = null
+                    refresh = emptySet()
+                    val key = SettingsRegistry.HA_TIME_SYNC_KEY
+                    val response = client.submitForm("/api/v1/config", Parameters.build { append(key, enabled.toString()) }) {
+                        accept(ContentType.Application.Json)
+                    }
+                    val receipt = JSONObject(response.bodyAsText())
+                    val deferred = outcome == LiveSettingRequestOutcome.DEFERRED
+                    if (!deferred) assertEquals(LiveSettingRequestOutcome.APPLIED, outcome)
+                    assertEquals(if (deferred) HttpStatusCode.Accepted else HttpStatusCode.OK, response.status)
+                    assertEquals(if (deferred) "saved-apply-pending" else "saved", receipt.getString("status"))
+                    val keys = receipt.getJSONArray(if (deferred) "pending" else "applied")
+                    assertEquals(1, keys.length())
+                    assertEquals(key, keys.getString(0))
+                    assertEquals(0, receipt.getJSONArray(if (deferred) "applied" else "pending").length())
+                    assertEquals(0, receipt.getJSONArray("rejected").length())
+                    assertEquals(if (deferred) setOf(key) else emptySet(), refresh)
+                    assertFalse(configOwnerRefreshPlan(refresh).panelAssistantTransport)
+
+                    // A pending receipt requests a refresh. Let the ordered worker finish before
+                    // the next toggle can supersede this one or the poll can read its result.
+                    if (deferred) barrier(runtime, key)
+                    assertTrue(authority.pendingSnapshot().isEmpty())
+                    assertEquals(enabled, config.haTimeSyncEnabled)
+                    assertEquals(if (enabled) "waiting" else "disabled", HaTimeSyncStatus.snapshot().state)
+                    assertFalse(HaTimeSyncStatus.snapshot().warning)
+                    assertEquals(connection, config.haAuthSnapshot())
+                    assertEquals(epoch, config.haRouteEpoch())
+                }
+            }
         } finally {
             runtime.close()
         }
     }
 
-    private suspend fun HttpClient.saveTimePreference(enabled: Boolean) {
-        val response = submitForm("/api/v1/config", Parameters.build { append("ha_time_sync", enabled.toString()) }) {
-            accept(ContentType.Application.Json)
-        }
-        assertEquals(HttpStatusCode.OK, response.status)
-        val applied = JSONObject(response.bodyAsText()).getJSONArray("applied")
-        assertTrue((0 until applied.length()).any { applied.getString(it) == "ha_time_sync" })
-    }
-
     @OptIn(ExperimentalCoroutinesApi::class)
-    private fun withTimeWorker(block: suspend (HttpClient, TimeWorker) -> Unit) =
-        withRouteConfig { config, _, _, live ->
-            withTimePreferenceServer(config, live) { server ->
-                testApplication {
-                    application {
-                        paneldRoot({ emptySet() }, { false }, { "/setup" }) {
-                            route("/api/v1") { with(server) { installDirectConfigPostRoute { Capabilities() } } }
-                        }
-                    }
-                    val worker = TimeWorker()
-                    val runtime = PanelAssistantTimeSync(worker, worker, { config.haTimeSyncEnabled }, worker::elapsed, log = {})
-                    runtime.retire()
-                    val job = worker.scope.backgroundScope.launch { runtime.run({ true }) { it() } }
+    private fun withTimeWorker(block: suspend (suspend (Boolean) -> Unit, TimeWorker) -> Unit) =
+        withRouteConfig { config, _, _, _ ->
+            withTimePreferenceServer(config) { save ->
+                val worker = TimeWorker()
+                val runtime = PanelAssistantTimeSync(worker, worker, { config.haTimeSyncEnabled }, worker::elapsed, log = {})
+                runtime.retire()
+                val job = worker.scope.backgroundScope.launch { runtime.run({ true }) { it() } }
+                worker.scope.runCurrent()
+                try {
+                    block(save, worker)
+                } finally {
+                    job.cancel()
                     worker.scope.runCurrent()
-                    try {
-                        block(client, worker)
-                    } finally {
-                        job.cancel()
-                        worker.scope.runCurrent()
-                        runtime.retire()
-                    }
+                    runtime.retire()
                 }
             }
         }
