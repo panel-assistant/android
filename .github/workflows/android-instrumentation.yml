@@ -94,7 +94,7 @@ jobs:
           key: android-sdk-v2-${{ runner.os }}-${{ steps.android-sdk-plan.outputs.key }}
 
       - name: Build app and instrumentation APKs
-        run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace
+        run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --configuration-cache --stacktrace
 
       # One directory, so GitHub and the private CI's artifact replay keep the same layout under it.
       - name: Upload the APKs
