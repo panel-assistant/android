@@ -21,6 +21,7 @@ import org.mozilla.geckoview.GeckoSession
 import java.io.File
 import java.io.IOException
 import java.lang.reflect.Proxy
+import java.net.URLClassLoader
 
 /**
  * Bundled GeckoView kiosk prefs and leave-page prompt handling, exercised through GeckoView's own
@@ -178,6 +179,33 @@ class GeckoKioskPrefsTest {
     }
 
     @Test fun geckoBeforeUnloadPromptAnswersLeaveWithoutDialog() {
+        // Gecko caches the UI thread on first use. An earlier test without a main looper can
+        // leave ThreadUtils permanently failed in this worker. Give the real delegate a fresh Gecko.
+        val classpath = System.getProperty("java.class.path").split(File.pathSeparator)
+            .map { File(it).toURI().toURL() }
+        URLClassLoader(classpath.toTypedArray(), ClassLoader.getSystemClassLoader().parent).use { loader ->
+            val check = loader.loadClass(BeforeUnloadCheck::class.java.name).getConstructor().newInstance()
+            (check as Runnable).run()
+        }
+    }
+
+    /** Parse [file] through GeckoView's own [DebugConfig.fromFile] in Android field-access mode. */
+    private fun parseConfig(file: File): Map<String, Any?> {
+        // SnakeYAML disables java.beans introspection when java.runtime.name starts with "Android Runtime"
+        // so DebugConfig's protected `prefs` field binds exactly as it does on an Android panel.
+        val previous = System.getProperty("java.runtime.name")
+        System.setProperty("java.runtime.name", "Android Runtime")
+        return try {
+            requireNotNull(DebugConfig.fromFile(file).mergeIntoPrefs(emptyMap()))
+        } finally {
+            if (previous == null) System.clearProperty("java.runtime.name")
+            else System.setProperty("java.runtime.name", previous)
+        }
+    }
+}
+
+internal class BeforeUnloadCheck : Runnable {
+    override fun run() {
         Looper.beginMainLooperTest()
         try {
             val surface = DashboardRendererRig.allocate(GeckoDashboardSurface::class.java)
@@ -213,20 +241,6 @@ class GeckoKioskPrefsTest {
             assertEquals("must not trigger alert/confirm UI dialog", 0, dialogCalls)
         } finally {
             Looper.endMainLooperTest()
-        }
-    }
-
-    /** Parse [file] through GeckoView's own [DebugConfig.fromFile] in Android field-access mode. */
-    private fun parseConfig(file: File): Map<String, Any?> {
-        // SnakeYAML disables java.beans introspection when java.runtime.name starts with "Android Runtime"
-        // so DebugConfig's protected `prefs` field binds exactly as it does on an Android panel.
-        val previous = System.getProperty("java.runtime.name")
-        System.setProperty("java.runtime.name", "Android Runtime")
-        return try {
-            requireNotNull(DebugConfig.fromFile(file).mergeIntoPrefs(emptyMap()))
-        } finally {
-            if (previous == null) System.clearProperty("java.runtime.name")
-            else System.setProperty("java.runtime.name", previous)
         }
     }
 }
