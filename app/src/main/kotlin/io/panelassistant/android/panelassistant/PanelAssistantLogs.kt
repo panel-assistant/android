@@ -42,7 +42,8 @@ internal class PanelAssistantLogs(
 ) {
     constructor(config: Config, app: LogCapture, system: LogCapture, spoolDirectory: File? = null) :
         this(mapOf("app" to app, "system" to system), config::legacyLogSink, spoolDirectory = spoolDirectory) {
-        authority(config.haAuthSnapshot().stableOwner())
+        // Loading a full spool takes seconds on a slow panel, so the service's start does not wait for it.
+        writer.execute { spoolLock.withLock { if (!owned) authority(config.haAuthSnapshot().stableOwner()) } }
     }
 
     private data class Entry(val source: String, val priority: Int, val json: JSONObject, val bytes: Int)
@@ -52,11 +53,14 @@ internal class PanelAssistantLogs(
     private class Acknowledgement(val stream: Any?, val sequence: Any?)
     /** Fair, so a control call waiting on it gets it after the writer's current group. */
     private val spoolLock = ReentrantLock(true)
-    private val spool = PanelLogSpool(spoolDirectory, spoolSync)
+    /** Read from disk at its first use; use it only under [spoolLock]. */
+    private val spool by lazy(LazyThreadSafetyMode.NONE) { PanelLogSpool(spoolDirectory, spoolSync) }
+    /** Whether [authority] has named the owner; the start-up default must not undo a later one. */
+    private var owned = false
     @Volatile private var reliable = false
     @Volatile private var connected = false
     /** Whether captures write to the spool; recomputed under [spoolLock] whenever the spool or [reliable] changes. */
-    @Volatile private var durableCapture = spool.healthy && spool.grant.isNotEmpty()
+    @Volatile private var durableCapture = false
     private val staged = ArrayDeque<Staged>()
     private val writing = AtomicBoolean(false)
     private var stagedBytes = 0
@@ -96,6 +100,7 @@ internal class PanelAssistantLogs(
                 .joinToString("") { byte -> "%02x".format(byte) }
         }.orEmpty()
         spoolLock.withLock {
+            owned = true
             flushStaged()
             stopCaptures()
             synchronized(this) {

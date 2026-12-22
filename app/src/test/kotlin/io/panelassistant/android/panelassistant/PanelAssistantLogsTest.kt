@@ -856,6 +856,22 @@ class PanelAssistantLogsTest {
         } finally { rig.close() }
     }
 
+    @Test(timeout = 20_000) fun theServiceStartNeverWaitsForTheSpoolToLoad() {
+        val directory = java.nio.file.Files.createTempDirectory("panel-logs-slow").toFile()
+        val disk = CountDownLatch(1)
+        val slow = object : java.io.File(directory.path) {
+            override fun isDirectory(): Boolean { disk.await(); return super.isDirectory() }
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val capture = LogCapture(scope, emptyList(), { emptyList() }, lineStream = {})
+        val config = io.panelassistant.android.Config(io.panelassistant.android.fakePreferences().instance)
+        val logs = PanelAssistantLogs(config, capture, capture, slow) // returns with the disk still busy
+        disk.countDown()
+        try {
+            assertEquals("loaded at first use", 1, logs.hello().getInt("reliable"))
+        } finally { logs.close(); capture.close(); scope.cancel(); directory.deleteRecursively() }
+    }
+
     @Test fun boundedSpoolPreservesPendingAndPersistsOverflowThroughCompactionAndTornTail() = runTest {
         val directory = java.nio.file.Files.createTempDirectory("panel-logs-overflow").toFile()
         val first = Connection(JSONObject().put("app", 5), reliable = true)

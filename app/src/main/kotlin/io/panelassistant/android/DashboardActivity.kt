@@ -400,7 +400,8 @@ class DashboardActivity private constructor(
     private fun holdDashboardFrame() {
         if (holdingFrame) return
         holdingFrame = true
-        copyFrame(this, swipe) { frame ->
+        // The bundled engine draws on its own surface, which a copy of this window would show as a hole.
+        copyFrame(this, swipe.takeIf { web is WebView }) { frame ->
             holdingFrame = false
             if (!destroyed && phase == RendererPhase.LOADING && loadingScreen == null) {
                 addCover(frame?.let { DashboardHeldFrame(this, it) } ?: newLoadingScreen(this, activityConfig))
@@ -644,7 +645,9 @@ class DashboardActivity private constructor(
         // Whether the panel can take the Assist button is decided by the voice service; a page built on the
         // old answer is rebuilt, since the frontend asks only when it loads.
         watchProfileZoom()
+        rememberAssistAnswer()
         dashboardAssistChanges = io.panelassistant.android.assist.DashboardAssist.onChange {
+            rememberAssistAnswer()
             runOnUiThread { if (!destroyed) reconcileConfiguration() }
         }
         publishPendingSettings()
@@ -941,7 +944,7 @@ class DashboardActivity private constructor(
                 filter = prepared.signature,
                 theme = config.dashboardThemeEffective,
                 themePolicy = config.dashboardTheme,
-                nativeAssist = io.panelassistant.android.assist.DashboardAssist.offered(),
+                nativeAssist = io.panelassistant.android.assist.DashboardAssist.offered(config::dashboardAssistRemembered),
             ),
         )
         routeChangePending = false
@@ -1079,6 +1082,10 @@ class DashboardActivity private constructor(
         )
         provisionalHomeDashboardEpoch = dashboardNavigationEpoch
         resolveHomeDashboardAndLoad(config)
+    }
+
+    private fun rememberAssistAnswer() {
+        io.panelassistant.android.assist.DashboardAssist.answered()?.let { activityConfig.dashboardAssistRemembered = it }
     }
 
     /**
@@ -2600,7 +2607,7 @@ class DashboardActivity private constructor(
         val onThemeSignature: (String) -> Unit = {
             dashboardThemeSignature = it
             dashboardThemePolicy = config.dashboardTheme
-            dashboardNativeAssist = io.panelassistant.android.assist.DashboardAssist.offered()
+            dashboardNativeAssist = io.panelassistant.android.assist.DashboardAssist.offered(config::dashboardAssistRemembered)
         }
         DashboardEngine.bundled?.let { return createBundledSurface(it, config, generation, onThemeSignature) }
         return createDashboardWebView(this, config, activityOwner, onThemeSignature, entityGate, bridge, onPageMedia = {
