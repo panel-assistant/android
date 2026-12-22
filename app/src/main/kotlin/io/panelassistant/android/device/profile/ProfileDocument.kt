@@ -291,7 +291,34 @@ data class ProfileSensors(
     /** Board may expose `/sys/ex_ctl/human` active-low digital presence input; probed dynamically at runtime. */
     val exCtlHuman: Boolean = false,
     val roomTempOffsetC: Float = 0f,
-)
+) {
+    internal companion object : ProfileObject<ProfileSensors>(ProfileSensors()) {
+        init {
+            value("proximity", BOOLEAN, ProfileSensors::proximityDeclared, { copy(proximityDeclared = it) },
+                "Board carries a proximity sensor; false suppresses proximity even when Android enumerates a stub HAL sensor.")
+            value("proximity_technology", TEXT, ProfileSensors::proximityTechnology, { copy(proximityTechnology = it) },
+                "Author-declared proximity technology.", rule = text())
+            value("proximity_gpio", INTEGER, ProfileSensors::proximityGpio, { copy(proximityGpio = it) },
+                "Supported raw binary proximity GPIO.",
+                rule = within(0..4095, "GPIO must be between 0 and 4095.", "gpio-range"))
+            optional("proximity_calibration", ProfileProximityCalibration, ProfileSensors::proximityCalibration, { copy(proximityCalibration = it) })
+            value("light_technology", TEXT, ProfileSensors::lightTechnology, { copy(lightTechnology = it) },
+                "Author-declared ambient light technology.", rule = text())
+            value("cht8305", BOOLEAN, ProfileSensors::cht8305, { copy(cht8305 = it) },
+                "Expose a supported authenticated room-climate input layout.")
+            value("cht8305_android_fallback", BOOLEAN, ProfileSensors::cht8305AndroidFallback, { copy(cht8305AndroidFallback = it) },
+                "Fall back to Android SensorManager ambient temperature/humidity for room climate when the helper is absent.", omitDefault = true)
+            value("vi530x", BOOLEAN, ProfileSensors::vi530x, { copy(vi530x = it) },
+                "Expose a helper-started VI530x time-of-flight range source.")
+            value("ex_ctl_human", BOOLEAN, ProfileSensors::exCtlHuman, { copy(exCtlHuman = it) },
+                "Probe /sys/ex_ctl/human active-low digital presence input when present.", omitDefault = true)
+            value("room_temp_offset_c", NUMBER, ProfileSensors::roomTempOffsetC, { copy(roomTempOffsetC = it) },
+                "Profile baseline temperature correction.",
+                rule = within(-30f..30f, "Offset must be between -30 and 30 °C.", "room-temperature-offset-range"))
+            retired("proximity_near_below", "proximity_near_raw", "proximity_far_raw", "proximity_graded_strategy")
+        }
+    }
+}
 
 /** Explicit, versioned hardware observations; never inferred from advertised sensor range or model.
  * Runtime acquisition must corroborate this baseline before it may actuate a wake. */
@@ -314,7 +341,46 @@ data class ProfileProximityCalibration(
     val wave: ProfileWaveCalibration? = null,
     /** False only for a verified wave-only source; no ordinary-presence publication. */
     val presenceSupported: Boolean = true,
-)
+) {
+    // The block is optional, so the schema documents its keys as optional; once present, five are required.
+    internal companion object : ProfileObject<ProfileProximityCalibration>(ProfileProximityCalibration(0, "", 0f, 0f, "")) {
+        init {
+            value("format_version", INTEGER, ProfileProximityCalibration::formatVersion, { copy(formatVersion = it) },
+                "Calibration format: 1 retains legacy wave behavior; 2 separates presence and optional wave.", omitDefault = true,
+                rule = within(1..2, "Expected calibration format 1 or 2."))
+            value("presence_supported", BOOLEAN, ProfileProximityCalibration::presenceSupported, { copy(presenceSupported = it) },
+                "Defaults true. False requires format 2 with verified wave capability and suppresses ordinary presence.", omitDefault = true)
+            optional("wave", ProfileWaveCalibration, ProfileProximityCalibration::wave, { copy(wave = it) },
+                "Optional independently validated wave capability, format 2 only.")
+            value("revision", INTEGER, ProfileProximityCalibration::revision, { copy(revision = it) },
+                "Positive revision of measured defaults.", required = true, documentedRequired = false,
+                rule = within(1..Int.MAX_VALUE, "Calibration revision must be positive."))
+            value("mode", TEXT, ProfileProximityCalibration::mode, { copy(mode = it) },
+                "Observed representation; runtime samples must corroborate it.", required = true, documentedRequired = false,
+                rule = oneOf(listOf("binary", "ranged")) { "Expected binary or ranged." })
+            value("clear_raw", NUMBER, ProfileProximityCalibration::clearRaw, { copy(clearRaw = it) },
+                "Finite clear observation.", required = true, documentedRequired = false, rule = finite("Clear observation must be finite."))
+            value("near_raw", NUMBER, ProfileProximityCalibration::nearRaw, { copy(nearRaw = it) },
+                "Distinct finite near observation.", required = true, documentedRequired = false, rule = finite("Near observation must be finite."))
+            value("verification", TEXT, ProfileProximityCalibration::verification, { copy(verification = it) },
+                "Required public evidence description or reference; never fetched.", required = true, documentedRequired = false, rule = text(500))
+            value("near_enter", NUMBER, ProfileProximityCalibration::nearEnter, { copy(nearEnter = it) },
+                "Normalized near threshold; default 0.65.")
+            value("clear_exit", NUMBER, ProfileProximityCalibration::clearExit, { copy(clearExit = it) },
+                "Normalized clear threshold below near_enter; default 0.30.")
+            value("debounce_ms", INTEGER, ProfileProximityCalibration::debounceMs, { copy(debounceMs = it) },
+                "Stable transition interval, 50-1000 ms; default 150.", rule = DEBOUNCE)
+            value("clear_arm_ms", INTEGER, ProfileProximityCalibration::clearArmMs, { copy(clearArmMs = it) },
+                "Clear arming interval, 200-10000 ms; default 700.")
+            value("minimum_near_ms", INTEGER, ProfileProximityCalibration::minimumNearMs, { copy(minimumNearMs = it) },
+                "Minimum gesture interval, 50-2000 ms; default 200.")
+            value("maximum_near_ms", INTEGER, ProfileProximityCalibration::maximumNearMs, { copy(maximumNearMs = it) },
+                "Maximum gesture interval, 200-10000 ms; default 4000.")
+            value("cooldown_ms", INTEGER, ProfileProximityCalibration::cooldownMs, { copy(cooldownMs = it) },
+                "Completed gesture cooldown, 200-10000 ms; default 1000.", rule = COOLDOWN)
+        }
+    }
+}
 
 /** Optional independently measured and validated wave capability; absence in format 2 means presence only. */
 data class ProfileWaveCalibration(
@@ -329,7 +395,39 @@ data class ProfileWaveCalibration(
     val maximumNearMs: Int = 4000,
     val cooldownMs: Int = 1000,
     val maxInterWaveGapMs: Int = 1800,
-)
+) {
+    internal companion object : ProfileObject<ProfileWaveCalibration>(ProfileWaveCalibration("", 0f, 0f)) {
+        init {
+            value("pattern", TEXT, ProfileWaveCalibration::pattern, { copy(pattern = it) },
+                "Single or double wave sequence.", required = true, documentedRequired = false,
+                rule = oneOf(listOf("single", "double")) { "Expected single or double." })
+            value("clear_raw", NUMBER, ProfileWaveCalibration::clearRaw, { copy(clearRaw = it) },
+                "Finite independently measured wave clear observation.", required = true, documentedRequired = false, rule = finite("Clear observation must be finite."))
+            value("near_raw", NUMBER, ProfileWaveCalibration::nearRaw, { copy(nearRaw = it) },
+                "Finite distinct wave near observation.", required = true, documentedRequired = false, rule = finite("Near observation must be finite."))
+            value("near_enter", NUMBER, ProfileWaveCalibration::nearEnter, { copy(nearEnter = it) },
+                "Wave near threshold; default 0.65.")
+            value("clear_exit", NUMBER, ProfileWaveCalibration::clearExit, { copy(clearExit = it) },
+                "Wave clear threshold; default 0.30.")
+            value("debounce_ms", INTEGER, ProfileWaveCalibration::debounceMs, { copy(debounceMs = it) },
+                "Wave stable transition interval; default 150 ms.", rule = DEBOUNCE)
+            value("clear_arm_ms", INTEGER, ProfileWaveCalibration::clearArmMs, { copy(clearArmMs = it) },
+                "Wave clear arming interval; default 700 ms.")
+            value("minimum_near_ms", INTEGER, ProfileWaveCalibration::minimumNearMs, { copy(minimumNearMs = it) },
+                "Minimum wave near interval; default 200 ms.")
+            value("maximum_near_ms", INTEGER, ProfileWaveCalibration::maximumNearMs, { copy(maximumNearMs = it) },
+                "Maximum wave near interval; default 4000 ms.")
+            value("cooldown_ms", INTEGER, ProfileWaveCalibration::cooldownMs, { copy(cooldownMs = it) },
+                "Accepted wave cooldown; default 1000 ms.", rule = COOLDOWN)
+            value("max_inter_wave_gap_ms", INTEGER, ProfileWaveCalibration::maxInterWaveGapMs, { copy(maxInterWaveGapMs = it) },
+                "Maximum gap between double waves, 300-10000 ms; default 1800.",
+                rule = within(300..10000, "Inter-wave gap must be 300-10000 ms."))
+        }
+    }
+}
+
+private val DEBOUNCE = within(50..1000, "Debounce must be 50-1000 ms.")
+private val COOLDOWN = within(200..10000, "Cooldown must be 200-10000 ms.")
 
 data class ProfileIdentity(
     val manufacturer: String? = null,
