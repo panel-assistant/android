@@ -176,13 +176,6 @@ internal object ProfileYaml {
 
 private class SchemaReader(private val issues: MutableList<ProfileIssue>) {
     fun document(root: Map<String, Any?>): ProfileDocument {
-        val metadata = map(root["metadata"], "metadata", setOf(
-            "author", "source", "license", "maturity", "tested_firmware", "limitations", "links",
-        ), required = true).orEmpty()
-        val soc = map(root["soc"], "soc", setOf("model", "introduced_year", "cpu_cores"))
-        val logging = map(root["logging"], "logging", setOf("known_noise"), required = root.containsKey("logging"))
-        val requires = map(root["requires"], "requires", setOf("min_core_version", "drivers"), required = true).orEmpty()
-        val match = map(root["match"], "match", setOf("priority", "fallback", "any"), required = true).orEmpty()
         val provisioning = map(
             root["provisioning"],
             "provisioning",
@@ -227,42 +220,15 @@ private class SchemaReader(private val issues: MutableList<ProfileIssue>) {
             version = string(root, "version", "$", required = true).orEmpty(),
             displayName = string(root, "display_name", "$", required = true).orEmpty(),
             socClass = string(root, "soc_class", "$", required = true).orEmpty(),
-            logging = ProfileLogging(
-                knownNoise = stringList(
-                    logging?.get("known_noise"), "logging.known_noise",
-                    required = logging?.containsKey("known_noise") == true,
-                ),
-            ),
+            logging = ProfileLogging.decode(root["logging"], "logging", issues, required = root.containsKey("logging")),
             settingDefaults = map(
                 root["setting_defaults"], "setting_defaults", emptySet(),
                 required = root.containsKey("setting_defaults"), allowAnyKeys = true,
             ).orEmpty(),
-            soc = soc?.let {
-                ProfileSoc(
-                    model = string(it, "model", "soc", required = true).orEmpty(),
-                    introducedYear = integer(it, "introduced_year", "soc"),
-                    cpuCores = cpuCoreClusters(it["cpu_cores"]),
-                )
-            },
-            metadata = ProfileProvenance(
-                author = string(metadata, "author", "metadata", required = true).orEmpty(),
-                source = string(metadata, "source", "metadata"),
-                license = string(metadata, "license", "metadata", required = true).orEmpty(),
-                maturity = enum(metadata, "maturity", "metadata", ProfileMaturity.entries, null) { it.name.lowercase() }
-                    ?: ProfileMaturity.DRAFT,
-                testedFirmware = stringList(metadata["tested_firmware"], "metadata.tested_firmware"),
-                limitations = stringList(metadata["limitations"], "metadata.limitations"),
-                links = profileLinks(metadata["links"]),
-            ),
-            requires = ProfileRequirements(
-                minCoreVersion = string(requires, "min_core_version", "requires"),
-                drivers = stringList(requires["drivers"], "requires.drivers", required = true).toSet(),
-            ),
-            match = ProfileMatch(
-                priority = integer(match, "priority", "match", required = true) ?: 0,
-                fallback = boolean(match, "fallback", "match", required = true) ?: false,
-                any = matchGroups(match["any"]),
-            ),
+            soc = ProfileSoc.decodeOrNull(root["soc"], "soc", issues),
+            metadata = ProfileProvenance.decode(root["metadata"], "metadata", issues, required = true),
+            requires = ProfileRequirements.decode(root["requires"], "requires", issues, required = true),
+            match = ProfileMatch.decode(root["match"], "match", issues, required = true),
             platform = ProfilePlatform.decode(root["platform"], "platform", issues, required = true),
             hardware = ProfileHardware.decode(root["hardware"], "hardware", issues, required = true),
             sensors = ProfileSensors.decode(root["sensors"], "sensors", issues),
@@ -318,44 +284,6 @@ private class SchemaReader(private val issues: MutableList<ProfileIssue>) {
             ),
         )
     }
-
-    private fun matchGroups(value: Any?): List<ProfileMatchGroup> = list(value, "match.any", required = true).mapIndexed { groupIndex, item ->
-        val path = "match.any[$groupIndex]"
-        val group = map(item, path, setOf("priority", "all"), required = true).orEmpty()
-        val predicates = list(group["all"], "$path.all", required = true).mapIndexed { predicateIndex, predicateValue ->
-            val predicatePath = "$path.all[$predicateIndex]"
-            val predicate = map(predicateValue, predicatePath, setOf("field", "op", "values"), required = true).orEmpty()
-            ProfilePredicate(
-                field = enum(predicate, "field", predicatePath, ProfileFact.entries, null) { it.yamlName } ?: ProfileFact.MODEL,
-                op = enum(predicate, "op", predicatePath, ProfileMatchOp.entries, null) { it.yamlName } ?: ProfileMatchOp.EQUALS,
-                values = stringList(predicate["values"], "$predicatePath.values", required = true),
-            )
-        }
-        ProfileMatchGroup(
-            priority = integer(group, "priority", path, required = true) ?: 0,
-            all = predicates,
-        )
-    }
-
-    private fun cpuCoreClusters(value: Any?): List<ProfileCpuCoreCluster> =
-        list(value, "soc.cpu_cores").mapIndexed { index, item ->
-            val path = "soc.cpu_cores[$index]"
-            val cluster = map(item, path, setOf("architecture", "count"), required = true).orEmpty()
-            ProfileCpuCoreCluster(
-                architecture = string(cluster, "architecture", path, required = true).orEmpty(),
-                count = integer(cluster, "count", path, required = true) ?: 0,
-            )
-        }
-
-    private fun profileLinks(value: Any?): List<ProfileLink> =
-        list(value, "metadata.links").mapIndexed { index, item ->
-            val path = "metadata.links[$index]"
-            val link = map(item, path, setOf("label", "url"), required = true).orEmpty()
-            ProfileLink(
-                label = string(link, "label", path, required = true).orEmpty(),
-                url = string(link, "url", path, required = true).orEmpty(),
-            )
-        }
 
     private fun packageIntents(value: Any?): List<ProfilePackageIntent> =
         list(value, "provisioning.packages").mapIndexed { index, item ->
@@ -531,43 +459,11 @@ internal fun ProfileDocument.toYamlMap(): Map<String, Any?> = linkedMapOf(
     "display_name" to displayName,
     "soc_class" to socClass,
     "setting_defaults" to settingDefaults.takeIf { it.isNotEmpty() },
-    "logging" to logging.knownNoise.takeIf { it.isNotEmpty() }?.let { linkedMapOf("known_noise" to it) },
-    "soc" to soc?.let {
-        linkedMapOf(
-            "model" to it.model,
-            "introduced_year" to it.introducedYear,
-            "cpu_cores" to it.cpuCores.map { cluster ->
-                linkedMapOf("architecture" to cluster.architecture, "count" to cluster.count)
-            }.takeIf { clusters -> clusters.isNotEmpty() },
-        ).withoutNullValues()
-    },
-    "metadata" to linkedMapOf(
-        "author" to metadata.author,
-        "source" to metadata.source,
-        "license" to metadata.license,
-        "maturity" to metadata.maturity.name.lowercase(),
-        "tested_firmware" to metadata.testedFirmware,
-        "limitations" to metadata.limitations,
-        "links" to metadata.links.map { linkedMapOf("label" to it.label, "url" to it.url) }
-            .takeIf { it.isNotEmpty() },
-    ).withoutNullValues(),
-    "requires" to linkedMapOf(
-        "min_core_version" to requires.minCoreVersion,
-        "drivers" to requires.drivers.toList().sorted(),
-    ).withoutNullValues(),
-    "match" to linkedMapOf(
-        "priority" to match.priority,
-        "fallback" to match.fallback,
-        "any" to match.any.map { group ->
-            linkedMapOf("priority" to group.priority, "all" to group.all.map { predicate ->
-                linkedMapOf(
-                    "field" to predicate.field.yamlName,
-                    "op" to predicate.op.yamlName,
-                    "values" to predicate.values,
-                )
-            })
-        },
-    ),
+    "logging" to ProfileLogging.encode(logging).takeIf { it.isNotEmpty() },
+    "soc" to soc?.let(ProfileSoc::encode),
+    "metadata" to ProfileProvenance.encode(metadata),
+    "requires" to ProfileRequirements.encode(requires),
+    "match" to ProfileMatch.encode(match),
     "platform" to ProfilePlatform.encode(platform),
     "hardware" to ProfileHardware.encode(hardware),
     "sensors" to ProfileSensors.encode(sensors),

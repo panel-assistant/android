@@ -44,8 +44,16 @@ data class ProfileDocument(
 
 /** Profiles select bounded core-owned rules, never arbitrary patterns or executable filters. */
 data class ProfileLogging(val knownNoise: List<String> = emptyList()) {
-    companion object {
+    internal companion object : ProfileObject<ProfileLogging>(ProfileLogging()) {
         val KNOWN_RULES: Set<String> = setOf("selinux-permissive")
+
+        init {
+            value("known_noise", TEXTS, ProfileLogging::knownNoise, { copy(knownNoise = it) },
+                "Core-owned vendor log-noise rule IDs. Rules must be unique; profiles cannot supply patterns. Empty or absent applies no rules.",
+                omitDefault = true, refuseNull = true,
+                rule = atMost<String>(KNOWN_RULES.size, "At most ${KNOWN_RULES.size} known noise rules are allowed.") +
+                    eachOnce(oneOf(KNOWN_RULES.sorted()) { "Unknown log noise rule '$it'." }, reportBoth = true) { "Log noise rules must be unique." })
+        }
     }
 }
 
@@ -57,7 +65,30 @@ data class ProfileProvenance(
     val testedFirmware: List<String> = emptyList(),
     val limitations: List<String> = emptyList(),
     val links: List<ProfileLink> = emptyList(),
-)
+) {
+    internal companion object : ProfileObject<ProfileProvenance>(ProfileProvenance(author = "", license = "", maturity = ProfileMaturity.DRAFT)) {
+        private val LICENSE = Regex("^[A-Za-z0-9][A-Za-z0-9.+-]{0,63}(?: (?:AND|OR) [A-Za-z0-9][A-Za-z0-9.+-]{0,63})*$")
+
+        private fun entries(length: Int, code: String) = FieldRule<List<String>>(maximumItems = 32) { list ->
+            if (list.size > 32 || list.any { it.isBlank() || it.length > length }) reject("Use at most 32 non-empty entries of at most $length characters.", code)
+        }
+
+        init {
+            value("author", TEXT, ProfileProvenance::author, { copy(author = it) }, "Profile author or organization.", required = true, rule = requiredText())
+            value("source", TEXT, ProfileProvenance::source, { copy(source = it) }, "Canonical source page for this profile.", type = "https-url", rule = HTTPS_URL)
+            value("license", TEXT, ProfileProvenance::license, { copy(license = it) }, "SPDX-style license expression.", required = true, type = "spdx-expression",
+                rule = matching(LICENSE, "Expected a bounded SPDX-style license expression.", "license-expression-invalid"))
+            value("maturity", oneOfEntries(ProfileMaturity.entries) { it.name.lowercase() }, ProfileProvenance::maturity, { copy(maturity = it) },
+                "Author-declared evidence maturity; not a provenance or trust signal.", documentedRequired = true, refuseNull = true)
+            value("tested_firmware", TEXTS, ProfileProvenance::testedFirmware, { copy(testedFirmware = it) },
+                "Firmware builds against which this revision was tested.", rule = entries(120, "tested-firmware-bounds"))
+            value("limitations", TEXTS, ProfileProvenance::limitations, { copy(limitations = it) },
+                "Known profile limitations shown during review.", rule = entries(500, "limitations-bounds"))
+            objects("links", ProfileLink, ProfileProvenance::links, { copy(links = it) }, omitDefault = true,
+                rule = atMost(8, "At most 8 display links are allowed.", "profile-link-count-limit"))
+        }
+    }
+}
 
 /** Offline, author-evidenced SoC facts. These values are descriptive and never runtime-probed. */
 data class ProfileSoc(
@@ -72,36 +103,102 @@ data class ProfileSoc(
         }
         introducedYear?.let { add("introduced $it") }
     }.joinToString(" · ")
+
+    internal companion object : ProfileObject<ProfileSoc>(ProfileSoc("")) {
+        init {
+            value("model", TEXT, ProfileSoc::model, { copy(model = it) }, "Profile-evidenced SoC model; never runtime-fetched.",
+                required = true, documentedRequired = false, rule = text())
+            value("introduced_year", INTEGER, ProfileSoc::introducedYear, { copy(introducedYear = it) }, "Public introduction year when evidenced.",
+                rule = within(1970..2100, "Must be between 1970 and 2100.", "introduced-year-range"))
+            objects("cpu_cores", ProfileCpuCoreCluster, ProfileSoc::cpuCores, { copy(cpuCores = it) }, omitDefault = true,
+                rule = atMost(8, "At most 8 CPU core clusters are allowed.", "cpu-cluster-count-limit"))
+        }
+    }
 }
 
 data class ProfileCpuCoreCluster(
     val architecture: String,
     val count: Int,
-)
+) {
+    internal companion object : ProfileObject<ProfileCpuCoreCluster>(ProfileCpuCoreCluster("", 0)) {
+        init {
+            value("architecture", TEXT, ProfileCpuCoreCluster::architecture, { copy(architecture = it) },
+                "CPU core architecture, for example Arm Cortex-A55.", required = true, rule = text(64))
+            value("count", INTEGER, ProfileCpuCoreCluster::count, { copy(count = it) }, "Number of cores using this architecture.", required = true,
+                rule = within(1..128, "Must be between 1 and 128 cores.", "cpu-core-count-range"))
+        }
+    }
+}
 
 /** Display-only reference. Profile links are never fetched by the service or used for provisioning. */
 data class ProfileLink(
     val label: String,
     val url: String,
-)
+) {
+    internal companion object : ProfileObject<ProfileLink>(ProfileLink("", "")) {
+        private val NO_FORMAT_CONTROLS = FieldRule<String> { label ->
+            if (label.codePoints().anyMatch { Character.getType(it) == Character.FORMAT.toInt() }) {
+                reject("Must not contain Unicode format controls.", "unicode-format-controls-forbidden")
+            }
+        }
+
+        init {
+            value("label", TEXT, ProfileLink::label, { copy(label = it) }, "Short display label for a product or reference page.", required = true,
+                rule = text(48) + NO_FORMAT_CONTROLS)
+            value("url", TEXT, ProfileLink::url, { copy(url = it) }, "Display-only external HTTPS link; never fetched by ha-paneld.", required = true,
+                type = "https-url", rule = HTTPS_URL)
+        }
+    }
+}
 
 data class ProfileRequirements(
     val minCoreVersion: String? = null,
     val drivers: Set<String> = emptySet(),
-)
+) {
+    internal companion object : ProfileObject<ProfileRequirements>(ProfileRequirements()) {
+        init {
+            value("min_core_version", TEXT, ProfileRequirements::minCoreVersion, { copy(minCoreVersion = it) }, "Oldest compatible ha-paneld core.",
+                type = "version", rule = RELEASE_VERSION)
+            value("drivers", TEXTS, { it.drivers.sorted() }, { copy(drivers = it.toSet()) }, "Core-owned driver ids used by the profile.", required = true)
+        }
+    }
+}
 
 data class ProfileMatch(
     val priority: Int = 0,
     val fallback: Boolean = false,
     /** OR across groups, AND across predicates within one group. */
     val any: List<ProfileMatchGroup> = emptyList(),
-)
+) {
+    internal companion object : ProfileObject<ProfileMatch>(ProfileMatch()) {
+        init {
+            value("priority", INTEGER, ProfileMatch::priority, { copy(priority = it) }, "Automatic-match priority from 0 to 1000.", required = true, rule = MATCH_PRIORITY)
+            value("fallback", BOOLEAN, ProfileMatch::fallback, { copy(fallback = it) }, "True only for the bundled generic fallback.", required = true)
+            objects("any", ProfileMatchGroup, ProfileMatch::any, { copy(any = it) }, required = true,
+                rule = atMost(64, "At most 64 match groups are allowed.", "match-group-count-limit"))
+        }
+    }
+}
 
 data class ProfileMatchGroup(
     /** Specificity of this OR branch; exact product identities must outrank broad SoC fallbacks. */
     val priority: Int,
     val all: List<ProfilePredicate>,
-)
+) {
+    internal companion object : ProfileObject<ProfileMatchGroup>(ProfileMatchGroup(0, emptyList())) {
+        init {
+            value("priority", INTEGER, ProfileMatchGroup::priority, { copy(priority = it) },
+                "Branch specificity from 0 to 1000; exact identities outrank broad SoC matches.", required = true, rule = MATCH_PRIORITY)
+            objects("all", ProfilePredicate, ProfileMatchGroup::all, { copy(all = it) }, required = true,
+                rule = atMost<ProfilePredicate>(8, "At most 8 predicates are allowed per group.", "match-predicate-count-limit") + FieldRule {
+                    if (it.isEmpty()) reject("A group must contain at least one predicate.", "match-predicate-required")
+                    else if (it.all { predicate -> predicate.op == ProfileMatchOp.NOT_EQUALS }) {
+                        reject("A group must contain at least one positive match predicate.", "match-positive-predicate-required")
+                    }
+                })
+        }
+    }
+}
 
 enum class ProfileFact(val yamlName: String) {
     MODEL("model"),
@@ -131,7 +228,25 @@ data class ProfilePredicate(
     val field: ProfileFact,
     val op: ProfileMatchOp,
     val values: List<String>,
-)
+) {
+    internal companion object : ProfileObject<ProfilePredicate>(ProfilePredicate(ProfileFact.MODEL, ProfileMatchOp.EQUALS, emptyList())) {
+        init {
+            value("field", oneOfEntries(ProfileFact.entries, ProfileFact::yamlName), ProfilePredicate::field, { copy(field = it) },
+                "Immutable build fact.", documentedRequired = true, refuseNull = true)
+            value("op", oneOfEntries(ProfileMatchOp.entries, ProfileMatchOp::yamlName), ProfilePredicate::op, { copy(op = it) },
+                "Bounded string comparison.", documentedRequired = true, refuseNull = true)
+            value("values", TEXTS, ProfilePredicate::values, { copy(values = it) }, "Lowercase comparison values.", required = true,
+                rule = FieldRule(maximumItems = 32) { list ->
+                    if (list.size !in 1..32) reject("Provide 1-32 values.", "match-values-count-range")
+                    list.forEach {
+                        if (it.isBlank() || it.length > 100 || it != it.lowercase() || it.any { char -> char.code < 0x20 || char.code == 0x7f }) {
+                            reject("Values must be non-empty lowercase strings without controls, at most 100 characters.", "match-value-invalid")
+                        }
+                    }
+                })
+        }
+    }
+}
 
 data class ProfilePlatform(
     val suForm: String,
@@ -890,6 +1005,14 @@ enum class ProfileProvisioningImportance(val yamlName: String) {
 }
 
 data class ProfileRecipeSelection(val id: String)
+
+private val MATCH_PRIORITY = within(0..1000, "Must be between 0 and 1000.", "match-priority-range")
+private val RELEASE_VERSION = FieldRule<String> {
+    if (!isReleaseVersion(it)) reject("Expected a bounded dotted release version.", "dotted-release-version-required")
+}
+
+internal fun isReleaseVersion(value: String) = value.length <= 64 && RELEASE_VERSION_PATTERN.matches(value)
+private val RELEASE_VERSION_PATTERN = Regex("^[0-9]{1,6}(?:\\.[0-9]{1,6}){0,3}(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$")
 
 private const val PACKAGE_PATTERN = "[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z0-9_]+)+"
 private val PACKAGE_NAME = matching(Regex("^$PACKAGE_PATTERN$"), "Invalid Android package name.", "android-package-name-invalid")

@@ -38,9 +38,7 @@ internal object ProfileValidator {
     }
 
     private val packagePattern = Regex("^[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z0-9_]+)+$")
-    private val versionPattern = Regex("^[0-9]{1,6}(?:\\.[0-9]{1,6}){0,3}(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$")
     private val contentVersionPattern = Regex("^(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$")
-    private val licensePattern = Regex("^[A-Za-z0-9][A-Za-z0-9.+-]{0,63}(?: (?:AND|OR) [A-Za-z0-9][A-Za-z0-9.+-]{0,63})*$")
 
     fun validate(document: ProfileDocument, coreVersion: String, bundled: Boolean): List<ProfileIssue> {
         val issues = mutableListOf<ProfileIssue>()
@@ -66,24 +64,6 @@ internal object ProfileValidator {
                 )
             }
         }
-        fun containsFormatControl(value: String): Boolean {
-            var index = 0
-            while (index < value.length) {
-                val codePoint = Character.codePointAt(value, index)
-                if (Character.getType(codePoint) == Character.FORMAT.toInt()) return true
-                index += Character.charCount(codePoint)
-            }
-            return false
-        }
-        fun validHttpsUrl(value: String, path: String) {
-            val uri = runCatching { URI(value) }.getOrNull()
-            if (
-                value.length > 500 || uri?.scheme != "https" || uri.host.isNullOrBlank() ||
-                uri.userInfo != null
-            ) {
-                reject(path, "Must be an absolute HTTPS URL without user information, at most 500 characters.", "invalid-https-url")
-            }
-        }
         if (document.schema != ProfileMetadata.SCHEMA) reject(
             "schema",
             "Unsupported schema ${document.schema}; expected ${ProfileMetadata.SCHEMA}.",
@@ -104,15 +84,7 @@ internal object ProfileValidator {
         }
         boundedRequiredText(document.displayName, "display_name")
         boundedRequiredText(document.socClass, "soc_class")
-        if (document.logging.knownNoise.size > ProfileLogging.KNOWN_RULES.size) {
-            reject("logging.known_noise", "At most ${ProfileLogging.KNOWN_RULES.size} known noise rules are allowed.")
-        }
-        val seenNoiseRules = mutableSetOf<String>()
-        document.logging.knownNoise.forEachIndexed { index, rule ->
-            val path = "logging.known_noise[$index]"
-            if (rule !in ProfileLogging.KNOWN_RULES) reject(path, "Unknown log noise rule '$rule'.")
-            if (!seenNoiseRules.add(rule)) reject(path, "Log noise rules must be unique.")
-        }
+        ProfileLogging.validate(document.logging, "logging", issues)
         val settingDefaults = mutableMapOf<String, String>()
         document.settingDefaults.forEach { (key, value) ->
             val admitted = settingDefault(key, value)
@@ -124,9 +96,7 @@ internal object ProfileValidator {
             requireNotNull(SettingsRegistry.spec("auto_brightness_minimum_percent")).default.toInt(),
             requireNotNull(SettingsRegistry.spec("auto_brightness_maximum_percent")).default.toInt(),
         )?.let { reject("setting_defaults.auto_brightness_maximum_percent", it) }
-        boundedRequiredText(document.metadata.author, "metadata.author")
-        document.metadata.source?.let { validHttpsUrl(it, "metadata.source") }
-        if (document.metadata.links.size > 8) reject("metadata.links", "At most 8 display links are allowed.", "profile-link-count-limit")
+        ProfileProvenance.validate(document.metadata, "metadata", issues)
         val seenLinkUrls = mutableSetOf<String>()
         val seenLinkLabels = mutableSetOf<String>()
         document.metadata.source?.let {
@@ -135,26 +105,15 @@ internal object ProfileValidator {
         }
         document.metadata.links.forEachIndexed { index, link ->
             val path = "metadata.links[$index]"
-            boundedText(link.label, "$path.label", 48)
-            if (containsFormatControl(link.label)) {
-                reject("$path.label", "Must not contain Unicode format controls.", "unicode-format-controls-forbidden")
-            }
-            validHttpsUrl(link.url, "$path.url")
             if (!seenLinkUrls.add(link.url)) reject("$path.url", "Duplicate profile link URL.", "duplicate-profile-link-url")
             if (!seenLinkLabels.add(link.label.lowercase())) reject("$path.label", "Profile link labels must be unique.", "duplicate-profile-link-label")
         }
         document.soc?.let { soc ->
-            boundedText(soc.model, "soc.model", 100)
-            soc.introducedYear?.let { year ->
-                if (year !in 1970..2100) reject("soc.introduced_year", "Must be between 1970 and 2100.", "introduced-year-range")
-            }
-            if (soc.cpuCores.size > 8) reject("soc.cpu_cores", "At most 8 CPU core clusters are allowed.", "cpu-cluster-count-limit")
+            ProfileSoc.validate(soc, "soc", issues)
             val architectures = mutableSetOf<String>()
             var totalCores = 0
             soc.cpuCores.forEachIndexed { index, cluster ->
                 val path = "soc.cpu_cores[$index]"
-                boundedText(cluster.architecture, "$path.architecture", 64)
-                if (cluster.count !in 1..128) reject("$path.count", "Must be between 1 and 128 cores.", "cpu-core-count-range")
                 totalCores += cluster.count.coerceAtLeast(0)
                 if (!architectures.add(cluster.architecture.lowercase())) {
                     reject("$path.architecture", "CPU core architectures must be unique within the SoC description.", "duplicate-cpu-architecture")
@@ -162,31 +121,12 @@ internal object ProfileValidator {
             }
             if (totalCores > 256) reject("soc.cpu_cores", "At most 256 total CPU cores are allowed.", "cpu-total-count-limit")
         }
-        if (!licensePattern.matches(document.metadata.license)) reject("metadata.license", "Expected a bounded SPDX-style license expression.", "license-expression-invalid")
-        if (document.metadata.testedFirmware.size > 32 || document.metadata.testedFirmware.any { it.isBlank() || it.length > 120 }) reject("metadata.tested_firmware", "Use at most 32 non-empty entries of at most 120 characters.", "tested-firmware-bounds")
-        if (document.metadata.limitations.size > 32 || document.metadata.limitations.any { it.isBlank() || it.length > 500 }) reject("metadata.limitations", "Use at most 32 non-empty entries of at most 500 characters.", "limitations-bounds")
-        if (document.match.priority !in 0..1000) reject("match.priority", "Must be between 0 and 1000.", "match-priority-range")
         if (document.match.fallback && (!bundled || document.id != "generic")) reject("match.fallback", "Only the bundled generic profile may be a fallback.", "generic-fallback-only")
         if (!document.match.fallback && document.match.any.isEmpty()) reject("match.any", "At least one match group is required.", "match-group-required")
-        if (document.match.any.size > 64) reject("match.any", "At most 64 match groups are allowed.", "match-group-count-limit")
-        document.match.any.forEachIndexed { groupIndex, group ->
-            if (group.priority !in 0..1000) reject("match.any[$groupIndex].priority", "Must be between 0 and 1000.", "match-priority-range")
-            if (group.all.isEmpty()) reject("match.any[$groupIndex].all", "A group must contain at least one predicate.", "match-predicate-required")
-            if (group.all.isNotEmpty() && group.all.none { it.op != ProfileMatchOp.NOT_EQUALS }) {
-                reject("match.any[$groupIndex].all", "A group must contain at least one positive match predicate.", "match-positive-predicate-required")
-            }
-            if (group.all.size > 8) reject("match.any[$groupIndex].all", "At most 8 predicates are allowed per group.", "match-predicate-count-limit")
-            group.all.forEachIndexed { predicateIndex, predicate ->
-                val path = "match.any[$groupIndex].all[$predicateIndex].values"
-                if (predicate.values.isEmpty() || predicate.values.size > 32) reject(path, "Provide 1-32 values.", "match-values-count-range")
-                predicate.values.forEach {
-                    if (it.isBlank() || it.length > 100 || it != it.lowercase() || it.any { char -> char.code < 0x20 || char.code == 0x7f }) reject(path, "Values must be non-empty lowercase strings without controls, at most 100 characters.", "match-value-invalid")
-                }
-            }
-        }
+        ProfileMatch.validate(document.match, "match", issues)
+        ProfileRequirements.validate(document.requires, "requires", issues)
         document.requires.minCoreVersion?.let {
-            if (it.length > 64 || !versionPattern.matches(it)) reject("requires.min_core_version", "Expected a bounded dotted release version.", "dotted-release-version-required")
-            else if ((UpdateChecker.compareVersions(coreVersion, it) ?: -1) < 0) reject(
+            if (isReleaseVersion(it) && (UpdateChecker.compareVersions(coreVersion, it) ?: -1) < 0) reject(
                 "requires.min_core_version",
                 "Requires Panel Assistant $it or newer; this core is $coreVersion.",
                 "core-version-required",
@@ -462,7 +402,7 @@ internal object ProfileValidator {
             }
         }
         document.provisioning.software.companion?.maxVersion?.let { version ->
-            if (version.length > 64 || !versionPattern.matches(version)) {
+            if (!isReleaseVersion(version)) {
                 reject("provisioning.software.companion.max_version", "Expected a bounded dotted release version.", "dotted-release-version-required")
             }
         }
