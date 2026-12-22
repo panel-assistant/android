@@ -1,6 +1,7 @@
 package io.panelassistant.android
 
 import io.panelassistant.android.config.SettingsRegistry
+import io.panelassistant.android.control.BuiltinDashboard
 import android.app.Activity
 import android.content.res.Configuration
 import android.content.res.Resources
@@ -249,6 +250,62 @@ class StatusSurfaceInstrumentedTest {
             }
             assertEquals("the mark moved between phases: $positions", 1, positions.toSet().size)
             assertTrue("the mark must actually be laid out", surface.mark().height > 0)
+        }
+    }
+
+    /** The slow-connection advice and a second load both arrive mid-launch; neither may resize or move the flower. */
+    @Test
+    fun theLaunchFlowerKeepsItsPlaceWhenAdviceAppearsAndThePageLoadsAgain() {
+        BuiltinDashboard.resetRendererPerf()
+        // A panel that once connected in 1 ms, so every load here is slower than usual.
+        BuiltinDashboard.recordLoadStart(1)
+        BuiltinDashboard.recordConnected(2)
+        try {
+            for (fontScale in listOf(1f, 1.3f)) {
+                StatusSurfaceTestHost.fontScaleOverride = fontScale
+                ActivityScenario.launch(StatusSurfaceTestHost::class.java).use { scenario ->
+                    lateinit var screen: DashboardLoadingScreen
+                    lateinit var advice: View
+                    fun flower() = Rect().also { bounds ->
+                        scenario.onActivity { activity ->
+                            activity.settle()
+                            screen.getChildAt(0).let { bounds.set(it.left, it.top, it.right, it.bottom) }
+                        }
+                    }
+                    fun awaitAdvice() {
+                        val deadline = SystemClock.elapsedRealtime() + 5_000
+                        while (advice.visibility != View.VISIBLE) {
+                            assertTrue("the advice never appeared at font scale $fontScale", SystemClock.elapsedRealtime() < deadline)
+                            SystemClock.sleep(20)
+                        }
+                    }
+                    scenario.onActivity { activity ->
+                        screen = DashboardLoadingScreen(activity, Config(activity))
+                        advice = textViews(screen).single { it.text == activity.getString(R.string.dashboard_connection_advice) }
+                        activity.setContentView(screen)
+                    }
+                    val first = flower()
+                    assertTrue("the flower must be laid out: $first", first.width() > 0)
+                    scenario.onActivity { screen.opening(true) }
+                    awaitAdvice()
+                    assertEquals("the advice moved the flower at font scale $fontScale", first, flower())
+                    scenario.onActivity { activity ->
+                        assertTrue(
+                            "the advice must be readable above the footer at font scale $fontScale",
+                            advice.height > 0 && advice.bottom <= textViews(screen)
+                                .single { it.text == activity.getString(R.string.dashboard_powered_by) }.top,
+                        )
+                        screen.opening(true)
+                    }
+                    awaitAdvice()
+                    assertEquals("a second load moved the flower at font scale $fontScale", first, flower())
+                    scenario.onActivity { screen.connected() }
+                    assertEquals("hiding the advice moved the flower at font scale $fontScale", first, flower())
+                }
+            }
+        } finally {
+            StatusSurfaceTestHost.fontScaleOverride = 0f
+            BuiltinDashboard.resetRendererPerf()
         }
     }
 
