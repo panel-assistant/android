@@ -104,17 +104,24 @@ internal abstract class ProfileObject<O : Any>(private val blank: O) {
         )
     }
 
-    /** An object the document holds as null when absent. */
+    /**
+     * An object the document holds as null when absent. With [explainWrongType], a value that is not a
+     * mapping is also told which keys it should have held.
+     */
     protected fun <T : Any> optional(
         key: String,
         spec: ProfileObject<T>,
         get: (O) -> T?,
         set: O.(T) -> O,
         description: String? = null,
+        explainWrongType: Boolean = false,
     ) {
         fields += Field(
             key = key,
-            decode = { target, map, path, issues -> spec.decodeOrNull(map[key], path, issues)?.let { target.set(it) } ?: target },
+            decode = { target, map, path, issues ->
+                val block = if (explainWrongType && map[key] != null) spec.decode(map[key], path, issues) else spec.decodeOrNull(map[key], path, issues)
+                block?.let { target.set(it) } ?: target
+            },
             encode = { source -> get(source)?.let(spec::encode) },
             validate = { source, path, issues -> get(source)?.let { spec.validate(it, path, issues) } },
             describe = { path ->
@@ -196,6 +203,11 @@ internal val PRECISE_NUMBER = FieldKind<Double>("number", NUMBER.missing) { raw,
     NUMBER.decode(raw, path, issues)?.let { (raw as Number).toDouble() }
 }
 
+/** A mapping whose keys the author chooses. */
+internal val OBJECT = FieldKind<Map<String, Any?>>("object", { profileError(it, "Required mapping is missing.", "required-mapping") }) { raw, path, issues ->
+    profileMap(raw, path, issues)
+}
+
 internal val TEXTS = FieldKind<List<String>>("string[]", { profileError(it, "Required list is missing.", "required-list") }) { raw, path, issues ->
     profileList(raw, path, issues).mapIndexed { index, item -> TEXT.decode(item, "$path[$index]", issues).orEmpty() }
 }
@@ -228,7 +240,7 @@ private fun Any?.asFiniteFloat(): Float? = (this as? Number)
 internal fun profileMap(value: Any?, path: String, issues: MutableList<ProfileIssue>, required: Boolean = false): Map<String, Any?>? {
     if (value is Map<*, *>) return value as Map<String, Any?>
     if (value != null) issues += profileError(path, "Expected a mapping.", "expected-mapping")
-    else if (required) issues += profileError(path, "Required mapping is missing.", "required-mapping")
+    else if (required) issues += OBJECT.missing(path)
     return null
 }
 
@@ -276,6 +288,9 @@ internal fun within(range: IntRange, message: String, code: String? = null) =
 
 internal fun within(range: ClosedFloatingPointRange<Float>, message: String, code: String? = null) =
     FieldRule<Float>(minimum = range.start, maximum = range.endInclusive) { if (it !in range) reject(message, code) }
+
+internal fun matching(pattern: Regex, message: String, code: String? = null) =
+    FieldRule<String> { if (!pattern.matches(it)) reject(message, code) }
 
 internal fun finite(message: String) = FieldRule<Float> { if (!it.isFinite()) reject(message) }
 

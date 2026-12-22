@@ -183,13 +183,6 @@ private class SchemaReader(private val issues: MutableList<ProfileIssue>) {
         val logging = map(root["logging"], "logging", setOf("known_noise"), required = root.containsKey("logging"))
         val requires = map(root["requires"], "requires", setOf("min_core_version", "drivers"), required = true).orEmpty()
         val match = map(root["match"], "match", setOf("priority", "fallback", "any"), required = true).orEmpty()
-        val platform = map(root["platform"], "platform", setOf("su_form", "app_can_su", "has_recents", "has_native_navbar", "launcher", "vendor_mdns"), required = true).orEmpty()
-        val launcher = map(platform["launcher"], "platform.launcher", setOf("vendor_home_packages", "vendor_service")).orEmpty()
-        val vendorService = map(launcher["vendor_service"], "platform.launcher.vendor_service", setOf("activity", "port"))
-        val identity = map(root["identity"], "identity", setOf("manufacturer", "model", "model_label_strategy")).orEmpty()
-        val input = map(root["input"], "input", setOf("evdev_buttons", "has_physical_buttons", "proximity_keys")).orEmpty()
-        val cpu = map(root["cpu"], "cpu", setOf("governors")).orEmpty()
-        val display = map(root["display"], "display", setOf("physical_ppi", "geometry")).orEmpty()
         val provisioning = map(
             root["provisioning"],
             "provisioning",
@@ -270,35 +263,13 @@ private class SchemaReader(private val issues: MutableList<ProfileIssue>) {
                 fallback = boolean(match, "fallback", "match", required = true) ?: false,
                 any = matchGroups(match["any"]),
             ),
-            platform = ProfilePlatform(
-                suForm = string(platform, "su_form", "platform", required = true).orEmpty(),
-                appCanSu = boolean(platform, "app_can_su", "platform", required = true) ?: false,
-                hasRecents = boolean(platform, "has_recents", "platform") ?: true,
-                hasNativeNavbar = boolean(platform, "has_native_navbar", "platform"),
-                launcher = ProfileLauncher(
-                    vendorHomePackages = stringList(launcher["vendor_home_packages"], "platform.launcher.vendor_home_packages"),
-                    vendorService = vendorService?.let {
-                        ProfileVendorService(
-                            activity = string(it, "activity", "platform.launcher.vendor_service", required = true).orEmpty(),
-                            port = integer(it, "port", "platform.launcher.vendor_service", required = true) ?: 0,
-                        )
-                    },
-                ),
-                vendorMdns = stringList(platform["vendor_mdns"], "platform.vendor_mdns"),
-            ),
+            platform = ProfilePlatform.decode(root["platform"], "platform", issues, required = true),
             hardware = ProfileHardware.decode(root["hardware"], "hardware", issues, required = true),
             sensors = ProfileSensors.decode(root["sensors"], "sensors", issues),
-            identity = ProfileIdentity(
-                manufacturer = string(identity, "manufacturer", "identity"),
-                model = string(identity, "model", "identity"),
-                modelLabelStrategy = string(identity, "model_label_strategy", "identity") ?: "display-name",
-            ),
-            input = ProfileInput(evdevButtons(input["evdev_buttons"]), boolean(input, "has_physical_buttons", "input"), proximityKeys(input["proximity_keys"])),
-            cpu = ProfileCpu(governors(cpu["governors"])),
-            display = ProfileDisplay(
-                physicalPpi = integer(display, "physical_ppi", "display"),
-                geometry = displayGeometry(display["geometry"]),
-            ),
+            identity = ProfileIdentity.decode(root["identity"], "identity", issues),
+            input = ProfileInput.decode(root["input"], "input", issues),
+            cpu = ProfileCpu.decode(root["cpu"], "cpu", issues),
+            display = ProfileDisplay.decode(root["display"], "display", issues),
             provisioning = ProfileProvisioning(
                 software = ProfileProvisioningSoftware(
                     renderers = stringList(
@@ -366,31 +337,6 @@ private class SchemaReader(private val issues: MutableList<ProfileIssue>) {
         )
     }
 
-    private fun evdevButtons(value: Any?): List<ProfileEvdevButton> = list(value, "input.evdev_buttons").mapIndexed { index, item ->
-        val path = "input.evdev_buttons[$index]"
-        val map = map(item, path, setOf("node", "device_name", "code", "grab", "event_type", "sw", "release"), required = true).orEmpty()
-        ProfileEvdevButton(
-            node = string(map, "node", path).orEmpty(),
-            code = integer(map, "code", path, required = true) ?: 0,
-            grab = boolean(map, "grab", path, required = true) ?: false,
-            eventType = string(map, "event_type", path, required = true).orEmpty(),
-            sw = boolean(map, "sw", path) ?: false,
-            release = boolean(map, "release", path) ?: false,
-            deviceName = string(map, "device_name", path),
-        )
-    }
-
-    private fun proximityKeys(value: Any?): ProfileProximityKeys? {
-        if (value == null) return null
-        val path = "input.proximity_keys"
-        val fields = map(value, path, setOf("device_name", "near_code", "far_code"), required = true).orEmpty()
-        return ProfileProximityKeys(
-            string(fields, "device_name", path, required = true).orEmpty(),
-            integer(fields, "near_code", path, required = true) ?: 0,
-            integer(fields, "far_code", path, required = true) ?: 0,
-        )
-    }
-
     private fun cpuCoreClusters(value: Any?): List<ProfileCpuCoreCluster> =
         list(value, "soc.cpu_cores").mapIndexed { index, item ->
             val path = "soc.cpu_cores[$index]"
@@ -443,57 +389,12 @@ private class SchemaReader(private val issues: MutableList<ProfileIssue>) {
         )
     }
 
-    private fun displayGeometry(value: Any?): List<ProfileDisplayGeometry> =
-        list(value, "display.geometry").mapIndexed { index, item ->
-            val path = "display.geometry[$index]"
-            val map = map(
-                item,
-                path,
-                setOf(
-                    "variant", "product_version_prefixes", "width_px", "height_px", "active_diagonal_in",
-                    "active_width_mm", "active_height_mm", "factory_base_dpi", "evidence", "evidence_note",
-                ),
-                required = true,
-            ).orEmpty()
-            if (!map.containsKey("evidence")) issues += error("$path.evidence", "Required string is missing.", "required-string")
-            ProfileDisplayGeometry(
-                variant = string(map, "variant", path),
-                productVersionPrefixes = stringList(map["product_version_prefixes"], "$path.product_version_prefixes"),
-                widthPx = integer(map, "width_px", path, required = true) ?: 0,
-                heightPx = integer(map, "height_px", path, required = true) ?: 0,
-                activeDiagonalIn = float(map, "active_diagonal_in", path),
-                activeWidthMm = float(map, "active_width_mm", path),
-                activeHeightMm = float(map, "active_height_mm", path),
-                factoryBaseDpi = integer(map, "factory_base_dpi", path),
-                evidence = enum(
-                    map,
-                    "evidence",
-                    path,
-                    DisplayGeometryEvidence.entries,
-                    null,
-                    DisplayGeometryEvidence::yamlName,
-                ) ?: DisplayGeometryEvidence.APPROXIMATE,
-                evidenceNote = string(map, "evidence_note", path),
-            )
-        }
-
     private fun recipeSelections(value: Any?): List<ProfileRecipeSelection> =
         list(value, "provisioning.recipes").mapIndexed { index, item ->
             val path = "provisioning.recipes[$index]"
             val map = map(item, path, setOf("id"), required = true).orEmpty()
             ProfileRecipeSelection(id = string(map, "id", path, required = true).orEmpty())
         }
-
-    private fun governors(value: Any?): Map<String, String>? {
-        if (value == null) return null
-        val raw = map(value, "cpu.governors", emptySet(), allowAnyKeys = true) ?: return null
-        return raw.mapValues { (key, item) ->
-            if (item !is String) {
-                issues += error("cpu.governors.$key", "Expected a string.", "expected-string")
-                ""
-            } else item
-        }
-    }
 
     private fun density(value: Any?): ProfileDensity? = when (value) {
         null -> null
@@ -667,49 +568,13 @@ internal fun ProfileDocument.toYamlMap(): Map<String, Any?> = linkedMapOf(
             })
         },
     ),
-    "platform" to linkedMapOf(
-        "su_form" to platform.suForm,
-        "app_can_su" to platform.appCanSu,
-        "has_recents" to platform.hasRecents,
-        "has_native_navbar" to platform.hasNativeNavbar,
-        "launcher" to linkedMapOf(
-            "vendor_home_packages" to platform.launcher.vendorHomePackages.takeIf { it.isNotEmpty() },
-            "vendor_service" to platform.launcher.vendorService?.let { linkedMapOf("activity" to it.activity, "port" to it.port) },
-        ).withoutNullValues().takeIf { it.isNotEmpty() },
-        "vendor_mdns" to platform.vendorMdns.takeIf { it.isNotEmpty() },
-    ).withoutNullValues(),
+    "platform" to ProfilePlatform.encode(platform),
     "hardware" to ProfileHardware.encode(hardware),
     "sensors" to ProfileSensors.encode(sensors),
-    "identity" to linkedMapOf(
-        "manufacturer" to identity.manufacturer,
-        "model" to identity.model,
-        "model_label_strategy" to identity.modelLabelStrategy,
-    ).withoutNullValues(),
-    "input" to linkedMapOf(
-        "evdev_buttons" to input.evdevButtons.map {
-            linkedMapOf("node" to it.node.takeIf(String::isNotEmpty), "device_name" to it.deviceName, "code" to it.code, "grab" to it.grab, "event_type" to it.eventType, "sw" to it.sw, "release" to it.release).withoutNullValues()
-        },
-        "has_physical_buttons" to input.hasPhysicalButtons,
-        "proximity_keys" to input.proximityKeys?.let { linkedMapOf("device_name" to it.deviceName, "near_code" to it.nearCode, "far_code" to it.farCode) },
-    ).withoutNullValues(),
-    "cpu" to linkedMapOf("governors" to cpu.governors).withoutNullValues(),
-    "display" to linkedMapOf(
-        "physical_ppi" to display.physicalPpi,
-        "geometry" to display.geometry.takeIf { it.isNotEmpty() }?.map {
-            linkedMapOf(
-                "variant" to it.variant,
-                "product_version_prefixes" to it.productVersionPrefixes.takeIf { prefixes -> prefixes.isNotEmpty() },
-                "width_px" to it.widthPx,
-                "height_px" to it.heightPx,
-                "active_diagonal_in" to it.activeDiagonalIn,
-                "active_width_mm" to it.activeWidthMm,
-                "active_height_mm" to it.activeHeightMm,
-                "factory_base_dpi" to it.factoryBaseDpi,
-                "evidence" to it.evidence.yamlName,
-                "evidence_note" to it.evidenceNote,
-            ).withoutNullValues()
-        },
-    ).withoutNullValues(),
+    "identity" to ProfileIdentity.encode(identity),
+    "input" to ProfileInput.encode(input),
+    "cpu" to ProfileCpu.encode(cpu),
+    "display" to ProfileDisplay.encode(display),
     "provisioning" to linkedMapOf(
         "software" to linkedMapOf(
             "webview" to provisioning.software.webView?.let {

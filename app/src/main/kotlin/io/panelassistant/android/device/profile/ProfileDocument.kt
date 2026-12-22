@@ -9,6 +9,7 @@ import io.panelassistant.android.device.LedMechanism
 import io.panelassistant.android.device.LocalWake
 import io.panelassistant.android.device.RelayPolarity
 import io.panelassistant.android.device.ScreenOff
+import io.panelassistant.android.device.SuForm
 import io.panelassistant.android.hardware.LedTransfer
 import io.panelassistant.android.hardware.TransferCurve
 import io.panelassistant.android.hardware.Ws2812LedController
@@ -143,7 +144,30 @@ data class ProfilePlatform(
      * (`ShellyWallDisplay-*._shelly._tcp`), so Panel Assistant can find the panel when the app is not announcing.
      */
     val vendorMdns: List<String> = emptyList(),
-)
+) {
+    internal companion object : ProfileObject<ProfilePlatform>(ProfilePlatform("", false)) {
+        // An instance name glob (letters, digits, hyphens and *) then a DNS-SD service: ShellyWallDisplay-*._shelly._tcp.
+        private val VENDOR_MDNS = matching(
+            Regex("^[A-Za-z0-9*-]{1,63}\\._[a-z0-9-]{1,15}\\._(?:tcp|udp)$"),
+            "Expected an instance glob and service, such as Vendor-*._vendor._tcp.", "vendor-mdns-invalid",
+        )
+
+        init {
+            value("su_form", TEXT, ProfilePlatform::suForm, { copy(suForm = it) }, "Supported su calling convention.", required = true,
+                rule = oneOf(SuForm.entries.map { it.yamlName }, "unknown-su-form") { "Unknown su form '$it'." })
+            value("app_can_su", BOOLEAN, ProfilePlatform::appCanSu, { copy(appCanSu = it) }, "Whether an ordinary app can attempt su.", required = true)
+            value("has_recents", BOOLEAN, ProfilePlatform::hasRecents, { copy(hasRecents = it) }, "Whether Android Recents is functional.")
+            value("has_native_navbar", BOOLEAN, ProfilePlatform::hasNativeNavbar, { copy(hasNativeNavbar = it) },
+                "Usable Android navigation bar: true or false overrides probing; omit to probe firmware visibility.")
+            group("launcher", ProfileLauncher, ProfilePlatform::launcher, { copy(launcher = it) }, omitEmpty = true)
+            value("vendor_mdns", TEXTS, ProfilePlatform::vendorMdns, { copy(vendorMdns = it) },
+                "DNS-SD instances the vendor's own software announces, as instance-glob.service (ShellyWallDisplay-*._shelly._tcp); Panel Assistant browses them to find the panel.",
+                omitDefault = true,
+                rule = atMost<String>(8, "At most 8 vendor mDNS names are allowed.", "vendor-mdns-count-limit") +
+                    eachOnce(VENDOR_MDNS, "duplicate-vendor-mdns", reportBoth = true) { "Duplicate vendor mDNS name." })
+        }
+    }
+}
 
 /** How the navbar Launcher button treats this firmware's HOME apps. */
 data class ProfileLauncher(
@@ -151,7 +175,19 @@ data class ProfileLauncher(
     val vendorHomePackages: List<String> = emptyList(),
     /** A vendor activity whose creation starts a local service (`platform.launcher.vendor_service`). */
     val vendorService: ProfileVendorService? = null,
-)
+) {
+    internal companion object : ProfileObject<ProfileLauncher>(ProfileLauncher()) {
+        init {
+            value("vendor_home_packages", TEXTS, ProfileLauncher::vendorHomePackages, { copy(vendorHomePackages = it) },
+                "Vendor apps that register as Home but are not app drawers; the navbar Launcher button skips them.",
+                type = "package-name[]", omitDefault = true,
+                rule = atMost<String>(8, "At most 8 vendor home packages are allowed.", "vendor-home-package-count-limit") +
+                    eachOnce(PACKAGE_NAME, "duplicate-vendor-home-package", reportBoth = true) { "Duplicate vendor home package." })
+            optional("vendor_service", ProfileVendorService, ProfileLauncher::vendorService, { copy(vendorService = it) },
+                "A vendor activity whose creation starts a local service; the app starts it once per boot, hidden under a cover, and leaves it running.")
+        }
+    }
+}
 
 /**
  * A vendor activity whose creation starts a local service: the app starts it once per boot, hidden
@@ -161,7 +197,21 @@ data class ProfileLauncher(
 data class ProfileVendorService(
     val activity: String,
     val port: Int,
-)
+) {
+    internal companion object : ProfileObject<ProfileVendorService>(ProfileVendorService("", 0)) {
+        /** `pkg/.Relative.Name` or `pkg/a.b.Name`. */
+        private val COMPONENT = Regex("^$PACKAGE_PATTERN/(?:\\.?[A-Za-z_][A-Za-z0-9_$]*)(?:\\.[A-Za-z_][A-Za-z0-9_$]*)*$")
+
+        init {
+            value("activity", TEXT, ProfileVendorService::activity, { copy(activity = it) },
+                "Activity component, pkg/.Class or pkg/fully.qualified.Class.", required = true,
+                rule = matching(COMPONENT, "Expected an activity component, pkg/.Class or pkg/fully.qualified.Class."))
+            value("port", INTEGER, ProfileVendorService::port, { copy(port = it) },
+                "Local TCP port, 1 through 65535, the service listens on once the activity has been created.", required = true,
+                rule = within(1..65535, "Port must be 1 through 65535."))
+        }
+    }
+}
 
 data class ProfileHardware(
     val led: ProfileLed,
@@ -599,17 +649,49 @@ data class ProfileIdentity(
     val manufacturer: String? = null,
     val model: String? = null,
     val modelLabelStrategy: String = "display-name",
-)
+) {
+    internal companion object : ProfileObject<ProfileIdentity>(ProfileIdentity()) {
+        init {
+            value("manufacturer", TEXT, ProfileIdentity::manufacturer, { copy(manufacturer = it) }, "Default HA manufacturer; null means infer.", rule = text())
+            value("model", TEXT, ProfileIdentity::model, { copy(model = it) }, "Default HA model; null means infer.", rule = text())
+            value("model_label_strategy", TEXT, ProfileIdentity::modelLabelStrategy, { copy(modelLabelStrategy = it) }, "Core-owned local label strategy.",
+                rule = oneOf(listOf("display-name", "nspanel-product-version"), "unknown-core-strategy") { "Unknown core strategy." })
+        }
+    }
+}
 
 data class ProfileInput(
     val evdevButtons: List<ProfileEvdevButton> = emptyList(),
     /** False declares a panel with no physical keys; null (the key absent) is unknown. */
     val hasPhysicalButtons: Boolean? = null,
     val proximityKeys: ProfileProximityKeys? = null,
-)
+) {
+    internal companion object : ProfileObject<ProfileInput>(ProfileInput()) {
+        init {
+            objects("evdev_buttons", ProfileEvdevButton, ProfileInput::evdevButtons, { copy(evdevButtons = it) },
+                "Linux key mappings: node selects the helper; device_name selects Android accessibility without root.",
+                rule = atMost(32, "At most 32 evdev mappings are allowed.", "evdev-mapping-count-limit"))
+            value("has_physical_buttons", BOOLEAN, ProfileInput::hasPhysicalButtons, { copy(hasPhysicalButtons = it) },
+                "False for a panel with no physical keys: no button event is offered to Home Assistant. Omit when unknown.")
+            optional("proximity_keys", ProfileProximityKeys, ProfileInput::proximityKeys, { copy(proximityKeys = it) },
+                "Binary proximity from named Android input key pulses; requires accessibility.", explainWrongType = true)
+        }
+    }
+}
 
 /** Linux key pulses surfaced by Android's accessibility input filter. */
-data class ProfileProximityKeys(val deviceName: String, val nearCode: Int, val farCode: Int)
+data class ProfileProximityKeys(val deviceName: String, val nearCode: Int, val farCode: Int) {
+    internal companion object : ProfileObject<ProfileProximityKeys>(ProfileProximityKeys("", 0, 0)) {
+        init {
+            value("device_name", TEXT, ProfileProximityKeys::deviceName, { copy(deviceName = it) },
+                "Exact Android input device name.", required = true, documentedRequired = false)
+            value("near_code", INTEGER, ProfileProximityKeys::nearCode, { copy(nearCode = it) },
+                "Linux scan code for the near pulse.", required = true, documentedRequired = false)
+            value("far_code", INTEGER, ProfileProximityKeys::farCode, { copy(farCode = it) },
+                "Linux scan code for the far pulse.", required = true, documentedRequired = false)
+        }
+    }
+}
 
 data class ProfileEvdevButton(
     val node: String,
@@ -622,9 +704,48 @@ data class ProfileEvdevButton(
     val release: Boolean = false,
     /** Exact Android InputDevice name; selects the rootless route instead of a fixed node. */
     val deviceName: String? = null,
-)
+) {
+    internal companion object : ProfileObject<ProfileEvdevButton>(ProfileEvdevButton("", 0, false, "")) {
+        init {
+            value("node", TEXT, ProfileEvdevButton::node, { copy(node = it) },
+                "Linux input device, /dev/input/eventN, read by the helper; excludes device_name.", omitDefault = true)
+            value("device_name", TEXT, ProfileEvdevButton::deviceName, { copy(deviceName = it) },
+                "Exact Android input device name; excludes node, grab and sw.",
+                rule = FieldRule { if (!isInputDeviceName(it)) reject("Use a nonempty input device name of at most 128 characters.", "evdev-device-name-invalid") })
+            value("code", INTEGER, ProfileEvdevButton::code, { copy(code = it) }, "Linux input code, 1 through 767.", required = true,
+                rule = within(1..767, "Linux input code must be between 1 and 767.", "linux-input-code-range"))
+            value("grab", BOOLEAN, ProfileEvdevButton::grab, { copy(grab = it) },
+                "Take the device exclusively, so Android's own action for the key does not run.", required = true)
+            value("event_type", TEXT, ProfileEvdevButton::eventType, { copy(eventType = it) },
+                "Event type published to Home Assistant, KEYCODE_ and an uppercase name.", required = true,
+                rule = matching(Regex("^(?=.{0,64}$)KEYCODE_[A-Z0-9_]+$"), "Use KEYCODE_ plus uppercase letters, digits, or underscores, at most 64 characters.", "keycode-format-invalid"))
+            value("sw", BOOLEAN, ProfileEvdevButton::sw, { copy(sw = it) },
+                "The code is a latching switch, reported on every toggle; defaults to false, a momentary key.")
+            value("release", BOOLEAN, ProfileEvdevButton::release, { copy(release = it) },
+                "Also report the up edge, as the event type followed by _RELEASED; defaults to false.")
+        }
+    }
+}
 
-data class ProfileCpu(val governors: Map<String, String>? = null)
+internal fun isInputDeviceName(name: String) = name.isNotBlank() && name.length <= 128 && name.none(Char::isISOControl)
+
+data class ProfileCpu(val governors: Map<String, String>? = null) {
+    internal companion object : ProfileObject<ProfileCpu>(ProfileCpu()) {
+        private val GOVERNORS = FieldKind<Map<String, String>>("map<string,string>", OBJECT.missing) { raw, path, issues ->
+            OBJECT.decode(raw, path, issues)?.mapValues { (tier, governor) -> TEXT.decode(governor, "$path.$tier", issues).orEmpty() }
+        }
+
+        init {
+            value("governors", GOVERNORS, ProfileCpu::governors, { copy(governors = it) }, "HA CPU tier to Linux governor mapping.",
+                rule = FieldRule {
+                    it.forEach { (tier, governor) ->
+                        if (tier !in setOf("Performance", "Efficiency", "Auto")) reject("Unknown HA CPU tier.", "unknown-ha-cpu-tier", at = ".$tier")
+                        if (!Regex("^[a-z][a-z0-9_-]{0,31}$").matches(governor)) reject("Invalid Linux governor name.", "linux-governor-name-invalid", at = ".$tier")
+                    }
+                })
+        }
+    }
+}
 
 /** Physical display facts. Nothing here is a rendering density: Android's logical DPI is observed live,
  *  and the recommendation lives under `provisioning.display`. */
@@ -633,7 +754,17 @@ data class ProfileDisplay(
      *  it resolves as `approximate` geometry and may not be combined with [geometry]. */
     val physicalPpi: Int? = null,
     val geometry: List<ProfileDisplayGeometry> = emptyList(),
-)
+) {
+    internal companion object : ProfileObject<ProfileDisplay>(ProfileDisplay()) {
+        init {
+            value("physical_ppi", INTEGER, ProfileDisplay::physicalPpi, { copy(physicalPpi = it) },
+                "Legacy approximate physical pixel density; read as approximate geometry. Not combinable with display.geometry.",
+                rule = within(50..1000, "Physical PPI must be between 50 and 1000.", "physical-ppi-range"))
+            objects("geometry", ProfileDisplayGeometry, ProfileDisplay::geometry, { copy(geometry = it) }, omitDefault = true,
+                rule = atMost(8, "At most 8 display geometry variants are allowed.", "display-geometry-invalid"))
+        }
+    }
+}
 
 /**
  * One panel variant's physical geometry. It applies only when the live physical mode has exactly these
@@ -652,7 +783,33 @@ data class ProfileDisplayGeometry(
     val factoryBaseDpi: Int? = null,
     val evidence: DisplayGeometryEvidence,
     val evidenceNote: String? = null,
-)
+) {
+    internal companion object : ProfileObject<ProfileDisplayGeometry>(
+        ProfileDisplayGeometry(widthPx = 0, heightPx = 0, evidence = DisplayGeometryEvidence.APPROXIMATE),
+    ) {
+        init {
+            value("variant", TEXT, ProfileDisplayGeometry::variant, { copy(variant = it) }, "Variant label, such as 86P.", rule = text(40))
+            value("product_version_prefixes", TEXTS, ProfileDisplayGeometry::productVersionPrefixes, { copy(productVersionPrefixes = it) },
+                "Product version prefixes this variant applies to; empty means any.", omitDefault = true,
+                rule = atMost<String>(8, "At most 8 product version prefixes are allowed.", "display-geometry-invalid") + each(text(64)))
+            value("width_px", INTEGER, ProfileDisplayGeometry::widthPx, { copy(widthPx = it) },
+                "Physical display width in pixels; the variant applies only when the live physical mode matches, in either orientation.", required = true)
+            value("height_px", INTEGER, ProfileDisplayGeometry::heightPx, { copy(heightPx = it) }, "Physical display height in pixels.", required = true)
+            value("active_diagonal_in", NUMBER, ProfileDisplayGeometry::activeDiagonalIn, { copy(activeDiagonalIn = it) },
+                "Active area diagonal in inches; state this or active width and height.")
+            value("active_width_mm", NUMBER, ProfileDisplayGeometry::activeWidthMm, { copy(activeWidthMm = it) },
+                "Active area width in millimetres, with active_height_mm.")
+            value("active_height_mm", NUMBER, ProfileDisplayGeometry::activeHeightMm, { copy(activeHeightMm = it) },
+                "Active area height in millimetres, with active_width_mm.")
+            value("factory_base_dpi", INTEGER, ProfileDisplayGeometry::factoryBaseDpi, { copy(factoryBaseDpi = it) },
+                "The firmware's factory reset logical DPI; a rendering fact, never physical density.",
+                rule = within(80..640, "Density must be between 80 and 640 dpi.", "density-range"))
+            value("evidence", oneOfEntries(DisplayGeometryEvidence.entries, DisplayGeometryEvidence::yamlName), ProfileDisplayGeometry::evidence, { copy(evidence = it) },
+                "Where the active size comes from.", required = true)
+            value("evidence_note", TEXT, ProfileDisplayGeometry::evidenceNote, { copy(evidenceNote = it) }, "Bounded citation for the evidence.", rule = text(200))
+        }
+    }
+}
 
 /** Where a physical size came from. `approximate` marks values that must not be read as a measurement. */
 enum class DisplayGeometryEvidence(val yamlName: String) {
@@ -733,3 +890,6 @@ enum class ProfileProvisioningImportance(val yamlName: String) {
 }
 
 data class ProfileRecipeSelection(val id: String)
+
+private const val PACKAGE_PATTERN = "[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z0-9_]+)+"
+private val PACKAGE_NAME = matching(Regex("^$PACKAGE_PATTERN$"), "Invalid Android package name.", "android-package-name-invalid")

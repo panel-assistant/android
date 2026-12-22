@@ -1,6 +1,5 @@
 package io.panelassistant.android.device.profile
 
-import io.panelassistant.android.device.SuForm
 
 /** Core-owned vocabulary available to untrusted profile files. */
 object ProfileMetadata {
@@ -99,38 +98,8 @@ object ProfileMetadata {
             field("match.any[].all[].field", "enum", true, "Immutable build fact.", ProfileFact.entries.map { it.yamlName }),
             field("match.any[].all[].op", "enum", true, "Bounded string comparison.", ProfileMatchOp.entries.map { it.yamlName }),
             field("match.any[].all[].values", "string[]", true, "Lowercase comparison values."),
-            field("platform.su_form", "enum", true, "Supported su calling convention.", SuForm.entries.map { it.yamlName }),
-            field("platform.app_can_su", "boolean", true, "Whether an ordinary app can attempt su."),
-            field("platform.has_recents", "boolean", false, "Whether Android Recents is functional."),
-            field("platform.has_native_navbar", "boolean", false, "Usable Android navigation bar: true or false overrides probing; omit to probe firmware visibility."),
-            field("platform.launcher.vendor_service", "object", false, "A vendor activity whose creation starts a local service; the app starts it once per boot, hidden under a cover, and leaves it running."),
-            field("platform.launcher.vendor_service.activity", "string", true, "Activity component, pkg/.Class or pkg/fully.qualified.Class."),
-            field("platform.launcher.vendor_service.port", "integer", true, "Local TCP port, 1 through 65535, the service listens on once the activity has been created."),
-            field("platform.launcher.vendor_home_packages", "package-name[]", false, "Vendor apps that register as Home but are not app drawers; the navbar Launcher button skips them."),
-            field("platform.vendor_mdns", "string[]", false, "DNS-SD instances the vendor's own software announces, as instance-glob.service (ShellyWallDisplay-*._shelly._tcp); Panel Assistant browses them to find the panel."),
-        ) + ProfileHardware.describe("hardware") + ProfileSensors.describe("sensors") + listOf(
-            field("identity.manufacturer", "string", false, "Default HA manufacturer; null means infer."),
-            field("identity.model", "string", false, "Default HA model; null means infer."),
-            field("identity.model_label_strategy", "enum", false, "Core-owned local label strategy.", listOf("display-name", "nspanel-product-version")),
-            field("input.evdev_buttons[]", "object[]", false, "Linux key mappings: node selects the helper; device_name selects Android accessibility without root."),
-            field("input.evdev_buttons[].device_name", "string", false, "Exact Android input device name; excludes node, grab and sw."),
-            field("input.proximity_keys", "object", false, "Binary proximity from named Android input key pulses; requires accessibility."),
-            field("input.proximity_keys.device_name", "string", false, "Exact Android input device name."),
-            field("input.proximity_keys.near_code", "integer", false, "Linux scan code for the near pulse."),
-            field("input.proximity_keys.far_code", "integer", false, "Linux scan code for the far pulse."),
-            field("input.has_physical_buttons", "boolean", false, "False for a panel with no physical keys: no button event is offered to Home Assistant. Omit when unknown."),
-            field("cpu.governors", "map<string,string>", false, "HA CPU tier to Linux governor mapping."),
-            field("display.physical_ppi", "integer", false, "Legacy approximate physical pixel density; read as approximate geometry. Not combinable with display.geometry."),
-            field("display.geometry[].variant", "string", false, "Variant label, such as 86P."),
-            field("display.geometry[].product_version_prefixes", "string[]", false, "Product version prefixes this variant applies to; empty means any."),
-            field("display.geometry[].width_px", "integer", true, "Physical display width in pixels; the variant applies only when the live physical mode matches, in either orientation."),
-            field("display.geometry[].height_px", "integer", true, "Physical display height in pixels."),
-            field("display.geometry[].active_diagonal_in", "number", false, "Active area diagonal in inches; state this or active width and height."),
-            field("display.geometry[].active_width_mm", "number", false, "Active area width in millimetres, with active_height_mm."),
-            field("display.geometry[].active_height_mm", "number", false, "Active area height in millimetres, with active_width_mm."),
-            field("display.geometry[].factory_base_dpi", "integer", false, "The firmware's factory reset logical DPI; a rendering fact, never physical density."),
-            field("display.geometry[].evidence", "enum", true, "Where the active size comes from.", listOf("measured", "module", "specification", "approximate")),
-            field("display.geometry[].evidence_note", "string", false, "Bounded citation for the evidence."),
+        ) + ProfilePlatform.describe("platform") + ProfileHardware.describe("hardware") + ProfileSensors.describe("sensors") + ProfileIdentity.describe("identity") + ProfileInput.describe("input") +
+            ProfileCpu.describe("cpu") + ProfileDisplay.describe("display") + listOf(
             field("provisioning.software.webview.artifact", "enum", false, "Core-owned APK artifact and signer trust root.", ProfileArtifacts.webViews.keys.sorted()),
             field("provisioning.software.webview.abis", "string[]", false, "Android ABIs this panel's userspace requires a WebView APK to provide.", ProfileWebViewProvisioning.KNOWN_ABIS.sorted()),
             field("provisioning.software.webview.providers", "package-name[]", false, "WebView provider package names accepted by this firmware's config_webview_packages.xml."),

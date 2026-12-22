@@ -38,14 +38,9 @@ internal object ProfileValidator {
     }
 
     private val packagePattern = Regex("^[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z0-9_]+)+$")
-    // An instance name glob (letters, digits, hyphens and *) then a DNS-SD service: ShellyWallDisplay-*._shelly._tcp.
-    private val vendorMdnsPattern = Regex("^[A-Za-z0-9*-]{1,63}\\._[a-z0-9-]{1,15}\\._(?:tcp|udp)$")
-    /** The class half of a component: `.Relative.Name` or a fully qualified `a.b.Name`. */
-    private val componentClassPattern = Regex("^(?:\\.?[A-Za-z_][A-Za-z0-9_$]*)(?:\\.[A-Za-z_][A-Za-z0-9_$]*)*$")
     private val versionPattern = Regex("^[0-9]{1,6}(?:\\.[0-9]{1,6}){0,3}(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$")
     private val contentVersionPattern = Regex("^(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$")
     private val licensePattern = Regex("^[A-Za-z0-9][A-Za-z0-9.+-]{0,63}(?: (?:AND|OR) [A-Za-z0-9][A-Za-z0-9.+-]{0,63})*$")
-    private val eventTypePattern = Regex("^KEYCODE_[A-Z0-9_]+$")
 
     fun validate(document: ProfileDocument, coreVersion: String, bundled: Boolean): List<ProfileIssue> {
         val issues = mutableListOf<ProfileIssue>()
@@ -202,30 +197,8 @@ internal object ProfileValidator {
         document.requires.drivers.forEach {
             if (it !in knownDrivers) reject("requires.drivers", "Unknown core driver '$it'.", "unknown-core-driver", mapOf("value" to it))
         }
-        if (SuForm.ofYaml(document.platform.suForm) == null) reject("platform.su_form", "Unknown su form '${document.platform.suForm}'.", "unknown-su-form", mapOf("value" to document.platform.suForm))
+        ProfilePlatform.validate(document.platform, "platform", issues)
         if (document.platform.suForm == SuForm.NONE.yamlName && document.platform.appCanSu) reject("platform.app_can_su", "Cannot be true when su_form is none.", "app-su-needs-su-form")
-        val vendorHome = document.platform.launcher.vendorHomePackages
-        if (vendorHome.size > 8) reject("platform.launcher.vendor_home_packages", "At most 8 vendor home packages are allowed.", "vendor-home-package-count-limit")
-        vendorHome.forEachIndexed { index, pkg ->
-            val path = "platform.launcher.vendor_home_packages[$index]"
-            if (!packagePattern.matches(pkg)) reject(path, "Invalid Android package name.", "android-package-name-invalid")
-            if (vendorHome.indexOf(pkg) != index) reject(path, "Duplicate vendor home package.", "duplicate-vendor-home-package")
-        }
-        val vendorMdns = document.platform.vendorMdns
-        if (vendorMdns.size > 8) reject("platform.vendor_mdns", "At most 8 vendor mDNS names are allowed.", "vendor-mdns-count-limit")
-        vendorMdns.forEachIndexed { index, name ->
-            val path = "platform.vendor_mdns[$index]"
-            if (!vendorMdnsPattern.matches(name)) reject(path, "Expected an instance glob and service, such as Vendor-*._vendor._tcp.", "vendor-mdns-invalid")
-            if (vendorMdns.indexOf(name) != index) reject(path, "Duplicate vendor mDNS name.", "duplicate-vendor-mdns")
-        }
-        document.platform.launcher.vendorService?.let { service ->
-            val pkg = service.activity.substringBefore('/', "")
-            val cls = service.activity.substringAfter('/', "")
-            if (!packagePattern.matches(pkg) || !componentClassPattern.matches(cls)) {
-                reject("platform.launcher.vendor_service.activity", "Expected an activity component, pkg/.Class or pkg/fully.qualified.Class.", "component-name-invalid", mapOf("value" to service.activity))
-            }
-            if (service.port !in 1..65535) reject("platform.launcher.vendor_service.port", "Port must be 1 through 65535.", "port-out-of-range", mapOf("value" to service.port.toString()))
-        }
         if (document.hardware.screenOff == ScreenOff.VENDOR_RPC.yamlName && document.platform.launcher.vendorService == null) {
             reject("hardware.screen_off", "The vendor-rpc route needs platform.launcher.vendor_service to name the vendor's local port.")
         }
@@ -368,9 +341,10 @@ internal object ProfileValidator {
         if (document.sensors.cht8305AndroidFallback && !document.sensors.cht8305) {
             reject("sensors.cht8305_android_fallback", "CHT8305 Android SensorManager fallback requires sensors.cht8305 to be true.")
         }
-        if (document.identity.modelLabelStrategy !in setOf("display-name", "nspanel-product-version")) reject("identity.model_label_strategy", "Unknown core strategy.", "unknown-core-strategy")
-        boundedText(document.identity.manufacturer, "identity.manufacturer")
-        boundedText(document.identity.model, "identity.model")
+        ProfileIdentity.validate(document.identity, "identity", issues)
+        ProfileInput.validate(document.input, "input", issues)
+        ProfileCpu.validate(document.cpu, "cpu", issues)
+        ProfileDisplay.validate(document.display, "display", issues)
         when (val density = document.provisioning.display.density) {
             is ProfileDensity.Fixed -> if (density.value !in 80..640) reject("provisioning.display.density", "Density must be between 80 and 640 dpi.", "density-range")
             is ProfileDensity.Strategy -> if (density.id != "nspanel-variant") reject("provisioning.display.density", "Unknown core strategy '${density.id}'.", "unknown-core-strategy-value", mapOf("value" to density.id))
@@ -379,21 +353,13 @@ internal object ProfileValidator {
         document.provisioning.display.fontScale?.let {
             if (it !in 0.5f..1.5f) reject("provisioning.display.font_scale", "Font scale must be between 0.5 and 1.5.", "font-scale-range")
         }
-        document.display.physicalPpi?.let { if (it !in 50..1000) reject("display.physical_ppi", "Physical PPI must be between 50 and 1000.", "physical-ppi-range") }
         val geometry = document.display.geometry
         if (geometry.isNotEmpty() && document.display.physicalPpi != null) {
             reject("display.physical_ppi", "Use display.geometry or the legacy display.physical_ppi, not both.", "display-geometry-invalid")
         }
-        if (geometry.size > 8) reject("display.geometry", "At most 8 display geometry variants are allowed.", "display-geometry-invalid")
         val geometrySelectors = mutableSetOf<Pair<List<Int>, Set<String>>>()
         geometry.forEachIndexed { index, entry ->
             val path = "display.geometry[$index]"
-            boundedText(entry.variant, "$path.variant", 40)
-            boundedText(entry.evidenceNote, "$path.evidence_note", 200)
-            if (entry.productVersionPrefixes.size > 8) reject("$path.product_version_prefixes", "At most 8 product version prefixes are allowed.", "display-geometry-invalid")
-            entry.productVersionPrefixes.forEachIndexed { prefixIndex, prefix ->
-                boundedText(prefix, "$path.product_version_prefixes[$prefixIndex]", 64)
-            }
             if (entry.widthPx !in 16..16384 || entry.heightPx !in 16..16384) {
                 reject(path, "Physical width_px and height_px must each be between 16 and 16384.", "display-geometry-invalid")
             }
@@ -412,11 +378,9 @@ internal object ProfileValidator {
             DisplayGeometryResolver.derive(entry, entry.widthPx, entry.heightPx)?.let {
                 if (it.ppi !in 50.0..1000.0) reject(path, "Physical PPI must be between 50 and 1000.", "physical-ppi-range")
             }
-            entry.factoryBaseDpi?.let { if (it !in 80..640) reject("$path.factory_base_dpi", "Density must be between 80 and 640 dpi.", "density-range") }
             val selector = listOf(entry.widthPx, entry.heightPx).sorted() to entry.productVersionPrefixes.toSet()
             if (!geometrySelectors.add(selector)) reject(path, "Another variant already selects these pixels and product versions.", "display-geometry-invalid")
         }
-        if (document.input.evdevButtons.size > 32) reject("input.evdev_buttons", "At most 32 evdev mappings are allowed.", "evdev-mapping-count-limit")
         val evdevCodes = mutableSetOf<Triple<String?, Boolean, Int>>()
         document.input.evdevButtons.forEachIndexed { index, button ->
             val path = "input.evdev_buttons[$index]"
@@ -424,22 +388,15 @@ internal object ProfileValidator {
                 reject("$path.node", "Only /dev/input/eventN device nodes are supported.", "evdev-device-node-invalid")
             }
             button.deviceName?.let {
-                if (it.isBlank() || it.length > 128 || it.any(Char::isISOControl)) reject("$path.device_name", "Use a nonempty input device name of at most 128 characters.", "evdev-device-name-invalid")
                 if (button.node.isNotEmpty() || button.grab || button.sw) reject(path, "Named Android key mappings cannot also select a node, grab, or switch.", "evdev-device-name-invalid")
             }
-            if (button.code !in 1..767) reject("$path.code", "Linux input code must be between 1 and 767.", "linux-input-code-range")
-            if (button.eventType.length > 64 || !eventTypePattern.matches(button.eventType)) reject("$path.event_type", "Use KEYCODE_ plus uppercase letters, digits, or underscores, at most 64 characters.", "keycode-format-invalid")
             if (!evdevCodes.add(Triple(button.deviceName, button.sw, button.code))) reject(path, "Duplicate device/type/code mapping.", "duplicate-evdev-mapping")
         }
         document.input.proximityKeys?.let { keys ->
             val path = "input.proximity_keys"
-            if (keys.deviceName.isBlank() || keys.deviceName.length > 128 || keys.deviceName.any(Char::isISOControl)) reject(path, "Use a nonempty input device name of at most 128 characters.", "evdev-device-name-invalid")
+            if (!isInputDeviceName(keys.deviceName)) reject(path, "Use a nonempty input device name of at most 128 characters.", "evdev-device-name-invalid")
             if (keys.nearCode !in 1..767 || keys.farCode !in 1..767 || keys.nearCode == keys.farCode) reject(path, "Use two distinct Linux input codes between 1 and 767.", "linux-input-code-range")
             if (document.input.evdevButtons.any { it.code in setOf(keys.nearCode, keys.farCode) }) reject(path, "Proximity key codes cannot also be buttons.", "duplicate-evdev-mapping")
-        }
-        document.cpu.governors?.forEach { (tier, governor) ->
-            if (tier !in setOf("Performance", "Efficiency", "Auto")) reject("cpu.governors.$tier", "Unknown HA CPU tier.", "unknown-ha-cpu-tier")
-            if (!Regex("^[a-z][a-z0-9_-]{0,31}$").matches(governor)) reject("cpu.governors.$tier", "Invalid Linux governor name.", "linux-governor-name-invalid")
         }
         document.provisioning.software.renderers.let { renderers ->
             val known = ProfileProvisioningSoftware.KNOWN_RENDERERS
