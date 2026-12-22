@@ -544,7 +544,7 @@ class ZigbeeHealthMonitor(
             val next = ZigbeeHealthSnapshot(
                 state = state,
                 observedAtMs = now,
-                firmware = Build.DISPLAY.takeIf(String::isNotBlank),
+                firmware = Build.DISPLAY?.takeIf(String::isNotBlank),
                 productVersion = observation.productVersion,
                 layout = observation.layout.wireValue,
                 packageVersion = observation.packageVersion,
