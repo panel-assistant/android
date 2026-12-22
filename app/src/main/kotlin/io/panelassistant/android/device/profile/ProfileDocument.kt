@@ -40,7 +40,53 @@ data class ProfileDocument(
     /** Registry setting keys with typed YAML defaults; validation retains the original scalar types. */
     val settingDefaults: Map<String, Any?> = emptyMap(),
     val logging: ProfileLogging = ProfileLogging(),
-)
+) {
+    internal companion object : ProfileObject<ProfileDocument>(
+        ProfileDocument(
+            schema = 0, id = "", version = "", displayName = "", socClass = "",
+            metadata = ProfileProvenance(author = "", license = "", maturity = ProfileMaturity.DRAFT),
+            requires = ProfileRequirements(), match = ProfileMatch(), platform = ProfilePlatform("", false),
+            hardware = ProfileHardware(ProfileLed(""), ""), sensors = ProfileSensors(), identity = ProfileIdentity(),
+            input = ProfileInput(), cpu = ProfileCpu(), display = ProfileDisplay(), provisioning = ProfileProvisioning(),
+        ),
+    ) {
+        private val CONTENT_VERSION = Regex("^(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$")
+
+        /** The decoder applies it too, so a document of another schema is refused before it is read as this one. */
+        val SUPPORTED_SCHEMA = FieldRule<Int> {
+            if (it != ProfileMetadata.SCHEMA) reject(
+                "Unsupported schema $it; expected ${ProfileMetadata.SCHEMA}.", "unsupported-schema",
+                mapOf("actual" to it.toString(), "expected" to ProfileMetadata.SCHEMA.toString()),
+            )
+        }
+
+        init {
+            value("schema", INTEGER, ProfileDocument::schema, { copy(schema = it) }, "Profile schema version; schema 2 is the current preview.", required = true, rule = SUPPORTED_SCHEMA)
+            value("id", TEXT, ProfileDocument::id, { copy(id = it) }, "Stable lowercase letters/digits with interior dots or hyphens.", required = true, type = "slug",
+                rule = FieldRule { if (!isProfileId(it)) reject("Use 1-128 lowercase letters or digits with interior dots and hyphens; consecutive dots are not allowed.", "profile-id-invalid") })
+            value("version", TEXT, ProfileDocument::version, { copy(version = it) }, "Semantic version of this profile's content.", required = true, type = "version",
+                rule = matching(CONTENT_VERSION, "Expected semantic version MAJOR.MINOR.PATCH.", "semantic-version-required"))
+            value("display_name", TEXT, ProfileDocument::displayName, { copy(displayName = it) }, "Human-readable panel name.", required = true, rule = requiredText())
+            value("soc_class", TEXT, ProfileDocument::socClass, { copy(socClass = it) }, "Human-readable SoC family.", required = true, rule = requiredText())
+            value("setting_defaults", OBJECT, ProfileDocument::settingDefaults, { copy(settingDefaults = it) },
+                "Defaults keyed by the settings reference's persistent setting keys. Values must use the setting's YAML scalar type and declared range; unknown, retired, read-only, transient and machine-owned keys are refused. Stored choices always win, including a choice equal to the app default. Profile changes affect only absent keys. Identity, migrations, owner-scoped state and live controllers retain their existing authority. An untouched vendor Zigbee gateway is never stopped by a default.",
+                omitDefault = true, refuseNull = true)
+            group("logging", ProfileLogging, ProfileDocument::logging, { copy(logging = it) }, refuseNull = true, omitEmpty = true)
+            optional("soc", ProfileSoc, ProfileDocument::soc, { copy(soc = it) })
+            group("metadata", ProfileProvenance, ProfileDocument::metadata, { copy(metadata = it) }, required = true)
+            group("requires", ProfileRequirements, ProfileDocument::requires, { copy(requires = it) }, required = true)
+            group("match", ProfileMatch, ProfileDocument::match, { copy(match = it) }, required = true)
+            group("platform", ProfilePlatform, ProfileDocument::platform, { copy(platform = it) }, required = true)
+            group("hardware", ProfileHardware, ProfileDocument::hardware, { copy(hardware = it) }, required = true)
+            group("sensors", ProfileSensors, ProfileDocument::sensors, { copy(sensors = it) })
+            group("identity", ProfileIdentity, ProfileDocument::identity, { copy(identity = it) })
+            group("input", ProfileInput, ProfileDocument::input, { copy(input = it) })
+            group("cpu", ProfileCpu, ProfileDocument::cpu, { copy(cpu = it) })
+            group("display", ProfileDisplay, ProfileDocument::display, { copy(display = it) })
+            group("provisioning", ProfileProvisioning, ProfileDocument::provisioning, { copy(provisioning = it) }, required = true)
+        }
+    }
+}
 
 /** Profiles select bounded core-owned rules, never arbitrary patterns or executable filters. */
 data class ProfileLogging(val knownNoise: List<String> = emptyList()) {
@@ -944,7 +990,20 @@ data class ProfileProvisioning(
     val display: ProfileProvisioningDisplay = ProfileProvisioningDisplay(),
     val packages: List<ProfilePackageIntent> = emptyList(),
     val recipes: List<ProfileRecipeSelection> = emptyList(),
-)
+) {
+    internal companion object : ProfileObject<ProfileProvisioning>(ProfileProvisioning()) {
+        init {
+            // The retired Shizuku recommendation: older and imported profiles still carry it.
+            retiredBlock("access", setOf("shizuku"))
+            group("software", ProfileProvisioningSoftware, ProfileProvisioning::software, { copy(software = it) })
+            group("display", ProfileProvisioningDisplay, ProfileProvisioning::display, { copy(display = it) })
+            objects("packages", ProfilePackageIntent, ProfileProvisioning::packages, { copy(packages = it) },
+                rule = atMost(128, "At most 128 package desired-state entries are allowed.", "package-count-limit"))
+            objects("recipes", ProfileRecipeSelection, ProfileProvisioning::recipes, { copy(recipes = it) },
+                rule = atMost(32, "At most 32 recipes are allowed.", "recipe-count-limit"))
+        }
+    }
+}
 
 data class ProfileProvisioningSoftware(
     val webView: ProfileWebViewProvisioning? = null,
@@ -955,9 +1014,19 @@ data class ProfileProvisioningSoftware(
      */
     val renderers: List<String> = emptyList(),
 ) {
-    companion object {
+    internal companion object : ProfileObject<ProfileProvisioningSoftware>(ProfileProvisioningSoftware()) {
         /** `webview` is the panel's system WebView; `gecko` is the GeckoView engine a build can bundle. */
         val KNOWN_RENDERERS: List<String> = listOf("webview", "gecko")
+
+        init {
+            optional("webview", ProfileWebViewProvisioning, ProfileProvisioningSoftware::webView, { copy(webView = it) })
+            optional("companion", ProfileCompanionProvisioning, ProfileProvisioningSoftware::companion, { copy(companion = it) })
+            value("renderers", TEXTS, ProfileProvisioningSoftware::renderers, { copy(renderers = it) },
+                "Engines that may draw the dashboard, most preferred first; Panel Assistant uses the first it can achieve. Omitted means the system WebView.",
+                omitDefault = true,
+                rule = atMost<String>(KNOWN_RENDERERS.size, "At most ${KNOWN_RENDERERS.size} renderers are allowed.") +
+                    eachOnce(oneOf(KNOWN_RENDERERS) { "Unknown renderer '$it'; expected one of ${KNOWN_RENDERERS.joinToString()}." }) { "Duplicate renderer '$it'." })
+        }
     }
 }
 
@@ -971,21 +1040,66 @@ data class ProfileWebViewProvisioning(
     /** Maximum Chromium major version supported on this panel's OS/API level (e.g. 138 on API 27). */
     val maxMajor: Int? = null,
 ) {
-    companion object {
-        val KNOWN_ABIS: Set<String> = setOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
-        const val MAX_PROVIDERS = 8
-        const val MAX_MAJOR_UPPER_BOUND = 9999
+    internal companion object : ProfileObject<ProfileWebViewProvisioning>(ProfileWebViewProvisioning()) {
+        private val KNOWN_ABIS = listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+
+        init {
+            value("artifact", TEXT, ProfileWebViewProvisioning::artifact, { copy(artifact = it) }, "Core-owned APK artifact and signer trust root.",
+                rule = oneOf(ProfileArtifacts.webViews.keys.sorted(), "unknown-webview-artifact") { "Unknown core-owned WebView artifact '$it'." })
+            value("abis", TEXTS, ProfileWebViewProvisioning::abis, { copy(abis = it) },
+                "Android ABIs this panel's userspace requires a WebView APK to provide.", omitDefault = true,
+                rule = atMost<String>(KNOWN_ABIS.size, "At most ${KNOWN_ABIS.size} WebView ABIs are allowed.") +
+                    eachOnce(oneOf(KNOWN_ABIS) { "Unknown Android ABI '$it'; expected one of ${KNOWN_ABIS.joinToString()}." }) { "Duplicate WebView ABI '$it'." })
+            value("providers", TEXTS, ProfileWebViewProvisioning::providers, { copy(providers = it) },
+                "WebView provider package names accepted by this firmware's config_webview_packages.xml.", type = "package-name[]", omitDefault = true,
+                rule = atMost<String>(8, "At most 8 WebView provider packages are allowed.") +
+                    eachOnce(PACKAGE_NAME) { "Duplicate WebView provider package '$it'." })
+            value("max_major", INTEGER, ProfileWebViewProvisioning::maxMajor, { copy(maxMajor = it) },
+                "Maximum Chromium major version supported on this panel's OS/API level (for example 138 on Android 8.1 / API 27).",
+                rule = within(1..9999, "Maximum Chromium major must be between 1 and 9999."))
+        }
     }
 }
 
 data class ProfileCompanionProvisioning(
     val maxVersion: String,
-)
+) {
+    internal companion object : ProfileObject<ProfileCompanionProvisioning>(ProfileCompanionProvisioning("")) {
+        init {
+            value("max_version", TEXT, ProfileCompanionProvisioning::maxVersion, { copy(maxVersion = it) }, "Newest known-good Companion version.",
+                required = true, documentedRequired = false, type = "version", rule = RELEASE_VERSION)
+        }
+    }
+}
 
 data class ProfileProvisioningDisplay(
     val density: ProfileDensity? = null,
     val fontScale: Float? = null,
-)
+) {
+    internal companion object : ProfileObject<ProfileProvisioningDisplay>(ProfileProvisioningDisplay()) {
+        private val DENSITY = FieldKind<ProfileDensity>(
+            "integer|strategy", INTEGER.missing,
+            encode = { if (it is ProfileDensity.Fixed) it.value else (it as ProfileDensity.Strategy).id },
+        ) { raw, path, issues ->
+            when (raw) {
+                is String -> ProfileDensity.Strategy(raw)
+                is Number -> raw.asInt()?.let(ProfileDensity::Fixed)
+                    ?: refuse(issues, path, "Expected a 32-bit integer or named strategy.", "expected-32-bit-integer-or-strategy")
+                else -> refuse(issues, path, "Expected an integer or named strategy.", "expected-integer-or-strategy")
+            }
+        }
+
+        init {
+            value("density", DENSITY, ProfileProvisioningDisplay::density, { copy(density = it) }, "Recommended fixed dpi or nspanel-variant strategy.",
+                rule = FieldRule {
+                    if (it is ProfileDensity.Fixed && it.value !in 80..640) reject("Density must be between 80 and 640 dpi.", "density-range")
+                    if (it is ProfileDensity.Strategy && it.id != "nspanel-variant") reject("Unknown core strategy '${it.id}'.", "unknown-core-strategy-value", mapOf("value" to it.id))
+                })
+            value("font_scale", NUMBER, ProfileProvisioningDisplay::fontScale, { copy(fontScale = it) }, "Recommended WebView text scale.",
+                rule = within(0.5f..1.5f, "Font scale must be between 0.5 and 1.5.", "font-scale-range"))
+        }
+    }
+}
 
 data class ProfilePackageIntent(
     val packageName: String,
@@ -993,7 +1107,28 @@ data class ProfilePackageIntent(
     val importance: ProfileProvisioningImportance,
     val tags: List<String> = emptyList(),
     val note: String = "",
-)
+) {
+    internal companion object : ProfileObject<ProfilePackageIntent>(
+        ProfilePackageIntent("", ProfilePackageDesiredState.DISABLED, ProfileProvisioningImportance.OPTIONAL),
+    ) {
+        private val TAG = Regex("^[a-z][a-z0-9-]{0,23}$")
+
+        init {
+            value("package", TEXT, ProfilePackageIntent::packageName, { copy(packageName = it) }, "Android package whose desired state is declared.",
+                required = true, type = "package-name", rule = PACKAGE_NAME)
+            value("desired_state", oneOfEntries(ProfilePackageDesiredState.entries, ProfilePackageDesiredState::yamlName), ProfilePackageIntent::desiredState,
+                { copy(desiredState = it) }, "Desired package state; never implicit consent.", documentedRequired = true, refuseNull = true)
+            value("importance", oneOfEntries(ProfileProvisioningImportance.entries, ProfileProvisioningImportance::yamlName), ProfilePackageIntent::importance,
+                { copy(importance = it) }, "Presentation priority only.", documentedRequired = true, refuseNull = true)
+            value("tags", TEXTS, ProfilePackageIntent::tags, { copy(tags = it) }, "Bounded classifier labels.",
+                rule = FieldRule(maximumItems = 8) {
+                    if (it.size > 8 || !it.all(TAG::matches)) reject("Use at most 8 lowercase tags of at most 24 characters.", "package-tag-bounds")
+                })
+            value("note", TEXT, ProfilePackageIntent::note, { copy(note = it) }, "Bounded explanatory note; never procedure text.",
+                rule = FieldRule { if (it.length > 500) reject("Note must not exceed 500 characters.", "package-note-length-limit") })
+        }
+    }
+}
 
 enum class ProfilePackageDesiredState(val yamlName: String) {
     DISABLED("disabled"),
@@ -1004,7 +1139,14 @@ enum class ProfileProvisioningImportance(val yamlName: String) {
     OPTIONAL("optional"),
 }
 
-data class ProfileRecipeSelection(val id: String)
+data class ProfileRecipeSelection(val id: String) {
+    internal companion object : ProfileObject<ProfileRecipeSelection>(ProfileRecipeSelection("")) {
+        init {
+            value("id", TEXT, ProfileRecipeSelection::id, { copy(id = it) }, "Core-owned provisioning recipe id; no arguments or commands.", required = true,
+                rule = oneOf(ProfileMetadata.recipes.sorted(), "unknown-core-recipe") { "Unknown core-owned recipe '$it'." })
+        }
+    }
+}
 
 private val MATCH_PRIORITY = within(0..1000, "Must be between 0 and 1000.", "match-priority-range")
 private val RELEASE_VERSION = FieldRule<String> {

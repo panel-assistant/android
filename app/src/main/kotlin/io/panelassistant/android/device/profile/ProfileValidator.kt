@@ -12,7 +12,6 @@ import io.panelassistant.android.device.SuForm
 import io.panelassistant.android.hardware.LedTransfer
 import io.panelassistant.android.hardware.TransferCurve
 import io.panelassistant.android.util.UpdateChecker
-import java.net.URI
 
 internal object ProfileValidator {
     /** Admit against the existing registry before converting YAML scalars to canonical config text. */
@@ -37,8 +36,6 @@ internal object ProfileValidator {
         return admitted
     }
 
-    private val packagePattern = Regex("^[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z0-9_]+)+$")
-    private val contentVersionPattern = Regex("^(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$")
 
     fun validate(document: ProfileDocument, coreVersion: String, bundled: Boolean): List<ProfileIssue> {
         val issues = mutableListOf<ProfileIssue>()
@@ -54,37 +51,7 @@ internal object ProfileValidator {
             code: String? = null,
             params: Map<String, String> = emptyMap(),
         ) { issues += ProfileIssue(ProfileIssueSeverity.WARNING, path, message, code?.let { runCatching { ProfilePresentation(it, params) }.getOrNull() }) }
-        fun boundedText(value: String?, path: String, max: Int = 100) {
-            if (value != null && (value.isBlank() || value.length > max || value.any { it.code < 0x20 || it.code == 0x7f })) {
-                reject(
-                    path,
-                    "Must contain 1-$max characters without control characters.",
-                    "bounded-text",
-                    mapOf("min" to "1", "max" to max.toString()),
-                )
-            }
-        }
-        if (document.schema != ProfileMetadata.SCHEMA) reject(
-            "schema",
-            "Unsupported schema ${document.schema}; expected ${ProfileMetadata.SCHEMA}.",
-            "unsupported-schema",
-            mapOf("actual" to document.schema.toString(), "expected" to ProfileMetadata.SCHEMA.toString()),
-        )
-        if (!isProfileId(document.id)) reject("id", "Use 1-128 lowercase letters or digits with interior dots and hyphens; consecutive dots are not allowed.", "profile-id-invalid")
-        if (!contentVersionPattern.matches(document.version)) reject("version", "Expected semantic version MAJOR.MINOR.PATCH.", "semantic-version-required")
-        fun boundedRequiredText(value: String, path: String, max: Int = 100) {
-            if (value.isBlank() || value.length > max) {
-                reject(
-                    path,
-                    "Must contain 1-$max characters.",
-                    "bounded-text-basic",
-                    mapOf("min" to "1", "max" to max.toString()),
-                )
-            }
-        }
-        boundedRequiredText(document.displayName, "display_name")
-        boundedRequiredText(document.socClass, "soc_class")
-        ProfileLogging.validate(document.logging, "logging", issues)
+        ProfileDocument.validate(document, "", issues)
         val settingDefaults = mutableMapOf<String, String>()
         document.settingDefaults.forEach { (key, value) ->
             val admitted = settingDefault(key, value)
@@ -96,7 +63,6 @@ internal object ProfileValidator {
             requireNotNull(SettingsRegistry.spec("auto_brightness_minimum_percent")).default.toInt(),
             requireNotNull(SettingsRegistry.spec("auto_brightness_maximum_percent")).default.toInt(),
         )?.let { reject("setting_defaults.auto_brightness_maximum_percent", it) }
-        ProfileProvenance.validate(document.metadata, "metadata", issues)
         val seenLinkUrls = mutableSetOf<String>()
         val seenLinkLabels = mutableSetOf<String>()
         document.metadata.source?.let {
@@ -109,7 +75,6 @@ internal object ProfileValidator {
             if (!seenLinkLabels.add(link.label.lowercase())) reject("$path.label", "Profile link labels must be unique.", "duplicate-profile-link-label")
         }
         document.soc?.let { soc ->
-            ProfileSoc.validate(soc, "soc", issues)
             val architectures = mutableSetOf<String>()
             var totalCores = 0
             soc.cpuCores.forEachIndexed { index, cluster ->
@@ -123,8 +88,6 @@ internal object ProfileValidator {
         }
         if (document.match.fallback && (!bundled || document.id != "generic")) reject("match.fallback", "Only the bundled generic profile may be a fallback.", "generic-fallback-only")
         if (!document.match.fallback && document.match.any.isEmpty()) reject("match.any", "At least one match group is required.", "match-group-required")
-        ProfileMatch.validate(document.match, "match", issues)
-        ProfileRequirements.validate(document.requires, "requires", issues)
         document.requires.minCoreVersion?.let {
             if (isReleaseVersion(it) && (UpdateChecker.compareVersions(coreVersion, it) ?: -1) < 0) reject(
                 "requires.min_core_version",
@@ -137,12 +100,10 @@ internal object ProfileValidator {
         document.requires.drivers.forEach {
             if (it !in knownDrivers) reject("requires.drivers", "Unknown core driver '$it'.", "unknown-core-driver", mapOf("value" to it))
         }
-        ProfilePlatform.validate(document.platform, "platform", issues)
         if (document.platform.suForm == SuForm.NONE.yamlName && document.platform.appCanSu) reject("platform.app_can_su", "Cannot be true when su_form is none.", "app-su-needs-su-form")
         if (document.hardware.screenOff == ScreenOff.VENDOR_RPC.yamlName && document.platform.launcher.vendorService == null) {
             reject("hardware.screen_off", "The vendor-rpc route needs platform.launcher.vendor_service to name the vendor's local port.")
         }
-        ProfileHardware.validate(document.hardware, "hardware", issues)
         document.hardware.backlight?.let { backlight ->
             val curve = runCatching { backlight.curve.toTransferCurve() }.onFailure {
                 reject("hardware.backlight", "Invalid backlight transfer: ${it.message}.")
@@ -203,7 +164,6 @@ internal object ProfileValidator {
                 reject("hardware.relay_gpio_control", "hardware.relay_count must equal the number of relay GPIOs.", "relay-count-matches-gpios")
             }
         }
-        ProfileSensors.validate(document.sensors, "sensors", issues)
         if (document.sensors.proximityDeclared == false) {
             if (document.sensors.proximityTechnology != null) {
                 reject("sensors.proximity_technology", "A proximity technology cannot be declared when sensors.proximity is false.")
@@ -281,18 +241,6 @@ internal object ProfileValidator {
         if (document.sensors.cht8305AndroidFallback && !document.sensors.cht8305) {
             reject("sensors.cht8305_android_fallback", "CHT8305 Android SensorManager fallback requires sensors.cht8305 to be true.")
         }
-        ProfileIdentity.validate(document.identity, "identity", issues)
-        ProfileInput.validate(document.input, "input", issues)
-        ProfileCpu.validate(document.cpu, "cpu", issues)
-        ProfileDisplay.validate(document.display, "display", issues)
-        when (val density = document.provisioning.display.density) {
-            is ProfileDensity.Fixed -> if (density.value !in 80..640) reject("provisioning.display.density", "Density must be between 80 and 640 dpi.", "density-range")
-            is ProfileDensity.Strategy -> if (density.id != "nspanel-variant") reject("provisioning.display.density", "Unknown core strategy '${density.id}'.", "unknown-core-strategy-value", mapOf("value" to density.id))
-            null -> Unit
-        }
-        document.provisioning.display.fontScale?.let {
-            if (it !in 0.5f..1.5f) reject("provisioning.display.font_scale", "Font scale must be between 0.5 and 1.5.", "font-scale-range")
-        }
         val geometry = document.display.geometry
         if (geometry.isNotEmpty() && document.display.physicalPpi != null) {
             reject("display.physical_ppi", "Use display.geometry or the legacy display.physical_ppi, not both.", "display-geometry-invalid")
@@ -338,91 +286,32 @@ internal object ProfileValidator {
             if (keys.nearCode !in 1..767 || keys.farCode !in 1..767 || keys.nearCode == keys.farCode) reject(path, "Use two distinct Linux input codes between 1 and 767.", "linux-input-code-range")
             if (document.input.evdevButtons.any { it.code in setOf(keys.nearCode, keys.farCode) }) reject(path, "Proximity key codes cannot also be buttons.", "duplicate-evdev-mapping")
         }
-        document.provisioning.software.renderers.let { renderers ->
-            val known = ProfileProvisioningSoftware.KNOWN_RENDERERS
-            if (renderers.size > known.size) {
-                reject("provisioning.software.renderers", "At most ${known.size} renderers are allowed.")
-            }
-            renderers.forEachIndexed { index, renderer ->
-                val path = "provisioning.software.renderers[$index]"
-                if (renderer !in known) {
-                    reject(path, "Unknown renderer '$renderer'; expected one of ${known.joinToString()}.")
-                } else if (renderers.indexOf(renderer) != index) {
-                    reject(path, "Duplicate renderer '$renderer'.")
-                }
-            }
-        }
         document.provisioning.software.webView?.let { webView ->
             if (webView.artifact == null && webView.abis.isEmpty() && webView.providers.isEmpty() && webView.maxMajor == null) {
                 reject("provisioning.software.webview", "Declare at least one of artifact, abis, providers or max_major.")
             }
-            if (webView.abis.size > ProfileWebViewProvisioning.KNOWN_ABIS.size) {
-                reject("provisioning.software.webview.abis", "At most ${ProfileWebViewProvisioning.KNOWN_ABIS.size} WebView ABIs are allowed.")
-            }
-            webView.abis.forEachIndexed { index, abi ->
-                val path = "provisioning.software.webview.abis[$index]"
-                if (abi !in ProfileWebViewProvisioning.KNOWN_ABIS) {
-                    reject(path, "Unknown Android ABI '$abi'; expected one of ${ProfileWebViewProvisioning.KNOWN_ABIS.sorted().joinToString()}.")
-                } else if (webView.abis.indexOf(abi) != index) {
-                    reject(path, "Duplicate WebView ABI '$abi'.")
+            ProfileArtifacts.webViews[webView.artifact]?.let { spec ->
+                if (!spec.abis.containsAll(webView.abis)) {
+                    val missing = webView.abis.filterNot { it in spec.abis }.joinToString()
+                    reject("provisioning.software.webview.artifact", "WebView artifact '${webView.artifact}' does not provide required ABI(s): $missing.")
+                }
+                if (webView.providers.isNotEmpty() && spec.packageName !in webView.providers) {
+                    reject("provisioning.software.webview.artifact", "WebView artifact '${webView.artifact}' package '${spec.packageName}' is not allowed by provisioning.software.webview.providers.")
+                }
+                if (webView.maxMajor != null && (spec.major <= 0 || spec.major > webView.maxMajor)) {
+                    reject("provisioning.software.webview.artifact", "WebView artifact '${webView.artifact}' Chromium major ${spec.major} exceeds provisioning.software.webview.max_major (${webView.maxMajor}).")
                 }
             }
-            if (webView.providers.size > ProfileWebViewProvisioning.MAX_PROVIDERS) {
-                reject("provisioning.software.webview.providers", "At most ${ProfileWebViewProvisioning.MAX_PROVIDERS} WebView provider packages are allowed.")
-            }
-            webView.providers.forEachIndexed { index, pkg ->
-                val path = "provisioning.software.webview.providers[$index]"
-                if (!packagePattern.matches(pkg)) {
-                    reject(path, "Invalid Android package name.", "android-package-name-invalid")
-                } else if (webView.providers.indexOf(pkg) != index) {
-                    reject(path, "Duplicate WebView provider package '$pkg'.")
-                }
-            }
-            webView.maxMajor?.let { maxMajor ->
-                if (maxMajor !in 1..ProfileWebViewProvisioning.MAX_MAJOR_UPPER_BOUND) {
-                    reject("provisioning.software.webview.max_major", "Maximum Chromium major must be between 1 and ${ProfileWebViewProvisioning.MAX_MAJOR_UPPER_BOUND}.")
-                }
-            }
-            webView.artifact?.let { artifact ->
-                val spec = ProfileArtifacts.webViews[artifact]
-                if (spec == null) {
-                    reject("provisioning.software.webview.artifact", "Unknown core-owned WebView artifact '$artifact'.", "unknown-webview-artifact", mapOf("value" to artifact))
-                } else {
-                    if (webView.abis.isNotEmpty() && !spec.abis.containsAll(webView.abis)) {
-                        val missing = webView.abis.filterNot { it in spec.abis }.joinToString()
-                        reject("provisioning.software.webview.artifact", "WebView artifact '$artifact' does not provide required ABI(s): $missing.")
-                    }
-                    if (webView.providers.isNotEmpty() && spec.packageName !in webView.providers) {
-                        reject("provisioning.software.webview.artifact", "WebView artifact '$artifact' package '${spec.packageName}' is not allowed by provisioning.software.webview.providers.")
-                    }
-                    if (webView.maxMajor != null && (spec.major <= 0 || spec.major > webView.maxMajor)) {
-                        reject("provisioning.software.webview.artifact", "WebView artifact '$artifact' Chromium major ${spec.major} exceeds provisioning.software.webview.max_major (${webView.maxMajor}).")
-                    }
-                }
-            }
-        }
-        document.provisioning.software.companion?.maxVersion?.let { version ->
-            if (!isReleaseVersion(version)) {
-                reject("provisioning.software.companion.max_version", "Expected a bounded dotted release version.", "dotted-release-version-required")
-            }
-        }
-        if (document.provisioning.packages.size > 128) {
-            reject("provisioning.packages", "At most 128 package desired-state entries are allowed.", "package-count-limit")
         }
         val seenPackages = mutableSetOf<String>()
         document.provisioning.packages.forEachIndexed { index, candidate ->
             val path = "provisioning.packages[$index]"
-            if (!packagePattern.matches(candidate.packageName)) reject("$path.package", "Invalid Android package name.", "android-package-name-invalid")
             if (!seenPackages.add(candidate.packageName)) reject("$path.package", "Duplicate package desired state.", "duplicate-package-desired-state")
-            if (candidate.tags.size > 8 || candidate.tags.any { !Regex("^[a-z][a-z0-9-]{0,23}$").matches(it) }) reject("$path.tags", "Use at most 8 lowercase tags of at most 24 characters.", "package-tag-bounds")
-            if (candidate.note.length > 500) reject("$path.note", "Note must not exceed 500 characters.", "package-note-length-limit")
         }
-        if (document.provisioning.recipes.size > 32) reject("provisioning.recipes", "At most 32 recipes are allowed.", "recipe-count-limit")
         val seenRecipes = mutableSetOf<String>()
         document.provisioning.recipes.forEachIndexed { index, recipe ->
             val path = "provisioning.recipes[$index].id"
             if (!seenRecipes.add(recipe.id)) reject(path, "Duplicate recipe selection.", "duplicate-recipe-selection")
-            if (recipe.id !in ProfileMetadata.recipes) reject(path, "Unknown core-owned recipe '${recipe.id}'.", "unknown-core-recipe", mapOf("value" to recipe.id))
         }
         expectedDrivers(document).forEach { driver ->
             if (driver !in document.requires.drivers) reject("requires.drivers", "Capability requires core driver '$driver'.", "capability-driver-required", mapOf("value" to driver))

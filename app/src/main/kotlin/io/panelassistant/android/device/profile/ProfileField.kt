@@ -26,7 +26,7 @@ internal abstract class ProfileObject<O : Any>(private val blank: O) {
         decodeOrNull(value, path, issues, required) ?: decodeMap(emptyMap(), path, issues)
 
     fun decodeOrNull(value: Any?, path: String, issues: MutableList<ProfileIssue>, required: Boolean = false): O? {
-        val map = profileMap(value, path, issues, required) ?: return null
+        val map = profileMap(value, path.ifEmpty { "$" }, issues, required) ?: return null
         val known = fields.mapTo(mutableSetOf()) { it.key }
         map.keys.filterNot { it in known }.forEach { issues += profileError(child(path, it), "Unknown field.", "unknown-field") }
         return decodeMap(map, path, issues)
@@ -183,19 +183,19 @@ internal class FieldKind<V : Any>(
 )
 
 internal val TEXT = FieldKind<String>("string", { profileError(it, "Required string is missing.", "required-string") }) { raw, path, issues ->
-    raw as? String ?: reject(issues, path, "Expected a string.", "expected-string")
+    raw as? String ?: refuse(issues, path, "Expected a string.", "expected-string")
 }
 
 internal val BOOLEAN = FieldKind<Boolean>("boolean", { profileError(it, "Required boolean is missing.", "required-boolean") }) { raw, path, issues ->
-    raw as? Boolean ?: reject(issues, path, "Expected a boolean.", "expected-boolean")
+    raw as? Boolean ?: refuse(issues, path, "Expected a boolean.", "expected-boolean")
 }
 
 internal val INTEGER = FieldKind<Int>("integer", { profileError(it, "Required integer is missing.", "required-integer") }) { raw, path, issues ->
-    raw.asInt() ?: reject(issues, path, "Expected a 32-bit integer.", "expected-integer")
+    raw.asInt() ?: refuse(issues, path, "Expected a 32-bit integer.", "expected-integer")
 }
 
 internal val NUMBER = FieldKind<Float>("number", { profileError(it, "Required finite number is missing.") }) { raw, path, issues ->
-    raw.asFiniteFloat() ?: reject(issues, path, "Expected a finite number.", "expected-finite-number")
+    raw.asFiniteFloat() ?: refuse(issues, path, "Expected a finite number.", "expected-finite-number")
 }
 
 /** A number kept at the precision the author wrote. */
@@ -221,16 +221,16 @@ internal fun <E : Any> oneOfEntries(entries: List<E>, yamlName: (E) -> String) =
     FieldKind("enum", TEXT.missing, entries.map(yamlName), yamlName) { raw, path, issues ->
         TEXT.decode(raw, path, issues)?.let { name ->
             entries.firstOrNull { yamlName(it) == name }
-                ?: reject(issues, path, "Unknown value '$name'.", "unknown-value", mapOf("value" to name))
+                ?: refuse(issues, path, "Unknown value '$name'.", "unknown-value", mapOf("value" to name))
         }
     }
 
-private fun reject(issues: MutableList<ProfileIssue>, path: String, message: String, code: String, params: Map<String, String> = emptyMap()): Nothing? {
+internal fun refuse(issues: MutableList<ProfileIssue>, path: String, message: String, code: String, params: Map<String, String> = emptyMap()): Nothing? {
     issues += profileError(path, message, code, params)
     return null
 }
 
-private fun Any?.asInt(): Int? = (this as? Number)
+internal fun Any?.asInt(): Int? = (this as? Number)
     ?.takeIf { it.toDouble() % 1.0 == 0.0 && it.toLong() in Int.MIN_VALUE..Int.MAX_VALUE }?.toInt()
 
 private fun Any?.asFiniteFloat(): Float? = (this as? Number)

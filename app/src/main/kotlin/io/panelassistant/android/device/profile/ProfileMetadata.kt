@@ -67,43 +67,8 @@ object ProfileMetadata {
         "tpa10.vendor-stack-minimize",
     )
 
-    val schema: ProfileSchemaDescriptor = ProfileSchemaDescriptor(
-        schema = SCHEMA,
-        maxBytes = MAX_BYTES,
-        fields = listOf(
-            field("schema", "integer", true, "Profile schema version; schema 2 is the current preview."),
-            field("id", "slug", true, "Stable lowercase letters/digits with interior dots or hyphens."),
-            field("version", "version", true, "Semantic version of this profile's content."),
-            field("display_name", "string", true, "Human-readable panel name."),
-            field("soc_class", "string", true, "Human-readable SoC family."),
-            field("setting_defaults", "object", false, "Defaults keyed by the settings reference's persistent setting keys. Values must use the setting's YAML scalar type and declared range; unknown, retired, read-only, transient and machine-owned keys are refused. Stored choices always win, including a choice equal to the app default. Profile changes affect only absent keys. Identity, migrations, owner-scoped state and live controllers retain their existing authority. An untouched vendor Zigbee gateway is never stopped by a default."),
-        ) + ProfileLogging.describe("logging") + ProfileSoc.describe("soc") + ProfileProvenance.describe("metadata") +
-            ProfileRequirements.describe("requires") + ProfileMatch.describe("match") + ProfilePlatform.describe("platform") + ProfileHardware.describe("hardware") + ProfileSensors.describe("sensors") + ProfileIdentity.describe("identity") + ProfileInput.describe("input") +
-            ProfileCpu.describe("cpu") + ProfileDisplay.describe("display") + listOf(
-            field("provisioning.software.webview.artifact", "enum", false, "Core-owned APK artifact and signer trust root.", ProfileArtifacts.webViews.keys.sorted()),
-            field("provisioning.software.webview.abis", "string[]", false, "Android ABIs this panel's userspace requires a WebView APK to provide.", ProfileWebViewProvisioning.KNOWN_ABIS.sorted()),
-            field("provisioning.software.webview.providers", "package-name[]", false, "WebView provider package names accepted by this firmware's config_webview_packages.xml."),
-            field("provisioning.software.webview.max_major", "integer", false, "Maximum Chromium major version supported on this panel's OS/API level (for example 138 on Android 8.1 / API 27)."),
-            field("provisioning.software.renderers", "string[]", false, "Engines that may draw the dashboard, most preferred first; Panel Assistant uses the first it can achieve. Omitted means the system WebView.", ProfileProvisioningSoftware.KNOWN_RENDERERS),
-            field("provisioning.software.companion.max_version", "version", false, "Newest known-good Companion version."),
-            field("provisioning.display.density", "integer|strategy", false, "Recommended fixed dpi or nspanel-variant strategy."),
-            field("provisioning.display.font_scale", "number", false, "Recommended WebView text scale."),
-            field("provisioning.packages[].package", "package-name", true, "Android package whose desired state is declared."),
-            field("provisioning.packages[].desired_state", "enum", true, "Desired package state; never implicit consent.", listOf("disabled")),
-            field("provisioning.packages[].importance", "enum", true, "Presentation priority only.", listOf("recommended", "optional")),
-            field("provisioning.packages[].tags", "string[]", false, "Bounded classifier labels."),
-            field("provisioning.packages[].note", "string", false, "Bounded explanatory note; never procedure text."),
-            field("provisioning.recipes[].id", "enum", true, "Core-owned provisioning recipe id; no arguments or commands.", recipes.sorted()),
-        ),
-    )
-
-    private fun field(
-        path: String,
-        type: String,
-        required: Boolean,
-        description: String,
-        values: List<String> = emptyList(),
-    ) = ProfileFieldDescriptor(path, type, required, values, description)
+    /** Lazy, because the profile definitions it lists read this object's own tables. */
+    val schema: ProfileSchemaDescriptor by lazy { ProfileSchemaDescriptor(SCHEMA, MAX_BYTES, ProfileDocument.describe("")) }
 }
 
 /**
