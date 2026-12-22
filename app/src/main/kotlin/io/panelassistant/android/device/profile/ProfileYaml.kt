@@ -186,12 +186,6 @@ private class SchemaReader(private val issues: MutableList<ProfileIssue>) {
         val platform = map(root["platform"], "platform", setOf("su_form", "app_can_su", "has_recents", "has_native_navbar", "launcher", "vendor_mdns"), required = true).orEmpty()
         val launcher = map(platform["launcher"], "platform.launcher", setOf("vendor_home_packages", "vendor_service")).orEmpty()
         val vendorService = map(launcher["vendor_service"], "platform.launcher.vendor_service", setOf("activity", "port"))
-        val hardware = map(root["hardware"], "hardware", setOf(
-            "led", "screen_off", "has_button_backlight", "local_wake", "zigbee_gateway_dir", "ezsp_mode", "relay_base",
-            "relay_base_fallbacks", "relay_count", "relay_polarity", "relay_gpio_control", "button_led_gpio_base", "touch_click_gain", "camera", "microphone", "speaker", "battery",
-            "camera_lens_offset_px", "backlight", "min_brightness", "button_backlight", "microphone_capture",
-        ), required = true).orEmpty()
-        val led = map(hardware["led"], "hardware.led", setOf("mechanism", "transfer", "gamma", "points", "floor", "count"), required = true).orEmpty()
         val identity = map(root["identity"], "identity", setOf("manufacturer", "model", "model_label_strategy")).orEmpty()
         val input = map(root["input"], "input", setOf("evdev_buttons", "has_physical_buttons", "proximity_keys")).orEmpty()
         val cpu = map(root["cpu"], "cpu", setOf("governors")).orEmpty()
@@ -292,41 +286,7 @@ private class SchemaReader(private val issues: MutableList<ProfileIssue>) {
                 ),
                 vendorMdns = stringList(platform["vendor_mdns"], "platform.vendor_mdns"),
             ),
-            hardware = ProfileHardware(
-                led = lightCurve(led, "hardware.led", transferRequired = false).let { curve ->
-                    ProfileLed(
-                        mechanism = string(led, "mechanism", "hardware.led", required = true).orEmpty(),
-                        transfer = curve.transfer,
-                        gamma = curve.gamma,
-                        points = curve.points,
-                        floor = curve.floor,
-                        count = integer(led, "count", "hardware.led"),
-                    )
-                },
-                screenOff = string(hardware, "screen_off", "hardware", required = true).orEmpty(),
-                hasButtonBacklight = boolean(hardware, "has_button_backlight", "hardware") ?: false,
-                // Absent stays null (undeclared); an explicit empty list is a declaration of its own.
-                localWake = if (hardware.containsKey("local_wake")) stringList(hardware["local_wake"], "hardware.local_wake") else null,
-                zigbeeGatewayDir = string(hardware, "zigbee_gateway_dir", "hardware"),
-                ezspMode = string(hardware, "ezsp_mode", "hardware"),
-                relayBase = string(hardware, "relay_base", "hardware"),
-                relayBaseFallbacks = stringList(hardware["relay_base_fallbacks"], "hardware.relay_base_fallbacks"),
-                relayCount = integer(hardware, "relay_count", "hardware"),
-                relayPolarity = string(hardware, "relay_polarity", "hardware"),
-                relayGpioControl = intList(hardware["relay_gpio_control"], "hardware.relay_gpio_control"),
-                buttonLedGpioBase = integer(hardware, "button_led_gpio_base", "hardware"),
-                touchClickGain = float(hardware, "touch_click_gain", "hardware"),
-                cameraDeclared = boolean(hardware, "camera", "hardware"),
-                microphoneDeclared = boolean(hardware, "microphone", "hardware"),
-                microphoneCapture = microphoneCapture(hardware["microphone_capture"]),
-                hasSpeaker = boolean(hardware, "speaker", "hardware") ?: true,
-                batteryDeclared = boolean(hardware, "battery", "hardware"),
-                cameraLensOffsetPx = integer(hardware, "camera_lens_offset_px", "hardware"),
-                backlight = backlight(hardware["backlight"]),
-                minBrightness = integer(hardware, "min_brightness", "hardware"),
-                buttonBacklight = map(hardware["button_backlight"], "hardware.button_backlight", CURVE_KEYS)
-                    ?.let { lightCurve(it, "hardware.button_backlight", transferRequired = true) },
-            ),
+            hardware = ProfileHardware.decode(root["hardware"], "hardware", issues, required = true),
             sensors = ProfileSensors.decode(root["sensors"], "sensors", issues),
             identity = ProfileIdentity(
                 manufacturer = string(identity, "manufacturer", "identity"),
@@ -593,15 +553,6 @@ private class SchemaReader(private val issues: MutableList<ProfileIssue>) {
             } else item
         }
 
-    private fun intList(value: Any?, path: String): List<Int> =
-        list(value, path, false).mapIndexedNotNull { index, item ->
-            val number = item as? Number
-            if (number == null || number.toDouble() % 1.0 != 0.0 || number.toLong() !in Int.MIN_VALUE..Int.MAX_VALUE) {
-                issues += error("$path[$index]", "Expected a 32-bit integer.", "expected-integer")
-                null
-            } else number.toInt()
-        }
-
     private fun string(map: Map<String, Any?>, key: String, path: String, required: Boolean = false): String? {
         val fullPath = if (path == "$") key else "$path.$key"
         if (!map.containsKey(key) || map[key] == null) {
@@ -613,52 +564,6 @@ private class SchemaReader(private val issues: MutableList<ProfileIssue>) {
             null
         }
     }
-
-    private fun microphoneCapture(value: Any?): io.panelassistant.android.audio.MicrophoneCaptureDeclaration? {
-        val path = "hardware.microphone_capture"
-        val fields = map(value, path, MICROPHONE_CAPTURE_KEYS) ?: return null
-        return io.panelassistant.android.audio.MicrophoneCaptureDeclaration(
-            source = string(fields, "source", path),
-            sampleRateHz = integer(fields, "sample_rate_hz", path),
-            channels = integer(fields, "channels", path),
-            downmix = string(fields, "downmix", path),
-            preferredDevice = string(fields, "preferred_device", path),
-            warmupReads = integer(fields, "warmup_reads", path),
-            platformAec = string(fields, "platform_aec", path),
-        )
-    }
-
-    private fun backlight(value: Any?): ProfileBacklight? {
-        val path = "hardware.backlight"
-        val fields = map(value, path, CURVE_KEYS + "route") ?: return null
-        return ProfileBacklight(
-            curve = lightCurve(fields, path, transferRequired = true),
-            route = string(fields, "route", path),
-        )
-    }
-
-    /** The curve fields every light shares; shape rules belong to [ProfileLightCurve.toTransferCurve]. */
-    private fun lightCurve(fields: Map<String, Any?>, path: String, transferRequired: Boolean): ProfileLightCurve =
-        ProfileLightCurve(
-            transfer = string(fields, "transfer", path, required = transferRequired) ?: "identity",
-            gamma = float(fields, "gamma", path)?.let { (fields["gamma"] as Number).toDouble() },
-            points = if (fields["points"] != null) controlPoints(fields["points"], "$path.points") else null,
-            floor = integer(fields, "floor", path),
-        )
-
-    /** `[[request, hardware], ...]` integer pairs; shape rules (ends, monotonicity) belong to the curve. */
-    private fun controlPoints(value: Any?, path: String): List<Pair<Int, Int>> =
-        list(value, path, required = true).mapIndexedNotNull { index, item ->
-            val pair = item as? List<*>
-            val request = (pair?.getOrNull(0) as? Number)?.takeIf { it.toDouble() % 1.0 == 0.0 }
-            val level = (pair?.getOrNull(1) as? Number)?.takeIf { it.toDouble() % 1.0 == 0.0 }
-            if (pair?.size != 2 || request == null || level == null) {
-                issues += error("$path[$index]", "Expected an integer pair [request, hardware].")
-                null
-            } else {
-                request.toInt() to level.toInt()
-            }
-        }
 
     private fun integer(map: Map<String, Any?>, key: String, path: String, required: Boolean = false): Int? {
         val fullPath = if (path == "$") key else "$path.$key"
@@ -773,45 +678,7 @@ internal fun ProfileDocument.toYamlMap(): Map<String, Any?> = linkedMapOf(
         ).withoutNullValues().takeIf { it.isNotEmpty() },
         "vendor_mdns" to platform.vendorMdns.takeIf { it.isNotEmpty() },
     ).withoutNullValues(),
-    "hardware" to linkedMapOf(
-        "led" to linkedMapOf<String, Any?>("mechanism" to hardware.led.mechanism, "count" to hardware.led.count)
-            .apply { putAll(hardware.led.curve.toYamlFields()) }.withoutNullValues(),
-        "screen_off" to hardware.screenOff,
-        "has_button_backlight" to hardware.hasButtonBacklight,
-        // Null is dropped and an empty list is written, so undeclared and "Home Assistant only" both survive.
-        "local_wake" to hardware.localWake,
-        "zigbee_gateway_dir" to hardware.zigbeeGatewayDir,
-        "ezsp_mode" to hardware.ezspMode,
-        "relay_base" to hardware.relayBase,
-        "relay_base_fallbacks" to hardware.relayBaseFallbacks.takeIf { it.isNotEmpty() },
-        "relay_count" to hardware.relayCount,
-        "relay_polarity" to hardware.relayPolarity,
-        "relay_gpio_control" to hardware.relayGpioControl.takeIf { it.isNotEmpty() },
-        "button_led_gpio_base" to hardware.buttonLedGpioBase,
-        "touch_click_gain" to hardware.touchClickGain,
-        "camera" to hardware.cameraDeclared,
-        "microphone" to hardware.microphoneDeclared,
-        "microphone_capture" to hardware.microphoneCapture?.let {
-            linkedMapOf<String, Any?>(
-                "source" to it.source,
-                "sample_rate_hz" to it.sampleRateHz,
-                "channels" to it.channels,
-                "downmix" to it.downmix,
-                "preferred_device" to it.preferredDevice,
-                "warmup_reads" to it.warmupReads,
-                "platform_aec" to it.platformAec,
-            ).withoutNullValues()
-        },
-        // Written only when false, so profiles that never declared it keep their canonical form.
-        "speaker" to hardware.hasSpeaker.takeUnless { it },
-        "battery" to hardware.batteryDeclared,
-        "camera_lens_offset_px" to hardware.cameraLensOffsetPx,
-        "backlight" to hardware.backlight?.let { backlight ->
-            backlight.curve.toYamlFields().apply { put("route", backlight.route) }.withoutNullValues()
-        },
-        "min_brightness" to hardware.minBrightness,
-        "button_backlight" to hardware.buttonBacklight?.toYamlFields()?.withoutNullValues(),
-    ).withoutNullValues(),
+    "hardware" to ProfileHardware.encode(hardware),
     "sensors" to ProfileSensors.encode(sensors),
     "identity" to linkedMapOf(
         "manufacturer" to identity.manufacturer,
@@ -895,18 +762,4 @@ private fun error(
     path.removePrefix("$."),
     message,
     presentationCode?.let { runCatching { ProfilePresentation(it, presentationParams) }.getOrNull() },
-)
-
-private val CURVE_KEYS = setOf("transfer", "gamma", "points", "floor")
-
-private fun ProfileLightCurve.toYamlFields(): LinkedHashMap<String, Any?> = linkedMapOf(
-    "transfer" to transfer,
-    "gamma" to gamma,
-    "points" to points?.map { (request, level) -> listOf(request, level) },
-    "floor" to floor,
-)
-
-/** `hardware.microphone_capture`: the capture route a profile declares for its microphone. */
-private val MICROPHONE_CAPTURE_KEYS = setOf(
-    "source", "sample_rate_hz", "channels", "downmix", "preferred_device", "warmup_reads", "platform_aec",
 )

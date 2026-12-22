@@ -1,16 +1,6 @@
 package io.panelassistant.android.device.profile
 
-import io.panelassistant.android.device.LedMechanism
-import io.panelassistant.android.audio.CaptureDownmix
-import io.panelassistant.android.audio.PlatformAecMode
-import io.panelassistant.android.audio.PreferredMicDevice
-import io.panelassistant.android.hardware.LedTransfer
-import io.panelassistant.android.hardware.Ws2812LedController
 import io.panelassistant.android.device.SuForm
-import io.panelassistant.android.device.LocalWake
-import io.panelassistant.android.device.RelayPolarity
-import io.panelassistant.android.device.ScreenOff
-import io.panelassistant.android.platform.EzspSerialMode
 
 /** Core-owned vocabulary available to untrusted profile files. */
 object ProfileMetadata {
@@ -118,47 +108,7 @@ object ProfileMetadata {
             field("platform.launcher.vendor_service.port", "integer", true, "Local TCP port, 1 through 65535, the service listens on once the activity has been created."),
             field("platform.launcher.vendor_home_packages", "package-name[]", false, "Vendor apps that register as Home but are not app drawers; the navbar Launcher button skips them."),
             field("platform.vendor_mdns", "string[]", false, "DNS-SD instances the vendor's own software announces, as instance-glob.service (ShellyWallDisplay-*._shelly._tcp); Panel Assistant browses them to find the panel."),
-            field("hardware.led.mechanism", "enum", true, "Built-in LED route.", LedMechanism.entries.map { it.yamlName }),
-            field("hardware.led.count", "integer", false, "WS2812 strip length, 1 through ${Ws2812LedController.MAX_LED_COUNT}; defaults to ${Ws2812LedController.DEFAULT_LED_COUNT}. Only used if autodetect or rk3576-ioctl selects the strip."),
-            field("hardware.led.transfer", "enum", false, "Core-owned LED transfer function; defaults to identity.", LedTransfer.NAMES.toList()),
-            field("hardware.led.gamma", "number", false, "Power-law exponent for transfer gamma, 0.2 through 5.0."),
-            field("hardware.led.points", "integer[][]", false, "Control points for transfer points: [request, hardware] pairs from [0, 0] to [255, 255]."),
-            field("hardware.led.floor", "integer", false, "Hardware level, 0 through 127, that the lowest non-zero channel value lands on; not with points."),
-            field("hardware.backlight.transfer", "enum", false, "Backlight transfer curve from Home Assistant brightness to the backlight.", CURVE_NAMES),
-            field("hardware.backlight.route", "enum", false, "Where a declared curve is applied: setting (the firmware pushes Android's brightness setting to the node, so ha-paneld leaves a changed level to it) or node (ha-paneld is the node's only writer).", BACKLIGHT_ROUTES.toList()),
-            field("hardware.backlight.gamma", "number", false, "Power-law exponent for transfer gamma, 0.2 through 5.0."),
-            field("hardware.backlight.points", "integer[][]", false, "Control points for transfer points: [request, hardware] pairs from [0, 0] to [255, 255]."),
-            field("hardware.backlight.floor", "integer", false, "Hardware level, 0 through 127, that the lowest non-zero brightness lands on; not with points."),
-            field("hardware.min_brightness", "integer", false, "Hardware minimum visible backlight level on the 0..255 scale, 1 through 127; defaults to 10."),
-            field("hardware.button_backlight.transfer", "enum", false, "Key-backlight transfer curve; needs has_button_backlight.", CURVE_NAMES),
-            field("hardware.button_backlight.gamma", "number", false, "Power-law exponent for transfer gamma, 0.2 through 5.0."),
-            field("hardware.button_backlight.points", "integer[][]", false, "Control points for transfer points: [request, hardware] pairs from [0, 0] to [255, 255]."),
-            field("hardware.button_backlight.floor", "integer", false, "Hardware level, 0 through 127, that the lowest non-zero level lands on; not with points."),
-            field("hardware.screen_off", "enum", true, "Preferred screen-off route.", ScreenOff.entries.map { it.yamlName }),
-            field("hardware.has_button_backlight", "boolean", false, "Helper-backed button backlight capability."),
-            field("hardware.local_wake", "string[]", false, "How a fully dark panel wakes locally: touch, proximity (a wave once calibrated), button. Omit when unknown; an empty list means only Home Assistant wakes it.", LocalWake.entries.map { it.yamlName }),
-            field("hardware.camera", "boolean", false, "Board carries a usable camera."),
-            field("hardware.microphone", "boolean", false, "Board carries a usable microphone; independent of hardware.camera."),
-            field("hardware.microphone_capture.source", "enum", false, "Android audio source the microphone opens through; the owner's audio source setting overrides it.", MICROPHONE_CAPTURE_SOURCES),
-            field("hardware.microphone_capture.sample_rate_hz", "integer", false, "Rate the recorder is asked for: 16000, 44100 or 48000; resampled to 16 kHz before any consumer."),
-            field("hardware.microphone_capture.channels", "integer", false, "Channel count the recorder is asked for, 1 or 2 (Android channels, never raw ALSA slots)."),
-            field("hardware.microphone_capture.downmix", "enum", false, "How two channels become one: dominance takes a channel four times louder than the other over each 10 ms, else averages.", CaptureDownmix.entries.map { it.wireValue }),
-            field("hardware.microphone_capture.preferred_device", "enum", false, "Input device the recorder prefers once built; auto keeps Android's routing.", PreferredMicDevice.entries.map { it.wireValue }),
-            field("hardware.microphone_capture.warmup_reads", "integer", false, "Reads discarded after every open, 0 through 200; defaults to 16."),
-            field("hardware.microphone_capture.platform_aec", "enum", false, "Platform echo canceller: auto attaches it when available, kept only when it reads back enabled.", PlatformAecMode.entries.map { it.wireValue }),
-            field("hardware.speaker", "boolean", false, "Board carries a loudspeaker, offered as a media player; defaults to true, so only a board without one declares false."),
-            field("hardware.battery", "boolean", false, "Board carries a real battery; true enables battery entities when Android reports one, false suppresses them, and omitted falls back to plausibility checks."),
-            field("hardware.camera_lens_offset_px", "integer", false, "Screen pixels from the top of the active area up to the camera lens centre; centres the camera-in-use light on the lens."),
-            field("hardware.zigbee_gateway_dir", "path", false, "Supported Sonoff gateway directory."),
-            field("hardware.ezsp_mode", "enum", false, "Allowlisted serial mode for the helper-backed zero-flash EZSP Zigbee router on /dev/ttyS5.", EzspSerialMode.entries.map { it.wireValue }),
-            field("hardware.relay_base", "path", false, "Preferred supported relay sysfs class."),
-            field("hardware.relay_base_fallbacks", "path[]", false, "Alternative relay sysfs classes."),
-            field("hardware.relay_gpio_control", "integer[]", false, "GPIOs of relays on the vendor /dev/gpio_control ioctl, relay 1 first."),
-            field("hardware.relay_count", "integer", false, "Relays the board carries, 1 through 16; nodes above it are never offered."),
-            field("hardware.relay_polarity", "enum", false, "Logic level for on-board relays: normal (1 = on, 0 = off) or inverted (0 = on, 1 = off).", RelayPolarity.entries.map { it.yamlName }),
-            field("hardware.button_led_gpio_base", "integer", false, "First GPIO in a button LED block."),
-            field("hardware.touch_click_gain", "number", false, "Touch-click feedback volume, 0.05 through 1.0."),
-        ) + ProfileSensors.describe("sensors") + listOf(
+        ) + ProfileHardware.describe("hardware") + ProfileSensors.describe("sensors") + listOf(
             field("identity.manufacturer", "string", false, "Default HA manufacturer; null means infer."),
             field("identity.model", "string", false, "Default HA model; null means infer."),
             field("identity.model_label_strategy", "enum", false, "Core-owned local label strategy.", listOf("display-name", "nspanel-product-version")),
@@ -218,5 +168,3 @@ enum class ProfileHelperAuthorityDemand {
     SANDBOX_FALLBACK,
     REQUIRED,
 }
-
-private val CURVE_NAMES = listOf("identity", "perceptual", "gamma", "points")

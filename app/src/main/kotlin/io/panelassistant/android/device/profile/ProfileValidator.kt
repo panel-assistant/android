@@ -7,17 +7,10 @@ import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.config.Validation
 import io.panelassistant.android.device.LedMechanism
 import io.panelassistant.android.device.LocalWake
-import io.panelassistant.android.device.RelayPolarity
 import io.panelassistant.android.device.ScreenOff
 import io.panelassistant.android.device.SuForm
-import io.panelassistant.android.platform.EzspSerialMode
-import io.panelassistant.android.audio.CaptureDownmix
-import io.panelassistant.android.audio.CaptureRoute
-import io.panelassistant.android.audio.PlatformAecMode
-import io.panelassistant.android.audio.PreferredMicDevice
 import io.panelassistant.android.hardware.LedTransfer
 import io.panelassistant.android.hardware.TransferCurve
-import io.panelassistant.android.hardware.Ws2812LedController
 import io.panelassistant.android.util.UpdateChecker
 import java.net.URI
 
@@ -236,36 +229,17 @@ internal object ProfileValidator {
         if (document.hardware.screenOff == ScreenOff.VENDOR_RPC.yamlName && document.platform.launcher.vendorService == null) {
             reject("hardware.screen_off", "The vendor-rpc route needs platform.launcher.vendor_service to name the vendor's local port.")
         }
-        if (LedMechanism.ofYaml(document.hardware.led.mechanism) == null) {
-            reject("hardware.led.mechanism", "Unknown LED mechanism '${document.hardware.led.mechanism}'.", "unknown-led-mechanism", mapOf("value" to document.hardware.led.mechanism))
-        }
+        ProfileHardware.validate(document.hardware, "hardware", issues)
         document.hardware.backlight?.let { backlight ->
             val curve = runCatching { backlight.curve.toTransferCurve() }.onFailure {
                 reject("hardware.backlight", "Invalid backlight transfer: ${it.message}.")
             }.getOrNull()
-            if (backlight.route != null && backlight.route !in BACKLIGHT_ROUTES) {
-                reject("hardware.backlight.route", "Unknown backlight route '${backlight.route}'; expected setting or node.")
-            } else if (backlight.route == null && curve != null && curve != TransferCurve.Identity) {
+            if (backlight.route == null && curve != null && curve != TransferCurve.Identity) {
                 reject("hardware.backlight.route", "A backlight curve must name its route: setting or node.")
             }
         }
-        document.hardware.minBrightness?.let { min ->
-            if (min !in 1..127) {
-                reject("hardware.min_brightness", "Minimum brightness must be between 1 and 127.", "min-brightness-range")
-            }
-        }
-        document.hardware.microphoneCapture?.let { capture ->
-            val path = "hardware.microphone_capture"
-            if (document.hardware.microphoneDeclared == false) {
-                reject(path, "A capture route needs a microphone; this profile declares microphone: false.")
-            }
-            capture.source?.let { if (it !in MICROPHONE_CAPTURE_SOURCES) reject("$path.source", "Unknown audio source '$it'; expected one of ${MICROPHONE_CAPTURE_SOURCES.joinToString()}.") }
-            capture.sampleRateHz?.let { if (it !in CaptureRoute.SUPPORTED_RATES_HZ) reject("$path.sample_rate_hz", "Unsupported capture rate $it; expected one of ${CaptureRoute.SUPPORTED_RATES_HZ.sorted().joinToString()}.") }
-            capture.channels?.let { if (it !in CaptureRoute.SUPPORTED_CHANNELS) reject("$path.channels", "Expected 1 or 2 channels, the count Android's recorder is asked for.") }
-            capture.downmix?.let { if (CaptureDownmix.ofWire(it) == null) reject("$path.downmix", "Unknown downmix '$it'; expected one of ${CaptureDownmix.entries.joinToString { mode -> mode.wireValue }}.") }
-            capture.preferredDevice?.let { if (PreferredMicDevice.ofWire(it) == null) reject("$path.preferred_device", "Unknown preferred device '$it'; expected auto, builtin or usb.") }
-            capture.warmupReads?.let { if (it !in 0..CaptureRoute.MAX_WARMUP_READS) reject("$path.warmup_reads", "Warm-up reads must be 0 through ${CaptureRoute.MAX_WARMUP_READS}.") }
-            capture.platformAec?.let { if (PlatformAecMode.ofWire(it) == null) reject("$path.platform_aec", "Unknown platform_aec '$it'; expected auto, on or off.") }
+        if (document.hardware.microphoneCapture != null && document.hardware.microphoneDeclared == false) {
+            reject("hardware.microphone_capture", "A capture route needs a microphone; this profile declares microphone: false.")
         }
         document.hardware.buttonBacklight?.let { curve ->
             if (!document.hardware.hasButtonBacklight) {
@@ -276,13 +250,8 @@ internal object ProfileValidator {
             }
         }
         val led = document.hardware.led
-        led.count?.let { count ->
-            if (count !in 1..Ws2812LedController.MAX_LED_COUNT) {
-                reject("hardware.led.count", "WS2812 LED count must be 1 through ${Ws2812LedController.MAX_LED_COUNT}.")
-            }
-            if (LedMechanism.ofYaml(led.mechanism) !in setOf(LedMechanism.AUTODETECT, LedMechanism.RK3576_IOCTL)) {
-                reject("hardware.led.count", "WS2812 LED count requires the autodetect or rk3576-ioctl mechanism.")
-            }
+        if (led.count != null && LedMechanism.ofYaml(led.mechanism) !in setOf(LedMechanism.AUTODETECT, LedMechanism.RK3576_IOCTL)) {
+            reject("hardware.led.count", "WS2812 LED count requires the autodetect or rk3576-ioctl mechanism.")
         }
         if (led.transfer == LedTransfer.RK3576_FOUR_BIT) {
             if (led.gamma != null || led.points != null || led.floor != null) {
@@ -293,54 +262,16 @@ internal object ProfileValidator {
                 reject("hardware.led", "Invalid LED transfer: ${it.message}.")
             }
         }
-        if (document.hardware.led.transfer !in LedTransfer.NAMES) reject("hardware.led.transfer", "Unknown core transfer '${document.hardware.led.transfer}'.", "unknown-core-transfer", mapOf("value" to document.hardware.led.transfer))
-        val localWake = document.hardware.localWake.orEmpty()
-        localWake.forEachIndexed { index, value ->
-            val path = "hardware.local_wake[$index]"
-            if (LocalWake.ofYaml(value) == null) reject(path, "Unknown local wake source '$value'; expected touch, proximity or button.", "unknown-value", mapOf("value" to value))
-            else if (localWake.indexOf(value) != index) reject(path, "Duplicate local wake source.")
-        }
         val screenOff = ScreenOff.ofYaml(document.hardware.screenOff)
-        if (screenOff == null) reject("hardware.screen_off", "Unknown screen-off route '${document.hardware.screenOff}'.", "unknown-screen-off-route", mapOf("value" to document.hardware.screenOff))
         if (screenOff == ScreenOff.SU_BLPOWER && !document.platform.appCanSu) reject("hardware.screen_off", "su-blpower requires app_can_su: true.", "su-blpower-needs-app-su")
         if (screenOff == ScreenOff.DAEMON_BLPOWER && document.platform.appCanSu) reject("hardware.screen_off", "daemon-blpower is reserved for sandbox-walled profiles.", "daemon-blpower-sandbox-only")
         if (LedMechanism.ofYaml(document.hardware.led.mechanism) in setOf(LedMechanism.RK3576_IOCTL_DAEMON, LedMechanism.SYSFS_DAEMON) && document.platform.appCanSu) reject("hardware.led.mechanism", "Daemon-only LED routes are reserved for sandbox-walled profiles.", "daemon-led-sandbox-only")
-        validateAllowedPath(
-            document.hardware.zigbeeGatewayDir,
-            "hardware.zigbee_gateway_dir",
-            setOf("/vendor/bin/siliconlabs_host"),
-            issues,
-        )
-        document.hardware.ezspMode?.let { mode ->
-            if (EzspSerialMode.ofYaml(mode) == null) {
-                reject(
-                    "hardware.ezsp_mode",
-                    "Unknown EZSP serial mode '$mode'; expected ${EzspSerialMode.entries.joinToString(", ") { it.wireValue }}.",
-                    "unknown-ezsp-mode",
-                    mapOf("value" to mode),
-                )
-            }
-        }
-        val relayClasses = setOf("/sys/class/relay", "/sys/class/st_relay", "/sys/class/strelay", "/sys/devices/platform/leds")
-        validateAllowedPath(document.hardware.relayBase, "hardware.relay_base", relayClasses, issues)
-        document.hardware.relayBaseFallbacks.forEachIndexed { index, path ->
-            validateAllowedPath(path, "hardware.relay_base_fallbacks[$index]", relayClasses, issues)
-        }
-        if (document.hardware.relayBaseFallbacks.size > 3) reject("hardware.relay_base_fallbacks", "At most 3 fallback classes are allowed.", "relay-fallback-count-limit")
         if (document.hardware.relayBaseFallbacks.size != document.hardware.relayBaseFallbacks.toSet().size || document.hardware.relayBase in document.hardware.relayBaseFallbacks) {
             reject("hardware.relay_base_fallbacks", "Relay class paths must be unique.", "relay-paths-unique")
         }
-        document.hardware.relayCount?.let { count ->
-            if (count !in 1..16) reject("hardware.relay_count", "Expected 1 through 16 relays.", "relay-count-range")
-            if (document.hardware.relayBase == null && document.hardware.relayGpioControl.isEmpty()) reject("hardware.relay_count", "A relay count needs hardware.relay_base or hardware.relay_gpio_control.", "relay-count-needs-base")
-        }
-        document.hardware.relayPolarity?.let { polarity ->
-            if (RelayPolarity.ofYaml(polarity) == null) {
-                reject("hardware.relay_polarity", "Unknown relay polarity '$polarity'; expected normal or inverted.", "unknown-relay-polarity", mapOf("value" to polarity))
-            }
-            if (document.hardware.relayBase == null && document.hardware.relayGpioControl.isEmpty()) {
-                reject("hardware.relay_polarity", "Relay polarity needs hardware.relay_base or hardware.relay_gpio_control.", "relay-polarity-needs-base")
-            }
+        if (document.hardware.relayBase == null && document.hardware.relayGpioControl.isEmpty()) {
+            if (document.hardware.relayCount != null) reject("hardware.relay_count", "A relay count needs hardware.relay_base or hardware.relay_gpio_control.", "relay-count-needs-base")
+            if (document.hardware.relayPolarity != null) reject("hardware.relay_polarity", "Relay polarity needs hardware.relay_base or hardware.relay_gpio_control.", "relay-polarity-needs-base")
         }
         document.hardware.relayGpioControl.takeIf { it.isNotEmpty() }?.let { gpios ->
             // Only reviewed board mappings: these GPIOs switch mains loads, and an imported profile also
@@ -359,7 +290,6 @@ internal object ProfileValidator {
                 reject("hardware.relay_gpio_control", "hardware.relay_count must equal the number of relay GPIOs.", "relay-count-matches-gpios")
             }
         }
-        document.hardware.buttonLedGpioBase?.let { if (it !in 0..4092) reject("hardware.button_led_gpio_base", "GPIO block base must be between 0 and 4092.", "gpio-block-base-range") }
         ProfileSensors.validate(document.sensors, "sensors", issues)
         if (document.sensors.proximityDeclared == false) {
             if (document.sensors.proximityTechnology != null) {
@@ -485,9 +415,6 @@ internal object ProfileValidator {
             entry.factoryBaseDpi?.let { if (it !in 80..640) reject("$path.factory_base_dpi", "Density must be between 80 and 640 dpi.", "density-range") }
             val selector = listOf(entry.widthPx, entry.heightPx).sorted() to entry.productVersionPrefixes.toSet()
             if (!geometrySelectors.add(selector)) reject(path, "Another variant already selects these pixels and product versions.", "display-geometry-invalid")
-        }
-        document.hardware.touchClickGain?.let {
-            if (it !in 0.05f..1f) reject("hardware.touch_click_gain", "Touch-click gain must be between 0.05 and 1.0.", "touch-click-gain-range")
         }
         if (document.input.evdevButtons.size > 32) reject("input.evdev_buttons", "At most 32 evdev mappings are allowed.", "evdev-mapping-count-limit")
         val evdevCodes = mutableSetOf<Triple<String?, Boolean, Int>>()
@@ -645,30 +572,4 @@ internal object ProfileValidator {
         if (document.input.evdevButtons.any { it.deviceName != null } || document.input.proximityKeys != null) add("input.android-keys")
         if (document.provisioning.software.webView != null) add("update.webview")
     }
-
-    private fun validateAllowedPath(
-        value: String?,
-        path: String,
-        allowed: Set<String>,
-        issues: MutableList<ProfileIssue>,
-    ) {
-        if (value == null) return
-        if (value !in allowed) {
-            issues += ProfileIssue(
-                ProfileIssueSeverity.ERROR,
-                path,
-                "Unsupported privileged path; allowed values: ${allowed.sorted().joinToString()}.",
-                ProfilePresentation(
-                    "unsupported-privileged-path",
-                    mapOf("allowed" to allowed.sorted().joinToString()),
-                ),
-            )
-        }
-    }
-
 }
-
-internal val BACKLIGHT_ROUTES = setOf("setting", "node")
-
-/** The audio sources a profile's capture route may name: the `voice_audio_source` setting's own options. */
-internal val MICROPHONE_CAPTURE_SOURCES = listOf("voice_recognition", "mic", "voice_communication")
