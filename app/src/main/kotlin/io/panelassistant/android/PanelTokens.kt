@@ -86,7 +86,6 @@ internal object PanelTokens {
     /** The dashboard launch flower. Each layer shades from its root to its tip. */
     object Bloom {
         val DARK = BloomColours(
-            track = 0xFF344253.toInt(),
             violetRoot = 0xFF998CFF.toInt(),
             violetTip = 0xFF3FB5FF.toInt(),
             blueRoot = 0xFF3677FB.toInt(),
@@ -97,7 +96,6 @@ internal object PanelTokens {
             mintTip = 0xFFAEFFEB.toInt(),
         )
         val LIGHT = BloomColours(
-            track = 0xFFDFE8F2.toInt(),
             violetRoot = 0xFF8979FA.toInt(),
             violetTip = 0xFF43BAFA.toInt(),
             blueRoot = 0xFF365CE4.toInt(),
@@ -218,7 +216,6 @@ internal data class NoticeColours(
 
 /** The dashboard launch flower. Each layer shades from its root to its tip. */
 internal data class BloomColours(
-    val track: Int,
     val violetRoot: Int,
     val violetTip: Int,
     val blueRoot: Int,

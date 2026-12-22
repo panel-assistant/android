@@ -1,10 +1,14 @@
 package io.panelassistant.android
 
+import android.app.Activity
 import android.content.ContextWrapper
 import android.content.Intent
+import android.graphics.Bitmap
 import android.os.Handler
+import android.view.View
 import android.webkit.ValueCallback
 import android.webkit.WebView
+import android.widget.FrameLayout
 import androidx.appcompat.app.AppCompatActivity
 import io.panelassistant.android.control.BuiltinDashboard
 import io.panelassistant.android.dashboard.EntityLearningProtocol
@@ -72,7 +76,30 @@ internal class DashboardRendererRig(
     /** The activity's own lifecycle registry, resumed as on a panel showing the dashboard; tests move it. */
     val lifecycle: androidx.lifecycle.LifecycleRegistry = androidx.lifecycle.LifecycleRegistry.createUnsafe(activity)
 
+    /** What stands over the page, bottom to top above the WebView's own layout. */
+    val covers = mutableListOf<View>()
+    /** Requests to copy the dashboard on screen, answered when a test chooses. */
+    val frameRequests = mutableListOf<(Bitmap?) -> Unit>()
+    val loadingScreensMade get() = loadingScreens.size
+    private val loadingScreens = mutableListOf<DashboardCover>()
+
+    /** Give the activity the root and swipe layout its WebView normally sits in. */
+    fun install() {
+        set("root", object : FrameLayout(ContextWrapper(null)) {
+            override fun addView(child: View, index: Int) { covers.add(index - 1, child) }
+            override fun getChildAt(index: Int): View? = covers.getOrNull(index - 1)
+            override fun removeView(view: View) { covers -= view }
+        })
+        set("swipe", allocate(EdgePullRefreshLayout::class.java))
+    }
+
     init {
+        val copyFrame: (Activity, View?, (Bitmap?) -> Unit) -> Unit = { _, _, done -> frameRequests += done }
+        val newLoadingScreen: (AppCompatActivity, Config) -> DashboardCover = { _, _ ->
+            object : DashboardCover(ContextWrapper(null)) {}.also { loadingScreens += it }
+        }
+        set("copyFrame", copyFrame)
+        set("newLoadingScreen", newLoadingScreen)
         var type: Class<*>? = DashboardActivity::class.java
         while (type != null) {
             type.declaredFields.filter { androidx.lifecycle.LifecycleRegistry::class.java.isAssignableFrom(it.type) }
