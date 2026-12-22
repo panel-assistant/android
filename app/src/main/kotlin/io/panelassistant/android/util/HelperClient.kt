@@ -21,6 +21,7 @@ import io.panelassistant.android.platform.HelperEzspJoinState
 import io.panelassistant.android.platform.HelperEzspState
 import io.panelassistant.android.platform.HelperEzspStatus
 import io.panelassistant.android.platform.HelperEzspStatusRead
+import io.panelassistant.android.platform.HelperZigbeeCrashes
 import io.panelassistant.android.platform.HelperZigbeeHealth
 import io.panelassistant.android.platform.HelperZigbeeProcess
 import io.panelassistant.android.platform.HelperZigbeeState
@@ -511,6 +512,18 @@ internal class IdentityAdmittingHelperClient(
     }
 
     override fun zigbeeHealth(): HelperZigbeeHealth? = parseZigbeeHealth(readVersioned("ZIGBEEHEALTH", ZIGBEE_PROTOCOL_MINOR, 9216))
+
+    override fun zigbeeCrashes(): HelperZigbeeCrashes? {
+        val line = asciiLine(readVersioned("ZIGBEECRASHES", 23, 64, 2_000L), 64) ?: return null
+        val fields = line.split(' ')
+        if (fields.size != 4 || fields[0] != "ZIGBEECRASHES") return null
+        val (aborts, entries, max) = fields.drop(1).map { value ->
+            value.toIntOrNull()?.takeIf { it.toString() == value } ?: return null
+        }
+        // The helper scans the 100 two-digit text tombstone slots. Either source can be unavailable.
+        if (aborts !in -1..100 || !(entries == -1 && max == -1 || entries >= 0 && max > 0)) return null
+        return HelperZigbeeCrashes(aborts.takeUnless { it == -1 }, entries.takeUnless { it == -1 }, max.takeUnless { it == -1 })
+    }
 
     override fun zigbeeRole(): String? {
         val bytes = readVersioned("ZIGBEEROLE", ZIGBEE_PROTOCOL_MINOR, 8204) ?: return null

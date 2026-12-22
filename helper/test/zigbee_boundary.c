@@ -11,6 +11,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 #include "dispatch.h"
 #include "sysexec_stub.h"
@@ -76,7 +77,7 @@ static void layout(void) {
 static void admission_and_absence(void) {
     setup(); char out[10000];
     command("PING",out,sizeof out); CHECK(!strcmp(out,"OK\n"),"Zigbee pre-feature PING control stays green");
-    const char *bad[]={"ZIGBEESTATE x","ZIGBEEHEALTH x","ZIGBEEROLE x","ZIGBEESTATE;reboot","ZIGBEEHEALTH /proc","ZIGBEEROLE ../x"};
+    const char *bad[]={"ZIGBEESTATE x","ZIGBEEHEALTH x","ZIGBEEROLE x","ZIGBEECRASHES x","ZIGBEESTATE;reboot","ZIGBEEHEALTH /proc","ZIGBEEROLE ../x"};
     for(size_t i=0;i<sizeof bad/sizeof bad[0];i++){command(bad[i],out,sizeof out);CHECK(!strcmp(out,"ERR\n"),"Zigbee rejects every argument and verb injection");}
     command("ZIGBEESTATE",out,sizeof out);
     CHECK(!strcmp(out,"ZIGBEESTATE 1\nmanaged=0\nguard=0\nrun=0\nbinary=0\nbroker=0\npackage_marker=0\nrunning=0\nguard_running=0\npackage=\nEND\n"),"Zigbee complete empty scan proves absent state");
@@ -154,6 +155,53 @@ static void zygote_padding(void) {
     memcpy(guard,"sh\0" ZIGBEE_DIR "/guard_process.sh",sizeof("sh\0" ZIGBEE_DIR "/guard_process.sh"));
     bytes(ZIGBEE_PROC "/72/cmdline",guard,sizeof guard,0600); }
     command("ZIGBEESTATE",out,sizeof out);CHECK(strstr(out,"running=1\nguard_running=0\n")!=NULL,"Zigbee guard admission still needs exactly two arguments");
+}
+static void crashes(void) {
+    setup();
+    char out[256];
+    const char *const argv[] = { "/system/bin/dumpsys", "dropbox", "hapaneld-counts-only", NULL };
+    // Android tombstone and dumpsys headers captured on an NSPanel 86.
+    const char full[] = "Drop box contents: 1000 entries\nMax entries: 1000\n"
+                        "Searching for: hapaneld-counts-only\n\n(No entries found.)\n";
+    sysexec_stub_add_popen("dropbox", full, 0);
+    command("ZIGBEECRASHES", out, sizeof out);
+    CHECK(!strcmp(out, "ZIGBEECRASHES -1 1000 1000\n"), "Zigbee missing tombstones preserve DropBox counts");
+    CHECK(sysexec_stub_count_argv(argv[0], argv, 0) == 1, "Zigbee requests only filtered DropBox counts");
+
+    CHECK(mkdir(ZIGBEE_TOMBSTONES, 0700) == 0, "Zigbee tombstone directory created");
+    sysexec_stub_clear_popen_rules();
+    sysexec_stub_add_popen("dropbox", "Drop box contents: 0 entries\nMax entries: 1000\n", 0);
+    command("ZIGBEECRASHES", out, sizeof out);
+    CHECK(!strcmp(out, "ZIGBEECRASHES 0 0 1000\n"), "Zigbee empty scans report known zero counts");
+
+#define GATEWAY "pid: 14551, tid: 14557, name: zgateway  >>> /vendor/bin/siliconlabs_host/zgateway <<<\n"
+#define ABORT_LINE "signal 6 (SIGABRT), code -6 (SI_TKILL), fault addr --------\n"
+    text(ZIGBEE_TOMBSTONES "/tombstone_00", "ABI: 'arm'\n" GATEWAY ABORT_LINE "private details\n", 0600);
+    text(ZIGBEE_TOMBSTONES "/tombstone_09", GATEWAY ABORT_LINE, 0600);
+    text(ZIGBEE_TOMBSTONES "/tombstone_01", GATEWAY "signal 11 (SIGSEGV), code 1\n", 0600);
+    text(ZIGBEE_TOMBSTONES "/tombstone_02", "pid: 1, tid: 2, name: zgateway  >>> /other/zgateway <<<\n" ABORT_LINE, 0600);
+    text(ZIGBEE_TOMBSTONES "/tombstone_03.pb", GATEWAY ABORT_LINE, 0600);
+    text(ZIGBEE_TOMBSTONES "/tombstone_04", GATEWAY ABORT_LINE, 0600);
+    struct timespec old[2] = {{0}, { .tv_sec = time(NULL) - 601 }};
+    CHECK(!utimensat(AT_FDCWD, ZIGBEE_TOMBSTONES "/tombstone_04", old, 0), "Zigbee stale tombstone dated");
+    CHECK(!symlink("tombstone_00", ZIGBEE_TOMBSTONES "/tombstone_05"), "Zigbee tombstone alias created");
+#undef ABORT_LINE
+#undef GATEWAY
+    command("ZIGBEECRASHES", out, sizeof out);
+    CHECK(!strcmp(out, "ZIGBEECRASHES 2 0 1000\n"), "Zigbee counts only recent gateway SIGABRT text slots");
+
+    sysexec_stub_clear_popen_rules();
+    sysexec_stub_add_popen("dropbox", full, 1 << 8);
+    command("ZIGBEECRASHES", out, sizeof out);
+    CHECK(!strcmp(out, "ZIGBEECRASHES 2 -1 -1\n"), "Zigbee failed dumpsys cannot prove DropBox saturation");
+    sysexec_stub_clear_popen_rules();
+    sysexec_stub_add_popen("dropbox", "Drop box contents: 10 entries\nMax entries: 10x\n", 0);
+    command("ZIGBEECRASHES", out, sizeof out);
+    CHECK(!strcmp(out, "ZIGBEECRASHES 2 -1 -1\n"), "Zigbee malformed maximum invalidates both DropBox counts");
+    sysexec_stub_clear_popen_rules();
+    sysexec_stub_add_popen_bytes("dropbox", full, sizeof full, 0);
+    command("ZIGBEECRASHES", out, sizeof out);
+    CHECK(!strcmp(out, "ZIGBEECRASHES 2 -1 -1\n"), "Zigbee rejects binary DropBox output");
 }
 static void roles(void) {
     setup();layout();char out[10000];
@@ -551,4 +599,4 @@ static void contain_layouts_ordering_and_idempotence(void) {
               "Zigbee TPA10 refuses symlinked zigbee_rst marker with zero am force-stop calls");
     }
 }
-int main(void) { admission_and_absence();identities();failures_remain_unknown();process_bounds();bounds_and_network();zygote_padding();roles();contain_layouts_ordering_and_idempotence();clean();if(failures)return 1;puts("ZIGBEE BOUNDARY OK");return 0; }
+int main(void) { admission_and_absence();identities();failures_remain_unknown();process_bounds();bounds_and_network();zygote_padding();crashes();roles();contain_layouts_ordering_and_idempotence();clean();if(failures)return 1;puts("ZIGBEE BOUNDARY OK");return 0; }

@@ -18,6 +18,7 @@ interface Daemon {
     /** Fixed gateway observations; null means the helper could not prove a complete observation. */
     fun zigbeeStateRead(): HelperZigbeeStateRead = HelperZigbeeStateRead.Unavailable()
     fun zigbeeHealth(): HelperZigbeeHealth? = null
+    fun zigbeeCrashes(): HelperZigbeeCrashes? = null
     fun zigbeeRole(): String? = null
 
     /** Native zero-flash ASHv2/EZSP router verbs (helper protocol 1.20+). */

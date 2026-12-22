@@ -1430,7 +1430,7 @@ static int canonical_helper_standin(const char *main_name, const char *mode) {
             if (read_line(fd, line, sizeof line)) break;
             if (!strcmp(line, "VERSION")) {
                 const char *v = (upgraded || preserving)
-                    ? "HELPER version=1.22.0 proto=1.22\n"
+                    ? "HELPER version=1.23.0 proto=1.23\n"
                     : "HELPER version=1.3.0 proto=1.3\n";
                 (void)write_all(fd, v, strlen(v));
             } else if (!strcmp(line, "BUILDID")) {

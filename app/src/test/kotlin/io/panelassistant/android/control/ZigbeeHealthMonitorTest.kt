@@ -151,7 +151,7 @@ class ZigbeeHealthMonitorTest {
         assertTrue(decision.shouldContain)
     }
 
-    @Test fun startupAndConfiguredOffPidChangesDoNotCountAsRestarts() {
+    @Test fun startupResetsChurnAndOffRestartsRemainObservable() {
         val policy = ZigbeeHealthPolicy(startupGraceMs = 100)
         policy.resetGrace(1)
         policy.evaluate(2, true, observation(pid = 10))
@@ -161,7 +161,7 @@ class ZigbeeHealthMonitorTest {
 
         policy.evaluate(102, false, observation(pid = 12))
         policy.evaluate(103, false, observation(pid = null))
-        assertEquals(0, policy.evaluate(104, false, observation(pid = 13)).restartCount)
+        assertEquals(2, policy.evaluate(104, false, observation(pid = 13)).restartCount)
         policy.resetGrace(104)
         assertEquals(0, policy.evaluate(205, true, observation(pid = 13)).restartCount)
     }
