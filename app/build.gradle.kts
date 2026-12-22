@@ -788,7 +788,6 @@ tasks.withType<Test>().configureEach {
 
 // Keep real platform classes in their own supported Test worker so unrelated JVM fixtures retain SDK stubs.
 afterEvaluate {
-    val debugTests = tasks.named<Test>("testDebugUnitTest")
     val webViewCallerClasses = listOf(
         "io.panelassistant.android.util.AndroidWebViewUpdateIoTest",
         "io.panelassistant.android.http.PaneldServerWebViewApprovalTest",
@@ -834,33 +833,39 @@ afterEvaluate {
     val tlsCallerInShard = unitTestShard?.let { (index, count) ->
         Math.floorMod(tlsCallerClass.replace('.', '/').hashCode(), count) == index - 1
     } ?: true
-    val webViewCallerTests = tasks.register<Test>("testWebViewCaller") {
-        description = "Exercises native WebView admission and host-executable Android adapter paths."
-        group = "verification"
-        dependsOn(providerAndroidRuntimeJar)
-        testClassesDirs = debugTests.get().testClassesDirs
-        classpath = files(providerAndroidRuntimeJar) + debugTests.get().classpath
-        useJUnit()
-        // A sharded run (hapaneld.testShard) runs these two classes once, in shard 1.
-        enabled = webViewCallerInShard
-        val selections = if (exactSelection && webViewSelections.isNotEmpty()) webViewSelections else webViewCallerClasses
-        selections.forEach { filter.includeTestsMatching(it) }
-    }
-    val tlsCallerTests = tasks.register<Test>("testHaWebSocketTls") {
-        description = "Exercises Home Assistant WebSocket TLS in a fresh process."
-        group = "verification"
-        testClassesDirs = debugTests.get().testClassesDirs
-        classpath = debugTests.get().classpath
-        useJUnit()
-        enabled = tlsCallerInShard
-        val selections = if (exactSelection && tlsSelections.isNotEmpty()) tlsSelections else listOf(tlsCallerClass)
-        selections.forEach { filter.includeTestsMatching(it) }
-    }
-    tasks.withType<Test>().matching { it.name.endsWith("UnitTest") }.configureEach {
-        if (webViewCallerInShard && (!exactSelection || webViewSelections.isNotEmpty())) dependsOn(webViewCallerTests)
+    // One pair per variant, each on its own variant's classes: borrowing the debug classes made the nightly
+    // release suite compile the whole app and its tests a second time, past the ten-minute job limit.
+    fun registerCallerTests(unitTests: Test, webViewName: String, tlsName: String) {
+        val webViewCallerTests = tasks.register<Test>(webViewName) {
+            description = "Exercises native WebView admission and host-executable Android adapter paths."
+            group = "verification"
+            dependsOn(providerAndroidRuntimeJar)
+            testClassesDirs = unitTests.testClassesDirs
+            classpath = files(providerAndroidRuntimeJar) + unitTests.classpath
+            useJUnit()
+            // A sharded run (hapaneld.testShard) runs these two classes once, in shard 1.
+            enabled = webViewCallerInShard
+            val selections = if (exactSelection && webViewSelections.isNotEmpty()) webViewSelections else webViewCallerClasses
+            selections.forEach { filter.includeTestsMatching(it) }
+        }
+        val tlsCallerTests = tasks.register<Test>(tlsName) {
+            description = "Exercises Home Assistant WebSocket TLS in a fresh process."
+            group = "verification"
+            testClassesDirs = unitTests.testClassesDirs
+            classpath = unitTests.classpath
+            useJUnit()
+            enabled = tlsCallerInShard
+            val selections = if (exactSelection && tlsSelections.isNotEmpty()) tlsSelections else listOf(tlsCallerClass)
+            selections.forEach { filter.includeTestsMatching(it) }
+        }
+        if (webViewCallerInShard && (!exactSelection || webViewSelections.isNotEmpty())) unitTests.dependsOn(webViewCallerTests)
         // Ktor's first OkHttp request captures the process trust manager for all its later clients.
         // This fixture must install its provider before that request, just as the application does.
-        if (tlsCallerInShard && (!exactSelection || tlsSelections.isNotEmpty())) dependsOn(tlsCallerTests)
+        if (tlsCallerInShard && (!exactSelection || tlsSelections.isNotEmpty())) unitTests.dependsOn(tlsCallerTests)
+    }
+    registerCallerTests(tasks.named<Test>("testDebugUnitTest").get(), "testWebViewCaller", "testHaWebSocketTls")
+    registerCallerTests(tasks.named<Test>("testReleaseUnitTest").get(), "testReleaseWebViewCaller", "testReleaseHaWebSocketTls")
+    tasks.withType<Test>().matching { it.name.endsWith("UnitTest") }.configureEach {
         callerClasses.forEach { filter.excludeTestsMatching(it) }
         onlyIf("Caller-only selections execute in isolated workers") { !callerOnlySelection }
     }
