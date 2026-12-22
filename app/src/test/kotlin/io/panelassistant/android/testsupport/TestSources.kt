@@ -23,6 +23,23 @@ object TestSources {
     /** A production `.kt` under the app package root, e.g. `kotlin("http/PaneldServer.kt")`. Required. */
     fun kotlin(relativeUnderPackage: String): File = appFile("src/main/kotlin/$PKG/$relativeUnderPackage")
 
+    /**
+     * Every production Kotlin file's code by path, with comment lines blanked so a commented-out call proves
+     * nothing. For a contract that only source can state. The path is for a failure message: an expectation
+     * names code, never a file or directory, so moving code between files fails nothing.
+     */
+    fun productionCode(): Map<String, String> {
+        val root = appDir("src/main/kotlin")
+        return root.walkTopDown().filter { it.isFile && it.extension == "kt" }.sorted().associate { file ->
+            file.relativeTo(root).invariantSeparatorsPath to file.readLines().joinToString("\n") { line ->
+                if (COMMENT_LINE.containsMatchIn(line)) "" else line
+            }
+        }
+    }
+
+    /** A line that is only comment. A spread argument (`*values`) starts with a star too and is code. */
+    private val COMMENT_LINE = Regex("""^\s*(?://|/\*|\*(?:\s|/|$))""")
+
     /** A shipped web asset by file name, e.g. `asset("configure.js")`. Required. */
     fun asset(name: String): File = appFile("src/main/assets/$name")
 

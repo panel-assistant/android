@@ -7,10 +7,9 @@ import io.panelassistant.android.DashboardRendererRig.Companion.HA
 import io.panelassistant.android.DashboardRendererRig.Companion.allocate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import io.panelassistant.android.testsupport.TestSources
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.File
 
 /**
  * A bridge-phase block (the secure listener cannot attach, or the frontend handshake was missed)
@@ -26,18 +25,13 @@ import java.io.File
  */
 class DashboardBridgeBlockAdmissionTest {
     @Test fun everyBridgePhaseBlockWithdrawsTheStandingAdmission() {
-        val file = File("src/main/kotlin/io/panelassistant/android/DashboardActivity.kt")
-        assertTrue("missing ${file.absolutePath}", file.isFile)
-        val source = file.readText()
-        val outcomes = Regex("""AdmissionOutcome\.(BRIDGE_ATTACH_FAILED|BRIDGE_HANDSHAKE_MISSED)\b""").findAll(source).toList()
-        assertTrue("no bridge-phase block found", outcomes.isNotEmpty())
-        val direct = outcomes.mapNotNull { match ->
-            val before = source.substring(0, match.range.first)
-            val routed = before.lastIndexOf("showDashboardBlocked(")
-            val bypass = before.lastIndexOf("statusScreens.showBlockedAdmissionScreen(")
-            if (bypass > routed) "line ${before.count { it == '\n' } + 1}: ${match.value}" else null
-        }
-        assertEquals("bridge-phase blocks drawn without withdrawing the admission", emptyList<String>(), direct)
+        // BRIDGE_UNAVAILABLE is an admission verdict: nothing stands to withdraw when it is drawn.
+        val bridgePhase = setOf(AdmissionOutcome.BRIDGE_ATTACH_FAILED.name, AdmissionOutcome.BRIDGE_HANDSHAKE_MISSED.name)
+        val drawing = Regex("""\b(show\w*Block\w*)\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*?\bAdmissionOutcome\.(\w+)""")
+        val drawnBy = TestSources.productionCode().values
+            .flatMap { code -> drawing.findAll(code).map { it.groupValues[2] to it.groupValues[1] }.toList() }
+            .filter { (outcome, _) -> outcome in bridgePhase }.toSet()
+        assertEquals("the one route that draws each bridge-phase block", bridgePhase.map { it to "showDashboardBlocked" }.toSet(), drawnBy)
     }
 
     /**

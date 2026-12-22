@@ -6,11 +6,30 @@ import io.panelassistant.android.control.FakeDaemon
 import io.panelassistant.android.control.FakeRootShell
 import io.panelassistant.android.control.FakeSystemEnv
 import io.panelassistant.android.control.SystemController
+import io.panelassistant.android.sensors.SensorReporter
 import io.panelassistant.android.util.DashboardTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.*
 import org.junit.Test
+
+/** The service's display owner over [config], launching the dashboard through [system]. */
+internal fun ambientServiceDisplay(
+    config: Config,
+    system: SystemController,
+    sensors: () -> SensorReporter = { error("unused") },
+    scope: CoroutineScope = CoroutineScope(Dispatchers.Unconfined),
+): ServiceDisplay {
+    val controls = DashboardRendererRig.allocate(ServiceSystemControls::class.java)
+    ServiceSystemControls::class.java.getDeclaredField("system").apply { isAccessible = true }.set(controls, system)
+    return ServiceDisplay(
+        service = ContextWrapper(null), scope = scope,
+        teardownBoundary = ServiceTeardownBoundary(), config = { config },
+        profile = { error("unused") }, runtime = { error("unused") }, runtimeInstalled = { false },
+        liveSettingAuthority = { error("unused") }, haLinks = { error("unused") },
+        sensors = sensors, sensorsReady = { false }, controls = { controls },
+    )
+}
 
 class AmbientThemeConsentTest {
     @Test fun anAmbientVerdictReconcilesWithoutExplicitRetryConsent() {
@@ -34,15 +53,7 @@ class AmbientThemeConsentTest {
             val start = "START io.panelassistant.android/.DashboardActivity"
             val daemon = FakeDaemon(replies = mapOf(start to "OK"))
             val system = SystemController(FakeSystemEnv(ownPackage = "io.panelassistant.android"), FakeRootShell(), daemon, sdkInt = 29)
-            val controls = DashboardRendererRig.allocate(ServiceSystemControls::class.java)
-            ServiceSystemControls::class.java.getDeclaredField("system").apply { isAccessible = true }.set(controls, system)
-            val display = ServiceDisplay(
-                service = ContextWrapper(null), scope = CoroutineScope(Dispatchers.Unconfined),
-                teardownBoundary = ServiceTeardownBoundary(), config = { rig.config },
-                profile = { error("unused") }, runtime = { error("unused") }, runtimeInstalled = { false },
-                liveSettingAuthority = { error("unused") }, haLinks = { error("unused") },
-                sensors = { error("unused") }, sensorsReady = { false }, controls = { controls },
-            )
+            val display = ambientServiceDisplay(rig.config, system)
             val reconcile = ServiceDisplay::class.java.getDeclaredMethod("reconcileAmbientTheme").apply { isAccessible = true }
             rig.config.setDashboardAmbientDark(true)
             repeat(2) { reconcile.invoke(display) }

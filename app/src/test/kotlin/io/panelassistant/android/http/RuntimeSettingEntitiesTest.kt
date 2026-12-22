@@ -10,6 +10,7 @@ import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
 import io.panelassistant.android.LiveSettingApplyResult
+import io.panelassistant.android.control.BrightnessSetting
 import io.panelassistant.android.control.BuiltinDashboard
 import io.panelassistant.android.panelassistant.CommandValue
 import io.panelassistant.android.Config
@@ -24,10 +25,12 @@ import io.panelassistant.android.panelassistant.PanelAssistantReportResult
 import io.panelassistant.android.panelassistant.PanelAssistantStateReporter
 import io.panelassistant.android.security.LocalApprovalBroker
 import io.panelassistant.android.testsupport.PanelRuntimeRig
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -175,6 +178,25 @@ internal class RuntimeSettingEntitiesTest : PanelRuntimeRig() {
         assertTrue(key in rig.core.nativeChannelShape().unsupported)
         assertEquals(LiveSettingApplyResult.APPLIED, rig.commands.applySetting("auto_brightness_ha_entity", "sensor.lux"))
         Session(rig).value(key, 70)
+    }
+
+    /** The light never changes and the clock stands still here, so nothing but the command can move the backlight again. */
+    @Test fun sensitivityReappliesTheBrightnessAtOnceWithoutRestartingTheLightSource() {
+        val written = java.util.concurrent.LinkedBlockingQueue<Int>()
+        val rig = rig(configure = { it.setAutoBrightness(true) }, brightnessSetting = object : BrightnessSetting {
+            override fun read() = 128
+            override fun write(value: Int): Boolean = written.add(value)
+        }).also { rigs += it; it.start() }
+        requireNotNull(rig.automatic).submitPanelLux(200.0)
+        assertNotNull("the first light sample sets the backlight", written.poll(5, TimeUnit.SECONDS))
+
+        assertEquals(LiveSettingApplyResult.APPLIED, rig.commands.applySetting("auto_brightness_response_percent", "90"))
+        assertEquals(90, rig.config.autoBrightnessResponsePercent)
+        assertNotNull("the new sensitivity is applied without waiting for the light to change", written.poll(5, TimeUnit.SECONDS))
+        assertEquals("the light source keeps running", 0, rig.lightSourceRestarts.get())
+
+        assertEquals(LiveSettingApplyResult.APPLIED, rig.commands.applySetting("auto_brightness", "false"))
+        assertEquals("turning auto-brightness off does rebind it", 1, rig.lightSourceRestarts.get())
     }
 
     @Test fun ceilingWithoutAnyLightSourceIsUnavailable() {

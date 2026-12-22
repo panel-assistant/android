@@ -1,7 +1,6 @@
 package io.panelassistant.android
 
 import io.panelassistant.android.state.StateConverger
-import io.panelassistant.android.testsupport.TestSources
 import io.panelassistant.android.metrics.FeatureCostOperation
 import io.panelassistant.android.metrics.FeatureCostRegistry
 import io.panelassistant.android.util.MonotonicDeadline
@@ -21,8 +20,6 @@ import org.junit.Test
  * commands, including while a newer command's write is still in progress.
  */
 class CommandReadbackGateTest {
-    // Source-text reason: the dispatcher's wiring needs the Android service to construct.
-
     private class ManualPump {
         private val tasks = ConcurrentLinkedQueue<() -> Unit>()
         fun schedule(task: () -> Unit) { tasks.add(task) }

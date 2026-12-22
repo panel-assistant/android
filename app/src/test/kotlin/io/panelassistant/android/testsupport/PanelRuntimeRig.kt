@@ -138,7 +138,8 @@ internal abstract class PanelRuntimeRig {
 
     protected class Rig(
         val tmp: File,
-        private val automatic: AutoBrightnessController?,
+        /** The adaptive-brightness engine, when the rig was configured with auto-brightness on. */
+        val automatic: AutoBrightnessController?,
         val config: Config,
         val sysfs: SysfsRootShell,
         val core: io.panelassistant.android.PanelStateCore,
@@ -158,6 +159,8 @@ internal abstract class PanelRuntimeRig {
         val adb: AdbController,
         /** How many times the dispatcher asked the auto-sleep controller to re-read its inputs. */
         val autoSleepInputChanges: AtomicInteger = AtomicInteger(),
+        /** How many times the dispatcher asked the service to rebind the adaptive-brightness light source. */
+        val lightSourceRestarts: AtomicInteger = AtomicInteger(),
     ) {
         /** The service's start order: the state core's startup step. */
         fun start() {
@@ -392,6 +395,7 @@ internal abstract class PanelRuntimeRig {
         val updateSources = java.util.concurrent.atomic.AtomicReference(updateSources())
         val autoSleepConfigChanges = AtomicInteger()
         val autoSleepInputChanges = AtomicInteger()
+        val lightSourceRestarts = AtomicInteger()
 
         val ledEffect = LedEffectController(led)
         val zigbee = ZigbeeController(fakeProfile(), FakeRootShell())
@@ -470,6 +474,8 @@ internal abstract class PanelRuntimeRig {
                 override fun save(record: ManualBrightnessPreferenceRecord) = Unit
                 override fun clear() = Unit
             }, System::currentTimeMillis, { 0L }, { 1 }),
+            // Android refuses settings writes on the JVM; a rig given a brightness setting takes them.
+            canWriteBrightness = { brightnessSetting != null },
         ) else null
         val commands = io.panelassistant.android.PanelCommandDispatcher(
             config = config,
@@ -503,6 +509,7 @@ internal abstract class PanelRuntimeRig {
             goBack = navigation::back,
             restartApp = restartApp,
             kioskRecover = kioskRecover,
+            onAutoBrightnessConfigChanged = { lightSourceRestarts.incrementAndGet() },
             onAutoSleepConfigChanged = { autoSleepConfigChanges.incrementAndGet() },
             onAutoSleepInputsChanged = { autoSleepInputChanges.incrementAndGet() },
             haAreaAssigned = haAreaAssigned,
@@ -520,6 +527,7 @@ internal abstract class PanelRuntimeRig {
         return Rig(
             tmp, automatic, config, sysfs, core, commands, storage, storageReads, updateSources, autoSleepConfigChanges,
             context.audio, metrics, screen, cpuShell, adb, autoSleepInputChanges,
+            lightSourceRestarts,
         )
     }
 
