@@ -29,6 +29,11 @@ class DataDeviceProfile internal constructor(
     override val id = document.id
     override val displayName = document.displayName
     override val socClass = document.socClass
+    override val platform get() = document.platform
+    override val hardware get() = document.hardware
+    override val sensors get() = document.sensors
+    override val identity get() = document.identity
+    override val input get() = document.input
     override val knownLogNoise = document.logging.knownNoise.toSet()
     override val settingDefaults = document.settingDefaults.mapValues { (key, value) ->
         (ProfileValidator.settingDefault(key, value) as? Validation.Ok)?.normalized
@@ -40,11 +45,7 @@ class DataDeviceProfile internal constructor(
         addAll(document.metadata.links)
     }.distinctBy { it.url }
     override val suForm = SuForm.ofYaml(document.platform.suForm) ?: SuForm.NONE
-    override val appCanSu = document.platform.appCanSu
-    override val hasRecents = document.platform.hasRecents
     override val declarationsFromCatalog = true
-    override val hasNativeNavbar = document.platform.hasNativeNavbar
-    override val hasPhysicalButtons = document.input.hasPhysicalButtons
     override val vendorHomePackages = document.platform.launcher.vendorHomePackages.toSet()
     override val vendorService = document.platform.launcher.vendorService?.let { VendorService.of(it.activity, it.port) }
     // Never default an unknown name to NONE: a NONE LED is stated unsupported and Panel Assistant deletes
@@ -57,47 +58,18 @@ class DataDeviceProfile internal constructor(
         } else {
             LedTransfer.curved(validCurve(document.hardware.led.curve))
         }
-    override val ledCount = document.hardware.led.count
     override val backlightTransfer: TransferCurve = validCurve(document.hardware.backlight?.curve)
     override val backlightRoute: BacklightRoute =
         if (document.hardware.backlight?.route == "setting") BacklightRoute.SETTING else BacklightRoute.NODE
-    override val minBrightness = document.hardware.minBrightness
     override val buttonBacklightTransfer: TransferCurve = validCurve(document.hardware.buttonBacklight)
     override val screenOff = ScreenOff.ofYaml(document.hardware.screenOff) ?: ScreenOff.BRIGHTNESS_ZERO
-    override val hasButtonBacklight = document.hardware.hasButtonBacklight
     override val localWake = document.hardware.localWake?.mapNotNullTo(mutableSetOf()) { LocalWake.ofYaml(it) }
-    override val cameraDeclared = document.hardware.cameraDeclared
-    override val microphoneDeclared = document.hardware.microphoneDeclared
-    override val microphoneCapture = document.hardware.microphoneCapture
-    override val hasSpeaker = document.hardware.hasSpeaker
-    override val batteryDeclared = document.hardware.batteryDeclared
-    override val cameraLensOffsetPx = document.hardware.cameraLensOffsetPx
-    override val touchClickGain = document.hardware.touchClickGain ?: 0.2f
-    override val zigbeeGatewayDir = document.hardware.zigbeeGatewayDir
     override val ezspMode = document.hardware.ezspMode?.let {
         EzspSerialMode.ofYaml(it) ?: error("Unknown EZSP serial mode '$it' in an unvalidated profile.")
     }
-    override val relayBase = document.hardware.relayBase
-    override val relayBaseFallbacks = document.hardware.relayBaseFallbacks
-    override val relayCount = document.hardware.relayCount
     override val relayPolarity = document.hardware.relayPolarity?.let {
         RelayPolarity.ofYaml(it) ?: error("Unknown relay polarity '$it' in an unvalidated profile.")
     } ?: RelayPolarity.NORMAL
-    override val relayGpioControl = document.hardware.relayGpioControl
-    override val buttonLedGpioBase = document.hardware.buttonLedGpioBase
-    override val proximityDeclared = document.sensors.proximityDeclared
-    override val proximityTech = document.sensors.proximityTechnology
-    override val proximityCalibration = document.sensors.proximityCalibration
-    override val proximityGpio = document.sensors.proximityGpio
-    override val proximityKeys = document.input.proximityKeys
-    override val lightTech = document.sensors.lightTechnology
-    override val hasCht8305 = document.sensors.cht8305
-    override val hasCht8305AndroidFallback = document.sensors.cht8305AndroidFallback
-    override val hasVi530x = document.sensors.vi530x
-    override val hasExCtlHuman = document.sensors.exCtlHuman
-    override val roomTempOffsetC = document.sensors.roomTempOffsetC
-    override val manufacturer = document.identity.manufacturer
-    override val model = document.identity.model
     override val evdevButtons = document.input.evdevButtons.map {
         EvdevButton(it.node, it.code, it.grab, it.eventType, it.sw, it.release, it.deviceName)
     }
