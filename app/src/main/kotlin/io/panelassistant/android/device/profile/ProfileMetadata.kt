@@ -1,6 +1,5 @@
 package io.panelassistant.android.device.profile
 
-
 /** Core-owned vocabulary available to untrusted profile files. */
 object ProfileMetadata {
     const val SCHEMA = 2

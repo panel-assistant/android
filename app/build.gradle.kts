@@ -675,6 +675,7 @@ val unitTestRuntimeReadFiles = listOf(
     "build.gradle.kts",
     "src/main/AndroidManifest.xml",
     "src/test/resources/panel-assistant-contract/android_producer_v1.json", // producer recorder reads the checked-in corpus
+    "../docs/profiles/schema.json", // ProfileSchemaFileTest
     "../settings.gradle.kts",
     "../gradle/libs.versions.toml",
     "../helper/Makefile", // the socket test server recipe, with the three test sources below

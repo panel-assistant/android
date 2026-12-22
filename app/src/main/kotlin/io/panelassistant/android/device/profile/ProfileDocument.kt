@@ -115,7 +115,7 @@ data class ProfileProvenance(
     internal companion object : ProfileObject<ProfileProvenance>(ProfileProvenance(author = "", license = "", maturity = ProfileMaturity.DRAFT)) {
         private val LICENSE = Regex("^[A-Za-z0-9][A-Za-z0-9.+-]{0,63}(?: (?:AND|OR) [A-Za-z0-9][A-Za-z0-9.+-]{0,63})*$")
 
-        private fun entries(length: Int, code: String) = FieldRule<List<String>>(maximumItems = 32) { list ->
+        private fun entries(length: Int, code: String) = FieldRule<List<String>>(limits = ProfileFieldLimits(maximumItems = 32)) { list ->
             if (list.size > 32 || list.any { it.isBlank() || it.length > length }) reject("Use at most 32 non-empty entries of at most $length characters.", code)
         }
 
@@ -282,7 +282,7 @@ data class ProfilePredicate(
             value("op", oneOfEntries(ProfileMatchOp.entries, ProfileMatchOp::yamlName), ProfilePredicate::op, { copy(op = it) },
                 "Bounded string comparison.", documentedRequired = true, refuseNull = true)
             value("values", TEXTS, ProfilePredicate::values, { copy(values = it) }, "Lowercase comparison values.", required = true,
-                rule = FieldRule(maximumItems = 32) { list ->
+                rule = FieldRule(limits = ProfileFieldLimits(maximumItems = 32)) { list ->
                     if (list.size !in 1..32) reject("Provide 1-32 values.", "match-values-count-range")
                     list.forEach {
                         if (it.isBlank() || it.length > 100 || it != it.lowercase() || it.any { char -> char.code < 0x20 || char.code == 0x7f }) {
@@ -1121,7 +1121,7 @@ data class ProfilePackageIntent(
             value("importance", oneOfEntries(ProfileProvisioningImportance.entries, ProfileProvisioningImportance::yamlName), ProfilePackageIntent::importance,
                 { copy(importance = it) }, "Presentation priority only.", documentedRequired = true, refuseNull = true)
             value("tags", TEXTS, ProfilePackageIntent::tags, { copy(tags = it) }, "Bounded classifier labels.",
-                rule = FieldRule(maximumItems = 8) {
+                rule = FieldRule(limits = ProfileFieldLimits(maximumItems = 8)) {
                     if (it.size > 8 || !it.all(TAG::matches)) reject("Use at most 8 lowercase tags of at most 24 characters.", "package-tag-bounds")
                 })
             value("note", TEXT, ProfilePackageIntent::note, { copy(note = it) }, "Bounded explanatory note; never procedure text.",

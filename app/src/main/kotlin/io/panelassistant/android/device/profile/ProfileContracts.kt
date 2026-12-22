@@ -394,6 +394,17 @@ data class ProfileFieldDescriptor(
     val required: Boolean = false,
     val enumValues: List<String> = emptyList(),
     val description: String,
+    /** Refused when its own block is present without it; [required] covers the whole document. */
+    val requiredInBlock: Boolean = required,
+    val limits: ProfileFieldLimits = ProfileFieldLimits(),
+)
+
+/** The bounds of one field's own rule; `docs/profiles/schema.json` carries them to Panel Assistant. */
+data class ProfileFieldLimits(
+    val minimum: Number? = null,
+    val maximum: Number? = null,
+    val maximumItems: Int? = null,
+    val pattern: String? = null,
 )
 
 /** Stable, typed metadata used by `/profiles/schema`, authoring tools, and generated documentation. */

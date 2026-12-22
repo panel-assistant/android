@@ -36,7 +36,6 @@ internal object ProfileValidator {
         return admitted
     }
 
-
     fun validate(document: ProfileDocument, coreVersion: String, bundled: Boolean): List<ProfileIssue> {
         val issues = mutableListOf<ProfileIssue>()
         fun reject(

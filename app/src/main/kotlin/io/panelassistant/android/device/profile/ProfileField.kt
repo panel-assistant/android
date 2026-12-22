@@ -78,7 +78,7 @@ internal abstract class ProfileObject<O : Any>(private val blank: O) {
             },
             describe = { path ->
                 val values = rule?.values ?: kind.values
-                listOf(ProfileFieldDescriptor(path, type ?: if (values.isNotEmpty() && kind.type == "string") "enum" else kind.type, documentedRequired, values, description))
+                listOf(ProfileFieldDescriptor(path, type ?: if (values.isNotEmpty() && kind.type == "string") "enum" else kind.type, documentedRequired, values, description, required, rule?.limits ?: ProfileFieldLimits()))
             },
         )
     }
@@ -151,7 +151,7 @@ internal abstract class ProfileObject<O : Any>(private val blank: O) {
                 get(source).forEachIndexed { i, item -> spec.validate(item, "$path[$i]", issues) }
             },
             describe = { path ->
-                listOfNotNull(description?.let { ProfileFieldDescriptor("$path[]", "object[]", false, emptyList(), it) }) + spec.describe("$path[]")
+                listOfNotNull(description?.let { ProfileFieldDescriptor("$path[]", "object[]", false, emptyList(), it, limits = rule?.limits ?: ProfileFieldLimits()) }) + spec.describe("$path[]")
             },
         )
     }
@@ -270,27 +270,29 @@ internal class FieldReport(private val path: String, private val issues: Mutable
     fun accepts(check: () -> Unit): Boolean = issues.size.let { before -> check(); issues.size == before }
 }
 
-/** What one value may be. [values] and the bounds are also published with the schema. */
+/** What one value may be. [values] and [limits] are also published with the schema. */
 internal class FieldRule<in V>(
     val values: List<String> = emptyList(),
-    val minimum: Number? = null,
-    val maximum: Number? = null,
-    val maximumItems: Int? = null,
+    val limits: ProfileFieldLimits = ProfileFieldLimits(),
     val check: FieldReport.(V) -> Unit,
 )
 
 internal operator fun <V> FieldRule<V>.plus(other: FieldRule<V>) = FieldRule<V>(
-    values + other.values, minimum ?: other.minimum, maximum ?: other.maximum, maximumItems ?: other.maximumItems,
+    values + other.values,
+    ProfileFieldLimits(
+        limits.minimum ?: other.limits.minimum, limits.maximum ?: other.limits.maximum,
+        limits.maximumItems ?: other.limits.maximumItems, limits.pattern ?: other.limits.pattern,
+    ),
 ) { check(this, it); other.check(this, it) }
 
 internal fun within(range: IntRange, message: String, code: String? = null) =
-    FieldRule<Int>(minimum = range.first, maximum = range.last) { if (it !in range) reject(message, code) }
+    FieldRule<Int>(limits = ProfileFieldLimits(range.first, range.last)) { if (it !in range) reject(message, code) }
 
 internal fun within(range: ClosedFloatingPointRange<Float>, message: String, code: String? = null) =
-    FieldRule<Float>(minimum = range.start, maximum = range.endInclusive) { if (it !in range) reject(message, code) }
+    FieldRule<Float>(limits = ProfileFieldLimits(range.start, range.endInclusive)) { if (it !in range) reject(message, code) }
 
 internal fun matching(pattern: Regex, message: String, code: String? = null) =
-    FieldRule<String> { if (!pattern.matches(it)) reject(message, code) }
+    FieldRule<String>(limits = ProfileFieldLimits(pattern = pattern.pattern)) { if (!pattern.matches(it)) reject(message, code) }
 
 internal fun finite(message: String) = FieldRule<Float> { if (!it.isFinite()) reject(message) }
 
@@ -329,10 +331,10 @@ internal val HTTPS_URL = FieldRule<String> { value ->
 }
 
 internal fun <T> atMost(max: Int, message: String, code: String? = null) =
-    FieldRule<List<T>>(maximumItems = max) { if (it.size > max) reject(message, code) }
+    FieldRule<List<T>>(limits = ProfileFieldLimits(maximumItems = max)) { if (it.size > max) reject(message, code) }
 
 /** Every entry satisfies [item]. */
-internal fun each(item: FieldRule<String>) = FieldRule<List<String>>(item.values) { list ->
+internal fun each(item: FieldRule<String>) = FieldRule<List<String>>(item.values, item.limits) { list ->
     list.forEachIndexed { index, value -> item.check(at("[$index]"), value) }
 }
 
@@ -341,7 +343,7 @@ internal fun each(item: FieldRule<String>) = FieldRule<List<String>>(item.values
  * unless [reportBoth].
  */
 internal fun eachOnce(item: FieldRule<String>, code: String? = null, reportBoth: Boolean = false, duplicate: (String) -> String) =
-    FieldRule<List<String>>(item.values) { list ->
+    FieldRule<List<String>>(item.values, item.limits) { list ->
         val seen = mutableSetOf<String>()
         list.forEachIndexed { index, value ->
             val accepted = accepts { item.check(at("[$index]"), value) }
