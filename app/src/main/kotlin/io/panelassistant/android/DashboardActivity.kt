@@ -372,7 +372,15 @@ class DashboardActivity private constructor(
     private var newLoadingScreen: (AppCompatActivity, Config) -> DashboardCover = ::DashboardLoadingScreen
     // The loading surface sits immediately above the WebView, below lifecycle and network notices.
     private val pageRoot get() = (root as? ViewGroup)?.takeIf { swipe != null }
-    private val loadingScreen get() = pageRoot?.getChildAt(1) as? DashboardCover
+    private val loadingScreen get() = (root as? ViewGroup)?.getChildAt(1) as? DashboardCover
+
+    /** Make [container] the page's root, still under whatever covers the launch screen or page it replaces. */
+    private fun replaceRoot(container: FrameLayout) {
+        val cover = root as? DashboardLoadingScreen ?: loadingScreen
+        cover?.dismiss()
+        if (cover != null && !authLatched) container.addView(cover, 1)
+        root = container
+    }
 
     private fun revealDashboard(generation: Long, session: ExternalBusController.Session) {
         val screen = loadingScreen ?: return
@@ -420,7 +428,7 @@ class DashboardActivity private constructor(
     private fun holdDashboardFrame() {
         holdingFrame = true
         heldCards = 1
-        web?.evaluate(DRAWN_CARDS_JS) { result -> result?.toIntOrNull()?.let { heldCards = it } }
+        web?.evaluate(DRAWN_CARDS_JS) { result -> result?.toIntOrNull()?.takeIf { it > 0 }?.let { heldCards = it } }
         // The bundled engine draws on its own surface, which a copy of this window would show as a hole.
         copyFrame(this, swipe.takeIf { web is WebView }) { frame ->
             holdingFrame = false
@@ -438,7 +446,10 @@ class DashboardActivity private constructor(
         // runtime clears its effective-theme observation, or the stale result can republish it.
         if (value != RendererPhase.CONNECTED) themeObservationEpoch++
         phase = value
-        if (value != RendererPhase.LOADING && value != RendererPhase.CONNECTED) loadingScreen?.dismiss()
+        // A rebuilt WebView loads under the cover its predecessor had.
+        if (value != RendererPhase.LOADING && value != RendererPhase.CONNECTED && event != RendererEvent.TORN_DOWN) {
+            loadingScreen?.let { (root as? ViewGroup)?.removeView(it) }
+        }
         if (RendererAdmissionRuntime.setFrontendConnected(activityOwner, value == RendererPhase.CONNECTED, event, phase = value) && !destroyed) {
             redrawLifecycleBar()
         }
@@ -2578,10 +2589,8 @@ class DashboardActivity private constructor(
             setBackgroundColor(BG_DARK)
             addView(refresh, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         }
-        val launch = root as? DashboardLoadingScreen
-        root = container
+        replaceRoot(container)
         setContentView(container)
-        if (launch != null && !authLatched) container.addView(launch, 1)
         statusScreens.clearRerender()
         noteDeliberateDashboardNavigation()
         // Attached to the same frame the fullscreen-video view uses, so the dashboard keeps rendering
