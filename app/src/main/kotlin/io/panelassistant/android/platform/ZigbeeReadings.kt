@@ -175,3 +175,6 @@ data class HelperZigbeeHealth(
     /** Bounded diagnostic input; callers retain only the parsed health fields. */
     val netInfo: String?,
 )
+
+/** Retained vendor SIGABRT records and Android's independent DropBox entry limit. */
+data class HelperZigbeeCrashes(val aborts10m: Int?, val entries: Int?, val maxEntries: Int?)

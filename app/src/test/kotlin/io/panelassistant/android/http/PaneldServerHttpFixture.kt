@@ -349,6 +349,9 @@ internal class PaneldServerHttpFixture(
         server.field("camera", io.panelassistant.android.camera.AbsentCameraSurface)
     }
 
+    fun useRadioStatus(status: () -> io.panelassistant.android.control.ZigbeeHealthSnapshot?) =
+        server.field("radioStatus", status)
+
     fun useWarmDiagnostics(report: String, stopping: Boolean = false) {
         val observations = ManagementObservations(
             context,

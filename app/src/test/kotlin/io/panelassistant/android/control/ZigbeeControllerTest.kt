@@ -236,6 +236,21 @@ class ZigbeeControllerTest {
         assertNoZigbeeRootReads(root)
     }
 
+    @Test fun managedContainmentRequiresBothGuardAndGatewayToStop() {
+        for ((after, result) in listOf(
+            state(guard = true) to ZigbeeContainmentResult.FAILED,
+            state(running = true) to ZigbeeContainmentResult.FAILED,
+            state() to ZigbeeContainmentResult.COMPLETE,
+        )) {
+            val daemon = GatewayDaemon(state(guard = true))
+            val root = FakeRootShell(onRun = { daemon.state = after })
+            val controller = ZigbeeController(fakeProfile(zigbeeGatewayDir = dir), root, daemon)
+            val source = AndroidZigbeeGatewayHealthSource(dir, controller, root, daemon) { null }
+            assertEquals(result, source.contain(ZigbeeGatewayLayout.MANAGED), after.toString())
+            assertEquals(listOf("sh $dir/run_guard_process.sh stop"), root.ran)
+        }
+    }
+
     @Test fun unknownReadBackCannotProveManagedContainmentComplete() {
         val daemon = GatewayDaemon(state())
         val root = FakeRootShell(onRun = { daemon.state = null })

@@ -4,6 +4,7 @@
 #endif
 #define ZIGBEE_DIR ZIGBEE_TEST_ROOT "/vendor"
 #define ZIGBEE_DATA ZIGBEE_TEST_ROOT "/data"
+#define ZIGBEE_TOMBSTONES ZIGBEE_TEST_ROOT "/tombstones"
 #define ZIGBEE_PROC ZIGBEE_TEST_ROOT "/proc"
 #define ZIGBEE_SH ZIGBEE_TEST_ROOT "/sh"
 #define ZIGBEE_TERMUX_BACKUP ZIGBEE_TEST_ROOT "/termux_backup.tar.gz"

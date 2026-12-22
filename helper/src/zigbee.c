@@ -13,6 +13,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #ifndef ZIGBEE_DIR
@@ -23,6 +24,9 @@
 #endif
 #ifndef ZIGBEE_PROC
 #define ZIGBEE_PROC "/proc"
+#endif
+#ifndef ZIGBEE_TOMBSTONES
+#define ZIGBEE_TOMBSTONES "/data/tombstones"
 #endif
 #ifndef ZIGBEE_SH
 #define ZIGBEE_SH "/system/bin/sh"
@@ -366,5 +370,82 @@ void cmd_zigbeerole(conn_ctx *ctx, const char *args) {
     char frame[8205] = "ZIGBEEROLE ";
     hex((unsigned char *)raw, used, frame+11);
     frame[11+2*used] = '\n'; frame[12+2*used] = 0;
+    reply(ctx->fd, frame);
+}
+
+static int count_field(const char **cursor, const char *label, const char *suffix) {
+    const char *p = *cursor;
+    if (strncmp(p, label, strlen(label))) return -1;
+    p += strlen(label);
+    size_t len = strspn(p, "0123456789");
+    unsigned long long value;
+    if (number(p, len, &value) || value > INT_MAX || strncmp(p + len, suffix, strlen(suffix))) return -1;
+    *cursor = p + len + strlen(suffix);
+    return (int)value;
+}
+
+// Match the first process header and its signal together. A backtrace mentioning the binary
+// or a later log line from another process cannot establish the cause of this crash.
+static int gateway_abort(const char *header) {
+    const char *p = header;
+    while (strncmp(p, "pid: ", 5)) {
+        p = strchr(p, '\n');
+        if (!p) return 0;
+        p++;
+    }
+    if (count_field(&p, "pid: ", ", ") <= 0 || count_field(&p, "tid: ", ", name: ") <= 0) return 0;
+    static const char marker[] = "  >>> /vendor/bin/siliconlabs_host/zgateway <<<\nsignal 6 (SIGABRT),";
+    const char *process = strstr(p, "  >>> ");
+    return process && process < p + strcspn(p, "\n") && !strncmp(process, marker, sizeof marker - 1);
+}
+
+static int recent_aborts(void) {
+    time_t now = time(NULL);
+    if (now == (time_t)-1) return -1;
+    int dir = open(ZIGBEE_TOMBSTONES, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    if (dir < 0) return -1;
+    int count = 0;
+    // Probe only the two-digit text slots, independent of the size of the directory.
+    for (int i = 0; i < 100; i++) {
+        char name[sizeof "tombstone_00"];
+        snprintf(name, sizeof name, "tombstone_%02d", i);
+        int fd = openat(dir, name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+        if (fd < 0) {
+            if (errno == ENOENT || errno == ELOOP) continue;
+            count = -1;
+            break;
+        }
+        struct stat st;
+        char header[1025];
+        ssize_t n = 0;
+        if (fstat(fd, &st)) n = -1;
+        else if (S_ISREG(st.st_mode) && st.st_mtime >= now - 600 && st.st_mtime <= now)
+            n = TEMP_FAILURE_RETRY(read(fd, header, sizeof header - 1));
+        close(fd);
+        if (n < 0) { count = -1; break; }
+        if (n && !memchr(header, 0, (size_t)n)) {
+            header[n] = 0;
+            count += gateway_abort(header);
+        }
+    }
+    close(dir);
+    return count;
+}
+
+void cmd_zigbeecrashes(conn_ctx *ctx, const char *args) {
+    if (*args) { reply(ctx->fd, "ERR\n"); return; }
+    // A nonexistent tag requests the summary without dumping individual records.
+    const char *const argv[] = { "/system/bin/dumpsys", "dropbox", "hapaneld-counts-only", NULL };
+    char raw[1025], frame[64];
+    size_t used = 0;
+    int entries = -1, maximum = -1;
+    if (!sysexec_capture_argv_result(argv[0], argv, raw, sizeof raw, &used, 1500) &&
+        used && used < sizeof raw && !memchr(raw, 0, used)) {
+        const char *p = raw;
+        entries = count_field(&p, "Drop box contents: ", " entries\n");
+        maximum = count_field(&p, "Max entries: ", "\n");
+        if (entries < 0 || maximum <= 0) entries = maximum = -1;
+    }
+    snprintf(frame, sizeof frame, "ZIGBEECRASHES %d %d %d\n", recent_aborts(), entries, maximum);
     reply(ctx->fd, frame);
 }

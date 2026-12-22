@@ -26,6 +26,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import org.junit.Assume.assumeTrue
 import io.panelassistant.android.platform.HelperRelayClass
+import io.panelassistant.android.platform.HelperZigbeeCrashes
 import io.panelassistant.android.platform.ezspStatus
 import io.panelassistant.android.platform.zigbeeContain
 import io.panelassistant.android.platform.ZIGBEE_CONTAIN_TIMEOUT_MS
@@ -245,7 +246,7 @@ class HelperSocketCompositionTest {
             ).redirectErrorStream(true).start()
             assertEquals("READY", second.inputStream.bufferedReader().readLine())
             assertTrue(Files.isDirectory(root.resolve(".hapaneld-guard-db-test")))
-            assertEquals("HELPER version=1.22.0 proto=1.22", SocketDaemon(socket).send("VERSION"))
+            assertEquals("HELPER version=1.23.0 proto=1.23", SocketDaemon(socket).send("VERSION"))
         } finally {
             second?.let {
                 it.destroy()
@@ -261,7 +262,7 @@ class HelperSocketCompositionTest {
         val daemon = SocketDaemon(socketPath)
 
         assertTrue(daemon.available())
-        assertEquals("HELPER version=1.22.0 proto=1.22", daemon.send("VERSION"))
+        assertEquals("HELPER version=1.23.0 proto=1.23", daemon.send("VERSION"))
         assertEquals("ERR", daemon.send("PINGEXTRA"))
         assertEquals("OK", daemon.sendLong("RELOAD io.example.dashboard", 5_000).replyValue())
     }
@@ -277,7 +278,7 @@ class HelperSocketCompositionTest {
         val daemon = SocketDaemon(socketPath)
         // The host fixture redirects fixed governor reads and refuses governor writes.
         listOf(
-            WireTranscript("VERSION", "HELPER version=1.22.0 proto=1.22"),
+            WireTranscript("VERSION", "HELPER version=1.23.0 proto=1.23"),
             WireTranscript("PING", "OK"),
             WireTranscript("BUILDID", "BUILDID ${FIXTURE_BUILD_ID}"),
             WireTranscript("COMPANIONCAPS", "COMPANIONCAPS 1 BACKUP RESTORE STATUS JOURNAL"),
@@ -341,6 +342,8 @@ class HelperSocketCompositionTest {
             WireTranscript("WIFISTATUS /path", "ERR"),
             WireTranscript("ZIGBEESTATE extra", "ERR"),
             WireTranscript("ZIGBEEHEALTH /path", "ERR"),
+            WireTranscript("ZIGBEECRASHES", "ZIGBEECRASHES -1 -1 -1"),
+            WireTranscript("ZIGBEECRASHES /path", "ERR"),
             WireTranscript("ZIGBEEROLE extra", "ERR"),
             WireTranscript("ZIGBEECONTAIN", "OK"),
             WireTranscript("EZSPPROBE /dev/ttyS5", "ERR"),
@@ -459,6 +462,7 @@ class HelperSocketCompositionTest {
         assertNull(health.guard)
         assertFalse(health.recursiveWatchdogAssignment)
         assertEquals("""{"roleType":1,"nodeId":123,"panId":456}""", health.netInfo)
+        assertEquals(HelperZigbeeCrashes(null, null, null), daemon.zigbeeCrashes())
         assertEquals("Repeater", daemon.zigbeeRole())
     }
 
