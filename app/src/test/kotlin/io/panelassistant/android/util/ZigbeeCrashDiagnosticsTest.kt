@@ -1,5 +1,8 @@
 package io.panelassistant.android.util
 
+import io.ktor.client.request.get
+import io.ktor.client.statement.bodyAsText
+import io.ktor.server.testing.testApplication
 import io.panelassistant.android.control.AndroidZigbeeGatewayHealthSource
 import io.panelassistant.android.control.FakeRootShell
 import io.panelassistant.android.control.ZigbeeController
@@ -7,8 +10,8 @@ import io.panelassistant.android.control.ZigbeeHealthMonitor
 import io.panelassistant.android.control.ZigbeeHealthPolicy
 import io.panelassistant.android.control.ZigbeeHealthState
 import io.panelassistant.android.control.fakeProfile
-import io.panelassistant.android.control.withLiveZigbeeHealthLine
 import io.panelassistant.android.control.zigbeeHealthPresentation
+import io.panelassistant.android.http.PaneldServerHttpFixture
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -37,7 +40,29 @@ class ZigbeeCrashDiagnosticsTest {
         wire.replies["ZIGBEECRASHES"] = "ZIGBEECRASHES $counts\n".toByteArray()
         monitor.sample()
         now += ZigbeeHealthMonitor.SAMPLE_INTERVAL_MS
-        return withLiveZigbeeHealthLine("[zigbee-health] stale\n", monitor.snapshot().diagnosticLine())
+        return monitor.snapshot().diagnosticLine()
+    }
+
+    @Test fun diagnosticsServeTheLatestLoopAndRecoveryOverAStaleReport() {
+        PaneldServerHttpFixture().use { fixture ->
+            fixture.useWarmDiagnostics("[zigbee-health] stale\n", stopping = true)
+            fixture.useRadioStatus(monitor::snapshot)
+            testApplication {
+                application { fixture.mount(this) }
+                suspend fun liveLine(): String = client.get("/api/v1/diag").bodyAsText()
+                    .lineSequence().single { it.startsWith("[zigbee-health]") }
+
+                sample("4 55 55")
+                val active = liveLine()
+                assertTrue(active.contains("state=runaway") && active.contains("abort_loop=true"), active)
+                assertTrue(active.contains("dropbox=55/55 dropbox_saturated=true"), active)
+                now += ZigbeeHealthPolicy.CHURN_WINDOW_MS
+                sample("0 54 55", guard = null)
+                val stopped = liveLine()
+                assertTrue(stopped.contains("state=off") && stopped.contains("abort_loop=false"), stopped)
+                assertTrue(stopped.contains("dropbox=54/55 dropbox_saturated=false"), stopped)
+            }
+        }
     }
 
     @Test fun guardAloneBetweenAbortsReportsTheLoopWhileOffWithoutTakingOwnership() {
