@@ -1,0 +1,7 @@
+<resources>
+    <!-- Android draws this window before the app runs. It matches the loading screen's own background. -->
+    <color name="dashboard_launch">#FFFFFF</color>
+    <style name="DashboardLaunch" parent="Theme.AppCompat.DayNight">
+        <item name="android:windowBackground">@color/dashboard_launch</item>
+    </style>
+</resources>

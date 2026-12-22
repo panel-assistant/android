@@ -157,6 +157,7 @@
              makes the app's front door resolve to the chooser); MainActivity stays the sole launcher icon. -->
         <activity
             android:name="io.panelassistant.android.DashboardActivity"
+            android:theme="@style/DashboardLaunch"
             android:exported="true"
             android:label="@string/dashboard_activity_label"
             android:launchMode="singleTask"
