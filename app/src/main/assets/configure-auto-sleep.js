@@ -158,20 +158,6 @@
     toggle.setAttribute("tabindex", "0");
   }
 
-  function convergeAutoSleepOffForMissingArea() {
-    if (!autoSleepUsesHa()) return;
-    if (cfg.values.auto_sleep !== "true") return;
-    cfg.values.auto_sleep = "false";
-    invalidateAutoSleepData(true);
-    var toggle = document.querySelector("#cfg-auto_sleep [role=switch]");
-    if (toggle) {
-      toggle.classList.remove("on");
-      toggle.setAttribute("aria-checked", "false");
-    }
-    var panel = document.getElementById("auto-sleep-status");
-    if (panel) panel.remove();
-  }
-
   function loadAutoSleepPrerequisite() {
     if (!autoSleepUsesHa()) { updateAutoSleepPrerequisiteUi(); return; }
     if (!cfg.schema.some(function (field) { return field.key === "auto_sleep" && field.available; })) return;
@@ -215,13 +201,15 @@
         } else if (nextAreaName) {
           cfg.autoSleepAssignedAreaName = nextAreaName;
         }
-        if (phase === "unassigned") {
-          if (cfg.autoSleepAssignedAreaName) {
-            cfg.autoSleepAreaGeneration++;
-            cfg.autoSleepSourceUpdating = Object.create(null);
-          }
+        if (phase === "unassigned" && cfg.autoSleepAssignedAreaName) {
+          // The panel keeps Auto-sleep on without an Area and uses the touch delay: the switch stays as the panel
+          // has it, and the old Area's activity gives way to the new status.
+          cfg.autoSleepAreaGeneration++;
+          cfg.autoSleepSourceUpdating = Object.create(null);
           cfg.autoSleepAssignedAreaName = "";
-          convergeAutoSleepOffForMissingArea();
+          invalidateAutoSleepData(true);
+          updateAutoSleepHistory(true);
+          loadAutoSleepData();
         }
       })
       .catch(function () {

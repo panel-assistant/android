@@ -1298,7 +1298,7 @@ browserTest('Auto-sleep replaces stale startup history when the first Area prere
   assert.equal(await page.getByText('Area A motion').count(), 0);
 });
 
-browserTest('Auto-sleep Area refresh retains A until B is complete and converges unassigned to off without losing edits', async (t) => {
+browserTest('Auto-sleep Area refresh retains A until B is complete and stays on without an Area, without losing edits', async (t) => {
   let areaName = 'Area A';
   let statusCalls = 0;
   let historyCalls = 0;
@@ -1318,6 +1318,8 @@ browserTest('Auto-sleep Area refresh retains A until B is complete and converges
       : json({ eligible: false, phase: 'unassigned', area_name: null });
     if (path === '/api/v1/auto-sleep') {
       statusCalls++;
+      // Without an Area the panel keeps Auto-sleep on and sleeps after the touch delay (AutoSleepController.kt).
+      if (!areaName) return json({ enabled: true, available: false, phase: 'no_area', reason: 'no_presence_device', source_count: 0 });
       return json({ enabled: true, available: true, phase: 'live', area_name: statusCalls <= 2 ? 'Area A' : 'Area B', source_count: 1 });
     }
     if (path === '/api/v1/auto-sleep/history') {
@@ -1387,10 +1389,10 @@ browserTest('Auto-sleep Area refresh retains A until B is complete and converges
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await page.getByText('Assign this panel to a Home Assistant Area before enabling Auto-sleep.').waitFor();
   const toggle = page.locator('#cfg-auto_sleep [role=switch]');
-  assert.equal(await toggle.getAttribute('aria-checked'), 'false');
-  assert.equal(await toggle.getAttribute('aria-disabled'), 'true');
-  assert.equal(await toggle.getAttribute('tabindex'), '0');
-  assert.equal(await page.locator('#auto-sleep-status').count(), 0);
+  await page.getByText('Assign this panel to a Home Assistant Area to calculate activity history.').waitFor();
+  assert.equal(await page.getByText('Area B motion').count(), 0, 'the old Area’s activity is not shown as current');
+  assert.equal(await toggle.getAttribute('aria-checked'), 'true');
+  assert.equal(await toggle.getAttribute('aria-disabled'), 'false', 'the owner can still turn it off');
   assert.equal(await page.locator('#cfg-friendly_name input').inputValue(), 'Uncommitted panel name', 'the typed text stays in its field');
   assert.equal(await page.locator('#cfg-friendly_name input').evaluate((node) => node === document.activeElement), true);
 });

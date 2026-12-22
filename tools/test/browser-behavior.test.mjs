@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { chromium, webkit } from 'playwright-core';
 import { i18nBridge } from './fixtures/i18n-bridge.mjs';
-import { browserTest, chrome, json, root } from './fixtures/browser-harness.mjs';
+import { browserTest, chrome, deferred, json, root } from './fixtures/browser-harness.mjs';
 import { screenshotFixture, screenshotRoutes, requestBody } from './fixtures/dashboard-screenshot.mjs';
 import { ADVANCED_VIEW, autoSleepHistory, configureVisualFixture, fixture, settled, startHarness } from './fixtures/configure-page.mjs';
 
@@ -2391,6 +2391,7 @@ browserTest('Configure stops promising a value is about to apply once the panel 
 
 browserTest('Panel proximity Auto-sleep works without HA prerequisites or an HA history chart', async (t) => {
   let prerequisiteGets = 0, historyGets = 0;
+  const areaChecked = deferred();
   const schema = [
     { key: 'presence_mode', label: 'Auto-sleep presence source', group: 'Behaviour', type: 'ENUM', available: true, options: ['automatic', 'home_assistant', 'off'], optionLabels: ['Automatic', 'Home Assistant device', 'Off'] },
     { key: 'auto_sleep', label: 'Auto sleep', group: 'Behaviour', type: 'BOOL', available: true },
@@ -2401,7 +2402,14 @@ browserTest('Panel proximity Auto-sleep works without HA prerequisites or an HA 
     if (path === '/api/v1/config/schema') return json(schema);
     if (path === '/api/v1/config') {
       if (request.method === 'POST') {
-        for (const [key, value] of new URLSearchParams(await requestBody(request))) settings[key] = key === 'auto_sleep' ? value === 'true' : value;
+        const change = Object.fromEntries(new URLSearchParams(await requestBody(request)));
+        // The panel refuses Home Assistant presence while Auto-sleep is on and it has no Area (DirectConfigPost.kt).
+        // Its answer comes after the page's own Area check, the order that once left the switch showing off.
+        if (change.presence_mode === 'home_assistant' && settings.auto_sleep) {
+          await areaChecked.promise;
+          return json({ ok: false, error: 'auto-sleep-area-required', message: 'Assign this panel to a Home Assistant Area before enabling Auto sleep.' }, 409);
+        }
+        for (const [key, value] of Object.entries(change)) settings[key] = key === 'auto_sleep' ? value === 'true' : value;
       }
       return json({ settings, ha_expose: {} });
     }
@@ -2438,9 +2446,15 @@ browserTest('Panel proximity Auto-sleep works without HA prerequisites or an HA 
   assert.equal(prerequisiteGets, 0);
   assert.equal(historyGets, 0);
   await source.selectOption('home_assistant');
-  await page.waitForFunction(() => document.querySelector('#cfg-auto_sleep [role=switch]').getAttribute('aria-checked') === 'false');
-  assert.equal(await page.locator('#cfg-auto_sleep [role=switch]').getAttribute('aria-disabled'), 'true');
+  await page.locator('#auto-sleep-prerequisite-status').getByText(/^Assign this panel to a Home Assistant Area/).waitFor();
   assert.ok(prerequisiteGets > 0);
+  assert.equal(await toggle.getAttribute('aria-checked'), 'true', 'the panel still has Auto-sleep on');
+  areaChecked.resolve();
+  await page.locator('#cfg-presence_mode .cfg-row-message').getByText(/^Not saved: Assign this panel to a Home Assistant Area/).waitFor();
+  assert.equal(await source.inputValue(), 'automatic', 'a refused source shows the panel’s source again');
+  assert.equal(await toggle.getAttribute('aria-checked'), 'true');
+  assert.equal(await toggle.getAttribute('aria-disabled'), 'false');
+  await page.locator('#auto-sleep-summary').getByText('Phase: Source unavailable').waitFor();
 });
 
 for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
