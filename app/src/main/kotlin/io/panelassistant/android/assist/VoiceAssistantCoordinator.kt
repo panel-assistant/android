@@ -14,6 +14,8 @@ import io.panelassistant.android.audio.MicrophoneSource
 import io.panelassistant.android.audio.MicrophoneStatus
 import io.panelassistant.android.audio.PageMicrophoneYield
 import io.panelassistant.android.audio.PcmConsumer
+import io.panelassistant.android.panelassistant.PanelAssistantVoice
+import io.panelassistant.android.panelassistant.VoiceTurn
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -191,6 +193,8 @@ internal data class VoiceTurnRequest(
     val heardAtNs: Long = 0L,
     /** A dashboard press can choose a pipeline for every turn of its conversation. */
     val pipelineId: String? = null,
+    /** Already taking command frames on the wake listener's delivery thread. */
+    val verificationTurn: VoiceTurn? = null,
 )
 
 /** An armed wake-word listener: a microphone consumer that reports activations until closed. */
@@ -291,7 +295,7 @@ class VoiceAssistantCoordinator internal constructor(
     private val maxConversationTurns: Int = DEFAULT_MAX_CONVERSATION_TURNS,
     /** Shows the room that the panel has started listening: a chime, and a ripple on screen. */
     /** Named with the wake word whose pipeline is listening; a turn without one uses the first armed. */
-    private val attention: (wakeWordId: String?) -> Unit = {},
+    private val attention: (wakeWordId: String?, chime: Boolean) -> Unit = { _, _ -> },
     /** Told whenever [microphoneStatus] changes, so Home Assistant and Configure can say why. */
     private val onMicrophoneStatus: () -> Unit = {},
     private val checkTimeoutMs: Long = MicrophoneSelfCheck.TIMEOUT_MS,
@@ -317,6 +321,7 @@ class VoiceAssistantCoordinator internal constructor(
     private val supportsPipelineSelection: () -> Boolean = { false },
     /** Keeps the sound of each wake that starts a conversation, while the owner collects wake clips. */
     private val wakeClips: WakeClips? = null,
+    private val voice: PanelAssistantVoice? = null,
     /** True when platform AEC is armed on the active capture session; when false, local playback gates wake-word capture. */
     private val platformAecArmed: () -> Boolean = { false },
     /** Authoritative local playback activity (media or announcements), read lock-free by the wake-word gate. */
@@ -758,7 +763,14 @@ class VoiceAssistantCoordinator internal constructor(
             // The stop word needs the microphone while nothing else hears it; the wake word's lease is what
             // holds the panel's claim to it, so a panel not listening for its wake word has no stop word.
             val hearsStop = current.stopWord && wakeLease != null && mic != null
-            wakeLease?.pause()
+            // The detector fires inside the final pre-roll frame. Keep its queue, including any frames
+            // already captured behind that one, and switch its single consumer before this callback returns.
+            val verification = activation?.let { resumeWatch?.beginVerification(it, current.micGainDb) }
+            if (verification == null) {
+                wakeLease?.pause()
+            } else {
+                resumeWatch?.command = GainStage(verification, current.micGainDb)
+            }
             // After the pause: a resume the listener hears late, from before this turn, cannot clear it.
             if (wakeLease != null) resumeWatch?.behind = true
             if (request != null) {
@@ -803,12 +815,14 @@ class VoiceAssistantCoordinator internal constructor(
                     if (listens && mic != null) {
                         // An announcement stopped as it ended must not go on to listen.
                         coroutineContext.ensureActive()
-                        failed = !converse(mic, activation, current, speaker, stop?.listener, pipelineId) { turn ->
+                        failed = !converse(mic, activation, current, speaker, stop?.listener, pipelineId, verification) { turn ->
                             if (!turn.heard.isNullOrBlank()) commandFollowed = true
                         }
                     }
                 } finally {
                     try {
+                        // Also covers cancellation before the runner can take ownership of the turn.
+                        verification?.close()
                         stop?.close()
                     } finally {
                         try {
@@ -842,6 +856,8 @@ class VoiceAssistantCoordinator internal constructor(
             // A failure stays visible as `error` until the next run replaces it.
             val rest = if (failed) VoiceState.ERROR else VoiceState.IDLE
             if (lease != null) {
+                // Even a verified turn cancelled before attachment must deliver a resume before scoring again.
+                if (resumeWatch?.command != null) lease.pause()
                 lease.resume()
                 state.set(rest)
             } else {
@@ -857,11 +873,39 @@ class VoiceAssistantCoordinator internal constructor(
      * the listener has heard the resume, so a frame the delivery thread took before the pause, and scores after
      * the turn has already ended, cannot start a run of its own.
      */
-    private inner class ResumeWatch(private val listener: PcmConsumer) : PcmConsumer by listener {
+    private inner class ResumeWatch(
+        private val listener: PcmConsumer,
+        private val tap: WakeClips.Tap?,
+    ) : PcmConsumer by listener {
         @Volatile var behind = false
+        @Volatile var command: PcmConsumer? = null
         private var playbackGated = false
+        private var request: PanelAssistantVoice.Verification? = null
+
+        fun beginVerification(hit: WakeWordActivation, gainDb: Int): VoiceTurn? {
+            val grant = request ?: return null
+            if (grant.phrases[hit.modelId] != hit.phrase) return null
+            val samples = tap?.preRoll(gainDb) ?: return null
+            return voice?.begin(hit.modelId, continued = false, preRoll = samples, requestedBy = grant)
+        }
 
         override fun onFrame(frame: io.panelassistant.android.audio.PcmFrame) {
+            command?.let { return it.onFrame(frame) }
+            val current = voice?.verification
+            if (tap != null && current !== request) {
+                // A new request starts after the recorder's unread audio and the delivery queue.
+                // The lease already enforces that boundary on resume, including resampler history.
+                if (current != null) {
+                    synchronized(lock) {
+                        if (resumeWatch !== this || behind || wakeLease == null) return
+                        wakeLease?.pause()
+                        wakeLease?.resume()
+                    }
+                }
+                request = current
+                tap.verifying = current != null
+                if (current != null) return
+            }
             if (playbackActive() && !platformAecArmed()) {
                 playbackGated = true
                 return
@@ -875,6 +919,7 @@ class VoiceAssistantCoordinator internal constructor(
 
         override fun onResumed() {
             try {
+                command = null
                 playbackGated = false
                 listener.onResumed()
             } finally {
@@ -950,11 +995,13 @@ class VoiceAssistantCoordinator internal constructor(
         speaker: AssistPlayback,
         stop: StopWordListener?,
         pipelineId: String?,
+        verification: VoiceTurn?,
         /** Hears the first turn's record, the one the wake word started. */
         onFirstTurn: (VoiceTurnRecord) -> Unit = {},
     ): Boolean {
         var request = VoiceTurnRequest(
             activation?.modelId, heardAtNs = activation?.heardAtNs ?: 0L, pipelineId = pipelineId,
+            verificationTurn = verification,
         )
         var turns = 0
         while (true) {
@@ -962,7 +1009,7 @@ class VoiceAssistantCoordinator internal constructor(
             // promise a listen that does not come.
             if (ownerMuted()) return true
             // Cued first, so the listening tint that the state change raises already has this pipeline's colour.
-            attention(request.wakeWordId ?: current.wakeWords.firstOrNull())
+            attention(request.wakeWordId ?: current.wakeWords.firstOrNull(), request.verificationTurn == null)
             synchronized(lock) {
                 // Again with the phase, which a mute arriving now reads to cancel a listening turn.
                 if (ownerMuted()) return true
@@ -973,10 +1020,11 @@ class VoiceAssistantCoordinator internal constructor(
                 // Closing the attachment is the panel's own signal that it has stopped listening and is
                 // waiting on Home Assistant, which is the only phase boundary observable from here.
                 attachAudio = { consumer ->
-                    val lease = mic.lease(
-                        MicPurpose.ASSIST,
-                        consumer = GainStage(consumer, current.micGainDb),
-                    )
+                    val lease = if (request.verificationTurn != null) {
+                        AutoCloseable { synchronized(lock) { wakeLease?.pause() } }
+                    } else {
+                        mic.lease(MicPurpose.ASSIST, consumer = GainStage(consumer, current.micGainDb))
+                    }
                     AutoCloseable {
                         lease.close()
                         state.set(VoiceState.PROCESSING)
@@ -993,7 +1041,7 @@ class VoiceAssistantCoordinator internal constructor(
             if (error != null) return error.silent
             turns += 1
             if (!outcome.continueConversation || turns >= maxConversationTurns) return true
-            request = request.copy(continued = true, heardAtNs = 0L)
+            request = request.copy(continued = true, heardAtNs = 0L, verificationTurn = null)
         }
     }
 
@@ -1207,7 +1255,7 @@ class VoiceAssistantCoordinator internal constructor(
         wakeTest?.let { built.listenToScores(it) }
         val tap = wakeClips?.tap(built)
         clipTap = tap
-        val watch = ResumeWatch(tap ?: built)
+        val watch = ResumeWatch(tap ?: built, tap)
         resumeWatch = watch
         val lease = mic.lease(MicPurpose.WAKE_WORD, consumer = watch)
         wakeLease = lease

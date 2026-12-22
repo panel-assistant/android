@@ -116,10 +116,10 @@ internal object VoiceAttention {
     }
 
     /** The panel has started listening for [wakeWordId]'s pipeline: chime, and ripple if the dashboard is showing. */
-    fun cue(wakeWordId: String?) {
+    fun cue(wakeWordId: String?, chimeEnabled: Boolean = true) {
         color = wakeWordId?.let { colors[it] } ?: DEFAULT_COLOR
         val sound = wakeSound
-        if (sound != 0 && pool?.play(sound, 1f, 1f, 1, 0, 1f) != 0) {
+        if (chimeEnabled && sound != 0 && pool?.play(sound, 1f, 1f, 1, 0, 1f) != 0) {
             val start = System.nanoTime()
             // A little past the sound itself: the room carries it a moment longer than the file.
             chime = start..(start + wakeSoundNs + CHIME_TAIL_NS)

@@ -3,6 +3,7 @@ package io.panelassistant.android.panelassistant
 import io.panelassistant.android.assist.VoiceSettings
 import io.panelassistant.android.assist.wakeword.MicroWakeWordModelConfig
 import io.panelassistant.android.audio.MicrophonePresence
+import io.panelassistant.android.audio.MicrophoneSource
 import io.panelassistant.android.audio.MicrophoneStatus
 import io.panelassistant.android.audio.PcmConsumer
 import io.panelassistant.android.audio.PcmFrame
@@ -158,6 +159,12 @@ internal class PanelAssistantVoice(
     private val requests = HashMap<Long, Outbound>()
     private val turns = HashMap<Long, VoiceTurn>()
 
+    /** A new request, including after reconnect, never inherits the preceding request's microphone audio. */
+    class Verification(val phrases: Map<String, String>)
+
+    @Volatile var verification: Verification? = null
+        private set
+
     private class Live(
         val connection: PanelAssistantTransportConnection,
         val token: String,
@@ -182,12 +189,19 @@ internal class PanelAssistantVoice(
     fun configurationChanged() = enqueue(Outbound.Configure)
 
     /** Start one conversation turn; null when the live session cannot carry the requested turn. */
-    fun begin(wakeWordId: String?, continued: Boolean, pipelineId: String? = null): VoiceTurn? {
+    fun begin(
+        wakeWordId: String?,
+        continued: Boolean,
+        pipelineId: String? = null,
+        preRoll: ShortArray? = null,
+        requestedBy: Verification? = null,
+    ): VoiceTurn? {
         val turn = synchronized(lock) {
             val session = live ?: return null
             // A dashboard press can race a reconnect. Check the grant on the session that queues this turn.
             if (pipelineId != null && !session.voiceRunPipeline) return null
-            VoiceTurn(scope, session.connection, wakeWordId, continued, ::cancel).also {
+            if (preRoll != null && (requestedBy == null || verification !== requestedBy)) return null
+            VoiceTurn(scope, session.connection, wakeWordId, continued, preRoll, ::cancel).also {
                 outbound.addLast(Outbound.Run(it, pipelineId))
             }
         }
@@ -219,6 +233,7 @@ internal class PanelAssistantVoice(
 
     fun open(connection: PanelAssistantTransportConnection, token: String, baseUrl: String, voiceRunPipeline: Boolean = false) {
         synchronized(lock) {
+            verification = null
             live = Live(connection, token, baseUrl, voiceRunPipeline)
             outbound.clear()
             outbound.addLast(Outbound.Configure)
@@ -287,6 +302,7 @@ internal class PanelAssistantVoice(
                     .put("wake_word_id", item.turn.wakeWordId ?: JSONObject.NULL)
                     .put("continued", item.turn.continued)
                 item.pipelineId?.let { message.put("pipeline_id", it) }
+                item.turn.wakeWordAudioMs?.let { message.put("wake_word_audio_ms", it) }
             }
             is Outbound.Played -> {
                 message.put("type", COMMAND_VOICE_PLAYED)
@@ -312,6 +328,16 @@ internal class PanelAssistantVoice(
         val type = frame.optString("type")
         val event = frame.optJSONObject("event")
         if (type == "event" && id == helloId) {
+            if (event?.optString("kind") == "voice_verification") {
+                val words = event.optJSONObject("wake_words")
+                val phrases = words?.keys()?.asSequence()?.mapNotNull { id ->
+                    (words.opt(id) as? String)?.takeIf { it.isNotBlank() }?.let { id to it }
+                }?.toMap().orEmpty()
+                synchronized(lock) {
+                    verification = if (live != null && phrases.isNotEmpty()) Verification(phrases) else null
+                }
+                return true
+            }
             if (event?.optString("kind") == EVENT_VOICE_COLORS) {
                 onColors(colors(event.optJSONObject("colors")))
                 return true
@@ -353,6 +379,7 @@ internal class PanelAssistantVoice(
     /** The session ended: every turn it carried is over. */
     fun close() {
         val ended = synchronized(lock) {
+            verification = null
             live = null
             val all = turns.values.toList() + outbound.filterIsInstance<Outbound.Run>().map { it.turn }
             outbound.clear()
@@ -440,6 +467,7 @@ internal class VoiceTurn(
     private val connection: PanelAssistantTransportConnection,
     val wakeWordId: String?,
     val continued: Boolean,
+    preRoll: ShortArray?,
     private val onCancel: (VoiceTurn) -> Unit,
 ) : PcmConsumer {
     /** Set by the session loop when it sends the turn's `voice_run`. */
@@ -457,9 +485,13 @@ internal class VoiceTurn(
     @Volatile
     private var finished = false
 
+    val wakeWordAudioMs = preRoll?.size?.div(MicrophoneSource.SAMPLE_RATE_HZ / 1000)
+
     private val sender = scope.launch {
         try {
             val id = handler.await().toByte()
+            // Keep the prefix out of the live queue so it can neither displace command frames nor be evicted.
+            if (preRoll != null) connection.sendBinary(encode(preRoll).also { it[0] = id })
             for (frame in audio) {
                 frame[0] = id
                 connection.sendBinary(frame)
@@ -475,14 +507,17 @@ internal class VoiceTurn(
 
     override fun onFrame(frame: PcmFrame) {
         if (!listening) return
-        val samples = frame.samples
+        audio.trySend(encode(frame.samples))
+    }
+
+    private fun encode(samples: ShortArray): ByteArray {
         val bytes = ByteArray(1 + samples.size * 2)
         for (index in samples.indices) {
             val sample = samples[index].toInt()
             bytes[1 + index * 2] = sample.toByte()
             bytes[2 + index * 2] = (sample shr 8).toByte()
         }
-        audio.trySend(bytes)
+        return bytes
     }
 
     override fun onDropped(count: Int) = Unit

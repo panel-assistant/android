@@ -208,7 +208,7 @@ class VoiceAssistantCoordinatorTest {
         state = state,
         foregroundRetryMs = retryMs,
         maxConversationTurns = maxTurns,
-        attention = { wakeWordId -> cues += wakeWordId to state.current(); conversation.begin() },
+        attention = { wakeWordId, _ -> cues += wakeWordId to state.current(); conversation.begin() },
         onMicrophoneStatus = { statusChanges += 1 },
         checkTimeoutMs = checkTimeoutMs,
         muted = { ownerMute || (muteReader?.muted ?: muted) },

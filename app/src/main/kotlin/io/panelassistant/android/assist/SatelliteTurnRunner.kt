@@ -46,7 +46,7 @@ internal class SatelliteTurnRunner(
         playback: AssistPlayback,
         onReply: (String) -> Unit,
     ): AssistOutcome {
-        val turn = voice.begin(request.wakeWordId, request.continued, request.pipelineId)
+        val turn = request.verificationTurn ?: voice.begin(request.wakeWordId, request.continued, request.pipelineId)
             ?: return AssistOutcome(
                 error = AssistError(CODE_UNAVAILABLE, "Panel Assistant is not connected"),
                 turn = VoiceTurnRecord(null, null, VoiceTurnRecord.ERROR, CODE_UNAVAILABLE, null),
@@ -65,6 +65,7 @@ internal class SatelliteTurnRunner(
         var reply: String? = null
         var replyFinal = false
         var ended: VoiceTurnEvent.End? = null
+        var rejected = false
         var continueConversation = false
         var error: AssistError? = null
         // Whether Home Assistant has heard that the panel is done speaking for this turn.
@@ -82,6 +83,11 @@ internal class SatelliteTurnRunner(
                         turn.events.receive()
                     } else {
                         withTimeoutOrNull(remainingMs.coerceAtLeast(0L)) { turn.events.receive() }
+                    }
+                    // A rejected detection was never a command. Don't show a completed exchange.
+                    if (event is VoiceTurnEvent.End && event.outcome == "wake_word_rejected") {
+                        rejected = true
+                        break
                     }
                     event?.let(onEvent)
                     when (event) {
@@ -145,6 +151,7 @@ internal class SatelliteTurnRunner(
             turn.close()
         }
         val failure = error
+        if (rejected && failure == null) return AssistOutcome()
         val record = VoiceTurnRecord(
             heard = heard,
             reply = reply,

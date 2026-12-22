@@ -286,6 +286,7 @@ internal fun voiceAssistantCoordinator(
         log = log,
         supportsPipelineSelection = voice::supportsPipelineSelection,
         wakeClips = wakeClips,
+        voice = voice,
         platformAecArmed = platformAecArmed,
         playbackActive = playbackActive,
     ).also { VoiceAttention.prepare(context) }
