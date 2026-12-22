@@ -8,7 +8,7 @@ This runtime bundle contains the following MIT-licensed packages:
 @codemirror/search 6.7.3
 @codemirror/state 6.7.6
 @codemirror/streamparser 6.0.0
-@codemirror/view 6.44.2
+@codemirror/view 6.44.3
 @lezer/common 1.5.2
 @lezer/highlight 1.2.5
 @lezer/lr 1.4.10
