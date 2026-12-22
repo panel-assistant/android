@@ -94,6 +94,46 @@ class ZigbeeCrashDiagnosticsTest {
         assertEquals(listOf("ZIGBEECONTAIN"), wire.rawCommands)
     }
 
+    @Test fun firstObservedOnStartsOneFreshGraceAfterALongOffPeriod() {
+        val stock = setOf("guard_process.sh", "zgateway")
+        wire.replies["ZIGBEECONTAIN"] = "OK\n".toByteArray()
+        sample("0 1 1000", files = stock)
+        now += ZigbeeHealthPolicy.STARTUP_GRACE_MS
+        sample("3 1000 1000", files = stock)
+        on = true
+        val enabledAt = now
+        sample("3 1000 1000", files = stock)
+        now = enabledAt + ZigbeeHealthPolicy.STARTUP_GRACE_MS - 1
+        sample("3 1000 1000", files = stock)
+        assertTrue(on)
+        assertEquals(ZigbeeHealthState.STARTING, monitor.snapshot().state)
+        now = enabledAt + ZigbeeHealthPolicy.STARTUP_GRACE_MS
+        sample("3 1000 1000", files = stock)
+        assertEquals(ZigbeeHealthState.CONTAINED, monitor.snapshot().state)
+        assertEquals(listOf("ZIGBEECONTAIN"), wire.rawCommands)
+    }
+
+    @Test fun anIdleRetryStartsGraceAtTheRetryWithoutExtendingItOnTheNextSample() {
+        val stock = setOf("guard_process.sh", "zgateway")
+        wire.replies["ZIGBEECONTAIN"] = "OK\n".toByteArray()
+        on = true
+        try {
+            sample("0 1 1000", files = stock)
+            now += ZigbeeHealthPolicy.STARTUP_GRACE_MS
+            monitor.explicitRetry()
+            assertTrue(monitor.awaitIdleForTest())
+            val retryAt = now
+            now += ZigbeeHealthMonitor.SAMPLE_INTERVAL_MS
+            sample("3 1000 1000", files = stock)
+            assertTrue(on)
+            now = retryAt + ZigbeeHealthPolicy.STARTUP_GRACE_MS
+            sample("3 1000 1000", files = stock)
+            assertEquals(ZigbeeHealthState.CONTAINED, monitor.snapshot().state)
+        } finally {
+            monitor.stop()
+        }
+    }
+
     @Test fun olderHelpersStillExposeOffPidChurnAcrossGapsWithoutClaimingAborts() {
         wire.version = "HELPER version=1.22.0 proto=1.22"
         val line = listOf(100, null, 101, 102, 103).map { sample("4 1000 1000", it, files = setOf("zgateway")) }.last()

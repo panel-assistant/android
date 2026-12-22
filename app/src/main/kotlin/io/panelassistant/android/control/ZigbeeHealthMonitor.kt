@@ -21,6 +21,7 @@ import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.roundToInt
 
@@ -399,7 +400,7 @@ class AndroidZigbeeGatewayHealthSource(
             }
         }
         if (layout == ZigbeeGatewayLayout.MANAGED) {
-            val stopped = controller.disable() && controller.running() == false
+            val stopped = controller.disable() && controller.state()?.let { !it.running && !it.guardRunning } == true
             return if (stopped) ZigbeeContainmentResult.COMPLETE else ZigbeeContainmentResult.FAILED
         }
         return ZigbeeContainmentResult.FAILED
@@ -446,6 +447,7 @@ class ZigbeeHealthMonitor(
     }
     private val generation = AtomicLong()
     @Volatile private var current = ZigbeeHealthSnapshot()
+    private val gracePending = AtomicBoolean(false)
     private var containmentAttempted = false
     private var lastHeartbeatAt = 0L
 
@@ -459,6 +461,8 @@ class ZigbeeHealthMonitor(
     }
 
     fun explicitRetry() {
+        // The dispatcher can save ON while observe() blocks the queued reset, even for ON -> ON.
+        gracePending.set(true)
         val runGeneration = generation.get()
         try {
             executor.execute {
@@ -467,12 +471,17 @@ class ZigbeeHealthMonitor(
                 // A user-driven retry must sample immediately, whatever the slow-sample backoff says.
                 slowSampleSkips = 0
                 consecutiveSlowSamples = 0
-                policy.resetGrace(nowMs())
+                startPendingGrace(nowMs())
                 transition(current.copy(state = ZigbeeHealthState.STARTING, containment = ZigbeeContainmentResult.NONE), true)
             }
         } catch (_: RejectedExecutionException) {
             // A terminal monitor has already closed its lane; retry must not resurrect its state.
         }
+    }
+
+    // An in-flight sample and the queued retry share a single grace reset on the monitor thread.
+    private fun startPendingGrace(now: Long) {
+        if (gracePending.getAndSet(false)) policy.resetGrace(now)
     }
 
     fun snapshot(): ZigbeeHealthSnapshot = source.lastJoin()?.let { current.copy(lastJoin = it) } ?: current
@@ -509,7 +518,6 @@ class ZigbeeHealthMonitor(
             return false
         }
         try {
-            val now = nowMs()
             val observation = source.observe()
             // A root observation may ignore interruption and outlive stop(). Once this monitor has
             // retired, the obsolete sample must not contain hardware or publish into its replacement.
@@ -517,7 +525,10 @@ class ZigbeeHealthMonitor(
             if (observation.recursiveWatchdogAssignment && !current.recursiveWatchdogAssignment) {
                 Log.w(TAG, "legacy Zigbee watchdog contains the recursive LD_LIBRARY_PATH assignment")
             }
-            val decision = policy.evaluate(now, configuredOn(), observation)
+            val enabled = configuredOn()
+            val now = nowMs()
+            if (enabled) startPendingGrace(now) else gracePending.set(true)
+            val decision = policy.evaluate(now, enabled, observation)
             if (!continueIfCurrent()) return
             var containment = current.containment
             var state = decision.state
