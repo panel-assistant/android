@@ -1,5 +1,6 @@
 package io.panelassistant.android.i18n
 
+import io.panelassistant.android.testsupport.TestSources
 import java.io.File
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -8,8 +9,8 @@ import org.junit.Test
 
 class LogsFleetI18nContractTest {
     private val assets = File("src/main/assets")
-    // Source-text reason: whole-file scan for literal logs./fleet. catalogue keys (translation catalogue contract).
-    private val serverSource = httpCatalogueSources()
+    // Source-text reason: whole-tree scan for literal logs./fleet. catalogue keys (translation catalogue contract).
+    private val serverSource by lazy { TestSources.productionCode().values.joinToString("\n") }
     private val sourceRecords = JSONObject(File(assets, "i18n/en.json").readText()).getJSONObject("strings")
     private val sourceCatalogue = SourceCatalogue.parse(File(assets, "i18n/en.json").readText())
     private val releaseTargetLocales = AppLocale.RELEASE_LOCALES.filterNot { it == AppLocale.ENGLISH }

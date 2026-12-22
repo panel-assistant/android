@@ -1,5 +1,6 @@
 package io.panelassistant.android.i18n
 
+import io.panelassistant.android.testsupport.TestSources
 import java.io.File
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -12,8 +13,8 @@ class SetupI18nContractTest {
     private val assets = File("src/main/assets")
     // The built-in dashboard names are shared with Configure and live in i18n.js (HaDashboardTitles).
     private val setupJs = File(assets, "setup.js").readText() + "\n" + File(assets, "i18n.js").readText()
-    // Source-text reason: whole-file scans of HTTP Kotlin sources and setup.js for literal setup.* catalogue keys and their English fallbacks (translation catalogue contract).
-    private val serverSource = httpCatalogueSources()
+    // Source-text reason: whole-tree scan of production Kotlin and setup.js for literal setup.* catalogue keys and their English fallbacks (translation catalogue contract).
+    private val serverSource by lazy { TestSources.productionCode().values.joinToString("\n") }
     private val sourceJson = JSONObject(File(assets, "i18n/en.json").readText())
     private val sourceRecords = sourceJson.getJSONObject("strings")
     private val sourceCatalogue = SourceCatalogue.parse(sourceJson.toString())

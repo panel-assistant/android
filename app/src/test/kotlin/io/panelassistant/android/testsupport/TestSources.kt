@@ -18,11 +18,6 @@ import java.io.File
  */
 object TestSources {
     // Source-text reason: the one locator for reads that state their own reason; it asserts nothing.
-    private const val PKG = "io/panelassistant/android"
-
-    /** A production `.kt` under the app package root, e.g. `kotlin("http/PaneldServer.kt")`. Required. */
-    fun kotlin(relativeUnderPackage: String): File = appFile("src/main/kotlin/$PKG/$relativeUnderPackage")
-
     /**
      * Every production Kotlin file's code by path, with comment lines blanked so a commented-out call proves
      * nothing. For a contract that only source can state. The path is for a failure message: an expectation
@@ -37,8 +32,8 @@ object TestSources {
         }
     }
 
-    /** A line that is only comment. A spread argument (`*values`) starts with a star too and is code. */
-    private val COMMENT_LINE = Regex("""^\s*(?://|/\*|\*(?:\s|/|$))""")
+    /** A line that is only comment: not a spread argument (`*values`), and not code after a leading block comment. */
+    private val COMMENT_LINE = Regex("""^\s*(?://|/\*(?!.*\*/\s*\S)|\*(?:\s|/|$))""")
 
     /** A shipped web asset by file name, e.g. `asset("configure.js")`. Required. */
     fun asset(name: String): File = appFile("src/main/assets/$name")
