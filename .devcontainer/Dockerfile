@@ -4,7 +4,7 @@
 #
 # Contents are derived from CI (.github/workflows/ci.yml) and the Gradle build, and nothing else:
 #   JDK 17 (Temurin) · Gradle 9.8.2 · compileSdk 37 · build-tools 36.0.0 · NDK 27.0.12077973 · CMake 3.22.1
-#   platform-tools · Node 22.23.2 · Chromium 156.0.8078.4 and WebKit (Playwright 1.64.1) · python3 · cc/make
+#   platform-tools · Node 22.23.2 · Chromium 160.0.8195.19 and WebKit (Playwright 1.66.0) · python3 · cc/make
 # Every download is pinned by SHA-256 (the Android archives are also checked against Google's published SHA-1)
 # and the base is pinned by its multi-architecture index digest. Ubuntu packages come from the signed archive,
 # so a rebuild takes their current security updates.
@@ -34,7 +34,7 @@ ENV ANDROID_HOME=/opt/android-sdk \
 #   fonts-dejavu-core fonts-dejavu-mono   the layout tests are tuned to DejaVu (.github/scripts/install-dejavu-fonts.sh)
 #   jq openssl        tools/tests/release_workflow_test.sh (CI's "Test tool and release contracts" step)
 #   sqlite3           CompanionSettingsCheckRootViewTest runs the host sqlite3 as a stand-in for Android's
-#   lib*, gstreamer*  Chromium's and WebKit's runtime libraries, Playwright 1.64.1's lists for ubuntu24.04; CI's
+#   lib*, gstreamer*  Chromium's and WebKit's runtime libraries, Playwright 1.66.0's lists for ubuntu24.04; CI's
 #                     fixture browser gate runs in both browsers
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
@@ -161,23 +161,23 @@ RUN case "$(dpkg --print-architecture)" in \
  && unpack-into /tmp/node.tar.xz /opt/node \
  && for c in node npm npx; do ln -s "/opt/node/bin/$c" "/usr/local/bin/$c"; done
 
-# Chromium and WebKit for the browser tests: the builds playwright-core 1.64.1 (tools/test/package.json)
+# Chromium and WebKit for the browser tests: the builds playwright-core 1.66.0 (tools/test/package.json)
 # downloads, placed where it looks for them. /usr/bin/chromium is the tests' default CHROME.
 RUN case "$(dpkg --print-architecture)" in \
-      amd64) d=chrome-linux64;     u=linux64/chrome-linux64.zip;         sum=43fd31766c7533a02dda2ded5ad50c2f861cd5400be7509c0abad71129f79d79 ;; \
-      arm64) d=chrome-linux-arm64; u=linux-arm64/chrome-linux-arm64.zip; sum=910a12fff6170202195f72ef3d353801c7063d301ab80b1f51b77d791fda60ce ;; \
+      amd64) d=chrome-linux64;     u=linux64/chrome-linux64.zip;         sum=ba295919382ff9695960754ef033405f1143183b7e2801aeafa73371850e7e88 ;; \
+      arm64) d=chrome-linux-arm64; u=linux-arm64/chrome-linux-arm64.zip; sum=ec3473850f295bdb38f8452a9e98d2e0ec270f2344791545d8e3ad9228248b30 ;; \
     esac \
- && fetch-verified "https://cdn.playwright.dev/builds/cft/156.0.8078.4/$u" /tmp/chrome.zip "$sum" \
- && unpack-into /tmp/chrome.zip "$PLAYWRIGHT_BROWSERS_PATH/chromium-1248/$d" \
- && touch "$PLAYWRIGHT_BROWSERS_PATH/chromium-1248/INSTALLATION_COMPLETE" \
- && ln -s "$PLAYWRIGHT_BROWSERS_PATH/chromium-1248/$d/chrome" /usr/bin/chromium \
+ && fetch-verified "https://cdn.playwright.dev/builds/cft/160.0.8195.19/$u" /tmp/chrome.zip "$sum" \
+ && unpack-into /tmp/chrome.zip "$PLAYWRIGHT_BROWSERS_PATH/chromium-1259/$d" \
+ && touch "$PLAYWRIGHT_BROWSERS_PATH/chromium-1259/INSTALLATION_COMPLETE" \
+ && ln -s "$PLAYWRIGHT_BROWSERS_PATH/chromium-1259/$d/chrome" /usr/bin/chromium \
  && case "$(dpkg --print-architecture)" in \
-      amd64) u=webkit-ubuntu-24.04.zip;       sum=63b31a5d68d908d9aee2e445b88edc4c1e1d1eba488f5bd7e35668f91315b968 ;; \
-      arm64) u=webkit-ubuntu-24.04-arm64.zip; sum=921cb41dac8589db376dbdf52991c3a9b9d85136db1bbce9358fbd834a649d87 ;; \
+      amd64) u=webkit-ubuntu-24.04.zip;       sum=bd2d7c00456cbf4457fa6c11b32537816cf8f6ce741d66fc22750df6e41cf54c ;; \
+      arm64) u=webkit-ubuntu-24.04-arm64.zip; sum=4657d639a862a867fd9fbaf9cbba41433fec136812ea972fa2963d33b7ebafa2 ;; \
     esac \
- && fetch-verified "https://cdn.playwright.dev/dbazure/download/playwright/builds/webkit/2370/$u" /tmp/webkit.zip "$sum" \
- && unpack-into /tmp/webkit.zip "$PLAYWRIGHT_BROWSERS_PATH/webkit-2370" \
- && touch "$PLAYWRIGHT_BROWSERS_PATH/webkit-2370/INSTALLATION_COMPLETE"
+ && fetch-verified "https://cdn.playwright.dev/dbazure/download/playwright/builds/webkit/2405/$u" /tmp/webkit.zip "$sum" \
+ && unpack-into /tmp/webkit.zip "$PLAYWRIGHT_BROWSERS_PATH/webkit-2405" \
+ && touch "$PLAYWRIGHT_BROWSERS_PATH/webkit-2405/INSTALLATION_COMPLETE"
 
 # The Gradle distribution gradle/wrapper/gradle-wrapper.properties names, unpacked where the wrapper looks for it
 # (the directory name is Gradle's hash of the distribution URL), so the first build downloads no Gradle.
