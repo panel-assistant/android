@@ -77,7 +77,8 @@ internal class DashboardRendererRig(
     val lifecycle: androidx.lifecycle.LifecycleRegistry = androidx.lifecycle.LifecycleRegistry.createUnsafe(activity)
 
     /** What stands over the page, bottom to top above the WebView's own layout. */
-    val covers = mutableListOf<View>()
+    var covers = mutableListOf<View>()
+        private set
     /** Requests to copy the dashboard on screen, answered when a test chooses. */
     val frameRequests = mutableListOf<(Bitmap?) -> Unit>()
     val loadingScreensMade get() = loadingScreens.size
@@ -87,12 +88,25 @@ internal class DashboardRendererRig(
 
     /** Give the activity the root and swipe layout its WebView normally sits in. */
     fun install() {
-        set("root", object : FrameLayout(ContextWrapper(null)) {
-            override fun addView(child: View, index: Int) { covers.add(index - 1, child) }
-            override fun getChildAt(index: Int): View? = covers.getOrNull(index - 1)
-            override fun removeView(view: View) { covers -= view }
-        })
+        set("root", pageRoot(covers))
         set("swipe", allocate(EdgePullRefreshLayout::class.java))
+    }
+
+    private fun pageRoot(covers: MutableList<View>) = object : FrameLayout(ContextWrapper(null)) {
+        override fun addView(child: View, index: Int) { covers.add(index - 1, child) }
+        override fun getChildAt(index: Int): View? = covers.getOrNull(index - 1)
+        override fun removeView(view: View) { covers -= view }
+    }
+
+    /** Tear the WebView down and put [view] in a new root, as every rebuild of the renderer does. */
+    fun rebuild(view: RecordingWebView) {
+        call("teardownWeb")
+        val next = mutableListOf<View>()
+        call("replaceRoot", pageRoot(next))
+        covers = next
+        set("swipe", allocate(EdgePullRefreshLayout::class.java))
+        set("rendererGeneration", gate.open())
+        show(view)
     }
 
     init {

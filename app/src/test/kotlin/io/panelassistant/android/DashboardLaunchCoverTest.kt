@@ -48,6 +48,32 @@ class DashboardLaunchCoverTest {
         assertEquals(0, rig.loadingScreensMade)
     }
 
+    @Test fun aSecondRebuildUnderAHeldFrameKeepsThatFrame() {
+        shown()
+        load()
+        rig.frameRequests.single()(frame)
+        val held = rig.covers.single()
+        rig.rebuild(page)
+        load()
+        assertSame(held, rig.covers.single())
+        assertEquals(0, rig.loadingScreensMade)
+    }
+
+    @Test fun aRebuildDuringLaunchKeepsTheSameLoadingScreen() {
+        load()
+        val first = rig.covers.single()
+        rig.rebuild(page)
+        load()
+        assertSame(first, rig.covers.single())
+        assertEquals(1, rig.loadingScreensMade)
+    }
+
+    @Test fun aLoadThatFailsTakesItsCoverDown() {
+        load()
+        rig.call("on", RendererEvent.MAIN_FRAME_FAILED)
+        assertTrue(rig.covers.isEmpty())
+    }
+
     @Test fun aReloadWithNothingToCopyFallsBackToTheLoadingScreen() {
         shown()
         load()
@@ -109,6 +135,19 @@ class DashboardLaunchCoverTest {
         loaded()
         assertEquals("a half-drawn page never replaces a full one", 0, uncovered)
         cards = "6"
+        checkAgain()
+        assertEquals(1, uncovered)
+    }
+
+    @Test fun aHeldFrameNeverGivesWayToAnEmptyDashboard() {
+        rig.show(page)
+        shown()
+        cards = "0" // the page is asked while it is already on its way out
+        load()
+        rig.frameRequests.single()(frame)
+        loaded()
+        assertEquals(0, uncovered)
+        cards = "1"
         checkAgain()
         assertEquals(1, uncovered)
     }
