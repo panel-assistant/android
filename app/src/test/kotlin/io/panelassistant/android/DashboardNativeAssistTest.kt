@@ -256,10 +256,10 @@ class DashboardNativeAssistTest {
             val (r, page) = connected(built = false, filtering = filtering)
             DashboardAssist.serveWith({ true }) { VoiceTestTrigger.Result.Accepted }
             r.relaunch(null)
-            assertEquals("filtering=$filtering: ${page.calls}", listOf("reload", "resumeTimers"), page.calls)
+            assertEquals("filtering=$filtering: ${page.calls}", listOf("reload", "countCards", "resumeTimers"), page.calls)
             assertEquals(RendererPhase.LOADING, r.phase)
             r.relaunch(null)
-            assertEquals("no second refresh during the handshake", listOf("reload", "resumeTimers"), page.calls)
+            assertEquals("no second refresh during the handshake", listOf("reload", "countCards", "resumeTimers"), page.calls)
             r.close(); rig = null
             DashboardAssist.reset()
         }
@@ -277,5 +277,35 @@ class DashboardNativeAssistTest {
         DashboardAssist.serveWith({ true }) { VoiceTestTrigger.Result.Accepted }
         r.relaunch(null) // nothing to rebuild, so nothing to fail building
         assertEquals(emptyList<String>(), page.calls.filter { it == "destroy" || it == "reload" || it.startsWith("loadUrl ") })
+    }
+
+    // ---- a cold start, before the voice service can answer ----------------------------------------
+
+    /** The process has just started: nothing has served or withdrawn the button yet. */
+    private fun coldProcess() = DashboardAssist::class.java.getDeclaredField("available").run { isAccessible = true; set(DashboardAssist, null) }
+
+    @Test fun aColdStartBuildsItsFirstPageOnTheAnswerTheServiceLastGave() {
+        val (r, page) = connected(built = true, filtering = false)
+        r.config.commitVoiceEnabled(true)
+        DashboardAssist.serveWith({ true }) { VoiceTestTrigger.Result.Accepted }
+        r.call("rememberAssistAnswer")
+        coldProcess()
+        r.relaunch(null)
+        assertEquals("waiting for the service loads nothing again", emptyList<String>(), page.calls.filter { it == "destroy" || it == "reload" })
+        r.config.commitVoiceEnabled(false)
+        assertFalse("voice switched off is never offered from memory", DashboardAssist.offered(r.config::dashboardAssistRemembered))
+    }
+
+    @Test fun aServiceThatRefusesIsRememberedAndAWithdrawnOneIsNot() {
+        val (r, _) = connected(built = true, filtering = false)
+        r.config.commitVoiceEnabled(true)
+        DashboardAssist.serveWith({ true }) { VoiceTestTrigger.Result.Accepted }
+        r.call("rememberAssistAnswer")
+        DashboardAssist.reset()
+        r.call("rememberAssistAnswer")
+        assertTrue("stopping the service says nothing about the next start", r.config.dashboardAssistRemembered)
+        DashboardAssist.serveWith({ false }) { VoiceTestTrigger.Result.Accepted }
+        r.call("rememberAssistAnswer")
+        assertFalse(r.config.dashboardAssistRemembered)
     }
 }

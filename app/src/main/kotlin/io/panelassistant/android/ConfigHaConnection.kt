@@ -169,6 +169,15 @@ internal fun Config.setHomeDashboardLaunchPathIfOwned(ownerFingerprint: String, 
         }
     }
 
+/** Whether this panel last took the dashboard's Assist button, for the page a cold start draws before it knows. */
+internal var Config.dashboardAssistRemembered: Boolean
+    get() = voiceEnabled && prefs.getBoolean("dashboard_assist_offered", false)
+    set(value) {
+        if (prefs.getBoolean("dashboard_assist_offered", false) != value) {
+            prefs.edit().putBoolean("dashboard_assist_offered", value).apply()
+        }
+    }
+
 /** A CONFIRMED no-legal-dashboards answer is the one case that must erase the accelerator —
  *  otherwise every relaunch replays a path the completed list read just proved unreachable.
  *  Transient failures never reach here. */

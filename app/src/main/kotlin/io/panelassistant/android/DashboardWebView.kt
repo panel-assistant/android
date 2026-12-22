@@ -186,17 +186,8 @@ internal fun DashboardSurface.installDashboardDocument(
         if (supports(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT) &&
             exposeNotificationAdmission(bridge.notificationAdmission)
         ) {
-            val strings = io.panelassistant.android.i18n.CatalogueLoader.assets(activity).strings(
-                io.panelassistant.android.i18n.CatalogueLoader.nativeLocale(config.uiLanguage),
-            )
-            val labels = org.json.JSONObject().apply {
-                listOf("reminder", "close", "dismiss", "time_sensitive", "critical").forEach {
-                    put(it, strings.get("dashboard.notification.$it"))
-                }
-            }
             addDocumentStartScript(
-                "if(window.top===window){window.__panelNotificationStrings=$labels;}\n" +
-                    view.resources.assets.open("notifications.js").bufferedReader().use { it.readText() },
+                view.resources.assets.open("notifications.js").bufferedReader().use { it.readText() },
                 documentStartOrigins,
             )
         }
@@ -223,6 +214,26 @@ internal fun DashboardSurface.installDashboardDocument(
     // Only a captured observer reads its assets. Its access-only collector leaves the
     // WebSocket and the outermost theme wrapper above untouched, even after frontend discovery.
     bridge.installLearningScripts(this, config)
+}
+
+/**
+ * Give this surface's pages the panel's own words for a notification card: the page it shows now and every
+ * later one. Called once the translated text is loaded, because reading it takes seconds on a slow panel and
+ * the page must not wait for words it needs only when a notification arrives.
+ */
+internal fun DashboardSurface.installNotificationLabels(strings: io.panelassistant.android.i18n.Strings, config: Config) {
+    val labels = org.json.JSONObject().apply {
+        listOf("reminder", "close", "dismiss", "time_sensitive", "critical").forEach {
+            put(it, strings.get("dashboard.notification.$it"))
+        }
+    }
+    val script = "if(window.top===window){window.__panelNotificationStrings=$labels;}"
+    runCatching {
+        if (supports(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            addDocumentStartScript(script, dashboardDocumentStartOrigins(config.haEffectiveUrl, allowHttpsUpgrade = !HaConnectionRoutes.hasLearned(config)))
+            evaluate(script, null)
+        }
+    }.onFailure { Log.w(TAG, "notification labels unavailable", it) }
 }
 
 /**

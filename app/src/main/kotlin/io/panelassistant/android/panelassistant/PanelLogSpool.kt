@@ -37,13 +37,15 @@ internal class PanelLogSpool(
         if (directory != null) try {
             if (!directory.isDirectory && !directory.mkdirs()) throw IOException("spool directory unavailable")
             File(directory, "compact").delete()
-            if (journal.exists()) RandomAccessFile(journal, "rw").use { input ->
-                var committed = 0L
-                while (input.filePointer < input.length()) {
-                    val line = input.readLine() ?: break
-                    if (input.filePointer == input.length() && !endsWithNewline(input)) { input.setLength(committed); break }
-                    apply(JSONObject(String(line.toByteArray(Charsets.ISO_8859_1), Charsets.UTF_8)))
-                    committed = input.filePointer
+            if (journal.exists()) {
+                val bytes = journal.readBytes() // bounded by FILE_LIMIT
+                var start = 0
+                while (start < bytes.size) {
+                    var end = start
+                    while (end < bytes.size && bytes[end] != NEWLINE) end++
+                    if (end == bytes.size) { RandomAccessFile(journal, "rw").use { it.setLength(start.toLong()) }; break }
+                    apply(JSONObject(String(bytes, start, end - start, Charsets.UTF_8)))
+                    start = end + 1
                 }
             }
         } catch (_: Exception) { healthy = false }
@@ -211,14 +213,6 @@ internal class PanelLogSpool(
         } }
     }
 
-    private fun endsWithNewline(input: RandomAccessFile): Boolean {
-        val position = input.filePointer
-        input.seek(position - 1)
-        val last = input.read()
-        input.seek(position)
-        return last == 10
-    }
-
     companion object {
         // Hard storage and memory bound (always enforced at any rate): <= 2 MiB resident payload, <= 8,192 records,
         // <= 4 MiB journal (<= 8 MiB temporary peak during atomic compaction), protected pending batch, newest records
@@ -234,6 +228,7 @@ internal class PanelLogSpool(
         const val PAYLOAD_BYTES = 2_097_152
         const val COUNT_LIMIT = 8_192
         private const val FILE_LIMIT = 4_194_304L
+        private const val NEWLINE = '\n'.code.toByte()
         private const val MAX_SEQUENCE = 9_007_199_254_740_991L
         private fun newStream(): String = UUID.randomUUID().toString().replace("-", "")
         private fun fresh(authority: String) = JSONObject().put("authority", authority).put("stream", newStream())

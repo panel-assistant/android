@@ -323,7 +323,7 @@ class DashboardObserverReloadTest {
                 val afterLoss = f.platform.active
                 if (localFallback) {
                     // The pacer's load-start path resumes the owner's timers and arms the handshake watchdog.
-                    assertEquals(listOf("reload", "resumeTimers"), f.view.calls)
+                    assertEquals(listOf("reload", "countCards", "resumeTimers"), f.view.calls)
                     assertTrue(initialScripts.all { it.removed })
                     assertNotSame(initialScripts.single(), afterLoss.single())
                 } else {
@@ -352,7 +352,8 @@ class DashboardObserverReloadTest {
                     return@use
                 }
                 // The pacer's load-start path resumes the owner's timers and arms the handshake watchdog.
-                assertEquals(listOf("reload", "resumeTimers"), f.view.calls)
+                // A page still loading from the fallback above has no picture of a dashboard to hold.
+                assertEquals(if (localFallback) listOf("reload", "resumeTimers") else listOf("reload", "countCards", "resumeTimers"), f.view.calls)
                 assertTrue(initialScripts.all { it.removed })
                 assertTrue(afterLoss.all { it.removed })
                 assertEquals(1, f.filterRegistrations)

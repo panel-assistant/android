@@ -146,6 +146,23 @@ class DashboardActivity private constructor(
         }
     }
 
+    /**
+     * Run [action] once the translated text the native chips use is loaded. The first load takes seconds on a
+     * slow panel, so the page never waits for it, and a chip must not read it on the main thread before then.
+     */
+    private fun whenTextReady(action: () -> Unit) {
+        activityScope.launch {
+            io.panelassistant.android.i18n.CatalogueLoader.assets(this@DashboardActivity).prepareNative(activityConfig.uiLanguage)
+            if (!destroyed) action()
+        }
+    }
+
+    private fun showVoiceOverlays() = whenTextReady {
+        if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+            io.panelassistant.android.assist.VoiceOverlays.show(this)
+        }
+    }
+
     private fun redrawLifecycleBar() {
         // Each owner supplies one atomic snapshot. Cached admission can explain a disconnected
         // dashboard even before the service has observed a lifecycle event.
@@ -187,6 +204,7 @@ class DashboardActivity private constructor(
 
     // --- long-run reliability state (all touched on the main thread only) ---
     private val main = Handler(Looper.getMainLooper())
+    private var later: (() -> Unit, Long) -> Unit = { action, delayMs -> main.postDelayed(action, delayMs) }
     // Created at the first page request, never to end one: a dashboard that never asked holds nothing.
     private var pageMicrophoneOwner: DashboardPageMicrophone? = null
     /** The current WebView's pages run the page media script, so the owner's microphone mute reaches them. */
@@ -347,14 +365,79 @@ class DashboardActivity private constructor(
      */
     private var phase = RendererPhase.NONE
     private var themeObservationEpoch = 0L
+    private var holdingFrame = false
+    /** How many cards the held frame shows. */
+    private var heldCards = 1
+    private var copyFrame: (android.app.Activity, View?, (android.graphics.Bitmap?) -> Unit) -> Unit = ::copyDashboardFrame
+    private var newLoadingScreen: (AppCompatActivity, Config) -> DashboardCover = ::DashboardLoadingScreen
     // The loading surface sits immediately above the WebView, below lifecycle and network notices.
-    private val loadingScreen get() = (swipe?.parent as? ViewGroup)?.getChildAt(1) as? DashboardLoadingScreen
+    private val loadingScreen get() = (root as? ViewGroup)?.getChildAt(1) as? DashboardCover
+
+    /** Make [container] the page's root, still under whatever covers the launch screen or page it replaces. */
+    private fun replaceRoot(container: FrameLayout) {
+        val cover = root as? DashboardLoadingScreen ?: loadingScreen
+        cover?.dismiss()
+        if (cover != null && !authLatched) container.addView(cover, 1)
+        root = container
+    }
 
     private fun revealDashboard(generation: Long, session: ExternalBusController.Session) {
         val screen = loadingScreen ?: return
+        revealWhenDrawn(generation, session, screen, SystemClock.elapsedRealtime() + CARDS_WAIT_MS)
+    }
+
+    /**
+     * Home Assistant says it has loaded while the dashboard is still empty, for several seconds on a slow panel.
+     * Uncover it once a card is drawn, or, under its own held frame, once as many are drawn as the frame shows.
+     */
+    private fun revealWhenDrawn(generation: Long, session: ExternalBusController.Session, screen: DashboardCover, deadline: Long) {
         val view = web ?: return
-        // The bus message can precede the compositor. Only uncover this document once it can draw.
-        view.whenDrawable { if (bridge.current(generation, session) && screen === loadingScreen) screen.reveal() }
+        if (!bridge.current(generation, session) || screen !== loadingScreen) return
+        view.evaluate(DRAWN_CARDS_JS) { result ->
+            val drawn = result?.toIntOrNull() ?: NOT_A_DASHBOARD
+            val wanted = if (screen is DashboardHeldFrame) heldCards else 1
+            if (drawn in 0 until wanted && SystemClock.elapsedRealtime() < deadline) {
+                later({ revealWhenDrawn(generation, session, screen, deadline) }, CARDS_POLL_MS)
+            } else {
+                // The page can precede the compositor. Only uncover this document once it can draw.
+                view.whenDrawable { if (bridge.current(generation, session) && screen === loadingScreen) screen.reveal() }
+            }
+        }
+    }
+
+    /**
+     * Cover the load that just started. A dashboard already [shown] stays on screen as its own last frame,
+     * whatever reloads it; the flower stands only where there is no dashboard to keep.
+     */
+    private fun coverLoad(shown: Boolean) {
+        val screen = loadingScreen
+        when {
+            screen != null -> screen.opening(pacer.screenAwake)
+            shown && pacer.screenAwake -> holdDashboardFrame() // a dark screen has no picture to hold
+            !holdingFrame -> addCover(newLoadingScreen(this, activityConfig))
+        }
+    }
+
+    private fun addCover(cover: DashboardCover) {
+        (root as? ViewGroup ?: return).addView(cover, 1)
+        cover.opening(pacer.screenAwake)
+    }
+
+    /** Copy the page on screen, then cover the load, or the rebuilt WebView, that replaces it with that copy. */
+    private fun holdDashboardFrame() {
+        holdingFrame = true
+        heldCards = 1
+        val page = root
+        web?.evaluate(DRAWN_CARDS_JS) { result -> result?.toIntOrNull()?.takeIf { it > 0 }?.let { heldCards = it } }
+        // The bundled engine draws on its own surface, which a copy of this window would show as a hole.
+        copyFrame(this, swipe.takeIf { web is WebView }) { frame ->
+            holdingFrame = false
+            // A rebuild that is still preparing leaves the old page's root up, to hand its cover to the new one.
+            val rebuilding = phase == RendererPhase.NONE && root === page
+            if (!destroyed && (phase == RendererPhase.LOADING || rebuilding) && loadingScreen == null) {
+                addCover(frame?.let { DashboardHeldFrame(this, it) } ?: newLoadingScreen(this, activityConfig))
+            }
+        }
     }
 
     private fun on(event: RendererEvent) {
@@ -365,7 +448,10 @@ class DashboardActivity private constructor(
         // runtime clears its effective-theme observation, or the stale result can republish it.
         if (value != RendererPhase.CONNECTED) themeObservationEpoch++
         phase = value
-        if (value != RendererPhase.LOADING && value != RendererPhase.CONNECTED) loadingScreen?.dismiss()
+        // A rebuilt WebView loads under the cover its predecessor had.
+        if (value != RendererPhase.LOADING && value != RendererPhase.CONNECTED && event != RendererEvent.TORN_DOWN) {
+            loadingScreen?.let { (root as? ViewGroup)?.removeView(it) }
+        }
         if (RendererAdmissionRuntime.setFrontendConnected(activityOwner, value == RendererPhase.CONNECTED, event, phase = value) && !destroyed) {
             redrawLifecycleBar()
         }
@@ -494,6 +580,7 @@ class DashboardActivity private constructor(
         // Home stays put on Back: Android 11 finished this task root, dropping the panel onto Shelly's Stargate.
         onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) { override fun handleOnBackPressed() = Unit })
         supportActionBar?.hide()
+        holdFirstFrame()
         // Android 14's HOME role resolves at package granularity when one package exposes multiple HOME
         // activities: set-home-activity can report success for AdminLauncherActivity yet still resolve
         // DashboardActivity. Route an actual HOME intent according to the explicit Launcher app policy;
@@ -506,6 +593,19 @@ class DashboardActivity private constructor(
                 initializeRenderer(config)
             }
         }
+    }
+
+    /** Keep Android's starting window up until there is something to draw, instead of showing an empty window. */
+    private fun holdFirstFrame() {
+        val content = findViewById<android.view.View>(android.R.id.content)
+        val giveUpAt = SystemClock.uptimeMillis() + FIRST_FRAME_HOLD_MS
+        content.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                if (root == null && !isFinishing && SystemClock.uptimeMillis() < giveUpAt) return false
+                content.viewTreeObserver.removeOnPreDrawListener(this)
+                return true
+            }
+        })
     }
 
     /** The settings the first page opens with, read off the main thread before the renderer starts. */
@@ -563,7 +663,6 @@ class DashboardActivity private constructor(
             filterEpoch = entityGate.filterPreparationEpoch
             prepared = entityGate.prepareEntityFilter(config)
         }
-        io.panelassistant.android.i18n.CatalogueLoader.assets(this).prepareNative(config.uiLanguage)
         if (destroyed || !BuiltinDashboard.ownsActivity(activityOwner)) return
         // onNewIntent may have arrived while preparation was suspended, before activityConfig existed.
         // Its epoch forced a fresh preparation; honor its latest HOME and readiness state as well.
@@ -580,13 +679,15 @@ class DashboardActivity private constructor(
         // Whether the panel can take the Assist button is decided by the voice service; a page built on the
         // old answer is rebuilt, since the frontend asks only when it loads.
         watchProfileZoom()
+        rememberAssistAnswer()
         dashboardAssistChanges = io.panelassistant.android.assist.DashboardAssist.onChange {
+            rememberAssistAnswer()
             runOnUiThread { if (!destroyed) reconcileConfiguration() }
         }
         publishPendingSettings()
         // A resume during the suspended preparation returned early: catch up foreground (else ~300 s of dashboard_background) and the voice overlays.
         BuiltinDashboard.setActivityForeground(activityOwner, dashboardIsTopResumed)
-        if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) io.panelassistant.android.assist.VoiceOverlays.show(this)
+        showVoiceOverlays()
         // The service's camera owner publishes the prompt state on its own lane; the listener posts
         // to main (never inline) and the delivery gate defers to the lifecycle's ON_RESUME, which is
         // the first point AndroidX reports RESUMED. Registering fires at once if an ask is already due.
@@ -877,7 +978,7 @@ class DashboardActivity private constructor(
                 filter = prepared.signature,
                 theme = config.dashboardThemeEffective,
                 themePolicy = config.dashboardTheme,
-                nativeAssist = io.panelassistant.android.assist.DashboardAssist.offered(),
+                nativeAssist = io.panelassistant.android.assist.DashboardAssist.offered(config::dashboardAssistRemembered),
             ),
         )
         routeChangePending = false
@@ -1017,6 +1118,10 @@ class DashboardActivity private constructor(
         resolveHomeDashboardAndLoad(config)
     }
 
+    private fun rememberAssistAnswer() {
+        io.panelassistant.android.assist.DashboardAssist.answered()?.let { activityConfig.dashboardAssistRemembered = it }
+    }
+
     /**
      * The dashboard's Assist button on a page that hands it to the panel: one voice turn on the assistant the
      * press asked for, listening straight away as press-to-talk does, off the main thread since it claims the
@@ -1085,6 +1190,7 @@ class DashboardActivity private constructor(
         // this renderer, and the rebuild tears the sign-in page down before that callback can run (bench Shelly
         // X2i, 2026-11-11). A setup question still open then takes the panel straight back to its wizard.
         if (RendererRebuildCause.SIGNED_IN in causes) SetupWizardResume.arm()
+        if (phase == RendererPhase.CONNECTED && loadingScreen == null) holdDashboardFrame()
         teardownWeb()
         entityGate.configureEntityFilter(config, prepared)
         buildAndLoad(config)
@@ -1102,13 +1208,9 @@ class DashboardActivity private constructor(
         override val rendererGeneration get() = this@DashboardActivity.rendererGeneration
         override fun rendererCurrent(generation: Long, view: DashboardSurface): Boolean = this@DashboardActivity.rendererCurrent(generation, view)
         override fun loadStarting() {
+            val shown = phase == RendererPhase.CONNECTED && loadingScreen == null
             on(RendererEvent.LOAD_STARTED)
-            val container = swipe?.parent as? ViewGroup
-            if (phase == RendererPhase.LOADING && container != null) {
-                val screen = loadingScreen ?: DashboardLoadingScreen(this@DashboardActivity, activityConfig)
-                    .also { container.addView(it, 1) }
-                screen.opening(pacer.screenAwake)
-            }
+            if (phase == RendererPhase.LOADING) coverLoad(shown)
             embodiment.loadStarted(rendererValues { it == RendererApply.RELOAD })
             clearedThisLoad = false
         }
@@ -1678,7 +1780,7 @@ class DashboardActivity private constructor(
         // Below API 29 onTopResumedActivityChanged is never delivered, so resume owns visibility there.
         if (resumeOwnsAdmissionVisibility(android.os.Build.VERSION.SDK_INT)) onAdmissionVisibilityChanged(true)
         BuiltinDashboard.setActivityForeground(activityOwner, dashboardIsTopResumed)
-        io.panelassistant.android.assist.VoiceOverlays.show(this)
+        showVoiceOverlays()
         if (::activityConfig.isInitialized) applyRendererScreenPolicy()
         applyFullscreen()
         applyZoom()
@@ -2489,10 +2591,8 @@ class DashboardActivity private constructor(
             setBackgroundColor(BG_DARK)
             addView(refresh, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         }
-        val launch = root as? DashboardLoadingScreen
-        root = container
+        replaceRoot(container)
         setContentView(container)
-        if (launch != null && !authLatched) container.addView(launch, 1)
         statusScreens.clearRerender()
         noteDeliberateDashboardNavigation()
         // Attached to the same frame the fullscreen-video view uses, so the dashboard keeps rendering
@@ -2503,10 +2603,19 @@ class DashboardActivity private constructor(
                 w.evaluate(InjectionScript.lifecycleNoticeJs(visible), null)
             }
         }
-        networkChip = HaNetworkChip.attach(this, container)
-        substituteChip = DashboardSubstituteChip.attach(this, container)
-        updateSubstituteChip()
         redrawLifecycleBar()
+        whenTextReady {
+            if (!rendererCurrent(generation, w) || networkChip != null) return@whenTextReady
+            w.installNotificationLabels(
+                io.panelassistant.android.i18n.CatalogueLoader.assets(this)
+                    .strings(io.panelassistant.android.i18n.CatalogueLoader.nativeLocale(config.uiLanguage)),
+                config,
+            )
+            networkChip = HaNetworkChip.attach(this, container)
+            substituteChip = DashboardSubstituteChip.attach(this, container)
+            updateSubstituteChip()
+            redrawLifecycleBar()
+        }
         if (authLatched) {
             // The refusal survived the rebuild (a renderer crash, a route failover): the new WebView shows
             // the latch page, not a dashboard load the latch would leave uncovered and unretried.
@@ -2535,7 +2644,7 @@ class DashboardActivity private constructor(
         val onThemeSignature: (String) -> Unit = {
             dashboardThemeSignature = it
             dashboardThemePolicy = config.dashboardTheme
-            dashboardNativeAssist = io.panelassistant.android.assist.DashboardAssist.offered()
+            dashboardNativeAssist = io.panelassistant.android.assist.DashboardAssist.offered(config::dashboardAssistRemembered)
         }
         DashboardEngine.bundled?.let { return createBundledSurface(it, config, generation, onThemeSignature) }
         return createDashboardWebView(this, config, activityOwner, onThemeSignature, entityGate, bridge, onPageMedia = {
@@ -2737,7 +2846,6 @@ class DashboardActivity private constructor(
     private fun surfacePageShown(surface: DashboardSurface, config: Config, generation: Long, url: String) {
         if (!rendererCurrent(generation, surface)) return
         shownPage.onCommitVisible(url)
-        loadingScreen?.committed()
         // Non-HA documents (the reconnecting page) suspended the bus session in surfacePageStarted, so
         // only a Home Assistant document can commit here.
         bridge.commitDocument(generation)
@@ -2877,6 +2985,18 @@ class DashboardActivity private constructor(
         internal const val BG_DARK = PanelTokens.Overlay.DASHBOARD_DARK
         private const val CORRECTION_VERIFY_MS = 10_000L        // bus correction must prove itself by then
         private const val IDLE_CHECK_MS = 60_000L               // idle return-to-home tick
+        private const val CARDS_POLL_MS = 250L
+        private const val CARDS_WAIT_MS = 10_000L               // a dashboard with no cards, or fewer than before, still shows
+        private const val NOT_A_DASHBOARD = -1
+        /** How many cards the page draws in view, or [NOT_A_DASHBOARD] where Home Assistant shows another panel. */
+        private const val DRAWN_CARDS_JS =
+            "(function(){var m=document.querySelector('home-assistant'),n=0;" +
+                "m=m&&m.shadowRoot&&m.shadowRoot.querySelector('home-assistant-main');" +
+                "var p=m&&m.shadowRoot&&m.shadowRoot.querySelector('ha-panel-lovelace');if(!p)return -1;" +
+                "(function walk(r){r.querySelectorAll('*').forEach(function(e){" +
+                "if(e.localName==='ha-card'){var b=e.getBoundingClientRect();if(b.width&&b.height&&b.bottom>0&&b.top<innerHeight)n++;}" +
+                "else if(e.shadowRoot)walk(e.shadowRoot);});})(p.shadowRoot||p);return n;})()"
+        private const val FIRST_FRAME_HOLD_MS = 5_000L          // a config store still opening may not hide the app for longer
         private const val AUTH_INVALID_LATCH = 3                // consecutive auth-invalid events → latch
         private const val REFRESH_REJECT_LATCH = 2              // consecutive definitive refresh rejections → latch
     }

@@ -1,10 +1,14 @@
 package io.panelassistant.android
 
+import android.app.Activity
 import android.content.ContextWrapper
 import android.content.Intent
+import android.graphics.Bitmap
 import android.os.Handler
+import android.view.View
 import android.webkit.ValueCallback
 import android.webkit.WebView
+import android.widget.FrameLayout
 import androidx.appcompat.app.AppCompatActivity
 import io.panelassistant.android.control.BuiltinDashboard
 import io.panelassistant.android.dashboard.EntityLearningProtocol
@@ -72,7 +76,53 @@ internal class DashboardRendererRig(
     /** The activity's own lifecycle registry, resumed as on a panel showing the dashboard; tests move it. */
     val lifecycle: androidx.lifecycle.LifecycleRegistry = androidx.lifecycle.LifecycleRegistry.createUnsafe(activity)
 
+    /** What stands over the page, bottom to top above the WebView's own layout. */
+    var covers = mutableListOf<View>()
+        private set
+    /** Requests to copy the dashboard on screen, answered when a test chooses. */
+    val frameRequests = mutableListOf<(Bitmap?) -> Unit>()
+    val loadingScreensMade get() = loadingScreens.size
+    private val loadingScreens = mutableListOf<DashboardCover>()
+    /** Checks the activity put off until the page has had time to draw more. */
+    val pageChecks = mutableListOf<() -> Unit>()
+
+    /** Give the activity the root and swipe layout its WebView normally sits in. */
+    fun install() {
+        set("root", pageRoot(covers))
+        set("swipe", allocate(EdgePullRefreshLayout::class.java))
+    }
+
+    private fun pageRoot(covers: MutableList<View>) = object : FrameLayout(ContextWrapper(null)) {
+        override fun addView(child: View, index: Int) { covers.add(index - 1, child) }
+        override fun getChildAt(index: Int): View? = covers.getOrNull(index - 1)
+        override fun removeView(view: View) { covers -= view }
+    }
+
+    /** Tear the WebView down and put [view] in a new root, as every rebuild of the renderer does. */
+    fun rebuild(view: RecordingWebView) {
+        call("teardownWeb")
+        mount(view)
+    }
+
+    /** Put [view] in a new root once the WebView before it is gone. */
+    fun mount(view: RecordingWebView) {
+        val next = mutableListOf<View>()
+        call("replaceRoot", pageRoot(next))
+        covers = next
+        set("swipe", allocate(EdgePullRefreshLayout::class.java))
+        set("rendererGeneration", gate.open())
+        show(view)
+    }
+
     init {
+        val copyFrame: (Activity, View?, (Bitmap?) -> Unit) -> Unit = { _, _, done -> frameRequests += done }
+        val newLoadingScreen: (AppCompatActivity, Config) -> DashboardCover = { _, _ ->
+            object : DashboardCover(ContextWrapper(null)) {}.also { loadingScreens += it }
+        }
+        set("copyFrame", copyFrame)
+        val later: (() -> Unit, Long) -> Unit = { action, _ -> pageChecks += action }
+        set("later", later)
+        set("newLoadingScreen", newLoadingScreen)
         var type: Class<*>? = DashboardActivity::class.java
         while (type != null) {
             type.declaredFields.filter { androidx.lifecycle.LifecycleRegistry::class.java.isAssignableFrom(it.type) }
@@ -210,6 +260,8 @@ internal open class RecordingWebView(
     private val answerScripts: Boolean = false,
     /** What an answered script reports back. */
     private val scriptAnswer: String? = null,
+    /** The same, for a test that changes it as it goes. */
+    private val answer: () -> String? = { scriptAnswer },
 ) : SystemDashboardSurface(ContextWrapper(null)) {
     val calls = mutableListOf<String>()
     override fun getUrl(): String? = pageUrl
@@ -222,9 +274,11 @@ internal open class RecordingWebView(
     override fun resumeTimers() { calls += "resumeTimers" }
     override fun destroy() { calls += "destroy" }
     override fun evaluateJavascript(script: String, resultCallback: ValueCallback<String>?) {
-        calls += "evaluateJavascript"
-        if (answerScripts) resultCallback?.onReceiveValue(scriptAnswer)
+        // Counting the cards on screen, for the picture held over a reload, changes nothing on the page.
+        calls += if ("ha-card" in script) "countCards" else "evaluateJavascript"
+        if (answerScripts) resultCallback?.onReceiveValue(answer())
     }
+    override fun postVisualStateCallback(requestId: Long, callback: VisualStateCallback) { calls += "uncover" }
     override fun loadDataWithBaseURL(baseUrl: String?, data: String, mimeType: String?, encoding: String?, historyUrl: String?) {
         calls += "loadData"
     }

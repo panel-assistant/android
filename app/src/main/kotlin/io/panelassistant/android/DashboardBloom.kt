@@ -10,24 +10,21 @@ import android.graphics.Shader
 import android.view.View
 import android.widget.FrameLayout
 
-/** The fixed mark, the petals and the current segment have independent display lists. */
+/**
+ * The Home Assistant mark in its flower. While a dashboard loads, a soft highlight steps from petal to petal.
+ * Each step only turns a cached layer, a few frames a second: every frame drawn here also draws the page
+ * underneath, and a continuous animation delayed the first card by seconds on slow panels.
+ */
 internal class DashboardBloom(context: Context, dark: Boolean) : FrameLayout(context) {
     private val colours = if (dark) PanelTokens.Bloom.DARK else PanelTokens.Bloom.LIGHT
-    private val accent = (if (dark) PanelTokens.Notice.DARK else PanelTokens.Notice.LIGHT).accent
     private val mark = requireNotNull(context.getDrawable(R.drawable.dashboard_bloom_mark))
-    private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = 3.6f
-        strokeCap = Paint.Cap.ROUND
-    }
-    private var current = 0
     private var moving = true
     private var visible = false
 
     private val petals = object : View(context) {
         private val layers = with(colours) {
             arrayOf(
-                Petals(98f, 24, 0f, 10f, violetRoot, violetTip),
+                Petals(OUTER, OUTER_COUNT, 0f, OUTER_WIDTH, violetRoot, violetTip),
                 Petals(88f, 24, 7.5f, 11f, blueRoot, blueTip),
                 Petals(78f, 20, 1f, 11f, cyanRoot, cyanTip),
                 Petals(68f, 16, 10f, 10f, mintRoot, mintTip),
@@ -39,53 +36,40 @@ internal class DashboardBloom(context: Context, dark: Boolean) : FrameLayout(con
             for (layer in layers) layer.draw(canvas)
         }
     }
-    private val activeArc = object : View(context) {
+    private val highlight = object : View(context) {
+        private val petal = Petals(OUTER, OUTER_COUNT, 0f, OUTER_WIDTH, colours.mintTip, colours.mintTip)
+
         override fun onDraw(canvas: Canvas) {
             canvas.centre()
-            canvas.segment(current, accent)
+            petal.draw(canvas, HIGHLIGHT_ALPHAS)
+        }
+    }
+    private val step = object : Runnable {
+        override fun run() {
+            highlight.rotation = (highlight.rotation + 360f / OUTER_COUNT) % 360f
+            postDelayed(this, STEP_MS)
         }
     }
 
     init {
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         setWillNotDraw(false)
+        petals.setLayerType(LAYER_TYPE_HARDWARE, null)
+        highlight.setLayerType(LAYER_TYPE_HARDWARE, null)
         addView(petals)
-        addView(activeArc)
+        addView(highlight)
     }
 
-    fun stage(index: Int, connected: Boolean) {
-        if (current == index) return
-        if (!connected && current > index) settle()
-        current = index
-        // Leave startup and the handshake free of motion. Bloom once when Home Assistant connects.
-        if (connected && visible && moving && isHardwareAccelerated && ValueAnimator.areAnimatorsEnabled()) {
-            val duration = resources.getInteger(android.R.integer.config_shortAnimTime).toLong()
-            petals.rotation = -2f
-            petals.alpha = .64f
-            activeArc.alpha = .32f
-            petals.animate().rotation(0f).alpha(1f).setDuration(duration).withLayer().start()
-            activeArc.animate().alpha(1f).setDuration(duration).start()
-        }
-        activeArc.invalidate()
-        invalidate()
-    }
-
-    // Artboard diameter 220 includes the rounded stroke at radius 107.
+    // Artboard diameter 220.
     private fun Canvas.centre() {
         translate(this@DashboardBloom.width / 2f, this@DashboardBloom.height / 2f)
         val scale = this@DashboardBloom.width / 220f
         scale(scale, scale)
     }
 
-    private fun Canvas.segment(index: Int, colour: Int) {
-        stroke.color = colour
-        drawArc(-107f, -107f, 107f, 107f, -86f + 90f * index, 82f, false, stroke)
-    }
-
     override fun onDraw(canvas: Canvas) {
         canvas.save()
         canvas.centre()
-        for (i in 0..3) if (i != current) canvas.segment(i, if (i < current) accent else colours.track)
         canvas.translate(-24.5f, -24.5f)
         mark.setBounds(0, 0, 49, 49)
         mark.draw(canvas)
@@ -95,24 +79,21 @@ internal class DashboardBloom(context: Context, dark: Boolean) : FrameLayout(con
     override fun onVisibilityAggregated(isVisible: Boolean) {
         super.onVisibilityAggregated(isVisible)
         visible = isVisible
-        if (!visible) settle()
+        animateIfShown()
     }
 
     fun motion(enabled: Boolean) {
         moving = enabled
-        if (!enabled) settle()
+        animateIfShown()
     }
 
-    private fun settle() {
-        petals.animate().cancel()
-        activeArc.animate().cancel()
-        petals.alpha = 1f
-        petals.rotation = 0f
-        activeArc.alpha = 1f
+    private fun animateIfShown() {
+        removeCallbacks(step)
+        if (moving && visible && ValueAnimator.areAnimatorsEnabled()) postDelayed(step, STEP_MS)
     }
 
     override fun onDetachedFromWindow() {
-        settle()
+        removeCallbacks(step)
         super.onDetachedFromWindow()
     }
 
@@ -134,14 +115,24 @@ internal class DashboardBloom(context: Context, dark: Boolean) : FrameLayout(con
             alpha = 230
         }
 
-        fun draw(canvas: Canvas) {
+        /** Every petal, or with [alphas] only the first petals, each at its own strength. */
+        fun draw(canvas: Canvas, alphas: IntArray? = null) {
             canvas.save()
             canvas.rotate(offset)
-            repeat(count) {
+            repeat(alphas?.size ?: count) { index ->
+                if (alphas != null) paint.alpha = alphas[index]
                 canvas.drawPath(path, paint)
                 canvas.rotate(360f / count)
             }
             canvas.restore()
         }
+    }
+
+    private companion object {
+        const val OUTER = 98f
+        const val OUTER_WIDTH = 10f
+        const val OUTER_COUNT = 24
+        const val STEP_MS = 250L
+        val HIGHLIGHT_ALPHAS = intArrayOf(30, 70, 120, 150, 120, 70, 30)
     }
 }

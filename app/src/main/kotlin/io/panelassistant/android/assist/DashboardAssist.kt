@@ -30,7 +30,7 @@ internal object DashboardAssist {
     /** A press named an assistant that the current Panel Assistant session cannot select. */
     const val OTHER_ASSISTANT_REASON = "the page asked for an assistant this panel's voice assistant does not run"
 
-    @Volatile private var available: () -> Boolean = { false }
+    @Volatile private var available: (() -> Boolean)? = null
     @Volatile private var starter: Starter? = null
     private val listeners = CopyOnWriteArraySet<() -> Unit>()
 
@@ -63,8 +63,15 @@ internal object DashboardAssist {
         result is VoiceTestTrigger.Result.Accepted ||
             result == VoiceTestTrigger.Result.Refused(VoiceAssistantCoordinator.BUSY_REASON)
 
-    /** Whether a page built now should hand its Assist button to the panel. */
-    fun offered(): Boolean = runCatching { available() }.getOrDefault(false)
+    /**
+     * Whether a page built now should hand its Assist button to the panel. A cold start draws its first page
+     * long before the voice service is ready to say, so until then the answer is what it last was,
+     * [remembered]. A page built on the wrong answer is loaded again when the service corrects it.
+     */
+    fun offered(remembered: () -> Boolean = { false }): Boolean = runCatching { (available ?: remembered)() }.getOrDefault(false)
+
+    /** The running voice service's own answer, or null while there is none to remember. */
+    fun answered(): Boolean? = if (starter == null) null else offered()
 
     /**
      * A press of the dashboard's Assist button: one voice turn on the assistant it asked for, listening

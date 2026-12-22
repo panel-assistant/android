@@ -7,7 +7,6 @@
   if (window.__panelNotifications) window.__panelNotifications.teardown();
 
   var levels = {passive: 0, active: 1, 'time-sensitive': 2, critical: 3};
-  var strings = window.__panelNotificationStrings || {};
   /* tokens:begin */
   // Generated from tools/tokens/tokens.json by tools/tokens/tokens.py; do not edit.
   var NOTICE = {dark: {surface: '#16181C', text: '#F3F5F7', secondary: '#C3CAD1', muted: '#A9B2BC', accent: '#4FC3F7'},
@@ -31,7 +30,8 @@
   function forget(id) { keep(stored().filter(function (entry) { return entry && entry.id !== id; })); }
   var unsubscribe = null, rootObserver = null, bodyObserver = null, waitTimer = null, waitPoll = null;
   var stopped = false, ready = false, snapshotReceived = false, generation = 0;
-  function label(key, fallback) { return typeof strings[key] === 'string' && strings[key] ? strings[key] : fallback; }
+  // The panel hands its translated labels over once they are loaded, which can be after this page started.
+  function label(key, fallback) { var strings = window.__panelNotificationStrings || {}; return typeof strings[key] === 'string' && strings[key] ? strings[key] : fallback; }
   function attached() { return !stopped && main && main.isConnected && root && root.isConnected && surface && surface.isConnected && main.parentNode === root.shadowRoot; }
   function report(value) {
     if (ready === value) return;
@@ -173,6 +173,9 @@
     card.setAttribute('data-card', host);
     shadow.getElementById('notification-pill').textContent = prominence === 'critical' ? label('critical', 'Critical')
       : prominence === 'time-sensitive' ? label('time_sensitive', 'Time-sensitive') : label('reminder', 'Notification');
+    shadow.querySelector('#notification-close .lbl').textContent = label('close', 'Close');
+    shadow.getElementById('notification-close').setAttribute('aria-label', label('close', 'Close'));
+    shadow.querySelector('#notification-dismiss .lbl').textContent = label('dismiss', 'Dismiss');
   }
   function backdropDark() {
     var themes = root && root.hass && root.hass.themes;
@@ -595,9 +598,6 @@
       '<div class="actions" id="notification-actions"><span id="notification-buttons"></span>' +
       '<button type="button" id="notification-close"><span class="lbl"></span></button>' +
       '<button type="button" id="notification-dismiss"><span class="lbl"></span><span class="count" id="notification-count" aria-hidden="true" hidden></span></button></div></section>';
-    shadow.querySelector('#notification-close .lbl').textContent = label('close', 'Close');
-    shadow.getElementById('notification-close').setAttribute('aria-label', label('close', 'Close'));
-    shadow.querySelector('#notification-dismiss .lbl').textContent = label('dismiss', 'Dismiss');
     shadow.getElementById('notification-close').addEventListener('click', close);
     shadow.getElementById('notification-dismiss').addEventListener('click', dismiss);
     surface.addEventListener('keydown', function (event) { if (event.key === 'Escape') { event.preventDefault(); close(); } });
