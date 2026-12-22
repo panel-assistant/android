@@ -2573,6 +2573,11 @@ class DashboardActivity private constructor(
         redrawLifecycleBar()
         whenTextReady {
             if (root !== container || networkChip != null) return@whenTextReady
+            w.installNotificationLabels(
+                io.panelassistant.android.i18n.CatalogueLoader.assets(this)
+                    .strings(io.panelassistant.android.i18n.CatalogueLoader.nativeLocale(config.uiLanguage)),
+                config,
+            )
             networkChip = HaNetworkChip.attach(this, container)
             substituteChip = DashboardSubstituteChip.attach(this, container)
             updateSubstituteChip()
