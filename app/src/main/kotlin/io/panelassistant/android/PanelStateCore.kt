@@ -406,6 +406,7 @@ internal class PanelStateCore(
                 networkAdb = adb.available(),
                 relays = relay.count(),
                 buttonLeds = relay.ledCount(),
+                outputs = relay.outputCount(),
             )
             val observation = capabilityShape.observe(live)
             // capabilityChannelLock serializes this compound keys/register operation; StateConverger
@@ -452,6 +453,12 @@ internal class PanelStateCore(
                 register("button_led$n") {
                     if (capabilityShape.current().live.buttonLeds < n) known("unknown")
                     else relay.ledRead(n - 1)?.let { known(if (it) "ON" else "OFF") } ?: known("unknown")
+                }
+            }
+            for (n in 1..observation.possible.outputs) {
+                register("output$n") {
+                    if (capabilityShape.current().live.outputs < n) known("unknown")
+                    else relay.outputRead(n)?.let { known(if (it) "ON" else "OFF") } ?: known("unknown")
                 }
             }
             observation
@@ -1133,6 +1140,7 @@ internal data class CapabilityChannels(
     val networkAdb: Boolean = false,
     val relays: Int = 0,
     val buttonLeds: Int = 0,
+    val outputs: Int = 0,
 ) {
     fun keys(): Set<String> = buildSet {
         if (zigbee) add("zigbee_router")
@@ -1140,6 +1148,7 @@ internal data class CapabilityChannels(
         if (networkAdb) add("network_adb")
         for (n in 1..relays) add("relay$n")
         for (n in 1..buttonLeds) add("button_led$n")
+        for (n in 1..outputs) add("output$n")
     }
 }
 
@@ -1163,6 +1172,11 @@ internal data class CapabilityObservation(
                 maxOf(live.buttonLeds, previousLive.buttonLeds)
             ) {
                 add("button_led$n")
+            }
+        }
+        if (live.outputs != previousLive.outputs) {
+            for (n in minOf(live.outputs, previousLive.outputs) + 1..maxOf(live.outputs, previousLive.outputs)) {
+                add("output$n")
             }
         }
     }
@@ -1190,6 +1204,7 @@ internal class CapabilityShape(private val maxDynamicChannels: Int = 64) {
             networkAdb = capabilities.networkAdb,
             relays = capabilities.relays.coerceIn(0, maxDynamicChannels),
             buttonLeds = capabilities.buttonLeds.coerceIn(0, maxDynamicChannels),
+            outputs = capabilities.outputs.coerceIn(0, maxDynamicChannels),
         )
         val nextPossible = CapabilityChannels(
             zigbee = possible.zigbee || live.zigbee,
@@ -1197,6 +1212,7 @@ internal class CapabilityShape(private val maxDynamicChannels: Int = 64) {
             networkAdb = possible.networkAdb || live.networkAdb,
             relays = maxOf(possible.relays, live.relays),
             buttonLeds = maxOf(possible.buttonLeds, live.buttonLeds),
+            outputs = maxOf(possible.outputs, live.outputs),
         )
         val grew = nextPossible != possible
         possible = nextPossible

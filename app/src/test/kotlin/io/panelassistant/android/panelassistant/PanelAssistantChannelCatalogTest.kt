@@ -57,7 +57,7 @@ internal class PanelAssistantChannelCatalogTest : PanelRuntimeRig() {
         val keys = everyChannel()
         // The rig must register the channels this exists to guard, or an empty set would pass vacuously.
         assertTrue("registered only ${keys.size} channels: $keys", keys.size >= 40)
-        assertTrue(keys.containsAll(listOf("screen", "relay1", "button_led1", "cpu_governor", "room_humidity", "update_paneld")))
+        assertTrue(keys.containsAll(listOf("screen", "relay1", "button_led1", "output1", "output2", "cpu_governor", "room_humidity", "update_paneld")))
         val undescribed = keys.filter { PanelAssistantChannelCatalog.describe(it) == null }
         assertEquals("converger channels with no descriptor", emptyList<String>(), undescribed)
         assertNull(PanelAssistantChannelCatalog.describe("future_leaf"))
@@ -98,6 +98,12 @@ internal class PanelAssistantChannelCatalogTest : PanelRuntimeRig() {
         assertEquals(listOf("switch", "relay", "relay", "3", "relay3"), listOf(relay.platform, relay.translationKey, relay.family, relay.index.toString(), relay.uniqueSuffix))
         val led = described("button_led2")
         assertEquals(listOf("light", "button_led", "button_led", "2"), listOf(led.platform, led.translationKey, led.family, led.index.toString()))
+        val output = described("output2")
+        assertEquals(
+            listOf("switch", "output", "output", "2", "output2", "BOOLEAN"),
+            listOf(output.platform, output.translationKey, output.family, output.index.toString(), output.uniqueSuffix, output.kind.name),
+        )
+        assertNull(PanelAssistantChannelCatalog.describe("output0"))
         assertNull(PanelAssistantChannelCatalog.describe("relay0"))
     }
 

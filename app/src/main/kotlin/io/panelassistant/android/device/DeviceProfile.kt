@@ -225,6 +225,9 @@ interface DeviceProfile {
     /** GPIOs of relays switched through `/dev/gpio_control`, relay 1 first; empty when none. */
     val relayGpioControl: List<Int> get() = emptyList()
 
+    /** GPIOs of digital outputs switched through `/dev/gpio_control`, output 1 first; empty when none. */
+    val outputGpioControl: List<Int> get() = emptyList()
+
     /** First GPIO number of the button-LED block (e.g. 147 on the S9E), or null if none. */
     val buttonLedGpioBase: Int?
 
