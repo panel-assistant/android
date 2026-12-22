@@ -22,7 +22,7 @@ class TestSourcesTest {
     @Test fun requiredLookupErrorsWhenAbsentAndOptionalReturnsNull() {
         assertEquals(null, TestSources.appFileOrNull("src/main/kotlin/does/not/Exist.kt"))
         try {
-            TestSources.kotlin("does/not/Exist.kt")
+            TestSources.appFile("src/main/kotlin/does/not/Exist.kt")
             fail("required lookup of a missing file must throw")
         } catch (e: IllegalStateException) {
             assertTrue("error must report the working directory for debugging", e.message!!.contains("cwd="))

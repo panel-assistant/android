@@ -36,11 +36,6 @@ internal object BundledProfileFixtures {
         )
     }
 
-    // Source-text reason: other test files still resolve paths from here; drop once they no longer do.
-    val mainKotlinDirectory: File by lazy {
-        TestSources.appDir("src/main/kotlin")
-    }
-
     val bundled: List<Loaded> by lazy { load(assetsDirectory, bundled = true) }
 
     val bundledById: Map<String, Loaded> by lazy { uniqueById(bundled, "bundled") }

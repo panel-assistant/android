@@ -1,6 +1,7 @@
 package io.panelassistant.android.i18n
 
 import io.panelassistant.android.http.localizedHref
+import io.panelassistant.android.testsupport.TestSources
 import java.io.File
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -10,8 +11,8 @@ import org.junit.Test
 
 class HtmlUiCatalogueContractTest {
     private val assets = File("src/main/assets")
-    // Source-text reason: whole-file scans for literal catalogue keys (translation catalogue contract), not code structure.
-    private val serverSource = httpCatalogueSources()
+    // Source-text reason: whole-tree scan for literal catalogue keys (translation catalogue contract), not code structure.
+    private val serverSource by lazy { TestSources.productionCode().values.joinToString("\n") }
     // Source-text reason: loads the shipped i18n catalogues and page scripts' literal key/fallback pairs as catalogue input.
     private val catalogue = JSONObject(File(assets, "i18n/en.json").readText()).getJSONObject("strings")
     private val releaseTargetLocales = AppLocale.RELEASE_LOCALES.filterNot { it == AppLocale.ENGLISH }
