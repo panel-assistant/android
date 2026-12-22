@@ -13,9 +13,10 @@ GitHub Actions runs every test that reads `app/build/test-fixtures` in `ci.yml` 
 
 ## Language layout gate (blocking)
 
-`language-layout-gate.mjs` lays out every page in every catalogue locale, light and dark, in Chromium and
-WebKit, and fails on functional layout errors. Few contributors read every shipped language, so this is
-the check that a translation has not broken a page.
+`language-layout-gate.mjs` lays out every page in every catalogue locale in the base dark theme — plus
+English and German in the colour-only light override (enforced by `language-layout-harness.test.mjs`) — in
+Chromium and WebKit, and fails on functional layout errors. Few contributors read every shipped language,
+so this is the check that a translation has not broken a page.
 
 - **Pages** (`language-layout/pages/`): Dashboard `/`, Configure, Setup, Entities, Install and
   the API explorer. Each module mirrors the Kotlin page builder in `PaneldServer.kt` (shell, nav, body) and

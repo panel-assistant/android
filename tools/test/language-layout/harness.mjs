@@ -1,8 +1,9 @@
 // Shared harness for the language layout gate: every page served from app/src/main/assets, in every
-// catalogue locale, light and dark, Chromium and WebKit, at the panel sizes and in the Panel Assistant
-// sidebar views. The page modules in ./pages supply the server-rendered frame (mirroring the Kotlin page
-// builders), the API data the page scripts render from, and a ready condition. Everything else — the
-// shell, the sidebar host, the measurements and the verdict — lives here once.
+// catalogue locale in the primary dark theme plus English and German in the colour-only light override,
+// in Chromium and WebKit, at the panel sizes and in the Panel Assistant sidebar views. The page modules
+// in ./pages supply the server-rendered frame (mirroring the Kotlin page builders), the API data the page
+// scripts render from, and a ready condition. Everything else — the shell, the sidebar host, the
+// measurements and the verdict — lives here once.
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { readFile, readdir } from 'node:fs/promises';
@@ -21,6 +22,10 @@ export const CHROME = process.env.CHROME || '/usr/bin/chromium';
 // five seconds to draw Configure's Advanced view, so every test that waits on a page's ready() uses this.
 export const PAGE_WAIT_MS = 15_000;
 export const THEMES = ['light', 'dark'];
+// Dark is the base palette in info.css and light overrides colour tokens only (enforced by
+// language-layout-harness.test.mjs). Sweep every locale in dark, and verify light on English and German.
+export const PRIMARY_THEME = 'dark';
+export const SECONDARY_THEME_LOCALES = ['en', 'de'];
 export const BROWSERS = ['chromium', 'webkit'];
 
 // Panel sizes are the escape hatch on the panel's own screen: only cut-off text (a) and unreachable
@@ -328,7 +333,21 @@ export function selection(pages, locales) {
     themes: pick('LAYOUT_THEMES', THEMES),
     // English is the comparison baseline, so it is always measured.
     locales: selectedLocales.includes('en') ? selectedLocales : ['en', ...selectedLocales],
+    explicitThemes: Boolean((process.env.LAYOUT_THEMES || '').trim()),
+    explicitLocales: Boolean((process.env.LAYOUT_LOCALES || '').trim()),
   };
+}
+
+/**
+ * Locales to measure for `theme`. Dark is the base palette and sweeps every selected locale. Light
+ * overrides colour tokens only, so default runs check English and German; under LAYOUT_LOCALE_PART
+ * only the shard carrying German runs light, so English and German in light are checked once across
+ * all shards. Explicit LAYOUT_THEMES or LAYOUT_LOCALES runs every requested locale in that theme.
+ */
+export function localesForTheme(sel, theme) {
+  if (theme === PRIMARY_THEME || sel.explicitThemes || sel.explicitLocales) return sel.locales;
+  const subset = SECONDARY_THEME_LOCALES.filter((locale) => sel.locales.includes(locale));
+  return subset.includes('de') ? subset : [];
 }
 
 export async function launch(browserName) {
@@ -459,8 +478,10 @@ export async function runPage({ pageDef, browserName, origin, sel, scales = {}, 
       page.setDefaultTimeout(PAGE_WAIT_MS);
       try {
         for (const theme of sel.themes) {
+          const themeLocales = localesForTheme(sel, theme);
+          if (!themeLocales.length) continue;
           let english = null;
-          for (const locale of sel.locales) {
+          for (const locale of themeLocales) {
             const cell = `${pageDef.name}/${browserName}/${view.name}/${theme}/${locale}`;
             let result;
             try { result = await measureCell(page, origin, pageDef, view, theme, locale); } catch (error) {
@@ -490,7 +511,7 @@ export async function runPage({ pageDef, browserName, origin, sel, scales = {}, 
   // was fixed, so the entry must go (otherwise it would silently excuse a future regression).
   for (const entry of known) {
     if (entry.page !== pageDef.name || matchedKnown.has(entry) || (entry.browsers && !entry.browsers.includes(browserName))) continue;
-    if (sel.views.includes(entry.view) && sel.locales.includes(entry.locale) && sel.themes.length === THEMES.length) {
+    if (sel.views.includes(entry.view) && sel.locales.includes(entry.locale) && sel.themes.includes(PRIMARY_THEME)) {
       failures.push(`${pageDef.name}/${browserName}/${entry.view}/*/${entry.locale}: stale known-issue entry (${entry.family}) ${entry.key} — remove it from language-layout/known-issues.json`);
     }
   }

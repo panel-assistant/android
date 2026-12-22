@@ -1,8 +1,9 @@
-# Web interface layout. The language layout gate lays out every page in every catalogue locale, light and
-# dark, Chromium and WebKit, at the panel sizes and in the Panel Assistant sidebar views, and fails on
-# cut-off text, overflow or overlap, unreachable controls and excess wrapping. Groups of pages per browser
-# run in parallel; the `ui-layout` job aggregates them so a single required check can be configured.
-# The CLS matrix stays report-only. Nothing in ci.yml needs or waits for this workflow. See tools/test/README.md.
+# Web interface layout. The language layout gate lays out every page in every catalogue locale in dark
+# (plus English and German in light, whose CSS overrides colours only), in Chromium and WebKit, at the
+# panel sizes and in the Panel Assistant sidebar views, and fails on cut-off text, overflow or overlap,
+# unreachable controls and excess wrapping. Groups of pages per browser run in parallel; the `ui-layout`
+# job aggregates them so a single required check can be configured. The CLS matrix stays report-only.
+# Nothing in ci.yml needs or waits for this workflow. See tools/test/README.md.
 name: UI layout
 run-name: UI layout · ${{ github.head_ref || github.ref_name }}
 
