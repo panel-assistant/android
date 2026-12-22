@@ -204,6 +204,7 @@ class DashboardActivity private constructor(
 
     // --- long-run reliability state (all touched on the main thread only) ---
     private val main = Handler(Looper.getMainLooper())
+    private var later: (() -> Unit, Long) -> Unit = { action, delayMs -> main.postDelayed(action, delayMs) }
     // Created at the first page request, never to end one: a dashboard that never asked holds nothing.
     private var pageMicrophoneOwner: DashboardPageMicrophone? = null
     /** The current WebView's pages run the page media script, so the owner's microphone mute reaches them. */
@@ -365,6 +366,8 @@ class DashboardActivity private constructor(
     private var phase = RendererPhase.NONE
     private var themeObservationEpoch = 0L
     private var holdingFrame = false
+    /** How many cards the held frame shows. */
+    private var heldCards = 1
     private var copyFrame: (android.app.Activity, View?, (android.graphics.Bitmap?) -> Unit) -> Unit = ::copyDashboardFrame
     private var newLoadingScreen: (AppCompatActivity, Config) -> DashboardCover = ::DashboardLoadingScreen
     // The loading surface sits immediately above the WebView, below lifecycle and network notices.
@@ -373,9 +376,26 @@ class DashboardActivity private constructor(
 
     private fun revealDashboard(generation: Long, session: ExternalBusController.Session) {
         val screen = loadingScreen ?: return
+        revealWhenDrawn(generation, session, screen, SystemClock.elapsedRealtime() + CARDS_WAIT_MS)
+    }
+
+    /**
+     * Home Assistant says it has loaded while the dashboard is still empty, for several seconds on a slow panel.
+     * Uncover it once a card is drawn, or, under its own held frame, once as many are drawn as the frame shows.
+     */
+    private fun revealWhenDrawn(generation: Long, session: ExternalBusController.Session, screen: DashboardCover, deadline: Long) {
         val view = web ?: return
-        // The bus message can precede the compositor. Only uncover this document once it can draw.
-        view.whenDrawable { if (bridge.current(generation, session) && screen === loadingScreen) screen.reveal() }
+        if (!bridge.current(generation, session) || screen !== loadingScreen) return
+        view.evaluate(DRAWN_CARDS_JS) { result ->
+            val drawn = result?.toIntOrNull() ?: NOT_A_DASHBOARD
+            val wanted = if (screen is DashboardHeldFrame) heldCards else 1
+            if (drawn in 0 until wanted && SystemClock.elapsedRealtime() < deadline) {
+                later({ revealWhenDrawn(generation, session, screen, deadline) }, CARDS_POLL_MS)
+            } else {
+                // The page can precede the compositor. Only uncover this document once it can draw.
+                view.whenDrawable { if (bridge.current(generation, session) && screen === loadingScreen) screen.reveal() }
+            }
+        }
     }
 
     /**
@@ -386,7 +406,7 @@ class DashboardActivity private constructor(
         val screen = loadingScreen
         when {
             screen != null -> screen.opening(pacer.screenAwake)
-            shown -> holdDashboardFrame()
+            shown && pacer.screenAwake -> holdDashboardFrame() // a dark screen has no picture to hold
             !holdingFrame -> addCover(newLoadingScreen(this, activityConfig))
         }
     }
@@ -399,6 +419,8 @@ class DashboardActivity private constructor(
     /** Copy the page on screen, then cover the load, or the rebuilt WebView, that replaces it with that copy. */
     private fun holdDashboardFrame() {
         holdingFrame = true
+        heldCards = 1
+        web?.evaluate(DRAWN_CARDS_JS) { result -> result?.toIntOrNull()?.let { heldCards = it } }
         // The bundled engine draws on its own surface, which a copy of this window would show as a hole.
         copyFrame(this, swipe.takeIf { web is WebView }) { frame ->
             holdingFrame = false
@@ -2952,6 +2974,17 @@ class DashboardActivity private constructor(
         internal const val BG_DARK = PanelTokens.Overlay.DASHBOARD_DARK
         private const val CORRECTION_VERIFY_MS = 10_000L        // bus correction must prove itself by then
         private const val IDLE_CHECK_MS = 60_000L               // idle return-to-home tick
+        private const val CARDS_POLL_MS = 250L
+        private const val CARDS_WAIT_MS = 10_000L               // a dashboard with no cards, or fewer than before, still shows
+        private const val NOT_A_DASHBOARD = -1
+        /** How many cards the page draws in view, or [NOT_A_DASHBOARD] where Home Assistant shows another panel. */
+        private const val DRAWN_CARDS_JS =
+            "(function(){var m=document.querySelector('home-assistant'),n=0;" +
+                "m=m&&m.shadowRoot&&m.shadowRoot.querySelector('home-assistant-main');" +
+                "var p=m&&m.shadowRoot&&m.shadowRoot.querySelector('ha-panel-lovelace');if(!p)return -1;" +
+                "(function walk(r){r.querySelectorAll('*').forEach(function(e){" +
+                "if(e.localName==='ha-card'){var b=e.getBoundingClientRect();if(b.width&&b.height&&b.bottom>0&&b.top<innerHeight)n++;}" +
+                "else if(e.shadowRoot)walk(e.shadowRoot);});})(p.shadowRoot||p);return n;})()"
         private const val FIRST_FRAME_HOLD_MS = 5_000L          // a config store still opening may not hide the app for longer
         private const val AUTH_INVALID_LATCH = 3                // consecutive auth-invalid events → latch
         private const val REFRESH_REJECT_LATCH = 2              // consecutive definitive refresh rejections → latch

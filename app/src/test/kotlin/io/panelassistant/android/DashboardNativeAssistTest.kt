@@ -256,10 +256,10 @@ class DashboardNativeAssistTest {
             val (r, page) = connected(built = false, filtering = filtering)
             DashboardAssist.serveWith({ true }) { VoiceTestTrigger.Result.Accepted }
             r.relaunch(null)
-            assertEquals("filtering=$filtering: ${page.calls}", listOf("reload", "resumeTimers"), page.calls)
+            assertEquals("filtering=$filtering: ${page.calls}", listOf("reload", "countCards", "resumeTimers"), page.calls)
             assertEquals(RendererPhase.LOADING, r.phase)
             r.relaunch(null)
-            assertEquals("no second refresh during the handshake", listOf("reload", "resumeTimers"), page.calls)
+            assertEquals("no second refresh during the handshake", listOf("reload", "countCards", "resumeTimers"), page.calls)
             r.close(); rig = null
             DashboardAssist.reset()
         }

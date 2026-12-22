@@ -82,6 +82,8 @@ internal class DashboardRendererRig(
     val frameRequests = mutableListOf<(Bitmap?) -> Unit>()
     val loadingScreensMade get() = loadingScreens.size
     private val loadingScreens = mutableListOf<DashboardCover>()
+    /** Checks the activity put off until the page has had time to draw more. */
+    val pageChecks = mutableListOf<() -> Unit>()
 
     /** Give the activity the root and swipe layout its WebView normally sits in. */
     fun install() {
@@ -99,6 +101,8 @@ internal class DashboardRendererRig(
             object : DashboardCover(ContextWrapper(null)) {}.also { loadingScreens += it }
         }
         set("copyFrame", copyFrame)
+        val later: (() -> Unit, Long) -> Unit = { action, _ -> pageChecks += action }
+        set("later", later)
         set("newLoadingScreen", newLoadingScreen)
         var type: Class<*>? = DashboardActivity::class.java
         while (type != null) {
@@ -237,6 +241,8 @@ internal open class RecordingWebView(
     private val answerScripts: Boolean = false,
     /** What an answered script reports back. */
     private val scriptAnswer: String? = null,
+    /** The same, for a test that changes it as it goes. */
+    private val answer: () -> String? = { scriptAnswer },
 ) : SystemDashboardSurface(ContextWrapper(null)) {
     val calls = mutableListOf<String>()
     override fun getUrl(): String? = pageUrl
@@ -249,9 +255,11 @@ internal open class RecordingWebView(
     override fun resumeTimers() { calls += "resumeTimers" }
     override fun destroy() { calls += "destroy" }
     override fun evaluateJavascript(script: String, resultCallback: ValueCallback<String>?) {
-        calls += "evaluateJavascript"
-        if (answerScripts) resultCallback?.onReceiveValue(scriptAnswer)
+        // Counting the cards on screen, for the picture held over a reload, changes nothing on the page.
+        calls += if ("ha-card" in script) "countCards" else "evaluateJavascript"
+        if (answerScripts) resultCallback?.onReceiveValue(answer())
     }
+    override fun postVisualStateCallback(requestId: Long, callback: VisualStateCallback) { calls += "uncover" }
     override fun loadDataWithBaseURL(baseUrl: String?, data: String, mimeType: String?, encoding: String?, historyUrl: String?) {
         calls += "loadData"
     }
