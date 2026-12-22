@@ -398,7 +398,6 @@ class DashboardActivity private constructor(
 
     /** Copy the page on screen, then cover the load, or the rebuilt WebView, that replaces it with that copy. */
     private fun holdDashboardFrame() {
-        if (holdingFrame) return
         holdingFrame = true
         // The bundled engine draws on its own surface, which a copy of this window would show as a hole.
         copyFrame(this, swipe.takeIf { web is WebView }) { frame ->

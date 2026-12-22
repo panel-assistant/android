@@ -856,6 +856,18 @@ class PanelAssistantLogsTest {
         } finally { rig.close() }
     }
 
+    @Test fun aRecordCutShortByAPowerLossIsRemovedBeforeAnythingIsAppended() {
+        val directory = java.nio.file.Files.createTempDirectory("panel-logs-torn").toFile()
+        try {
+            PanelLogSpool(directory).authority("owner")
+            val journal = java.io.File(directory, "journal")
+            val whole = journal.readText()
+            journal.appendText("{\"meta\":")
+            assertTrue(PanelLogSpool(directory).healthy)
+            assertEquals(whole, journal.readText())
+        } finally { directory.deleteRecursively() }
+    }
+
     @Test(timeout = 20_000) fun theServiceStartNeverWaitsForTheSpoolToLoad() {
         val directory = java.nio.file.Files.createTempDirectory("panel-logs-slow").toFile()
         val disk = CountDownLatch(1)
