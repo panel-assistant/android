@@ -1,6 +1,6 @@
 schema: 2
 id: zx-smt156
-version: 3.2.1
+version: 3.3.0
 display_name: ZX-SMT156 / RK3566_T
 soc_class: Rockchip rk3566
 soc:
@@ -29,12 +29,16 @@ metadata:
     - >-
       Relay terminal order (index 3 = Relay 1, index 2 = Relay 2) comes from one owner report
       (J4.58) and is swapped only on a new report.
+    - >-
+      IO-1/IO-2 are weak logic outputs, not inputs (measured on J4.58: about 5 V on and 0.6 V off unloaded, with
+      roughly 10 kOhm behind them, so under 0.5 mA). Drive only a logic input; never apply voltage to a terminal.
     - Without the root helper, the optional room-climate reader needs locally approved enhanced access.
     - >-
       The reported installation had no app-accessible su; USB adb-root, vendor engineering, and persistent
       unlock routes remain uncharacterised, while runtime route probes remain decisive.
 requires:
   # hardware.relay_gpio_control and relay_count require 1.0.0+ (1.0.5+ on release builds; debug reports 1.0.0).
+  # hardware.output_gpio_control arrives in the release after 1.1.0-rc1; an older core refuses it as an unknown field.
   min_core_version: 1.0.0
   drivers:
     - led.rk3576-ioctl
@@ -78,6 +82,11 @@ hardware:
   relay_gpio_control:
     - 3
     - 2
+  # IO-1 (index 0) and IO-2 (index 1) as two digital outputs, on the same boards as the relays. The io_control
+  # driver holds gpio-22/gpio-23 as outputs (debugfs "out lo" on J4.58) and a read returns the driven level.
+  output_gpio_control:
+    - 0
+    - 1
 sensors:
   light_technology: Ambient light
   # The GXHT30 vendor driver uses the helper's exact CHT8305-compatible centi-unit input route.

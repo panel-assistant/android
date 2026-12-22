@@ -191,6 +191,7 @@ internal class PanelCommandDispatcher(
         channel in ACTION_CHANNELS -> Kind.ACTION
         indexedChannel(channel, "relay") -> Kind.LATEST
         indexedChannel(channel, "button_led") -> Kind.LATEST
+        indexedChannel(channel, "output") -> Kind.LATEST
         else -> null
     }
 
@@ -336,6 +337,9 @@ internal class PanelCommandDispatcher(
         }
         if (channel.startsWith("button_led")) {
             handleButtonLed(channel, value.expect<CommandValue.Switch>(channel).on); return
+        }
+        if (indexedChannel(channel, "output")) {
+            handleOutput(channel, value.expect<CommandValue.Switch>(channel).on); return
         }
         if (channel == "dashboard_zoom" || channel == "auto_brightness_maximum_percent") {
             val number = value.expect<CommandValue.Quantity>(channel).value
@@ -798,6 +802,15 @@ internal class PanelCommandDispatcher(
     private fun handleButtonLed(channel: String, on: Boolean) {
         val n = channel.removePrefix("button_led").toIntOrNull() ?: return
         if (!relayReadbackGate.command("button_led$n") { relay.ledSet(n - 1, on) }) {
+            throw LiveSettingUnavailableException(channel)
+        }
+    }
+
+    // Digital output on /dev/gpio_control (ZX-SMT156 IO-1/IO-2). Channel output<N> (N 1-based), read back
+    // through the same generation-guarded gate as the relays.
+    private fun handleOutput(channel: String, on: Boolean) {
+        val n = channel.removePrefix("output").toIntOrNull() ?: return
+        if (!relayReadbackGate.command("output$n") { relay.outputSet(n, on) }) {
             throw LiveSettingUnavailableException(channel)
         }
     }

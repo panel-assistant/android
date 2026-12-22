@@ -97,12 +97,18 @@ class RelayController(
     private val gpioRelays: List<Int> = profile.relayGpioControl.takeIf {
         GpioControlRelays.boardMatches(profile.id, it, buildDevice(), buildDisplay())
     }.orEmpty()
+    // Low-voltage digital outputs on the same ioctl (the ZX-SMT156 IO-1/IO-2 terminals), output 1 first. Kept
+    // apart from the relays under their own channel family; driven only when the profile and live board match.
+    private val gpioOutputs: List<Int> = profile.outputGpioControl.takeIf {
+        GpioControlRelays.outputBoardMatches(profile.id, it, buildDevice(), buildDisplay())
+    }.orEmpty()
 
     @Volatile private var resolvedBase: String? = null
     @Volatile private var directReadRelays = false
     @Volatile private var directWriteRelays = false
     @Volatile private var resolvedRelayCount: Int? = if (candidateBases.isEmpty() && gpioRelays.isEmpty()) 0 else null
     @Volatile private var resolvedLedCount: Int = if (ledBase == null) 0 else BUTTON_LED_COUNT
+    @Volatile private var resolvedOutputCount: Int? = if (gpioOutputs.isEmpty()) 0 else null
 
     // GPIOs whose output preparation was PROVEN (`ready`), guarded by the class monitor. ledSet and the
     // read-only warmUp populate it; a failed value write removes the pin because the kernel state it
@@ -420,6 +426,33 @@ class RelayController(
         } else {
             root.writeSysfs(path, payload)
         }
+    }
+
+    // --- Digital outputs on /dev/gpio_control (ZX-SMT156 IO-1/IO-2) ---
+
+    /**
+     * Number of confirmed digital outputs (0 also while the node is unavailable). Fail closed as the relays do:
+     * outputs are offered only once the node is usable and every output reads back a level; until then the
+     * count stays unknown and the next call retries.
+     */
+    fun outputCount(): Int {
+        resolvedOutputCount?.let { return it }
+        if (gpioControl.available() && gpioOutputs.all { gpioControl.read(it) != null }) {
+            synchronized(this) { if (resolvedOutputCount == null) resolvedOutputCount = gpioOutputs.size }
+        }
+        return resolvedOutputCount ?: 0
+    }
+
+    /** Drive digital output [n] (1-based) high or low. Returns true if the write ran. */
+    fun outputSet(n: Int, on: Boolean): Boolean {
+        if (n !in 1..outputCount()) return false
+        return synchronized(this) { gpioControl.write(gpioOutputs[n - 1], on) }
+    }
+
+    /** The level digital output [n] drives, preserving unreadable as null rather than inventing OFF. */
+    fun outputRead(n: Int): Boolean? {
+        if (n !in 1..outputCount()) return null
+        return gpioControl.read(gpioOutputs[n - 1])
     }
 
     // --- S9E button LEDs: gpio <buttonLedGpioBase..+3>, on/off via su ---

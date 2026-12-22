@@ -157,7 +157,7 @@ class HardwareProfileRefreshTest {
             gpio.state[2] = false
             assertEquals(display, true, relay.read(1))
             assertEquals(display, false, relay.read(2))
-            // Digital IO-1/IO-2 (indices 0 and 1) stay distinct from mains relays and are never driven.
+            // Digital IO-1/IO-2 (indices 0 and 1) stay distinct from mains relays: the relays never drive them.
             assertEquals(listOf(0, 1), GpioControlRelays.SMT_DIGITAL_IO_GPIOS)
             assertTrue(display, gpio.writes.none { it.first in GpioControlRelays.SMT_DIGITAL_IO_GPIOS })
         }

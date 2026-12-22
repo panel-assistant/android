@@ -79,7 +79,7 @@ internal class PanelAssistantTransportContractFixtureTest : PanelRuntimeRig() {
     fun `every channel descriptor this build describes matches the exported producer fixture`() {
         val fixture = JSONObject(resource(PRODUCER_FIXTURE))
         // A numbered family is pinned by the members the fixture names; the rest of the family is the same descriptor.
-        val family = Regex("^(relay|button_led)[0-9]+$")
+        val family = Regex("^(relay|button_led|output)[0-9]+$")
         fun sample(key: String) = family.matchEntire(key)?.let { it.groupValues[1] + "1" } ?: key
         val registered = everyChannel().map(::sample).toSet()
         val fixtureChannels = fixture.getJSONArray("channelDescriptors").objects().map { it.getString("channel") }
