@@ -1,7 +1,10 @@
 <resources>
-    <!-- Android draws this window before the app runs. It matches the loading screen's own background. -->
+    <!-- The window behind the loading screen, in the loading screen's own background colour. -->
     <color name="dashboard_launch">#FFFFFF</color>
     <style name="DashboardLaunch" parent="Theme.AppCompat.DayNight">
         <item name="android:windowBackground">@color/dashboard_launch</item>
+        <!-- Android would show an empty window before the app runs, in a colour that cannot follow the panel's
+             own dark mode: a white flash on a dark panel. What was on screen stays until the loading screen draws. -->
+        <item name="android:windowDisablePreview">true</item>
     </style>
 </resources>
