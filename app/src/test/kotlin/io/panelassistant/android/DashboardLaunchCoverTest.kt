@@ -72,4 +72,62 @@ class DashboardLaunchCoverTest {
         assertEquals(1, rig.loadingScreensMade)
         assertNotSame(DashboardHeldFrame::class.java, rig.covers.single().javaClass)
     }
+
+    // ---- when the cover lifts ---------------------------------------------------------------------
+
+    private var cards = "0"
+    private val page = RecordingWebView("${DashboardRendererRig.HA}/lovelace", answerScripts = true) { cards }
+    private val uncovered get() = page.calls.count { it == "uncover" }
+
+    /** Home Assistant reports that it has loaded, whatever the page has drawn by then. */
+    private fun loaded() {
+        val generation = rig.get("rendererGeneration") as Long
+        rig.call("revealDashboard", generation, rig.bridge.beginDocument(page, rig.config, generation))
+    }
+
+    private fun checkAgain() = rig.pageChecks.removeAt(0)()
+
+    @Test fun aLoadedButEmptyDashboardStaysCoveredUntilItsFirstCard() {
+        rig.show(page)
+        load()
+        loaded()
+        checkAgain()
+        assertEquals(0, uncovered)
+        cards = "1"
+        checkAgain()
+        assertEquals(1, uncovered)
+        assertTrue(rig.pageChecks.isEmpty())
+    }
+
+    @Test fun aHeldFrameStaysUntilThePageShowsAsMuchAsItDoes() {
+        rig.show(page)
+        shown()
+        cards = "6"
+        load()
+        rig.frameRequests.single()(frame)
+        cards = "2"
+        loaded()
+        assertEquals("a half-drawn page never replaces a full one", 0, uncovered)
+        cards = "6"
+        checkAgain()
+        assertEquals(1, uncovered)
+    }
+
+    @Test fun aPageThatIsNotADashboardIsUncoveredAtOnce() {
+        rig.show(page)
+        load()
+        cards = "-1"
+        loaded()
+        assertEquals(1, uncovered)
+    }
+
+    @Test fun aLaterLoadEndsTheChecksOfTheOneBefore() {
+        rig.show(page)
+        load()
+        loaded()
+        rig.bridge.beginDocument(page, rig.config, rig.get("rendererGeneration") as Long)
+        cards = "3"
+        checkAgain()
+        assertEquals(0, uncovered)
+    }
 }
