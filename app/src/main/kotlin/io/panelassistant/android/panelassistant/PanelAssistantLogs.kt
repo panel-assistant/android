@@ -250,7 +250,7 @@ internal class PanelAssistantLogs(
         val json = if (record.pid < 0 || record.priority !in 2..7 || record.tag.length > TAG_CHARS ||
             record.message.toByteArray(Charsets.UTF_8).size > MESSAGE_BYTES) null
         else JSONObject().put("timestamp", record.timestamp).put("source", source)
-            .put("priority", record.priority).put("tag", record.tag.replace(TAG_CONTROL, " ")).put("pid", record.pid)
+            .put("priority", record.priority).put("tag", sendableTag(record.tag)).put("pid", record.pid)
             .put("message", record.message)
         val size = json?.toString()?.toByteArray(Charsets.UTF_8)?.size ?: 0
         if (!durableCapture && enqueueLegacy(current, source, record.priority, json, size)) return
@@ -419,6 +419,7 @@ internal class PanelAssistantLogs(
         }
         /** Released Panel Assistant refuses a batch whose tag has one, and a reliable batch would then be sent for ever. */
         private val TAG_CONTROL = Regex("[\\x00-\\x1f\\x7f]")
+        fun sendableTag(tag: String): String = tag.replace(TAG_CONTROL, " ")
         private const val QUEUE_BYTES = 1_048_576
         private const val ACK_TIMEOUT_MS = 15_000L
         /** One spool write: about a select's batch, so a group's journal line stays far below the file budget. */

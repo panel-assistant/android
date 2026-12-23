@@ -47,6 +47,8 @@ internal class PanelLogSpool(
                     apply(JSONObject(String(bytes, start, end - start, Charsets.UTF_8)))
                     start = end + 1
                 }
+                // 1.1.0-rc1 kept tags as captured. Ids and sequence stay, so a selected batch is still the same batch.
+                entries.forEach { it.record.put("tag", PanelAssistantLogs.sendableTag(it.record.getString("tag"))) }
             }
         } catch (_: Exception) { healthy = false }
     }

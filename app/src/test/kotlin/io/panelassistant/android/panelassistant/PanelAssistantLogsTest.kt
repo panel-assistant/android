@@ -22,6 +22,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
@@ -561,6 +562,39 @@ class PanelAssistantLogsTest {
             runCurrent()
             assertEquals(listOf("captured offline"), second.reports.last().messages())
         } finally { fixture.close() }
+    }
+
+    /** 1.1.0-rc1 kept a tag as captured, so its unsent batch would be refused by the same Panel Assistant for ever. */
+    @Test fun aTagWithAControlCharacterKeptByAnOlderAppIsDeliveredAfterTheUpdate() = runTest {
+        val directory = java.nio.file.Files.createTempDirectory("panel-logs-old-tag").toFile()
+        val first = Connection(JSONObject().put("app", 5), reliable = true)
+        val fixture = Fixture(this, first, spoolDirectory = directory)
+        try {
+            fixture.start()
+            fixture.emit(line("W", "selected"))
+            first.inbound.close(IOException("refused"))
+            runCurrent()
+            fixture.emit(line("E", "queued"))
+        } finally { fixture.close() }
+        val journal = java.io.File(directory, "journal")
+        journal.writeText(journal.readText().replace("\"tag\":\"Example\"", "\"tag\":\"Vendor\\tHAL\\u0001x\""))
+        val second = Connection(JSONObject().put("app", 5), reliable = true)
+        val updated = Fixture(this, second, spoolDirectory = directory)
+        try {
+            updated.start()
+            val replay = second.reports.single()
+            second.ack(replay)
+            runCurrent()
+            val queued = second.reports.last()
+            assertEquals(listOf(listOf("selected"), listOf("queued")), second.reports.map { it.messages() })
+            assertEquals(listOf(first.reports.single().getLong("sequence"), 2L), second.reports.map { it.getLong("sequence") })
+            for (report in listOf(replay, queued)) {
+                assertEquals("Vendor HAL x", report.getJSONArray("records").getJSONObject(0).getString("tag"))
+            }
+            second.ack(queued)
+            runCurrent()
+        } finally { updated.close() }
+        try { assertNull("both batches are acknowledged", PanelLogSpool(directory).select(Long.MAX_VALUE)) } finally { directory.deleteRecursively() }
     }
 
     @Test fun durablePendingAndOfflineCaptureSurviveAWholeLogsCallerRestart() = runTest {
