@@ -5,10 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.hardware.camera2.CameraManager
-import android.net.ConnectivityManager
-import android.net.LinkProperties
 import android.net.Network
-import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.CancellationSignal
 import android.os.Handler
@@ -18,7 +15,6 @@ import android.provider.Settings
 import android.util.Log
 import io.panelassistant.android.camera.CameraCapabilityReason
 import io.panelassistant.android.camera.cameraCapabilityReason
-import io.panelassistant.android.control.AdbController
 import io.panelassistant.android.device.DeviceProfile
 import io.panelassistant.android.device.probe.AndroidPassiveProfileProbe
 import io.panelassistant.android.device.profile.ProfileDraftFactory
@@ -45,7 +41,6 @@ import io.panelassistant.android.gesture.PanelGestures
 import io.panelassistant.android.control.AndroidWifiDiagnostics
 import io.panelassistant.android.control.AndroidWifiOutageStore
 import io.panelassistant.android.control.WifiDiagnosticDemand
-import io.panelassistant.android.control.WifiDiagnosticAdmissionTracker
 import io.panelassistant.android.control.WifiOutageTracker
 import io.panelassistant.android.control.WifiOutageCounts
 import io.panelassistant.android.control.wifiOutageChronic
@@ -84,7 +79,6 @@ import io.panelassistant.android.panelassistant.PanelAssistantStateReporter
 import io.panelassistant.android.panelassistant.PanelAssistantTransportDemand
 import io.panelassistant.android.storage.StorageHealthRuntime
 import io.panelassistant.android.storage.StorageHealthSnapshot
-import io.panelassistant.android.util.firstUsableIpv4
 import io.panelassistant.android.util.localIpv4
 import io.panelassistant.android.util.localIpv6
 import kotlinx.coroutines.CancellationException
@@ -92,8 +86,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import io.panelassistant.android.util.LatestOperationPolicy
-import io.panelassistant.android.util.LatestOperationTimeoutPolicy
 import io.panelassistant.android.util.ServiceRuntimeOwner
 import io.panelassistant.android.util.SuccessStickyProbe
 import io.panelassistant.android.metrics.FeatureCostOperation
@@ -104,10 +96,7 @@ import io.panelassistant.android.util.BundledHelperInstaller
 import io.panelassistant.android.util.RendererPreparationCoordinator
 import io.panelassistant.android.util.RendererPreparationState
 import io.panelassistant.android.util.MonotonicDeadline
-import io.panelassistant.android.util.LatestDispatcher
-import io.panelassistant.android.util.submit
 import io.panelassistant.android.util.OwnedThread
-import io.panelassistant.android.util.awaitSuccessful
 import io.panelassistant.android.util.awaitTrue
 import io.panelassistant.android.util.ProfileRestartCoordinator
 import io.panelassistant.android.util.scheduleDashboardAppRestart
@@ -121,7 +110,6 @@ import io.panelassistant.android.util.UpdateChecker
 import io.panelassistant.android.util.CompanionInstaller
 import io.panelassistant.android.util.CompanionOperationStatus
 import io.panelassistant.android.util.AppInstaller
-import io.panelassistant.android.util.InstallOutcome
 import io.panelassistant.android.util.InstallProgress
 import io.panelassistant.android.util.HelperClient
 import io.panelassistant.android.util.HelperIdentities
@@ -130,13 +118,11 @@ import io.panelassistant.android.util.GuardDbProcessAdmission
 import io.panelassistant.android.util.GuardDbSentinelLoad
 import io.panelassistant.android.util.HelperInstallReconciler
 import io.panelassistant.android.util.HelperInstallTransaction
-import io.panelassistant.android.state.SoftwareComponent
 import io.panelassistant.android.platform.PanelPermissionRepair
 import io.panelassistant.android.util.periodic
 import io.panelassistant.android.util.SystemProps
 import io.panelassistant.android.dashboard.shouldReloadBuiltinAfterEntityFilterChange
 import java.io.File
-import java.net.InetAddress
 import java.util.concurrent.Callable
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
@@ -170,9 +156,6 @@ internal fun <T> runBoundedShutdownProof(timeoutMs: Long, proof: () -> T): T? {
         executor.shutdownNow()
     }
 }
-
-internal fun defaultNetworkIpv4(addresses: Iterable<InetAddress>): String? =
-    firstUsableIpv4(addresses)
 
 /** Confirm declared Zigbee hardware when readable; preserve declared capability across probe failure. */
 internal fun zigbeeCapabilityPresent(
@@ -253,61 +236,6 @@ internal fun restoreCompanionLaunchSuppression(
     return status
 }
 
-/** Values whose change replaces the network runtime's mDNS advertiser; a running state core and dispatcher are kept. */
-internal data class NetworkRuntimeIdentity(
-    internal val panelId: String,
-    internal val friendlyName: String,
-    internal val httpPort: Int,
-)
-
-internal data class ConfigOwnerRefreshPlan(
-    val adaptiveBrightness: Boolean,
-    val autoSleep: Boolean,
-    val keepAwake: Boolean,
-    val launcherHome: Boolean,
-    val rendererTarget: Boolean,
-    val camera: Boolean,
-    val panelAssistantTransport: Boolean,
-    val androidDeviceName: Boolean,
-    val microphoneMute: Boolean,
-    val cameraExposure: Boolean = false,
-)
-
-internal fun configOwnerRefreshPlan(changedKeys: Set<String>): ConfigOwnerRefreshPlan {
-    val ha = setOf("ha_url", "ha_token", "ha_refresh_token", "ha_token_expiry", "ha_client_id", HaConnectionRoutes.EPOCH_KEY)
-    return ConfigOwnerRefreshPlan(
-        adaptiveBrightness = changedKeys.any(ha::contains),
-        // The Area names the room whose presence and lights Auto sleep follows; an import or restore that
-        // changes only the Area must refresh it as the Configure door does (noteAreaChanged).
-        autoSleep = changedKeys.any((ha + setOf("panel_id", "ha_area", PresenceMode.KEY, "auto_sleep_touch_delay_seconds", ROOM_LIGHTS_PRESENCE_KEY, PRESENCE_LIGHT_SOURCES_PREF))::contains),
-        keepAwake = "keep_awake" in changedKeys,
-        launcherHome = changedKeys.any(setOf("launcher_package", "dashboard_package", "ha_url", SETUP_EVER_COMPLETED_PREF)::contains),
-        rendererTarget = changedKeys.any((ha + setOf("dashboard_package", "home_dashboard"))::contains),
-        // The master switch closes a live session on this lane too, not only on the watchdog tick.
-        camera = "camera_enabled" in changedKeys,
-        // The bias is read only when a capture request is built, so a live session must rebuild its request.
-        cameraExposure = "camera_exposure" in changedKeys,
-        panelAssistantTransport = "http_port" in changedKeys ||
-            "dashboard_package" in changedKeys ||
-            (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY && ("home_dashboard" in changedKeys || "dashboard_launch_path" in changedKeys)) ||
-            changedKeys.any(ha::contains),
-        // A rename from Home Assistant, the sidebar or the Configure page, or a restored name.
-        androidDeviceName = "friendly_name" in changedKeys,
-        // A mute set on the Configure page, by a bundle import or a restore reaches Home Assistant at once.
-        microphoneMute = "microphone_mute" in changedKeys,
-    )
-}
-
-internal fun nextLiveSettingRetryAttempt(currentAttempt: Int, maximumAttempts: Int = 3): Int? =
-    (currentAttempt + 1).takeIf { it < maximumAttempts }
-
-internal data class NetworkConfigurationSnapshot(
-    val runtime: NetworkRuntimeIdentity,
-    /** The credential generation, not the derived access token: a refresh must not look like a change. */
-    val haLink: HaAuthOwner,
-    val haRouteEpoch: Long = 0L,
-)
-
 /**
  * Persistent foreground service. Hosts the Ktor HTTP listener, the JmDNS advertiser, the Panel
  * Assistant session and the hardware controllers for the panel's lifetime. Declared
@@ -335,10 +263,6 @@ class PaneldService internal constructor(
         val mdns: MdnsAdvertiser,
     )
     private lateinit var runtime: ServiceRuntimeOwner<NetworkRuntime>
-    private val reconfigureKeysLock = Any()
-    private val pendingReconfigureKeys = linkedSetOf<String>()
-    private val liveSettingRetryAttempts = mutableMapOf<String, Int>()
-    private val scheduledLiveSettingRetries = mutableSetOf<String>()
     private lateinit var restartLease: ServiceRestartBarrier.Lease
     private var startupInitialization: Job? = null
     @Volatile private var portalStartupOverlayDismissal: io.panelassistant.android.input.PortalStartupOverlayDismissal? = null
@@ -347,9 +271,7 @@ class PaneldService internal constructor(
         io.panelassistant.android.input.PanelAccessibilityService::preparePortalStartupOverlayDismissal
     private var pendingStart = false
     private lateinit var mainHandler: Handler
-    private lateinit var liveSettingAuthority: LiveSettingAuthority
     private lateinit var config: Config
-    private lateinit var appliedNetworkConfiguration: NetworkConfigurationSnapshot
     private lateinit var server: PaneldServer
     /** The named operations the HTTP routes register; every runtime generation's dispatcher serves them. */
     private val manageTable = ManageTable()
@@ -373,24 +295,6 @@ class PaneldService internal constructor(
     // The Install tab's destructive operations, the update entities' sources and their observers.
     private val componentOperations = ServiceComponentOperations(this, scope, { config }, { core }, { profile })
     private val mdns: MdnsAdvertiser get() = runtime.current().mdns
-    // Default-network callback that nudges reconnects when the network returns (see registerNetworkCallback).
-    private var netCallback: ConnectivityManager.NetworkCallback? = null
-    private data class MdnsRevalidation(
-        val observed: ServiceRuntimeOwner.Observation<NetworkRuntime>,
-        val addresses: MdnsLanAddresses?,
-    )
-    private val mdnsRevalidation = LatestDispatcher.singleSlot<MdnsRevalidation>(
-        threadName = "ha-paneld-mdns-revalidation",
-        consume = { request ->
-            val current = runtime.observe() ?: return@singleSlot
-            if (current.generation != request.observed.generation || current.value !== request.observed.value) {
-                return@singleSlot
-            }
-            current.value.mdns.start(request.addresses?.primary, request.addresses?.secondary)
-        },
-        onFailure = { failure -> Log.w(TAG, "mDNS revalidation failed", failure) },
-    )
-    private lateinit var mdnsRuntimeReconciler: MdnsRuntimeReconciler<NetworkRuntime>
     @Volatile private var stateObservationTick: OwnedThread? = null
     private var proximityWizard: ProximityWizardCoordinator? = null
     private var approvalPrompt: ApprovalPrompt? = null
@@ -470,6 +374,15 @@ class PaneldService internal constructor(
     // nothing and must not be torn down as though it did. Never cleared: a stood-down generation stays
     // stood down for as long as the doomed process lives.
     @Volatile private var standingDown = false
+    // The network runtime's builder and its reconfigure lane, the live-setting journal and its retries, and
+    // the default-network callback.
+    private val network: ServiceNetworkLane = ServiceNetworkLane(
+        this, scope, teardownBoundary, { config }, { runtime }, ::buildCore, ::buildCommands, { recoveryRestart },
+        { mainHandler }, { server }, { haLinks }, { displayPower }, { controls }, deviceName,
+        { wifiDiagnostics }, { wifiOutageTracker },
+        onCameraEnabledChanged = { if (::camera.isInitialized) camera.onEnabledChanged() },
+        onCameraExposureChanged = { if (::camera.isInitialized) camera.onExposureChanged() },
+    )
     // Screen, brightness, adaptive and ambient inputs, auto-sleep and power: built, started and closed
     // at the points below. Not named `display`, which Context already answers.
     private val displayPower: ServiceDisplay = ServiceDisplay(
@@ -480,7 +393,7 @@ class PaneldService internal constructor(
     // sound, boot chime, Zigbee, relays, CPU, network ADB and USB debugging feedback.
     private val controls: ServiceSystemControls = ServiceSystemControls(
         this, scope, teardownBoundary, { config }, { profile }, { runtime }, { ::runtime.isInitialized },
-        { liveSettingAuthority }, { server }, { mainHandler }, { displayPower.brightness }, { displayPower.autoBright }, { sensors },
+        { network.liveSettingAuthority }, { server }, { mainHandler }, { displayPower.brightness }, { displayPower.autoBright }, { sensors },
         ::announcePanelAssistantRestart,
         vendorUp = { displayPower.restoreLevelOverVendor() },
     )
@@ -489,7 +402,7 @@ class PaneldService internal constructor(
     private val voiceAudio: ServiceVoiceAudio = ServiceVoiceAudio(
         this, scope, teardownBoundary, notifications, { config }, { profile }, { standingDown },
         { if (::config.isInitialized) config.silenceBootChime else true },
-        { runtime }, { controls.volume }, { mainHandler }, ::reconfigure,
+        { runtime }, { controls.volume }, { mainHandler }, { network.reconfigure(it) },
     )
     // The screen-on and WebView-provider receivers, registered at startup and released in onDestroy.
     private val receivers = ServiceReceivers(
@@ -602,10 +515,7 @@ class PaneldService internal constructor(
         if (teardownBoundary.isStopping) return
         // The journal is read once into memory. Read it only after the older generation has drained its
         // commands, or an entry a newer Home Assistant command retired there would replay here.
-        val preparedLiveSettings = LiveSettingAuthority.persistent(
-            this@PaneldService, PanelCommandDispatcher.APPLY_SETTING_KEYS,
-            onLatePending = { key -> scheduleLiveSettingRetries(setOf(key)) },
-        )
+        val preparedLiveSettings = network.readLiveSettingJournal()
         when (BundledHelperInstaller.ensureCurrent(this@PaneldService)) {
             BundledHelperInstaller.Result.INSTALLED -> Log.i(TAG, "migrated bundled root helper for this release")
             BundledHelperInstaller.Result.FAILED,
@@ -638,7 +548,7 @@ class PaneldService internal constructor(
             withContext(Dispatchers.Main.immediate) {
                 if (teardownBoundary.isStopping) return@withContext
                 config = preparedConfig
-                liveSettingAuthority = preparedLiveSettings
+                network.liveSettingAuthority = preparedLiveSettings
                 profileRegistry = preparedProfiles
                 initializeRuntimeAfterDatabase(resolvedProfile, wifiStore, preparedEntityLearning, preparedLed)
                 if (pendingStart) startInitializedRuntime()
@@ -718,7 +628,7 @@ class PaneldService internal constructor(
             serviceStopping = { teardownBoundary.isStopping },
         )
         config.attachServiceProfile(profile)   // per-panel defaults; publishes the zoom the dashboard applies
-        appliedNetworkConfiguration = currentNetworkConfigurationSnapshot()
+        network.captureConfiguration()
         sensors = SensorReporter(this, config, profile)
         sensors.screenDark = { displayPower.screen.currentOffGeneration() != null }
         wifiOutageTracker = WifiOutageTracker(store = wifiStore)
@@ -807,27 +717,7 @@ class PaneldService internal constructor(
         controls.buildControls()
         displayPower.buildPowerAndSleep()
 
-        runtime = ServiceRuntimeOwner(
-            initial = buildNetworkRuntime(appliedNetworkConfiguration.runtime),
-            threadName = "ha-paneld-runtime",
-            onError = { operation, error -> Log.e(TAG, "runtime $operation failed", error) },
-            onRecoverySaturated = {
-                if (!teardownBoundary.isStopping && !recoveryRestart.request()) {
-                    Log.w(TAG, "runtime recovery restart is already scheduled")
-                }
-            },
-            latestOperation = LatestOperationPolicy(
-                name = "network-reconfigure",
-                timeout = LatestOperationTimeoutPolicy(
-                    budgetMs = NETWORK_RECONFIGURE_BUDGET_MS,
-                    schedule = { task, delayMs -> mainHandler.postDelayed(task, delayMs) },
-                    cancel = mainHandler::removeCallbacks,
-                    onTimeout = ::onNetworkReconfigureTimeout,
-                ),
-                operation = { performNetworkReconfigure(this) },
-            ),
-        )
-        mdnsRuntimeReconciler = MdnsRuntimeReconciler(runtime, ::revalidateMdns)
+        runtime = network.buildRuntime()
         rendererPreparation = RendererPreparationCoordinator(
             builtinPackage = SystemController.BUILTIN_DASHBOARD,
             state = { RendererPreparationState(
@@ -864,18 +754,12 @@ class PaneldService internal constructor(
             completeLaunch = config::completeRendererLaunch,
         )
         server = PaneldServer(
-            config, cacheDir, scope, this, sensors, profile, controls.system, controls.volume, voiceAudio.audio::submit, ::reconfigure,
-            // The dispatcher is replaceable. If its command admission is already draining, retain the
-            // persisted setting and replay it against the replacement before reconfigure completes.
-            { k, v ->
-                requestLiveSetting(liveSettingAuthority, config, { runtime.current().commands }, k, v, { controls.kiosk.apply(false) }) {
-                    displayPower.refreshAutoSleepPresence()
-                }
-            },
+            config, cacheDir, scope, this, sensors, profile, controls.system, controls.volume, voiceAudio.audio::submit, network::reconfigure,
+            network::requestLiveSetting,
             pressNetworkAdbOn = { origin -> pressNetworkAdbOn(runtime.current().commands, origin) },
             onProximityCalibration = { action, id -> proximityWizard?.remote(action, id) == true },
-            pendingLiveSettings = liveSettingAuthority::pendingSnapshot,
-            stalledLiveSettings = liveSettingAuthority::pendingStalledSnapshot,
+            pendingLiveSettings = network.liveSettingAuthority::pendingSnapshot,
+            stalledLiveSettings = network.liveSettingAuthority::pendingStalledSnapshot,
             assistPipelines = io.panelassistant.android.assist.HaAssistPipelineDirectory(config),
             voiceTest = io.panelassistant.android.assist.VoiceTestTrigger { voiceAudio.voice.trigger() },
             voiceDiagnostics = io.panelassistant.android.assist.VoiceDiagnosticsControl.following { voiceAudio.voice },
@@ -960,11 +844,6 @@ class PaneldService internal constructor(
             server.invalidateCapabilitySnapshot()
             runtime.observe()?.value?.core?.notifyLightAvailabilityChanged()
         }
-    }
-
-    private fun buildNetworkRuntime(identity: NetworkRuntimeIdentity): NetworkRuntime {
-        val core = buildCore()
-        return NetworkRuntime(core, buildCommands(core), buildMdns(identity))
     }
 
     private fun buildCore(): PanelStateCore = PanelStateCore(
@@ -1059,12 +938,12 @@ class PaneldService internal constructor(
         kioskApply = controls.kiosk::apply,
         goBack = InteractiveController(canSu = profile.appCanSu, allowSuFallback = profile.suForm != io.panelassistant.android.device.SuForm.NONE)::back,
         kioskRecover = controls.kiosk::recoverPersistentState,
-        onExternalSettingApplied = liveSettingAuthority::discard,
+        onExternalSettingApplied = network.liveSettingAuthority::discard,
         onZigbeeExplicitRetry = controls.zigbeeHealth::explicitRetry,
         goRecents = InteractiveController(canSu = profile.appCanSu, allowSuFallback = profile.suForm != io.panelassistant.android.device.SuForm.NONE)::recents,
         identify = { name -> panelIdentifierOwner.value.identify(name) },
         onAutoSleepConfigChanged = {
-            acceptCommittedAutoSleepSetting(liveSettingAuthority) { displayPower.refreshAutoSleepPresence() }
+            acceptCommittedAutoSleepSetting(network.liveSettingAuthority) { displayPower.refreshAutoSleepPresence() }
         },
         onAutoSleepInputsChanged = { displayPower.refreshAutoSleepPresence() },
         onRoomNoiseConfigChanged = { voiceAudio.roomNoiseChanged() },
@@ -1078,286 +957,6 @@ class PaneldService internal constructor(
         manageTable = manageTable,
         onBluetoothProxyChanged = { offerPermissions -> bluetoothProxy?.refresh(offerPermissions) },
     )
-
-    private fun buildMdns(identity: NetworkRuntimeIdentity): MdnsAdvertiser = MdnsAdvertiser(
-        this,
-        config,
-        runtimePanelId = identity.panelId,
-        runtimeFriendlyName = identity.friendlyName,
-    )
-
-    /** Make the journalled desired value immediately visible/durable, but pass the previous value through
-     * to transition-sensitive handlers. Transient HA-fed inputs intentionally have no persisted value. */
-    private fun applyLiveSettingObserved(
-        commands: PanelCommandDispatcher,
-        key: String,
-        value: String,
-        previousValue: String? = null,
-    ): LiveSettingApplication = applyLiveSetting(config, commands, key, value, previousValue) { displayPower.refreshAutoSleepPresence() }
-
-    private fun replayLiveSettingObserved(
-        commands: PanelCommandDispatcher,
-        key: String,
-        value: String,
-        previousValue: String?,
-        fence: Long?,
-    ): LiveSettingApplication {
-        if (key != "auto_sleep" || fence == null) {
-            return applyLiveSettingObserved(commands, key, value, previousValue)
-        }
-        return LiveSettingApplication.immediate(applyAutoSleepFencedReplay(
-            fence = fence,
-            currentGeneration = config.autoSleepGeneration,
-            currentEnabled = config.autoSleep,
-            persistOff = { generation ->
-                config.setAutoSleepIf(expected = true, expectedGeneration = generation, on = false)
-            },
-            refreshController = { displayPower.refreshAutoSleepPresence() },
-            applyBridge = { commands.convergeAutoSleep(expectedGeneration = fence, expectedValue = false) },
-        ))
-    }
-
-    /**
-     * Apply config the HTTP page has already written to [config], then rebuild the network runtime.
-     */
-    private fun reconfigure(changedKeys: Set<String>) {
-        enqueueReconfigure(changedKeys, resetLiveRetries = true)
-    }
-
-    private fun enqueueReconfigure(changedKeys: Set<String>, resetLiveRetries: Boolean) {
-        synchronized(reconfigureKeysLock) {
-            pendingReconfigureKeys += changedKeys
-            if (resetLiveRetries) changedKeys.forEach { liveSettingRetryAttempts[it] = 0 }
-        }
-        if (configOwnerRefreshPlan(changedKeys).launcherHome) {
-            controls.onLauncherHomeChanged {
-                if (SETUP_EVER_COMPLETED_PREF in changedKeys && config.setupEverCompleted) {
-                    server.requestTameReconcile()
-                }
-            }
-        }
-        when (runtime.requestLatest()) {
-            ServiceRuntimeOwner.LatestAdmission.COALESCED ->
-                FeatureCosts.registry.recordCoalesced(FeatureCostOperation.NETWORK_RECONFIGURE)
-            ServiceRuntimeOwner.LatestAdmission.CLOSED ->
-                FeatureCosts.registry.recordDropped(FeatureCostOperation.NETWORK_RECONFIGURE)
-            ServiceRuntimeOwner.LatestAdmission.ACCEPTED -> Unit
-        }
-        FeatureCosts.registry.setBacklog(
-            FeatureCostOperation.NETWORK_RECONFIGURE,
-            runtime.pendingLatestCount(),
-        )
-    }
-
-    private fun performNetworkReconfigure(
-        mutation: ServiceRuntimeOwner<NetworkRuntime>.LatestMutation,
-    ) {
-        val executionDeadline = mutation.deadline
-        if (executionDeadline.remainingMs() <= 0L) return
-        val changedKeys = synchronized(reconfigureKeysLock) {
-            pendingReconfigureKeys.toSet().also { pendingReconfigureKeys.clear() }
-        }
-        val ownerRefresh = configOwnerRefreshPlan(changedKeys)
-        // A committed configuration application starts a fresh comparison epoch while process-lifetime
-        // startup evidence remains available in the same fixed-cardinality diagnostics projection.
-        FeatureCosts.beginEpoch()
-        FeatureCosts.registry.setBacklog(
-            FeatureCostOperation.NETWORK_RECONFIGURE,
-            runtime.pendingLatestCount(),
-        )
-        var cost: io.panelassistant.android.metrics.FeatureCostRegistry.Span? = null
-        var obligationsCompleted = false
-        try {
-            val desired = currentNetworkConfigurationSnapshot()
-            val replacementRequired =
-                desired.runtime != appliedNetworkConfiguration.runtime || !mutation.isRunning
-            val adaptiveSourceRestartRequired =
-                replacementRequired || desired.haLink != appliedNetworkConfiguration.haLink ||
-                    desired.haRouteEpoch != appliedNetworkConfiguration.haRouteEpoch
-            val operation = if (replacementRequired) FeatureCostOperation.NETWORK_RECONFIGURE
-                else FeatureCostOperation.CONFIG_LIVE_REFRESH
-            val operationCost = FeatureCosts.registry.span(operation)
-                .work(units = if (replacementRequired) 1 else 0)
-            cost = operationCost
-            if (ownerRefresh.adaptiveBrightness) {
-                displayPower.refreshAdaptiveBrightnessInputs(restartSource = adaptiveSourceRestartRequired)
-            }
-            if (!replacementRequired) {
-                val active = mutation.current
-                val activeCommands = mutation.current.commands
-                val replayKeys = liveSettingAuthority.pendingSnapshot().keys.intersect(changedKeys)
-                if (replayKeys.isNotEmpty()) {
-                    liveSettingAuthority.replayKeysObserved(replayKeys) { key, value, previous, fence ->
-                        replayLiveSettingObserved(activeCommands, key, value, previous, fence)
-                    }
-                    scheduleLiveSettingRetries(replayKeys)
-                }
-                refreshLiveConfiguration(
-                    active.core,
-                    desired,
-                    ownerRefresh = ownerRefresh,
-                    resolveHaLink = desired.haLink != appliedNetworkConfiguration.haLink,
-                    cost = operationCost,
-                    changedKeys = changedKeys,
-                )
-                obligationsCompleted = true
-                return
-            }
-            // Only mDNS carries the panel's name, id and port. A running runtime keeps its state core and
-            // dispatcher and replaces the advertiser alone; a failed one is rebuilt whole.
-            val advertiserOnly = mutation.isRunning
-            val completed = mutation.replace(
-                retire = { previous ->
-                    // Start both retirement fences before awaiting either result. They share one monotonic
-                    // budget; no locally reset phase timeout can accumulate beyond it.
-                    val mdnsRetirement = previous.mdns.retire(executionDeadline)
-                    val stateDrained = advertiserOnly || (previous.commands.stop(executionDeadline) and
-                        previous.core.stop(executionDeadline))
-                    val mdnsStopped = mdnsRetirement.awaitTrue(executionDeadline)
-                    val withinDeadline = executionDeadline.remainingMs() > 0L
-                    check(stateDrained && mdnsStopped && withinDeadline) {
-                        "retiring network runtime did not prove cleanup " +
-                            "(state=$stateDrained mdns=$mdnsStopped withinDeadline=$withinDeadline)"
-                    }
-                },
-                build = { previous ->
-                    if (advertiserOnly) previous.copy(mdns = buildMdns(desired.runtime))
-                    else buildNetworkRuntime(desired.runtime)
-                },
-                start = { replacement ->
-                    replacement.mdns.start()
-                    replacement.core.maybeResolveHaLink()
-                    if (!advertiserOnly) replacement.core.start()
-                },
-                complete = { replacement ->
-                    liveSettingAuthority.replayKeysObserved(PanelCommandDispatcher.APPLY_SETTING_KEYS) { key, value, previous, fence ->
-                        replayLiveSettingObserved(replacement.commands, key, value, previous, fence)
-                    }
-                    // Publish only the immutable configuration this concrete replacement consumed. A newer
-                    // config can arrive while start() is blocked; retaining this older snapshot makes the
-                    // conflated rerun replace/re-project again instead of mistaking that newer config for live.
-                    refreshLiveConfiguration(
-                        replacement.core,
-                        desired,
-                        ownerRefresh = ownerRefresh,
-                        resolveHaLink = false,
-                        cost = operationCost,
-                        changedKeys = changedKeys,
-                    )
-                    Log.i(TAG, "reconfigured: panel=${desired.runtime.panelId}")
-                },
-            )
-            if (!completed) {
-                operationCost.outcome(FeatureCostOutcome.REJECTED)
-                if (executionDeadline.remainingMs() > 0L) requestNetworkRecovery()
-            } else {
-                obligationsCompleted = true
-                // A default-network callback can also land while replacement owns the unobservable
-                // RECONFIGURING state. Reconcile its retained topology against the published successor.
-                mdnsRuntimeReconciler.runtimeRunning()
-            }
-        } catch (e: InterruptedException) {
-            cost?.outcome(FeatureCostOutcome.CANCELLED)
-            Thread.currentThread().interrupt()
-        } catch (e: Exception) {
-            cost?.outcome(FeatureCostOutcome.FAILURE)
-            Log.w(TAG, "network reconfigure failed", e)
-            if (executionDeadline.remainingMs() > 0L) requestNetworkRecovery()
-        } finally {
-            if (obligationsCompleted && ownerRefresh.panelAssistantTransport) {
-                runCatching { haLinks.refreshPanelAssistantTransport() }
-            }
-            if (!obligationsCompleted) synchronized(reconfigureKeysLock) {
-                pendingReconfigureKeys += changedKeys
-            }
-            if (executionDeadline.remainingMs() <= 0L && !Thread.currentThread().isInterrupted) {
-                cost?.outcome(FeatureCostOutcome.REJECTED)
-            }
-            cost?.close()
-        }
-    }
-
-    private fun scheduleLiveSettingRetries(attemptedKeys: Set<String>) {
-        val remaining = liveSettingAuthority.pendingSnapshot().keys.intersect(attemptedKeys)
-        val retryable = liveSettingAuthority.retryablePendingKeys()
-        val retry = synchronized(reconfigureKeysLock) {
-            attemptedKeys.minus(remaining).forEach(liveSettingRetryAttempts::remove)
-            remaining.filterTo(linkedSetOf()) { key ->
-                if (key !in retryable || key in scheduledLiveSettingRetries) return@filterTo false
-                val next = nextLiveSettingRetryAttempt(liveSettingRetryAttempts[key] ?: 0)
-                if (next == null) false else {
-                    liveSettingRetryAttempts[key] = next
-                    scheduledLiveSettingRetries += key
-                    true
-                }
-            }
-        }
-        if (retry.isEmpty()) return
-        scope.launch(Dispatchers.IO) {
-            try {
-                kotlinx.coroutines.delay(1_000)
-            } finally {
-                synchronized(reconfigureKeysLock) { scheduledLiveSettingRetries.removeAll(retry) }
-            }
-            val stillPending = liveSettingAuthority.retryablePendingKeys().intersect(retry)
-            if (stillPending.isNotEmpty()) enqueueReconfigure(stillPending, resetLiveRetries = false)
-        }
-    }
-
-    private fun requestNetworkRecovery() {
-        if (!teardownBoundary.isStopping) recoveryRestart.request()
-    }
-
-    private fun onNetworkReconfigureTimeout() {
-        FeatureCosts.registry.setBacklog(
-            FeatureCostOperation.NETWORK_RECONFIGURE,
-            runtime.pendingLatestCount(),
-        )
-        requestNetworkRecovery()
-    }
-
-    private fun currentNetworkIdentity(): NetworkRuntimeIdentity =
-        NetworkRuntimeIdentity(config.panelId, config.friendlyName, config.httpPort)
-
-    private fun currentNetworkConfigurationSnapshot(): NetworkConfigurationSnapshot =
-        config.synchronizedTransaction {
-            NetworkConfigurationSnapshot(
-                runtime = currentNetworkIdentity(),
-                haLink = currentHaLinkIdentity(),
-                haRouteEpoch = config.haRouteEpoch(),
-            )
-        }
-
-    private fun currentHaLinkIdentity(): HaAuthOwner = config.haAuthSnapshot().stableOwner()
-
-    private fun refreshLiveConfiguration(
-        core: PanelStateCore,
-        desired: NetworkConfigurationSnapshot,
-        ownerRefresh: ConfigOwnerRefreshPlan,
-        resolveHaLink: Boolean,
-        cost: io.panelassistant.android.metrics.FeatureCostRegistry.Span,
-        changedKeys: Set<String>,
-    ) {
-        if (resolveHaLink) {
-            core.maybeResolveHaLink()
-            cost.work(units = 1L)
-        }
-        appliedNetworkConfiguration = desired
-        if (ownerRefresh.keepAwake) displayPower.applyKeepAwake()
-        if (ownerRefresh.autoSleep) runCatching { displayPower.refreshAutoSleepPresence() }
-        if (ownerRefresh.rendererTarget) {
-            haLinks.haExactEntityStream.replaceHaLink(currentHaLinkIdentity(), config.haRouteEpoch())
-            io.panelassistant.android.http.PerfReader.updateRendererTarget(rendererTargetSnapshot())
-        }
-        if (ownerRefresh.camera && ::camera.isInitialized) runCatching { camera.onEnabledChanged() }
-        if (ownerRefresh.cameraExposure && ::camera.isInitialized) runCatching { camera.onExposureChanged() }
-        // A camera switch moved on the Configure page, by a bundle import or by provisioning must reach
-        // Home Assistant too; otherwise its switch keeps a position the panel has already left.
-        if (ownerRefresh.camera) runCatching { core.publishCameraState() }
-        if (ownerRefresh.microphoneMute) runCatching { core.publishMicrophoneMuteState() }
-        runCatching { core.publishConfigurationChanges(changedKeys) }
-        if (ownerRefresh.androidDeviceName) deviceName.follow()
-    }
 
     /** Controller reads shared by the dashboard facts, live values and capability projection. */
     private data class ManagementControllerObservation(
@@ -1648,7 +1247,7 @@ class PaneldService internal constructor(
                 PresenceCapabilityHint.capabilities = it
                 if (previous?.let(::presenceModeDefault) != presenceModeDefault(it) &&
                     ::config.isInitialized && !config.prefs.contains(PresenceMode.KEY)
-                ) reconfigure(setOf(PresenceMode.KEY))
+                ) network.reconfigure(setOf(PresenceMode.KEY))
             }
         } catch (e: Exception) {
             cost.outcome(FeatureCostOutcome.FAILURE)
@@ -1657,12 +1256,6 @@ class PaneldService internal constructor(
             cost.close()
         }
     }
-
-    /** The resolved renderer-target snapshot for perf smoothness attribution (the built-in sentinel, a
-     *  foreign dashboard package, or none), resolved here off the sampling path and handed to PerfReader
-     *  as an immutable value so PerfReader never touches PackageManager on the hot path. */
-    private fun rendererTargetSnapshot(): RendererTarget? =
-        RendererResolver.resolveControlTarget(config.dashboardPackage)
 
     /** Advertise the button-event entity only if our a11y service is actually enabled. */
     private fun accessibilityEnabled(): Boolean {
@@ -1827,7 +1420,10 @@ class PaneldService internal constructor(
             // Resolve "Open in HA" from the prepared built-in renderer session.
             activeRuntime.core.maybeResolveHaLink()
             displayPower.applyKeepAwake()
-            io.panelassistant.android.http.PerfReader.start(scope, packageName, rendererTargetSnapshot())
+            // Resolved here, off the sampling path, so PerfReader never touches PackageManager while it samples.
+            io.panelassistant.android.http.PerfReader.start(
+                scope, packageName, RendererResolver.resolveControlTarget(config.dashboardPackage),
+            )
             server.start()
             // Discovery starts before renderer preparation; refresh a provisional SRV if binding moved it.
             activeRuntime.mdns.ensureStarted()
@@ -1839,22 +1435,7 @@ class PaneldService internal constructor(
             activeRuntime.core.start()
             displayPower.startAutoSleep()
             controls.startZigbeeHealth()
-            liveSettingAuthority.replayKeysObserved(PanelCommandDispatcher.APPLY_SETTING_KEYS) { key, value, previous, fence ->
-                replayLiveSettingObserved(activeRuntime.commands, key, value, previous, fence)
-            }
-            // A failed queued mode stays authoritative. Otherwise restore durable intent through the
-            // acknowledged command path, so a failed overlay attachment remains pending for retry.
-            val restoredNavbarMode = config.navbarMode
-            liveSettingAuthority.applyOrQueueOutcomeIf(
-                key = "navbar_mode",
-                value = restoredNavbarMode,
-                previousValue = restoredNavbarMode,
-                expected = {
-                    config.navbarMode == restoredNavbarMode &&
-                        "navbar_mode" !in liveSettingAuthority.pendingSnapshot()
-                },
-            ) { key, value, previous -> applyLiveSettingObserved(activeRuntime.commands, key, value, previous) }
-            scheduleLiveSettingRetries(PanelCommandDispatcher.APPLY_SETTING_KEYS)
+            network.replayLiveSettings(activeRuntime.commands)
             controls.startPolicies(kioskRecoveredAtStartup)
             receivers.startScreenOnReconciliation()
             controls.startVendorService()
@@ -2007,7 +1588,7 @@ class PaneldService internal constructor(
                 ServiceStartupDisposition.RUNNING -> {
                     // DHCP may have arrived while ServiceRuntimeOwner was STARTING, when callbacks cannot
                     // borrow a runtime observation. Replay their latest topology after RUNNING is published.
-                    mdnsRuntimeReconciler.runtimeRunning()
+                    network.runtimeRunning()
                     startupRecoveryPrefs.edit().clear().commit()
                     updateForegroundStatus(nativeString(R.string.listening_on_port, config.httpPort))
                 }
@@ -2036,79 +1617,8 @@ class PaneldService internal constructor(
                 }
             }
         }, "service-startup-health").apply { isDaemon = true; start() }
-        registerNetworkCallback()
+        network.registerNetworkCallback()
         return START_STICKY
-    }
-
-    private fun revalidateMdns(
-        observed: ServiceRuntimeOwner.Observation<NetworkRuntime>,
-        addresses: MdnsLanAddresses?,
-    ) {
-        // One dedicated latest-value slot prevents callback bursts from saturating the workers.
-        mdnsRevalidation.submit(MdnsRevalidation(observed, addresses))
-    }
-
-    /** Temporary (privacy) IPv6 addresses are marked so the advertiser can prefer a stable one. */
-    private fun mdnsNetworkChanged(linkAddresses: List<android.net.LinkAddress>) {
-        mdnsRuntimeReconciler.networkChanged(
-            linkAddresses.map { it.address },
-            linkAddresses.filter { it.flags and android.system.OsConstants.IFA_F_TEMPORARY != 0 }
-                .mapTo(mutableSetOf()) { it.address },
-        )
-    }
-
-    private fun registerNetworkCallback() {
-        if (netCallback != null) return
-        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
-        val cb = object : ConnectivityManager.NetworkCallback() {
-            private var defaultNetwork: Network? = null
-            private val wifiAdmission = WifiDiagnosticAdmissionTracker()
-
-            private fun observeTransport(network: Network, capabilities: NetworkCapabilities?) {
-                if (network != defaultNetwork) return
-                if (!wifiAdmission.changed(wifiDiagnostics.admission(capabilities))) return
-                wifiDiagnostics.invalidate()
-                if (::server.isInitialized) server.invalidateCapabilitySnapshot()
-            }
-
-            override fun onAvailable(network: Network) {
-                defaultNetwork = network
-                val capabilities = cm.getNetworkCapabilities(network)
-                // Identity only: the outage tracker is told WHICH network arrived, never what this
-                // synchronous snapshot thinks its transport is. That snapshot can predate the
-                // authoritative onCapabilitiesChanged, and crediting an episode from it invents or
-                // discards outages on stale information.
-                wifiOutageTracker.onDefaultAvailable(network.hashCode().toLong())
-                if (::haLinks.isInitialized) haLinks.panelAssistantTransport.nudge()
-                observeTransport(network, capabilities)
-                mdnsNetworkChanged(cm.getLinkProperties(network)?.linkAddresses.orEmpty())
-            }
-
-            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
-                if (network != defaultNetwork) return
-                mdnsNetworkChanged(linkProperties.linkAddresses)
-            }
-
-            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-                if (network == defaultNetwork) {
-                    wifiOutageTracker.onTransportChanged(
-                        network.hashCode().toLong(),
-                        capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
-                    )
-                }
-                observeTransport(network, capabilities)
-            }
-
-            override fun onLost(network: Network) {
-                if (network != defaultNetwork) return
-                // Behind the identity guard, so a make-before-break handover never reads as an outage.
-                wifiOutageTracker.onDefaultLost()
-                observeTransport(network, null)
-                mdnsRuntimeReconciler.networkLost()
-                defaultNetwork = null
-            }
-        }
-        runCatching { cm.registerDefaultNetworkCallback(cb) }.onSuccess { netCallback = cb }
     }
 
     private fun onStorageHealthSnapshot(snapshot: StorageHealthSnapshot) {
@@ -2233,18 +1743,11 @@ class PaneldService internal constructor(
             runCatching { screenExitRecovery.get(screenRecoveryWaitMs, TimeUnit.MILLISECONDS) }
         }
         started = false
-        netCallback?.let { cb ->
-            runCatching { (getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager)?.unregisterNetworkCallback(cb) }
-            netCallback = null
-        }
-        if (!mdnsRevalidation.closeAndJoin(teardownDeadline.remainingMs())) {
-            Log.w(TAG, "mDNS revalidation worker did not drain before service teardown")
-        }
+        network.closeNetworkCallback(teardownDeadline)
         stateObservationTick?.stop(teardownDeadline.remainingMs())
         // The existing runtime lane owns latest configuration work. Close its one admission point now;
         // the sticky shutdown queued below becomes the sole proof that any active mutation drained.
-        runtime.closeAdmission()
-        FeatureCosts.registry.setBacklog(FeatureCostOperation.NETWORK_RECONFIGURE, 0)
+        network.closeAdmission()
         // Close renderer transaction admission before waiting for the runtime lane. If startup has not
         // reconciled yet it exits early; if it has progressed further, final runtime cleanup below owns
         // every resource it may still open, including HTTP.
@@ -2772,7 +2275,6 @@ class PaneldService internal constructor(
         private const val ASYNC_TEARDOWN_BUDGET_MS = 30_000L
         internal const val EXTERNAL_STATE_RETRY_MS = 1_000L
         private const val EXTERNAL_STATE_BOUNDARY_ATTEMPTS = 5
-        private const val NETWORK_RECONFIGURE_BUDGET_MS = 15_000L
 
         /** First-configuration retire budget: nothing is published/owned, so this bounds only the
          *  best-effort close of a never-connected runtime. See the fast path in the retire lambda. */

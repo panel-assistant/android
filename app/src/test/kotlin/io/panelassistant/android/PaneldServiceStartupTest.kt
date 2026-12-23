@@ -34,9 +34,9 @@ class PaneldServiceStartupTest {
         val attempts = AtomicInteger()
         val retried = CountDownLatch(2)
         val retryCompletion = LinkedBlockingQueue<(LiveSettingApplyResult) -> Unit>()
-        val schedule = PaneldService::class.java.getDeclaredMethod("scheduleLiveSettingRetries", Set::class.java)
-            .apply { isAccessible = true }
-        fun scheduleRetry() { schedule.invoke(service, setOf("navbar_mode")) }
+        val network = PaneldService::class.java.getDeclaredField("network").apply { isAccessible = true }
+            .get(service) as ServiceNetworkLane
+        fun scheduleRetry() = network.scheduleLiveSettingRetries(setOf("navbar_mode"))
         val authority = LiveSettingAuthority(setOf("navbar_mode"), onLatePending = { scheduleRetry() })
         val owner = ServiceRuntimeOwner(
             initial = Any(),
@@ -51,9 +51,8 @@ class PaneldServiceStartupTest {
                 scheduleRetry()
             }),
         )
-        listOf("liveSettingAuthority" to authority, "runtime" to owner).forEach { (name, value) ->
-            PaneldService::class.java.getDeclaredField(name).apply { isAccessible = true }.set(service, value)
-        }
+        network.liveSettingAuthority = authority
+        PaneldService::class.java.getDeclaredField("runtime").apply { isAccessible = true }.set(service, owner)
         try {
             assertTrue(owner.start {}.get(1, TimeUnit.SECONDS))
             assertEquals(
@@ -90,9 +89,9 @@ class PaneldServiceStartupTest {
         // The dispatcher's result wait is shortened from its one-second default; the actuations stay pending
         // until the test completes them, so each apply still returns PENDING and is deferred.
         val dispatcher = CommandQueue(threadName = "navbar-late-retry-test", resultWaitMs = 100)
-        val schedule = PaneldService::class.java.getDeclaredMethod("scheduleLiveSettingRetries", Set::class.java)
-            .apply { isAccessible = true }
-        fun scheduleRetry() { schedule.invoke(service, setOf("navbar_mode")) }
+        val network = PaneldService::class.java.getDeclaredField("network").apply { isAccessible = true }
+            .get(service) as ServiceNetworkLane
+        fun scheduleRetry() = network.scheduleLiveSettingRetries(setOf("navbar_mode"))
         val authority = LiveSettingAuthority(setOf("navbar_mode"), onLatePending = { scheduleRetry() })
         fun apply(value: String): LiveSettingApplication = liveSettingApplication(
             dispatcher.runLatestResult("http:navbar_mode") {
@@ -121,9 +120,8 @@ class PaneldServiceStartupTest {
                 scheduleRetry()
             }),
         )
-        listOf("liveSettingAuthority" to authority, "runtime" to owner).forEach { (name, value) ->
-            PaneldService::class.java.getDeclaredField(name).apply { isAccessible = true }.set(service, value)
-        }
+        network.liveSettingAuthority = authority
+        PaneldService::class.java.getDeclaredField("runtime").apply { isAccessible = true }.set(service, owner)
         try {
             assertTrue(owner.start {}.get(1, TimeUnit.SECONDS))
             assertEquals(
