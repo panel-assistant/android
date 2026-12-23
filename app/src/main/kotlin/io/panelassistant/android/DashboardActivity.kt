@@ -467,6 +467,8 @@ class DashboardActivity private constructor(
     // from it is the user moving, and outranks a pending cache correction.
     private var appNavigatedDashboardRoute: String? = null
     private val homeDashboardAttempts = HomeDashboardResolutionAttemptGate()
+    /** Asks Home Assistant for the home dashboard; a JVM test answers instead. */
+    private val askForHomeDashboard: AskForHomeDashboard = EntityLearningRuntime::resolveHomeDashboard
     private val admissionRetryPolicy = AdmissionRetryPolicy()
     private val statusScreens = createStatusScreens { tick, delay -> main.postDelayed(tick, delay) }
     /**
@@ -2256,16 +2258,16 @@ class DashboardActivity private constructor(
         )
         homeDashboardJob = activityScope.launch {
             val resolution = withContext(Dispatchers.IO) {
-                EntityLearningRuntime.resolveHomeDashboard(
+                askForHomeDashboard(
                     owner.configuredPath,
-                    stillCurrent = {
+                    {
                         page.held && homeDashboardAttempts.owns(ticket, homeDashboardOwner(activityConfig))
                     },
                     // Refreshing behind a rendered provisional page PROMISES a live answer, so the
                     // process-local authority must not answer for it: a warm relaunch would
                     // otherwise miss an account-default change, a removed dashboard or revoked
                     // access and confirm the cached path against a stale in-process result.
-                    forceLive = provisionalPath != null || (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY &&
+                    provisionalPath != null || (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY &&
                         io.panelassistant.android.util.DashboardPath.followsAccountDefault(owner.configuredPath)),
                 )
             }

@@ -51,6 +51,8 @@ internal class DashboardRendererRig(
     /** Clock ticks the status screens and the cover asked to have posted, in order. */
     val posted = mutableListOf<Runnable>()
     val reloadNotices = mutableListOf<String>()
+    /** What the activity asked Home Assistant about its home dashboard, waiting for a test's answer. */
+    val homeQuestions = java.util.concurrent.LinkedBlockingQueue<HomeQuestion>()
     private val recordPost: (Runnable, Long) -> Unit = { tick, _ -> posted += tick }
     /** The activity's own cover, built by its factory. */
     val cover: DashboardWebCover by lazy { factory("createWebCover") as DashboardWebCover }
@@ -157,6 +159,10 @@ internal class DashboardRendererRig(
         DashboardStatusScreens::class.java.getDeclaredField("paintReloadCard").apply { isAccessible = true }
             .set(statusScreens, paintReload)
         set("homeDashboardAttempts", HomeDashboardResolutionAttemptGate())
+        val ask: AskForHomeDashboard = { path, stillCurrent, forceLive ->
+            HomeQuestion(path, stillCurrent, forceLive).also { homeQuestions.put(it) }.answer.await()
+        }
+        set("askForHomeDashboard", ask)
         set("idleReturnLatch", DashboardIdleReturnPolicy.ReturnLatch())
         set("idleUnresolvedNotice", DashboardIdleReturnPolicy.UnresolvedNotice())
         set("compatibilityAttempts", DashboardV2AttemptGate())
@@ -232,14 +238,63 @@ internal class DashboardRendererRig(
         get() = page.signInUrl
         set(value) { page.signInUrl = value }
 
-    /** Counts the navigations that chose where the page goes; a pending home answer compares against it. */
+    /** Counts the navigations that chose where the page goes. */
     val navigations: Long get() = get("dashboardNavigationEpoch") as Long
-
-    /** The [navigations] count a home answer may still move the page at, or null when none is pending. */
-    val homeAnswerPendingAt: Long? get() = get("provisionalHomeDashboardEpoch") as Long?
 
     /** Whom the home dashboard is being looked up for now. */
     val homeCheckingFor: HomeDashboardResolutionOwner? get() = get("homeDashboardCheckingOwner") as HomeDashboardResolutionOwner?
+
+    class HomeQuestion(val path: String, val stillCurrent: () -> Boolean, val forceLive: Boolean) {
+        val answer = kotlinx.coroutines.CompletableDeferred<EntityLearningProtocol.HomeDashboardResolution?>()
+    }
+
+    /** The dashboard route the app last sent the page to. */
+    fun aimedAt(path: String) = call("noteAppNavigationTarget", path)
+
+    /** Where "home" goes now, or null while it is not known. */
+    val home: String? get() = DashboardActivity::class.java.getDeclaredMethod("resolvedHomeDashboard", Config::class.java)
+        .apply { isAccessible = true }.invoke(activity, config) as String?
+
+    /** The dashboard a renderer being built will open on, while the build waits for its filter. */
+    val buildingAt: String? get() = get("rendererCreateHomePath") as String?
+    val buildJob: Job? get() = get("rendererCreateJob") as Job?
+
+    /** Start again with no page, home not looked up, on a panel whose filter Home Assistant manages: a build then waits
+     *  for the filter, so a test sees where it will open without a WebView the JVM cannot make. */
+    fun launchesWithNoPage() {
+        web = null
+        call("invalidateHomeDashboardResolution", true)
+        config.edit {
+            for (key in listOf("dashboard_entity_instance", SERVED_FILTER_INSTANCE_KEY)) putString(key, "instance")
+            for (key in listOf("dashboard_entity_instance_origin", SERVED_FILTER_ORIGIN_KEY)) putString(key, HA)
+            putString(SERVED_FILTER_AUTHORITY_KEY, "server")
+        }
+        call("resolveHomeDashboardAndLoad", config)
+    }
+
+    /** Give the page a live bus session and return what is sent over it. A full load cannot run on one: the new
+     *  document's bus rotation needs resources. */
+    fun liveBus(): List<String> {
+        val scripts = mutableListOf<String>()
+        val busView = object : SystemDashboardSurface(ContextWrapper(null)) {
+            override fun evaluateJavascript(script: String, resultCallback: android.webkit.ValueCallback<String>?) {
+                scripts += script
+            }
+        }
+        val host = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(DashboardFrontendBridge.Host::class.java)) { _, method, _ ->
+            when (method.name) {
+                "rendererCurrent", "routeCurrent" -> true
+                "currentWeb" -> busView
+                else -> if (method.returnType == Boolean::class.javaPrimitiveType) false else null
+            }
+        } as DashboardFrontendBridge.Host
+        val live = DashboardFrontendBridge(main, CoroutineScope(Job()), host)
+        fun field(name: String) = DashboardFrontendBridge::class.java.getDeclaredField(name).apply { isAccessible = true }
+        val bus = field("externalBus").get(live) as ExternalBusController
+        field("session").set(live, bus.beginDocument(rendererGeneration = 1L, kioskEnabled = false))
+        set("bridge", live)
+        return scripts
+    }
 
     /** The panel was last touched [minutes] ago; the JVM's clock reads 0. */
     fun untouchedFor(minutes: Int) = set("lastTouchAt", -minutes * 60_000L)

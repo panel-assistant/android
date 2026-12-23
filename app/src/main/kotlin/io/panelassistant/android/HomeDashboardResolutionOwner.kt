@@ -8,6 +8,12 @@ internal data class HomeDashboardResolutionOwner(
     val configuredPath: String,
 )
 
+/** Asks for the configured home dashboard: while the asker is still current, and past the process's own memory of
+ *  the answer when `forceLive`. Null is a list that could not be read. */
+internal typealias AskForHomeDashboard = suspend (
+    homeDashboard: String, stillCurrent: () -> Boolean, forceLive: Boolean,
+) -> EntityLearningProtocol.HomeDashboardResolution?
+
 /** Owns the only scan-independent dashboard-list result allowed to admit the renderer. */
 internal class HomeDashboardResolutionAttemptGate {
     data class Ticket(val epoch: Long, val owner: HomeDashboardResolutionOwner)
