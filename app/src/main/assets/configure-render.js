@@ -246,14 +246,15 @@
   }
 
   // Every caller renders through here: asynchronous loads and pushed values alike. A rebuild waits while a
-  // field holds typed text that has not been sent (the field's commit runs it), and focus returns to the
+  // field holds typed text that has not been sent (the field's commit runs it) or a button or link is pressed
+  // (its release runs it), and focus returns to the
   // same control of the same row afterwards, with its caret or selection, so a periodic update cannot pull
   // a person out of a control or make the next keystroke land somewhere else in the text.
   function focusables(row) {
     return row ? row.querySelectorAll("input,select,textarea,button,[tabindex]") : [];
   }
   function render() {
-    if (cfg.typingHeld && cfg.typingHeld()) { cfg.renderOwed = true; return; }
+    if (cfg.renderHeld && cfg.renderHeld()) { cfg.renderOwed = true; return; }
     cfg.renderOwed = false;
     var active = document.activeElement;
     var row = active && active.closest ? active.closest(".frow") : null;

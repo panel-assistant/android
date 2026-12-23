@@ -104,10 +104,10 @@ const checked = (p, key) => toggle(p, key).getAttribute('aria-checked');
 // Waits pin what happens, not how fast: on a loaded CI runner a browser's timers slip. The latency promise
 // (a change shows within a second) is measured on a real panel; see the lane checkpoint.
 const until = async (what, predicate, ms = 2000) => {
-  const end = Date.now() + ms;
+  const end = performance.now() + ms;
   for (;;) {
     if (await predicate()) return;
-    if (Date.now() > end) assert.fail(`${what} within ${ms} ms`);
+    if (performance.now() > end) assert.fail(`${what} within ${ms} ms`);
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
 };

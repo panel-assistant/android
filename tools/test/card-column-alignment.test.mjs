@@ -63,7 +63,7 @@ const passesDone = (page) => page.evaluate(async () => {
 // below leaves two top edges, so only the module's correction can end the wait; the bound is how long a
 // loaded runner may take, not a latency promise.
 async function untilOneTopEdge(page, selector, message, ms = 5000) {
-  const end = Date.now() + ms;
+  const end = performance.now() + ms;
   for (;;) {
     const tops = await columnTops(page, selector);
     assert.ok(tops.length >= 2, `expected two columns, got ${tops.length}`);
@@ -73,7 +73,7 @@ async function untilOneTopEdge(page, selector, message, ms = 5000) {
       assert.ok(Math.max(...after) - Math.min(...after) <= 1, `${message}, after the delayed pass: column tops ${after.join(', ')}`);
       return;
     }
-    if (Date.now() > end) assert.fail(`${message}: column tops ${tops.join(', ')} after ${ms} ms`);
+    if (performance.now() > end) assert.fail(`${message}: column tops ${tops.join(', ')} after ${ms} ms`);
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
 }

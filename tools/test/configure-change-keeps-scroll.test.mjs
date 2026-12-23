@@ -104,8 +104,8 @@ for (const engine of engines) {
       s.dispatchEvent(new Event('input', { bubbles: true }));
       s.dispatchEvent(new Event('change', { bubbles: true }));
     });
-    const end = Date.now() + 5000;
-    while (h.posts.length === 0 && Date.now() < end) await p.waitForTimeout(25);
+    const end = performance.now() + 5000;
+    while (h.posts.length === 0 && performance.now() < end) await p.waitForTimeout(25);
     assert.deepEqual(h.posts, [{ navbar_mode: 'Off' }]);
     await p.waitForTimeout(2000);   // the save's reply and the next values update have rendered
 

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chromium } from 'playwright-core';
+import { chromium, webkit } from 'playwright-core';
 import { browserTest, chrome, deferred, json, root } from './fixtures/browser-harness.mjs';
 import { requestBody } from './fixtures/dashboard-screenshot.mjs';
 import { autoSleepHistory, configureVisualFixture, fixture, settled, startHarness } from './fixtures/configure-page.mjs';
@@ -117,7 +117,7 @@ browserTest('Touch inactivity can enable Auto-sleep without an Area and sends a 
   const delay = page.locator('#cfg-auto_sleep_touch_delay_seconds input');
   await delay.fill('45');
   await delay.press('Tab');
-  for (const end = Date.now() + 10_000; posts.length < 3 && Date.now() < end;) await page.waitForTimeout(25);
+  for (const end = performance.now() + 10_000; posts.length < 3 && performance.now() < end;) await page.waitForTimeout(25);
   assert.equal(await page.locator('#auto-sleep-chart').count(), 0);
   // Each finished gesture sends its own setting, in the order the person made them.
   assert.deepEqual(posts, [{ presence_mode: 'off' }, { auto_sleep: 'true' }, { auto_sleep_touch_delay_seconds: '45' }]);
@@ -1198,6 +1198,47 @@ browserTest('Auto-sleep source failure keeps the exact focused and scrolled char
   assert.equal(await scroll.evaluate((node) => node.isConnected && node.scrollTop), 61);
   assert.equal(await row.evaluate((node) => document.activeElement === node), true);
 });
+
+for (const engine of ['Chromium', 'WebKit']) {
+  browserTest(`Auto-sleep keeps a pressed activity source while refreshed history arrives in ${engine}`, async (t) => {
+    let historyCalls = 0;
+    const refreshed = deferred();
+    const posts = [];
+    const schema = [{ key: 'auto_sleep', label: 'Auto sleep', group: 'Behaviour', type: 'BOOL', available: true }];
+    const harness = await startHarness(async (path, request) => {
+      if (path === '/api/v1/config/schema') return json(schema);
+      if (path === '/api/v1/config') return json({ settings: { auto_sleep: 'true' }, ha_expose: {}, ha_auth: { configured: true } });
+      if (path === '/api/v1/apps') return json({ apps: [] });
+      if (path === '/api/v1/radio') return json({ present: false });
+      if (path === '/api/v1/proximity') return json({ present: false });
+      if (path === '/api/v1/auto-sleep/prerequisite') return json({ eligible: true, phase: 'assigned', area_name: 'Office' });
+      if (path === '/api/v1/auto-sleep') return json({ enabled: true, available: true, phase: 'live', area_name: 'Office', source_count: 1 });
+      if (path === '/api/v1/auto-sleep/history') return ++historyCalls === 1 ? json(autoSleepHistory()) : refreshed.promise;
+      if (path === '/api/v1/auto-sleep/source' && request.method === 'POST') { posts.push(await requestBody(request)); return json({ updated: true }); }
+    });
+    const browser = await (engine === 'WebKit' ? webkit.launch({ headless: true }) : chromium.launch({ executablePath: chrome, headless: true }));
+    const page = await browser.newPage();
+    page.setDefaultTimeout(2_000);
+    t.after(async () => { refreshed.resolve(json({})); await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
+    await page.goto(harness.url, { waitUntil: 'domcontentloaded', timeout: 5_000 });
+    await page.locator('#auto-sleep-prerequisite-status').getByText('Home Assistant Area: Office', { exact: true }).waitFor();
+    const row = page.locator('.auto-sleep-lane.source').first();
+    await row.waitFor();
+    await page.waitForFunction(() => !window.ConfigurePage.autoSleepHistoryLoading && !window.ConfigurePage.autoSleepLoading);
+    await page.evaluate(() => window.ConfigurePage.loadAutoSleepData());
+    for (let attempt = 0; attempt < 40 && historyCalls < 2; attempt++) await page.waitForTimeout(25);
+    assert.equal(historyCalls, 2);
+    await row.hover();
+    await page.mouse.down();
+    refreshed.resolve(json(autoSleepHistory({ label: 'Office motion refreshed' })));
+    await page.waitForFunction(() => !window.ConfigurePage.autoSleepHistoryLoading);
+    const sent = page.waitForResponse('**/auto-sleep/source');
+    await page.mouse.up();
+    await sent;
+    await page.getByText('Office motion refreshed').first().waitFor();
+    assert.equal(posts.length, 1);
+  });
+}
 
 for (const staleSourceOutcome of ['success', 'failure']) {
   browserTest(`Auto-sleep ignores stale source ${staleSourceOutcome} after an Area transition`, async (t) => {

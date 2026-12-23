@@ -124,8 +124,16 @@
     if (keys.indexOf("zigbee_router") >= 0) cfg.loadRadio();
   }
 
-  // cfg.render waits while a field holds unsent typed text (configure-render.js); this is its test.
-  cfg.typingHeld = function () { return Object.keys(typing).length > 0; };
+  // cfg.render waits while a field holds unsent typed text or a button or link is pressed (configure-render.js);
+  // this is its test. A redraw between press and release replaces what is pressed, and the browser drops the click.
+  // [pressed] is that press's pointerdown event, or null.
+  var pressed = null, heldDraws = [];
+  cfg.renderHeld = function () { return !!pressed || Object.keys(typing).length > 0; };
+  // For a part that redraws itself without cfg.render: true while a press holds it, and [draw] runs on the release.
+  cfg.heldByPress = function (draw) {
+    if (pressed) heldDraws.push(draw);
+    return !!pressed;
+  };
   function renderWhenIdle() {
     cfg.render();
     if (!cfg.renderOwed) cfg.configCardGeometryChanged();
@@ -466,7 +474,25 @@
     document.addEventListener("focusout", function (event) {
       var key = keyOf(event.target);
       if (key) flush(key);
-      if (cfg.renderOwed && !cfg.typingHeld()) setTimeout(renderWhenIdle, 0);
+      if (cfg.renderOwed && !cfg.renderHeld()) setTimeout(renderWhenIdle, 0);
+    });
+    document.addEventListener("pointerdown", function (event) {
+      pressed = !event.button && event.target.closest && event.target.closest("a,button,label,[role=button]") ? event : null;
+    }, true);
+    // The click's own handlers draw at once. A click the page makes itself, to save a download, releases nothing.
+    document.addEventListener("click", function (event) { if (event.isTrusted) pressed = null; }, true);
+    // The click follows the release in the same task, so an owed redraw runs after it. A drag ends without a release.
+    ["pointerup", "pointercancel", "dragend"].forEach(function (name) {
+      document.addEventListener(name, function () {
+        var released = pressed;
+        setTimeout(function () {
+          // On a busy page the next press can come before this runs; its own release draws.
+          if (pressed && pressed !== released) return;
+          pressed = null;
+          heldDraws.splice(0).forEach(function (draw) { draw(); });
+          if (cfg.renderOwed && !cfg.renderHeld()) renderWhenIdle();
+        }, 0);
+      }, true);
     });
     // A step debounce still running when the page is hidden is sent now, not lost.
     document.addEventListener("visibilitychange", function () {

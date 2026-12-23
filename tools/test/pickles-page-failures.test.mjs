@@ -111,8 +111,8 @@ describe('Pickles initial-load failures', { concurrency: 2 }, () => {
             try {
               await page.goto(rig.url);
               if (surface === 'dashboard-stale') {
-                const deadline = Date.now() + 30000;
-                while (rig.infoReads() < 11 && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
+                const deadline = performance.now() + 30000;
+                while (rig.infoReads() < 11 && performance.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
                 assert.equal(rig.infoReads(), 11, 'the bounded cold-hydration retries all ran');
                 await page.waitForTimeout(200);
               }

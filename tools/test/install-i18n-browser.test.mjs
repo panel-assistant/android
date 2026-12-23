@@ -669,7 +669,7 @@ for (const engine of ['Chromium', 'WebKit']) for (const [endpoint, fields] of [
           assert.equal(await note.textContent(), projection.strings['install.backup.dynamic.form_applying']);
           // The click dispatches the request asynchronously: on a busy machine it reaches the
           // route after the held state has rendered, so wait for it rather than assume it is there.
-          for (const deadline = Date.now() + 5_000; !answer && Date.now() < deadline;) await page.waitForTimeout(20);
+          for (const deadline = performance.now() + 5_000; !answer && performance.now() < deadline;) await page.waitForTimeout(20);
           assert.ok(answer, 'the actual HTTP request reached the route');
           answer();
           await button.waitFor({ state: 'visible' });

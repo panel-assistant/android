@@ -34,7 +34,6 @@ export const SECONDS = {
   'one-of-several-menus.test.mjs': 53,
   'proximity-sensors-card.test.mjs': 48,
   'configure-embedded-oauth.test.mjs': 46,
-  'sidebar-download-links.test.mjs': 41,
   'entities-search-reachable-browser.test.mjs': 39,
   'configure-voice-microphone.test.mjs': 38,
   'configure-card-badges.test.mjs': 37,

@@ -369,6 +369,7 @@
   }
 
   function rerenderRoomLights() {
+    if (cfg.heldByPress && cfg.heldByPress(rerenderRoomLights)) return;
     var box = document.getElementById("auto-sleep-lights");
     if (box && box.roomLightsShown !== roomLightsShown()) renderRoomLights(box);
   }
@@ -785,6 +786,7 @@
       setAutoSleepOverlayHidden(overlay, !retainedBusy || retainedSettled);
       return;
     }
+    if (chart !== target && cfg.heldByPress && cfg.heldByPress(function () { drawAutoSleepChart(null, true); })) return;
     var displayedHours = autoSleepDisplayedHours(history);
     var policySegments = autoSleepSegments(history), sourceLanes = autoSleepSourceLanes(history), bounds = autoSleepHistoryBounds(history);
     var replacement = cfg.el("div", { class: "auto-sleep-chart-snapshot" });

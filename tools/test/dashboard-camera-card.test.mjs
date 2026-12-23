@@ -96,9 +96,9 @@ async function startCameraHarness(t, payload, pageFixture = cameraFixture, optio
 // Wait on what the panel was actually asked, rather than on wall-clock time, so a slow machine
 // changes how long a test takes and never what it proves.
 async function untilServed(served, count) {
-  const deadline = Date.now() + 40_000;
+  const deadline = performance.now() + 40_000;
   while (served.length < count) {
-    if (Date.now() > deadline) throw new Error(`only ${served.length} status polls served, wanted ${count}`);
+    if (performance.now() > deadline) throw new Error(`only ${served.length} status polls served, wanted ${count}`);
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
 }
@@ -386,9 +386,9 @@ browserTest('A sustained verdict is not promoted from readings that cannot span 
   const { page } = await startCameraHarness(t, cameraShort);
 
   await untilCamera(page, '10.1 of 15 fps');
-  const firstReadingAt = Date.now();
+  const firstReadingAt = performance.now();
   await untilCamera(page, 'not keeping up');
-  assert.equal(Date.now() - firstReadingAt >= 5_000, true,
+  assert.equal(performance.now() - firstReadingAt >= 5_000, true,
     'the run must span more than the panel’s own five-second delivery window');
 });
 
