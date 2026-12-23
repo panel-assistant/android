@@ -483,7 +483,7 @@ class PaneldService internal constructor(
     // at the points below. Not named `display`, which Context already answers.
     private val displayPower: ServiceDisplay = ServiceDisplay(
         this, scope, teardownBoundary, { config }, { profile }, { runtime }, { ::runtime.isInitialized },
-        { liveSettingAuthority }, { haLinks }, { sensors }, { ::sensors.isInitialized }, { controls },
+        { haLinks }, { sensors }, { ::sensors.isInitialized }, { controls },
     )
     // The panel's system controls: launcher and HOME, kiosk, navbar, watchdog, LEDs, volume, touch
     // sound, boot chime, Zigbee, relays, CPU, network ADB and USB debugging feedback.

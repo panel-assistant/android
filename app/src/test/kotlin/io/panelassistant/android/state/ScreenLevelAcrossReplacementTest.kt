@@ -536,7 +536,6 @@ internal class ScreenLevelAcrossReplacementTest : PanelRuntimeRig() {
             profile = { error("the guard reads no profile") },
             runtime = { runtime },
             runtimeInstalled = { true },
-            liveSettingAuthority = { error("the guard queues no live setting") },
             haLinks = { error("the guard touches no HA link") },
             sensors = { error("the guard reads no sensor") },
             sensorsReady = { false },

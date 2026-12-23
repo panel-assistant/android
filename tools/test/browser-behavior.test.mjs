@@ -2446,7 +2446,7 @@ browserTest('Panel proximity Auto-sleep works without HA prerequisites or an HA 
   assert.equal(prerequisiteGets, 0);
   assert.equal(historyGets, 0);
   await source.selectOption('home_assistant');
-  await page.locator('#auto-sleep-prerequisite-status').getByText(/^Assign this panel to a Home Assistant Area/).waitFor();
+  await page.locator('#auto-sleep-prerequisite-status').getByText(/^Auto-sleep is using the touch inactivity delay/).waitFor();
   assert.ok(prerequisiteGets > 0);
   assert.equal(await toggle.getAttribute('aria-checked'), 'true', 'the panel still has Auto-sleep on');
   areaChecked.resolve();

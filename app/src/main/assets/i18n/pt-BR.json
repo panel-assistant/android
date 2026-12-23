@@ -433,6 +433,11 @@
       "sourceHash": "4bc8faafa960b63173114d6ddc443e477303a41f4e648438e74c819aec55edb1",
       "state": "machine-cross-checked"
     },
+    "configure.auto_sleep.no_area_touch_delay": {
+      "text": "Auto-sleep is using the touch inactivity delay until this panel has a Home Assistant Area.",
+      "sourceHash": "73cf7977c9059c18840cbd4b8a1013663d1b7f77f6bbdfa7996fca69f76cc10a",
+      "state": "english-fallback"
+    },
     "configure.auto_sleep.no_credible_sources": {
       "text": "Nenhuma fonte confiável de atividade baseada em dispositivo está disponível nesta Área.",
       "sourceHash": "1fafdf61adcae38c76552e518a2883c4dc158891ef5ac59ef17f4d51af719158",

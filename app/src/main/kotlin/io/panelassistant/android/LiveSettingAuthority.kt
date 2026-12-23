@@ -128,6 +128,7 @@ internal class LiveSettingAuthority(
     internal data class Pending(
         val value: String,
         val previousValue: String?,
+        /** Read back from a queue version 1.0.0 or earlier left; see [applyAutoSleepFencedReplay]. */
         val fence: Long? = null,
         val generation: String = UUID.randomUUID().toString(),
         /**
@@ -204,25 +205,11 @@ internal class LiveSettingAuthority(
         key, value, previousValue, expected = { true }, apply = apply,
     )
 
-    /** Atomically rejects a stale safety intent before it can supersede a newer queued value. */
-    fun applyOrQueueIf(
-        key: String,
-        value: String,
-        previousValue: String?,
-        fence: Long? = null,
-        expected: () -> Boolean,
-        apply: (String, String, String?) -> LiveSettingApplyResult,
-    ): Boolean = applyOrQueueOutcomeIf(
-        key, value, previousValue, fence, expected,
-    ) { appliedKey, appliedValue, previous ->
-        LiveSettingApplication.immediate(apply(appliedKey, appliedValue, previous))
-    }.legacyAcknowledged
-
+    /** Atomically rejects a stale intent before it can supersede a newer queued value. */
     internal fun applyOrQueueOutcomeIf(
         key: String,
         value: String,
         previousValue: String?,
-        fence: Long? = null,
         expected: () -> Boolean,
         apply: (String, String, String?) -> LiveSettingApplication,
     ): LiveSettingRequestOutcome {
@@ -237,7 +224,7 @@ internal class LiveSettingAuthority(
                 // flip a stalled entry to "waiting to apply" and re-stall it two boots later, forever.
                 // A genuinely different value is new intent and starts with no observations.
                 val carried = if (superseded?.value == value) superseded.unavailableBoots else emptySet()
-                Pending(value, superseded?.previousValue ?: previousValue, fence, unavailableBoots = carried).also {
+                Pending(value, superseded?.previousValue ?: previousValue, unavailableBoots = carried).also {
                     if (!journal.put(key, it)) return LiveSettingRequestOutcome.REJECTED
                     pending[key] = it
                 }

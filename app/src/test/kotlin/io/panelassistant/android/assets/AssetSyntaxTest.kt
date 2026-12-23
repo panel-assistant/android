@@ -83,7 +83,7 @@ class AssetSyntaxTest {
             cfg.autoSleepHistory=null;cfg.autoSleepHistoryLoading=false;cfg.autoSleepHistoryError='';
             cfg.autoSleepHistoryRequest=0;cfg.autoSleepHistoryHours=6;cfg.autoSleepHistoryWaiting=false;
             cfg.autoSleepHistoryWaitingMessage='';cfg.autoSleepHistoryReadyTimer=null;
-            cfg.autoSleepAssignedAreaName='';
+            cfg.autoSleepAssignedAreaName='';cfg.autoSleepPrerequisite={eligible:false,phase:'checking',area_name:''};
             cfg.autoSleepReadinessDelayMs=1000;cfg.autoSleepHistoryRetryDelayMs=5000;
             const lines=Array.from({length:5},()=>({textContent:''}));
             const summary={querySelectorAll:()=>lines,getAttribute(key){return this[key]},setAttribute(key,value){this[key]=value}};

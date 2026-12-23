@@ -11,6 +11,9 @@ internal fun approvedClassCSourceHold(locale: String, key: String, translated: T
     locale in AppLocale.REVIEWED_EARLY_ACCESS_LOCALES &&
         translated.state == TranslationState.ENGLISH_FALLBACK && CLASS_C_SOURCE_HOLDS[key] == translated.sourceHash
 
+/** Auto-sleep's line while the panel has no Area; the translation pass removes this. */
+private const val NO_AREA_PENDING_TRANSLATION = "configure.auto_sleep.no_area_touch_delay"
+
 /** Remove these exact English records once the app diagnostics translation pass lands. */
 internal val APP_DIAGNOSTICS_PENDING_TRANSLATION = mapOf(
     "settings.diag_app_exit.label" to "9d151bdace4108c0f7266c724cc842b420d6f5b994383423f082f32472f83b7f",
@@ -29,9 +32,10 @@ internal fun releaseReady(locale: String, key: String, translated: TargetString)
     TranslationState.MACHINE_DRAFT -> locale in AppLocale.EARLY_ACCESS_LOCALES
     TranslationState.ENGLISH_FALLBACK -> if (
         APP_DIAGNOSTICS_PENDING_TRANSLATION[key] == translated.sourceHash ||
+        key == NO_AREA_PENDING_TRANSLATION ||
         key in setOf("install.apk.panel_confirmation", "install.apk.awaiting_panel_tap")
     ) {
-        // App diagnostics and attended APK upload copy await the next translation pass.
+        // App diagnostics, attended APK upload and Auto-sleep without an Area await the next translation pass.
         true
     } else if (locale in AppLocale.REVIEWED_EARLY_ACCESS_LOCALES) {
         approvedClassCSourceHold(locale, key, translated)

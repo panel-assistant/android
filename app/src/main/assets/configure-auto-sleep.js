@@ -116,7 +116,9 @@
   // The touch source fetches no status: its summary comes from the setting itself, the moment it changes.
   function currentAutoSleepSummaryModel() {
     if (autoSleepUsesTouch()) return autoSleepSummaryModel();
-    return cfg.autoSleepStatus ? autoSleepSummaryModel(cfg.autoSleepStatus) : autoSleepLoadingSummaryModel();
+    // Status still naming the Area this panel has left is not shown while it is read again.
+    var leftArea = autoSleepAreaUnassigned() && !autoSleepAreaMatches(cfg.autoSleepStatus);
+    return cfg.autoSleepStatus && !leftArea ? autoSleepSummaryModel(cfg.autoSleepStatus) : autoSleepLoadingSummaryModel();
   }
   function autoSleepUsesHa() { return !autoSleepUsesPanel() && !autoSleepUsesTouch(); }
 
@@ -129,6 +131,7 @@
     if (cfg.autoSleepPrerequisite.eligible === true && phase === "assigned") return cfg.i18nText("configure.auto_sleep.area", "Home Assistant Area: {area}", {
       area: String(areaName || "").trim() || cfg.i18nText("configure.auto_sleep.assigned", "Assigned")
     });
+    if (phase === "unassigned" && cfg.values.auto_sleep === "true") return cfg.i18nText("configure.auto_sleep.no_area_touch_delay", "Auto-sleep is using the touch inactivity delay until this panel has a Home Assistant Area.");
     if (phase === "unassigned") return cfg.i18nText("configure.auto_sleep.assign_area_first", "Assign this panel to a Home Assistant Area before enabling Auto-sleep.");
     if (phase === "auth_failed") return cfg.i18nText("configure.auto_sleep.reconnect_first", "Reconnect Home Assistant before enabling Auto-sleep.");
     return cfg.i18nText("configure.auto_sleep.area_check_failed", "Could not check this panel’s Home Assistant Area. Check the Home Assistant connection.");
@@ -185,7 +188,11 @@
           cfg.autoSleepStatus && !autoSleepAreaMatchesName(cfg.autoSleepStatus, nextAreaName) ||
           cfg.autoSleepHistory && !autoSleepAreaMatchesName(cfg.autoSleepHistory, nextAreaName)
         );
-        if (nextAreaName && (initialAreaMismatch || cfg.autoSleepAssignedAreaName && nextAreaName !== cfg.autoSleepAssignedAreaName)) {
+        // Without activity to show, whatever the reason, each Area check looks once more: nothing else would notice
+        // that sensors have come live.
+        var settledWithoutActivity = cfg.autoSleepPrerequisite.eligible === true && !!cfg.autoSleepHistoryError;
+        if (nextAreaName && (initialAreaMismatch || cfg.autoSleepAssignedAreaName && nextAreaName !== cfg.autoSleepAssignedAreaName) ||
+            settledWithoutActivity) {
           cfg.autoSleepAssignedAreaName = nextAreaName;
           cfg.autoSleepAreaGeneration++;
           cfg.autoSleepSourceUpdating = Object.create(null);
@@ -198,10 +205,12 @@
           cfg.autoSleepHistoryWaitingMessage = cfg.autoSleepHistoryWaiting ? cfg.i18nText("configure.auto_sleep.history_preparing", "Preparing activity history…") : "";
           updateAutoSleepHistory();
           if (cfg.values.auto_sleep === "true") loadAutoSleepData();
-        } else if (nextAreaName) {
+        } else if (cfg.autoSleepPrerequisite.eligible === true) {
           cfg.autoSleepAssignedAreaName = nextAreaName;
         }
-        if (phase === "unassigned" && cfg.autoSleepAssignedAreaName) {
+        if (phase === "unassigned" && (cfg.autoSleepAssignedAreaName ||
+            cfg.autoSleepStatus && !autoSleepAreaMatches(cfg.autoSleepStatus) ||
+            cfg.autoSleepHistory && !autoSleepAreaMatches(cfg.autoSleepHistory))) {
           // The panel keeps Auto-sleep on without an Area and uses the touch delay: the switch stays as the panel
           // has it, and the old Area's activity gives way to the new status.
           cfg.autoSleepAreaGeneration++;
@@ -345,6 +354,8 @@
       invalidateAutoSleepData();
       loadAutoSleepData();
       loadPresenceSources();
+      // Chosen sensors need no Area, so the choice can change what the Area check answers.
+      loadAutoSleepPrerequisite();
     }).catch(function () {
       cfg.autoSleepPresenceSourcesSaving = false;
       cfg.autoSleepPresenceSourcesError = cfg.i18nText("configure.auto_sleep.sensors_save_failed", "Could not save the sensor choice.");
@@ -619,9 +630,20 @@
     return String(actual || "").trim().toLowerCase() === String(expected || "").trim().toLowerCase();
   }
 
+  function autoSleepAreaUnassigned() {
+    return autoSleepUsesHa() && String(cfg.autoSleepPrerequisite.phase || "").toLowerCase() === "unassigned";
+  }
+
+  // The panel reports no Area until the sensors of a newly assigned Area, or newly chosen ones, are live.
+  function autoSleepAwaitsSensors(status) {
+    return cfg.autoSleepPrerequisite.eligible === true && String(status && status.phase || "").toLowerCase() === "no_area";
+  }
+
+  // Until the Area check answers, or when chosen sensors stand in for an Area, any result is accepted. Once it
+  // says the panel has no Area, only a result that names none is current.
   function autoSleepAreaMatches(value) {
     var expected = String(cfg.autoSleepAssignedAreaName || "").trim();
-    if (!expected) return true;
+    if (!expected && !autoSleepAreaUnassigned()) return true;
     return autoSleepAreaMatchesName(value, expected);
   }
 
@@ -629,9 +651,12 @@
     var expected = String(cfg.autoSleepAssignedAreaName || "").trim();
     var actual = value && (value.area_name != null ? value.area_name : value.areaName);
     actual = String(actual || "").trim();
+    // The sensors may never go live, so this wait ends once the read delay has backed off fully, after about
+    // 20 seconds.
+    if (autoSleepAwaitsSensors(value)) return cfg.autoSleepReadinessDelayMs < 5000;
     // A differently named Area is a stale-but-valid result while HA registry discovery catches up.
     // A blank Area is also how terminal failures are reported, so it must not imply endless retry.
-    return !!expected && !!actual && !autoSleepAreaMatchesName(value, expected);
+    return !!actual && !autoSleepAreaMatches(value);
   }
 
   function autoSleepHistoryReady(status) {
@@ -656,7 +681,7 @@
   function autoSleepHistoryTerminalMessage(status) {
     var phase = String(status && status.phase || "").toLowerCase();
     var detail = String(status && status.detail || "").toLowerCase();
-    if (phase === "no_area") return cfg.i18nText("configure.auto_sleep.history_requires_area", "Assign this panel to a Home Assistant Area to calculate activity history.");
+    if (phase === "no_area" && !autoSleepAwaitsSensors(status)) return cfg.i18nText("configure.auto_sleep.history_requires_area", "Assign this panel to a Home Assistant Area to calculate activity history.");
     if (phase === "no_credible_sources" && detail === "no_device_source") return cfg.i18nText("configure.auto_sleep.no_device_source", "This Area has no motion, occupancy or presence binary sensor from a device integration.");
     if (phase === "no_credible_sources" && detail === "insufficient_history") return cfg.i18nText("configure.auto_sleep.insufficient_history", "This Area’s activity sensors have too little usable history or are unavailable.");
     if (phase === "no_credible_sources") return cfg.i18nText("configure.auto_sleep.no_credible_sources", "No credible device-backed activity source is available in this Area.");
