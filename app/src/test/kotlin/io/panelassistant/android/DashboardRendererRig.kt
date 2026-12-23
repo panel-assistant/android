@@ -141,7 +141,7 @@ internal class DashboardRendererRig(
         page.owner = owner
         set("page", page)
         setPaged("generation", gate.open())
-        set("embodiment", RendererEmbodiment())
+        set("shownSettings", factory("createShownSettings"))
         set("bridge", bridge)
         set("activityConfig", config)
         set("entityGate", entityGate)

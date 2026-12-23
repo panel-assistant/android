@@ -42,7 +42,6 @@ import io.panelassistant.android.audio.MicrophoneAdmission
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import io.panelassistant.android.config.RendererApply
 import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.control.BuiltinDashboard
 import io.panelassistant.android.control.SystemController
@@ -301,7 +300,7 @@ class DashboardActivity private constructor(
         // and every setting the renderer bakes in or was admitted with go to the one reconcile.
         if (key == HaConnectionRoutes.EPOCH_KEY) runOnUiThread { routeChangePending = true; reconcileConfiguration() }
         if (key != null && rendererReconcilesOnChange(key, android.os.Build.VERSION.SDK_INT)) runOnUiThread { reconcileConfiguration() }
-        if (key in SettingsRegistry.rendererDeferredKeys(android.os.Build.VERSION.SDK_INT)) runOnUiThread { publishPendingSettings() }
+        if (key in SettingsRegistry.rendererDeferredKeys(android.os.Build.VERSION.SDK_INT)) runOnUiThread { shownSettings.publish() }
         if (key == "dashboard_network_warning") runOnUiThread { if (!page.destroyed) redrawLifecycleBar() }
         // The owner's microphone mute reaches a call already on the page at once, not at its next load.
         if (key == "microphone_mute") runOnUiThread {
@@ -408,9 +407,7 @@ class DashboardActivity private constructor(
         override fun block(title: Int, detail: Int, outcome: AdmissionOutcome) = showDashboardBlocked(getString(title), getString(detail), outcome)
         override fun homeKnown(config: Config) {
             updateSubstituteChip()
-            // The home is known now: where the page goes home is the configured one.
-            embodiment.reconciled(mapOf("home_dashboard" to rendererShownValue(config, "home_dashboard")), connected = page.connected)
-            publishPendingSettings()
+            shownSettings.homeKnown(config)
         }
     }, readConfig = { activityConfig }, screenAwake = { pacer.screenAwake })
     private val entityGate = createEntityGate()
@@ -430,19 +427,8 @@ class DashboardActivity private constructor(
     // successful connect. Transient failures (HA down) never count toward the latch.
     private var authInvalids = 0
     private var refreshRejects = 0
-    // Which renderer settings the dashboard on screen shows, published as BuiltinDashboard.pendingRendererSettings.
-    private val embodiment = RendererEmbodiment()
-
-    private fun rendererValues(include: (RendererApply) -> Boolean): Map<String, String> {
-        val sdk = android.os.Build.VERSION.SDK_INT
-        return SettingsRegistry.rendererDeferredKeys(sdk).filter { include(SettingsRegistry.rendererApply(it, sdk)) }
-            .associateWith { rendererShownValue(activityConfig, it) }
-    }
-
-    private fun publishPendingSettings() {
-        if (page.destroyed || !::activityConfig.isInitialized) return
-        BuiltinDashboard.setPendingRendererSettings(page.owner, embodiment.pending(rendererValues { true }))
-    }
+    private val shownSettings = createShownSettings()
+    private fun createShownSettings() = DashboardShownSettings(page) { activityConfig }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -557,7 +543,7 @@ class DashboardActivity private constructor(
             rememberAssistAnswer()
             runOnUiThread { if (!page.destroyed) reconcileConfiguration() }
         }
-        publishPendingSettings()
+        shownSettings.publish()
         // A resume during the suspended preparation returned early: catch up foreground (else ~300 s of dashboard_background) and the voice overlays.
         BuiltinDashboard.setActivityForeground(page.owner, dashboardIsTopResumed)
         showVoiceOverlays()
@@ -870,14 +856,7 @@ class DashboardActivity private constructor(
         // Nothing to rebuild: the dashboard WebView already embodies what this reconcile checks. The entity
         // filter's settings are not among them: the learner rebuilds for those once it has re-learned.
         if (page.surface != null && page.phase != RendererPhase.SIGN_IN) {
-            val sdk = android.os.Build.VERSION.SDK_INT
-            embodiment.reconciled(
-                rendererValues { it == RendererApply.REBUILD || it == RendererApply.READMIT }
-                    // A home being resolved behind the page is on screen once its answer lands, not now.
-                    .filterKeys { rendererReconcilesOnChange(it, sdk) && (shownHome == null || it != "home_dashboard") },
-                connected = page.phase == RendererPhase.CONNECTED,
-            )
-            publishPendingSettings()
+            shownSettings.nothingToRebuild(homePending = shownHome != null)
         }
         if (intent == null) {
             // Continue only an existing create admission; pending removals do not request a rebuild.
@@ -1052,7 +1031,7 @@ class DashboardActivity private constructor(
             val shown = covers.dashboardShown
             page.on(RendererEvent.LOAD_STARTED)
             if (page.phase == RendererPhase.LOADING) covers.coverLoad(shown)
-            embodiment.loadStarted(rendererValues { it == RendererApply.RELOAD })
+            shownSettings.loadStarted()
             clearedThisLoad = false
         }
         override fun screenChanged(awake: Boolean) {
@@ -1131,8 +1110,7 @@ class DashboardActivity private constructor(
         if (event == ExternalBusProtocol.ConnectionEvent.CONNECTED) {
             page.on(RendererEvent.CONNECTED)
             covers.loading?.connected()
-            embodiment.connected()
-            publishPendingSettings()
+            shownSettings.connected()
             activityConfig.synchronizedTransaction {
                 if (!bridge.current(generation, session)) return@synchronizedTransaction
                 // The page's own route, current here under the configuration lock: setup's proof belongs to it.
@@ -1980,7 +1958,7 @@ class DashboardActivity private constructor(
         page.surface = w
         builtAuthOwner = config.haAuthSnapshot().stableOwner()
         page.shown.forget()
-        embodiment.built(rendererValues { true })
+        shownSettings.built()
         // Wrap in a pull-to-refresh layout: a drag that starts at the very top edge of the screen and
         // pulls down reloads the current page (no app relaunch). The gesture is gated on
         // its ORIGIN (see EdgePullRefreshLayout) — a downward drag that begins inside the dashboard
