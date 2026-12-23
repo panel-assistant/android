@@ -306,9 +306,9 @@ internal fun matching(pattern: Regex, message: String, code: String? = null) =
 
 internal fun finite(message: String) = FieldRule<Float> { if (!it.isFinite()) reject(message) }
 
-/** One of the core's own names. */
-internal fun oneOf(names: Collection<String>, code: String? = null, message: (String) -> String) = FieldRule<String>(names.toList()) {
-    if (it !in names) reject(message(it), code, mapOf("value" to it).filterKeys { name -> name in ProfilePresentation.expectedParams(code.orEmpty()).orEmpty() })
+/** One of the core's own names. [reads] is the name's own reader, where that is more lenient than exact text. */
+internal fun oneOf(names: Collection<String>, code: String? = null, reads: (String) -> Any? = { it.takeIf(names::contains) }, message: (String) -> String) = FieldRule<String>(names.toList()) {
+    if (reads(it) == null) reject(message(it), code, mapOf("value" to it).filterKeys { name -> name in ProfilePresentation.expectedParams(code.orEmpty()).orEmpty() })
 }
 
 internal fun oneOf(numbers: Set<Int>, message: (Int) -> String) = FieldRule<Int> { if (it !in numbers) reject(message(it)) }

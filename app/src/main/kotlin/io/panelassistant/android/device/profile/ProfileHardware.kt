@@ -161,16 +161,16 @@ private object MicrophoneCaptureFields : ProfileObject<MicrophoneCaptureDeclarat
             rule = oneOf(CaptureRoute.SUPPORTED_CHANNELS) { "Expected 1 or 2 channels, the count Android's recorder is asked for." })
         value("downmix", TEXT, MicrophoneCaptureDeclaration::downmix, { copy(downmix = it) },
             "How two channels become one: dominance takes a channel four times louder than the other over each 10 ms, else averages.",
-            rule = CaptureDownmix.entries.map { it.wireValue }.let { modes -> oneOf(modes) { "Unknown downmix '$it'; expected one of ${modes.joinToString()}." } })
+            rule = CaptureDownmix.entries.map { it.wireValue }.let { modes -> oneOf(modes, reads = CaptureDownmix.Companion::ofWire) { "Unknown downmix '$it'; expected one of ${modes.joinToString()}." } })
         value("preferred_device", TEXT, MicrophoneCaptureDeclaration::preferredDevice, { copy(preferredDevice = it) },
             "Input device the recorder prefers once built; auto keeps Android's routing.",
-            rule = oneOf(PreferredMicDevice.entries.map { it.wireValue }) { "Unknown preferred device '$it'; expected auto, builtin or usb." })
+            rule = oneOf(PreferredMicDevice.entries.map { it.wireValue }, reads = PreferredMicDevice.Companion::ofWire) { "Unknown preferred device '$it'; expected auto, builtin or usb." })
         value("warmup_reads", INTEGER, MicrophoneCaptureDeclaration::warmupReads, { copy(warmupReads = it) },
             "Reads discarded after every open, 0 through 200; defaults to 16.",
             rule = within(0..CaptureRoute.MAX_WARMUP_READS, "Warm-up reads must be 0 through ${CaptureRoute.MAX_WARMUP_READS}."))
         value("platform_aec", TEXT, MicrophoneCaptureDeclaration::platformAec, { copy(platformAec = it) },
             "Platform echo canceller: auto attaches it when available, kept only when it reads back enabled.",
-            rule = oneOf(PlatformAecMode.entries.map { it.wireValue }) { "Unknown platform_aec '$it'; expected auto, on or off." })
+            rule = oneOf(PlatformAecMode.entries.map { it.wireValue }, reads = PlatformAecMode.Companion::ofWire) { "Unknown platform_aec '$it'; expected auto, on or off." })
     }
 }
 
