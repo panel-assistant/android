@@ -107,7 +107,6 @@ internal class AutoSleepController private constructor(
     private val subscribeToTouches: ((() -> Unit) -> PanelTouchObserver.Subscription?),
     private val onScreenChanged: (Boolean) -> Unit,
     private val onProjectionChanged: () -> Unit,
-    private val onNoArea: (Long) -> Unit,
     private val elapsedRealtime: () -> Long,
     private val epochMillis: () -> Long,
     private val workerDispatcher: CoroutineDispatcher,
@@ -135,7 +134,6 @@ internal class AutoSleepController private constructor(
         screen: ScreenController,
         onScreenChanged: (Boolean) -> Unit,
         onProjectionChanged: () -> Unit = {},
-        onNoArea: (Long) -> Unit = {},
         elapsedRealtime: () -> Long = SystemClock::elapsedRealtime,
         epochMillis: () -> Long = System::currentTimeMillis,
         workerDispatcher: CoroutineDispatcher = Dispatchers.Default,
@@ -154,7 +152,6 @@ internal class AutoSleepController private constructor(
         subscribeToTouches = { callback -> PanelTouchObserver.shared(context).subscribeWithActivityFallback(callback) },
         onScreenChanged = onScreenChanged,
         onProjectionChanged = onProjectionChanged,
-        onNoArea = onNoArea,
         elapsedRealtime = elapsedRealtime,
         epochMillis = epochMillis,
         workerDispatcher = workerDispatcher,
@@ -178,7 +175,6 @@ internal class AutoSleepController private constructor(
         subscribeToTouches: ((() -> Unit) -> PanelTouchObserver.Subscription?) = { null },
         onScreenChanged: (Boolean) -> Unit = {},
         onProjectionChanged: () -> Unit = {},
-        onNoArea: (Long) -> Unit = {},
         elapsedRealtime: () -> Long,
         epochMillis: () -> Long = System::currentTimeMillis,
         workerDispatcher: CoroutineDispatcher = Dispatchers.Default,
@@ -186,7 +182,7 @@ internal class AutoSleepController private constructor(
         @Suppress("UNUSED_PARAMETER") testing: Unit = Unit,
         roomLightsFactory: ((HaRoomLightSnapshot) -> Boolean) -> AutoSleepRoomLightsHandle = { AutoSleepRoomLightsHandle.NONE },
     ) : this(
-        scope, screen, configuration, learning, subscribeToTouches, onScreenChanged, onProjectionChanged, onNoArea,
+        scope, screen, configuration, learning, subscribeToTouches, onScreenChanged, onProjectionChanged,
         elapsedRealtime, epochMillis, workerDispatcher, sourceManagerFactory, roomLightsFactory,
     )
 
@@ -257,8 +253,6 @@ internal class AutoSleepController private constructor(
     }
     fun refresh(): Boolean = configureLatest()
     fun adoptRestoredRecord(): Boolean = admit(Slot.RESTORED, Unit)
-    fun isCurrentConfigurationEpoch(expectedEpoch: Long): Boolean =
-        admission == Admission.OPEN && controllerEpoch.get() == expectedEpoch
 
     fun statusJson(): String {
         val current = status

@@ -1386,7 +1386,7 @@ browserTest('Auto-sleep Area refresh retains A until B is complete and stays on 
   await page.locator('#cfg-friendly_name input').fill('Uncommitted panel name');
   areaName = null;
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await page.getByText('Assign this panel to a Home Assistant Area before enabling Auto-sleep.').waitFor();
+  await page.getByText('Auto-sleep is using the touch inactivity delay until this panel has a Home Assistant Area.').waitFor();
   const toggle = page.locator('#cfg-auto_sleep [role=switch]');
   await page.getByText('Assign this panel to a Home Assistant Area to calculate activity history.').waitFor();
   assert.equal(await page.getByText('Area B motion').count(), 0, 'the old Area’s activity is not shown as current');
@@ -1589,6 +1589,22 @@ browserTest('Auto-sleep refuses a late live result for an Area the panel has lef
   assert.equal(await page.getByText(NEEDS_AREA).count(), 0);
   panelLive = true;
   await page.getByText('Area A motion').waitFor();
+});
+
+browserTest('Auto-sleep without an Area says which delay it uses while on, and what it needs once off', async (t) => {
+  const { page, settings, toggle } = await openAreaPage(t, {
+    prerequisite: unassigned, status: () => json(touchFallbackStatus()), history: () => json(autoSleepHistory()),
+  });
+  const help = page.locator('#auto-sleep-prerequisite-status');
+  await help.getByText('Auto-sleep is using the touch inactivity delay until this panel has a Home Assistant Area.', { exact: true }).waitFor();
+
+  const saved = page.waitForResponse((response) => response.request().method() === 'POST');
+  await toggle.click();
+  await saved;
+  await painted(page);
+  assert.equal(settings.auto_sleep, 'false');
+  assert.equal(await help.textContent(), 'Assign this panel to a Home Assistant Area before enabling Auto-sleep.');
+  assert.equal(await toggle.getAttribute('aria-disabled'), 'true');
 });
 
 function autoSleepHydrationSchema() {

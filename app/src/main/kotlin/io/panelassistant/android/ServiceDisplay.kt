@@ -79,26 +79,11 @@ internal fun refreshAmbientSourceBinding(
     setSource(selectedSource)
 }
 
-internal fun applyAutoSleepAreaFailOff(
-    expectedEpoch: Long,
-    expectedSettingGeneration: Long,
-    epochIsCurrent: (Long) -> Boolean,
-    persistOff: (Long) -> AutoSleepWriteResult?,
-    refreshController: () -> Unit,
-    applyBridge: () -> LiveSettingApplyResult,
-): LiveSettingApplyResult {
-    if (!epochIsCurrent(expectedEpoch)) return LiveSettingApplyResult.APPLIED
-    return when (persistOff(expectedSettingGeneration)) {
-        null -> LiveSettingApplyResult.APPLIED
-        AutoSleepWriteResult.FAILED -> LiveSettingApplyResult.FAILED
-        AutoSleepWriteResult.COMMITTED -> {
-            refreshController()
-            applyBridge()
-        }
-        AutoSleepWriteResult.UNCHANGED -> applyBridge()
-    }
-}
-
+/**
+ * Finishes the turn-off that version 1.0.0 and earlier queued when their panel lost its Area; an update keeps
+ * the queue. No later version queues one. Remove with [LiveSettingAuthority.Pending.fence] once a direct update
+ * from those versions is no longer supported.
+ */
 internal fun applyAutoSleepFencedReplay(
     fence: Long,
     currentGeneration: Long,
@@ -146,7 +131,6 @@ internal class ServiceDisplay(
     private val profile: () -> DeviceProfile,
     private val runtime: () -> ServiceRuntimeOwner<PaneldService.NetworkRuntime>,
     private val runtimeInstalled: () -> Boolean,
-    private val liveSettingAuthority: () -> LiveSettingAuthority,
     private val haLinks: () -> ServiceHaLinks,
     private val sensors: () -> SensorReporter,
     private val sensorsReady: () -> Boolean,
@@ -294,44 +278,6 @@ internal class ServiceDisplay(
             onProjectionChanged = {
                 if (runtimeInstalled() && !teardownBoundary.isStopping) {
                     runCatching { runtime().observe()?.value?.core?.publishAutoSleepActivity() }
-                }
-            },
-            onNoArea = { expectedEpoch ->
-                if (runtimeInstalled() && !teardownBoundary.isStopping) {
-                    val expectedSettingGeneration = config().autoSleepGeneration
-                    val admitted = liveSettingAuthority().applyOrQueueIf(
-                        key = "auto_sleep",
-                        value = "false",
-                        previousValue = "true",
-                        fence = expectedSettingGeneration + 1L,
-                        expected = {
-                            config().autoSleep && config().autoSleepGeneration == expectedSettingGeneration &&
-                                autoSleep.isCurrentConfigurationEpoch(expectedEpoch)
-                        },
-                    ) { _, _, _ ->
-                        applyAutoSleepAreaFailOff(
-                            expectedEpoch = expectedEpoch,
-                            expectedSettingGeneration = expectedSettingGeneration,
-                            epochIsCurrent = autoSleep::isCurrentConfigurationEpoch,
-                            persistOff = { generation ->
-                                config().setAutoSleepIf(
-                                    expected = true,
-                                    expectedGeneration = generation,
-                                    on = false,
-                                )
-                            },
-                            refreshController = { refreshAutoSleepPresence() },
-                            applyBridge = {
-                                runtime().observe()?.value?.commands?.convergeAutoSleep(
-                                    expectedGeneration = expectedSettingGeneration + 1L,
-                                    expectedValue = false,
-                                ) ?: LiveSettingApplyResult.DEFERRED
-                            },
-                        )
-                    }
-                    if (!admitted) {
-                        Log.w(TAG, "stale or failed auto-sleep Area-removal fail-off was not admitted")
-                    }
                 }
             },
             sourceManagerFactory = { offerAggregate ->

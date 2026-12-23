@@ -1173,6 +1173,20 @@
       "softMaxChars": 30,
       "hardMaxChars": 44
     },
+    "configure.auto_sleep.no_area_touch_delay": {
+      "text": "Auto-sleep is using the touch inactivity delay until this panel has a Home Assistant Area.",
+      "sourceHash": "73cf7977c9059c18840cbd4b8a1013663d1b7f77f6bbdfa7996fca69f76cc10a",
+      "surface": "configure",
+      "context": "Configure, Auto-sleep card: status line under the Auto-sleep switch while it is on, Presence mode is Home Assistant device and the panel has no Area. Until it has one, the screen goes off after the 'Touch inactivity delay (seconds)' setting; use the same term as that setting's label.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [
+        "Home Assistant"
+      ],
+      "softMaxChars": 113,
+      "hardMaxChars": 162
+    },
     "configure.auto_sleep.no_credible_sources": {
       "text": "No credible device-backed activity source is available in this Area.",
       "sourceHash": "1fafdf61adcae38c76552e518a2883c4dc158891ef5ac59ef17f4d51af719158",

@@ -1370,8 +1370,7 @@ class AutoSleepControllerTest {
             HaPresencePhase.NO_INCLUDED_SOURCES to "",
         ).forEach { (phase, detail) ->
             runTest {
-                val failOffs = AtomicLong()
-                val h = virtualHarness(onNoArea = { failOffs.incrementAndGet() })
+                val h = virtualHarness()
                 val request = h.prepareAutomaticSleep()
                 h.offer(aggregate(request, 1L, HaPresenceValue.UNAVAILABLE, manager = 2L, phase = phase,
                     detail = detail, hydrated = false, sources = emptySet()))
@@ -1381,7 +1380,6 @@ class AutoSleepControllerTest {
                 assertEquals(phase.name.lowercase(), status.getString("phase"))
                 assertEquals("no_presence_device", status.getString("reason"))
                 assertTrue(status.toString(), status.getBoolean("available"))
-                assertEquals("auto-sleep stays on", 0L, failOffs.get())
 
                 val start = h.now.get()
                 elapse(h, start + 29_000L)
@@ -1821,14 +1819,13 @@ class AutoSleepControllerTest {
 
     private fun TestScope.virtualHarness(
         enabled: Boolean = true,
-        onNoArea: (Long) -> Unit = {},
         source: String = "home_assistant",
         inheritedDark: Boolean = false,
         wakeTapAvailable: Boolean = true,
         roomLights: Boolean = false,
         lightsBindAtOnce: Boolean = false,
     ) = Harness(this, StandardTestDispatcher(testScheduler), enabled = enabled, source = source,
-        onNoArea = onNoArea, drive = { runCurrent() }, inheritedDark = inheritedDark,
+        drive = { runCurrent() }, inheritedDark = inheritedDark,
         wakeTapAvailable = wakeTapAvailable, roomLights = roomLights, lightsBindAtOnce = lightsBindAtOnce)
 
     private class Harness(
@@ -1841,7 +1838,6 @@ class AutoSleepControllerTest {
         history: suspend (Long, Long) -> HaPresenceSelectedHistory = { _, _ ->
             error("history unavailable")
         },
-        onNoArea: (Long) -> Unit = {},
         private val drive: (() -> Unit)? = null,
         /** The backlight a replaced process left powered off; bl_power then follows the actuator. */
         inheritedDark: Boolean = false,
@@ -1891,7 +1887,6 @@ class AutoSleepControllerTest {
             configuration = { AutoSleepRuntimeConfig(enabledState.get(), haUrl.get(), haArea.get(), source = sourceSetting.get(),
                 touchDelaySeconds = touchDelaySeconds.get(), roomLights = roomLightsState.get()) },
             learning = learning,
-            onNoArea = onNoArea,
             onScreenChanged = screenChanges::add,
             elapsedRealtime = now::get,
             epochMillis = wallNow::get,

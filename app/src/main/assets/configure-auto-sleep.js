@@ -131,6 +131,7 @@
     if (cfg.autoSleepPrerequisite.eligible === true && phase === "assigned") return cfg.i18nText("configure.auto_sleep.area", "Home Assistant Area: {area}", {
       area: String(areaName || "").trim() || cfg.i18nText("configure.auto_sleep.assigned", "Assigned")
     });
+    if (phase === "unassigned" && cfg.values.auto_sleep === "true") return cfg.i18nText("configure.auto_sleep.no_area_touch_delay", "Auto-sleep is using the touch inactivity delay until this panel has a Home Assistant Area.");
     if (phase === "unassigned") return cfg.i18nText("configure.auto_sleep.assign_area_first", "Assign this panel to a Home Assistant Area before enabling Auto-sleep.");
     if (phase === "auth_failed") return cfg.i18nText("configure.auto_sleep.reconnect_first", "Reconnect Home Assistant before enabling Auto-sleep.");
     return cfg.i18nText("configure.auto_sleep.area_check_failed", "Could not check this panel’s Home Assistant Area. Check the Home Assistant connection.");

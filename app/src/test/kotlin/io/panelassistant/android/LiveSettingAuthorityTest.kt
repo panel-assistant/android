@@ -175,9 +175,7 @@ class LiveSettingAuthorityTest {
 
     @Test fun `replay callback holds no authority lock so discard cannot deadlock`() {
         val authority = LiveSettingAuthority(setOf("auto_sleep"))
-        authority.applyOrQueueIf(
-            "auto_sleep", "false", "true", fence = 2L, expected = { true },
-        ) { _, _, _ -> LiveSettingApplyResult.DEFERRED }
+        authority.applyOrQueue("auto_sleep", "false", "true") { _, _, _ -> LiveSettingApplyResult.DEFERRED }
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         val replay = thread {
@@ -440,22 +438,20 @@ class LiveSettingAuthorityTest {
         assertEquals("stable", replayPrevious)
     }
 
-    @Test fun `durable safety fence survives authority recreation`() {
+    @Test fun `a turn-off version 1_0_0 queued replays with its fence`() {
         val journal = FakeJournal()
-        val first = LiveSettingAuthority(setOf("auto_sleep"), journal)
-        assertTrue(first.applyOrQueueIf(
-            "auto_sleep", "false", "true", fence = 42L, expected = { true },
-        ) { _, _, _ -> LiveSettingApplyResult.DEFERRED })
-        assertEquals(42L, journal.values.getValue("auto_sleep").fence)
+        journal.values["auto_sleep"] = decodeJournalEntry(
+            """{"value":"false","previous":"true","fence":42,"generation":"left-by-1.0.0"}""",
+        )
 
-        val replacement = LiveSettingAuthority(setOf("auto_sleep"), journal)
+        val authority = LiveSettingAuthority(setOf("auto_sleep"), journal)
         var replayFence: Long? = null
-        replacement.replay { _, _, _, fence ->
+        authority.replay { _, _, _, fence ->
             replayFence = fence
             LiveSettingApplyResult.APPLIED
         }
 
         assertEquals(42L, replayFence)
-        assertTrue(replacement.pendingSnapshot().isEmpty())
+        assertTrue(authority.pendingSnapshot().isEmpty())
     }
 }
