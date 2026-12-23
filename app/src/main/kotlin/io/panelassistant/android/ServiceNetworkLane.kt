@@ -7,9 +7,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Handler
 import android.util.Log
-import io.panelassistant.android.control.AndroidWifiDiagnostics
 import io.panelassistant.android.control.WifiDiagnosticAdmissionTracker
-import io.panelassistant.android.control.WifiOutageTracker
 import io.panelassistant.android.http.PaneldServer
 import io.panelassistant.android.metrics.FeatureCostOperation
 import io.panelassistant.android.metrics.FeatureCostOutcome
@@ -106,8 +104,7 @@ internal class ServiceNetworkLane(
     private val displayPower: () -> ServiceDisplay,
     private val controls: () -> ServiceSystemControls,
     private val deviceName: ServiceDeviceName,
-    private val wifiDiagnostics: () -> AndroidWifiDiagnostics,
-    private val wifiOutageTracker: () -> WifiOutageTracker,
+    private val diagnostics: () -> ServiceDiagnostics,
     private val onCameraEnabledChanged: () -> Unit,
     private val onCameraExposureChanged: () -> Unit,
 ) {
@@ -517,8 +514,8 @@ internal class ServiceNetworkLane(
 
             private fun observeTransport(network: Network, capabilities: NetworkCapabilities?) {
                 if (network != defaultNetwork) return
-                if (!wifiAdmission.changed(wifiDiagnostics().admission(capabilities))) return
-                wifiDiagnostics().invalidate()
+                if (!wifiAdmission.changed(diagnostics().wifiDiagnostics.admission(capabilities))) return
+                diagnostics().wifiDiagnostics.invalidate()
                 server().invalidateCapabilitySnapshot()
             }
 
@@ -529,7 +526,7 @@ internal class ServiceNetworkLane(
                 // synchronous snapshot thinks its transport is. That snapshot can predate the
                 // authoritative onCapabilitiesChanged, and crediting an episode from it invents or
                 // discards outages on stale information.
-                wifiOutageTracker().onDefaultAvailable(network.hashCode().toLong())
+                diagnostics().wifiOutageTracker.onDefaultAvailable(network.hashCode().toLong())
                 haLinks().panelAssistantTransport.nudge()
                 observeTransport(network, capabilities)
                 mdnsNetworkChanged(cm.getLinkProperties(network)?.linkAddresses.orEmpty())
@@ -542,7 +539,7 @@ internal class ServiceNetworkLane(
 
             override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
                 if (network == defaultNetwork) {
-                    wifiOutageTracker().onTransportChanged(
+                    diagnostics().wifiOutageTracker.onTransportChanged(
                         network.hashCode().toLong(),
                         capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
                     )
@@ -553,7 +550,7 @@ internal class ServiceNetworkLane(
             override fun onLost(network: Network) {
                 if (network != defaultNetwork) return
                 // Behind the identity guard, so a make-before-break handover never reads as an outage.
-                wifiOutageTracker().onDefaultLost()
+                diagnostics().wifiOutageTracker.onDefaultLost()
                 observeTransport(network, null)
                 mdnsRuntimeReconciler.networkLost()
                 defaultNetwork = null
