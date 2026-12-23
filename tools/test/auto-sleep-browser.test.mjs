@@ -1232,7 +1232,9 @@ for (const engine of ['Chromium', 'WebKit']) {
     await page.mouse.down();
     refreshed.resolve(json(autoSleepHistory({ label: 'Office motion refreshed' })));
     await page.waitForFunction(() => !window.ConfigurePage.autoSleepHistoryLoading);
+    const sent = page.waitForResponse('**/auto-sleep/source');
     await page.mouse.up();
+    await sent;
     await page.getByText('Office motion refreshed').first().waitFor();
     assert.equal(posts.length, 1);
   });

@@ -126,12 +126,13 @@
 
   // cfg.render waits while a field holds unsent typed text or a button or link is pressed (configure-render.js);
   // this is its test. A redraw between press and release replaces what is pressed, and the browser drops the click.
-  var pressed = false, heldDraws = [];
-  cfg.renderHeld = function () { return pressed || Object.keys(typing).length > 0; };
+  // [pressed] is that press's pointerdown event, or null.
+  var pressed = null, heldDraws = [];
+  cfg.renderHeld = function () { return !!pressed || Object.keys(typing).length > 0; };
   // For a part that redraws itself without cfg.render: true while a press holds it, and [draw] runs on the release.
   cfg.heldByPress = function (draw) {
     if (pressed) heldDraws.push(draw);
-    return pressed;
+    return !!pressed;
   };
   function renderWhenIdle() {
     cfg.render();
@@ -476,15 +477,18 @@
       if (cfg.renderOwed && !cfg.renderHeld()) setTimeout(renderWhenIdle, 0);
     });
     document.addEventListener("pointerdown", function (event) {
-      pressed = !event.button && !!event.target.closest && !!event.target.closest("a,button,label,[role=button]");
+      pressed = !event.button && event.target.closest && event.target.closest("a,button,label,[role=button]") ? event : null;
     }, true);
-    // The click's own handlers draw at once.
-    document.addEventListener("click", function () { pressed = false; }, true);
+    // The click's own handlers draw at once. A click the page makes itself, to save a download, releases nothing.
+    document.addEventListener("click", function (event) { if (event.isTrusted) pressed = null; }, true);
     // The click follows the release in the same task, so an owed redraw runs after it. A drag ends without a release.
     ["pointerup", "pointercancel", "dragend"].forEach(function (name) {
       document.addEventListener(name, function () {
+        var released = pressed;
         setTimeout(function () {
-          pressed = false;
+          // On a busy page the next press can come before this runs; its own release draws.
+          if (pressed && pressed !== released) return;
+          pressed = null;
           heldDraws.splice(0).forEach(function (draw) { draw(); });
           if (cfg.renderOwed && !cfg.renderHeld()) renderWhenIdle();
         }, 0);

@@ -146,7 +146,9 @@ for (const engine of ['Chromium', 'WebKit']) {
     await page.waitForFunction(() => window.ConfigurePage.autoSleepRoomLights.stream_live, null, { timeout: 8_000 });
     assert.equal(liveReads, 1);
     if (release === 'elsewhere') await page.mouse.move(1, 1);
+    const sent = release === 'on the button' && page.waitForResponse('**/auto-sleep/light-sources/include');
     await page.mouse.up();
+    await sent;
     await box.getByText('Lamp · Off').waitFor();
     assert.deepEqual(includes, release === 'elsewhere' ? [] : [{ entity_id: 'light.kitchen_lamp', included: false }]);
   });

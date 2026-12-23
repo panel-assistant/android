@@ -195,6 +195,41 @@ for (const engine of engines) {
     assert.deepEqual(relayed, [], 'no clip op reaches the panel');
   });
 
+  engineTest(`${engine.name}: a pressed Play survives a redraw after the page saves a download or a press follows a release closely`, async (t) => {
+    const { page } = await open(t, { launcher: engine.type, embedded: true, until: 0, clips: { available: true, until: 0, collecting: false, queued: 0, max: 25, paused: null, last_handover: null } });
+    const play = voice(page).getByRole('button', { name: 'Play' }).first();
+    await play.waitFor();
+    const gets = (count) => page.waitForFunction((n) => window.wakeClipOps.filter(([op]) => op === 'voice.wake_clips.get').length === n, count);
+    // The download's answer waits for the test; the page then clicks a link of its own to save it.
+    await page.evaluate(() => {
+      const real = window.PaneldTransport.request;
+      window.PaneldTransport.request = function (op) {
+        return op === 'voice.wake_clips.download' ? new Promise((resolve) => { window.answerDownload = resolve; }) : real.apply(this, arguments);
+      };
+      document.addEventListener('click', (event) => { if (event.target.download) window.saved = true; });
+    });
+    await voice(page).getByRole('button', { name: 'Download all' }).click();
+    await play.hover();
+    await page.mouse.down();
+    await page.evaluate(() => window.answerDownload({ outcome: 'applied', result: { url: '#download' } }));
+    await page.waitForFunction(() => window.saved);
+    await page.evaluate(() => window.ConfigurePage.render());
+    await page.mouse.up();
+    await gets(1);
+
+    // A release and the next press handled in one go, as after a stall: the first must not let go of the second.
+    await page.mouse.move(1, 1);
+    await page.evaluate(() => window.ConfigurePage.render());
+    await play.evaluate((button) => {
+      window.pressedPlay = button;
+      for (const type of ['pointerdown', 'pointerup', 'pointerdown']) button.dispatchEvent(new PointerEvent(type, { bubbles: true }));
+    });
+    await page.waitForTimeout(50);
+    assert.equal(await page.evaluate(() => { window.ConfigurePage.render(); return window.pressedPlay.isConnected; }), true, 'still pressed');
+    await play.evaluate((button) => button.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })));
+    await page.waitForFunction(() => !window.pressedPlay.isConnected);
+  });
+
   engineTest(`${engine.name}: Show older clips offers only what the next read adds, up to the 50 a read returns`, async (t) => {
     const { page } = await open(t, { launcher: engine.type, embedded: true, stored: 70, until: 0, clips: { available: true, until: 0, collecting: false, queued: 0, max: 25, paused: null, last_handover: null } });
     const plays = () => voice(page).getByRole('button', { name: 'Play' }).count();
