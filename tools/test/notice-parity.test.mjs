@@ -1,7 +1,6 @@
-// HaNotice.row (i18n.js) and the server's notice() (http/Notice.kt) must draw the same row, so a
-// banner looks the same whether the server painted it at first load or a script redrew it later.
-// The expected markup is written out here once; the browser half renders it for real, and the server
-// half checks that Notice.kt still emits each piece of that template, so a change to either fails.
+// HaNotice.row (i18n.js) and the server's notice() must draw the same row, so a banner looks the same whether
+// the server painted it at first load or a script redrew it later. Run NoticeFixtureTest first: it writes the
+// rows the server draws.
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -10,42 +9,16 @@ import { chromium } from 'playwright-core';
 import { i18nBridge } from './fixtures/i18n-bridge.mjs';
 
 const chrome = process.env.CHROME || '/usr/bin/chromium';
-const kotlin = await readFile(new URL('../../app/src/main/kotlin/io/panelassistant/android/http/Notice.kt', import.meta.url), 'utf8');
-
-// [severity, title, detail, action] → the markup both renderers must produce (English catalogue).
-const cases = [
-  [['action_needed', 'Database storage failure', 'Recovery is not yet verified.', 'Open logs'],
-    '<div class="notice" data-severity="action_needed"><span class="notice-pill">Action needed</span><span class="notice-text"><b class="notice-title">Database storage failure</b> <span class="notice-detail">Recovery is not yet verified.</span></span><span class="notice-action">Open logs</span></div>'],
-  [['warning', 'Panel Assistant is required', '', ''],
-    '<div class="notice" data-severity="warning"><span class="notice-pill">Warning</span><span class="notice-text"><b class="notice-title">Panel Assistant is required</b></span></div>'],
-  [['note', '', 'Found on your network: panel.example.', ''],
-    '<div class="notice" data-severity="note"><span class="notice-pill">Note</span><span class="notice-text"><span class="notice-detail">Found on your network: panel.example.</span></span></div>'],
-];
-
-test('server notice() still emits the template the parity cases encode', () => {
-  for (const fragment of [
-    '<div class="notice" data-severity="${severity.wire}"$attrs>',
-    '<span class="notice-pill">${esc(strings.get(severity.wordKey))}</span>',
-    '<span class="notice-text">',
-    'if (title.isNotEmpty()) append("""<b class="notice-title">$title</b>""")',
-    "if (title.isNotEmpty() && detail.isNotEmpty()) append(' ')",
-    'if (detail.isNotEmpty()) append("""<span class="notice-detail">$detail</span>""")',
-    'append("</span>")',
-    'if (action.isNotEmpty()) append("""<span class="notice-action">$action</span>""")',
-    'append("</div>")',
-  ]) assert.ok(kotlin.includes(fragment), `Notice.kt no longer emits: ${fragment}`);
-  // The order of the appends is the order of the markup.
-  const order = ['notice-pill', 'notice-text">', 'notice-title', "append(' ')", 'notice-detail', 'append("</span>")', 'notice-action', 'append("</div>")'];
-  const positions = order.map((piece) => kotlin.indexOf(piece));
-  assert.deepEqual([...positions].sort((a, b) => a - b), positions, 'Notice.kt appends in template order');
-});
+// [[severity, title, detail, action], the markup notice() draws from them in English].
+const rows = JSON.parse(await readFile(new URL('../../app/build/test-fixtures/notices/rows.json', import.meta.url), 'utf8'));
 
 test('HaNotice.row draws the same markup as the server notice()', { skip: !existsSync(chrome) && `no Chromium at ${chrome}` }, async (t) => {
   const browser = await chromium.launch({ headless: true, executablePath: chrome, args: ['--no-sandbox'] });
   t.after(() => browser.close());
   const page = await browser.newPage();
   await page.setContent(`<!doctype html><html lang="en"><head>${i18nBridge()}</head><body></body></html>`);
-  for (const [args, expected] of cases) {
+  assert.ok(rows.length > 0, 'the server drew some rows');
+  for (const [args, expected] of rows) {
     const html = await page.evaluate((a) => window.HaNotice.row(...a).outerHTML, args);
     assert.equal(html, expected, `HaNotice.row(${JSON.stringify(args)})`);
   }

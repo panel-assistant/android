@@ -4,28 +4,29 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { ROOT, tabbedPage } from '../harness.mjs';
 
-const REGISTRY = resolve(ROOT, 'app/src/main/kotlin/io/panelassistant/android/config/SettingsRegistry.kt');
+// This gate runs where nothing has been compiled, so it reads the registry's source; it finds each declaration by
+// what it declares, so files can move and be renamed.
 const KOTLIN = resolve(ROOT, 'app/src/main/kotlin');
+const SOURCES = readdirSync(KOTLIN, { recursive: true }).filter((name) => name.endsWith('.kt')).map((name) => readFileSync(resolve(KOTLIN, name), 'utf8'));
 
-/** The string value of `Object.CONSTANT` (a `const val` in Object.kt), so a key named by constant is laid out too. */
+/** The source of the file that declares the class or object [name]. */
+function declaring(name) {
+  const found = SOURCES.filter((source) => new RegExp(`^(?:\\w+ )*(?:object|class|interface) ${name}\\b`, 'm').test(source));
+  if (found.length !== 1) throw new Error(`expected one file to declare ${name}, found ${found.length}`);
+  return found[0];
+}
+
+/** The string value of `Object.CONSTANT` (a `const val` in Object), so a key named by constant is laid out too. */
 function kotlinConstant(qualified) {
   const [object, name] = qualified.split('.');
-  const find = (dir) => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const path = resolve(dir, entry.name);
-      if (entry.isDirectory()) { const found = find(path); if (found) return found; } else if (entry.name === `${object}.kt`) return path;
-    }
-    return null;
-  };
-  const file = find(KOTLIN);
-  const match = file && readFileSync(file, 'utf8').match(new RegExp(`const val ${name}\\s*=\\s*("(?:[^"\\\\]|\\\\.)*")`));
+  const match = declaring(object).match(new RegExp(`const val ${name}\\s*=\\s*("(?:[^"\\\\]|\\\\.)*")`));
   if (!match) throw new Error(`SettingsRegistry names ${qualified}, which the Configure fixture cannot resolve`);
   return JSON.parse(match[1]);
 }
 
 /** Each `SettingSpec(...)` call in the registry, parsed for the fields the Configure form lays out. */
 export function registrySpecs() {
-  const source = readFileSync(REGISTRY, 'utf8');
+  const source = declaring('SettingsRegistry');
   const specs = [];
   let at = source.indexOf('SettingSpec(');
   while (at >= 0) {

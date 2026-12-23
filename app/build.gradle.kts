@@ -663,7 +663,7 @@ val buildHostJniLibraries = tasks.register<Exec>("buildHostJniLibraries") {
 // literal in app/src/test against these lists, so a new undeclared read fails that test instead of
 // silently caching. Entries are app-module relative; `../` reaches the repository root.
 val unitTestRuntimeReadDirectories = listOf(
-    "src/main/kotlin", // StringTemplateEscapeContractTest and HaTimestampTest walk every source file
+    "src/main/kotlin", // TestSources and the whole-tree source scans
     "src/main/assets", // web assets, OpenAPI, i18n catalogues, device profiles, wake-word models
     "src/main/res", // native strings, drawables, backup rules and locale configuration
     "../docs/profiles/examples", // BundledProfileParityTest
@@ -713,7 +713,10 @@ val unitTestShard: Pair<Int, Int>? = providers.gradleProperty("hapaneld.testShar
     }
     parts[0] to parts[1]
 }
-val unitTestShardFirstClasses = setOf("io/panelassistant/android/http/PicklesPageFixtureTest")
+val unitTestShardFirstClasses = setOf(
+    "io/panelassistant/android/http/PicklesPageFixtureTest",
+    "io/panelassistant/android/http/NoticeFixtureTest",
+)
 
 tasks.withType<Test>().matching { it.name.endsWith("UnitTest") }.configureEach {
     val shard = unitTestShard ?: return@configureEach
@@ -730,8 +733,8 @@ tasks.withType<Test>().matching { it.name.endsWith("UnitTest") }.configureEach {
 
 tasks.withType<Test>().configureEach {
     maxParallelForks = unitTestForks.get()
-    // PicklesPageFixtureTest writes the localized pages the browser tests render. Declaring the
-    // directory as an output makes a build-cache hit restore that fixture instead of leaving it absent.
+    // PicklesPageFixtureTest and NoticeFixtureTest write the pages and rows the browser tests render. Declaring
+    // the directory as an output makes a build-cache hit restore them instead of leaving them absent.
     outputs.dir(layout.buildDirectory.dir("test-fixtures")).withPropertyName("testFixtures")
     if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
         dependsOn(buildHelperSocketTestServer)

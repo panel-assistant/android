@@ -10,13 +10,13 @@ import io.ktor.server.testing.testApplication
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** Real guarded page documents consumed by the cross-engine initial-load failure browser test. */
+/** Real guarded page documents, consumed by the tools/test browser tests that read build/test-fixtures. */
 class PicklesPageFixtureTest {
     @Test fun `export localized production pages for browser failure journeys`() {
         val output = File("build/test-fixtures/pickles").apply { mkdirs() }
         val pages = listOf(
             "dashboard" to "/", "dashboard-warm" to "/", "dashboard-stale" to "/", "configure" to "/configure",
-            "api" to "/api", "404" to "/missing-page",
+            "install" to "/install", "api" to "/api", "404" to "/missing-page",
         )
         for ((name, path) in pages) PaneldServerHttpFixture().use { fixture ->
             fixture.enablePages()
@@ -31,6 +31,7 @@ class PicklesPageFixtureTest {
                     }
                 }
                 "configure" -> fixture.enableConfigurePage(false)
+                "install" -> fixture.enableInstallPage()
             }
             testApplication {
                 application { fixture.mount(this) }
