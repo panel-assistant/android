@@ -23,7 +23,7 @@ class DashboardBeforeUnloadCallerTest {
     @Before fun wire() {
         client = DashboardActivity::class.java.getDeclaredMethod("dashboardChromeClient", java.lang.Long.TYPE)
             .apply { isAccessible = true }
-            .invoke(rig.activity, rig.get("rendererGeneration")) as WebChromeClient
+            .invoke(rig.activity, rig.generation) as WebChromeClient
     }
 
     @After fun release() {

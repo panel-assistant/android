@@ -2,7 +2,6 @@ package io.panelassistant.android
 
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleRegistry
 import io.panelassistant.android.control.BuiltinDashboard
@@ -27,22 +26,11 @@ class DashboardRendererHiddenCrashTest {
         lifecycle.also { it.currentState = state }
 
     private fun DashboardRendererRig.crash() {
-        val generation = (get("rendererGate") as RendererGenerationGate).open().also { set("rendererGeneration", it) }
+        generation = gate.open()
         val dead = DashboardRendererRig.allocate(SystemDashboardSurface::class.java)
-        set("web", dead)
+        web = dead
         phase = RendererPhase.CONNECTED
-        val clientClass = (1..9).mapNotNull {
-            runCatching { Class.forName("io.panelassistant.android.DashboardActivity\$createWebView\$$it\$1") }.getOrNull()
-        }.single { WebViewClient::class.java.isAssignableFrom(it) }
-        val ctor = clientClass.declaredConstructors.single().apply { isAccessible = true }
-        val client = ctor.newInstance(*ctor.parameterTypes.map { type ->
-            when (type) {
-                DashboardActivity::class.java -> activity
-                java.lang.Long.TYPE -> generation
-                else -> null
-            }
-        }.toTypedArray()) as WebViewClient
-        client.onRenderProcessGone(dead, Detail())
+        webViewClient().onRenderProcessGone(dead, Detail())
     }
 
     private fun reloads(): Long = BuiltinDashboard::class.java.getDeclaredField("reloadsTotal")
@@ -55,7 +43,7 @@ class DashboardRendererHiddenCrashTest {
 
         rig.crash()
 
-        assertNull("the dead WebView was not released", rig.get("web"))
+        assertNull("the dead WebView was not released", rig.web)
         assertEquals("a stopped dashboard rebuilt its renderer at once", before, reloads())
 
         registry.handleLifecycleEvent(Lifecycle.Event.ON_START)
@@ -77,7 +65,7 @@ class DashboardRendererHiddenCrashTest {
         registry.handleLifecycleEvent(Lifecycle.Event.ON_START)
 
         assertEquals("the start rebuilt a dashboard that was already rebuilt", before, reloads())
-        assertEquals("the start replaced the rebuilt WebView", rebuilt, rig.get("web"))
+        assertEquals("the start replaced the rebuilt WebView", rebuilt, rig.web)
     }
 
     @Test fun aRendererThatDiesWhileTheDashboardIsVisibleIsRebuiltAtOnceWithinTheBudget() = DashboardRendererRig(setupQuestion = true).use { rig -> // the rebuild reaches the entity hold, which this rig paints

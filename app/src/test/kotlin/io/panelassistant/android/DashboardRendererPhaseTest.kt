@@ -43,7 +43,7 @@ class DashboardRendererPhaseTest {
      */
     @Test fun aWatchdogFireLeavesTheOnPanelSignInAlone() {
         val signIn = RecordingWebView("http://127.0.0.1:8888/ha-oauth/start")
-        rig.set("signInShownForUrl", HA)
+        rig.signInUrl = HA
         rig.phase = RendererPhase.SIGN_IN
         rig.show(signIn, committed = null)
 
@@ -81,9 +81,9 @@ class DashboardRendererPhaseTest {
         rig.show(page)
         rig.phase = RendererPhase.LOADING
         rig.pace("loadStarted", 25_000L, BuiltinDashboard.reloadRequests())
-        val session = rig.bridge.beginDocument(page, rig.config, rig.get("rendererGeneration") as Long)
+        val session = rig.bridge.beginDocument(page, rig.config, rig.generation)
 
-        rig.call("onConnectionStatus", ExternalBusProtocol.ConnectionEvent.CONNECTED, rig.get("rendererGeneration"), session)
+        rig.call("onConnectionStatus", ExternalBusProtocol.ConnectionEvent.CONNECTED, rig.generation, session)
 
         val pending = requireNotNull(BuiltinDashboard.pendingRendererSettings()) { "the renderer publishes a report" }
         assertTrue("the zoom the load carried is on screen: $pending", "dashboard_zoom" !in pending)
@@ -195,7 +195,7 @@ class DashboardRendererPhaseTest {
         rig.phase = RendererPhase.CONNECTED
         rig.setPaced("lastFullLoadAt", -(6 * 60 * 60 * 1000L + 1))
         rig.pace("onScreenChanged", false)
-        val generation = rig.get("rendererGeneration") as Long
+        val generation = rig.generation
         val session = rig.bridge.beginDocument(page, rig.config, generation)
 
         rig.call("onConnectionStatus", ExternalBusProtocol.ConnectionEvent.CONNECTED, generation, session)

@@ -8,6 +8,7 @@ import android.os.Handler
 import android.view.View
 import android.webkit.ValueCallback
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.appcompat.app.AppCompatActivity
 import io.panelassistant.android.control.BuiltinDashboard
@@ -43,7 +44,7 @@ internal class DashboardRendererRig(
     val opened = mutableListOf<String>()
     val activity: DashboardActivity = allocate(DashboardActivity::class.java)
     private val main: Handler = allocate(Handler::class.java)
-    private val gate = RendererGenerationGate()
+    val gate = RendererGenerationGate()
     val owner = BuiltinDashboard.acquireActivityOwner()
     /** Clock ticks the status screens and the cover asked to have posted, in order. */
     val posted = mutableListOf<Runnable>()
@@ -110,7 +111,7 @@ internal class DashboardRendererRig(
         call("replaceRoot", pageRoot(next))
         covers = next
         set("swipe", allocate(EdgePullRefreshLayout::class.java))
-        set("rendererGeneration", gate.open())
+        generation = gate.open()
         show(view)
     }
 
@@ -156,6 +157,8 @@ internal class DashboardRendererRig(
         DashboardStatusScreens::class.java.getDeclaredField("paintReloadCard").apply { isAccessible = true }
             .set(statusScreens, paintReload)
         set("homeDashboardAttempts", HomeDashboardResolutionAttemptGate())
+        set("idleReturnLatch", DashboardIdleReturnPolicy.ReturnLatch())
+        set("idleUnresolvedNotice", DashboardIdleReturnPolicy.UnresolvedNotice())
         set("compatibilityAttempts", DashboardV2AttemptGate())
     }
 
@@ -167,22 +170,28 @@ internal class DashboardRendererRig(
 
     /** Make [view] the activity's WebView, its listeners already installed (as after its first load). */
     fun show(view: DashboardSurface, committed: String? = view.getUrl()) {
-        set("web", view)
+        web = view
         DashboardFrontendBridge::class.java.getDeclaredField("v2ListenerView").apply { isAccessible = true }.set(bridge, view)
-        committed?.let { (get("shownPage") as ShownPageTracker).onCommitVisible(it) }
+        committed?.let { shownPage.onCommitVisible(it) }
     }
 
     /** The state after admission loaded [home]: compatibility checked for this address, the home dashboard
      *  resolved for this credential and path, and the entity filter and theme baked as configured. */
     fun admitted(home: String = "lovelace") = runBlocking {
         set("compatibilityReadyUrl", HA)
-        set("homeDashboardResolution", OwnedHomeDashboardResolution(
-            HomeDashboardResolutionOwner(config.haAuthSnapshot().stableOwner(), config.homeDashboard.trim()),
-            EntityLearningProtocol.HomeDashboardResolution(home, EntityLearningProtocol.HomeDashboardSource.EXPLICIT),
-        ))
+        homeResolved(home)
         set("dashboardThemeSignature", config.dashboardThemeEffective)
         entityGate.configureEntityFilter(config, entityGate.prepareEntityFilter(config))
     }
+
+    /** The home dashboard as resolved live for the credential and path configured now. */
+    fun homeResolved(
+        home: String,
+        source: EntityLearningProtocol.HomeDashboardSource = EntityLearningProtocol.HomeDashboardSource.EXPLICIT,
+    ) = set("homeDashboardResolution", OwnedHomeDashboardResolution(
+        HomeDashboardResolutionOwner(config.haAuthSnapshot().stableOwner(), config.homeDashboard.trim()),
+        EntityLearningProtocol.HomeDashboardResolution(home, source),
+    ))
 
     /** Deliver a relaunch to the renderer's own intent handling, as `onNewIntent` does, and wait for it. */
     fun relaunch(intent: Intent?) = runBlocking { suspendCall("handleNewIntent", intent) }
@@ -200,9 +209,60 @@ internal class DashboardRendererRig(
 
     val coverUp: Boolean get() = DashboardWebCover::class.java.getDeclaredField("cover").apply { isAccessible = true }.get(cover) != null
 
+    // Where the activity keeps its page and its home dashboard. Tests use these, so only this file changes
+    // when that state moves.
     var phase: RendererPhase
         get() = get("phase") as RendererPhase
         set(value) = set("phase", value)
+    var web: DashboardSurface?
+        get() = get("web") as DashboardSurface?
+        set(value) = set("web", value)
+    var generation: Long
+        get() = get("rendererGeneration") as Long
+        set(value) = set("rendererGeneration", value)
+    var route: HaConnectionRoute?
+        get() = get("rendererRoute") as HaConnectionRoute?
+        set(value) = set("rendererRoute", value)
+    val shownPage: ShownPageTracker get() = get("shownPage") as ShownPageTracker
+
+    /** The address the on-panel sign-in is showing for. */
+    var signInUrl: String?
+        get() = get("signInShownForUrl") as String?
+        set(value) = set("signInShownForUrl", value)
+
+    /** Counts the navigations that chose where the page goes; a pending home answer compares against it. */
+    val navigations: Long get() = get("dashboardNavigationEpoch") as Long
+
+    /** The [navigations] count a home answer may still move the page at, or null when none is pending. */
+    val homeAnswerPendingAt: Long? get() = get("provisionalHomeDashboardEpoch") as Long?
+
+    /** Whom the home dashboard is being looked up for now. */
+    val homeCheckingFor: HomeDashboardResolutionOwner? get() = get("homeDashboardCheckingOwner") as HomeDashboardResolutionOwner?
+
+    /** The panel was last touched [minutes] ago; the JVM's clock reads 0. */
+    fun untouchedFor(minutes: Int) = set("lastTouchAt", -minutes * 60_000L)
+
+    /** The client the activity installs on a WebView it built for [generation]: its compiled class has no fixed name. */
+    fun webViewClient(view: DashboardSurface? = web, generation: Long = this.generation): WebViewClient {
+        val type = (1..9).mapNotNull {
+            runCatching { Class.forName("io.panelassistant.android.DashboardActivity\$createWebView\$$it\$1") }.getOrNull()
+        }.single { WebViewClient::class.java.isAssignableFrom(it) }
+        val constructor = type.declaredConstructors.single().apply { isAccessible = true }
+        return constructor.newInstance(*constructor.parameterTypes.map {
+            when (it) {
+                DashboardActivity::class.java -> activity
+                java.lang.Long.TYPE -> generation
+                Config::class.java -> config
+                SystemDashboardSurface::class.java -> view
+                else -> error("Unexpected client constructor parameter $it")
+            }
+        }.toTypedArray()) as WebViewClient
+    }
+
+    /** What the activity gives a bundled engine to report to, for a surface built for the current generation. */
+    fun engineEvents(): DashboardSurfaceEvents = DashboardActivity::class.java
+        .getDeclaredMethod("surfaceEvents", Config::class.java, java.lang.Long.TYPE)
+        .apply { isAccessible = true }.invoke(activity, config, generation) as DashboardSurfaceEvents
 
     fun call(name: String, vararg args: Any?) {
         DashboardActivity::class.java.declaredMethods.single { it.name == name && it.parameterCount == args.size }

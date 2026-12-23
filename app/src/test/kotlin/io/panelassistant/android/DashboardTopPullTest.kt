@@ -17,7 +17,6 @@ class DashboardTopPullTest {
             rig.show(view)
             rig.admitted()
             rig.phase = RendererPhase.CONNECTED
-            rig.set("idleReturnLatch", DashboardIdleReturnPolicy.ReturnLatch())
             rig.call("onTopPull")
             assertEquals(1, view.calls.count { it == "reload" })
         }

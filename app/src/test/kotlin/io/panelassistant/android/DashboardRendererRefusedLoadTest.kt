@@ -68,7 +68,7 @@ class DashboardRendererRefusedLoadTest {
         val navigations: List<String>
             get() = web.calls.filter { it == "loadData" || it == "reload" || it.startsWith("loadUrl ") }
         val watchdog = WatchdogClock()
-        private val generation = rig.get("rendererGeneration") as Long
+        private val generation = rig.generation
         val client: WebViewClient
 
         init {
@@ -78,20 +78,7 @@ class DashboardRendererRefusedLoadTest {
             rig.admitted()
             rig.setPaced("postWatchdog", watchdog.post)
             rig.setPaced("cancelWatchdog", watchdog.cancel)
-            val clientClass = (1..9).mapNotNull {
-                runCatching { Class.forName("io.panelassistant.android.DashboardActivity\$createWebView\$$it\$1") }.getOrNull()
-            }.single { WebViewClient::class.java.isAssignableFrom(it) }
-            val constructor = clientClass.declaredConstructors.single().apply { isAccessible = true }
-            val arguments = constructor.parameterTypes.map { type ->
-                when (type) {
-                    DashboardActivity::class.java -> rig.activity
-                    java.lang.Long.TYPE -> generation
-                    Config::class.java -> rig.config
-                    SystemDashboardSurface::class.java -> web
-                    else -> error("Unexpected client constructor parameter $type")
-                }
-            }
-            client = constructor.newInstance(*arguments.toTypedArray()) as WebViewClient
+            client = rig.webViewClient()
         }
 
         fun finishHealthyLoad() {

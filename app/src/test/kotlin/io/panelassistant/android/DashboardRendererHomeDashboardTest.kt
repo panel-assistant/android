@@ -31,13 +31,13 @@ class DashboardRendererHomeDashboardTest {
             val reconcile = runCatching { rig.relaunch(null) }
 
             assertEquals("the page was left alone (home '$home')", emptyList<String>(), page.calls)
-            assertSame("the same WebView is on screen", page, rig.get("web"))
+            assertSame("the same WebView is on screen", page, rig.web)
             assertEquals("admission still stands", HA, rig.get("compatibilityReadyUrl"))
             assertTrue("the reconcile finished (home '$home'): ${reconcile.exceptionOrNull()}", reconcile.isSuccess)
             assertEquals(
                 "the new home is being resolved behind the page",
                 home,
-                (rig.get("homeDashboardCheckingOwner") as HomeDashboardResolutionOwner?)?.configuredPath,
+                rig.homeCheckingFor?.configuredPath,
             )
         }
     }
@@ -70,14 +70,12 @@ class DashboardRendererHomeDashboardTest {
         rig.phase = RendererPhase.CONNECTED
         rig.config.setHomeDashboard("/kitchen")
         rig.relaunch(null)
-        val pendingCorrection = rig.get("provisionalHomeDashboardEpoch")
+        val pendingCorrection = rig.homeAnswerPendingAt
         rig.config.edit { putInt("dashboard_idle_return_min", 1) }
-        rig.set("idleUnresolvedNotice", DashboardIdleReturnPolicy.UnresolvedNotice())
-        rig.set("idleReturnLatch", DashboardIdleReturnPolicy.ReturnLatch())
-        rig.set("lastTouchAt", -10 * 60_000L)
+        rig.untouchedFor(minutes = 10)
 
         rig.call("onIdleCheck")
 
-        assertEquals("the new home's answer still moves the page", pendingCorrection, rig.get("dashboardNavigationEpoch"))
+        assertEquals("the new home's answer still moves the page", pendingCorrection, rig.navigations)
     }
 }

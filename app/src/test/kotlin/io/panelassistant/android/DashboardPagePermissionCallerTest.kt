@@ -43,7 +43,7 @@ class DashboardPagePermissionCallerTest {
     private val client: WebChromeClient by lazy {
         DashboardActivity::class.java.getDeclaredMethod("dashboardChromeClient", java.lang.Long.TYPE)
             .apply { isAccessible = true }
-            .invoke(rig.activity, rig.get("rendererGeneration")) as WebChromeClient
+            .invoke(rig.activity, rig.generation) as WebChromeClient
     }
 
     @Before fun wire() {

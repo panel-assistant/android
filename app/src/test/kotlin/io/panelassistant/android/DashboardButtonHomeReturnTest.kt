@@ -54,7 +54,6 @@ internal class DashboardButtonHomeReturnTest {
         val bus = field("externalBus").get(bridge) as ExternalBusController
         field("session").set(bridge, bus.beginDocument(rendererGeneration = 1L, kioskEnabled = false))
         if (liveBus) rig.set("bridge", bridge)
-        rig.set("idleReturnLatch", DashboardIdleReturnPolicy.ReturnLatch())
         rig.show(surface(page))
         rig.admitted(HOME)
         rig.phase = if (connected) RendererPhase.CONNECTED else RendererPhase.RECONNECTING

@@ -8,7 +8,7 @@ class LowMemorySignInTest {
     @Test fun lowMemoryPreservesSignInThroughActivityCallback() {
         DashboardRendererRig(prefs = mapOf("ha_url" to HA)).use { rig ->
             val page = RecordingWebView("$HA/auth/authorize?client_id=http%3A%2F%2F127.0.0.1%3A8888%2F")
-            rig.set("signInShownForUrl", HA)
+            rig.signInUrl = HA
             rig.phase = RendererPhase.SIGN_IN
             rig.show(page, committed = null)
             rig.setPaced("screenAwake", false)
@@ -22,7 +22,7 @@ class LowMemorySignInTest {
     @Test fun sameSignInIsPreservedBySiblingTrimCallback() {
         DashboardRendererRig(prefs = mapOf("ha_url" to HA)).use { rig ->
             val page = RecordingWebView("$HA/auth/authorize")
-            rig.set("signInShownForUrl", HA)
+            rig.signInUrl = HA
             rig.phase = RendererPhase.SIGN_IN
             rig.show(page, committed = null)
             rig.setPaced("screenAwake", false)

@@ -71,7 +71,7 @@ class DashboardZoomProfileTest {
                 val page = RecordingWebView("${DashboardRendererRig.HA}/lovelace")
                 rig.show(page)
                 rig.phase = RendererPhase.CONNECTED   // the first page connected
-                if (row.signIn) rig.set("signInShownForUrl", DashboardRendererRig.HA)
+                if (row.signIn) rig.signInUrl = DashboardRendererRig.HA
                 rig.activity.withDensity(2f)
                 rig.call("applyZoom")   // the first page finishing
 
@@ -117,7 +117,7 @@ class DashboardZoomProfileTest {
             Renderer().use { latched ->
                 latched.start(resolved = row.resolved)
                 latched.rig.call("latchAuthFailure", "test: login refused")
-                (latched.rig.get("shownPage") as ShownPageTracker).onCommitVisible(row.committed)
+                latched.rig.shownPage.onCommitVisible(row.committed)
                 latched.settled()
 
                 Config(latched.rig.store.instance).attachServiceProfile(portal)
@@ -132,7 +132,7 @@ class DashboardZoomProfileTest {
         Renderer().use { latched ->
             latched.start()
             latched.rig.call("latchAuthFailure", "test: login refused")
-            (latched.rig.get("shownPage") as ShownPageTracker).onCommitVisible(BLANK)
+            latched.rig.shownPage.onCommitVisible(BLANK)
             latched.settled()
             Config(latched.rig.store.instance).attachServiceProfile(portal)
             latched.runQueued()
@@ -197,7 +197,7 @@ class DashboardZoomProfileTest {
             rig.call("watchProfileZoom")
             rig.show(page)
             rig.activity.withDensity(2f)
-            val generation = rig.get("rendererGeneration") as Long
+            val generation = rig.generation
             rig.bridge.beginDocument(page, rig.config, generation)
             rig.phase = RendererPhase.CONNECTED
             rig.call("applyZoom")
@@ -223,7 +223,7 @@ class DashboardZoomProfileTest {
         fun assertUntouched(name: String) {
             assertEquals("$name: no load", emptyList<String>(), page.calls.filter { it == "reload" || it == "loadData" || it.startsWith("loadUrl") })
             assertSame("$name: no new bus document", document, bridgeDocument())
-            assertSame("$name: the WebView stays, no re-admission", page, rig.get("web"))
+            assertSame("$name: the WebView stays, no re-admission", page, rig.web)
             assertEquals("$name: no watchdog armed", 0, watchdog.pending)
             assertEquals("$name: nothing escaped", emptyList<Throwable>(), escaped)
         }

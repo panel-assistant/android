@@ -27,7 +27,7 @@ class DashboardNetworkBlipTest {
     )
     private val page = RecordingWebView("$HA/lovelace/0")
     private lateinit var session: ExternalBusController.Session
-    private val generation get() = rig.get("rendererGeneration") as Long
+    private val generation get() = rig.generation
     private val network = NetworkRecoveryGate(initiallyAvailable = true)
     private val navigation get() = page.calls.filter { it == "reload" || it == "loadData" || it == "destroy" || it.startsWith("loadUrl ") }
 
@@ -127,7 +127,7 @@ class DashboardNetworkBlipTest {
     @Test fun anAlreadyBrokenPageRecoversImmediatelyWhenTheNetworkReturns() {
         drop()
         rig.phase = RendererPhase.RECONNECTING
-        (rig.get("shownPage") as ShownPageTracker).forget()
+        rig.shownPage.forget()
         regain()
         assertEquals(listOf("loadUrl $HA/lovelace?external_auth=1"), navigation)
         assertEquals(listOf(RECONNECT_RELOAD_REASON), rig.reloadNotices)

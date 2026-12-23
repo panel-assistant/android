@@ -19,14 +19,12 @@ class DashboardIdleReturnActivityTest {
         rig.admitted("dashboard-nspanel")
         rig.phase = RendererPhase.CONNECTED
         rig.config.edit { putInt("dashboard_idle_return_min", 2) }
-        rig.set("idleUnresolvedNotice", DashboardIdleReturnPolicy.UnresolvedNotice())
-        rig.set("idleReturnLatch", DashboardIdleReturnPolicy.ReturnLatch())
-        rig.set("lastTouchAt", -10 * 60_000L)
+        rig.untouchedFor(minutes = 10)
     }
 
     @After fun release() = rig.close()
 
-    private val sent get() = rig.get("dashboardNavigationEpoch") as Long
+    private val sent get() = rig.navigations
 
     private fun ticks(n: Int): Long {
         val before = sent
@@ -145,7 +143,7 @@ class DashboardIdleReturnActivityTest {
         rig.call("onPageHistory", "$HA/dashboard-nspanel")
         rig.call("onBusNavigateCompleted", "dashboard-nspanel", true)
         // Home Assistant's back command, before the frontend opens the first view, to a view of home.
-        rig.set("web", HistoryWebView("$HA/dashboard-nspanel/lights", "$HA/dashboard-nspanel"))
+        rig.web = HistoryWebView("$HA/dashboard-nspanel/lights", "$HA/dashboard-nspanel")
         rig.call("goBackInHistory")
         rig.call("onPageHistory", "$HA/dashboard-nspanel/lights")
         rig.show(RecordingWebView("$HA/dashboard-nspanel/lights"))

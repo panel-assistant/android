@@ -51,7 +51,7 @@ internal class DashboardStartupMigrationTest {
             .apply { isAccessible = true }
         val config = prepare.invoke(rig.activity, Config(rig.store.instance)) as Config
         val page = RecordingWebView("${DashboardRendererRig.HA}/lovelace").also(rig::show)
-        val session = rig.bridge.beginDocument(page, config, rig.get("rendererGeneration") as Long)
+        val session = rig.bridge.beginDocument(page, config, rig.generation)
         val bus = DashboardFrontendBridge::class.java.getDeclaredField("externalBus").apply { isAccessible = true }
             .get(rig.bridge) as ExternalBusController
         bus.onConnection(session, true)

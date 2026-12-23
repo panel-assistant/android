@@ -46,14 +46,14 @@ class DashboardBridgeBlockAdmissionTest {
             rig.admitted("lovelace")
             rig.phase = RendererPhase.CONNECTED
             rig.set("statusScreens", statusScreensFor(rig))
-            val generation = rig.get("rendererGeneration")
+            val generation = rig.generation
 
             // The screen records the block for status, then cannot draw it: the mockable jar has no strings.
             runCatching { rig.call("showDashboardBlocked", "title", "detail", AdmissionOutcome.BRIDGE_ATTACH_FAILED) }
             rig.call("buildCompatibleAndLoad", rig.config, "lovelace")
 
             assertEquals("status names the block", RendererAdmissionState.BLOCKED, RendererAdmissionRuntime.current()?.record?.state)
-            assertEquals("no dashboard was built over the block", generation, rig.get("rendererGeneration"))
+            assertEquals("no dashboard was built over the block", generation, rig.generation)
         } finally {
             RendererAdmissionRuntime.reset()
         }

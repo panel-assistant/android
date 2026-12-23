@@ -107,7 +107,7 @@ class DashboardLaunchCoverTest {
 
     /** Home Assistant reports that it has loaded, whatever the page has drawn by then. */
     private fun loaded() {
-        val generation = rig.get("rendererGeneration") as Long
+        val generation = rig.generation
         rig.call("revealDashboard", generation, rig.bridge.beginDocument(page, rig.config, generation))
     }
 
@@ -164,7 +164,7 @@ class DashboardLaunchCoverTest {
         rig.show(page)
         load()
         loaded()
-        rig.bridge.beginDocument(page, rig.config, rig.get("rendererGeneration") as Long)
+        rig.bridge.beginDocument(page, rig.config, rig.generation)
         cards = "3"
         checkAgain()
         assertEquals(0, uncovered)

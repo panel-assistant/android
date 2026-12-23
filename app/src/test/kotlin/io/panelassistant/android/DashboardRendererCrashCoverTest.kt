@@ -29,34 +29,22 @@ class DashboardRendererCrashCoverTest {
     }
 
     @Test fun aRendererCrashUnderTheReconnectingCoverClearsItSoTheRebuiltWebViewCanShowItAgain() = DashboardRendererRig(setupQuestion = true).use { rig -> // the rebuild reaches the entity hold, which this rig paints
-        val gate = rig.get("rendererGate") as RendererGenerationGate
-        val generation = rig.get("rendererGeneration") as Long
+        val gate = rig.gate
+        val generation = rig.generation
         val oldWeb = DashboardRendererRig.allocate(SystemDashboardSurface::class.java)
-        rig.set("web", oldWeb)
-        (rig.get("shownPage") as ShownPageTracker).onCommitVisible("data:text/html,reconnecting")
+        rig.web = oldWeb
+        rig.shownPage.onCommitVisible("data:text/html,reconnecting")
         rig.phase = RendererPhase.RECONNECTING // showReconnecting ran for the first network error
         rig.set("reconnectingSinceMs", 1L)
         rig.coverShown() // the cover showReconnecting put up over the crashed WebView's container
 
-        // The client is an anonymous class whose compiler ordinal shifts as createWebView changes.
-        val clientClass = (1..9).mapNotNull {
-            runCatching { Class.forName("io.panelassistant.android.DashboardActivity\$createWebView\$$it\$1") }.getOrNull()
-        }.single { WebViewClient::class.java.isAssignableFrom(it) }
-        val ctor = clientClass.declaredConstructors.single().apply { isAccessible = true }
-        val args = ctor.parameterTypes.map { type ->
-            when (type) {
-                DashboardActivity::class.java -> rig.activity
-                java.lang.Long.TYPE -> generation
-                else -> null
-            }
-        }
-        val client = ctor.newInstance(*args.toTypedArray()) as WebViewClient
+        val client = rig.webViewClient()
 
         assertTrue(client.onRenderProcessGone(oldWeb, Detail()))
 
         // The owned-crash branch ran: the generation is retired and the dead WebView released.
         assertFalse("crash did not retire the renderer generation", gate.owns(generation))
-        assertNull("crash did not release the dead WebView", rig.get("web"))
+        assertNull("crash did not release the dead WebView", rig.web)
 
         // What the rebuilt WebView's first main-frame network error needs: showReconnecting returns
         // early while the phase is still reconnecting, and the old cover must not stay behind in the

@@ -491,7 +491,7 @@ class DashboardObserverReloadTest {
             if (home == null) emptyMap() else mapOf("home_dashboard" to home))
         val config = rig.config
         val view = RecordingWebView("${DashboardRendererRig.HA}/lovelace")
-        val generation = rig.get("rendererGeneration") as Long
+        val generation = rig.generation
         val scope = CoroutineScope(Job())
         val loads = PanelAssistantFilterLoadOwner(PanelAssistantFilterReporter())
         var available = true
@@ -574,12 +574,9 @@ class DashboardObserverReloadTest {
             }
             assertEquals(serverManaged, config.dashboardEntityServerManaged)
             gate.configureEntityFilter(config, PREPARED)
-            rig.set("homeDashboardResolution", OwnedHomeDashboardResolution(
-                HomeDashboardResolutionOwner(authOwner, configuredHome),
-                EntityLearningProtocol.HomeDashboardResolution("lovelace", source),
-            ))
+            rig.homeResolved("lovelace", source)
             rig.set("compatibilityReadyUrl", DashboardRendererRig.HA)
-            rig.set("rendererRoute", HaConnectionRoutes.current(config))
+            rig.route = HaConnectionRoutes.current(config)
             rig.set("builtAuthOwner", authOwner)
             rig.phase = RendererPhase.CONNECTED
             rig.call("attachEntityFilterGrantListener")
