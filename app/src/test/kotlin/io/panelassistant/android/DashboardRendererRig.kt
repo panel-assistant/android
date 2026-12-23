@@ -343,6 +343,12 @@ internal class DashboardRendererRig(
         return scripts
     }
 
+    /** The page now loading reports that it has connected, over the bus session it was given. */
+    fun connected() {
+        val session = DashboardFrontendBridge::class.java.getDeclaredField("session").apply { isAccessible = true }.get(bridge)
+        call("onConnectionStatus", ExternalBusProtocol.ConnectionEvent.CONNECTED, generation, checkNotNull(session) { "no page is loading" })
+    }
+
     /** Put [bridge] in place of the activity's, wherever it is held. */
     fun use(bridge: DashboardFrontendBridge) {
         set("bridge", bridge)

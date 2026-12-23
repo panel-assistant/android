@@ -110,4 +110,37 @@ class DashboardRendererRecoveryTest {
         untilRecovered(times = 1)
         assertEquals("the watchdog still covers it", listOf("reload", "reload"), navigation)
     }
+
+    /**
+     * Opening its session makes the bundled engine report a blank page before the first real one, and it does not
+     * ask whether an address the app opens may load.
+     */
+    @Test fun aFirstLoadInTheBundledEnginesOrderConnectsAndIsLeftAlone() {
+        val engine = rig.engineEvents()
+        rig.bridge.expectPageStart(page.getUrl()!!)
+
+        engine.pageStarted(page, "about:blank")
+        engine.pageStarted(page, page.getUrl()!!)
+        engine.pageShown(page, page.getUrl()!!)
+        assertEquals(RendererPhase.LOADING, rig.phase)
+        rig.connected()
+
+        assertEquals(RendererPhase.CONNECTED, rig.phase)
+        SystemClock.advanceSensorTest(120_000)
+        assertEquals("a connected page is not loaded again", emptyList<String>(), navigation)
+    }
+
+    @Test fun aFirstLoadTheBundledEngineCannotMakeIsLoadedAfresh() {
+        rig.setCover("dark", { true })
+        val engine = rig.engineEvents()
+        rig.bridge.expectPageStart(page.getUrl()!!)
+
+        engine.pageStarted(page, "about:blank")
+        engine.pageStarted(page, page.getUrl()!!)
+        engine.loadFailed(page, "connection refused")
+        assertEquals(RendererPhase.RECONNECTING, rig.phase)
+
+        untilRecovered(times = 1)
+        assertEquals("not a reload of the notice's own page", listOf("loadUrl $HA/lovelace?external_auth=1"), navigation)
+    }
 }
