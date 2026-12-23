@@ -187,10 +187,8 @@ class DashboardZoomProfileTest {
         private var document: Any? = null
 
         fun start(resolved: Boolean = true) {
-            rig.set("reconnectSurfaceDark", { true })
-            // The latch page offers no phone sign-in address here.
-            DashboardStatusScreens::class.java.getDeclaredField("signInAddress").apply { isAccessible = true }
-                .set(rig.statusScreens, { _: String -> null })
+            rig.setCover("dark", { true })
+            rig.withoutPhoneSignIn()
             rig.setPaced("postWatchdog", watchdog.post)
             rig.setPaced("cancelWatchdog", watchdog.cancel)
             if (resolved) rig.admitted()

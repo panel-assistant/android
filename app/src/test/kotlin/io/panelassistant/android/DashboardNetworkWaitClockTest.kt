@@ -1,7 +1,6 @@
 package io.panelassistant.android
 
 import android.os.Handler
-import android.widget.FrameLayout
 import android.widget.TextView
 import io.panelassistant.android.DashboardRendererRig.Companion.allocate
 import kotlinx.coroutines.CoroutineScope
@@ -21,7 +20,6 @@ class DashboardNetworkWaitClockTest {
             rig.activity, allocate(Handler::class.java), CoroutineScope(Job()), AdmissionRetryPolicy(),
             rig.page,
             object : DashboardStatusScreens.Host {
-                override var root: FrameLayout? = null
                 override fun teardownWeb() = error("unexpected teardown")
                 override fun detachLifecycleBar() = Unit
                 override fun activeNetworkPresent(): Boolean { networkReads++; return false }

@@ -542,7 +542,7 @@ class DashboardObserverReloadTest {
                     override fun openConfigScreen() {}
                 }, factory?.let { selected -> { lease -> selected(lease)?.also { documents += it } } }, platform,
             )
-            rig.set("bridge", bridge)
+            rig.use(bridge)
             rig.show(view)
             set(bridge, "v2ListenerView", view)
             gate.configureEntityFilter(config, PREPARED)

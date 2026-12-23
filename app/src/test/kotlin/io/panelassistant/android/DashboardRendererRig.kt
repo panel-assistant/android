@@ -58,8 +58,10 @@ internal class DashboardRendererRig(
     /** The page a build puts up there and then, as on a panel whose filter Home Assistant does not manage. */
     var buildsAtOnce: DashboardSurface? = null
     private val recordPost: (Runnable, Long) -> Unit = { tick, _ -> posted += tick }
-    /** The activity's own cover, built by its factory. */
-    val cover: DashboardWebCover by lazy { factory("createWebCover") as DashboardWebCover }
+    /** What the activity stands over its page, built by its own factory. */
+    val pageCovers: DashboardCovers get() = get("covers") as DashboardCovers
+    /** The notice covering a page with nothing of Home Assistant's to show. */
+    val cover: DashboardWebCover get() = coverField("webCover").get(pageCovers) as DashboardWebCover
     val bridge = DashboardFrontendBridge(main, CoroutineScope(Job()), proxy(DashboardFrontendBridge.Host::class.java))
     /** The settings store behind [config], to read what a write left behind. */
     val store = fakePreferences(prefs)
@@ -89,15 +91,19 @@ internal class DashboardRendererRig(
         private set
     /** Requests to copy the dashboard on screen, answered when a test chooses. */
     val frameRequests = mutableListOf<(Bitmap?) -> Unit>()
+    /** What each of those requests was given to copy: null where the page is not drawn in this window. */
+    val copied = mutableListOf<View?>()
     val loadingScreensMade get() = loadingScreens.size
+    /** What the loading screens were told, in order. */
+    val loadingScreenHeard = mutableListOf<String>()
     private val loadingScreens = mutableListOf<DashboardCover>()
     /** Checks the activity put off until the page has had time to draw more. */
     val pageChecks = mutableListOf<() -> Unit>()
 
-    /** Give the activity the root and swipe layout its WebView normally sits in. */
+    /** Give the page the layouts its WebView normally sits in. */
     fun install() {
-        set("root", pageRoot(covers))
-        set("swipe", allocate(EdgePullRefreshLayout::class.java))
+        page.root = pageRoot(covers)
+        page.pull = allocate(EdgePullRefreshLayout::class.java)
     }
 
     private fun pageRoot(covers: MutableList<View>) = object : FrameLayout(ContextWrapper(null)) {
@@ -115,22 +121,14 @@ internal class DashboardRendererRig(
     /** Put [view] in a new root once the WebView before it is gone. */
     fun mount(view: RecordingWebView) {
         val next = mutableListOf<View>()
-        call("replaceRoot", pageRoot(next))
+        pageCovers.carryTo(pageRoot(next))
         covers = next
-        set("swipe", allocate(EdgePullRefreshLayout::class.java))
+        page.pull = allocate(EdgePullRefreshLayout::class.java)
         generation = gate.open()
         show(view)
     }
 
     init {
-        val copyFrame: (Activity, View?, (Bitmap?) -> Unit) -> Unit = { _, _, done -> frameRequests += done }
-        val newLoadingScreen: (AppCompatActivity, Config) -> DashboardCover = { _, _ ->
-            object : DashboardCover(ContextWrapper(null)) {}.also { loadingScreens += it }
-        }
-        set("copyFrame", copyFrame)
-        val later: (() -> Unit, Long) -> Unit = { action, _ -> pageChecks += action }
-        set("later", later)
-        set("newLoadingScreen", newLoadingScreen)
         var type: Class<*>? = DashboardActivity::class.java
         while (type != null) {
             type.declaredFields.filter { androidx.lifecycle.LifecycleRegistry::class.java.isAssignableFrom(it.type) }
@@ -145,7 +143,6 @@ internal class DashboardRendererRig(
         setPaged("generation", gate.open())
         set("embodiment", RendererEmbodiment())
         set("bridge", bridge)
-        set("webCover\$delegate", lazyOf(cover))
         set("activityConfig", config)
         set("entityGate", entityGate)
         BuiltinDashboard.consumeNavPath()
@@ -165,6 +162,19 @@ internal class DashboardRendererRig(
         val ask: AskForHomeDashboard = { path, stillCurrent, forceLive ->
             HomeQuestion(path, stillCurrent, forceLive).also { homeQuestions.put(it) }.answer.await()
         }
+        set("covers", factory("createCovers"))
+        val copyFrame: (Activity, View?, (Bitmap?) -> Unit) -> Unit = { _, view, done -> copied += view; frameRequests += done }
+        val newLoadingScreen: (AppCompatActivity, Config) -> DashboardCover = { _, _ ->
+            object : DashboardCover(ContextWrapper(null)) {
+                override fun opening(awake: Boolean) { super.opening(awake); loadingScreenHeard += if (awake) "opening" else "opening dark" }
+                override fun screenChanged(awake: Boolean) { loadingScreenHeard += if (awake) "lit" else "dark" }
+                override fun connected() { loadingScreenHeard += "connected" }
+            }.also { loadingScreens += it }
+        }
+        val later: (() -> Unit, Long) -> Unit = { action, _ -> pageChecks += action }
+        setCover("copyFrame", copyFrame)
+        setCover("later", later)
+        setCover("newLoadingScreen", newLoadingScreen)
         // The activity's own factory, asking the test instead of Home Assistant.
         set("home", factory("createHome"))
         setHome("ask", ask)
@@ -187,6 +197,12 @@ internal class DashboardRendererRig(
 
     /** The activity's status screens, as its own factory built them. */
     val statusScreens: DashboardStatusScreens get() = get("statusScreens") as DashboardStatusScreens
+
+    /** The refused-login page offers no phone sign-in address, which it would read from the panel's own network. */
+    fun withoutPhoneSignIn() {
+        DashboardStatusScreens::class.java.getDeclaredField("signInAddress").apply { isAccessible = true }
+            .set(statusScreens, { _: String -> null })
+    }
 
     /** Make [view] the activity's WebView, its listeners already installed (as after its first load). */
     fun show(view: DashboardSurface, committed: String? = view.getUrl()) {
@@ -274,6 +290,13 @@ internal class DashboardRendererRig(
     /** The activity's choice of home dashboard, built by its own factory. */
     val homeChoice: DashboardHome get() = get("home") as DashboardHome
     private fun homeField(name: String) = DashboardHome::class.java.getDeclaredField(name).apply { isAccessible = true }
+    private fun coverField(name: String) = DashboardCovers::class.java.getDeclaredField(name).apply { isAccessible = true }
+
+    /** Since when the outage on screen counts, or 0 while there is none. */
+    val outageSince: Long get() = coverField("reconnectingSinceMs").get(pageCovers) as Long
+
+    /** Replace part of the activity's covers: what draws them, or what their clock reads. */
+    fun setCover(name: String, value: Any?) = coverField(name).set(pageCovers, value)
     private fun setHome(name: String, value: Any?) = homeField(name).set(homeChoice, value)
 
     /** The dashboard a renderer being built will open on, while the build waits for its filter. */
@@ -294,7 +317,7 @@ internal class DashboardRendererRig(
     }
 
     /** The loading screen a launch puts up is still on, so nothing else is said while home is looked up. */
-    fun launchScreenUp() = set("root", allocate(DashboardLoadingScreen::class.java))
+    fun launchScreenUp() { page.root = allocate(DashboardLoadingScreen::class.java) }
 
     /** Give the page a live bus session and return what is sent over it. A full load cannot run on one: the new
      *  document's bus rotation needs resources. */
@@ -316,9 +339,15 @@ internal class DashboardRendererRig(
         fun field(name: String) = DashboardFrontendBridge::class.java.getDeclaredField(name).apply { isAccessible = true }
         val bus = field("externalBus").get(live) as ExternalBusController
         field("session").set(live, bus.beginDocument(rendererGeneration = 1L, kioskEnabled = false))
-        set("bridge", live)
-        setHome("bridge", live)
+        use(live)
         return scripts
+    }
+
+    /** Put [bridge] in place of the activity's, wherever it is held. */
+    fun use(bridge: DashboardFrontendBridge) {
+        set("bridge", bridge)
+        setHome("bridge", bridge)
+        setCover("bridge", bridge)
     }
 
     /** The panel was last touched [minutes] ago; the JVM's clock reads 0. */

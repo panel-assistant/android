@@ -1,5 +1,7 @@
 package io.panelassistant.android
 
+import android.widget.FrameLayout
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import io.panelassistant.android.control.BuiltinDashboard
 
 /**
@@ -7,7 +9,7 @@ import io.panelassistant.android.control.BuiltinDashboard
  * generation that owns it, the route it was built on, where it stands ([RendererPhase]) and what it last drew.
  *
  * Everything that acts later (a timer, a page callback, a finished read) asks this whether the page it meant
- * is still the one held, so the activity, its pacer, its entity gate and its status screens share one answer.
+ * is still the one held, so the activity, its pacer, its covers, its entity gate and its status screens share one answer.
  * Changed on the main thread only. Reads that outlive a step there ask [current] or [held] from any thread.
  */
 internal class DashboardPage(
@@ -27,6 +29,13 @@ internal class DashboardPage(
 
     /** What draws the page: a dashboard, or the on-panel sign-in. */
     var surface: DashboardSurface? = null
+
+    /** The view the activity last installed as its content: the page with everything that stands on it, a status
+     *  screen, or the launch's loading screen. */
+    var root: FrameLayout? = null
+
+    /** The pull-to-refresh layout a dashboard's surface sits in, inside [root]. */
+    var pull: SwipeRefreshLayout? = null
 
     /** The main-frame document the surface is actually showing, or none before its first. A retry decides
      *  reload() versus a fresh load from this; see [retryNeedsFreshLoad]. */

@@ -90,6 +90,14 @@ class DashboardLaunchCoverTest {
         assertTrue(rig.covers.isEmpty())
     }
 
+    @Test fun aLateCopyNeverCoversAnActivityThatIsGone() {
+        shown()
+        load()
+        rig.page.destroyed = true
+        rig.frameRequests.single()(frame)
+        assertTrue(rig.covers.isEmpty())
+    }
+
     @Test fun aPageThatStoppedWorkingGetsTheLoadingScreen() {
         shown()
         rig.phase = RendererPhase.RECONNECTING
@@ -97,6 +105,50 @@ class DashboardLaunchCoverTest {
         assertTrue(rig.frameRequests.isEmpty())
         assertEquals(1, rig.loadingScreensMade)
         assertNotSame(DashboardHeldFrame::class.java, rig.covers.single().javaClass)
+    }
+
+    @Test fun aReloadInTheDarkHasNoPictureToHold() {
+        shown()
+        rig.setPaced("screenAwake", false)
+        load()
+        assertTrue(rig.frameRequests.isEmpty())
+        assertEquals(listOf("opening dark"), rig.loadingScreenHeard)
+    }
+
+    @Test fun onlyAPageDrawnInThisWindowIsCopied() {
+        shown()
+        load()
+        rig.frameRequests.single()(frame)
+        rig.covers.clear()
+        rig.show(java.lang.reflect.Proxy.newProxyInstance(javaClass.classLoader, arrayOf(DashboardSurface::class.java)) { _, _, _ -> null } as DashboardSurface)
+        rig.phase = RendererPhase.CONNECTED
+        load()
+        assertEquals("[the WebView's page, the bundled engine's]", listOf(true, false), rig.copied.map { it != null })
+    }
+
+    @Test fun theLoadingScreenFollowsTheLoadBeneathIt() {
+        rig.show(page)
+        load()
+        load()
+        assertEquals("each load restarts its time limit", listOf("opening", "opening"), rig.loadingScreenHeard)
+        rig.pace("onScreenChanged", false)
+        assertEquals("dark", rig.loadingScreenHeard.last())
+        rig.pace("onScreenChanged", true)
+        assertTrue("lit" in rig.loadingScreenHeard)
+        val generation = rig.generation
+        rig.call("onConnectionStatus", ExternalBusProtocol.ConnectionEvent.CONNECTED, generation, rig.bridge.beginDocument(page, rig.config, generation))
+        assertEquals("connected", rig.loadingScreenHeard.last())
+    }
+
+    @Test fun thePageAfterTheLaunchScreenKeepsItUnlessTheLoginWasRefused() {
+        rig.launchScreenUp()
+        rig.mount(page)
+        assertTrue(rig.covers.single() is DashboardLoadingScreen)
+
+        rig.launchScreenUp()
+        rig.phase = RendererPhase.AUTH_LATCHED
+        rig.mount(page)
+        assertTrue("the refused login's own notice is the only one", rig.covers.isEmpty())
     }
 
     // ---- when the cover lifts ---------------------------------------------------------------------
@@ -108,7 +160,7 @@ class DashboardLaunchCoverTest {
     /** Home Assistant reports that it has loaded, whatever the page has drawn by then. */
     private fun loaded() {
         val generation = rig.generation
-        rig.call("revealDashboard", generation, rig.bridge.beginDocument(page, rig.config, generation))
+        rig.pageCovers.reveal(generation, rig.bridge.beginDocument(page, rig.config, generation))
     }
 
     private fun checkAgain() = rig.pageChecks.removeAt(0)()
@@ -158,6 +210,23 @@ class DashboardLaunchCoverTest {
         cards = "-1"
         loaded()
         assertEquals(1, uncovered)
+    }
+
+    @Test fun aDashboardThatNeverDrawsACardIsUncoveredInTheEnd() {
+        android.os.SystemClock.beginSensorTest()
+        try {
+            rig.show(page)
+            load()
+            loaded()
+            checkAgain()
+            assertEquals(0, uncovered)
+            android.os.SystemClock.advanceSensorTest(10_000)
+            checkAgain()
+            assertEquals(1, uncovered)
+            assertTrue(rig.pageChecks.isEmpty())
+        } finally {
+            android.os.SystemClock.endSensorTest()
+        }
     }
 
     @Test fun aLaterLoadEndsTheChecksOfTheOneBefore() {

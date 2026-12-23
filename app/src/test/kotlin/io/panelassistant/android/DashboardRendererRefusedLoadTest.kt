@@ -1,11 +1,15 @@
 package io.panelassistant.android
 
 import android.net.Uri
+import android.os.SystemClock
 import android.webkit.DashboardRefusedWebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebViewClient
 import io.panelassistant.android.DashboardRendererRig.Companion.HA
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DashboardRendererRefusedLoadTest {
@@ -51,6 +55,46 @@ class DashboardRendererRefusedLoadTest {
         assertEquals(listOf("loadData", RETRY_NAVIGATION), panel.navigations)
     }
 
+    /** The page behind the notice is no longer Home Assistant's: nothing it still sends counts, and no retry reloads it. */
+    @Test fun anOutageLetsGoOfThePageBehindIt() = Scenario().use { panel ->
+        val session = panel.finishHealthyLoad()
+        panel.client.onReceivedError(panel.web, Request(mainFrame = true), DashboardRefusedWebResourceError())
+        assertNull(panel.rig.shownPage.shown)
+        assertFalse(panel.rig.bridge.current(panel.rig.generation, session))
+    }
+
+    @Test fun aRefusedLoginLetsGoOfThePageBehindIt() = Scenario().use { panel ->
+        val session = panel.finishHealthyLoad()
+        panel.rig.withoutPhoneSignIn()
+        panel.rig.call("latchAuthFailure", "test: login refused")
+        assertEquals(listOf("loadData"), panel.navigations)
+        assertFalse(panel.rig.bridge.current(panel.rig.generation, session))
+    }
+
+    /** The notice's own text cannot be drawn on the JVM; the blank page behind it is drawn with it. */
+    @Test fun aNewThemeRedrawsThePageBehindTheNoticeWithoutRestartingTheOutage() = Scenario().use { panel ->
+        SystemClock.beginSensorTest()
+        try {
+            SystemClock.advanceSensorTest(60_000)
+            panel.finishHealthyLoad()
+            panel.rig.statusScreens.convergeStatusTheme()
+            assertEquals("Home Assistant's own page is not redrawn", emptyList<String>(), panel.navigations)
+
+            panel.refuseMainFrame()
+            val since = panel.rig.outageSince
+            assertTrue(since > 0L)
+            SystemClock.advanceSensorTest(30_000)
+            panel.rig.statusScreens.convergeStatusTheme()
+            assertEquals(listOf("loadData", "loadData"), panel.navigations)
+            assertEquals(since, panel.rig.outageSince)
+
+            panel.finishHealthyLoad()
+            assertEquals("the next outage counts from its own start", 0L, panel.rig.outageSince)
+        } finally {
+            SystemClock.endSensorTest()
+        }
+    }
+
     @Test fun aRefusedSubresourceLeavesTheHealthyDashboardAlone() = Scenario().use { panel ->
         panel.finishHealthyLoad()
         panel.client.onReceivedError(panel.web, Request(mainFrame = false), DashboardRefusedWebResourceError())
@@ -73,7 +117,7 @@ class DashboardRendererRefusedLoadTest {
 
         init {
             rig.phase = RendererPhase.NONE
-            rig.set("reconnectSurfaceDark", { true })
+            rig.setCover("dark", { true })
             rig.show(web)
             rig.admitted()
             rig.setPaced("postWatchdog", watchdog.post)
@@ -81,11 +125,12 @@ class DashboardRendererRefusedLoadTest {
             client = rig.webViewClient()
         }
 
-        fun finishHealthyLoad() {
+        fun finishHealthyLoad(): ExternalBusController.Session {
             rig.pacer.loadStarted()
             val session = rig.bridge.beginDocument(web, rig.config, generation)
             rig.call("onConnectionStatus", ExternalBusProtocol.ConnectionEvent.CONNECTED, generation, session)
             web.calls.clear()
+            return session
         }
 
         fun refuseMainFrame() {

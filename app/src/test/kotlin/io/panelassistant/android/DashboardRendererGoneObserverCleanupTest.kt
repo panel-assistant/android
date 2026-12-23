@@ -103,7 +103,7 @@ class DashboardRendererGoneObserverCleanupTest {
                     override fun openConfigScreen() {}
                 }, factory, platform,
             )
-            rig.set("bridge", bridge)
+            rig.use(bridge)
             rig.web = view
             set(bridge, "v2ListenerView", view)
             gate.configureEntityFilter(rig.config, PREPARED)

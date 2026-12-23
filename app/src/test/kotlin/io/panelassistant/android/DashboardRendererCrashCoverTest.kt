@@ -35,7 +35,7 @@ class DashboardRendererCrashCoverTest {
         rig.web = oldWeb
         rig.shownPage.onCommitVisible("data:text/html,reconnecting")
         rig.phase = RendererPhase.RECONNECTING // showReconnecting ran for the first network error
-        rig.set("reconnectingSinceMs", 1L)
+        rig.setCover("reconnectingSinceMs", 1L)
         rig.coverShown() // the cover showReconnecting put up over the crashed WebView's container
 
         val client = rig.webViewClient()

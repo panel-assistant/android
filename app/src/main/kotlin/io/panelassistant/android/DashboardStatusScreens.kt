@@ -6,7 +6,6 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
-import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.annotation.StringRes
 import androidx.appcompat.app.AppCompatActivity
@@ -64,8 +63,6 @@ internal class DashboardStatusScreens(
 ) {
     interface Host {
         fun teardownWeb()
-        /** The view the activity last installed as its content. */
-        var root: FrameLayout?
         fun detachLifecycleBar()
         fun activeNetworkPresent(): Boolean
         /** The one admission retry sequence, shared by the Retry button ([resetBackoff] true, which also
@@ -208,7 +205,7 @@ internal class DashboardStatusScreens(
         statusSurface = null
         val redraw = statusRerender
         if (redraw != null) {
-            host.root = null
+            page.root = null
             redraw()
             return
         }
@@ -259,8 +256,8 @@ internal class DashboardStatusScreens(
         cancelAdmissionAutoRetry()
         clearReloadNotice() // a status screen replaced the dashboard the card was about
         statusRerender = rerender
-        if (statusSurfaceAlreadyInstalled(host.root, surface.root)) return
-        host.root = surface.root
+        if (statusSurfaceAlreadyInstalled(page.root, surface.root)) return
+        page.root = surface.root
         activity.setContentView(surface.root)
     }
 
@@ -425,7 +422,7 @@ internal class DashboardStatusScreens(
             state = RendererAdmissionState.CHECKING,
             nowElapsedMs = android.os.SystemClock.elapsedRealtime(),
         )
-        if (host.root is DashboardLoadingScreen) return
+        if (page.root is DashboardLoadingScreen) return
         showV2CompatibilityScreen(activity.getString(title), activity.getString(detail), null, AdmissionRetryClass.MANUAL_ONLY, null, activity.getString(hero), activity.getString(line))
     }
 
@@ -434,7 +431,7 @@ internal class DashboardStatusScreens(
      *  Not a renderer CHECKING: compatibility already admitted this renderer, and recording CHECKING here
      *  outlived the dashboard it loaded (status `checking` while rendered, after every launch-cache miss). */
     fun showFindingDashboard() {
-        if (host.root is DashboardLoadingScreen) return
+        if (page.root is DashboardLoadingScreen) return
         showV2CompatibilityScreen(
             activity.getString(R.string.selecting_ha_dashboard), activity.getString(R.string.selecting_ha_dashboard_detail), null,
             AdmissionRetryClass.MANUAL_ONLY, null, activity.getString(R.string.notice_hero_finding_dashboards), activity.getString(R.string.notice_line_ha_dashboard),

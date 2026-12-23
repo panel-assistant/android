@@ -1,7 +1,6 @@
 package io.panelassistant.android
 
 import android.os.Handler
-import android.widget.FrameLayout
 import androidx.appcompat.app.AppCompatActivity
 import io.panelassistant.android.DashboardRendererRig.Companion.HA
 import io.panelassistant.android.DashboardRendererRig.Companion.allocate
@@ -68,7 +67,6 @@ class DashboardBridgeBlockAdmissionTest {
         rig.page,
         object : DashboardStatusScreens.Host {
             override fun teardownWeb() = Unit
-            override var root: FrameLayout? = null
             override fun detachLifecycleBar() = Unit
             override fun activeNetworkPresent() = true
             override fun retryAdmission(resetBackoff: Boolean) = Unit
